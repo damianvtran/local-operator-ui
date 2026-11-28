@@ -1378,7 +1378,7 @@ type PaintedStream = {
  * or a pacing queue. Only source-matched prose can get an inline opacity span;
  * literal, interactive and ambiguous leaves keep their existing paint path.
  */
-export const StreamingMarkdown: FC<StreamingMarkdownProps> = ({
+const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 	content,
 	styleProps,
 	className,
@@ -1641,4 +1641,13 @@ export const StreamingMarkdown: FC<StreamingMarkdownProps> = ({
 	);
 };
 
+/*
+ * `memo`: with the paced reveal (`canonical/paced-text.ts`) the row re-renders on
+ * every record delta but hands this component the SAME `content` string between
+ * reveal ticks. Without a bail-out each of those renders re-ran the block scan
+ * and rebuilt the element list for nothing; with it the subtree is skipped
+ * (shallow props: `content` is a string, `styleProps` a module constant and
+ * `className` a string).
+ */
+export const StreamingMarkdown = memo(StreamingMarkdownImpl);
 StreamingMarkdown.displayName = "StreamingMarkdown";

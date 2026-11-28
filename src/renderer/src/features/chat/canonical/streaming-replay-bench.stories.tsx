@@ -189,6 +189,81 @@ const pct = (values: number[], p: number) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * Cumulative time spent INSIDE geometry/style reads (getBoundingClientRect,
+ * getClientRects, getComputedStyle, scrollHeight, ...) - the forced-layout bill.
+ * React's Profiler `actualDuration` is render-phase only, so it cannot see this:
+ * the first read after a DOM write runs style recalc + layout synchronously
+ * inside the commit (`use-scroll-paging` reads `scrollHeight` on every
+ * transcript commit). A commit that changed no DOM makes the same read nearly
+ * free, which is why this, not render time, is where a reveal-rate cap shows.
+ * Installed for the realtime mode only: the fade probe reads computed style
+ * itself and would pollute it.
+ */
+function installReadTimer() {
+	let total = 0;
+	let count = 0;
+	const undo: (() => void)[] = [];
+	const timed = <T,>(fn: (...a: unknown[]) => T) =>
+		function (this: unknown, ...a: unknown[]): T {
+			const t = performance.now();
+			try {
+				return fn.apply(this, a);
+			} finally {
+				total += performance.now() - t;
+				count += 1;
+			}
+		};
+	for (const [owner, name] of [
+		[Element.prototype, "getBoundingClientRect"],
+		[Element.prototype, "getClientRects"],
+		[Range.prototype, "getBoundingClientRect"],
+		[window, "getComputedStyle"],
+	] as const) {
+		const holder = owner as unknown as Record<string, never>;
+		const original = holder[name] as unknown as (...a: unknown[]) => unknown;
+		holder[name] = timed(original) as never;
+		undo.push(() => {
+			holder[name] = original as never;
+		});
+	}
+	for (const name of [
+		"scrollHeight",
+		"clientHeight",
+		"offsetHeight",
+		"offsetTop",
+		"scrollTop",
+	]) {
+		const owner =
+			name === "offsetHeight" || name === "offsetTop"
+				? HTMLElement.prototype
+				: Element.prototype;
+		const d = Object.getOwnPropertyDescriptor(owner, name);
+		if (!d?.get) continue;
+		const get = d.get;
+		Object.defineProperty(owner, name, {
+			...d,
+			get() {
+				const t = performance.now();
+				try {
+					return get.call(this);
+				} finally {
+					total += performance.now() - t;
+					count += 1;
+				}
+			},
+		});
+		undo.push(() => Object.defineProperty(owner, name, d));
+	}
+	return {
+		total: () => total,
+		count: () => count,
+		undo: () => {
+			for (const fn of undo) fn();
+		},
+	};
+}
+
 type Mode = "realtime" | "fade" | "breakdown";
 
 function Bench({ mode: initial }: { mode: Mode }) {
@@ -459,6 +534,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			return;
 		}
 
+		const readTimer = mode === "realtime" ? installReadTimer() : null;
 		for (let i = 0; i < chunks.length; i++) {
 			const wait = start + chunks[i].at - performance.now();
 			if (wait > 1) await new Promise((r) => setTimeout(r, wait));
@@ -469,6 +545,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		const end = performance.now();
 		alive = false;
 		for (const o of observers) o.disconnect();
+		readTimer?.undo();
 
 		const durations = commits.current.map((c) => c.ms);
 		const seconds = (end - start) / 1000;
@@ -514,6 +591,14 @@ function Bench({ mode: initial }: { mode: Mode }) {
 							maxMs: r2(Math.max(0, ...loaf.map((x) => x.dur))),
 						}
 					: null,
+				// Forced layout/style time inside geometry reads (see installReadTimer).
+				layoutReads: readTimer
+					? {
+							count: readTimer.count(),
+							totalMs: r2(readTimer.total()),
+							perSecondMs: r2(readTimer.total() / seconds),
+						}
+					: undefined,
 				react: {
 					commits: commits.current.length,
 					commitsPerSec: r2(commits.current.length / seconds),
@@ -535,6 +620,12 @@ function Bench({ mode: initial }: { mode: Mode }) {
 								medianPartialFrames: pct(
 									ramps.map((r) => r.partialFrames),
 									0.5,
+								),
+								// Share of tracked spans whose fade was visible for >= 6 frames
+								// (~50 ms at 120 Hz): the "did the reader see a fade" number.
+								shareWithVisibleRamp: r2(
+									ramps.filter((r) => r.partialFrames >= 6).length /
+										Math.max(1, ramps.length),
 								),
 								minPartialFrames: Math.min(
 									...ramps.map((r) => r.partialFrames),
