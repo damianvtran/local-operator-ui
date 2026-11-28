@@ -355,7 +355,9 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				[window, "getComputedStyle"],
 			] as const) {
 				const holder = proto2 as unknown as Record<string, never>;
-				const original = holder[name] as unknown as (...a: unknown[]) => unknown;
+				const original = holder[name] as unknown as (
+					...a: unknown[]
+				) => unknown;
 				holder[name] = timed(original) as never;
 				restore.push(() => {
 					holder[name] = original as never;
@@ -425,16 +427,17 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					chunks: n,
 					chars: text.length,
 					perDeltaMs: {
-						commitTotal: { mean: r2(sum(flush) / n), p95: r2(pct(flush, 0.95)) },
+						commitTotal: {
+							mean: r2(sum(flush) / n),
+							p95: r2(pct(flush, 0.95)),
+						},
 						parse: { mean: r2(sum(parseMs) / n), p95: r2(pct(parseMs, 0.95)) },
 						rehypeRunSync: {
 							mean: r2(sum(runMs) / n),
 							p95: r2(pct(runMs, 0.95)),
 						},
 						reactRenderOther: {
-							mean: r2(
-								(sum(render) - sum(parseMs) - sum(runMs)) / n,
-							),
+							mean: r2((sum(render) - sum(parseMs) - sum(runMs)) / n),
 						},
 						layoutAndStyleReadsInCommit: {
 							mean: r2(sum(layoutInCommit) / n),
@@ -443,7 +446,10 @@ function Bench({ mode: initial }: { mode: Mode }) {
 						domWritesAndEffectsOther: {
 							mean: r2((sum(flush) - sum(render) - sum(layoutInCommit)) / n),
 						},
-						forcedLayout: { mean: r2(sum(layout) / n), p95: r2(pct(layout, 0.95)) },
+						forcedLayout: {
+							mean: r2(sum(layout) / n),
+							p95: r2(pct(layout, 0.95)),
+						},
 					},
 					over16ms: flush.filter((x) => x + 0 > 16.7).length,
 					hardwareConcurrency: navigator.hardwareConcurrency,
@@ -492,7 +498,10 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					over20: frames.filter((f) => f > 20).length,
 					over33: frames.filter((f) => f > 33).length,
 				},
-				longTasksOver50: { count: longTasks.length, totalMs: r2(longTasks.reduce((s, x) => s + x, 0)) },
+				longTasksOver50: {
+					count: longTasks.length,
+					totalMs: r2(longTasks.reduce((s, x) => s + x, 0)),
+				},
 				// A frame under 50 ms produces NO entry, so "supported, count 0" and
 				// "unsupported" are different facts and are reported as such.
 				loaf: PerformanceObserver.supportedEntryTypes.includes(
@@ -513,7 +522,9 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					commitMsMax: r2(Math.max(0, ...durations)),
 					commitMsTotal: r2(durations.reduce((s, x) => s + x, 0)),
 				},
-				firstTextLatencyMs: firstTextAt ? r2(firstTextAt - firstDeliveredAt) : null,
+				firstTextLatencyMs: firstTextAt
+					? r2(firstTextAt - firstDeliveredAt)
+					: null,
 				finalVisibleLagMs: finalVisibleAt
 					? r2(finalVisibleAt - lastDeliveredAt)
 					: null,
@@ -521,11 +532,21 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					mode === "fade"
 						? {
 								tracked: ramps.length,
-								medianPartialFrames: pct(ramps.map((r) => r.partialFrames), 0.5),
-								minPartialFrames: Math.min(...ramps.map((r) => r.partialFrames)),
-								maxPartialFrames: Math.max(...ramps.map((r) => r.partialFrames)),
+								medianPartialFrames: pct(
+									ramps.map((r) => r.partialFrames),
+									0.5,
+								),
+								minPartialFrames: Math.min(
+									...ramps.map((r) => r.partialFrames),
+								),
+								maxPartialFrames: Math.max(
+									...ramps.map((r) => r.partialFrames),
+								),
 								allMonotonic: ramps.every((r) => r.monotonic),
-								firstSampleOpacityMedian: pct(ramps.map((r) => r.first), 0.5),
+								firstSampleOpacityMedian: pct(
+									ramps.map((r) => r.first),
+									0.5,
+								),
 								sample: fadeDone[Math.floor(fadeDone.length / 2)]?.map(r2),
 							}
 						: undefined,

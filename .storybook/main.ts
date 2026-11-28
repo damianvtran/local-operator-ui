@@ -86,7 +86,8 @@ const config: StorybookConfig = {
 		 * checker, which costs only the types-driven prop tables on the docs pages:
 		 * no story renders differently, and every committed frame is a story.
 		 */
-		reactDocgen: inlineUiEvidence || streamingBench ? false : musicScope.reactDocgen,
+		reactDocgen:
+			inlineUiEvidence || streamingBench ? false : musicScope.reactDocgen,
 	},
 	viteFinal: async (config) => {
 		// Add JSX runtime configuration
