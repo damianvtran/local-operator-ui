@@ -585,7 +585,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 						starting={false}
 						startingAfterId={null}
 						loadingOlder={false}
-						onLoadOlder={() => {}}
+						onLoadOlder={async () => false}
 						containerRef={regionRef}
 						isSmallView={false}
 						status="live"
