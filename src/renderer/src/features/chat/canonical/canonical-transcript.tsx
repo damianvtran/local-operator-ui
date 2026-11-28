@@ -2152,6 +2152,9 @@ const AssistantRow = memo(function AssistantRow({
 	const pacedBody = usePacedText(
 		bodyContent,
 		record.streaming && !inserts?.length && animateStream && !record.truncated,
+		// Only a genuine arrival paces the text it mounts with; a row mounted onto
+		// text the reader already has (revisited live session) paints it whole.
+		revealOnMount,
 	);
 	// A tool-only assistant message has nothing to say; its tool rows carry the
 	// turn. `buildRows` already drops it before a wrapper is minted — see

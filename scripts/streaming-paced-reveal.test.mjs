@@ -12,7 +12,7 @@
  * off means no pacing, and nothing outlives the component.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -174,10 +174,10 @@ function harness({ reduced = false, hidden = false } = {}) {
 	};
 }
 
-async function mount(target, active) {
+async function mount(target, active, arrival = false) {
 	const seen = [];
 	function Probe({ target, active }) {
-		const visible = usePacedText(target, active);
+		const visible = usePacedText(target, active, arrival);
 		seen.push(visible);
 		return React.createElement("p", null, visible);
 	}
@@ -284,6 +284,166 @@ test("reduced motion and a hidden document get the stream as it arrives", async 
 		assert.equal(m.text(), burst, JSON.stringify(flags));
 		await m.unmount();
 	}
+});
+
+/** Count `visibilitychange` listeners the hook adds and removes on `document`. */
+function spyVisibilityListeners(h) {
+	const doc = h.win.document;
+	const live = new Set();
+	const add = doc.addEventListener.bind(doc);
+	const remove = doc.removeEventListener.bind(doc);
+	doc.addEventListener = (type, fn, ...rest) => {
+		if (type === "visibilitychange") live.add(fn);
+		return add(type, fn, ...rest);
+	};
+	doc.removeEventListener = (type, fn, ...rest) => {
+		if (type === "visibilitychange") live.delete(fn);
+		return remove(type, fn, ...rest);
+	};
+	return {
+		get live() {
+			return live.size;
+		},
+		restore() {
+			doc.addEventListener = add;
+			doc.removeEventListener = remove;
+		},
+	};
+}
+
+test("the visibilitychange listener is removed on unmount, on catch-up and on settle", async () => {
+	const h = harness();
+	const spy = spyVisibilityListeners(h);
+	const burst = `Hello ${prose(150)}`;
+	// unmount mid-backlog
+	const a = await mount("Hello", true);
+	await a.render(burst);
+	assert.equal(spy.live, 1, "a backlog listens for visibility");
+	await a.unmount();
+	assert.equal(spy.live, 0, "unmount removes the listener");
+	// catch-up
+	const b = await mount("Hello", true);
+	await b.render(burst);
+	assert.equal(spy.live, 1);
+	await h.advance(1500);
+	assert.equal(b.text(), burst);
+	assert.equal(spy.live, 0, "draining the backlog removes the listener");
+	await b.unmount();
+	// settle
+	const c = await mount("Hello", true);
+	await c.render(burst);
+	assert.equal(spy.live, 1);
+	await c.render(burst, false);
+	assert.equal(spy.live, 0, "settling removes the listener");
+	await c.unmount();
+	spy.restore();
+});
+
+test("a visibilitychange while the document is still visible does not release the backlog", async () => {
+	const h = harness();
+	const m = await mount("Hello", true);
+	const burst = `Hello ${prose(150)}`;
+	await m.render(burst);
+	const held = m.text().length;
+	assert.ok(held < burst.length);
+	// document.hidden stays false: e.g. hidden -> visible, or a stray event.
+	await act(async () =>
+		h.win.document.dispatchEvent(new h.win.Event("visibilitychange")),
+	);
+	assert.equal(m.text().length, held, "only a HIDDEN document releases");
+	assert.ok(h.pendingFrames > 0, "the reveal is still paced");
+	await m.unmount();
+});
+
+test("a row that mounts onto text it already has paints it whole, with no timers", async () => {
+	const h = harness();
+	const before = h.requested;
+	const hydrated = `Hello ${prose(900)}`;
+	assert.ok(hydrated.length > 4000);
+	const m = await mount(hydrated, true, false);
+	assert.equal(
+		m.seen[0],
+		hydrated,
+		"the FIRST commit already has the whole text (nothing retracts, nothing re-grows)",
+	);
+	assert.equal(m.text(), hydrated);
+	assert.equal(h.requested, before, "no frame loop was started");
+	assert.equal(h.pendingFrames, 0);
+	// Text that arrives AFTER the mount still paces.
+	const more = `${hydrated} ${prose(150)}`;
+	await m.render(more);
+	assert.ok(m.text().length < more.length, "a later burst is paced");
+	assert.ok(more.startsWith(m.text()));
+	assert.ok(
+		m.text().length >= hydrated.length,
+		"and never retracts the mount text",
+	);
+	await m.unmount();
+});
+
+test("a genuine arrival that mounts with a burst still paces it", async () => {
+	const h = harness();
+	const burst = `Hello ${prose(150)}`;
+	const m = await mount(burst, true, true);
+	assert.ok(m.seen[0].length < burst.length, "the arrival's burst is paced");
+	assert.ok(m.seen[0].length >= LEAD_CHARS, "its head is painted at once");
+	assert.ok(burst.startsWith(m.seen[0]));
+	await h.advance(1500);
+	assert.equal(m.text(), burst);
+	assert.equal(h.pendingFrames, 0);
+	await m.unmount();
+});
+
+test("re-activating a row with the same target never retracts the visible text", async () => {
+	const h = harness();
+	const m = await mount("Hello", true);
+	const burst = `Hello ${prose(150)}`;
+	await m.render(burst);
+	assert.ok(m.text().length < burst.length, "there is a backlog");
+	// paneGap / awaitingHydration flip: inactive paints the whole target ...
+	await m.render(burst, false);
+	assert.equal(m.text(), burst);
+	// ... and going active again with the SAME target must not slice it back.
+	await m.render(burst, true);
+	assert.equal(m.text(), burst, "no retraction on re-activation");
+	for (const text of m.seen.slice(m.seen.indexOf(burst))) {
+		assert.equal(text, burst, "never shorter once the whole text was painted");
+	}
+	// A longer target after re-activation paces only the new part.
+	const more = `${burst} ${prose(150)}`;
+	await m.render(more, true);
+	assert.ok(more.startsWith(m.text()));
+	assert.ok(m.text().length >= burst.length);
+	await h.advance(1500);
+	assert.equal(m.text(), more);
+	await m.unmount();
+});
+
+test("INK_DURATION_MS equals the --duration-ink token the .lo-stream-ink rule animates with", () => {
+	const css = readFileSync(
+		resolve(ROOT, "src/renderer/src/styles/index.css"),
+		"utf8",
+	);
+	const ts = readFileSync(
+		resolve(ROOT, "src/renderer/src/features/chat/utils/streaming-ink.ts"),
+		"utf8",
+	);
+	const token = css.match(/--duration-ink:\s*(\d+)ms\s*;/);
+	assert.ok(token, "index.css declares --duration-ink in ms");
+	const rule = css.match(/\.lo-stream-ink\s*\{[^}]*\}/);
+	assert.ok(rule, "index.css has a .lo-stream-ink rule");
+	assert.match(
+		rule[0],
+		/animation:\s*lo-stream-ink\s+var\(--duration-ink\)/,
+		"the rule uses the token, not a literal",
+	);
+	const horizon = ts.match(/export const INK_DURATION_MS = (\d+);/);
+	assert.ok(horizon, "streaming-ink.ts exports a literal INK_DURATION_MS");
+	assert.equal(
+		Number(horizon[1]),
+		Number(token[1]),
+		"the compaction horizon must equal the CSS fade duration",
+	);
 });
 
 test("the tab hiding mid-backlog releases everything; unmount leaves nothing running", async () => {

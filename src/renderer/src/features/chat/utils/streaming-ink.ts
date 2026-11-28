@@ -11,7 +11,8 @@ export type InkBatch = {
 	static?: true;
 };
 
-// The `.lo-stream-ink` animation duration (styles/index.css, 280ms). CSS still
+// The `.lo-stream-ink` animation duration (`--duration-ink`, styles/index.css,
+// 280ms; scripts/streaming-paced-reveal.test.mjs fails if they differ). CSS still
 // owns playback and Reduce Motion; this horizon only compacts old DOM on a
 // later append, never schedules a render at the end of an animation. Keep it
 // equal to the CSS: shorter and a span still fading is merged into its

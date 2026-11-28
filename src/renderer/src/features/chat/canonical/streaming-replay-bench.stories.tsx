@@ -621,12 +621,13 @@ function Bench({ mode: initial }: { mode: Mode }) {
 									ramps.map((r) => r.partialFrames),
 									0.5,
 								),
-								// Share of tracked spans whose fade was visible for >= 6 frames
-								// (~50 ms at 120 Hz): the "did the reader see a fade" number.
-								shareWithVisibleRamp: r2(
-									ramps.filter((r) => r.partialFrames >= 6).length /
-										Math.max(1, ramps.length),
-								),
+								// There used to be a `shareWithVisibleRamp` (spans with >= 6
+								// partial frames) here. It did not move between the base and
+								// the paced build (0.53 vs 0.53): the spans that never ramp are
+								// mostly settled text that compaction re-created at opacity 1,
+								// so the share measures re-parenting, not whether a fade is
+								// visible. `first opacity` and `medianPartialFrames` are the
+								// fade evidence; do not reintroduce the share as proof.
 								minPartialFrames: Math.min(
 									...ramps.map((r) => r.partialFrames),
 								),

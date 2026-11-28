@@ -18,9 +18,21 @@ import { useEffect, useState } from "react";
  *
  * THE RULES (each one has a test in `scripts/streaming-paced-reveal.test.mjs`):
  *  1. NO ADDED FIRST-TEXT LATENCY. A delta that arrives while the reveal is
- *     caught up is painted now, up to `LEAD_CHARS`; only the part of a burst
- *     beyond that is paced. Small deltas - the normal token stream - are never
- *     held, and the very first text of a row is never held at all.
+ *     caught up is painted now, up to `LEAD_CHARS` (+ `WORD_LOOKAHEAD` to reach
+ *     a word end); only the part of a burst beyond that is paced. Small deltas -
+ *     the normal token stream - are not held while the reveal is caught up, and
+ *     a row's first text is held only if it is itself a burst (more than
+ *     `LEAD_CHARS + WORD_LOOKAHEAD` = 72 chars at once): its first ~50-72 chars
+ *     paint in the arrival commit and the rest follows in well under a second.
+ *     "Not held" is a statement about a caught-up reveal. A stream that sustains
+ *     more than ~1,000 cps after a burst keeps a backlog of about `DRAIN_TAU_MS`
+ *     of text (~120 ms measured in review), and every small delta then waits for
+ *     the next timer tick until the stream pauses or settles; that lag is
+ *     bounded and the settle flushes it.
+ *     A row that MOUNTS with text already received (switching back to a live
+ *     session, a late mount) is not an arrival and is never paced: it paints
+ *     whole, the same "a mounted row paints static" rule `StreamingMarkdown`
+ *     documents for `revealOnMount`. Only text that arrives after mount paces.
  *  2. BOUNDED LAG. The backlog drains exponentially (`DRAIN_TAU_MS`) with a
  *     floor of `MIN_CPS`, so a 350-char burst is on screen in ~0.25 s and no
  *     backlog can outlive the stream by more than a fraction of a second. The
@@ -154,12 +166,27 @@ function motionOff(): boolean {
  * The prefix of `target` to render. `active` is "this row is a live stream
  * that animates"; inactive returns `target` itself, unchanged.
  */
-export function usePacedText(target: string, active: boolean): string {
+export function usePacedText(
+	target: string,
+	active: boolean,
+	/**
+	 * Whether this mount is a genuine arrival (the row's first delta, `enter` in
+	 * the transcript). Only then is text present at mount paced; any other mount
+	 * already HAS its text on screen elsewhere (a hydrated live session, a pane
+	 * remount), so hiding it to re-grow it would retract text the reader had and
+	 * shift the row's height under the scroll anchor. Default false: the safe
+	 * answer is to show everything.
+	 */
+	paceOnMount = false,
+): string {
 	const [state, setState] = useState<Pace>(() => {
 		const t = now();
 		return {
 			target,
-			shown: active && !motionOff() ? admit(target, 0, true) : target.length,
+			shown:
+				active && paceOnMount && !motionOff()
+					? admit(target, 0, true)
+					: target.length,
 			at: t,
 		};
 	});
@@ -173,6 +200,14 @@ export function usePacedText(target: string, active: boolean): string {
 		if (!active || !extends_ || motionOff()) shown = target.length;
 		else shown = admit(target, state.shown, state.shown >= state.target.length);
 		current = { target, shown, at: shown !== state.shown ? t : state.at };
+		setState(current);
+	} else if (!active && state.shown < state.target.length) {
+		// A row that stops being active (`paneGap` / `awaitingHydration` flip,
+		// truncation) paints the whole target while inactive, but the stored
+		// `shown` would stay stale. Re-activating with the same target would then
+		// slice back to it - a visible retraction (860 -> 56 chars measured). Snap
+		// the stored state with what was painted so reactivation never shrinks it.
+		current = { ...state, shown: state.target.length };
 		setState(current);
 	}
 	const pending = active && current.shown < target.length;

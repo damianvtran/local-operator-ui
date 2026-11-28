@@ -28,7 +28,8 @@
  * animation is transient, `to` is 1, and the final layout is the first frame's
  * (opacity only, no transform, no geometry). Reduce Motion is the global cap
  * below (`animation-duration: 0.01ms`), plus `paced-text.ts` snaps entirely.
- * `INK_DURATION_MS` (streaming-ink.ts) is this duration: keep them equal. The
+ * `INK_DURATION_MS` (streaming-ink.ts) is `--duration-ink`: keep them equal
+ * (a test enforces it). The
  * passive row arrival keeps the shared `--duration-fast` and its own floor. */
 @keyframes lo-stream-ink {
 	from {
@@ -40,7 +41,7 @@
 }
 .lo-stream-ink {
 	--lo-stream-ink-from: 0.25;
-	animation: lo-stream-ink 280ms var(--ease-out-quart);
+	animation: lo-stream-ink var(--duration-ink) var(--ease-out-quart);
 }
 .lo-transcript-arrival {
 	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart);
@@ -1771,6 +1772,12 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	--duration-fast: 120ms;
 	--duration-base: 180ms;
 	--duration-slow: 240ms;
+	/* The streamed-ink fade (`.lo-stream-ink`). Longer than every other token on
+	 * purpose: a fade has to travel for ~280ms to read as a fade. Plain `--`
+	 * name only (no `--transition-duration-ink`): nothing needs a Tailwind
+	 * utility. `INK_DURATION_MS` (utils/streaming-ink.ts) must equal it;
+	 * `scripts/streaming-paced-reveal.test.mjs` fails if they drift. */
+	--duration-ink: 280ms;
 
 	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
