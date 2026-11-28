@@ -26,7 +26,7 @@
  * the 0.8 floor protected (4.5:1 on the 59 generated theme ink/surface pairs)
  * are a property of SETTLED text, and settled ink is always opacity 1 - the
  * animation is transient, `to` is 1, and the final layout is the first frame's
- * (opacity only, no transform, no geometry). Reduce Motion is the global cap
+ * (opacity only: nothing moves and no geometry changes). Reduce Motion is the global cap
  * below (`animation-duration: 0.01ms`), plus `paced-text.ts` snaps entirely.
  * `INK_DURATION_MS` (streaming-ink.ts) is `--duration-ink`: keep them equal
  * (a test enforces it). The
