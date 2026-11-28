@@ -268,6 +268,7 @@ import {
 	OlderHistorySlotReserve,
 } from "./older-history-slot";
 import type { OpenFrameFacts } from "./open-frame";
+import { usePacedText } from "./paced-text";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
 import {
 	type ProviderErrorAction,
@@ -2140,6 +2141,21 @@ const AssistantRow = memo(function AssistantRow({
 			node: <InlineUiHost value={value} />,
 		}));
 	}, [record.inlineUi, record.text, bodyContent.length]);
+	/*
+	 * PACED REVEAL (`paced-text.ts`, which owns the why). The streaming renderer is
+	 * handed a growing PREFIX of `bodyContent`, so a burst of text reaches the
+	 * screen as a short run of fading, word-aligned batches instead of one block.
+	 * Active only for the live, animating, whole-text row; everything else (a
+	 * joined/truncated stream, an inserts row, the settled row) gets `bodyContent`
+	 * itself, so the settle is the authoritative full text in the same commit.
+	 */
+	const pacedBody = usePacedText(
+		bodyContent,
+		record.streaming && !inserts?.length && animateStream && !record.truncated,
+		// Only a genuine arrival paces the text it mounts with; a row mounted onto
+		// text the reader already has (revisited live session) paints it whole.
+		revealOnMount,
+	);
 	// A tool-only assistant message has nothing to say; its tool rows carry the
 	// turn. `buildRows` already drops it before a wrapper is minted — see
 	// `paintsSomething` for why the record still exists at all — and this guard
@@ -2273,7 +2289,7 @@ const AssistantRow = memo(function AssistantRow({
 				 */}
 				{record.streaming && !inserts?.length ? (
 					<StreamingMarkdown
-						content={bodyContent}
+						content={pacedBody}
 						// A joined stream or a receipt gap cannot certify that its text
 						// is a new suffix. It and the authoritative settle both paint now.
 						animateInk={animateStream && !record.truncated}

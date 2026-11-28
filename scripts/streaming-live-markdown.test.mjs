@@ -526,7 +526,9 @@ test("compaction keeps a local selected batch and its boundary, not unrelated wr
 					assert.equal(container.querySelectorAll(".lo-stream-ink").length, 6);
 					dispatch(outside, "pointerup");
 				}
-				tick += 150;
+				// Each batch lands one full ink animation (INK_DURATION_MS = 280) after
+				// the last, so the previous batch is expired and compactable.
+				tick += 300;
 				source += ` batch${i}`;
 				await paint(source, props);
 				if (where === "drag" && i < 5) continue;

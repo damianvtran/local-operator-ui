@@ -11,10 +11,13 @@ export type InkBatch = {
 	static?: true;
 };
 
-// The shared --duration-fast motion token (styles/index.css). CSS still owns
-// playback and Reduce Motion; this horizon only compacts old DOM on a later
-// append, never schedules a render at the end of an animation.
-export const INK_DURATION_MS = 120;
+// The `.lo-stream-ink` animation duration (`--duration-ink`, styles/index.css,
+// 280ms; scripts/streaming-paced-reveal.test.mjs fails if they differ). CSS still
+// owns playback and Reduce Motion; this horizon only compacts old DOM on a
+// later append, never schedules a render at the end of an animation. Keep it
+// equal to the CSS: shorter and a span still fading is merged into its
+// neighbour (the fade is cut), longer only keeps a few extra spans alive.
+export const INK_DURATION_MS = 280;
 
 const WORD_GAP = /[ \t\n\r]/;
 const GRAPHEME_TAIL = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]/u;
