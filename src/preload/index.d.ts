@@ -32,6 +32,7 @@ import type {
 	ProbedFile,
 	ReadFileBytesResponse,
 } from "../shared/desktop-contract";
+import type { HeifPreviewSize } from "../shared/heif-preview";
 import type {
 	MiniViewDialogPayload,
 	MiniViewDismissReason,
@@ -616,6 +617,11 @@ declare global {
 			 */
 			readFileBytes: (
 				filePath: string,
+				maxBytes?: number,
+			) => Promise<ReadFileBytesResponse>;
+			readHeifPreview: (
+				filePath: string,
+				size: HeifPreviewSize,
 				maxBytes?: number,
 			) => Promise<ReadFileBytesResponse>;
 			/** Parse status of this app window's already mounted native PDF guest. */

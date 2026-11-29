@@ -52,6 +52,7 @@ import {
 } from "../shared/desktop-contract";
 import type { DesktopFeedState } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
+import { isHeifPath } from "../shared/heif-preview";
 import {
 	MINI_VIEW_DIALOG,
 	MINI_VIEW_REGISTRATION,
@@ -160,6 +161,7 @@ import {
 	probeFiles,
 	resolveUserPath as resolveUserPathWith,
 } from "./directory-listing";
+import { readHeifPreview } from "./heif-preview";
 import { type MiniViewRegistrar, createRegistrar } from "./hotkey-registration";
 import { runLaunchProbeIfRequested } from "./launch-probe";
 import { isProcessAlive, startLauncherWatch } from "./launcher-watch";
@@ -5085,6 +5087,7 @@ app
 				event,
 				filePath: string,
 				maxBytes: number = MAX_FILE_READ_BYTES,
+				preview?: unknown,
 			): Promise<ReadFileBytesResponse> => {
 				if (!isAdmittedSender(event, trustedLocalFileSenders())) {
 					// Answered, not thrown: every caller of this channel is a
@@ -5103,6 +5106,15 @@ app
 						: MAX_FILE_READ_BYTES;
 				try {
 					const resolved = resolveUserPath(filePath);
+					// Same sender and input cap as raw reads; only explicitly opted-in
+					// HEIF previews ask the OS for a display derivative.
+					if (
+						process.platform === "darwin" &&
+						(preview === "thumbnail" || preview === "viewer") &&
+						isHeifPath(resolved)
+					) {
+						return await readHeifPreview(resolved, preview, cap);
+					}
 					const stat = statSync(resolved, { throwIfNoEntry: false });
 					if (!stat) {
 						return {

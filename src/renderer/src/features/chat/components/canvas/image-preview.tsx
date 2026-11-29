@@ -173,6 +173,7 @@ const PathImagePreview: FC<{ document: CanvasDocument }> = ({ document }) => {
 	const state = useFileBlobUrl(document.path, {
 		remoteDevice: document.remote?.deviceName,
 		mtimeMs: document.lastAgentModified,
+		heifPreview: "viewer",
 		mimeType: mimeTypeForPath(document.path),
 		sizeBytes: document.sizeBytes,
 	});

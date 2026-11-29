@@ -1625,6 +1625,72 @@ const noPathAction = (offer, where) => {
 	);
 };
 
+test("Sent HEIF previews read only an allowed existing local origin", async (t) => {
+	const path = "/Users/x/Photo.HEIC";
+	const reads = [];
+	const previousRaw = window.api.readFileBytes;
+	const previousPreview = window.api.readHeifPreview;
+	t.after(() => {
+		window.api.readFileBytes = previousRaw;
+		window.api.readHeifPreview = previousPreview;
+	});
+	window.api.readFileBytes = async () => assert.fail("must use display read");
+	window.api.readHeifPreview = async (...args) => {
+		reads.push(args.slice(0, 2));
+		return {
+			success: true,
+			data: new Uint8Array([137, 80, 78, 71]),
+			previewMimeType: "image/png",
+		};
+	};
+	const photo = (props) =>
+		h(api.SentFileCard, {
+			document: {
+				id: "photo",
+				filename: "Photo.HEIC",
+				path,
+				mimeType: "image/heic",
+				bytes: 2048,
+			},
+			existence: true,
+			...props,
+		});
+	for (const denied of [
+		{ withheld: true },
+		{ refused: true },
+		{ remote: true },
+		{ placementKnown: false },
+		{ existence: false },
+	]) {
+		const { container, unmount } = await mount(photo(denied));
+		assert.equal(container.querySelector("[data-sent-heif-thumbnail]"), null);
+		await unmount();
+	}
+	assert.deepEqual(reads, []);
+	const { container, unmount } = await mount(photo({}));
+	assert.deepEqual(reads, [[path, "thumbnail"]]);
+	const button = container.querySelector("[data-sent-heif-thumbnail] button");
+	assert.equal(
+		button.hidden,
+		true,
+		"not interactive until the picture decodes",
+	);
+	await act(async () =>
+		button.querySelector("img").dispatchEvent(new Event("load")),
+	);
+	assert.equal(button.hidden, false);
+	await act(async () =>
+		button.querySelector("img").dispatchEvent(new Event("error")),
+	);
+	assert.equal(
+		button.hidden,
+		true,
+		"the glyph and original-file menu survive a failed decode",
+	);
+	assert.ok(container.querySelector('[aria-haspopup="menu"]'));
+	await unmount();
+});
+
 test("Q3: while the inventory is loading or failed, the transcript offers no path action", async () => {
 	for (const listing of ["loading", "error"]) {
 		const offer = await transcriptOffer({ listing });

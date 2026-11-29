@@ -25,14 +25,17 @@ import {
 	AttachmentKindIcon,
 	attachmentMetaLine,
 } from "@features/chat/components/attachment-file-card";
+import { useFileBlobUrl } from "@shared/hooks/use-file-blob-url";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Check, Copy } from "lucide-react";
 import type { FC } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useCanvasPane } from "../utils/canvas-pane";
-import { FileActionsMenu } from "./supplement-file-actions";
+import { isHeifPath } from "../../../../../shared/heif-preview";
+import { type CanvasPane, useCanvasPane } from "../utils/canvas-pane";
+import { mimeTypeForPath } from "../utils/file-kind";
+import { FileActionsMenu, useFileTargets } from "./supplement-file-actions";
 import { materialiseUserAttachment } from "./use-user-attachments";
 
 /**
@@ -128,6 +131,53 @@ function useFileExistence(path: string | null, probe: boolean): boolean | null {
 		};
 	}, [path, probe]);
 	return exists;
+}
+
+/** Mounted only after the existing local-path and refusal gates both pass. */
+function SentHeifThumbnail({
+	path,
+	name,
+	pane,
+	glyph,
+}: {
+	path: string;
+	name: string;
+	pane: CanvasPane | null;
+	glyph: React.ReactNode;
+}) {
+	const state = useFileBlobUrl(path, {
+		mimeType: mimeTypeForPath(path),
+		heifPreview: "thumbnail",
+	});
+	const { press } = useFileTargets(path, undefined, pane);
+	const [decoded, setDecoded] = useState<string | null>(null);
+	const url = state.status === "ready" ? state.url : null;
+	const ready = url !== null && url === decoded;
+	return (
+		<span
+			className="relative flex h-11 w-16 shrink-0 items-start"
+			data-sent-heif-thumbnail=""
+		>
+			{!ready && glyph}
+			{url !== null && (
+				<button
+					type="button"
+					aria-label={t("ui.chat.attachments.open_named", { name })}
+					onClick={press}
+					hidden={!ready}
+					className="absolute inset-0 rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1"
+				>
+					<img
+						src={url}
+						alt=""
+						onLoad={() => setDecoded(url)}
+						onError={() => setDecoded(null)}
+						className="size-full rounded-sm bg-sunken object-contain"
+					/>
+				</button>
+			)}
+		</span>
+	);
 }
 
 export const SentFileCard: FC<{
@@ -319,6 +369,13 @@ export const SentFileCard: FC<{
 	 * space (see `withheld` and `refused`), so no verdict moves the card.
 	 */
 	const gated = refused || withheld;
+	const glyph = (
+		<AttachmentKindIcon
+			name={filename}
+			mimeType={document.mimeType}
+			className={cn("mt-0.5 size-4.5 shrink-0 text-ink-muted")}
+		/>
+	);
 	return (
 		<div
 			className={cn(
@@ -345,11 +402,20 @@ export const SentFileCard: FC<{
 					/>
 				</div>
 			)}
-			<AttachmentKindIcon
-				name={filename}
-				mimeType={document.mimeType}
-				className={cn("mt-0.5 size-4.5 shrink-0 text-ink-muted")}
-			/>
+			{showActions &&
+			exists === true &&
+			document.path &&
+			isHeifPath(document.path) ? (
+				<SentHeifThumbnail
+					key={document.path}
+					path={document.path}
+					name={filename}
+					pane={pane}
+					glyph={glyph}
+				/>
+			) : (
+				glyph
+			)}
 			<div className={cn("flex min-w-0 flex-col gap-0.5")}>
 				<span className={cn("break-all text-body-sm text-ink")}>
 					{filename}

@@ -130,8 +130,8 @@ const SupplementImageTile = memo(function SupplementImageTile({
 
 	/*
 	 * The document the shared pipeline reads. Never an artifact (a supplement
-	 * file is a path the turn wrote), so `finderOriginal` takes the
-	 * `readFileBytes` leg — `path` is the RESOLVED path or the read is disabled
+	 * file is a path the turn wrote), so the thumbnail takes the local leg.
+	 * `path` is the RESOLVED path or the read is disabled
 	 * below. `lastAgentModified` carries the record's mtime (seconds → ms) so
 	 * the pipeline's cache key moves when the bytes do.
 	 */
