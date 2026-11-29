@@ -740,6 +740,10 @@ export type CanonicalTranscriptProps = {
 	 * boolean keeps the old behaviour.
 	 */
 	onLoadOlderOutcome?: () => Promise<LoadOlderOutcome>;
+	/** Selected session; unlike the streamed id, it can name a view before its first page. */
+	pagingSessionId?: string | null;
+	/** New chats that have never shown history need no automatic opening fill. */
+	pagingNewSession?: boolean;
 	/** The session hook's single statement that the last ask failed. */
 	olderFailed?: boolean;
 	/**
@@ -4525,6 +4529,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	loadingOlder,
 	onLoadOlder,
 	onLoadOlderOutcome,
+	pagingSessionId,
+	pagingNewSession = false,
 	olderFailed,
 	onRetryHydration,
 	olderTransportDown,
@@ -5896,10 +5902,25 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		[],
 	);
 
-	// The session identity the paging state belongs to. `hasMore` is folded in
-	// because `/clear` replaces the transcript without changing the session, and
-	// a latch held against rows that are gone would refuse the first gesture in
-	// the transcript that replaced them.
+	const showOlderHistory =
+		transcript.records.length > 0 && !stale && !missing && !holdFiltering;
+	const transportDown = olderTransportDown ?? status !== "live";
+	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
+	// pager to the selected pane, and let only its own authoritative rows start
+	// the opening fill. A restored reading position wins over that fill.
+	const pageMatchesSelection =
+		pagingSessionId === undefined ||
+		(pagingSessionId !== null && sessionId === pagingSessionId);
+	const openingPresentation =
+		pagingNewSession || restoredScroll?.pinned === false
+			? "skip"
+			: pageMatchesSelection &&
+					showOlderHistory &&
+					!transportDown &&
+					!awaitingHydration &&
+					!holdPlaceholder
+				? "ready"
+				: "pending";
 	const {
 		slotState,
 		requestOlder,
@@ -5909,7 +5930,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
-		sessionKey: sessionId,
+		sessionKey: pagingSessionId === undefined ? conversation : pagingSessionId,
+		viewEpoch: transcript.viewEpoch,
+		openingPresentation,
 		hiddenRows: hidden,
 		hasMore: Boolean(transcript.hasMore),
 		/*
@@ -8237,15 +8260,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					data-lo-dom-window-reason={domWindow.reason}
 					data-lo-dom-pinned={domWindow.pinned}
 					aria-label={chatRegionLabel("transcript")}
-					// Only the `windowed` branch renders that id, so the description has to
-					// track the branch rather than the looser "history exists" condition it
-					// was derived from: `hasMore` with no hidden rows yields `idle`, whose
-					// button carries its own label, and pointing at an absent element makes
-					// the scroller's accessible description resolve to nothing at all — a
-					// worse outcome than omitting it, and invisible unless someone reads the
-					// tree while the slot happens to be idle.
+					// Only the transport-down statement is a hint; the live button has
+					// its own accessible name and needs no duplicate announcement.
 					aria-describedby={
-						slotState === "windowed" ? OLDER_HISTORY_HINT_ID : undefined
+						showOlderHistory && transportDown && slotState === "windowed"
+							? OLDER_HISTORY_HINT_ID
+							: undefined
 					}
 					/*
 					 * The focus guard's two inputs (see `focusedRecordId` above): React's
@@ -8419,35 +8439,22 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							stale &&
 							!missing &&
 							!holdFiltering && <OlderHistorySlotReserve />}
-						{transcript.records.length > 0 &&
-							!stale &&
-							!missing &&
-							!holdFiltering && (
-								<OlderHistorySlot
+						{showOlderHistory && (
+							<OlderHistorySlot
 									state={slotState}
 									/* For a peer's conversation whose history is not yet proven,
 									 * the slot's pending row IS the sync (the `unproven` arm's
 									 * retry, or the warm re-arm's walk), so it says so; once a
 									 * page has proven the history, an earlier page is an ordinary
 									 * older-page load. */
-									loadingVariant={
-										remote && !hydrationProven ? "remote" : "older"
-									}
-									// A retry cannot succeed while the transport is down, and the
-									// transcript's own notice below already explains why. The slot
-									// drops its gesture hint rather than stacking a second claim on
-									// top of that one. `olderTransportDown` is the same assertion
-									// for a caller whose rows did NOT come from this session's
-									// stream (the child reader's page): it is the caller's own
-									// status, so a pane with no stream of its own is not read as a
-									// live one by default.
-									transportDown={olderTransportDown ?? status !== "live"}
+									loadingVariant={remote && !hydrationProven ? "remote" : "older"}
+										transportDown={transportDown}
 									onLoadOlder={requestOlder}
 									/* The `unproven` arm's control: the same read the cold
-									 * open fires, re-asked by the reader's own hand. */
+									* open fires, re-asked by the reader's own hand. */
 									onRetryHydration={onRetryHydration}
-								/>
-							)}
+									/>
+									)}
 
 						{/*
 						 * THE STALE INDICATOR IS NOT PAINTED IN HERE EITHER (design round 2, D10):

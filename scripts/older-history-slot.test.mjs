@@ -17,8 +17,8 @@ const queryClient = new QueryClient({
 });
 
 /*
- * THE TRANSCRIPT'S TOP SLOT: the sentence it states, and the one action it
- * withholds (design round 1, D1 and D2 of the loader-continuity remediation).
+ * THE TRANSCRIPT'S TOP SLOT: the action it offers and what it can say while
+ * the transport is down (loader continuity and readable conversation opening).
  *
  * WHY THIS FILE EXISTS. Both claims are about what is ON SCREEN, and neither
  * had an executable check anywhere. The windowed sentence was photographed into
@@ -31,13 +31,9 @@ const queryClient = new QueryClient({
  * (D2). The markup is what these assertions read, so a reworded sentence or a
  * dropped prop fails here rather than in the next frame set.
  *
- * D1: the windowed row states NO COUNT AND NO UNIT. It counted transcript ROWS
- * and called them "messages"; a run of ≥3 actions folds into one render line,
- * so most counted rows never paint as themselves (measured on this branch: the
- * row read `14 earlier messages above — scroll up to load` with six rows on
- * screen and the bar beneath it reading `225 actions`). The assertion below is
- * a DIGIT check rather than a sentence check on purpose: the copy is allowed to
- * move, the unit mismatch is not.
+ * The live windowed row now offers the same action as idle. Condensed rows
+ * can leave the viewport unable to scroll, so a gesture cannot be the only
+ * route out. It still states no count: transcript rows are not messages.
  *
  * D2: the slot drops its `Try again` while the transport is down, because a
  * retry that cannot work must not be painted beside the transcript's own
@@ -113,20 +109,9 @@ const textOf = (html) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
  * assertion readable. Each one is a CLAIM, so two states sharing a pattern is
  * the difference between "the count is gone" and "the count moved".
  */
-/** The windowed sentence, which D1 rewrote. */
-const WINDOWED_FULL = /Earlier history above — scroll up to load/;
-/** Its narrow-column spelling, which D1 did not have to move. */
-const WINDOWED_SHORT = /Scroll up for earlier/;
-/** The statement on its own: what the transport-down arm keeps. */
+const LOAD_EARLIER_CONTROL = /<button\b[^>]*>Load earlier messages<\/button>/;
 const WINDOWED_STATEMENT = /Earlier history above/;
-/** The clause it drops, because a fetch cannot follow the local widen. */
-const SCROLL_TO_LOAD = /scroll up to load/;
-/** A count, in any unit — the shape D1 removed. */
-const ANY_DIGIT = /\d/;
-/** The unit the removed count was labelled with. */
-const THE_MESSAGE_NOUN = /message/i;
-/** The full sentence reachable where truncation would eat it. */
-const WINDOWED_TITLE = /title="Earlier history above — scroll up to load"/;
+const WINDOWED_TITLE = /title="Earlier history above"/;
 /** The recoverable fault, and the action that must sit beside it. */
 const FAILED_RECOVERABLE = /Could not load earlier messages/;
 const RETRY_CONTROL = />Try again</;
@@ -213,39 +198,17 @@ const transcriptRender = ({ status = "live", ...overrides } = {}) =>
 		),
 	);
 
-test("the windowed row names the history and the gesture, and states no count", () => {
+test("the live windowed row offers the same real history button as idle", () => {
 	const html = slot({ state: "windowed" });
-	const text = textOf(html);
-	// The sentence, in both spellings: the full one and the narrow-column one.
-	assert.match(text, WINDOWED_FULL);
-	assert.match(text, WINDOWED_SHORT);
-	// D1: no number, and no unit for one. The row counted ROWS as "messages".
-	assert.equal(
-		ANY_DIGIT.test(text),
-		false,
-		`the windowed row states a count: ${JSON.stringify(text)}`,
-	);
-	assert.equal(
-		THE_MESSAGE_NOUN.test(text),
-		false,
-		`the windowed row names a unit the count never measured: ${JSON.stringify(text)}`,
-	);
-	// And the full sentence stays reachable where truncation would eat it.
-	assert.match(
-		html,
-		WINDOWED_TITLE,
-		"the truncated spelling loses the gesture without a title to recover it",
-	);
+	assert.match(html, LOAD_EARLIER_CONTROL);
+	assert.equal(html, slot({ state: "idle" }), "same fixed slot and action");
 });
 
-test("the windowed row drops the gesture, not the statement, while the transport is down", () => {
-	const text = textOf(slot({ state: "windowed", transportDown: true }));
-	assert.match(text, WINDOWED_STATEMENT);
-	assert.equal(
-		SCROLL_TO_LOAD.test(text),
-		false,
-		"a fetch cannot follow the local widen while the transport is down",
-	);
+test("the windowed row keeps the statement and offers no action while reconnecting", () => {
+	const html = slot({ state: "windowed", transportDown: true });
+	assert.match(textOf(html), WINDOWED_STATEMENT);
+	assert.match(html, WINDOWED_TITLE, "full text survives truncation");
+	assert.equal(html.includes("<button"), false);
 });
 
 test("a failed page ask keeps the fault and the action, when the transport is up", () => {

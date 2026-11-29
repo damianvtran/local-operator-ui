@@ -83,9 +83,8 @@
  *    demand has been spent at the hard top only a DELIBERATE act re-arms it —
  *    clicking the affordance, or a keystroke that means "start of
  *    conversation". This is the clause that stops a resting finger from
- *    walking the whole conversation into memory. (The affordance is a control
- *    only while the slot is `idle` or `failed`; while it is `windowed` the row
- *    is a statement and the keystroke — Home — is the deliberate route.)
+ *    walking the whole conversation into memory. The load affordance also works
+ *    for already-fetched rows held back by the render window.
  * 5. LOCAL GROWTH BEFORE NETWORK GROWTH. Rows already fetched but not mounted
  *    (the render window) are free to reveal; a durable page is a round trip.
  *    Revealing both for one gesture would show the reader two reveals stacked,
@@ -319,7 +318,7 @@ export type PagingState = {
 	 * clicked "Load earlier messages" is not making a prediction about where
 	 * they are, they are stating what they want.
 	 */
-	deliberate: boolean;
+	deliberate: boolean | "history-control";
 	/** One follow-up demand held while a reveal is in flight. */
 	retained: boolean;
 	/** A reveal is in flight; nothing else may be spent. */
@@ -470,7 +469,7 @@ export type PagingInput = {
 	 */
 	continuous: boolean;
 	/** An explicit ask: the affordance, or a start-of-conversation keystroke. */
-	deliberate: boolean;
+	deliberate: PagingState["deliberate"];
 	/** Whether the content was already against its top edge when this arrived. */
 	atHardTop: boolean;
 	/**
@@ -643,6 +642,8 @@ export const noteInput = (
 			? input.travelledPx >= TRAVEL_MIN_PX
 			: state.actTravelled || input.travelledPx >= TRAVEL_MIN_PX,
 		continuation: false,
+		// Only the press (not a subsequent ordinary input) gets the tail exception.
+		deliberate: Boolean(state.deliberate),
 		turnedAround: false,
 		chainFetch: 0,
 		chainInvisible: 0,
@@ -657,7 +658,7 @@ export const noteInput = (
 			...base,
 			clampLatched: false,
 			failures: 0,
-			deliberate: true,
+			deliberate: input.deliberate,
 			// An explicit ask is its own act: whatever the previous gesture spent
 			// says nothing about the click the reader just made.
 			actFetchSpent: false,
@@ -1005,7 +1006,14 @@ export const decide = (
 	// and the demand is spent as before, and a reader who leaves the tail gives a
 	// fresh gesture that arms a fresh demand — the retained one was never what
 	// delivered their page.
-	if (geo.followingTail && geo.scrollable) {
+	// A short scroll range can put the visible history control within the
+	// tail tolerance too. Only a press of that control bypasses the tail guard
+	// near the older edge; scroll gestures and the scroller's keys keep it.
+	const pressedNearTop =
+		state.armed &&
+		state.deliberate === "history-control" &&
+		geo.distanceFromTopPx <= TAIL_EPS_PX;
+	if (geo.followingTail && geo.scrollable && !pressedNearTop) {
 		return state.armed
 			? { action: "none", state: { ...state, armed: false } }
 			: { action: "none", state };
