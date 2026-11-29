@@ -58,7 +58,7 @@ export function DesktopNavigationControls({
 	// not have focus thrown into the route that just mounted underneath them.
 	// These tips sit over shell/Browser chrome, above the native browser body.
 	return (
-		<div data-desktop-navigation="" data-titlebar-no-drag="">
+		<div data-desktop-navigation="">
 			<Tooltip
 				content={
 					routeOwnsSidebar ? (

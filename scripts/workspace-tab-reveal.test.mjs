@@ -277,6 +277,51 @@ function expectVisible(lane, row) {
 	);
 }
 
+test("only the lane that currently overflows owns a whole native no-drag rectangle", (t) => {
+	const { host } = fixture(t, [
+		tab("p1", true),
+		tab("p2", true),
+		tab("r1"),
+		tab("r2"),
+	]);
+	const pinBounds = [
+		[0, 42],
+		[46, 90],
+	];
+	const regularBounds = [
+		[0, 62],
+		[66, 140],
+	];
+	const pinned = laneLayout(host, "pinned", pinBounds);
+	const regular = laneLayout(host, "regular", regularBounds);
+	const menu = host.querySelector("[data-workspace-more]");
+	const assertRegions = (layout, overflow) => {
+		assert.equal(layout.lane.hasAttribute("data-titlebar-no-drag"), overflow);
+		for (const row of layout.rows) {
+			assert.equal(row.hasAttribute("data-titlebar-no-drag"), !overflow);
+		}
+	};
+	resize(pinned.lane, regular.lane);
+	assertRegions(pinned, false);
+	assertRegions(regular, true);
+	assert.equal(menu.textContent.trim(), "Show all tabs");
+	assert.ok(menu.hasAttribute("data-titlebar-no-drag"));
+
+	// A title-width change can reverse which lane clips without remounting either.
+	pinBounds[1][1] = 125;
+	regularBounds[1][1] = 95;
+	resize(pinned.rows[1], regular.rows[1]);
+	assertRegions(pinned, true);
+	assertRegions(regular, false);
+	assert.equal(menu.textContent.trim(), "Show all tabs");
+
+	pinBounds[1][1] = 90;
+	resize(pinned.rows[1]);
+	assertRegions(pinned, false);
+	assertRegions(regular, false);
+	assert.equal(menu.textContent.trim(), "All tabs");
+});
+
 test("route selection reveals the whole active row, not just the visible title", (t) => {
 	const { host, render } = fixture(t, [tab("previous"), tab("active")]);
 	const { lane, rows, moves } = laneLayout(host, "regular", [
