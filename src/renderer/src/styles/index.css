@@ -3253,15 +3253,11 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	);
 }
 
-/* Textareas can match :focus-visible on click or autofocus. Use the ink
- * caret in ordinary themes so getting ready to type never boxes the draft. */
-/* Keep the popover's elevated role, including its hue. The composer and
- * every portalled picker then respond to the same live palette. Tint the
- * row states from that ground instead of painting either with an accent. */
-[data-quick-picker][data-picker-placement="anchored"] {
+/* Composer companions use its shelf/writing-well construction. Portals are
+ * outside the dock: repeat the radius relationship, not its positioning or
+ * translucent underprint, so text behind the menu cannot bleed through. */
+.composer-menu-shell {
 	--picker-paper: var(--lo-elevated);
-	/* Reverse the steps on light ground rather than drawing row outlines.
-	 * Keep the keyboard step stronger so it still owns Enter beside hover. */
 	--picker-pointer: light-dark(
 		color-mix(in srgb, var(--picker-paper), black 10%),
 		color-mix(in srgb, var(--picker-paper), white 7%)
@@ -3270,63 +3266,72 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 		color-mix(in srgb, var(--picker-paper), black 16%),
 		color-mix(in srgb, var(--picker-paper), white 12%)
 	);
+	background-color: var(--lo-surface);
+	border-radius: calc(var(--radius-lg) + var(--spacing) * 1.25);
 }
 
-/*
- * THE NEUTRAL PAPER - the composer's own tone, as an opaque ground.
- *
- * Operator, 2026-11-27: on Tokyo Night the command palette read "too bright on
- * dark mode", and the Model/Effort pickers read blue above a composer that reads
- * dark grey. Both painted the raw `elevated` role, which on a cast palette is a
- * saturated plate (Tokyo Night `#2B2F49`, OKLCH C 0.047), while the composer's
- * writing well over window glass is an ink field over the desktop material and
- * measures near-neutral at the same lightness (`#302F38`, C 0.016).
- *
- * The paper is `elevated` with its chroma scaled to 40% and its OKLCH lightness
- * 0.01 lower, the hue held: every theme keeps its own cast, just at the
- * composer's strength, and the paper is never brighter than the plate it
- * replaces. It is DERIVED, not a palette role, because it is a function of one
- * role and must follow a user's composed or custom palette for free. The two
- * numbers are `NEUTRAL_PAPER_CHROMA`/`NEUTRAL_PAPER_LIGHTNESS` in
- * `src/shared/theme-engine/contract-tables.mjs`, which carries their derivation;
- * `evaluate.mjs` § 6a asserts the inks, the control edge and the selection row
- * on the computed paper for every dark palette, and `contrast-contract.mjs`
- * fails if this rule and those constants diverge - keep the spelling below.
- *
- * Dark only (`light-dark`): the report was about dark mode, and a light plate is
- * already near-neutral. Declared on the consuming elements rather than `:root`,
- * so it resolves against the nearest `data-theme` scope the way the role does.
- */
+.composer-menu-well {
+	border-radius: var(--radius-lg);
+	background-color: var(--picker-paper);
+}
+
+/* A modal sits on a scrim; an anchored picker sits on the dock. Only use
+ * neutral paper for the latter when the dock itself uses window glass. */
 [data-lo-neutral-paper],
-[data-quick-picker][data-picker-placement="anchored"] {
+html[data-glass~="pane"] .composer-menu-shell,
+html[data-glass]:has([data-glass-region="mini-ground"]) .composer-menu-shell {
 	--lo-neutral-paper: light-dark(
 		var(--lo-elevated),
 		oklch(from var(--lo-elevated) calc(l - 0.01) calc(c * 0.4) h)
 	);
-}
-
-/* The command palette wears the paper in every coverage: it is a modal over a
- * darkened scrim, so the composer behind it is not the comparison - the scrim
- * is, and a saturated plate is what read as "too bright" there. Unlayered, so
- * it outranks the shared dialog's `bg-elevated` utility without `!important`;
- * the dialog's sheen and soft edge (`.lo-dialog-surface`) are background-image
- * and inset shadow, and still compose on top. */
-[data-lo-neutral-paper] {
-	background-color: var(--lo-neutral-paper);
-}
-
-/* The anchored pickers follow the COMPOSER'S material, not a fixed tone. With
- * pane glass (and in the mini window's composer) the writing well becomes the
- * neutral field (`[data-glass-region="composer"]` below), so the pickers take
- * the neutral paper; with glass off the well is `bg-elevated` and the pickers
- * keep `elevated`, so in each mode the menu matches the control it opened from.
- * `--picker-paper` feeds the row hover/active mixes above, so the row states
- * step off the same paper the panel paints. */
-html[data-glass~="pane"] [data-quick-picker][data-picker-placement="anchored"],
-html[data-glass]:has([data-glass-region="mini-ground"])
-	[data-quick-picker][data-picker-placement="anchored"] {
 	--picker-paper: var(--lo-neutral-paper);
-	background-color: var(--picker-paper);
+}
+
+/*
+ * THE PALETTE - the command palette's shelf, field and selection step.
+ *
+ * Operator, 2026-11-29, on Tokyo Night: the palette "looked off". Measured in
+ * that frame: the wells painted the neutral paper (#2E2F36) while the 5px rim and
+ * the legend under them painted the raw, cast `surface` (#262D3A-#2B3138), so the
+ * legend read as a blue strip bolted under a grey box; the active row was the
+ * shared 12% white step (#48494F), the brightest slab on screen; and the
+ * keyboard stroke sat 4px from the row icon.
+ *
+ * - THE SHELF takes the paper's own derivation (chroma x0.4, L -0.01), applied to
+ *   `surface`: one material in two steps, the composer's shelf-and-well pairing,
+ *   instead of two hues side by side. Light palettes keep `surface`, as the
+ *   paper keeps `elevated` there.
+ * - THE ACTIVE STEP is one 8% step (the shared one is 12% white / 16% black),
+ *   and may be quieter: a palette row has no separate pointer state to outrank
+ *   (pointer movement MOVES the active row), and the stroke carries the
+ *   non-colour half. A smaller mix keeps the fill further from the ink in both
+ *   schemes (less white under light ink, less black under dark ink), so the
+ *   shared gate's ink reading at 12%/16% in `scripts/contrast-contract.mjs`
+ *   is the conservative bound for this fill too.
+ * - THE FIELD keeps the Model picker's focus edge (1px `ink-muted`): focus lives
+ *   in the query for the palette's whole life, and that edge is what says
+ *   "type here" on a dark shelf where a 3 L* ground step alone is faint.
+ * - THE CORNER stays concentric with the wells at the palette's `p-2` inset
+ *   (the shared radius assumes the composer's 5px): outer = inner + gap.
+ *
+ * Scoped by `[data-command-palette]` so the anchored pickers keep the shared
+ * rules above byte-for-byte.
+ */
+.composer-menu-shell[data-command-palette] {
+	border-radius: calc(var(--radius-lg) + var(--spacing) * 2);
+	--picker-active: light-dark(
+		color-mix(in srgb, var(--picker-paper), black 8%),
+		color-mix(in srgb, var(--picker-paper), white 8%)
+	);
+	background-color: light-dark(
+		var(--lo-surface),
+		oklch(from var(--lo-surface) calc(l - 0.01) calc(c * 0.4) h)
+	);
+}
+
+.composer-menu-shell[data-command-palette] [data-palette-field]:focus-within {
+	outline: 1px solid var(--lo-ink-muted);
+	outline-offset: -1px;
 }
 
 /* Share the finish, not the ground. The translucent panel keeps its own fill,
@@ -3362,29 +3367,34 @@ html[data-glass]:has([data-glass-region="mini-ground"])
 	background-repeat: no-repeat;
 }
 
-/* The stronger fill names the keyboard target; the existing check names the
- * current value, and the spinner names the pending operation. Keep actual
- * focus on the combobox or Effort list, not on the active descendant. */
-[data-quick-picker][data-picker-placement="anchored"]
-	[role="option"]:is([aria-selected="true"], [data-picked="true"]) {
-	background-color: var(--picker-active);
-}
-
-/* Muted Model metadata clears the paper and hover floors, but can fall below
- * 4.5:1 on the brighter active/pending fill at softer contrast presets. Lift
- * just those enabled text roles; refusal copy and the Current check stay dim. */
-[data-quick-picker][data-picker-placement="anchored"]
-	[role="option"]:is([aria-selected="true"], [data-picked="true"])
-	[class~="text-ink-muted"] {
+/* Focus stays in the search field/listbox. The short leading stroke travels
+ * with the keyboard target; it is never a second saved-choice checkmark. */
+.composer-menu-row {
+	position: relative;
+	border-radius: var(--radius-md);
 	color: var(--lo-ink);
 }
 
-[data-quick-picker="model"][data-picker-placement="anchored"] [data-lo-input] {
-	background-color: color-mix(
-		in srgb,
-		var(--picker-paper),
-		var(--lo-sunken) 55%
-	);
+.composer-menu-row[data-active="true"],
+.composer-menu-row[data-picked="true"] {
+	background-color: var(--picker-active);
+}
+
+.composer-menu-row[data-active="true"]::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 2px;
+	inset-block: 25%;
+	width: 2px;
+	border-radius: 2px;
+	background-color: currentColor;
+}
+
+/* Quiet secondary labels at rest; full ink on the brighter active step so
+ * model prices, action verbs and shortcut hints survive softer presets. */
+.composer-menu-row:is([data-active="true"], [data-picked="true"])
+	:is(.text-ink-muted, .text-ink-dim) {
+	color: var(--lo-ink);
 }
 
 [data-quick-picker="model"][data-picker-placement="anchored"]
@@ -3445,14 +3455,12 @@ html[data-glass]:has([data-glass-region="mini-ground"])
 }
 
 @media (hover: hover) {
-	[data-quick-picker][data-picker-placement="anchored"]
-		[role="option"][data-hovered="true"]:not(
+	.composer-menu-row[data-hovered="true"]:not(
 			[aria-selected="true"],
 			[aria-disabled="true"],
 			[data-picked="true"]
 		),
-	[data-quick-picker][data-picker-placement="anchored"]
-		[data-picker-hover]:enabled:hover:not(:active) {
+	.composer-menu-shell [data-picker-hover]:enabled:hover:not(:active) {
 		background-color: var(--picker-pointer);
 	}
 }
@@ -3462,10 +3470,8 @@ html[data-glass]:has([data-glass-region="mini-ground"])
 		background-image: none;
 	}
 
-	/* System colors flatten the row fills. Indicate the keyboard target
-	 * without restoring the leading tick in either color mode. */
-	[data-quick-picker][data-picker-placement="anchored"]
-		[role="option"][aria-selected="true"] {
+	/* System colors flatten fills; keep an explicit keyboard boundary. */
+	.composer-menu-row[data-active="true"] {
 		outline: 1px solid Highlight;
 		outline-offset: -1px;
 	}

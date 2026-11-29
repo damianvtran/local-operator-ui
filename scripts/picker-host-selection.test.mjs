@@ -704,7 +704,7 @@ const effortRows = [
 	{ value: "high", label: "High" },
 ];
 
-test("only an anchored quick picker uses solid paper and local row tones", () => {
+test("quick picker placements share the row, well and grouped spacing", () => {
 	for (const kind of ["model", "effort"]) {
 		const props = {
 			open: true,
@@ -724,10 +724,17 @@ test("only an anchored quick picker uses solid paper and local row tones", () =>
 				panel().querySelector("[data-test-toolbar]").parentElement;
 			const selected = () =>
 				panel().querySelector('[role="option"][aria-selected="true"]');
-			assert.ok(toolbar().classList.contains("divider-inset"));
-			assert.ok(selected().classList.contains("bg-sunken"));
-			assert.ok(selected().classList.contains("outline-control"));
-			assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
+			assert.ok(!toolbar().classList.contains("divider-inset"));
+			const assertMenuMaterial = () => {
+				assert.ok(panel().classList.contains("composer-menu-shell"));
+				assert.ok(selected().closest(".composer-menu-well"));
+				assert.ok(selected().classList.contains("composer-menu-row"));
+				assert.equal(selected().dataset.active, "true");
+				assert.ok(!selected().classList.contains("bg-sunken"));
+				assert.ok(!selected().classList.contains("outline-control"));
+				assert.ok(selected().parentElement.classList.contains("space-y-0.5"));
+			};
+			assertMenuMaterial();
 
 			const anchor = document.createElement("button");
 			// jsdom has no layout. Supply the visible chip rect that the host
@@ -742,11 +749,7 @@ test("only an anchored quick picker uses solid paper and local row tones", () =>
 			assert.ok(!panel().hasAttribute("data-glass-overlay"));
 			assert.ok(panel().classList.contains("shadow-overlay"));
 			assert.ok(!toolbar().classList.contains("divider-inset"));
-			assert.ok(!selected().classList.contains("bg-sunken"));
-			assert.ok(!selected().classList.contains("outline-control"));
-			// Spacing belongs inside a group: headings and the scrollport don't
-			// need a trailing spacer, and the fallback keeps its own rhythm.
-			assert.ok(selected().parentElement.classList.contains("space-y-0.5"));
+			assertMenuMaterial();
 		} finally {
 			view.unmount();
 		}
@@ -901,7 +904,7 @@ test("effort parks focus on Close until a ladder exists, without advertising ret
 	};
 	const view = mount({ ...props, loading: true });
 	try {
-		const close = document.querySelector("[data-picker-footer] button");
+		const close = document.querySelector("[data-picker-close]");
 		assert.equal(document.activeElement, close);
 		const list = () => document.querySelector('[role="listbox"]');
 		for (const state of [
@@ -974,7 +977,9 @@ test("a query entered with no model catalogue does not pin the recovered list", 
 		);
 		// jsdom has no layout; give the error envelope a nonzero measurement
 		// so an accidental reservation is observable after the list mounts.
-		error.parentElement.getBoundingClientRect = () => ({ height: 51.5 });
+		error.closest(".composer-menu-well").getBoundingClientRect = () => ({
+			height: 51.5,
+		});
 		await type(input, "haiku");
 		key(input, "Enter");
 		assert.deepEqual(calls, []);
@@ -984,7 +989,7 @@ test("a query entered with no model catalogue does not pin the recovered list", 
 		assert.equal(document.activeElement, input);
 		const row = announced(input);
 		assert.equal(labelOf(row), haiku.label);
-		const envelope = row.closest('[role="listbox"]').parentElement;
+		const envelope = row.closest(".composer-menu-well");
 		assert.equal(envelope.style.height, "");
 		key(input, "Enter");
 		assert.deepEqual(calls, [haiku.value]);

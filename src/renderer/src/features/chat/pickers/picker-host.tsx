@@ -312,8 +312,6 @@ type PickerRowProps = {
 	/** See `PickerHostProps.busyLabel`: the picked row's spinner name. */
 	busyLabel?: string;
 	quick?: boolean;
-	/** The composer paper uses local tones instead of the dialog's tinted roles. */
-	anchored?: boolean;
 };
 
 /*
@@ -772,7 +770,6 @@ export const PickerRow: FC<PickerRowProps> = memo(
 		isHovered,
 		isPicked,
 		quick,
-		anchored,
 		onHover,
 		onPick,
 		busyLabel = t("ui.chat.pickers.picker_host.applying_the_changea9b670"),
@@ -793,6 +790,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				// accent check beside the label, which does not depend on the attribute
 				// existing (design D11).
 				data-current={option.current || undefined}
+				data-active={quick ? isActive : undefined}
 				data-hovered={isHovered || undefined}
 				data-picked={isPicked || undefined}
 				/*
@@ -816,13 +814,8 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				 */
 				className={cn(
 					"flex items-start gap-3 rounded-sm px-2 py-1.5",
-					quick && "min-h-8 items-center",
-					!anchored && isActive && "bg-sunken",
-					// Keep the keyboard target legible even if the selected theme's tint is subtle.
-					quick &&
-						!anchored &&
-						isActive &&
-						"outline-solid outline-1 -outline-offset-1 outline-control",
+					quick && "composer-menu-row min-h-8 items-center",
+					!quick && isActive && "bg-sunken",
 					/*
 					 * A REFUSED ROW IS NOT INVITED (review round 1, U2): the hover wash is
 					 * this picker's "you may click this" signal everywhere else, and a row
@@ -832,14 +825,14 @@ export const PickerRow: FC<PickerRowProps> = memo(
 					 * half a hover mark is a defect of its own - while the cursor and the
 					 * reason stay.
 					 */
-					!anchored &&
+					!quick &&
 						isHovered &&
 						!isActive &&
 						!option.disabled &&
 						"bg-accent-wash",
 					// The structural half of both marks; see the block comment above for
 					// why the wash alone is not enough in every theme.
-					!anchored &&
+					!quick &&
 						(isPicked || (isHovered && !isActive && !option.disabled)) &&
 						"outline-solid outline-1 -outline-offset-1 outline-control",
 					option.disabled && "text-ink-disabled",
@@ -851,7 +844,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 							className={cn(
 								"truncate text-body-sm",
 								// Mark Enter's target without colouring or styling the Current check.
-								anchored && isActive && "font-medium",
+								quick && isActive && "font-medium",
 								option.disabled ? "text-ink-disabled" : "text-ink",
 							)}
 						>
@@ -926,7 +919,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 						className={cn(
 							"shrink-0 font-mono text-mono-sm",
 							// The stronger tonal fills still need readable metadata.
-							anchored && !option.disabled ? "text-ink-muted" : "text-ink-dim",
+							quick && !option.disabled ? "text-ink-muted" : "text-ink-dim",
 						)}
 					>
 						{option.meta}
@@ -1583,7 +1576,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	};
 
 	const compactFrame = cn(
-		"flex flex-col gap-0 overflow-y-auto overscroll-contain rounded-lg p-0",
+		"composer-menu-shell flex flex-col gap-0 overflow-y-auto overscroll-contain p-0",
 		quick?.kind === "effort" ? "max-w-72" : "max-w-[28rem]",
 	);
 	// A supplied empty context suppresses the line; effort still needs its
@@ -1619,6 +1612,20 @@ export const PickerHost: FC<PickerHostProps> = ({
 							"overflow-hidden rounded-lg",
 						),
 			};
+	const footerState = {
+		hasList,
+		rowCount: footerRowCount,
+		activeLabel,
+		activeConnectProvider,
+		busyText,
+		retargetedLabel: retargeted?.label ?? null,
+	};
+	// A short pending message must not pull the retry checkbox out from
+	// under the pointer. Size it to the actual resting hint at this width.
+	const pendingHintSizer =
+		isModel && busy && !blockedHint
+			? pickerFooterHint({ ...footerState, busy: false })
+			: undefined;
 	// Captures read this stable tone marker instead of guessing the outcome
 	// from localized receipt text (also the draft selection readback contract).
 	const resultOutput = result && (
@@ -1660,27 +1667,41 @@ export const PickerHost: FC<PickerHostProps> = ({
 				}
 			>
 				{isQuick ? (
-					<div className="flex shrink-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 px-3 pt-3">
-						{anchor ? (
-							<h2 id={titleId} className="font-medium text-body-sm text-ink">
-								{title}
-							</h2>
-						) : (
-							<DialogTitle className="font-medium text-body-sm">
-								{title}
-							</DialogTitle>
-						)}
-						{headerText && (
-							<p
-								className={cn(
-									"min-w-0 text-ink-dim text-meta",
-									quick.context && "truncate",
-								)}
-								title={quick.context || undefined}
-							>
-								{headerText}
-							</p>
-						)}
+					<div className="flex shrink-0 items-start gap-2 ps-3 pe-2 pt-2">
+						<div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-2 gap-y-1 pt-1">
+							{anchor ? (
+								<h2 id={titleId} className="font-medium text-body-sm text-ink">
+									{title}
+								</h2>
+							) : (
+								<DialogTitle className="font-medium text-body-sm">
+									{title}
+								</DialogTitle>
+							)}
+							{headerText && (
+								<p
+									className={cn(
+										"min-w-0 text-ink-dim text-meta",
+										quick.context && "truncate",
+									)}
+									title={quick.context || undefined}
+								>
+									{headerText}
+								</p>
+							)}
+						</div>
+						<Button
+							ref={closeButtonRef}
+							data-picker-close=""
+							data-picker-hover=""
+							variant="ghost"
+							size="icon-sm"
+							type="button"
+							aria-label={pickerPrimaryLabel({ busy, result })}
+							onClick={onClose}
+						>
+							<X aria-hidden="true" />
+						</Button>
 						{anchor ? (
 							<p id={descriptionId} className="sr-only">
 								{description ?? title}
@@ -1753,8 +1774,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 								}
 								className={cn(
 									"ps-8",
-									isQuick && "border-0 focus-visible:-outline-offset-1!",
-									isQuick && !anchor && "bg-sunken",
+									isQuick &&
+										"composer-menu-well border-0 focus-visible:-outline-offset-1!",
 								)}
 								autoComplete="off"
 								spellCheck={false}
@@ -1781,7 +1802,9 @@ export const PickerHost: FC<PickerHostProps> = ({
 						ref={isModel ? modelBodyRef : undefined}
 						style={isModel && query ? { height: modelSearchHeight } : undefined}
 						className={
-							isQuick ? "flex min-h-0 flex-col px-2 pt-2" : "px-3 pt-3"
+							isQuick
+								? "composer-menu-well mx-2 mt-2 flex min-h-0 flex-col rounded-lg p-1"
+								: "px-3 pt-3"
 						}
 					>
 						{/* The partial-listing note, ABOVE the body rather than instead of
@@ -1792,114 +1815,134 @@ export const PickerHost: FC<PickerHostProps> = ({
 								<p className="px-2 pb-2 text-body-sm text-warning">{notice}</p>
 							</Tooltip>
 						)}
-						{bodyKind === "loading" ? (
-							<div className="flex h-24 items-center justify-center">
-								<Spinner
-									size="md"
-									label={t("ui.chat.pickers.picker_host.loading")}
-								/>
-							</div>
-						) : bodyKind === "error" ? (
-							<p className="px-2 py-3 text-body-sm text-danger">{loadError}</p>
-						) : bodyKind === "empty" ? (
-							emptyAction ? (
-								/*
-								 * A block rather than a bare sentence when the state carries an action:
-								 * the paragraph keeps its own inset, and the control sits under it on
-								 * the reading column, so the two read as one message.
-								 */
-								<div className="flex flex-col items-start gap-2 px-2 py-3">
-									<p className="text-body-sm text-ink-dim">{emptyText}</p>
-									{emptyAction}
+						{/* A receipt borrows room from the scrolling rows, not the toolbar
+						 * or the search field. No receipt means no reserved blank strip. */}
+						<div
+							className={
+								isModel
+									? cn(
+											"flex min-h-0 flex-col",
+											bodyKind === "list" && "max-h-64",
+										)
+									: "contents"
+							}
+						>
+							{bodyKind === "loading" ? (
+								<div className="flex h-24 items-center justify-center">
+									<Spinner
+										size="md"
+										label={t("ui.chat.pickers.picker_host.loading")}
+									/>
 								</div>
-							) : (
-								<p className="px-2 py-3 text-body-sm text-ink-dim">
-									{emptyText}
+							) : bodyKind === "error" ? (
+								<p className="px-2 py-3 text-body-sm text-danger">
+									{loadError}
 								</p>
-							)
-						) : (
-							<div
-								ref={listRef}
-								id={listId}
-								/* biome-ignore lint/a11y/useSemanticElements: rich command rows need a listbox, not a native select. */
-								role="listbox"
-								aria-label={title}
-								// Model is steered by its combobox; the effort list itself
-								// owns keyboard navigation and the current active descendant.
-								tabIndex={isEffort ? 0 : -1}
-								aria-activedescendant={
-									isEffort && activeOption ? `${listId}-${active}` : undefined
-								}
-								onKeyDown={isEffort ? onKeyDown : undefined}
-								onFocus={
-									isEffort
-										? () => {
-												effortListFocused.current = true;
-											}
-										: undefined
-								}
-								onBlur={
-									isEffort
-										? () => {
-												effortListFocused.current = false;
-											}
-										: undefined
-								}
-								// The pointer's highlight is cleared when it leaves the list, so a
-								// hover left over from somewhere else can never read as the
-								// keyboard's selection (design D2).
-								onMouseLeave={clearHovered}
-								// Let the native scrollbar signal overflow; a mask also dims the
-								// keyboard target when it lands at the bottom of the scrollport.
-								className={cn(
-									"overflow-y-auto",
-									isQuick
-										? cn(
-												"min-h-8 overscroll-contain [overflow-anchor:none]",
-												isEffort
-													? cn(
-															"max-h-48",
-															!anchor && "focus-visible:-outline-offset-2!",
-														)
-													: "max-h-64",
-											)
-										: "max-h-[min(50vh,420px)]",
-								)}
-							>
-								{grouped.map(([group, rows]) => (
-									<div
-										key={group || "ungrouped"}
-										className={isQuick && anchor ? "space-y-0.5" : undefined}
-									>
-										{group && (
-											<p className="px-2 pt-2 pb-1 text-ink-dim text-meta">
-												{group}
-											</p>
-										)}
-										{rows.map((option) => {
-											flatIndex += 1;
-											const index = flatIndex;
-											return (
-												<PickerRow
-													key={option.value}
-													id={`${listId}-${index}`}
-													option={option}
-													index={index}
-													isActive={index === active}
-													isHovered={index === list.hovered}
-													isPicked={list.picked === option.value}
-													quick={isQuick}
-													anchored={isQuick && !!anchor}
-													onHover={setHoveredIndex}
-													onPick={pickRow}
-													busyLabel={busyLabel}
-												/>
-											);
-										})}
+							) : bodyKind === "empty" ? (
+								emptyAction ? (
+									/*
+									 * A block rather than a bare sentence when the state carries an action:
+									 * the paragraph keeps its own inset, and the control sits under it on
+									 * the reading column, so the two read as one message.
+									 */
+									<div className="flex flex-col items-start gap-2 px-2 py-3">
+										<p className="text-body-sm text-ink-dim">{emptyText}</p>
+										{emptyAction}
 									</div>
-								))}
-							</div>
-						)}
+								) : (
+									<p className="px-2 py-3 text-body-sm text-ink-dim">
+										{emptyText}
+									</p>
+								)
+							) : (
+								<div
+									ref={listRef}
+									id={listId}
+									/* biome-ignore lint/a11y/useSemanticElements: rich command rows need a listbox, not a native select. */
+									role="listbox"
+									aria-label={title}
+									// Model is steered by its combobox; the effort list itself
+									// owns keyboard navigation and the current active descendant.
+									tabIndex={isEffort ? 0 : -1}
+									aria-activedescendant={
+										isEffort && activeOption ? `${listId}-${active}` : undefined
+									}
+									onKeyDown={isEffort ? onKeyDown : undefined}
+									onFocus={
+										isEffort
+											? () => {
+													effortListFocused.current = true;
+												}
+											: undefined
+									}
+									onBlur={
+										isEffort
+											? () => {
+													effortListFocused.current = false;
+												}
+											: undefined
+									}
+									// The pointer's highlight is cleared when it leaves the list, so a
+									// hover left over from somewhere else can never read as the
+									// keyboard's selection (design D2).
+									onMouseLeave={clearHovered}
+									// Let the native scrollbar signal overflow; a mask also dims the
+									// keyboard target when it lands at the bottom of the scrollport.
+									className={cn(
+										"overflow-y-auto",
+										isQuick
+											? cn(
+													"min-h-8 overscroll-contain [overflow-anchor:none]",
+													isEffort && "max-h-48",
+													isEffort &&
+														!anchor &&
+														"focus-visible:-outline-offset-2!",
+												)
+											: "max-h-[min(50vh,420px)]",
+									)}
+								>
+									{grouped.map(([group, rows]) => (
+										<div
+											key={group || "ungrouped"}
+											className={isQuick ? "space-y-0.5" : undefined}
+										>
+											{group && (
+												<p className="px-2 pt-2 pb-1 text-ink-dim text-meta">
+													{group}
+												</p>
+											)}
+											{rows.map((option) => {
+												flatIndex += 1;
+												const index = flatIndex;
+												return (
+													<PickerRow
+														key={option.value}
+														id={`${listId}-${index}`}
+														option={option}
+														index={index}
+														isActive={index === active}
+														isHovered={index === list.hovered}
+														isPicked={list.picked === option.value}
+														quick={isQuick}
+														onHover={setHoveredIndex}
+														onPick={pickRow}
+														busyLabel={busyLabel}
+													/>
+												);
+											})}
+										</div>
+									))}
+								</div>
+							)}
+							{isModel && resultOutput && (
+								<div
+									ref={modelReceiptRef}
+									className="max-h-[3lh] shrink-0 overflow-y-auto overscroll-contain px-2 text-meta"
+								>
+									{resultOutput}
+								</div>
+							)}
+						</div>
 					</div>
 				)}
 
@@ -2006,15 +2049,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				)}
 
 				{toolbar && isQuick && (
-					<div
-						className={cn(
-							"relative mx-2 mt-2 shrink-0 px-1 pt-2",
-							// The anchored toolbar is on the same paper as the list, not a divider.
-							!anchor && "divider-inset",
-						)}
-					>
-						{toolbar}
-					</div>
+					<div className="mx-2 mt-2 shrink-0 px-1 pt-2">{toolbar}</div>
 				)}
 
 				{form && (
@@ -2037,7 +2072,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 					</form>
 				)}
 
-				{resultOutput && !isModel && (
+				{resultOutput && (!isModel || !hasList) && (
 					<div className={isQuick ? "shrink-0 px-3 pt-2" : "px-5 pt-3"}>
 						{resultOutput}
 					</div>
@@ -2046,7 +2081,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				<div
 					className={cn(
 						"flex items-center justify-between gap-3",
-						isQuick ? "shrink-0 px-3 py-1" : "px-5 py-4",
+						isQuick ? "shrink-0 items-start gap-2 px-3 py-2" : "px-5 py-4",
 					)}
 					data-picker-footer
 				>
@@ -2056,20 +2091,19 @@ export const PickerHost: FC<PickerHostProps> = ({
 					 * not disappear off the end of the narrow effort footer.
 					 */}
 					<div
-						ref={isModel ? modelReceiptRef : undefined}
 						className={cn(
 							"min-w-0 text-ink-dim text-meta",
+							pendingHintSizer &&
+								"grid before:invisible before:[grid-area:1/1] before:content-[attr(data-resting-hint)] [&>span]:[grid-area:1/1]",
+							isQuick && "flex-1 self-center",
 							isModel
-								? "h-[3lh] overflow-y-auto overscroll-contain wrap-anywhere"
+								? "max-h-[3lh] overflow-y-auto overscroll-contain wrap-anywhere"
 								: isQuick
 									? "text-balance wrap-anywhere"
 									: "truncate",
 						)}
+						data-resting-hint={pendingHintSizer}
 					>
-						{/* Model receipts share the footer's reading space so a refusal cannot
-						 * move the chip, list or any retry target. Longer/localized receipts
-						 * remain actual scrollable text rather than a clamped announcement. */}
-						{isModel && resultOutput}
 						{blockedHint ? (
 							blockedHint
 						) : busy ? (
@@ -2082,29 +2116,13 @@ export const PickerHost: FC<PickerHostProps> = ({
 							 */
 							<span className="flex items-center gap-2 text-ink-muted">
 								<Spinner size="sm" />
-								{pickerFooterHint({
-									busy,
-									hasList,
-									rowCount: footerRowCount,
-									activeLabel,
-									activeConnectProvider,
-									busyText,
-									retargetedLabel: retargeted?.label ?? null,
-								})}
+								{pickerFooterHint({ ...footerState, busy })}
 							</span>
 						) : (
-							pickerFooterHint({
-								busy,
-								hasList,
-								rowCount: footerRowCount,
-								activeLabel,
-								activeConnectProvider,
-								busyText,
-								retargetedLabel: retargeted?.label ?? null,
-							})
+							pickerFooterHint({ ...footerState, busy })
 						)}
 					</div>
-					<div className="flex items-center gap-2">
+					<div className="flex shrink-0 items-center gap-2 empty:hidden">
 						{actions}
 						{/*
 						 * `Cancel` named an action the control does not take: closing the dialog
@@ -2113,23 +2131,18 @@ export const PickerHost: FC<PickerHostProps> = ({
 						 * for-one-action row D15 filed, where the hint beside it read "Esc
 						 * closes".
 						 */}
-						<Button
-							ref={closeButtonRef}
-							data-picker-hover=""
-							variant="ghost"
-							size={isQuick ? "icon-sm" : "sm"}
-							type="button"
-							aria-label={
-								isQuick ? pickerPrimaryLabel({ busy, result }) : undefined
-							}
-							onClick={onClose}
-						>
-							{isQuick ? (
-								<X aria-hidden="true" />
-							) : (
-								pickerPrimaryLabel({ busy, result })
-							)}
-						</Button>
+						{!isQuick && (
+							<Button
+								ref={closeButtonRef}
+								data-picker-hover=""
+								variant="ghost"
+								size="sm"
+								type="button"
+								onClick={onClose}
+							>
+								{pickerPrimaryLabel({ busy, result })}
+							</Button>
+						)}
 						{onSubmit && (
 							<Button
 								variant="primary"

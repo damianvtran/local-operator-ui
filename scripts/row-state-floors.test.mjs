@@ -97,7 +97,7 @@ test("the unmutated tree passes the gate this file mutates", () => {
 	assert.match(out, /Contrast contract holds: \d+ assertions across 59 themes/);
 });
 
-test("picker hover keeps the anchored palette treatment separate from dialog and fallback rows", () => {
+test("shared menu paint and pointer exclusions stay separate from ordinary dialog rows", () => {
 	const css = "src/renderer/src/styles/index.css";
 	const host = "src/renderer/src/features/chat/pickers/picker-host.tsx";
 	// Change the shipped selectors/classes in the passing copy, not the pins.
@@ -109,7 +109,38 @@ test("picker hover keeps the anchored palette treatment separate from dialog and
 			css,
 			"color-mix(in srgb, var(--picker-paper), black 10%)",
 			"color-mix(in srgb, var(--picker-paper), var(--color-accent) 10%)",
-			"anchored picker option row pointer tone",
+			"shared menu option row pointer tone",
+		],
+		[
+			css,
+			"width: 2px;\n\tborder-radius: 2px;\n\tbackground-color: currentColor;",
+			"width: 2px;\n\tborder-radius: 2px;\n\tbackground-color: transparent;",
+			"shared menu active/picked paint is unmeasured",
+		],
+		[
+			css,
+			":is(.text-ink-muted, .text-ink-dim) {",
+			".text-ink-muted {",
+			"shared menu active/picked paint is unmeasured",
+		],
+		// Leave the shared mix intact: each scheme must measure the modal override.
+		[
+			css,
+			"var(--picker-paper), white 8%",
+			"var(--picker-paper), white 95%",
+			"tokyoNight: command palette active ink",
+		],
+		[
+			css,
+			"var(--picker-paper), black 8%",
+			"var(--picker-paper), black 95%",
+			"githubLight: command palette active ink",
+		],
+		[
+			css,
+			"oklch(from var(--lo-surface) calc(l - 0.01) calc(c * 0.4) h)",
+			"var(--lo-surface)",
+			"command palette active mix or neutral shelf is missing",
 		],
 		...[
 			'\n\t\t\t[aria-selected="true"],',
@@ -119,19 +150,19 @@ test("picker hover keeps the anchored palette treatment separate from dialog and
 			css,
 			exclusion,
 			"",
-			"anchored picker option row pointer scope",
+			"shared menu option row pointer scope",
 		]),
 		[
 			host,
-			"!anchored &&\n\t\t\t\t\t\tisHovered &&",
+			"!quick &&\n\t\t\t\t\t\tisHovered &&",
 			"isHovered &&",
-			"non-anchored picker option row pointer tint",
+			"ordinary dialog picker option row pointer tint",
 		],
 		[
 			host,
-			"!anchored &&\n\t\t\t\t\t\t(isPicked ||",
+			"!quick &&\n\t\t\t\t\t\t(isPicked ||",
 			"(isPicked ||",
-			"non-anchored picker option row structural mark",
+			"ordinary dialog picker option row structural mark",
 		],
 	]) {
 		const path = join(probeRoot, file);
@@ -141,11 +172,22 @@ test("picker hover keeps the anchored palette treatment separate from dialog and
 			writeFileSync(path, before.replace(from, to));
 			const run = invokeGate();
 			assert.equal(run.status, 1, `Gate must reject mutation: ${from}`);
-			assert.ok(run.stderr.includes(`FAIL  ${diagnostic}:`), run.stderr);
+			const output = `${run.stdout}${run.stderr}`;
+			assert.ok(output.includes(`FAIL  ${diagnostic}`), output);
 		} finally {
 			writeFileSync(path, before);
 		}
 	}
+});
+
+test("quiet footer ink is checked on the command palette shelf", () => {
+	// A low-contrast footer must trip the shelf's own reading, not just an
+	// unrelated contrast pair elsewhere that also uses the dim token.
+	const out = fires(TOKYO_NIGHT, "inkDim", "#26293D");
+	assert.match(
+		out,
+		/FAIL {2}tokyoNight: command palette shelf inkDim on #[0-9A-Fa-f]{6} is [\d.]+:1 \(min 5:1\)/,
+	);
 });
 
 test("the Settings flat-surface contract accepts the tree and rejects selected-fill returns", () => {

@@ -327,24 +327,37 @@ function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	expect(adjacent.length).toBeGreaterThan(0);
 	for (const gap of adjacent) expect(gap).toBeCloseTo(2, 1);
 	const active = within(list).getByRole("option", { selected: true });
-	expect(getComputedStyle(active, "::before").content).toBe("none");
+	const mark = getComputedStyle(active, "::before");
+	expect(mark.content).not.toBe("none");
+	expect(Number.parseFloat(mark.width)).toBeGreaterThan(0);
+	expect(mark.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
 	const current = list.querySelector('[data-current="true"]');
 	expect(current).not.toBeNull();
 	expect(current?.querySelector("svg[aria-label]")).not.toBeNull();
 
-	// Normalize the authored paper through the browser, not a hex or a palette
-	// name: this assertion must hold on whichever theme the gallery is using.
-	// The panel paints `--picker-paper`, the same value its row states mix
-	// from: `elevated` with glass off, the neutral paper over a glass composer
-	// (`styles/index.css`, "THE NEUTRAL PAPER"). The swatch sits inside the
-	// dialog so it resolves the variable in the dialog's own scope.
+	// Resolve both grounds inside the portal: glass can change the inner paper,
+	// and named themes need not use the default palette's RGB values.
 	const swatch = document.createElement("span");
-	swatch.style.backgroundColor = "var(--picker-paper)";
 	dialog.append(swatch);
 	try {
+		const color = (token: string) => {
+			swatch.style.backgroundColor = `var(${token})`;
+			return getComputedStyle(swatch).backgroundColor;
+		};
 		expect(getComputedStyle(dialog).backgroundColor).toBe(
-			getComputedStyle(swatch).backgroundColor,
+			color("--lo-surface"),
 		);
+		const well = list.closest(".composer-menu-well");
+		if (!well) throw new Error("List rendered without its composer well");
+		expect(getComputedStyle(well).backgroundColor).toBe(
+			color("--picker-paper"),
+		);
+		expect(getComputedStyle(active).backgroundColor).toBe(
+			color("--picker-active"),
+		);
+		const close = dialog.querySelector("[data-picker-close]");
+		if (!close) throw new Error("Missing picker close control");
+		expect(box(close).bottom).toBeLessThanOrEqual(box(well).top);
 	} finally {
 		swatch.remove();
 	}
@@ -534,9 +547,20 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		);
 	};
 	compactCheckboxes();
+	const hint = dialog.querySelector<HTMLElement>(
+		"[data-picker-footer] > :first-child",
+	);
+	if (!hint) throw new Error("Missing keyboard hint");
+	const hintText = document.createRange();
+	hintText.selectNodeContents(hint);
+	// A normal hint pays only for the lines it paints, not a future receipt.
+	const line = Number.parseFloat(getComputedStyle(hint).lineHeight);
+	expect(box(hint).height).toBeCloseTo(
+		hintText.getClientRects().length * line,
+		0,
+	);
 	const targets = [
 		input,
-		list,
 		row,
 		check,
 		label,
@@ -553,7 +577,16 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 			box(element).height,
 		]);
 	const before = boxes();
+	const initialList = box(list);
 	const expectUnmoved = () => {
+		// Only the bottom edge of the list can give way to a receipt.
+		const receipt = dialog.querySelector("[data-picker-result]")?.parentElement;
+		expect(box(list).top).toBeCloseTo(initialList.top, 0);
+		expect(box(list).width).toBeCloseTo(initialList.width, 0);
+		expect(box(list).height + (receipt ? box(receipt).height : 0)).toBeCloseTo(
+			initialList.height,
+			0,
+		);
 		const after = boxes();
 		for (const [i, target] of before.entries()) {
 			for (const [axis, value] of target.entries())

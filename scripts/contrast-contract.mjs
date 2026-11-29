@@ -555,60 +555,49 @@ const STRUCTURAL_CALL_SITES = [
 		 */
 		what: "picker option row selection ground",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		must: 'isActive && "bg-sunken"',
+		must: '!quick && isActive && "bg-sunken"',
+		also: [
+			'quick && "composer-menu-row ',
+			"data-active={quick ? isActive : undefined}",
+			"data-picked={isPicked || undefined}",
+		],
 		why: "the row is drawn inside a dialog on the same ground it used to paint, so the class is the whole fix; reverting it to `bg-elevated` restores a 0.00 ΔE00 selection and keeps every palette row in this file green",
 	},
 	{
-		/*
-		 * The command palette's active row: the third sibling, and the one the
-		 * operator screenshotted.
-		 *
-		 * `picker-host` fixed its keyboard row (design D1) and the slash popup gave
-		 * its active row a 2px accent bar, both because the accent wash is not
-		 * perceptible on a dialog's own ground in every palette - `obsidian` ΔE00
-		 * 0.77, `everforest` 1.42, `catppuccinMocha` 1.51 - and the command
-		 * palette's active row kept the wash alone. Measured on the operator's own
-		 * frame, the row PASSED the separation band at ΔE00 7.14 while reading
-		 * 1.003:1, so this pin is not about a threshold: it is about the row being
-		 * the panel's own colour in a step, with a non-colour mark beside it.
-		 *
-		 * `sunken` + `outline-control` is the picker's own answer for the same
-		 * gesture, so the two rows of the same family cannot drift apart again. The
-		 * ground half is asserted by this file's selection row (ΔE00 >= 3.0 and a
-		 * >= 2 L* step from `elevated`, measured 6.07-16.18 across all 59); this pin
-		 * is the half no palette assertion can reach - the composed class string at
-		 * the call site, where either token can be dropped while every palette row
-		 * stays green.
-		 */
 		what: "palette active row mark",
 		file: "src/renderer/src/features/command-palette/components/command-palette.tsx",
-		must: 'isActive\n\t\t\t\t\t? "bg-sunken outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "the dialog's ground and the row's ground are the same family, so the row's mark is the whole fix; reverting it to the accent wash alone restores a 1.003:1 selection on the default palette and keeps every palette assertion in this file green",
+		must: "data-active={isActive}",
+		also: [
+			'className="composer-menu-row ',
+			"composer-menu-shell ",
+			'className="composer-menu-well ',
+			'data-lo-neutral-paper=""',
+			'data-command-palette=""',
+		],
+		why: "the modal must use the same measured well and active row as a quick picker, with neutral paper over its scrim",
 	},
 	{
-		what: "non-anchored picker option row pointer tint",
+		what: "ordinary dialog picker option row pointer tint",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		must: '!anchored &&\n\t\t\t\t\t\tisHovered &&\n\t\t\t\t\t\t!isActive &&\n\t\t\t\t\t\t!option.disabled &&\n\t\t\t\t\t\t"bg-accent-wash"',
-		why: "dialog and fallback rows keep their accent wash for settable pointer targets, distinct from keyboard selection; anchored Model/Effort instead tint their own palette-derived paper",
+		must: '!quick &&\n\t\t\t\t\t\tisHovered &&\n\t\t\t\t\t\t!isActive &&\n\t\t\t\t\t\t!option.disabled &&\n\t\t\t\t\t\t"bg-accent-wash"',
+		why: "ordinary dialog rows keep their accent wash for settable pointer targets, distinct from keyboard selection; Model/Effort instead tint their own palette-derived paper",
 	},
 	{
-		what: "anchored picker option row pointer scope",
+		what: "shared menu option row pointer scope",
 		file: "src/renderer/src/styles/index.css",
 		must: `@media (hover: hover) {
-	[data-quick-picker][data-picker-placement="anchored"]
-		[role="option"][data-hovered="true"]:not(
+	.composer-menu-row[data-hovered="true"]:not(
 			[aria-selected="true"],
 			[aria-disabled="true"],
 			[data-picked="true"]
 		),
-	[data-quick-picker][data-picker-placement="anchored"]
-		[data-picker-hover]:enabled:hover:not(:active) {
+	.composer-menu-shell [data-picker-hover]:enabled:hover:not(:active) {
 		background-color: var(--picker-pointer);
 	}`,
-		why: "the paper hover applies only to pointer-capable anchored pickers; it must not signal a disabled row is clickable or overwrite the keyboard target or in-flight pick",
+		why: "the paper hover applies only to pointer-capable shared menus; it must not signal a disabled row is clickable or overwrite the keyboard target or in-flight pick",
 	},
 	{
-		what: "anchored picker option row pointer tone",
+		what: "shared menu option row pointer tone",
 		file: "src/renderer/src/styles/index.css",
 		/* Pin the shipped recipe: the pointer step uses the palette ground, not
 		 * a separate accent role that may be indistinguishable from the paper. */
@@ -622,7 +611,7 @@ const STRUCTURAL_CALL_SITES = [
 		/*
 		 * The picker row's STRUCTURAL mark, and the other half of design D12.
 		 *
-		 * The non-anchored tint is pinned because it is a deliberate state; it is NOT
+		 * The ordinary dialog tint is pinned because it is a deliberate state; it is NOT
 		 * enough on its own, and this pin is what says so. `accent-wash` is ΔE00
 		 * 0.77 on the dialog's own ground in obsidian — no mark at all — and
 		 * perceptibility is a property of the role pair, not of the class string,
@@ -633,10 +622,10 @@ const STRUCTURAL_CALL_SITES = [
 		 * role assertion and an edit that drops the edge fails this one. Reverting
 		 * this expression to the tint alone is what the two pins catch together.
 		 */
-		what: "non-anchored picker option row structural mark",
+		what: "ordinary dialog picker option row structural mark",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		must: '!anchored &&\n\t\t\t\t\t\t(isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "dialog and fallback rows still need an edge for the in-flight and settable pointer marks because their accent wash alone can be imperceptible; anchored rows deliberately have no perimeter",
+		must: '!quick &&\n\t\t\t\t\t\t(isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
+		why: "ordinary dialog rows still need an edge for the in-flight and settable pointer marks because their accent wash alone can be imperceptible; quick rows deliberately have no perimeter",
 	},
 	{
 		what: "turn answer rail role",
@@ -1386,34 +1375,67 @@ for (const entry of palettes) evaluatePalette(run, entry);
 	}
 }
 
-/* Read the anchored Model row's actual sRGB paint, not the generic floating
+/* Read the shared menu row's actual sRGB paint, not the generic floating
  * panel pair. This runs for Standard and each composed preset. */
 {
 	const source = readFileSync(
 		join(ROOT, "src/renderer/src/styles/index.css"),
 		"utf8",
 	);
-	const scope = '[data-quick-picker][data-picker-placement="anchored"]';
-	const target =
-		'[role="option"]:is([aria-selected="true"], [data-picked="true"])';
 	const rules = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
-	const metadata = rules.includes(
-		`${scope} ${target} [class~="text-ink-muted"] { color: var(--lo-ink); }`,
-	)
-		? "ink"
-		: "inkMuted";
-	const activeMix = rules.match(
-		/--picker-active: light-dark\( color-mix\(in srgb, var\(--picker-paper\), black (\d+)%\), color-mix\(in srgb, var\(--picker-paper\), white (\d+)%\) \);/,
+	const active = '.composer-menu-row[data-active="true"]';
+	const picked = '.composer-menu-row[data-picked="true"]';
+	const shell = rules.match(/\.composer-menu-shell \{ ([^}]+)\}/)?.[1] ?? "";
+	const well = rules.match(/\.composer-menu-well \{ ([^}]+)\}/)?.[1] ?? "";
+	const mark =
+		rules.match(
+			/\.composer-menu-row\[data-active="true"\]::before \{ ([^}]+)\}/,
+		)?.[1] ?? "";
+	const mixRecipe =
+		/--picker-active: light-dark\( color-mix\(in srgb, var\(--picker-paper\), black (\d+)%\), color-mix\(in srgb, var\(--picker-paper\), white (\d+)%\) \);/;
+	const activeMix = shell.match(mixRecipe);
+	// The modal overrides both the fill and its footer ground. Measuring the
+	// shared picker alone would leave both palette-only declarations untested.
+	const modal =
+		rules.match(
+			/\.composer-menu-shell\[data-command-palette\] \{ ([^}]+)\}/,
+		)?.[1] ?? "";
+	const modalMix = modal.match(mixRecipe);
+	const shelfRecipe = modal.match(
+		/background-color: light-dark\( var\(--lo-surface\), oklch\(from var\(--lo-surface\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \);/,
 	);
 	if (
-		!activeMix ||
-		!rules.includes(`${scope} { --picker-paper: var(--lo-elevated);`) ||
-		!rules.includes(
-			`${scope} ${target} { background-color: var(--picker-active); }`,
-		)
+		!modalMix ||
+		!shelfRecipe ||
+		-Number(shelfRecipe[1]) !== NEUTRAL_PAPER_LIGHTNESS ||
+		Number(shelfRecipe[2]) !== NEUTRAL_PAPER_CHROMA
 	) {
 		fail(
-			"anchored picker active/picked paint is unmeasured — read its actual ground and fill",
+			"command palette active mix or neutral shelf is missing or no longer follows the well's neutral derivation",
+		);
+	}
+	if (
+		!activeMix ||
+		!shell.includes("--picker-paper: var(--lo-elevated);") ||
+		!shell.includes("background-color: var(--lo-surface);") ||
+		!well.includes("background-color: var(--picker-paper);") ||
+		!rules.includes(
+			`${active}, ${picked} { background-color: var(--picker-active); }`,
+		) ||
+		!rules.includes(
+			'.composer-menu-row:is([data-active="true"], [data-picked="true"]) :is(.text-ink-muted, .text-ink-dim) { color: var(--lo-ink); }',
+		) ||
+		!/\.composer-menu-row \{ [^}]*\bcolor: var\(--lo-ink\);/.test(rules) ||
+		![
+			'content: "";',
+			"width: 2px;",
+			"inset-block: 25%;",
+			"position: absolute;",
+			"background-color: currentColor;",
+		].every((fragment) => mark.includes(fragment))
+	) {
+		fail(
+			"shared menu active/picked paint is unmeasured — check the shell, well, row, metadata and ink marker",
 		);
 	} else {
 		const [, lightMix, darkMix] = activeMix;
@@ -1426,16 +1448,16 @@ for (const entry of palettes) evaluatePalette(run, entry);
 		 * and an unreadable rule FAILS CLOSED rather than measuring last week's
 		 * paper. (Light palettes resolve the paper to `elevated` via `light-dark`.)
 		 */
-		const neutral = rules.match(
-			/\[data-lo-neutral-paper\], \[data-quick-picker\]\[data-picker-placement="anchored"\] \{ --lo-neutral-paper: light-dark\( var\(--lo-elevated\), oklch\(from var\(--lo-elevated\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \); \}/,
+		const neutralRule =
+			rules.match(
+				/\[data-lo-neutral-paper\], html\[data-glass~="pane"\] \.composer-menu-shell, html\[data-glass\]:has\(\[data-glass-region="mini-ground"\]\) \.composer-menu-shell \{ ([^}]+)\}/,
+			)?.[1] ?? "";
+		const neutral = neutralRule.match(
+			/--lo-neutral-paper: light-dark\( var\(--lo-elevated\), oklch\(from var\(--lo-elevated\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \);/,
 		);
-		const neutralWired =
-			rules.includes(
-				"[data-lo-neutral-paper] { background-color: var(--lo-neutral-paper); }",
-			) &&
-			rules.includes(
-				`${scope} { --picker-paper: var(--lo-neutral-paper); background-color: var(--picker-paper); }`,
-			);
+		const neutralWired = neutralRule.includes(
+			"--picker-paper: var(--lo-neutral-paper);",
+		);
 		run.assertions++;
 		if (
 			!neutral ||
@@ -1459,20 +1481,47 @@ for (const entry of palettes) evaluatePalette(run, entry);
 							NEUTRAL_PAPER_LIGHTNESS,
 						),
 					];
-			for (const paper of papers) {
+			const paints = papers.map((paper) => [
+				"shared menu active/picked",
+				paper,
+				light ? lightMix : darkMix,
+			]);
+			if (modalMix && shelfRecipe) {
+				// The modal always opts into neutral paper, even without window glass.
+				paints.push([
+					"command palette active",
+					papers.at(-1),
+					modalMix[light ? 1 : 2],
+				]);
+				const shelf = light
+					? palette.surface
+					: neutralizeOklch(
+							palette.surface,
+							Number(shelfRecipe[2]),
+							-Number(shelfRecipe[1]),
+						);
+				for (const [role, floor] of INKS) {
+					const contrast = ratio(palette[role], shelf);
+					run.assertions++;
+					if (contrast < floor)
+						fail(
+							`${id}: command palette shelf ${role} on ${shelf} is ${contrast.toFixed(2)}:1 (min ${floor}:1)`,
+						);
+				}
+			}
+			for (const [surface, paper, mix] of paints) {
 				const fill = over(
 					light ? "#000000" : "#ffffff",
 					paper,
-					Number(light ? lightMix : darkMix) / 100,
+					Number(mix) / 100,
 				);
-				for (const ink of new Set(["ink", metadata])) {
-					const contrast = ratio(palette[ink], fill);
-					run.assertions++;
-					if (contrast < 4.5) {
-						fail(
-							`${id}: anchored picker active/picked ${ink} on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
-						);
-					}
+				// The row, its currentColor marker and active metadata share this ink.
+				const contrast = ratio(palette.ink, fill);
+				run.assertions++;
+				if (contrast < 4.5) {
+					fail(
+						`${id}: ${surface} ink on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+					);
 				}
 			}
 		}

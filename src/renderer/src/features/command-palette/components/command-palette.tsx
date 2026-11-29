@@ -1022,13 +1022,11 @@ export const CommandPalette: FC = () => {
 			>
 				<DialogContent
 					data-tour-tag="command-palette-dialog"
-					/*
-					 * The neutral paper instead of the raw `elevated` plate: on a cast dark
-					 * palette (Tokyo Night) the plate read "too bright" over the scrim
-					 * (operator, 2026-11-27). The rule, its numbers and the contract that
-					 * holds them are in `styles/index.css`, "THE NEUTRAL PAPER".
-					 */
 					data-lo-neutral-paper=""
+					/* Scopes the palette's own shelf, field and row rhythm in `index.css`
+					   ("THE PALETTE"); the shared menu rules stay untouched. */
+					data-command-palette=""
+					surface="plain"
 					showClose={false}
 					/*
 					 * `z-[2300]`, and the reason is the scrim as much as the panel: a modal
@@ -1045,7 +1043,7 @@ export const CommandPalette: FC = () => {
 					 * `scripts/palette-contract.test.mjs`: a band declares no stacking level
 					 * of its own, and this does.
 					 */
-					className="z-[2300] w-160 max-w-[90vw] gap-0 overflow-hidden p-0"
+					className="z-[2300] composer-menu-shell w-160 max-w-[90vw] gap-0 overflow-hidden p-2"
 					overlayClassName="z-[2300]"
 					/*
 					 * Focus goes to the query field and stays there. The rows are
@@ -1094,18 +1092,28 @@ export const CommandPalette: FC = () => {
 					</DialogTitle>
 
 					{/*
-					 * The query field is drawn from parts rather than from `Input`: a
-					 * bordered control immediately inside a bordered panel is two boxes
-					 * for one thing, so the panel's own edge is the field's edge — the
-					 * pattern Raycast, Linear and Spotlight all use. The glyph is a flex
-					 * sibling rather than an absolutely positioned overlay, which is what
-					 * keeps it on the same 16px left margin as every row icon below it.
+					 * TWO WELLS ON ONE SHELF - the Model picker's construction, which is the
+					 * composer's own (a shelf holding the well you write in). The query is a
+					 * well of its own, not the head of the list's well: with one shared well
+					 * the field was only "the strip above a hairline", and nothing said
+					 * where typing goes (operator, 2026-11-29: "unclear search surface").
+					 * Its ground step, its focus edge (`index.css`, "THE PALETTE") and the
+					 * larger query type are what make it read as the field.
+					 *
+					 * ONE LEFT AXIS, 24px from the panel's edge, for every start glyph:
+					 * shelf `p-2` (8) + field `ps-4` (16) for the search glyph; shelf 8 +
+					 * list `p-1` (4) + row `ps-3` (12) for row icons and section labels;
+					 * shelf 8 + legend `px-4` (16) for the first key cap. Change one
+					 * term and re-balance the others, or the column breaks.
 					 */}
-					<div className="flex h-13 shrink-0 items-center gap-3 border-hairline border-b px-4">
+					<div
+						data-palette-field=""
+						className="composer-menu-well flex h-12 shrink-0 items-center gap-3 ps-4 pe-2"
+					>
 						<LucideSearch
 							size={16}
 							aria-hidden="true"
-							className="shrink-0 text-ink-dim"
+							className="shrink-0 text-ink-muted"
 						/>
 						<input
 							id={INPUT_ID}
@@ -1137,7 +1145,12 @@ export const CommandPalette: FC = () => {
 							 * only thing that outranks an unlayered normal one. See
 							 * docs/branding.md § 8, "MUI wins specificity fights".
 							 */
-							className="min-w-0 flex-1 bg-transparent text-body text-ink outline-none! placeholder:text-ink-dim"
+							/*
+							 * `text-heading` at the regular weight: the query is the
+							 * screen's one focal line, a step above the 13px rows it
+							 * filters, the way a launcher's field leads its list.
+							 */
+							className="min-w-0 flex-1 bg-transparent font-normal text-heading text-ink outline-none! placeholder:text-ink-dim"
 						/>
 						{scopeLegend && (
 							/*
@@ -1205,147 +1218,127 @@ export const CommandPalette: FC = () => {
 						)}
 					</div>
 
-					{/*
-					 * The list, and the fold.
-					 *
-					 * The wrapper is `relative` so the fold's fade can be an OVERLAY rather
-					 * than something in the flow: `sticky` was the first cut of this, and a
-					 * sticky element OCCUPIES LAYOUT, so every list that fitted its content
-					 * came out 24px taller with a dead band above the footer (design round 2,
-					 * D7). The overlay is painted over the scroll viewport's bottom edge
-					 * instead, and both it and the end spacer inside are rendered only when
-					 * rows were actually dropped — a list that fits is exactly as tall as its
-					 * content, and a cut line has a cue rather than a hard edge (design round
-					 * 1, D1).
-					 */}
-					{hasResults ? (
-						<div className="relative">
-							{/*
-							 * The fade ramps to the PANEL'S ground, not to a palette role: the
-							 * panel paints `--lo-neutral-paper` (a chroma-scaled `elevated`), so a
-							 * fade to `elevated` left the last rows under a ~24px band of a
-							 * different, bluer ground than the footer below it - invisible to a
-							 * contrast assertion, because the difference is hue, not luminance
-							 * (design round 1, D1). The variable is the one the panel's own rule
-							 * declares (`[data-lo-neutral-paper]` in `styles/index.css`), on an
-							 * ancestor of this overlay, so the two grounds cannot drift; on a
-							 * light theme it resolves to `elevated` and this is unchanged.
-							 * `scripts/palette-contract.test.mjs` pins the pairing.
-							 */}
-							{listOverflows && (
-								<div
-									aria-hidden="true"
-									className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-[var(--lo-neutral-paper)] to-transparent"
-								/>
-							)}
+					<div className="composer-menu-well mt-2 min-w-0 overflow-hidden">
+						{hasResults ? (
+							/* Fade the content, not the well: its ground can vary with the theme. */
 							<div
-								// biome-ignore lint/a11y/useSemanticElements: `select`/`option` is a native popup control, not a listbox whose rows are browsed by aria-activedescendant while focus stays in a text field.
-								role="listbox"
-								id={LIST_ID}
-								aria-label={t("ui.command_palette.command_palette.results")}
-								/* Focusable only programmatically: the query field keeps focus,
-								   and this is here so the container can be scrolled into view. */
-								tabIndex={-1}
-								className="max-h-96 overflow-y-auto p-2"
+								className={
+									listOverflows
+										? "mask-b-from-[calc(100%-1.5rem)] mask-b-to-100%"
+										: undefined
+								}
 							>
-								{/* The measured half: everything the scrollbar actually scrolls. */}
-								<div ref={observeList}>
-									{outcome.sections.map((section, sectionIndex) => (
-										<Fragment key={section.group}>
-											<div
-												role="presentation"
-												className={cn(
-													"px-2 pb-1 text-ink-dim text-meta",
-													sectionIndex === 0 ? "pt-1" : "pt-3",
-												)}
-											>
-												{PALETTE_SECTION_TITLES[section.group]}
-											</div>
-											{section.items.map((match) => (
-												<PaletteRow
-													key={match.item.id}
-													match={match}
-													isActive={match.item.id === activeItem?.id}
-													now={nowMs}
-													onHover={() => setSelectedId(match.item.id)}
-													onRun={() => runItem(match.item)}
-												/>
-											))}
-										</Fragment>
-									))}
+								<div
+									// biome-ignore lint/a11y/useSemanticElements: `select`/`option` is a native popup control, not a listbox whose rows are browsed by aria-activedescendant while focus stays in a text field.
+									role="listbox"
+									id={LIST_ID}
+									aria-label={t("ui.command_palette.command_palette.results")}
+									/* Focusable only programmatically: the query field keeps focus,
+								   and this is here so the container can be scrolled into view. */
+									tabIndex={-1}
+									className="max-h-96 overflow-y-auto p-1"
+								>
+									{/* The measured half: everything the scrollbar actually scrolls. */}
+									<div ref={observeList}>
+										{outcome.sections.map((section, sectionIndex) => (
+											<Fragment key={section.group}>
+												<div
+													role="presentation"
+													className={cn(
+														"px-3 pb-1 font-medium text-ink-dim text-meta",
+														sectionIndex === 0 ? "pt-2" : "pt-3",
+													)}
+												>
+													{PALETTE_SECTION_TITLES[section.group]}
+												</div>
+												{section.items.map((match) => (
+													<PaletteRow
+														key={match.item.id}
+														match={match}
+														isActive={match.item.id === activeItem?.id}
+														now={nowMs}
+														onHover={() => setSelectedId(match.item.id)}
+														onRun={() => runItem(match.item)}
+													/>
+												))}
+											</Fragment>
+										))}
+									</div>
+									{/*
+									 * The end spacer: room to scroll the last row clear of the fade.
+									 * Only when the list overflows, and OUTSIDE the measured wrapper,
+									 * so its own height cannot feed back into that answer.
+									 */}
+									{listOverflows && <div aria-hidden="true" className="h-6" />}
 								</div>
-								{/*
-								 * The end spacer: room to scroll the last row clear of the fade.
-								 * Only when the list overflows, and OUTSIDE the measured wrapper,
-								 * so its own height cannot feed back into that answer.
-								 */}
-								{listOverflows && <div aria-hidden="true" className="h-6" />}
 							</div>
-						</div>
-					) : (
-						/*
-						 * An empty state that says what to do next, and that does not
-						 * claim to know more than it does: while the conversation
-						 * search is still out, "no matches" is a statement the palette
-						 * cannot yet make, so it says what it is doing instead.
-						 *
-						 * WHAT IT SAYS is a TABLE (`paletteEmptyStateCopy`, design
-						 * round 2, D2/U4), not a JSX condition: the sentences depend on
-						 * the scope, whether terms remain, and what the catalogue is
-						 * doing — and a rule like "inside a chats scope name
-						 * conversations, not agents and settings" is worth a unit test
-						 * rather than a branch no test can reach.
-						 */
-						<div className="flex flex-col items-center gap-1 px-6 py-10 text-center">
-							<p className="text-body-sm text-ink">{emptyCopy.line}</p>
-							{emptyCopy.hint !== null && (
-								<p className="text-ink-dim text-meta">{emptyCopy.hint}</p>
-							)}
-						</div>
-					)}
+						) : (
+							/*
+							 * An empty state that says what to do next, and that does not
+							 * claim to know more than it does: while the conversation
+							 * search is still out, "no matches" is a statement the palette
+							 * cannot yet make, so it says what it is doing instead.
+							 *
+							 * WHAT IT SAYS is a TABLE (`paletteEmptyStateCopy`, design
+							 * round 2, D2/U4), not a JSX condition: the sentences depend on
+							 * the scope, whether terms remain, and what the catalogue is
+							 * doing — and a rule like "inside a chats scope name
+							 * conversations, not agents and settings" is worth a unit test
+							 * rather than a branch no test can reach.
+							 */
+							<div className="flex flex-col items-center gap-1 px-6 py-10 text-center">
+								<p className="text-body-sm text-ink">{emptyCopy.line}</p>
+								{emptyCopy.hint !== null && (
+									<p className="text-ink-dim text-meta">{emptyCopy.hint}</p>
+								)}
+							</div>
+						)}
 
-					{/*
-					 * What the conversation search is doing, when it is not simply
-					 * answering. Every one of these is a state a user would otherwise
-					 * read as "the palette cannot find my chat": a request in flight, a
-					 * backend without the route, and a query the store refuses are
-					 * three different facts and only one of them is about the query.
-					 */}
-					{hasResults && hasTerms && chats.awaiting && (
-						<p className="px-4 pt-2 text-ink-dim text-meta">
-							{t("ui.command_palette.command_palette.searching_conversations")}
-						</p>
-					)}
-					{hasTerms && chats.overLong && (
-						<p className="px-4 pt-2 text-ink-dim text-meta">
-							{/* The two catalogue fragments already carry the spaces around the
+						{/*
+						 * What the conversation search is doing, when it is not simply
+						 * answering. Every one of these is a state a user would otherwise
+						 * read as "the palette cannot find my chat": a request in flight, a
+						 * backend without the route, and a query the store refuses are
+						 * three different facts and only one of them is about the query.
+						 */}
+						{hasResults && hasTerms && chats.awaiting && (
+							<p className="px-4 pt-1 pb-2.5 text-ink-dim text-meta">
+								{t(
+									"ui.command_palette.command_palette.searching_conversations",
+								)}
+							</p>
+						)}
+						{hasTerms && chats.overLong && (
+							<p className="px-4 pt-1 pb-2.5 text-ink-dim text-meta">
+								{/* The two catalogue fragments already carry the spaces around the
 							    count ("...limited to " / " characters, ..."), so composing
 							    them around the bare number restores the single space the
 							    pre-extraction literal had. A JSX {" "} here would add a
 							    second one. */}
-							{t(
-								"ui.command_palette.command_palette.search_terms_are_limited_to",
-							)}
-							{SESSION_SEARCH_MAX_CHARS}
-							{t(
-								"ui.command_palette.command_palette.characters_so_chats_are_matched_by_name",
-							)}
-						</p>
-					)}
-					{hasTerms &&
-						!chats.overLong &&
-						chats.unavailable &&
-						!chats.pending && (
-							<p className="px-4 pt-2 text-ink-dim text-meta">
-								{chats.unreachable
-									? t(
-											"ui.command_palette.command_palette.conversation_search_is_unavailable_while_the_backend_is_unreachab",
-										)
-									: t(
-											"ui.command_palette.command_palette.chats_are_matched_by_name_update_local_operator_to_search_inside_",
-										)}
+								{t(
+									"ui.command_palette.command_palette.search_terms_are_limited_to",
+								)}
+								{SESSION_SEARCH_MAX_CHARS}
+								{t(
+									"ui.command_palette.command_palette.characters_so_chats_are_matched_by_name",
+								)}
 							</p>
 						)}
+						{hasTerms &&
+							!chats.overLong &&
+							chats.unavailable &&
+							!chats.pending && (
+								<p className="px-4 pt-1 pb-2.5 text-ink-dim text-meta">
+									{chats.unreachable
+										? t(
+												"ui.command_palette.command_palette.conversation_search_is_unavailable_while_the_backend_is_unreachab",
+											)
+										: t(
+												"ui.command_palette.command_palette.chats_are_matched_by_name_update_local_operator_to_search_inside_",
+											)}
+								</p>
+							)}
+					</div>
 
 					{/*
 					 * The legend bar. What it teaches swaps with the state, because the
@@ -1356,7 +1349,7 @@ export const CommandPalette: FC = () => {
 					 * !hasResults`; a typed search that found nothing keeps the
 					 * prefixes, which is the state that needs them most).
 					 */}
-					<div className="flex shrink-0 items-center gap-4 border-hairline border-t px-4 py-2 text-ink-dim text-meta">
+					<div className="flex shrink-0 items-center gap-4 px-4 pt-2 text-ink-dim text-meta">
 						{showScopeLegend ? (
 							<>
 								{SCOPE_LEGEND.map((entry) => (
@@ -1591,41 +1584,18 @@ const PaletteRow: FC<{
 			// biome-ignore lint/a11y/useSemanticElements: an `option` element is only valid inside `select`/`datalist`; these rows carry an icon, a name, a hint and a key legend.
 			role="option"
 			aria-selected={isActive}
+			data-active={isActive}
 			/* Out of the tab order on purpose: focus belongs to the query field, and
 			   Up and Down walk the list. */
 			tabIndex={-1}
 			onClick={onRun}
 			onMouseMove={onHover}
-			className={cn(
-				"flex h-9 w-full items-center gap-3 rounded-sm px-2 text-left",
-				"transition-colors duration-fast ease-out-quart",
-				/*
-				 * The active row is a GROUND step with its own edge, not an accent tint.
-				 *
-				 * The wash is what this row painted, and it is the operator's report: on
-				 * the default palette it measured ΔE00 7.14 against the dialog's own
-				 * ground while reading 1.003:1 - the whole difference was hue, so no
-				 * contrast assertion could see it - and in obsidian it measured ΔE00 0.77,
-				 * i.e. no mark at all. A selection has to be findable while scanning a
-				 * list, which is a different question from whether two panels are
-				 * distinguishable, so it needs a ground of its own AND a non-colour half.
-				 *
-				 * `sunken` is the repo's own answer for this exact shape of row: the
-				 * picker popup's keyboard row takes it for the same gesture on the same
-				 * kind of dialog, because it is the one ground that steps perceptibly away
-				 * from `elevated` in every palette (re-measured here: ΔE00 6.07-16.18
-				 * across all 59 on the grounds this branch ships). The `outline-control`
-				 * ring is the half the wash could never carry:
-				 * the pointer's tint is deliberately kept off this state, so the only
-				 * colour left is the row's own ink and the accent spent once, on the edge.
-				 * Both are asserted - the ground by the contract's selection row, the edge
-				 * by the call-site pin `palette active row mark` - because a palette
-				 * assertion cannot see a class that was dropped here.
-				 */
-				isActive
-					? "bg-sunken outline-solid outline-1 -outline-offset-1 outline-control"
-					: "bg-transparent",
-			)}
+			/*
+			 * `ps-3`, not the shared row's 8px: the keyboard stroke (`::before`, 2px at
+			 * 2px) sat 4px from the row icon and read as part of the glyph (operator,
+			 * 2026-11-29). 12px leaves the stroke 8px of air on the icon side.
+			 */
+			className="composer-menu-row flex h-9 w-full items-center gap-3 ps-3 pe-2.5 text-left transition-colors duration-fast ease-out-quart"
 		>
 			<span
 				className={cn(

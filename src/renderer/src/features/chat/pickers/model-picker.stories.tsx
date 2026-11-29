@@ -129,7 +129,7 @@ const MATCH_PROVIDER_LISTING_IS_UNAVAILABLE =
 	/Provider listing is unavailable\./;
 const MATCH_THE_LAST_LISTING_THAT_ANSWERED = /the last listing that answered/;
 const MATCH_THE_SHIPPED_MODELS = /the shipped models/;
-const MATCH_SOME_PROVIDERS_DID_NOT_ANSWER = /Some providers did not answer/;
+const MATCH_ONE_PROVIDER_DID_NOT_ANSWER = /One provider did not answer \(1\)/;
 const MATCH_GLM_5_2 = /GLM-5\.2/;
 const MATCH_MAGISTRAL_MEDIUM = /Magistral Medium/;
 const MATCH_APPLIES_NEXT_STEP = /applies at the next step/;
@@ -1306,17 +1306,13 @@ export const Busy: Story = {
 				screen.getByText("Switching the model…", { exact: true }),
 			).toBeTruthy(),
 		);
-		// Find the row attached to the visible busy hint rather than the whole
-		// dialog: DialogContent's icon-only dismiss button intentionally shares
-		// the accessible name, but it is not the footer action this play tests.
+		// Busy feedback stays in the footer, but the one dismiss action lives
+		// in the picker header and remains available during the switch.
 		const busyHint = screen.getByText("Switching the model…", { exact: true });
-		const footer = busyHint.closest<HTMLElement>("[data-picker-footer]");
-		if (!footer) throw new Error("Picker footer was not rendered");
-		await waitFor(() =>
-			expect(
-				within(footer).getByRole("button", { name: "Close" }),
-			).toBeTruthy(),
-		);
+		expect(busyHint.closest("[data-picker-footer]")).toBeTruthy();
+		const dialog = busyHint.closest<HTMLElement>('[role="dialog"]');
+		if (!dialog) throw new Error("Picker dialog was not rendered");
+		expect(within(dialog).getByRole("button", { name: "Close" })).toBeEnabled();
 		// U1's ordering: the paint is already on the band's side of the wire
 		// while the command that will confirm it is still in flight.
 		expect(painted).toEqual(["openrouter/anthropic/claude-haiku-4-5"]);
@@ -2116,11 +2112,21 @@ export const PartialError: Story = {
 	),
 	play: async () => {
 		await waitFor(() =>
-			expect(
-				screen.getByText(MATCH_SOME_PROVIDERS_DID_NOT_ANSWER),
-			).toBeTruthy(),
+			expect(screen.getByText(MATCH_ONE_PROVIDER_DID_NOT_ANSWER)).toBeTruthy(),
 		);
 		expect(screen.getAllByRole("option").length).toBeGreaterThan(0);
+		const dialog = screen.getByRole("dialog");
+		expect(dialog).toHaveAttribute("data-picker-placement", "fallback");
+		const checks = dialog.querySelector("[data-model-picker-checks]");
+		if (!checks) throw new Error("Missing model toolbar");
+		// A fill on any wrapper paints the square behind both control rows.
+		for (
+			let node: Element | null = checks;
+			node && node !== dialog;
+			node = node.parentElement
+		) {
+			expect(getComputedStyle(node).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+		}
 	},
 };
 
