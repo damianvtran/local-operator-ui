@@ -155,6 +155,17 @@ export function attestStaticRefusal(
 ): AttestStaticRefusal | null {
 	if (facts.platform !== "darwin") return "not_macos";
 	if (!facts.packaged) return "not_packaged";
+	const automation = attestAutomationRefusal(facts);
+	if (automation) return automation;
+	if (facts.windowMode !== "normal") return "window_mode";
+	return null;
+}
+
+/** The driver exclusions also apply to observing the inert, unpackaged panel.
+ * This subset is a refusal check, not an alternative to the full signing gate. */
+export function attestAutomationRefusal(
+	facts: Pick<AttestProvenanceFacts, "argv" | "env">,
+): "remote_debugging" | "dev_flag" | null {
 	if (ATTEST_DEBUG_SWITCHES.some((name) => hasSwitch(facts.argv, name)))
 		return "remote_debugging";
 	if (
@@ -168,7 +179,6 @@ export function attestStaticRefusal(
 		)
 	)
 		return "dev_flag";
-	if (facts.windowMode !== "normal") return "window_mode";
 	return null;
 }
 
