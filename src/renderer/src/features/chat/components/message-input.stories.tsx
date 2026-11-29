@@ -3006,12 +3006,22 @@ export const PopulatedRailGlassKeyboard: Story = {
 			await userEvent.keyboard("{Enter}");
 			await userEvent.click(trigger);
 		}
-		await expect(dispatchDockCommand.mock.calls).toEqual([
-			[{ name: "model", args: "" }],
-			[{ name: "model", args: "" }],
-			[{ name: "effort", args: "" }],
-			[{ name: "effort", args: "" }],
-		]);
+		// Pickers position against the activated button itself; a lookalike node
+		// can compare equal without being the trigger the user actually activated.
+		const expectedCalls = [
+			[{ name: "model", args: "" }, model],
+			[{ name: "model", args: "" }, model],
+			[{ name: "effort", args: "" }, effort],
+			[{ name: "effort", args: "" }, effort],
+		] as const;
+		const calls = dispatchDockCommand.mock.calls;
+		await expect(calls).toHaveLength(4);
+		for (const [index, [command, trigger]] of expectedCalls.entries()) {
+			const call = calls[index];
+			await expect(call).toHaveLength(2);
+			await expect(call[0]).toStrictEqual(command);
+			await expect(call[1]).toBe(trigger);
+		}
 	},
 };
 
