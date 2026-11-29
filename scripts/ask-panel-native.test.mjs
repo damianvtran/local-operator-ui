@@ -19,6 +19,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
+import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 
 const ELECTRON_IMPORT = /^electron$/;
 const ANY_MODULE = /.*/;
@@ -494,7 +495,7 @@ function candidateLaunch(t, options = {}) {
 		"/qa-pinned/Electron",
 		`${process.cwd()}/dist/ask-panel-native-candidate/main/index.js`,
 		options.windowArg ?? "--window-mode=headless",
-		"--use-mock-keychain",
+		MOCK_KEYCHAIN_SWITCH,
 		...(options.extraArgv?.(profile) ?? []),
 	];
 	const backend = "http://127.0.0.1:43123";
