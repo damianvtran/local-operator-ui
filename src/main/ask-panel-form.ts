@@ -71,6 +71,14 @@ async function readSnapshot(
 		)
 	)
 		return null;
+	// The sheet helper takes the first match. Check uniqueness before reducing
+	// the rows to a label, or a duplicate can disappear from the POST recheck.
+	const sessionRows = record(record(sessions.body)?.result)?.sessions;
+	if (
+		!Array.isArray(sessionRows) ||
+		sessionRows.filter((row) => record(row)?.id === sessionId).length !== 1
+	)
+		return null;
 	const session = askSessionLabel(sessions.body, sessionId);
 	if (!session) return null;
 	const rows = record(record(asks.body)?.result)?.asks;

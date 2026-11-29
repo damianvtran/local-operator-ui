@@ -125,9 +125,10 @@ test("renders the canonical context as text; only indices are serialized for cho
 });
 
 test("synthetic POST maps to the same frozen content for the existing attestation frame and forward request", async () => {
-	const { host, state } = fixture();
+	const { host, session, state } = fixture();
 	const form = await createAskPanelForm(host, address);
 	const nonce = nonceOf(form);
+	state.sessions.unshift({ ...session, id: "other-session" });
 	assert.equal(await form.consume(new Request(ASK_PANEL_DOCUMENT)), null);
 	assert.equal(
 		await form.consume(
@@ -284,6 +285,18 @@ test("fails closed if main's second read can't reproduce the shown revision", as
 			},
 		],
 		[
+			"conflicting title for the shown session",
+			({ session, state }) => {
+				state.sessions.push({ ...session, name: "Another conversation" });
+			},
+		],
+		[
+			"session disappeared",
+			({ state }) => {
+				state.sessions = [];
+			},
+		],
+		[
 			"reused ask id",
 			({ row }) => {
 				row.created_at--;
@@ -314,6 +327,11 @@ test("fails closed if main's second read can't reproduce the shown revision", as
 			const nonce = nonceOf(form);
 			mutate(data);
 			assert.equal(await form.consume(post(nonce, [["choice", "0"]])), null);
+			assert.equal(
+				await form.consume(post(nonce, [["choice", "0"]])),
+				null,
+				"the rejected reread burned the lease",
+			);
 			assert.equal(data.state.reads, 2);
 		});
 	}
@@ -376,9 +394,27 @@ test("unshowable or ambiguous asks never get a document", async (t) => {
 			},
 		],
 		[
-			"other session",
+			"other session on ask row",
 			({ row }) => {
 				row.session_id = "different-session";
+			},
+		],
+		[
+			"only a different session in the catalogue",
+			({ session }) => {
+				session.id = "different-session";
+			},
+		],
+		[
+			"missing session row",
+			({ state }) => {
+				state.sessions = [];
+			},
+		],
+		[
+			"duplicate session rows with identical labels",
+			({ session, state }) => {
+				state.sessions.push(structuredClone(session));
 			},
 		],
 	]) {
