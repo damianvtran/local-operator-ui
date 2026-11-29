@@ -5098,6 +5098,7 @@ export type MessageParams = {
 	"ui.chat.ask_attest.action.confirm_change": undefined;
 	"ui.chat.ask_attest.action.confirming": undefined;
 	"ui.chat.ask_attest.action.hint": undefined;
+	"ui.chat.ask_attest.action.remote_hint": undefined;
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": undefined;
 	"ui.chat.ask_attest.refusal.busy": undefined;
 	"ui.chat.ask_attest.refusal.changed": undefined;

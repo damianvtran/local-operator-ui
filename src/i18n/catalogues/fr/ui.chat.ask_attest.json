@@ -3,6 +3,7 @@
 	"ui.chat.ask_attest.action.confirm_change": "Confirmer la modification…",
 	"ui.chat.ask_attest.action.confirming": "Confirmation en cours…",
 	"ui.chat.ask_attest.action.hint": "Seule une réponse confirmée compte comme votre approbation pour supprimer ou déplacer des fichiers.",
+	"ui.chat.ask_attest.action.remote_hint": "Vous pouvez envoyer une réponse à l’agent depuis cet appareil, mais elle ne comptera pas comme votre approbation pour supprimer ou déplacer des fichiers.",
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": "Votre réponse a été envoyée sans confirmation : la modifier ne la fera pas compter comme votre approbation. Demandez à l’agent de reposer la question, puis utilisez « Confirmer et envoyer ».",
 	"ui.chat.ask_attest.refusal.busy": "L’agent était occupé et n’a pas reçu votre réponse. Confirmez à nouveau dans un instant.",
 	"ui.chat.ask_attest.refusal.changed": "Cette question a changé ou a été fermée pendant votre confirmation. Vérifiez-la, puis réessayez.",

@@ -88,7 +88,6 @@ const bundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	define: { "import.meta.env": "{}" },
 	external: [
 		"react",
 		"react-dom",
@@ -503,6 +502,248 @@ test("More actions holds Confirm and send… only where a surface wires onConfir
 	assert.ok(waiting, "the in-flight word lives in the trigger");
 	assert.notEqual(waiting.getAttribute("aria-hidden"), "true");
 	await rig.unmount();
+});
+
+const remoteHint =
+	"You can send a reply to the agent from this device, but it won’t count as approval to delete or move files.";
+// Publish placement independently of the ask payload, without opening the
+// app's backend or canonical store from this standalone card fixture.
+const fixtureLocalities = new Map();
+const fixturePlacementListeners = new Set();
+const fixtureApprovalPlacement = {
+	isRemote: (sessionId) => fixtureLocalities.get(sessionId) === "remote",
+	subscribe(onChange) {
+		fixturePlacementListeners.add(onChange);
+		return () => fixturePlacementListeners.delete(onChange);
+	},
+};
+const publishAskPlacement = (sessionId, locality) => {
+	if (locality === null) fixtureLocalities.delete(sessionId);
+	else fixtureLocalities.set(sessionId, locality);
+	for (const onChange of fixturePlacementListeners) onChange();
+};
+const setAskPlacement = (sessionId, locality) =>
+	act(async () => publishAskPlacement(sessionId, locality));
+
+const confirmChangeButton = (row) =>
+	[...row.querySelectorAll("button")].find((button) =>
+		button.textContent.includes("Confirm change…"),
+	);
+
+function assertRemoteHint(button) {
+	const hint = document.getElementById(button.getAttribute("aria-describedby"));
+	assert.equal(hint?.textContent, remoteHint);
+	assert.ok(
+		hint.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+}
+
+test("late peer placement withdraws Confirm without changing ordinary Send, Decline or Dismiss", async () => {
+	const id = "a-remote";
+	const sessionId = "fixture-peer-session";
+	const asks = [openAsk(id)];
+	const sent = [];
+	const confirmed = [];
+	const props = {
+		approvalSessionIdOf: () => sessionId,
+		approvalPlacement: fixtureApprovalPlacement,
+		drafts: { [id]: { q1: ["staging"] } },
+		onAnswer: (ask, answers) => sent.push([ask.ask_id, answers]),
+		onConfirm: (...args) => confirmed.push(args),
+		onDismiss: () => undefined,
+	};
+	const rig = await mount(panelElement(asks, props));
+	try {
+		const row = rowOf(rig.container, id);
+		const trigger = moreTrigger(row);
+		await openMore(row);
+		assert.ok(menuItem("Confirm and send…"), "unknown still offers Confirm");
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		assert.equal(document.activeElement, trigger);
+		const send = buttonWithText(row, "Send answer");
+		assertRemoteHint(send);
+		assert.equal(row.textContent.includes("Only a confirmed answer"), false);
+		await openMore(row);
+		assert.equal(menuItem("Confirm and send…"), undefined);
+		assert.ok(menuItem("Decline"));
+		assert.ok(menuItem("Dismiss…"));
+		await act(async () => {
+			menuItem("Decline").dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		await act(async () => send.click());
+		assert.deepEqual(sent, [[id, { q1: ["staging"] }]]);
+		assert.deepEqual(confirmed, []);
+
+		const renderOutcome = (outcome) =>
+			rig.render(panelElement(asks, { ...props, outcomes: { [id]: outcome } }));
+		await renderOutcome({ sending: true, refused: null });
+		assert.equal(send.disabled, true);
+		assert.ok(row.querySelector("[data-lo-ask-sending]"));
+		assertRemoteHint(send);
+		await renderOutcome({ sending: false, refused: "Fixture request failed." });
+		assert.equal(
+			row.querySelector("[data-lo-ask-refused]").textContent,
+			"Fixture request failed.",
+		);
+		assert.equal(send.disabled, false);
+		assertRemoteHint(send);
+		await rig.render(
+			panelElement(
+				[
+					openAsk(id, {
+						status: "answered",
+						delivered: true,
+						answers: { q1: ["staging"] },
+					}),
+				],
+				props,
+			),
+		);
+		assert.equal(buttonWithText(rig.container, "Send answer"), undefined);
+		assert.equal(rig.container.textContent.includes(remoteHint), false);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("a stale Confirm item re-reads placement on press", async () => {
+	const id = "a-stale-confirm";
+	const sessionId = "fixture-stale-confirm-session";
+	const confirmed = [];
+	const rig = await mount(
+		panelElement([openAsk(id)], {
+			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
+			drafts: { [id]: { q1: ["staging"] } },
+			onConfirm: (...args) => confirmed.push(args),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await openMore(row);
+		const item = menuItem("Confirm and send…");
+		assert.ok(item);
+		await act(async () => {
+			publishAskPlacement(sessionId, "remote");
+			// Still the old DOM: press before React commits the subscriber update.
+			assert.equal(menuItem("Confirm and send…"), item);
+			item.click();
+		});
+		assert.deepEqual(confirmed, []);
+		assertRemoteHint(buttonWithText(row, "Send answer"));
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("remote placement replaces Confirm change with the ordinary update disclosure", async () => {
+	const id = "a-change-remote";
+	const sessionId = "fixture-moving-session";
+	const asks = [
+		openAsk(id, {
+			status: "answered",
+			answered_at: NOW - 500,
+			answered_by: { surface: "desktop" },
+			answers: { q1: ["production"] },
+		}),
+	];
+	const revised = [];
+	const rig = await mount(
+		panelElement(asks, {
+			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
+			onConfirm: () => assert.fail("no native confirm from a remote row"),
+			onRevise: (ask, answers) => revised.push([ask.ask_id, answers]),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await setAskPlacement(sessionId, "local");
+		await act(async () => buttonWithText(row, "Change answer").click());
+		const confirmChange = () => confirmChangeButton(row);
+		const confirm = confirmChange();
+		assert.ok(confirm);
+		confirm.focus();
+		assert.equal(document.activeElement, confirm);
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(confirmChange(), undefined);
+		assert.equal(row.textContent.includes("unconfirmed"), false);
+		const update = buttonWithText(row, "Update answer");
+		assert.equal(update.disabled, false);
+		assert.ok(
+			document.activeElement === update,
+			"focus follows to Update answer",
+		);
+		assertRemoteHint(update);
+		await act(async () => row.querySelector('[role="radio"]').click());
+		await act(async () => update.click());
+		assert.deepEqual(revised, [[id, { q1: ["staging"] }]]);
+		await setAskPlacement(sessionId, "local");
+		assert.ok(confirmChange());
+		assert.equal(update.hasAttribute("aria-describedby"), false);
+
+		const option = row.querySelector('[role="radio"]');
+		option.focus();
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(confirmChange(), undefined);
+		assert.equal(document.activeElement, option, "don't steal unrelated focus");
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("late remote placement keeps focus inside the change form when Update is disabled", async () => {
+	const id = "a-change-busy";
+	const remoteId = "fixture-peer-session";
+	const asks = [
+		openAsk(id, {
+			status: "answered",
+			answered_at: NOW - 500,
+			answered_by: { surface: "desktop" },
+			answers: { q1: ["staging"] },
+		}),
+	];
+	const props = {
+		approvalSessionIdOf: () => "fixture-unsettled-session",
+		approvalPlacement: fixtureApprovalPlacement,
+		onConfirm: () => assert.fail("confirmation must not be submitted"),
+		onRevise: () => assert.fail("focus must not send an update"),
+	};
+	await setAskPlacement(remoteId, "remote");
+	const rig = await mount(panelElement(asks, props));
+	try {
+		const row = rowOf(rig.container, id);
+		await act(async () => buttonWithText(row, "Change answer").click());
+		const confirm = confirmChangeButton(row);
+		assert.ok(confirm);
+		confirm.focus();
+		assert.equal(document.activeElement, confirm);
+
+		// Compose the fresh placement with a send in flight in a single commit.
+		await rig.render(
+			panelElement(asks, {
+				...props,
+				approvalSessionIdOf: () => remoteId,
+				outcomes: { [id]: { sending: true, refused: null } },
+			}),
+		);
+		assert.equal(confirmChangeButton(row), undefined);
+		const update = buttonWithText(row, "Update answer");
+		assert.equal(update.disabled, true);
+		assert.ok(
+			document.activeElement === update.parentElement,
+			"a busy change form keeps focus on its own action band",
+		);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(remoteId, null);
+	}
 });
 
 test("escape closes the chooser and nothing above it", async () => {

@@ -103,6 +103,7 @@ import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
+	askApprovalPlacement,
 	askCommandStillRunnable,
 	fileAskCommand,
 	readAskAgentPlacement,
@@ -4063,6 +4064,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										: undefined
 								}
 								commandPlacementOf={() => readAskAgentPlacement(sessionId)}
+								approvalSessionIdOf={() => sessionId}
+								approvalPlacement={askApprovalPlacement}
 							/>
 						</PaneSlot>
 					</>
