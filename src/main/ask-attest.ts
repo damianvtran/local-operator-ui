@@ -99,6 +99,7 @@ import type {
 	DesktopRequest,
 	DesktopResponse,
 } from "../shared/desktop-contract";
+import { isDisabledActivationAsk } from "../shared/disabled-activation-ask";
 import {
 	type AttestDialFailure,
 	type AttestDocument,
@@ -452,6 +453,11 @@ export function liveAskRow(
 			row.session_id === answer.sessionId
 		);
 	});
+	// The raw, identity-matched Core row carries the reserved marker; the
+	// generic sheet's display projection must never interpret its payload.
+	// Both reads use this gate, including a row changed while a sheet is open.
+	if (isDisabledActivationAsk(record(raw)?.questions))
+		return { refusal: "ask_closed" };
 	const row = raw === undefined ? null : mainAskRow(raw);
 	if (!row) return { refusal: "ask_closed" };
 	const answerable =

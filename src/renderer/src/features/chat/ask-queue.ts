@@ -72,6 +72,7 @@ import type {
 	PendingAskQuestion,
 	PendingDesktopGate,
 } from "../../../../shared/desktop-session-contract";
+import { isDisabledActivationAsk } from "../../../../shared/disabled-activation-ask";
 /*
  * The row's own label seam. Imported from the run-details model rather than
  * restated, so the ask item's announced name joins its action to its clause the
@@ -1701,6 +1702,12 @@ export const askQueueView = (
 			soonestExpiryMs: null,
 			head: null,
 		};
+	// Session, fleet and notification panes all build controls from these rows.
+	// Keep reserved activation out before applying optimistic outcomes: hiding
+	// an unsupported review is not a dismissal, answer or delivery receipt.
+	const visibleAsks = asks.filter(
+		(ask) => !isDisabledActivationAsk(ask.questions),
+	);
 	/*
 	 * The local record corrects a frame that has not caught up with an act this surface
 	 * saw accepted (`askWithLocalSettle`). The wire's own `asks_open` predates that act
@@ -1709,14 +1716,14 @@ export const askQueueView = (
 	 * map on an already-answered row, which the authoritative tally already excludes.
 	 * Subtracting that replacement would hide an unrelated outstanding decision.
 	 */
-	const settledLocally = asks.filter(
+	const settledLocally = visibleAsks.filter(
 		(ask) =>
 			OPEN_STATUSES.has(ask.status) &&
 			!OPEN_STATUSES.has(
 				askWithLocalSettle(ask, outcomes?.[ask.ask_id], sessionId).status,
 			),
 	).length;
-	const rows = asks
+	const rows = visibleAsks
 		.map((ask) =>
 			presentAsk(askWithLocalSettle(ask, outcomes?.[ask.ask_id], sessionId)),
 		)
@@ -1746,7 +1753,7 @@ export const askQueueView = (
 		.map((row) => Number(row.ask.expires_at ?? 0))
 		.filter((at) => Number.isFinite(at) && at > 0);
 	return {
-		asks,
+		asks: visibleAsks,
 		/* An array IS the capability, so this is `published` and not a second read. */
 		published,
 		unread,
