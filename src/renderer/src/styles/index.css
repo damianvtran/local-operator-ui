@@ -3267,7 +3267,7 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 		color-mix(in srgb, var(--picker-paper), white 12%)
 	);
 	background-color: var(--lo-surface);
-	border-radius: calc(var(--radius-lg) + var(--spacing) * 1.25);
+	border-radius: calc(var(--radius-lg) + var(--spacing) * 2);
 }
 
 .composer-menu-well {
@@ -3311,14 +3311,11 @@ html[data-glass]:has([data-glass-region="mini-ground"]) .composer-menu-shell {
  * - THE FIELD keeps the Model picker's focus edge (1px `ink-muted`): focus lives
  *   in the query for the palette's whole life, and that edge is what says
  *   "type here" on a dark shelf where a 3 L* ground step alone is faint.
- * - THE CORNER stays concentric with the wells at the palette's `p-2` inset
- *   (the shared radius assumes the composer's 5px): outer = inner + gap.
  *
  * Scoped by `[data-command-palette]` so the anchored pickers keep the shared
  * rules above byte-for-byte.
  */
 .composer-menu-shell[data-command-palette] {
-	border-radius: calc(var(--radius-lg) + var(--spacing) * 2);
 	--picker-active: light-dark(
 		color-mix(in srgb, var(--picker-paper), black 8%),
 		color-mix(in srgb, var(--picker-paper), white 8%)
@@ -3446,6 +3443,18 @@ html[data-glass]:has([data-glass-region="mini-ground"]) .composer-menu-shell {
 	[data-picker-label-lines="2"] [data-picker-label-reserve]::before {
 		-webkit-line-clamp: 2;
 	}
+}
+
+/* Four pixels of padding separate this list from its well; concentric
+ * corners keep the keyboard outline inside that gutter in either placement. */
+[data-quick-picker="effort"] .composer-menu-well [role="listbox"] {
+	border-radius: calc(var(--radius-lg) - var(--spacing));
+}
+
+/* Reserve the same space after the active stroke as a command result, even
+ * on inactive rows, so text does not move when the keyboard target changes. */
+[data-quick-picker] .composer-menu-row {
+	padding-inline-start: calc(var(--spacing) * 3);
 }
 
 /* The Effort ring sits in the paper gutter, not over the brighter row fill. */

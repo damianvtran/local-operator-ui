@@ -1646,6 +1646,54 @@ export const EffortRefusedDoesNotSaveDefault: Story = {
 	},
 };
 
+export const ShortFallbackDefaultRefusal: Story = {
+	render: () => (
+		<Frame
+			bridge={(request) =>
+				request.op === "settings.edit"
+					? Promise.resolve(
+							refuse(
+								400,
+								"The settings file could not be updated because another process is writing to it. Wait for that process to finish, then try saving the default again.",
+							),
+						)
+					: catalogueOnly(catalogue({ models: CATALOGUE.slice(0, 2) }))(request)
+			}
+		/>
+	),
+	play: async () => {
+		const dialog = await screen.findByRole("dialog");
+		expect(dialog).toHaveAttribute("data-picker-placement", "fallback");
+		const list = await within(dialog).findByRole("listbox");
+		expect(within(list).getAllByRole("option")).toHaveLength(2);
+		const search = within(dialog).getByRole("combobox");
+		expect(search).toHaveValue("");
+		const retry = within(dialog).getByRole("checkbox", {
+			name: MODEL_DEFAULT_LABEL,
+		});
+		const bounds = () =>
+			[search, retry].map((node) => node.getBoundingClientRect().toJSON());
+		await document.fonts.ready;
+		const before = bounds();
+		const listHeight = list.getBoundingClientRect().height;
+		await userEvent.click(retry);
+		const receipt = await within(dialog).findByText(SAVE_DEFAULT_FAILED);
+		expect(retry).not.toBeChecked();
+		const viewport = receipt.closest("[data-picker-result]")?.parentElement;
+		if (!viewport) throw new Error("Missing receipt viewport");
+		const visibleHeight = viewport.getBoundingClientRect().height;
+		// Narrow windows may wrap past the scrollable receipt's three-line cap.
+		expect(visibleHeight).toBeGreaterThan(
+			Number.parseFloat(getComputedStyle(receipt).lineHeight),
+		);
+		expect(bounds()).toEqual(before);
+		expect(list.getBoundingClientRect().height + visibleHeight).toBeCloseTo(
+			listHeight,
+			0,
+		);
+	},
+};
+
 export const SetCurrentAsDefaultRefused: Story = {
 	render: () => (
 		<Frame

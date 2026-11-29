@@ -1489,6 +1489,26 @@ export const PickerHost: FC<PickerHostProps> = ({
 		loadError,
 		rowCount: filtered.length,
 	});
+	// Centering makes even a small height change move controls on both sides
+	// of the list. Let a refusal borrow the last painted list viewport rather
+	// than reserving a receipt-sized gap in a short, healthy catalogue.
+	const trackFallbackList = isModel && !anchor && !query && bodyKind === "list";
+	useLayoutEffect(() => {
+		const list = listRef.current;
+		const column = list?.parentElement;
+		if (!open || !trackFallbackList || result || !list || !column) return;
+		const remember = () => {
+			column.style.setProperty(
+				"--picker-list-height",
+				`${list.getBoundingClientRect().height}px`,
+			);
+		};
+		remember();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(remember);
+		observer.observe(list);
+		return () => observer.disconnect();
+	}, [open, trackFallbackList, result]);
 	// If the effort ladder is still loading, Close is a real control, not a
 	// fake search field. Transfer focus on arrival only if it is still parked
 	// there; never pull back a user who has tabbed to another action.
@@ -1818,6 +1838,11 @@ export const PickerHost: FC<PickerHostProps> = ({
 						{/* A receipt borrows room from the scrolling rows, not the toolbar
 						 * or the search field. No receipt means no reserved blank strip. */}
 						<div
+							style={
+								trackFallbackList && result
+									? { height: "var(--picker-list-height)" }
+									: undefined
+							}
 							className={
 								isModel
 									? cn(
