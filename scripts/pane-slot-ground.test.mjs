@@ -142,8 +142,24 @@ const RAIL_HOST_GROUND =
 /* Trailing utilities are allowed after the ground: the browser pane's root carries its
  * `@container/bpane` there (#872, D5), and the ground is still the token that follows
  * `flex h-full flex-col`. */
-const PANE_ROOT =
-	/className=\{cn\(\s*"((?=[^"]*\bpanel-top-pad\b)[^"]*flex h-full flex-col (bg-[\w-]+)[^"]*)"\s*,?\s*\)\}/g;
+/*
+ * A pane root's class string, as TOKENS rather than as one ordered literal.
+ *
+ * Two roots in this tree broke the ordered spelling while remaining exactly the
+ * root the slot requires: the console pane carries `relative` before its flex
+ * column and `@container/consolepane` after its ground (design round 2, D7), and
+ * it DOCUMENTS that inside `cn(...)`, so even `cn(\s*"` did not reach its
+ * literal. Both facts the slot depends on are still required - the shared pad
+ * and a `bg-<role>` ground, each read on its own below - so a root that drops
+ * either still fails here; only the adjacency of the utilities stopped being
+ * part of the contract.
+ */
+const PANE_ROOT = /className=\{cn\(\s*(?:\/\*[\s\S]*?\*\/\s*)*"([^"]*)"/g;
+const PANE_ROOT_PAD = /(?<![\w:./-])panel-top-pad(?![\w/-])/;
+/* The column facts, independent of where they sit in the string. */
+const PANE_ROOT_HEIGHT = /(?<![\w:./-])h-full(?![\w/-])/;
+const PANE_ROOT_COLUMN = /(?<![\w:./-])flex-col(?![\w/-])/;
+const PANE_ROOT_GROUND = /(?<![\w:./-])(bg-[\w-]+)(?![\w/-])/;
 const PANE_BAR =
 	/"flex (h-\d+) shrink-0 items-center justify-between gap-2 ([^"]*?)px-2"/g;
 const SLOT_BOX =
@@ -166,7 +182,6 @@ const ASK_SHEET_CLASS =
 const ASK_SLOT_WIDTH = /width=\{askPresentation\.width\}/;
 const ASK_SCRIM =
 	/askPresentation\.scrimmed[\s\S]{0,400}?data-ask-scrim=""[\s\S]{0,200}?bg-scrim/;
-const RIGHT_SLOT_OCCUPIED = /const rightSlotOccupied =([\s\S]{0,400}?);/;
 /* #868's publisher and mount-gate reads, at module scope for the same reason.
  * The publisher's shape shrank to `{mounted, session}` with the always-visible
  * rail (D2): every durable pane mounts on any chat route, so the session
@@ -207,8 +222,6 @@ const FLEET_GATE =
 const SIDEBAR_YIELD_ARG = /slotYieldsSidebar,\s*railWidth,\s*\);/;
 const SIDEBAR_YIELD_READ =
 	/useUiPreferencesStore\(\s*resolveRightSlotYieldsSidebar,?\s*\)/;
-const HEADER_OCCUPIED_READ =
-	/useUiPreferencesStore\(\s*resolveRightSlotOccupied,?\s*\)/;
 const SIDEBAR_BARE_FLAGS = /canvasOpen\s*\|\|\s*askDrawerOpen/;
 const SLOT_COMPONENT =
 	"src/renderer/src/shared/components/common/pane-slot.tsx";
@@ -278,16 +291,33 @@ function conversationGround() {
 /** The ground token a pane's root section/div paints, as `bg-<role>`. */
 function paneRootGround(file, name) {
 	const source = read(file);
-	const matches = [...source.matchAll(PANE_ROOT)];
+	const matches = [...source.matchAll(PANE_ROOT)]
+		.map((match) => match[1])
+		.filter((classes) => PANE_ROOT_PAD.test(classes));
 	assert.ok(
 		matches.length > 0,
-		`${name}: no 'panel-top-pad flex h-full flex-col bg-*' root found in ${file} - the pane's ground and its pad are read off its own class string, so this file has to be re-read before it can assert anything`,
+		`${name}: no root carrying \`panel-top-pad\` found in ${file} - the pane's ground and its pad are read off its own class string, so this file has to be re-read before it can assert anything`,
 	);
-	for (const match of matches) {
+	for (const classes of matches) {
+		assert.match(
+			classes,
+			PANE_ROOT_HEIGHT,
+			`${name}: a root in ${file} is not h-full - an occupant of the right-pane slot has to fill it, and a root that does not is not the element whose ground this file is reading`,
+		);
+		assert.match(
+			classes,
+			PANE_ROOT_COLUMN,
+			`${name}: a root in ${file} is not flex-col - the slot's panes are columns, so this file cannot say which element paints the strip`,
+		);
+		const ground = classes.match(PANE_ROOT_GROUND);
+		assert.ok(
+			ground,
+			`${name}: a root in ${file} paints no \`bg-*\` ground - every occupant of the right-pane slot paints the slot's own \`elevated\` ground from y0, and a root without one shows the conversation's canvas in the strip`,
+		);
 		assert.equal(
-			match[2],
+			ground[1],
 			"bg-elevated",
-			`${name}: a root in ${file} paints \`${match[2]}\`. Every occupant of the right-pane slot must paint the slot's own \`elevated\` ground from y0; the lane no longer paints it, so anything else shows the conversation's canvas in the strip - the seam the operator reported, one layer up.`,
+			`${name}: a root in ${file} paints \`${ground[1]}\`. Every occupant of the right-pane slot must paint the slot's own \`elevated\` ground from y0; the lane no longer paints it, so anything else shows the conversation's canvas in the strip - the seam the operator reported, one layer up.`,
 		);
 	}
 	return matches.length;
@@ -356,8 +386,10 @@ test("the panel rail paints the lane's final stop and its HOST carries the seam 
 		`${CHAT_LAYOUT}: the rail host must be \`panel-top-pad relative h-full shrink-0 bg-surface\`. Without \`relative\` the seam resolves against the page and the host is no longer the box that anchors it (agent review round 1, B1).`,
 	);
 	assert.match(
-		withoutComments(layoutSource),
-		/data-panel-rail-host=""[\s\S]*?className="panel-top-pad relative h-full shrink-0 bg-surface"[\s\S]{0,120}?<PanelEdge side="start" \/>/,
+		withoutComments(layoutSource).match(
+			/data-panel-rail-host=""[\s\S]*?<\/div>/,
+		)?.[0] ?? "",
+		/className="panel-top-pad relative h-full shrink-0 bg-surface"[\s\S]*?\(!insetRouteBody \|\| fleetAsksOpen\) && <PanelEdge side="start" \/>/,
 		`${CHAT_LAYOUT}: the rail's seam must be mounted on \`data-panel-rail-host\`. The rail's own root is a \`panel-top-pad\` content box and a seam inside it starts at the pad (y=32 on macOS), which is the defect this change removes (agent review round 1, B1; QA round 1, Q-1).`,
 	);
 	const rail = read(
@@ -634,23 +666,10 @@ test("nothing in the slot puts a control into the chrome lane", () => {
 	}
 });
 
-test("the drawer's slot is readable, and the header's OS corner is reserved for it too", () => {
+test("both asks drawer mounts preserve their width and floating scrim", () => {
 	const source = withoutComments(read(CHAT_CONTENT));
-	/*
-	 * AGENT REVIEW ROUND 1, N3. Two facts about this call site had no re-reader: the
-	 * drawer's slot wrote `data-ask-mode` and nothing read it (the canvas's own
-	 * `data-canvas-mode` is read by `scripts/renderer-driver.mjs`), and
-	 * `rightSlotOccupied` had gained the drawer's term for the header's OS-control
-	 * corner with no test and no frame. Both are properties of this file rather than
-	 * of a rendered surface, so they are pinned here - and the docked frame the
-	 * evidence set carries (`docs/evidence/ask-drawer/after/dock-asks/`) is the
-	 * visual half of the reservation.
-	 *
-	 * (#868 evolved the second pin: `rightSlotOccupied` now reads the store's own
-	 * derivation rather than restating the five flags, because a bare flag cannot
-	 * tell a CLAIMED pane from one the route can DRAW - the second copy is what
-	 * reserved the corner for a pane that was not on screen.)
-	 */
+	// Moving the title into native chrome changes neither the docked width nor
+	// the separate scrim that lets users dismiss the floating drawer.
 	const mode = source.match(ASK_SLOT_MODE);
 	assert.ok(
 		mode,
@@ -703,21 +722,96 @@ test("the drawer's slot is readable, and the header's OS corner is reserved for 
 			`the ${mount} ask mount pins its slot to \`absolute inset-0\` again: the drawer would cover the whole row with no seam and no press target`,
 		);
 	}
-	const reservation = source.match(RIGHT_SLOT_OCCUPIED);
-	assert.ok(
-		reservation,
-		`${CHAT_CONTENT} no longer derives \`rightSlotOccupied\` as one expression. It decides whether the chat header has to reserve the window's OS-control corner (§J4); this file reads that expression's text, so a rewrite has to re-read this pin.`,
+});
+
+test("the moved titlebar reserves both physical native corners, independent of the drawer", () => {
+	const content = withoutComments(read(CHAT_CONTENT));
+	assert.match(content, /<ChatWorkspace tabs=\{workspaceTabs\}>/);
+	const adapter = read(
+		"src/renderer/src/features/chat/components/chat-workspace.tsx",
+	);
+	assert.match(
+		adapter,
+		/data-chat-workspace=""[^>]*>[\s\S]*?\{tabs \?\?[\s\S]*?<WorkspaceFrame variant="chat">/,
+	);
+	assert.ok(!content.includes("rightSlotOccupied"));
+	const layout = read(
+		"src/renderer/src/shared/components/common/chat-layout.tsx",
+	);
+	assert.match(layout, /"--workspace-sidebar-w": `\$\{columnWidth\}px`/);
+	assert.match(layout, /width: railWidth/);
+	const css = withoutComments(read("src/renderer/src/styles/index.css"));
+	const native = css
+		.split(
+			'[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])\n\t[data-workspace-tabs] {',
+		)[1]
+		?.split("}")[0];
+	assert.ok(native, "integrated, non-fullscreen titlebar owns the reservation");
+	assert.match(
+		native,
+		/min-height:\s*max\(32px, var\(--panel-top-pad, 0px\), var\(--chrome-inset-end-h\)\)/,
+	);
+	assert.match(
+		native,
+		/--workspace-left-column:\s*var\(--workspace-sidebar-w, 0px\)/,
+	);
+	assert.match(
+		native,
+		/--workspace-right-column:\s*var\(--panel-rail-w, 0px\)/,
+	);
+	assert.match(
+		native,
+		/padding-left:\s*max\(\s*8px,\s*calc\(var\(--chrome-inset-start\) - var\(--workspace-left-column\)\)\s*\)/,
+	);
+	assert.match(
+		native,
+		/padding-right:\s*max\(\s*8px,\s*calc\(var\(--chrome-inset-end\) - var\(--workspace-right-column\)\)\s*\)/,
+	);
+	assert.match(
+		css,
+		/\[data-workspace-tabs\]:dir\(rtl\)\s*\{\s*--workspace-left-column:\s*var\(--panel-rail-w, 0px\);\s*--workspace-right-column:\s*var\(--workspace-sidebar-w, 0px\);/,
+	);
+});
+
+test("the inset keeps non-fill current cues for a tab, rail item and temporary chat", () => {
+	const css = withoutComments(read("src/renderer/src/styles/index.css"));
+	assert.match(
+		css,
+		/\[data-workspace-tab\]\[data-active\] > button\[aria-current\]\s*\{\s*font-weight: 500/,
+	);
+	assert.doesNotMatch(
+		css,
+		/\[data-workspace-shell\][^{}]*\[data-panel-rail-item\][^{}]*::before\s*\{\s*content: none/,
 	);
 	/*
-	 * #868: THE DISJUNCTION MOVED INTO THE STORE, where the route facts live. The
-	 * pin is now that the header reads the ONE derivation rather than restating
-	 * the five flags - the second copy is exactly what reserved a corner for a
-	 * pane no route mounts. The store's own route matrix is
-	 * `right-slot-width.test.mjs`'s subject.
+	 * The temporary row's current state is FILLED now, not transparent. The
+	 * operator asked (2026-11-27, PR #2115) for the selected conversation to
+	 * carry a background highlight like the hover one, so the old
+	 * `background: transparent` pin was retired with that decision; this test
+	 * keeps pinning only the NON-fill cues named above. The fill itself is owned
+	 * by the `--sidebar-conversation-current` rule; what matters here is that
+	 * the rule exists and that no rule aimed at the current temporary row paints
+	 * it back to nothing.
 	 */
-	assert.ok(
-		HEADER_OCCUPIED_READ.test(reservation[1]),
-		`${CHAT_CONTENT}'s \`rightSlotOccupied\` no longer reads the store's \`resolveRightSlotOccupied\` derivation (#868). The header's reservation has to answer from the same claim and the same route facts as the lane's stop and the column's deficit; a disjunction of bare flags here is the second copy that reserved a corner for a pane that is not on screen.`,
+	assert.match(
+		css,
+		/\[data-temporary-row\] > \[data-chat-row\]\[aria-current="page"\][^{}]*\{\s*background-color: var\(--sidebar-conversation-current\)/,
+	);
+	const currentTemporaryBlocks = [
+		...css.matchAll(
+			/([^{}]*\[data-temporary-row\] > \[data-chat-row\]\[aria-current="page"\][^{}]*)\{([^{}]*)\}/g,
+		),
+	].filter(([, selector]) => !/:not\(\[aria-current="page"\]\)/.test(selector));
+	assert.ok(currentTemporaryBlocks.length > 0);
+	for (const [, , body] of currentTemporaryBlocks) {
+		assert.doesNotMatch(body, /background(?:-color)?:\s*transparent/);
+	}
+	const group = read(
+		"src/renderer/src/features/chat/components/sidebar-temporary-group.tsx",
+	);
+	assert.match(
+		group,
+		/data-temporary-row=[\s\S]*?aria-current=\{current \? "page" : undefined\}[\s\S]*?current && rowCurrent/,
 	);
 });
 

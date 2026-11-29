@@ -32,6 +32,7 @@
 	"ui.teamBridge.holds.state.chose_discard": "Vous avez choisi Écarter.",
 	"ui.teamBridge.holds.state.not_applied": "Votre décision n’a pas pu être appliquée.",
 	"ui.teamBridge.holds.details_unavailable": "Ce message n’a pas pu être chargé ici ; il ne peut donc pas encore être transmis ni écarté.",
+	"ui.teamBridge.holds.details_unavailable_hide": "Ce message n’a pas pu être chargé ici ; il ne peut donc être ni transmis ni écarté. Vous pouvez le masquer sur cet appareil.",
 	"ui.teamBridge.holds.deliver": "Transmettre",
 	"ui.teamBridge.holds.discard": "Écarter",
 	"ui.teamBridge.holds.deliver_label": "Transmettre ce message ({sender})",
@@ -66,5 +67,8 @@
 	"ui.teamBridge.holds.reference": "Référence {reference}",
 	"ui.teamBridge.holds.confirm.discard_unread": "Écarter uniquement ce message ({reference}) sans le lire ? Il n’atteindra pas votre agent. Ce choix est enregistré sur cet appareil et est irréversible.",
 	"ui.teamBridge.holds.discard_unread_label": "Écarter le message {reference} sans le lire",
-	"ui.teamBridge.holds.state.discard_recorded": "Votre choix Écarter est enregistré sur cet appareil. Aucune confirmation du serveur n’a été reçue."
+	"ui.teamBridge.holds.state.discard_recorded": "Votre choix Écarter est enregistré sur cet appareil. Aucune confirmation du serveur n’a été reçue.",
+	"ui.teamBridge.holds.state.confirmed_delivered": "Transmis",
+	"ui.teamBridge.holds.state.confirmed_discarded": "Écarté",
+	"ui.teamBridge.holds.state.confirmation_pending": "En attente de confirmation"
 }

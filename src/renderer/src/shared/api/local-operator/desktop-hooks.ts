@@ -241,6 +241,7 @@ export function useDesktopCapabilities() {
 }
 
 export type DesktopFeature =
+	| "inline_ui"
 	| "session_tags"
 	/**
 	 * The closed human Radient profile/photo relay (`/v1/desktop/account/
@@ -411,6 +412,8 @@ export type DesktopFeature =
 	 * no route for it.
 	 */
 	| "team_bridge_conversation_rename"
+	/** Atomic name/topic PATCH; deploy the upstream route before this capability. */
+	| "team_bridge_conversation_update"
 	/**
 	 * An agent's OWN published picture through core's closed endpoint relay
 	 * (local-operator #3228). Absent: agent plates keep the glyph and send no
@@ -738,6 +741,17 @@ export type DesktopFeature =
 	 * the replay rule that goes with it.
 	 */
 	| "input_mode"
+	/**
+	 * `delivery` on `sessions.message`: how a message sent while the session is
+	 * busy reaches the running turn (`steer` / `queue` / `both`).
+	 *
+	 * ITS OWN KEY for the same reason `input_mode` has one: the field rides a
+	 * body an older harness validates with `extra="forbid"`, so a renderer
+	 * must ASK before sending it. Absent means the legacy body (field absent,
+	 * which the wire reads as steer), and a resolved queue/both without the key
+	 * is refused rather than sent as steer (see `composer-send-key.ts`).
+	 */
+	| "busy_delivery"
 	/**
 	 * `frontend.replace`: the desktop-only replacement frame that carries an
 	 * accepted move's directory to an already-mounted viewer.
@@ -1115,6 +1129,17 @@ export type DesktopFeature =
 	 */
 	| "phone_pairing"
 	/**
+	 * RADIENT GUARD (`features.guard`, core `desktop_guard.py`, desktop-only): the
+	 * status/indicator read, the non-Team card read, stop sharing and share again
+	 * under `/v1/desktop/guard`. A grant is NOT in this family - it is the
+	 * `guard_consent` approvals card.
+	 *
+	 * ITS OWN KEY because a backend without it has no such routes. Absent ⇒ the
+	 * Settings section draws the calm "unavailable" line and sends nothing, and the
+	 * pending-prompt entry (which rides `features.approvals`) still works.
+	 */
+	| "guard"
+	/**
 	 * MESH PAIRING CARDS (`features.mesh_pairing`, core PR #4259):
 	 * `GET /v1/desktop/mesh/pairings`, the attested
 	 * `POST .../mesh/pairings/{side}/{invite_id}/answer`, and the feed's
@@ -1349,6 +1374,7 @@ function streamCapabilityFlags(
 ): StreamCapabilityFlags {
 	return {
 		openFrame: desktopFeatureEnabled(capabilities, "open_frame"),
+		inlineUi: desktopFeatureEnabled(capabilities, "inline_ui"),
 		journalOrder: desktopFeatureEnabled(capabilities, "journal_order"),
 		peerJournalSource: desktopFeatureEnabled(
 			capabilities,

@@ -10,7 +10,7 @@
  * the number never becomes a drag strip or a second inset.
  *
  * WHY A CASCADE RATHER THAN A REGEX. The defect class here is precedence: the
- * mac rule sets the strip to 32px with the same specificity as the full-screen
+ * mac rule sets the strip to 40px with the same specificity as the full-screen
  * rule, and the route band's `:not(...)` arm outranks a naive hide rule. A regex
  * on one block cannot see that another block wins. So this file resolves the
  * root-level chrome custom properties the way a browser does - every top-level
@@ -102,7 +102,7 @@ const WINDOWED = [
 	[
 		"mac integrated",
 		{ "data-chrome-mode": "integrated", "data-chrome-platform": "mac" },
-		"32px",
+		"40px",
 	],
 	[
 		"windows integrated (trailing buttons)",
@@ -190,19 +190,11 @@ test("full screen hides the lane and the route band, out-ranking both of their s
 	assert.match(hide.body, /display:\s*none;/);
 	// `[a][b][c] :is(x)` is (0,4,0): attribute tests on the root plus the :is arg.
 	const hideSpec = (hide.prelude.match(/\[/g) ?? []).length - 1;
-	for (const show of blocks.filter(
+	const shows = blocks.filter(
 		(b) =>
 			/\[data-titlebar-lane\]|\[data-chrome-route-band\]/.test(b.prelude) &&
 			/display:\s*block;/.test(b.body),
-	)) {
-		for (const arm of show.prelude.split(/,(?![^(]*\))/)) {
-			const spec = (arm.match(/\[/g) ?? []).length;
-			assert.ok(
-				hideSpec > spec || (hideSpec === spec && hide.order > show.order),
-				`full-screen hide must win over "${arm.trim()}"`,
-			);
-		}
-	}
+	);
 	// And its lane/band arguments really are the elements those rules show.
 	for (const [label, attrs] of WINDOWED) {
 		const root = doc.documentElement;
@@ -217,5 +209,17 @@ test("full screen hides the lane and the route band, out-ranking both of their s
 			root.setAttribute(k, v);
 		const hits = doc.querySelectorAll(hide.prelude);
 		assert.equal(hits.length, 2, `${label}: both drag surfaces are hidden`);
+		for (const show of shows) {
+			// The caption show rule excludes fullscreen outright; compare
+			// specificity/order only for selector arms that really match.
+			for (const arm of show.prelude.split(/,(?![^(]*\))/)) {
+				if (!doc.querySelector(arm)) continue;
+				const spec = (arm.match(/\[/g) ?? []).length;
+				assert.ok(
+					hideSpec > spec || (hideSpec === spec && hide.order > show.order),
+					`full-screen hide must win over "${arm.trim()}"`,
+				);
+			}
+		}
 	}
 });

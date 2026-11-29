@@ -384,11 +384,14 @@ the two state roles spend the palette's own `accent` hue at a bounded fraction o
 its chroma, so what a reader should carry from this paragraph is the lesson — a
 band bought with chroma alone does not answer the report — and not the ratios.
 
-**Elevation is a lightness step, not a shadow.** There is exactly one shadow in
-the system and it belongs only to objects that leave the flow: menu, dialog,
-drawer, popover, tooltip, select. An in-flow card that needs to feel raised
-takes the next ground, not a shadow. This is why the four grounds must be
-mutually distinguishable, and why `check-themes` asserts it.
+### Floating panels
+
+**The ground provides separation; the shadow supports it.** Use a single
+`shadow-overlay` only for surfaces that leave the flow: menus, pickers,
+popovers, tooltips, drawers, dialogs and other floating cards. An ordinary
+in-flow card that needs to feel raised takes the next ground, not a shadow.
+This is why the four grounds must be mutually distinguishable, and why
+`check-themes` asserts it.
 
 **A floating surface separates by surface contrast AND elevation — never by a
 stroke.** (Operator report, 2026-11-06: a session-list tooltip, the canvas rail's
@@ -411,16 +414,30 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   that would make tailwind-merge drop `shadow-overlay`, or a contact-less
   `--shadow-overlay`. It is a static check; a computed border is a browser
   run's evidence.
+- **Give floating panels a quiet, palette-driven finish.** Use a low-contrast
+  tone-on-tone gradient on the panel ground. Where the material calls for an
+  opaque ground, use `elevated`: the anchored Model and Effort pickers are
+  the solid-paper reference. They keep the palette's hue and share the
+  short finish of the composer's @ and / panels, without copying the
+  [Nested dock](#composer-the-nested-dock)'s in-flow treatment.
+  An optional shallow top gleam fades out before the corners and never traces
+  the perimeter. Use the shared primitives, palette roles
+  and semantic state treatments, not per-panel hex values or bespoke shadows.
+  The finish must not mute text, icons, or focus and checked-state indicators.
 - **The boundary is the shadow's contact layer.** `--shadow-overlay` composes a
   tight contact layer (`--lo-shadow-contact`, derived from the palette's `scrim`
   role) with the palette ambient, so there is real darkening AT the edge and the
   panel reads on every theme. A `0 0 0 1px` ring is not a substitute: zero blur
   makes it a border drawn with a shadow.
-- **On window glass it is restrengthened, never lightened.** A menu, popover,
-  tooltip or select list stays translucent on glass (the operator's request,
-  #1706; see § Window glass) with a 12px backdrop blur, and its contact layer is
-  the same `scrim` contact pulled 50% toward black - darker and a little stronger,
-  never stepped toward `ink`. On a dark palette ink is near-white, and an
+- **The finish does not change the panel's material.** Keep the existing
+  [Window glass](#window-glass-translucency-on-by-default-where-supported)
+  coverage, contrast preferences and opacity exceptions. The anchored composer
+  pickers deliberately stay solid; do not extend that exception to other
+  pickers by default. Menus, popovers, tooltips and select lists that use glass
+  stay translucent with a 12px backdrop blur (#1706); the finish must not add
+  an opaque plate. Their contact layer is the same `scrim` contact pulled 50%
+  toward black - darker and a little stronger, never stepped toward `ink`.
+  On a dark palette ink is near-white, and an
   ink-mixed "shadow" is a light rim: the lighter-than-surface outline the operator
   reported, drawn with a shadow instead of a border. `contrast-contract.mjs`
   measures the contact as painted (blurred coverage at the edge, both desktop
@@ -455,6 +472,43 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   Dialog footers take `tonal` through the shared `SecondaryButton`. Chips,
   badges and avatars inside a floating panel are in-flow content and keep their
   own treatment (a badge's hairline is the badge's, not the panel's).
+
+**First migration pass (planned, not yet applied):** Team picker, Device
+picker and sidebar View options. Keep each panel on its shared primitive and
+preserve the existing interaction and state semantics.
+
+**Rendered evidence for each migration:** Capture before/after in dark and
+light themes, with Window glass on and off where supported. Repeat at compact
+width and with high contrast, including forced colors where supported. Verify
+there is no perimeter (except the forced-colors stroke), no clipping, and that
+text and state indicators clear their contrast floors on the actual ground.
+Use the keyboard to open, move, select and dismiss the panel; verify focus
+returns to the trigger on keyboard dismissal. Where the panel has checked
+items, capture a frame where focus or the active row differs from the checked
+value: both must read independently. The shadow must survive focus outside
+forced colors.
+
+**One recorded exception to "a shadow is for things that leave the flow": the
+credential chip** (`.lo-chip-surface`, `styles/index.css`; operator, 2026-11-27).
+The chip is in-flow, yet it carries a single low contact shadow (`0 1px 2px` in
+`--lo-shadow-contact`, the same scrim-derived colour `shadow-overlay`'s contact layer
+is built from, nothing new; in a dark scheme the same one layer in the scrim at 70%,
+because the contact colour is 1.09:1 off a dark bubble and does not read there) and a
+half-strength copy of the composer's sheen. Its fill steps the way the composer's does:
+lighter than its ground in dark (`ink` 6% over `elevated`), `sunken` in light. The rule
+exists because an in-flow card can take the next ground instead; a chip painted ON a
+run of text has neither a free ground to step to nor an edge (the operator removed
+it, and a border would also shift the box the composer measures it against), so the
+shadow is the smallest thing that lifts it off the line. The exception is this
+chip's only: it is not a precedent for cards, badges or other chips, and it never
+becomes an ambient halo. The not-stored register stays flat (no sheen, no shadow),
+which is one of the two non-colour channels that separate it from a live chip
+(the other is the triangle glyph). Forced colours drops the sheen and the shadow and
+draws an outline in their place.
+`scripts/credential-chip-surface.test.mjs` holds the ink floors on the sheen (read from
+the stylesheet) and the fill's step off each ground in all 59 palettes; the key glyph is
+an icon and is held to the 3:1 non-text floor on the raised dark fill (4 palettes fall
+under 4.5:1 there).
 
 ### The four inks
 
@@ -552,10 +606,10 @@ and must clear 3:1. If no, delete it rather than reaching for `hairline`.
 edge holds the right-slot doors - the four panel triggers since #872, and the asks
 drawer's door since #896 - and it stands on the sidebar's rung: `surface`.
 Its leading edge carries the same 1px `hairline` seam as the sidebar's inner
-edge (`panel-edge.tsx`, § 2's panel section) and the tone step under it. The
-seam was added on 2026-10-30 because the step alone did not read in light
-themes; the paragraph here used to argue the absence, and what is still true of
-that argument is its measurement, which is the reason the seam exists. The
+edge (`panel-edge.tsx`, § 2's panel section) and the tone step under it, except
+in the [Shared inset chat workspace](#shared-inset-chat-workspace), where the
+rail has no seam. The seam was added on 2026-10-30 because the step alone did
+not read in light themes. The measurements below explain why. The
 ladder asserts these pairs at the 2.0 field floor, and
 `REGION_SEPARATION_FLOOR` (4.0) in `scripts/contrast-contract.mjs` is the
 stronger bar it sets for two full-height planes with no line between them.
@@ -578,29 +632,148 @@ survives a theme whose `rowSelected` sits close to `surface`. No new role:
 `check-themes` carries the pairs as the `panel rail ...` rows of
 `scripts/contrast-contract.mjs`.
 
-**The composer is an object that leaves the flow.** Its ground is `elevated` on
-`canvas` (+4.89 L\* at worst, +6.64 at the median across the 59 palettes) and it
-draws **no border at rest**: the step is what separates it, and the accent ring
-is reserved for `:focus-visible`. Where it sits over scrolled content, the
-transcript gets a 24px fade mask to `canvas` at the pane's top edge and a
-matching mask above the composer — not the shared shadow, which this section
-reserves for objects that float (menus, popovers, dialogs).
+### Composer: the Nested dock
 
-Why the step rather than an edge, recorded because the two look interchangeable:
-the five reference composers at this size get their separation from a lightness
-step, and this app's own `border-control` is the accent on the brand palette, so
-a bordered composer was the loudest thing on the screen at rest — a ring around
-an empty box, while the transcript sat at `canvas` with nothing pointing at it.
-The accent is spent on what the user acts on (the send control's fill) and on
-focus, not on the frame of an empty field.
+The composer is a dock at the foot of the chat, outside the transcript scroller,
+not a floating surface. Its context shelf and inset writing field are parts of
+one dock, not stacked cards. Menus, dropdowns and preview dialogs opened from
+it are separate surfaces and follow the floating-surface rules.
 
-### Panels: one seam, edge-to-edge, fading at the top
+- **Status above, writing below.** Keep the goal, loop and activity above the
+  dock, in that order when present. Make waiting questions and run progress
+  easy to scan without turning status into cards. The shelf shows the workspace
+  or working directory and relevant session readings; the multiline editor is
+  the main surface. Keep draft actions (including attach), selection controls
+  and Send in the editor. In tight layouts, abbreviate optional readings first;
+  keep the writing area and essential actions usable, and the full directory
+  available from its control.
+- **Keep staged files with the draft.** Show staged attachments inside the
+  editor, in a bounded list. Open full media previews in a dialog outside that
+  scroll region so they are not clipped; allow keyboard dismissal and return
+  focus to the preview trigger.
+- **Separate by tone, not a perimeter.** Use the theme's neutral or warm
+  surface roles for the shelf and writing well; preserve the nested spacing
+  and radii in [Space, radii, motion](#5-space-radii-motion). Do not draw a
+  resting border or add a frame stroke or fill on typing focus. Use the visible
+  caret in ordinary themes, focus-visible outlines on controls and a local
+  field outline in forced colours. In the [Shared inset](#shared-inset-chat-workspace),
+  keep the same geometry with less frost and specular highlight. That matte finish is
+  not a change to [Window glass](#window-glass-translucency-on-by-default-where-supported)
+  coverage or permission to add opaque backing over glass.
+- **Keep the reader's place.** Anchor the dock through drafting and sending.
+  Follow the transcript's existing scroll policy: an optimistic echo may
+  follow the latest turn if the reader was already following; its receipt must
+  not snap a reader back a second time. Keep the no-echo fallback and the
+  explicit Jump to latest action. Conditional transcript fades belong to the
+  scroller and never cover the dock, its controls or focus.
+
+Implementation: [Chat page](../src/renderer/src/features/chat/components/chat-page.tsx)
+for transcript, status and dock placement, shared
+[`MessageInput`](../src/renderer/src/shared/components/composer/message-input.tsx)
+for the shelf, editor and action row, and
+[`.composer-dock` styles](../src/renderer/src/styles/index.css) for the material.
+Use [Composer placement](../src/renderer/src/features/chat/components/composer-placement.stories.tsx)
+for status, compact layout and glass, and
+[Attachments preview](../src/renderer/src/features/chat/components/attachments-preview.stories.tsx)
+for staging, dismissal and focus return.
+
+### Shared inset for primary pages
+
+**One inner frame, not an inset window.** Use
+[`WorkspaceFrame`](../src/renderer/src/shared/components/common/workspace-frame.tsx)
+at the route body boundary; see `.workspace-frame` in the
+[shared stylesheet](../src/renderer/src/styles/index.css). The ordinary frame
+has 8px paired logical inline gutters, an 8px bottom gutter and 10px corners,
+without a border, `PanelEdge`, shadow or second backing. App navigation stays
+full-height; it and the native controls, drag surfaces, shell panel rail and
+Fleet Asks sit outside the inset. The gutter replaces a shell seam where it
+separates the two grounds, not on a legacy flush join. It continues shell
+`surface` (at the sidebar's glass alpha when covered) in the exposed gutters
+and corners only. Bare native material there reads as an outline; filling
+behind the body instead would double its glass. The rails must read on their
+own grounds even with no inspector open.
+
+**Share the boundary, not the layout.** The outlet holds the same frame through
+loading, empty, error and content. Ordinary routes spend the platform's
+clearance before the frame. Where present, that band is painted in the
+gutter's own role and colour (the shell/tab `surface`, at the sidebar's glass
+alpha when covered) — never left as bare window material — so the inset reads
+the same at the top as at the other edges. Leave the unused integrated band
+draggable; ordinary routes do not gain Chat's workspace tabs. Settings
+(including subsection links) and Agents (including saved-agent detail)
+explicitly use a full-height split variant:
+the secondary navigation sidebar runs full height from y0 to the bottom on
+`surface`, while the content pane sits beside it inside `<WorkspaceFrame
+variant="full-height">` with even 8px gutters on all four sides (top, bottom,
+left, right) and 10px rounded corners. Both columns clear the transparent lane
+or trailing caption band once inside their painted column, above the scroller
+(the inset content column subtracts the 8px top gutter already paid), so
+neither controls nor scrolled rows can sit under the drag target. Fullscreen
+uses the normal smaller clearance inside the same grounds. For scrollable
+inner areas, put `[data-lo-pane-edge-cues]` on the scroller, not the frame:
+the shared 24px cues appear only where content can continue past an edge and
+clear at that edge's endpoint. Use `="bottom"` if a sticky top section header
+would be dimmed. Keep fixed controls outside the mask; the shared CSS opts
+out for marked sticky footers and Ask actions. Route-local actions, independent
+list/detail scrolling, sticky bands, narrow layout replacements and focus
+return stay with the page. Don't nest frames or turn layout columns into a
+card grid. Keep real content cards (such as project items), semantic boundaries
+and visible focus where they serve the task.
+
+**Show the work, not a second route label.** A redundant page identity can be
+an `sr-only` h1 rather than an icon, display heading and introduction above the
+controls. Keep selected item names, meaningful headings, setup or safety text,
+empty/error messages and the actual controls. A conversation title you can read
+and rename on supported layouts is context, not a duplicate route heading.
+If there is no toolbar, don't leave an empty title row.
+
+**Share geometry, not an alpha layer.** Off stays solid. Sidebars only keeps
+its sidebar coverage and solid page/pane grounds. Full app keeps the existing
+page/pane coverage. Ordinary pages use the frame's `canvas-backing`; full-height
+split routes (Settings, Agents) paint the full-height sidebar with
+`page-sidebar` and the evenly padded content `WorkspaceFrame` itself with
+`canvas-content` so there is strictly one alpha-owning canvas layer. Library
+keeps its nested split inside the ordinary outlet frame. No new paint behind
+those regions and no opaque sticky band as a fix for double alpha.
+
+**Placement.** Agent Hub, Schedules, Projects, Library, Notifications, enabled
+Mesh and Team Bridge use the outlet frame, including full-page details.
+Settings and Agents mount `<WorkspaceFrame variant="full-height">` around their
+content column beside their full-height secondary sidebar (and wrap their
+pending/error states in the same full-height frame). Team Bridge keeps the same
+left-column portal and early Back; the conversation/thread replacement stays
+inside the right-hand frame.
+Chat mounts its body after workspace tabs and keeps `canvas-content` as the
+only body paint; its loading and route-error arms use the same boundary. The
+native Browser route mounts its body after its tab/address chrome and reports
+one rectangular viewport inset far enough to clear the rounded corners. The
+native view does not inherit CSS clipping, and the embedded Chat Browser does
+not adopt this route frame.
+
+**Evidence.** Switch routes in one window at standard and narrow sizes, including
+direct details, Back, enabled/disabled destinations and first versus settled
+frames. Read the frame and chrome rects, gutters, radius, scroll extents, sticky
+band paint and focus. Exercise light/dark, RTL, fullscreen, and Off / Sidebars
+only / Full app. Renderer geometry and screenshots are not native hit testing:
+measure Browser resize, clicks, overlays, and route-exit hide (and Console's grid
+and crop after its Chat host moves) in the actual app.
+
+Use the [workspace-frame source checks](../scripts/workspace-frame.test.mjs)
+for route ownership and the Browser adapter boundary. When changing a frame,
+capture both pending and settled states; an unchanged frame rectangle does not
+prove text or a portal is painted inside it. Keep candidate-specific captures
+and release readiness on the PR, not in this contract.
+
+### Edge-to-edge rails and legacy flush panels
 
 A full-height panel is a region that owns a ground at the window's edge — the app
 sidebar, the rail, the right pane slot. It is not a card, an input, a menu or a
-popover.
+popover. These rules apply to genuine edge-to-edge chrome and legacy flush surfaces. A
+route-local column inside the [Shared inset](#shared-inset-for-primary-pages)
+never draws `PanelEdge`. Only the explicit full-height split variant spends
+native clearance inside its panes rather than above the frame.
 
-- **A full-height panel draws one seam, and still no border.** The tone step is
+- **At a legacy flush join, draw at most one seam and no border.** The tone step is
   the panel's ground against its neighbour's; the seam is one 1px `hairline` at
   75% along the edge the two share, painted by `panel-edge.tsx`. The tone step
   alone is not enough between two full-height planes: `canvas` to `surface`
@@ -621,48 +794,38 @@ popover.
   That assertion is an opaque-theme guarantee: under window glass the ground is
   a translucent `surface` composited over the desktop, which the opaque-hex
   contract does not measure.
-  - **Where it is drawn:** the shell's sidebar column along its inner edge, the
-    shell's rail host along the rail's inner edge, and each right-slot pane
-    along the edge it shares with the conversation. A panel that sits inside a
-    route rather than against the window edge (a card, an inspector inside a
-    page) has no seam: the tone step is the whole boundary there, because it is
-    one object on a page, not a column of the window.
-  - **The sidebar's seam is the shell column's edge, on every route.** It marks
-    where the app sidebar ends, so on a route whose own leading column is also
-    `surface` — the Settings nav, the Agents roster — it is the only boundary
-    between the two chrome planes, and those two keep the flat join *under* the
-    seam. The route column's own edge to its content keeps the tone step alone;
-    a seam inside a route's own layout is out of this change's scope.
+  - **Where it is drawn:** at flush joins, the shell's sidebar column and rail
+    host use their inner edge, and legacy right-slot panes use the edge they
+    share with the conversation. Where the Shared inset separates the route
+    from a shell rail, the gutter replaces that shell seam. Route-local panels
+    keep alignment and the tone step rather than drawing a decorative line.
   - **The seam is placed logically.** `start-0`/`end-0` keep it on the side
     facing the content in RTL; the class is pinned in
     `scripts/pane-slot-ground.test.mjs`, but no rendered RTL frame was taken in
     this change.
-- **Full-height panels extend through the titlebar strip; no top inset on the
-  panel; the scroll region clips and fades under it.** A panel that owns its
-  ground (the app sidebar, a route's leading rail, the Library filter rail, the
-  asset-details dock, the right-slot panes and canvas tabs, the panel rail,
-  Team Bridge's columns) starts at y0 and paints its own ground through the
-  traffic lights' band. Its first content row is padded by
+- **Edge-to-edge rails paint through the title-bar strip.** The app sidebar,
+  shell panel rail and full-height secondary rails start at y0 and keep their
+  own ground behind the native controls' band. Clear the first row inside the
+  grounded column, not by offsetting the rail. Keep that clearance outside
+  the scroller so rows clip and fade below the chrome. Use
   `--panel-top-pad` — the shell publishes `var(--chrome-strip-h)` on the
-  content column for every route, so no route needs its own inset and none may
-  compute one.
+  content column for every route. Use that shared clearance rather than
+  computing a route-specific titlebar inset.
   - The mechanism is two utilities in `styles/index.css`, defined once:
     `panel-flush` on a route root that owns the whole window height (it cancels
     the shell's ordinary-content pad) and `panel-top-pad` on a full-height
     panel column (it pushes the column's first row below the strip while the
-    panel's ground keeps y0). A simple page that is not a panel needs neither:
-    the shell pads it once on `<main>`.
-  - The titlebar lane is a single transparent overlay for every route. It
-    reserves no height and paints no ground; there is no route opt-in, and
-    no gradient mirror of the columns. Only the drag surface and
-    `data-slot-edge` remain on it.
+    panel's ground keeps y0). The shell pads primary page bodies once on
+    `<main>`; their nested columns use neither utility.
+  - In integrated chrome, the shell's title-bar overlay supplies drag surface,
+    not a second painted header. Keep the rail's ground continuous underneath;
+    route-owned controls and gutters paint their own surfaces.
   - **A scroll region must clip at the panel's content edge, so its pad sits
     outside the scroller.** A scroll container's own `padding-top` clips at
     its padding box, which lets scrolled text paint through the strip; the
     panel pads, the scroller begins at y32, and the existing top fade
-    (`data-lo-sidebar-edge-cues`) stays on the scroller. A file name scrolling
-    in the Library dock disappears at the dock's content edge, not at y0. When
-    the panel's ROOT is the scroller, `panel-scroll` states the same contract
+    (`data-lo-sidebar-edge-cues`) stays on the scroller. When the panel's
+    ROOT is the scroller, `panel-scroll` states the same contract
     as a margin plus the matching height.
   - The element that wears `panel-top-pad` is the element that paints the
     panel's ground. A padded wrapper that owns no ground is the inset band this
@@ -671,10 +834,14 @@ popover.
     grounded, `panel-flush` ancestor needs no ground of its own — and must not
     take one, which would put a second tone step inside a single panel.
 - **Chrome controls are borderless too.** A grouped segmented control (for example the Library grid/list toggle) may keep one shared `border-control` boundary around the group; the edge belongs to the group affordance, not to each button. Search, sort and filter chrome takes the `elevated` ground on a `surface` panel and the shared accent focus ring; no resting stroke. Reserve `border-control` for a form field or an actual boundary a ground cannot express, never as decoration on a toolbar control.
-- **A scrolling panel fades at its top edge.** `data-lo-sidebar-edge-cues` on
-  the scroller uses the shared scroll-driven mask: content dissolves under the
-  top spacing rather than being cut by a hard boundary, and the fade is zero at
-  rest so the first row is not dimmed for no reason.
+- **A scrolling rail must clear its top edge.** Keep title-bar clearance
+  outside the scroller and use a scroll-driven top cue so rows dissolve under
+  that edge after scrolling, never dimming the first row at the top endpoint.
+  The app sidebar and Library filter rail use `[data-lo-sidebar-edge-cues]`;
+  full-height Settings and Agents secondary lists use `[data-lo-pane-edge-cues]`.
+  The shared stylesheet supplies a bottom cue as well where the scroller uses
+  that rule. The top clearance of a rail is distinct from the paired inner
+  cues of a primary workspace.
 - **A panel footer/composer sits outside the scroller.** The scroll container
   ends above it; content never paints underneath it.
 - **Narrow windows replace, they do not overlay.** A detail rail that cannot
@@ -688,13 +855,105 @@ popover.
   sidebar and panel rail still reachable - and it is the case the one drawer
   shadow is for.
 
-The Library route is the reference: a flush `bg-canvas` page root, a
-full-height `bg-surface` filter rail and `bg-surface` asset-details dock, both
-padded by the shared utility, with `data-lo-sidebar-edge-cues` on the scrollers
-and no right rule. `scripts/lane-leading.test.mjs` enforces the panel inventory
-and the absence of route-column right rules; `scripts/panel-top-inset.test.mjs`
-enforces that no route computes its own titlebar inset; agent-facing detail is
-in `docs/AGENTS.md`.
+Library's filter rail and asset dock are inside one Shared inset, with local
+scroll and narrow detail replacement, not at the window edge.
+`scripts/lane-leading.test.mjs` keeps the edge-to-edge clearance and the inset
+split rules distinct; `scripts/panel-top-inset.test.mjs` forbids private
+clearance calculations, and `scripts/workspace-frame.test.mjs` checks the
+route inventory and body boundary.
+
+### Shared inset chat workspace
+
+- **One inner frame, not an inset window.** Keep the chat shell's native chrome
+  edge-to-edge. Below the titlebar, the chat and docked inspector share one
+  boundary (an 8px side and bottom gutter, a 10px corner radius). Use the shell's
+  shared titlebar clearance once, not `panel-top-pad` again inside the frame.
+  Tone and spacing separate the shell, sidebar, rail and workspace: no outlining
+  border, `PanelEdge` seams, extra card/backing or shell shadow. These Chat-specific rules build on the shared primary-page inset; they
+  are not a new palette or a ban on content cards, native menus, or necessary
+  focus and forced-colors boundaries.
+- **Selected-only tab fill is the design target.** Inactive tabs rest clear and
+  take a quiet hover tone. Give only the selected tab a slightly stronger
+  `row-selected`-based fill, full-strength ink and medium title weight; keep
+  the programmatic current state. No bottom rail, underline or accent marker.
+  [Desktop #2109](https://github.com/damianvtran/local-operator-ui/pull/2109)
+  tracks the implementation; this target is not a claim about released builds.
+  A subtle frost or sheen may follow the existing chrome material, but do not
+  stack a track, card or opaque backing beneath it.
+- **Split navigation from context.** The Chat workspace tabs sit above the
+  framed body and its controls. Native Browser has its own tab/address chrome
+  and viewport; it does not use Chat's tabs. Keep the readable title and inline
+  rename when supported in the [Chat header](../src/renderer/src/features/chat/components/chat-header.tsx),
+  even though the tab also names the conversation. Do not add resting shadows
+  to Team/Agent/Device selectors or icon buttons. These
+  workspace chrome buttons rest transparent and borderless. Keep focus-visible
+  outlines, a non-colour selected cue and the existing hit areas.
+- **Mark the selected tab by brightening alone.** Give it a ground of
+  `row-selected` with 4% `ink` mixed in, full `ink` and weight 500, and no
+  bottom rail, underline or accent indicator (operator, 2026-11-25: the rail
+  "looks super dated"). The ink mix keeps it distinct from a hovered
+  neighbour's `row-hover` now the rail is gone (about 1.17:1 dark, 1.13:1
+  light, against 1.04:1 for bare `row-selected`). Scope it to the tab rule; do
+  not change a theme token for it.
+  [`scripts/workspace-tabs.test.mjs`](../scripts/workspace-tabs.test.mjs) fails
+  if a rail returns or the ground reverts to bare `row-selected`.
+- **Use the actual OS titlebar band where integrated chrome is available.**
+  Fit the tabs between the existing native exclusion zones and leave empty
+  space draggable. Respect the physical caption controls in RTL. Use the shell's
+  `data-titlebar-drag` region for empty space and `data-titlebar-no-drag` for
+  complete interactive hit areas, including tab lanes, title/rename and the
+  overflow control. Native window drag is not tab reordering. Keep the strip
+  above the inset when the platform does not integrate it.
+- **Keep tab actions local and the strip usable under overflow.**
+  [`WorkspaceTabs`](../src/renderer/src/features/chat/components/workspace-tabs.tsx)
+  gives pinned and regular tabs separate bounded scroll lanes and the strip a
+  distinct overflow menu. Keep per-tab actions distinct from strip actions.
+  Preserve keyboard navigation and focus handoff; reorder within a lane by
+  drag or accessible move actions, and cross lanes only by explicit pin/unpin.
+- **Tab close only removes workspace membership.** Keep the conversation, its
+  draft and its runtime. Automatic cleanup is opt-in for inactive regular tabs
+  confirmed at rest. Pinned tabs never auto-close; if rest cannot be confirmed,
+  keep the tab open. This is the intended cleanup contract; end-to-end
+  verification against Core is pending.
+- **Keep the transcript edges honest and the dock matte.** Fade each transcript
+  edge only while more content can scroll past that edge. Empty or short
+  transcripts have no fade, the adjacent edge clears at its endpoint, and
+  composer, focused content and controls stay clear of the mask. Apply the
+  [Nested dock's matte treatment](#composer-the-nested-dock) without changing
+  dock geometry or the coverage of **Off**, **Sidebars only** or **Full app**.
+- **Teams and Agents are quiet launchers.** Make the avatar/name a clearly
+  actionable but unobtrusive way to launch a targeted draft. Keep history,
+  edit/manage and Hub subscription (where available) distinct. No resting row
+  fill, cards or pills. Use the same `SidebarSectionHeading` primitive,
+  typography, inset and spacing within and between sections as Today, Running
+  and the other conversation groups. Match their uppercase display on the
+  group label only, not in translation strings or on a containing section.
+  Align leading labels/avatars and trailing action slots with conversation
+  rows; hover and keyboard focus can reveal actions without moving labels or
+  changing row height. Keep the alignment and resting styles independent of
+  the active route. See the shared
+  [`SidebarSectionHeading`](../src/renderer/src/features/chat/components/sidebar-section-heading.tsx)
+  and [app sidebar](../src/renderer/src/features/chat/components/chat-sidebar.tsx).
+- **Conversation row selection (design target; implementation is a follow-up).**
+  Give the current conversation a persistent rounded background in the same
+  visual family as row hover, but distinguish selection from a hovered
+  neighbour. Make the hover fill brighter and easy to see in dark themes.
+  Paint one fill, not stacked layers, a border or an accent rail. Keep
+  `aria-current` and an independent `:focus-visible` outline that shows on both
+  selected and unselected rows. This is the sidebar row rule, separate from
+  the title-bar tab treatment tracked in #2109.
+
+#### Shared inset evidence
+
+Compare rendered standard, narrow and RTL layouts: measure heading insets and
+row gaps, and check bounded overflow and titlebar control hit geometry. Use the
+[renderer driver](agent-driver.md) for frames and geometry,
+[`scripts/window-glass-cdp.test.mjs`](../scripts/window-glass-cdp.test.mjs) for
+coverage geometry, [`scripts/workspace-tabs.test.mjs`](../scripts/workspace-tabs.test.mjs)
+for tab behavior, and [`scripts/chat-sidebar-sections.test.mjs`](../scripts/chat-sidebar-sections.test.mjs)
+for sidebar structure. A hidden Electron capture proves renderer behavior, not
+native pointer delivery or dragging: check clicks and empty-space drag in the
+actual OS titlebar before claiming native coverage.
 
 ### Accent
 
@@ -837,7 +1096,7 @@ the weakest pair anywhere in the system is sage at 8.4.
 | The keycap's ground (`sunken`) against every ground it can be painted on | ΔE00 2.0 (the two row roles are withdrawn from this pair: a backdrop-relative fill IS a rung of the ladder, and the cap carries no fill of its own any more) |
 | `rowHover` and `rowSelected` against `surface` | ΔE00 2.0 each (the 4.0 band is withdrawn: with the hue and the cast held at the panel's own, it is reachable on 40 of 59 — see § 2) |
 | `rowSelected`'s `L*` step off `surface`: the direction, at least `1.5 L*`, and at most `5 L*` | 1.5–5.0 `L*` |
-| The panel seam: `hairline` at 75% composited on its panel, against that ground and against the plane it faces | ΔE00 2.0 both sides |
+| The edge-to-edge panel seam, where drawn: `hairline` at 75% composited on its panel, against that ground and against the plane it faces | ΔE00 2.0 both sides |
 | `rowHover`'s `L*` step off `surface`: the direction, and at least `1.5 L*` | 1.5 `L*` |
 | `rowHover`'s share of `rowSelected`'s step | at least 50% (the shipped hover spent 30% of its headroom) |
 | `rowHover`'s cast against the panel's: floor and ceiling | at least `max(2.5, 0.5 × C*(surface))`, at most `max(C*(surface), 2.5)` |
@@ -916,7 +1175,7 @@ Those need a human and a screenshot.
 
 | Step | Size | Use |
 |---|---|---|
-| `text-display` | 28px | The largest text in the app. A page title, not a headline. |
+| `text-display` | 28px | The largest text in the app. A meaningful page or detail title, not a headline or a second tab label. |
 | `text-title` | 20px | Section and dialog titles |
 | `text-heading` | 16px | Group headings, card titles |
 | `text-body` | 14px | Default body |
@@ -968,7 +1227,8 @@ Margins between a component's own internals are fine; it is the **root element**
 that must be free. If every caller genuinely wants the same spacing, that is
 still a container concern, not a reason to keep it.
 
-**Radii**: 2 / 6 / 10 / 14 / 16, and nothing else.
+**Base radii**: 2 / 6 / 10 / 14 / 16. Derive a shared outer radius from an
+inset and its inner radius when the two curves must stay concentric.
 
 **Radius is assigned by what the object is, not by what looks good on it in
 isolation.**
@@ -982,16 +1242,15 @@ isolation.**
   and are read as one block — menu, popover, select panel, alert — and, at the
   same tier, the app's in-flow surfaces: a view's own frame (board, list,
   timeline, schedules) and a panel-scale card (the agent-hub card).
-- **14px, dialogs.** The one frame that leaves the flow and carries the
-  system's shadow; the radius stays with it.
+- **14px, dialogs.** A dialog uses the shared floating-surface shadow at
+  this radius.
 - **2px** is for bars too small to carry 6: the progress track, the scrollbar
   thumb, the checkbox.
-- **16px (`frame`)** is the **composer's** radius, and the composer's alone: it
-  spans its whole column and is the one object the user acts on.
-- **10px (`panel`)** is the user's message block. A bubble at the composer's
-  radius makes the user's turn read as consumer messaging, and it is the
-  composer's whole column-width shape that the 16 is for. (Cursor 3 ≈ 6, VS
-  Code/Raycast ≈ 8–12 behind their bubbles.)
+- **The [Nested dock](#composer-the-nested-dock)** uses the 14px radius on
+  the editor and derives the dock radius from it plus the inset. The dock does
+  not reuse the `frame` token or give the shelf its own corner treatment.
+- **10px (`panel`)** is the user's message block. Keep the transcript's message
+  shape quieter than the column-wide editor, the surface the user acts on.
 - **Nested radii are concentric, not repeated:** an inner radius is the outer
   radius minus the padding between them. The tabs track is 10 with 4px padding,
   so its pills are 6.
@@ -1023,10 +1282,12 @@ longer than 240ms, and only something entering the screen earns that.
   the shared scroll-layout owner preserves the reader's anchor during genuine
   downstream reflow. No outgoing tree, duplicated media, sibling transforms or
   height-from-zero entrance. Media, offscreen updates and reduced motion swap
-  atomically. Newly appended non-answer row ink may enter over 240ms; streamed
-  answers appear in place with no per-arrival fade (live and committed text are
-  ONE parsed DOM, and a per-arrival wrapper would be a second one), and never get
-  a parent fade either.
+  atomically. Newly appended passive row ink and new prose in a live answer
+  fade from readable opacity over 120ms, in place. The live Markdown parse adds
+  inline spans only for new source-matched prose; it never fades the previous
+  text, an answer's parent, history, or a reconnected prefix. Literal code and
+  links keep their normal rendering, and the final answer uses the canonical
+  whole-message parse immediately.
 - **Indeterminate liveness is exempt from the 240ms ceiling** — a shimmer or a
   spinner that must run until the machine stops cannot be capped at 240ms. One
   such element per surface, `opacity` or `background-position` only, never a
@@ -1042,6 +1303,60 @@ longer than 240ms, and only something entering the screen earns that.
   strand an element on its `from` keyframe — which is how content ends up
   permanently invisible. (That exact defect shipped on the marketing site: 16
   elements with `opacity: 0` that never animated away under reduced motion.)
+
+#### First-run stage: a documented exception, not precedent
+
+First-run setup (`features/onboarding/onboarding-stage.css`, scoped to
+`[data-lo-onboarding-stage]`) breaks four rules above on purpose, and only there:
+
+- **Motion length.** The intro holds 2.2 s and the hand-off takes 920 ms
+  (`INTRO_HOLD_MS` + `HANDOFF_MS` in `onboarding-intro.ts`: the whole
+  auto-playing sequence is 3.12 s, under the design kit's 4.4 s budget). It is the one
+  screen whose job is a brand moment rather than a task, and it is skippable by any
+  key, click or wheel. Under reduced motion it does not play at all: the stage opens
+  on the sign-in final frame, and every entrance there is `animation: none` over an
+  end-state base style, so nothing can strand on a `from` keyframe.
+- **A gradient fill and a bloom on one button.** "Continue with Radient" is the
+  page's single decision, so it alone gets an `accent-hover → accent` fill and a
+  painted (not shadowed) glow. Hover and press stay colour/opacity steps; focus is
+  the system outline, never the glow. In light palettes `accent-hover` is darker, so
+  the gradient deepens and label contrast only rises.
+- **A 44px button.** The same button, for the same reason. Everything else on the
+  stage keeps the standard sizes.
+- **Atmosphere.** A vignette, a paper pool and a faint `accent-alt` light under the
+  live helix, all `radial-gradient`s centred on `--horizon-y` so they travel with the
+  helix during the hand-off. Forced colours drops all three.
+
+Why: the operator found the old 640px setup dialog "flat and unexciting", and the
+first screen is where a new user decides what kind of product this is. Why scoped:
+the stage effects do not carry over to task UI, where attention belongs to the
+work. The helix motif itself can travel under the narrower rule below.
+
+#### Signature helix: optional brand motion
+
+The helix frames a stationary Local Operator mark with front and back strands
+crossing around it. Use the motif sparingly for an opted-in brand moment, not
+as a loading signal, control, repeated card decoration or substitute for the
+mark. The desktop references are the shared
+[`BrandMark`](../src/renderer/src/shared/components/common/brand-mark.tsx),
+[`NewChatHorizon`](../src/renderer/src/shared/components/composer/new-chat-horizon.tsx),
+its [scoped styles](../src/renderer/src/shared/components/composer/new-chat-horizon.css)
+and [motion controller](../src/renderer/src/shared/components/composer/new-chat-horizon-motion.ts).
+Reuse the composition, not the first-run timeline, glow, sign-in button or
+renderer dependencies. Keep the effect inside its own space, with restrained
+palette-role colour, no layout shift and no obscured content or controls.
+
+**For public assets and pages:** start with an approved still or the canonical
+mark. If you add motion, the still/mark must work on its own when playback is
+unavailable, reduced motion or forced colours is on, or the input is touch or
+keyboard rather than a mouse. Pointer response is an optional enhancement:
+keep it off on touch, away from hit targets, and never require hover or
+animation to read content or act. Keep decorative art out of focus order and
+assistive announcements; expose the brand name separately if the art is the
+only identity. Suspend work when the page is hidden or the effect is offscreen;
+stop listeners and animation on unmount. A poster, thumbnail, export or
+screenshot should still read as the brand without motion. This is guidance for
+reuse, not a claim that a public asset or page has already adopted it.
 
 ### Icons
 
@@ -1163,10 +1478,10 @@ region nested inside one of the same kind is cleared, so the alpha is painted on
 Grounds of the same role stacked each carrying alpha COMPOUND (0.82 over 0.82 is
 0.97), which is the seam between a sidebar's nav block and its list pane.
 
-**Pages that are a column plus content** (Settings, Agents, and the Browser route) sit
-inside `<main>`, whose backing would otherwise be a second layer under the column
+**Pages that own separate regional grounds** (Settings, Agents, Library and the
+legacy Browser route) must not paint the route backing under those regions
 (measured in review: a 0.67 column over a 0.59 backing read 0.86). Such a page marks
-its root `data-glass-split`; the backing and the root then paint nothing, the column
+its root `data-glass-split`; under glass, the backing and root paint nothing, and the column
 paints the RAW alpha over the desktop (so it equals the app sidebar beside it), and only
 the content column (`canvas-content`) paints the canvas: opaque under *Sidebars only*,
 at its alpha under *Full app*.
@@ -1178,13 +1493,12 @@ a region it cannot find (a guard that skips what it cannot find measures nothing
 spread within a region, on an effective alpha that differs from the role variable, on
 the page column differing from the app sidebar beside it, on an opaque slab inside a
 glass region, and on anything not fully opaque outside the chosen coverage, and on a
-composer shell that draws any border at rest (asserted by WIDTH, because this audit
-then reads grounds and alphas only - which is how v0.34.55's glass-only edge shipped;
-operator report, 2026-10-17; a stylesheet scan holds every
-`[data-glass-region="composer"]` rule edge-free, the popup's included, though this
-rig drives no popup window). Round 2
-adds the composer (its own alpha must be the field overlay), the block veil (a project
-card's own alpha), the board's clear well, and the Browser chrome band (which must
+composer region that draws a border at rest (asserted by width: inspecting only
+alpha missed v0.34.55's glass-only edge; operator report, 2026-10-17). A stylesheet
+scan also checks the `data-glass-region="composer"` rules for border declarations;
+it does not drive the separate popup window. Round 2 adds the composer field
+alpha, the block veil (a project card's own alpha), the board's clear well, and
+the Browser chrome band (which must
 measure equal to the app sidebar). Projects cards are data-dependent: on a profile with
 no projects the test REPORTS that it could not measure them rather than passing over
 them. It does NOT cover every route (Mesh, Console and others are not audited) or any
@@ -1221,11 +1535,11 @@ seam the operator photographed; a translucent one is a field step whose text
 contrast the contract asserts (ink and inkMuted AA, inkDim 3.5 on the band). The
 chips, badges and avatars inside a block stay solid, as before.
 
-The **composer is a field**, not a pane: ink 5% over the canvas glass - and **no
-edge at rest**, the same no-edge geometry the flat build has. v0.34.55 briefly drew
-a glass-only `border-control` mix as its resting edge; reverted the same evening
-(operator report, 2026-10-17). The `:focus-visible` accent ring is its only
-boundary. A **running tool row** is the selected step's ink
+The [Nested dock's editor](#composer-the-nested-dock) is a **field**, not a
+pane. On canvas glass the writing well uses the field tint, and the shelf is
+lighter still; neither adds an opaque backing or a resting edge. The inset
+finish changes highlights, not which surfaces the selected mode covers.
+A **running tool row** is the selected step's ink
 overlay (`--lo-glass-a-row-work`, the same alpha as a selected row: both mean "this
 row is the subject"), never the `elevated` slab it wears flat; a failed row keeps
 its `danger-wash` until a danger overlay is derived (V2).
@@ -1273,7 +1587,7 @@ opaque root behind opaque descendants.
 | Column grounds (sidebar, rail, status band, canvas) | role at its derived alpha | AA ink over the worst backdrop, floors per material and scheme |
 | Text-bearing panes (canvas, ask drawer, run panel, console, code review, browser) | `pane` region: `elevated` at its floor; its visible planes are clear or bands (round 3) | text must stay legible over any desktop, and one opaque plane behind the root is glass in the one place nobody looks |
 | Text-bearing blocks (message bubbles, project/hub/node cards, detail blocks) | `data-glass-block`: `ink` at `blockVeil` over the canvas glass | the fill is the block's only boundary; a relative ink step never vanishes |
-| Composer | `data-glass-region="composer"`: ink 5% (a field), no edge at rest | the composer's own contract wins: no border at rest on or off glass, the ring is its only boundary (v0.34.55's glass-only edge was reverted; operator report 2026-10-17) |
+| Composer editor | `data-glass-region="composer"`: ink 5% (a field), no edge at rest | the [Nested dock](#composer-the-nested-dock) keeps its local focus indicators on or off glass, not a frame around the dock |
 | Chrome band (Browser tab strip and URL row) | `data-glass-region="chrome"`: `surface` at its floor, raw over the desktop | it is the sidebar's rung, so the two read as one edge |
 | Running tool row | `data-glass-state="running"`: ink at the selected step | an in-flight row is the subject; an opaque rung was a slab |
 | Chosen row inside a veiled block (ask options, `Other`) | stays `bg-sunken` (one role fill) | a chosen row is a selected SURFACE: the selected ink (0.08) over a veil (0.09-0.12) is the forbidden stack, so the fill is the only layer and the mark is the selection channel |
@@ -1304,7 +1618,7 @@ be on glass:
 | Block (a text-bearing card whose fill is its boundary) | `data-glass-block` | the derived veil (unchanged) |
 | Lane (a well that must read under veiled cards) | `data-glass-lane` | the derived scheme role at `pageAlpha * scale` (tracks the slider) |
 
-**An isolating band on a PAGE, not in a pane.** The rows above describe the band from inside a pane, where its role IS the pane's ground. A page that owns its ground (Notifications, Projects, Library, Settings) has no `pane` region at all: its material is the `canvas` the `<main>` backing paints, so the same band rule gates on the page's own `data-glass-region="canvas"` marker and the band takes the `elevated` role there too - one role step UP from the page, which is what makes it read as a band rather than as a thicker page. It is not the page's own canvas role, and the reason is measured rather than stylistic: at the band floor over the scheme's extreme, that role misses the ink floors on 17 of the theme set's 18 light palettes (all but `highContrastLight`), while `elevated` clears them on the whole fleet. The floor it takes is the one the band row derives, against every ink the band carries, so the count survives a CONTRAST PRESET here as well as on the authored palettes.
+**An isolating band on a PAGE, not in a pane.** The rows above describe the band from inside a pane, where its role IS the pane's ground. A page that owns its ground (Notifications, Projects, Library, Settings) has no `pane` region at all: its material is the route's `canvas` ground, so the same band rule gates on the page's own `data-glass-region="canvas"` marker and the band takes the `elevated` role there too - one role step UP from the page, which is what makes it read as a band rather than as a thicker page. It is not the page's own canvas role, and the reason is measured rather than stylistic: at the band floor over the scheme's extreme, that role misses the ink floors on 17 of the theme set's 18 light palettes (all but `highContrastLight`), while `elevated` clears them on the whole fleet. The floor it takes is the one the band row derives, against every ink the band carries, so the count survives a CONTRAST PRESET here as well as on the authored palettes.
 
 **The isolating band is not see-through, and that is a decision, not an unfinished
 job.** At the shipped 80 % the desktop's share through the Notifications band is
@@ -1344,11 +1658,12 @@ in an isolated lane (both need a live conversation), and the wallpaper worst cas
 here is a declared composite of the app's own alpha frames rather than a capture
 over a real desktop.
 
-**The selected tab is an overlay, not a pill.** A tab's opaque `bg-surface` /
-`bg-elevated` fill is a hole in a translucent strip; inside a covered pane the
-selected pill takes the selected ink step (8%), the same as a selected row. The
-tab strip itself is a plane (`clear`), because 8% over a strip's own 5% field
-would stack to 12.7% and put `inkMuted` at 4.18:1 on dracula. Measured at 8% over
+**Inside a covered pane, the selected tab is an overlay, not an opaque
+pill.** This is the nested pane rule, not the [Chat workspace title-bar
+rule](#shared-inset-chat-workspace). A tab's opaque `bg-surface` / `bg-elevated`
+fill is a hole in a translucent pane strip. Its selected state takes the ink
+step (8%), the same as a selected row, over a clear strip: 8% over a strip's own
+5% field would stack to 12.7% and put `inkMuted` at 4.18:1 on dracula. Measured at 8% over
 the pane: `inkMuted` 4.76:1, `inkDim` 3.92:1, `ink` 6.16:1 - the worst palette,
 all three material tiers. A row HOVER inside a covered pane is the row-hover ink
 overlay; the rail's `hover:bg-surface` / `hover:bg-sunken` utilities are translated
@@ -1647,8 +1962,10 @@ Full treatment in the kit's `voice.md`. The rules that bite hardest in an app:
 - **Errors say what happened, what it means, and what to do** — in that order,
   in the user's terms. An error that only quotes an exception is unfinished.
 - **No emojis**, anywhere: UI copy, code, comments, commit messages.
-- Sentence case for everything — buttons, headings, menu items, labels. Title
-  Case is a marketing register and it makes a tool shout.
+- Write copy in sentence case — buttons, headings, menu items, labels. Title
+  Case is a marketing register and it makes a tool shout. The [Shared inset
+  group labels](#shared-inset-chat-workspace) use uppercase presentation only;
+  their translation strings are unchanged.
 
   **The one carve-out, and why it is not a precedent.** A *value chip* that
   prints a named setting beside the model's own name — the composer's reasoning

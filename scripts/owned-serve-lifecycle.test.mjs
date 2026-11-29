@@ -127,7 +127,7 @@ def main():
 /** The entry every fixture bundle builds: the manager and the launch plan under
  * test, with `electron`, `logger` and `config` replaced by stubs. */
 const FIXTURE_ENTRY =
-	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline";';
+	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
 
 /**
  * The one substitution set the whole file shares.
@@ -192,6 +192,12 @@ const {
 	READINESS_POLL_INTERVAL_MS,
 	LAUNCHER_PROBE_WORST_MS,
 	READINESS_BUDGET_MS,
+	READINESS_WALL_WORST_MS,
+	SHELL_PATH_TIMEOUT_MS,
+	SHELL_PATH_ANSWER_GRACE_MS,
+	OWNED_RECORD_WINDOW_MS,
+	PROBE_TIMEOUT_MS,
+	createHeadlessFirstRunSetup,
 	createQuitExitDeadline,
 	quitExitDeadlineMs,
 	readinessPollDelayMs,
@@ -917,13 +923,14 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			{ loader: "ts" },
 		)
 	).code;
-	for (const outcome of ["ok", "failed", "stuck"]) {
+	for (const outcome of ["ok", "failed", "stuck", "preview"]) {
 		const app = new EventEmitter();
 		let quit = 0;
 		let exit = null;
 		let resolve;
 		let reject;
-		let done = false;
+		let done = outcome === "preview";
+		let previewPending = outcome === "preview";
 		const hooks = () => {};
 		app.on("before-quit", hooks);
 		app.on("will-quit", hooks);
@@ -1012,6 +1019,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			viewerEndpoint: viewerEndpointStub,
 			viewerRecord: viewerRecordStub,
 			qwenVoice: qwenVoiceStub,
+			stopHeifPreviews: () => (previewPending ? pending : null),
 			activeUpdateService: null,
 			relaunchPending: relaunchPendingStub,
 			logger: { error: (message) => errors.push(String(message)) },
@@ -1021,6 +1029,34 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			OWNED_STOP_WORST_MS,
 			READINESS_POLL_INTERVAL_MS,
 			LAUNCHER_PROBE_WORST_MS,
+			/*
+			 * The headless first-run deadline sits between the quit failsafe and the
+			 * before-quit handler in index.ts, so the extracted slice evaluates it and
+			 * the handler reads its `failed()`. Supplying the terms below is the
+			 * same rule the binds above follow: the SHIPPED constants and factory,
+			 * never a paraphrase of them - the slice's own arithmetic is what the
+			 * assertions at the foot of this test tie to `quitExitDeadlineMs`.
+			 */
+			READINESS_WALL_WORST_MS,
+			SHELL_PATH_TIMEOUT_MS,
+			SHELL_PATH_ANSWER_GRACE_MS,
+			OWNED_RECORD_WINDOW_MS,
+			PROBE_TIMEOUT_MS,
+			createHeadlessFirstRunSetup,
+			/*
+			 * The mode is a REAL member of the shipped union and the one that leaves
+			 * the setup idle: `begin()` arms only on `headless`. This test is about
+			 * the quit paths of a launched, windowed run, and `headless` is covered
+			 * by `scripts/window-mode.test.mjs` and the first-run tests.
+			 */
+			windowLaunch: { mode: "normal" },
+			/*
+			 * Inert by construction: an idle setup never calls `onFailure`, so this
+			 * closure is named at slice-evaluation time and can never run. Left as a
+			 * recorder rather than a silent no-op - were it ever reached, `app.quit`
+			 * would move and the `quit === 0` assertion below would say so.
+			 */
+			endHeadlessRun: (why) => errors.push(String(why)),
 			createQuitExitDeadline: (input) => {
 				deadlineConstructions.push(input);
 				return createQuitExitDeadline(input);
@@ -1053,8 +1089,13 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		// Once per pass, not once per quit: the handler is re-entered by design and
 		// `stopNow` is idempotent, so the second pass stops it again.
 		assert.equal(qwenVoiceStub.stops, 2);
-		assert.equal(stops, 1);
+		assert.equal(stops, outcome === "preview" ? 0 : 1);
 		assert.equal(quit, 0);
+		assert.equal(
+			exit,
+			null,
+			"the quit is held while preview cleanup is pending",
+		);
 		assert.equal(prevented, 2);
 		assert.ok(app.listeners("before-quit").includes(hooks));
 		assert.ok(app.listeners("will-quit").includes(hooks));
@@ -1108,6 +1149,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 * only a teardown placed above that return runs.
 		 */
 		done = true;
+		previewPending = false;
 		const stoppedBeforeEarlyReturn = viewerRecordStub.stopped;
 		const preventedBeforeEarlyReturn = prevented;
 		app.emit("will-quit", {
@@ -1153,7 +1195,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			`bound ${timers[0].ms} ms must stay within its margin of ${derived} ms`,
 		);
 		if (outcome === "failed") reject(Error("cleanup"));
-		else if (outcome === "ok") {
+		else if (outcome === "ok" || outcome === "preview") {
 			done = true;
 			resolve();
 		}
@@ -1187,7 +1229,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 * catch's own `app.exit(1)`.
 		 */
 		assert.equal(quit, 0);
-		assert.equal(exit, outcome === "ok" ? 0 : 1);
+		assert.equal(exit, outcome === "failed" ? 1 : 0);
 		assert.equal(
 			cleared.length,
 			1,
@@ -1198,8 +1240,13 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 
 test("native update handoff awaits owned cleanup before markers/watchdog/install", async () => {
 	const source = readFileSync("src/main/update-service.ts", "utf8");
-	const start = source.indexOf('ipcMain.handle("quit-and-install",');
-	const end = source.indexOf("\n\t\t/**", start);
+	// The IPC lease is exercised through registered handlers in update-robustness;
+	// this slice pins the ordering of effects within the native handoff itself.
+	const start = source.indexOf(
+		'this.registerStandaloneAppOperation("quit-and-install",',
+	);
+	const end = source.indexOf("ipcMain.handle(", start);
+	assert.ok(start !== -1 && end > start, "app install registration not found");
 	const code = (await transform(source.slice(start, end), { loader: "ts" }))
 		.code;
 	for (const failed of [false, true]) {
@@ -1212,7 +1259,10 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 		});
 		let handler;
 		const owner = {
-			installPreflightInFlight: false,
+			registerStandaloneAppOperation: (_, run) => {
+				handler = run;
+			},
+			livePendingInstallMarker: () => null,
 			runInstallPreflight: async () => null,
 			/*
 			 * The app-owned staging is a collaborator of this handler now, and this
@@ -1225,6 +1275,7 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			 */
 			stageInstallerHandoff: async () => ({ kind: "fallback" }),
 			startInstaller: () => null,
+			startNativeFallback: () => actions.push("install"),
 			/*
 			 * The pre-quit phases are announced on the update surface (UX U5), and this
 			 * slice has no renderer: what is asserted here is the ORDER of the owned
@@ -1248,11 +1299,6 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			downloadHelper: () => null,
 		};
 		const context = {
-			ipcMain: {
-				handle: (_, f) => {
-					handler = f;
-				},
-			},
 			logger: { info() {}, error() {} },
 			LogFileType: { UPDATE_SERVICE: "update" },
 			/*
@@ -1280,14 +1326,13 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 				actions.push("marker");
 				return marker;
 			},
-			autoUpdater: { quitAndInstall: () => actions.push("install") },
+			process: { platform: "darwin" },
 		};
 		const run = vm.runInNewContext(`(function(){${code}})`, context);
 		run.call(owner);
-		const result = handler();
+		const result = handler(() => () => {});
 		await new Promise((r) => setImmediate(r));
 		assert.deepEqual(actions, ["stop"]);
-		assert.equal(owner.installPreflightInFlight, true);
 		if (failed) reject(Error("unconfirmed"));
 		else resolve();
 		assert.equal(await result, !failed);
@@ -2107,9 +2152,9 @@ test("fatal and synchronous exit use owned manager without selecting processes",
 	vm.runInNewContext(code, {
 		process: processFixture,
 		backendService,
+		stopHeifPreviewsNow: () => calls.push(["preview-emergency"]),
 		logger: { error() {} },
 		LogFileType: { BACKEND: "backend" },
-		posthogClient: { shutdown: () => calls.push(["telemetry"]) },
 		scheduleReopenAtQuitTerminal: () => reopens.push("crash"),
 	});
 	processFixture.emit("uncaughtException", Error("fatal"));
@@ -2121,7 +2166,9 @@ test("fatal and synchronous exit use owned manager without selecting processes",
 		"the crash exit completes a recorded reopen before the process goes (#755)",
 	);
 	processFixture.emit("exit");
-	assert.deepEqual(calls.slice(2), [["emergency"], ["telemetry"]]);
+	// Main constructs no PostHog client any more (2026-11-24, opt-in telemetry
+	// is renderer-only), so the exit path has no telemetry flush to run.
+	assert.deepEqual(calls.slice(2), [["preview-emergency"], ["emergency"]]);
 	assert.equal(
 		reopens.length,
 		1,

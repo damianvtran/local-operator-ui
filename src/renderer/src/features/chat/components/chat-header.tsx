@@ -187,8 +187,8 @@ type ChatHeaderProps = {
 	 */
 	renameSessionId?: string;
 	/**
-	 * Hold the pencil's 20px box (plus the group's gap) before `renameSessionId`
-	 * exists, on a pane whose conversation will gain one - a new chat on a
+	 * In a header that owns the title, hold the pencil's 20px box (plus the
+	 * group's gap) before `renameSessionId` exists - a new chat on a
 	 * backend with `commands` (design round 1, D1a). The pencil mounted at the
 	 * create hop and pushed the line beside it 24px right with no visible cause;
 	 * an empty `aria-hidden` box of the same size makes that mount a swap in place.
@@ -951,9 +951,17 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 			 * unfloored title disappeared (design round 1, D1 - measured: the title's
 			 * box held no ink at all while the pane was up, because `flex-1 min-w-0`
 			 * lets it yield before any control does).
+			 *
+			 * The transcript's 24px gutter looked too wide next to the whitespace
+			 * above the title. Use a 16px start inset instead of making the toolbar
+			 * taller and taking room from the transcript. Keep it on the row so the
+			 * title and inline rename share an edge, and keep it logical for RTL.
+			 * The unlayered workspace rule in `styles/index.css` sets the end only:
+			 * a start declaration there once overrode the utility with 4px. The
+			 * trailing controls keep `pe-4` (12px in the framed workspace).
 			 */
 			className={cn(
-				"@container/chathdr flex min-h-10 shrink-0 items-center gap-3 px-4",
+				"@container/chathdr flex min-h-10 shrink-0 items-center gap-3 ps-4 pe-4",
 			)}
 			data-tour-tag="chat-header"
 			data-titlebar-drag=""
@@ -978,23 +986,18 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 			 * and the ellipsis) is the floor the NARROWEST real row can pay, measured
 			 * rather than picked: with the browser pane up at 1380px the header is 240px
 			 * wide, its fixed parts (avatar 32, two 12px gaps, the `...` menu, the trigger,
-			 * the console, px-4) come to 200, and what is left for the title is 40.
+			 * the console, and the row's padding as it was then) came to 200, leaving the
+			 * title 40. Those are historical measurements, not a budget to reuse
+			 * without re-measuring the current row.
 			 *
 			 * AND THE ROW'S OVERFLOW IS VISIBLE, so the floor has to be one the row can pay
 			 * for: QA's round-2 Q-1 measured the pane-open header at a 900px window with the
 			 * controls not yielding - the last one ended 4px past the row and painted UNDER
 			 * the pane, invisible and unpressable, rather than being clipped. What fixes
-			 * that is the SHED ORDER below, and the gate here is its insurance rather than
-			 * its mechanism: at the app's own minimum window (`WINDOW_MIN_WIDTH = 800`)
-			 * the pane-open header measures 220px, its remaining fixed parts 164 and the
-			 * floor 40, which fits with 16px to spare - so at every width a person can
-			 * reach the floor is applied, and the gate only stops it from being the thing
-			 * that breaks a row nothing else is left to shed
-			 * (`@[13.5rem]` = 216px, beneath every width a person can reach) and the title
-			 * yields freely below that. The controls shed FIRST - the run trigger, then the canvas
-			 * button, then the console - so on the widths a person can reach the floor is
-			 * almost always applied; the gated-off case is the last resort beneath them
-			 * rather than the mechanism. */}
+			 * that is the SHED ORDER below: the run trigger, then the canvas button,
+			 * then the console yield first. The container gate (`@[13.5rem]` = 216px)
+			 * is the fallback, not the mechanism. Below it the title yields freely
+			 * instead of imposing a floor on a row with no controls left to shed. */}
 			{/*
 			 * THE TITLE OUTRANKS THE PATH, BY CONSTRUCTION (design round 1, D6).
 			 *
@@ -1097,6 +1100,20 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 						 */}
 						<span
 							className={cn(
+								/*
+								 * THE TITLE LINE IS BACK IN THE INSET (operator, 2026-11-24, on
+								 * PR #2091: "which tab is selected and the current conversation's
+								 * name are too subtle and easy to lose ... Restore the title line
+								 * we used to have above the conversation"). PR #2043 let the
+								 * workspace tab own the name and hid this slot; a 13px tab label
+								 * is too quiet to be the only place a conversation is named, so
+								 * the header owns the title, its hover pencil and the reserved
+								 * pencil box again, as the leading item of the row - exactly the
+								 * pre-#2043 shape. The tab keeps naming the tab; the two agree
+								 * because both read `agentName`'s session title.
+								 * `scripts/draft-target-chip.test.mjs` and
+								 * `scripts/canonical-chat.test.mjs` hold this.
+								 */
 								"group/title inline-flex min-w-0 max-w-full items-center gap-1",
 							)}
 							/*

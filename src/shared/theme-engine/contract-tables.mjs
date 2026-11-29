@@ -254,6 +254,41 @@ export const SELECTION_DELTA_E = 3.0;
 export const SELECTION_LIGHTNESS_STEP = 2.0;
 
 /**
+ * THE NEUTRAL PAPER (`--lo-neutral-paper`, `styles/index.css`): the dark-mode
+ * ground of the command palette, and of the anchored Model and Effort pickers
+ * wherever the composer they open from is itself a neutral glass field.
+ *
+ * Why it exists (operator, 2026-11-27): on Tokyo Night the composer's writing
+ * well reads as dark neutral grey (window glass: an ink field over the desktop
+ * material), while the pickers and the palette painted the palette's raw
+ * `elevated` - a saturated blue-black at the same lightness - so the menus read
+ * "blue" against a grey composer and the palette read loud over its scrim. The
+ * paper is `elevated` with its OKLCH chroma scaled by `NEUTRAL_PAPER_CHROMA`
+ * and its OKLCH lightness moved by `NEUTRAL_PAPER_LIGHTNESS`, the hue held, so
+ * every theme keeps its own cast at a composer-like strength rather than all
+ * landing on one grey (that would be the "the themes have all gone the same
+ * grey" regression `docs/branding.md` § 2 guards).
+ *
+ * The two numbers are derived, not chosen by eye. 0.4: the composer's measured
+ * chroma over the palette's `elevated` was 0.34 on the operator's own glass
+ * capture (`#302F38` against `#2B2F49`, OKLCH C 0.016 / 0.047) and 0.54 on the
+ * Storybook glass model (`#2C2C3A`); 0.4 sits between the two. -0.01: the
+ * paper must never be brighter than the plate it replaces (the operator's
+ * report was "too bright"), and holding OKLCH L while dropping chroma lifts CIE
+ * L* by up to +0.58 on the fleet; -0.01 makes it 0.52-1.60 L* DARKER than
+ * `elevated` on every one of the 41 dark palettes, with every ink floor and the
+ * selection row's step still clear (asserted per palette by `evaluate.mjs`
+ * § 6a). Light palettes keep `elevated`: the request was about dark mode, and a
+ * near-white plate has little cast to remove.
+ *
+ * `scripts/contrast-contract.mjs` reads both numbers back out of the stylesheet
+ * and fails closed if the rule that ships and these constants diverge.
+ */
+export const NEUTRAL_PAPER_CHROMA = 0.4;
+
+export const NEUTRAL_PAPER_LIGHTNESS = -0.01;
+
+/**
  * The user message block's fill. Its boundary IS the fill (D10), so it needs a
  * findability floor of its own, and the shared `surface` step cannot carry one:
  * on the low palettes it measures 2.05 (`sage`), 2.08 (`catppuccinMacchiato`)
@@ -614,6 +649,101 @@ export const CONTROLS = [
 		name: "team bridge reaction pill (hover)",
 		on: ["surface", "canvas", "rowHover"],
 		fill: "sunken",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	/*
+	 * TEAM BRIDGE ALERT CARD (Team Integrations RFC §10 items 3-4, design D1/D2,
+	 * R8; `team-bridge-alert-card.tsx`). The card is an in-flow `surface` block.
+	 *
+	 * THE RAIL is the severity's 3px ink, the card's only semantic hue besides
+	 * the SEV badge. It is a graphic, so it is modelled as a BORDER on `surface`
+	 * (no fill): the edge term asserts the 3:1 non-text floor for each of the
+	 * five inks it can wear, and the ink term is the card's own text on its
+	 * ground. One row per role, because a palette can pass four and fail one.
+	 */
+	...[
+		["danger", "sev1"],
+		["warning", "sev2"],
+		["info", "sev3"],
+		["inkDim", "sev4/unknown"],
+		["success", "resolved"],
+	].map(([role, label]) => ({
+		name: `team bridge alert card rail (${label})`,
+		on: ["surface"],
+		fill: null,
+		border: role,
+		ink: "ink",
+	})),
+	/*
+	 * THE CLAIM STRIP (line E). Its separation from the card is a ground step
+	 * (`sunken`) or a semantic wash, never a boundary, so `edge: false`; what the
+	 * rows hold is the strip's one line of `ink` on each ground it can wear. The
+	 * wash grounds are the two states that ask for attention: waiting on the
+	 * owner's approval (warning) and escalated past its SLA (danger).
+	 */
+	{
+		name: "team bridge alert claim strip",
+		on: ["surface"],
+		fill: "sunken",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge alert claim strip (warning)",
+		on: ["surface"],
+		fill: "warningWash",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge alert claim strip (danger)",
+		on: ["surface"],
+		fill: "dangerWash",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	/* "Review in Local Operator" (U1) sits on the waiting strip's wash:
+	   the primary button's fill must still clear 3:1 there. */
+	{
+		name: "team bridge alert review-ask button",
+		on: ["warningWash"],
+		fill: "accent",
+		border: null,
+		ink: "onAccent",
+	},
+	/*
+	 * THE RESPONDER DIALOG's summary rows (design D1, D6), on the dialog's
+	 * `elevated` ground. The dialog is read-only, so the rows are a static
+	 * summary on `hairline` (decoration, `edge: false`), never the 3:1
+	 * `border-control` edge that would say "this is a control". The default row
+	 * is a ground step to `sunken` (never `row-selected` / `accent-wash`, which
+	 * fail separation on `elevated`); its ink is asserted on that ground.
+	 */
+	{
+		name: "team bridge responder summary row",
+		on: ["elevated"],
+		fill: null,
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge responder summary row (default)",
+		on: ["elevated"],
+		fill: "sunken",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge responder read-only notice",
+		on: ["elevated"],
+		fill: "infoWash",
 		border: null,
 		ink: "ink",
 		edge: false,
@@ -1392,10 +1522,11 @@ export const CONTROLS = [
 		 * marker's characters are the textarea's, and this element is a
 		 * background-only mirror behind them — so what `ink` measures here is the
 		 * real pair on screen (the textarea's own ink over the wash the pill puts
-		 * behind it). The wash and the edge are the `info` family rather than a new
-		 * role: the pill states a FACT ("a credential is referenced here"), which is
-		 * what that triple means, and reusing it is what lets this row assert on the
-		 * composer's own ground with the rows above.
+		 * behind it). The wash is `sunken`, the live chip's own fill (the `info` pair
+		 * it wore until 2026-11-27 read as a foreign blue box against the app's
+		 * violet-grey surfaces; see `credential-chip.tsx`), so what is measured is the
+		 * composer's own ground ladder - `sunken` off `canvas` and `elevated` - with
+		 * the textarea's `ink` over it.
 		 *
 		 * The EDGE is painted as a 1px `outline`, not a border, and the measurement
 		 * is the same one: an outline does not participate in layout, so the mirror's
@@ -1423,19 +1554,25 @@ export const CONTROLS = [
 		 */
 		name: "credential pill",
 		on: ["canvas", "elevated"],
-		fill: "infoWash",
-		border: "infoBorder",
+		fill: "sunken",
+		// `edge: false`: the chip draws no edge at all (operator, 2026-11-27) - its
+		// boundary is the fill's step off the ground (ΔE00 >= 2.0 on `canvas`, >= 6.1
+		// on `elevated`) plus a contact shadow - exactly like the tonal button's and
+		// the reaction pills' rows. The EDGE a row measures at 3:1 belongs to a
+		// stroke; there is none, and the step itself is asserted where a step is, in
+		// `scripts/credential-chip-surface.test.mjs`.
+		border: null,
 		ink: "ink",
+		edge: false,
 	},
 	/*
 	 * The not-stored chip's own treatment — the SAME chip, in the warning role
 	 * (`credential-overlay.tsx`'s `CREDENTIAL_NOT_STORED_ROLE`, UX round 3, U13).
 	 *
 	 * A row of its own rather than a second note on the pill's, because it is a
-	 * second component triple with its own fill and its own edge (branding.md §
-	 * "adding a component with its own fill and border means adding a row"): the
-	 * marker text the textarea paints sits on `warningWash` with `warningBorder`
-	 * drawn as its 1px outline, and both halves have to clear their floors on the
+	 * second component triple with its own fill (branding.md § "adding a component
+	 * with its own fill and border means adding a row"): the marker text the
+	 * textarea paints sits on `warningWash`, which has to clear its ink floor on the
 	 * two grounds the composer can sit on. The pill's row above says nothing about
 	 * this pair — a green run over there is not evidence about a chip nobody listed.
 	 *
@@ -1443,26 +1580,20 @@ export const CONTROLS = [
 	 * visible text at all, so `ink` here measures the pair actually on screen — the
 	 * textarea's own glyphs over the wash the overlay puts behind them.
 	 *
-	 * ITS EDGE IS DASHED, and that is a rule of the component rather than a taste
-	 * choice the colours can carry (design round 4, D2; code review round 4, MINOR
-	 * 2; UX round 4, U17). This row measures two TRIPLES, and the two registers
-	 * sitting inside their own floors says nothing about whether a reader can tell
-	 * them apart: measured over the twelve palettes, `warningWash` against
-	 * `infoWash` is a fill contrast of **1.01-1.11** (ten of the twelve at or below
-	 * 1.06), the two edges **1.00-1.72**, and a greyscale reading of the two fills
-	 * is **34 vs 35 of 255**. They are separated by hue and almost nothing else, so
-	 * the dash is what carries the state for a reader who cannot separate a warm
-	 * brown from a cool blue — the same doctrine the TUI's amber is measured
-	 * against in the design record's §7.1. A dash is also the only channel here
-	 * that survives monochrome without a new token: the armed token shares this
-	 * wash and has no edge at all.
+	 * IT DRAWS NO EDGE EITHER (operator, 2026-11-27), so the row is `edge: false`: the
+	 * state is separated from a live chip by its glyph (a triangle for a key) and its
+	 * material (flat, where the live chip is raised), not by a dashed stroke - see
+	 * `CREDENTIAL_NOT_STORED_ROLE`, which keeps the round-4 doctrine (D2, U17) that a
+	 * state must not rest on colour alone. The armed token shares this wash and has
+	 * no edge or glyph at all.
 	 */
 	{
 		name: "credential pill (unbacked)",
 		on: ["canvas", "elevated"],
 		fill: "warningWash",
-		border: "warningBorder",
+		border: null,
 		ink: "ink",
+		edge: false,
 	},
 	/*
 	 * THE CHIP ITSELF (`credential-chip.tsx`, operator report 2026-09-17).
@@ -1485,25 +1616,62 @@ export const CONTROLS = [
 	 * state that rests on hue is the same class of separation the round-4 dash rule
 	 * rejected for the two registers. The perceivable step is the INK now
 	 * (`inkMuted` -> `ink`), which is also the working-directory chip's own
-	 * prune-control idiom, and `hover:bg-elevated active:bg-sunken` stays as the
-	 * primitive's ghost pair and as the pressed state the control had none of. Both
+	 * prune-control idiom, and `hover:bg-elevated active:bg-surface` is the
+	 * primitive's ghost pair with the pressed fill moved off `sunken` (the chip's own
+	 * fill now). Both
 	 * registers are listed because both are chipped — a live reference and one nothing
 	 * backs — and the transcript draws the same two chips inside the user bubble's
 	 * `surface`.
 	 */
 	{
 		name: "credential chip",
-		on: ["canvas", "surface"],
-		fill: "infoWash",
-		border: "infoBorder",
+		// The composer's ground (`elevated`) and the sent bubble's (`messageSurface`)
+		// are listed beside the two grounds the row had: the chip is painted on both,
+		// and a green row about grounds it is not drawn on is not evidence.
+		//
+		// `sunken` IS THE LIGHT FILL. In a dark palette the chip wears the raised mix
+		// `.lo-chip-surface` builds (`ink` 6% over `elevated`), which no palette key
+		// names; the three "credential chip (dark fill)" `MIXED_FILLS` rows measure it
+		// there. These rows keep measuring `sunken` in dark too - stricter than
+		// needed, and a pair that is not drawn - rather than gain a scheme switch,
+		// so the dark-fill rows are the ones that carry the dark claim.
+		on: ["canvas", "surface", "elevated", "messageSurface"],
+		fill: "sunken",
+		border: null,
 		ink: "ink",
+		edge: false,
+	},
+	{
+		// The key glyph, the chip's one colour (`credential-chip.tsx`): `accent` on the
+		// light chip's `sunken` fill, which has to clear the text floor because the
+		// glyph is the only thing that says what the chip is before it is read.
+		// 4.50:1 at worst (`solarizedLight`). On the dark chip's raised fill the glyph
+		// is held to the 3:1 icon floor instead - the "credential chip (dark fill) key
+		// glyph" `MIXED_FILLS` row - because four dark palettes fall under 4.5 there.
+		name: "credential chip key glyph",
+		on: ["canvas", "surface", "elevated", "messageSurface"],
+		fill: "sunken",
+		border: null,
+		ink: "accent",
+		edge: false,
+	},
+	{
+		// The not-stored glyph, the same rule in the warning role: `warning` on its
+		// own wash, 4.54:1 at worst (`everforestLight`).
+		name: "credential chip warning glyph",
+		on: ["canvas", "surface", "elevated", "messageSurface"],
+		fill: "warningWash",
+		border: null,
+		ink: "warning",
+		edge: false,
 	},
 	{
 		name: "credential chip (unbacked)",
-		on: ["canvas", "surface"],
+		on: ["canvas", "surface", "elevated", "messageSurface"],
 		fill: "warningWash",
-		border: "warningBorder",
+		border: null,
 		ink: "ink",
+		edge: false,
 	},
 	{
 		/*
@@ -1514,22 +1682,25 @@ export const CONTROLS = [
 		 * here — 4.07:1 in the weakest palette, under this app's 4.5 text floor — so the
 		 * control rests at the lightest role that is legal on this fill and steps TO
 		 * `ink` on hover, and the two rows below are what hold that claim across all
-		 * fifty-nine palettes. The hover and pressed grounds (`elevated`, `sunken`) need
+		 * fifty-nine palettes. The hover and pressed grounds (`elevated`, `surface`) need
 		 * no row beyond the INKS loop's, which already asserts `ink` on both at the
-		 * strong-text floor.
+		 * strong-text floor. The same pair is the chip's COUNT ("· 107 chars"), which
+		 * is set in `inkMuted` so the name leads.
 		 */
 		name: "credential chip clear",
-		on: ["canvas", "surface"],
-		fill: "infoWash",
-		border: "infoBorder",
+		on: ["canvas", "surface", "elevated", "messageSurface"],
+		fill: "sunken",
+		border: null,
 		ink: "inkMuted",
+		edge: false,
 	},
 	{
 		name: "credential chip clear (unbacked)",
-		on: ["canvas", "surface"],
+		on: ["canvas", "surface", "elevated", "messageSurface"],
 		fill: "warningWash",
-		border: "warningBorder",
+		border: null,
 		ink: "inkMuted",
+		edge: false,
 	},
 	/*
 	 * The `ask` gate's option buttons (`trace/ask-options.tsx`).
@@ -4151,7 +4322,9 @@ export const LINE_SEPARATION_FLOOR = 4.0;
  * Pairs whose GROUND is a `color-mix`, asserted in the palette loop's "MIXED
  * FILLS" block. `mix` is `[A, B, A's share]`, exactly as the class spells it;
  * `apartFrom` lists the neighbouring states the fill must not be confused with,
- * each with its ΔE00 floor.
+ * each with its ΔE00 floor. An optional `mode` scopes a row to one colour scheme
+ * (`"dark"` / `"light"`), for a fill the stylesheet mixes under one arm of
+ * `light-dark()` only.
  */
 export const MIXED_FILLS = [
 	{
@@ -4189,6 +4362,58 @@ export const MIXED_FILLS = [
 		ink: "ink",
 		floor: FLOOR.nonText,
 		apartFrom: [[["accentWash", "accent", 0.8], FIELD_SEPARATION_FLOOR]],
+	},
+	/*
+	 * THE CREDENTIAL CHIP'S DARK FILL (`.lo-chip-surface`, `styles/index.css`;
+	 * `credential-chip.tsx`; design round 1, D1). In a dark palette the chip is the
+	 * composer's raised, lit material: `ink` 6% over `elevated`, LIGHTER than the
+	 * bubble and the composer it sits on, where the `sunken` it first wore was a
+	 * darker hole in them (1.18:1 below the bubble). In light the fill is `sunken`
+	 * and the `credential chip*` CONTROLS rows measure it, so these rows are dark
+	 * only. Three rows because the chip paints three inks on it, each with its own
+	 * floor, 41 dark palettes:
+	 *
+	 *  - THE KEY GLYPH, `accent`, at the 3:1 NON-TEXT floor. It is an icon (WCAG
+	 *    1.4.11), `aria-hidden`, with the sentence in the `title` and the screen-
+	 *    reader text, like the voice toggle's glyph above. The raised fill takes it
+	 *    under 4.5:1 in four palettes (duskfox 3.95, nightfox 4.49, outrun 4.48,
+	 *    synth 4.46) and no lower than 3.95 anywhere, so 3:1 holds with 0.95 spare.
+	 *    The fill's STEP off its grounds - the chip's whole boundary now that it has no
+	 *    edge: ΔE00 >= 2.58 off `elevated` (1.118:1), >= 3.06 off `messageSurface`
+	 *    (1.147:1), >= 4.66 off `surface` - is NOT an `apartFrom` here, on purpose:
+	 *    this table also drives the contrast engine's solver at every Soft..High
+	 *    level, and a step floor in it made ayuDark's Soft level raise its ink (the
+	 *    order test "ink on canvas is non-decreasing Soft -> High" failed, 8.89 ->
+	 *    8.78). The step is asserted on the 59 shipped palettes by
+	 *    `scripts/credential-chip-surface.test.mjs` S-4, the way the sunken chip's
+	 *    was before this row existed.
+	 *  - THE NAME, `ink`, at the text floor (7.27:1 at worst).
+	 *  - THE COUNT AND THE CLEAR CONTROL, `inkMuted`, at the text floor (5.97:1 at
+	 *    worst).
+	 *
+	 * The 6% is the stylesheet's literal; `scripts/credential-chip-surface.test.mjs`
+	 * reads it back from `index.css` and fails when the two disagree.
+	 */
+	{
+		name: "credential chip (dark fill) key glyph",
+		mode: "dark",
+		mix: ["ink", "elevated", 0.06],
+		ink: "accent",
+		floor: FLOOR.nonText,
+	},
+	{
+		name: "credential chip (dark fill) name",
+		mode: "dark",
+		mix: ["ink", "elevated", 0.06],
+		ink: "ink",
+		floor: FLOOR.text,
+	},
+	{
+		name: "credential chip (dark fill) count and clear",
+		mode: "dark",
+		mix: ["ink", "elevated", 0.06],
+		ink: "inkMuted",
+		floor: FLOOR.text,
 	},
 ];
 

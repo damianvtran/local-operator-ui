@@ -1,10 +1,12 @@
 import type { ElectronAPI } from "@electron-toolkit/preload";
 import type { ProgressInfo, UpdateInfo } from "electron-updater";
 import type { PdfViewerStatus } from "../main/pdf-viewer-status";
+import type { TelemetryConsentState } from "../main/telemetry-consent";
 import type { UpdateCheckVerdict } from "../main/update-check-verdict";
 import type {
 	BackendUpdateCompletion,
 	BackendUpdateErrorReport,
+	BackendUpdateStatus,
 } from "../main/update-service";
 import type {
 	AttachmentUploadResult,
@@ -30,6 +32,7 @@ import type {
 	ProbedFile,
 	ReadFileBytesResponse,
 } from "../shared/desktop-contract";
+import type { HeifPreviewSize } from "../shared/heif-preview";
 import type {
 	MiniViewDialogPayload,
 	MiniViewDismissReason,
@@ -81,6 +84,35 @@ declare global {
 			 * that is not an app window (see `src/main/telemetry-launch.ts`).
 			 */
 			telemetryEnabled: boolean;
+			/**
+			 * The user's telemetry opt-in, owned by main
+			 * (`src/main/telemetry-consent.ts`). Default off: no record is "not
+			 * opted in". `effective` = launch allows AND opted in.
+			 */
+			telemetryConsent: {
+				get(): Promise<TelemetryConsentState>;
+				set(optedIn: boolean): Promise<TelemetryConsentState>;
+				onChange(listener: (state: TelemetryConsentState) => void): () => void;
+			};
+			/**
+			 * The installed app's version (`app.getVersion()`), from the window's
+			 * `additionalArguments` via the preload, so it is readable synchronously
+			 * before PostHog's first event. `null` outside an app window or when main
+			 * had no version-shaped value to send.
+			 */
+			appVersion: string | null;
+			/**
+			 * The window's claim about which conversations hold an open queued ask, and
+			 * main's request to send it again (`shared/app-attention-queued-asks.ts`).
+			 *
+			 * An `answer` status beside one of these ids is already counted by the
+			 * window's own ask badge, so app-main must not count it as a blocking gate
+			 * too; an `approval` stays a gate either way.
+			 */
+			appAttention: {
+				reportQueuedAskSessions: (ids: readonly string[]) => void;
+				onQueuedAskSessionsResync: (callback: () => void) => () => void;
+			};
 			/**
 			 * The window chrome, the same three calls the preload exposes.
 			 *
@@ -220,7 +252,7 @@ declare global {
 				/** A bulk close. `{ mode: "ids", tabIds }`, or `{ mode: "conversation",
 				 * sessionId }` which main resolves against the live registry. */
 				closeTabs: (intent: unknown) => Promise<unknown>;
-				activateTab: (tabId: number) => Promise<unknown>;
+				activateTab: (tabId: number, trusted?: boolean) => Promise<unknown>;
 				/** Local address suggestions. The expected tab is the one the field's
 				 * draft belongs to; main refuses a request for a tab that is no longer
 				 * active. */
@@ -363,22 +395,12 @@ declare global {
 					tabId: number,
 					at: number,
 				) => Promise<{ ok: true } | { ok: false; reason: string }>;
-				/** "Return to agent" on a passkey custody notice. `trusted` is the
-				 * click's `event.isTrusted`; main refuses a release without it. */
-				releasePasskeyCustody: (
-					tabId: number,
-					at: number,
-					trusted: boolean,
-				) => Promise<
-					{ ok: true; reloaded?: boolean } | { ok: false; reason: string }
-				>;
+				/** Dismiss the "finish signing in here" strip of a passkey-continue
+				 * copy. False when that tab had none. */
+				dismissPasskeyContinued: (tabId: number) => Promise<boolean>;
 				/** A sidebar notification row's click (`user-attention.ts`): the tab
 				 * becomes active and its held popups are presented. */
 				openUserAttention: (tabId: number) => Promise<unknown>;
-				/** The hold `{tabId, at}` ended (returned, or its tab closed). */
-				onPasskeyCustodyEnded: (
-					callback: (payload: { tabId: number; at: number }) => void,
-				) => () => void;
 				/** Live composite of an overlay-suppressed page (main's
 				 * `composite-bridge.ts`). Full BGRA frames; display-only. */
 				onCompositeFrame: (
@@ -426,6 +448,9 @@ declare global {
 			console: {
 				state: (sessionId?: string | null) => Promise<unknown>;
 				cleanupOwner?: (sessionId: string) => Promise<unknown>;
+				/** Attach the pending local draft's console surfaces to the conversation
+				 * a successful first send created. Same handle, same pty, same history. */
+				adoptPending: (sessionId: string) => Promise<unknown>;
 				/** A surface the USER asked for. Main sets the origin to `user`. */
 				createSurface: (request: {
 					sessionId: string;
@@ -594,6 +619,11 @@ declare global {
 				filePath: string,
 				maxBytes?: number,
 			) => Promise<ReadFileBytesResponse>;
+			readHeifPreview: (
+				filePath: string,
+				size: HeifPreviewSize,
+				maxBytes?: number,
+			) => Promise<ReadFileBytesResponse>;
 			/** Parse status of this app window's already mounted native PDF guest. */
 			pdfViewerStatus: (blobUrl: string) => Promise<PdfViewerStatus>;
 			/**
@@ -700,6 +730,10 @@ declare global {
 				 * the app is running, and this is the app getting out of its way.
 				 */
 				quitForUpdateInstall: () => Promise<boolean>;
+				moveToApplications: () => Promise<
+					| { ok: true }
+					| { ok: false; reason: string; message: string; detail: string }
+				>;
 				onUpdateAvailable: (callback: (info: UpdateInfo) => void) => () => void;
 				onUpdateNotAvailable: (
 					callback: (info: UpdateInfo) => void,
@@ -769,39 +803,7 @@ declare global {
 					callback: (message: string) => void,
 				) => () => void;
 				onBackendUpdateNotAvailable: (
-					callback: (info: {
-						/** The version the INSTALL on disk reports. */
-						version: string;
-						/**
-						 * The version the daemon serving this app reports, when readable.
-						 *
-						 * Carried on this state because it is the one QA Q-1 found: an
-						 * install already at the published version whose daemon still serves
-						 * the old build makes no offer, so the offer's own detail was never
-						 * rendered and the user was told nothing at all.
-						 */
-						runningVersion?: string | null;
-						/** Whether the app may restart the daemon that is behind. */
-						restartable?: boolean;
-						/**
-						 * Whether the check that sent this pair READ the published release.
-						 *
-						 * False is the network-unavailable pass (QA round 3, Q3-1): the
-						 * install/running pair is measured locally, so an offline machine can
-						 * still be told its daemon trails the install - but nothing on that
-						 * pass compared the install against a release, so the renderer's
-						 * sentence may not call it current. Absent means it was read.
-						 */
-						releaseRead?: boolean;
-						/**
-						 * Whether the INSTALL this check read is the app's own environment.
-						 *
-						 * Carried on this state too because it is where the skew panel actually
-						 * appears (install current, daemon behind) - the panel's control takes
-						 * both ownership readings (design D5).
-						 */
-						appOwnedEnvironment?: boolean;
-					}) => void,
+					callback: (info: BackendUpdateStatus) => void,
 				) => () => void;
 				onBackendUpdateCompleted: (
 					callback: (completion: BackendUpdateCompletion | null) => void,

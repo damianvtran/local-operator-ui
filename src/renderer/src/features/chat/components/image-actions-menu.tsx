@@ -7,6 +7,7 @@ import {
 	Tooltip,
 } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { blobAt } from "@shared/lib/blob-url-cache";
 import { cn } from "@shared/lib/utils";
 import { showErrorToast, showSuccessToast } from "@shared/utils/toast-manager";
 import {
@@ -22,6 +23,7 @@ import {
 	Maximize2,
 } from "lucide-react";
 import { t } from "../../../../../i18n";
+import { isHeifPath } from "../../../../../shared/heif-preview";
 import { remoteUnreachableText } from "../canonical/remote-files";
 import {
 	AttachmentGoneError,
@@ -274,9 +276,15 @@ export const ImageActionsMenu = ({
 			if (typeof ClipboardItem === "undefined") {
 				throw new Error("this window cannot write an image to the clipboard");
 			}
-			const bytes = resolveBytes
-				? await resolveBytes()
-				: await resolveCopyableImage(kind, file, src);
+			// Only clipboard pixels may use the derivative. Save As below must
+			// still resolve original bytes, never a PNG with a HEIC filename.
+			const preview =
+				kind === "path" && src && isHeifPath(file) ? blobAt(src) : null;
+			const bytes =
+				preview ??
+				(resolveBytes
+					? await resolveBytes()
+					: await resolveCopyableImage(kind, file, src));
 			const png = await pngForClipboard(bytes);
 			await navigator.clipboard.write([new ClipboardItem({ [png.type]: png })]);
 			showSuccessToast(t("ui.notices.files.image_copied"));

@@ -54,8 +54,8 @@ export type HoldItem = {
 	unscreened?: boolean;
 	/**
 	 * local-operator #4358: core's own "the person owes this an answer". When
-	 * present it is the ONLY input to the badge and the nav count (see
-	 * `isActionableHold`); absent means an older core.
+	 * present it bounds the badge and nav count; a settled inbox may exclude
+	 * an unusable proof for the same revision. Absent means an older core.
 	 */
 	actionable?: boolean;
 	/**
@@ -64,6 +64,13 @@ export type HoldItem = {
 	 * means no receipt Discard is offered.
 	 */
 	discard_receipt?: string | null;
+	/**
+	 * local-operator #4546: the thread root when the held message is a REPLY.
+	 * The hub keeps replies off the conversation timeline, so the owner-audit
+	 * join must read that root's replies page to find it. Null or absent (an
+	 * older core, or a top-level message) means "read the timeline".
+	 */
+	thread_root_id?: string | null;
 	/** Renderer-only fingerprint; never supplied by the holds API. */
 	localHideRevision?: string;
 };
@@ -72,6 +79,8 @@ export type HoldsPage = {
 	enabled: boolean;
 	key_protection: string | null;
 	items: HoldItem[];
+	/** Signed receipts from newer core; older daemons only report item decisions. */
+	history?: HoldItem[];
 };
 
 export type HoldWord = "deliver" | "discard";
@@ -86,6 +95,8 @@ export type HoldReceipt = {
 	message_id: string | null;
 	state: string;
 	decided_at: string | null;
+	outcome?: string;
+	key_id?: string | null;
 };
 
 // -- why it was held ----------------------------------------------------------
@@ -224,12 +235,51 @@ export type HoldAffordance =
 const DISCARD_ONLY_CODES: ReadonlySet<string> = new Set(["screening_failed"]);
 
 /**
- * Whether a recorded decision failed to apply. Core writes `rejected` for a
- * COMPLETED Discard (connector/conversation.py: admitted for deliver, rejected
- * for discard), so only `refused` means it did not take (review m1).
+ * Core calls a completed Discard `rejected`; an operational `refused` is
+ * not an owner rejection. Only an outcome consistent with the recorded word
+ * can be presented as applied; unknowns must not read as success.
  */
-export function decisionNotApplied(outcome: string): boolean {
-	return outcome === "refused";
+export function holdDecisionStatus(
+	word: HoldWord | null,
+	outcome: string,
+): "applied" | "pending" | "local" | "not_applied" {
+	if (word && outcome === "pending") return "pending";
+	if (word === "discard" && outcome === "discarded_local_unconfirmed")
+		return "local";
+	if (
+		(word === "deliver" && outcome === "admitted") ||
+		(word === "discard" && outcome === "rejected")
+	)
+		return "applied";
+	return "not_applied";
+}
+
+/** The POST state is the recorded word, not confirmation it reached the hub. */
+export function holdFromReceipt(
+	item: HoldItem,
+	word: HoldWord,
+	receipt: HoldReceipt,
+): HoldItem | null {
+	if (
+		receipt.message_id !== item.message_id ||
+		!receipt.decided_at ||
+		receipt.state !== (word === "deliver" ? "released" : "discarded")
+	)
+		return null;
+	return {
+		...item,
+		actionable: false,
+		releasable: false,
+		can_deliver: false,
+		can_discard: false,
+		discard_receipt: null,
+		decision: {
+			word,
+			decided_at: receipt.decided_at,
+			outcome: receipt.outcome ?? "pending",
+			key_id: receipt.key_id ?? null,
+		},
+	};
 }
 
 export function holdAffordance(
@@ -267,8 +317,9 @@ export function holdAffordance(
 }
 
 /**
- * Whether the person owes this hold an answer: the one predicate the badge,
- * the nav count and the section's "waiting" all read, so they cannot disagree.
+ * The list's authority on whether the person owes this hold an answer. The
+ * badges have only metadata; the inbox additionally knows if the required
+ * proof can actually be shown or bound.
  *
  * WHY CORE DECIDES IT (local-operator #4358, operator report 2026-11-20). The
  * renderer used to re-derive this from `can_deliver` / `can_discard`, and
@@ -287,6 +338,8 @@ export function isActionableHold(
 	item: HoldItem,
 	now: number = Date.now(),
 ): boolean {
+	// A recorded attempt belongs in History even if a stale list flag says otherwise.
+	if (item.decision) return false;
 	if (typeof item.actionable === "boolean") return item.actionable;
 	// No conversation id: the owner-audit join cannot find the message, so
 	// it can never be decided here and must not hold the badge on (QA Q1).
@@ -350,7 +403,10 @@ type HoldContent = {
 /** A count-only audit receipt is still shown by the attachment disclosure. */
 export function holdAttachmentCounts(message: HoldContent | null) {
 	return {
-		images: message?.attachments?.length || message?.attachment_count || 0,
+		images: Math.max(
+			message?.attachments?.length ?? 0,
+			message?.attachment_count ?? 0,
+		),
 		files: Math.max(message?.files?.length ?? 0, message?.file_count ?? 0),
 	};
 }
@@ -361,15 +417,55 @@ function hasLocalHoldContent(detail: JoinedDetail<HoldContent>): boolean {
 	return Boolean(detail.message.body?.length || images + files > 0);
 }
 
-function canMatchLocalHide(
-	item: HoldItem,
-	now?: number,
-): item is HoldItem & { discard_receipt: string } {
+function hasValidReceipt(
+	item: Pick<HoldItem, "discard_receipt">,
+): item is { discard_receipt: string } {
 	return (
-		holdAffordance(item, now).state === "deliver_expired" &&
 		typeof item.discard_receipt === "string" &&
 		SHA256_HEX.test(item.discard_receipt)
 	);
+}
+
+/**
+ * Whether the row's metadata alone could ever arm a receipt Discard (the
+ * item-level half of `receiptDiscardArmed`, independent of what loaded).
+ */
+function receiptDiscardPossible(item: HoldItem, a: HoldAffordance): boolean {
+	return (
+		(a.state === "open" || a.state === "deliver_expired") &&
+		a.discard &&
+		item.actionable !== false &&
+		typeof item.conversation_id === "string" &&
+		Boolean(item.conversation_id) &&
+		hasValidReceipt(item)
+	);
+}
+
+/**
+ * Which fingerprint a local hide is keyed by, or null when no hide may match.
+ *
+ * - `receipt`: the #4358 case, an expired receipt row. Keyed by the receipt,
+ *   so a re-screen (new receipt) brings the row back. Unchanged, so hides a
+ *   person already stored keep matching.
+ * - `metadata`: an undecided row that can NEVER be discarded here (no
+ *   receipt, a malformed one, core says `actionable: false`, no conversation,
+ *   or core offers no Discard). Operator report 2026-11-24: such a row sat in
+ *   the list with only "Try again" and no way out. Keyed by its id, code and
+ *   hold time; the moment core serves a usable receipt the row stops matching
+ *   this kind, so a hide never outlives the chance to really Discard it.
+ */
+function localHideKind(
+	item: HoldItem,
+	now?: number,
+): "receipt" | "metadata" | null {
+	if (item.decision) return null;
+	const a = holdAffordance(item, now);
+	if (a.state === "deliver_expired" && hasValidReceipt(item)) return "receipt";
+	return receiptDiscardPossible(item, a) ? null : "metadata";
+}
+
+function canMatchLocalHide(item: HoldItem, now?: number): boolean {
+	return localHideKind(item, now) !== null;
 }
 
 export function canHideHoldLocally(
@@ -377,11 +473,18 @@ export function canHideHoldLocally(
 	detail: JoinedDetail<HoldContent>,
 	now?: number,
 ): boolean {
-	return (
-		canMatchLocalHide(item, now) &&
-		detail.state !== "loading" &&
-		!hasLocalHoldContent(detail)
-	);
+	const kind = localHideKind(item, now);
+	if (kind === null || detail.state === "loading") return false;
+	if (hasLocalHoldContent(detail)) return false;
+	/* A metadata row whose withheld body still carries a hash has a real,
+	   body-bound Discard; it is not stuck, so it is not hidden instead. */
+	if (
+		kind === "metadata" &&
+		detail.state === "ready" &&
+		(detail.binding.state === "shown" || detail.binding.state === "withheld")
+	)
+		return false;
+	return true;
 }
 
 /** Store a separate fingerprint, never the receipt used by a disposition. */
@@ -391,17 +494,31 @@ export async function addLocalHoldRevisions(
 ): Promise<HoldsPage> {
 	const items = await Promise.all(
 		page.items.map(async (item) => {
-			if (!accountId || !canMatchLocalHide(item)) return item;
+			const kind = accountId ? localHideKind(item) : null;
+			if (!kind) return item;
 			try {
 				const digest = await crypto.subtle.digest(
 					"SHA-256",
 					new TextEncoder().encode(
-						JSON.stringify([
-							"team-bridge-local-hold-hide-v1",
-							accountId,
-							item.message_id,
-							item.discard_receipt,
-						]),
+						JSON.stringify(
+							kind === "receipt"
+								? [
+										"team-bridge-local-hold-hide-v1",
+										accountId,
+										item.message_id,
+										item.discard_receipt,
+									]
+								: /* Distinct tag: a metadata fingerprint can never
+									   collide with a receipt one. */
+									[
+										"team-bridge-local-hold-hide-meta-v1",
+										accountId,
+										item.message_id,
+										item.conversation_id,
+										item.hold_code,
+										item.held_at,
+									],
+						),
 					),
 				);
 				const localHideRevision = Array.from(new Uint8Array(digest), (byte) =>
@@ -417,7 +534,26 @@ export async function addLocalHoldRevisions(
 	return { ...page, items };
 }
 
-/** Same projection for the queue and both badges. A different receipt never matches. */
+// In-memory eligibility only. Include old-core audit coordinates and the exact
+// receipt so an exclusion cannot obscure a replaced hold on a later list poll.
+export function holdInboxRevision(item: HoldItem): string {
+	return JSON.stringify([
+		item.message_id,
+		item.conversation_id,
+		item.seq,
+		item.thread_root_id ?? null,
+		item.held_at,
+		item.kind,
+		item.hold_code,
+		item.discard_receipt ?? null,
+		item.releasable,
+		item.can_deliver,
+		item.can_discard,
+		item.deliver_until,
+	]);
+}
+
+/** Same local-hide projection for the queue and both badges. */
 export function isHoldHiddenLocally(
 	item: HoldItem,
 	revisions: ReadonlySet<string>,
@@ -434,21 +570,69 @@ export function projectHeldMessages(
 	items: readonly HoldItem[],
 	revisions: ReadonlySet<string>,
 	detail: (item: HoldItem) => JoinedDetail<HoldContent>,
+	recorded: readonly HoldItem[] = [],
+	persisted: readonly HoldItem[] = [],
+	now?: number,
 ) {
-	const visible: HoldItem[] = [];
+	const waiting: HoldItem[] = [];
+	const history: HoldItem[] = [];
 	const hidden: HoldItem[] = [];
 	const recovered: string[] = [];
-	for (const item of items) {
+	const byId = new Map(items.map((item) => [item.message_id, item]));
+	// A POST receipt wins over an undecided list row until the next poll.
+	// A decision in a subsequent list (including a refusal) is authoritative.
+	for (const item of recorded) {
+		if (item.decision && !byId.get(item.message_id)?.decision)
+			byId.set(item.message_id, item);
+	}
+	for (const item of persisted) {
+		if (item.decision) byId.set(item.message_id, item);
+	}
+	for (const item of byId.values()) {
+		const found = detail(item);
 		if (item.localHideRevision && isHoldHiddenLocally(item, revisions)) {
-			if (!hasLocalHoldContent(detail(item))) {
+			if (!hasLocalHoldContent(found)) {
 				hidden.push(item);
 				continue;
 			}
 			recovered.push(item.localHideRevision);
 		}
-		visible.push(item);
+		// An in-flight join must not flicker into History. Once it finishes, a
+		// legacy row without a usable proof belongs beside the local hide/retry
+		// actions, not alongside decisions that can actually be made here.
+		const proof = holdRowProofs(item, found, now);
+		const awaits =
+			isActionableHold(item, now) &&
+			(found.state === "loading" || proof.armed.deliver || proof.armed.discard);
+		(awaits ? waiting : history).push(item);
 	}
-	return { visible, hidden, recovered };
+	return { waiting, history, hidden, recovered };
+}
+
+/** Use immutable list/receipt clocks, not the order in which audit joins load. */
+export function sortHoldInbox(
+	items: readonly HoldItem[],
+	tab: "waiting" | "history",
+) {
+	const time = (item: HoldItem) =>
+		Date.parse(
+			(tab === "history"
+				? (item.decision?.decided_at ?? item.held_at)
+				: item.held_at) ?? "",
+		);
+	return [...items].sort((a, b) => {
+		const left = time(a);
+		const right = time(b);
+		if (Number.isFinite(left) && Number.isFinite(right) && left !== right)
+			return tab === "history" ? right - left : left - right;
+		if (Number.isFinite(left) !== Number.isFinite(right))
+			return Number.isFinite(left) ? -1 : 1;
+		return a.message_id < b.message_id
+			? -1
+			: a.message_id > b.message_id
+				? 1
+				: 0;
+	});
 }
 
 /**
@@ -491,28 +675,6 @@ export async function bindShownBody(
 	if (typeof bodyHash === "string" && bodyHash !== "" && bodyHash !== hex)
 		return { state: "mismatch" };
 	return { state: "shown", hash: hex };
-}
-
-/*
- * WHEN A BODY IS SHOWN IN FULL. A row clamps a long body to three lines, and a
- * clamped body or one with attachments has NOT been seen in full: three benign
- * lines can sit above the payload screening exists to stop (security S-1, UX
- * U3). A body under this size with no attachments renders unclamped, so it is
- * seen whole on arrival; anything else needs the owner to expand it, which
- * shows the whole text and the attachment group, before Deliver arms.
- */
-const SHORT_BODY_CHARS = 280;
-const SHORT_BODY_LINES = 3;
-
-export function needsExpand(
-	body: string | null | undefined,
-	attachments: number,
-): boolean {
-	if (attachments > 0) return true;
-	if (typeof body !== "string") return false;
-	return (
-		body.length > SHORT_BODY_CHARS || body.split("\n").length > SHORT_BODY_LINES
-	);
 }
 
 /*
@@ -659,14 +821,17 @@ export function sortHolds(
  * screened; it keeps its "cannot verify" line and arms nothing, as QA Q2
  * decided). Deliver never takes this path.
  *
- * ONLY WHEN DELIVER IS CLOSED (PR #2017 round 1: code M1, security S-1, QA
- * Q-1, copy C1). `unavailable` also covers a transient failure (a 429, a
- * network error, a machine without owner-audit support) on a hold that is
- * still deliverable. Arming there would offer an irreversible unread Discard
- * of a message a retry could show and Deliver, under copy saying it can no
- * longer be delivered. So the fallback is for a hold whose Deliver window has
- * passed or that was never deliverable (`!affordance.deliver`); a fresh hold
- * that fails to load keeps "Try again" and arms nothing.
+ * ALSO INSIDE THE DELIVER WINDOW (operator report 2026-11-24; supersedes the
+ * PR #2017 round 1 choice M1/S-1/Q-1 to arm only once Deliver had closed).
+ * That choice assumed a fresh unloadable hold was transient, but some are
+ * not: a held thread REPLY is never on the timeline page the join read, so
+ * the row sat with "Try again" as its only action, no Discard, and greyed
+ * "Dismiss all". The person must never be stuck with a held message. Discard
+ * never delivers anything, so arming it here cannot leak a message to the
+ * agent; what it costs is that a retry might have shown the body, which is
+ * why "Try again" stays on the row beside it and the confirm step says the
+ * message is discarded unread. Deliver is still never armed without a
+ * shown body (and core refuses a receipt on Deliver with 422).
  *
  * ONLY WHEN CORE SAYS THE ROW IS ACTIONABLE (review m1). Core mints a receipt
  * without checking the conversation, yet the decide contract refuses an empty
@@ -688,7 +853,7 @@ export function receiptDiscardArmed(
 ): boolean {
 	if (affordance.state !== "open" && affordance.state !== "deliver_expired")
 		return false;
-	if (affordance.deliver || !affordance.discard) return false;
+	if (!affordance.discard) return false;
 	if (item.decision) return false;
 	if (item.actionable === false) return false;
 	if (typeof item.conversation_id !== "string" || !item.conversation_id)
@@ -706,6 +871,36 @@ export function receiptDiscardArmed(
  * receipt when `receiptDiscardArmed`. Pure so the "Deliver never carries a
  * receipt" rule is tested from the shipped source.
  */
+/** Body/receipt/allowed-action checks shared by the inbox and the actual click. */
+export function holdRowProofs(
+	item: HoldItem,
+	detail: JoinedDetail<HoldContent>,
+	now?: number,
+) {
+	const affordance = holdAffordance(item, now);
+	const binding = detail.state === "ready" ? detail.binding : null;
+	const hidden =
+		detail.state === "ready" && hasHiddenCharacters(detail.message.body);
+	const actionable = isActionableHold(item, now);
+	const unread =
+		actionable && receiptDiscardArmed(item, affordance, detail.state, binding);
+	const body =
+		actionable && binding
+			? armedWords(affordance, binding, true, hidden)
+			: null;
+	return {
+		affordance,
+		binding,
+		hidden,
+		unread,
+		armed: {
+			deliver: body?.deliver ?? false,
+			discard: Boolean(body?.discard || unread),
+		},
+		receipt: unread ? (item.discard_receipt ?? null) : null,
+	};
+}
+
 export function holdDecideProof(
 	word: HoldWord,
 	input: {
@@ -743,6 +938,7 @@ export function captureDiscardSnapshot(
 	now?: number,
 ): DiscardSnapshotEntry[] {
 	return sortHolds(items, now).flatMap((item) => {
+		if (!isActionableHold(item, now)) return [];
 		const found = detail(item);
 		const binding = found.state === "ready" ? (found.binding ?? null) : null;
 		const affordance = holdAffordance(item, now);
@@ -780,6 +976,37 @@ export function holdReference(messageId: string): string {
  * is testable (QA Q1): a hold with no conversation id has no lookup to wait
  * for, so it is `unavailable` at once, never `loading`.
  */
+/**
+ * Which owner-audit read can find this hold's message (operator report
+ * 2026-11-24). The hub keeps thread REPLIES off the conversation timeline, so
+ * a held reply looked up on the timeline page is never found and the row
+ * reads `unavailable` forever. When core names the thread root (#4546), read
+ * that root's replies newest-first up to this seq (the thread shares the
+ * timeline's seq window); otherwise read the timeline page as before.
+ */
+export type HoldLookupRead =
+	| { read: "timeline"; beforeSeq: number | undefined }
+	| { read: "replies"; rootId: string; beforeSeq: number | undefined };
+
+export function holdLookupRead(
+	item: Pick<HoldItem, "seq" | "thread_root_id">,
+): HoldLookupRead {
+	const beforeSeq =
+		typeof item.seq === "number" && item.seq >= 0 ? item.seq + 1 : undefined;
+	const rootId = item.thread_root_id;
+	return typeof rootId === "string" && rootId
+		? { read: "replies", rootId, beforeSeq }
+		: { read: "timeline", beforeSeq };
+}
+
+/** The held message among the rows a lookup read, or null (never a neighbour). */
+export function findHeldMessage<M extends { id: string }>(
+	item: Pick<HoldItem, "message_id">,
+	rows: readonly M[],
+): M | null {
+	return rows.find((row) => row.id === item.message_id) ?? null;
+}
+
 export type JoinedDetail<M> =
 	| { state: "loading" }
 	| { state: "unavailable" }

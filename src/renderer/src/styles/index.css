@@ -16,14 +16,28 @@
 		opacity: 1;
 	}
 }
-.lo-transcript-arrival {
-	animation: lo-transcript-arrival var(--duration-slow) var(--ease-out-quart)
-		both;
-}
-@media (prefers-reduced-motion: reduce) {
-	.lo-transcript-arrival {
-		animation: none;
+/* New streamed ink starts its opacity-only fade on the first painted frame:
+ * neither text nor the fade waits on earlier deliveries. A shallower 0.8 floor
+ * over 120ms was measured as a ramp but didn't read as one; 0.25 → 1 with
+ * ease-out-quart over 200ms keeps the visible ramp without the old 280ms tail.
+ * The first frame already has the final layout, and settled ink has full
+ * contrast. The global Reduce Motion cap still applies. Keep `--duration-ink`
+ * equal to `INK_DURATION_MS` for compaction. Passive row arrival keeps
+ * `--duration-fast` and its own floor. */
+@keyframes lo-stream-ink {
+	from {
+		opacity: var(--lo-stream-ink-from, 0.55);
 	}
+	to {
+		opacity: 1;
+	}
+}
+.lo-stream-ink {
+	--lo-stream-ink-from: 0.25;
+	animation: lo-stream-ink var(--duration-ink) var(--ease-out-quart);
+}
+.lo-transcript-arrival {
+	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart);
 }
 
 /* A USER MESSAGE FADES INTO POSITION (operator request, 2026-11-11: "the
@@ -450,21 +464,12 @@
  * deliberately does not enable WCO (it would add no pixels, and it would hand the
  * renderer a geometry main already reproduces from its own full-screen events).
  *
- * 32 is derived from the OS frame rather than chosen - the lights' hit frames are
- * 16px tall at y 8, so 8 above + 16 + one 8px step below - and a `screencapture -l`
- * window capture reads the drawn circles at centre 16.00. The derivation and the
- * instrument note are on `src/main/titlebar-options.ts`, beside the
- * `trafficLightPosition` decision they explain.
- *
- * The 80px start inset is the BANNER's, not the columns'. #462 derived it as "one
- * 8px step past the zoom button's hit frame (x 70)" for a rail whose first row sat
- * BESIDE the lights; this shell puts the lane above every column instead, so no
- * column's first row is beside them and the inset's only consumer left is a banner,
- * which is a first child of the shell and therefore paints under the lights.
+ * The app controls and traffic lights share a 40px centerline. Keep an
+ * exclusion beyond the native left hit boxes regardless of text direction.
  */
 [data-chrome-mode="integrated"][data-chrome-platform="mac"] {
-	--chrome-strip-h: 32px;
-	--chrome-inset-start: 80px;
+	--chrome-strip-h: 40px;
+	--chrome-inset-start: 88px;
 	--chrome-inset-end: 0px;
 	--chrome-inset-end-h: 0px;
 }
@@ -598,6 +603,262 @@
 	height: var(--chrome-strip-h);
 }
 
+/* One transparent overlay: keep the columns' grounds reaching y0, with
+ * Browser's own tab/address controls below this independent app history. */
+[data-desktop-navigation-shell] {
+	--app-navigation-row-h: max(
+		40px,
+		var(--chrome-strip-h),
+		var(--chrome-inset-end-h)
+	);
+	--panel-top-pad: var(--app-navigation-row-h);
+	--app-navigation-button: 28px;
+	--app-navigation-gap: 4px;
+	--app-navigation-margin: 8px;
+	--app-navigation-width: calc(
+		4 *
+		var(--app-navigation-button) +
+		3 *
+		var(--app-navigation-gap)
+	);
+	--app-navigation-left: calc(
+		var(--chrome-inset-start) +
+		var(--app-navigation-margin)
+	);
+	--app-navigation-right: auto;
+	--app-navigation-exclusion-left: calc(
+		var(--app-navigation-left) +
+		var(--app-navigation-width)
+	);
+	--app-navigation-exclusion-right: var(--chrome-inset-end);
+}
+/* Mirror the group except beside physical left-side OS controls. On the
+ * right, stop before the native caption hit targets rather than mirroring them. */
+:root:not([data-chrome-platform="mac"], [data-chrome-leading="true"])
+	[data-desktop-navigation-shell]:dir(rtl),
+[data-chrome-fullscreen="true"] [data-desktop-navigation-shell]:dir(rtl) {
+	--app-navigation-left: auto;
+	--app-navigation-right: calc(
+		var(--chrome-inset-end) +
+		var(--app-navigation-margin)
+	);
+	--app-navigation-exclusion-left: var(--chrome-inset-start);
+	--app-navigation-exclusion-right: calc(
+		var(--app-navigation-right) +
+		var(--app-navigation-width)
+	);
+}
+[data-desktop-navigation] {
+	position: absolute;
+	z-index: 34;
+	inset-block-start: 0;
+	left: var(--app-navigation-left);
+	right: var(--app-navigation-right);
+	display: flex;
+	align-items: center;
+	gap: var(--app-navigation-gap);
+	height: var(--app-navigation-row-h);
+}
+[data-desktop-navigation] > button {
+	width: var(--app-navigation-button);
+	height: var(--app-navigation-button);
+}
+/* Chromium subtracts whole rectangles, even for siblings of the drag lane.
+ * Only the buttons own clicks; the group's gaps and vertical padding belong
+ * to the native titlebar, not to the navigation wrapper. */
+[data-chrome-mode="integrated"] [data-desktop-navigation] > button {
+	-webkit-app-region: no-drag;
+}
+[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
+	[data-desktop-navigation-shell]
+	> [data-titlebar-lane] {
+	display: block;
+	height: var(--app-navigation-row-h);
+}
+/* The app shell now owns trailing caption clearance, too. */
+:root
+	[data-desktop-navigation-shell]
+	main[data-workspace-outlet]
+	> [data-chrome-route-band] {
+	display: none;
+}
+
+/* An ordinary route body starts after platform clearance. Full-height split
+ * routes paint through it; each pane clears the lane inside its ground.
+ * Logical margins give the same gutter beside either rail in RTL.
+ * Clip only this frame's corners, not its descendant scroll model: unlike
+ * overflow:hidden, clip cannot become a sticky band's scroll container. */
+main[data-workspace-outlet] {
+	background-color: var(--lo-surface);
+}
+html[data-glass] main[data-workspace-outlet],
+html[data-glass]
+	main[data-workspace-outlet][data-glass-region="canvas-backing"] {
+	background-color: transparent;
+}
+.workspace-frame-shell {
+	--workspace-frame-gutter: 8px;
+	--workspace-frame-block-start: 0px;
+	--workspace-frame-block-end: var(--workspace-frame-gutter);
+	--workspace-frame-radius: 10px;
+	display: grid;
+	grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.workspace-frame {
+	grid-area: 1 / 1;
+	margin-inline: var(--workspace-frame-gutter);
+	margin-block-start: var(--workspace-frame-block-start);
+	margin-block-end: var(--workspace-frame-block-end);
+	border-radius: var(--workspace-frame-radius);
+	overflow: clip;
+	background-color: var(--lo-canvas);
+}
+
+/* Split routes sit beside a full-height secondary sidebar: the content inset
+ * gets even 8px gutters on all four sides instead of touching y0 or bottom. */
+[data-workspace-frame-full-height] {
+	--workspace-frame-block-start: var(--workspace-frame-gutter);
+	--workspace-frame-block-end: var(--workspace-frame-gutter);
+}
+main[data-workspace-outlet][data-workspace-full-height] {
+	/* Use the same height as the trailing drag lane. The inherited panel pad
+	 * already covers macOS, leading WCO and fullscreen. */
+	--workspace-safe-top: max(
+		var(--panel-top-pad, 0px),
+		var(--chrome-route-band-h, 0px)
+	);
+	position: relative;
+	padding-block-start: 0;
+}
+[data-workspace-full-height] [data-workspace-safe-content] {
+	/* Apply this to the painted column, not to its scroller: scrolling and
+	 * focus reveal must not carry controls under native chrome. Full-height
+	 * secondary sidebars reach y0 and pay the full safe-top clearance. */
+	padding-block-start: var(--workspace-safe-top);
+}
+[data-workspace-frame-full-height] [data-workspace-safe-content] {
+	/* Inside a full-height inset frame, the top gutter already consumes
+	 * --workspace-frame-block-start; subtract it so the inner scroller starts at
+	 * the same safe-top line without double-stacking gutter and clearance. */
+	padding-block-start: max(
+		0px,
+		calc(
+			var(--workspace-safe-top, 0px) -
+			var(--workspace-frame-block-start, 0px)
+		)
+	);
+}
+main[data-workspace-full-height] > [data-chrome-route-band] {
+	/* Trailing WCO keeps its drag target, but it no longer displaces the paint.
+	 * The lane and band gates below stay complementary. */
+	position: absolute;
+	inset: 0 0 auto;
+	z-index: 10;
+}
+
+/* Bare window material made the gutter read as a dark border. Carry the
+ * shell/tab ground around the opening, not under it: a full backing would
+ * double up the canvas, split pages and pane glass. The path follows the
+ * same gutter, block-start/end and radius as the frame (equal inline edges
+ * in LTR and RTL), using two opposite-wound subpaths with evenodd so both
+ * block-start: 0px (ordinary/chat/browser) and block-start: 8px (split inset)
+ * cut cleanly without a slit. The two grid items share a cell without changing
+ * the body's containing block, clipping or native Browser bounds. Without
+ * shape() leave it clear. */
+@supports (clip-path: shape(from 0 0, line to 100% 100%, close)) {
+	.workspace-frame-shell::before {
+		--gutter-and-radius: calc(
+			var(--workspace-frame-gutter) +
+			var(--workspace-frame-radius)
+		);
+		--block-start-and-radius: calc(
+			var(--workspace-frame-block-start) +
+			var(--workspace-frame-radius)
+		);
+		--block-end-and-radius: calc(
+			var(--workspace-frame-block-end) +
+			var(--workspace-frame-radius)
+		);
+		content: "";
+		grid-area: 1 / 1;
+		pointer-events: none;
+		background-color: var(--lo-surface);
+		clip-path: shape(
+			evenodd from 0 0,
+			hline to 100%,
+			vline to 100%,
+			hline to 0,
+			close,
+			move to var(--gutter-and-radius) var(--workspace-frame-block-start),
+			arc to var(--workspace-frame-gutter) var(--block-start-and-radius) of
+				var(--workspace-frame-radius),
+			vline to calc(100% - var(--block-end-and-radius)),
+			arc to var(--gutter-and-radius)
+				calc(100% - var(--workspace-frame-block-end)) of
+				var(--workspace-frame-radius),
+			hline to calc(100% - var(--gutter-and-radius)),
+			arc to calc(100% - var(--workspace-frame-gutter))
+				calc(100% - var(--block-end-and-radius)) of
+				var(--workspace-frame-radius),
+			vline to var(--block-start-and-radius),
+			arc to calc(100% - var(--gutter-and-radius))
+				var(--workspace-frame-block-start) of var(--workspace-frame-radius),
+			close
+		);
+	}
+	/*
+	 * THE BAND ABOVE AN ORDINARY INSET (design round 7, D2): the outlet's 32px
+	 * clearance, painted in the same role as the gutters around the opening
+	 * so the frame reads inset on all four sides instead of floating under a
+	 * strip of bare window material. In flow and net-zero (height and negative
+	 * margin are the same `panel-top-pad` length), so the frame keeps y32 and
+	 * the route body moves nothing. Inside this @supports for the same reason
+	 * as the gutter: without shape() neither is painted, so they cannot
+	 * disagree. Its glass paint is the `.workspace-frame-shell::before` rule's
+	 * selector list below, so the two cannot drift either.
+	 */
+	[data-workspace-top-band] {
+		flex: none;
+		height: var(--panel-top-pad, var(--chrome-strip-h, 0px));
+		margin-block-start: calc(
+			-1 *
+			var(--panel-top-pad, var(--chrome-strip-h, 0px))
+		);
+		background-color: var(--lo-surface);
+	}
+	/* Windows/Linux trailing caption buttons put the clearance in this in-flow
+	 * band instead (the pad above is then 0), so it takes the same paint on an
+	 * ordinary route; on a full-height route it is an overlay and stays clear. */
+	main[data-workspace-outlet]:not([data-workspace-full-height])
+		> [data-chrome-route-band] {
+		background-color: var(--lo-surface);
+	}
+}
+
+/* A native WebContentsView is rectangular and intercepts pointer input
+ * outside a DOM clip. Insetting both coordinates by .3r places even its
+ * four corners inside the common circle: sqrt(2) * .7r < r. Round bounds
+ * inward again when reporting them to Electron; no native view covers the
+ * gutter, even when the dock disappears and it reaches the trailing corners. */
+.workspace-frame[data-workspace-browser] {
+	padding: calc(var(--workspace-frame-radius) * 0.3);
+	background-color: var(--lo-elevated);
+}
+/* Keep the frame in place while the Browser chunk loads. The tab strip's
+ * floor is one spacing-9 row plus its 1px rule; the URL band is fixed. */
+:root {
+	--browser-tab-track-min: calc(var(--spacing) * 9);
+	--browser-address-row-h: 37px;
+}
+[data-browser-route-pending-chrome] {
+	min-height: calc(
+		var(--panel-top-pad, 0px) +
+		var(--browser-tab-track-min) +
+		1px +
+		var(--browser-address-row-h)
+	);
+}
+
 /*
  * THE PANEL TOP CONTRACT, AS TWO UTILITIES AND ONE VARIABLE.
  *
@@ -609,6 +870,10 @@
  * gradient band - a reserved row that could only paint a MIRROR of the
  * columns' grounds and was wrong the moment a panel started inside the route
  * (the Library dock, the right slot, the canvas tabs).
+ *
+ * That edge-to-edge rule still applies to genuine chrome and legacy routes.
+ * An inset workspace instead starts under the lane, so `main` takes this
+ * same pad once and nested route columns never cancel or reapply it.
  *
  * `--panel-top-pad` is the shell's statement of how far the OS's controls
  * reach into the window. It is set on the content column for EVERY route
@@ -734,16 +999,19 @@
  * attribute in a layout effect, before the first paint). Do not re-add the strip
  * height here: under a lane it is 32px of nothing on every non-chat route.
  */
-[data-chrome-mode="integrated"][data-chrome-platform="win"]:not(
-		[data-chrome-leading="true"]
-	)
-	[data-chrome-route-band],
-[data-chrome-mode="integrated"][data-chrome-platform="linux"]:not(
-		[data-chrome-leading="true"]
-	)
+[data-chrome-mode="integrated"]:is(
+		[data-chrome-platform="win"],
+		[data-chrome-platform="linux"]
+	):not([data-chrome-leading="true"], [data-chrome-fullscreen="true"]) {
+	--chrome-route-band-h: env(titlebar-area-height, 0px);
+}
+[data-chrome-mode="integrated"]:is(
+		[data-chrome-platform="win"],
+		[data-chrome-platform="linux"]
+	):not([data-chrome-leading="true"], [data-chrome-fullscreen="true"])
 	[data-chrome-route-band] {
 	display: block;
-	height: env(titlebar-area-height, 0px);
+	height: var(--chrome-route-band-h);
 	-webkit-app-region: drag;
 }
 
@@ -1046,11 +1314,12 @@
  * copy of the block (a second fade length or colour would be a second edge
  * grammar in the same window).
  *
- * THE EDIT FOOTER OPTS THE PANE OUT. It is `sticky bottom-0` INSIDE the scroller,
- * so a bottom mask would dim the Save button itself. The page cannot know whether a
- * pane is in edit mode (that is the detail component's own state), so the opt-out
- * is a `:has()` on the footer's marker rather than a prop threaded up and back;
- * Electron's Chromium supports it.
+ * THE EDIT FOOTER AND ASK ACTIONS BAR OPT THE PANE OUT. Both are `sticky bottom-0`
+ * INSIDE the scroller, so a bottom mask would dim Save or Send answer itself.
+ * The host page cannot know whether a pane is in edit mode or showing a live
+ * ask card (that is the child component's own state), so the opt-out is a
+ * `:has()` on those markers rather than a prop threaded up and back; Electron's
+ * Chromium supports it.
  */
 [data-lo-sidebar-edge-cues],
 [data-lo-pane-edge-cues] {
@@ -1065,7 +1334,7 @@
 	);
 }
 
-[data-lo-pane-edge-cues]:has([data-lo-pane-footer]) {
+[data-lo-pane-edge-cues]:has([data-lo-pane-footer], [data-lo-ask-actions]) {
 	mask-image: none;
 }
 
@@ -1077,6 +1346,14 @@
 		animation-fill-mode: both;
 		animation-timeline: scroll(self), scroll(self);
 		animation-range: 0 24px, calc(100% - 24px) 100%;
+	}
+
+	/* Scrollers carrying `sticky top-0` section headers opt into bottom-only
+	 * fade so pinned headers stay full-contrast while scrolling. */
+	[data-lo-pane-edge-cues="bottom"] {
+		animation-name: sidebar-bottom-cue;
+		animation-timeline: scroll(self);
+		animation-range: calc(100% - 24px) 100%;
 	}
 
 	@keyframes sidebar-top-cue {
@@ -1356,6 +1633,19 @@
 	   which is a step on the button's ramp and promises nothing about the ground
 	   a chart mark is drawn on. See `chartBarHover` in the palette contract. */
 	--color-chart-bar-hover: var(--lo-chart-bar-hover);
+	/* Categorical chart slots (series 1-4, pie slices 1-6). DERIVED from the
+	   composed palette by `src/shared/theme-engine/chart-palette.mjs` and emitted
+	   by `paletteBlock`, so every built-in, contrast preset and custom accent has
+	   them; slot 1 is the accent. Distinct hues at >= 3.05:1 on every ground, never
+	   shades of the accent (inline chart spec section 4). The accent fallback only
+	   covers a partial capture palette that carries no canvas/accent pair. */
+	--color-chart-1: var(--lo-chart-1, var(--lo-accent));
+	--color-chart-2: var(--lo-chart-2, var(--lo-accent));
+	--color-chart-3: var(--lo-chart-3, var(--lo-accent));
+	--color-chart-4: var(--lo-chart-4, var(--lo-accent));
+	--color-chart-5: var(--lo-chart-5, var(--lo-accent));
+	--color-chart-6: var(--lo-chart-6, var(--lo-accent));
+	--color-chart-7: var(--lo-chart-7, var(--lo-accent));
 
 	/* The composer's structured-token ink, for the leading `/word` a user typed:
 	   its own role because `info` is the accent's twin in three palettes and the
@@ -1481,6 +1771,12 @@
 	--duration-fast: 120ms;
 	--duration-base: 180ms;
 	--duration-slow: 240ms;
+	/* The streamed-ink fade (`.lo-stream-ink`). Longer than every other token on
+	 * purpose: a fade has to travel for ~200ms to read as a fade. Plain `--`
+	 * name only (no `--transition-duration-ink`): nothing needs a Tailwind
+	 * utility. `INK_DURATION_MS` (utils/streaming-ink.ts) must equal it;
+	 * `scripts/streaming-no-lag.test.mjs` fails if they drift. */
+	--duration-ink: 200ms;
 
 	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -1947,6 +2243,7 @@
 		*::before,
 		*::after {
 			animation-duration: 0.01ms !important;
+			animation-delay: 0s !important;
 			animation-iteration-count: 1 !important;
 			transition-duration: 0.01ms !important;
 			scroll-behavior: auto !important;
@@ -2055,6 +2352,14 @@ html .Mui-focusVisible {
 	outline-style: var(--tw-outline-style, solid);
 	outline-color: var(--color-accent);
 	outline-offset: 2px;
+}
+/* Single-line fields keep the shared keyboard ring, but use neutral text ink
+ * rather than an action accent. The effort ladder takes the place of its
+ * search field as the picker's keyboard target. Native inputs, MUI and other
+ * controls keep their existing focus treatment; forced colors can remap it. */
+html [data-lo-input]:focus-visible,
+html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
+	outline-color: var(--color-ink-muted);
 }
 html :focus-visible:not([data-lo-floating]),
 html .Mui-focusVisible:not([data-lo-floating]) {
@@ -2284,10 +2589,10 @@ html [data-lo-ask-list]:focus-visible {
  *
  * THE BACKING. With any glass on, `body`, `#app` and the `<main>` ground cannot
  * stay the opaque `canvas`: it would sit between the material and everything
- * translucent. `<main>` therefore paints the content column's ground itself -
- * opaque `canvas` when the canvas is not covered, `canvas` at its alpha when it
- * is - and the page grounds inside it (`data-glass-region="canvas"`) go clear so
- * ONE alpha applies. Surfaces and panes inside `<main>` use the NET alpha
+ * translucent. The route frame (legacy routes: `<main>`) paints the body ground
+ * once: opaque `canvas` when not covered, its alpha otherwise. Ordinary page
+ * grounds inside it (`data-glass-region="canvas"`) go clear under Full app.
+ * Surfaces and panes inside the backing use the existing NET alpha
  * (`--lo-glass-in-*`) so the stack lands on the target, and clamp at 0 rather than
  * ever going more see-through than the floor.
  */
@@ -2296,10 +2601,18 @@ html[data-glass] body,
 html[data-glass] #app {
 	background-color: transparent;
 }
-html[data-glass] main[data-glass-region="canvas-backing"] {
+html[data-glass]
+	:is(
+		main,
+		:where([data-workspace-frame])
+	)[data-glass-region="canvas-backing"] {
 	background-color: var(--lo-canvas);
 }
-html[data-glass~="canvas"] main[data-glass-region="canvas-backing"] {
+html[data-glass~="canvas"]
+	:is(
+		main,
+		:where([data-workspace-frame])
+	)[data-glass-region="canvas-backing"] {
 	background-color: color-mix(
 		in srgb,
 		var(--lo-canvas) calc(var(--lo-glass-a-canvas) * 100%),
@@ -2357,8 +2670,15 @@ html[data-glass~="sidebar"] [data-glass-region="page-sidebar"] {
 		transparent
 	);
 }
+/* Only a direct split route replaces the inset's wash. A nested tool/pane
+ * must not clear it, nor may a split React has hidden behind its Suspense
+ * fallback. The legacy main selector still serves the flush routes. */
 html[data-glass]
 	main[data-glass-region="canvas-backing"]:has([data-glass-split]),
+html
+	[data-workspace-frame][data-glass-region="canvas-backing"]:has(
+		> [data-glass-split]
+	):not(:has(> [data-workspace-route-pending])),
 html[data-glass] [data-glass-split] {
 	background-color: transparent;
 }
@@ -2381,7 +2701,7 @@ html[data-glass~="pane"] [data-glass-region="pane"] {
 	);
 }
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]:not([data-glass-split]) {
 	background-color: color-mix(
 		in srgb,
@@ -2396,7 +2716,7 @@ html[data-glass]:not([data-glass~="pane"])
 	background-color: var(--lo-elevated);
 }
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"][data-glass-split] {
 	background-color: color-mix(
 		in srgb,
@@ -2409,7 +2729,7 @@ html[data-glass~="pane"]
  * by order, so no descendant can compound a second alpha over its outer pane. */
 html[data-glass~="pane"] [data-glass-region="pane"] [data-glass-region="pane"],
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[data-glass-region="pane"] {
 	background-color: transparent;
@@ -2472,7 +2792,9 @@ html[data-glass~="pane"] [data-glass-region="pane-leaf"] {
 html[data-glass~="sidebar"] [data-glass-region="sidebar"],
 html[data-glass~="sidebar"] [data-glass-region="page-sidebar"],
 html[data-glass~="canvas"] [data-glass-region="canvas"],
-html[data-glass~="canvas"] main[data-glass-region="canvas-backing"],
+html[data-glass~="canvas"] [data-glass-region="canvas-content"],
+html[data-glass~="canvas"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"],
 html[data-glass~="canvas"] [data-glass-region="panel"],
 html[data-glass~="pane"] [data-glass-region="pane"] {
 	--color-row-hover: color-mix(
@@ -2521,7 +2843,11 @@ html[data-glass~="sidebar"]
 html[data-glass~="canvas"]
 	:is(
 		[data-glass-region="canvas"],
-		main[data-glass-region="canvas-backing"],
+		[data-glass-region="canvas-content"],
+		:is(
+				main,
+				:where([data-workspace-frame])
+			)[data-glass-region="canvas-backing"],
 		[data-glass-region="panel"]
 	)
 	[data-glass-placeholder],
@@ -2537,7 +2863,11 @@ html[data-glass~="sidebar"]
 	:is([data-glass-region="sidebar"], [data-glass-region="page-sidebar"])
 	:is(input, textarea, select, button)[class~="bg-surface"],
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(
+		main[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-content"]
+	)
 	:is(input, textarea, select, button)[class~="bg-surface"],
 html[data-glass~="canvas"]
 	[data-glass-region="panel"]
@@ -2559,7 +2889,11 @@ html[data-glass~="pane"]
 		:where([data-glass-region="chrome"])
 	),
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(
+		main[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-content"]
+	)
 	[class~="bg-sunken"]:is([role="tablist"], [data-glass-well]):not(
 		:where([data-glass-region="chrome"])
 	),
@@ -2590,7 +2924,11 @@ html[data-glass~="sidebar"]
 	[class~="bg-sunken"]:is([role="tablist"], [data-glass-well])
 	[role="tab"][data-state="active"],
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(
+		main[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-content"]
+	)
 	[class~="bg-sunken"]:is([role="tablist"], [data-glass-well])
 	[role="tab"][data-state="active"],
 html[data-glass~="canvas"]
@@ -2751,7 +3089,11 @@ html[data-glass~="canvas"] [data-glass-state="running"] {
  * distinguished by the attribute's value so a call site says which it is.
  */
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(
+		main[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-content"]
+	)
 	[class~="bg-sunken"][data-glass-well="clear"],
 html[data-glass~="sidebar"]
 	:is([data-glass-region="sidebar"], [data-glass-region="page-sidebar"])
@@ -2769,7 +3111,11 @@ html[data-glass~="pane"]
  * that selector to every `bg-surface` div.
  */
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(
+		main[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-backing"],
+		:where([data-workspace-frame])[data-glass-region="canvas-content"]
+	)
 	[class~="bg-surface"][data-glass-well],
 html[data-glass~="sidebar"]
 	:is([data-glass-region="sidebar"], [data-glass-region="page-sidebar"])
@@ -2820,7 +3166,7 @@ html[data-glass~="sidebar"]
 	background: linear-gradient(
 			90deg,
 			transparent,
-			rgb(255 255 255 / 26%) 34% 61%,
+			rgb(255 255 255 / var(--composer-dock-shelf-gloss, 26%)) 34% 61%,
 			transparent
 		)
 		14% top / 55% 1px no-repeat,
@@ -2864,12 +3210,15 @@ html[data-glass~="sidebar"]
 	background-image: linear-gradient(
 			90deg,
 			transparent,
-			rgb(255 255 255 / 60%) 36% 60%,
+			rgb(255 255 255 / var(--composer-dock-editor-gloss, 60%)) 36% 60%,
 			transparent
 		),
 		linear-gradient(
 			180deg,
-			light-dark(rgb(60 71 99 / 6%), rgb(255 255 255 / 4%)),
+			light-dark(
+				rgb(60 71 99 / var(--composer-dock-light-wash, 6%)),
+				rgb(255 255 255 / var(--composer-dock-dark-wash, 4%))
+			),
 			transparent 38px
 		);
 	background-position: 9% top, center top;
@@ -2900,6 +3249,222 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 
 /* Textareas can match :focus-visible on click or autofocus. Use the ink
  * caret in ordinary themes so getting ready to type never boxes the draft. */
+/* Keep the popover's elevated role, including its hue. The composer and
+ * every portalled picker then respond to the same live palette. Tint the
+ * row states from that ground instead of painting either with an accent. */
+[data-quick-picker][data-picker-placement="anchored"] {
+	--picker-paper: var(--lo-elevated);
+	/* Reverse the steps on light ground rather than drawing row outlines.
+	 * Keep the keyboard step stronger so it still owns Enter beside hover. */
+	--picker-pointer: light-dark(
+		color-mix(in srgb, var(--picker-paper), black 10%),
+		color-mix(in srgb, var(--picker-paper), white 7%)
+	);
+	--picker-active: light-dark(
+		color-mix(in srgb, var(--picker-paper), black 16%),
+		color-mix(in srgb, var(--picker-paper), white 12%)
+	);
+}
+
+/*
+ * THE NEUTRAL PAPER - the composer's own tone, as an opaque ground.
+ *
+ * Operator, 2026-11-27: on Tokyo Night the command palette read "too bright on
+ * dark mode", and the Model/Effort pickers read blue above a composer that reads
+ * dark grey. Both painted the raw `elevated` role, which on a cast palette is a
+ * saturated plate (Tokyo Night `#2B2F49`, OKLCH C 0.047), while the composer's
+ * writing well over window glass is an ink field over the desktop material and
+ * measures near-neutral at the same lightness (`#302F38`, C 0.016).
+ *
+ * The paper is `elevated` with its chroma scaled to 40% and its OKLCH lightness
+ * 0.01 lower, the hue held: every theme keeps its own cast, just at the
+ * composer's strength, and the paper is never brighter than the plate it
+ * replaces. It is DERIVED, not a palette role, because it is a function of one
+ * role and must follow a user's composed or custom palette for free. The two
+ * numbers are `NEUTRAL_PAPER_CHROMA`/`NEUTRAL_PAPER_LIGHTNESS` in
+ * `src/shared/theme-engine/contract-tables.mjs`, which carries their derivation;
+ * `evaluate.mjs` § 6a asserts the inks, the control edge and the selection row
+ * on the computed paper for every dark palette, and `contrast-contract.mjs`
+ * fails if this rule and those constants diverge - keep the spelling below.
+ *
+ * Dark only (`light-dark`): the report was about dark mode, and a light plate is
+ * already near-neutral. Declared on the consuming elements rather than `:root`,
+ * so it resolves against the nearest `data-theme` scope the way the role does.
+ */
+[data-lo-neutral-paper],
+[data-quick-picker][data-picker-placement="anchored"] {
+	--lo-neutral-paper: light-dark(
+		var(--lo-elevated),
+		oklch(from var(--lo-elevated) calc(l - 0.01) calc(c * 0.4) h)
+	);
+}
+
+/* The command palette wears the paper in every coverage: it is a modal over a
+ * darkened scrim, so the composer behind it is not the comparison - the scrim
+ * is, and a saturated plate is what read as "too bright" there. Unlayered, so
+ * it outranks the shared dialog's `bg-elevated` utility without `!important`;
+ * the dialog's sheen and soft edge (`.lo-dialog-surface`) are background-image
+ * and inset shadow, and still compose on top. */
+[data-lo-neutral-paper] {
+	background-color: var(--lo-neutral-paper);
+}
+
+/* The anchored pickers follow the COMPOSER'S material, not a fixed tone. With
+ * pane glass (and in the mini window's composer) the writing well becomes the
+ * neutral field (`[data-glass-region="composer"]` below), so the pickers take
+ * the neutral paper; with glass off the well is `bg-elevated` and the pickers
+ * keep `elevated`, so in each mode the menu matches the control it opened from.
+ * `--picker-paper` feeds the row hover/active mixes above, so the row states
+ * step off the same paper the panel paints. */
+html[data-glass~="pane"] [data-quick-picker][data-picker-placement="anchored"],
+html[data-glass]:has([data-glass-region="mini-ground"])
+	[data-quick-picker][data-picker-placement="anchored"] {
+	--picker-paper: var(--lo-neutral-paper);
+	background-color: var(--picker-paper);
+}
+
+/* Share the finish, not the ground. The translucent panel keeps its own fill,
+ * blur and shadow. Near-white paper has no room for a visible brightening:
+ * leave its top edge neutral and grade the paper immediately below it. Dark
+ * paper takes the same palette tint as a lift. Fade within one spacing unit
+ * so the wash stops before a compact header's pt-1 line box (Team/Agent have
+ * the panel's p-1 as well). A long ink wash spent the last bit of muted-text
+ * contrast on clear glass. Only opt in a panel with that text/icon clearance. */
+[data-lo-floating-finish] {
+	--lo-floating-panel-wash: color-mix(in srgb, var(--lo-ink) 3%, transparent);
+	--lo-floating-panel-gradient: linear-gradient(
+		180deg in srgb,
+		light-dark(transparent, var(--lo-floating-panel-wash)) 0.0625rem,
+		var(--lo-floating-panel-wash) 0.125rem,
+		transparent 0.25rem
+	);
+}
+
+[data-lo-floating-finish] {
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 17%)) 36% 60%,
+			transparent
+		),
+		var(
+			--lo-floating-panel-gradient,
+			linear-gradient(180deg, var(--lo-floating-panel-wash), transparent 38px)
+		);
+	background-position: 9% top, center top;
+	background-size: 61% 1px, 100% 100%;
+	background-repeat: no-repeat;
+}
+
+/* The stronger fill names the keyboard target; the existing check names the
+ * current value, and the spinner names the pending operation. Keep actual
+ * focus on the combobox or Effort list, not on the active descendant. */
+[data-quick-picker][data-picker-placement="anchored"]
+	[role="option"]:is([aria-selected="true"], [data-picked="true"]) {
+	background-color: var(--picker-active);
+}
+
+/* Muted Model metadata clears the paper and hover floors, but can fall below
+ * 4.5:1 on the brighter active/pending fill at softer contrast presets. Lift
+ * just those enabled text roles; refusal copy and the Current check stay dim. */
+[data-quick-picker][data-picker-placement="anchored"]
+	[role="option"]:is([aria-selected="true"], [data-picked="true"])
+	[class~="text-ink-muted"] {
+	color: var(--lo-ink);
+}
+
+[data-quick-picker="model"][data-picker-placement="anchored"] [data-lo-input] {
+	background-color: color-mix(
+		in srgb,
+		var(--picker-paper),
+		var(--lo-sunken) 55%
+	);
+}
+
+[data-quick-picker="model"][data-picker-placement="anchored"]
+	[data-lo-input]:focus-visible,
+[data-quick-picker="effort"][data-picker-placement="anchored"]
+	[role="listbox"]:focus-visible {
+	outline-width: 1px;
+	outline-color: var(--lo-ink-muted);
+}
+
+/* The model's two options share a column on every anchored width. Let each
+ * associated label provide a full-height target without scaling the glyph. */
+[data-quick-picker="model"][data-picker-placement="anchored"]
+	[data-model-picker-checks] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0.125rem;
+
+	[data-picker-check] > [role="checkbox"] {
+		margin-block-start: 0.1875rem;
+	}
+
+	[data-picker-check] > label {
+		display: block;
+		flex: 1;
+		min-inline-size: 0;
+		min-block-size: 1.5rem;
+		padding-block: 0.0625rem;
+		overflow-wrap: anywhere;
+	}
+
+	[data-picker-label-lines] {
+		min-block-size: 0;
+	}
+
+	[data-picker-label-reserve] {
+		display: block;
+	}
+
+	/* Clamp inside the grid cell without adding a second sentence to the label. */
+	[data-picker-label-reserve]::before {
+		content: attr(data-picker-label-reserve);
+		display: -webkit-box;
+		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 3;
+	}
+
+	[data-picker-label-lines="2"] [data-picker-label-reserve]::before {
+		-webkit-line-clamp: 2;
+	}
+}
+
+/* The Effort ring sits in the paper gutter, not over the brighter row fill. */
+[data-quick-picker="effort"][data-picker-placement="anchored"]
+	[role="listbox"]:focus-visible {
+	outline-offset: 1px;
+}
+
+@media (hover: hover) {
+	[data-quick-picker][data-picker-placement="anchored"]
+		[role="option"][data-hovered="true"]:not(
+			[aria-selected="true"],
+			[aria-disabled="true"],
+			[data-picked="true"]
+		),
+	[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-hover]:enabled:hover:not(:active) {
+		background-color: var(--picker-pointer);
+	}
+}
+
+@media (forced-colors: active) {
+	[data-lo-floating-finish] {
+		background-image: none;
+	}
+
+	/* System colors flatten the row fills. Indicate the keyboard target
+	 * without restoring the leading tick in either color mode. */
+	[data-quick-picker][data-picker-placement="anchored"]
+		[role="option"][aria-selected="true"] {
+		outline: 1px solid Highlight;
+		outline-offset: -1px;
+	}
+}
+
 .composer-dock-textarea {
 	caret-color: var(--lo-ink);
 }
@@ -2912,7 +3477,7 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	gap: var(--spacing);
 }
 
-.composer-dock-pickers:empty {
+.composer-dock-pickers:has(> .composer-dock-picker-host:empty:only-child) {
 	display: none;
 }
 
@@ -2930,37 +3495,44 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	min-inline-size: 0;
 }
 
-/* These are quiet controls on two different grounds, not selected rows.
- * An ink veil follows the shelf, well, or glass beneath it without borrowing
- * the accent wash from ghost buttons. Keep focus, sizing, Send, and inert
- * readouts on their existing contracts. aria-expanded belongs to the cwd
- * menu; the tooltip's data-state also opens on hover and is not a press. */
+/* The shelf's working-directory chip is a `ghost` Button, whose hover and press
+ * are the accent wash. On the composer every other selectable control steps with
+ * a neutral ink wash (`COMPOSER_UTILITY_BUTTON`, `READING_BUTTON`), and a tinted
+ * chip on the neutral shelf read as "coloured" (operator, 2026-11-27). Scoped to
+ * the dock because `DirectoryIndicator` also renders in the create-file dialog,
+ * where the ghost button's own vocabulary is right. Unlayered, so it outranks
+ * the variant's utilities without `!important`; disabled keeps the variant's
+ * transparent ground (`:enabled`). One alpha for hover and press (the press keeps
+ * the hover ground; the variant's accent ink is replaced), matching
+ * `READING_BUTTON`'s 6%: the label is `ink` here too, and `contrast-contract.mjs`
+ * holds the pair to one number and `ink` to its 7:1 floor on it. */
+@media (hover: hover) {
+	.composer-dock [data-lo-cwd-chip] > button:enabled:hover {
+		background-color: color-mix(in oklab, var(--lo-ink) 6%, transparent);
+	}
+}
+.composer-dock [data-lo-cwd-chip] > button:enabled:active {
+	background-color: color-mix(in oklab, var(--lo-ink) 6%, transparent);
+}
+/* The variant's pressed ink is the accent; keep the danger ink an invalid
+ * directory paints, since that colour is information, not decoration. */
 .composer-dock
-	button:is([data-composer-picker], [data-lo-cwd-chip] > button):not(
-		:disabled,
-		[aria-disabled="true"]
+	[data-lo-cwd-chip]
+	> button:enabled:active:not([aria-invalid="true"]) {
+	color: var(--lo-ink);
+}
+
+/* The invalid path needs danger ink, not the normal chip's pressed ink. Use
+ * an opaque shelf ground while pressing or reopening recovery so its text
+ * contrast does not depend on the content behind window glass. */
+.composer-dock
+	[data-lo-cwd-chip]
+	> button:enabled[aria-invalid="true"]:not([aria-disabled="true"]):is(
+		:active,
+		[aria-expanded="true"]
 	) {
-	@media (hover: hover) {
-		&:hover {
-			background-color: color-mix(in srgb, var(--lo-ink) 5%, transparent);
-		}
-	}
-
-	&:is(:active, [aria-expanded="true"]) {
-		background-color: color-mix(in srgb, var(--lo-ink) 8%, transparent);
-	}
-
-	/* The neutral veil pulls the ground toward the danger text and can wash
-	 * out the path. Give this recovery state a faint danger tint on the shelf
-	 * role itself so its contrast does not depend on what is behind glass. */
-	&[aria-invalid="true"]:is(:active, [aria-expanded="true"]) {
-		background-color: color-mix(in srgb, var(--lo-danger) 4%, var(--lo-surface));
-		color: var(--lo-danger);
-	}
-
-	&:not([aria-invalid="true"]):active {
-		color: var(--lo-ink);
-	}
+	background-color: color-mix(in srgb, var(--lo-danger) 4%, var(--lo-surface));
+	color: var(--lo-danger);
 }
 
 /* These portaled tooltips can cross live readings or the draft. Blur alone
@@ -3009,12 +3581,13 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 		column-gap: 0;
 	}
 
-	.composer-dock-pickers > :is([data-composer-picker], .composer-dock-effort) {
+	:is(.composer-dock-pickers, .composer-dock-picker-host)
+		> :is([data-composer-picker], .composer-dock-effort) {
 		min-inline-size: 0;
 		flex-shrink: 1;
 	}
 
-	.composer-dock-pickers
+	:is(.composer-dock-pickers, .composer-dock-picker-host)
 		> :is([data-composer-picker], .composer-dock-effort)
 		> span {
 		min-inline-size: 0;
@@ -3027,22 +3600,203 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 /* At the pane floor the model can still be identified by its accessible
  * name and tooltip. Keep distinct buttons alongside the recording trio. */
 @container composer-dock (width <= 180px) {
-	.composer-dock-pickers > [data-composer-picker] {
+	:is(.composer-dock-pickers, .composer-dock-picker-host)
+		> [data-composer-picker] {
 		flex: 0 1 auto;
 		padding-inline: var(--spacing);
 	}
 
-	.composer-dock-pickers > [data-composer-picker] > svg:first-child {
+	:is(.composer-dock-pickers, .composer-dock-picker-host)
+		> [data-composer-picker]
+		> :is(svg, .approval-mode-trigger-spinner):first-child {
 		display: block;
 	}
 
-	.composer-dock-pickers > [data-composer-picker] > :not(svg:first-child) {
+	:is(.composer-dock-pickers, .composer-dock-picker-host)
+		> [data-composer-picker]
+		> :not(:is(svg, .approval-mode-trigger-spinner):first-child) {
 		display: none;
 	}
 
-	.composer-dock-pickers > :not(button) {
+	.composer-dock-picker-host > :not(button) {
 		overflow: hidden;
 		white-space: nowrap;
+	}
+}
+
+/*
+ * THE CREDENTIAL CHIP'S SURFACE (operator, 2026-11-27: "remove the border, maybe
+ * have it have the same subtle gradient fill with sheen that the composer has, but
+ * subtler sheen so it's not overdone, subtle drop shadow").
+ *
+ * The composer's own material, at about half strength, on a fill this class owns
+ * (the live role, `CREDENTIAL_CHIP_ROLE` in `credential-chip.tsx`, carries no
+ * `bg-*` of its own so this one is the fill):
+ *
+ *   - THE FILL STEPS THE WAY THE COMPOSER DOES, PER SCHEME (design round 1, D1).
+ *     Dark: `ink` 6% over `elevated`, so the chip is LIGHTER than the bubble or the
+ *     composer it sits on (a raised, lit object like the composer itself; 41/41
+ *     dark palettes, >= 1.118:1 off `elevated`, >= 1.147:1 off `message-surface`,
+ *     ΔE00 >= 2.58 / 3.06). The first pass used `sunken` in both schemes, which in
+ *     dark is a DARKER hole in the ground (1.18:1 below the bubble) - the opposite
+ *     of the composer's lit surface the operator asked for. Light: `sunken`, which
+ *     already steps off every ground there (the sheen reads on it as a soft tag).
+ *     Both terms are opaque, so the fill still HIDES the marker characters the
+ *     textarea paints under a composer chip. The 6% is pinned against the contrast
+ *     contract's `MIXED_FILLS` rows ("credential chip (dark fill)") by
+ *     `scripts/credential-chip-surface.test.mjs`.
+ *   - THE SHEEN is `.composer-dock-editor`'s vertical wash (dark: 4% white fading
+ *     to nothing) at 2%, and its top gleam (a 1px highlight over the middle of the
+ *     top edge) at 30% and 8.5% instead of 60% and 17%. `light-dark()` follows the
+ *     palette's colour scheme, exactly as the composer's and the dialog's finish
+ *     do. On the raised dark fill the 2% wash is a 1.06:1 top-to-bottom lift
+ *     (1.059-1.064 over the 41 dark palettes, derived from the palettes), which is
+ *     half the composer's own 1.12:1 - "about half strength" as measured, not as
+ *     asserted. LIGHT PALETTES DEPART FROM THE COMPOSER IN DIRECTION: the composer
+ *     tints its top DARKER there (a 6% ink wash), which on the chip's `sunken`
+ *     fill took the `accent` key below the 4.5:1 text floor in 9 palettes (4.30:1
+ *     at worst, `catppuccinLatte`; `scripts/credential-chip-surface.test.mjs` S-3
+ *     caught it), so the light sheen is a 20% WHITE lift instead, which can only
+ *     raise ink contrast on a dark-on-light fill. THAT LIFT IS DELIBERATELY
+ *     ~1.046:1 top to bottom - effectively just the 1px gleam (design round 1,
+ *     D3). Do not "fix" it toward the composer's strength: a stronger light wash
+ *     is exactly what trips S-3's ink floors.
+ *   - THE SHADOW is one contact layer, `0 1px 2px`, in `--lo-shadow-contact` (the
+ *     palette `scrim`, derived at 45%: alpha ~0.16-0.29), the same colour the one
+ *     `--shadow-overlay` is built from and nothing new. In dark it is the scrim at
+ *     70% instead (design round 1, D2). Re-measured AFTER the fill was raised: the
+ *     first row below the chip is 1.09:1 off the dark bubble with the contact
+ *     colour (the composer's own shadow is ~1.13:1, and a step under ~1.12:1 does
+ *     not read on a dark ground), 1.14:1 with the 70% scrim, 1.28:1 on the
+ *     composer's lighter ground. A darker colour on the SAME single layer and
+ *     geometry is what makes it read there. Still one layer, no halo. (A chip on
+ *     the LAST line of a transcript message is clipped at the collapsed-message
+ *     container's `overflow-hidden` content box, so its shadow shows only on the
+ *     lines above; that container is not this change's.)
+ *
+ * A RECORDED EXCEPTION to "the ground provides separation; a shadow is for things
+ * that leave the flow" (`docs/branding.md`, Floating panels). The rule's reason is
+ * that an in-flow card can take the next ground instead. A chip that sits ON a run
+ * of text cannot: it has no edge any more (the operator removed it) and no free
+ * ground to step to, so a contact shadow of this size is the smallest thing that
+ * lifts it off the line. It is a single low layer, never an ambient halo, and it is
+ * recorded in branding.md beside the rule it excepts.
+ *
+ * WHY BOTH ARE SAFE OVER THE COMPOSER'S TEXT. The chip is painted over a measured
+ * run, in a layer that clips to the field (`overflow-clip`). A box-shadow and a
+ * background-image are painted outside the layout box, so neither moves the box the
+ * chip must cover exactly (the reason it never had a border); the shadow reaches 3px
+ * below and 2px to each side, which is inside the line's own leading and the space
+ * beside the run, and is clipped, not scrolled, at the field's edge.
+ *
+ * In `components`, so a caller's utility wins: the composer's mirror switches the
+ * whole surface off under a run that has a chip (`bg-transparent bg-none
+ * shadow-none`). The not-stored chip does not wear this class: flat is one of the
+ * two non-colour channels that separate it from a live chip (`credential-chip.tsx`).
+ *
+ * FORCED COLOURS drops the sheen and the shadow, and gives the chip the one edge
+ * the system palette can still show, an outline (which, like the shadow, is outside
+ * the layout box).
+ */
+@layer components {
+	.lo-chip-surface {
+		background-color: light-dark(
+			var(--lo-sunken),
+			color-mix(in oklab, var(--lo-ink) 6%, var(--lo-elevated))
+		);
+		background-image: linear-gradient(
+				90deg,
+				transparent,
+				light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 8.5%)) 36% 60%,
+				transparent
+			),
+			linear-gradient(
+				180deg,
+				light-dark(rgb(255 255 255 / 20%), rgb(255 255 255 / 2%)),
+				transparent
+			);
+		background-position: 9% top, center top;
+		background-size: 61% 1px, 100% 100%;
+		background-repeat: no-repeat;
+		box-shadow: 0 1px 2px
+			light-dark(
+				var(--lo-shadow-contact),
+				color-mix(in srgb, var(--lo-scrim) 70%, transparent)
+			);
+	}
+}
+
+@media (forced-colors: active) {
+	.lo-chip-surface {
+		background-image: none;
+		box-shadow: none;
+		outline: 1px solid CanvasText;
+	}
+
+	/* The mirror's wash under a run that has a chip: the chip draws the edge. */
+	.lo-chip-surface[data-credential-chipped] {
+		outline: none;
+	}
+}
+
+/*
+ * THE COMPOSER'S CREDENTIAL CHIPS FOLLOW THE FIELD'S SCROLL ON THE COMPOSITOR
+ * (operator report 2026-11-27: the chip "is a frame behind when scrolling").
+ *
+ * WHY IT IS CSS AND NOT A LISTENER. A wheel or trackpad scroll of the `<textarea>`
+ * is performed by the compositor, so the field's glyphs move in the frame the
+ * gesture lands in and the main thread hears of it a frame later through the
+ * `scroll` event. Anything that answers that event - a `scroll` listener writing
+ * a transform included - is by construction one presented frame late, and
+ * `credential-chip-layer.tsx` measured exactly that (a wheel gesture over CDP,
+ * real screencast frames: a median 3px behind the text at 240px/s and 10px at
+ * 480px/s). A scroll-driven animation is evaluated from the same scroll offset the
+ * glyphs use, on the compositor, so the two cannot disagree.
+ *
+ * THE WIRING, three pieces:
+ *   - the textarea DECLARES a named scroll timeline (`scroll-timeline`), because
+ *     `scroll()` can only name an ancestor scroller and the chips' plane is the
+ *     field's SIBLING, not its descendant;
+ *   - `.composer-dock-field`, the wrapper both live in, takes `timeline-scope` so
+ *     the sibling may reference that name;
+ *   - the plane (`[data-credential-chips]`) animates `translate` from 0 to minus
+ *     the field's scrollable distance, which the chip layer writes into
+ *     `--lo-credential-scroll-range` (it changes with the text and the box, never
+ *     while scrolling). Linear progress times that distance is exactly `scrollTop`.
+ *
+ * LONGHANDS ONLY, as the transcript's and the sidebar's scroll-driven rules above
+ * do and for their recorded reason: the `animation` shorthand resets
+ * `animation-timeline`. No `prefers-reduced-motion` branch: this is not motion,
+ * it is the chip staying on the words it covers.
+ *
+ * WITHOUT SCROLL TIMELINES the whole block is skipped and the chip layer writes the
+ * same `translate` inline from its `scroll` listener - the one-frame trail it has
+ * always had, never worse.
+ */
+@supports (animation-timeline: scroll()) {
+	.composer-dock-field {
+		timeline-scope: --lo-composer-field-scroll;
+	}
+
+	.composer-dock-field .composer-dock-textarea {
+		scroll-timeline: --lo-composer-field-scroll block;
+	}
+
+	.composer-dock-field [data-credential-chips] {
+		animation-name: lo-credential-chips-scroll;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: --lo-composer-field-scroll;
+	}
+
+	@keyframes lo-credential-chips-scroll {
+		from {
+			translate: 0 0;
+		}
+
+		to {
+			translate: 0 calc(var(--lo-credential-scroll-range, 0px) * -1);
+		}
 	}
 }
 
@@ -3108,10 +3862,10 @@ html[data-glass~="pane"] [data-glass-region="composer"] {
  * own rule stays as the separation. The "glass chrome field" contract context
  * is retired with the layer; the tab row now models the shipped stack.
  *
- * THE BAND PAINTS ONLY OVER A LIVE PAGE (`data-glass-chrome-live`); without
- * one, the bars go CLEAR and the route host's pane rung is the only ground, so
- * the loading, error and empty states keep the paint they were designed on
- * instead of stacking a band over the role fills their utilities still carry.
+ * The LIVE route's outer band (`data-glass-chrome-live`) uses surface alpha.
+ * Without a page the outer band uses the same elevated alpha as the adjacent
+ * inset; nested tracks stay clear. Neither paints beneath the other, and the
+ * inset keeps its backdrop behind the safe edges of the rectangular view.
  * The first version of this gate left those fills at alpha 1.0 (review round
  * 2, F2); clearing them is what makes the state coherent.
  *
@@ -3150,10 +3904,33 @@ html[data-glass~="pane"]
 	[data-glass-region="chrome"] {
 	background-color: transparent;
 }
-html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
-	[data-glass-region="pane"][data-glass-split][data-glass-chrome-live] {
+/* The route host is only an ownership scope: its chrome and inset are
+ * separate siblings, never alpha painted over a backing. The pane-hosted
+ * Browser still uses its original enclosing pane ground. */
+html[data-glass]
+	[data-browser-route-shell][data-glass-split][data-glass-region="pane"] {
 	background-color: transparent;
+}
+html[data-glass~="pane"]
+	[data-browser-route-shell]
+	> [data-browser-route-chrome],
+html[data-glass~="pane"] [data-browser-route-pending-chrome],
+html[data-glass~="pane"]
+	[data-workspace-frame][data-workspace-browser][data-glass-region="pane"] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-elevated) calc(var(--lo-glass-a-elevated) * 100%),
+		transparent
+	);
+}
+html[data-glass~="pane"]
+	[data-browser-route-shell][data-glass-chrome-live]
+	> [data-browser-route-chrome] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-surface) calc(var(--lo-glass-a-surface) * 100%),
+		transparent
+	);
 }
 
 /*
@@ -3227,13 +4004,13 @@ html[data-glass]
  * there, which is what the state model says a hover is. Off glass nothing changes.
  */
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[data-glass-plane="clear"] {
 	background-color: transparent;
 }
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[data-glass-plane="band"] {
 	background-color: color-mix(
@@ -3377,7 +4154,7 @@ html[data-glass~="pane"]
  * model understated the very property the note exists to describe. Quote the frame.
  */
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[data-glass-plane="band-backdrop"],
 html[data-glass~="canvas"]
@@ -3453,7 +4230,7 @@ html[data-glass~="canvas"]
 	backdrop-filter: blur(12px);
 }
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[role="tablist"]
 	:is([class~="bg-surface"], [class~="bg-sunken"], [class~="bg-elevated"]) {
@@ -3495,7 +4272,7 @@ html[data-glass~="pane"]
 	);
 }
 html[data-glass~="pane"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	:is(
 		[class~="hover:bg-surface"],
@@ -3514,7 +4291,7 @@ html[data-glass~="pane"]
  * pane rule translates needs the same answer.
  *
  * GATED ON THE VEIL, NOT ON THE PANE. Round 1 repeated the pane rule's structural
- * keys (`main[data-glass-region="canvas-backing"]`), and that scope was wrong: the
+ * keys (`:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]`), and that scope was wrong: the
  * veil is canvas-gated and NOT main-scoped, while the FLEET asks drawer's pane is a
  * SIBLING of `<main>` (the raw-alpha pane rule above names it). In that mount the
  * card was veiled - `hover:bg-sunken` painted an opaque slab over it - and this
@@ -3545,7 +4322,7 @@ html[data-glass~="canvas"]
 		[class~="hover:bg-elevated"]
 	):hover,
 html[data-glass~="canvas"]
-	main[data-glass-region="canvas-backing"]
+	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
 	[data-glass-block]
 	:is(
@@ -3969,4 +4746,583 @@ input[data-colour-hue]::-moz-range-thumb {
 	border: 2px solid var(--lo-ink);
 	border-radius: 50%;
 	background: var(--lo-elevated);
+}
+
+/* Shared inset. One plane per job, without new seams.
+ * The composer keeps its existing ground and role tokens; only its containing
+ * working plane moves. The native drag lane stays a sibling on the shell. */
+html:not([data-glass]) [data-workspace-shell]:has([data-chat-workspace]) {
+	background-color: var(--color-surface);
+}
+/* WorkspaceFrame owns the geometry. Keep only Chat's internal pane
+ * seams quiet; the shell owns its rail joins (including adjacent Fleet Asks). */
+[data-workspace-inset] [data-panel-edge] {
+	display: none;
+}
+[data-workspace-inset] > [data-chat-region="header"] {
+	/* END ONLY. The row in chat-header.tsx owns the title and rename's
+	 * shared start edge. This rule is unlayered, so setting start padding
+	 * here would override the row utility (as the old 4px rule did).
+	 * Keep the framed workspace's trailing actions aligned at 12px. */
+	padding-inline-end: 12px;
+}
+[data-workspace-inset] {
+	/* Chat's pane occupants also mount in flush hosts. Inside the framed
+	 * workspace, their shared clearance is already above the tabs. */
+	--panel-top-pad: 0px;
+}
+[data-workspace-shell]:has([data-chat-workspace])
+	[data-workspace-inset]
+	[data-glass-region="canvas"],
+[data-workspace-shell]:has([data-chat-workspace])
+	[data-workspace-inset]
+	:not([data-lo-floating])
+	> [data-glass-region="pane"] {
+	background: transparent;
+}
+[data-workspace-inset] .chrome-reserve-trailing {
+	display: none;
+}
+/* Keep the nested dock's geometry; soften the two specular ridges and the
+ * wide frosted wash rather than adding a perimeter to separate its layers. */
+[data-workspace-inset] .composer-dock {
+	--composer-dock-shelf-gloss: 12%;
+	--composer-dock-editor-gloss: 25%;
+	--composer-dock-light-wash: 3%;
+	--composer-dock-dark-wash: 2%;
+}
+[data-workspace-inset] .composer-dock::before {
+	opacity: 0.65;
+}
+
+/* Leave the actual buttons, menus, titles and focus targets where React owns
+ * them; the inset takes away their paint, never their hit areas. */
+/*
+ * THE SIDEBAR'S ROWS ARE KEYED OFF THE SIDEBAR, NOT THE CHAT ROUTE (design
+ * round 7, D1). These sidebar selectors used to sit under
+ * `[data-workspace-shell]:has([data-chat-workspace])`, so the same sidebar drew
+ * different row fills and pill buttons outside Chat. They now apply in the
+ * shell on every route; only the panel rail - which only Chat mounts - keeps
+ * the Chat gate. `scripts/chat-sidebar-route-invariant.test.mjs` holds this.
+ *
+ * THE RESETS TAKE THE RESTING PAINT, NEVER THE POINTER'S (v0.63.0 regression,
+ * operator: "we seem to have lost the highlight interaction on hover on the
+ * left sidebar items"). These rules are UNLAYERED, and an unlayered declaration
+ * beats every `@layer utilities` one whatever its specificity - so while they
+ * matched a row at all times, the rows' own `hover:bg-row-hover` (and a current
+ * row's `hover:bg-row-selected`) could never paint: pinned, chat, Agents and
+ * Teams rows all went dead under the pointer. Strip the pill chrome on icon
+ * buttons, not the hover or the current conversation's ground. So:
+ *   - a `[data-chat-row]` button (the row itself, on entity/launcher/temporary
+ *     rows) and a `[data-sidebar-row-button]` (a full-width text row that is not
+ *     a chat: "Create team", "Show N more", QA round 1 Q1-1) are released from
+ *     the reset while hovered; icon buttons inside a row (new chat, history,
+ *     pin, more) keep it - no pills. A data attribute rather than a class match,
+ *     so a respelled utility cannot silently re-break it (review R3);
+ *   - a row's BOX is reset only at rest (`:not(:hover)`), except that current
+ *     conversations and menu-held rows also need their ground at rest;
+ *   - where the box paints, its row button stays transparent even while hovered
+ *     (a session box carrying `hover:bg-row-hover` or `bg-row-hover`, a current
+ *     box, a staged entity wrapper), so translucent glass never stacks ink;
+ *   - a dragged row is still never reset (`rowDragging` owns its ground).
+ * Keyboard focus is the accent outline below, which these resets never touched.
+ * `scripts/sidebar-row-hover.test.mjs` holds this.
+ */
+[data-workspace-inset]
+	> [data-chat-region="header"]
+	button:not([data-lo-floating] *),
+[data-workspace-shell]:has([data-chat-workspace]) [data-panel-rail-item],
+[data-workspace-shell]
+	:is(
+		[data-sidebar-band],
+		[data-entity],
+		[data-workspace-launcher],
+		[data-session-row]
+	)
+	button:not([data-lo-floating] *):not(
+		:is([data-chat-row], [data-sidebar-row-button]):hover
+	) {
+	background: transparent;
+	border-width: 0;
+	box-shadow: none;
+}
+[data-workspace-shell]
+	:is(
+		[data-session-row]:not([data-dragging]):not(:hover):not(
+				[data-workspace-current]
+			):not([class~="bg-row-hover"]),
+		[data-session-row][class~="hover:bg-row-hover"] > [data-chat-row],
+		[data-session-row][class~="bg-row-hover"] > [data-chat-row],
+		[data-workspace-current]:not([data-dragging]) > [data-chat-row],
+		[data-workspace-launcher] [data-entity] > div:first-child:not(:hover),
+		[data-entity] > [data-entity-staged] > [data-chat-row]
+	) {
+	background: transparent;
+}
+/*
+ * THE SIDEBAR'S CONVERSATION FILLS (design round 1, D1-D3; operator 2026-11-27:
+ * "the brightness of the hover highlight on dark mode is too dim, I can barely
+ * see it", then, deciding the contrast trade-off: "Brighter hover, same as
+ * selected when translucent"). Two roles, resolved on the sidebar where glass
+ * remaps the palette roles to ink alpha. Light keeps the authored row fills in
+ * both materials; only dark lifts them.
+ *
+ * TRANSLUCENCY OFF (opaque, dark): the palette's own row fill plus an ink mix -
+ * hover 10%, current 14% (main shipped neither: the bare palette fills).
+ *   - 14% is the highest current mix at which the sidebar's three inks clear the
+ *     rows' floors on all 41 dark palettes: ink >= 5.78, inkMuted >= 4.58 and
+ *     inkDim >= 3.59 (dune) against 4.5 / 4.5 / 3.5. 15% drops inkDim to 3.48.
+ *   - 10% is the highest hover mix that still leaves the selection a clearly
+ *     separate mark: current - hover >= 3.74 L* on every palette (tokyoNightStorm
+ *     is the tightest; 12% would leave 2.11), hover sits >= 9.45 L* above the
+ *     surface (catppuccinMacchiato; main's bare rowHover sat 1.56-3.84 L* above
+ *     it) and current >= 13.35 L* above it. inkDim on the hover fill is 4.26 (dune).
+ *   - THE FLOORS ARE RELAXED HERE, AND ONLY HERE: these rows are held to plain
+ *     WCAG AA (4.5 / 4.5 / 3.5 for dim), the same floors glass has always used,
+ *     instead of the flat roles' 7.0 / 5.5 / 5.0. It is a named exemption
+ *     (SIDEBAR_CONVERSATION_ROW_FLOORS in `scripts/contrast-contract.mjs`, operator
+ *     decision 2026-11-27) that covers these two tokens and nothing else; the
+ *     palette roles themselves keep their flat floors. The contract reads the
+ *     percentages below, so a value this file cannot afford fails `check-themes`.
+ *
+ * TRANSLUCENCY ON (glass, dark): hover AND current are the SAME 9% ink over the
+ * glass. 9% is the highest alpha the committed sidebar floors (0.59 / 0.72 /
+ * 0.78 on `surface`) still pass for every row fill on all 41 dark palettes -
+ * `derive()` at 10% needs 0.63 / 0.75 / 0.81 - and the operator chose it over
+ * raising the floors, which would cost translucency. It lifts hover +2.6-3.5 L*
+ * over main's 5% (+2.57 to +3.48 L* across the 41 palettes and three
+ * material tiers; the 9% step off the ground is 5.72-7.94 L*). With
+ * hover == current the fill no longer ranks the two; the
+ * current row's semibold title (`rowCurrent`'s font-medium) and its rest-state
+ * fill carry that. The ink overlay is drawn over whatever ground is there, so
+ * the step is relative on every backdrop.
+ */
+[data-workspace-shell] [data-chat-region="sidebar"] {
+	--sidebar-conversation-hover: light-dark(
+		var(--color-row-hover),
+		color-mix(in srgb, var(--color-row-hover), var(--lo-ink) 10%)
+	);
+	--sidebar-conversation-current: light-dark(
+		var(--color-row-selected),
+		color-mix(in srgb, var(--color-row-selected), var(--lo-ink) 14%)
+	);
+}
+html[data-glass~="sidebar"]
+	[data-workspace-shell]
+	[data-chat-region="sidebar"][data-glass-region="sidebar"] {
+	--sidebar-conversation-hover: light-dark(
+		var(--color-row-hover),
+		color-mix(in srgb, var(--lo-ink) 9%, transparent)
+	);
+	--sidebar-conversation-current: light-dark(
+		var(--color-row-selected),
+		color-mix(in srgb, var(--lo-ink) 9%, transparent)
+	);
+}
+/* The current conversation keeps its fill even under the pointer. The box
+ * paints for saved conversations; the temporary row has no painted wrapper.
+ * Dragged rows keep the component's own held ground. */
+[data-workspace-shell]
+	:is(
+		[data-workspace-current]:not([data-dragging]),
+		[data-temporary-row] > [data-chat-row][aria-current="page"]
+	) {
+	background-color: var(--sidebar-conversation-current);
+}
+/* The menu holds its box fill for touch and keyboard input too. */
+[data-workspace-shell]
+	[data-session-row]:not([data-workspace-current]):not(
+		[data-dragging]
+	)[class~="bg-row-hover"] {
+	background-color: var(--sidebar-conversation-hover);
+}
+/* Match Tailwind's hover capability gate: a tap can leave :hover latched on
+ * a touch-first device. Keep a single paint owner: the box covers the action
+ * hit areas when it owns the fill; otherwise the button paints. */
+@media (hover: hover) {
+	[data-workspace-shell]
+		:is(
+			[data-session-row]:not([data-workspace-current]):not(
+					[data-dragging]
+				)[class~="hover:bg-row-hover"]:hover,
+			[data-session-row-button]:not([aria-current="page"]):not(
+					[data-session-row][class~="hover:bg-row-hover"] > *,
+					[data-session-row][class~="bg-row-hover"] > *,
+					[data-session-row][data-dragging] > *
+				):hover,
+			[data-temporary-row] > [data-chat-row]:not([aria-current="page"]):hover
+		) {
+		background-color: var(--sidebar-conversation-hover);
+	}
+}
+[data-workspace-shell]
+	[data-workspace-launcher]
+	[data-entity]
+	> [data-entity-staged]:hover {
+	background-color: var(--color-row-hover);
+}
+[data-workspace-inset] > [data-chat-region="header"] button:focus-visible,
+[data-workspace-launcher] button:focus-visible,
+[data-workspace-shell]:has([data-chat-workspace])
+	[data-panel-rail-item]:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+
+[data-workspace-tabs] {
+	display: flex;
+	align-items: center;
+	min-height: 36px;
+	gap: 4px;
+	padding-inline: 8px;
+}
+/* The strip and exposed gutter continue the sidebar's raw ground. The strip
+ * also needs that ground for its unfilled ellipsis over native material. */
+html[data-glass~="sidebar"] .workspace-frame-shell::before,
+html[data-glass~="sidebar"] [data-workspace-top-band],
+html[data-glass~="sidebar"]
+	main[data-workspace-outlet]:not([data-workspace-full-height])
+	> [data-chrome-route-band],
+html[data-glass~="sidebar"] [data-workspace-tabs] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-surface) calc(var(--lo-glass-a-surface) * 100%),
+		transparent
+	);
+}
+/* Reuse the shell's existing top strip rather than paying for a second row.
+ * The OS buttons are physical, so keep their clearances physical in RTL too. */
+[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
+	[data-workspace-tabs] {
+	--workspace-left-column: var(--workspace-sidebar-w, 0px);
+	--workspace-right-column: var(--panel-rail-w, 0px);
+	position: relative;
+	z-index: 31;
+	margin-block-start: calc(-1 * var(--panel-top-pad, 0px));
+	min-height: max(32px, var(--panel-top-pad, 0px), var(--chrome-inset-end-h));
+	padding-left: max(
+		8px,
+		calc(var(--chrome-inset-start) - var(--workspace-left-column))
+	);
+	padding-right: max(
+		8px,
+		calc(var(--chrome-inset-end) - var(--workspace-right-column))
+	);
+}
+[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
+	[data-workspace-tabs]:dir(rtl) {
+	--workspace-left-column: var(--panel-rail-w, 0px);
+	--workspace-right-column: var(--workspace-sidebar-w, 0px);
+}
+/* Share the overlay with the app controls even in a collapsed layout. The
+ * sidebar and rail widths are the physical distances already spent. */
+:root [data-desktop-navigation-shell] [data-workspace-tabs] {
+	--workspace-left-column: var(--workspace-sidebar-w, 0px);
+	--workspace-right-column: var(--panel-rail-w, 0px);
+	position: relative;
+	z-index: 31;
+	margin-block-start: calc(-1 * var(--app-navigation-row-h));
+	min-height: var(--app-navigation-row-h);
+	padding-left: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-left) +
+			8px -
+			var(--workspace-left-column)
+		)
+	);
+	padding-right: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-right) +
+			8px -
+			var(--workspace-right-column)
+		)
+	);
+}
+:root [data-desktop-navigation-shell] [data-workspace-tabs]:dir(rtl) {
+	--workspace-left-column: var(--panel-rail-w, 0px);
+	--workspace-right-column: var(--workspace-sidebar-w, 0px);
+}
+[data-workspace-tab-spacer] {
+	align-self: stretch;
+	flex: 1 0 32px;
+}
+/* Separate scrollports keep the regular lane from carrying pins away. Tabs
+ * opt out of native dragging individually when they fit; overflowing lanes
+ * opt out as one bounded scroll target (see WorkspaceTabs). */
+[data-workspace-pinned],
+[data-workspace-regular] {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+[data-workspace-pinned]:has(+ [data-workspace-regular]) {
+	max-width: 50%;
+}
+/* no-drag inherits, including into unmarked tabs. Reset the row so neither
+ * it nor its children emit unclipped rectangles. Use `initial`: Electron 45
+ * computes the literal `none` as `no-drag`, not as the non-participating default. */
+[data-chrome-mode="integrated"]
+	:is([data-workspace-pinned], [data-workspace-regular])[data-titlebar-no-drag]
+	> [data-workspace-tab] {
+	-webkit-app-region: initial;
+}
+
+@property --lo-workspace-tab-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --lo-workspace-tab-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@supports (animation-timeline: scroll(self inline)) {
+	/* Fade the strip's outer edges using their lane's logical inline offset;
+	 * the strip chevron is a sibling and stays clear. Mask alpha lets native
+	 * glass show through without adding a painted strip. When a lane fits, its
+	 * timeline is inactive and the
+	 * zero-length stops leave it fully opaque. The 24px ramps can extend past
+	 * the timeline, so short overflow only softens by the actual hidden distance.
+	 * Round down to whole CSS pixels: Chromium can sample a fractional remainder
+	 * even at a clamped endpoint. Cap each gradient at a quarter of its lane to
+	 * leave a legible center. Like the transcript fade, this has no timed motion. */
+	:is([data-workspace-pinned], [data-workspace-regular]) {
+		--workspace-tab-mask-direction: to right;
+		--workspace-tab-start-stop: min(
+			round(down, var(--lo-workspace-tab-fade-start), 1px),
+			25%
+		);
+		--workspace-tab-end-stop: min(
+			round(down, var(--lo-workspace-tab-fade-end), 1px),
+			25%
+		);
+		mask-image: linear-gradient(
+			var(--workspace-tab-mask-direction),
+			transparent,
+			black var(--workspace-tab-start-stop),
+			black calc(100% - var(--workspace-tab-end-stop)),
+			transparent
+		);
+		animation-name: workspace-tab-fade-start, workspace-tab-fade-end;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: scroll(self inline), scroll(self inline);
+		animation-range: 0px 24px, calc(100% - 24px) 100%;
+	}
+	/* Adjacent scrollports share a seam, not two edges of the strip. Keep
+	 * it opaque even if either offset reveals more tabs in that direction. */
+	[data-workspace-pinned]:has(+ [data-workspace-regular]) {
+		--workspace-tab-end-stop: 0px;
+	}
+	[data-workspace-pinned] + [data-workspace-regular] {
+		--workspace-tab-start-stop: 0px;
+	}
+	:is([data-workspace-pinned], [data-workspace-regular]):dir(rtl) {
+		--workspace-tab-mask-direction: to left;
+	}
+	/* Don't attenuate a keyboard focus ring at the edge of its lane. */
+	:is([data-workspace-pinned], [data-workspace-regular]):has(:focus-visible) {
+		mask-image: none;
+	}
+	@keyframes workspace-tab-fade-start {
+		from {
+			--lo-workspace-tab-fade-start: 0px;
+		}
+		to {
+			--lo-workspace-tab-fade-start: 24px;
+		}
+	}
+	@keyframes workspace-tab-fade-end {
+		from {
+			--lo-workspace-tab-fade-end: 24px;
+		}
+		to {
+			--lo-workspace-tab-fade-end: 0px;
+		}
+	}
+}
+
+/*
+ * THE ACTIVE TAB READS AS ACTIVE (operator, 2026-11-24, PR #2091: "Strengthen
+ * the selected-tab treatment so it clearly reads as active against its
+ * neighbours, in both light and dark themes and with translucency on"). The
+ * old pair - every tab on a canvas/surface mix, the active one on a 44% tint of
+ * `row-selected` - differed by a few RGB steps, and under translucency both
+ * blended into the strip. So the contrast is now made by ABSENCE as much as by
+ * fill: an inactive tab paints nothing at rest (muted ink) and takes the
+ * sidebar's `row-hover` only under the pointer; the active tab alone carries an
+ * opaque `row-selected` ground and full ink at weight 500. Tokens only, no
+ * border or pill outline (design direction).
+ *
+ * SELECTED = BRIGHTENING, NO RAIL (operator, 2026-11-25: "I hate the bottom
+ * border rail style of highlight on the tab, please remove that and we'll just
+ * leave the brightening but no rail, that looks super dated"). The 2px accent
+ * `::after` mark that sat along the active tab's bottom edge is gone; the ground
+ * and ink above are the whole treatment. `scripts/workspace-tabs.test.mjs`
+ * holds this and fails if a rail returns as an `::after` or a box-shadow.
+ *
+ * BRIGHTER SELECTED GROUND (operator approved design D1 on PR #2109: "Brighten
+ * the selected tab a little"). With the rail gone, plain `row-selected` sat
+ * only ~1.04:1 from the `row-hover` a neighbour takes under the pointer, so
+ * selected and hovered tabs read alike. Mixing 4% `ink` into `row-selected`
+ * lifts that to ~1.17:1 in dark and ~1.13:1 in light. It is scoped to this
+ * rule on purpose: hover keeps `row-hover`, and no theme token moves, so every
+ * other `row-selected` consumer is unchanged.
+ */
+[data-workspace-tab] {
+	--workspace-tab-fill: transparent;
+	position: relative;
+	isolation: isolate;
+	display: flex;
+	align-items: center;
+	min-width: 0;
+	max-width: min(218px, 100%);
+	flex: 0 0 auto;
+	color: var(--color-ink-muted);
+}
+/* Inset the paint inside the larger hit box, keeping the tab row airy
+ * without reducing its pointer target. */
+[data-workspace-tab]::before {
+	content: "";
+	position: absolute;
+	z-index: -1;
+	inset-block: 2px;
+	inset-inline: 0;
+	border-radius: 5px;
+	background: var(--workspace-tab-fill);
+	pointer-events: none;
+}
+[data-workspace-tab]:not([data-active]):hover {
+	--workspace-tab-fill: var(--color-row-hover);
+}
+[data-workspace-tab][data-active] {
+	--workspace-tab-fill: color-mix(
+		in srgb,
+		var(--color-row-selected) 96%,
+		var(--color-ink)
+	);
+	color: var(--color-ink);
+}
+[data-workspace-tab][data-active] > button[aria-current] {
+	font-weight: 500;
+}
+[data-workspace-tabs] button:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: -2px;
+}
+[data-workspace-tabs] button:not(:disabled):hover {
+	color: var(--color-ink);
+}
+
+/* The canonical scroller runs flex-column-reverse. On its existing timeline
+ * the bottom edge is the start (latest), the top edge is the end (oldest). A
+ * non-overflowing timeline has no sample, so both registered lengths stay 0. */
+@property --lo-workspace-bottom-fade {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+[data-workspace-inset] [data-lo-canonical-transcript] {
+	mask-image: linear-gradient(
+		to bottom,
+		transparent,
+		black var(--lo-transcript-top-fade),
+		black calc(100% - var(--lo-workspace-bottom-fade)),
+		transparent
+	);
+}
+@supports (animation-timeline: scroll(self)) {
+	[data-workspace-inset] [data-lo-canonical-transcript] {
+		animation-name: transcript-top-fade, workspace-transcript-bottom-fade;
+		animation-timeline: scroll(self), scroll(self);
+		animation-range: calc(100% - 24px) 100%, 0px 24px;
+	}
+	@keyframes workspace-transcript-bottom-fade {
+		from {
+			--lo-workspace-bottom-fade: 0px;
+		}
+		to {
+			--lo-workspace-bottom-fade: 24px;
+		}
+	}
+}
+[data-workspace-inset] [data-lo-canonical-transcript]:has(:focus-visible) {
+	mask-image: none;
+}
+
+/* Groups share the sidebar's existing 16px step, whether nested in the roster
+ * or next to whole regions. Hidden groups do not leave their own margin. */
+.sidebar-section-stack > :not(:last-child) {
+	margin-block-end: calc(var(--spacing) * 4);
+}
+
+/*
+ * THE DIALOG SURFACE - the one surface every centred popup dialog wears.
+ *
+ * Applied by `DialogContent` (shared/components/ui/dialog.tsx) and nowhere else:
+ * a popup that wants this look renders through the shared Dialog rather than
+ * copying these rules. The first-run stage's glass panel is where the treatment
+ * came from (operator, 2026-11-24: "the subtle gradient and soft outline, darker
+ * backdrop ... it looks much nicer"), adapted to an OPAQUE floating panel:
+ *
+ *   - A subtle vertical gradient over the `elevated` ground: a faint sheen at
+ *     the top in dark palettes, a faint settling tint toward `sunken` at the
+ *     bottom in light ones (white over a near-white plate would show nothing).
+ *     Both stay within a few percent of `elevated`, so every ink keeps its
+ *     floor against the plate (`scripts/dialog-surface.test.mjs` measures the
+ *     worst stop across the shipped palettes).
+ *   - A soft outline and a top specular edge, drawn as INSET shadows through
+ *     Tailwind's own `--tw-inset-*` slots. That composes with `shadow-overlay`
+ *     instead of replacing it (O-7's "one shadow" still holds: the contact layer
+ *     and ambient are untouched), and it declares no `border`, so the floating-
+ *     surface rules (O-1..O-4) are unchanged. The outline is deliberately an
+ *     ink at single-digit alpha: this is the soft edge the operator asked for,
+ *     not the lighter-than-surface stroke the floating-surface rules removed
+ *     from menus, and it stays OFF every other floating surface (popovers,
+ *     menus, sheets, toasts).
+ *   - Forced colours drops the sheen; the existing `[data-lo-floating]`
+ *     forced-colours edge is the boundary there.
+ *
+ * `.lo-dialog-scrim` is the darker backdrop for the same dialogs only: the
+ * palette's `scrim` composited a step further toward black, so the dialog reads
+ * as the one thing in focus. Sheets keep the plain `bg-scrim`.
+ */
+/* In `components`, so a caller's utility (an overlay's `bg-transparent`, a
+   panel's own ground) still wins over the default, as it did before. */
+@layer components {
+	.lo-dialog-surface {
+		background-image: linear-gradient(
+			to bottom,
+			light-dark(transparent, color-mix(in oklab, white 4%, transparent)),
+			transparent 7rem,
+			transparent 60%,
+			light-dark(
+				color-mix(in oklab, var(--lo-sunken) 35%, transparent),
+				transparent
+			)
+		);
+		--tw-inset-shadow: inset 0 1px 0
+			light-dark(
+				color-mix(in oklab, white 70%, transparent),
+				color-mix(in oklab, white 7%, transparent)
+			);
+		--tw-inset-ring-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--lo-ink) 7%, transparent);
+	}
+
+	.lo-dialog-scrim {
+		background-color: color-mix(in srgb, var(--lo-scrim), black 30%);
+	}
+}
+
+@media (forced-colors: active) {
+	.lo-dialog-surface {
+		background-image: none;
+	}
 }

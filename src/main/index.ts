@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,10 +22,14 @@ import {
 	utilityProcess,
 	webContents,
 } from "electron";
-import { PostHog } from "posthog-node";
 import icon from "../../resources/icon.png?asset";
 import { t } from "../i18n/index";
 import { LANGUAGE_SETTING_KEY, subscribeLocale } from "../i18n/locale";
+import {
+	APP_ATTENTION_QUEUED_ASKS_CHANNEL,
+	APP_ATTENTION_QUEUED_ASKS_RESYNC_CHANNEL,
+	acceptQueuedAskReport,
+} from "../shared/app-attention-queued-asks";
 import type {
 	AttachmentUploadResult,
 	AttachmentUploadSource,
@@ -48,6 +52,7 @@ import {
 } from "../shared/desktop-contract";
 import type { DesktopFeedState } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
+import { isHeifPath } from "../shared/heif-preview";
 import {
 	MINI_VIEW_DIALOG,
 	MINI_VIEW_REGISTRATION,
@@ -70,9 +75,17 @@ import {
 } from "../shared/window-glass";
 import { VOICE_PAGE_CHANNELS } from "../voice-page/channels";
 import { AppAttentionService } from "./app-attention-service";
+import { ATTEST_DEBUG_SWITCHES } from "./app-attest";
 import { createAppIconBadge } from "./app-icon-badge";
 import { appIconBadgeBitmap } from "./app-icon-badge-bitmap";
 import { applicationMenuLabels } from "./application-menu-labels";
+import {
+	ASK_ATTEST_PROBE_WORLD_ID,
+	type AskAnswerHost,
+	AskSheetLock,
+	askAttestSocketPath,
+	attestAskAnswer,
+} from "./ask-attest";
 import { uploadAttachment } from "./attachment-upload";
 import {
 	BackendInstaller,
@@ -84,8 +97,12 @@ import {
 	READINESS_POLL_INTERVAL_MS,
 } from "./backend";
 import { resolveBackendAttachForThisProcess } from "./backend/attach-backend";
+import { READINESS_WALL_WORST_MS } from "./backend/backend-service";
 import { backendConfig, launchEnv } from "./backend/config";
+import { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./backend/discovery";
+import { sessionHasRuntime } from "./backend/fleet-drain";
 import { LogFileType, logger } from "./backend/logger";
+import { engageSessionThroughStream } from "./backend/session-engage";
 import {
 	browserHostEnabled,
 	browserHostStopPending,
@@ -144,6 +161,11 @@ import {
 	probeFiles,
 	resolveUserPath as resolveUserPathWith,
 } from "./directory-listing";
+import {
+	readHeifPreview,
+	stopHeifPreviews,
+	stopHeifPreviewsNow,
+} from "./heif-preview";
 import { type MiniViewRegistrar, createRegistrar } from "./hotkey-registration";
 import { runLaunchProbeIfRequested } from "./launch-probe";
 import { isProcessAlive, startLauncherWatch } from "./launcher-watch";
@@ -191,7 +213,12 @@ import {
 import { createQuitState } from "./quit-state";
 import { RecordingShortcutCoordinator } from "./recording-shortcut";
 import { createRelaunchPending } from "./relaunch-pending";
-import { createUserShellPath } from "./shell-path";
+import { SessionNotificationAvatars } from "./session-notification-avatars";
+import {
+	SHELL_PATH_ANSWER_GRACE_MS,
+	SHELL_PATH_TIMEOUT_MS,
+	createUserShellPath,
+} from "./shell-path";
 import { SupplementFrameMounts } from "./supplement-mounts";
 import {
 	installSupplementProtocol,
@@ -202,6 +229,18 @@ import { TeamBridgeNotificationImages } from "./team-bridge-notification-images"
 import { TeamBridgeNotifier } from "./team-bridge-notifier";
 import { TeamBridgeNotifyStore } from "./team-bridge-notify-store";
 import {
+	TELEMETRY_CONSENT_CHANGED_CHANNEL,
+	TELEMETRY_CONSENT_FILE,
+	TELEMETRY_CONSENT_GET_CHANNEL,
+	TELEMETRY_CONSENT_SET_CHANNEL,
+	type TelemetryConsentRecord,
+	type TelemetryConsentState,
+	readTelemetryConsent,
+	resolveEffectiveTelemetry,
+	writeTelemetryConsent,
+} from "./telemetry-consent";
+import {
+	appVersionArguments,
 	describeTelemetryLaunch,
 	resolveTelemetryLaunch,
 	telemetryArgument,
@@ -256,11 +295,13 @@ import {
 	WINDOW_MIN_HEIGHT,
 	WINDOW_MIN_WIDTH,
 	type WindowShow,
+	createHeadlessFirstRunSetup,
 	describeWindowLaunch,
 	hotkeysAllowed,
 	resolveAboutPanelAction,
 	resolveLauncherWatchPlan,
 	resolveWindowLaunchPlan,
+	runHeadlessFirstRunAttempt,
 	windowIntentPayload,
 } from "./window-mode";
 import {
@@ -402,7 +443,7 @@ for (const problem of windowLaunch.problems) {
  * guarantee underneath it.
  *
  * What the deadline does NOT cover, stated because it decides what a harness
- * author may rely on: the escalation is `app.exit(0)`, whose `process.on("exit")`
+ * author may rely on: the escalation is `app.exit`, whose `process.on("exit")`
  * handler runs `backendService.emergencyStopOwned()`, which can only `SIGKILL` a
  * child that was SPAWNED AND REGISTERED as the owned backend. A boot still
  * installing its managed runtime has no such field yet, and a deadline that
@@ -411,10 +452,9 @@ for (const problem of windowLaunch.problems) {
  * the window, which is why 10 s is chosen deliberately over the app's own
  * `QUIT_CLEANUP_FAILSAFE_MS` (115 s, the sum of the bounds above): a launcher-gone run is a run nobody is
  * watching, and the cost of waiting is another instance of exactly the kind this
- * module exists to remove. An escalated exit is still status 0 — it is a run
- * ending because its way of being watched went away, not a failure — so a
- * harness must not read the status as the signal; the `[window-mode]` line is
- * what says which path ended it.
+ * module exists to remove. Ordinary launcher shutdown still exits 0; the
+ * `[window-mode]` line distinguishes forced from graceful shutdown. A recorded
+ * first-run setup failure is different: it exits 1 even if the deadline wins.
  */
 let headlessExitDeadline: NodeJS.Timeout | null = null;
 function armHeadlessExitDeadline(why: string): void {
@@ -431,7 +471,9 @@ function armHeadlessExitDeadline(why: string): void {
 		 * line already said `reopen=deferred` could die on this exit.
 		 */
 		scheduleReopenAtQuitTerminal();
-		app.exit(0);
+		// Read the outcome at exit: another quit path may have armed this timer
+		// before startup failed, and blocked cleanup cannot report it for us.
+		app.exit(headlessFirstRunSetup.failed() ? 1 : 0);
 	}, LAUNCHER_EXIT_DEADLINE_MS);
 	// Never a reason for the process to stay alive by itself.
 	deadline.unref();
@@ -561,24 +603,26 @@ function reassertDockParticipation(): void {
 }
 
 /*
- * PostHog, or nothing at all.
+ * Whether this LAUNCH allows telemetry at all — half of the decision.
  *
  * WHY THIS IS A DECISION RATHER THAN A CONSTRUCTOR CALL. A test, harness, QA or
- * CI run boots this real app, and until this switch existed every one of them
- * registered as a user and as a session replay in the "Local Operator Usage"
- * project: the shipped build carries the live project key by default, so a run
- * that simply omitted the variable still had one, and an explicitly empty one
- * threw in the constructor at module load (before `app.whenReady()`, surfacing
- * as an error dialog). `resolveTelemetryLaunch` owns the two ways this becomes
- * "off" — the launch's switch, and a build with no key — and reads the switch
- * from `launchEnv`, the environment this process was LAUNCHED with, so a `.env`
- * in the checkout can neither silence a real user nor speak for a rig.
+ * CI run boots this real app, and the shipped build carries the live project key
+ * by default. `resolveTelemetryLaunch` owns the two ways the launch says "no" —
+ * the `LOCAL_OPERATOR_UI_TELEMETRY` switch, and a build with no key — and reads
+ * the switch from `launchEnv`, so a `.env` in the checkout can neither silence a
+ * real user nor speak for a rig.
  *
- * `null` rather than a client with a no-op configuration, because the point is
- * that nothing is constructed: no client, no queue, no flush, and nothing to
- * shut down (see the `process.on("exit")` handler below, which is the other half
- * of this decision). An ordinary launch is unaffected: no switch, a key, and
- * `posthogClient` is the same client it was.
+ * THE OTHER HALF IS THE USER'S CONSENT (2026-11-24, `./telemetry-consent`).
+ * Telemetry is default-OFF and opt-in: even a launch that allows it sends
+ * nothing until the user opts in from Settings → Privacy. See
+ * `telemetryConsentState()` below.
+ *
+ * MAIN CONSTRUCTS NO POSTHOG CLIENT (2026-11-24). It used to build a
+ * `posthog-node` client whose only job was exception autocapture — stack
+ * traces, which can carry paths and message text. Opted-in telemetry is scoped
+ * to counting active users, so that client is gone rather than gated: the
+ * renderer's `posthog-js` is the app's only analytics client, and there is no
+ * queue to flush at exit.
  */
 const telemetryLaunch = resolveTelemetryLaunch({
 	env: launchEnv,
@@ -586,12 +630,73 @@ const telemetryLaunch = resolveTelemetryLaunch({
 });
 const telemetryLine = describeTelemetryLaunch(telemetryLaunch);
 if (telemetryLine) console.log(telemetryLine);
-const posthogClient = telemetryLaunch.enabled
-	? new PostHog(backendConfig.VITE_PUBLIC_POSTHOG_KEY, {
-			host: backendConfig.VITE_PUBLIC_POSTHOG_HOST,
-			enableExceptionAutocapture: true,
-		})
-	: null;
+
+/*
+ * THE USER'S TELEMETRY CHOICE, held here once read so every window is composed
+ * from the same answer. `undefined` = not read yet: the file is read lazily,
+ * on first need, because `userData` honours `--user-data-dir` and callers only
+ * need it once windows exist. A failed write leaves this untouched, so the
+ * in-memory answer never claims a choice the disk does not hold.
+ */
+let telemetryConsentRecord: TelemetryConsentRecord | null | undefined;
+
+function telemetryConsentPath(): string {
+	return join(app.getPath("userData"), TELEMETRY_CONSENT_FILE);
+}
+
+const telemetryConsentFs = {
+	readFile: (path: string): string | null =>
+		existsSync(path) ? readFileSync(path, "utf8") : null,
+	writeFile: (path: string, contents: string): void => {
+		writeFileSync(path, contents, { encoding: "utf8", mode: 0o600 });
+		// `mode` applies only when the file is created; a leftover temp from a
+		// crashed write keeps its old mode, so restate it before the rename.
+		chmodSync(path, 0o600);
+	},
+	rename: (from: string, to: string): void => renameSync(from, to),
+};
+
+/** Launch verdict AND the user's consent; no record is OFF. */
+function telemetryConsentState(): TelemetryConsentState {
+	if (telemetryConsentRecord === undefined) {
+		telemetryConsentRecord = readTelemetryConsent(
+			telemetryConsentFs,
+			telemetryConsentPath(),
+		);
+		// Said once, like the launch's own off line: a run that sent nothing
+		// because nobody opted in must be distinguishable from outside the app.
+		if (telemetryLaunch.enabled && telemetryConsentRecord?.optedIn !== true) {
+			console.log(
+				"[telemetry] off: the user has not opted in (Settings → Privacy)",
+			);
+		}
+	}
+	return resolveEffectiveTelemetry({
+		launchAllows: telemetryLaunch.enabled,
+		record: telemetryConsentRecord,
+	});
+}
+
+/**
+ * Persist a choice and tell every window, so an open Settings page, the
+ * analytics client and the feature-flag provider in each window switch at once
+ * without a restart. Throws when the file cannot be written.
+ */
+function setTelemetryConsent(optedIn: boolean): TelemetryConsentState {
+	telemetryConsentRecord = writeTelemetryConsent(
+		telemetryConsentFs,
+		telemetryConsentPath(),
+		optedIn,
+	);
+	const state = telemetryConsentState();
+	console.log(
+		`[telemetry] user ${optedIn ? "opted in" : "opted out"}; effective=${state.effective ? "on" : "off"}`,
+	);
+	for (const window of BrowserWindow.getAllWindows())
+		if (!window.isDestroyed())
+			window.webContents.send(TELEMETRY_CONSENT_CHANGED_CHANNEL, state);
+	return state;
+}
 
 // Create application menu without developer tools in production
 /**
@@ -1923,20 +2028,37 @@ const devDriverWebPreferences =
 /*
  * The renderer's half of the telemetry decision, ALWAYS written.
  *
- * WHY THIS ONE IS NOT CONDITIONAL, when the dev driver's entry above is. The dev
- * driver is an opt-in, so its absence can safely mean "off"; telemetry's default
- * is ON, so if silence also meant "on" then any window created by a path that
- * forgot to compose this entry would ship the events this switch exists to stop —
- * and the preload could not tell that case apart from a host that is not an app
- * window at all. Spelling the decision out on every window makes the renderer's
+ * WHY THIS ONE IS NOT CONDITIONAL, when the dev driver's entry above is. Even
+ * though telemetry is now default-off (opt-in consent), the renderer's rule is
+ * that silence is never read as "on", and an explicit entry on every window
+ * keeps a future window path that forgot it from being indistinguishable from a
+ * host that is not an app window at all. A function rather than a constant:
+ * the answer is launch AND the user's current consent, which can change while
+ * the app runs. Spelling the decision out on every window makes the renderer's
  * fail-closed default (`resolveTelemetryEnabled`: an explicit `true` from the
  * bridge AND a non-blank key in the build it made) safe to hold. The two words
  * are the whole vocabulary, and they live in `./telemetry-launch`, which the
  * preload reads back out of its own argv.
+ *
+ * The app's version rides beside it (`appVersionArguments`), for the renderer
+ * to register as PostHog's `app_version` super property before its first
+ * event: `app.getVersion()` is the same value the About panel and the updater
+ * report, and argv is the only channel that reaches the renderer synchronously
+ * — see `APP_VERSION_ARG` for why the async `get-app-version` IPC cannot. A
+ * version without a version's shape is simply not written; the renderer then
+ * registers nothing rather than a bogus value.
  */
-const telemetryWebPreferences = {
-	additionalArguments: [telemetryArgument(telemetryLaunch.enabled)],
-};
+function telemetryWebPreferences(): { additionalArguments: string[] } {
+	return {
+		additionalArguments: [
+			// The EFFECTIVE answer at the moment the window is created (launch AND
+			// consent); later changes reach the window over
+			// `TELEMETRY_CONSENT_CHANGED_CHANNEL`.
+			telemetryArgument(telemetryConsentState().effective),
+			...appVersionArguments(app.getVersion()),
+		],
+	};
+}
 
 // Radient tokens and OAuth state used to live in an electron-store session
 // file here. The backend AuthStore owns provider credentials now and the
@@ -2379,7 +2501,7 @@ function rendererArgumentFlags(
 			.additionalArguments ?? []),
 		...(devDriverWebPreferences.additionalArguments ?? []),
 		...ownerAuditStartupArguments(),
-		...(telemetryWebPreferences.additionalArguments ?? []),
+		...telemetryWebPreferences().additionalArguments,
 	];
 	return flags.length > 0 ? { additionalArguments: flags } : {};
 }
@@ -3490,6 +3612,23 @@ app
 			},
 			log: (line) => logger.info(line, LogFileType.BACKEND),
 		});
+		/*
+		 * The bound agent's picture on a session banner (operator request
+		 * 2026-11-23). Off until core advertises
+		 * `desktop_session_notification_avatar` on the backend-ready capability
+		 * read below, so an older core is never asked for a route it lacks and
+		 * its banners keep the app icon.
+		 */
+		let sessionNotificationAvatarAvailable = false;
+		const sessionNotificationAvatars = new SessionNotificationAvatars({
+			enabled: () => sessionNotificationAvatarAvailable,
+			request: (input) => backendService.requestDesktopMedia(input, null),
+			theme: () => (nativeTheme.shouldUseDarkColors ? "dark" : "light"),
+			decode: (data) => {
+				const icon = nativeImage.createFromBuffer(Buffer.from(data));
+				return icon.isEmpty() ? undefined : icon;
+			},
+		});
 		const desktopNotifier = new DesktopNotifier(
 			() => mainWindow,
 			sendDesktop,
@@ -3540,6 +3679,7 @@ app
 			// A clicked banner comes forward through this same raise policy, and its
 			// line is what tells that trigger apart from the other four.
 			reportRaise,
+			{ images: sessionNotificationAvatars },
 		);
 		/*
 		 * Team Bridge message banners. A SEPARATE owner from the notifier above: its
@@ -3616,11 +3756,16 @@ app
 		// through the window in between.
 		backendService.onBackendReady(() => {
 			appAttention.reset();
+			// The reset dropped the window's queued-ask claim; only the window can answer
+			// it again (`shared/app-attention-queued-asks.ts`).
+			requestQueuedAskResync();
 			// Negotiate outside delivery. A restarted/older core drops all image
 			// eligibility until its own capability answers; never 404-probe per event.
 			notificationAvatarAvailable = false;
 			notificationEndpointAvatarAvailable = false;
 			notificationImages.clear();
+			sessionNotificationAvatarAvailable = false;
+			sessionNotificationAvatars.clear();
 			void backendService
 				.requestDesktop({ op: "capabilities" })
 				.then((response) => {
@@ -3636,6 +3781,10 @@ app
 					notificationEndpointAvatarAvailable =
 						Number(body?.result?.features?.team_bridge_endpoint_avatar ?? 0) >=
 						1;
+					sessionNotificationAvatarAvailable =
+						Number(
+							body?.result?.features?.desktop_session_notification_avatar ?? 0,
+						) >= 1;
 					// Gated on the capability reading TRUE after any backend-ready, not on a
 					// false -> true flip: this event cleared the cache just above, so the
 					// replay only refills what it emptied, and no path runs from cache
@@ -3737,6 +3886,10 @@ app
 				 */
 				qwenVoice.observeFrame(frame);
 				appAttention.observe(frame);
+				// An open frame replaces the epoch. Re-ask anyway: the window pushes on a
+				// change only, so a claim that drifted (a reload, a window that was closed
+				// when it changed) would otherwise stand until the next real change.
+				if (frame.type === "open") requestQueuedAskResync();
 				if (frame.type === "notification") {
 					desktopNotifier.observe(frame.session_id, frame);
 					return;
@@ -3768,7 +3921,10 @@ app
 				window.webContents.send("desktop-feed-frame", frame);
 			},
 			(state: DesktopFeedState) => {
-				if (!state.connected) appAttention.reset();
+				if (!state.connected) {
+					appAttention.reset();
+					requestQueuedAskResync();
+				}
 				const window = mainWindow;
 				if (!window || window.isDestroyed()) return;
 				window.webContents.send("desktop-feed-state", state);
@@ -3787,12 +3943,73 @@ app
 		// A renderer that mounts after a reconnect asks for the CURRENT state, so a
 		// healthy feed does not have to produce a transition before the sidebar can
 		// stop saying "not connected".
-		ipcMain.on("desktop-feed-watch", () => {
+		ipcMain.on(
+			"desktop-feed-watch",
+			(event, includeWorkspaceEpoch?: boolean) => {
+				const window = mainWindow;
+				if (
+					!window ||
+					window.isDestroyed() ||
+					event.sender !== window.webContents
+				)
+					return;
+				const relay = backendService.getDesktopFeedRelay();
+				// An opt-in after open or a route remount needs the current epoch,
+				// not a second SSE connection or another set of session headlines.
+				window.webContents.send("desktop-feed-state", {
+					connected: relay.isConnected,
+					...(includeWorkspaceEpoch === true
+						? { workspaceEpoch: relay.workspaceEpoch }
+						: {}),
+				} satisfies DesktopFeedState);
+			},
+		);
+
+		/**
+		 * Main's request for the window's queued-ask claim (`shared/
+		 * app-attention-queued-asks.ts`). The window pushes on CHANGE only, so every
+		 * path that drops the claim main already holds owes this call; without it a
+		 * conversation whose queued ask did not change would read as needing the user
+		 * from the reset until the next change.
+		 */
+		function requestQueuedAskResync(): void {
 			const window = mainWindow;
 			if (!window || window.isDestroyed()) return;
-			window.webContents.send("desktop-feed-state", {
-				connected: backendService.getDesktopFeedRelay().isConnected,
-			});
+			window.webContents.send(APP_ATTENTION_QUEUED_ASKS_RESYNC_CHANNEL);
+		}
+
+		/*
+		 * WHICH CONVERSATIONS HOLD AN OPEN QUEUED ASK.
+		 *
+		 * The window is the only reader of the queued-ask index and a feed frame
+		 * carries no ask count, so the window tells main (`AppAttentionProjection`
+		 * then reads an `answer` status beside one of these ids as already counted).
+		 * The payload is re-validated HERE rather than trusted: this process never
+		 * believes a renderer shape, and the sender trust is the same pair every
+		 * neighbouring handler applies (`event.sender` and its MAIN FRAME - a report
+		 * can only mask a gate, so a subframe has no business pushing one).
+		 * `acceptQueuedAskReport` is the whole decision, tested in
+		 * `scripts/app-attention.test.mjs`. A refusal leaves the claim already held
+		 * alone - `null` is not "nobody has a queued ask" (`[]` is, and it must land).
+		 * Fire-and-forget on purpose: the report owes no reply, and main's answer is
+		 * the badge it already publishes.
+		 */
+		ipcMain.on(APP_ATTENTION_QUEUED_ASKS_CHANNEL, (event, payload: unknown) => {
+			const window = mainWindow;
+			const acceptance = acceptQueuedAskReport(
+				{
+					windowGone: !window || window.isDestroyed(),
+					senderIsMainWindow: !!window && event.sender === window.webContents,
+					senderIsMainFrame:
+						!!window && event.senderFrame === window.webContents.mainFrame,
+				},
+				payload,
+			);
+			if (!acceptance.apply) return;
+			appAttention.projection.setQueuedAskSessions(
+				acceptance.ids,
+				appAttention.projection.currentGeneration,
+			);
 		});
 
 		/*
@@ -4131,6 +4348,8 @@ app
 		 * first" - and every bump also burns that window's token outright.
 		 */
 		const meshPairingConfirmations = new MeshPairingConfirmations();
+		// The ONE ask-answer sheet (`ask-attest.ts`): never two at once.
+		const askSheetLock = new AskSheetLock();
 		const pairingDocumentGenerations = new WeakMap<
 			Electron.WebContents,
 			number
@@ -4341,7 +4560,187 @@ app
 					? confirmMeshPairing(pairingRequest, host)
 					: answerMeshPairing(pairingRequest, host);
 			},
+			/*
+			 * Main's own attested ask answer (`ask-attest.ts`): the shared click-
+			 * provenance gate (`app-attest.ts`), the isolated-world activation
+			 * pre-filter, main's own `asks.list` read, a window-modal native sheet
+			 * built from that read, then - on the sheet's confirm button only - the
+			 * attestation over `<config>/run/attest/<session_id>.sock` and the SAME
+			 * frozen answer forwarded as an ordinary `sessions.answer`. Only the main
+			 * window may confirm (the ask cards live there), so the sender is checked
+			 * against it alone, exactly as for the pairing card.
+			 */
+			async (event, askRequest) => {
+				const owner = mainWindow;
+				const admitted = () =>
+					owner !== null &&
+					!owner.isDestroyed() &&
+					isAdmittedSender(event, [{ window: owner, url: rendererUrl }]);
+				const host: AskAnswerHost = {
+					facts: () => ({
+						platform: process.platform,
+						packaged: app.isPackaged,
+						// argv plus any debug switch appended at runtime, as for pairing.
+						argv: [
+							...process.argv,
+							...ATTEST_DEBUG_SWITCHES.filter((name) =>
+								app.commandLine.hasSwitch(name.slice(2)),
+							),
+						],
+						// Refusal-only superset of both envs; see the pairing facts above.
+						env: refusalEnv(launchEnv, process.env),
+						windowMode: windowLaunch.mode,
+						window:
+							admitted() && owner
+								? {
+										visible: owner.isVisible(),
+										minimized: owner.isMinimized(),
+										focused: owner.isFocused(),
+										devToolsOpened: owner.webContents.isDevToolsOpened(),
+										debuggerAttached: owner.webContents.debugger.isAttached(),
+									}
+								: null,
+					}),
+					document: () => {
+						const frame = event.senderFrame;
+						if (!admitted() || !owner || !frame || frame.isDestroyed())
+							return null;
+						return {
+							webContentsId: event.sender.id,
+							processId: frame.processId,
+							frameToken: frame.frameToken,
+							generation: pairingDocumentGeneration(owner.webContents),
+						};
+					},
+					// Isolated world, `userGesture` false: see the pairing probe above.
+					userActivation: async () =>
+						owner !== null && !owner.isDestroyed()
+							? (await owner.webContents.executeJavaScriptInIsolatedWorld(
+									ASK_ATTEST_PROBE_WORLD_ID,
+									[{ code: "navigator.userActivation.isActive === true" }],
+									false,
+								)) === true
+							: false,
+					readAsks: () => sendDesktop({ op: "asks.list" }),
+					/*
+					 * The conversation the sheet names (security review round 1, S1), from
+					 * main's own catalogue read. Archived and temporary rows included so
+					 * any conversation that can hold an ask is found; a row past the page
+					 * still gets a sheet naming its session id.
+					 */
+					readSessions: () =>
+						sendDesktop({
+							op: "sessions.list",
+							limit: 500,
+							include_archived: true,
+							include_temporary: true,
+						}),
+					/*
+					 * The TRUSTED CONTROL, the pairing sheet's shape: window-modal,
+					 * button 0 confirms and is the ONLY approval; Cancel is both the
+					 * default and the cancel id, so a held Return and Escape dismiss.
+					 */
+					showSheet: async (sheet, signal) => {
+						if (owner === null || owner.isDestroyed()) return false;
+						const { response } = await dialog.showMessageBox(owner, {
+							type: "question",
+							buttons: [sheet.actionLabel, sheet.cancelLabel],
+							defaultId: 1,
+							cancelId: 1,
+							noLink: true,
+							message: sheet.message,
+							detail: sheet.detail,
+							signal,
+						});
+						return response === 0 && !signal.aborted;
+					},
+					sheet: askSheetLock,
+					configDir: () => quickSendConfigDir(),
+					forward: sendDesktop,
+					/*
+					 * START A PARKED RUNTIME WHILE THE SHEET IS OPEN (a-f372). The attest
+					 * listener lives inside the session's runtime, so a parked session has
+					 * none and the one dial used to fail. A bare `sessions.warm` from main
+					 * spawns nothing (`session-engage.ts` header), so this does what opening
+					 * the session does: the same engage the update re-engage uses, over the
+					 * same relay and roster read. An existing socket means a live runtime:
+					 * no stream is opened for it. The answer is advisory - only a dial that
+					 * the listener accepts attests anything.
+					 */
+					ensureListener: async (sessionId, signal) => {
+						if (
+							existsSync(askAttestSocketPath(quickSendConfigDir(), sessionId))
+						)
+							return true;
+						const relay = backendService.getStreamRelay();
+						const outcome = await engageSessionThroughStream({
+							sessionId,
+							subscribe: (id, emit) =>
+								relay.subscribe({ sessionId: id }, (frame) => {
+									if (frame.kind === "data")
+										emit({ kind: "data", data: frame.data });
+									else if (frame.kind === "error")
+										emit({ kind: "error", detail: frame.detail });
+									else emit({ kind: "end" });
+								}),
+							unsubscribe: (streamId) => relay.unsubscribe(streamId),
+							watch: (subscriptionId) =>
+								backendService.requestDesktop({
+									op: "sessions.watch",
+									sessionId,
+									subscriptionId,
+									visible: true,
+									canNotify: false,
+								}),
+							warm: (id) =>
+								backendService.requestDesktop({
+									op: "sessions.warm",
+									sessionId: id,
+								}),
+							// Once the ceremony ends (abort), stop holding: a live runtime
+							// reads true, a cancelled one ends the engage on its next poll.
+							hasRuntime: async () =>
+								signal.aborted
+									? true
+									: sessionHasRuntime(
+											await backendService.servingSessionFleet(),
+											sessionId,
+										),
+							sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+							now: () => Date.now(),
+							log: (line) => logger.info(line, LogFileType.BACKEND),
+						});
+						if (!outcome.engaged)
+							logger.warn(
+								`Ask attest: no runtime for ${sessionId}: ${outcome.reason ?? "no reason given"}`,
+								LogFileType.BACKEND,
+							);
+						return outcome.engaged;
+					},
+				};
+				return attestAskAnswer(askRequest, host);
+			},
 		);
+		/*
+		 * THE USER'S TELEMETRY CONSENT (Settings → Privacy). Only the main window's
+		 * trusted main frame may read or change it — the mini-view and every other
+		 * document is refused, like the other desktop controls. `set` persists to
+		 * `userData` and broadcasts to every window so the renderer's analytics
+		 * client starts or stops immediately.
+		 */
+		const authorizeTelemetryConsent = (event: Electron.IpcMainInvokeEvent) => {
+			if (!isAdmittedSender(event, [{ window: mainWindow, url: rendererUrl }]))
+				throw new Error("This window cannot change telemetry consent.");
+		};
+		ipcMain.handle(TELEMETRY_CONSENT_GET_CHANNEL, (event) => {
+			authorizeTelemetryConsent(event);
+			return telemetryConsentState();
+		});
+		ipcMain.handle(TELEMETRY_CONSENT_SET_CHANNEL, (event, optedIn: unknown) => {
+			authorizeTelemetryConsent(event);
+			// Only a literal `true` is consent; anything else is an opt-out.
+			return setTelemetryConsent(optedIn === true);
+		});
 		registerQwenVoiceIPC(() => mainWindow, rendererUrl, {
 			getEnabled: () => qwenVoice.isEnabled(),
 			setEnabled: async (on) => {
@@ -4692,6 +5091,7 @@ app
 				event,
 				filePath: string,
 				maxBytes: number = MAX_FILE_READ_BYTES,
+				preview?: unknown,
 			): Promise<ReadFileBytesResponse> => {
 				if (!isAdmittedSender(event, trustedLocalFileSenders())) {
 					// Answered, not thrown: every caller of this channel is a
@@ -4710,6 +5110,15 @@ app
 						: MAX_FILE_READ_BYTES;
 				try {
 					const resolved = resolveUserPath(filePath);
+					// Same sender and input cap as raw reads; only explicitly opted-in
+					// HEIF previews ask the OS for a display derivative.
+					if (
+						process.platform === "darwin" &&
+						(preview === "thumbnail" || preview === "viewer") &&
+						isHeifPath(resolved)
+					) {
+						return await readHeifPreview(resolved, preview, cap);
+					}
 					const stat = statSync(resolved, { throwIfNoEntry: false });
 					if (!stat) {
 						return {
@@ -5084,6 +5493,7 @@ app
 			if (mainWindow && !mainWindow.isDestroyed()) {
 				mainWindow.webContents.send(BACKEND_STATUS_EVENT, snapshot);
 			}
+			activeUpdateService?.observeAttachedPromotion();
 		});
 
 		// Check if backend manager is disabled via environment variable
@@ -5153,12 +5563,26 @@ app
 
 			// If local-operator doesn't exist globally and our backend is not installed
 			if (!hasGlobalCommand && !(await backendInstaller.isInstalled())) {
-				// Install backend
-				const installSuccess = await backendInstaller.install(
-					windowLaunch.show,
-				);
+				// The installer's finally may emit the last-window close before this await returns.
+				headlessFirstRunSetup.begin();
+				let installSuccess: boolean;
+				try {
+					installSuccess = await backendInstaller.install(windowLaunch.show);
+				} catch (error) {
+					if (windowLaunch.mode !== "headless") throw error;
+					if (quitState.isQuitting()) return;
+					logger.error(
+						"Backend installation threw",
+						LogFileType.INSTALLER,
+						error,
+					);
+					if (headlessFirstRunSetup.settle("install-failed")) return;
+					throw error;
+				}
+				if (windowLaunch.mode === "headless" && quitState.isQuitting()) return;
 				// If installation was cancelled or failed, quit the app
 				if (!installSuccess) {
+					if (headlessFirstRunSetup.settle("install-failed")) return;
 					logger.error(
 						"Backend installation cancelled or failed, quitting app",
 						LogFileType.INSTALLER,
@@ -5173,19 +5597,42 @@ app
 					LogFileType.INSTALLER,
 				);
 				let startAttempts = 0;
-				const maxStartAttempts = 3;
 				let backendStarted = false;
 
-				while (startAttempts < maxStartAttempts && !backendStarted) {
+				while (
+					startAttempts < FIRST_RUN_MAX_START_ATTEMPTS &&
+					!backendStarted
+				) {
+					if (windowLaunch.mode === "headless" && quitState.isQuitting())
+						return;
 					try {
-						backendStarted = await backendService.start();
+						const started =
+							windowLaunch.mode === "headless"
+								? await runHeadlessFirstRunAttempt(
+										// Native failure dialogs can stop the main thread (and its watchdog).
+										() => backendService.start({ quiet: true }),
+										HEADLESS_FIRST_RUN_ATTEMPT_MS,
+									)
+								: await backendService.start();
+						if (started === null) {
+							if (quitState.isQuitting()) return;
+							logger.error(
+								`Backend start attempt ${startAttempts + 1} did not settle within ${HEADLESS_FIRST_RUN_ATTEMPT_MS} ms`,
+								LogFileType.INSTALLER,
+							);
+							headlessFirstRunSetup.settle("start-failed");
+							return;
+						}
+						backendStarted = started;
 						if (!backendStarted) {
 							logger.error(
 								`Backend start attempt ${startAttempts + 1} failed`,
 								LogFileType.INSTALLER,
 							);
 							// Wait before retrying
-							await new Promise((resolve) => setTimeout(resolve, 2000));
+							await new Promise((resolve) =>
+								setTimeout(resolve, FIRST_RUN_START_BACKOFF_MS),
+							);
 						}
 					} catch (error) {
 						logger.error(
@@ -5197,9 +5644,20 @@ app
 					startAttempts++;
 				}
 
+				if (windowLaunch.mode === "headless" && quitState.isQuitting()) return;
+				if (
+					headlessFirstRunSetup.settle(
+						backendStarted ? "reachable" : "start-failed",
+						!backendStarted &&
+							windowLaunch.mode === "headless" &&
+							BrowserWindow.getAllWindows().length > 0,
+					)
+				)
+					return;
 				if (!backendStarted) {
 					/*
-					 * THE SAME DISPOSITION AS THE EXISTING-INSTALLATION ARM BELOW, and for
+					 * THE SAME DISPOSITION AS THE EXISTING-INSTALLATION ARM BELOW for launches with a
+					 * window (or a windowed mode), and for
 					 * the same reason (review round 1, R1-1). This site used to quit
 					 * unconditionally, and it is REACHABLE in exactly the state the incident
 					 * was measured in: `checkLocalOperatorExists()` false and
@@ -6035,8 +6493,10 @@ app
 // explicitly with Cmd + Q.
 app.on("window-all-closed", () => {
 	/*
-	 * A headless run has one window, no user, and no way back: if its window has
-	 * closed the run is over. This is the WINDOW path and not the signal one —
+	 * A serving headless run has one window, no user, and no way back: if its
+	 * window has closed the run is over. First-run setup is the exception above
+	 * platform policy: its own close hands off to backend start, not to a user.
+	 * This is the WINDOW path and not the signal one —
 	 * measured, a driver closing the window over CDP reaches this branch and the
 	 * app is gone in about a second, while an app-initiated quit (a signal) does
 	 * not emit `window-all-closed` at all, which is why the signal path handles
@@ -6046,6 +6506,13 @@ app.on("window-all-closed", () => {
 	 * app in the Dock.
 	 */
 	if (windowLaunch.mode === "headless") {
+		if (
+			headlessFirstRunSetup.windowClosed(
+				BrowserWindow.getAllWindows().length > 0,
+				quitState.isQuitting(),
+			) !== "end"
+		)
+			return;
 		/*
 		 * Prefixed like every other end path (round 2, D8): this line is how a rig
 		 * learns which path ended a run, and it was the one that did not carry the
@@ -6158,6 +6625,43 @@ const QUIT_CLEANUP_FAILSAFE_MS =
 	OWNED_STOP_WORST_MS +
 	READINESS_POLL_INTERVAL_MS +
 	QUIT_FAILSAFE_MARGIN_MS;
+
+const FIRST_RUN_MAX_START_ATTEMPTS = 3;
+const FIRST_RUN_START_BACKOFF_MS = 2_000;
+
+// Each headless attempt gets the launcher/interpreter and stop allowance, the
+// entire readiness wall budget, and the shell PATH resolver's limit. Reserve
+// two default address probes and room for registration/discovery work on top.
+// This is an enforced attempt budget, not a bound on the number of records.
+const HEADLESS_FIRST_RUN_ATTEMPT_MS =
+	QUIT_CLEANUP_FAILSAFE_MS +
+	READINESS_WALL_WORST_MS +
+	SHELL_PATH_TIMEOUT_MS +
+	SHELL_PATH_ANSWER_GRACE_MS +
+	2 * OWNED_RECORD_WINDOW_MS +
+	2 * PROBE_TIMEOUT_MS;
+// Reserve all three attempt slots, including the existing wait after the last
+// false result, plus handoff/timer margin. Last-window close still arms once.
+const HEADLESS_FIRST_RUN_DEADLINE_MS =
+	FIRST_RUN_MAX_START_ATTEMPTS *
+		(HEADLESS_FIRST_RUN_ATTEMPT_MS + FIRST_RUN_START_BACKOFF_MS) +
+	QUIT_FAILSAFE_MARGIN_MS;
+const headlessFirstRunSetup = createHeadlessFirstRunSetup({
+	mode: windowLaunch.mode,
+	timeoutMs: HEADLESS_FIRST_RUN_DEADLINE_MS,
+	onDeferred: () =>
+		logger.info(
+			"[window-mode] headless first-run setup in flight; deferring last-window quit",
+			LogFileType.BACKEND,
+		),
+	onFailure: (reason) => {
+		const detail =
+			reason === "deadline"
+				? `deadline: backend did not become reachable within ${HEADLESS_FIRST_RUN_DEADLINE_MS} ms of last-window close`
+				: reason;
+		endHeadlessRun(`headless first-run setup failed (${detail})`);
+	},
+});
 let backendQuitPending = false;
 /*
  * REVIEW F3: the install stand-down is worth exactly ONE line — it reports a
@@ -6307,7 +6811,17 @@ app.on("will-quit", (event) => {
 	 * helper is idempotent, `./relaunch-pending` owns why).
 	 */
 	scheduleReopenAtQuitTerminal();
-	if (backendService.isOwnedCleanupComplete()) return;
+	// Wait for the exact sips children to close before unlinking their snapshots.
+	// Share the existing bounded quit hold rather than adding a second terminal.
+	const previewCleanup = stopHeifPreviews();
+	const backendClean = backendService.isOwnedCleanupComplete();
+	if (backendClean && !previewCleanup) {
+		if (headlessFirstRunSetup.failed()) {
+			event.preventDefault();
+			app.exit(1);
+		}
+		return;
+	}
 	event.preventDefault();
 	if (backendQuitPending) return;
 	backendQuitPending = true;
@@ -6323,8 +6837,10 @@ app.on("will-quit", (event) => {
 	// It must not be a reason for the process to stay alive by itself: the cleanup
 	// it is watching is what holds the loop.
 	failsafe.unref();
-	void backendService
-		.stop(false)
+	void Promise.all([
+		backendClean ? undefined : backendService.stop(false),
+		previewCleanup,
+	])
 		.then(() => {
 			clearTimeout(failsafe);
 			/*
@@ -6363,10 +6879,11 @@ app.on("will-quit", (event) => {
 			 *
 			 * `app.exit` still fires the process-level `exit` handler
 			 * (`emergencyStopOwned`, telemetry shutdown), and the failsafe above keeps its
-			 * own `app.exit(1)`, so the bound is the only difference between a clean and a
-			 * failed exit.
+			 * own `app.exit(1)`. A first-run failure retains its failure status even
+			 * if this cleanup succeeded.
 			 */
-			app.exit(0);
+			if (headlessFirstRunSetup.failed()) app.exit(1);
+			else app.exit(0);
 		})
 		.catch((error) => {
 			clearTimeout(failsafe);
@@ -6431,6 +6948,7 @@ app.on("before-quit", async (event) => {
 	 * its own cancellation (`./quit-state` owns why it is the only one).
 	 */
 	quitState.begin();
+	headlessFirstRunSetup.clearDeadline();
 	stopAppIconBadge();
 	/*
 	 * AND THE HARD DEADLINE IS ARMED HERE, IN THE SYNCHRONOUS PART - beside the
@@ -6590,6 +7108,17 @@ app.on("before-quit", async (event) => {
 
 // The exit event is synchronous: only the current captured handle is eligible.
 process.on("exit", () => {
+	// app.exit/fatal paths bypass will-quit; do not leave the private originals
+	// for a JS timer or promise that will no longer get a turn.
+	try {
+		stopHeifPreviewsNow();
+	} catch (error) {
+		logger.error(
+			"HEIF preview emergency cleanup failed",
+			LogFileType.BACKEND,
+			error,
+		);
+	}
 	/*
 	 * The voice rig too: an exit that never reached `will-quit` (app.exit, a
 	 * fatal path) must not leave the ~5 GB s2s group behind. `stopNow` is
@@ -6609,10 +7138,6 @@ process.on("exit", () => {
 			error,
 		);
 	}
-	// Nothing was constructed when telemetry is off, so there is nothing to
-	// flush or close — and a bare `posthogClient.shutdown()` here would be a
-	// TypeError on the exit path of every rig-shaped run.
-	posthogClient?.shutdown();
 });
 
 process.on("uncaughtException", (error) => {

@@ -32,6 +32,7 @@
 	"ui.teamBridge.holds.state.chose_discard": "Bạn đã chọn Loại bỏ.",
 	"ui.teamBridge.holds.state.not_applied": "Không thể áp dụng quyết định của bạn.",
 	"ui.teamBridge.holds.details_unavailable": "Không thể tải tin nhắn này ở đây nên chưa thể chuyển hoặc loại bỏ.",
+	"ui.teamBridge.holds.details_unavailable_hide": "Không thể tải tin nhắn này ở đây nên không thể chuyển hoặc loại bỏ. Bạn có thể ẩn tin nhắn này trên thiết bị này.",
 	"ui.teamBridge.holds.deliver": "Chuyển",
 	"ui.teamBridge.holds.discard": "Loại bỏ",
 	"ui.teamBridge.holds.deliver_label": "Chuyển tin nhắn này ({sender})",
@@ -66,5 +67,8 @@
 	"ui.teamBridge.holds.reference": "Mã tham chiếu {reference}",
 	"ui.teamBridge.holds.confirm.discard_unread": "Chỉ loại bỏ tin nhắn này ({reference}) mà không đọc? Tin nhắn sẽ không đến được tác nhân của bạn. Việc loại bỏ được ghi lại trên thiết bị này và không thể hoàn tác.",
 	"ui.teamBridge.holds.discard_unread_label": "Loại bỏ tin nhắn {reference} mà không đọc",
-	"ui.teamBridge.holds.state.discard_recorded": "Đã ghi lại việc loại bỏ trên thiết bị này. Chưa nhận được xác nhận từ máy chủ."
+	"ui.teamBridge.holds.state.discard_recorded": "Đã ghi lại việc loại bỏ trên thiết bị này. Chưa nhận được xác nhận từ máy chủ.",
+	"ui.teamBridge.holds.state.confirmed_delivered": "Đã chuyển",
+	"ui.teamBridge.holds.state.confirmed_discarded": "Đã loại bỏ",
+	"ui.teamBridge.holds.state.confirmation_pending": "Đang chờ xác nhận"
 }

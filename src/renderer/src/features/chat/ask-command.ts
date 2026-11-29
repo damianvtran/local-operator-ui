@@ -186,6 +186,50 @@ export function askAgentPlacement(input: {
 	return row ? { kind: "here" } : { kind: "unknown" };
 }
 
+const IPV4_LOOPBACK = /^127(?:\.\d+){3}$/u;
+const IPV4_MAPPED_LOOPBACK = /^\[::ffff:7f[\da-f]{2}:[\da-f]+\]$/u;
+
+/**
+ * Positive evidence for the approval disclosure, not the Run safety predicate.
+ * Run treats missing or malformed backend addresses as "elsewhere" to prevent
+ * execution on the wrong device. That is not a fact we can tell the user.
+ */
+export function askApprovalIsRemote(
+	input: Parameters<typeof askAgentPlacement>[0],
+): boolean {
+	const { sessionId, backendUrl, sessions, placementFacts } = input;
+	if (!sessionId) return false;
+	// A settled placement (for example a move back here) is newer evidence
+	// than the catalogue row. An explicitly local fact is not “no fact.”
+	const locality =
+		placementFacts[sessionId]?.locality ??
+		sessions.find((row) => row.session_id === sessionId)?.locality;
+	if (locality === "remote") return true;
+	if (!backendUrl) return false;
+	try {
+		const { protocol, hostname } = new URL(backendUrl);
+		if (protocol !== "http:" && protocol !== "https:") return false;
+		// HTTP(S) URL parsing canonicalizes IP literals (including IPv6 brackets
+		// and mapped IPv4). A trailing DNS root dot doesn't make localhost a peer.
+		// Unlike Run, don't mistake a loopback alias or a wildcard bind address
+		// for evidence of another device. Full matches exclude lookalike DNS names
+		// from the loopback cases.
+		const host = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+		return (
+			host !== "" &&
+			host !== "localhost" &&
+			!host.endsWith(".localhost") &&
+			host !== "[::1]" &&
+			host !== "0.0.0.0" &&
+			host !== "[::]" &&
+			!IPV4_LOOPBACK.test(host) &&
+			!IPV4_MAPPED_LOOPBACK.test(host)
+		);
+	} catch {
+		return false;
+	}
+}
+
 /** The device's display name, or `null` — never an invented English floor, so
  * the caller picks the localized "another device" sentence instead. */
 function deviceLabelOf(

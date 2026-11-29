@@ -18,9 +18,11 @@ import {
 	desktopResult,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
+import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	desktopFeatureState,
+	desktopKeys,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import {
@@ -33,6 +35,7 @@ import {
 	type MessageInputHandle,
 	composerHoldsFocusUntouched,
 } from "@shared/components/composer/message-input";
+import { desktopHistoryKeepsFocus } from "@shared/components/navigation/desktop-navigation-focus";
 import {
 	hasPendingSend,
 	pendingSendForView,
@@ -72,6 +75,7 @@ import {
 	SESSION_UNVALIDATED_CODE,
 	UNREADABLE_ATTACHMENT_CODE,
 	admitChatDraft,
+	adoptPendingConsole,
 	composerIdentityFor,
 	isSessionUnvalidated,
 	migrateHeldClaim,
@@ -100,6 +104,7 @@ import { formatDirectory } from "@shared/utils/path-utils";
 import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+	type ReactNode,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -110,6 +115,7 @@ import {
 import { flushSync } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
 import { pairingHasRemedy } from "../../../../../shared/backend-status";
+import { consoleOwnerForView } from "../../../../../shared/console-owner";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
@@ -128,6 +134,7 @@ import {
 	answerReport,
 	answerValue,
 	approvalAnswerValue,
+	confirmQueuedAsk,
 	createSendLock,
 	declineQueuedAsk,
 	dismissQueuedAsk,
@@ -171,6 +178,13 @@ import {
 	lockAnswerOutlived,
 	retryOfferedForFailureCode,
 } from "../composer-notice";
+import type { DeliveryMode } from "../composer-send-key";
+import {
+	BUSY_DEFAULT_STALE_TIME,
+	BUSY_DELIVERY_UNSUPPORTED_CODE,
+	busyDefaultFromSettings,
+	evaluateBusySend,
+} from "../composer-send-key";
 import { ChatDeviceHold } from "../device/chat-device-hold";
 import { ChatDeviceNotice } from "../device/chat-device-notice";
 import { ChatDeviceSlot } from "../device/chat-device-slot";
@@ -224,6 +238,10 @@ import {
 	budgetCheckedSeam,
 	messageBudgetRefusal,
 } from "../utils/message-budget";
+import {
+	sameWorkspaceTarget,
+	workspaceHeaderTitle,
+} from "../workspace-tabs-model";
 import { ChatContent } from "./chat-content";
 import { ChatHeaderDraftTarget } from "./chat-header-draft-target";
 import { draftTargetChipShown } from "./chat-header-draft-target-model";
@@ -232,6 +250,7 @@ import {
 	headerHostKey,
 	headerIdentityControlsShown,
 } from "./chat-header-identity-model";
+import { ChatWorkspace } from "./chat-workspace";
 import type { DirectoryWritePath } from "./directory-indicator";
 import {
 	type AidaWakeIdentity,
@@ -245,6 +264,8 @@ import {
 } from "./run-details";
 import { useSlashDispatch } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
+import { useWorkspaceTabs } from "./use-workspace-tabs";
+import { WorkspaceTabs } from "./workspace-tabs";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
 
@@ -322,11 +343,23 @@ function SessionPanel({
 	identity,
 	draftKey,
 	sessionId,
+	consoleOwner,
 	onStartNewChat,
+	workspaceTabs,
+	routeNotice,
 }: {
+	routeNotice: ReactNode;
+	workspaceTabs: (activeTitle: string | null) => ReactNode;
 	identity: string;
 	draftKey: string | null;
 	sessionId?: string;
+	/**
+	 * The console this pane is showing: the pending owner while the view is still
+	 * a draft, this conversation's id otherwise. Computed by the page
+	 * (`consoleOwnerForView`) because `draftKey` is the page's own fact about
+	 * whether a staged draft is still the view.
+	 */
+	consoleOwner: string | null;
 	/**
 	 * The missing notice's route move, owned by `ChatPage` (agent review round 1 /
 	 * QA round 1, Q1): the panel and the transcript below it can stage the fresh
@@ -427,6 +460,7 @@ function SessionPanel({
 			 * answer is there.
 			 */
 			openFrame: desktopFeatureEnabled(panelCapabilities.data, "open_frame"),
+			inlineUi: desktopFeatureEnabled(panelCapabilities.data, "inline_ui"),
 			journalOrder: desktopFeatureEnabled(
 				panelCapabilities.data,
 				"journal_order",
@@ -1299,6 +1333,47 @@ function SessionPanel({
 		"input_mode",
 	);
 	/*
+	 * AND WHETHER THE HARNESS WILL CARRY A BUSY-SEND DELIVERY.
+	 *
+	 * The same negotiation shape as `inputModeEnabled` — and the wire field is
+	 * the same kind of optional metadata an older harness's `.strict()` schema
+	 * would refuse — so `delivery` rides the body only on a backend that
+	 * advertises `features.busy_delivery`. A busy send whose resolved mode the
+	 * backend cannot honour is refused below, never sent as steer.
+	 */
+	const busyDeliverySupported = desktopFeatureEnabled(
+		capabilities.data,
+		"busy_delivery",
+	);
+	/*
+	 * THE BUSY-SEND DEFAULT, READ AT SEND TIME from the shared settings query.
+	 *
+	 * The same `/v1/settings` projection Backend settings renders
+	 * (`desktopKeys.settings`), so a write made in the TUI reaches the desktop
+	 * at its next focus (the query refetches on window focus and is replaced
+	 * on a Backend-settings write): a stale read is one send behind, never
+	 * ambiguous. Read in `send`, not here, so the value asked about is the one
+	 * in force at the press; unloaded or absent reads `steer` (see
+	 * `busyDefaultFromSettings`).
+	 *
+	 * `BUSY_DEFAULT_STALE_TIME` (imported from `composer-send-key`, one value
+	 * the page and its test share) is the neighbours' freshness window
+	 * (`settings-page` and `speech-shortcuts-group` read the same projection):
+	 * the shared query without it would inherit the five-minute default and a
+	 * `delivery.busy_default` change made in the TUI or Backend settings
+	 * could sit unseen for minutes while sends resolve to `steer`.
+	 */
+	const busyDefaultQuery = useQuery({
+		queryKey: desktopKeys.settings,
+		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		enabled: desktopFeatureEnabled(capabilities.data, "settings"),
+		staleTime: BUSY_DEFAULT_STALE_TIME,
+	});
+	/** The busy-send default at render, for the composer's busy sentences. */
+	const busyDefaultMode = busyDefaultFromSettings(
+		busyDefaultQuery.data?.settings,
+	);
+	/*
 	 * AND WHETHER THE HARNESS ITSELF IS THE REASON, which is a different fact from
 	 * `mentionsEnabled`'s false (UX round 2, U12). That flag is false for a turn in
 	 * flight over a backend that CAN expand a mention, and the composer's sentence
@@ -1793,6 +1868,7 @@ function SessionPanel({
 		openDraftPicker,
 		note: slashNote,
 	} = useSlashDispatch({
+		paneIdentity: identity,
 		sessionId,
 		canonical,
 		rebind,
@@ -1848,10 +1924,20 @@ function SessionPanel({
 			draftPickable && draftIdentity && preview.data
 				? {
 						target: draftTarget,
-						select: (selection) =>
-							useCanonicalSessionsStore
-								.getState()
-								.setDraftModel(draftIdentity, selection),
+						select: (selection, condition) => {
+							const store = useCanonicalSessionsStore.getState();
+							const current = store.drafts[draftIdentity];
+							// The snapshot model and store entry share an immutable value.
+							// Read/compare/write in one turn, including the default (null).
+							if (
+								!current ||
+								current.sessionId ||
+								(condition && (current.model ?? null) !== condition.previous)
+							)
+								return false;
+							store.setDraftModel(draftIdentity, selection);
+							return true;
+						},
 					}
 				: undefined,
 		/*
@@ -1891,7 +1977,8 @@ function SessionPanel({
 	 */
 	const paneHasSession = Boolean(sessionId);
 	useEffect(() => {
-		if (draftKey) input.current?.focusInput();
+		if (draftKey && !desktopHistoryKeepsFocus(document.activeElement))
+			input.current?.focusInput();
 	}, [draftKey]);
 	useEffect(() => {
 		if (!sessionId || !canonical.frontend) return;
@@ -2054,6 +2141,14 @@ function SessionPanel({
 		 * success path performs - that would yank the reader out of the chat they chose.
 		 */
 		options?: { originBound?: boolean },
+		/*
+		 * Which delivery mode the press selected, from the composer's send-key
+		 * predicate (`composer-send-key.ts`): the chord mode when the press was a
+		 * bound chord, `null` for plain Enter. Resolved against the settings
+		 * default below; `undefined` (the suggestion grid, a retry) is plain
+		 * Enter by construction.
+		 */
+		delivery?: DeliveryMode | null,
 	): Promise<SendOutcome> => {
 		const store = useCanonicalSessionsStore.getState();
 		/*
@@ -2670,6 +2765,34 @@ function SessionPanel({
 				}
 			}
 			/*
+			 * THE BUSY-SEND GATE, resolved AT THE PRESS beside `mode` (architect D11).
+			 * The default is the settings value in force NOW, not at render time, and
+			 * a resolved queue/both this backend cannot honour REFUSES here — before
+			 * any admission, with the draft kept and nothing sent as steer.
+			 *
+			 * `busy` reads `turnAliveRef`, not the render closure: `send` awaits the
+			 * stream and the admission seams before this point, so by the time the
+			 * gate answers the render that closed over `turnAlive` is stale — a turn
+			 * that ended inside the flight would still resolve a busy delivery.
+			 * `evaluateBusySend` is the page's assembly, extracted so a test drives
+			 * it for real rather than pinning it by regex (M2): refusing before
+			 * resolving is the seam's own order.
+			 */
+			const evaluation = evaluateBusySend({
+				chordDelivery: delivery ?? null,
+				settings: busyDefaultQuery.data?.settings,
+				busy: turnAliveRef.current,
+				busyDeliverySupported,
+			});
+			if (evaluation.refused) {
+				setSendError(SEND_FAILURE_COPY.deliveryUnsupported);
+				setSendErrorCode(BUSY_DELIVERY_UNSUPPORTED_CODE);
+				setSendErrorRetry(false);
+				setSendErrorMuted(false);
+				return false;
+			}
+			const deliveryValue = evaluation.delivery;
+			/*
 			 * ONE COMMIT FOR THE PRESS (operator report, 2026-11-11: the transcript went
 			 * blank for a few frames after Send). The call's synchronous prefix marks
 			 * the draft `pending` - a store update, which React always commits
@@ -2693,16 +2816,30 @@ function SessionPanel({
 						attachments,
 						images,
 						...(files.length ? { files } : {}),
-						mode: turnAlive ? "steer" : "prompt",
+						mode: turnAliveRef.current ? "steer" : "prompt",
 						cwd,
 						/*
-						 * The capability gate, applied HERE rather than at the composer: this
+						 * THE CAPABILITY GATE, applied HERE rather than at the composer: this
 						 * function already reads the capability map for the `@` affordance,
 						 * and one gate at the one seam every door passes is what keeps the
 						 * suggestion grid's own sends (which pass no `inputMode`) on the
 						 * legacy body by construction.
 						 */
 						inputMode: inputModeEnabled ? inputMode : undefined,
+						/*
+						 * Resolved above: present only for a busy send whose mode is not
+						 * steer on a backend that advertises `features.busy_delivery`
+						 * (see `resolveBusyDelivery`). `undefined` sends the legacy body.
+						 */
+						delivery: deliveryValue,
+						/*
+						 * The same press's mode for the transcript's waiting label, which is
+						 * true for a steer send too - it queues while the turn runs, it just
+						 * rides no field. Never on the wire: the store records it so
+						 * `busy-wait.ts` can name a queued row (`waitMode`'s note in
+						 * composer-send-key.ts).
+						 */
+						busyMode: evaluation.waitMode ?? undefined,
 					},
 					sessionId,
 					onEchoPainted,
@@ -3309,6 +3446,38 @@ function SessionPanel({
 		 * trace on one side and a stale frame on the other.
 		 */
 		if (outcome.status === "sent")
+			showSuccessToast(t("ui.notices.chat.answer_changed"));
+	};
+	/*
+	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
+	 * same answer or change, sent only after the person confirms it on main's native
+	 * sheet, so core stamps it as the operator's and the dangerous-delete guard can
+	 * count it as consent. Same lock and outcome surface as its siblings; a cancelled
+	 * sheet is `refused` (nothing sent) and main's refusal is keyed copy in the outcome
+	 * line (`askAttestRefusalSentence`) - never a silent unconfirmed send.
+	 */
+	const confirmAsk = async (
+		taskId: string,
+		answers: Record<string, string[]>,
+		revise: boolean,
+	) => {
+		if (!sessionId || sendLock.held) return;
+		setAdmitting(true);
+		setAskOutcomes((current) => ({
+			...current,
+			[taskId]: { sending: true, refused: null },
+		}));
+		let outcome: AnswerOutcome;
+		try {
+			outcome = await confirmQueuedAsk(
+				{ taskId, answers, sessionId, revise, lock: sendLock },
+				(request) => desktopResult(request),
+			);
+		} finally {
+			setAdmitting(false);
+		}
+		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
+		if (revise && outcome.status === "sent")
 			showSuccessToast(t("ui.notices.chat.answer_changed"));
 	};
 	const declineAsk = async (taskId: string) => {
@@ -4418,9 +4587,22 @@ function SessionPanel({
 		setSendErrorCode(undefined);
 		setSendErrorRetry(false);
 		setSendErrorMuted(false);
+		const deliveredTo = draft?.sessionId ?? sessionId ?? "";
+		/*
+		 * THE DRAFT'S CONSOLE MOVES WITH THE MESSAGE (the send path's two arms do
+		 * the same, in `canonical-sessions-store`). Reconciliation is the app
+		 * confirming a first message DID arrive, so the shells a New Conversation's
+		 * pane opened belong to this conversation now — and without this they would
+		 * be left under the pending owner while the user looks at an empty console in
+		 * the conversation they were moved to. Fire-and-forget: this effect runs when
+		 * the message is already visible, and the pane re-reads on main's own change
+		 * signal (`console-state-changed`), so waiting here would only delay the
+		 * sentence this effect exists to clear.
+		 */
+		void adoptPendingConsole(draftIdentity, deliveredTo);
 		useCanonicalSessionsStore
 			.getState()
-			.finishDraft(draftIdentity, draft?.sessionId ?? sessionId ?? "");
+			.finishDraft(draftIdentity, deliveredTo);
 	}, [
 		unresolvedRequestId,
 		ownerHasIt,
@@ -4983,8 +5165,10 @@ function SessionPanel({
 						 * unconsumed outcome has to be surfaced here rather than dropped into a
 						 * `void` (round 1, U2).
 						 */
-						onCommand: (invocation: SlashCommandInvocation) =>
-							void stableDispatchFromControl(invocation),
+						onCommand: (
+							invocation: SlashCommandInvocation,
+							anchor?: HTMLElement,
+						) => void stableDispatchFromControl(invocation, anchor),
 						/*
 						 * The SAME query `EffortPicker` renders from, by the
 						 * same key, so React Query serves both from one cache
@@ -5069,38 +5253,55 @@ function SessionPanel({
 			 * of one message, and the failure furthest on screen from the control
 			 * that resolves it. `composerSendError` below carries all of it,
 			 * remedies included, to the one place the user is already looking. */}
-			{options && (
-				<div
-					className={cn(
-						"flex flex-wrap gap-2 border-b border-hairline px-4 py-2 text-body-sm",
-					)}
-				>
-					{[
-						"model",
-						"agent",
-						"team",
-						"rename",
-						"resume",
-						"fork",
-						"new",
-						"settings",
-					].map((command) => (
-						<button
-							key={command}
-							type="button"
-							className={cn("rounded-md px-2 py-1 hover:bg-elevated")}
-							onClick={() => {
-								setOptions(false);
-								void dispatch({ name: command, args: "" });
-							}}
-						>
-							{optionsCommandLabel(command)}
-						</button>
-					))}
-				</div>
-			)}
 			<div className={cn("min-h-0 flex-1")}>
 				<ChatContent
+					workspaceTabs={workspaceTabs(
+						/*
+						 * The strip gets a REAL name or null, never the header's
+						 * "Untitled chat" stand-in (QA #2099 Q1B-F1): that placeholder
+						 * outranked the tab's saved name on launch.
+						 */
+						workspaceHeaderTitle({
+							draftSentence: draftKey && !draft?.sessionId ? title : null,
+							liveTitle: canonical.frontend?.conversation_title,
+							catalogueTitle: boundRow?.title ?? forgottenTitle,
+						}),
+					)}
+					workspaceNotice={
+						<>
+							{routeNotice}
+							{options && (
+								<div
+									className={cn(
+										"flex flex-wrap gap-2 border-b border-hairline px-4 py-2 text-body-sm",
+									)}
+								>
+									{[
+										"model",
+										"agent",
+										"team",
+										"rename",
+										"resume",
+										"fork",
+										"new",
+										"settings",
+									].map((command) => (
+										<button
+											key={command}
+											type="button"
+											className={cn("rounded-md px-2 py-1 hover:bg-elevated")}
+											onClick={() => {
+												setOptions(false);
+												void dispatch({ name: command, args: "" });
+											}}
+										>
+											{optionsCommandLabel(command)}
+										</button>
+									))}
+								</div>
+							)}
+						</>
+					}
 					activeTab={tab}
 					onTabChange={setTab}
 					onStartNewChat={onStartNewChat}
@@ -5349,6 +5550,7 @@ function SessionPanel({
 					 * memory by draft key or by agent id is the bug this fixes.
 					 */
 					sessionId={sessionId}
+					consoleOwner={consoleOwner}
 					cwdPending={canMove && live.busy}
 					/*
 					 * Whether the backend has ACCEPTED the move in flight, so the chip's second
@@ -5523,6 +5725,7 @@ function SessionPanel({
 						 * the band's gate.
 						 */
 						turnAlive,
+						busyDefaultMode,
 						stopOutcome,
 						/*
 						 * The clock-withhold half of the disputed idle (U9): true while
@@ -5595,6 +5798,11 @@ function SessionPanel({
 						onDeclineAsk: (taskId: string) => void declineAsk(taskId),
 						onReviseAsk: (taskId: string, answers: Record<string, string[]>) =>
 							void reviseAsk(taskId, answers),
+						onConfirmAsk: (
+							taskId: string,
+							answers: Record<string, string[]>,
+							revise: boolean,
+						) => void confirmAsk(taskId, answers, revise),
 						/*
 						 * THE DISMISS DOOR IS GATED ON THE CAPABILITY, not on the reason a call
 						 * might fail: an older daemon's `Answer` is `extra="forbid"`, so a body
@@ -5818,7 +6026,31 @@ export function ChatPage() {
 	// yields when a pick moved the view - can ask for the same key without keeping
 	// a second copy of the expression that computes it.
 	const id = panelSessionIdOfView(draftKey, draft?.sessionId, active);
+	const workspace = useWorkspaceTabs(
+		navigate,
+		() => stage(undefined, true),
+		desktopFeatureEnabled(capabilities.data, "desktop_feed"),
+	);
+	// The transcript remounts on navigation, but both tab lanes belong to
+	// the workspace. Keep their viewport at the page's unkeyed lifetime.
+	const workspaceViewport = useRef({ pinned: 0, regular: 0 });
+	const workspaceActive = id
+		? ({ kind: "session", id } as const)
+		: draftKey
+			? ({ kind: "draft", id: draftKey } as const)
+			: undefined;
+	const workspaceActiveKey = workspace.tabs.find((tab) =>
+		sameWorkspaceTarget(tab.target, workspaceActive),
+	)?.key;
 	const identity = panelIdentityFor(draftKey, id);
+	/*
+	 * WHICH CONSOLE THIS PANE SHOWS, decided here because only the page knows
+	 * whether the view is still a DRAFT. `id` becomes the created session id the
+	 * moment the draft's create answers, while the message has not been admitted
+	 * and main has not moved (and must not move) the pending surfaces; the rule and
+	 * the two regressions it closes are in `consoleOwnerForView`.
+	 */
+	const consoleOwner = consoleOwnerForView(Boolean(draftKey), id);
 	// The panel's MOUNT key, which unlike `identity` survives the draft's own
 	// admission: remounting there repainted the echo the press had just painted
 	// (`panelMountKeyFor`). Derived during render from the COMMITTED mount, and
@@ -5832,61 +6064,23 @@ export function ChatPage() {
 				? null
 				: { key: mountKey, draftKey, sessionId: id };
 	}, [mountKey, draftKey, id]);
-	// The route-level sentence, when one shows; see the `role="alert"` note below.
+	// A failed route always speaks. Connection failures stand down when
+	// the strip or compatibility banner already owns the failure and Retry.
 	const routeSentence =
 		routeError ||
 		(error && !stripSpeaksConnection && !coveredByCompatibilityBanner
 			? error
 			: null);
+	// The shell consumes the OS clearance; ChatWorkspace fits tabs into
+	// that band when integrated. Put the route notice INSIDE the body, so
+	// it cannot push the tabs out of the native drag lane or add a second pad.
+	const routeNotice = routeSentence && (
+		<p role="alert" className="px-4 py-2 text-body-sm text-danger">
+			{routeSentence}
+		</p>
+	);
 	return (
-		/*
-		 * THE CHAT ROUTE IS A PANEL ROUTE (design round 1, D1).
-		 *
-		 * Every column on this route owns a ground that has to reach the window's
-		 * top edge: the conversation (`canvas`), whichever pane holds the right
-		 * slot (`elevated`) and the shell's 44px rail host. As an ordinary page
-		 * the route sat under `<main>`'s shell pad, so the whole row began at y32
-		 * and each slot occupant's own `panel-top-pad` padded a SECOND time - a
-		 * band in the strip above the dock and its first row 32px lower than the
-		 * conversation's. `panel-flush` cancels the shell pad, so the row starts
-		 * at y0 and the one pad each column wears is the only one: the
-		 * conversation column pads itself in `chat-content.tsx`, the occupants
-		 * already do. `flex-1` rather than `h-full`, as on every flush root: the
-		 * negative margin is absorbed by the grow, so the bottom 32px are not lost.
-		 */
-		<div className="panel-flush flex min-h-0 flex-1 flex-col">
-			{/*
-			 * ONE sentence above the panel: a legacy route that names no
-			 * conversation, or a store failure the composer does not own. A
-			 * switch no longer has a failure of its own to state here - the
-			 * target pane speaks for its own stream (see `openSession`).
-			 *
-			 * TWO FAILURES, ONE REGION, AND ONLY ONE OF THEM YIELDS (§F2, R11).
-			 *
-			 * `routeError` is a NAV fact - this conversation is not on this machine,
-			 * the route did not resolve - and the strip does not state it, so it always
-			 * renders. `error` is the store's catalogue failure, which for a dead
-			 * backend IS the connection fact the strip owns; while the strip speaks,
-			 * this half stands down so one press of Retry is not offered twice for one
-			 * root cause. AND WHERE THE STRIP IS SILENT BUT THE COMPATIBILITY BANNER IS
-			 * UP (QA round 1's Q-1), the banner owns the fact instead: the store's
-			 * sentence is the same incident the banner is stating, so this half stands
-			 * down to it as well.
-			 */}
-			{routeSentence && (
-				/*
-				 * `panel-top-pad` on a wrapper: the root is flush, so this sentence -
-				 * the route's first row whenever it shows - would otherwise sit under
-				 * the drag lane and the traffic lights. The pad is the wrapper's so the
-				 * sentence keeps its own `py-2`. The `New chat` arm below is reached
-				 * only beneath this sentence (see its note), so it needs no pad.
-				 */
-				<div className="panel-top-pad">
-					<p role="alert" className={cn("px-4 py-2 text-body-sm text-danger")}>
-						{routeSentence}
-					</p>
-				</div>
-			)}
+		<div className="flex min-h-0 flex-1 flex-col">
 			{!enabled ? (
 				/*
 				 * A PANE-level state, presented as one: centred in the column, the shape the
@@ -5903,63 +6097,74 @@ export function ChatPage() {
 				 * sentence from being the pane's first 30 pixels, whatever the band does
 				 * (design round 1, D2).
 				 */
-				<div
-					className={cn(
-						"flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6",
-						"text-body text-ink-muted",
-					)}
-				>
-					<p className={cn("text-center")}>
-						{/*
-						 * THE LOADING SENTENCE CARRIES THE REASSURANCE (task-17, U3).
-						 * This pane is the whole chat surface for the length of the
-						 * capabilities handshake, composer included, so a reader with a
-						 * conversation open and nowhere to type cannot tell "the app is
-						 * dialling its server" from "your conversation is gone". The
-						 * clause states the one fact true of the wait: the conversation
-						 * itself is untouched while the backend is being reached.
-						 */}
-						{capabilities.isLoading
-							? t("ui.chat.page_chrome.backend.connecting")
-							: capabilities.error
-								? userFacingMessage(
-										capabilities.error,
-										t("ui.chat.page_chrome.backend.no_answer"),
-									)
-								: (pairingSentence ??
-									t("ui.chat.page_chrome.backend.update_needed"))}
-					</p>
-					{offerRetry && (
-						<button
-							type="button"
-							className={cn("underline")}
-							onClick={() => void paneRetry()}
-						>
-							{t("ui.common.actions.retry")}
-						</button>
-					)}
-				</div>
+				<ChatWorkspace>
+					{routeNotice}
+					<div
+						className={cn(
+							"flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6",
+							"text-body text-ink-muted",
+						)}
+					>
+						<p className={cn("text-center")}>
+							{/*
+							 * THE LOADING SENTENCE CARRIES THE REASSURANCE (task-17, U3).
+							 * This pane is the whole chat surface for the length of the
+							 * capabilities handshake, composer included, so a reader with a
+							 * conversation open and nowhere to type cannot tell "the app is
+							 * dialling its server" from "your conversation is gone". The
+							 * clause states the one fact true of the wait: the conversation
+							 * itself is untouched while the backend is being reached.
+							 */}
+							{capabilities.isLoading
+								? t("ui.chat.page_chrome.backend.connecting")
+								: capabilities.error
+									? userFacingMessage(
+											capabilities.error,
+											t("ui.chat.page_chrome.backend.no_answer"),
+										)
+									: (pairingSentence ??
+										t("ui.chat.page_chrome.backend.update_needed"))}
+						</p>
+						{offerRetry && (
+							<button
+								type="button"
+								className={cn("underline")}
+								onClick={() => void paneRetry()}
+							>
+								{t("ui.common.actions.retry")}
+							</button>
+						)}
+					</div>
+				</ChatWorkspace>
 			) : identity ? (
-				<div
-					className={cn(
-						"min-h-0 flex-1",
-						/*
-						 * ONE PAD PER ROW. With the sentence above it this row starts below
-						 * the strip, so the columns inside it (the conversation, the slot's
-						 * pane) must not pad for the strip again: the sentence's wrapper
-						 * already consumed it. Zeroing the shell's published number here is
-						 * what keeps `panel-top-pad` meaning "the strip that is still above
-						 * me" rather than a second 32px band under the sentence.
-						 */
-						routeSentence && "[--panel-top-pad:0px]",
-					)}
-				>
+				<div className="min-h-0 flex-1">
 					<SessionPanel
 						key={mountKey}
 						identity={identity}
 						draftKey={draftKey}
 						sessionId={id}
+						consoleOwner={consoleOwner}
 						onStartNewChat={startNewChatRoute}
+						routeNotice={routeNotice}
+						workspaceTabs={(activeTitle) => (
+							<WorkspaceTabs
+								viewport={workspaceViewport.current}
+								activeKey={workspaceActiveKey}
+								activeTitle={activeTitle}
+								tabs={workspace.tabs}
+								autoClose={workspace.autoClose}
+								onAutoCloseChange={workspace.setAutoClose}
+								titles={workspace.titles}
+								onTitleSeen={workspace.rememberTitle}
+								focusRequested={workspace.focusRequested}
+								onFocusHandled={workspace.focusHandled}
+								onOpen={(tab) => void workspace.select(tab)}
+								onClose={(tab) => void workspace.close(tab)}
+								onCloseMany={workspace.closeMany}
+								onPin={workspace.pin}
+								onMove={workspace.move}
+							/>
+						)}
 					/>
 				</div>
 			) : (
@@ -5980,15 +6185,18 @@ export function ChatPage() {
 				 * control remains, without the deleted heading or its promise - the
 				 * affordance that state actually needs, and nothing else.
 				 */
-				<div className={cn("p-6")}>
-					<button
-						type="button"
-						className={cn("rounded-md border border-control px-3 py-2")}
-						onClick={() => stage(undefined, true)}
-					>
-						{t("ui.shell.sidebar_navigation.new_chat")}
-					</button>
-				</div>
+				<ChatWorkspace>
+					{routeNotice}
+					<div className={cn("p-6")}>
+						<button
+							type="button"
+							className={cn("rounded-md border border-control px-3 py-2")}
+							onClick={() => stage(undefined, true)}
+						>
+							{t("ui.shell.sidebar_navigation.new_chat")}
+						</button>
+					</div>
+				</ChatWorkspace>
 			)}
 		</div>
 	);

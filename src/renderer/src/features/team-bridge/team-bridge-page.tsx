@@ -17,6 +17,7 @@ import { TEAM_TRIAL_START_ENABLED } from "@shared/api/local-operator/team-trial-
 import { InlineErrorBoundary } from "@shared/components/common/inline-error-boundary";
 import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import { Spinner } from "@shared/components/common/spinner";
+import { useWorkspaceClearance } from "@shared/components/common/workspace-frame";
 import { useLeftSidebarHosted } from "@shared/components/navigation/left-sidebar-host";
 import { SIDEBAR_INSET } from "@shared/components/navigation/sidebar-inset";
 import { Alert } from "@shared/components/ui/alert";
@@ -66,6 +67,7 @@ import {
 	useReducer,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { TeamBridgeFilesCapability } from "../../../../shared/team-bridge-contract";
@@ -97,6 +99,10 @@ import {
 import { TeamBridgeMentionProvider } from "./mentions";
 import { clearStagedMentions, stagedMentions } from "./mentions/mention-outbox";
 import { TeamBridgeAddMembersView } from "./team-bridge-add-members";
+import {
+	type TeamBridgeAlertActions,
+	TeamBridgeAlertActionsContext,
+} from "./team-bridge-alert-card";
 import { TeamBridgeRequests } from "./team-bridge-approvals";
 import {
 	TeamBridgeArchiveDialog,
@@ -267,10 +273,23 @@ import {
 import { useHeldRailScroll } from "./team-bridge-rail-scroll";
 import { teamBridgeReactionsAvailable } from "./team-bridge-reaction-gate";
 import {
+	TeamBridgeEditDialog,
+	type TeamBridgeEditDraft,
+	TeamBridgeEditDraftJournal,
 	TeamBridgeRenameDialog,
 	type TeamBridgeRenameFailure,
+	editFailure,
 	renameFailure,
 } from "./team-bridge-rename-dialog";
+import { TeamBridgeResponderDialog } from "./team-bridge-responder-dialog";
+
+/*
+ * Org-level app administration lives in the Radient console (RFC §10 item 2:
+ * "user-console /dashboard/integrations"), so the desktop's "Manage apps"
+ * entry is a link-out, offered only with the hub's `can_manage_integrations`.
+ */
+const TEAM_INTEGRATIONS_CONSOLE_URL =
+	"https://console.radienthq.com/dashboard/integrations";
 import {
 	TeamBridgeEarlyColumn,
 	TeamBridgeRouteColumn,
@@ -321,7 +340,6 @@ import {
 	type TeamBridgeQuickView,
 	type TeamBridgeScrollAnchor,
 	type TeamBridgeViewMemory,
-	readLastScope,
 	readViewMemory,
 	rememberedScroll,
 	rememberedThread,
@@ -356,6 +374,7 @@ import {
 	useTeamBridgeStatus,
 	useTeamBridgeUnread,
 	useUnarchiveTeamBridgeConversation,
+	useUpdateTeamBridgeConversation,
 	useWithdrawTeamBridgeAgent,
 } from "./use-team-bridge";
 import {
@@ -968,6 +987,13 @@ export type TeamBridgePageViewProps = {
 	 * every save. Defaults to `unknown` (fail closed) like its siblings.
 	 */
 	renameCapabilityState?: DesktopFeatureState;
+	updateCapabilityState?: DesktopFeatureState;
+	onUpdate?: (
+		conversation: TeamBridgeConversation,
+		patch: { name?: string; topic?: string },
+	) => Promise<unknown>;
+	/** In-memory only, owned by the account/authority-token keyed page. */
+	metadataDrafts?: TeamBridgeEditDraftJournal;
 	unarchiveFailed?: boolean;
 	/** The Archived channels view's read (loaded the first time it is opened). */
 	archivedState?: "loading" | "error" | "ready";
@@ -999,8 +1025,9 @@ export type TeamBridgePageViewProps = {
 		view: Partial<TeamBridgeViewMemory> & { target: TeamBridgeTarget },
 	) => void;
 	initialDialog?: {
-		kind: "archive" | "delete" | "rename";
+		kind: "archive" | "delete" | "rename" | "edit" | "responder";
 		conversationId: string;
+		tenantId?: string;
 	};
 	/**
 	 * The `team_bridge_threads` capability answer, computed by the container from
@@ -1210,6 +1237,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onDelete,
 	onRename,
 	renameCapabilityState = "unknown",
+	updateCapabilityState = "unknown",
+	onUpdate,
+	metadataDrafts,
 	unarchiveFailed = false,
 	archivedState = "ready",
 	archivedConversations = [],
@@ -1270,14 +1300,16 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	useI18nLocale();
 	/* Whether the rail is drawn in the shell's column; see the thread takeover. */
 	const railHosted = useLeftSidebarHosted();
+	const clearanceReserved = useWorkspaceClearance();
 	const [quickView, setQuickView] = useState<TeamBridgeQuickView | null>(
 		initialQuickView ?? null,
 	);
 	/* The confirm dialogs name the conversation they were opened for, not "the
 	   selected one": the selection can change under an open dialog. */
 	const [dialog, setDialog] = useState<{
-		kind: "archive" | "delete" | "rename";
+		kind: "archive" | "delete" | "rename" | "edit" | "responder";
 		conversationId: string;
+		tenantId?: string;
 	} | null>(initialDialog ?? null);
 	const [membersOpen, setMembersOpen] = useState(initialMembersOpen);
 	/* The members panel shares the thread pane's slot; one closes the other. */
@@ -1314,6 +1346,21 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	 * because the rail has just silently flipped back.
 	 */
 	const renameOpen = useRef(0);
+	const localMetadataDrafts = useRef(new TeamBridgeEditDraftJournal());
+	const editDrafts = metadataDrafts ?? localMetadataDrafts.current;
+	// The owner-scoped journal is also the authoritative snapshot during SSR.
+	// Reading its stable revision preserves preseeded drafts without creating a
+	// second empty journal or publishing a mutation during render.
+	useSyncExternalStore(
+		editDrafts.subscribe,
+		editDrafts.snapshot,
+		editDrafts.snapshot,
+	);
+	const editKey = (row: TeamBridgeConversation) =>
+		JSON.stringify([row.tenant_id, row.id]);
+	const putEditDraft = (key: string, draft: TeamBridgeEditDraft) => {
+		editDrafts.set(key, draft);
+	};
 	const [renameFailed, setRenameFailed] =
 		useState<TeamBridgeRenameFailure | null>(null);
 	const [deleteFailed, setDeleteFailed] = useState<"error" | "gone" | null>(
@@ -1690,8 +1737,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		tenantId: string,
 	) =>
 		labelFor(participant, tenantId) ??
+		/* A Team Bridge agent is a chief of staff: unnamed, it is still that,
+		   never "Unknown agent" (operator report, 2026-11-23). */
 		(participant.kind === "agent"
-			? t("ui.teamBridge.sender.unknown_agent")
+			? t("ui.teamBridge.chief.fallback")
 			: t("ui.teamBridge.sender.unknown_person"));
 	// The single-org rail paints DMs on People / Chiefs rows; only a DM no row
 	// owns is listed on its own. The union view folds them the same way, one
@@ -2952,6 +3001,26 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		selfAccountId
 			? rosterFor(tenantId).find((row) => row.account_id === selfAccountId)
 			: undefined;
+	/*
+	 * The hub reports that a claim is waiting, not which local ask it belongs
+	 * to. Only wire "Responders", using the conversation menu's own rule for
+	 * the "Alert responder" item so the card never offers what the menu would not.
+	 */
+	const alertActions: TeamBridgeAlertActions = {
+		onResponders:
+			shown &&
+			!readOnly &&
+			shown.kind === "channel" &&
+			shown.status === "open" &&
+			shown.members.some(
+				(row) =>
+					row.kind === "agent" &&
+					row.account_id === selfAccountId &&
+					row.state === "active",
+			)
+				? () => setDialog({ kind: "responder", conversationId: shown.id })
+				: undefined,
+	};
 	const menuFor = (conversation: TeamBridgeConversation) => {
 		const selectedRow = isSelectedConversation(conversation);
 		const notifyWrite =
@@ -2974,12 +3043,16 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					agentNotifyEnabled: agentNotify !== undefined,
 					archivable: canArchiveConversation(conversation),
 					renamable:
-						renameCapabilityState === "enabled" &&
+						((updateCapabilityState === "enabled" && Boolean(onUpdate)) ||
+							(renameCapabilityState === "enabled" && Boolean(onRename))) &&
 						canRenameConversation(conversation),
+					editable: updateCapabilityState === "enabled" && Boolean(onUpdate),
 					wiring: {
 						viewMembers: true,
 						addMembers: Boolean(onAddMembers),
-						rename: Boolean(onRename),
+						manageApps: true,
+						responder: true,
+						rename: Boolean(onRename || onUpdate),
 						join: Boolean(onMenuJoin ?? (selectedRow && onJoin)),
 						notify: Boolean(notifyWrite),
 						agentNotify: Boolean(onAgentNotifyChange) && selectedRow,
@@ -3012,10 +3085,35 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				setMemberActionFailed(false);
 				setMembersOpen(true);
 			},
+			onManageApps: () => openConsolePage(TEAM_INTEGRATIONS_CONSOLE_URL),
+			onResponder: () =>
+				setDialog({ kind: "responder", conversationId: conversation.id }),
 			onRename: () => {
 				renameOpen.current += 1;
 				setRenameFailed(null);
-				setDialog({ kind: "rename", conversationId: conversation.id });
+				if (updateCapabilityState === "enabled" && onUpdate) {
+					const key = editKey(conversation);
+					const retained = editDrafts.get(key);
+					if (!retained || (!retained.pending && !retained.error)) {
+						const name = conversation.name ?? "";
+						const topic = conversation.topic ?? "";
+						editDrafts.set(key, {
+							baselineName: name,
+							baselineTopic: topic,
+							name,
+							topic,
+							pending: false,
+							error: null,
+						});
+					}
+					setDialog({
+						kind: "edit",
+						conversationId: conversation.id,
+						tenantId: conversation.tenant_id,
+					});
+				} else {
+					setDialog({ kind: "rename", conversationId: conversation.id });
+				}
 			},
 			onJoin: () => {
 				if (onMenuJoin) onMenuJoin(conversation);
@@ -3787,7 +3885,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		<div
 			data-glass-split=""
 			data-glass-region="canvas"
-			className="panel-flush @container/bridge relative flex min-h-0 flex-1 w-full overflow-hidden bg-canvas"
+			className={cn(
+				"@container/bridge relative flex min-h-0 w-full flex-1 overflow-hidden bg-canvas",
+				// The dock occupants still mount in legacy panels elsewhere. Tell
+				// them this route has already consumed the platform clearance.
+				clearanceReserved ? "[--panel-top-pad:0px]" : "panel-flush",
+			)}
 		>
 			{/*
 			 * THE RAIL, IN WHICHEVER COLUMN IS ITS (operator, 2026-11-03: one
@@ -3831,15 +3934,15 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			    transcript - and the composer is a raised `elevated` card. Before
 			    this the rail and pane were both `surface` (ΔE00 0.00), so the only
 			    visible step on screen was the hover band. The pane paints its own
-			    `canvas` rather than inheriting the root's because it wears
-			    `panel-top-pad`, and the box that pads must be the box that paints
-			    (AGENTS.md "Panels run to the window edge"). */}
+			    `canvas` rather than inheriting the split root's, so the thread and
+			    members panes don't compound their glass over its canvas. */}
 			<section
 				/* The reading column alone owns the canvas alpha. The rail/thread
 				 * own their surface alpha directly, never over a canvas backing. */
 				data-glass-region="canvas-content"
 				className={cn(
-					"panel-top-pad flex min-w-0 flex-1 flex-col bg-canvas",
+					"flex min-w-0 flex-1 flex-col bg-canvas",
+					!clearanceReserved && "panel-top-pad",
 					(threadIsOpen || membersPanelShown) &&
 						"@max-[1024px]/bridge:invisible",
 				)}
@@ -3945,6 +4048,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					/>
 				) : quickView === "drafts" ? (
 					<section
+						data-lo-pane-edge-cues=""
 						className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-5"
 						aria-label={t("ui.teamBridge.drafts.title")}
 					>
@@ -4480,100 +4584,104 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 											: t("ui.teamBridge.thread.empty")}
 									</p>
 								) : (
-									<TeamBridgeMessageList
-										messages={merged.messages}
-										unreadAfterSeq={unreadAfterSeq}
-										events={events}
-										presentationOf={(message) => {
-											const local = merged.localOf(message);
-											/* A CONFIRMED row the page has not carried yet is drawn from
-											   the send response; it is the server's, so it keeps full ink
-											   and its real seq - only an unconfirmed row is "local". */
-											const unconfirmed =
-												local !== undefined &&
-												(local.status !== "sent" ||
-													local.serverRow === undefined);
-											return {
-												key: merged.keyOf(message),
-												local: unconfirmed,
-												delivery:
-													local && unconfirmed
-														? {
-																status:
-																	local.status === "failed"
-																		? "failed"
-																		: "pending",
-																/* RETRY IS THE ROW'S OWN KEY, re-sent as the same
-															   attempt: the hub dedupes a request that landed with
-															   its answer lost. EDIT puts the words back in the box
-															   and drops the row, which is the other thing a reader
-															   wants to do with a message that did not go. */
-																onRetry:
-																	local.status === "failed" && isDraftCurrent()
-																		? () => {
-																				usePendingSends
-																					.getState()
-																					.patch(local.localId, {
-																						status: "pending",
-																						autoRetried: local.autoRetried,
-																					});
-																				void deliverOptimistic(local);
-																			}
-																		: undefined,
-																onEdit:
-																	local.status === "failed" && isDraftCurrent()
-																		? () => {
-																				useConversationInputStore
-																					.getState()
-																					.returnPayload(composerKey, {
-																						text: local.body,
-																						attachments: [],
-																						replies: [],
-																					});
-																				usePendingSends
-																					.getState()
-																					.remove(local.localId);
-																			}
-																		: undefined,
-															}
-														: undefined,
-											};
-										}}
-										profileFor={(sender) =>
-											profileFor(sender, shown?.tenant_id ?? "")
-										}
-										canMessagePerson={(sender) =>
-											messageTarget(sender, shown?.tenant_id ?? "") !== null
-										}
-										onMessagePerson={
-											identityKnown
-												? (sender) =>
-														messagePerson(sender, shown?.tenant_id ?? "")
-												: undefined
-										}
-										arrivalKey={timelineArrivalKey}
-										highlightId={highlightMessageId}
-										/* THE WINDOWED STRIP. Passing the timeline's own scroll root is what
-										   turns on the virtualized path (see `TeamBridgeMessageList`): only
-										   the visible rows plus overscan mount, and the list asks for an
-										   older page when the reader nears the top. */
-										scrollRootRef={timeline.rootRef}
-										isPinned={timeline.isPinned}
-										hasOlder={olderPaging?.hasOlder ?? false}
-										loadingOlder={olderPaging?.loadingOlder ?? false}
-										onLoadOlder={olderPaging?.onLoadOlder}
-										tenantId={shown?.tenant_id}
-										accountId={selfAccountId}
-										labelFor={(sender) =>
-											labelFor(sender, shown?.tenant_id ?? "")
-										}
-										reactionContext={reactionContext}
-										/* HIDDEN, not inert, while the thread surface is held: the toolbar's
-										   reply button and the "N replies" summary are both rendered from this
-										   prop, and a visible Reply that opens nothing is the dead end the
-										   fail-closed rule forbids. */
-										onReply={threadsAvailable ? openThreadFor : undefined}
-									/>
+									<TeamBridgeAlertActionsContext.Provider value={alertActions}>
+										<TeamBridgeMessageList
+											messages={merged.messages}
+											unreadAfterSeq={unreadAfterSeq}
+											events={events}
+											presentationOf={(message) => {
+												const local = merged.localOf(message);
+												/* A CONFIRMED row the page has not carried yet is drawn from
+												   the send response; it is the server's, so it keeps full ink
+												   and its real seq - only an unconfirmed row is "local". */
+												const unconfirmed =
+													local !== undefined &&
+													(local.status !== "sent" ||
+														local.serverRow === undefined);
+												return {
+													key: merged.keyOf(message),
+													local: unconfirmed,
+													delivery:
+														local && unconfirmed
+															? {
+																	status:
+																		local.status === "failed"
+																			? "failed"
+																			: "pending",
+																	/* RETRY IS THE ROW'S OWN KEY, re-sent as the same
+																   attempt: the hub dedupes a request that landed with
+																   its answer lost. EDIT puts the words back in the box
+																   and drops the row, which is the other thing a reader
+																   wants to do with a message that did not go. */
+																	onRetry:
+																		local.status === "failed" &&
+																		isDraftCurrent()
+																			? () => {
+																					usePendingSends
+																						.getState()
+																						.patch(local.localId, {
+																							status: "pending",
+																							autoRetried: local.autoRetried,
+																						});
+																					void deliverOptimistic(local);
+																				}
+																			: undefined,
+																	onEdit:
+																		local.status === "failed" &&
+																		isDraftCurrent()
+																			? () => {
+																					useConversationInputStore
+																						.getState()
+																						.returnPayload(composerKey, {
+																							text: local.body,
+																							attachments: [],
+																							replies: [],
+																						});
+																					usePendingSends
+																						.getState()
+																						.remove(local.localId);
+																				}
+																			: undefined,
+																}
+															: undefined,
+												};
+											}}
+											profileFor={(sender) =>
+												profileFor(sender, shown?.tenant_id ?? "")
+											}
+											canMessagePerson={(sender) =>
+												messageTarget(sender, shown?.tenant_id ?? "") !== null
+											}
+											onMessagePerson={
+												identityKnown
+													? (sender) =>
+															messagePerson(sender, shown?.tenant_id ?? "")
+													: undefined
+											}
+											arrivalKey={timelineArrivalKey}
+											highlightId={highlightMessageId}
+											/* THE WINDOWED STRIP. Passing the timeline's own scroll root is what
+											   turns on the virtualized path (see `TeamBridgeMessageList`): only
+											   the visible rows plus overscan mount, and the list asks for an
+											   older page when the reader nears the top. */
+											scrollRootRef={timeline.rootRef}
+											isPinned={timeline.isPinned}
+											hasOlder={olderPaging?.hasOlder ?? false}
+											loadingOlder={olderPaging?.loadingOlder ?? false}
+											onLoadOlder={olderPaging?.onLoadOlder}
+											tenantId={shown?.tenant_id}
+											accountId={selfAccountId}
+											labelFor={(sender) =>
+												labelFor(sender, shown?.tenant_id ?? "")
+											}
+											reactionContext={reactionContext}
+											/* HIDDEN, not inert, while the thread surface is held: the toolbar's
+											   reply button and the "N replies" summary are both rendered from this
+											   prop, and a visible Reply that opens nothing is the dead end the
+											   fail-closed rule forbids. */
+											onReply={threadsAvailable ? openThreadFor : undefined}
+										/>
+									</TeamBridgeAlertActionsContext.Provider>
 								)}
 							</div>
 						</ScrollArea>
@@ -5057,9 +5165,72 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				/* The dialogs name the conversation they were opened for. A row that left
 				   the cache (archived, or deleted by someone else) closes its own dialog. */
 				const subject = dialog
-					? selectable.find((row) => row.id === dialog.conversationId)
+					? selectable.find(
+							(row) =>
+								row.id === dialog.conversationId &&
+								(dialog.kind !== "edit" || row.tenant_id === dialog.tenantId),
+						)
 					: undefined;
 				if (!dialog || !subject) return null;
+				if (dialog.kind === "edit") {
+					const key = editKey(subject);
+					const draft = editDrafts.get(key);
+					if (!draft) return null;
+					return (
+						<TeamBridgeEditDialog
+							kind={subject.kind === "group" ? "group" : "channel"}
+							draft={draft}
+							onChange={(next) => putEditDraft(key, next)}
+							onClose={() => {
+								renameOpen.current += 1;
+								if (!draft.pending && !draft.error) editDrafts.delete(key);
+								setDialog(null);
+							}}
+							onSave={(patch) => {
+								if (
+									!onUpdate ||
+									draft.pending ||
+									updateCapabilityState !== "enabled"
+								)
+									return;
+								const sentFrom = renameOpen.current;
+								putEditDraft(key, { ...draft, pending: true, error: null });
+								// subject and patch are this open's captured data, never the
+								// current picker or a refetched row. Completion is open-fenced.
+								onUpdate(subject, patch).then(
+									() => {
+										editDrafts.delete(key);
+										if (renameOpen.current === sentFrom) setDialog(null);
+									},
+									(failure: unknown) => {
+										putEditDraft(key, {
+											...draft,
+											pending: false,
+											error: editFailure(failure, patch.name ?? draft.name),
+										});
+									},
+								);
+							}}
+						/>
+					);
+				}
+				if (dialog.kind === "responder") {
+					/* Read-only in this build (see the dialog's header): it writes
+					   nothing, so it needs no pending/failure state here. */
+					const agentName =
+						selfPersonFor(subject.tenant_id)?.agent?.name?.trim() ||
+						// The reader's own chief of staff, unnamed: still a chief
+						// of staff, never "Unknown agent" (operator report, 2026-11-23).
+						t("ui.teamBridge.chief.fallback");
+					return (
+						<TeamBridgeResponderDialog
+							open
+							channelName={subject.name?.trim() ?? ""}
+							agentName={agentName}
+							onClose={() => setDialog(null)}
+						/>
+					);
+				}
 				if (dialog.kind === "rename") {
 					const kind = subject.kind === "group" ? "group" : "channel";
 					return (
@@ -5516,35 +5687,29 @@ const TeamBridgeOwnedPage: FC<{
 		[messageLinkCarry],
 	);
 	/*
-	 * THE READER'S LAST SCOPE seeds the first paint, synchronously, so a
-	 * multi-organization account lands where it left off rather than on the union
-	 * and then correcting. "Last" is the scope they were LOOKING AT when they left
-	 * (`team-bridge-view-memory`), else their last switcher pick. The stored value
-	 * only decides this page's START: `resolveOpeningScope` still validates it
-	 * against the memberships once they answer, and only an explicit switcher pick
-	 * writes the preference.
+	 * Only an explicit switcher pick survives as a startup preference. View
+	 * history also records automatic landings (including the old home default),
+	 * so it can restore a conversation only after the opening scope is resolved.
+	 * `resolveOpeningScope` still checks the pick against the authoritative list.
 	 */
 	const storedScope = useMemo(() => {
 		const storage = browserDraftStorage();
 		return storage && accountId
-			? (readLastScope(storage, accountId) ??
-					readScopePreference(storage, accountId))
+			? readScopePreference(storage, accountId)
 			: undefined;
 	}, [accountId]);
 	/*
-	 * WHERE THE READER IS IN THIS APP SESSION (RFC v2.4 Amendment A). The stored
-	 * values above outlive a restart, and Amendment A wants a restart to reopen on
-	 * the pending invitation or default private org instead; this one lives in
-	 * `sessionStorage`, so it keeps the reader's scope across leaving and
-	 * re-entering Team Bridge and is gone after a restart. It seeds the first
-	 * paint ahead of the durable value for the same no-correction reason.
+	 * The current session's scope starts ahead of the durable preference. Keep
+	 * it current in memory too: after a cold default actually opens, an
+	 * eligibility refresh isn't a new cold start and must not move the reader
+	 * away from a still-valid scope. A new account remounts this owned page.
 	 */
-	const sessionScope = useMemo(() => {
+	const [sessionScope, setSessionScope] = useState(() => {
 		const storage = browserSessionStorage();
 		return storage && accountId
 			? readSessionScope(storage, accountId)
 			: undefined;
-	}, [accountId]);
+	});
 	/* A click a previous owner consumed (see `clickCarry`) opens like the click. */
 	const carriedClick = useRef(requestedAny ? null : clickCarry.current).current;
 	const [scope, setScope] = useState<TeamBridgeScope>(() =>
@@ -5798,34 +5963,18 @@ const TeamBridgeOwnedPage: FC<{
 		organizations,
 	]);
 	/*
-	 * The account's DEFAULT private org (Amendment A rule 2): the Radient home
-	 * tenant, which `GET /v1/me/memberships` marks `is_home`. Only an active row
-	 * counts, and `resolveOpeningScope` further requires it to be one of this
-	 * page's organizations, so a plan-less personal home tenant changes nothing.
-	 */
-	const defaultTenantId = useMemo(
-		() =>
-			memberships.memberships.find(
-				(membership) => membership.is_home && membership.status === "active",
-			)?.tenant_id ?? null,
-		[memberships.memberships],
-	);
-	/*
-	 * THE OPENING WAITS FOR THE DEFAULT ORG (review round 1, M1/m2; the rule and
-	 * its exemptions are on `openingDefaultHeld`). Held, the page shows its gate
-	 * loading state rather than the seed scope's title, snapshot rows or restored
-	 * conversation: the seed is yesterday's durable pick, which the default org
-	 * outranks on a restart, so painting it would be a wrong-org flash.
-	 * `memberships.isPending` is also true while the query is disabled behind the
-	 * status gate, so the snapshot cannot paint a multi-org seed before then.
+	 * Keep the multi-org snapshot and restore behind the opening decision. A
+	 * cold seed can be All organizations even when the hub knows a clear Team
+	 * default, and a remembered scope may no longer belong to this account.
 	 */
 	const openingOrganizations = openingOrganizationCount(
 		organizations,
 		openingRows,
 	);
 	/*
-	 * HOLD ONLY WHAT MEMBERSHIPS CAN STILL ANSWER (review round 2, M3). The hold
-	 * ends when memberships settle, and that query is enabled by `readsEnabled`
+	 * HOLD ONLY WHILE THE OPENING INPUTS CAN STILL ANSWER (review round 2, M3). The hold
+	 * ends with authoritative status tenants or when legacy memberships settle.
+	 * The memberships query is enabled by `readsEnabled`
 	 * alone. Once the verdict is in and refuses reads (plan_required, rate_limited,
 	 * unavailable, ...), memberships never load, so a hold there would replace the
 	 * eligibility panel with an endless gate spinner. While the verdict is still
@@ -5836,7 +5985,8 @@ const TeamBridgeOwnedPage: FC<{
 		(gatePending || readsEnabled) &&
 		openingDefaultHeld({
 			organizationCount: openingOrganizations,
-			membershipsSettled: !memberships.isPending || memberships.isError,
+			membershipsSettled:
+				hubTenants !== null || !memberships.isPending || memberships.isError,
 			requestedTenant,
 			chosen: scopeChosen.current,
 			session: sessionScope,
@@ -5860,7 +6010,6 @@ const TeamBridgeOwnedPage: FC<{
 		organizations,
 		stored: storedScope,
 		session: sessionScope,
-		defaultTenantId,
 		requestedTenant,
 		chosen: scopeChosen.current,
 		current: scope,
@@ -6112,6 +6261,23 @@ const TeamBridgeOwnedPage: FC<{
 			? organizations
 			: organizations.filter((row) => row.tenantId === scope),
 		onSelect: () => {
+			/*
+			 * A CHIEF-OF-STAFF HISTORY PICK ENDS THE BADGE'S LANDING, like a rail
+			 * pick does in `onTarget` (R3-01). Operator-reported twice (2026-11-18
+			 * "I can't click into the agent DMs while approvals are pending", and
+			 * again 2026-11-24): with approvals pending the nav badge opens
+			 * `?view=requests`, which latches `requestsLandingCarry`. This pick
+			 * clears the target, and the view is keyed by target, so it remounts
+			 * with `initialQuickView: "requests"` and its landing effect reopens
+			 * Approvals - which clears this very selection one frame later. The
+			 * view's own exit report never fires (it reports only with a target),
+			 * so the latch has to end here. The first open with no pick still lands
+			 * on Approvals; only an explicit pick ends it.
+			 */
+			if (requestsLandingCarry.current) {
+				requestsLandingCarry.current = false;
+				endRequestsLanding();
+			}
 			setTarget(null);
 			setThreadLink(null);
 		},
@@ -6325,7 +6491,6 @@ const TeamBridgeOwnedPage: FC<{
 			organizations,
 			stored: storedScope,
 			session: sessionScope,
-			defaultTenantId,
 			requestedTenant,
 			chosen: scopeChosen.current,
 			current: scope,
@@ -6339,7 +6504,6 @@ const TeamBridgeOwnedPage: FC<{
 		openingRows,
 		storedScope,
 		sessionScope,
-		defaultTenantId,
 		requestedTenant,
 		openingHeld,
 		scope,
@@ -6357,15 +6521,26 @@ const TeamBridgeOwnedPage: FC<{
 	 */
 	const recordSessionScope = shouldRecordSessionScope({
 		organizationCount: openingOrganizations,
-		membershipsFailed: memberships.isError,
+		membershipsFailed: hubTenants === null && memberships.isError,
 		requestedTenant,
 		chosen: scopeChosen.current,
 	});
 	useEffect(() => {
 		if (!scopeDecided || !recordSessionScope || !accountId) return;
+		// The pre-status empty list cannot validate even an All seed. Caching
+		// that seed as a session decision would suppress the actual cold default.
+		if (!readsEnabled || organizations.length === 0) return;
 		const storage = browserSessionStorage();
 		if (storage) writeSessionScope(storage, accountId, scope);
-	}, [scope, scopeDecided, recordSessionScope, accountId]);
+		setSessionScope(scope);
+	}, [
+		scope,
+		scopeDecided,
+		recordSessionScope,
+		accountId,
+		readsEnabled,
+		organizations.length,
+	]);
 
 	const visibleConversations = useMemo(
 		() => visibleConversationRows(conversations, scope, organizations),
@@ -6445,7 +6620,7 @@ const TeamBridgeOwnedPage: FC<{
 	 *
 	 * `scope` starts as a SEED - this app session's scope, else yesterday's pick,
 	 * else the union - because the inputs that decide it (status tenants,
-	 * memberships and their `is_home`) come from hooks this state precedes. The
+	 * memberships and their plans) come from hooks this state precedes. The
 	 * correction used to be a passive effect, which runs after paint, so the seed
 	 * painted for a frame or more: when the shell had already cached memberships
 	 * (no hold at all), and in the commit where a hold lifted. React's
@@ -6454,18 +6629,14 @@ const TeamBridgeOwnedPage: FC<{
 	 * the seed never reaches the DOM - whether the inputs were cached at mount or
 	 * arrive later and lift the hold.
 	 *
-	 * The seed's restored view goes with it. The mount restored the seed scope's
-	 * remembered conversation into `target` (so a one-org open paints it in its
-	 * first frame), and a selection is not inert: its history read answers and the
-	 * mark-read effect advances its cursor, clearing unread the reader never saw
-	 * (Q2). So with several organizations - where the seed can be another org's -
-	 * nothing is restored while held, and a move drops the seed's restore. The
-	 * DECIDED scope's own record - the only one that belongs to it - is restored
-	 * in the same render pass that decides it, not left to the landing effect:
-	 * that effect needs rows, and a held list has none, which would lose the
-	 * remembered conversation's parallel history read (first-open latency) and
-	 * its first-frame paint. With one organization every record belongs to it,
-	 * so a move (e.g. union to that org) keeps the mount's restore.
+	 * The mount restored the seed scope's view, and a selection is not inert:
+	 * its history read answers and the mark-read effect advances its cursor,
+	 * clearing unread the reader never saw (Q2). So with several organizations
+	 * nothing is restored while held. Any opening scope move drops the seed's
+	 * view: All and the org can remember different targets even with one tenant.
+	 * Restore the decided scope's own record before commit, not in the landing
+	 * effect. That effect needs list rows, so waiting for it would lose the
+	 * remembered conversation's parallel history read and first-frame paint.
 	 *
 	 * Every update is conditional on the value differing, so the re-run converges
 	 * (React refuses an unconditional render-phase update as a loop).
@@ -6473,7 +6644,7 @@ const TeamBridgeOwnedPage: FC<{
 	const openingMoving =
 		openingUnsettled && !openingHeld && openingScope !== scope;
 	if (openingUnsettled && (openingHeld || openingMoving)) {
-		if (openingOrganizations > 1) {
+		if (openingMoving || openingOrganizations > 1) {
 			restoredScopes.current.clear();
 			pendingLanding.current = null;
 			restoredTarget.current = null;
@@ -6780,6 +6951,10 @@ const TeamBridgeOwnedPage: FC<{
 	);
 	const archive = useArchiveTeamBridgeConversation();
 	const rename = useRenameTeamBridgeConversation();
+	const update = useUpdateTeamBridgeConversation();
+	// TeamBridgeOwnedPage is keyed by account.token (account + authority epoch).
+	// Never persist metadata drafts to storage or carry them into another owner.
+	const metadataDrafts = useRef(new TeamBridgeEditDraftJournal());
 	const unarchive = useUnarchiveTeamBridgeConversation();
 	const deleteConversation = useDeleteTeamBridgeConversation();
 
@@ -7490,6 +7665,11 @@ const TeamBridgeOwnedPage: FC<{
 					capabilities.data,
 					"team_bridge_agent_notify",
 				)}
+				metadataDrafts={metadataDrafts.current}
+				updateCapabilityState={desktopFeatureState(
+					capabilities.data,
+					"team_bridge_conversation_update",
+				)}
 				renameCapabilityState={desktopFeatureState(
 					capabilities.data,
 					"team_bridge_conversation_rename",
@@ -7562,6 +7742,17 @@ const TeamBridgeOwnedPage: FC<{
 				)}
 				onJoin={() => {
 					if (isCurrentOwner()) join.mutate(undefined);
+				}}
+				onUpdate={(conversation, patch) => {
+					if (!isCurrentOwner())
+						return Promise.reject(
+							new Error("Team Bridge write authority changed"),
+						);
+					return update.mutateAsync({
+						conversationId: conversation.id,
+						tenantId: conversation.tenant_id,
+						patch,
+					});
 				}}
 				onRename={(conversation, name) => {
 					if (!isCurrentOwner())

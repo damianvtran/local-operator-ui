@@ -33,9 +33,10 @@ This file defines project-specific operating guidelines for AI coding agents wor
 
 ## Design and branding — read before any visual change
 
-**`docs/branding.md` is the design contract.** Read it before changing any
-visual surface, and read § 7 before touching anything that renders agent
-output. The short version of the parts most often got wrong:
+**[Branding and design system](docs/branding.md) is the design contract.**
+Read it before changing any visual surface, and read § 7 before touching
+anything that renders agent output. The short version of the parts most often
+got wrong:
 
 - **Name roles, never colours.** `bg-surface`, `text-ink-muted`,
   `border-control` — never a hex, never `theme.palette.*` in ported files. If a
@@ -47,22 +48,10 @@ output. The short version of the parts most often got wrong:
 - **`hairline` vs `border-control`.** Decorative rules vs the sole boundary of
   a control. The second has a 3:1 floor; conflating them is how the app once
   shipped inputs bounded at 1.25:1.
-- **Elevation is a lightness step, not a shadow.** One shadow exists, only for
-  things that leave the flow (menu, dialog, drawer, popover, tooltip, select).
-- **A floating surface never carries a border.** (Operator report, 2026-11-06.)
-  It separates by its ground plus the one shadow, whose contact layer darkens the
-  panel's own edge; a hairline on a leave-flow panel is a regression by
-  construction, and so is a bordered control nested inside one — the panel's
-  action is the `tonal` Button variant (not `primary` by default), quieter ones
-  are `ghost`; chips and badges inside keep their own treatment. Elevation must
-  survive focus (no box-shadow reset may reach `[data-lo-floating]`), and no call
-  site passes another `shadow-*` (tailwind-merge drops `shadow-overlay`). On dark
-  palettes the ground step separates and the shadow supports. On window glass,
-  menus/popovers/tooltips stay translucent behind a blur (#1706) and the contact
-  is darkened, never ink-mixed. Dividers are inset `divider-inset`. The only
-  stroke is `@media (forced-colors: active)`'s 1px `CanvasText`. Primitives wear
-  `data-lo-floating`; `scripts/floating-surface-no-border.test.mjs` enforces it.
-  Full rule: `docs/branding.md` § 2.
+- **Follow the [Floating panels](docs/branding.md#floating-panels) contract**
+  for pickers, dialogs and other floating cards: use the shared, borderless
+  treatment with a subtle palette-driven gradient and one `shadow-overlay`.
+  Preserve Window glass and focus; in-flow cards do not get the shadow.
 - **Disabled changes colour, never opacity. Focus is `outline`, never
   `box-shadow`** — this app is mostly scroll containers, and box-shadow rings
   get clipped by `overflow: hidden`.
@@ -73,7 +62,18 @@ output. The short version of the parts most often got wrong:
 - **Agent output has a hierarchy** (§ 7): a question for the user is the most
   prominent thing on screen; internal reasoning is hidden by default. A
   completed action is one quiet line, not a card.
-- Sentence case everywhere. Monospace is machine voice only.
+- **Keep the [Nested dock](docs/branding.md#composer-the-nested-dock) out of
+  the transcript scroller.** Keep activity above it, the shelf separate from
+  the editor, and staged files inside the editor (full previews are dialogs).
+  Preserve compact access, local focus indicators and the transcript anchor.
+  Do not give the dock floating elevation or a resting/focus frame; matte
+  changes must not alter Window glass coverage.
+- **Use one [Shared inset](docs/branding.md#shared-inset-for-primary-pages)** for
+  the primary workspace, not a card per column. Keep edge-to-edge rails,
+  title-bar controls and inner scroll cues distinct; see the
+  [workspace checklist](docs/AGENTS.md).
+- Write copy in sentence case. The Shared inset's sidebar group labels use
+  uppercase presentation only. Monospace is machine voice only.
 
 ### Where colour comes from
 
@@ -94,12 +94,31 @@ about a component nobody listed is not evidence about that component.
 presets (`scripts/check-contrast-presets.mjs`), so a new row must hold on every
 palette at Soft, Gentle, Strong and High too.
 
+### Shared inset for primary pages
+
+Use one [Shared inset](docs/branding.md#shared-inset-for-primary-pages) at the route
+body boundary. The outlet keeps the frame through loading, error and content.
+Ordinary routes spend native clearance before their frame. Settings and Agents
+keep their secondary rail edge-to-edge and their content frame evenly inset;
+each column spends the clearance once inside its ground, outside its scrollport.
+Keep the drag lane/band out of controls and do not add a second pad to nested
+content. Trim redundant route headings, not selected-item or conversation
+context, instructions or feedback.
+
+Share the frame, not the page layout: keep pane grounds, sticky bands, focus
+and local scroll ownership. Chat's tabs and Browser's tab/address rails stay
+outside their own body frame; the outlet never wraps those bodies again. Team
+Bridge mounts its left rail in the shell and takes the outlet frame on the
+right. Browser reports a rectangular host fully inside the rounded clip, not
+rounded native hit testing. Keep the embedded Chat Browser unchanged. Source
+checks are not rendered or native verification.
+
 ### Panels run to the window edge
 
-These are rules with their reason, not a checklist. A surface that understands
-why will get the next case right where a checklist would not name it.
+These rules cover genuine edge-to-edge chrome, shell rails and documented
+legacy routes, not columns inside a Shared inset.
 
-- **A panel is full-height and starts at y0, including under the invisible
+- **A full-height edge-to-edge panel starts at y0, including under the invisible
   titlebar.** The mechanism is two utilities in `styles/index.css`:
   `panel-flush` on a route root that owns the whole window height, and
   `panel-top-pad` on a full-height panel column. The lane is a single
@@ -111,6 +130,9 @@ why will get the next case right where a checklist would not name it.
   offset panel is a band. This was reported three times (the Library sidebar,
   the canvas right bar, and Team Bridge) and each time the bug was the same
   relocation — the space existed, but outside the surface that should own it.
+  An ordinary Shared inset route instead has a shell-owned boundary below the
+  lane. Only the matched full-height split routes use the inset panel contract
+  above; do not add panel padding to any other framed route.
   **The element that wears `panel-top-pad` must be the same box that paints the
   panel's ground.** A padded wrapper with no ground of its own is exactly the
   band this rule forbids; a content column inside a grounded, `panel-flush`
@@ -120,9 +142,10 @@ why will get the next case right where a checklist would not name it.
   controls over the window, every OS and chrome mode resolves the top inset to
   `--chrome-fullscreen-top` (one 8px step, `styles/index.css`) instead of 0, so
   first rows do not sit hard against the screen edge. It is still **padding
-  inside each panel** — it rides `--chrome-strip-h`, which `panel-top-pad`,
-  `panel-scroll` and the shell's `<main>` already read — never a strip or band:
-  every panel's ground still reaches y0, and the lane and route band are hidden
+  inside each edge-to-edge panel or above the workspace frame** — it rides
+  `--chrome-strip-h`, which `panel-top-pad`, `panel-scroll` and the shell's
+  `<main>` already read. Legacy panel grounds still reach y0, and the lane and
+  route band are hidden
   so no drag surface or second inset appears. Windowed layouts (mac lane, WCO
   insets, native frames) do not change. No transition on the padding; it flips
   in the frame the `data-chrome-fullscreen` attribute does.
@@ -134,8 +157,10 @@ why will get the next case right where a checklist would not name it.
   of that trade surfaced: between two full-height planes the step alone (ΔE00
   2.32 in `localOperatorLight`) is a field-sized difference, so one sanctioned
   mark was added — `PanelEdge`, a positioned 1px `hairline` at 75%, defined in
-  `panel-edge.tsx` and specified in `docs/branding.md` § Panels. A new
-  `border-l`/`border-r` on a panel is still a regression by construction: the
+  `panel-edge.tsx` and specified in
+  [edge-to-edge rail rules](docs/branding.md#edge-to-edge-rails-and-legacy-flush-panels).
+  An inset gutter replaces the seam. A new `border-l`/`border-r` on a panel is
+  still a regression by construction: the
   earlier removals were about a border in the wrong place, not about the idea
   of an edge, and a border costs the panel a pixel while a scroll container
   cannot spare one.
@@ -147,6 +172,21 @@ why will get the next case right where a checklist would not name it.
   so its scrollbar occupies the gutter rather than narrowing the measure; a
   scrollbar inside the padding makes text reflow when it appears, which reads
   as a jump.
+
+### Shared inset chat workspace
+
+Follow the [Shared inset design contract](docs/branding.md#shared-inset-chat-workspace).
+Keep native chat chrome edge-to-edge; inset only the shared chat and docked
+inspector frame below it. Use the shared clearance once. Do not add panel
+seams, card backing, a border or shadow to that shell. Keep tabs in the OS
+titlebar; preserve drag exclusions, hit areas, focus and pinned-lane behavior.
+Keep Teams/Agents launchers and group headings consistent with the conversation
+list, transcript fades in the scroller, and the Nested dock matte without
+changing its geometry or glass coverage. Treat auto-cleanup as an opt-in design
+pending Core verification, not a shipped guarantee.
+
+Use the [Shared inset evidence](docs/branding.md#shared-inset-evidence) checks
+for visual changes; hidden renderer captures do not prove native clicks or drag.
 
 ### One trap worth knowing
 

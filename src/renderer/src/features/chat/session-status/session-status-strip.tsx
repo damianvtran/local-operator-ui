@@ -154,7 +154,10 @@ export type SessionStatusStripProps = {
 	 * The argument is a `SlashCommandInvocation`, not a line: the dispatcher no
 	 * longer parses text (see `slash-dispatch.ts`).
 	 */
-	onCommand?: (invocation: SlashCommandInvocation) => void;
+	onCommand?: (
+		invocation: SlashCommandInvocation,
+		anchor?: HTMLElement,
+	) => void;
 	/**
 	 * The effort rungs `/effort` will accept, or `undefined` while unknown.
 	 *
@@ -234,7 +237,10 @@ export type SessionStatusStripProps = {
 	 * the fact-plus-reason copy it has today (R20). Never both this and a
 	 * `frontend` that came off the canonical stream: a draft pane has no session.
 	 */
-	onOpenDraftPicker?: (destination: DraftPickerDestination) => void;
+	onOpenDraftPicker?: (
+		destination: DraftPickerDestination,
+		anchor?: HTMLElement,
+	) => void;
 	/**
 	 * These readings are the last ones the session reported, held across a
 	 * transient stream gap; see `CanonicalSessionView["heldFrontend"]`.
@@ -374,7 +380,20 @@ const READING_BOX =
 export const READING_BUTTON = cn(
 	READING_BOX,
 	"cursor-pointer text-ink-muted transition-colors duration-fast ease-out-quart",
-	"hover:bg-accent-wash hover:text-ink",
+	/*
+	 * The hover is a NEUTRAL ink wash - a brightening on dark, a darkening on light -
+	 * the vocabulary of the composer's own utility buttons (`COMPOSER_UTILITY_BUTTON`
+	 * in `message-input.tsx`), not the accent wash. Every chip of this species sits
+	 * on the composer (the Model/Effort/Approvals triggers in its rail, the
+	 * status-row chips above it), and a tinted hover on the neutral writing well
+	 * read as "coloured" beside the `+` button's neutral one on Tokyo Night
+	 * (operator, 2026-11-27). Ink steps in the mode's own direction on every
+	 * palette, so no per-theme value is needed. 6% rather than the `+` button's
+	 * 8%: unlike that icon, this label lifts to `ink` on the wash, and 8% put
+	 * ayuDark's `ink` at 6.83:1, under its 7:1 floor; `contrast-contract.mjs`
+	 * ("THE COMPOSER CHIPS' NEUTRAL HOVER") reads this class back and holds it.
+	 */
+	"hover:bg-ink/6 hover:text-ink",
 	// Focus is the base layer's `:focus-visible` outline. Offset pulled in to
 	// 1px like the app's other dense controls, since a 2px ring at 2px offset
 	// on a 24px control bleeds into its neighbours.
@@ -766,7 +785,7 @@ const ChannelTooltipBody: FC<{
 const Reading: FC<{
 	tooltip: ReactNode;
 	label: string;
-	onOpen?: () => void;
+	onOpen?: (origin?: HTMLElement) => void;
 	picker?: "model" | "effort";
 	/**
 	 * A reading that has no action in ANY state, on any backend, in any session.
@@ -852,8 +871,9 @@ const Reading: FC<{
 		>
 			<button
 				type="button"
-				onClick={onOpen}
+				onClick={(event) => onOpen(picker ? event.currentTarget : undefined)}
 				aria-label={spoken}
+				aria-haspopup={picker ? "dialog" : undefined}
 				data-composer-picker={picker}
 				className={cn(READING_BUTTON, className)}
 			>
@@ -1501,15 +1521,17 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * one thing that makes the draft's offer honest (R5 of the wire contract).
 	 */
 	const openModel = sessionDispatch
-		? () => sessionDispatch({ name: "model", args: "" })
+		? (anchor?: HTMLElement) =>
+				sessionDispatch({ name: "model", args: "" }, anchor)
 		: draftOpen
-			? () => draftOpen("session.model")
+			? (anchor?: HTMLElement) => draftOpen("session.model", anchor)
 			: undefined;
 	const openEffort =
 		effort?.adjustable && sessionDispatch
-			? () => sessionDispatch({ name: "effort", args: "" })
+			? (anchor?: HTMLElement) =>
+					sessionDispatch({ name: "effort", args: "" }, anchor)
 			: effort?.adjustable && effort.knownLadder && draftOpen
-				? () => draftOpen("session.effort")
+				? (anchor?: HTMLElement) => draftOpen("session.effort", anchor)
 				: undefined;
 
 	/*

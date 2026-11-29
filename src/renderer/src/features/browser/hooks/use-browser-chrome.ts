@@ -12,10 +12,7 @@ import type {
 	MediaPermissionDecision,
 	MediaPermissionView,
 } from "../../../../../shared/browser-media-permission";
-import type {
-	PasskeyCustodyView,
-	PasskeyNoticeView,
-} from "../../../../../shared/browser-passkey-notice";
+import type { PasskeyNoticeView } from "../../../../../shared/browser-passkey-notice";
 import type { HumanTabActionOutcome } from "../../../../../shared/browser-tab-action";
 import {
 	type TabActionsMenuRequest,
@@ -136,10 +133,6 @@ export interface ApprovalView {
 	grantedAt: number;
 }
 
-/** What "Return to agent" came to: handed back now, handed back once the
- * reload commits, or refused (already explained to the user). */
-export type PasskeyCustodyReturnOutcome = "returned" | "reloading" | "refused";
-
 export interface BrowserChromeState {
 	/** S4b: which list presenter the product chrome has. `suspend` is Tier 1 —
 	 * the field works, the native list does not. Absent on a pre-S4b main. */
@@ -197,10 +190,10 @@ export interface BrowserChromeState {
 	 * provide" notice, or null. Main's facts only (origin, owner); see
 	 * `src/shared/browser-passkey-notice.ts`. Optional for a host that predates it. */
 	passkeyNotice?: PasskeyNoticeView | null;
-	/** The active tab's passkey custody (a password manager's prompt is up in an
-	 * agent tab and the agent is paused there), or null. Optional for a host that
-	 * predates it. */
-	passkeyCustody?: PasskeyCustodyView | null;
+	/** Set while the ACTIVE tab is the user's copy from a passkey notice's
+	 * "Continue in your own tab" and its strip has not been dismissed (main's
+	 * `passkey-continue-link.ts`). Optional for a host that predates it. */
+	passkeyContinued?: { tabId: number } | null;
 	/** The active tab's camera/microphone prompt (or macOS notice), or null. Main's
 	 * facts only; see `src/shared/browser-media-permission.ts`. Optional for a host
 	 * that predates it. */
@@ -320,8 +313,6 @@ export { browserBridgeAvailable };
 /**
  * Send one rectangle to main, unconditionally and without waiting.
  *
- * Extracted so the two call sites that must NOT go through the frame scheduler
- * (a null rect, and the unmount) can share one implementation of "deliver it".
  * A delivery that fails is corrected by the next report; reporting it in the band
  * would put a message there for a transient during a drag.
  */
@@ -455,7 +446,7 @@ export interface BrowserChrome {
 	 * It is the fact, not the message: the message is `error`'s job.
 	 */
 	closeTabs: (intent: CloseTabsIntent) => Promise<boolean>;
-	activateTab: (tabId: number) => Promise<void>;
+	activateTab: (tabId: number, trusted?: boolean) => Promise<void>;
 	/** `expectedTabId` is the tab the address draft belongs to. Main refuses the
 	 * navigation when that is no longer the active tab, so a commit that raced a
 	 * tab switch cannot load the new tab with the old draft. */
@@ -526,6 +517,8 @@ export interface BrowserChrome {
 	revealDownloads: () => Promise<void>;
 	/** Dismiss the passkey notice. Main ignores a stale `at`. */
 	dismissPasskeyNotice: (tabId: number, at: number) => Promise<void>;
+	/** Hide the copy tab's "finish signing in here" strip. */
+	dismissPasskeyContinued: (tabId: number) => Promise<void>;
 	/** Open the notice's page in the system browser. Reports its own refusal, for
 	 * the reason `revealDownloads` does: the door answers instead of throwing. */
 	openPasskeyNotice: (tabId: number, at: number) => Promise<void>;
@@ -537,16 +530,6 @@ export interface BrowserChrome {
 		tabId: number,
 		at: number,
 	) => Promise<boolean>;
-	/** "Return to agent" on a passkey custody notice. `trusted` must be the
-	 * click's own `event.isTrusted`: main releases nothing without it. Answers
-	 * what main did, so the band can stay busy through a reload (`reloading`)
-	 * instead of re-enabling a button whose press is still in progress (review
-	 * U2). A refusal has already been shown as a toast. */
-	releasePasskeyCustody: (
-		tabId: number,
-		at: number,
-		trusted: boolean,
-	) => Promise<PasskeyCustodyReturnOutcome>;
 	/** Answer the camera/microphone prompt. `trusted` must be the click's own
 	 * `event.isTrusted`: main grants nothing without it. */
 	decideMediaPermission: (
@@ -808,7 +791,9 @@ export function useBrowserChrome(): BrowserChrome {
 		if (frame.current !== null) return;
 		frame.current = requestAnimationFrame(() => {
 			frame.current = null;
-			deliverContentRect(pendingRect.current);
+			const pending = pendingRect.current;
+			pendingRect.current = null;
+			if (pending !== null) deliverContentRect(pending);
 		});
 	}, []);
 
@@ -816,13 +801,9 @@ export function useBrowserChrome(): BrowserChrome {
 	// is, this mount's last word about the rectangle is the hide. It is idempotent
 	// on main's side (`setContentRect(null)` hides a view that is already hidden),
 	// which is what makes it safe to send even when the caller already reported it.
-	useEffect(
-		() => () => {
-			if (frame.current !== null) cancelAnimationFrame(frame.current);
-			deliverContentRect(null);
-		},
-		[],
-	);
+	// Effect replay keeps the refs alive, so cleanup must also forget the
+	// cancelled frame and pending sample or a fresh setup cannot schedule again.
+	useEffect(() => () => setContentRect(null), [setContentRect]);
 
 	/**
 	 * Show or hide the native view.
@@ -890,7 +871,8 @@ export function useBrowserChrome(): BrowserChrome {
 			},
 			closeTab: (tabId) => run(() => api?.closeTab(tabId)),
 			closeTabs: (intent) => run(() => api?.closeTabs(intent)),
-			activateTab: (tabId) => runVoid(() => api?.activateTab(tabId)),
+			activateTab: (tabId, trusted) =>
+				runVoid(() => api?.activateTab(tabId, trusted)),
 			navigate: (url, expectedTabId) => {
 				// Recorded before the intent is sent, KEYED TO THE ACTIVE TAB (F3): the reply
 				// may take a while (the tab has to load), the point of the note is to cover
@@ -979,29 +961,8 @@ export function useBrowserChrome(): BrowserChrome {
 			clearData: (what) => runVoid(() => api?.clearData(what)),
 			dismissPasskeyNotice: (tabId, at) =>
 				runVoid(() => api?.dismissPasskeyNotice(tabId, at)),
-			releasePasskeyCustody: async (tabId, at, trusted) => {
-				let outcome: PasskeyCustodyReturnOutcome = "refused";
-				await runVoid(async () => {
-					const answer = await api?.releasePasskeyCustody?.(tabId, at, trusted);
-					if (answer?.ok === true) {
-						outcome = answer.reloaded ? "reloading" : "returned";
-						return;
-					}
-					// Main's reasons are codes here, not sentences: each maps to one
-					// catalogue message, and an unknown code gets the generic one.
-					const reason = answer && answer.ok === false ? answer.reason : "";
-					showErrorToast(
-						reason === "stale"
-							? t("ui.browser.browser_passkey_custody.return_refused_stale")
-							: reason === "not_held"
-								? t(
-										"ui.browser.browser_passkey_custody.return_refused_not_held",
-									)
-								: t("ui.browser.browser_passkey_custody.return_failed"),
-					);
-				});
-				return outcome;
-			},
+			dismissPasskeyContinued: (tabId) =>
+				runVoid(() => api?.dismissPasskeyContinued?.(tabId)),
 			decideMediaPermission: (tabId, id, decision, trusted) =>
 				runVoid(() => api?.decideMediaPermission(tabId, id, decision, trusted)),
 			openMediaSystemSettings: (tabId, id) =>
@@ -1021,8 +982,13 @@ export function useBrowserChrome(): BrowserChrome {
 				let continued = false;
 				await runVoid(async () => {
 					const answer = await api?.continuePasskeyNoticeInUserTab?.(tabId, at);
-					if (answer?.ok === true) continued = true;
-					else if (answer && answer.ok === false) {
+					// What to do next is said in the copy's own strip (main projects
+					// it as `passkeyContinued`), not a toast: on the Browser route a
+					// toast sits under the page view and is never seen (review Q1/D1,
+					// `browser-view-policy.ts`).
+					if (answer?.ok === true) {
+						continued = true;
+					} else if (answer && answer.ok === false) {
 						// `reason` is main's own localized sentence (review R2/U3).
 						showErrorToast(
 							t("ui.browser.use_browser_chrome.passkey_continue_failed", {

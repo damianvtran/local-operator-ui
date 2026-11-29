@@ -50,6 +50,7 @@ for (const name of [
 	"InputEvent",
 	"DOMRect",
 	"DocumentFragment",
+	"MutationObserver",
 ]) {
 	if (bootstrap.window[name] !== undefined)
 		globalThis[name] = bootstrap.window[name];
@@ -87,7 +88,6 @@ const bundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	define: { "import.meta.env": "{}" },
 	external: [
 		"react",
 		"react-dom",
@@ -162,6 +162,33 @@ const buttonWithText = (root, text) =>
 	[...root.querySelectorAll("button")].find(
 		(button) => button.textContent?.trim() === text,
 	);
+/*
+ * THE DOOR IS A MENU NOW (the 2026-11-24 ask-panel consult). `Dismiss…` is an item
+ * of `More actions`, so a press is: open the menu from the trigger (Enter, the
+ * keyboard route Radix's trigger answers in jsdom, which has no pointer layout),
+ * then click the item. The menu portals to the document, not into the card.
+ */
+globalThis.ResizeObserver ??= class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+const moreTrigger = (row) => row.querySelector("[data-lo-ask-more]");
+const menuItem = (text) =>
+	[...document.querySelectorAll('[role="menuitem"]')].find(
+		(node) => node.textContent?.trim() === text,
+	);
+async function openMore(row) {
+	await act(async () => {
+		moreTrigger(row).dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+		);
+	});
+}
+async function pressDismiss(row) {
+	await openMore(row);
+	await act(async () => menuItem("Dismiss…").click());
+}
 const fire = (node, event) => {
 	act(() => {
 		node.dispatchEvent(event);
@@ -182,7 +209,7 @@ test("the chooser is the only live intent, says what is in flight, and survives 
 		"the action row is there before the press",
 	);
 
-	await act(async () => buttonWithText(row, "Dismiss…").click());
+	await pressDismiss(row);
 
 	// D1: the accent action is not on screen at all while the chooser is open.
 	assert.equal(
@@ -270,9 +297,10 @@ test("cancel returns the keyboard to the trigger it re-mounts", async () => {
 		panelElement([openAsk("a-1")], { onDismiss: () => undefined }),
 	);
 	const row = rowOf(rig.container, "a-1");
-	await act(async () => buttonWithText(row, "Dismiss…").click());
+	await pressDismiss(row);
 	await act(async () => buttonWithText(row, "Cancel").click());
-	const trigger = buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…");
+	const trigger = moreTrigger(rowOf(rig.container, "a-1"));
+	assert.ok(trigger, "the door's trigger is back");
 	assert.equal(document.activeElement, trigger, "focus is back on the door");
 	await rig.unmount();
 });
@@ -299,60 +327,92 @@ const controlsAfter = (band) => {
 	return found;
 };
 
-test("dismiss is the band's trailing quiet action and nothing below the band is a control", async () => {
+test("the band keeps one primary and one door, and nothing below the band is a control", async () => {
 	const rig = await mount(
 		panelElement([openAsk("a-1")], { onDismiss: () => undefined }),
 	);
-	const row = rowOf(rig.container, "a-1");
+	const row = rig.container.querySelector('[data-lo-ask-row="a-1"]');
 	const band = row.querySelector("[data-lo-ask-actions]");
 	assert.ok(band, "the pinned band is mounted");
 	assert.equal(band.parentElement, row, "the band is still the card's child");
-	const trigger = buttonWithText(row, "Dismiss…");
-	assert.ok(trigger, "the trigger is offered");
-	assert.equal(
-		band.contains(trigger),
-		true,
-		"the trigger lives inside the band",
-	);
-	assert.equal(
-		band.lastElementChild,
-		trigger,
-		"it is the band's trailing action",
-	);
-	for (const cls of ["ms-auto", "shrink-0", "text-ink-muted"])
-		assert.ok(
-			trigger.className.split(WHITESPACE).includes(cls),
-			`trigger is ${cls}`,
-		);
+	const trigger = moreTrigger(row);
+	assert.ok(trigger, "the door is offered");
+	assert.equal(band.contains(trigger), true, "the door lives inside the band");
+	/*
+	 * ONE PRIMARY, ONE DOOR (2026-11-24 consult): Send answer and `More actions`
+	 * share the band's first row; Decline, Confirm and Dismiss… are items BEHIND the
+	 * door, not buttons beside it, so the row cannot wrap to a third line at the
+	 * drawer's floor. The foot below is still the band's last row.
+	 */
 	const send = buttonWithText(band, "Send answer");
 	assert.ok(send, "send answer is in the band");
-	const group = send.parentElement;
-	assert.equal(group.parentElement, band, "the answer pair is one group");
+	const actionsRow = send.parentElement;
+	assert.ok(actionsRow, "the actions have a row");
 	assert.equal(
-		group.contains(trigger),
-		false,
-		"dismiss is parked outside the pair so `ms-auto` sends it to the end",
+		actionsRow.parentElement,
+		band,
+		"the row is the band's first child",
 	);
-	const decline = buttonWithText(band, "Decline");
-	assert.ok(decline, "an open ask can be declined");
-	assert.equal(decline.parentElement, group, "decline rides with send");
+	assert.equal(trigger.parentElement, actionsRow, "the door rides with send");
+	assert.equal(
+		actionsRow.lastElementChild,
+		trigger,
+		"and is the row's trailing control",
+	);
+	assert.equal(
+		actionsRow.querySelectorAll("button").length,
+		2,
+		"exactly two controls in the row: Send answer and More actions",
+	);
+	assert.equal(
+		buttonWithText(band, "Decline"),
+		undefined,
+		"Decline is a menu item, not a row button",
+	);
+	assert.equal(
+		trigger.getAttribute("aria-haspopup"),
+		"menu",
+		"the door announces a menu",
+	);
+	assert.ok(
+		band.lastElementChild?.hasAttribute("data-lo-ask-foot"),
+		"the band's own last row is the foot",
+	);
+	/* The menu holds the three distinct actions, in the consult's order. */
+	await openMore(row);
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+	assert.ok(menuItem("Decline"), "an open ask can be declined");
+	assert.ok(menuItem("Dismiss…"), "dismiss is offered with the capability");
+	assert.equal(
+		menuItem("Confirm and send…"),
+		undefined,
+		"no confirm item without onConfirm",
+	);
 	const bandClasses = band.className.split(WHITESPACE);
-	// The wrap is new; every transform and ground the band already had stays, so
-	// its 34 px footprint and the card's at-rest height do not move.
+	/*
+	 * THE GROUND IS THE CARD'S AND THE RULE IS A HAIRLINE (design spec S2/D9); the
+	 * sticky bleed, the z-index and the bottom padding are unchanged.
+	 */
 	for (const cls of [
-		"flex-wrap",
-		"gap-y-1",
+		"flex-col",
 		"sticky",
 		"bottom-0",
 		"z-[1]",
 		"-mx-3",
-		"-mt-2",
 		"-mb-3",
 		"pt-2",
 		"pb-3",
-		"bg-elevated",
+		"bg-surface",
+		"border-t",
+		"border-hairline",
 	])
 		assert.ok(bandClasses.includes(cls), `band keeps ${cls}`);
+	for (const cls of ["bg-elevated", "-mt-2"])
+		assert.equal(
+			bandClasses.includes(cls),
+			false,
+			`the band no longer wears ${cls}`,
+		);
 	assert.equal(
 		band.nextElementSibling,
 		null,
@@ -370,15 +430,23 @@ test("dismiss is the band's trailing quiet action and nothing below the band is 
 		).length,
 		"every button in the card sits in or above the band",
 	);
+	await act(async () => {
+		document.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+		);
+	});
 	await rig.unmount();
 
+	/* Without onDismiss the door still holds Decline, and Dismiss… is not offered. */
 	const plain = await mount(panelElement([openAsk("a-1")]));
 	const plainRow = rowOf(plain.container, "a-1");
 	const plainBand = plainRow.querySelector("[data-lo-ask-actions]");
+	await openMore(plainRow);
+	assert.ok(menuItem("Decline"), "decline is still behind the door");
 	assert.equal(
-		buttonWithText(plainRow, "Dismiss…"),
+		menuItem("Dismiss…"),
 		undefined,
-		"no trigger without the capability",
+		"no dismiss without the capability",
 	);
 	assert.deepEqual(
 		controlsAfter(plainBand),
@@ -388,12 +456,302 @@ test("dismiss is the band's trailing quiet action and nothing below the band is 
 	await plain.unmount();
 });
 
+test("More actions holds Confirm and send… only where a surface wires onConfirm, and the trigger carries the wait", async () => {
+	const confirmed = [];
+	const asks = [openAsk("a-1")];
+	const drafts = { "a-1": { q1: ["staging"] } };
+	const plain = await mount(panelElement(asks, { drafts }));
+	await openMore(rowOf(plain.container, "a-1"));
+	assert.equal(
+		menuItem("Confirm and send…"),
+		undefined,
+		"no confirm item without onConfirm",
+	);
+	await plain.unmount();
+
+	const rig = await mount(
+		panelElement(asks, {
+			drafts,
+			onConfirm: (ask, answers, change) =>
+				confirmed.push([ask.ask_id, answers, change]),
+		}),
+	);
+	const row = rowOf(rig.container, "a-1");
+	await openMore(row);
+	const item = menuItem("Confirm and send…");
+	assert.ok(item, "the confirm item is offered with onConfirm");
+	assert.equal(item.hasAttribute("data-disabled"), false, "a ready draft");
+	assert.equal(
+		row.textContent.includes(
+			"Only a confirmed answer counts as your approval for deleting or moving files.",
+		),
+		true,
+		"the hint that says Send answer is not approval stays on the card",
+	);
+	await act(async () => item.click());
+	assert.deepEqual(confirmed, [["a-1", { q1: ["staging"] }, false]]);
+
+	/* While main's sheet is up the trigger says so, in the trigger's own place. */
+	await rig.render(
+		panelElement(asks, { drafts, answering: true, onConfirm: () => undefined }),
+	);
+	const trigger = moreTrigger(rowOf(rig.container, "a-1"));
+	const waiting = [...trigger.querySelectorAll("span")].find(
+		(node) => node.textContent === "Confirming…",
+	);
+	assert.ok(waiting, "the in-flight word lives in the trigger");
+	assert.notEqual(waiting.getAttribute("aria-hidden"), "true");
+	await rig.unmount();
+});
+
+const remoteHint =
+	"You can send a reply to the agent from this device, but it won’t count as approval to delete or move files.";
+// Publish placement independently of the ask payload, without opening the
+// app's backend or canonical store from this standalone card fixture.
+const fixtureLocalities = new Map();
+const fixturePlacementListeners = new Set();
+const fixtureApprovalPlacement = {
+	isRemote: (sessionId) => fixtureLocalities.get(sessionId) === "remote",
+	subscribe(onChange) {
+		fixturePlacementListeners.add(onChange);
+		return () => fixturePlacementListeners.delete(onChange);
+	},
+};
+const publishAskPlacement = (sessionId, locality) => {
+	if (locality === null) fixtureLocalities.delete(sessionId);
+	else fixtureLocalities.set(sessionId, locality);
+	for (const onChange of fixturePlacementListeners) onChange();
+};
+const setAskPlacement = (sessionId, locality) =>
+	act(async () => publishAskPlacement(sessionId, locality));
+
+const confirmChangeButton = (row) =>
+	[...row.querySelectorAll("button")].find((button) =>
+		button.textContent.includes("Confirm change…"),
+	);
+
+function assertRemoteHint(button) {
+	const hint = document.getElementById(button.getAttribute("aria-describedby"));
+	assert.equal(hint?.textContent, remoteHint);
+	assert.ok(
+		hint.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+}
+
+test("late peer placement withdraws Confirm without changing ordinary Send, Decline or Dismiss", async () => {
+	const id = "a-remote";
+	const sessionId = "fixture-peer-session";
+	const asks = [openAsk(id)];
+	const sent = [];
+	const confirmed = [];
+	const props = {
+		approvalSessionIdOf: () => sessionId,
+		approvalPlacement: fixtureApprovalPlacement,
+		drafts: { [id]: { q1: ["staging"] } },
+		onAnswer: (ask, answers) => sent.push([ask.ask_id, answers]),
+		onConfirm: (...args) => confirmed.push(args),
+		onDismiss: () => undefined,
+	};
+	const rig = await mount(panelElement(asks, props));
+	try {
+		const row = rowOf(rig.container, id);
+		const trigger = moreTrigger(row);
+		await openMore(row);
+		assert.ok(menuItem("Confirm and send…"), "unknown still offers Confirm");
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		assert.equal(document.activeElement, trigger);
+		const send = buttonWithText(row, "Send answer");
+		assertRemoteHint(send);
+		assert.equal(row.textContent.includes("Only a confirmed answer"), false);
+		await openMore(row);
+		assert.equal(menuItem("Confirm and send…"), undefined);
+		assert.ok(menuItem("Decline"));
+		assert.ok(menuItem("Dismiss…"));
+		await act(async () => {
+			menuItem("Decline").dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		await act(async () => send.click());
+		assert.deepEqual(sent, [[id, { q1: ["staging"] }]]);
+		assert.deepEqual(confirmed, []);
+
+		const renderOutcome = (outcome) =>
+			rig.render(panelElement(asks, { ...props, outcomes: { [id]: outcome } }));
+		await renderOutcome({ sending: true, refused: null });
+		assert.equal(send.disabled, true);
+		assert.ok(row.querySelector("[data-lo-ask-sending]"));
+		assertRemoteHint(send);
+		await renderOutcome({ sending: false, refused: "Fixture request failed." });
+		assert.equal(
+			row.querySelector("[data-lo-ask-refused]").textContent,
+			"Fixture request failed.",
+		);
+		assert.equal(send.disabled, false);
+		assertRemoteHint(send);
+		await rig.render(
+			panelElement(
+				[
+					openAsk(id, {
+						status: "answered",
+						delivered: true,
+						answers: { q1: ["staging"] },
+					}),
+				],
+				props,
+			),
+		);
+		assert.equal(buttonWithText(rig.container, "Send answer"), undefined);
+		assert.equal(rig.container.textContent.includes(remoteHint), false);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("a stale Confirm item re-reads placement on press", async () => {
+	const id = "a-stale-confirm";
+	const sessionId = "fixture-stale-confirm-session";
+	const confirmed = [];
+	const rig = await mount(
+		panelElement([openAsk(id)], {
+			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
+			drafts: { [id]: { q1: ["staging"] } },
+			onConfirm: (...args) => confirmed.push(args),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await openMore(row);
+		const item = menuItem("Confirm and send…");
+		assert.ok(item);
+		await act(async () => {
+			publishAskPlacement(sessionId, "remote");
+			// Still the old DOM: press before React commits the subscriber update.
+			assert.equal(menuItem("Confirm and send…"), item);
+			item.click();
+		});
+		assert.deepEqual(confirmed, []);
+		assertRemoteHint(buttonWithText(row, "Send answer"));
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("remote placement replaces Confirm change with the ordinary update disclosure", async () => {
+	const id = "a-change-remote";
+	const sessionId = "fixture-moving-session";
+	const asks = [
+		openAsk(id, {
+			status: "answered",
+			answered_at: NOW - 500,
+			answered_by: { surface: "desktop" },
+			answers: { q1: ["production"] },
+		}),
+	];
+	const revised = [];
+	const rig = await mount(
+		panelElement(asks, {
+			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
+			onConfirm: () => assert.fail("no native confirm from a remote row"),
+			onRevise: (ask, answers) => revised.push([ask.ask_id, answers]),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await setAskPlacement(sessionId, "local");
+		await act(async () => buttonWithText(row, "Change answer").click());
+		const confirmChange = () => confirmChangeButton(row);
+		const confirm = confirmChange();
+		assert.ok(confirm);
+		confirm.focus();
+		assert.equal(document.activeElement, confirm);
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(confirmChange(), undefined);
+		assert.equal(row.textContent.includes("unconfirmed"), false);
+		const update = buttonWithText(row, "Update answer");
+		assert.equal(update.disabled, false);
+		assert.ok(
+			document.activeElement === update,
+			"focus follows to Update answer",
+		);
+		assertRemoteHint(update);
+		await act(async () => row.querySelector('[role="radio"]').click());
+		await act(async () => update.click());
+		assert.deepEqual(revised, [[id, { q1: ["staging"] }]]);
+		await setAskPlacement(sessionId, "local");
+		assert.ok(confirmChange());
+		assert.equal(update.hasAttribute("aria-describedby"), false);
+
+		const option = row.querySelector('[role="radio"]');
+		option.focus();
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(confirmChange(), undefined);
+		assert.equal(document.activeElement, option, "don't steal unrelated focus");
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("late remote placement keeps focus inside the change form when Update is disabled", async () => {
+	const id = "a-change-busy";
+	const remoteId = "fixture-peer-session";
+	const asks = [
+		openAsk(id, {
+			status: "answered",
+			answered_at: NOW - 500,
+			answered_by: { surface: "desktop" },
+			answers: { q1: ["staging"] },
+		}),
+	];
+	const props = {
+		approvalSessionIdOf: () => "fixture-unsettled-session",
+		approvalPlacement: fixtureApprovalPlacement,
+		onConfirm: () => assert.fail("confirmation must not be submitted"),
+		onRevise: () => assert.fail("focus must not send an update"),
+	};
+	await setAskPlacement(remoteId, "remote");
+	const rig = await mount(panelElement(asks, props));
+	try {
+		const row = rowOf(rig.container, id);
+		await act(async () => buttonWithText(row, "Change answer").click());
+		const confirm = confirmChangeButton(row);
+		assert.ok(confirm);
+		confirm.focus();
+		assert.equal(document.activeElement, confirm);
+
+		// Compose the fresh placement with a send in flight in a single commit.
+		await rig.render(
+			panelElement(asks, {
+				...props,
+				approvalSessionIdOf: () => remoteId,
+				outcomes: { [id]: { sending: true, refused: null } },
+			}),
+		);
+		assert.equal(confirmChangeButton(row), undefined);
+		const update = buttonWithText(row, "Update answer");
+		assert.equal(update.disabled, true);
+		assert.ok(
+			document.activeElement === update.parentElement,
+			"a busy change form keeps focus on its own action band",
+		);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(remoteId, null);
+	}
+});
+
 test("escape closes the chooser and nothing above it", async () => {
 	const rig = await mount(
 		panelElement([openAsk("a-1")], { onDismiss: () => undefined }),
 	);
 	const row = rowOf(rig.container, "a-1");
-	await act(async () => buttonWithText(row, "Dismiss…").click());
+	await pressDismiss(row);
 	const reason = rowOf(rig.container, "a-1").querySelector(
 		'[data-lo-ask-dismiss-reason="moot"]',
 	);
@@ -413,7 +771,7 @@ test("escape closes the chooser and nothing above it", async () => {
 	);
 	assert.equal(
 		document.activeElement,
-		buttonWithText(after, "Dismiss…"),
+		moreTrigger(after),
 		"and the door has the keyboard",
 	);
 	await rig.unmount();
@@ -422,9 +780,7 @@ test("escape closes the chooser and nothing above it", async () => {
 test("a landed dismissal hands the keyboard to the next card, or to the list", async () => {
 	const asks = [openAsk("a-1"), openAsk("a-2", { ask_id: "a-2" })];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -455,9 +811,7 @@ test("a landed dismissal hands the keyboard to the next card, or to the list", a
 	const composer = document.createElement("textarea");
 	composer.setAttribute("aria-label", "Message");
 	document.body.append(composer);
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-2"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-2"));
 	await act(async () =>
 		rowOf(rig.container, "a-2")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -484,9 +838,7 @@ test("a landed dismissal hands the keyboard to the next card, or to the list", a
 test("with no composer in reach, the empty panel keeps the keyboard on its list", async () => {
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -514,9 +866,7 @@ test("the response hands the keyboard on before the frame removes the card", asy
 	document.body.append(composer);
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -564,9 +914,7 @@ test("the response hands the keyboard on before the frame removes the card", asy
 test("the response hands the next card's first control the keyboard, before the frame", async () => {
 	const asks = [openAsk("a-1"), openAsk("a-2", { ask_id: "a-2" })];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -590,9 +938,7 @@ test("a dismissal that loses the race to another surface still hands off", async
 	document.body.append(composer);
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -635,9 +981,7 @@ test("a refusal that lands before the departure does not lose the keyboard eithe
 	document.body.append(composer);
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -738,9 +1082,7 @@ test("a single-ask dismissal keeps the keyboard through the panel's unmount", as
 	document.body.append(composer);
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	const reason = rowOf(rig.container, "a-1").querySelector(
 		'[data-lo-ask-dismiss-reason="moot"]',
 	);
@@ -792,9 +1134,7 @@ test("a refusal drops the hand-off, so a later departure cannot steal focus", as
 	document.body.append(composer);
 	const asks = [openAsk("a-1"), openAsk("a-2")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -840,9 +1180,7 @@ test("a refusal drops the hand-off, so a later departure cannot steal focus", as
 test("a transport refusal says what did not happen without repeating the wire", async () => {
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	await act(async () =>
 		rowOf(rig.container, "a-1")
 			.querySelector('[data-lo-ask-dismiss-reason="moot"]')
@@ -870,9 +1208,7 @@ test("a transport refusal says what did not happen without repeating the wire", 
 test("escape is claimed at the card, so a click elsewhere in it does not lose the panel", async () => {
 	const asks = [openAsk("a-1")];
 	const rig = await mount(panelElement(asks, { onDismiss: () => undefined }));
-	await act(async () =>
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…").click(),
-	);
+	await pressDismiss(rowOf(rig.container, "a-1"));
 	const option = rowOf(rig.container, "a-1").querySelector(
 		"button[data-ask-option]",
 	);
@@ -891,10 +1227,7 @@ test("escape is claimed at the card, so a click elsewhere in it does not lose th
 		rowOf(rig.container, "a-1").querySelector("[data-lo-ask-dismiss-reason]"),
 		null,
 	);
-	assert.equal(
-		buttonWithText(rowOf(rig.container, "a-1"), "Dismiss…") !== undefined,
-		true,
-	);
+	assert.equal(moreTrigger(rowOf(rig.container, "a-1")) !== undefined, true);
 	await rig.unmount();
 });
 
@@ -918,5 +1251,46 @@ test("an unknown dismissed_reason falls back to the no-reply sentence", async ()
 	const text = rig.container.querySelector("[data-lo-ask-panel]").textContent;
 	assert.equal(text.includes("Dismissed — no reply was sent"), true);
 	assert.equal(text.includes("no longer needed"), false);
+	await rig.unmount();
+});
+
+/*
+ * THE ID SURVIVES THE STEP THE CHOOSER OPENS (agent review round 1, m1).
+ *
+ * The band that carries the card's foot is not drawn while the chooser is open - the
+ * chooser takes its place - so the id used to leave the card on the very press that
+ * begins a dismissal, and the spec's "the foot id shows in every state" was false for
+ * exactly the state where the user is about to quote it back at the agent. The foot is
+ * the card's own child now, shared by both states rather than owned by the band.
+ */
+test("the card's foot keeps the id visible while the chooser is open (agent review round 1, m1)", async () => {
+	const rig = await mount(
+		panelElement([openAsk("a-1")], { onDismiss: () => undefined }),
+	);
+	const footOf = () =>
+		rowOf(rig.container, "a-1").querySelector("[data-lo-ask-foot]");
+	assert.ok(footOf(), "the idle card draws its foot");
+
+	await pressDismiss(rowOf(rig.container, "a-1"));
+	const foot = footOf();
+	assert.ok(foot, "the chooser is a step in the card, not a different card");
+	/*
+	 * AND IT IS THE ONLY FOOT ON SCREEN (agent review round 2, m-b): the live band's own
+	 * copy must be gone while the chooser takes its place, or the card would show two ids.
+	 */
+	assert.equal(
+		rig.container.querySelectorAll("[data-lo-ask-foot]").length,
+		1,
+		"exactly one foot is drawn while the chooser is open",
+	);
+	assert.equal(
+		foot.textContent.includes("a-1"),
+		true,
+		"the id is still on screen while the reader picks a reason",
+	);
+	assert.ok(
+		foot.querySelector('button[aria-label="Copy ask id a-1"]'),
+		"and it is still the copyable one",
+	);
 	await rig.unmount();
 });
