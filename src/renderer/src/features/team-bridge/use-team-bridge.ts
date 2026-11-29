@@ -1703,6 +1703,10 @@ export function useRemoveTeamBridgeMember(): UseMutationResult<
 		Error,
 		CapturedBridgeMutation<TeamBridgeRemoveMemberVariables, MemberWriteTarget>
 	>({
+		// A refusal ends this confirmation. Retrying could turn a failed
+		// capability check into a DELETE, or resend a DELETE the server refused,
+		// without the user confirming the removal again.
+		retry: 0,
 		mutationFn: ({ input, target }) => {
 			target.assertCurrent();
 			return TeamBridgeApi.removeMember({

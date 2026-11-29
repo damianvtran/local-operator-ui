@@ -6,6 +6,7 @@ import { act } from "react";
 import { mount, ui, until } from "./fixtures/team-bridge-auth-owner-page.mjs";
 
 const REMOVE = "team_bridge.conversations.members.remove";
+const CHANGE_NOT_SAVED = /The member change was not saved/;
 const self = {
 	account_id: "acct_a",
 	kind: "human",
@@ -100,10 +101,7 @@ const baseWrite = {
 	expected_account_id: "acct_a",
 };
 
-test("H4 admin removes the confirmed endpoint only; the reply and refetch preserve siblings and counts", async (t) => {
-	// The caller is not the legacy owner. Only the new view/row authority permits it.
-	const row = room({ can_administer: false });
-	const { app, panel } = await open(t, row, 1);
+function applyRemoval(app, row) {
 	app.fixture.removeMember = (request) => {
 		const updated = {
 			...row,
@@ -114,6 +112,27 @@ test("H4 admin removes the confirmed endpoint only; the reply and refetch preser
 		app.fixture.lifecycle = [updated];
 		return updated;
 	};
+}
+
+function assertRefusedWithoutRosterChange(app, panel, row) {
+	assert.match(
+		panel.querySelector('[role="alert"]')?.textContent ?? "",
+		CHANGE_NOT_SAVED,
+	);
+	assert.deepEqual(app.fixture.lifecycle, [row]);
+	assert.ok(button(app.host, "View 5 members"));
+	for (const name of ["Alex", "River", "Nova", "Scout", "Dash"])
+		assert.ok(
+			panel.textContent.includes(name),
+			`${name} remains in the drawer`,
+		);
+}
+
+test("H4 admin removes the confirmed endpoint only; the reply and refetch preserve siblings and counts", async (t) => {
+	// The caller is not the legacy owner. Only the new view/row authority permits it.
+	const row = room({ can_administer: false });
+	const { app, panel } = await open(t, row, 1);
+	applyRemoval(app, row);
 	assert.equal(action(panel, "Scout"), undefined);
 	assert.match(panel.textContent, /Scout/);
 	await send(action(panel, "Nova"));
@@ -246,14 +265,67 @@ test("missing capability retains only legacy owner-to-human removal", async (t) 
 	assert.deepEqual(writes(app), [baseWrite]);
 });
 
-test("an endpoint capability revoked between render and the guarded write sends no DELETE", async (t) => {
-	const { app, panel } = await open(t, room(), 1);
+test("one confirmation cannot revive a failed capability check even if H4 returns on the next read", async (t) => {
+	const row = room();
+	const { app, panel } = await open(t, row, 1);
+	applyRemoval(app, row);
 	await send(action(panel, "Nova"));
-	app.fixture.memberRemovalVersion = undefined;
+
+	// mount() uses the shipped singleton. Only synthetic preload answers change:
+	// the first execution read omits H4, but any later read would advertise 1.
+	const request = window.api.desktop.request;
+	const versions = [];
+	window.api.desktop.request = async (input) => {
+		const response = await request(input);
+		if (input.op === "capabilities") {
+			const { team_bridge_endpoint_member_removal: version, ...withoutH4 } =
+				response.body.result.features;
+			if (!versions.length) {
+				response.body.result.features = withoutH4;
+				versions.push("omitted");
+			} else versions.push(version);
+		}
+		return response;
+	};
+	await send(confirm());
+	// Watch both terminal states so the broken path reports its DELETE, not a timeout.
+	await until(
+		() =>
+			!dialog() &&
+			(panel.querySelector('[role="alert"]') || !action(panel, "Nova")),
+		"removal confirmation settled",
+	);
+	t.diagnostic(
+		`execution capabilities: ${versions.join(" → ")}; DELETEs: ${writes(app).length}`,
+	);
+	assert.deepEqual(
+		writes(app),
+		[],
+		"the refused confirmation must not send a DELETE",
+	);
+	assert.deepEqual(versions, ["omitted"], "only one execution capability read");
+	assertRefusedWithoutRosterChange(app, panel, row);
+});
+
+test("one confirmation sends a refused endpoint DELETE only once", async (t) => {
+	const row = room();
+	const { app, panel } = await open(t, row, 1);
+	await send(action(panel, "Nova"));
+	const request = window.api.desktop.request;
+	const statuses = [];
+	window.api.desktop.request = async (input) => {
+		const response = await request(input);
+		if (input.op !== REMOVE) return response;
+		statuses.push(403);
+		return { status: 403, body: { detail: "fixture denied removal" } };
+	};
 	await send(confirm());
 	await until(
 		() => !dialog() && panel.querySelector('[role="alert"]'),
-		"refused action surfaced",
+		"HTTP refusal surfaced",
 	);
-	assert.deepEqual(writes(app), []);
+	t.diagnostic(`DELETE response statuses: ${statuses.join(", ")}`);
+	assert.deepEqual(writes(app), [{ ...baseWrite, endpoint_id: "bep_nova" }]);
+	assert.deepEqual(statuses, [403]);
+	assertRefusedWithoutRosterChange(app, panel, row);
 });
