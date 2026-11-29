@@ -243,7 +243,7 @@ export const SERVER_UPDATING_CAP_MS = 120_000;
 
 /** What one probe observed. */
 export type ProbeObservation =
-	| { kind: "identified" }
+	| { kind: "identified"; freshVersion?: string }
 	/**
 	 * The SAME process answered, wearing a new identity: it reloaded in place.
 	 *

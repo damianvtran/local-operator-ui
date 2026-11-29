@@ -740,7 +740,7 @@ export function classifyUnreachable(error: unknown): UnreachableCause {
 }
 
 export type IdentityProbe =
-	| { outcome: "identified"; identity: HealthIdentity }
+	| { outcome: "identified"; identity: HealthIdentity; freshSample?: true }
 	| { outcome: "unreachable"; cause: UnreachableCause; detail: string }
 	| { outcome: "not-a-daemon"; detail: string }
 	| { outcome: "identity-mismatch"; detail: string; identity: HealthIdentity };
@@ -773,9 +773,14 @@ export function readIdentity(payload: unknown): HealthIdentity | null {
 export async function probeIdentity(
 	address: string,
 	expectedInstanceId: string,
-	options: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
+	options: {
+		timeoutMs?: number;
+		fetchImpl?: typeof fetch;
+		checkFreshSample?: boolean;
+	} = {},
 ): Promise<IdentityProbe> {
 	const fetchImpl = options.fetchImpl ?? fetch;
+	const began = options.checkFreshSample ? Date.now() : undefined;
 	try {
 		const response = await fetchImpl(new URL(HEALTH_PATH, address), {
 			method: "GET",
@@ -811,6 +816,21 @@ export async function probeIdentity(
 				detail: `answered instance_id ${identity.instanceId} but the record names ${expectedInstanceId}`,
 				identity,
 			};
+		}
+		// Desktop main's fetch has no browser cache. Decline a shared cache's
+		// Age (even 0) or a missing/old HTTP Date, without changing the request.
+		// Core's Uvicorn refreshes its default Date once per second, so live
+		// answers can report the preceding UTC second. This is corroboration,
+		// not a per-response nonce; it does not widen the health verdict.
+		if (began !== undefined && !response.headers.has("age")) {
+			const header = response.headers.get("date");
+			const date = Date.parse(header ?? "");
+			if (
+				date >= (Math.floor(began / 1_000) - 1) * 1_000 &&
+				date <= Date.now() &&
+				new Date(date).toUTCString() === header
+			)
+				return { outcome: "identified", identity, freshSample: true };
 		}
 		return { outcome: "identified", identity };
 	} catch (error) {
