@@ -74,7 +74,11 @@ import {
 	sortFinder,
 	tileThumbHeight,
 } from "./finder-layout";
-import { finderOriginal, useFinderThumbnail } from "./finder-thumbnails";
+import {
+	finderImageForDisplay,
+	finderOriginal,
+	useFinderThumbnail,
+} from "./finder-thumbnails";
 
 const sortLabels = {
 	recent: () => t("ui.canvas.files.recent"),
@@ -360,7 +364,7 @@ export function FinderFilesView({
 		let live = true;
 		let url: string | undefined;
 		setLightboxSource(undefined);
-		void finderOriginal(selectedImage.row.document)
+		void finderImageForDisplay(selectedImage.row.document, "viewer")
 			.then(async (blob) => {
 				if (!live) return;
 				url = createBlobUrl(await blob.arrayBuffer(), blob.type);

@@ -14039,7 +14039,13 @@ export type ReadFileBytesFailure =
 	| "unreadable";
 
 export type ReadFileBytesResponse =
-	| { success: true; data: Uint8Array; sizeBytes: number }
+	| {
+			success: true;
+			data: Uint8Array;
+			sizeBytes: number;
+			/** Present only when an explicit preview request produced a derivative. */
+			previewMimeType?: "image/png";
+	  }
 	| {
 			success: false;
 			code: ReadFileBytesFailure;

@@ -67,6 +67,7 @@ import {
 import type { DesktopFeedState } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
 import { DESKTOP_STREAM_DETAIL } from "../shared/desktop-stream-notice";
+import type { HeifPreviewSize } from "../shared/heif-preview";
 import {
 	LINK_PREVIEW_ARTIFACT_CHANNEL,
 	LINK_PREVIEW_RESOLVE_CHANNEL,
@@ -668,6 +669,12 @@ const api = {
 	 */
 	readFileBytes: (filePath: string, maxBytes?: number) =>
 		ipcRenderer.invoke("read-file-bytes", filePath, maxBytes),
+	// Display bytes only; open, upload and save continue using the raw path.
+	readHeifPreview: (
+		filePath: string,
+		size: HeifPreviewSize,
+		maxBytes?: number,
+	) => ipcRenderer.invoke("read-file-bytes", filePath, maxBytes, size),
 	// No script or path input: main inspects only this window's existing PDF guest.
 	pdfViewerStatus: (blobUrl: string) =>
 		ipcRenderer.invoke("pdf-viewer-status", blobUrl),
