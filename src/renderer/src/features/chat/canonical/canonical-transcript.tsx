@@ -268,7 +268,6 @@ import {
 	OlderHistorySlotReserve,
 } from "./older-history-slot";
 import type { OpenFrameFacts } from "./open-frame";
-import { usePacedText } from "./paced-text";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
 import {
 	type ProviderErrorAction,
@@ -2142,20 +2141,18 @@ const AssistantRow = memo(function AssistantRow({
 		}));
 	}, [record.inlineUi, record.text, bodyContent.length]);
 	/*
-	 * PACED REVEAL (`paced-text.ts`, which owns the why). The streaming renderer is
-	 * handed a growing PREFIX of `bodyContent`, so a burst of text reaches the
-	 * screen as a short run of fading, word-aligned batches instead of one block.
-	 * Active only for the live, animating, whole-text row; everything else (a
-	 * joined/truncated stream, an inserts row, the settled row) gets `bodyContent`
-	 * itself, so the settle is the authoritative full text in the same commit.
+	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
+	 * renderer is handed `bodyContent` as received: every received character is in
+	 * the DOM in the commit the delta arrives in (the session store already
+	 * coalesces frames to one commit per animation frame), and the smoothness of
+	 * a burst comes from how that text FADES IN (`utils/streaming-ink.ts`:
+	 * staggered, opacity only), never from holding it back. A paced reveal used
+	 * to sit here (`paced-text.ts`, removed): it kept the screen ~140 ms behind
+	 * the received text for the whole life of a stream after its first burst,
+	 * measured by the replay bench (`streaming-replay-bench.stories.tsx`). The
+	 * operator's call is the reverse trade: latency and tracking the real token
+	 * rate win. `scripts/streaming-no-lag.test.mjs` pins it.
 	 */
-	const pacedBody = usePacedText(
-		bodyContent,
-		record.streaming && !inserts?.length && animateStream && !record.truncated,
-		// Only a genuine arrival paces the text it mounts with; a row mounted onto
-		// text the reader already has (revisited live session) paints it whole.
-		revealOnMount,
-	);
 	// A tool-only assistant message has nothing to say; its tool rows carry the
 	// turn. `buildRows` already drops it before a wrapper is minted — see
 	// `paintsSomething` for why the record still exists at all — and this guard
@@ -2289,7 +2286,7 @@ const AssistantRow = memo(function AssistantRow({
 				 */}
 				{record.streaming && !inserts?.length ? (
 					<StreamingMarkdown
-						content={pacedBody}
+						content={bodyContent}
 						// A joined stream or a receipt gap cannot certify that its text
 						// is a new suffix. It and the authoritative settle both paint now.
 						animateInk={animateStream && !record.truncated}

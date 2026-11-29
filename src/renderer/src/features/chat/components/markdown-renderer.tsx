@@ -1582,6 +1582,8 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 			? undefined
 			: inkFor(pendingClosed, blockStart, closedElements.length);
 	useLayoutEffect(() => {
+		// A commit shares one elapsed-time origin across Markdown blocks. It
+		// preserves their fade phase on reparent; it never schedules a start.
 		const now = performance.now();
 		for (const batch of newBatches) batch.paintedAt ??= now;
 		painted.current = {
@@ -1642,12 +1644,9 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 };
 
 /*
- * `memo`: with the paced reveal (`canonical/paced-text.ts`) the row re-renders on
- * every record delta but hands this component the SAME `content` string between
- * reveal ticks. Without a bail-out each of those renders re-ran the block scan
- * and rebuilt the element list for nothing; with it the subtree is skipped
- * (shallow props: `content` is a string, `styleProps` a module constant and
- * `className` a string).
+ * `memo` skips the block scan and element list when the row re-renders for
+ * unrelated record fields. Every actual text delta still reaches this renderer
+ * immediately.
  */
 export const StreamingMarkdown = memo(StreamingMarkdownImpl);
 StreamingMarkdown.displayName = "StreamingMarkdown";
