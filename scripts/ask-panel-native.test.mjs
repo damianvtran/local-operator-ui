@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -17,6 +18,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
@@ -456,6 +458,8 @@ const candidateEntry = await build({
 		contents: `
 			import "./scripts/fixtures/ask-panel-native-candidate/entry";
 			export { openInertAskPanel } from "./src/main/ask-panel-native";
+			// Return an array from the candidate's realm for its strict preload check.
+			export const emptyPreloads = () => [];
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -515,7 +519,10 @@ function candidateLaunch(t, options = {}) {
 	const calls = [];
 	const paths = { userData: home, sessionData: home };
 	const effective = options.effective ?? ["use-mock-keychain"];
+	const { promise: finished, resolve: finish } = Promise.withResolvers();
 	const app = Object.assign(new EventEmitter(), {
+		exit: (code) => finish(code),
+		quit: () => finish(0),
 		isPackaged: false,
 		isReady: () => options.ready === true,
 		hasSingleInstanceLock: () => options.locked === true,
@@ -545,7 +552,9 @@ function candidateLaunch(t, options = {}) {
 			},
 			module,
 			require: createRequire(import.meta.url),
+			__dirname: join(root, "main"),
 			launchProcess: {
+				versions: { electron: "double" },
 				platform: "darwin",
 				argv,
 				env,
@@ -563,7 +572,7 @@ function candidateLaunch(t, options = {}) {
 		});
 		return module.exports;
 	}
-	return { start, calls, logs, profile, app };
+	return { start, calls, logs, profile, root, app, finished };
 }
 
 const posixOnly = { skip: process.platform === "win32" };
@@ -594,6 +603,93 @@ test(
 		assert.equal(await panel.observation, null);
 	},
 );
+
+// Drive the compiled fixture's registered callbacks, not a standalone log
+// formatter: the same exception class must distinguish different invariants.
+for (const [stage, errorClass] of [
+	["owner-window", "ERR_ASSERTION"],
+	["effective-profile", "ERR_ASSERTION"],
+	["renderer-bootstrap", "ERR_ASSERTION"],
+	["child-mount", "ERR_ASSERTION"],
+	["child-frame", "ERR_ASSERTION"],
+	["child-capture", "ERR_ASSERTION"],
+	["capture-write", "fixture_error"],
+	["negative-nav", "ERR_ASSERTION"],
+	["receipt-write", "fixture_error"],
+	["success", null],
+]) {
+	test(`candidate inspection: ${stage}`, posixOnly, async (t) => {
+		const { start, root, app, logs, finished } = candidateLaunch(t);
+		const { emptyPreloads } = start();
+		const { owner } = fixture();
+		owner.isVisible = () => stage === "owner-window";
+		owner.isFocusable = () => false;
+		owner.isDestroyed = () => stage === "child-mount";
+		const renderer =
+			stage === "renderer-bootstrap" ? "wrong.html" : "index.html";
+		owner.webContents.mainFrame.url = pathToFileURL(
+			join(root, "renderer", renderer),
+		).href;
+		if (stage === "effective-profile") app.getPath = () => root;
+		const png = join(root, "ask-panel-child.png");
+		const receipt = join(root, "ask-panel-native-receipt.json");
+		if (stage === "capture-write") writeFileSync(png, "existing");
+		owner.contentView.addChildView = function addChildView(view) {
+			this.children.push(view);
+			const contents = view.webContents;
+			contents.session.getPreloadScripts = emptyPreloads;
+			if (stage === "child-frame") {
+				const setVisible = view.setVisible.bind(view);
+				view.setVisible = (visible) => {
+					setVisible(visible);
+					// The broker already pinned the frame before showing the child.
+					if (visible) contents.mainFrame.frameToken = "replaced-frame";
+				};
+			}
+			contents.capturePage = async () => ({
+				isEmpty: () => stage === "child-capture",
+				toPNG: () => Buffer.from("fake PNG"),
+				getSize() {
+					if (stage === "receipt-write") {
+						throw Object.assign(new Error("synthetic private payload"), {
+							code: "synthetic private code",
+						});
+					}
+					return { width: 800, height: 600 };
+				},
+			});
+			if (stage === "receipt-write" || stage === "success") {
+				const load = contents.loadURL.bind(contents);
+				contents.loadURL = async (url) => {
+					await load(url);
+					// Model transport refusal after the real broker sees the event.
+					if (url.startsWith(ASK_PANEL_NAVIGATION_SUBMIT))
+						throw new Error("fixture refusal");
+				};
+			}
+		};
+		app.emit("browser-window-created", {}, owner);
+		owner.webContents.emit("did-finish-load");
+		assert.equal(await finished, errorClass ? 1 : 0);
+		assert.deepEqual(
+			logs,
+			errorClass
+				? [`[ask-panel-candidate] failed: ${stage} ${errorClass}`]
+				: [],
+		);
+		if (errorClass) {
+			assert.equal(existsSync(receipt), false);
+			if (stage === "capture-write")
+				assert.equal(readFileSync(png, "utf8"), "existing");
+		} else {
+			assert.equal(readFileSync(png, "utf8"), "fake PNG");
+			const result = JSON.parse(readFileSync(receipt, "utf8"));
+			assert.equal(result.programmaticLoad, "refused");
+			assert.equal(result.canonicalAskReads, 1);
+			assert.equal(result.humanSubmit, "not exercised");
+		}
+	});
+}
 
 for (const [label, options] of [
 	[

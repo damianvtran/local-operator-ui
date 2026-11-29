@@ -107,13 +107,34 @@ function preflight(): string {
 	}
 }
 
-async function inspect(owner: BrowserWindow, root: string): Promise<void> {
+type InspectStage =
+	| "owner-window"
+	| "effective-profile"
+	| "renderer-bootstrap"
+	| "child-mount"
+	| "child-frame"
+	| "child-session"
+	| "child-document"
+	| "child-capture"
+	| "capture-write"
+	| "negative-nav"
+	| "receipt-write"
+	| "child-close";
+
+async function inspect(
+	owner: BrowserWindow,
+	root: string,
+	diagnostic: { stage: InspectStage },
+): Promise<void> {
 	assert(!owner.isVisible() && !owner.isFocusable(), "app must stay headless");
+	diagnostic.stage = "effective-profile";
 	assertEffectiveProfile(join(root, "profile"));
+	diagnostic.stage = "renderer-bootstrap";
 	assert.equal(
 		fileURLToPath(owner.webContents.mainFrame.url),
 		join(__dirname, "../renderer/index.html"),
 	);
+	diagnostic.stage = "child-mount";
 	const address = { sessionId: "synthetic-session", askId: "synthetic-ask" };
 	const now = Date.now();
 	const ask = {
@@ -153,16 +174,19 @@ async function inspect(owner: BrowserWindow, root: string): Promise<void> {
 	try {
 		// This is main's already attached child, not a driver target or an
 		// independent browser. The same document identity must also back the PNG.
+		diagnostic.stage = "child-frame";
 		const view = owner.contentView.children.at(-1);
 		assert(view instanceof WebContentsView);
 		const contents = view.webContents;
 		assert.equal(contents.id, panel.document.contentsId);
 		assert.equal(contents.mainFrame.frameToken, panel.document.frameToken);
+		diagnostic.stage = "child-session";
 		assert(
 			contents.session !== session.defaultSession &&
 				!contents.session.isPersistent(),
 		);
 		assert.deepEqual(contents.session.getPreloadScripts(), []);
+		diagnostic.stage = "child-document";
 		const url = contents.mainFrame.url;
 		assert(url.startsWith("data:text/html;charset=utf-8;base64,"));
 		const html = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
@@ -170,14 +194,17 @@ async function inspect(owner: BrowserWindow, root: string): Promise<void> {
 			createHash("sha256").update(html).digest("hex"),
 			panel.document.sha256,
 		);
+		diagnostic.stage = "child-capture";
 		const image = await panel.capture();
 		assert(image, "capture must come from the still-bound child");
+		diagnostic.stage = "capture-write";
 		writeFileSync(join(root, "ask-panel-child.png"), image.toPNG(), {
 			flag: "wx",
 		});
 
 		// A main load is a negative control, not a synthetic click. Give it the
 		// correct nonce and choice so a wrong payload cannot explain refusal.
+		diagnostic.stage = "negative-nav";
 		const nonce = html.toString("utf8").match(NONCE_INPUT)?.[1];
 		assert(nonce, "the loaded document must contain the fixture nonce");
 		const query = new URLSearchParams({ nonce, choice: "0" });
@@ -200,6 +227,7 @@ async function inspect(owner: BrowserWindow, root: string): Promise<void> {
 			!owner.contentView.children.includes(view),
 			"refusal revokes the child",
 		);
+		diagnostic.stage = "receipt-write";
 		const receipt = JSON.stringify(
 			{
 				electron: process.versions.electron,
@@ -217,21 +245,30 @@ async function inspect(owner: BrowserWindow, root: string): Promise<void> {
 			flag: "wx",
 		});
 	} finally {
+		// Successful cleanup must not replace the stage of a pending failure.
+		const inspectedStage = diagnostic.stage;
+		diagnostic.stage = "child-close";
 		panel.close();
+		diagnostic.stage = inspectedStage;
 	}
 }
 
 const root = preflight();
 app.once("browser-window-created", (_event, owner) => {
 	owner.webContents.once("did-finish-load", () => {
-		void inspect(owner, root).then(
+		const diagnostic: { stage: InspectStage } = { stage: "owner-window" };
+		void inspect(owner, root, diagnostic).then(
 			() => app.quit(),
 			(error: unknown) => {
-				// Only assertions' own purpose strings would be useful here; never
-				// print a thrown loadURL error (it can contain the document or nonce).
-				const message =
-					error instanceof assert.AssertionError ? error.code : "fixture_error";
-				console.error(`[ask-panel-candidate] failed: ${message}`);
+				// Keep the log safe for evidence: even AssertionError can carry
+				// document, nonce or profile values. Emit literals, never error fields.
+				const errorClass =
+					error instanceof assert.AssertionError
+						? "ERR_ASSERTION"
+						: "fixture_error";
+				console.error(
+					`[ask-panel-candidate] failed: ${diagnostic.stage} ${errorClass}`,
+				);
 				app.exit(1);
 			},
 		);
