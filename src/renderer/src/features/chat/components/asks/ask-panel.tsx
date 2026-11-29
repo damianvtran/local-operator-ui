@@ -1489,6 +1489,35 @@ const AskRow = ({
 	 */
 	const confirmChangeWithheld = confirmOffered && askConfirmChangeWithheld(ask);
 	const confirmChangeOffered = confirmOffered && !confirmChangeWithheld;
+	const changeActionsRef = useRef<HTMLDivElement>(null);
+	const confirmChangeRef = useRef<HTMLButtonElement | null>(null);
+	const lostChangeFocus = useRef(false);
+	const bindConfirmChange = useCallback((node: HTMLButtonElement | null) => {
+		// React detaches the ref before removing the button. Read focus then: it
+		// can change after render, and in a layout effect the old node is gone.
+		const previous = confirmChangeRef.current;
+		lostChangeFocus.current =
+			node === null &&
+			previous !== null &&
+			previous.ownerDocument.activeElement === previous;
+		confirmChangeRef.current = node;
+	}, []);
+	useLayoutEffect(() => {
+		// Consume only this commit's loss; a later placement change must not
+		// take focus back from an unrelated press or from the More actions menu.
+		const restore = lostChangeFocus.current;
+		lostChangeFocus.current = false;
+		const actions = changeActionsRef.current;
+		if (!restore || !remoteApproval || actions === null) return;
+		const { activeElement, body } = actions.ownerDocument;
+		if (activeElement !== null && activeElement !== body) return;
+		// Update is first when enabled, then Cancel. A busy form keeps a
+		// programmatic landing point without putting a disabled action in Tab's way.
+		const target =
+			actions.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+			actions;
+		target.focus({ preventScroll: true });
+	});
 	const confirmChange = () => {
 		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
@@ -2228,7 +2257,11 @@ const AskRow = ({
 									{t("ui.chat.ask_attest.action.remote_hint")}
 								</p>
 							) : null}
-							<div className="flex items-center gap-2">
+							<div
+								ref={changeActionsRef}
+								tabIndex={-1}
+								className="flex items-center gap-2"
+							>
 								<button
 									type="button"
 									disabled={busy || !changeReady}
@@ -2251,6 +2284,7 @@ const AskRow = ({
 								</button>
 								{confirmChangeOffered ? (
 									<button
+										ref={bindConfirmChange}
 										type="button"
 										disabled={busy || !changeReady}
 										onClick={confirmChange}

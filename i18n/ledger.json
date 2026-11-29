@@ -134536,8 +134536,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "575d8c7c7c753f72d0bfcd6eaec4a464d426f7b294921ed070a023aedbeb8ab9",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "8093282a7af54e5eb3ddae5fa74b4cb4b0ce2c4f58ca5061598ffaef48802300",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134550,16 +134550,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -134609,14 +134610,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "575d8c7c7c753f72d0bfcd6eaec4a464d426f7b294921ed070a023aedbeb8ab9",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "b63d509516f2eeff43cbef385fa9b525a1b50cf12c651f800273e263d9dc57e1",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "ba9e5a2685b9eb176809075c852e7238b51d1a87d1d6d023e0a6e36ca8195c44",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134629,16 +134653,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -134688,14 +134713,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "b63d509516f2eeff43cbef385fa9b525a1b50cf12c651f800273e263d9dc57e1",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "54ce11e865647295aa8ba01936f2856eaa300361296188f2e647f09f65f5a74a",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "0f4a7dfe9a62bf072b4028ca3348e94b90f413c5dc38d74d4c86ffaebedc30da",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134708,16 +134756,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -134767,14 +134816,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "54ce11e865647295aa8ba01936f2856eaa300361296188f2e647f09f65f5a74a",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "de1b8c81256f228e150e7364612a7f24b9a337d2bf2f4a04fd7cfbda98a534ed",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "3ee883e66755067f9b9c078cb5ba6db940fdbf1bed794a137afdd2aa2ccb44e7",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134787,16 +134859,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -134846,14 +134919,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "de1b8c81256f228e150e7364612a7f24b9a337d2bf2f4a04fd7cfbda98a534ed",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "0424c163b03f43a811dc4025c8664491d70dde7fd24e80b5b253ef82fad46ccf",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "4d07b910576d3af99ce8f590174fac9a2e0104fcb66bd1bcaafd5fc5e01a53dd",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134866,16 +134962,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -134925,14 +135022,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "0424c163b03f43a811dc4025c8664491d70dde7fd24e80b5b253ef82fad46ccf",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "409c45a621f3314815cf4da128b60957d350f329caf2025bb0b2133dca25f06d",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "ce3312261b08eda4e95774a058cb4fa8697383b8cf8905192565d26de618c3d7",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -134945,16 +135065,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -135004,14 +135125,37 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "409c45a621f3314815cf4da128b60957d350f329caf2025bb0b2133dca25f06d",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
-			"target_sha256": "fe4d3017d8ffceac02aa71e64ffe251a1ab208aa25601fe29cd124129a52f5fe",
+			"source_sha256": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+			"target_sha256": "33936a7bb3247586e469f59eb5b015cb38aa0e975506dafed1214e453fd78775",
 			"translator": {
 				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
@@ -135024,16 +135168,17 @@
 					"model": "openai/gpt-6.2-sol",
 					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "9666facd810f",
+					"instance": "aff7b1c00a32",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9666facd810f.json",
-					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
-					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
+					"receipt": "i18n/receipts/aff7b1c00a32.json",
+					"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
+					"scope": "Remote reply disclosure wording and English translator context only",
+					"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
 				}
 			],
 			"status": "audited",
@@ -135080,6 +135225,29 @@
 							"receipt": "i18n/receipts/a0ea1b795f77-askattest-zh-cn.json",
 							"receipt_sha256": "738ffb2bf4c3f251de47b5d05972789afe961ef3adf1457ce1a326514ad57b2e",
 							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+					"target_sha256": "fe4d3017d8ffceac02aa71e64ffe251a1ab208aa25601fe29cd124129a52f5fe",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-29",
+							"result": "clean",
+							"instance": "9666facd810f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9666facd810f.json",
+							"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+							"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 						}
 					],
 					"status": "audited"

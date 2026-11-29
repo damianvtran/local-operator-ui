@@ -28,7 +28,7 @@
 		"tone": "plain 'you' voice; one sentence; no word 'operator'"
 	},
 	"ui.chat.ask_attest.action.remote_hint": {
-		"note": "Separate delivery of the reply from approval. Keep 'from this device' attached to sending the reply; it does not describe where the files are. Do not imply a reply can never grant approval on any device.",
+		"note": "Describe the option to send an ordinary reply, not a guarantee that it will reach the agent. Keep 'from this device' attached to sending the reply; it does not describe where the files are. Do not imply a reply can never grant approval on any device.",
 		"placeholders": {},
 		"role": "Inline disclosure before Send answer or Update answer for a conversation known to be on another device.",
 		"tone": "Plain second person; one sentence; no warning jargon or word 'operator'."

@@ -3,7 +3,7 @@
 	"ui.chat.ask_attest.action.confirm_change": "Confirmar cambio…",
 	"ui.chat.ask_attest.action.confirming": "Confirmando…",
 	"ui.chat.ask_attest.action.hint": "Solo una respuesta confirmada cuenta como tu aprobación para eliminar o mover archivos.",
-	"ui.chat.ask_attest.action.remote_hint": "Tu respuesta le llegará al agente, pero una respuesta enviada desde este dispositivo no contará como tu aprobación para eliminar o mover archivos.",
+	"ui.chat.ask_attest.action.remote_hint": "Puedes enviar una respuesta al agente desde este dispositivo, pero no contará como tu aprobación para eliminar o mover archivos.",
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": "Tu respuesta se envió sin confirmar, así que cambiarla no hará que cuente como tu aprobación. Pide al agente que vuelva a preguntar y usa “Confirmar y enviar”.",
 	"ui.chat.ask_attest.refusal.busy": "El agente estaba ocupado y no recibió tu respuesta. Vuelve a confirmar en un momento.",
 	"ui.chat.ask_attest.refusal.changed": "Esta pregunta cambió o se cerró mientras confirmabas. Revísala y vuelve a intentarlo.",
