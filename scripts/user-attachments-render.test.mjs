@@ -314,6 +314,7 @@ async function mount(element) {
 	await act(async () => root.render(element));
 	return {
 		container,
+		rerender: (next) => act(async () => root.render(next)),
 		unmount: async () => {
 			await act(async () => root.unmount());
 			mountedRoots.delete(owned);
@@ -1679,15 +1680,84 @@ test("Sent HEIF previews read only an allowed existing local origin", async (t) 
 		button.querySelector("img").dispatchEvent(new Event("load")),
 	);
 	assert.equal(button.hidden, false);
+	assert.ok(button.querySelector("img").classList.contains("outline-hairline"));
 	await act(async () =>
 		button.querySelector("img").dispatchEvent(new Event("error")),
 	);
 	assert.equal(
-		button.hidden,
-		true,
-		"the glyph and original-file menu survive a failed decode",
+		container.querySelector("[data-sent-heif-thumbnail]"),
+		null,
+		"a failed decode settles to the ordinary glyph, without the image slot",
 	);
 	assert.ok(container.querySelector('[aria-haspopup="menu"]'));
+	await unmount();
+
+	window.api.readHeifPreview = async () => ({
+		success: false,
+		code: "too-large",
+	});
+	const failedRead = await mount(photo({}));
+	assert.equal(
+		failedRead.container.querySelector("[data-sent-heif-thumbnail]"),
+		null,
+	);
+	assert.ok(failedRead.container.querySelector('[aria-haspopup="menu"]'));
+	await failedRead.unmount();
+});
+
+test("Sent HEIF previews wait for the current path and placement probe", async (t) => {
+	const { probeFiles, readFileBytes, readHeifPreview } = window.api;
+	Object.assign(window.api, {
+		probeFiles: ([path]) => new Promise((resolve) => probes.set(path, resolve)),
+		readFileBytes: async () => assert.fail("no raw read may bypass the probe"),
+		readHeifPreview: async (path) => {
+			reads.push(path);
+			return { success: false, code: "unreadable" };
+		},
+	});
+	t.after(() =>
+		Object.assign(window.api, { probeFiles, readFileBytes, readHeifPreview }),
+	);
+	const probes = new Map();
+	const reads = [];
+	const a = "/Users/x/A.HEIC";
+	const b = "/Users/x/B.HEIC";
+	// The transcript reuses its key and document ID when the path is corrected.
+	const photo = (path, remote = false) =>
+		h(api.SentFileCard, {
+			document: {
+				id: "same-row",
+				filename: "Photo.HEIC",
+				path,
+				mimeType: "image/heic",
+				bytes: 2048,
+			},
+			remote,
+		});
+	const answer = (path, exists) =>
+		act(async () => {
+			const resolve = probes.get(path);
+			assert.ok(resolve, `probe issued for ${path}`);
+			probes.delete(path);
+			resolve([{ path, exists }]);
+		});
+	const { rerender, unmount } = await mount(photo(a));
+	assert.deepEqual(reads, []);
+	await answer(a, true);
+	assert.deepEqual(reads, [a]);
+	await rerender(photo(b));
+	assert.deepEqual(reads, [a], "A's positive answer does not authorize B");
+	await answer(b, false);
+	assert.deepEqual(reads, [a], "a missing B never reaches either byte bridge");
+	await rerender(photo(a));
+	const stale = probes.get(a);
+	assert.ok(stale);
+	await rerender(photo(a, true));
+	await act(async () => stale([{ path: a, exists: true }]));
+	await rerender(photo(a));
+	assert.deepEqual(reads, [a], "a result from the prior placement is stale");
+	await answer(a, true);
+	assert.deepEqual(reads, [a, a]);
 	await unmount();
 });
 

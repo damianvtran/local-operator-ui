@@ -108,29 +108,31 @@ const PathCopyControl: FC<{
  * (`ProbedFile.error` states the discrimination).
  */
 function useFileExistence(path: string | null, probe: boolean): boolean | null {
-	const [exists, setExists] = useState<boolean | null>(null);
+	// A transcript row can keep its React key when the path or placement changes.
+	// Give each eligible probe its own identity: effect cleanup alone is too late
+	// to stop the new path's thumbnail from mounting on the old positive result.
+	const request = useMemo(
+		() => (probe && path ? { path } : null),
+		[probe, path],
+	);
+	const [result, setResult] = useState<{
+		request: NonNullable<typeof request>;
+		exists: boolean;
+	} | null>(null);
 	useEffect(() => {
-		if (!probe || !path) {
-			setExists(null);
-			return;
-		}
 		const bridge = window.api?.probeFiles;
-		if (!bridge) return;
+		if (!request || !bridge) return;
 		let cancelled = false;
-		void bridge([path]).then((rows) => {
-			if (cancelled) return;
+		void bridge([request.path]).then((rows) => {
 			const row = rows[0];
-			if (!row || row.error) {
-				setExists(null);
-				return;
-			}
-			setExists(row.exists);
+			if (!cancelled && row && !row.error)
+				setResult({ request, exists: row.exists });
 		});
 		return () => {
 			cancelled = true;
 		};
-	}, [path, probe]);
-	return exists;
+	}, [request]);
+	return result?.request === request ? result.exists : null;
 }
 
 /** Mounted only after the existing local-path and refusal gates both pass. */
@@ -150,9 +152,17 @@ function SentHeifThumbnail({
 		heifPreview: "thumbnail",
 	});
 	const { press } = useFileTargets(path, undefined, pane);
-	const [decoded, setDecoded] = useState<string | null>(null);
+	const [decoded, setDecoded] = useState<{
+		url: string;
+		success: boolean;
+	} | null>(null);
 	const url = state.status === "ready" ? state.url : null;
-	const ready = url !== null && url === decoded;
+	const currentDecode = decoded?.url === url ? decoded : null;
+	// Reserve the thumbnail only while it might still paint. A failed byte
+	// request or browser decode is an ordinary file row, not an empty image.
+	if (state.status === "unavailable" || currentDecode?.success === false)
+		return glyph;
+	const ready = currentDecode?.success === true;
 	return (
 		<span
 			className="relative flex h-11 w-16 shrink-0 items-start"
@@ -170,9 +180,9 @@ function SentHeifThumbnail({
 					<img
 						src={url}
 						alt=""
-						onLoad={() => setDecoded(url)}
-						onError={() => setDecoded(null)}
-						className="size-full rounded-sm bg-sunken object-contain"
+						onLoad={() => setDecoded({ url, success: true })}
+						onError={() => setDecoded({ url, success: false })}
+						className="size-full rounded-sm bg-sunken object-contain outline-1 -outline-offset-1 outline-hairline"
 					/>
 				</button>
 			)}

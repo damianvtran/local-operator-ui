@@ -161,7 +161,11 @@ import {
 	probeFiles,
 	resolveUserPath as resolveUserPathWith,
 } from "./directory-listing";
-import { readHeifPreview } from "./heif-preview";
+import {
+	readHeifPreview,
+	stopHeifPreviews,
+	stopHeifPreviewsNow,
+} from "./heif-preview";
 import { type MiniViewRegistrar, createRegistrar } from "./hotkey-registration";
 import { runLaunchProbeIfRequested } from "./launch-probe";
 import { isProcessAlive, startLauncherWatch } from "./launcher-watch";
@@ -6807,7 +6811,11 @@ app.on("will-quit", (event) => {
 	 * helper is idempotent, `./relaunch-pending` owns why).
 	 */
 	scheduleReopenAtQuitTerminal();
-	if (backendService.isOwnedCleanupComplete()) {
+	// Wait for the exact sips children to close before unlinking their snapshots.
+	// Share the existing bounded quit hold rather than adding a second terminal.
+	const previewCleanup = stopHeifPreviews();
+	const backendClean = backendService.isOwnedCleanupComplete();
+	if (backendClean && !previewCleanup) {
 		if (headlessFirstRunSetup.failed()) {
 			event.preventDefault();
 			app.exit(1);
@@ -6829,8 +6837,10 @@ app.on("will-quit", (event) => {
 	// It must not be a reason for the process to stay alive by itself: the cleanup
 	// it is watching is what holds the loop.
 	failsafe.unref();
-	void backendService
-		.stop(false)
+	void Promise.all([
+		backendClean ? undefined : backendService.stop(false),
+		previewCleanup,
+	])
 		.then(() => {
 			clearTimeout(failsafe);
 			/*
@@ -7098,6 +7108,17 @@ app.on("before-quit", async (event) => {
 
 // The exit event is synchronous: only the current captured handle is eligible.
 process.on("exit", () => {
+	// app.exit/fatal paths bypass will-quit; do not leave the private originals
+	// for a JS timer or promise that will no longer get a turn.
+	try {
+		stopHeifPreviewsNow();
+	} catch (error) {
+		logger.error(
+			"HEIF preview emergency cleanup failed",
+			LogFileType.BACKEND,
+			error,
+		);
+	}
 	/*
 	 * The voice rig too: an exit that never reached `will-quit` (app.exit, a
 	 * fatal path) must not leave the ~5 GB s2s group behind. `stopNow` is
