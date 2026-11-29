@@ -119,7 +119,12 @@ type Chunk = { at: number; end: number };
  * flushing a buffer), and a few zero-gap runs where several deltas land in one
  * task. Mean ~600 chars/s, i.e. a fast model. `speed` > 1 compresses time.
  */
-function schedule(text: string, random: () => number, speed: number) {
+function schedule(
+	text: string,
+	random: () => number,
+	speed: number,
+	steady = false,
+) {
 	const chunks: Chunk[] = [];
 	let at = 0;
 	let end = 0;
@@ -127,7 +132,9 @@ function schedule(text: string, random: () => number, speed: number) {
 		const roll = random();
 		let size: number;
 		let gap: number;
-		if (roll < 0.08) {
+		// `steady`: the same stream without the proxy-flush bursts (all other
+		// rolls unchanged, so the text and the small-delta timeline are the same).
+		if (roll < 0.08 && !steady) {
 			size = 150 + Math.floor(random() * 200);
 			gap = 150 + random() * 100;
 		} else if (roll < 0.2) {
@@ -188,6 +195,48 @@ const pct = (values: number[], p: number) => {
 	return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
+
+const isAlnum = (code: number) =>
+	(code >= 48 && code <= 57) ||
+	(code >= 65 && code <= 90) ||
+	(code >= 97 && code <= 122);
+
+/** Alphanumeric characters in rendered DOM text (see `visibleAt`). */
+const countAlnum = (value: string) => {
+	let n = 0;
+	for (let i = 0; i < value.length; i++) if (isAlnum(value.charCodeAt(i))) n++;
+	return n;
+};
+
+/**
+ * `out[n]` = alphanumeric characters VISIBLE once the first `n` source
+ * characters have been rendered. Markdown syntax is never alphanumeric, so the
+ * count survives parsing; the only visible-vs-source difference in this stream
+ * is a code fence's info string (` ```ts `), which is not rendered and so is not
+ * counted. This is how the lag probe asks "is chunk k on screen yet" without
+ * mapping source offsets through the Markdown parser.
+ */
+function visibleAlnumByOffset(text: string) {
+	const out = new Uint32Array(text.length + 1);
+	let count = 0;
+	let lineStart = 0;
+	let inInfo = false;
+	let fenced = false;
+	for (let i = 0; i < text.length; i++) {
+		const code = text.charCodeAt(i);
+		if (i === lineStart && text.startsWith("```", i)) {
+			inInfo = !fenced;
+			fenced = !fenced;
+		}
+		if (code === 10) {
+			lineStart = i + 1;
+			inInfo = false;
+		}
+		if (!inInfo && isAlnum(code)) count++;
+		out[i + 1] = count;
+	}
+	return out;
+}
 
 /**
  * Cumulative time spent INSIDE geometry/style reads (getBoundingClientRect,
@@ -264,12 +313,16 @@ function installReadTimer() {
 	};
 }
 
-type Mode = "realtime" | "fade" | "breakdown";
+type Mode = "realtime" | "fade" | "breakdown" | "still";
 
 function Bench({ mode: initial }: { mode: Mode }) {
 	const params = new URLSearchParams(window.location.search);
-	const mode = (params.get("mode") as Mode | null) ?? initial;
-	const speed = Number(params.get("speed") ?? 1);
+	const defaults = {
+		mode: (params.get("mode") as Mode | null) ?? initial,
+		speed: Number(params.get("speed") ?? 1),
+		busy: Number(params.get("busy") ?? 0),
+		steady: params.get("steady") === "1",
+	};
 	const analytics = usePostHog();
 	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
 	const regionRef = useRef<HTMLDivElement>(null);
@@ -278,10 +331,12 @@ function Bench({ mode: initial }: { mode: Mode }) {
 	const [done, setDone] = useState(false);
 	const commits = useRef<{ t: number; ms: number }[]>([]);
 
-	const run = async () => {
+	const reportRef = useRef<HTMLPreElement>(null);
+	const run = async (config: Partial<typeof defaults> = {}) => {
+		const { mode, speed, busy, steady } = { ...defaults, ...config };
 		const random = rng(Number(params.get("seed") ?? 20261127));
 		const text = buildDocument(random, 11_500);
-		const chunks = schedule(text, random, speed);
+		const chunks = schedule(text, random, speed, steady);
 		const prompt: TranscriptRecord = {
 			...base("bench-prompt"),
 			kind: "user",
@@ -307,9 +362,19 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		const frames: number[] = [];
 		let lastFrame = 0;
 		let alive = true;
+		// A slow-CPU SUBSTITUTE, not a throttle: the harness browser cannot apply
+		// CDP CPU throttling, so `?busy=25` spins the main thread for 25 ms inside
+		// every animation frame, which is what a CPU-bound frame looks like to the
+		// work queued behind it (commits slip, frames stretch, timers are late).
 		const tick = (t: number) => {
 			if (lastFrame) frames.push(t - lastFrame);
 			lastFrame = t;
+			if (busy > 0) {
+				const until = performance.now() + busy;
+				while (performance.now() < until) {
+					/* spin */
+				}
+			}
 			if (alive) requestAnimationFrame(tick);
 		};
 		requestAnimationFrame(tick);
@@ -348,7 +413,55 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		let firstDeliveredAt = 0;
 		const fade = new Map<Element, number[]>();
 		const fadeDone: number[][] = [];
+		const seen = new WeakSet<Element>();
+		let seenCount = 0;
+		// ---- display lag: receipt -> on screen --------------------------------
+		// `visibleAt(i)`: the first animation frame whose DOM already holds every
+		// alphanumeric character of chunk i (the probe runs at the START of a
+		// frame, before paint, so that DOM is what that frame paints). Lag is that
+		// frame's timestamp minus the `deliver()` call, so a text that is handed to
+		// React and painted in the very next frame reads one display interval at
+		// most; anything beyond is time WE hold the text (pacing, deferral).
+		// `lagFrames` counts probe frames instead of ms so it is refresh-rate
+		// independent: 1 = on screen in the next frame.
+		const expected = visibleAlnumByOffset(text);
+		const deliveredAt: number[] = [];
+		const deliveredFrame: number[] = [];
+		const visibleFrameAt: number[] = [];
+		const lagMs: number[] = [];
+		const lagFrames: number[] = [];
+		const stepChars: number[] = [];
+		let frameNo = 0;
+		let nextPending = 0;
+		let lastDom = 0;
+		let domNow = 0;
+		const domAtMiss: Record<number, number> = {};
 		const probe = (now: number) => {
+			frameNo += 1;
+			domNow = countAlnum(liveText());
+			// The last delta settles the row and `data-lo-streaming` goes with
+			// it, so the live element can no longer be read. The settle paints the
+			// whole text in that commit (an invariant the unit tests own), so the
+			// frame after the last delivery sees everything.
+			if (
+				domNow === 0 &&
+				deliveredAt.length === chunks.length &&
+				region?.querySelector("[data-lo-streaming]") === null
+			)
+				domNow = expected[text.length];
+			if (domNow > lastDom) stepChars.push(domNow - lastDom);
+			lastDom = domNow;
+			if (domNow > 0 && nextPending < deliveredAt.length)
+				domAtMiss[nextPending] = domNow;
+			while (
+				nextPending < deliveredAt.length &&
+				domNow >= expected[chunks[nextPending].end]
+			) {
+				lagMs.push(now - deliveredAt[nextPending]);
+				lagFrames.push(frameNo - deliveredFrame[nextPending]);
+				visibleFrameAt[nextPending] = now;
+				nextPending += 1;
+			}
 			if (firstDeliveredAt && !firstTextAt && liveText().trim() !== "")
 				firstTextAt = now;
 			if (lastDeliveredAt && !finalVisibleAt) {
@@ -356,8 +469,13 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				if (full.replace(/\s+/g, " ").includes(tail)) finalVisibleAt = now;
 			}
 			if (mode === "fade" && region) {
+				// A stride, not "the first 60": a staggered burst makes dozens of
+				// spans at once and the first 60 would all be the first burst.
 				for (const span of region.querySelectorAll(".lo-stream-ink")) {
-					if (!fade.has(span) && fade.size + fadeDone.length < 60)
+					if (seen.has(span)) continue;
+					seen.add(span);
+					seenCount += 1;
+					if (seenCount % 5 === 0 && fade.size + fadeDone.length < 150)
 						fade.set(span, []);
 				}
 				for (const [span, series] of fade) {
@@ -380,6 +498,8 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			const last = index === chunks.length - 1;
 			firstDeliveredAt ||= performance.now();
 			if (last) lastDeliveredAt = performance.now();
+			deliveredAt.push(performance.now());
+			deliveredFrame.push(frameNo);
 			setRecords([...settled, prompt, live(n, !last)]);
 		};
 
@@ -534,6 +654,47 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			return;
 		}
 
+		if (mode === "still") {
+			// A deterministic FRAME of the end-of-burst moment, for before/after
+			// screenshots. Replays up to the first big burst, lets the stream settle,
+			// delivers the burst, waits `?t=` ms (default 50), then PAUSES every
+			// running animation where it is. Whatever the product does to the burst
+			// - paces it in JS, staggers its fades - is frozen at the same wall-clock
+			// offset from arrival, so two builds can be compared by eye.
+			const hold = Number(params.get("t") ?? 50);
+			let burst = chunks.findIndex(
+				(c, i) => i > 30 && c.end - chunks[i - 1].end >= 250,
+			);
+			if (burst < 0) burst = Math.floor(chunks.length / 2);
+			for (let i = 0; i < burst; i++) {
+				const wait = start + chunks[i].at - performance.now();
+				if (wait > 1) await new Promise((r) => setTimeout(r, wait));
+				deliver(i);
+			}
+			await new Promise((r) => setTimeout(r, 900));
+			deliver(burst);
+			const deliveredBurstAt = performance.now();
+			await new Promise((r) => setTimeout(r, hold));
+			const running = document.getAnimations();
+			for (const a of running) a.pause();
+			alive = false;
+			for (const o of observers) o.disconnect();
+			const burstChars = chunks[burst].end - chunks[burst - 1].end;
+			setReport(
+				JSON.stringify({
+					mode,
+					burstChunk: burst,
+					burstChars,
+					heldMs: r2(performance.now() - deliveredBurstAt),
+					pausedAnimations: running.length,
+					visibleAlnum: countAlnum(liveText()),
+					expectedAlnum: expected[chunks[burst].end],
+				}),
+			);
+			setDone(true);
+			return;
+		}
+
 		const readTimer = mode === "realtime" ? installReadTimer() : null;
 		for (let i = 0; i < chunks.length; i++) {
 			const wait = start + chunks[i].at - performance.now();
@@ -567,6 +728,89 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				chars: text.length,
 				replaySeconds: r2(chunks[chunks.length - 1].at / 1000),
 				hardwareConcurrency: navigator.hardwareConcurrency,
+				busyPerFrameMs: busy,
+				// receipt -> on screen. See `visibleAt` above. `unseen` is chunks never
+				// matched by the DOM count (a probe/Markdown disagreement, not lag).
+				displayLag: {
+					chunks: lagMs.length,
+					unseen: chunks.length - lagMs.length,
+					ms: {
+						p50: r2(pct(lagMs, 0.5)),
+						p95: r2(pct(lagMs, 0.95)),
+						max: r2(Math.max(0, ...lagMs)),
+					},
+					frames: {
+						p50: pct(lagFrames, 0.5),
+						p95: pct(lagFrames, 0.95),
+						max: Math.max(0, ...lagFrames),
+					},
+					// Visible characters added per painted frame: the size of the
+					// 'chunks' a reader sees. Frames that painted nothing are excluded.
+					// Lag split by the size of the delta: the steady token stream
+					// (small) and the proxy-flush bursts (>= 150 chars) are different
+					// questions, and a pooled percentile hides which one a change fixed.
+					bySize: (() => {
+						const group = (pick: (size: number) => boolean) => {
+							const sel = lagMs.filter((_, i) =>
+								pick(chunks[i].end - (chunks[i - 1]?.end ?? 0)),
+							);
+							return {
+								n: sel.length,
+								p50: r2(pct(sel, 0.5)),
+								p95: r2(pct(sel, 0.95)),
+								max: r2(Math.max(0, ...sel)),
+							};
+						};
+						return {
+							small: group((n) => n < 72),
+							burst: group((n) => n >= 150),
+						};
+					})(),
+					sampleSeries: lagMs
+						.slice(120, 150)
+						.map((ms, i) => [
+							chunks[120 + i].end - chunks[119 + i].end,
+							r2(deliveredAt[120 + i] - deliveredAt[119 + i]),
+							r2(ms),
+						]),
+					charsPerPaintStep: {
+						steps: stepChars.length,
+						p50: pct(stepChars, 0.5),
+						p95: pct(stepChars, 0.95),
+						max: Math.max(0, ...stepChars),
+					},
+					// deliver() -> the first React commit at or after it.
+					receiptToCommitMs: (() => {
+						const out: number[] = [];
+						let c = 0;
+						const times = commits.current.map((x) => x.t);
+						for (const at of deliveredAt) {
+							while (c < times.length && times[c] < at) c++;
+							if (c < times.length) out.push(times[c] - at);
+						}
+						return {
+							p50: r2(pct(out, 0.5)),
+							p95: r2(pct(out, 0.95)),
+							max: r2(Math.max(0, ...out)),
+						};
+					})(),
+					firstUnseen:
+						nextPending < chunks.length
+							? {
+									index: nextPending,
+									sourceTail: text
+										.slice(
+											chunks[nextPending - 1]?.end ?? 0,
+											chunks[nextPending].end,
+										)
+										.slice(-80),
+									expected: expected[chunks[nextPending].end],
+									dom: domAtMiss[nextPending] ?? null,
+								}
+							: null,
+					finalDomVisible: domNow,
+					finalExpected: expected[text.length],
+				},
 				frames: {
 					count: frames.length,
 					p50: r2(pct(frames, 0.5)),
@@ -647,13 +891,47 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		setDone(true);
 	};
 
+	/**
+	 * `?battery=realtime:1:0,realtime:3:0,fade:1:0,realtime:1:25` (mode:speed:busy)
+	 * runs the configurations back to back in ONE page load and reports a JSON
+	 * array, because the harness browser tool has no eval verb and one
+	 * navigate-wait-read round trip per configuration is where the time went. The
+	 * runs share a page, so each one starts from the same reset state `run`
+	 * already establishes (settled rows + prompt, commit log cleared) and a
+	 * 600 ms rest separates them so one run's tail animations cannot bleed in.
+	 */
+	const battery = async (spec: string) => {
+		const all: unknown[] = [];
+		for (const item of spec.split(",")) {
+			const [m, sp, bz, st] = item.split(":");
+			await run({
+				mode: m as Mode,
+				speed: Number(sp ?? 1),
+				busy: Number(bz ?? 0),
+				steady: st === "steady",
+			});
+			await new Promise((r) => setTimeout(r, 100));
+			all.push({
+				config: item,
+				...JSON.parse(reportRef.current?.textContent || "{}"),
+			});
+			await new Promise((r) => setTimeout(r, 600));
+		}
+		setReport(JSON.stringify(all));
+		setDone(true);
+	};
+
 	// Autorun is the contract with the browser tool, which has no eval verb.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: run once
 	useLayoutEffect(() => {
 		// A macrotask, not a direct call: `run` begins with `flushSync`, which React
 		// refuses (and warns about) inside a lifecycle method.
 		if (params.get("autorun") === "1") {
-			const id = window.setTimeout(() => void run(), 0);
+			const spec = params.get("battery");
+			const id = window.setTimeout(
+				() => void (spec ? battery(spec) : run()),
+				0,
+			);
 			return () => window.clearTimeout(id);
 		}
 	}, []);
@@ -661,7 +939,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 	return (
 		<div className="p-4">
 			<button type="button" onClick={() => void run()}>
-				Run {mode}
+				Run {defaults.mode}
 			</button>
 			<div className="flex flex-col" style={{ width: 1024, height: 560 }}>
 				<Profiler
@@ -693,6 +971,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				</Profiler>
 			</div>
 			<pre
+				ref={reportRef}
 				data-lo-bench-report
 				data-lo-bench-done={done ? "1" : undefined}
 				className="mt-4 whitespace-pre-wrap text-code-sm"
