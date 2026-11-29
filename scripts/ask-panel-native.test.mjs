@@ -27,6 +27,7 @@ const ELECTRON_IMPORT = /^electron$/;
 const ANY_MODULE = /.*/;
 const PRODUCT_MAIN_IMPORT = /^\.\.\/\.\.\/\.\.\/src\/main\/index$/;
 const NONCE_INPUT = /name="nonce" value="([a-f0-9-]+)"/;
+const NO_CAPTURE_SURFACE = "Current display surface not available for capture";
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const CANDIDATE_REFERENCE =
 	/ask-panel-native|openInertAskPanel|ASK_PANEL_CANDIDATE_ROOT/;
@@ -322,6 +323,49 @@ test("only the protected top frame can associate indices with the exact mounted 
 	assert.equal(await panel.capture(), null);
 });
 
+function replaceAndHide({ contents, view }) {
+	contents.mainFrame.frameToken = "replaced-frame";
+	view.setVisible(false);
+}
+
+for (const [failure, timing, mutate] of [
+	["pre-bind", "before", replaceAndHide],
+	["pre-visibility", "before", ({ view }) => view.setVisible(false)],
+	["post-bind", "pending", replaceAndHide],
+	["post-visibility", "pending", ({ view }) => view.setVisible(false)],
+	[null, null, null],
+]) {
+	test(`broker capture: ${failure ?? "still bound"}`, async () => {
+		const candidate = await open();
+		const { panel, contents, owner } = candidate;
+		const latch = Promise.withResolvers();
+		const image = { isEmpty: () => false };
+		const calls = [];
+		const failures = [];
+		contents.capturePage = (...args) => {
+			calls.push(args);
+			return latch.promise;
+		};
+		try {
+			if (timing === "before") mutate(candidate);
+			const pending = panel.capture((outcome) => failures.push(outcome));
+			if (timing === "pending") mutate(candidate);
+			latch.resolve(image);
+			assert.equal(await pending, failure ? null : image);
+			assert.deepEqual(failures, failure ? [failure] : []);
+			assert.deepEqual(
+				calls,
+				timing === "before" ? [] : [[undefined, { stayHidden: true }]],
+			);
+		} finally {
+			panel.close();
+			assert.equal(await panel.observation, null);
+			assert.equal(owner.contentView.children.length, 0);
+			assert.equal(contents.isDestroyed(), true);
+		}
+	});
+}
+
 test("an identical navigation event on other contents cannot reach the private broker", async () => {
 	const candidate = await open();
 	const { panel, contents, state, url } = candidate;
@@ -606,19 +650,32 @@ test(
 
 // Drive the compiled fixture's registered callbacks, not a standalone log
 // formatter: the same exception class must distinguish different invariants.
-for (const [stage, errorClass] of [
+for (const [stage, errorClass, captureFailure, rejection] of [
 	["owner-window", "ERR_ASSERTION"],
 	["effective-profile", "ERR_ASSERTION"],
 	["renderer-bootstrap", "ERR_ASSERTION"],
 	["child-mount", "ERR_ASSERTION"],
 	["child-frame", "ERR_ASSERTION"],
-	["child-capture", "ERR_ASSERTION"],
+	["child-capture", "ERR_ASSERTION", "empty"],
+	[
+		"child-capture",
+		"ERR_ASSERTION",
+		"reject-no-surface",
+		new Error(NO_CAPTURE_SURFACE),
+	],
+	[
+		"child-capture",
+		"ERR_ASSERTION",
+		"reject",
+		new Error(`${NO_CAPTURE_SURFACE}: synthetic private payload`),
+	],
 	["capture-write", "fixture_error"],
 	["negative-nav", "ERR_ASSERTION"],
 	["receipt-write", "fixture_error"],
 	["success", null],
 ]) {
-	test(`candidate inspection: ${stage}`, posixOnly, async (t) => {
+	const label = captureFailure ? `${stage} / ${captureFailure}` : stage;
+	test(`candidate inspection: ${label}`, posixOnly, async (t) => {
 		const { start, root, app, logs, finished } = candidateLaunch(t);
 		const { emptyPreloads } = start();
 		const { owner } = fixture();
@@ -634,6 +691,8 @@ for (const [stage, errorClass] of [
 		const png = join(root, "ask-panel-child.png");
 		const receipt = join(root, "ask-panel-native-receipt.json");
 		if (stage === "capture-write") writeFileSync(png, "existing");
+		let captureCalls = 0;
+		let childLoads = 0;
 		owner.contentView.addChildView = function addChildView(view) {
 			this.children.push(view);
 			const contents = view.webContents;
@@ -646,27 +705,33 @@ for (const [stage, errorClass] of [
 					if (visible) contents.mainFrame.frameToken = "replaced-frame";
 				};
 			}
-			contents.capturePage = async () => ({
-				isEmpty: () => stage === "child-capture",
-				toPNG: () => Buffer.from("fake PNG"),
-				getSize() {
-					if (stage === "receipt-write") {
-						throw Object.assign(new Error("synthetic private payload"), {
-							code: "synthetic private code",
-						});
-					}
-					return { width: 800, height: 600 };
-				},
-			});
-			if (stage === "receipt-write" || stage === "success") {
-				const load = contents.loadURL.bind(contents);
-				contents.loadURL = async (url) => {
-					await load(url);
-					// Model transport refusal after the real broker sees the event.
-					if (url.startsWith(ASK_PANEL_NAVIGATION_SUBMIT))
-						throw new Error("fixture refusal");
+			contents.capturePage = async () => {
+				captureCalls++;
+				if (rejection) throw rejection;
+				return {
+					isEmpty: () => captureFailure === "empty",
+					toPNG: () => Buffer.from("fake PNG"),
+					getSize() {
+						if (stage === "receipt-write") {
+							throw Object.assign(new Error("synthetic private payload"), {
+								code: "synthetic private code",
+							});
+						}
+						return { width: 800, height: 600 };
+					},
 				};
-			}
+			};
+			const load = contents.loadURL.bind(contents);
+			contents.loadURL = async (url) => {
+				childLoads++;
+				await load(url);
+				// Model transport refusal after the real broker sees the event.
+				if (
+					(stage === "receipt-write" || stage === "success") &&
+					url.startsWith(ASK_PANEL_NAVIGATION_SUBMIT)
+				)
+					throw new Error("fixture refusal");
+			};
 		};
 		app.emit("browser-window-created", {}, owner);
 		owner.webContents.emit("did-finish-load");
@@ -674,14 +739,26 @@ for (const [stage, errorClass] of [
 		assert.deepEqual(
 			logs,
 			errorClass
-				? [`[ask-panel-candidate] failed: ${stage} ${errorClass}`]
+				? [
+						`[ask-panel-candidate] failed: ${stage} ${errorClass}`,
+						...(captureFailure
+							? [`[ask-panel-candidate] capture outcome: ${captureFailure}`]
+							: []),
+					]
 				: [],
 		);
 		if (errorClass) {
 			assert.equal(existsSync(receipt), false);
+			if (captureFailure) {
+				assert.equal(captureCalls, 1, "capture is not retried");
+				assert.equal(childLoads, 1, "only the initial document loaded");
+				assert.equal(existsSync(png), false);
+			}
 			if (stage === "capture-write")
 				assert.equal(readFileSync(png, "utf8"), "existing");
 		} else {
+			assert.equal(captureCalls, 1);
+			assert.equal(childLoads, 2, "initial load followed by the negative");
 			assert.equal(readFileSync(png, "utf8"), "fake PNG");
 			const result = JSON.parse(readFileSync(receipt, "utf8"));
 			assert.equal(result.programmaticLoad, "refused");

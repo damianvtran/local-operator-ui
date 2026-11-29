@@ -9,7 +9,10 @@ import {
 	attestAutomationRefusal,
 } from "../../../src/main/app-attest";
 import { ASK_PANEL_NAVIGATION_SUBMIT } from "../../../src/main/ask-panel-form";
-import { openInertAskPanel } from "../../../src/main/ask-panel-native";
+import {
+	type AskPanelCaptureFailure,
+	openInertAskPanel,
+} from "../../../src/main/ask-panel-native";
 import { launchEnv } from "../../../src/main/backend/launch-env";
 
 const FIXTURE_TOKEN = /^native-ask-fixture-[0-9a-f-]+$/;
@@ -121,10 +124,15 @@ type InspectStage =
 	| "receipt-write"
 	| "child-close";
 
+type InspectDiagnostic = {
+	stage: InspectStage;
+	captureFailure?: AskPanelCaptureFailure;
+};
+
 async function inspect(
 	owner: BrowserWindow,
 	root: string,
-	diagnostic: { stage: InspectStage },
+	diagnostic: InspectDiagnostic,
 ): Promise<void> {
 	assert(!owner.isVisible() && !owner.isFocusable(), "app must stay headless");
 	diagnostic.stage = "effective-profile";
@@ -195,7 +203,9 @@ async function inspect(
 			panel.document.sha256,
 		);
 		diagnostic.stage = "child-capture";
-		const image = await panel.capture();
+		const image = await panel.capture((failure) => {
+			diagnostic.captureFailure = failure;
+		});
 		assert(image, "capture must come from the still-bound child");
 		diagnostic.stage = "capture-write";
 		writeFileSync(join(root, "ask-panel-child.png"), image.toPNG(), {
@@ -256,7 +266,7 @@ async function inspect(
 const root = preflight();
 app.once("browser-window-created", (_event, owner) => {
 	owner.webContents.once("did-finish-load", () => {
-		const diagnostic: { stage: InspectStage } = { stage: "owner-window" };
+		const diagnostic: InspectDiagnostic = { stage: "owner-window" };
 		void inspect(owner, root, diagnostic).then(
 			() => app.quit(),
 			(error: unknown) => {
@@ -269,6 +279,12 @@ app.once("browser-window-created", (_event, owner) => {
 				console.error(
 					`[ask-panel-candidate] failed: ${diagnostic.stage} ${errorClass}`,
 				);
+				// Keep the stage line stable for the supervisor. The extra line is a
+				// broker outcome, not a native cause inferred from view geometry.
+				if (diagnostic.stage === "child-capture" && diagnostic.captureFailure)
+					console.error(
+						`[ask-panel-candidate] capture outcome: ${diagnostic.captureFailure}`,
+					);
 				app.exit(1);
 			},
 		);

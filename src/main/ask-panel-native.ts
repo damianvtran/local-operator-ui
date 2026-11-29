@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { types } from "node:util";
 import {
 	type BrowserWindow,
 	type NativeImage,
@@ -33,9 +34,20 @@ type NativeObservation = Readonly<{
 	answer: FrozenAskAnswer;
 }>;
 
+export type AskPanelCaptureFailure =
+	| "pre-bind"
+	| "pre-visibility"
+	| "reject"
+	| "reject-no-surface"
+	| "empty"
+	| "post-bind"
+	| "post-visibility";
+
 type InertAskPanel = Readonly<{
 	document: NativeDocument;
-	capture: () => Promise<NativeImage | null>;
+	capture: (
+		onFailure?: (failure: AskPanelCaptureFailure) => void,
+	) => Promise<NativeImage | null>;
 	observation: Promise<NativeObservation | null>;
 	close: () => void;
 }>;
@@ -316,17 +328,31 @@ async function mount(
 		view.setVisible(true);
 		return Object.freeze({
 			document: source,
-			async capture() {
-				if (!matches(top(), source) || !view.getVisible()) return null;
+			async capture(onFailure) {
+				// Report the first failed check only after it has refused the image.
+				// The fixture cannot turn an outcome into proof or bypass a guard.
+				const refuse = (failure: AskPanelCaptureFailure) => {
+					onFailure?.(failure);
+					return null;
+				};
+				if (!matches(top(), source)) return refuse("pre-bind");
+				if (!view.getVisible()) return refuse("pre-visibility");
 				const image = await contents
 					.capturePage(undefined, { stayHidden: true })
-					.catch(() => null);
-				return image &&
-					!image.isEmpty() &&
-					matches(top(), source) &&
-					view.getVisible()
-					? image
-					: null;
+					.catch((error: unknown): "reject" | "reject-no-surface" =>
+						// Electron 45.1.0's dedicated pre-copy rejection. Compare its
+						// exact Error message without invoking an accessor or forwarding it.
+						types.isNativeError(error) &&
+						Object.getOwnPropertyDescriptor(error, "message")?.value ===
+							"Current display surface not available for capture"
+							? "reject-no-surface"
+							: "reject",
+					);
+				if (typeof image === "string") return refuse(image);
+				if (!image || image.isEmpty()) return refuse("empty");
+				if (!matches(top(), source)) return refuse("post-bind");
+				if (!view.getVisible()) return refuse("post-visibility");
+				return image;
 			},
 			observation,
 			close,
