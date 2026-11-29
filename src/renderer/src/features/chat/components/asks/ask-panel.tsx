@@ -1062,6 +1062,9 @@ const AskRow = ({
 	const remoteApproval = useSyncExternalStore(
 		approvalPlacement.subscribe,
 		readRemoteApproval,
+		// Static cards have no live placement context. Keep it unknown without
+		// consulting the native store or Vite env; browsers still use the adapter.
+		() => false,
 	);
 	const remoteNoticeId = useId();
 	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
