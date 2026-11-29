@@ -196,6 +196,8 @@ const pct = (values: number[], p: number) => {
 };
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+const ORIGIN_PREFIX = /\(?https?:\/\/[^/]+\//;
+
 const isAlnum = (code: number) =>
 	(code >= 48 && code <= 57) ||
 	(code >= 65 && code <= 90) ||
@@ -261,17 +263,18 @@ function installReadTimer() {
 	const record = (name: string, dt: number) => {
 		total += dt;
 		count += 1;
-		const entry = (byName[name] ??= { n: 0, ms: 0 });
+		byName[name] ??= { n: 0, ms: 0 };
+		const entry = byName[name];
 		entry.n += 1;
 		entry.ms += dt;
 		if (dt > 0.3) {
 			const frames = (new Error().stack ?? "").split("\n").slice(3, 6);
 			const site = frames
-				.map((f) => f.trim().replace(/\(?https?:\/\/[^/]+\//, "("))
+				.map((f) => f.trim().replace(ORIGIN_PREFIX, "("))
 				.join(" < ");
-			const e = (bySite[site] ??= { n: 0, ms: 0 });
-			e.n += 1;
-			e.ms += dt;
+			bySite[site] ??= { n: 0, ms: 0 };
+			bySite[site].n += 1;
+			bySite[site].ms += dt;
 		}
 	};
 	const timed = <T,>(name: string, fn: (...a: unknown[]) => T) =>
@@ -348,6 +351,9 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		speed: Number(params.get("speed") ?? 1),
 		busy: Number(params.get("busy") ?? 0),
 		steady: params.get("steady") === "1",
+		// "raf" (default): frames reach React once per animation frame, like the
+		// session store. "direct": one React update per chunk.
+		store: params.get("store") === "direct" ? "direct" : "raf",
 	};
 	const analytics = usePostHog();
 	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
@@ -359,7 +365,10 @@ function Bench({ mode: initial }: { mode: Mode }) {
 
 	const reportRef = useRef<HTMLPreElement>(null);
 	const run = async (config: Partial<typeof defaults> = {}) => {
-		const { mode, speed, busy, steady } = { ...defaults, ...config };
+		const merged = { ...defaults, ...config };
+		const { mode, speed, busy, steady } = merged;
+		// `breakdown` commits each chunk with flushSync, which needs a direct update.
+		const store = mode === "breakdown" ? "direct" : merged.store;
 		const random = rng(Number(params.get("seed") ?? 20261127));
 		const text = buildDocument(random, 11_500);
 		const chunks = schedule(text, random, speed, steady);
@@ -519,6 +528,8 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		const start = performance.now();
 		const parseMs: number[] = [];
 		const runMs: number[] = [];
+		let queued: { n: number; last: boolean } | null = null;
+		let queuedFrame = 0;
 		const deliver = (index: number) => {
 			const n = chunks[index].end;
 			const last = index === chunks.length - 1;
@@ -526,7 +537,27 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			if (last) lastDeliveredAt = performance.now();
 			deliveredAt.push(performance.now());
 			deliveredFrame.push(frameNo);
-			setRecords([...settled, prompt, live(n, !last)]);
+			if (store === "direct") {
+				setRecords([...settled, prompt, live(n, !last)]);
+				return;
+			}
+			// THE REAL PATH. `use-canonical-session` queues every frame it receives
+			// and flushes the queue once per animation frame (`pending.current.push`
+			// then `requestAnimationFrame(flush)`), so the transcript sees at most
+			// ONE state change per frame however many deltas arrived in it, and that
+			// change is applied inside the rAF callback (React commits it right
+			// after, outside the frame's paint). Delivering every chunk straight into
+			// React, as `?store=direct` does, commits (and forces layout) once per
+			// delta, which is a cost the product does not pay.
+			queued = { n, last };
+			if (!queuedFrame)
+				queuedFrame = requestAnimationFrame(() => {
+					queuedFrame = 0;
+					if (!queued) return;
+					const { n: upTo, last: isLast } = queued;
+					queued = null;
+					setRecords([...settled, prompt, live(upTo, !isLast)]);
+				});
 		};
 
 		if (mode === "breakdown") {
@@ -755,6 +786,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				replaySeconds: r2(chunks[chunks.length - 1].at / 1000),
 				hardwareConcurrency: navigator.hardwareConcurrency,
 				busyPerFrameMs: busy,
+				store,
 				// receipt -> on screen. See `visibleAt` above. `unseen` is chunks never
 				// matched by the DOM count (a probe/Markdown disagreement, not lag).
 				displayLag: {
@@ -931,12 +963,13 @@ function Bench({ mode: initial }: { mode: Mode }) {
 	const battery = async (spec: string) => {
 		const all: unknown[] = [];
 		for (const item of spec.split(",")) {
-			const [m, sp, bz, st] = item.split(":");
+			const [m, sp, bz, st, sto] = item.split(":");
 			await run({
 				mode: m as Mode,
 				speed: Number(sp ?? 1),
 				busy: Number(bz ?? 0),
 				steady: st === "steady",
+				store: sto === "direct" ? ("direct" as const) : ("raf" as const),
 			});
 			await new Promise((r) => setTimeout(r, 100));
 			all.push({
