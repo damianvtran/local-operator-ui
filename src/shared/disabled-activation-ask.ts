@@ -14,7 +14,8 @@ export function isDisabledActivationAsk(questions: unknown): boolean {
 				question !== null &&
 				"id" in question &&
 				question.id === "team_integration" &&
-				Object.hasOwn(question, "activation_fallback"),
+				// The renderer targets ES2020, which does not declare Object.hasOwn.
+				Object.prototype.hasOwnProperty.call(question, "activation_fallback"),
 		)
 	);
 }
