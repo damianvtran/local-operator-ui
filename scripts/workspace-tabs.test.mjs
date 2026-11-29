@@ -101,6 +101,43 @@ test("reopening canonical ids focuses the existing target without adding a dupli
 	}
 });
 
+test("an empty New chat tab stays active but leaves the strip on departure", () => {
+	const drafts = { [draft.id]: {} };
+	const opened = [sessionA, draftTab];
+	assert.strictEqual(
+		syncWorkspaceTabs(opened, draft, drafts, drafts, draft.id),
+		opened,
+	);
+	assert.deepEqual(
+		syncWorkspaceTabs(opened, targetA, drafts, drafts, draft.id),
+		[sessionA],
+	);
+	assert.deepEqual(
+		syncWorkspaceTabs(opened, undefined, drafts, drafts, draft.id),
+		[sessionA],
+	);
+	const pinned = [sessionA, { ...draftTab, pinned: true }];
+	assert.strictEqual(
+		syncWorkspaceTabs(pinned, targetA, drafts, drafts, draft.id),
+		pinned,
+	);
+});
+
+test("repeated New chat replaces an empty draft tab instead of accumulating them", () => {
+	const nextDraft = { kind: "draft", id: "draft:next" };
+	const drafts = { [draft.id]: {}, [nextDraft.id]: {} };
+	assert.deepEqual(
+		syncWorkspaceTabs(
+			[sessionA, draftTab],
+			nextDraft,
+			drafts,
+			drafts,
+			draft.id,
+		),
+		[sessionA, makeWorkspaceTab(nextDraft)],
+	);
+});
+
 test("a background admission preserves the exact draft tab position and either pin", () => {
 	const staged = [sessionB, draftTab, { ...sessionA, pinned: true }, sessionC];
 	const result = syncWorkspaceTabs(
@@ -108,6 +145,7 @@ test("a background admission preserves the exact draft tab position and either p
 		targetC,
 		{},
 		{ [draft.id]: { sessionId: targetA.id } },
+		draft.id,
 	);
 	assert.deepEqual(result, [
 		sessionB,

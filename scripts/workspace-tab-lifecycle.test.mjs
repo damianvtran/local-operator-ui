@@ -212,6 +212,87 @@ test("closeMany over every tab, active included, lands on a new draft", async (t
 	);
 });
 
+test("empty New chat tabs leave on top-tab, sidebar, and repeated New chat navigation", async (t) => {
+	await mount(t);
+	await act(pageStartDraft);
+	const first = canonical.getState().activeDraftKey;
+	const firstRow = canonical.getState().drafts[first];
+	const undo = canonical.getState().draftsUndo;
+	assert.deepEqual(ids(), [A, B, first]);
+
+	await act(() => current.select(find(B)));
+	assert.equal(canonical.getState().validatingSessionId, B);
+	assert.deepEqual(ids(), [A, B]);
+	assert.equal(canonical.getState().drafts[first], firstRow);
+	assert.equal(canonical.getState().draftsUndo, undo);
+
+	await act(pageStartDraft);
+	const second = canonical.getState().activeDraftKey;
+	await act(() => openConversation(navigate, A, "sidebar"));
+	assert.equal(find(second), undefined);
+
+	await act(pageStartDraft);
+	const third = canonical.getState().activeDraftKey;
+	await act(pageStartDraft);
+	const fourth = canonical.getState().activeDraftKey;
+	assert.equal(dom.window.location.hash, "#/chat");
+	assert.notEqual(fourth, third);
+	assert.deepEqual(ids(), [A, B, fourth]);
+});
+
+test("departed draft tabs retain same-gesture composer writes, chips, and send recovery", async (t) => {
+	await mount(t);
+	for (const write of [
+		(id) => composer.getState().setCurrentInput(id, "keep these words"),
+		(id) => composer.getState().setCurrentInput(id, " \n"),
+		(id) =>
+			composer
+				.getState()
+				.addAttachment(id, { id: "file", path: "/synthetic/file" }),
+		(id) => composer.getState().addReply(id, { id: "quote", text: "quoted" }),
+		(id) => canonical.getState().updateDraft(id, { warmId: "synthetic-warm" }),
+		(id) => canonical.getState().updateDraft(id, { pending: true }),
+		(id) =>
+			canonical.getState().updateDraft(id, { error: "synthetic refusal" }),
+	]) {
+		await act(pageStartDraft);
+		const id = canonical.getState().activeDraftKey;
+		await act(async () => {
+			write(id);
+			await openConversation(navigate, A, "sidebar");
+		});
+		assert.ok(find(id));
+		await act(() => current.select(find(id)));
+		assert.equal(canonical.getState().activeDraftKey, id);
+		assert.equal(dom.window.location.hash, "#/chat");
+	}
+});
+
+test("a composer that has not finished hydrating is not proof of an empty draft", async (t) => {
+	await mount(t);
+	await act(pageStartDraft);
+	const id = canonical.getState().activeDraftKey;
+	const { storage } = composer.persist.getOptions();
+	const read = Promise.withResolvers();
+	composer.persist.setOptions({
+		storage: { ...storage, getItem: () => read.promise },
+	});
+	const hydration = composer.persist.rehydrate();
+	try {
+		assert.equal(composer.persist.hasHydrated(), false);
+		await act(() => current.select(find(B)));
+		assert.ok(find(id));
+	} finally {
+		read.resolve({
+			state: { inputByConversation: { [id]: { currentInput: "restored" } } },
+		});
+		await hydration;
+		composer.persist.setOptions({ storage });
+	}
+	assert.equal(composer.getState().getCurrentInput(id), "restored");
+	assert.ok(find(id));
+});
+
 // Match the cold HTTP evidence at Core 9ab8d79dae: complete at baseline
 // revision zero, no catalogue status stamps, and a null live jobs count.
 const cold = {
