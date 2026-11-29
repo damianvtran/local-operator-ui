@@ -253,14 +253,34 @@ function installReadTimer() {
 	let total = 0;
 	let count = 0;
 	const undo: (() => void)[] = [];
-	const timed = <T,>(fn: (...a: unknown[]) => T) =>
+	// Where the forced-layout bill is paid: cumulative ms and call count per API
+	// name, and per call site (the first frame outside this file's wrappers) for
+	// reads slower than 0.3 ms, which is what a real forced layout costs.
+	const byName: Record<string, { n: number; ms: number }> = {};
+	const bySite: Record<string, { n: number; ms: number }> = {};
+	const record = (name: string, dt: number) => {
+		total += dt;
+		count += 1;
+		const entry = (byName[name] ??= { n: 0, ms: 0 });
+		entry.n += 1;
+		entry.ms += dt;
+		if (dt > 0.3) {
+			const frames = (new Error().stack ?? "").split("\n").slice(3, 6);
+			const site = frames
+				.map((f) => f.trim().replace(/\(?https?:\/\/[^/]+\//, "("))
+				.join(" < ");
+			const e = (bySite[site] ??= { n: 0, ms: 0 });
+			e.n += 1;
+			e.ms += dt;
+		}
+	};
+	const timed = <T,>(name: string, fn: (...a: unknown[]) => T) =>
 		function (this: unknown, ...a: unknown[]): T {
 			const t = performance.now();
 			try {
 				return fn.apply(this, a);
 			} finally {
-				total += performance.now() - t;
-				count += 1;
+				record(name, performance.now() - t);
 			}
 		};
 	for (const [owner, name] of [
@@ -271,7 +291,7 @@ function installReadTimer() {
 	] as const) {
 		const holder = owner as unknown as Record<string, never>;
 		const original = holder[name] as unknown as (...a: unknown[]) => unknown;
-		holder[name] = timed(original) as never;
+		holder[name] = timed(name, original) as never;
 		undo.push(() => {
 			holder[name] = original as never;
 		});
@@ -297,16 +317,22 @@ function installReadTimer() {
 				try {
 					return get.call(this);
 				} finally {
-					total += performance.now() - t;
-					count += 1;
+					record(name, performance.now() - t);
 				}
 			},
 		});
 		undo.push(() => Object.defineProperty(owner, name, d));
 	}
+	const top = (table: Record<string, { n: number; ms: number }>, k: number) =>
+		Object.entries(table)
+			.sort((x, y) => y[1].ms - x[1].ms)
+			.slice(0, k)
+			.map(([key, v]) => ({ key, n: v.n, ms: r2(v.ms) }));
 	return {
 		total: () => total,
 		count: () => count,
+		byName: () => top(byName, 6),
+		bySite: () => top(bySite, 4),
 		undo: () => {
 			for (const fn of undo) fn();
 		},
@@ -840,6 +866,8 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					? {
 							count: readTimer.count(),
 							totalMs: r2(readTimer.total()),
+							byName: readTimer.byName(),
+							bySite: readTimer.bySite(),
 							perSecondMs: r2(readTimer.total() / seconds),
 						}
 					: undefined,
