@@ -70,7 +70,11 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import type { TeamBridgeFilesCapability } from "../../../../shared/team-bridge-contract";
+import {
+	TEAM_BRIDGE_ENDPOINT_MEMBER_REMOVAL,
+	type TeamBridgeFilesCapability,
+	teamBridgeMemberRemovalMode,
+} from "../../../../shared/team-bridge-contract";
 import type {
 	TeamBridgeAttachmentCapability,
 	TeamBridgeConversation,
@@ -78,6 +82,8 @@ import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
 	TeamBridgeMemberInput,
+	TeamBridgeMemberRemovalMode,
+	TeamBridgeMemberRemovalTarget,
 	TeamBridgeMessage,
 	TeamBridgeNotify,
 	TeamBridgeSenderKind,
@@ -166,6 +172,8 @@ import {
 import {
 	canInviteMembers,
 	canRemoveMembers,
+	memberRemovalAllowed,
+	memberRemovalTarget,
 } from "./team-bridge-members-model";
 import { TeamBridgeMembersPanel } from "./team-bridge-members-panel";
 import {
@@ -898,8 +906,9 @@ export type TeamBridgePageViewProps = {
 	) => Promise<unknown>;
 	onRemoveMember?: (
 		conversation: TeamBridgeConversation,
-		accountId: string,
+		target: TeamBridgeMemberRemovalTarget,
 	) => Promise<unknown>;
+	memberRemovalMode?: TeamBridgeMemberRemovalMode;
 	memberMutationKey?: string | null;
 	/** Story/test seed only: opens membership administration on mount. */
 	initialMembersOpen?: boolean;
@@ -1219,6 +1228,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	onAgentNotifyChange,
 	onAddMembers,
 	onRemoveMember,
+	memberRemovalMode = "legacy",
 	memberMutationKey = null,
 	initialMembersOpen = false,
 	onMemberSelfAction,
@@ -5023,6 +5033,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						conversation={shown}
 						people={rosterFor(shown.tenant_id)}
 						selfAccountId={selfAccountId}
+						removalMode={memberRemovalMode}
 						conversationName={paneTitle ?? t("ui.teamBridge.list.untitled")}
 						onAddMembers={
 							!readOnly &&
@@ -5039,14 +5050,12 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								? undefined
 								: (row, action) => {
 										if (action === "remove") {
-											if (
-												!onRemoveMember ||
-												!canRemoveMembers(shown, selfAccountId)
-											)
+											const target = memberRemovalTarget(row.member);
+											if (!onRemoveMember || !target)
 												return Promise.reject(
 													new Error("Team Bridge write authority changed"),
 												);
-											return onRemoveMember(shown, row.member.account_id);
+											return onRemoveMember(shown, target);
 										}
 										if (!onMemberSelfAction)
 											return Promise.reject(
@@ -5353,7 +5362,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 							: peopleState
 					}
 					canInvite={!readOnly && canInviteMembers(shown, selfAccountId)}
-					canRemove={!readOnly && canRemoveMembers(shown, selfAccountId)}
+					canRemove={
+						!readOnly &&
+						canRemoveMembers(shown, selfAccountId, memberRemovalMode)
+					}
+					removalMode={memberRemovalMode}
 					mutationError={memberActionFailed}
 					pendingKey={memberMutationKey}
 					onClose={() => {
@@ -5375,16 +5388,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						});
 					}}
 					onRemove={(accountId) => {
-						if (
-							!onRemoveMember ||
-							readOnly ||
-							!canRemoveMembers(shown, selfAccountId)
-						)
-							return;
+						if (!onRemoveMember || readOnly) return;
 						setMemberActionFailed(false);
-						void onRemoveMember(shown, accountId).catch(() => {
-							setMemberActionFailed(true);
-						});
+						void onRemoveMember(shown, { kind: "human", accountId }).catch(
+							() => {
+								setMemberActionFailed(true);
+							},
+						);
 					}}
 				/>
 			)}
@@ -5808,6 +5818,13 @@ const TeamBridgeOwnedPage: FC<{
 	const status = useTeamBridgeStatus();
 	const auth = useRadientAuth();
 	const capabilities = useDesktopCapabilities();
+	// A missing feature on a paired capability answer is the legacy human
+	// contract. Unpaired/unknown availability is not an answer from an old core.
+	const memberRemovalMode = capabilities.data?.desktop_available
+		? teamBridgeMemberRemovalMode(
+				capabilities.data.features?.[TEAM_BRIDGE_ENDPOINT_MEMBER_REMOVAL],
+			)
+		: "unsupported";
 	/* The composer's speech capability; see `recordingProbe` on the view's props. */
 	const recordingProbe = useRadientCredentialProbe();
 	const ownerGuard =
@@ -7854,16 +7871,29 @@ const TeamBridgeOwnedPage: FC<{
 						key: "add",
 					});
 				}}
-				onRemoveMember={(conversation, memberAccountId) => {
-					if (!isCurrentOwner() || !canRemoveMembers(conversation, accountId))
+				memberRemovalMode={memberRemovalMode}
+				onRemoveMember={(conversation, target) => {
+					if (
+						!isCurrentOwner() ||
+						!memberRemovalAllowed(
+							conversation,
+							target,
+							accountId,
+							memberRemovalMode,
+						)
+					)
 						return Promise.reject(
 							new Error("Team Bridge write authority changed"),
 						);
 					return removeMember.mutateAsync({
 						conversationId: conversation.id,
 						tenantId: conversation.tenant_id,
-						accountId: memberAccountId,
-						key: `remove:${memberAccountId}`,
+						target,
+						mode: memberRemovalMode,
+						key:
+							target.kind === "agent"
+								? `remove:${target.accountId}:${target.endpointId}`
+								: `remove:${target.accountId}`,
 					});
 				}}
 				onMenuJoin={(conversation) => {

@@ -26,6 +26,7 @@ import {
 import type {
 	TeamBridgeConversation,
 	TeamBridgeDirectoryMember,
+	TeamBridgeMemberRemovalMode,
 } from "../../../../shared/team-bridge-contract";
 /*
  * The transcript's hover-reveal rule, imported rather than re-spelled (the
@@ -67,6 +68,7 @@ export type TeamBridgeMembersPanelProps = {
 	/** The conversation's organization directory: photos and current names. */
 	people: readonly TeamBridgeDirectoryMember[];
 	selfAccountId?: string;
+	removalMode?: TeamBridgeMemberRemovalMode;
 	/** The conversation as its header names it, for the confirm copy. */
 	conversationName: string;
 	/** Present only when the reader may invite (`canInviteMembers`). */
@@ -169,6 +171,7 @@ export function TeamBridgeMembersPanel({
 	conversation,
 	people,
 	selfAccountId,
+	removalMode = "legacy",
 	conversationName,
 	onAddMembers,
 	onAction,
@@ -196,8 +199,15 @@ export function TeamBridgeMembersPanel({
 	   membership event re-renders the panel; it keeps no copy of the room. */
 	const rows = useMemo(
 		() =>
-			memberPanelRows(conversation, people, selfAccountId, chiefLabel, locale),
-		[conversation, people, selfAccountId, chiefLabel, locale],
+			memberPanelRows(
+				conversation,
+				people,
+				selfAccountId,
+				chiefLabel,
+				locale,
+				removalMode,
+			),
+		[conversation, people, selfAccountId, chiefLabel, locale, removalMode],
 	);
 	const [query, setQuery] = useState(initialQuery);
 	const searchable = rows.length > MEMBER_PANEL_SEARCH_THRESHOLD;
@@ -226,9 +236,10 @@ export function TeamBridgeMembersPanel({
 	const [confirm, setConfirm] = useState<{
 		row: TeamBridgeMemberPanelRow;
 		action: TeamBridgeMemberRowAction;
+		removalMode: TeamBridgeMemberRemovalMode;
 	} | null>(() => {
 		const row = rows.find((entry) => entry.key === initialConfirmKey);
-		return row?.action ? { row, action: row.action } : null;
+		return row?.action ? { row, action: row.action, removalMode } : null;
 	});
 	const [pending, setPending] = useState(false);
 	const [failed, setFailed] = useState(initialError);
@@ -246,11 +257,24 @@ export function TeamBridgeMembersPanel({
 	 * leaves, so a real hover or a fresh Tab still shows the label.
 	 */
 	const [quietTooltip, setQuietTooltip] = useState<string | null>(null);
-	/* The armed row left the room (a refetch removed it): its question is moot. */
+	// Invalidate in render as well as in the click handler: a refreshed roster
+	// can revoke authority, replace this endpoint, or change an invitation into
+	// a seat while the dialog is open. A sibling is never a matching row.
+	const currentConfirm =
+		confirm &&
+		rows.some(
+			(row) =>
+				row.key === confirm.row.key &&
+				(confirm.action !== "remove" ||
+					(row.action === "remove" &&
+						row.state === confirm.row.state &&
+						removalMode === confirm.removalMode)),
+		)
+			? confirm
+			: null;
 	useEffect(() => {
-		if (confirm && !rows.some((row) => row.key === confirm.row.key))
-			setConfirm(null);
-	}, [rows, confirm]);
+		if (confirm && !currentConfirm) setConfirm(null);
+	}, [confirm, currentConfirm]);
 
 	/*
 	 * FOCUS AND ESCAPE, the thread pane's rule (`manageThreadFocus`): focus moves
@@ -273,8 +297,8 @@ export function TeamBridgeMembersPanel({
 		queueMicrotask(() => actionButtons.current.get(key)?.focus());
 	};
 	const runConfirmed = () => {
-		if (!confirm || !onAction || pending) return;
-		const { row, action } = confirm;
+		if (!currentConfirm || !onAction || pending) return;
+		const { row, action } = currentConfirm;
 		setPending(true);
 		setFailed(false);
 		onAction(row, action).then(
@@ -390,7 +414,7 @@ export function TeamBridgeMembersPanel({
 										const presentation = action
 											? actionPresentation(action, row.label)
 											: null;
-										const armed = confirm?.row.key === row.key;
+										const armed = currentConfirm?.row.key === row.key;
 										return (
 											<li
 												key={row.key}
@@ -480,7 +504,7 @@ export function TeamBridgeMembersPanel({
 																	onClick={() => {
 																		returnTo.current = row.key;
 																		setFailed(false);
-																		setConfirm({ row, action });
+																		setConfirm({ row, action, removalMode });
 																	}}
 																>
 																	{presentation.icon}
@@ -499,7 +523,7 @@ export function TeamBridgeMembersPanel({
 				</div>
 			</ScrollArea>
 			<TeamBridgeMemberConfirmDialog
-				subject={confirm}
+				subject={currentConfirm}
 				conversationName={conversationName}
 				pending={pending}
 				onClose={() => {
@@ -567,13 +591,13 @@ export function TeamBridgeMemberConfirmDialog({
 							name,
 							conversation: conversationName,
 						}),
-						/* Removing an INVITED person takes back an invitation, not a seat
-						   (review round 1, N3), so that row says so; the hub's DELETE
-						   accepts either state. */
+						/* An invited person or agent has an invitation to revoke, not
+						   a seat to remove; the same DELETE accepts either state. */
 						body:
 							action === "withdraw"
 								? t("ui.teamBridge.members_panel.confirm.withdraw_body")
-								: subject?.row.state === "invited"
+								: subject?.row.state === "invited" ||
+										subject?.row.state === "pending_approval"
 									? t("ui.teamBridge.members_panel.confirm.remove_invited_body")
 									: t("ui.teamBridge.members_panel.confirm.remove_body"),
 						confirm: t("ui.teamBridge.members_panel.confirm.remove"),

@@ -27,7 +27,7 @@ import type {
 	TeamBridgeConversation,
 	TeamBridgeDirectoryMember,
 	TeamBridgeMemberInput,
-	TeamBridgeParticipant,
+	TeamBridgeMemberRemovalMode,
 } from "../../../../shared/team-bridge-contract";
 /*
  * The chat transcript's hover-reveal for row actions, imported rather than
@@ -43,6 +43,7 @@ import {
 	groupByKind,
 	matchesMemberQuery,
 	memberCandidates,
+	memberRowKey,
 } from "./team-bridge-members-model";
 import {
 	composeChiefLabel,
@@ -59,8 +60,9 @@ export type TeamBridgeAddMembersViewProps = {
 	peopleState: "loading" | "error" | "ready";
 	/** The invite route's prerequisites, from the caller's own member row. */
 	canInvite: boolean;
-	/** The remove route's prerequisite: the caller is the conversation owner. */
+	/** Room-level authority; each human row also needs its own permission in v1. */
 	canRemove: boolean;
+	removalMode?: TeamBridgeMemberRemovalMode;
 	mutationError?: boolean;
 	/** Which row is settling: "add", or "remove:<account id>". */
 	pendingKey?: string | null;
@@ -136,11 +138,6 @@ function MemberAvatar({
 	);
 }
 
-/** The key a member row is addressed by, for focus return and React. */
-function memberRowKey(member: TeamBridgeParticipant): string {
-	return `${member.kind}:${member.account_id}`;
-}
-
 /**
  * Existing membership and new invitations share one dialog so the inviter can
  * see the post-state without mistaking an invited agent for an active member.
@@ -156,6 +153,7 @@ export function TeamBridgeAddMembersView({
 	peopleState,
 	canInvite,
 	canRemove,
+	removalMode = "legacy",
 	mutationError = false,
 	pendingKey = null,
 	onClose,
@@ -261,8 +259,17 @@ export function TeamBridgeAddMembersView({
 				chiefLabel,
 				canRemove,
 				locale,
+				removalMode,
 			),
-		[conversation, people, selfAccountId, chiefLabel, canRemove, locale],
+		[
+			conversation,
+			people,
+			selfAccountId,
+			chiefLabel,
+			canRemove,
+			locale,
+			removalMode,
+		],
 	);
 	const shownMembers = members.filter(({ label }) =>
 		matchesMemberQuery(label, query),

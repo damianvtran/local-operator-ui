@@ -1,7 +1,10 @@
-import type {
-	TeamBridgeConversation,
-	TeamBridgeDirectoryMember,
-	TeamBridgeParticipant,
+import {
+	TEAM_BRIDGE_MEMBER_ENDPOINT_ID,
+	type TeamBridgeConversation,
+	type TeamBridgeDirectoryMember,
+	type TeamBridgeMemberRemovalMode,
+	type TeamBridgeMemberRemovalTarget,
+	type TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
 import {
 	type TeamBridgeRecipient,
@@ -13,23 +16,11 @@ import {
 /*
  * MEMBER AUTHORITY COMES FROM THE HUB'S OWN RULES, NOT `can_administer`.
  *
- * `can_administer` on the conversation view is the ARCHIVE/DELETE authority
- * (`lifecycleAuthority` in agent-server): the conversation owner, or an
- * organization owner/admin on a channel. It is deliberately NOT reused here,
- * because the member routes enforce two different rules:
- *
- *   - POST /conversations/{id}/members (invite): any ACTIVE human member. The
- *     service's only membership proof is `loadForMember`, plus refusals for a
- *     DM, a built-in channel and an archived conversation.
- *   - DELETE /conversations/{id}/members/{account}: `requireOwner` — the
- *     caller's own active human row must have role "owner". The route is
- *     HUMAN-keyed (`BridgeConversationMemberKey(accountID, "")`), so it can
- *     never address an agent row; an invited agent is answered through consent
- *     (decline) and an active one through withdraw, not through this route.
- *
- * Reading the caller's own published member row is therefore not a second
- * opinion about authority: it is the same row the server reads, sent to this
- * client. An unresolved account fails closed (no controls).
+ * Inviting needs an active human row. Before endpoint removals were negotiated,
+ * DELETE was human-only with `requireOwner`; that is the legacy fallback only.
+ * Version 1 advertises the hub's member-write authority at both the room and
+ * target. Neither archive authority nor the legacy owner role substitutes for
+ * a missing/false answer on version 1 (e.g. a last owner is not removable).
  */
 
 function selfHumanMember(
@@ -60,18 +51,23 @@ export function canInviteMembers(
 	);
 }
 
-/** The remove route's prerequisite: the caller's active human row is the owner. */
+/** Room-level prerequisite only; v1 still requires the exact row's permission. */
 export function canRemoveMembers(
 	conversation: TeamBridgeConversation,
 	selfAccountId: string | undefined,
+	mode: TeamBridgeMemberRemovalMode = "legacy",
 ): boolean {
-	const self = selfHumanMember(conversation, selfAccountId);
+	if (
+		!selfAccountId ||
+		conversation.kind === "dm" ||
+		conversation.status !== "open" ||
+		conversation.builtin
+	)
+		return false;
+	if (mode === "endpoint") return conversation.can_manage_members === true;
 	return (
-		conversation.kind !== "dm" &&
-		conversation.status === "open" &&
-		!conversation.builtin &&
-		self !== null &&
-		self.role === "owner"
+		mode === "legacy" &&
+		selfHumanMember(conversation, selfAccountId)?.role === "owner"
 	);
 }
 
@@ -128,6 +124,13 @@ export function groupByKind<T>(
 
 function memberKey(kind: "human" | "agent", accountId: string): string {
 	return `${kind}:${accountId}`;
+}
+
+/** Kept distinct from invite deduplication, which is by directory account. */
+export function memberRowKey(member: TeamBridgeParticipant): string {
+	return member.kind === "agent" && member.endpoint_id
+		? JSON.stringify([member.kind, member.account_id, member.endpoint_id])
+		: memberKey(member.kind, member.account_id);
 }
 
 /** Active and invited both block a duplicate invitation. */
@@ -233,19 +236,15 @@ export type TeamBridgeCurrentMember = {
 	state: "active" | "invited";
 	/** The reader's own row, which reads "(you)" and is never removable. */
 	self: boolean;
-	/*
-	 * The remove route is human-keyed, so an agent row is never removable here:
-	 * DELETE .../members/{account} would resolve the OWNER's human row, not the
-	 * agent's. Invited agents are answered through consent, not this dialog.
-	 */
+	/** The invite dialog's existing inline action stays human-only. */
 	removable: boolean;
 };
 
 /**
  * The member list is server state, not the directory's roster. Invitation state
  * is rendered explicitly so an invited person/agent never appears active.
- * `canRemove` is the caller-level owner check; `selfAccountId` keeps the
- * owner's own "remove" out of the list (leaving is its own action).
+ * `canRemove` enables the invite dialog's inline human removal surface;
+ * the row still has to pass the same authority as the members panel.
  *
  * Order: the owner first (the one person whose role changes what the room can
  * do), then A-Z. The view splits People from Agents with `groupByKind`, which
@@ -258,6 +257,7 @@ export function currentMembers(
 	chiefLabel: (agentName: string, ownerLabel: string) => string,
 	canRemove: boolean,
 	locale?: string,
+	mode: TeamBridgeMemberRemovalMode = "legacy",
 ): TeamBridgeCurrentMember[] {
 	return conversation.members
 		.flatMap((member) =>
@@ -265,29 +265,42 @@ export function currentMembers(
 				? [{ member, state: member.state }]
 				: [],
 		)
-		.map(({ member, state }) => ({
-			member,
-			label:
-				participantLabel(
-					member,
-					people,
-					{
-						named: chiefLabel,
-						// Empty is the directory's unnamed-agent case; let the locale
-						// formatter produce its own "X's chief of staff" wording.
-						unnamed: (ownerLabel) => chiefLabel("", ownerLabel),
-					},
-					null,
-				) ?? member.account_id,
-			state,
-			self: member.kind === "human" && member.account_id === selfAccountId,
-			// `state` is active or invited here, so the only removal the route can
-			// address is a human row that is not the reader's own.
-			removable:
-				canRemove &&
-				member.kind === "human" &&
-				member.account_id !== selfAccountId,
-		}))
+		.map(({ member, state }) => {
+			const person = people.find(
+				(entry) => entry.account_id === member.account_id,
+			);
+			// A directory chief may be a sibling, not this endpoint. Keep the
+			// owner name but let the member projection name the exact agent.
+			const directory =
+				person &&
+				member.kind === "agent" &&
+				member.endpoint_id &&
+				person.agent?.endpoint_id !== member.endpoint_id
+					? [{ ...person, agent: undefined }]
+					: person
+						? [person]
+						: [];
+			return {
+				member,
+				label:
+					participantLabel(
+						member,
+						directory,
+						{
+							named: chiefLabel,
+							unnamed: (ownerLabel) => chiefLabel("", ownerLabel),
+						},
+						null,
+					) ?? member.account_id,
+				state,
+				self: member.kind === "human" && member.account_id === selfAccountId,
+				removable:
+					canRemove &&
+					member.kind === "human" &&
+					memberRowAction(conversation, member, selfAccountId, mode) ===
+						"remove",
+			};
+		})
 		.sort(
 			(a, b) =>
 				Number(b.member.role === "owner") - Number(a.member.role === "owner") ||
@@ -310,13 +323,12 @@ export function currentMembers(
  *   row                          action          route
  *   ---------------------------  --------------  -------------------------------
  *   another human                "remove"        DELETE .../members/{account}
- *                                                (`requireOwner`: canRemoveMembers)
  *   the reader's own human row   "leave"         POST .../leave
  *   the reader's own agent       "withdraw"      POST .../members/{self}/consent
  *     (active)                                   decision=withdraw
  *   the reader's own agent       "decline"       same route, decision=decline
  *     (invited, awaiting consent)
- *   someone else's agent         none today      see `otherAgentRemovable`
+ *   someone else's agent         "remove"        same DELETE, exact endpoint query
  *
  * Refusals that hold for every row: a DM (membership is the pair, there is
  * nothing to change), an archived conversation (the hub refuses member writes
@@ -365,21 +377,54 @@ export type TeamBridgeMemberPanelRow = {
 	key: string;
 };
 
-/**
- * THE SEAM FOR REMOVING SOMEONE ELSE'S AGENT. Always false today: the hub's
- * member DELETE is human-keyed, so it cannot address an agent row, and there is
- * no other route. The hub owner is adding an endpoint-keyed DELETE whose
- * authority is `can_administer` OR the caller's own row, advertised by a
- * capability and a per-view / per-row flag (`can_manage_members` /
- * `can_remove` are the working names, not settled). When that ships, read the
- * served flag HERE - never invent the field ahead of it - and add a
- * `"remove_agent"` action wired to the new op.
- */
+/** A directory/owner association is not an endpoint selector. */
 export function otherAgentRemovable(
-	_conversation: TeamBridgeConversation,
-	_member: TeamBridgeParticipant,
+	conversation: TeamBridgeConversation,
+	member: TeamBridgeParticipant,
+	selfAccountId?: string,
+	mode: TeamBridgeMemberRemovalMode = "legacy",
 ): boolean {
-	return false;
+	return (
+		mode === "endpoint" &&
+		member.kind === "agent" &&
+		member.account_id !== selfAccountId &&
+		(member.state === "active" || member.state === "invited") &&
+		canRemoveMembers(conversation, selfAccountId, mode) &&
+		member.can_remove === true &&
+		TEAM_BRIDGE_MEMBER_ENDPOINT_ID.test(member.endpoint_id ?? "")
+	);
+}
+
+/** Form a DELETE target only from a row already authorized for that operation. */
+export function memberRemovalTarget(
+	member: TeamBridgeParticipant,
+): TeamBridgeMemberRemovalTarget | null {
+	return member.kind === "human"
+		? { kind: "human", accountId: member.account_id }
+		: member.endpoint_id &&
+				TEAM_BRIDGE_MEMBER_ENDPOINT_ID.test(member.endpoint_id)
+			? {
+					kind: "agent",
+					accountId: member.account_id,
+					endpointId: member.endpoint_id,
+				}
+			: null;
+}
+
+/** Re-check the exact selected target against the current projection, not a sibling. */
+export function memberRemovalAllowed(
+	conversation: TeamBridgeConversation,
+	target: TeamBridgeMemberRemovalTarget,
+	selfAccountId: string | undefined,
+	mode: TeamBridgeMemberRemovalMode,
+): boolean {
+	return conversation.members.some(
+		(member) =>
+			member.account_id === target.accountId &&
+			member.kind === target.kind &&
+			(target.kind === "human" || member.endpoint_id === target.endpointId) &&
+			memberRowAction(conversation, member, selfAccountId, mode) === "remove",
+	);
 }
 
 /** The built-in a reader may leave: membership there can be their own act. */
@@ -393,6 +438,7 @@ export function memberRowAction(
 	conversation: TeamBridgeConversation,
 	member: TeamBridgeParticipant,
 	selfAccountId: string | undefined,
+	mode: TeamBridgeMemberRemovalMode = "legacy",
 ): TeamBridgeMemberRowAction | null {
 	if (!selfAccountId) return null;
 	if (conversation.kind === "dm" || conversation.status !== "open") return null;
@@ -405,17 +451,18 @@ export function memberRowAction(
 				? "leave"
 				: null;
 		}
-		return canRemoveMembers(conversation, selfAccountId) ? "remove" : null;
+		return canRemoveMembers(conversation, selfAccountId, mode) &&
+			(mode === "legacy" || member.can_remove === true)
+			? "remove"
+			: null;
 	}
 	if (mine) {
 		if (conversation.builtin) return null;
 		return member.state === "active" ? "withdraw" : "decline";
 	}
-	// Someone else's agent: no route can address it yet. THIS is where the
-	// future flag plugs in: when the hub's endpoint-keyed DELETE ships,
-	// `otherAgentRemovable` reads its served flag and this line returns the
-	// new action (and its op) when it answers true.
-	return null;
+	return otherAgentRemovable(conversation, member, selfAccountId, mode)
+		? "remove"
+		: null;
 }
 
 /** The quiet line the panel shows instead of controls, when one applies. */
@@ -450,6 +497,7 @@ export function memberPanelRows(
 	selfAccountId: string | undefined,
 	chiefLabel: (agentName: string, ownerLabel: string) => string,
 	locale?: string,
+	mode: TeamBridgeMemberRemovalMode = "legacy",
 ): TeamBridgeMemberPanelRow[] {
 	return currentMembers(
 		conversation,
@@ -467,7 +515,7 @@ export function memberPanelRows(
 				: state,
 		self,
 		ownAgent: member.kind === "agent" && member.account_id === selfAccountId,
-		action: memberRowAction(conversation, member, selfAccountId),
-		key: memberKey(member.kind, member.account_id),
+		action: memberRowAction(conversation, member, selfAccountId, mode),
+		key: memberRowKey(member),
 	}));
 }

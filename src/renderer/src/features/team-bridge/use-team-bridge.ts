@@ -52,6 +52,8 @@ import type {
 	TeamBridgeDirectoryMember,
 	TeamBridgeEvent,
 	TeamBridgeMemberInput,
+	TeamBridgeMemberRemovalMode,
+	TeamBridgeMemberRemovalTarget,
 	TeamBridgeMessage,
 	TeamBridgeMessagePage,
 	TeamBridgeNotify,
@@ -1647,7 +1649,8 @@ export type TeamBridgeAddMembersVariables =
 
 export type TeamBridgeRemoveMemberVariables =
 	TeamBridgeMemberMutationVariables & {
-		accountId: string;
+		target: TeamBridgeMemberRemovalTarget;
+		mode: TeamBridgeMemberRemovalMode;
 	};
 
 /**
@@ -1706,7 +1709,8 @@ export function useRemoveTeamBridgeMember(): UseMutationResult<
 				conversationId: input.conversationId,
 				tenantId: input.tenantId,
 				expectedAccountId: target.accountId,
-				accountId: input.accountId,
+				target: input.target,
+				mode: input.mode,
 			});
 		},
 		onSuccess: async (updated, { target }) => {
