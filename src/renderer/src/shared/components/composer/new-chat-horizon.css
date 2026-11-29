@@ -46,12 +46,8 @@ html[data-glass~="canvas"]
 .new-chat-horizon__scene {
 	position: absolute;
 	left: 50%;
-	/* The crossing is at y=150 in the backing sheet. Position it on the
-	   glyph without enlarging the in-flow block or its measured neighbours. */
-	inset-block-start: calc(50% - 150px);
 	translate: -50% 0;
 	inline-size: min(100%, 900px);
-	block-size: 240px;
 	contain: strict;
 	pointer-events: none;
 	color: light-dark(
