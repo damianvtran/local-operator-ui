@@ -2290,6 +2290,13 @@ const SPAWN_SITES = [
 		/"\/bin\/ps"/,
 		"reads one pid's PROCESS STATE (`ps -o state= -p <pid>`) to tell a zombie from a live daemon, which signal 0 cannot; `/bin/ps` is that tool and starts no interpreter",
 	),
+	runsCommand(
+		"src/main/heif-preview.ts",
+		"execFile",
+		1,
+		/^\s*"\/usr\/bin\/sips",\s*args,/,
+		"queries dimensions and converts the private HEIF snapshot using macOS's native sips binary; execFile starts that literal executable directly, with no shell or Python interpreter",
+	),
 	// `index.ts` has no child-process site left: #180 removed every name and image
 	// sweep (`pkill`, `killall`, `taskkill /im`, `xargs -r kill`, a `ps | grep`
 	// pipeline) and replaced them with cleanup scoped to the child this app
@@ -3844,6 +3851,13 @@ function firstRunFragment(start, end) {
 	return source.slice(from, to);
 }
 
+// Keep both fixtures on the shipped cleanup decision: neither has opened a
+// preview, so only the idle cleanup result is stubbed, not the quit guard.
+function firstRunWillQuitFragment(end) {
+	return `const stopHeifPreviews = () => null;
+		${firstRunFragment("\n\tconst previewCleanup =", end)}`;
+}
+
 // Keep startup and both quit deadlines under one clock. Stub the Electron
 // boundary and backend promises, not the transitions that decide exit status.
 async function driveFirstRunStart(t, start, launcherGone = false) {
@@ -3886,7 +3900,7 @@ async function driveFirstRunStart(t, start, launcherGone = false) {
 		const app = {
 			quit: () => {
 				const event = { preventDefault: () => quitEvents.push("quit prevented") };
-				${firstRunFragment("if (backendService.isOwnedCleanupComplete()) {", "\n});\n\n// Handle before-quit event")}
+				${firstRunWillQuitFragment("\n});\n\n// Handle before-quit event")}
 			},
 			exit: (code) => quitEvents.push(["exit", code]),
 		};
@@ -4079,7 +4093,7 @@ test("a rejected macOS headless preparation reaches the app failure terminal", a
 				quit: () => {
 					const backendService = { isOwnedCleanupComplete: () => true };
 					const event = { preventDefault() {} };
-					${firstRunFragment("if (backendService.isOwnedCleanupComplete()) {", "\n\tevent.preventDefault();")}
+					${firstRunWillQuitFragment("\n\tevent.preventDefault();")}
 				},
 				exit: (code) => events.push(code),
 			};
