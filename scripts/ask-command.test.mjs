@@ -75,7 +75,7 @@ const bundle = await build({
 		contents: [
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
-			'export { ASK_COMMAND_MAX_CHARS, askCommandOf, askAgentPlacement, askCommandRunnable, askCommandNotice, askCommandDialogDevice, isLoopbackBackendUrl } from "./src/renderer/src/features/chat/ask-command";',
+			'export { ASK_COMMAND_MAX_CHARS, askCommandOf, askAgentPlacement, askApprovalIsRemote, askCommandRunnable, askCommandNotice, askCommandDialogDevice, isLoopbackBackendUrl } from "./src/renderer/src/features/chat/ask-command";',
 			'export { deliverConsoleCommand, waitForConsoleReady, CONSOLE_COMMAND_READY_CAP_MS, CONSOLE_COMMAND_QUIET_MS } from "./src/renderer/src/features/console/model/console-command";',
 			'export { useUiPreferencesStore, persistedUiPreferences } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { fileAskCommand, fileFleetAskCommand, dropConsoleCommandOnLeave, askCommandStillRunnable } from "./src/renderer/src/features/chat/ask-command-actions";',
@@ -115,6 +115,7 @@ const {
 	ASK_COMMAND_MAX_CHARS,
 	askCommandOf,
 	askAgentPlacement,
+	askApprovalIsRemote,
 	askCommandRunnable,
 	askCommandNotice,
 	askCommandDialogDevice,
@@ -304,6 +305,44 @@ test("askAgentPlacement: every branch of the predicate", () => {
 		device: null,
 	});
 	assert.deepEqual(read("plain", null), { kind: "elsewhere", device: null });
+});
+
+test("approval disclosure needs positive remote placement, not Run's fail-closed result", () => {
+	const sessions = [
+		{ session_id: "local", locality: "local" },
+		{
+			session_id: "named",
+			locality: "remote",
+			owner_device_name: "Fixture peer",
+		},
+		{ session_id: "unnamed", locality: "remote" },
+		{ session_id: "returned", locality: "remote" },
+	];
+	const placementFacts = {
+		moved: { locality: "remote" },
+		returned: { locality: "local" },
+	};
+	for (const [sessionId, backendUrl, expected] of [
+		["named", LOCAL_URL, true],
+		["unnamed", LOCAL_URL, true],
+		["moved", null, true],
+		["returned", LOCAL_URL, false],
+		["local", LOCAL_URL, false],
+		["not-listed", LOCAL_URL, false],
+		["not-listed", "https://fixture.invalid:8443", true],
+		["not-listed", "http://[::1]:4711", false],
+		["local", "not a URL", false],
+		["local", "file://fixture.invalid/", false],
+		["local", "", false],
+		["local", undefined, false],
+		[null, "https://fixture.invalid", false],
+	]) {
+		assert.equal(
+			askApprovalIsRemote({ sessionId, backendUrl, sessions, placementFacts }),
+			expected,
+			`${sessionId} / ${backendUrl}`,
+		);
+	}
 });
 
 test("Run is offered only where the command will run on its intended device", () => {

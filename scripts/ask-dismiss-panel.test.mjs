@@ -73,6 +73,7 @@ const bundle = await build({
 		contents: [
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -100,7 +101,9 @@ const bundle = await build({
 
 const bundlePath = new URL("./_ask-dismiss-panel.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { AskPanel, askQueueView } = await import(bundlePath.href);
+const { AskPanel, askQueueView, useCanonicalSessionsStore } = await import(
+	bundlePath.href
+);
 await unlink(bundlePath);
 
 const { createElement } = React;
@@ -503,6 +506,142 @@ test("More actions holds Confirm and send… only where a surface wires onConfir
 	assert.ok(waiting, "the in-flight word lives in the trigger");
 	assert.notEqual(waiting.getAttribute("aria-hidden"), "true");
 	await rig.unmount();
+});
+
+const remoteHint =
+	"Your reply will reach the agent, but a reply sent from this device won’t count as approval to delete or move files.";
+const setAskPlacement = async (sessionId, locality) => {
+	await act(async () => {
+		useCanonicalSessionsStore.setState({
+			placementFacts: locality
+				? { [sessionId]: { locality, owner_device: "fixture-device", at: 1 } }
+				: {},
+		});
+	});
+};
+
+function assertRemoteHint(button) {
+	const hint = document.getElementById(button.getAttribute("aria-describedby"));
+	assert.equal(hint?.textContent, remoteHint);
+	assert.ok(
+		hint.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+}
+
+test("late peer placement withdraws Confirm without changing ordinary Send, Decline or Dismiss", async () => {
+	const id = "a-remote";
+	const sessionId = "fixture-peer-session";
+	const asks = [openAsk(id)];
+	const sent = [];
+	const confirmed = [];
+	const props = {
+		approvalSessionIdOf: () => sessionId,
+		drafts: { [id]: { q1: ["staging"] } },
+		onAnswer: (ask, answers) => sent.push([ask.ask_id, answers]),
+		onConfirm: (...args) => confirmed.push(args),
+		onDismiss: () => undefined,
+	};
+	const rig = await mount(panelElement(asks, props));
+	try {
+		const row = rowOf(rig.container, id);
+		const trigger = moreTrigger(row);
+		await openMore(row);
+		assert.ok(menuItem("Confirm and send…"), "unknown still offers Confirm");
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(trigger.getAttribute("aria-expanded"), "false");
+		assert.equal(document.activeElement, trigger);
+		const send = buttonWithText(row, "Send answer");
+		assertRemoteHint(send);
+		assert.doesNotMatch(row.textContent, /Only a confirmed answer/);
+		await openMore(row);
+		assert.equal(menuItem("Confirm and send…"), undefined);
+		assert.ok(menuItem("Decline"));
+		assert.ok(menuItem("Dismiss…"));
+		await act(async () => {
+			menuItem("Decline").dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		await act(async () => send.click());
+		assert.deepEqual(sent, [[id, { q1: ["staging"] }]]);
+		assert.deepEqual(confirmed, []);
+
+		const renderOutcome = (outcome) =>
+			rig.render(panelElement(asks, { ...props, outcomes: { [id]: outcome } }));
+		await renderOutcome({ sending: true, refused: null });
+		assert.equal(send.disabled, true);
+		assert.ok(row.querySelector("[data-lo-ask-sending]"));
+		assertRemoteHint(send);
+		await renderOutcome({ sending: false, refused: "Fixture request failed." });
+		assert.equal(
+			row.querySelector("[data-lo-ask-refused]").textContent,
+			"Fixture request failed.",
+		);
+		assert.equal(send.disabled, false);
+		assertRemoteHint(send);
+		await rig.render(
+			panelElement(
+				[
+					openAsk(id, {
+						status: "answered",
+						delivered: true,
+						answers: { q1: ["staging"] },
+					}),
+				],
+				props,
+			),
+		);
+		assert.equal(buttonWithText(rig.container, "Send answer"), undefined);
+		assert.doesNotMatch(rig.container.textContent, /won’t count as approval/);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
+test("remote placement replaces Confirm change with the ordinary update disclosure", async () => {
+	const id = "a-change-remote";
+	const sessionId = "fixture-moving-session";
+	const asks = [
+		openAsk(id, {
+			status: "answered",
+			answered_at: NOW - 500,
+			answered_by: { surface: "desktop" },
+			answers: { q1: ["production"] },
+		}),
+	];
+	const revised = [];
+	const rig = await mount(
+		panelElement(asks, {
+			approvalSessionIdOf: () => sessionId,
+			onConfirm: () => assert.fail("no native confirm from a remote row"),
+			onRevise: (ask, answers) => revised.push([ask.ask_id, answers]),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await setAskPlacement(sessionId, "local");
+		await act(async () => buttonWithText(row, "Change answer").click());
+		const confirmChange = () =>
+			[...row.querySelectorAll("button")].find((button) =>
+				button.textContent.includes("Confirm change…"),
+			);
+		assert.ok(confirmChange());
+		await setAskPlacement(sessionId, "remote");
+		assert.equal(confirmChange(), undefined);
+		assert.doesNotMatch(row.textContent, /unconfirmed/);
+		const update = buttonWithText(row, "Update answer");
+		assertRemoteHint(update);
+		await act(async () => row.querySelector('[role="radio"]').click());
+		await act(async () => update.click());
+		assert.deepEqual(revised, [[id, { q1: ["staging"] }]]);
+		await setAskPlacement(sessionId, "local");
+		assert.ok(confirmChange());
+		assert.equal(update.hasAttribute("aria-describedby"), false);
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
 });
 
 test("escape closes the chooser and nothing above it", async () => {

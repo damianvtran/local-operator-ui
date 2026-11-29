@@ -295,6 +295,8 @@ const useCatalogue = (
 		session_id: string;
 		title?: string | null;
 		cwd?: string | null;
+		locality?: "local" | "remote";
+		owner_device_name?: string;
 	}[] = CATALOGUE,
 ) => {
 	useEffect(() => {
@@ -333,6 +335,8 @@ const AppFrame = ({
 		session_id: string;
 		title?: string | null;
 		cwd?: string | null;
+		locality?: "local" | "remote";
+		owner_device_name?: string;
 	}[];
 }) => {
 	useAsksBridge(rows);
@@ -394,6 +398,75 @@ export const FleetScopeOpen: Story = {
 		}, []);
 		return <AppFrame />;
 	},
+};
+
+const REMOTE_ASKS = [
+	fleetRow({
+		ask_id: "fixture-remote-ask",
+		session_id: "fixture-remote-session",
+		cwd: "/synthetic/workspace",
+		question: "Keep the fixture files where they are?",
+		options: ["Keep them", "Review later"],
+	}),
+];
+const REMOTE_CATALOGUE = [
+	{
+		session_id: "fixture-remote-session",
+		title: "Fixture review",
+		locality: "remote" as const,
+		owner_device_name: "Fixture peer",
+	},
+];
+
+/** The real fleet drawer, using a synthetic row and the story's read-only bridge. */
+export const KnownRemote: Story = {
+	render: () => (
+		<AppFrame
+			rows={REMOTE_ASKS}
+			catalogue={REMOTE_CATALOGUE}
+			content={
+				<PaneSlot width={420} minWidth={360}>
+					<FleetAskDrawer onClose={() => undefined} />
+				</PaneSlot>
+			}
+		/>
+	),
+};
+
+/** The conversation drawer's still-editable reply; callbacks cannot reach the bridge. */
+export const KnownRemoteConversationChange: Story = {
+	render: () => (
+		<AppFrame
+			catalogue={REMOTE_CATALOGUE}
+			content={
+				<PaneSlot width={420} minWidth={360}>
+					<AskDrawer
+						frontend={{
+							asks: [
+								{
+									...REMOTE_ASKS[0],
+									status: "answered",
+									answered_at: Date.now(),
+									delivered: false,
+									answers: { q: ["Keep them"] },
+								},
+							],
+							asks_open: 0,
+							asks_truncated: false,
+						}}
+						scope="session"
+						nowMs={Date.now()}
+						onClose={() => undefined}
+						onAnswer={() => undefined}
+						onDecline={() => undefined}
+						onRevise={() => undefined}
+						onConfirm={() => undefined}
+						approvalSessionIdOf={() => "fixture-remote-session"}
+					/>
+				</PaneSlot>
+			}
+		/>
+	),
 };
 
 /**

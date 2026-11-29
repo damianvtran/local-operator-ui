@@ -4063,6 +4063,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										: undefined
 								}
 								commandPlacementOf={() => readAskAgentPlacement(sessionId)}
+								approvalSessionIdOf={() => sessionId}
 							/>
 						</PaneSlot>
 					</>

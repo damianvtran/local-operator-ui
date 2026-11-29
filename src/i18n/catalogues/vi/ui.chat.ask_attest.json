@@ -3,6 +3,7 @@
 	"ui.chat.ask_attest.action.confirm_change": "Xác nhận thay đổi…",
 	"ui.chat.ask_attest.action.confirming": "Đang xác nhận…",
 	"ui.chat.ask_attest.action.hint": "Chỉ câu trả lời đã xác nhận mới được tính là sự phê duyệt của bạn để xóa hoặc di chuyển tệp.",
+	"ui.chat.ask_attest.action.remote_hint": "Câu trả lời sẽ được gửi đến tác nhân, nhưng câu trả lời gửi từ thiết bị này sẽ không được tính là sự phê duyệt của bạn để xóa hoặc di chuyển tệp.",
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": "Câu trả lời của bạn đã được gửi mà không xác nhận, nên thay đổi nó cũng không thể khiến nó được tính là sự phê duyệt của bạn. Hãy yêu cầu tác nhân hỏi lại, rồi dùng “Xác nhận và gửi”.",
 	"ui.chat.ask_attest.refusal.busy": "Tác nhân đang bận và chưa nhận câu trả lời của bạn. Hãy xác nhận lại sau giây lát.",
 	"ui.chat.ask_attest.refusal.changed": "Câu hỏi này đã thay đổi hoặc đóng lại trong lúc bạn xác nhận. Hãy kiểm tra rồi thử lại.",

@@ -27,6 +27,12 @@
 		"role": "one quiet line under an ask card's buttons explaining that only a confirmed answer counts as approval for deleting or moving files",
 		"tone": "plain 'you' voice; one sentence; no word 'operator'"
 	},
+	"ui.chat.ask_attest.action.remote_hint": {
+		"note": "Separate delivery of the reply from approval. Keep 'from this device' attached to sending the reply; it does not describe where the files are. Do not imply a reply can never grant approval on any device.",
+		"placeholders": {},
+		"role": "Inline disclosure before Send answer or Update answer for a conversation known to be on another device.",
+		"tone": "Plain second person; one sentence; no warning jargon or word 'operator'."
+	},
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written. Where the sentence names a button, use that button's own translated label (action.confirm without its ellipsis; ui.chat.asks.send_answer) in the locale's quote marks.",

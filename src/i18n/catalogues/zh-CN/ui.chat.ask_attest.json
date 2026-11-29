@@ -3,6 +3,7 @@
 	"ui.chat.ask_attest.action.confirm_change": "确认修改…",
 	"ui.chat.ask_attest.action.confirming": "正在确认…",
 	"ui.chat.ask_attest.action.hint": "只有经过确认的回答，才算作你对删除或移动文件的批准。",
+	"ui.chat.ask_attest.action.remote_hint": "回答会送达智能体，但从此设备发送的回答不会算作你对删除或移动文件的批准。",
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": "你的回答未经确认就已发送，因此修改它也无法算作你的批准。请让智能体重新提问，然后使用“确认并发送”。",
 	"ui.chat.ask_attest.refusal.busy": "智能体正忙，未收到你的回答。请稍后再次确认。",
 	"ui.chat.ask_attest.refusal.changed": "你确认期间此问题已更改或关闭。请检查后重试。",

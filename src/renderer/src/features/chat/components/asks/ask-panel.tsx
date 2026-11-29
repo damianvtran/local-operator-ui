@@ -55,9 +55,11 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
+import { apiConfig } from "@shared/config";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import {
 	Check,
 	ChevronDown,
@@ -71,6 +73,7 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -86,6 +89,7 @@ import type {
 import {
 	type AskAgentPlacement,
 	type AskCommandHint,
+	askApprovalIsRemote,
 	askCommandOf,
 } from "../../ask-command";
 import type {
@@ -295,6 +299,8 @@ export type AskPanelProps = {
 	 * Insert only.
 	 */
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
+	/** The conversation this reply targets, when the mount has a placement route. */
+	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
 	className?: string;
 };
 
@@ -992,6 +998,23 @@ const AskQuestionField = ({
 	);
 };
 
+const remoteApprovalFor = (
+	sessionId: string | null | undefined,
+	{
+		sessions,
+		placementFacts,
+	}: Pick<
+		ReturnType<typeof useCanonicalSessionsStore.getState>,
+		"sessions" | "placementFacts"
+	>,
+): boolean =>
+	askApprovalIsRemote({
+		sessionId,
+		backendUrl: apiConfig.baseUrl,
+		sessions,
+		placementFacts,
+	});
+
 /** One ask: its status line, its questions, and the controls that settle it. */
 const AskRow = ({
 	presentation,
@@ -1008,6 +1031,7 @@ const AskRow = ({
 	conversationOf,
 	onCommand,
 	placement,
+	approvalSessionId,
 	onRunRequest,
 }: {
 	presentation: AskPresentation;
@@ -1024,11 +1048,21 @@ const AskRow = ({
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
+	approvalSessionId?: string | null;
 	/** Open the panel's Run confirmation for this ask's command. */
 	onRunRequest?: (ask: PendingAsk, questionId: string, command: string) => void;
 }) => {
 	const { ask, status, waiting, canAnswer, canDecline, delivering } =
 		presentation;
+	// Subscribe to the resulting bit, not the whole catalogue. A late peer fact
+	// must update an open menu even if the ask payload itself did not change.
+	const remoteApproval = useCanonicalSessionsStore((state) =>
+		remoteApprovalFor(approvalSessionId, state),
+	);
+	const remoteNoticeId = useId();
+	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+	const confirmOffered = onConfirm !== undefined && !remoteApproval;
+	const previouslyOfferedConfirm = useRef(confirmOffered);
 	/*
 	 * THE CARD'S CONTEXT LINE (SA-D7's manager override; harness PR #2833). Read
 	 * as a PAIR: a count without its stamp is a shape the queue does not publish,
@@ -1405,9 +1439,16 @@ const AskRow = ({
 	 * backend advertises it. The same three gates the buttons carried.
 	 */
 	const hasMoreActions =
-		onConfirm !== undefined ||
-		canDecline ||
-		(onDismiss !== undefined && canAnswer);
+		confirmOffered || canDecline || (onDismiss !== undefined && canAnswer);
+	useLayoutEffect(() => {
+		const lostConfirm = previouslyOfferedConfirm.current && remoteApproval;
+		previouslyOfferedConfirm.current = confirmOffered;
+		if (!lostConfirm || !moreActionsOpen) return;
+		// Radix restores focus to More actions when it still exists. If Confirm
+		// was the only item, give focus to the surviving action band instead.
+		setMoreActionsOpen(false);
+		if (!hasMoreActions) actionsRef.current?.focus();
+	}, [confirmOffered, hasMoreActions, moreActionsOpen, remoteApproval]);
 	const sendAnswer = () => {
 		const answers = askAnswerMap(ask, draft, secrets);
 		// A confirm press the page handler dropped (send lock held) never made the
@@ -1427,8 +1468,11 @@ const AskRow = ({
 	 * the same `askAnswerMap` from the same draft, handed to `onConfirm` instead. Main
 	 * re-reads the ask and shows it on a native sheet; nothing here is trusted there.
 	 */
+	const stillOffersConfirm = () =>
+		confirmOffered &&
+		!remoteApprovalFor(approvalSessionId, useCanonicalSessionsStore.getState());
 	const confirmAnswer = () => {
-		if (onConfirm === undefined) return;
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, draft, secrets);
 		if (answers === null) return;
 		setConfirming(true);
@@ -1443,12 +1487,10 @@ const AskRow = ({
 	 * main - which reads the row itself and enforces this - refuses with the same
 	 * sentence. UX only: the decision is main's.
 	 */
-	const confirmChangeWithheld =
-		onConfirm !== undefined && askConfirmChangeWithheld(ask);
-	const confirmChangeOffered =
-		onConfirm !== undefined && !confirmChangeWithheld;
+	const confirmChangeWithheld = confirmOffered && askConfirmChangeWithheld(ask);
+	const confirmChangeOffered = confirmOffered && !confirmChangeWithheld;
 	const confirmChange = () => {
-		if (onConfirm === undefined) return;
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
 		if (answers === null) return;
 		setConfirming(true);
@@ -1995,10 +2037,16 @@ const AskRow = ({
 				 */
 				<div
 					ref={actionsRef}
+					tabIndex={-1}
 					{...{ [ASK_ACTIONS_ATTR]: "" }}
 					data-glass-plane="band-backdrop"
 					className="sticky bottom-0 z-[1] -mx-3 -mb-3 flex flex-col gap-1.5 border-hairline border-t bg-surface px-3 pt-2 pb-3"
 				>
+					{remoteApproval ? (
+						<p id={remoteNoticeId} className="text-ink-muted text-meta">
+							{t("ui.chat.ask_attest.action.remote_hint")}
+						</p>
+					) : null}
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						{/*
 						 * ONE NEXT ACTION AFTER A TRANSPORT FAILURE (design round 1, D2). While
@@ -2011,6 +2059,7 @@ const AskRow = ({
 						<button
 							type="button"
 							disabled={disabled || !ready || retryPending}
+							aria-describedby={remoteApproval ? remoteNoticeId : undefined}
 							onClick={sendAnswer}
 							className={cn(
 								"h-8 rounded-md px-3 text-body-sm",
@@ -2049,7 +2098,10 @@ const AskRow = ({
 							 * of the two widths so the row does not shift.
 							 */
 							hasMoreActions ? (
-								<DropdownMenu>
+								<DropdownMenu
+									open={moreActionsOpen}
+									onOpenChange={setMoreActionsOpen}
+								>
 									<DropdownMenuTrigger asChild>
 										<button
 											ref={dismissTrigger}
@@ -2065,7 +2117,7 @@ const AskRow = ({
 										</button>
 									</DropdownMenuTrigger>
 									<DropdownMenuContent align="start" side="top">
-										{onConfirm !== undefined ? (
+										{confirmOffered ? (
 											<DropdownMenuItem
 												disabled={disabled || !ready || retryPending || busy}
 												onSelect={confirmAnswer}
@@ -2094,7 +2146,7 @@ const AskRow = ({
 							) : null
 						}
 					</div>
-					{onConfirm !== undefined ? (
+					{confirmOffered ? (
 						/*
 						 * THE CONSEQUENCE, BEFORE THE CLICK (design round 1, D1; UX round 1,
 						 * U2): nothing else on the card says that Send answer will not count as
@@ -2171,10 +2223,16 @@ const AskRow = ({
 							 * it.
 							 */}
 							<p className="text-ink-dim text-meta">{askChangeWindowHint()}</p>
+							{remoteApproval ? (
+								<p id={remoteNoticeId} className="text-ink-muted text-meta">
+									{t("ui.chat.ask_attest.action.remote_hint")}
+								</p>
+							) : null}
 							<div className="flex items-center gap-2">
 								<button
 									type="button"
 									disabled={busy || !changeReady}
+									aria-describedby={remoteApproval ? remoteNoticeId : undefined}
 									onClick={sendChange}
 									className={cn(
 										"h-8 rounded-md px-3 text-body-sm",
@@ -2453,6 +2511,7 @@ export const AskPanel = ({
 	conversationOf,
 	onCommand,
 	commandPlacementOf,
+	approvalSessionIdOf,
 	className,
 }: AskPanelProps) => {
 	/* The filter chips format their own counts, so this panel is a leaf too. */
@@ -2959,6 +3018,7 @@ export const AskPanel = ({
 			conversationOf={conversationOf}
 			onCommand={onCommand}
 			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
+			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
 			onRunRequest={onCommand === undefined ? undefined : requestRun}
 		/>
 	);
