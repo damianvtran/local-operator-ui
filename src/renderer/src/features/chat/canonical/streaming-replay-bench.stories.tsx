@@ -362,6 +362,11 @@ function Bench({ mode: initial }: { mode: Mode }) {
 	const [report, setReport] = useState("");
 	const [done, setDone] = useState(false);
 	const commits = useRef<{ t: number; ms: number }[]>([]);
+	// Forced-layout attribution per commit (see the Profiler's onRender).
+	const perCommit = useRef<{ mutated: number; layoutMs: number }[]>([]);
+	const readTotal = useRef<(() => number) | null>(null);
+	const lastReadTotal = useRef(0);
+	const mutationWatch = useRef<MutationObserver | null>(null);
 
 	const reportRef = useRef<HTMLPreElement>(null);
 	const run = async (config: Partial<typeof defaults> = {}) => {
@@ -719,9 +724,14 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			// - paces it in JS, staggers its fades - is frozen at the same wall-clock
 			// offset from arrival, so two builds can be compared by eye.
 			const hold = Number(params.get("t") ?? 50);
-			let burst = chunks.findIndex(
-				(c, i) => i > 30 && c.end - chunks[i - 1].end >= 250,
-			);
+			// The first big burst that is PROSE: a burst that lands in a code fence or
+			// a table is not inked (literals paint as they are), so it would show
+			// nothing of the fade this frame exists to compare.
+			let burst = chunks.findIndex((c, i) => {
+				if (i <= 30 || c.end - chunks[i - 1].end < 250) return false;
+				const slice = text.slice(chunks[i - 1].end - 40, c.end + 40);
+				return !(slice.includes("`") || slice.includes("|"));
+			});
 			if (burst < 0) burst = Math.floor(chunks.length / 2);
 			for (let i = 0; i < burst; i++) {
 				const wait = start + chunks[i].at - performance.now();
@@ -753,6 +763,18 @@ function Bench({ mode: initial }: { mode: Mode }) {
 		}
 
 		const readTimer = mode === "realtime" ? installReadTimer() : null;
+		if (readTimer && region) {
+			readTotal.current = readTimer.total;
+			lastReadTotal.current = 0;
+			perCommit.current = [];
+			mutationWatch.current = new MutationObserver(() => {});
+			mutationWatch.current.observe(region, {
+				childList: true,
+				characterData: true,
+				subtree: true,
+				attributes: false,
+			});
+		}
 		for (let i = 0; i < chunks.length; i++) {
 			const wait = start + chunks[i].at - performance.now();
 			if (wait > 1) await new Promise((r) => setTimeout(r, wait));
@@ -898,6 +920,25 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					? {
 							count: readTimer.count(),
 							totalMs: r2(readTimer.total()),
+							// Commits that wrote text/nodes vs commits that wrote nothing, and
+							// what the forced layout cost in each kind.
+							perCommit: (() => {
+								const wrote = perCommit.current.filter((c) => c.mutated > 0);
+								const idle = perCommit.current.filter((c) => c.mutated === 0);
+								const sum = (a: { layoutMs: number }[]) =>
+									a.reduce((t, c) => t + c.layoutMs, 0);
+								return {
+									writing: {
+										n: wrote.length,
+										layoutMs: r2(sum(wrote)),
+										perCommitMs: r2(sum(wrote) / Math.max(1, wrote.length)),
+									},
+									idle: {
+										n: idle.length,
+										layoutMs: r2(sum(idle)),
+									},
+								};
+							})(),
 							byName: readTimer.byName(),
 							bySite: readTimer.bySite(),
 							perSecondMs: r2(readTimer.total() / seconds),
@@ -1007,6 +1048,16 @@ function Bench({ mode: initial }: { mode: Mode }) {
 					id="bench-transcript"
 					onRender={(_id, _phase, actual) => {
 						commits.current.push({ t: performance.now(), ms: actual });
+						// Per-commit attribution: did this commit mutate the DOM, and how
+						// much forced layout did the commit's own reads pay? (The
+						// observer's queue is drained here so the count is synchronous.)
+						const readsNow = readTotal.current?.() ?? 0;
+						const mutated = mutationWatch.current?.takeRecords().length ?? 0;
+						perCommit.current.push({
+							mutated,
+							layoutMs: readsNow - lastReadTotal.current,
+						});
+						lastReadTotal.current = readsNow;
 					}}
 				>
 					<CanonicalTranscript
