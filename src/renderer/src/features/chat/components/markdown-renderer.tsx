@@ -60,6 +60,7 @@ import {
 	type InkBatch,
 	type InkText,
 	STREAM_INK,
+	inkDelivery,
 	inkPlan,
 	inkRuns,
 	markStreamingInk,
@@ -1088,15 +1089,20 @@ const AnimatedInk = memo(function AnimatedInk({
 	// original clock. No keyframe can start over just because the parser gained
 	// an emphasis/list marker. A normal append keeps this span and its clock.
 	const [clock] = useState(() =>
-		batch.paintedAt === undefined
-			? undefined
-			: batch.paintedAt - performance.now(),
+		batch.delivery.paintedAt === undefined
+			? 0
+			: batch.delivery.paintedAt - performance.now(),
 	);
-	// The stagger plan is decided ONCE, at the batch's first commit (see
-	// `inkPlan`): a batch that later grows by a word keeps the same runs and the
-	// same delays, so nothing already fading restarts, and a batch that began as
-	// a token-sized delta never turns into a wrapper around a lone run.
-	const [plan] = useState(() => inkPlan(batch.static ? 0 : text.length));
+	const [plan] = useState(() =>
+		inkPlan(
+			batch.static ? 0 : text.length,
+			batch.delivery,
+			batch.sourceStart + start,
+		),
+	);
+	const runs = plan.minRun > 0 ? inkRuns(text, plan) : undefined;
+	const firstDelayMs = plan.delayAt(0);
+	const lastDelayMs = runs?.at(-1)?.delayMs ?? firstDelayMs;
 	const ref = useRef<HTMLSpanElement>(null);
 	const end = start + text.length;
 	useLayoutEffect(() => {
@@ -1107,23 +1113,30 @@ const AnimatedInk = memo(function AnimatedInk({
 			new Map<HTMLSpanElement, readonly [number, number]>();
 		inkNodes.set(batch, nodes);
 		nodes.set(span, [start, end]);
+		// Child layout effects precede the message stamp. Publish actual runs
+		// only, not a potential 80 ms hold after a literal/code-only delivery.
+		// A render React discards can't move the frontier.
+		const delivery = batch.delivery;
+		if (!batch.static && delivery.paintedAt === undefined) {
+			delivery.lastDelayMs = Math.max(delivery.lastDelayMs ?? 0, lastDelayMs);
+		}
 		return () => {
 			nodes.delete(span);
 		};
-	}, [batch, start, end]);
-	if (plan.rate > 0) {
+	}, [batch, start, end, lastDelayMs]);
+	if (runs) {
 		// A burst: one `.lo-stream-ink` per word-aligned RUN inside a plain
 		// wrapper (the wrapper is the selection/compaction anchor and carries no
 		// animation of its own, so the fades do not multiply). Runs start their
 		// fade `delayMs` apart, left to right, capped (`INK_STAGGER_CAP_MS`).
 		return (
 			<span ref={ref}>
-				{inkRuns(text, plan).map((run, i) => (
+				{runs.map((run, i) => (
 					<span
 						// biome-ignore lint/suspicious/noArrayIndexKey: runs are append-stable
 						key={i}
 						className="lo-stream-ink"
-						style={{ animationDelay: `${(clock ?? 0) + run.delayMs}ms` }}
+						style={{ animationDelay: `${clock + run.delayMs}ms` }}
 					>
 						{run.text}
 					</span>
@@ -1136,9 +1149,9 @@ const AnimatedInk = memo(function AnimatedInk({
 			ref={ref}
 			className={batch.static ? undefined : "lo-stream-ink"}
 			style={
-				batch.static || clock === undefined
+				batch.static || firstDelayMs + clock === 0
 					? undefined
-					: { animationDelay: `${clock}ms` }
+					: { animationDelay: `${clock + firstDelayMs}ms` }
 			}
 		>
 			{text}
@@ -1384,6 +1397,7 @@ type PaintedStream = {
 		ink?: readonly InkBatch[];
 	}>[];
 	animateInk: boolean;
+	fadeFrontier: number;
 };
 
 /**
@@ -1485,8 +1499,12 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		animateInk &&
 		(previous === null ? revealOnMount : extendsPaint && previous.animateInk);
 	const freshAt = canReveal ? (previous?.content.length ?? 0) : content.length;
-	const newBatches: InkBatch[] = [];
 	const now = performance.now();
+	const fadeFrontier = canReveal ? (previous?.fadeFrontier ?? 0) : 0;
+	const delivery =
+		freshAt < content.length
+			? inkDelivery(freshAt, content.length - freshAt, fadeFrontier - now)
+			: undefined;
 	let ranges: Range[] | undefined;
 	const inkFor = (source: string, start: number, key: number) => {
 		// Eligibility controls minting, not DOM ownership. A gap or rewrite
@@ -1547,11 +1565,11 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 				? Math.min(freshAt, previous.openEnd)
 				: freshAt;
 		const first = Math.max(0, freshSource - start);
-		if (content === previous?.content || first >= source.length) return prior;
+		if (!delivery || first >= source.length) return prior;
 		let expired = 0;
 		while (
 			expired < prior.length &&
-			now - (prior[expired].paintedAt ?? now) >= INK_SETTLE_MS
+			now - (prior[expired].delivery.paintedAt ?? now) >= INK_SETTLE_MS
 		)
 			expired++;
 		if (expired > 0 && drag.current === null) {
@@ -1567,9 +1585,7 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		}
 		const cut = nextInkStart(source, first);
 		if (cut === null) return prior;
-		const batch: InkBatch = { start: cut };
-		newBatches.push(batch);
-		return [...prior, batch];
+		return [...prior, { start: cut, sourceStart: start, delivery }];
 	};
 
 	// Append reuses the closed array without revisiting old blocks. On a
@@ -1609,8 +1625,7 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 			? undefined
 			: inkFor(pendingClosed, blockStart, closedElements.length);
 	useLayoutEffect(() => {
-		const now = performance.now();
-		for (const batch of newBatches) batch.paintedAt ??= now;
+		if (delivery) delivery.paintedAt ??= performance.now();
 		painted.current = {
 			content,
 			openStart,
@@ -1622,6 +1637,10 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 			closedElements,
 			closedEnd,
 			animateInk,
+			fadeFrontier:
+				delivery?.paintedAt !== undefined && delivery.lastDelayMs !== undefined
+					? Math.max(fadeFrontier, delivery.paintedAt + delivery.lastDelayMs)
+					: fadeFrontier,
 		};
 	});
 	const style = useStyleVariables(styleProps);
@@ -1669,12 +1688,9 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 };
 
 /*
- * `memo`: with the paced reveal (`canonical/paced-text.ts`) the row re-renders on
- * every record delta but hands this component the SAME `content` string between
- * reveal ticks. Without a bail-out each of those renders re-ran the block scan
- * and rebuilt the element list for nothing; with it the subtree is skipped
- * (shallow props: `content` is a string, `styleProps` a module constant and
- * `className` a string).
+ * `memo` skips the block scan and element list when the row re-renders for
+ * unrelated record fields. Every actual text delta still reaches this renderer
+ * immediately.
  */
 export const StreamingMarkdown = memo(StreamingMarkdownImpl);
 StreamingMarkdown.displayName = "StreamingMarkdown";

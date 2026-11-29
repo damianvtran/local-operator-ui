@@ -1787,7 +1787,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	 * purpose: a fade has to travel for ~200ms to read as a fade. Plain `--`
 	 * name only (no `--transition-duration-ink`): nothing needs a Tailwind
 	 * utility. `INK_DURATION_MS` (utils/streaming-ink.ts) must equal it;
-	 * `scripts/streaming-paced-reveal.test.mjs` fails if they drift. */
+	 * `scripts/streaming-no-lag.test.mjs` fails if they drift. */
 	--duration-ink: 200ms;
 
 	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);

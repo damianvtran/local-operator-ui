@@ -5,8 +5,9 @@ export type InkBatch = {
 	start: number;
 	/** After a rewrite, only these committed source intervals can keep a span. */
 	retained?: ReadonlyMap<number, number>;
-	/** Clock starts at commit, not when React starts rendering. */
-	paintedAt?: number;
+	/** Block start in the message, so leaves share a source-ordered clock. */
+	sourceStart: number;
+	delivery: InkDelivery;
 	/** Keep the committed boundary without fading on recovery or correction. */
 	static?: true;
 };
@@ -26,8 +27,9 @@ export type InkBatch = {
  * span reads as a hard-edged block when the batch is a 300-character burst.
  * So a batch longer than `INK_STAGGER_MIN_CHARS` is cut into word-aligned RUNS
  * (`inkRuns`) whose fades START `animation-delay` apart, left to right: a burst
- * becomes a fast wipe whose whole stagger is capped at `INK_STAGGER_CAP_MS`
- * however long the burst is, and a 10-character delta gets no stagger at all.
+ * becomes a fast wipe whose last start is capped at `INK_STAGGER_CAP_MS` after
+ * delivery, however long the burst is. A small delta starts at once unless
+ * the preceding sweep's tail hasn't started yet.
  *
  * WHY PER-RUN `animation-delay` AND NOT A MASK OR A CANVAS: an opacity
  * animation runs on the compositor, so the wipe stays smooth while the main
@@ -42,7 +44,7 @@ export type InkBatch = {
  */
 
 // The `.lo-stream-ink` animation duration (`--duration-ink`, styles/index.css;
-// scripts/streaming-paced-reveal.test.mjs fails if they differ). ~200 ms is
+// scripts/streaming-no-lag.test.mjs fails if they differ). ~200 ms is
 // ~24 frames at 120 Hz and ~12 at 60 Hz: long enough to read as a ramp on
 // either, short enough that the leading edge never trails a fast stream. CSS
 // still owns playback and Reduce Motion; this horizon only compacts old DOM on
@@ -50,7 +52,7 @@ export type InkBatch = {
 // equal to the CSS: shorter and a span still fading is merged into its
 // neighbour (the fade is cut), longer only keeps a few extra spans alive.
 export const INK_DURATION_MS = 200;
-/** The most a batch's last run may start after its first (any burst size). */
+/** A delivery's last run starts within this many ms of its commit. */
 export const INK_STAGGER_CAP_MS = 80;
 /** Stagger per character of a modest batch: 160 chars reach the cap. */
 export const INK_STAGGER_PER_CHAR_MS = 0.5;
@@ -66,25 +68,69 @@ export const INK_MAX_RUNS = 32;
 /** How long after its commit the last run of a batch can still be fading. */
 export const INK_SETTLE_MS = INK_DURATION_MS + INK_STAGGER_CAP_MS;
 
-export type InkRun = { text: string; delayMs: number };
+export type InkDelivery = {
+	start: number;
+	firstDelayMs: number;
+	rate: number;
+	/** Only committed layout effects publish the clock and its last run. */
+	paintedAt?: number;
+	lastDelayMs?: number;
+};
 
 /**
- * The stagger plan for a batch first committed at `totalChars`: the delay per
- * character (the per-character rate, or less when the cap would be passed) and
- * the minimum run length (longer for a huge batch, so it mints at most
- * `INK_MAX_RUNS` runs). FROZEN at the batch's first commit by the caller: a
- * batch that grows by a word later (a delta continuing the tail) must not
- * re-time or re-cut runs that are already fading - changing `animation-delay`
- * on a running animation restarts it.
+ * Use the pending front of the preceding delivery as the earliest fade start,
+ * not as an extra delay added to this delivery's sweep. Another 80 ms for
+ * every burst would queue dim ink indefinitely; spend only the remainder of
+ * this delivery's own deadline. The same source clock spans Markdown leaves
+ * and blocks, even when they don't share an AnimatedInk instance.
  */
-export type InkPlan = { rate: number; minRun: number };
-export function inkPlan(totalChars: number): InkPlan {
-	if (totalChars <= INK_STAGGER_MIN_CHARS) return { rate: 0, minRun: 0 };
+export function inkDelivery(
+	start: number,
+	chars: number,
+	waitMs: number,
+): InkDelivery {
+	const firstDelayMs = Math.min(INK_STAGGER_CAP_MS, Math.max(0, waitMs));
 	return {
-		rate: Math.min(INK_STAGGER_PER_CHAR_MS, INK_STAGGER_CAP_MS / totalChars),
-		minRun: Math.max(INK_RUN_MIN_CHARS, Math.ceil(totalChars / INK_MAX_RUNS)),
+		start,
+		firstDelayMs,
+		rate:
+			chars <= INK_STAGGER_MIN_CHARS
+				? 0
+				: Math.min(
+						INK_STAGGER_PER_CHAR_MS,
+						(INK_STAGGER_CAP_MS - firstDelayMs) / chars,
+					),
 	};
 }
+
+export type InkRun = { text: string; delayMs: number };
+
+/** Freeze the split and clock at leaf mount so growing a word doesn't re-time it. */
+export function inkPlan(
+	totalChars: number,
+	delivery: InkDelivery,
+	start: number,
+) {
+	const { firstDelayMs, rate } = delivery;
+	return {
+		minRun:
+			rate === 0 || totalChars <= INK_STAGGER_MIN_CHARS
+				? 0
+				: Math.max(INK_RUN_MIN_CHARS, Math.ceil(totalChars / INK_MAX_RUNS)),
+		delayAt: (from: number) =>
+			Math.min(
+				// A reparse can expose a run that did not exist on first paint. It
+				// inherits this clock but cannot extend the published frontier.
+				delivery.paintedAt === undefined
+					? INK_STAGGER_CAP_MS
+					: (delivery.lastDelayMs ?? firstDelayMs),
+				firstDelayMs +
+					Math.round(Math.max(0, start + from - delivery.start) * rate),
+			),
+	};
+}
+
+type InkPlan = ReturnType<typeof inkPlan>;
 
 /**
  * Whether a run may start at `i`: at the START of a whitespace run (never in
@@ -114,17 +160,15 @@ function isRunCut(text: string, i: number): boolean {
  * boundary, so a growing batch keeps its existing DOM.
  */
 export function inkRuns(text: string, plan: InkPlan): InkRun[] {
-	if (plan.rate <= 0) return [{ text, delayMs: 0 }];
-	const delay = (from: number) =>
-		Math.min(INK_STAGGER_CAP_MS, Math.round(from * plan.rate));
+	if (plan.minRun === 0) return [{ text, delayMs: plan.delayAt(0) }];
 	const runs: InkRun[] = [];
 	let from = 0;
 	for (let i = plan.minRun; i < text.length; i++) {
 		if (i - from < plan.minRun || !isRunCut(text, i)) continue;
-		runs.push({ text: text.slice(from, i), delayMs: delay(from) });
+		runs.push({ text: text.slice(from, i), delayMs: plan.delayAt(from) });
 		from = i;
 	}
-	runs.push({ text: text.slice(from), delayMs: delay(from) });
+	runs.push({ text: text.slice(from), delayMs: plan.delayAt(from) });
 	return runs;
 }
 

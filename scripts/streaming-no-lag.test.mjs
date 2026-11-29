@@ -4,8 +4,8 @@
  *
  *     node --test scripts/streaming-no-lag.test.mjs
  *
- * REPLACES `streaming-paced-reveal.test.mjs`, which pinned the paced reveal
- * (`canonical/paced-text.ts`, removed): its drain curve, `MIN_CPS`, 32 ms timer
+ * The removed `canonical/paced-text.ts` tests pinned the paced reveal: its
+ * drain curve, `MIN_CPS`, 32 ms timer
  * tick and word-snapped prefixes ARE the lag the operator reported on v0.64.19
  * ("it's not accelerating to match the true TPS emission"), so the tests that
  * encoded them are gone with it rather than adapted. What it pinned that still
@@ -46,6 +46,7 @@ const bundlePath = resolve(CACHE, "streaming-ink.mjs");
 writeFileSync(bundlePath, bundle.outputFiles[0].text);
 const ink = await import(pathToFileURL(bundlePath).href);
 const {
+	inkDelivery,
 	inkPlan,
 	inkRuns,
 	INK_DURATION_MS,
@@ -60,7 +61,8 @@ const css = readFileSync(
 	"utf8",
 );
 const words = (n) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
-const stagger = (text, plan = inkPlan(text.length)) => inkRuns(text, plan);
+const planFor = (length) => inkPlan(length, inkDelivery(0, length, 0), 0);
+const stagger = (text, plan = planFor(text.length)) => inkRuns(text, plan);
 
 test("a token-sized delta has no stagger: one run, zero delay", () => {
 	for (const text of [
@@ -127,7 +129,7 @@ test("Han and kana prose, which has no word gaps, is still cut into runs", () =>
 
 test("append-stable under a frozen plan: later text only changes the last run", () => {
 	const text = words(60);
-	const plan = inkPlan(text.length);
+	const plan = planFor(text.length);
 	const before = inkRuns(text, plan);
 	const after = inkRuns(`${text}xyz and more words`, plan);
 	for (let i = 0; i < before.length - 1; i++) {
@@ -135,7 +137,7 @@ test("append-stable under a frozen plan: later text only changes the last run", 
 	}
 	assert.ok(after[before.length - 1].text.startsWith(before.at(-1).text));
 	// The same text re-planned at its new length would re-time the head.
-	assert.notEqual(inkPlan(text.length).rate, inkPlan(text.length * 4).rate);
+	assert.notEqual(plan.delayAt(80), planFor(text.length * 4).delayAt(80));
 });
 
 test("INK_DURATION_MS equals the --duration-ink token the .lo-stream-ink rule animates with", () => {

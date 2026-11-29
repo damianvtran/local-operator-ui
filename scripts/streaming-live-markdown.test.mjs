@@ -526,7 +526,7 @@ test("compaction keeps a local selected batch and its boundary, not unrelated wr
 					assert.equal(container.querySelectorAll(".lo-stream-ink").length, 6);
 					dispatch(outside, "pointerup");
 				}
-				// Each batch lands one full ink animation (INK_DURATION_MS = 280) after
+				// Each batch lands after the full ink horizon (INK_SETTLE_MS = 280), so
 				// the last, so the previous batch is expired and compactable.
 				tick += 300;
 				source += ` batch${i}`;
@@ -672,4 +672,91 @@ test("a batch that grows by a word keeps its runs and its timing (nothing restar
 			timing,
 			"changing a running animation's delay would restart it",
 		);
+	}));
+
+const inlineDelay = (span) =>
+	Number.parseFloat(span.style.animationDelay || "0");
+
+test("a burst followed by a short delta cannot open a dim gap across Markdown blocks", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const firstPaint = tick;
+		const burst = `${BURST} **bold tail**`;
+		const props = { revealOnMount: true };
+		await paint(burst, props);
+		const oldRuns = [...container.querySelectorAll(".lo-stream-ink")];
+		const oldDelays = oldRuns.map(inlineDelay);
+		const latestOldStart = firstPaint + Math.max(...oldDelays);
+		tick += 16;
+		const source = `${burst}\n\n**next**`;
+		await paint(source, props);
+		const paragraphs = container.querySelectorAll("p");
+		assert.deepEqual(
+			[...paragraphs].map((p) => p.textContent),
+			[`${BURST} bold tail`, "next"],
+			"all received text is on this commit, even if dim",
+		);
+		const next = paragraphs[1].querySelector("strong .lo-stream-ink");
+		assert.ok(next, "the short delta animates in the new bold paragraph");
+		assert.ok(latestOldStart > tick, "the first burst has a pending tail");
+		assert.ok(
+			tick + inlineDelay(next) >= latestOldStart,
+			`new start ${tick + inlineDelay(next)} precedes old tail ${latestOldStart}`,
+		);
+		assert.deepEqual(
+			oldDelays,
+			[...oldDelays].sort((a, b) => a - b),
+			"the burst also sweeps across the prose/strong leaf boundary",
+		);
+		assert.equal(oldRuns.at(-1).closest("strong")?.textContent, "bold tail");
+		assert.ok(
+			oldRuns.every((run) => run.isConnected),
+			"closing the first paragraph keeps its nodes",
+		);
+		assert.deepEqual(
+			oldRuns.map(inlineDelay),
+			oldDelays,
+			"closing does not retime the burst",
+		);
+		tick += 100;
+		await paint(`${source} then`, props);
+		const isolated = [...paragraphs[1].querySelectorAll(".lo-stream-ink")].find(
+			(run) => run.textContent === " then",
+		);
+		assert.ok(isolated, "the next token gets its own span");
+		assert.equal(
+			inlineDelay(isolated),
+			0,
+			"an isolated token starts at once after the front passes",
+		);
+	}));
+
+test("rapid consecutive bursts each spend only their own 80 ms start budget", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		let source = "";
+		let frontier = tick;
+		for (let i = 0; i < 20; i++) {
+			const chunk = `Burst ${i}: ${BURST}`;
+			source += `${i === 0 ? "" : "\n\n"}${chunk}`;
+			await paint(source, { revealOnMount: true });
+			const paragraph = [...container.querySelectorAll("p")].at(-1);
+			assert.equal(paragraph.textContent, chunk, `delivery ${i} is complete`);
+			const delays = [...paragraph.querySelectorAll(".lo-stream-ink")].map(
+				inlineDelay,
+			);
+			assert.ok(delays.length > 4, `delivery ${i} still sweeps`);
+			assert.ok(
+				tick + delays[0] >= frontier,
+				`delivery ${i} overtook its predecessor`,
+			);
+			assert.ok(
+				delays.at(-1) <= 80,
+				`delivery ${i} delayed ${delays.at(-1)} ms`,
+			);
+			frontier = tick + delays.at(-1);
+			tick += 8;
+		}
 	}));

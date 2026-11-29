@@ -48,6 +48,9 @@ import type { TranscriptRecord, TranscriptState } from "./transcript-reducer";
  */
 
 const TS = 1_760_000_000_000;
+// Match the product's stable pager: changing its identity on every streaming
+// commit re-runs the walk effect and charges its layout reads to the replay.
+const noOlderPage = async () => false;
 
 /** mulberry32: a fixed seed replays the identical stream on every run. */
 const rng = (seed: number) => {
@@ -1067,7 +1070,7 @@ function Bench({ mode: initial }: { mode: Mode }) {
 						starting={false}
 						startingAfterId={null}
 						loadingOlder={false}
-						onLoadOlder={async () => false}
+						onLoadOlder={noOlderPage}
 						containerRef={regionRef}
 						isSmallView={false}
 						status="live"
