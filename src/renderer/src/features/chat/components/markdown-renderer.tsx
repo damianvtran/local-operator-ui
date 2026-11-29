@@ -56,13 +56,10 @@ import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
 import { remarkTableHtml } from "../utils/remark-table-html";
 import {
-	INK_SETTLE_MS,
+	INK_DURATION_MS,
 	type InkBatch,
 	type InkText,
 	STREAM_INK,
-	inkDelivery,
-	inkPlan,
-	inkRuns,
 	markStreamingInk,
 	nextInkStart,
 	retainInkPrefix,
@@ -1088,21 +1085,11 @@ const AnimatedInk = memo(function AnimatedInk({
 	// When Markdown re-parents an existing leaf, the new DOM node inherits the
 	// original clock. No keyframe can start over just because the parser gained
 	// an emphasis/list marker. A normal append keeps this span and its clock.
-	const [clock] = useState(() =>
-		batch.delivery.paintedAt === undefined
-			? 0
-			: batch.delivery.paintedAt - performance.now(),
+	const [delay] = useState(() =>
+		batch.paintedAt === undefined
+			? undefined
+			: `${batch.paintedAt - performance.now()}ms`,
 	);
-	const [plan] = useState(() =>
-		inkPlan(
-			batch.static ? 0 : text.length,
-			batch.delivery,
-			batch.sourceStart + start,
-		),
-	);
-	const runs = plan.minRun > 0 ? inkRuns(text, plan) : undefined;
-	const firstDelayMs = plan.delayAt(0);
-	const lastDelayMs = runs?.at(-1)?.delayMs ?? firstDelayMs;
 	const ref = useRef<HTMLSpanElement>(null);
 	const end = start + text.length;
 	useLayoutEffect(() => {
@@ -1113,45 +1100,18 @@ const AnimatedInk = memo(function AnimatedInk({
 			new Map<HTMLSpanElement, readonly [number, number]>();
 		inkNodes.set(batch, nodes);
 		nodes.set(span, [start, end]);
-		// Child layout effects precede the message stamp. Publish actual runs
-		// only, not a potential 80 ms hold after a literal/code-only delivery.
-		// A render React discards can't move the frontier.
-		const delivery = batch.delivery;
-		if (!batch.static && delivery.paintedAt === undefined) {
-			delivery.lastDelayMs = Math.max(delivery.lastDelayMs ?? 0, lastDelayMs);
-		}
 		return () => {
 			nodes.delete(span);
 		};
-	}, [batch, start, end, lastDelayMs]);
-	if (runs) {
-		// A burst: one `.lo-stream-ink` per word-aligned RUN inside a plain
-		// wrapper (the wrapper is the selection/compaction anchor and carries no
-		// animation of its own, so the fades do not multiply). Runs start their
-		// fade `delayMs` apart, left to right, capped (`INK_STAGGER_CAP_MS`).
-		return (
-			<span ref={ref}>
-				{runs.map((run, i) => (
-					<span
-						// biome-ignore lint/suspicious/noArrayIndexKey: runs are append-stable
-						key={i}
-						className="lo-stream-ink"
-						style={{ animationDelay: `${clock + run.delayMs}ms` }}
-					>
-						{run.text}
-					</span>
-				))}
-			</span>
-		);
-	}
+	}, [batch, start, end]);
 	return (
 		<span
 			ref={ref}
 			className={batch.static ? undefined : "lo-stream-ink"}
 			style={
-				batch.static || firstDelayMs + clock === 0
+				batch.static || delay === undefined
 					? undefined
-					: { animationDelay: `${clock + firstDelayMs}ms` }
+					: { animationDelay: delay }
 			}
 		>
 			{text}
@@ -1397,7 +1357,6 @@ type PaintedStream = {
 		ink?: readonly InkBatch[];
 	}>[];
 	animateInk: boolean;
-	fadeFrontier: number;
 };
 
 /**
@@ -1499,12 +1458,8 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		animateInk &&
 		(previous === null ? revealOnMount : extendsPaint && previous.animateInk);
 	const freshAt = canReveal ? (previous?.content.length ?? 0) : content.length;
+	const newBatches: InkBatch[] = [];
 	const now = performance.now();
-	const fadeFrontier = canReveal ? (previous?.fadeFrontier ?? 0) : 0;
-	const delivery =
-		freshAt < content.length
-			? inkDelivery(freshAt, content.length - freshAt, fadeFrontier - now)
-			: undefined;
 	let ranges: Range[] | undefined;
 	const inkFor = (source: string, start: number, key: number) => {
 		// Eligibility controls minting, not DOM ownership. A gap or rewrite
@@ -1565,11 +1520,11 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 				? Math.min(freshAt, previous.openEnd)
 				: freshAt;
 		const first = Math.max(0, freshSource - start);
-		if (!delivery || first >= source.length) return prior;
+		if (content === previous?.content || first >= source.length) return prior;
 		let expired = 0;
 		while (
 			expired < prior.length &&
-			now - (prior[expired].delivery.paintedAt ?? now) >= INK_SETTLE_MS
+			now - (prior[expired].paintedAt ?? now) >= INK_DURATION_MS
 		)
 			expired++;
 		if (expired > 0 && drag.current === null) {
@@ -1585,7 +1540,9 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		}
 		const cut = nextInkStart(source, first);
 		if (cut === null) return prior;
-		return [...prior, { start: cut, sourceStart: start, delivery }];
+		const batch: InkBatch = { start: cut };
+		newBatches.push(batch);
+		return [...prior, batch];
 	};
 
 	// Append reuses the closed array without revisiting old blocks. On a
@@ -1625,7 +1582,10 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 			? undefined
 			: inkFor(pendingClosed, blockStart, closedElements.length);
 	useLayoutEffect(() => {
-		if (delivery) delivery.paintedAt ??= performance.now();
+		// A commit shares one elapsed-time origin across Markdown blocks. It
+		// preserves their fade phase on reparent; it never schedules a start.
+		const now = performance.now();
+		for (const batch of newBatches) batch.paintedAt ??= now;
 		painted.current = {
 			content,
 			openStart,
@@ -1637,10 +1597,6 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 			closedElements,
 			closedEnd,
 			animateInk,
-			fadeFrontier:
-				delivery?.paintedAt !== undefined && delivery.lastDelayMs !== undefined
-					? Math.max(fadeFrontier, delivery.paintedAt + delivery.lastDelayMs)
-					: fadeFrontier,
 		};
 	});
 	const style = useStyleVariables(styleProps);

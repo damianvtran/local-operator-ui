@@ -512,8 +512,8 @@ function Bench({ mode: initial }: { mode: Mode }) {
 				if (full.replace(/\s+/g, " ").includes(tail)) finalVisibleAt = now;
 			}
 			if (mode === "fade" && region) {
-				// A stride, not "the first 60": a staggered burst makes dozens of
-				// spans at once and the first 60 would all be the first burst.
+				// Sample throughout the replay rather than measuring only the
+				// first burst or the first few deliveries.
 				for (const span of region.querySelectorAll(".lo-stream-ink")) {
 					if (seen.has(span)) continue;
 					seen.add(span);
@@ -723,9 +723,8 @@ function Bench({ mode: initial }: { mode: Mode }) {
 			// A deterministic FRAME of the end-of-burst moment, for before/after
 			// screenshots. Replays up to the first big burst, lets the stream settle,
 			// delivers the burst, waits `?t=` ms (default 50), then PAUSES every
-			// running animation where it is. Whatever the product does to the burst
-			// - paces it in JS, staggers its fades - is frozen at the same wall-clock
-			// offset from arrival, so two builds can be compared by eye.
+			// running animation where it is, at the same wall-clock offset from
+			// arrival, so two builds can be compared by eye.
 			const hold = Number(params.get("t") ?? 50);
 			// The first big burst that is PROSE: a burst that lands in a code fence or
 			// a table is not inked (literals paint as they are), so it would show

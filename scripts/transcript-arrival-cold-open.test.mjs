@@ -377,7 +377,7 @@ test("reconnect catch-up does not animate, but a subsequent live append does", a
 	assert.equal(container.querySelector(".lo-stream-ink"), null);
 });
 
-test("a 300-character delta is on screen in the commit it arrives in, and fades as a capped left-to-right wipe", async (t) => {
+test("a 300-character delta is on screen in the commit it arrives in and starts fading immediately", async (t) => {
 	// Regression for the paced reveal (removed): it painted ~48 chars of a burst
 	// and drained the rest over ~0.25 s, then kept ~140 ms of backlog for the
 	// rest of the stream. Every received character must be in the DOM at once.
@@ -398,17 +398,14 @@ test("a 300-character delta is on screen in the commit it arrives in, and fades 
 		true,
 		"the whole burst is in the DOM in its own commit",
 	);
-	const runs = [...row.querySelectorAll(".lo-stream-ink")].slice(1);
-	assert.ok(runs.length > 4, "the burst is cut into fading runs");
-	const delays = runs.map((run) => Number.parseFloat(run.style.animationDelay));
-	assert.ok(
-		delays.at(-1) <= 80,
-		`stagger capped at 80 ms (got ${delays.at(-1)})`,
-	);
-	assert.deepEqual(
-		delays,
-		[...delays].sort((a, b) => a - b),
-	);
+	const starts = [...row.querySelectorAll(".lo-stream-ink")].map((span) => [
+		span.textContent,
+		Number.parseFloat(span.style.animationDelay || "0"),
+	]);
+	assert.deepEqual(starts, [
+		["Opening", 0],
+		[` ${burst}`, 0],
+	]);
 	// The settle is the authoritative static render: no ink left.
 	await render(
 		props(FRONTEND, [...first, { ...record, text: `Opening ${burst}` }]),
