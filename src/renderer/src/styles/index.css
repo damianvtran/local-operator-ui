@@ -670,6 +670,12 @@
 	width: var(--app-navigation-button);
 	height: var(--app-navigation-button);
 }
+/* Chromium subtracts whole rectangles, even for siblings of the drag lane.
+ * Only the buttons own clicks; the group's gaps and vertical padding belong
+ * to the native titlebar, not to the navigation wrapper. */
+[data-chrome-mode="integrated"] [data-desktop-navigation] > button {
+	-webkit-app-region: no-drag;
+}
 [data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
 	[data-desktop-navigation-shell]
 	> [data-titlebar-lane] {
@@ -5026,8 +5032,9 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 	align-self: stretch;
 	flex: 1 0 32px;
 }
-/* Separate scrollports keep the regular lane from carrying pins away. Only
- * interactive lanes opt out of native dragging; the remainder is the handle. */
+/* Separate scrollports keep the regular lane from carrying pins away. Tabs
+ * opt out of native dragging individually when they fit; overflowing lanes
+ * opt out as one bounded scroll target (see WorkspaceTabs). */
 [data-workspace-pinned],
 [data-workspace-regular] {
 	display: flex;
@@ -5039,6 +5046,14 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 }
 [data-workspace-pinned]:has(+ [data-workspace-regular]) {
 	max-width: 50%;
+}
+/* no-drag inherits, including into unmarked tabs. Reset the row so neither
+ * it nor its children emit unclipped rectangles. Use `initial`: Electron 45
+ * computes the literal `none` as `no-drag`, not as the non-participating default. */
+[data-chrome-mode="integrated"]
+	:is([data-workspace-pinned], [data-workspace-regular])[data-titlebar-no-drag]
+	> [data-workspace-tab] {
+	-webkit-app-region: initial;
 }
 
 @property --lo-workspace-tab-fade-start {

@@ -100,7 +100,9 @@ export function WorkspaceTabs({
 	const activeTab = ordered[activePosition];
 	// Pins survive "close all" by contract; the item disables when only pins remain.
 	const closeAllKeys = workspaceBulkCloseKeys(tabs, "", "all", false);
-	const [overflow, setOverflow] = useState(false);
+	const [pinnedOverflow, setPinnedOverflow] = useState(false);
+	const [regularOverflow, setRegularOverflow] = useState(false);
+	const overflow = pinnedOverflow || regularOverflow;
 	const savedTabs = useUiPreferencesStore((state) => state.workspaceTabs);
 	/*
 	 * The catalogue has SETTLED once a head answer landed (`head.at` is its
@@ -218,14 +220,14 @@ export function WorkspaceTabs({
 	}, [activeTab]);
 
 	useLayoutEffect(() => {
-		const lanes = [pinnedLane.current, regularLane.current].filter(
-			(lane) => lane !== null,
-		);
+		const pinned = pinnedLane.current;
+		const regular = regularLane.current;
+		const lanes = [pinned, regular].filter((lane) => lane !== null);
+		const hasOverflow = (lane: HTMLDivElement | null) =>
+			tabs.length > 0 && lane !== null && lane.scrollWidth > lane.clientWidth;
 		const measure = () => {
-			setOverflow(
-				tabs.length > 0 &&
-					lanes.some((lane) => lane.scrollWidth > lane.clientWidth),
-			);
+			setPinnedOverflow(hasOverflow(pinned));
+			setRegularOverflow(hasOverflow(regular));
 			// Siblings count: a preceding title can move the active row without
 			// changing its width. The same observation serves both jobs.
 			reveal.current?.layoutChanged();
@@ -451,7 +453,9 @@ export function WorkspaceTabs({
 			<div
 				data-workspace-tab=""
 				data-active={active ? "" : undefined}
-				data-titlebar-no-drag=""
+				data-titlebar-no-drag={
+					(tab.pinned ? pinnedOverflow : regularOverflow) ? undefined : ""
+				}
 				onDragOver={(event) => {
 					if (acceptDrop(event, tab)) event.dataTransfer.dropEffect = "move";
 				}}
@@ -576,15 +580,24 @@ export function WorkspaceTabs({
 			className={USER_CONTENT_CLASS}
 			aria-label={t("ui.command_palette.palette_search.chats")}
 		>
+			{/* Chromium builds the native region from unclipped border boxes, not
+			 * pointer hit tests. In a scrolling lane, a hidden tab's rectangle
+			 * could cut into navigation or blank chrome outside the scrollport.
+			 * Use only the scrollport there; its gaps also remain scroll targets.
+			 * With no overflow, only the real tab hit boxes need to opt out. */}
 			{pinned.length > 0 && (
-				<div data-workspace-pinned="" data-titlebar-no-drag="" ref={pinnedLane}>
+				<div
+					data-workspace-pinned=""
+					data-titlebar-no-drag={pinnedOverflow ? "" : undefined}
+					ref={pinnedLane}
+				>
 					{pinned.map(renderTab)}
 				</div>
 			)}
 			{regular.length > 0 && (
 				<div
 					data-workspace-regular=""
-					data-titlebar-no-drag=""
+					data-titlebar-no-drag={regularOverflow ? "" : undefined}
 					ref={regularLane}
 				>
 					{regular.map(renderTab)}
