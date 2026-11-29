@@ -55,11 +55,9 @@ import {
 	DropdownMenuItem,
 	DropdownMenuTrigger,
 } from "@shared/components/ui/dropdown-menu";
-import { apiConfig } from "@shared/config";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import {
 	Check,
 	ChevronDown,
@@ -78,6 +76,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { isolateValue } from "../../../../../../i18n/bidi";
 import { formatNumber } from "../../../../../../i18n/format";
@@ -89,7 +88,6 @@ import type {
 import {
 	type AskAgentPlacement,
 	type AskCommandHint,
-	askApprovalIsRemote,
 	askCommandOf,
 } from "../../ask-command";
 import type {
@@ -192,6 +190,20 @@ const dismissReceipt = (reason: AskDismissReason): string =>
 	reason === "moot"
 		? t("ui.chat.asks.dismiss.receipt.moot")
 		: t("ui.chat.asks.dismiss.receipt.answered_in_chat");
+
+/**
+ * The mount owns the backend and catalogue. Standalone drawers have neither;
+ * no source means unknown, not a reason to withhold the existing Confirm door.
+ */
+export type AskApprovalPlacementSource = {
+	isRemote: (sessionId: string | null | undefined) => boolean;
+	subscribe: (onChange: () => void) => () => void;
+};
+
+const UNKNOWN_APPROVAL_PLACEMENT: AskApprovalPlacementSource = {
+	isRemote: () => false,
+	subscribe: () => () => {},
+};
 
 export type AskPanelProps = {
 	view: AskQueueView;
@@ -301,6 +313,7 @@ export type AskPanelProps = {
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
 	/** The conversation this reply targets, when the mount has a placement route. */
 	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
+	approvalPlacement?: AskApprovalPlacementSource;
 	className?: string;
 };
 
@@ -998,23 +1011,6 @@ const AskQuestionField = ({
 	);
 };
 
-const remoteApprovalFor = (
-	sessionId: string | null | undefined,
-	{
-		sessions,
-		placementFacts,
-	}: Pick<
-		ReturnType<typeof useCanonicalSessionsStore.getState>,
-		"sessions" | "placementFacts"
-	>,
-): boolean =>
-	askApprovalIsRemote({
-		sessionId,
-		backendUrl: apiConfig.baseUrl,
-		sessions,
-		placementFacts,
-	});
-
 /** One ask: its status line, its questions, and the controls that settle it. */
 const AskRow = ({
 	presentation,
@@ -1032,6 +1028,7 @@ const AskRow = ({
 	onCommand,
 	placement,
 	approvalSessionId,
+	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
 }: {
 	presentation: AskPresentation;
@@ -1049,15 +1046,22 @@ const AskRow = ({
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
 	approvalSessionId?: string | null;
+	approvalPlacement?: AskApprovalPlacementSource;
 	/** Open the panel's Run confirmation for this ask's command. */
 	onRunRequest?: (ask: PendingAsk, questionId: string, command: string) => void;
 }) => {
 	const { ask, status, waiting, canAnswer, canDecline, delivering } =
 		presentation;
-	// Subscribe to the resulting bit, not the whole catalogue. A late peer fact
-	// must update an open menu even if the ask payload itself did not change.
-	const remoteApproval = useCanonicalSessionsStore((state) =>
-		remoteApprovalFor(approvalSessionId, state),
+	// Observe the bit, not the catalogue. A late peer fact must update an open
+	// menu even when the ask is unchanged; the same reader also checks presses
+	// before React has committed that new snapshot.
+	const readRemoteApproval = useCallback(
+		() => approvalPlacement.isRemote(approvalSessionId),
+		[approvalPlacement, approvalSessionId],
+	);
+	const remoteApproval = useSyncExternalStore(
+		approvalPlacement.subscribe,
+		readRemoteApproval,
 	);
 	const remoteNoticeId = useId();
 	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
@@ -1468,9 +1472,7 @@ const AskRow = ({
 	 * the same `askAnswerMap` from the same draft, handed to `onConfirm` instead. Main
 	 * re-reads the ask and shows it on a native sheet; nothing here is trusted there.
 	 */
-	const stillOffersConfirm = () =>
-		confirmOffered &&
-		!remoteApprovalFor(approvalSessionId, useCanonicalSessionsStore.getState());
+	const stillOffersConfirm = () => confirmOffered && !readRemoteApproval();
 	const confirmAnswer = () => {
 		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, draft, secrets);
@@ -2546,6 +2548,7 @@ export const AskPanel = ({
 	onCommand,
 	commandPlacementOf,
 	approvalSessionIdOf,
+	approvalPlacement,
 	className,
 }: AskPanelProps) => {
 	/* The filter chips format their own counts, so this panel is a leaf too. */
@@ -3053,6 +3056,7 @@ export const AskPanel = ({
 			onCommand={onCommand}
 			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
 			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
+			approvalPlacement={approvalPlacement}
 			onRunRequest={onCommand === undefined ? undefined : requestRun}
 		/>
 	);

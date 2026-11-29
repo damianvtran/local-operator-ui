@@ -131,6 +131,7 @@ import {
 	reviseQueuedAsk,
 } from "../../ask-answer";
 import {
+	askApprovalPlacement,
 	fileFleetAskCommand,
 	readAskAgentPlacement,
 } from "../../ask-command-actions";
@@ -555,6 +556,7 @@ export const FleetAskDrawer = ({
 				onCommand={inRouter ? onCommand : undefined}
 				commandPlacementOf={commandPlacementOf}
 				approvalSessionIdOf={approvalSessionIdOf}
+				approvalPlacement={askApprovalPlacement}
 			/>
 		</>
 	);

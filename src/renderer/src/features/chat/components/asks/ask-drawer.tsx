@@ -372,6 +372,7 @@ export type AskDrawerProps = {
 	onCommand?: AskPanelProps["onCommand"];
 	commandPlacementOf?: AskPanelProps["commandPlacementOf"];
 	approvalSessionIdOf?: AskPanelProps["approvalSessionIdOf"];
+	approvalPlacement?: AskPanelProps["approvalPlacement"];
 	/** A story pins the clock so its frames are reproducible. */
 	nowMs?: number;
 	/**
@@ -410,6 +411,7 @@ export const AskDrawer = ({
 	onCommand,
 	commandPlacementOf,
 	approvalSessionIdOf,
+	approvalPlacement,
 	nowMs,
 	tabs,
 }: AskDrawerProps) => {
@@ -1467,6 +1469,7 @@ export const AskDrawer = ({
 							onCommand={onCommand}
 							commandPlacementOf={commandPlacementOf}
 							approvalSessionIdOf={approvalSessionIdOf}
+							approvalPlacement={approvalPlacement}
 						/>
 					) : (
 						/*

@@ -73,7 +73,6 @@ const bundle = await build({
 		contents: [
 			'export { AskPanel } from "./src/renderer/src/features/chat/components/asks/ask-panel";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
-			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -89,7 +88,6 @@ const bundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	define: { "import.meta.env": "{}" },
 	external: [
 		"react",
 		"react-dom",
@@ -101,9 +99,7 @@ const bundle = await build({
 
 const bundlePath = new URL("./_ask-dismiss-panel.bundle.mjs", import.meta.url);
 await writeFile(bundlePath, bundle.outputFiles[0].text);
-const { AskPanel, askQueueView, useCanonicalSessionsStore } = await import(
-	bundlePath.href
-);
+const { AskPanel, askQueueView } = await import(bundlePath.href);
 await unlink(bundlePath);
 
 const { createElement } = React;
@@ -510,15 +506,24 @@ test("More actions holds Confirm and send… only where a surface wires onConfir
 
 const remoteHint =
 	"You can send a reply to the agent from this device, but it won’t count as approval to delete or move files.";
-const setAskPlacement = async (sessionId, locality) => {
-	await act(async () => {
-		useCanonicalSessionsStore.setState({
-			placementFacts: locality
-				? { [sessionId]: { locality, owner_device: "fixture-device", at: 1 } }
-				: {},
-		});
-	});
+// Publish placement independently of the ask payload, without opening the
+// app's backend or canonical store from this standalone card fixture.
+const fixtureLocalities = new Map();
+const fixturePlacementListeners = new Set();
+const fixtureApprovalPlacement = {
+	isRemote: (sessionId) => fixtureLocalities.get(sessionId) === "remote",
+	subscribe(onChange) {
+		fixturePlacementListeners.add(onChange);
+		return () => fixturePlacementListeners.delete(onChange);
+	},
 };
+const publishAskPlacement = (sessionId, locality) => {
+	if (locality === null) fixtureLocalities.delete(sessionId);
+	else fixtureLocalities.set(sessionId, locality);
+	for (const onChange of fixturePlacementListeners) onChange();
+};
+const setAskPlacement = (sessionId, locality) =>
+	act(async () => publishAskPlacement(sessionId, locality));
 
 const confirmChangeButton = (row) =>
 	[...row.querySelectorAll("button")].find((button) =>
@@ -541,6 +546,7 @@ test("late peer placement withdraws Confirm without changing ordinary Send, Decl
 	const confirmed = [];
 	const props = {
 		approvalSessionIdOf: () => sessionId,
+		approvalPlacement: fixtureApprovalPlacement,
 		drafts: { [id]: { q1: ["staging"] } },
 		onAnswer: (ask, answers) => sent.push([ask.ask_id, answers]),
 		onConfirm: (...args) => confirmed.push(args),
@@ -604,6 +610,37 @@ test("late peer placement withdraws Confirm without changing ordinary Send, Decl
 	}
 });
 
+test("a stale Confirm item re-reads placement on press", async () => {
+	const id = "a-stale-confirm";
+	const sessionId = "fixture-stale-confirm-session";
+	const confirmed = [];
+	const rig = await mount(
+		panelElement([openAsk(id)], {
+			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
+			drafts: { [id]: { q1: ["staging"] } },
+			onConfirm: (...args) => confirmed.push(args),
+		}),
+	);
+	try {
+		const row = rowOf(rig.container, id);
+		await openMore(row);
+		const item = menuItem("Confirm and send…");
+		assert.ok(item);
+		await act(async () => {
+			publishAskPlacement(sessionId, "remote");
+			// Still the old DOM: press before React commits the subscriber update.
+			assert.equal(menuItem("Confirm and send…"), item);
+			item.click();
+		});
+		assert.deepEqual(confirmed, []);
+		assertRemoteHint(buttonWithText(row, "Send answer"));
+	} finally {
+		await rig.unmount();
+		await setAskPlacement(sessionId, null);
+	}
+});
+
 test("remote placement replaces Confirm change with the ordinary update disclosure", async () => {
 	const id = "a-change-remote";
 	const sessionId = "fixture-moving-session";
@@ -619,6 +656,7 @@ test("remote placement replaces Confirm change with the ordinary update disclosu
 	const rig = await mount(
 		panelElement(asks, {
 			approvalSessionIdOf: () => sessionId,
+			approvalPlacement: fixtureApprovalPlacement,
 			onConfirm: () => assert.fail("no native confirm from a remote row"),
 			onRevise: (ask, answers) => revised.push([ask.ask_id, answers]),
 		}),
@@ -673,6 +711,7 @@ test("late remote placement keeps focus inside the change form when Update is di
 	];
 	const props = {
 		approvalSessionIdOf: () => "fixture-unsettled-session",
+		approvalPlacement: fixtureApprovalPlacement,
 		onConfirm: () => assert.fail("confirmation must not be submitted"),
 		onRevise: () => assert.fail("focus must not send an update"),
 	};

@@ -45,6 +45,7 @@
  * repository, told apart by the id's tail rather than printing one name twice.
  */
 
+import { askApprovalPlacement } from "@features/chat/ask-command-actions";
 import { AskDrawer } from "@features/chat/components/asks/ask-drawer";
 import { FleetAskDrawer } from "@features/chat/components/asks/fleet-ask-drawer";
 import { ChatLayout } from "@shared/components/common/chat-layout";
@@ -462,6 +463,7 @@ export const KnownRemoteConversationChange: Story = {
 						onRevise={() => undefined}
 						onConfirm={() => undefined}
 						approvalSessionIdOf={() => "fixture-remote-session"}
+						approvalPlacement={askApprovalPlacement}
 					/>
 				</PaneSlot>
 			}
