@@ -134536,29 +134536,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "7d92ca7554072cd1576e203c9e177b1be86bdfedcf16edb1ac40f12e41546160",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "575d8c7c7c753f72d0bfcd6eaec4a464d426f7b294921ed070a023aedbeb8ab9",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-es",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-es.json",
-					"receipt_sha256": "e4eb82b3068a5b940e12e47d38898f005877800541eb51f331dcd19c2ad54005",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134585,35 +134586,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "7d92ca7554072cd1576e203c9e177b1be86bdfedcf16edb1ac40f12e41546160",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-es.json",
+							"receipt_sha256": "e4eb82b3068a5b940e12e47d38898f005877800541eb51f331dcd19c2ad54005",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "7490b6649bfcc005e1a94e97aa492e931dd31efd981220a68e6bc5d813c0f06e",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "b63d509516f2eeff43cbef385fa9b525a1b50cf12c651f800273e263d9dc57e1",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
-					"result": "clean-with-findings",
-					"instance": "a0ea1b795f77-askattest-fr",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-fr.json",
-					"receipt_sha256": "f436b9702c5039219466e80408def43b59b95bd9dcc8950a06b59d0d56b84daf",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134640,35 +134665,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "7490b6649bfcc005e1a94e97aa492e931dd31efd981220a68e6bc5d813c0f06e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean-with-findings",
+							"instance": "a0ea1b795f77-askattest-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-fr.json",
+							"receipt_sha256": "f436b9702c5039219466e80408def43b59b95bd9dcc8950a06b59d0d56b84daf",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "a3a0c433b70d596a12320bd8370fbd7fdc107fcb35bf65daf507ac8cf4880df3",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "54ce11e865647295aa8ba01936f2856eaa300361296188f2e647f09f65f5a74a",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-hi",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-hi.json",
-					"receipt_sha256": "66240d4072f780715e01facccc316ce55f292f5c209b40140e72459c1ec92e7c",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134695,35 +134744,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "a3a0c433b70d596a12320bd8370fbd7fdc107fcb35bf65daf507ac8cf4880df3",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-hi.json",
+							"receipt_sha256": "66240d4072f780715e01facccc316ce55f292f5c209b40140e72459c1ec92e7c",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "b7159917814a1857ae90cc2a55135223d65de95e478d25d92db02d95f7b236f2",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "de1b8c81256f228e150e7364612a7f24b9a337d2bf2f4a04fd7cfbda98a534ed",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-ru",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-ru.json",
-					"receipt_sha256": "85f2c4e15602a5180129706d7b57372331b61bd66e2a69f8f360926a9c37857b",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134750,35 +134823,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "b7159917814a1857ae90cc2a55135223d65de95e478d25d92db02d95f7b236f2",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-ru.json",
+							"receipt_sha256": "85f2c4e15602a5180129706d7b57372331b61bd66e2a69f8f360926a9c37857b",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "3a49fcf7b316dc9d061549d83177856d4f62ce4865082d0cf0117731e987c62b",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "0424c163b03f43a811dc4025c8664491d70dde7fd24e80b5b253ef82fad46ccf",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-ur",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-ur.json",
-					"receipt_sha256": "921a95f6ee70a6722c6952a8df58b0bf0a05fbe44edcefe8388ee278050daf49",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134805,35 +134902,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "3a49fcf7b316dc9d061549d83177856d4f62ce4865082d0cf0117731e987c62b",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-ur.json",
+							"receipt_sha256": "921a95f6ee70a6722c6952a8df58b0bf0a05fbe44edcefe8388ee278050daf49",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "1aaf3095f50139683808f2cff151d552a6e5aeafee3a28f8ca0e1a3e7e10c9ae",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "409c45a621f3314815cf4da128b60957d350f329caf2025bb0b2133dca25f06d",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-vi",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-vi.json",
-					"receipt_sha256": "674f33c759416347d67eacf91d373071f6a2caeffffe25635683e4dc103c50ee",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134860,35 +134981,59 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "1aaf3095f50139683808f2cff151d552a6e5aeafee3a28f8ca0e1a3e7e10c9ae",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-vi.json",
+							"receipt_sha256": "674f33c759416347d67eacf91d373071f6a2caeffffe25635683e4dc103c50ee",
+							"scope": "PR #2096 @ 5ced963b728"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
-			"target_sha256": "3a3974d14b8ea47ca076c9e00ab63f8a346e8ab72a1a8355cfa40e13af9b613f",
+			"source_sha256": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+			"target_sha256": "fe4d3017d8ffceac02aa71e64ffe251a1ab208aa25601fe29cd124129a52f5fe",
 			"translator": {
-				"agent": "coder",
+				"agent": "architect",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-23"
+				"date": "2026-11-29",
+				"note": "Remote ask disclosure translated by architect session 0e5e189143fe; coder applied text unchanged."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-25",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-29",
 					"result": "clean",
-					"instance": "a0ea1b795f77-askattest-zh-cn",
+					"instance": "9666facd810f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a0ea1b795f77-askattest-zh-cn.json",
-					"receipt_sha256": "738ffb2bf4c3f251de47b5d05972789afe961ef3adf1457ce1a326514ad57b2e",
-					"scope": "PR #2096 @ 5ced963b728"
+					"receipt": "i18n/receipts/9666facd810f.json",
+					"receipt_sha256": "1c0c75682770a25d90212af2a37297d026f1dcff4ff48ad1e6c4b3a220c4c11e",
+					"scope": "Remote ask disclosure, one changed key; previous catalogue bytes retained"
 				}
 			],
 			"status": "audited",
@@ -134912,6 +135057,29 @@
 							"receipt": "i18n/receipts/323eaab3890c-askattest-zh-cn.json",
 							"receipt_sha256": "5e619836bd052074775a66cbc797ebefbff6781a7f9cbdfca55e076983dc80ff",
 							"scope": "PR #2073 round 2 @ 50897b3afba5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8466c4e0a8375fbc28923736500b6fe9cb9b69f5a4638accd81f0258209f30fd",
+					"target_sha256": "3a3974d14b8ea47ca076c9e00ab63f8a346e8ab72a1a8355cfa40e13af9b613f",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "a0ea1b795f77-askattest-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a0ea1b795f77-askattest-zh-cn.json",
+							"receipt_sha256": "738ffb2bf4c3f251de47b5d05972789afe961ef3adf1457ce1a326514ad57b2e",
+							"scope": "PR #2096 @ 5ced963b728"
 						}
 					],
 					"status": "audited"
