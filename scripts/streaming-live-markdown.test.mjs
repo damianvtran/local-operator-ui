@@ -594,3 +594,82 @@ test("growing a direct fence updates its literal, not the Markdown lead", () =>
 				.textContent.includes("const item29 = 29;"),
 		);
 	}));
+
+/* ---- staggered ink: a burst is a wipe, not a block (streaming-ink.ts) ---- */
+
+const BURST = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" "); // 60 words, ~410 chars, no Markdown syntax
+
+test("a burst commits ALL its text at once as word-aligned runs whose fades start left to right, capped", () =>
+	withLiveRenderer(async ({ container, paint }) => {
+		await paint("Start", { revealOnMount: true });
+		await paint(`Start ${BURST}`, { revealOnMount: true });
+		// Zero artificial lag: every character is in the DOM in this commit.
+		assert.equal(
+			container.querySelector("p").textContent.replace(/\s+/g, " "),
+			`Start ${BURST}`,
+		);
+		const runs = [...container.querySelectorAll(".lo-stream-ink")].slice(1);
+		assert.ok(runs.length > 4, `a burst is cut into runs (got ${runs.length})`);
+		assert.ok(runs.length <= 32, "bounded layer count");
+		const delays = runs.map((run) =>
+			Number.parseFloat(run.style.animationDelay),
+		);
+		assert.equal(delays[0], 0, "the head of the burst starts at once");
+		assert.deepEqual(
+			delays,
+			[...delays].sort((a, b) => a - b),
+			"left to right",
+		);
+		assert.ok(delays.at(-1) <= 80, "the whole stagger is capped at 80 ms");
+		assert.ok(delays.at(-1) >= 60, "and a burst this size really uses it");
+		// The wrapper that anchors selection carries no animation of its own, so
+		// the fades do not multiply.
+		assert.equal(
+			runs[0].parentElement.classList.contains("lo-stream-ink"),
+			false,
+		);
+		assert.equal(
+			runs.map((run) => run.textContent).join(""),
+			` ${BURST}`,
+			"runs partition the burst exactly: copy/selection text is identical",
+		);
+	}));
+
+test("a token-sized delta fades as one span with no stagger", () =>
+	withLiveRenderer(async ({ container, paint }) => {
+		await paint("Start", { revealOnMount: true });
+		await paint("Start and then", { revealOnMount: true });
+		// The first word is its own (earlier) batch; the delta is ONE span after it.
+		const spans = [...container.querySelectorAll(".lo-stream-ink")];
+		assert.deepEqual(
+			spans.map((span) => span.textContent),
+			["Start", " and then"],
+		);
+		for (const span of spans) {
+			assert.ok(
+				!span.style.animationDelay ||
+					Number.parseFloat(span.style.animationDelay) === 0,
+			);
+			assert.equal(span.firstElementChild, null, "no run wrapper");
+		}
+	}));
+
+test("a batch that grows by a word keeps its runs and its timing (nothing restarts)", () =>
+	withLiveRenderer(async ({ container, paint }) => {
+		await paint("Start", { revealOnMount: true });
+		await paint(`Start ${BURST}`, { revealOnMount: true });
+		const before = [...container.querySelectorAll(".lo-stream-ink")];
+		const timing = before.map((run) => run.style.animationDelay);
+		await paint(`Start ${BURST}xyz`, { revealOnMount: true });
+		const after = [...container.querySelectorAll(".lo-stream-ink")];
+		assert.equal(after.length, before.length, "no run was added or re-cut");
+		assert.ok(
+			after.every((run, i) => run === before[i]),
+			"every run keeps its node",
+		);
+		assert.deepEqual(
+			after.map((run) => run.style.animationDelay),
+			timing,
+			"changing a running animation's delay would restart it",
+		);
+	}));

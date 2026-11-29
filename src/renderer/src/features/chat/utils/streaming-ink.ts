@@ -11,13 +11,122 @@ export type InkBatch = {
 	static?: true;
 };
 
-// The `.lo-stream-ink` animation duration (`--duration-ink`, styles/index.css,
-// 280ms; scripts/streaming-paced-reveal.test.mjs fails if they differ). CSS still
-// owns playback and Reduce Motion; this horizon only compacts old DOM on a
-// later append, never schedules a render at the end of an animation. Keep it
+/*
+ * HOW STREAMED TEXT ARRIVES (operator request, 2026-11-28, on v0.64.19: "the
+ * streaming still doesn't feel quite smooth ... it should always emit and
+ * accelerate to stream as quickly as possible, even if it requires streaming
+ * chunks at a time, but we just want the additional chunks to be rendering
+ * smoothly and slickly, and to start fading in with low latency").
+ *
+ * THE TRADE IS DELIBERATE. Every received character is in the DOM in the
+ * commit its delta arrives in, at the fade's dim starting opacity, so the
+ * screen never lags the stream (the old paced reveal held ~140 ms of backlog
+ * for the whole stream after one burst; measured, see the PR). All of the
+ * smoothness therefore has to come from the FADE, and a batch that fades as one
+ * span reads as a hard-edged block when the batch is a 300-character burst.
+ * So a batch longer than `INK_STAGGER_MIN_CHARS` is cut into word-aligned RUNS
+ * (`inkRuns`) whose fades START `animation-delay` apart, left to right: a burst
+ * becomes a fast wipe whose whole stagger is capped at `INK_STAGGER_CAP_MS`
+ * however long the burst is, and a 10-character delta gets no stagger at all.
+ *
+ * WHY PER-RUN `animation-delay` AND NOT A MASK OR A CANVAS: an opacity
+ * animation runs on the compositor, so the wipe stays smooth while the main
+ * thread is busy parsing the next chunk; a gradient mask or `background-clip`
+ * wipe repaints text every frame on the main thread, and a canvas would break
+ * selection, find-in-page and the text the reader can copy. Opacity only: no
+ * geometry changes, so nothing moves and the scroll anchor is untouched.
+ *
+ * The delay is held with `animation-fill-mode: backwards` (styles/index.css),
+ * so a run waiting for its turn sits at the dim starting opacity instead of
+ * popping in at full strength and then dipping.
+ */
+
+// The `.lo-stream-ink` animation duration (`--duration-ink`, styles/index.css;
+// scripts/streaming-paced-reveal.test.mjs fails if they differ). ~200 ms is
+// ~24 frames at 120 Hz and ~12 at 60 Hz: long enough to read as a ramp on
+// either, short enough that the leading edge never trails a fast stream. CSS
+// still owns playback and Reduce Motion; this horizon only compacts old DOM on
+// a later append, never schedules a render at the end of an animation. Keep it
 // equal to the CSS: shorter and a span still fading is merged into its
 // neighbour (the fade is cut), longer only keeps a few extra spans alive.
-export const INK_DURATION_MS = 280;
+export const INK_DURATION_MS = 200;
+/** The most a batch's last run may start after its first (any burst size). */
+export const INK_STAGGER_CAP_MS = 80;
+/** Stagger per character of a modest batch: 160 chars reach the cap. */
+export const INK_STAGGER_PER_CHAR_MS = 0.5;
+/** A batch this short fades as one span: a token-sized delta has no wipe. */
+export const INK_STAGGER_MIN_CHARS = 24;
+/** Runs are at least this long (they end at the next word gap). */
+export const INK_RUN_MIN_CHARS = 12;
+/**
+ * At most this many runs per batch, so a 5 KB paste does not mint hundreds of
+ * compositor layers; the run length grows instead.
+ */
+export const INK_MAX_RUNS = 32;
+/** How long after its commit the last run of a batch can still be fading. */
+export const INK_SETTLE_MS = INK_DURATION_MS + INK_STAGGER_CAP_MS;
+
+export type InkRun = { text: string; delayMs: number };
+
+/**
+ * The stagger plan for a batch first committed at `totalChars`: the delay per
+ * character (the per-character rate, or less when the cap would be passed) and
+ * the minimum run length (longer for a huge batch, so it mints at most
+ * `INK_MAX_RUNS` runs). FROZEN at the batch's first commit by the caller: a
+ * batch that grows by a word later (a delta continuing the tail) must not
+ * re-time or re-cut runs that are already fading - changing `animation-delay`
+ * on a running animation restarts it.
+ */
+export type InkPlan = { rate: number; minRun: number };
+export function inkPlan(totalChars: number): InkPlan {
+	if (totalChars <= INK_STAGGER_MIN_CHARS) return { rate: 0, minRun: 0 };
+	return {
+		rate: Math.min(INK_STAGGER_PER_CHAR_MS, INK_STAGGER_CAP_MS / totalChars),
+		minRun: Math.max(INK_RUN_MIN_CHARS, Math.ceil(totalChars / INK_MAX_RUNS)),
+	};
+}
+
+/**
+ * Whether a run may start at `i`: at the START of a whitespace run (never in
+ * the middle of one, never inside a surrogate pair), or between two characters
+ * of unspaced Han/kana prose, the same two cases `nextInkStart` uses for a
+ * batch boundary. Without the second a Japanese or Chinese burst has no word
+ * gaps and would fade as one block.
+ */
+function isRunCut(text: string, i: number): boolean {
+	const code = text.charCodeAt(i);
+	if (code >= 0xdc00 && code <= 0xdfff) return false;
+	if (WORD_GAP.test(text[i])) return !WORD_GAP.test(text[i - 1]);
+	const next = String.fromCodePoint(text.codePointAt(i) ?? 0);
+	return (
+		UNSPACED_PROSE.test(next) &&
+		!GRAPHEME_TAIL.test(next) &&
+		afterUnspacedProse(text, i)
+	);
+}
+
+/**
+ * Cut `text` into word-aligned runs, each with its fade-start delay. Cuts fall
+ * only at whitespace (the whitespace opens the NEXT run, the same convention as
+ * `nextInkStart`, so no cut can split a word, a surrogate pair or a combining
+ * sequence) and the greedy left-to-right cut is APPEND-STABLE under a frozen
+ * `plan`: text appended later only changes the last run, never an earlier
+ * boundary, so a growing batch keeps its existing DOM.
+ */
+export function inkRuns(text: string, plan: InkPlan): InkRun[] {
+	if (plan.rate <= 0) return [{ text, delayMs: 0 }];
+	const delay = (from: number) =>
+		Math.min(INK_STAGGER_CAP_MS, Math.round(from * plan.rate));
+	const runs: InkRun[] = [];
+	let from = 0;
+	for (let i = plan.minRun; i < text.length; i++) {
+		if (i - from < plan.minRun || !isRunCut(text, i)) continue;
+		runs.push({ text: text.slice(from, i), delayMs: delay(from) });
+		from = i;
+	}
+	runs.push({ text: text.slice(from), delayMs: delay(from) });
+	return runs;
+}
 
 const WORD_GAP = /[ \t\n\r]/;
 const GRAPHEME_TAIL = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]/u;

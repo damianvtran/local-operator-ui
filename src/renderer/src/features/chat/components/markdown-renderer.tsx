@@ -56,10 +56,12 @@ import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
 import { remarkTableHtml } from "../utils/remark-table-html";
 import {
-	INK_DURATION_MS,
+	INK_SETTLE_MS,
 	type InkBatch,
 	type InkText,
 	STREAM_INK,
+	inkPlan,
+	inkRuns,
 	markStreamingInk,
 	nextInkStart,
 	retainInkPrefix,
@@ -1085,11 +1087,16 @@ const AnimatedInk = memo(function AnimatedInk({
 	// When Markdown re-parents an existing leaf, the new DOM node inherits the
 	// original clock. No keyframe can start over just because the parser gained
 	// an emphasis/list marker. A normal append keeps this span and its clock.
-	const [delay] = useState(() =>
+	const [clock] = useState(() =>
 		batch.paintedAt === undefined
 			? undefined
-			: `${batch.paintedAt - performance.now()}ms`,
+			: batch.paintedAt - performance.now(),
 	);
+	// The stagger plan is decided ONCE, at the batch's first commit (see
+	// `inkPlan`): a batch that later grows by a word keeps the same runs and the
+	// same delays, so nothing already fading restarts, and a batch that began as
+	// a token-sized delta never turns into a wrapper around a lone run.
+	const [plan] = useState(() => inkPlan(batch.static ? 0 : text.length));
 	const ref = useRef<HTMLSpanElement>(null);
 	const end = start + text.length;
 	useLayoutEffect(() => {
@@ -1104,14 +1111,34 @@ const AnimatedInk = memo(function AnimatedInk({
 			nodes.delete(span);
 		};
 	}, [batch, start, end]);
+	if (plan.rate > 0) {
+		// A burst: one `.lo-stream-ink` per word-aligned RUN inside a plain
+		// wrapper (the wrapper is the selection/compaction anchor and carries no
+		// animation of its own, so the fades do not multiply). Runs start their
+		// fade `delayMs` apart, left to right, capped (`INK_STAGGER_CAP_MS`).
+		return (
+			<span ref={ref}>
+				{inkRuns(text, plan).map((run, i) => (
+					<span
+						// biome-ignore lint/suspicious/noArrayIndexKey: runs are append-stable
+						key={i}
+						className="lo-stream-ink"
+						style={{ animationDelay: `${(clock ?? 0) + run.delayMs}ms` }}
+					>
+						{run.text}
+					</span>
+				))}
+			</span>
+		);
+	}
 	return (
 		<span
 			ref={ref}
 			className={batch.static ? undefined : "lo-stream-ink"}
 			style={
-				batch.static || delay === undefined
+				batch.static || clock === undefined
 					? undefined
-					: { animationDelay: delay }
+					: { animationDelay: `${clock}ms` }
 			}
 		>
 			{text}
@@ -1524,7 +1551,7 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		let expired = 0;
 		while (
 			expired < prior.length &&
-			now - (prior[expired].paintedAt ?? now) >= INK_DURATION_MS
+			now - (prior[expired].paintedAt ?? now) >= INK_SETTLE_MS
 		)
 			expired++;
 		if (expired > 0 && drag.current === null) {

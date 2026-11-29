@@ -16,21 +16,32 @@
 		opacity: 1;
 	}
 }
-/* STREAMED INK FADES FROM 0.25 OVER 280ms (operator report, 2026-11: "it still
- * looks like chunks just appear in with no smooth fade"). The first version
- * of this effect started at 0.8 over 120ms: a 20% dip for ~7 frames, which the
- * replay bench measured as a real ramp (median 11 partial frames) that no
- * reader can see. A fade has to travel far enough, for long enough, to read as
- * a fade: 0.25 -> 1 over 280ms with ease-out-quart (fast start, long settle)
- * is the shortest that does on a 60 and a 120 Hz display. The contrast pairs
- * the 0.8 floor protected (4.5:1 on the 59 generated theme ink/surface pairs)
- * are a property of SETTLED text, and settled ink is always opacity 1 - the
- * animation is transient, `to` is 1, and the final layout is the first frame's
- * (opacity only: nothing moves and no geometry changes). Reduce Motion is the global cap
- * below (`animation-duration: 0.01ms`), plus `paced-text.ts` snaps entirely.
+/* STREAMED INK FADES FROM A DIM 0.25 OVER ~200ms, A BURST AS A LEFT-TO-RIGHT
+ * WIPE (operator reports, 2026-11: "it still looks like chunks just appear in
+ * with no smooth fade", then on v0.64.19 "I can see the fade happening but it's
+ * not animating at a high framerate ... we just want the additional chunks to
+ * be rendering smoothly and slickly, and to start fading in with low latency").
+ * The text itself is never held back (every received character is in the DOM in
+ * the commit it arrives in), so the fade is the whole of the smoothness:
+ * - 0.25 -> 1 with ease-out-quart is the shortest ramp that reads as a fade on
+ *   a 60 and a 120 Hz display (an earlier 0.8 -> 1 over 120ms was measured as a
+ *   real ramp of ~7 frames that no reader can see). ~200ms is ~24 frames at
+ *   120 Hz and ~12 at 60 Hz; 280ms made the leading edge trail a fast stream.
+ * - `backwards` holds a run that is waiting for its staggered turn
+ *   (`animation-delay`, set per run by `AnimatedInk`; `utils/streaming-ink.ts`
+ *   owns the why and the 80ms cap) at the dim starting opacity instead of
+ *   letting it sit at full strength until its turn and then dip.
+ * Settled ink is always opacity 1 (the contrast pairs the earlier 0.8 floor
+ * protected, 4.5:1 on the 59 generated theme ink/surface pairs, are a property
+ * of SETTLED text): the animation is transient, `to` is 1, and the final layout
+ * is the first frame's (opacity only: nothing moves, no geometry changes).
+ * Reduce Motion is the global cap in the base layer (`animation-duration:
+ * 0.01ms`, and `animation-delay: 0s` so a staggered run cannot wait). A hidden
+ * tab gets its text in full like any other (nothing is held back), and a fade it
+ * did not paint has run out by the time it is shown.
  * `INK_DURATION_MS` (streaming-ink.ts) is `--duration-ink`: keep them equal
- * (a test enforces it). The
- * passive row arrival keeps the shared `--duration-fast` and its own floor. */
+ * (a test enforces it). The passive row arrival keeps the shared
+ * `--duration-fast` and its own floor. */
 @keyframes lo-stream-ink {
 	from {
 		opacity: var(--lo-stream-ink-from, 0.55);
@@ -41,7 +52,7 @@
 }
 .lo-stream-ink {
 	--lo-stream-ink-from: 0.25;
-	animation: lo-stream-ink var(--duration-ink) var(--ease-out-quart);
+	animation: lo-stream-ink var(--duration-ink) var(--ease-out-quart) backwards;
 }
 .lo-transcript-arrival {
 	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart);
@@ -1773,11 +1784,11 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	--duration-base: 180ms;
 	--duration-slow: 240ms;
 	/* The streamed-ink fade (`.lo-stream-ink`). Longer than every other token on
-	 * purpose: a fade has to travel for ~280ms to read as a fade. Plain `--`
+	 * purpose: a fade has to travel for ~200ms to read as a fade. Plain `--`
 	 * name only (no `--transition-duration-ink`): nothing needs a Tailwind
 	 * utility. `INK_DURATION_MS` (utils/streaming-ink.ts) must equal it;
 	 * `scripts/streaming-paced-reveal.test.mjs` fails if they drift. */
-	--duration-ink: 280ms;
+	--duration-ink: 200ms;
 
 	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -2244,6 +2255,8 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		*::before,
 		*::after {
 			animation-duration: 0.01ms !important;
+			/* A staggered streamed-ink run must not wait out its delay. */
+			animation-delay: 0s !important;
 			animation-iteration-count: 1 !important;
 			transition-duration: 0.01ms !important;
 			scroll-behavior: auto !important;
