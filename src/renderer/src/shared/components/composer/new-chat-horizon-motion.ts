@@ -10,9 +10,16 @@ const LATE_FRAME_MS = 28;
 const LATE_FRAME_STREAK = 4;
 const MAX_DPR = 1.5;
 const LIGHT_LEVELS = 8;
-const MARK_Y = 150; // Matches the canvas's CSS offset from the fixed mark slot.
 const TURN_INPUT = 0.32;
 const LIFT_INPUT = 10;
+
+// Keep the bitmap larger than the entire vertical projection, not just its
+// resting pose. In CSS pixels, the axial baseline is [-44, 0]; either way
+// the strand can travel up to 101 * 1.15 (envelope and spread), plus 8 for
+// grain jitter, 10 for pointer lift and 1.62 for the dot radius. Round past
+// those limits for antialiasing. Only the sheet grows: y=0 still meets the mark.
+export const HORIZON_SHEET_ABOVE = 184;
+export const HORIZON_SHEET_HEIGHT = HORIZON_SHEET_ABOVE + 140;
 
 const unit = (value: number) => Math.max(0, Math.min(1, value));
 const sameClamped = (a: number, b: number, min: number, max: number) =>
@@ -144,12 +151,11 @@ export function projectHelix(
 	// just the mean of the two strands, actually meet the stationary glyph.
 	const x = width * (0.5 + axis * 0.96) + depth * 9 * taper * squeeze * flank;
 	const y =
-		MARK_Y +
 		squeeze *
-			(axialAt(table, offset + 4, fraction) +
-				Math.sin(phase) * envelope * point.spread +
-				point.grain * (0.33 + 0.67 * taper) +
-				pose.lift * flank * taper);
+		(axialAt(table, offset + 4, fraction) +
+			Math.sin(phase) * envelope * point.spread +
+			point.grain * (0.33 + 0.67 * taper) +
+			pose.lift * flank * taper);
 	// The engraving survives on bare paper: the crossing passes through a
 	// soft elliptical gap rather than painting a hard plate behind the mark.
 	const dx = (x - width / 2) / 21;
@@ -157,17 +163,16 @@ export function projectHelix(
 	// The vast majority of the sheet is outside the recess. Only the narrow
 	// transition needs a square root; the interior and exterior already clip.
 	if (Math.abs(dx) < 1.28) {
-		const dy = (y - MARK_Y) / 23;
+		const dy = y / 23;
 		const r2 = dx * dx + dy * dy;
 		if (r2 < 1.28 ** 2) {
 			recess = r2 <= 0.92 ** 2 ? 0 : feather((Math.sqrt(r2) - 0.92) / 0.36);
 		}
 	}
 	const copySpace =
-		y <= MARK_Y + 24
+		y <= 24
 			? 1
-			: 1 -
-				feather((y - MARK_Y - 24) / 21) * axialAt(table, offset + 6, fraction);
+			: 1 - feather((y - 24) / 21) * axialAt(table, offset + 6, fraction);
 	const breakup = 0.9 + 0.1 * Math.cos(43 * u + point.phase * 1.3) ** 2;
 	const front = (depth + 1) / 2;
 	target.x = x;
@@ -249,10 +254,10 @@ export function trackNewChatHorizon(
 		for (const point of GRAINS) {
 			projectHelix(point, pose, width, grain);
 			const level = Math.round(grain.alpha * LIGHT_LEVELS);
-			if (level === 0 || grain.y < -2 || grain.y > height + 2) continue;
+			if (level === 0) continue;
 			batches[(grain.near ? LIGHT_LEVELS : 0) + level - 1].push(
 				grain.x,
-				grain.y,
+				grain.y + HORIZON_SHEET_ABOVE,
 				grain.radius,
 			);
 		}
