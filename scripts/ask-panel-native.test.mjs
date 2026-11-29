@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	realpathSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 
 const ELECTRON_IMPORT = /^electron$/;
 const ANY_MODULE = /.*/;
+const PRODUCT_MAIN_IMPORT = /^\.\.\/\.\.\/\.\.\/src\/main\/index$/;
 const NONCE_INPUT = /name="nonce" value="([a-f0-9-]+)"/;
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const CANDIDATE_REFERENCE =
@@ -104,6 +119,19 @@ Contents.prototype.setWindowOpenHandler = function setWindowOpenHandler(
 ) {
 	this.popup = handler;
 };
+const electronContractDouble = {
+	name: "electron-contract-double",
+	setup(build) {
+		build.onResolve({ filter: ELECTRON_IMPORT }, () => ({
+			path: "electron",
+			namespace: "double",
+		}));
+		build.onLoad({ filter: ANY_MODULE, namespace: "double" }, () => ({
+			contents:
+				"export const { WebContentsView, app, session } = globalThis.__askPanelNativeTestElectron;",
+		}));
+	},
+};
 const { outputFiles } = await build({
 	stdin: {
 		contents: `
@@ -116,21 +144,7 @@ const { outputFiles } = await build({
 	format: "esm",
 	platform: "node",
 	write: false,
-	plugins: [
-		{
-			name: "electron-contract-double",
-			setup(build) {
-				build.onResolve({ filter: ELECTRON_IMPORT }, () => ({
-					path: "electron",
-					namespace: "double",
-				}));
-				build.onLoad({ filter: ANY_MODULE, namespace: "double" }, () => ({
-					contents:
-						"export const { WebContentsView, app, session } = globalThis.__askPanelNativeTestElectron;",
-				}));
-			},
-		},
-	],
+	plugins: [electronContractDouble],
 });
 const { openInertAskPanel, ASK_PANEL_NAVIGATION_SUBMIT } = await import(
 	`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`
@@ -432,6 +446,202 @@ test("an owned frame with malformed or extra fields cannot reach the canonical r
 		assert.equal(candidate.state.reads, 1);
 	}
 });
+
+// A single CJS bundle exercises the actual alternate entry and its broker in
+// one main-process context. Only Electron and the regular app bootstrap are
+// doubled: a stub lock records which paths the real entry hands to startup.
+const candidateEntry = await build({
+	stdin: {
+		contents: `
+			import "./scripts/fixtures/ask-panel-native-candidate/entry";
+			export { openInertAskPanel } from "./src/main/ask-panel-native";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "cjs",
+	platform: "node",
+	write: false,
+	plugins: [
+		electronContractDouble,
+		{
+			name: "record-app-bootstrap",
+			setup(build) {
+				build.onResolve({ filter: PRODUCT_MAIN_IMPORT }, () => ({
+					path: "product-main",
+					namespace: "bootstrap",
+				}));
+				build.onLoad({ filter: ANY_MODULE, namespace: "bootstrap" }, () => ({
+					contents:
+						'import { app } from "electron"; app.requestSingleInstanceLock();',
+				}));
+			},
+		},
+	],
+});
+
+function candidateLaunch(t, options = {}) {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "lop-ask-panel-")));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const profile = join(root, "profile");
+	const home = join(root, "home");
+	for (const leaf of ["home", "config", "logs"]) {
+		mkdirSync(join(root, leaf), { mode: 0o700 });
+	}
+	if (options.makeProfile) options.makeProfile(profile, home);
+	else mkdirSync(profile, { mode: 0o700 });
+	const argv = [
+		"/qa-pinned/Electron",
+		`${process.cwd()}/dist/ask-panel-native-candidate/main/index.js`,
+		options.windowArg ?? "--window-mode=headless",
+		"--use-mock-keychain",
+		...(options.extraArgv?.(profile) ?? []),
+	];
+	const backend = "http://127.0.0.1:43123";
+	const env = Object.freeze({
+		HOME: home,
+		LOCAL_OPERATOR_CONFIG_DIR: join(root, "config"),
+		LOCAL_OPERATOR_LOG_DIR: join(root, "logs"),
+		LOCAL_OPERATOR_UI_ASK_PANEL_CANDIDATE_ROOT: root,
+		LOCAL_OPERATOR_UI_ATTACH_BACKEND_URL: backend,
+		LOCAL_OPERATOR_DESKTOP_TOKEN: "native-ask-fixture-abcd",
+		VITE_LOCAL_OPERATOR_API_URL: backend,
+		VITE_DISABLE_BACKEND_MANAGER: "true",
+		LOCAL_OPERATOR_UI_TELEMETRY: "off",
+		LOCAL_OPERATOR_NO_NOTIFICATIONS: "1",
+		...options.env,
+	});
+	const calls = [];
+	const paths = { userData: home, sessionData: home };
+	const effective = options.effective ?? ["use-mock-keychain"];
+	const app = Object.assign(new EventEmitter(), {
+		isPackaged: false,
+		isReady: () => options.ready === true,
+		hasSingleInstanceLock: () => options.locked === true,
+		commandLine: { hasSwitch: (flag) => effective.includes(flag) },
+		setPath(name, value) {
+			calls.push(["set", name, value]);
+			if (name !== options.ignoredOverride) paths[name] = value;
+		},
+		getPath(name) {
+			calls.push(["get", name, paths[name]]);
+			return paths[name];
+		},
+		requestSingleInstanceLock() {
+			calls.push(["lock", paths.userData, paths.sessionData]);
+		},
+	});
+	const module = { exports: {} };
+	const logs = [];
+	function start() {
+		// Node creates argv in the main realm; make its mock local to the VM
+		// too, so strict equality tests Electron facts, not array prototypes.
+		const program = `"use strict"; const process = Object.freeze({ ...launchProcess, argv: Object.freeze([...launchProcess.argv]) });\n${candidateEntry.outputFiles[0].text}`;
+		runInNewContext(program, {
+			__askPanelNativeTestElectron: {
+				...globalThis.__askPanelNativeTestElectron,
+				app,
+			},
+			module,
+			require: createRequire(import.meta.url),
+			launchProcess: {
+				platform: "darwin",
+				argv,
+				env,
+				cwd: () => root,
+				getuid: () => statSync(root).uid,
+				exit: (code) => {
+					throw new Error(`process.exit(${code})`);
+				},
+			},
+			console: { error: (message) => logs.push(message) },
+			Buffer,
+			URL,
+			URLSearchParams,
+			setImmediate,
+		});
+		return module.exports;
+	}
+	return { start, calls, logs, profile, app };
+}
+
+const posixOnly = { skip: process.platform === "win32" };
+test(
+	"documented scratch launch binds both Electron paths before the app lock and reaches the broker",
+	posixOnly,
+	async (t) => {
+		const { start, profile, calls, logs, app } = candidateLaunch(t);
+		const { openInertAskPanel: openFromEntry } = start();
+		assert.deepEqual(calls, [
+			["set", "userData", profile],
+			["set", "sessionData", profile],
+			["get", "userData", profile],
+			["get", "sessionData", profile],
+			["lock", profile, profile],
+		]);
+		assert.equal(app.listenerCount("browser-window-created"), 1);
+		assert.deepEqual(logs, []);
+		const { owner, host, address, state } = fixture();
+		const panel = await openFromEntry(owner, host, address);
+		assert.ok(panel, "broker uses the same original argv and env as preflight");
+		try {
+			assert.equal(state.reads, 1);
+			assert.equal(owner.contentView.children.length, 1);
+		} finally {
+			panel.close();
+		}
+		assert.equal(await panel.observation, null);
+	},
+);
+
+for (const [label, options] of [
+	[
+		"old required --user-data-dir",
+		{ extraArgv: (path) => [`--user-data-dir=${path}`] },
+	],
+	[
+		"Chromium-only profile switch",
+		{ effective: ["use-mock-keychain", "user-data-dir"] },
+	],
+	[
+		"Chromium-only debugger",
+		{ effective: ["use-mock-keychain", "remote-debugging-pipe"] },
+	],
+	["driver environment", { env: { LOCAL_OPERATOR_UI_DEV_DRIVER: "1" } }],
+	["normal window mode", { windowArg: "--window-mode=normal" }],
+	["missing mock keychain", { effective: [] }],
+	["missing profile", { makeProfile: () => {} }],
+	["symlink profile", { makeProfile: (path, home) => symlinkSync(home, path) }],
+	["profile is a file", { makeProfile: (path) => writeFileSync(path, "") }],
+	[
+		"shared profile",
+		{
+			makeProfile(path) {
+				mkdirSync(path);
+				chmodSync(path, 0o755);
+			},
+		},
+	],
+	["already ready", { ready: true }],
+	["instance already locked", { locked: true }],
+	["wrong effective userData", { ignoredOverride: "userData" }],
+	["wrong effective sessionData", { ignoredOverride: "sessionData" }],
+]) {
+	test(
+		`preflight refuses ${label} before the regular app bootstrap`,
+		posixOnly,
+		(t) => {
+			const { start, calls, logs, app } = candidateLaunch(t, options);
+			assert.throws(start, { message: "process.exit(2)" });
+			assert(!calls.some(([action]) => action === "lock"));
+			assert.equal(app.listenerCount("browser-window-created"), 0);
+			assert.deepEqual(logs, [
+				"[ask-panel-candidate] refused: isolated launch contract not met",
+			]);
+			if (!options.ignoredOverride) assert.deepEqual(calls, []);
+		},
+	);
+}
 
 test("launch and attached drivers are refused before any canonical read", async () => {
 	const { owner, host, address, state } = fixture();

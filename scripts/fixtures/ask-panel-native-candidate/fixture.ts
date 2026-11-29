@@ -1,24 +1,40 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type BrowserWindow, WebContentsView, app, session } from "electron";
-import { attestAutomationRefusal } from "../../../src/main/app-attest";
+import {
+	ATTEST_DEBUG_SWITCHES,
+	attestAutomationRefusal,
+} from "../../../src/main/app-attest";
 import { ASK_PANEL_NAVIGATION_SUBMIT } from "../../../src/main/ask-panel-form";
 import { openInertAskPanel } from "../../../src/main/ask-panel-native";
 import { launchEnv } from "../../../src/main/backend/launch-env";
 
 const FIXTURE_TOKEN = /^native-ask-fixture-[0-9a-f-]+$/;
 const NONCE_INPUT = /name="nonce" value="([a-f0-9-]+)"/;
+const PROFILE_PATHS = ["userData", "sessionData"] as const;
+
+function assertPrivateDirectory(path: string): void {
+	assert.equal(realpathSync(path), path);
+	const stat = lstatSync(path);
+	assert(stat.isDirectory() && stat.uid === process.getuid?.());
+	assert.equal(stat.mode & 0o077, 0);
+}
+
+function assertEffectiveProfile(profile: string): void {
+	assertPrivateDirectory(profile);
+	for (const name of PROFILE_PATHS) assert.equal(app.getPath(name), profile);
+}
 
 // This entry exists only in the explicitly built candidate, not a launch flag
 // usable in the product. Refuse before importing the app if scope is not the
 // candidate supervisor's throwaway profile and explicitly selected fake daemon.
 function isolatedRoot(): string {
-	const root = realpathSync(
-		launchEnv.LOCAL_OPERATOR_UI_ASK_PANEL_CANDIDATE_ROOT ?? "",
-	);
+	const root = launchEnv.LOCAL_OPERATOR_UI_ASK_PANEL_CANDIDATE_ROOT;
+	assert(root);
+	assertPrivateDirectory(root);
 	const backend = new URL(launchEnv.LOCAL_OPERATOR_UI_ATTACH_BACKEND_URL ?? "");
 	assert(!app.isPackaged && process.platform === "darwin");
 	assert.equal(realpathSync(process.cwd()), root);
@@ -30,12 +46,6 @@ function isolatedRoot(): string {
 	] as const) {
 		assert.equal(realpathSync(value ?? ""), join(root, leaf));
 	}
-	// Compare Electron's actual path before the app acquires its instance lock.
-	assert.equal(realpathSync(app.getPath("userData")), join(root, "profile"));
-	assert.deepEqual(
-		process.argv.filter((arg) => arg.startsWith("--user-data-dir")),
-		[`--user-data-dir=${join(root, "profile")}`],
-	);
 	assert.deepEqual(
 		process.argv.filter((arg) => arg.startsWith("--window-mode")),
 		["--window-mode=headless"],
@@ -47,6 +57,13 @@ function isolatedRoot(): string {
 	assert.equal(
 		attestAutomationRefusal({ argv: process.argv, env: launchEnv }),
 		null,
+	);
+	// Chromium also has effective switches that Node's argv may not show.
+	assert(!app.commandLine.hasSwitch("user-data-dir"));
+	assert(
+		!ATTEST_DEBUG_SWITCHES.some((flag) =>
+			app.commandLine.hasSwitch(flag.slice(2)),
+		),
 	);
 	assert(
 		!Object.keys(launchEnv).some(
@@ -63,6 +80,16 @@ function isolatedRoot(): string {
 	);
 	assert.equal(launchEnv.VITE_LOCAL_OPERATOR_API_URL, backend.origin);
 	assert(FIXTURE_TOKEN.test(launchEnv.LOCAL_OPERATOR_DESKTOP_TOKEN ?? ""));
+
+	// The scratch-profile switch is itself a driver marker. Isolate this
+	// alternate entry with Electron's path API, not by hiding a launch fact.
+	// Bind sessionData too: Chromium's session storage has its own path key
+	// and must be set before ready; the app's lock uses userData on import.
+	const profile = join(root, "profile");
+	assertPrivateDirectory(profile);
+	assert(!app.isReady() && !app.hasSingleInstanceLock());
+	for (const name of PROFILE_PATHS) app.setPath(name, profile);
+	assertEffectiveProfile(profile);
 	return root;
 }
 
@@ -70,8 +97,9 @@ function preflight(): string {
 	try {
 		return isolatedRoot();
 	} catch {
-		// Do not display Electron's uncaught startup dialog or print the launch
-		// environment. No product startup is allowed on this refusal.
+		// The synchronous main entry runs before Electron's browser message loop,
+		// so its early exit stops evaluation without an uncaught startup dialog.
+		// Do not print the launch environment.
 		console.error(
 			"[ask-panel-candidate] refused: isolated launch contract not met",
 		);
@@ -81,7 +109,7 @@ function preflight(): string {
 
 async function inspect(owner: BrowserWindow, root: string): Promise<void> {
 	assert(!owner.isVisible() && !owner.isFocusable(), "app must stay headless");
-	assert.equal(realpathSync(app.getPath("userData")), join(root, "profile"));
+	assertEffectiveProfile(join(root, "profile"));
 	assert.equal(
 		fileURLToPath(owner.webContents.mainFrame.url),
 		join(__dirname, "../renderer/index.html"),
