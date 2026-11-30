@@ -726,7 +726,7 @@ jobs:
         env:
           BUNDLED_UV_CACHE_HIT: ${{ steps.bundled_uv_cache.outputs.cache-hit }}
         run: |
-          if ($env:BUNDLED_UV_CACHE_HIT -eq "true" -and (Test-Path "resources/uv/uv.exe") -and (Test-Path "resources/uv_aarch64/uv.exe")) {
+          if ($env:BUNDLED_UV_CACHE_HIT -eq "true" -and (Test-Path -PathType Leaf "resources/uv/uv.exe") -and (Test-Path -PathType Leaf "resources/uv_aarch64/uv.exe")) {
             Write-Host "Reusing cached Windows bundled uv binaries."
           } else {
             pnpm setup-python:win

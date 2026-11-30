@@ -2392,6 +2392,58 @@ export async function verifyArtifactsParallel({
 		return verifyArtifacts({ dist, app, dmg, log });
 	}
 
+	const MAX_CAPTURE_BYTES = 16 * 1024;
+	const appendTail = (current, chunk) => {
+		const next = current + chunk.toString();
+		return next.length > MAX_CAPTURE_BYTES
+			? next.slice(-MAX_CAPTURE_BYTES)
+			: next;
+	};
+	const makeWorkerFailure = (item, output) => ({
+		missing: false,
+		logs: [],
+		results: [
+			{
+				id: `worker-${item.kind}`,
+				passed: false,
+				description: `verify ${item.kind} ${basename(item.path)}`,
+				output,
+			},
+		],
+	});
+	const validateWorkerPayload = (parsed) => {
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return "worker payload must be a JSON object";
+		}
+		if (typeof parsed.missing !== "boolean") {
+			return "worker payload missing boolean 'missing' field";
+		}
+		if (
+			!Array.isArray(parsed.logs) ||
+			!parsed.logs.every((line) => typeof line === "string")
+		) {
+			return "worker payload 'logs' must be an array of strings";
+		}
+		if (!Array.isArray(parsed.results)) {
+			return "worker payload 'results' must be an array";
+		}
+		if (!parsed.missing && parsed.results.length === 0) {
+			return "worker payload returned empty 'results' for an existing artifact";
+		}
+		for (const entry of parsed.results) {
+			if (
+				!entry ||
+				typeof entry !== "object" ||
+				typeof entry.id !== "string" ||
+				typeof entry.passed !== "boolean" ||
+				typeof entry.description !== "string"
+			) {
+				return "worker payload contains a malformed check result entry";
+			}
+		}
+		return null;
+	};
+
 	const workDir = mkdtempSync(join(tmpdir(), "lo-verify-macos-"));
 	try {
 		const outputs = new Array(items.length);
@@ -2401,6 +2453,14 @@ export async function verifyArtifactsParallel({
 			new Promise((resolvePromise) => {
 				const item = items[itemIndex];
 				const jsonOut = join(workDir, `item-${itemIndex}.json`);
+				let settled = false;
+				const finish = (payload) => {
+					if (settled) return;
+					settled = true;
+					outputs[itemIndex] = payload;
+					resolvePromise();
+				};
+
 				const child = spawn(
 					process.execPath,
 					[
@@ -2417,63 +2477,61 @@ export async function verifyArtifactsParallel({
 						stdio: ["ignore", "pipe", "pipe"],
 					},
 				);
+				let stdout = "";
 				let stderr = "";
+				// Drain both pipes so verbose child diagnostics can never fill the
+				// OS pipe buffer and deadlock the worker.
+				child.stdout.on("data", (chunk) => {
+					stdout = appendTail(stdout, chunk);
+				});
 				child.stderr.on("data", (chunk) => {
-					stderr += chunk.toString();
+					stderr = appendTail(stderr, chunk);
 				});
 				child.on("error", (err) => {
-					outputs[itemIndex] = {
-						missing: false,
-						logs: [],
-						results: [
-							{
-								id: `worker-${item.kind}`,
-								passed: false,
-								description: `verify ${item.kind} ${basename(item.path)}`,
-								output: `worker spawn failed: ${err.message}`,
-							},
-						],
-					};
-					resolvePromise();
+					finish(
+						makeWorkerFailure(item, `worker spawn failed: ${err.message}`),
+					);
 				});
 				child.on("close", (code, signal) => {
-					if (existsSync(jsonOut)) {
-						try {
-							outputs[itemIndex] = JSON.parse(readFileSync(jsonOut, "utf8"));
-							resolvePromise();
-							return;
-						} catch (err) {
-							outputs[itemIndex] = {
-								missing: false,
-								logs: [],
-								results: [
-									{
-										id: `worker-${item.kind}`,
-										passed: false,
-										description: `verify ${item.kind} ${basename(item.path)}`,
-										output: `corrupt worker output: ${err.message}`,
-									},
-								],
-							};
-							resolvePromise();
+					// Fail closed on non-zero exit or signal BEFORE inspecting jsonOut
+					// so a crashing worker that wrote partial/stale output can never
+					// look green.
+					if (code !== 0 || signal !== null) {
+						const detail = stderr.trim() || stdout.trim();
+						const status = `worker exited ${code ?? "null"}${signal ? ` (${signal})` : ""}`;
+						finish(
+							makeWorkerFailure(item, detail ? `${status}: ${detail}` : status),
+						);
+						return;
+					}
+					if (!existsSync(jsonOut)) {
+						const detail = stderr.trim() || stdout.trim();
+						finish(
+							makeWorkerFailure(
+								item,
+								detail || "worker exited 0 without writing output JSON",
+							),
+						);
+						return;
+					}
+					try {
+						const parsed = JSON.parse(readFileSync(jsonOut, "utf8"));
+						const schemaError = validateWorkerPayload(parsed);
+						if (schemaError) {
+							finish(
+								makeWorkerFailure(
+									item,
+									`invalid worker output: ${schemaError}`,
+								),
+							);
 							return;
 						}
+						finish(parsed);
+					} catch (err) {
+						finish(
+							makeWorkerFailure(item, `corrupt worker output: ${err.message}`),
+						);
 					}
-					outputs[itemIndex] = {
-						missing: false,
-						logs: [],
-						results: [
-							{
-								id: `worker-${item.kind}`,
-								passed: false,
-								description: `verify ${item.kind} ${basename(item.path)}`,
-								output:
-									stderr.trim() ||
-									`worker exited ${code ?? "null"}${signal ? ` (${signal})` : ""} without output`,
-							},
-						],
-					};
-					resolvePromise();
 				});
 			});
 
@@ -2513,7 +2571,14 @@ export async function verifyArtifactsParallel({
 // pass — a failing gate becoming a passing one.
 if (isEntryPoint(import.meta.url)) {
 	const args = parseArgs(process.argv.slice(2));
-	if (args.workerKind && args.workerPath && args.jsonOut) {
+	const workerFlags = [args.workerKind, args.workerPath, args.jsonOut];
+	if (workerFlags.some(Boolean)) {
+		if (!workerFlags.every(Boolean)) {
+			console.error(
+				"Error: --worker-kind, --worker-path, and --json-out must all be provided together.",
+			);
+			process.exit(2);
+		}
 		const logs = [];
 		const item = verifySingleItem({
 			kind: args.workerKind,
