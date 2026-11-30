@@ -93,6 +93,11 @@ import {
 } from "./desktop-test-memory-guard.mjs";
 import { withNotificationsOff } from "./notifications-off.mjs";
 import { withTelemetryOff } from "./telemetry-off.mjs";
+import {
+	CACHE_DIR_ENV,
+	DISABLE_ENV as I18N_PRELOAD_DISABLE_ENV,
+	ensureI18nCache,
+} from "./test-i18n-cache.mjs";
 
 /**
  * The shared-inode write guard, preloaded into every test-file process.
@@ -123,6 +128,14 @@ const GUARD_PRELOAD = new URL(
 	"./no-hardlink-write-preload.mjs",
 	import.meta.url,
 );
+
+/**
+ * Transparent esbuild i18n preload (`test-i18n-preload.mjs`): prepares one
+ * content-hashed flat JSON cache per locale BEFORE spawning workers so the
+ * ~820 desktop tests that bundle `src/i18n/keys.gen.ts` skip re-bundling 14 MB
+ * of static catalogue JSON per file. Set `LO_DISABLE_I18N_PRELOAD=1` to bypass.
+ */
+const I18N_PRELOAD = new URL("./test-i18n-preload.mjs", import.meta.url);
 
 /**
  * Node's test runner exports this into every test-file process. An inherited
@@ -235,6 +248,16 @@ if (explicitFlag === undefined) {
 // published whichever way the width was decided.
 publishSuiteStart();
 nodeArgs.push(`--import=${GUARD_PRELOAD.href}`);
+let i18nCacheDir = null;
+if (process.env[I18N_PRELOAD_DISABLE_ENV] !== "1") {
+	try {
+		i18nCacheDir = ensureI18nCache().cacheDir;
+		nodeArgs.push(`--import=${I18N_PRELOAD.href}`);
+	} catch {
+		// If catalogues are absent (e.g. a minimal test fixture outside the repo),
+		// skip the preload cleanly and let esbuild bundle keys.gen.ts directly.
+	}
+}
 /*
  * NEVER add `--test-force-exit` here. A test file can register tests after a
  * top-level await, and force-exit makes the runner report a false green by
@@ -300,6 +323,9 @@ const childEnv = withTelemetryOff(
 		),
 	),
 );
+if (i18nCacheDir) {
+	childEnv[CACHE_DIR_ENV] = i18nCacheDir;
+}
 /*
  * `detached` makes the child a process-group leader, which is what lets the
  * watchdog (and the signal forwarding below) address the WHOLE tree with one
