@@ -278,27 +278,58 @@ test("Dracula Soft repairs the impossible authored selection rather than disabli
 	assert.ok(floors.alphaFloor.popover.dark.elevated < 1);
 });
 
-/* Source pins complement, not replace, the real Storybook alpha readbacks. The
- * duplicate opaque header and unmarked composer are the regressions they catch. */
-const READING_COLUMN =
-	/<section[\s\S]{0,300}data-glass-region="canvas-content"/;
+/* Source pins complement, not replace, the real Storybook alpha readbacks.
+ * In audit, only the timeline paints canvas; stacking it under the sibling
+ * reader would change the sidebar's effective alpha. */
+const MEMBER_READING_COLUMN =
+	/<section\b[^>]*data-glass-region=\{\s*ownerAudit\?\.active \? undefined : "canvas-content"\s*\}[^>]*!ownerAudit\?\.active && "bg-canvas"/;
+const AUDIT_TRANSCRIPT =
+	/const transcript = \(\s*<section\s+data-glass-region="canvas-content"[\s\S]*?<\/section>\s*\);/;
+const AUDIT_READER_SIBLING =
+	/\{transcript\}\s*\{readScope && rootId && \(\s*<TeamBridgeThreadDock>\s*<TeamBridgeThreadReader\b/;
+const THREAD_READER = /<TeamBridgeThreadReader\b/;
+const READER_SIDEBAR = /<aside\s+data-glass-region="page-sidebar"/;
+const GLASS_REGION_MARKER = /data-glass-region\s*=/g;
+const SIDEBAR_MARKER = /data-glass-region="page-sidebar"/;
 const SPLIT_MARKER = /data-glass-split=/;
 const HEADER_FILL = /<header[^>]*className="[^"]*bg-canvas/;
 test("Bridge assigns the shared alpha owners without a second opaque header", () => {
 	const base = "src/renderer/src/features/team-bridge/";
 	const page = readFileSync(`${base}team-bridge-page.tsx`, "utf8");
+	const audit = readFileSync(`${base}team-bridge-owner-audit.tsx`, "utf8");
+	const reader = readFileSync(`${base}team-bridge-thread-reader.tsx`, "utf8");
 	const thread = readFileSync(`${base}team-bridge-thread-pane.tsx`, "utf8");
 	const composer = readFileSync(`${base}team-bridge-composer.tsx`, "utf8");
 	assert.ok(page.includes('data-glass-split=""'));
-	assert.match(page, READING_COLUMN);
+	assert.match(page, MEMBER_READING_COLUMN, "the outer canvas is off in audit");
 	assert.doesNotMatch(page, HEADER_FILL);
-	assert.ok(thread.includes('data-glass-region="page-sidebar"'));
+	const transcript = audit.match(AUDIT_TRANSCRIPT);
+	assert.ok(transcript, "audit's timeline owns its canvas");
+	assert.doesNotMatch(transcript[0], THREAD_READER);
+	assert.equal((audit.match(GLASS_REGION_MARKER) ?? []).length, 1);
+	assert.match(
+		audit,
+		AUDIT_READER_SIBLING,
+		"audit's reader is beside the canvas",
+	);
+	assert.match(thread, THREAD_READER);
+	assert.match(reader, READER_SIDEBAR);
+	assert.equal((reader.match(GLASS_REGION_MARKER) ?? []).length, 1);
+	assert.doesNotMatch(thread, SIDEBAR_MARKER);
 	assert.ok(thread.includes('data-glass-region="composer"'));
 	assert.ok(composer.includes('data-glass-region="composer"'));
 	assert.doesNotMatch(
 		page.replace('data-glass-split=""', ""),
 		SPLIT_MARKER,
 		"negative control: removing the split loses the single-alpha owner",
+	);
+	assert.doesNotMatch(
+		page.replace(
+			'data-glass-region={ownerAudit?.active ? undefined : "canvas-content"}',
+			'data-glass-region="canvas-content"',
+		),
+		MEMBER_READING_COLUMN,
+		"negative control: an unconditional outer canvas backs the audit reader",
 	);
 });
 
