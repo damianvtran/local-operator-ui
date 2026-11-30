@@ -2713,6 +2713,18 @@ export function useCanonicalSessionStream(
 	const hideCrossSession = options.hideCrossSession === true;
 	const hideCrossSessionRef = useRef(hideCrossSession);
 	hideCrossSessionRef.current = hideCrossSession;
+	/*
+	 * Whether `sessionId` names a real session or a draft bridge, updated on
+	 * every render so the live stream's 404 arm always reads the current answer
+	 * without putting `isSession` in the connect/teardown effect's deps. When a
+	 * warmed draft materializes into its adopted session id (`draft.warmId ===
+	 * sessionId`), `streamId` is unchanged while `isSession` flips `false ->
+	 * true`; keeping the live SSE open avoids dropping the backend bridge
+	 * refcount to zero (which cancels an in-flight warm) and avoids a ~400 ms
+	 * reconnect before the first thinking frame can land.
+	 */
+	const isSessionRef = useRef(isSession);
+	isSessionRef.current = isSession;
 	/**
 	 * The session a live subscription declared `open_frame=1&diff_bindings=1`
 	 * for, or `null` when it did not. The snapshot frame's binding rows are
@@ -6147,7 +6159,7 @@ export function useCanonicalSessionStream(
 							 * subscription id goes with the closed stream; the effect re-runs on the
 							 * now-id-less stream and returns before opening anything.
 							 */
-							if (!isSession) {
+							if (!isSessionRef.current) {
 								if (sessionId)
 									useCanonicalSessionsStore
 										.getState()
@@ -6649,14 +6661,15 @@ export function useCanonicalSessionStream(
 		sessionId,
 		enabled,
 		/*
-		 * `isSession` rides the deps because the 404 arm reads it: the same id
-		 * shape is a conversation for one pane and a draft's bridge for another,
-		 * and the answer decides whether a 404 is a verdict or a dead runtime. The
-		 * caller's answer is fixed for a mounted pane (`SessionPanel` passes
-		 * whether its own `sessionId` exists), so this adds the re-run the id's own
-		 * change already performs, never a second one.
+		 * `isSession` is intentionally read through `isSessionRef` (not a dep):
+		 * when a warmed draft materializes into its adopted session id
+		 * (`draft.warmId === sessionId`), `sessionId` is unchanged and `isSession`
+		 * flips `false -> true`. Re-running this effect would tear down the live
+		 * `/events` SSE stream, drop the backend bridge refcount to zero (cancelling
+		 * an in-flight warm), and force a fresh reconnect before the first thinking
+		 * frame can land. Any subsequent 404 on the preserved stream reads
+		 * `isSessionRef.current === true` and takes the real session 404 arm.
 		 */
-		isSession,
 		// An initial legacy-shaped subscription cannot acquire overlays simply
 		// because the capability poll finished; reopen with the fresh declaration.
 		inlineUi,
@@ -6695,6 +6708,23 @@ export function useCanonicalSessionStream(
 	// per-session too, so both reset together.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on session change only
 	useEffect(() => {
+		/*
+		 * A warmed draft adopted in place (`streamId` unchanged, `isSession`
+		 * flipping `false -> true`) keeps its live SSE stream, `frontend`,
+		 * `status`, `hydrated`, and receipt cursor intact rather than wiping back
+		 * to `frontend: null` / `status: "connecting"`. Only advance
+		 * `transcriptWasSession` so any later change to a different session id
+		 * treats this adopted session as a real session and resets normally.
+		 */
+		if (
+			sessionId !== undefined &&
+			transcriptSession.current === sessionId &&
+			!transcriptWasSession.current &&
+			isSession
+		) {
+			transcriptWasSession.current = true;
+			return;
+		}
 		reconnectRef.current = {};
 		receiptRef.current = null;
 		// The transcript is replaced below, so a previous session's anchors must

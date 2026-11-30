@@ -32,6 +32,7 @@
  */
 
 import { t } from "@shared/i18n";
+import { registerPrewarmDisplayModeReader } from "../../shared/api/local-operator/stream-prewarm-seam";
 
 /** How a settled turn's transcript rows are drawn. */
 export type TranscriptDisplayMode = "by-turn" | "by-response";
@@ -132,3 +133,7 @@ export function readCurrentTranscriptDisplayMode(): TranscriptDisplayMode {
 		return DEFAULT_TRANSCRIPT_DISPLAY_MODE;
 	}
 }
+
+// Mirror the live display-mode reader into the prewarm seam so `admitChatDraft`
+// negotiates the exact same `displayMode` as `openConversation` and the pane.
+registerPrewarmDisplayModeReader(readCurrentTranscriptDisplayMode);

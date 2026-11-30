@@ -45,6 +45,7 @@ import {
 	recordStreamCapabilityFlags,
 	recordedStreamCapabilityFlags,
 } from "./desktop-stream-capabilities";
+import { registerPrewarmSessionStream } from "./stream-prewarm-seam";
 
 export type {
 	AuthOperation,
@@ -1289,6 +1290,12 @@ export function prewarmSessionStream(
 		(timer as unknown as { unref: () => void }).unref();
 	prewarmTimer = timer;
 }
+
+// Publish the real prewarmer to the relative leaf seam so store actions such as
+// `admitChatDraft` can prewarm a newly created session's stream immediately
+// after `sessions.create` without adding a named export requirement to node
+// test stubs of `@shared/api/local-operator/desktop-api`.
+registerPrewarmSessionStream(prewarmSessionStream);
 
 /**
  * Why a prewarm could not serve `args`.
