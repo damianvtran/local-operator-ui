@@ -505,19 +505,21 @@ test("a head-cut run with its closing answer loaded condenses from the loaded sp
 	);
 });
 
-test("a head-cut run with no closing answer stays unfolded — no answer, no bar", () => {
-	// The honesty property in its true form: the bar's tail is the closing
-	// answer, and a cut run that never handed one has no tail to keep.
-	const plan = planOf([tool("t1"), tool("t2", {}, "trace")]);
-	assert.equal(plan.runs[0].collapses, false);
-	assert.equal(
-		plan.runs[0].hidden.length,
-		2,
-		"the plan still says what it would hide; the flag is what refuses",
-	);
+test("a head-cut run with no closing answer condenses honestly as partial with no fabricated duration", () => {
+	// Single-tier immediate condensing: even a head-cut run without a closing
+	// answer condenses from its loaded span, with `partial: true` and `durationS: null`.
+	const plan = planOf([
+		tool("t1", { durationS: 4 }),
+		tool("t2", { durationS: 5 }, "trace"),
+	]);
+	assert.equal(plan.runs[0].collapses, true);
+	assert.equal(plan.runs[0].segments[0].collapsed, true);
+	assert.equal(plan.runs[0].segments[0].facts.partial, true);
+	assert.equal(plan.runs[0].segments[0].facts.durationS, null);
+	assert.equal(plan.runs[0].hidden.length, 2);
 });
 
-test("the focus hold keeps a run open while the reader's focus sits in a row it would hide", () => {
+test("the focus hold marks a run focusHeld while keeping its bar mounted", () => {
 	const rows = [user("u1"), tool("t1"), answer("a1")];
 	assert.equal(
 		collapsePlan(rows, { live: false }).runs[0].collapses,
@@ -527,17 +529,23 @@ test("the focus hold keeps a run open while the reader's focus sits in a row it 
 	const held = collapsePlan(rows, { live: false, focusHold: "t1" });
 	assert.equal(
 		held.runs[0].collapses,
-		false,
-		"the run that would unmount the focused row stands open",
+		true,
+		"the bar stays mounted (never vanishes into loose rows)",
+	);
+	assert.equal(
+		held.runs[0].segments[0].focusHeld,
+		true,
+		"the span containing the focused row carries focusHeld so it stays auto-opened",
 	);
 	assert.deepEqual(
 		held.runs[0].hidden.map((hidden) => hidden.record.id),
 		["t1"],
-		"the plan still states what it would hide",
+		"the plan still states what the bar owns",
 	);
 	assert.equal(
-		collapsePlan(rows, { live: false, focusHold: "u1" }).runs[0].collapses,
-		true,
+		collapsePlan(rows, { live: false, focusHold: "u1" }).runs[0].segments[0]
+			.focusHeld,
+		undefined,
 		"a focused row OUTSIDE the hidden span does not hold it",
 	);
 	const two = collapsePlan(
@@ -552,25 +560,29 @@ test("the focus hold keeps a run open while the reader's focus sits in a row it 
 		{ live: false, focusHold: "t2" },
 	);
 	assert.equal(
-		two.runs[0].collapses,
-		true,
-		"a bar over a run the reader is not in cannot disturb them",
+		two.runs[0].segments[0].focusHeld,
+		undefined,
+		"a bar over a run the reader is not in is unaffected",
 	);
-	assert.equal(two.runs[1].collapses, false, "the focused run stands open");
+	assert.equal(
+		two.runs[1].segments[0].focusHeld,
+		true,
+		"only the focused run carries focusHeld",
+	);
 	assert.equal(
 		collapsePlan(rows, {
 			live: false,
 			focusHold: "t1",
 			openRuns: new Set(segmentKeysOf(rows)),
-		}).runs[0].collapses,
-		true,
-		"an OPEN run already renders its rows, so nothing is mid-transition",
+		}).runs[0].segments[0].focusHeld,
+		undefined,
+		"an already-OPEN bar needs no focusHeld",
 	);
 });
 
-test("the live run does not collapse; finished runs above it still do", () => {
-	// §5 case 10, and the fold's own rule: a run in an older turn must not wait
-	// on a later turn's liveness.
+test("the live run condenses immediately as active; finished runs above it stay settled", () => {
+	// Single-tier immediate condensing: a finished older turn settles (`active: false`)
+	// while the live newest turn condenses immediately (`collapsed: true, active: true`).
 	const rows = [
 		user("u1"),
 		tool("t1"),
@@ -581,16 +593,19 @@ test("the live run does not collapse; finished runs above it still do", () => {
 	const plan = planOf(rows, true);
 	assert.equal(plan.runs[0].collapses, true, "the finished turn condenses");
 	assert.equal(
-		plan.runs[1].collapses,
+		plan.runs[0].segments[0].active,
 		false,
-		"the run being written in renders as today",
+		"finished turn is settled",
 	);
-	const idle = planOf(rows, false);
 	assert.equal(
-		idle.runs[1].collapses,
+		plan.runs[1].collapses,
 		true,
-		"an idle newest run with nothing settled and no marker is the residual edge (R2): a bar rather than a row that would claim the turn is over",
+		"the live run condenses immediately from row #1",
 	);
+	assert.equal(plan.runs[1].segments[0].active, true, "live run is active");
+	const idle = planOf(rows, false);
+	assert.equal(idle.runs[1].collapses, true);
+	assert.equal(idle.runs[1].segments[0].active, false, "idle run is settled");
 });
 
 /*
@@ -632,39 +647,54 @@ const hidesOf = (plan) =>
 			.flatMap((segment) => segment.rows.map((r) => r.record.id)),
 	);
 
-test("the settle latch: a liveness flip cannot move a watched run's hide set (operator report, 2026-10-16)", () => {
+test("the settle latch: a liveness flip cannot move a watched run's hide set or active state (operator report, 2026-10-16)", () => {
 	const rows = latchRows();
+	const activeStatesOf = (plan) =>
+		plan.runs.flatMap((run) =>
+			run.segments.map((segment) => [segment.collapsed, segment.active]),
+		);
 	const live = planOf(rows, true);
 	/*
-	 * The steer folds into the run (its tail is mid-work), so the newest run is
-	 * `u1..t3`; `settledCloseOf` reads `a1` as the settled close, so `t1` keeps
-	 * its bar and the rows after the close - the work before AND after the steer
-	 * - draw in place. THIS is the hide set the reader has on screen.
+	 * All three tool spans condense immediately (`t1`, `t2`, `t3`), with only
+	 * the live tail span (`t3`) marked `active: true`.
 	 */
-	assert.deepEqual(hidesOf(live), ["t1"]);
+	assert.deepEqual(hidesOf(live), ["t1", "t2", "t3"]);
 	const dip = collapsePlan(rows, { live: false, watchedRunId: "u1" });
 	assert.deepEqual(
 		hidesOf(dip),
 		hidesOf(live),
-		"the dip (a liveness flip) does not move the watch run's hide set",
+		"the dip (a liveness flip) does not move the watched run's hide set",
+	);
+	assert.deepEqual(
+		activeStatesOf(dip),
+		[
+			[true, false],
+			[true, false],
+			[true, false],
+		],
+		"active shimmer dims honestly when live drops and all tools are done (R1-B1)",
 	);
 	// Repeated transitions reach the same plan: idempotent, not just stable once.
 	assert.deepEqual(
-		hidesOf(collapsePlan(rows, { live: true, watchedRunId: "u1" })),
-		hidesOf(live),
-		"the re-entry hands back the same hide set",
+		activeStatesOf(collapsePlan(rows, { live: true, watchedRunId: "u1" })),
+		activeStatesOf(live),
+		"the re-entry hands back the same active states",
 	);
 	assert.deepEqual(
-		hidesOf(collapsePlan(rows, watchedOptions())),
-		hidesOf(dip),
+		activeStatesOf(collapsePlan(rows, watchedOptions())),
+		activeStatesOf(dip),
 		"a second dip stays put",
 	);
 	// And the per-segment shapes, so a change to the bars' own arithmetic is seen.
 	const run = live.runs.at(-1);
 	assert.deepEqual(
-		run?.segments.map((segment) => segment.collapsed),
-		[true, false, false],
-		"t1 barred; t2 and t3 (the work around the steer) drawn in place",
+		run?.segments.map((segment) => [segment.collapsed, segment.active]),
+		[
+			[true, false],
+			[true, false],
+			[true, true],
+		],
+		"t1 and pre-steer t2 settled; tail t3 is active",
 	);
 });
 
@@ -672,26 +702,29 @@ test("the settle latch: a liveness flip cannot move a watched run's hide set (op
  * second pass over the SAME inputs rather than a new shape. */
 const watchedOptions = () => ({ live: false, watchedRunId: "u1" });
 
-test("the latch names ONE run: an unwatched newest run keeps the idle shape (the residual edge)", () => {
+test("the latch names ONE run: an unwatched newest run settles and a watched idle run dims shimmer cleanly (R1-B1)", () => {
 	const rows = [user("u2"), tool("t4")];
 	const unwatched = collapsePlan(rows, { live: false, watchedRunId: "u1" });
+	assert.equal(unwatched.runs[0].collapses, true);
 	assert.equal(
-		unwatched.runs[0].collapses,
-		true,
-		"a run this pane never watched still folds when the pane reads not-live (R2's residual edge)",
+		unwatched.runs[0].segments[0].active,
+		false,
+		"an unwatched idle run settles cleanly",
 	);
 	const watched = collapsePlan(rows, { live: false, watchedRunId: "u2" });
+	assert.equal(watched.runs[0].collapses, true);
 	assert.equal(
-		watched.runs[0].collapses,
+		watched.runs[0].segments[0].active,
 		false,
-		"the watched run draws in place: a flip cannot fold rows the reader is watching",
+		"a watched run with all tools done does not keep shimmer stuck when live drops",
 	);
-	assert.deepEqual(
-		hidesOf(watched),
-		[],
-		"and hands nothing to a bar it did not ask for",
+	const watchedLive = collapsePlan(rows, { live: true, watchedRunId: "u2" });
+	assert.equal(
+		watchedLive.runs[0].segments[0].active,
+		true,
+		"while live=true (activeTurn=true) it shimmers actively",
 	);
-	// The settle still folds it, ladder-free: the rows are the decider once more.
+	// The settle still dims it once the answer lands.
 	const settled = collapsePlan(
 		[
 			...rows,
@@ -703,34 +736,15 @@ test("the latch names ONE run: an unwatched newest run keeps the idle shape (the
 		],
 		{ live: false, watchedRunId: "u2" },
 	);
+	assert.equal(settled.runs[0].collapses, true);
 	assert.equal(
-		settled.runs[0].collapses,
-		true,
-		"the run's own answer condenses it",
+		settled.runs[0].segments[0].active,
+		false,
+		"the run's own answer settles it",
 	);
 });
 
-/*
- * A DIP CANNOT FOLD ROWS THAT STATE THEY ARE STILL BEING WRITTEN (operator
- * report, 2026-10-21: the conversation "briefly flickers some different text on
- * for a frame or two" while a turn is in progress).
- *
- * THE 2026-10-16 LATCH IS THE WRONG TOOL FOR THIS HALF. It was built on the
- * premise that "will this turn resume?" is not a fact the rows carry - true of
- * the INTER-CYCLE gap, where a finished call and a dead run are the same rows.
- * But for most of a live turn the rows state it exactly: an assistant row still
- * `streaming`, or a tool row whose `phase` is not `done`, cannot be a finished
- * turn's last word. When the pane's `live` flag dipped (a tool-segment
- * boundary) or blanked (the reconnect arm sets `frontend: null`, which drops
- * `working` AND the latch's own store key), those rows were folded behind a bar
- * and handed straight back: the reported one-to-two-frame flicker, with no
- * reader action and no change to any row.
- *
- * The residual case the latch still owns is pinned by the test above: a run
- * whose rows are all settled and whose turn has not resumed reads as finished,
- * and nothing in the rows can say otherwise.
- */
-test("a liveness dip cannot fold a run whose own rows say it is still being written", () => {
+test("a liveness dip cannot settle a run whose own rows say a tool is still running", () => {
 	const rows = [
 		user("u1"),
 		tool("t1", { ts: TS + 1_000, durationS: 3 }),
@@ -746,25 +760,41 @@ test("a liveness dip cannot fold a run whose own rows say it is still being writ
 	const dip = planOf(rows, false);
 	assert.deepEqual(
 		hidesOf(live),
-		["t1"],
-		"only the settled span before the answer is barred",
+		["t1", "t2"],
+		"t1 and t2 condense while streaming prose a2 stays visible",
+	);
+	assert.equal(
+		live.runs[0].segments[0].active,
+		false,
+		"settled t1 stays settled",
+	);
+	assert.equal(
+		live.runs[0].segments[1].active,
+		true,
+		"running t2 stays active",
 	);
 	assert.deepEqual(
 		hidesOf(dip),
 		hidesOf(live),
 		"a dip moves no row: the run's own rows still say it is in flight",
 	);
-	// The same rows with the flight settled ARE a finished turn: the anchor reads
-	// the rows, so it releases them the moment they stop claiming to be live.
-	const settled = rows.map((entry, index) =>
-		index === rows.length - 1
-			? row("a2", "assistant", { ts: TS + 5_000, text: "writing" })
-			: entry,
+	assert.equal(
+		dip.runs[0].segments[1].active,
+		true,
+		"running t2 stays active through a liveness dip",
 	);
-	assert.notDeepEqual(
-		hidesOf(planOf(settled, false)),
-		hidesOf(live),
-		"once the rows settle, the turn condenses as a finished turn does",
+	// Once both t2 and a2 settle, t2 settles cleanly.
+	const settled = rows.map((entry) =>
+		entry.record.id === "t2"
+			? tool("t2", { ts: TS + 4_000, phase: "done" })
+			: entry.record.id === "a2"
+				? row("a2", "assistant", { ts: TS + 5_000, text: "writing" })
+				: entry,
+	);
+	assert.equal(
+		planOf(settled, false).runs[0].segments[1].active,
+		false,
+		"once the rows settle, active flips false",
 	);
 });
 
@@ -1003,10 +1033,15 @@ test("a head-cut window whose snap grows on the dip frame cannot fold a watched 
 	const latchId = "s1";
 	const dip = snapFrame(rows, false, latchId);
 	assert.equal(dip.align, 644, "the dip frame's snap reaches the true opening");
-	assert.deepEqual(
-		hidesOf(dip.plan),
-		Array.from({ length: 12 }, (_, i) => `t${i + 1}`),
-		"the dip folds only the settled pre-close span, never the post-steer work",
+	assert.equal(
+		dip.plan.runs.at(-1)?.segments.at(-1)?.collapsed,
+		true,
+		"the watched post-steer tail bar stays condensed through the dip",
+	);
+	assert.equal(
+		dip.plan.runs.at(-1)?.segments.at(-1)?.active,
+		false,
+		"active shimmer dims honestly when live drops and all tools are done",
 	);
 	const paintedLive = paintedOf(live);
 	const paintedDip = paintedOf(dip);
@@ -2099,17 +2134,15 @@ test("widenTarget: nothing to collapse behaves as a plain +step, and never overs
 	assert.equal(widenTarget(chat, 180, options), 200, "clamped to the total");
 	assert.equal(widenTarget(chat, 200, options), 200, "already everything");
 	/*
-	 * A LIVE newest run does not collapse, so its rows all paint and the first
-	 * step is already a visible reveal: a plain +step. (The run is longer than
-	 * the snap's own reach on purpose - a short one would be pulled whole into
-	 * the window by `snapWindowToRunBoundary`, and the case would be about the
-	 * snap rather than about liveness.)
+	 * A LIVE newest run now condenses immediately into one active bar, so a tall
+	 * live tool run compresses into 1 painted bar and `widenTarget` walks past it
+	 * toward the opening row rather than stopping after 1 step of hidden tools.
 	 */
 	const running = [
 		user("ru"),
 		...Array.from({ length: 699 }, (_, i) => tool(`rt${i}`, {}, "trace")),
 	];
-	assert.equal(widenTarget(running, 60, { ...options, live: true }), 120);
+	assert.equal(widenTarget(running, 60, { ...options, live: true }), 700);
 });
 
 test("widenTarget: an open run counts as painted, exactly as the render pass does", () => {
@@ -2571,16 +2604,17 @@ test("alignWalkRunKey: null for a headed run, a live run, and a bar the reader h
 		"a bar the reader has OPEN paints its rows: there is no partial statement to complete",
 	);
 	/*
-	 * The live case: a turn still being written never collapses (`live`), so even a
-	 * head-cut newest run owes no walk — the walk is for a SETTLED turn's bar.
+	 * The live case: a live run condenses immediately as an active bar (`active: true`),
+	 * and `alignWalkRunKey` stands down for active bars — the walk is for a SETTLED
+	 * turn's partial bar.
 	 */
 	const liveRun = Array.from({ length: 50 }, (_, i) =>
 		tool(`lv${i}`, { ts: TS + i }, "trace"),
 	);
 	assert.equal(
-		collapsePlan(liveRun, { live: true }).runs[0].collapses,
-		false,
-		"fixture: the live run paints no bar",
+		collapsePlan(liveRun, { live: true }).runs[0].segments[0].active,
+		true,
+		"fixture: the live run renders an active bar",
 	);
 	assert.equal(alignWalkRunKey(liveRun, { live: true }), null);
 });
@@ -4413,9 +4447,11 @@ test("active internal receipt compacts without settlement while ALL material ans
 		true,
 	);
 	assert.equal(
-		ordinary.runs.some((r) => r.segments.some((s) => s.collapsed)),
-		false,
+		ordinary.runs[0].segments[0].collapsed,
+		true,
+		"ordinary live tool condenses immediately into an active bar",
 	);
+	assert.equal(ordinary.runs[0].segments[0].active, true);
 	const rows = [
 		...internalOpening(),
 		peerRow("ia-peer"),
@@ -4455,7 +4491,7 @@ test("active internal receipt compacts without settlement while ALL material ans
 	assertAllAnswersVisible(after, ["ia-final"]);
 });
 
-test("unanswered human work remains live even when one or several receipts arrive", () => {
+test("unanswered human work condenses immediately as an active bar when tools run", () => {
 	for (const prefix of [
 		[user("pending")],
 		[user("pending"), tool("requested")],
@@ -4468,13 +4504,11 @@ test("unanswered human work remains live even when one or several receipts arriv
 				jobReceipt("pending-j"),
 				tool("pending-t", { phase: "running" }, "trace"),
 			],
-			/* LIVE: unanswered human work is the turn in flight, so the pane is
-			 * live and the safety rule is asked of that state. */
 			true,
 		);
 		assert.equal(
-			plan.runs.some((r) => r.segments.some((s) => s.collapsed)),
-			false,
+			plan.runs.every((r) => r.segments.every((s) => s.collapsed && s.active)),
+			true,
 		);
 	}
 });
@@ -4854,18 +4888,35 @@ test("head-cut receipt counts are minimum-only, with no invented whole-episode d
  * to batch, so it paints. Rendering proves the content reaches the reader
  * (`canonical-notice.test.mjs`); this pins the plan.
  */
-test("a single receipt opening the run paints: no settled work, no run to batch", () => {
+test("a lone opening receipt stays visible inline (alone or beside a tool), while the following tool condenses as active", () => {
 	for (const origin of [
 		jobReceipt("open-job"),
 		peerRow("open-peer"),
 		row("open-wake", "wake", { text: "Synthetic wake" }),
 	]) {
-		const segment = internalSpanOf(
-			planOf([origin, tool("open-call", { phase: "running" }, "trace")], true),
-			origin.record.id,
+		// Lone receipt alone (0 tools, no preceding settled answer) stays visible.
+		const lone = planOf([origin], true);
+		assert.equal(
+			allCollapsedIds(lone).has(origin.record.id),
+			false,
+			`${origin.record.id} lone`,
 		);
-		assert.equal(segment.collapsed, false, origin.record.id);
-		assert.equal(segment.internal, null, origin.record.id);
+		// Beside a running tool, the lone opening receipt stays pinned inline
+		// (so a failed job verdict or opening peer request is never swallowed),
+		// while the following tool condenses cleanly beneath it as an active bar.
+		const planWithTool = planOf(
+			[origin, tool("open-call", { phase: "running" }, "trace")],
+			true,
+		);
+		assert.equal(
+			allCollapsedIds(planWithTool).has(origin.record.id),
+			false,
+			`${origin.record.id} opening receipt remains visible inline beside tool`,
+		);
+		const withTool = internalSpanOf(planWithTool, "open-call");
+		assert.equal(withTool.collapsed, true, origin.record.id);
+		assert.equal(withTool.active, true, origin.record.id);
+		assert.equal(withTool.internal, null, origin.record.id);
 	}
 });
 
@@ -5397,21 +5448,32 @@ test("the settle latch: a watched episode's gate cannot move on a liveness flip 
 		"and the re-entry reaches it again - idempotent, not stable once",
 	);
 	/*
-	 * THE F2 SHAPE, spelled: the episode is suppressed (paints loose) while the
-	 * settled turn's own bar stands - on BOTH sides of the flip.
+	 * THE F2 SHAPE under single-tier condensing: the episode condenses immediately
+	 * as an active bar beside the settled bar above — on BOTH sides of the flip.
 	 */
 	const episodeOf = (plan) => internalSpanOf(plan, "dip-w1");
 	assert.equal(
 		episodeOf(collapsePlan(rows, { live: true, watchedRunId: "dip-u" }))
 			.collapsed,
-		false,
-		"the live pass suppresses the episode's second bar",
+		true,
+		"the live pass condenses the episode immediately",
+	);
+	assert.equal(
+		episodeOf(collapsePlan(rows, { live: true, watchedRunId: "dip-u" })).active,
+		true,
+		"the live episode is marked active",
 	);
 	assert.equal(
 		episodeOf(collapsePlan(rows, { live: false, watchedRunId: "dip-u" }))
 			.collapsed,
-		false,
-		"and the dip does not hand it back",
+		true,
+		"and the dip keeps it condensed",
+	);
+	assert.equal(
+		episodeOf(collapsePlan(rows, { live: false, watchedRunId: "dip-u" }))
+			.active,
+		true,
+		"and keeps it active across the dip",
 	);
 	/*
 	 * UNWATCHED CONTROL (the R2 residual): a run whose rows are ALL settled - the
@@ -5592,11 +5654,10 @@ test("F3: media owned AFTER the first receipt stays inline", () => {
 	);
 });
 
-test("F4: a reader-opened live episode is not un-collapsed by a landing head", () => {
+test("F4: a reader-opened live episode stays collapsed and keeps its identity with or without an open key", () => {
 	/*
-	 * The one-bar gate suppresses a live episode when an ordinary bar also stands,
-	 * which closes a disclosure the reader opened - silently, because the key is
-	 * unchanged and the re-collapse patch never runs. `openRuns` must win.
+	 * With the old one-bar suppression gate retired, the live episode condenses
+	 * immediately as an active bar and keeps the exact same key when opened.
 	 */
 	const rows = [
 		user("f4-u"),
@@ -5606,7 +5667,12 @@ test("F4: a reader-opened live episode is not un-collapsed by a landing head", (
 		tool("f4-t2", { phase: "running" }, "trace"),
 	];
 	const closed = internalSpanOf(planOf(rows, true), "f4-w2");
-	assert.equal(closed.collapsed, false, "without an open key the gate yields");
+	assert.equal(
+		closed.collapsed,
+		true,
+		"the live episode condenses immediately",
+	);
+	assert.equal(closed.active, true, "and is marked active");
 	const opened = internalSpanOf(
 		collapsePlan(rows, { live: true, openRuns: new Set([closed.key]) }),
 		"f4-w2",
@@ -5615,36 +5681,44 @@ test("F4: a reader-opened live episode is not un-collapsed by a landing head", (
 	assert.equal(opened.key, closed.key, "and keeps its identity");
 });
 
-test("olderRowsExist: a head-cut episode condenses only when older rows are known to exist", () => {
+test("olderRowsExist: a head-cut live episode condenses the opening receipt and sets internal metadata only when older rows are known to exist", () => {
 	/*
-	 * The architect's discriminator for the head-cut contradiction. The seed is
-	 * `!headLoaded && olderRowsExist`, so it moves ONLY a span at the loaded edge,
-	 * and defaults off so every existing caller keeps today's behaviour.
+	 * When `olderRowsExist` is false (or omitted), the lone opening receipt stays
+	 * pinned inline while the running tool condenses cleanly beneath it with no
+	 * internal-episode metadata. When `olderRowsExist` is true (head cut), the
+	 * opening receipt joins the active condensed internal episode.
 	 */
 	const rows = [
 		peerRow("oe-peer"),
 		tool("oe-tool", { phase: "running" }, "trace"),
 	];
-	const none = internalSpanOf(
-		collapsePlan(rows, { live: true, olderRowsExist: false }),
-		"oe-peer",
-	);
-	assert.equal(none.collapsed, false);
+	const nonePlan = collapsePlan(rows, { live: true, olderRowsExist: false });
+	assert.equal(allCollapsedIds(nonePlan).has("oe-peer"), false);
+	const none = internalSpanOf(nonePlan, "oe-tool");
+	assert.equal(none.collapsed, true);
+	assert.equal(none.active, true);
 	assert.equal(none.internal, null);
-	const unset = internalSpanOf(collapsePlan(rows, { live: true }), "oe-peer");
-	assert.equal(unset.collapsed, false, "omitted defaults to today's behaviour");
+	const unsetPlan = collapsePlan(rows, { live: true });
+	assert.equal(allCollapsedIds(unsetPlan).has("oe-peer"), false);
+	const unset = internalSpanOf(unsetPlan, "oe-tool");
+	assert.equal(unset.collapsed, true);
+	assert.equal(
+		unset.internal,
+		null,
+		"omitted defaults to no internal metadata",
+	);
 	const older = internalSpanOf(
 		collapsePlan(rows, { live: true, olderRowsExist: true }),
 		"oe-peer",
 	);
 	assert.equal(older.collapsed, true);
+	assert.equal(older.active, true);
 	assert.notEqual(older.internal, null);
 });
 
-test("olderRowsExist does not widen a run whose own head is loaded", () => {
-	/* `[user, peer, tool]` has its opening user row on hand, so nothing older is
-	 * missing from THIS run whatever the paging state says: the receipt opens the
-	 * run's content and still paints. */
+test("olderRowsExist does not seed internal metadata on a run whose own head is loaded", () => {
+	/* `[user, peer, tool]` has its opening user row on hand, so it condenses as
+	 * an ordinary active bar without internal-episode metadata. */
 	const rows = [
 		user("ow-user"),
 		peerRow("ow-peer"),
@@ -5654,7 +5728,8 @@ test("olderRowsExist does not widen a run whose own head is loaded", () => {
 		collapsePlan(rows, { live: true, olderRowsExist: true }),
 		"ow-peer",
 	);
-	assert.equal(span.collapsed, false);
+	assert.equal(span.collapsed, true);
+	assert.equal(span.active, true);
 	assert.equal(span.internal, null);
 });
 
@@ -5764,7 +5839,7 @@ test("paintedRows and widenTarget measure with the render's older-rows input (R2
 // R3-2 architect ruling: older rows prove a cut, not an unseen settled answer.
 // Keep the live-only seed; a settled fragment must wait for an actual answer
 // anchor before a lone receipt can make it an internal episode.
-test("R3-2: settled answerless head-cut receipt work paints without a loaded anchor", () => {
+test("R3-2: settled answerless head-cut receipt+tool work condenses as partial without internal metadata", () => {
 	const rows = [
 		peerRow("r3-peer"),
 		tool("r3-t1"),
@@ -5777,10 +5852,16 @@ test("R3-2: settled answerless head-cut receipt work paints without a loaded anc
 	);
 	assert.equal(
 		span.collapsed,
-		false,
-		"older rows alone do not establish settled work",
+		true,
+		"head-cut tool work condenses immediately with partial honesty",
 	);
-	assert.equal(span.internal, null);
+	assert.equal(span.facts.partial, true);
+	assert.equal(span.facts.durationS, null);
+	assert.equal(
+		span.internal,
+		null,
+		"older rows alone do not seed internal-episode metadata on a settled fragment",
+	);
 });
 
 test("R3-2: settled receipt work folds once its preceding answer actually loads", () => {

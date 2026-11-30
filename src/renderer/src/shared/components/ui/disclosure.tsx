@@ -90,9 +90,11 @@ export type DisclosureProps = {
 	open?: boolean;
 	/**
 	 * Chevron placement. `leading` (default) is the app idiom; `trailing` is
-	 * for full-width rows whose leading slot already carries an icon.
+	 * for full-width rows whose leading slot already carries an icon; `inline`
+	 * sizes the trigger to its summary text (`w-fit max-w-full`) so the chevron
+	 * sits directly to the right of the phrase rather than pinned to the far edge.
 	 */
-	chevron?: "leading" | "trailing";
+	chevron?: "leading" | "trailing" | "inline";
 	/** Extra classes on the outer wrapper. */
 	className?: string;
 	/**
@@ -590,7 +592,9 @@ export const Disclosure = ({
 					{chevron === "leading" && (
 						<span className={cn("size-3.5", mark)} aria-hidden={true} />
 					)}
-					<span className="min-w-0 flex-1">{summary}</span>
+					<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
+						{summary}
+					</span>
 				</div>
 			</div>
 		);
@@ -628,6 +632,7 @@ export const Disclosure = ({
 				onKeyDown={onKeyDown}
 				className={cn(
 					ROW,
+					chevron === "inline" && "min-w-0 w-fit max-w-full",
 					rowAlign,
 					"cursor-pointer select-none",
 					"text-ink-dim transition-colors duration-fast ease-out-quart hover:text-ink-muted",
@@ -647,8 +652,10 @@ export const Disclosure = ({
 						{glyph}
 					</span>
 				)}
-				<span className="min-w-0 flex-1">{summary}</span>
-				{chevron === "trailing" && (
+				<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
+					{summary}
+				</span>
+				{(chevron === "trailing" || chevron === "inline") && (
 					<span
 						className={cn(
 							"flex text-ink-disabled",
@@ -686,8 +693,13 @@ export const Disclosure = ({
 			 * SCOPE is the primitive's own markup rather than whatever wrapper a caller
 			 * happens to draw: no call site can widen it without changing this component.
 			 */}
-			{trailing ? (
-				<div className={cn("group flex items-center")}>
+			{trailing || chevron === "inline" ? (
+				<div
+					className={cn(
+						"group flex items-center",
+						chevron === "inline" && "min-w-0 gap-2",
+					)}
+				>
 					{trigger}
 					{trailing}
 				</div>

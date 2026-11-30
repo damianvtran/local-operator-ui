@@ -843,18 +843,30 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 		"live compose row mints a unique monotonic mountKey",
 	);
 	await render(propsOf(state));
+	const barBefore = container.querySelector("[data-turn-summary]");
+	assert.ok(barBefore, "composing tool condenses immediately into TurnSummary");
+	assert.equal(
+		container.querySelector("[data-fold-ids]"),
+		null,
+		"TraceFold is retired from transcript flow",
+	);
+	assert.equal(
+		barBefore.getAttribute("data-segment-active"),
+		"true",
+		"active bar shimmers while composing",
+	);
+	const barTrigger = barBefore.querySelector("button[aria-expanded]");
+	assert.ok(barTrigger, "bar trigger mounted");
+	await act(async () => {
+		barTrigger.click();
+	});
 	const rowBefore = container.querySelector('[data-record-kind="tool"]');
 	const slotBefore = container.querySelector(
 		`[data-lo-entry-key="${firstComposeMountKey}"]`,
 	);
-	assert.ok(rowBefore, "composing tool row mounted");
+	assert.ok(rowBefore, "expanded composing tool row mounted");
 	assert.ok(slotBefore, "entry slot keyed by monotonic mountKey");
 	assert.equal(rowBefore.getAttribute("data-record-id"), "tool:compose:0");
-	assert.equal(
-		rowBefore.classList.contains("lo-transcript-arrival"),
-		true,
-		"brand new composing tool row arrives once",
-	);
 
 	// Step 2: promote compose:0 -> call_1 via supersedes_tool_call_id.
 	state = applyEvent(
@@ -872,8 +884,18 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	const promotedRec = state.records.find((r) => r.id === "tool:call_1");
 	assert.equal(promotedRec?.mountKey, firstComposeMountKey);
 	await render(propsOf(state));
+	assert.equal(
+		container.querySelector("[data-turn-summary]") === barBefore,
+		true,
+		"exact TurnSummary DOM node survives supersedes_tool_call_id promotion",
+	);
+	assert.equal(
+		barTrigger.getAttribute("aria-expanded"),
+		"true",
+		"expanded bar stays open across compose:0 -> call_1 promotion",
+	);
 	const rowAfterPromote = container.querySelector(
-		'[data-record-id="tool:call_1"]',
+		'[data-record-kind="tool"][data-record-id="tool:call_1"]',
 	);
 	const slotAfterPromote = container.querySelector(
 		`[data-lo-entry-key="${firstComposeMountKey}"]`,
@@ -908,7 +930,9 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_1"]',
+		) === rowBefore,
 		true,
 		"exact ToolRow DOM node survives tool_execution_start",
 	);
@@ -932,7 +956,9 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_1"]',
+		) === rowBefore,
 		true,
 		"exact ToolRow DOM node survives tool_execution_end",
 	);
@@ -970,7 +996,9 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_1"]',
+		) === rowBefore,
 		true,
 		"ToolRow DOM node survives durable history merge without remount (R1-2)",
 	);
@@ -982,7 +1010,7 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 
 	// Step 5 (R1-1): same-turn step 2 reuses placeholder compose:0 -> call_2 with a distinct mountKey,
-	// zero React duplicate-key warnings, and receives .lo-transcript-arrival.
+	// zero React duplicate-key warnings, and preserves the expanded TurnSummary + flat ToolRows.
 	state = applyEvent(
 		state,
 		{
@@ -1004,14 +1032,9 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	const row2Before = container.querySelector(
-		'[data-record-id="tool:compose:0"]',
+		'[data-record-kind="tool"][data-record-id="tool:compose:0"]',
 	);
-	assert.ok(row2Before, "step 2 compose:0 mounted");
-	assert.equal(
-		row2Before.classList.contains("lo-transcript-arrival"),
-		true,
-		"step 2 fresh compose:0 receives .lo-transcript-arrival (not suppressed by step 1)",
-	);
+	assert.ok(row2Before, "step 2 compose:0 mounted inside expanded bar");
 
 	state = applyEvent(
 		state,
@@ -1027,18 +1050,22 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_2"]') === row2Before,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_2"]',
+		) === row2Before,
 		true,
 		"step 2 ToolRow survives compose:0 -> call_2 promotion",
 	);
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_1"]',
+		) === rowBefore,
 		true,
 		"step 1 ToolRow stays mounted and untouched when step 2 promotes",
 	);
 
 	// Step 6 (R1-1): turn 2 after an assistant/user boundary also starts with compose:0 -> call_3,
-	// getting its own distinct [data-lo-entry-key] slot, distinct mountKey, and .lo-transcript-arrival.
+	// getting its own distinct bar + expanded entry slot + distinct mountKey.
 	const turn2User = {
 		kind: "user",
 		id: "u-2",
@@ -1069,20 +1096,25 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	assert.notEqual(thirdComposeMountKey, firstComposeMountKey);
 	assert.notEqual(thirdComposeMountKey, secondComposeMountKey);
 	await render(propsOf(state));
+	const allBars = container.querySelectorAll("[data-turn-summary]");
+	assert.equal(
+		allBars.length,
+		2,
+		"turn 2 renders its own distinct TurnSummary",
+	);
+	const turn2Trigger = allBars[1].querySelector("button[aria-expanded]");
+	await act(async () => {
+		turn2Trigger.click();
+	});
 	const row3Before = container.querySelector(
-		'[data-record-id="tool:compose:0"]',
+		'[data-record-kind="tool"][data-record-id="tool:compose:0"]',
 	);
 	const slot3Before = container.querySelector(
 		`[data-lo-entry-key="${thirdComposeMountKey}"]`,
 	);
-	assert.ok(row3Before, "turn 2 compose:0 mounted");
+	assert.ok(row3Before, "turn 2 compose:0 mounted inside turn 2 bar");
 	assert.ok(slot3Before, "turn 2 gets its own distinct entry slot");
 	assert.equal(slot3Before !== slotBefore, true);
-	assert.equal(
-		row3Before.classList.contains("lo-transcript-arrival"),
-		true,
-		"turn 2 fresh compose:0 receives .lo-transcript-arrival",
-	);
 	state = applyEvent(
 		state,
 		{
@@ -1097,7 +1129,9 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-id="tool:call_3"]') === row3Before,
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:call_3"]',
+		) === row3Before,
 		true,
 		"turn 2 ToolRow survives compose:0 -> call_3 promotion",
 	);
@@ -1108,7 +1142,7 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 });
 
-test("5b. TraceFold preserves DOM identity when its leading tool promotes via supersedes_tool_call_id and updates counts without fade classes", async (t) => {
+test("5b. Unified TurnSummary preserves DOM identity when its leading tool promotes via supersedes_tool_call_id with zero TraceFolds", async (t) => {
 	const TS = 1_760_000_000_000;
 	const userRecord = {
 		kind: "user",
@@ -1147,7 +1181,7 @@ test("5b. TraceFold preserves DOM identity when its leading tool promotes via su
 
 	const { container, render } = await mount(t, propsOf(state));
 
-	// Three tools composing in parallel form a 3-row TraceFold led by compose:0.
+	// Three tools composing in parallel condense into one unified active TurnSummary led by compose:0.
 	state = applyEvent(
 		state,
 		{
@@ -1180,14 +1214,20 @@ test("5b. TraceFold preserves DOM identity when its leading tool promotes via su
 	);
 	await render(propsOf(state));
 
-	const foldBefore = container.querySelector("[data-fold-ids]");
-	const foldButtonBefore = foldBefore?.querySelector("button[aria-expanded]");
-	assert.ok(foldBefore, "3-tool TraceFold mounted");
-	assert.ok(foldButtonBefore, "TraceFold trigger button mounted");
+	const barBefore = container.querySelector("[data-turn-summary]");
+	const barButtonBefore = barBefore?.querySelector("button[aria-expanded]");
+	assert.ok(barBefore, "3-tool unified TurnSummary mounted");
+	assert.ok(barButtonBefore, "TurnSummary trigger button mounted");
 	assert.equal(
-		foldBefore.getAttribute("data-fold-ids"),
+		container.querySelector("[data-fold-ids]"),
+		null,
+		"zero TraceFolds mount in unified flow",
+	);
+	assert.equal(
+		barBefore.getAttribute("data-segment-ids"),
 		"tool:compose:0 tool:compose:1 tool:compose:2",
 	);
+	assert.equal(barBefore.getAttribute("data-segment-active"), "true");
 
 	// Leading tool promotes compose:0 -> call_lead via supersedes_tool_call_id.
 	state = applyEvent(
@@ -1215,27 +1255,27 @@ test("5b. TraceFold preserves DOM identity when its leading tool promotes via su
 	);
 	await render(propsOf(state));
 
-	const foldAfterPromote = container.querySelector("[data-fold-ids]");
-	const foldButtonAfterPromote = foldAfterPromote?.querySelector(
+	const barAfterPromote = container.querySelector("[data-turn-summary]");
+	const barButtonAfterPromote = barAfterPromote?.querySelector(
 		"button[aria-expanded]",
 	);
 	assert.equal(
-		foldAfterPromote === foldBefore,
+		barAfterPromote === barBefore,
 		true,
-		"TraceFold root DOM node survives leading-tool supersedes_tool_call_id promotion without remounting",
+		"TurnSummary root DOM node survives leading-tool supersedes_tool_call_id promotion without remounting",
 	);
 	assert.equal(
-		foldButtonAfterPromote === foldButtonBefore,
+		barButtonAfterPromote === barButtonBefore,
 		true,
-		"TraceFold trigger button survives leading-tool promotion without remounting",
+		"TurnSummary trigger button survives leading-tool promotion without remounting",
 	);
 	assert.equal(
-		foldAfterPromote.getAttribute("data-fold-ids"),
+		barAfterPromote.getAttribute("data-segment-ids"),
 		"tool:call_lead tool:compose:1 tool:compose:2",
-		"data-fold-ids reflects the promoted leading tool id",
+		"data-segment-ids reflects the promoted leading tool id",
 	);
 	assert.equal(
-		foldAfterPromote.querySelectorAll(
+		barAfterPromote.querySelectorAll(
 			".lo-tool-state-fade, .lo-tool-state-fade-alt",
 		).length,
 		0,
@@ -1267,12 +1307,15 @@ test("5b. TraceFold preserves DOM identity when its leading tool promotes via su
 		TS + 550,
 	);
 	await render(propsOf(state));
-	assert.equal(container.querySelector("[data-fold-ids]") === foldBefore, true);
 	assert.equal(
-		foldBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
+		container.querySelector("[data-turn-summary]") === barBefore,
+		true,
+	);
+	assert.equal(
+		barBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
 			.length,
 		0,
-		"4th tool count increment + live clause update keeps zero fade classes on TraceFold",
+		"4th tool count increment + live clause update keeps zero fade classes on TurnSummary",
 	);
 
 	state = applyEvent(
@@ -1287,12 +1330,15 @@ test("5b. TraceFold preserves DOM identity when its leading tool promotes via su
 		TS + 600,
 	);
 	await render(propsOf(state));
-	assert.equal(container.querySelector("[data-fold-ids]") === foldBefore, true);
 	assert.equal(
-		foldBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
+		container.querySelector("[data-turn-summary]") === barBefore,
+		true,
+	);
+	assert.equal(
+		barBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
 			.length,
 		0,
-		"5th tool count increment keeps zero fade classes on TraceFold",
+		"5th tool count increment keeps zero fade classes on TurnSummary",
 	);
 });
 

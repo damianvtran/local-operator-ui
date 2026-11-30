@@ -5647,6 +5647,13 @@ export type MessageParams = {
 	"ui.chat.canonical.tool.never_sent_empty": undefined;
 	"ui.chat.canonical.tool.queued_empty": undefined;
 	"ui.chat.canonical.tool.queued_sized": { size: string };
+	"ui.chat.canonical.tool_group.composing": { count: number };
+	"ui.chat.canonical.tool_group.message_from": { name: string };
+	"ui.chat.canonical.tool_group.more_intents": { count: number };
+	"ui.chat.canonical.tool_group.queued": undefined;
+	"ui.chat.canonical.tool_group.steps": { count: number };
+	"ui.chat.canonical.tool_group.steps_partial": { count: number };
+	"ui.chat.canonical.tool_group.thinking": undefined;
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.label": undefined;
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.note": undefined;
 	"ui.chat.canonical.tool_row.bridge.delivery.awaiting_acceptance.short": undefined;

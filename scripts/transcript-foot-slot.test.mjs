@@ -200,7 +200,7 @@ const runningToolRecord = (id) => ({
 });
 
 const SETTLED = [userRecord("user:1"), answerRecord("answer:1")];
-const WORKING = [userRecord("user:1"), runningToolRecord("tool:1")];
+const WORKING = [userRecord("user:1")];
 /*
  * Hoisted for the same reason `canonical-chat.test.mjs` hoists its own: the
  * scanner's `useTopLevelRegex` charges a literal constructed inside a function,

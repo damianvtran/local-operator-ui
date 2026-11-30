@@ -2018,6 +2018,8 @@ export type DesktopCollapsedSegment = {
 	cross_session_action_count?: number;
 	cross_session_worked_seconds?: number | null;
 	action_buckets?: DesktopCollapsedSegmentActionBucket[];
+	/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
+	intents?: string[];
 	group?: DesktopCollapsedSegmentQuietGroup | null;
 	internal?: {
 		receipts: number;

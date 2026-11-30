@@ -270,10 +270,25 @@ test("technical runs are isolated inside RTL prose", () => {
 	const summary = source(
 		"src/renderer/src/features/chat/components/trace/turn-summary.tsx",
 	);
-	assert.equal(
-		summary.match(/<bdi>\{actionClause\}<\/bdi>/g)?.length,
-		2,
-		"both action-count render sites isolate the count",
+	assert.match(
+		summary,
+		/mt-1 ms-1 flex flex-col border-s border-hairline ps-3/,
+		"the expanded tool-group rail uses logical start margin, border, and padding",
+	);
+	assert.doesNotMatch(
+		summary,
+		/\b(?:ml-1|border-l|pl-3)\b/,
+		"no physical left margin/border/padding on the expanded tool-group rail",
+	);
+	assert.match(
+		source("src/renderer/src/shared/components/ui/disclosure.tsx"),
+		/text-start/,
+		"Disclosure row stays logically start-aligned",
+	);
+	assert.match(
+		source("src/renderer/src/styles/index.css"),
+		/:dir\(rtl\)\s+\.lo-intent-shimmer-wave\[data-run="true"\]\s*\{\s*animation-direction:\s*reverse;/,
+		"the active shimmer reverses sweep direction in RTL",
 	);
 	const freshness = source(
 		"src/renderer/src/features/chat/components/canvas/document-freshness-bar.tsx",

@@ -578,5 +578,12 @@
 	"ui.chat.canonical.condense.sentence": "{lead}: {parts}.",
 	"ui.chat.canonical.condense.sentence_bare": "{lead}.",
 	"ui.chat.canonical.checkpoint_jump.miss": "Could not reach that turn. It is further back than the loaded history — scroll up in the transcript to load more.",
-	"ui.chat.canonical.tool_row.detail.empty": "(empty)"
+	"ui.chat.canonical.tool_row.detail.empty": "(empty)",
+	"ui.chat.canonical.tool_group.thinking": "Thinking",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, one {Composing a call} other {Composing {count, number, ::group-off} calls}}",
+	"ui.chat.canonical.tool_group.queued": "Waiting to run",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} step} other {{count, number, ::group-off} steps}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ steps} other {{count, number, ::group-off}+ steps}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} more",
+	"ui.chat.canonical.tool_group.message_from": "Message from {name}"
 }

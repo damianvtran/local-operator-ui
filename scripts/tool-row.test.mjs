@@ -6909,8 +6909,8 @@ test("the mark is named by the speaking agent, through every hand-off", () => {
 				/<MessageAvatar mark=\{agentMark\} name=\{agentName\} \/>/g,
 			) ?? []
 		).length,
-		3,
-		"all three draw sites (the open row, the fold header and the bar) hand the name to the mark",
+		2,
+		"both draw sites (the open row and the unified bar) hand the name to the mark",
 	);
 
 	const content = readFileSync(
@@ -6984,13 +6984,13 @@ test("the verb gives way after the object: it truncates instead of overflowing, 
 	);
 });
 
-test("a pure locale switch repaints a collapsed fold's live clause: the row groups are keyed on the locale (QA Q1)", () => {
+test("a pure locale switch repaints condensed bar headers: the collapse memo is keyed on the locale (QA Q1)", () => {
 	/*
-	 * `rowGroups` caches `foldLive()` output, which carries `toolVerb()` text, so
-	 * a memo keyed only on the rows leaves the old language on a collapsed fold
-	 * until its rows change. The pane subscribes with `useI18nLocale()`; that
-	 * value has to be a dependency of the memo. Source guard because the memo
-	 * lives inside a 5k-line component that cannot be mounted here.
+	 * `collapse` caches `collapsePlan` output (`proseSummary`, `label`, `title`),
+	 * so a memo keyed only on structural row keys leaves the old language on a
+	 * condensed bar until its rows change. The pane subscribes with
+	 * `useI18nLocale()`; that value has to be a dependency of the memo. Source
+	 * guard because the memo lives inside a 5k-line component.
 	 */
 	const source = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
@@ -7003,8 +7003,8 @@ test("a pure locale switch repaints a collapsed fold's live clause: the row grou
 	);
 	assert.match(
 		source,
-		/\}, \[visible, paneIsLive, paneGap, recordIndex, locale\]\);/,
-		"rowGroups is keyed on the locale",
+		/\}, \[collapseKey, sessionId, transcript\.viewEpoch, locale\]\);/,
+		"collapse is keyed on the locale",
 	);
 });
 

@@ -994,6 +994,8 @@ type TranscriptPayloadRecord =
 			crossSessionActionCount: number;
 			crossSessionWorkedSeconds: number | null;
 			actionBuckets: readonly { name: string; op?: string; count: number }[];
+			/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
+			intents?: readonly string[];
 			group: Omit<QuietGroup, "rowIds"> | null;
 			internal: InternalEpisodeFacts | null;
 			/** Preserved only when stated by Core; omitted falls back to `internal !== null`. */
@@ -1308,6 +1310,16 @@ function knownArgs(
 		(current?.kind === "tool" ? current.args : null) ??
 		frameArgs(state.argsByCall.get(callId)?.arguments)
 	);
+}
+
+/**
+ * Returns a non-blank intent string from an untrusted wire/args slot, or null.
+ * Keeps later frames that omit or blank `intent` from erasing an intent that an
+ * earlier compose/start frame (or recovered `args.i`) already established.
+ */
+function nonEmptyIntent(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	return value.trim().length > 0 ? value : null;
 }
 
 /*
@@ -4977,6 +4989,12 @@ function projectCollapsedSegment(
 			: {}),
 		count: bucket.count,
 	}));
+	const intents = Array.isArray(seg.intents)
+		? seg.intents
+				.filter((item): item is string => typeof item === "string")
+				.map((item) => item.trim())
+				.filter((item) => item.length > 0)
+		: undefined;
 	const record: TranscriptRecord = {
 		kind: "collapsed_segment",
 		id: seg.id || collapsedSegmentId(seg.span_start_id),
@@ -5006,6 +5024,7 @@ function projectCollapsedSegment(
 		crossSessionActionCount: seg.cross_session_action_count ?? 0,
 		crossSessionWorkedSeconds: seg.cross_session_worked_seconds ?? null,
 		actionBuckets,
+		...(intents && intents.length > 0 ? { intents } : {}),
 		group,
 		internal,
 		...(typeof seg.has_internal_origin === "boolean"
@@ -7425,7 +7444,7 @@ export function applyEvent(
 				ts: announced?.ts ?? (options.seed ? now : monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
-				intent: (event.intent as string | null) ?? null,
+				intent: nonEmptyIntent(event.intent) ?? announced?.intent ?? null,
 				args: null,
 				phase: notRun
 					? "done"
@@ -7545,8 +7564,9 @@ export function applyEvent(
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent:
-					(event.intent as string | null) ??
-					(typeof args?.i === "string" ? args.i : null),
+					nonEmptyIntent(event.intent) ??
+					nonEmptyIntent(args?.i) ??
+					(current?.kind === "tool" ? current.intent : null),
 				args,
 				phase: "running",
 				// A call that is running has outgrown the announcement, so any never-run
@@ -7666,6 +7686,10 @@ export function applyEvent(
 			// session-wide map the durable assistant rows fill) rather than settling
 			// the row with an empty object column.
 			const args = knownArgs(state, callId, event, current);
+			const resolvedIntent =
+				nonEmptyIntent(event.intent) ??
+				nonEmptyIntent(args?.i) ??
+				(current?.kind === "tool" ? current.intent : null);
 			const base =
 				current && current.kind === "tool"
 					? current
@@ -7678,7 +7702,7 @@ export function applyEvent(
 									: monotonicStamp(state, now),
 							toolCallId: callId,
 							toolName: String(event.tool_name ?? ""),
-							intent: null,
+							intent: resolvedIntent,
 							args: null,
 							phase: "done" as const,
 							argumentBytes: 0,
@@ -7760,6 +7784,7 @@ export function applyEvent(
 					: claimsFailure);
 			return upsert(seeded, {
 				...base,
+				intent: resolvedIntent,
 				args,
 				phase: "done",
 				// A call that REPORTED a result demonstrably ran, so a never-run verdict

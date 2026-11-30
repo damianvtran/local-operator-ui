@@ -180,6 +180,7 @@ import {
 	ToolDetail,
 } from "../components/trace/tool-detail";
 import { hasDetail } from "../components/trace/tool-detail-model";
+import { buildToolGroupHeader } from "../components/trace/tool-group-header-model";
 import { ToolRow as ToolLedgerRow } from "../components/trace/tool-row";
 import {
 	type SendDeliveryState,
@@ -195,7 +196,6 @@ import {
 	summaryFromArgs,
 	toolOp,
 } from "../components/trace/tool-row-model";
-import { TraceFold } from "../components/trace/trace-fold";
 import { TurnSummary } from "../components/trace/turn-summary";
 import { WorkingLine } from "../components/trace/working-line";
 import { focusComposer } from "../composer-field";
@@ -232,13 +232,7 @@ import { ConversationLoadingIndicator } from "./conversation-loading-indicator";
 import { visibleRecords } from "./cross-session-visibility";
 import { isRecordReachable } from "./failed-row-jump";
 import { FoldMedia } from "./fold-media";
-import {
-	type FoldIdentity,
-	type FoldOpenEntry,
-	foldIdentityFor,
-	foldOpenOf,
-	withFoldOpen,
-} from "./fold-open";
+import { type FoldIdentity, foldIdentityFor } from "./fold-open";
 import { ImageGenCard } from "./image-gen-card";
 import {
 	imageGenCardMountActions,
@@ -286,19 +280,13 @@ import { SupplementRow } from "./supplement-row";
 import { THREAD_SEARCH_JUMP_MISS_COPY } from "./thread-search-model";
 import { ThreadSearchOverlay } from "./thread-search-overlay";
 import {
-	type FoldGroup,
 	type TurnFoot,
 	foldImages,
-	foldRuns,
-	latchFoldedRuns,
-	receiptFoldUnits,
 	turnFeet,
 	workedSecondsOf,
 } from "./trace-fold-model";
 import {
-	copyMarkdownForGroup,
 	copyMarkdownForRecord,
-	copyTextForGroup,
 	copyTextForRecord,
 	transcriptRowActions,
 } from "./transcript-copy";
@@ -309,7 +297,6 @@ import {
 import {
 	type EntryDescriptor,
 	candidateSlots,
-	deferAggregateFormation,
 	entrySlotSignature,
 	estimateEntryHeight,
 } from "./transcript-dom-window";
@@ -342,7 +329,6 @@ import {
 	type Row,
 	agentTurnHeads,
 	buildRows,
-	ledgerName,
 	paintsSomething,
 	runsOf,
 	slotCarriesTurnHead,
@@ -369,7 +355,6 @@ import {
 	collapsePlanInputKey,
 	collapseRowsKey,
 	initialAlignWalkState,
-	isTraceFoldable,
 	olderRowsThanWindow,
 	paintedRows,
 	runIsCondensed,
@@ -523,83 +508,78 @@ function quietGroupSpanS(group: {
  * only when non-zero. `formatDuration` is the bar's own formatter, so the
  * sentence and the row cannot disagree about "20m30s".
  */
+const ACTIVE_BAR_CLAIMED_ACTIVITIES = new Set([
+	"running_tool",
+	"running_tools",
+	"composing",
+	"queued",
+	"text",
+	"thinking",
+]);
+
+/**
+ * What a bar's appearance says out loud (the settle announcement's sentence)
+ * and what the context-menu Copy action puts on the clipboard.
+ *
+ * Uses the unified intent-first header model (`buildToolGroupHeader`) so copy,
+ * visible text, and screen-reader announcements stay aligned and never emit
+ * multi-bucket tool-count laundry lists. For quiet receipt groups with no
+ * intents, states the honest receipt count (`at least N` when head-cut).
+ */
 function condenseSentence(segment: SegmentPlan): string {
-	const parts: string[] = [];
-	/*
-	 * THE SPOKEN FIGURE NEVER OUTRUNS THE PAINTED ONE (design review round 1,
-	 * U1). A PARTIAL segment - a head cut: earlier rows are not loaded - paints
-	 * its counts with the minimum marker (`turn-summary.tsx` states `2+`, and
-	 * the count span's own name says "At least 2 messages - earlier rows are
-	 * not loaded"), while the sentence stated the bare figure: a screen-reader
-	 * user was told an exact number the sighted bar refuses to claim. The
-	 * sentence is the live region's whole account of the bar, so it states the
-	 * same minimum in words - the way the action clause has always been titled
-	 * ("At least N actions - earlier rows of this turn are not loaded").
-	 */
-	const minimum = (stated: string) =>
-		segment.facts.partial
-			? t("ui.chat.canonical.condense.at_least", { stated })
-			: stated;
-	if (segment.facts.group !== null) {
-		/*
-		 * A GROUP BAR'S SENTENCE IS THE GROUP'S OWN CLAUSES (design §5): the count
-		 * of receipts and the receipt span the line states - never the segment's
-		 * `took`/`N actions`, which a group bar does not print either (the count it
-		 * prints counts receipts). The count is BARE because the label is already
-		 * the family's noun (`Peer messages`): spelling "12 messages" after it read
-		 * the noun twice (design round 1 nit). Same rule as below: the span clause
-		 * only when the bar carries one.
-		 */
-		/*
-		 * THE FIGURE IS THE ONE THE BAR PRINTS. `turn-summary.tsx` prints
-		 * `episode.receipts ?? group.count`; a `subagent:` notice is an episode
-		 * origin but not a quiet-group trigger, so the two can differ (`[wake,
-		 * subagent notice, wake]`: group 2, receipts 3) and a screen-reader user
-		 * was told a different number from the one on screen (reviewer F6).
-		 */
+	if (segment.facts.intents.length === 0 && segment.facts.group !== null) {
+		const parts: string[] = [];
+		const stated = `${segment.internal?.receipts ?? segment.facts.group.count}`;
 		parts.push(
-			minimum(`${segment.internal?.receipts ?? segment.facts.group.count}`),
+			segment.facts.partial
+				? t("ui.chat.canonical.condense.at_least", { stated })
+				: stated,
 		);
 		const spanS = quietGroupSpanS(segment.facts.group);
 		if (spanS !== null) parts.push(formatDuration(spanS));
-	} else {
-		if (segment.facts.durationS !== null) {
-			/* Keyed as one clause with the duration slot, like its sibling
-			 * `worked_for`: the word order is the language's. This sentence is the
-			 * bar's settle announcement and its "Copy" text (never painted). */
-			parts.push(
-				t("ui.chat.canonical.transcript.took_duration", {
-					duration: formatDuration(segment.facts.durationS),
-				}),
-			);
-		}
-		if (segment.facts.actions > 0) {
-			parts.push(
-				minimum(
-					t("ui.chat.canonical.fold.count.actions", {
-						count: segment.facts.actions,
-					}),
-				),
-			);
-		}
+		const lead =
+			segment.label ?? t("ui.chat.canonical.condense.turn_condensed");
+		return t("ui.chat.canonical.condense.sentence", {
+			lead,
+			parts: formatList(parts),
+		});
 	}
-	/*
-	 * A labelled bar states its own kind first ("Wake: 8 actions."): a
-	 * follow-up section appearing after the answer is not "the turn condensing",
-	 * and saying so would announce the answer's own turn twice.
-	 */
-	const lead = segment.label ?? t("ui.chat.canonical.condense.turn_condensed");
-	// The frame is keyed too: where the colon sits (French spaces it) and the
-	// closing stop are the language's, not this file's. So is the separator
-	// between the clauses (code review R2): `formatList` is CLDR's narrow list,
-	// `"a, b"` in English exactly as the hard-coded ", " was, `、` in zh-CN and
-	// `، ` in Urdu - no catalogue key, so no translation round.
-	return parts.length === 0
-		? t("ui.chat.canonical.condense.sentence_bare", { lead })
-		: t("ui.chat.canonical.condense.sentence", {
-				lead,
-				parts: formatList(parts),
+	if (
+		segment.facts.intents.length === 0 &&
+		segment.facts.partial &&
+		segment.facts.actions > 0
+	) {
+		const minimum = t("ui.chat.canonical.turn_summary.actions_at_least", {
+			count: segment.facts.actions,
+		});
+		if (segment.label) {
+			return t("ui.chat.canonical.condense.sentence", {
+				lead: segment.label,
+				parts: minimum,
 			});
+		}
+		return t("ui.chat.canonical.condense.sentence_bare", { lead: minimum });
+	}
+	const header = buildToolGroupHeader({
+		active: false,
+		intents: segment.facts.intents,
+		actionCount: segment.facts.actions,
+		partial: segment.facts.partial,
+		durationS: segment.facts.durationS,
+		proseSummary: segment.facts.proseSummary,
+		label: segment.label,
+		group: null,
+		receiptCount: segment.internal?.receipts ?? null,
+		receiptSender: segment.facts.receiptSender,
+		mediaCount: segment.condensedMediaCount ?? 0,
+	});
+	if (header.copyText) {
+		return t("ui.chat.canonical.condense.sentence_bare", {
+			lead: header.copyText,
+		});
+	}
+	const lead = segment.label ?? t("ui.chat.canonical.condense.turn_condensed");
+	return t("ui.chat.canonical.condense.sentence_bare", { lead });
 }
 
 /**
@@ -4011,54 +3991,22 @@ const atTraceTier = (row: Row): Row => {
  */
 const traceTierGroups = new WeakMap<SectionGroup, SectionGroup>();
 const atTraceTierGroup = (group: SectionGroup): SectionGroup => {
-	if (group.kind === "row") {
-		const row = atTraceTier(group.row);
-		if (row === group.row) return group;
-		let copy = traceTierGroups.get(group);
-		if (!copy) {
-			copy = { ...group, row };
-			traceTierGroups.set(group, copy);
-		}
-		return copy;
-	}
-	if (group.gap === "trace") return group;
+	const row = atTraceTier(group.row);
+	if (row === group.row) return group;
 	let copy = traceTierGroups.get(group);
 	if (!copy) {
-		copy = { ...group, gap: "trace" };
+		copy = { ...group, row };
 		traceTierGroups.set(group, copy);
 	}
 	return copy;
 };
 
-/*
- * THE ROW DIRECTLY BELOW A BAR sits at the item tier rather than the trace tier
- * (operator report, 2026-09-29: the pinned "Context compacted" row "hugs the
- * summary row's rule too closely ... wants more breathing room between the
- * horizontal line and the row beneath it"). The trace tier is the LEDGER's
- * adjacency step; the rule is the bar saying the block below is a new one, so
- * the first row under it takes the in-turn block step - the same 12px the
- * closing answer already sits below the rule, so the block reads one way
- * whichever lands there. RAISE-ONLY: a first-after-bar row whose own gap is
- * wider (a steer's `turn` boundary, above all) keeps it; this loosens a 2px hug
- * and moves nothing else. Same `WeakMap` reuse rule as its siblings: an
- * untouched group keeps its identity so memoised rows are not re-rendered per
- * streamed token.
- */
 const itemTierGroups = new WeakMap<SectionGroup, SectionGroup>();
 const atItemTierGroup = (group: SectionGroup): SectionGroup => {
-	if (group.kind === "row") {
-		if (group.row.gap !== "trace") return group;
-		let copy = itemTierGroups.get(group);
-		if (!copy) {
-			copy = { ...group, row: { ...group.row, gap: "item" } };
-			itemTierGroups.set(group, copy);
-		}
-		return copy;
-	}
-	if (group.gap !== "trace") return group;
+	if (group.row.gap !== "trace") return group;
 	let copy = itemTierGroups.get(group);
 	if (!copy) {
-		copy = { ...group, gap: "item" };
+		copy = { ...group, row: { ...group.row, gap: "item" } };
 		itemTierGroups.set(group, copy);
 	}
 	return copy;
@@ -4538,22 +4486,11 @@ function measuredScroll(region: HTMLElement): PaintedScroll {
  * fold's open state is the reader's, see `fold-open.ts`), so the decoration
  * is gone with it.
  */
-type SectionGroup =
-	| (Extract<FoldGroup, { kind: "run" }> & {
-			/**
-			 * The run's images, computed by the groups memo while the rows are still
-			 * in hand (`foldImages`). The fold's condensed header carries them because
-			 * a collapsed fold UNMOUNTS the rows that draw them: without this, the
-			 * artifact a call produced went with the rows and the reader had to expand
-			 * the group to see it, which is the cost condensing was built to remove.
-			 * Empty for almost every run, which is what keeps the no-image case's DOM
-			 * and its height exactly what they were.
-			 */
-			images: TranscriptImage[];
-			/** Stable pre-computed list of member record IDs for memoized `TraceFold`. */
-			recordIds: readonly string[];
-	  })
-	| Extract<FoldGroup, { kind: "row" }>;
+/**
+ * Single-tier transcript entries render flat rows inside and outside
+ * `<TurnSummary>` bars (the competing `<TraceFold>` tier is retired).
+ */
+type SectionGroup = { kind: "row"; row: Row };
 
 /**
  * The transcript pane, inside the one credential probe its Speak controls share.
@@ -4634,11 +4571,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	onReconnect,
 	onStartNewChat,
 }) => {
-	// The pane's own subscription: the notices and status lines below are
-	// translated and the pane must repaint when the locale changes. The value is
-	// also a `rowGroups` dependency: that memo caches `foldLive()` output, which
-	// carries `toolVerb()` text, so a pure locale switch would otherwise leave a
-	// collapsed fold's live clause in the old language until its rows changed.
+	// The pane's own subscription: the notices, status lines, and condensed bar
+	// summaries below are translated and must repaint when the locale changes.
+	// The value is also a `collapse` dependency because `collapsePlan` caches
+	// translated segment summaries (`proseSummary`, `label`, `title`), so a pure
+	// locale switch would otherwise leave a bar header in the old language.
 	const locale = useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 	const attachmentsCapable = desktopFeatureEnabled(
@@ -5016,34 +4953,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			session: foldKey,
 			store: new TranscriptViewState(),
 		};
-	const [foldOpen, setFoldOpen] = useState<{
-		session: string;
-		entries: readonly FoldOpenEntry[];
-	}>(() => ({ session: foldKey, entries: [] }));
-	if (foldOpen.session !== foldKey) {
-		setFoldOpen({ session: foldKey, entries: [] });
-	}
-	/**
-	 * The reader's press on a fold, recorded against the fold's CURRENT id set.
-	 *
-	 * `keep` is every record the conversation holds - not just the render window:
-	 * a fold scrolled outside the window is still the reader's, and pruning its
-	 * entry the moment its rows leave the window would reproduce the bug this
-	 * registry exists to fix, one scroll later.
-	 */
-	const setFoldOpenFor = (ids: readonly string[], open: boolean) => {
-		const keep = new Set(rawRecords.current.map((record) => record.id));
-		const key = foldIdentity.current?.key ?? foldKey;
-		setFoldOpen((current) => ({
-			session: key,
-			entries: withFoldOpen(
-				current.session === key ? current.entries : [],
-				ids,
-				open,
-				keep,
-			),
-		}));
-	};
 	/*
 	 * THE READER'S EXPANSION OF TURN BARS, per conversation. The store is a
 	 * sibling of the paint cache (`shared/store/turn-collapse-open.ts`) so the
@@ -5115,11 +5024,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			string,
 			{ key: string; segmentIds: readonly string[] }
 		>;
+		priorQgMountKeys: Map<string, string>;
 	}>({
 		sessionId,
 		viewEpoch: transcript.viewEpoch,
 		evidence: captureInternalEpisodeIdentity([], new Set()),
 		priorQgTailKeys: new Map(),
+		priorQgMountKeys: new Map(),
 	});
 	// A changed clear epoch invalidates evidence; an unchanged epoch proves
 	// NOTHING about hydration, adoption, row order or segmentation continuity.
@@ -5132,6 +5043,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			viewEpoch: transcript.viewEpoch,
 			evidence: captureInternalEpisodeIdentity([], new Set()),
 			priorQgTailKeys: new Map(),
+			priorQgMountKeys: new Map(),
 		};
 	const [openRuns, setOpenRuns] = useState<ReadonlySet<string>>(() =>
 		expandedRunsOf(conversation),
@@ -5553,21 +5465,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * ordinary rows) are unchanged. Reset per conversation and per clear epoch,
 	 * like every other view registry here.
 	 */
-	const foldLatch = useRef<{
-		session: string | null;
-		epoch: number | undefined;
-		ids: Set<string>;
-	}>({ session: conversation, epoch: transcript.viewEpoch, ids: new Set() });
-	if (
-		foldLatch.current.session !== conversation ||
-		foldLatch.current.epoch !== transcript.viewEpoch
-	)
-		foldLatch.current = {
-			session: conversation,
-			epoch: transcript.viewEpoch,
-			ids: new Set(),
-		};
-
 	/*
 	 * The window's top edge lands on a RUN boundary, not a raw row count (the
 	 * on-load fix, operator report 2026-09-28: a completed run the edge cut
@@ -5724,31 +5621,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * reply/steer indication. Operator asks, prose and arbitrary notices remain
 	 * boundaries.
 	 */
-	/* The store's id index, for the latch prune (see `latchFoldedRuns`). */
-	const recordIndex = transcript.index;
-	type BuiltRowGroup =
-		| { kind: "row"; row: Row }
-		| (Extract<ReturnType<typeof foldRuns>[number], { kind: "run" }> & {
-				images: TranscriptImage[];
-				recordIds: readonly string[];
-		  });
+	/*
+	 * Single-tier flat row list: every visible row maps directly to
+	 * `{ kind: "row", row }` with no intermediate `<TraceFold>` tier. Expanding a
+	 * `<TurnSummary>` bar renders flat `<TranscriptRow>`s directly inside its
+	 * left-railed body. Keeps the `isPureAssistantProseDelta` in-place patch so
+	 * streaming answer tokens avoid full array rebuilds.
+	 */
 	const prevRowGroupsRef = useRef<{
 		visible: Row[];
-		paneIsLive: boolean;
-		paneGap: boolean;
-		locale: string;
-		groups: BuiltRowGroup[];
+		groups: SectionGroup[];
 		rowToGroupIndex: Map<string, number>;
 	} | null>(null);
-	const rowGroups = useMemo<BuiltRowGroup[]>(() => {
+	const rowGroups = useMemo<SectionGroup[]>(() => {
 		const prev = prevRowGroupsRef.current;
-		if (
-			prev !== null &&
-			prev.paneIsLive === paneIsLive &&
-			prev.paneGap === paneGap &&
-			prev.locale === locale &&
-			prev.visible.length === visible.length
-		) {
+		if (prev !== null && prev.visible.length === visible.length) {
 			const changedIndices: number[] = [];
 			let canPatch = true;
 			for (let i = 0; i < visible.length; i += 1) {
@@ -5766,7 +5653,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				for (const idx of changedIndices) {
 					const row = visible[idx];
 					const groupIdx = prev.rowToGroupIndex.get(row.record.id);
-					if (groupIdx === undefined || patched[groupIdx]?.kind !== "row") {
+					if (groupIdx === undefined) {
 						allPatched = false;
 						break;
 					}
@@ -5782,110 +5669,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				}
 			}
 		}
-		/*
-		 * `isNewestTurn` used to be computed here for the fold's condense; the
-		 * condense is retired (the fold's open state is the reader's, see
-		 * `fold-open.ts`), and the map below carries only the run's images - the
-		 * media lane's own decoration, documented at its own site.
-		 */
 		dbgRowGroupsRebuilds.count += 1;
-		const groups = foldRuns(visible, {
-			nameOf: (row) => ledgerName(row.record),
-			/*
-			 * `isFailedResult`, not `isError` alone: a `send` that settled `mailbox` or
-			 * `unconfirmed` is a non-failure the core leaves `is_error` false for, and the
-			 * shared predicate says so here rather than assuming it of the producer. This
-			 * one expression feeds the fold's failed count, the turn foot's `· N failed`
-			 * AND the failed-row jump's target, so counting a partial result as a failure
-			 * would jump the reader to a message sitting in the peer's inbox.
-			 */
-			failedOf: (row) =>
-				row.record.kind === "tool" &&
-				isFailedResult(row.record.isError, row.record.delivery),
-			durationOf: workedSecondsOf,
-			/*
-			 * The fold's condensed header is fed from the records themselves: the
-			 * running call's own words (`toolRecordSummary`), its own running
-			 * predicate, and the two stamps its span is built from. All four live
-			 * behind options so the model stays a pure function over rows.
-			 */
-			summaryOf: (row) =>
-				row.record.kind === "tool" ? toolRecordSummary(row.record) : "",
-			/*
-			 * The operation token, so the fold's live clause names an op-aware call
-			 * in the same words its own row prints - see `foldLive`.
-			 */
-			opOf: (row) =>
-				row.record.kind === "tool" ? toolOp(row.record.args) : "",
-			runningOf: (row) =>
-				row.record.kind === "tool" && row.record.phase !== "done",
-			/*
-			 * The live clause's predicate is NARROWER than the condense guard's: a
-			 * composing or queued call has no name to paint yet, so the header waits
-			 * for `phase === "running"` rather than announcing a phase it cannot
-			 * back (see `foldLive`).
-			 */
-			executingOf: (row) =>
-				row.record.kind === "tool" && row.record.phase === "running",
-			startedAtOf: (row) =>
-				row.record.kind === "tool" ? row.record.startedAt : null,
-			endedAtOf: (row) =>
-				row.record.kind === "tool" ? row.record.endedAt : null,
-			/*
-			 * `isTraceFoldable` keeps a detached music job OUT of the action fold,
-			 * so its generating card is never hidden behind a closed group (Q-1 on
-			 * #1800); see the predicate for the full rule.
-			 */
-			isFoldable: (row) => isTraceFoldable(row.record),
-			isReceipt: (row) => isInternalReceipt(row.record),
-			/*
-			 * The unit grammar lives in the model (`receiptFoldUnits`): each internal
-			 * family states its own noun, in a fixed order, and a family with no rows
-			 * says nothing. That is what lets a mixed group's header agree with the
-			 * rows expanding it - `3 job results` means exactly three job-result
-			 * rows, never a count that lumped them in as "incoming messages".
-			 */
-			receiptSummaryOf: (rows) => receiptFoldUnits(rows),
-			/*
-			 * A GAP HOLDS THE FOLD TOO (design review round 1, U1). With no
-			 * connection the pane has observed nothing, so the run is judged by
-			 * what it last painted rather than by a re-decision over stale rows -
-			 * the same reading the latch retains one line below.
-			 */
-			liveTurn: paneIsLive || paneGap,
-			latchedFoldIds: foldLatch.current.ids,
-		});
-		if (paneIsLive || paneGap) {
-			foldLatch.current.ids = latchFoldedRuns(
-				foldLatch.current.ids,
-				recordIndex,
-				groups,
-			);
-		} else if (foldLatch.current.ids.size > 0) {
-			foldLatch.current.ids = new Set();
-		}
 		const rowToGroupIndex = new Map<string, number>();
-		const built: BuiltRowGroup[] = groups.map((group, idx) => {
-			if (group.kind === "run") {
-				return {
-					...group,
-					images: foldImages(group.rows),
-					recordIds: group.rows.map((row) => row.record.id),
-				};
-			}
-			rowToGroupIndex.set(group.row.record.id, idx);
-			return group;
+		const built: SectionGroup[] = visible.map((row, idx) => {
+			rowToGroupIndex.set(row.record.id, idx);
+			return { kind: "row", row };
 		});
 		prevRowGroupsRef.current = {
 			visible,
-			paneIsLive,
-			paneGap,
-			locale,
 			groups: built,
 			rowToGroupIndex,
 		};
 		return built;
-	}, [visible, paneIsLive, paneGap, recordIndex, locale]);
+	}, [visible]);
 	/*
 	 * KEYED ON THE WINDOW'S SIGNATURE, NOT ON `visible` (UI perf audit P4; PR-6).
 	 * The foot is arithmetic over the same partition the plan builds - counts,
@@ -6956,9 +6752,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * condense stays condensed when a wake / peer message / job result starts the
 	 * next cycle in the same run (operator report, 2026-10-01).
 	 */
+	// Active shimmer tracks actual live execution, decoupled from a parked gate,
+	// terminal transport unavailability, and stale settle-latch history.
+	const paneActiveTurn = !paneUnavailable && gate === null && working !== null;
+	const paneActiveBlocked = paneUnavailable || gate !== null;
 	const collapseInputs = useMemo(
 		() => ({
 			live: paneIsLive,
+			activeTurn: paneActiveTurn,
+			activeBlocked: paneActiveBlocked,
 			focusHold: focusedRecordId ?? selectedRecordId,
 			openRuns,
 			/*
@@ -7020,6 +6822,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			hidden,
 			openFrame,
 			openRuns,
+			paneActiveBlocked,
+			paneActiveTurn,
 			paneIsLive,
 			transcript.hasMore,
 			transcriptDisplayMode,
@@ -7059,23 +6863,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// it belongs to is split by this measure plus `lop:transcript:flush` and
 		// the render mark beside them.
 		performance.mark("lop:transcript:plan:start");
+		// Re-evaluate translated bar summaries (`proseSummary`, `label`, `title`)
+		// whenever the active locale switches live.
+		void locale;
 		const plan = collapsePlan(visible, collapseInputs);
 		const episodes = plan.runs.flatMap((run) => run.segments);
-		const runOfSegment = new Map<SegmentPlan, RunCollapsePlan>();
-		for (const run of plan.runs) {
-			for (const segment of run.segments) runOfSegment.set(segment, run);
-		}
 		const priorQgTailKeys = internalEpisodeKeys.current.priorQgTailKeys;
+		const priorQgMountKeys = internalEpisodeKeys.current.priorQgMountKeys;
 		const focusHold = collapseInputs.focusHold;
 		// Any collapsed (or internal) segment that held a `qg:` key is eligible
-		// to keep that key across a new run opening below (`appendable: true ->
-		// false`), so an expanded non-internal tail bar never silently collapses
-		// when the user sends a follow-up message. Also keep a focus-held segment
-		// eligible when its prior `qg:` key is explicitly open in `openRuns`:
-		// `turn-collapse-model` stands down `segment.collapsed` under the
-		// pre-transfer `seg:` key while a child holds focus/selection, and
-		// dropping eligibility here would evict the `qg:` key and snap the bar
-		// shut on blur.
+		// to keep that key across transitions (`appendable: true -> false`), so
+		// neither a live tool bar settling nor a new run opening below unmounts
+		// and remounts `<TurnSummary>`.
 		const isEligibleForQgRetention = (segment: SegmentPlan): boolean => {
 			if (segment.internal != null || segment.collapsed) return true;
 			if (focusHold === null || !segment.segmentIds.includes(focusHold))
@@ -7100,10 +6899,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		function* visibleIds() {
 			for (const row of visible) yield row.record.id;
 		}
-		// `rows` is a projection of the canonical reducer's ID-keyed records:
-		// applyHistoryPage merges byId; live upsert replaces an indexed existing ID.
-		// This supplies CURRENT uniqueness only. It does not certify loadOlder,
-		// hydration, prior membership, order or topology-preserving transitions.
 		const retained = retainInternalEpisodeKeys(
 			internalEpisodeKeys.current.evidence,
 			identities,
@@ -7114,27 +6909,65 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const oldKey = retained[i].key;
 			if (oldKey === segment.key) continue;
 			segment.key = oldKey;
-			// The planner's internal episode is eligible; its only stand-down is
-			// focusHold. After a proved key transfer an explicitly OPEN bar still
-			// mounts that focused child, so do not replace its disclosure with loose
-			// rows solely because the earlier focus guard saw the pre-transfer key.
 			if (openRuns.has(oldKey)) segment.collapsed = true;
 		}
-		// Also stabilize COLLAPSED tail `qg:` bars when a new run opens below them
-		// (`run.endIndex < visible.length - 1`) and the segment's exact member IDs
-		// are unchanged, so sending a new message does not unmount/remount the
-		// previous run's tail `TurnSummary` slot (`qg:` -> `seg:`).
+		// Build ownership index so tail continuity recognizes when a trailing
+		// non-paintable row (e.g. an empty `message_start` placeholder) exits a
+		// segment to become a visible streaming answer row rather than splitting
+		// into another segment.
+		const segmentRowOwners = new Set<string>();
+		for (const segment of episodes) {
+			for (const id of segment.segmentIds) segmentRowOwners.add(id);
+		}
+		const usedKeys = new Set(episodes.map((segment) => segment.key));
+		const mountKeyOfFirst = (segment: SegmentPlan): string | undefined => {
+			const firstRecord = segment.rows[0]?.record;
+			return firstRecord?.kind === "tool" ? firstRecord.mountKey : undefined;
+		};
+		// 1. Preserve live `qg:` bar key across leading-tool compose promotion
+		// (`tool:compose:0` -> `tool:call_xyz`) via the tool record's stable
+		// `mountKey`, keeping DOM identity and `<IntentShimmer>` phase intact.
+		if (priorQgMountKeys.size > 0) {
+			for (const segment of episodes) {
+				if (!segment.collapsed) continue;
+				const mk = mountKeyOfFirst(segment);
+				if (!mk) continue;
+				const priorKey = priorQgMountKeys.get(mk);
+				if (priorKey && priorKey !== segment.key && !usedKeys.has(priorKey)) {
+					usedKeys.delete(segment.key);
+					segment.key = priorKey;
+					usedKeys.add(priorKey);
+				}
+			}
+		}
+		// 2. Stabilize collapsed `qg:` bars when either a streaming/settled
+		// answer appends inside the SAME run OR a new run opens below (`qg:` ->
+		// `seg:`), so `<TurnSummary>` never unmounts/remounts across
+		// `tool #1 -> tool #N -> answer streaming -> settled -> next turn`.
 		if (priorQgTailKeys.size > 0) {
-			const usedKeys = new Set(episodes.map((segment) => segment.key));
+			const matchesPriorTail = (
+				priorIds: readonly string[],
+				currentIds: readonly string[],
+			): boolean => {
+				if (sameStringArray(priorIds, currentIds)) return true;
+				if (currentIds.length === 0 || currentIds.length > priorIds.length) {
+					return false;
+				}
+				for (let k = 0; k < currentIds.length; k += 1) {
+					if (priorIds[k] !== currentIds[k]) return false;
+				}
+				for (let k = currentIds.length; k < priorIds.length; k += 1) {
+					if (segmentRowOwners.has(priorIds[k])) return false;
+				}
+				return true;
+			};
 			for (const segment of episodes) {
 				if (!segment.key.startsWith("seg:")) continue;
-				const ownerRun = runOfSegment.get(segment);
-				if (!ownerRun || ownerRun.run.endIndex >= visible.length - 1) continue;
 				const prior = priorQgTailKeys.get(segment.firstId);
 				if (
 					prior &&
 					!usedKeys.has(prior.key) &&
-					sameStringArray(prior.segmentIds, segment.segmentIds)
+					matchesPriorTail(prior.segmentIds, segment.segmentIds)
 				) {
 					usedKeys.delete(segment.key);
 					segment.key = prior.key;
@@ -7151,12 +6984,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const firstBar = run.segments.find((segment) => segment.collapsed);
 			if (firstBar !== undefined) run.gap = firstBar.gap;
 		}
-		// Iterate newest-to-oldest so capping at 128 retains the newest tail bars
-		// (the ones actually bordering a newly opened run) instead of older ones.
+		// Iterate newest-to-oldest so capping at 128 retains the newest bars.
 		const nextQgTailKeys = new Map<
 			string,
 			{ key: string; segmentIds: readonly string[] }
 		>();
+		const nextQgMountKeys = new Map<string, string>();
 		for (
 			let i = episodes.length - 1;
 			i >= 0 && nextQgTailKeys.size < 128;
@@ -7168,11 +7001,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					key: segment.key,
 					segmentIds: segment.segmentIds,
 				});
+				const mk = mountKeyOfFirst(segment);
+				if (mk) nextQgMountKeys.set(mk, segment.key);
 			}
 		}
-		// Snapshot ALL prior owner relations when <=4096 IDs; only reader OPEN
-		// keys and one focused child are held. Capture overflow replaces the latest
-		// evidence with explicit incomplete state, never a stale smaller snapshot.
 		internalEpisodeKeys.current = {
 			sessionId,
 			viewEpoch: transcript.viewEpoch,
@@ -7192,6 +7024,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				visibleIds(),
 			),
 			priorQgTailKeys: nextQgTailKeys,
+			priorQgMountKeys: nextQgMountKeys,
 		};
 		performance.mark("lop:transcript:plan:end");
 		performance.measure(
@@ -7200,7 +7033,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			"lop:transcript:plan:end",
 		);
 		return plan;
-	}, [collapseKey, sessionId, transcript.viewEpoch]);
+	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
 	// Auto-hydrate visible unhydrated bars whose key is already remembered open
 	// in `openRuns` (e.g. restored from `turn-collapse-open.ts` after a paint
@@ -7229,20 +7062,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 	}, [collapse.runs, onExpandSpan, openRuns, requestSpanExpand]);
-	// A producer-anchored phase can move to the summary without resetting its
-	// clock. If old-core thinking has no anchor, leave the mounted footer clock
-	// intact: a new leaf must not call its own mount-time zero the phase's age.
-	const internalPhaseLine =
+	// Single liveness element on screen (docs/branding.md §5): while an active
+	// collapsed tool-group bar is shimmering for tool execution / composing /
+	// queued / inter-tool thinking, `<WorkingLine>` yields inside its reserved
+	// `min-h-[1lh]` slot. `<WorkingLine>` remains visible for `starting_session`,
+	// `waiting_for_agent`, pre-tool `thinking`, `responding`, `compacting`, and
+	// `stopping`. `workingLineClaimed` for the composer is unaffected.
+	const activeBarOwnsLiveness =
 		working !== null &&
-		(working.startedAt !== undefined || working.clock === false)
-			? working
-			: null;
-	const internalLiveLeaf =
-		internalPhaseLine !== null &&
+		ACTIVE_BAR_CLAIMED_ACTIVITIES.has(working.activity.kind) &&
 		collapse.runs.some((run) =>
-			run.segments.some(
-				(segment) => segment.collapsed && segment.internal?.live,
-			),
+			run.segments.some((segment) => segment.collapsed && segment.active),
 		);
 	/*
 	 * THE SETTLE LATCH'S WRITE (operator report, 2026-10-16; the model's
@@ -7568,6 +7398,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 */
 		const announced = (segment: SegmentPlan) =>
 			segment.collapsed &&
+			!segment.active &&
 			!(
 				(collapseInputs.live || watchedSegments.has(segment)) &&
 				segment.internal?.unsettled === true
@@ -7724,9 +7555,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const groups: SectionGroup[] = [];
 			while (next < rowGroups.length) {
 				const group = rowGroups[next];
-				const start = indexOf.get(
-					group.kind === "run" ? group.id : group.row.record.id,
-				);
+				const start = indexOf.get(group.row.record.id);
 				if (start === undefined || start > plan.run.endIndex) break;
 				groups.push(group);
 				next += 1;
@@ -7759,30 +7588,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const children = new Map<number, SectionGroup[]>();
 			let afterBar = false;
 			for (const group of groups) {
-				/*
-				 * A GROUP IS HIDDEN ONLY IF EVERY ROW OF IT IS IN ONE SEGMENT (agent
-				 * review round 1 on #708, R1-5; the pre-segments code checked `every`).
-				 * A segment is a maximal contiguous span and a run group is a run of
-				 * contiguous tool rows, so a group cannot straddle a boundary today - but
-				 * that invariant lives in two other files, and if a boundary is ever
-				 * drawn mid-group, reading only the FIRST row would swallow the group's
-				 * visible rows into the bar without a sound. A mixed group renders in
-				 * place instead: visible rows stay visible.
-				 */
-				const groupRows = group.kind === "run" ? group.rows : [group.row];
-				const first = segmentOf.get(groupRows[0].record.id);
-				const index = groupRows.every(
-					(member) => segmentOf.get(member.record.id) === first,
-				)
-					? first
-					: undefined;
+				const index = segmentOf.get(group.row.record.id);
 				const segment = index === undefined ? null : plan.segments[index];
 				if (segment !== null && index !== undefined && segment.collapsed) {
 					let held = children.get(index);
 					if (held === undefined) {
 						held = [];
 						children.set(index, held);
-						/* The bar sits where the segment's first hidden group did. */
+						/* The bar sits where the segment's first hidden row did. */
 						entries.push({
 							kind: "bar",
 							segment,
@@ -7798,89 +7611,28 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					held.push(group);
 					continue;
 				}
-				/*
-				 * A hidden group of a segment the focus hold stood open renders in
-				 * place, exactly as it did before this pass could collapse it.
-				 */
 				entries.push({
 					kind: "group",
 					group,
 					suppressClosingLine: footWithheld && segment === null,
 					afterBar,
 					supplementRun:
-						group.kind === "row" && group.row.record.kind === "supplement"
-							? plan
-							: undefined,
+						group.row.record.kind === "supplement" ? plan : undefined,
 				});
 			}
 		}
 		return entries;
 	}, [visible, rowGroups, collapse]);
 
-	/**
-	 * One group as the list has always rendered it — a folded run of calls, or a
-	 * single row — with the turn's closing line (the foot numbers AND the stamp)
-	 * withheld from a run that carries a bar: the bar states both, one per turn
-	 * (`feet.get(...) ?? null` and the caption block share one switch).
-	 */
-
-	// A view slot may own the two pre-threshold entries. chatEntries itself and
-	// its row/segment IDs remain the authoritative, unchanged model partition.
-
-	// Compute `deferredFolds` directly instead of memoizing on the mutable
-	// `window.getSelection()` singleton: clearing a selection flips
-	// `selectionActive` without changing `selection`'s object identity, which
-	// would leave a selection-deferred inline tool run stuck unfolded. The loop
-	// skips non-inline slots in O(1) and returns `EMPTY_STRING_SET` whenever
-	// nothing is deferred so downstream memos stay referentially stable.
-	let deferredFoldsNext: Set<string> | null = null;
-	for (const entry of chatEntries) {
-		if (entry.kind !== "group" || entry.group.kind !== "run") continue;
-		const group = entry.group;
-		const slotKey = mountKeyOf(group.rows[0].record);
-		if (slotExtents.current.get(slotKey)?.representation !== "inline") continue;
-		// Look up the mounted slot via `slotElementsRef` (O(1)) instead of
-		// scanning `containerRef.current.querySelectorAll("[data-lo-entry-key]")`
-		// inside render.
-		const owner = slotElementsRef.current.get(slotKey);
-		const selectedOwner = Boolean(
-			owner &&
-				selection?.rangeCount &&
-				selection.toString() &&
-				selection.getRangeAt(0).intersectsNode(owner),
-		);
-		const interacting =
-			selectedOwner ||
-			group.rows.some((row) => row.record.id === focusedRecordId) ||
-			Boolean(owner?.querySelector('button[aria-expanded="true"]'));
-		if (
-			deferAggregateFormation(
-				slotExtents.current.get(slotKey)?.representation,
-				interacting,
-			)
-		) {
-			if (deferredFoldsNext === null) deferredFoldsNext = new Set<string>();
-			deferredFoldsNext.add(group.id);
-		}
-	}
-	const deferredFolds: ReadonlySet<string> =
-		deferredFoldsNext ?? EMPTY_STRING_SET;
 	/*
 	 * THE ROWS A SLOT RENDERS, for the one rule that decides the mark. A bar
-	 * stands for the groups it hides, a run group for its rows, and a single-row
-	 * group for that row - the same partition `entryFacts` measures and the
-	 * render pass draws. Defined once here so the height estimate, the signature
-	 * and both draw sites read one answer.
+	 * stands for the flat rows it hides, and a single-row group for that row.
 	 */
 	type ChatEntryOf = (typeof chatEntries)[number];
 	const entrySlotRows = (entry: ChatEntryOf): Row[] =>
 		entry.kind === "bar"
-			? entry.children.flatMap((child) =>
-					child.kind === "run" ? child.rows : [child.row],
-				)
-			: entry.group.kind === "run"
-				? entry.group.rows
-				: [entry.group.row];
+			? entry.children.map((child) => child.row)
+			: [entry.group.row];
 	const viewStateStore = viewState.current.store;
 	const viewStateVersion = viewStateStore.version;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; `mountKeyOf` and `entrySlotRows` are pure helpers over `chatEntries`.
@@ -7893,86 +7645,62 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const key =
 					entry.kind === "bar"
 						? `turn-summary:${entry.segment.key}`
-						: group?.kind === "run"
-							? group.id
-							: first.record.id;
+						: first.record.id;
 				const ids =
 					entry.kind === "bar"
 						? entry.segment.segmentIds
-						: group?.kind === "run"
-							? group.recordIds
-							: entryRows.map((row) => row.record.id);
+						: entryRows.map((row) => row.record.id);
 				const gap =
 					entry.kind === "bar"
 						? entry.segment.gap
 						: entry.afterBar && first.gap === "trace"
 							? "item"
-							: group?.kind === "run"
-								? group.gap
-								: first.gap;
+							: first.gap;
 				const omitted =
-					group?.kind === "row" &&
+					group !== null &&
 					group.row.record.kind === "tool" &&
 					isQuietTurnCall(group.row.record);
-				const deferred = group?.kind === "run" && deferredFolds.has(group.id);
 				const media =
 					entry.kind === "bar"
 						? entry.images.length > 0
-						: group?.kind === "run"
-							? group.images.length > 0
-							: "images" in first.record &&
-								Boolean(first.record.images?.length);
+						: "images" in first.record && Boolean(first.record.images?.length);
 				const open =
 					entry.kind === "bar"
-						? openRuns.has(entry.segment.key)
-						: group?.kind === "run" && foldOpenOf(foldOpen.entries, ids);
-				const active = entryRows.some(({ record }) =>
-					record.kind === "assistant"
-						? record.streaming
-						: record.kind === "tool" && record.phase !== "done",
-				);
-				// Closed aggregates carry controlled state and no descendant payload.
-				// Individual tool bodies, rich markdown, media and supplement/editor trees
-				// still own local interaction state: opt-in fails open rather than erase it.
+						? openRuns.has(entry.segment.key) ||
+							entry.segment.focusHeld === true
+						: false;
+				const active =
+					entry.kind === "bar"
+						? entry.segment.active
+						: entryRows.some(({ record }) =>
+								record.kind === "assistant"
+									? record.streaming
+									: record.kind === "tool" && record.phase !== "done",
+							);
 				const unsafe =
 					!omitted &&
-					(deferred ||
-						media ||
-						(entry.kind === "bar" || group?.kind === "run"
+					(media ||
+						(entry.kind === "bar"
 							? open
 							: entryRows.some(({ record }) => {
 									if (record.kind !== "user" && record.kind !== "assistant")
 										return true;
 									return recordHasStatefulMarkup(record);
 								})));
-				const type =
-					entry.kind === "bar"
-						? "turn"
-						: group?.kind === "run" && !deferred
-							? "fold"
-							: first.record.kind;
+				const type = entry.kind === "bar" ? "turn" : first.record.kind;
 				const text =
 					entry.kind === "bar"
-						? (entry.segment.facts.title ?? "")
-						: group?.kind === "run" && !deferred
-							? group.summary.units.join(", ")
-							: entryRows
-									.map(({ record }) =>
-										"text" in record ? paintedTextOf(record) : "",
-									)
-									.join("\n");
+						? (entry.segment.facts.intents[0] ??
+							entry.segment.facts.title ??
+							"")
+						: entryRows
+								.map(({ record }) =>
+									"text" in record ? paintedTextOf(record) : "",
+								)
+								.join("\n");
 				const bucket = domWindowRequested
 					? estimateBucket(first.record, text)
 					: 0;
-				/*
-				 * WHETHER THIS ENTRY DRAWS THE MARK (review round 1, R-5). The DOM window's
-				 * estimate has no measured box for an entry it has not mounted, and the mark
-				 * is 24px the estimate did not know about: without this bit, setting or
-				 * removing a picture (or the profiles query resolving after first paint)
-				 * changed the height under an unchanged signature, and the cached estimate
-				 * kept the old number. Read from the same `turnHeads` the render consumes,
-				 * so the signature cannot claim a mark the row does not draw.
-				 */
 				const marksHead = hasMark && slotCarriesTurnHead(entryRows, turnHeads);
 				const userExpanded =
 					first.record.kind === "user" && viewStateStore.read(first.record.id);
@@ -7983,9 +7711,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					renderSignature: entryRows
 						.map((row) => entryRecordRevision(row.record))
 						.join(","),
-					// Use `mountKeyOf` for the slot identity so promoting the first tool in a
-					// run (`tool:compose:0` -> `tool:call_xyz`) keeps the same `TranscriptEntrySlot`
-					// instance alive while `ids` and `data-record-id` still reflect the real id.
 					firstId: mountKeyOf(first.record),
 					ids,
 					gap,
@@ -7999,25 +7724,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					active,
 					unsafe,
 					representation:
-						entry.kind === "bar"
-							? "turn"
-							: group?.kind === "run" && !deferred
-								? "fold"
-								: "inline",
+						entry.kind === "bar" ? ("turn" as const) : ("inline" as const),
 					candidate:
-						deferred ||
-						(group?.kind === "row" &&
-							((first.record.kind === "tool" &&
-								!isQuietTurnCall(first.record)) ||
-								isInternalReceipt(first.record))),
+						group !== null &&
+						((first.record.kind === "tool" && !isQuietTurnCall(first.record)) ||
+							isInternalReceipt(first.record)),
 					boundary: gap === "turn" || gap === "first",
 				};
 			}),
 		[
 			chatEntries,
-			deferredFolds,
 			openRuns,
-			foldOpen.entries,
 			domWindowRequested,
 			hasMark,
 			turnHeads,
@@ -8224,20 +7941,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		domWindow.prefix,
 	]);
 
-	const setFoldOpenForRef = useRef(setFoldOpenFor);
-	setFoldOpenForRef.current = setFoldOpenFor;
-	const foldOpenHandlersRef = useRef(
-		new WeakMap<readonly string[], (next: boolean) => void>(),
-	);
-	const getFoldOpenHandler = (recordIds: readonly string[]) => {
-		let handler = foldOpenHandlersRef.current.get(recordIds);
-		if (!handler) {
-			handler = (next: boolean) => setFoldOpenForRef.current(recordIds, next);
-			foldOpenHandlersRef.current.set(recordIds, handler);
-		}
-		return handler;
-	};
-
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;
 	const requestSpanExpandRef = useRef(requestSpanExpand);
@@ -8334,200 +8037,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const renderGroup = (
 		group: SectionGroup,
 		suppressClosingLine: boolean,
-		soleImageGroup = false,
-		/**
-		 * The supplement block's condensed reading (see `ChatEntry.supplementRun`):
-		 * computed at RENDER time against the live `openRuns` so a bar the reader
-		 * opens restores the block in the same commit. False for every other row.
-		 */
 		supplementCondensed = false,
-		/**
-		 * Whether this group's SLOT is the first line of an agent turn, and so
-		 * carries the agent's picture. The caller decides it from `turnHeads`, the
-		 * turn partition's own answer; a group nested under a bar or a fold passes
-		 * false, because those already draw the mark at the turn's head and a
-		 * second copy inside them would be the per-message repetition D11 deleted.
-		 */
 		opensTurn = false,
-	) => {
-		if (group.kind === "run" && deferredFolds.has(group.id))
-			return group.rows.map((row, index) => (
-				<TranscriptRow
-					sessionCwd={frontend?.cwd}
-					approvalEpoch={frontend?.epoch ?? null}
-					key={mountKeyOf(row.record)}
-					row={index === 0 ? atTraceTier(row) : row}
-					enter={arriving.has(row.record.id)}
-					animateStream={
-						row.record.kind === "assistant" &&
-						row.record.streaming &&
-						motionFeedReady
-					}
-					isSmallView={isSmallView}
-					scope={mediaScope}
-					capable={attachmentsCapable}
-					refusedAttachments={refusedAttachments}
-					conversationId={conversationId}
-					labelPending={
-						row.record.kind === "tool" &&
-						labelPending?.has(row.record.toolCallId) === true
-					}
-					labelHoldLate={labelHoldLate === true}
-					labelMarked={
-						row.record.kind === "tool" &&
-						labelMarked?.has(row.record.toolCallId) === true
-					}
-					foot={suppressClosingLine ? null : (feet.get(row.record.id) ?? null)}
-					closingLineSuppressed={suppressClosingLine}
-					undelivered={undelivered}
-					answerRail={answerRail}
-					stopping={stopping === true}
-					settledSound={settledSoundRowIds.has(row.record.id)}
-					opensTurn={opensTurn && index === 0}
-					agentMark={agentMark}
-					agentName={agentName}
-					onInterruptTurn={onInterruptTurn}
-				/>
-			));
-		return group.kind === "run" ? (
-			/*
-			 * THE FOLD HEADER IS A TRANSCRIPT LINE TOO, so its context menu is
-			 * the same one the rows carry. The wrapper is the trigger and holds
-			 * the gap the fold root used to: `ContextMenuTrigger asChild` merges
-			 * onto this element, so the cost is one block box, not a second
-			 * control surface. Nested rows inside an OPEN fold are safe - their
-			 * own trigger prevents the default before this one's composed
-			 * handler sees it (see `transcript-copy-menu.tsx`).
-			 *
-			 * The summary's words come from the model's `units`, the same array
-			 * the header paints, rather than from the DOM text.
-			 */
-			<TranscriptCopyMenu
-				// Key by the leading row's stable mount identity (matching
-				// `TranscriptEntrySlot`'s `firstId`) so promoting `tool:compose:0` ->
-				// `tool:call_xyz` mid-run never unmounts/remounts `<TraceFold>` while
-				// `recordIds` / `data-fold-ids` still reflect the real record ids.
-				key={mountKeyOf(group.rows[0].record)}
-				text={copyTextForGroup(group.summary)}
-				markdown={copyMarkdownForGroup(group.summary)}
-			>
-				<div className={GAP[group.gap][isSmallView ? 1 : 0]}>
-					{/*
-					 * THE TURN'S HEAD, WHEN THE HEAD IS INSIDE THIS RUN. A folded run
-					 * unmounts the rows it holds, so the head row cannot draw the
-					 * agent's picture itself while the fold is closed - and this bar
-					 * is then the turn's first line. The rows inside never draw it
-					 * (`opensTurn` is not passed to them), so opening the fold does
-					 * not produce a second copy.
-					 */}
-					{opensTurn && agentMark ? (
-						<MessageAvatar mark={agentMark} name={agentName} />
-					) : null}
-					<TraceFold
-						/*
-						 * The fold carries its first row's gap (a turn's 32px when
-						 * the run opens the turn), and every row inside it sits at
-						 * the trace tier - the fold holds the WHOLE run, D8. The gap
-						 * itself is on the menu wrapper above now, which is this
-						 * element's only box-level parent.
-						 */
-						recordIds={group.recordIds}
-						summary={group.summary}
-						span={group.span}
-						live={group.live}
-						/*
-						 * THE READER'S OPEN STATE, held by the conversation rather than by
-						 * the fold (operator report, 2026-09-27): the fold's React key is
-						 * its first row, and the render window's leading edge walks through
-						 * a run as rows arrive, which remounts the fold - state kept on the
-						 * instance cannot survive that, and the fold re-collapsed under the
-						 * reader. The registry answers for the fold's CURRENT id set and
-						 * migrates with it.
-						 */
-						open={foldOpenOf(foldOpen.entries, group.recordIds)}
-						onOpenChange={getFoldOpenHandler(group.recordIds)}
-						/*
-						 * The run's images, while the rows that draw them are unmounted.
-						 * Rendered only while the fold is condensed, and not passed at all
-						 * for a run that produced none - the overwhelmingly common case, and
-						 * the reason a group with no images is byte-for-byte the group it was.
-						 */
-						condensedMedia={
-							group.images.length > 0
-								? (expand: () => void) => (
-										<FoldMedia
-											images={group.images}
-											scope={mediaScope}
-											onRevealMore={expand}
-											uncapped={soleImageGroup}
-										/>
-									)
-								: undefined
-						}
-						/*
-						 * The count travels beside the node: the header prints it as text,
-						 * because a 64px tile cannot carry a label and the count is what the
-						 * strip's own accessible name already says. `soleImageGroup` is the
-						 * bar's own children's case, with two effects, both keyed to the same
-						 * fact - this group IS the span's whole image story:
-						 *
-						 * - the clause drops (D3/U6): when its count would repeat the bar's
-						 *   number one line above, the BAR keeps the aggregate and the group
-						 *   omits the duplicate; two image-bearing groups make the numbers
-						 *   differ, and then each level states its own;
-						 * - the strip uncaps (U8): the press that opened the bar asked for
-						 *   `the rest`, so this group's strip shows its whole set rather than
-						 *   charging a second press for pictures the reader already asked for.
-						 */
-						mediaCount={soleImageGroup ? 0 : group.images.length}
-					>
-						<DeferredTranscriptRows
-							render={() =>
-								group.rows.map((row, index) => (
-									<TranscriptRow
-										sessionCwd={frontend?.cwd}
-										approvalEpoch={frontend?.epoch ?? null}
-										key={mountKeyOf(row.record)}
-										row={index === 0 ? atTraceTier(row) : row}
-										enter={arriving.has(row.record.id)}
-										animateStream={
-											row.record.kind === "assistant" &&
-											row.record.streaming &&
-											motionFeedReady
-										}
-										isSmallView={isSmallView}
-										scope={mediaScope}
-										capable={attachmentsCapable}
-										refusedAttachments={refusedAttachments}
-										conversationId={conversationId}
-										labelPending={
-											row.record.kind === "tool" &&
-											labelPending?.has(row.record.toolCallId) === true
-										}
-										labelHoldLate={labelHoldLate === true}
-										labelMarked={
-											row.record.kind === "tool" &&
-											labelMarked?.has(row.record.toolCallId) === true
-										}
-										foot={
-											suppressClosingLine
-												? null
-												: (feet.get(row.record.id) ?? null)
-										}
-										closingLineSuppressed={suppressClosingLine}
-										undelivered={undelivered}
-										answerRail={answerRail}
-										stopping={stopping === true}
-										settledSound={settledSoundRowIds.has(row.record.id)}
-										onInterruptTurn={onInterruptTurn}
-									/>
-								))
-							}
-						/>
-					</TraceFold>
-				</div>
-			</TranscriptCopyMenu>
-		) : group.row.record.kind === "collapsed_segment" ? null : (
+	) =>
+		group.row.record.kind === "collapsed_segment" ? null : (
 			<TranscriptRow
 				sessionCwd={frontend?.cwd}
 				approvalEpoch={frontend?.epoch ?? null}
@@ -8568,80 +8081,32 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				onInterruptTurn={onInterruptTurn}
 			/>
 		);
-	};
 
 	const renderEntry = (entry: (typeof chatEntries)[number]) =>
 		entry.kind === "bar" ? (
-			/*
-			 * THE TURN BAR IS A LINE TOO (the same rule as the fold header): its
-			 * context menu offers the bar's own words, derived from the segment
-			 * rather than read out of the DOM. `condenseSentence` is the bar's
-			 * existing model sentence - the settle announcement's - so copy and
-			 * speech cannot state different facts about one bar.
-			 *
-			 * The gap moves onto the trigger wrapper with the fold's: the bar's
-			 * root used to carry it. Children rendered below the bar are inside
-			 * the wrapper, and their own row triggers win the default-prevented
-			 * race documented in `transcript-copy-menu.tsx`.
-			 */
 			<TranscriptCopyMenu
 				key={`turn-summary:${entry.segment.key}`}
 				text={condenseSentence(entry.segment)}
 				markdown={condenseSentence(entry.segment)}
 			>
 				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
-					{/*
-					 * THE TURN'S HEAD, WHEN THE TURN IS COLLAPSED TO THIS BAR. The bar
-					 * stands in the slot of the first row it hides (`anchorRecordId`), so
-					 * when that row is the turn's head the picture belongs here - and the
-					 * groups rendered inside the bar never draw it, so opening the bar
-					 * does not add a second copy.
-					 */}
 					{slotCarriesTurnHead(entrySlotRows(entry), turnHeads) && agentMark ? (
 						<MessageAvatar mark={agentMark} name={agentName} />
 					) : null}
 					<TurnSummary
-						/*
-						 * Prefixed: the segment's key is a ROW ID (`runsOf`: the closing
-						 * answer's, else the run's last row's; later segments append
-						 * `#<row>`), and the run's groups render as their own children
-						 * elsewhere in the same list - an unprefixed key collided with
-						 * one of them (two children, one key) and React silently
-						 * dropped one of the pair. The prefix also states which
-						 * collided: the replaced slot is not the bar.
-						 */
 						recordIds={entry.runIds}
-						/*
-						 * The ids THIS bar hides. With several bars in a run, the
-						 * run's ids alone cannot say which bar holds a row, and the
-						 * reveal walk (`failed-row-jump.ts`) would open the FIRST bar
-						 * of the run for a row in the second - one unrequested
-						 * expansion per bar in between.
-						 */
 						segmentIds={entry.segment.segmentIds}
-						/*
-						 * The bar stands where the FIRST hidden row stood, so it
-						 * carries that row's identity: a lookup for the row finds the
-						 * bar that replaced its slot.
-						 */
 						anchorRecordId={entry.segment.firstId}
 						durationS={entry.segment.facts.durationS}
 						actionCount={entry.segment.facts.actions}
-						/*
-						 * The count is a minimum while the segment's head is cut
-						 * (`N+ actions`): see `TurnSummaryFacts.partial` - the bar says
-						 * so in its own vocabulary rather than stating a total it
-						 * cannot know.
-						 */
 						partial={entry.segment.facts.partial}
 						title={entry.segment.facts.title}
-						/*
-						 * The quiet group's own clauses, when this bar is one (design §5):
-						 * the family word arrives as `label`, and the count/span here. The
-						 * bar prints them INSTEAD of `Took`/`N actions` - a group
-						 * counts receipts, not work - and the span is null for a
-						 * head-cut group, which states `N+` and no duration.
-						 */
+						active={entry.segment.active}
+						intents={entry.segment.facts.intents}
+						activeTool={entry.segment.facts.activeTool}
+						inFlightComposingCount={entry.segment.facts.inFlightComposingCount}
+						proseSummary={entry.segment.facts.proseSummary}
+						receiptSender={entry.segment.facts.receiptSender}
 						group={
 							entry.segment.facts.group === null
 								? null
@@ -8658,13 +8123,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								? null
 								: {
 										receipts: entry.segment.internal.receipts,
-										active: entry.segment.internal.live,
-										phaseLine: entry.segment.internal.live
-											? internalPhaseLine
-											: null,
+										active: entry.segment.active && entry.segment.internal.live,
+										phaseLine: null,
 									}
 						}
-						open={openRuns.has(entry.segment.key)}
+						open={
+							openRuns.has(entry.segment.key) ||
+							entry.segment.focusHeld === true
+						}
 						onOpenChange={getBarOpenHandler(
 							entry.segment.key,
 							entry.segment.firstId,
@@ -8714,12 +8180,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									: undefined,
 							};
 						})()}
-						/*
-						 * The span's pictures, while the rows that draw them are
-						 * unmounted - the same composition and the same rule as
-						 * `renderGroup`'s: rendered only while collapsed, and not
-						 * passed at all for a run that produced none.
-						 */
 						condensedMedia={
 							entry.images.length > 0
 								? (expand: () => void) => (
@@ -8739,24 +8199,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						<DeferredTranscriptRows
 							render={() =>
 								entry.children.map((child, index) =>
-									/*
-									 * The first hidden group drops to the trace tier, the way
-									 * `TraceFold` demotes its first row: the bar replaces the
-									 * group's slot, so the group cannot also keep the turn-tier
-									 * margin it earned as the turn's opener (D2). Every other
-									 * group keeps the gap the unfolded list gave it.
-									 *
-									 * The third argument is the span's sole-image-group fact,
-									 * named with both of its effects at the parameter's own
-									 * comment: D3/U6's duplicate rule for the clause, and
-									 * U8's uncapped strip so one press reaches the rest.
-									 */
 									renderGroup(
 										index === 0 ? atTraceTierGroup(child) : child,
 										true,
-										child.kind === "run" &&
-											entry.images.length > 0 &&
-											child.images.length === entry.images.length,
 									),
 								)
 							}
@@ -8765,31 +8210,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				</div>
 			</TranscriptCopyMenu>
 		) : (
-			/*
-			 * The first group under a bar re-tiers to the item step;
-			 * every later group and every other run's groups keep the
-			 * gap the unfolded list gave them.
-			 */
 			renderGroup(
 				entry.afterBar ? atItemTierGroup(entry.group) : entry.group,
 				entry.suppressClosingLine,
-				false,
-				/*
-				 * The supplement block's condensed reading, computed at RENDER
-				 * time against the live `openRuns` - see `supplementRun` on
-				 * the entry. False for every row but the block's.
-				 */
 				entry.supplementRun !== undefined &&
-					entry.group.kind === "row" &&
 					entry.group.row.record.kind === "supplement" &&
 					runIsCondensed(entry.supplementRun, openRuns, {
 						artifactOwner: entry.group.row.record.anchor,
 					}),
-				/*
-				 * The group's SLOT is the turn's head when the record its slot
-				 * stands at is a head; a row group's content is that row, and a
-				 * run's is its first row (the one the fold unmounts).
-				 */
 				slotCarriesTurnHead(entrySlotRows(entry), turnHeads),
 			)
 		);
@@ -9638,7 +9066,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									"min-h-[1lh] font-mono text-mono-sm",
 								)}
 							>
-								{working && !internalLiveLeaf ? (
+								{working && !activeBarOwnsLiveness ? (
 									/*
 									 * THE WORKING LINE WINS THE SLOT (UX review, 2026-11-12, U4).
 									 * Both claims are true while a cached paint of a running turn

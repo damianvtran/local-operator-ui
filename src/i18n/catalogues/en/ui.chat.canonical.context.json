@@ -4198,5 +4198,64 @@
 		"note": "Shown in place of an empty object or list. Keep the parentheses or the language's equivalent marker for 'nothing here'.",
 		"maxCells": 12,
 		"placeholders": {}
+	},
+	"ui.chat.canonical.tool_group.thinking": {
+		"role": "active condensed tool-group bar headline during a brief pause between tool calls while the agent decides its next step",
+		"tone": "present participle, sentence case, no trailing ellipsis or punctuation",
+		"length": "One word.",
+		"note": "Rendered inside the shimmering tool-group bar after a short grace period when all tools in the current work span have finished and the agent is still thinking. Do not add an ellipsis.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.tool_group.composing": {
+		"role": "active condensed tool-group bar headline while the model is composing one or more tool calls before an intent phrase arrives",
+		"tone": "present participle verb phrase, sentence case, no trailing punctuation",
+		"length": "Two to three words.",
+		"note": "Shown inside the shimmering tool-group bar while tool arguments are being dictated and no model intent is available yet. Keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "number of tool calls currently being composed; whole number, ungrouped"
+		}
+	},
+	"ui.chat.canonical.tool_group.queued": {
+		"role": "active condensed tool-group bar headline while a dictated tool call is queued waiting to execute and has no intent phrase",
+		"tone": "present participle phrase, sentence case, no trailing punctuation",
+		"length": "Three words.",
+		"note": "Shown inside the shimmering tool-group bar when tool dictation has completed and execution has not started yet.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.tool_group.steps": {
+		"role": "concise step count shown in a tool-group bar's hover tooltip or settled fallback when no model intents or duration are available",
+		"tone": "count plus noun, lowercase noun, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Counts completed tool steps inside a condensed tool group. Keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "number of tool steps in the condensed group; whole number, ungrouped"
+		}
+	},
+	"ui.chat.canonical.tool_group.steps_partial": {
+		"role": "lower-bound step count for a head-cut condensed tool group whose earlier steps are not loaded yet",
+		"tone": "count with trailing minimum plus marker and noun, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Indicates at least this many steps ran because earlier history above the loaded page is not on hand. Place the plus marker naturally for the target language and keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "minimum number of tool steps loaded in the condensed group; whole number, ungrouped"
+		}
+	},
+	"ui.chat.canonical.tool_group.more_intents": {
+		"role": "overflow tail line inside a condensed tool-group bar's hover tooltip when more than six distinct intents ran in the group",
+		"tone": "compact overflow marker, no trailing punctuation",
+		"length": "Two words.",
+		"note": "Appears on its own line after the first six unique intents in the native title tooltip. Keep count ungrouped via ::group-off.",
+		"placeholders": {
+			"count": "number of additional unique intents omitted from the tooltip preview; whole number, ungrouped"
+		}
+	},
+	"ui.chat.canonical.tool_group.message_from": {
+		"role": "condensed tool-group bar headline for a single incoming peer or subagent message receipt with a known sender",
+		"tone": "quiet noun phrase, sentence case, no trailing punctuation",
+		"length": "Short single line; truncates with ellipsis if the sender name is long.",
+		"note": "Replaces a bare 'Peer message' label when a single incoming peer/subagent message carries a readable sender name. {name} is data (session or agent label) and stays untranslated.",
+		"placeholders": {
+			"name": "sanitised sender display name or label of the peer/subagent session; never translated"
+		}
 	}
 }

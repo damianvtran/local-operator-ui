@@ -1,0 +1,176 @@
+/**
+ * Phase-stable left-to-right text shimmer for the unified condensed tool-group bar.
+ *
+ * Architecture:
+ * - One persistent outer `<span>` (`lo-intent-shimmer`) containing two
+ *   `grid-area: 1 / 1` stacked layers:
+ *   1. `.lo-intent-shimmer-base` — accessible real text node (`text-ink` while
+ *      active as the reduced-motion / forced-colors fallback; `text-ink-dim`
+ *      with hover/focus step to `text-ink` once settled).
+ *   2. `.lo-intent-shimmer-wave` — `aria-hidden` `background-clip: text`
+ *      highlight sweep (`::before` via `attr(data-shimmer-text)` so DOM
+ *      `textContent`, copy/selection, and Find-in-page never see doubled text).
+ * - Global monotonic phase anchor (`--lo-shimmer-phase` initialized once from
+ *   `performance.now() % 1800` on mount) keeps animation phase continuous across
+ *   tool updates and even virtual remounts.
+ * - 150ms minimum dwell (`PROCESS_TITLE_MINIMUM_MS`) prevents sub-150ms tool
+ *   bursts from strobing, bypassed immediately when settling (`active: true -> false`).
+ * - 400ms thinking-gap grace (`THINKING_GAP_GRACE_MS`) holds the previous tool
+ *   intent across brief pauses between consecutive tool calls before updating
+ *   in-place to `"Thinking"`.
+ * - 200ms exit cross-fade (`EXIT_FADE_MS`) keeps `data-run="true"` alive while
+ *   the wave fades out (`opacity: 1 -> 0`) and base ink fades in, then stops
+ *   the animation completely so settled bars carry zero active animations or
+ *   timers.
+ */
+
+import { cn } from "@shared/lib/utils";
+import {
+	type CSSProperties,
+	type FC,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+
+/** Full sweep period matching `.lo-intent-shimmer-wave` in `styles/index.css`. */
+export const SHIMMER_PERIOD_MS = 1800;
+
+/** Minimum dwell between rapid active intent swaps so fast bursts never strobe. */
+export const PROCESS_TITLE_MINIMUM_MS = 150;
+
+/** Grace window holding the last tool intent across brief inter-tool thinking gaps. */
+export const THINKING_GAP_GRACE_MS = 400;
+
+/** Cross-fade duration when settling (`active: true -> false`) before stopping CSS sweep. */
+export const EXIT_FADE_MS = 200;
+
+export type IntentShimmerProps = {
+	text: string;
+	active: boolean;
+	/**
+	 * True when `text` is the inter-tool `"Thinking"` fallback after tools finish
+	 * inside an open live segment; applies `THINKING_GAP_GRACE_MS` before swapping.
+	 */
+	thinkingGap?: boolean;
+	className?: string;
+};
+
+function computePhaseDelay(): string {
+	const now = typeof performance !== "undefined" ? performance.now() : 0;
+	const offset = Math.round(now % SHIMMER_PERIOD_MS);
+	return offset === 0 ? "0ms" : `-${offset}ms`;
+}
+
+export const IntentShimmer: FC<IntentShimmerProps> = ({
+	text,
+	active,
+	thinkingGap = false,
+	className,
+}) => {
+	// Anchored once on mount to the monotonic clock so virtual remounts join the
+	// same sweep phase and in-place updates never restart the keyframe.
+	const [phaseDelay] = useState<string>(computePhaseDelay);
+	const [displayedText, setDisplayedText] = useState<string>(text);
+	const [running, setRunning] = useState<boolean>(active);
+	const [prevActive, setPrevActive] = useState<boolean>(active);
+	const prevActiveRef = useRef<boolean>(active);
+	const displayedAtRef = useRef<number>(
+		typeof performance !== "undefined" ? performance.now() : 0,
+	);
+
+	// Synchronize immediate render-time transitions without a 1-frame stale paint:
+	// - Entering active (`false -> true`) starts the sweep and swaps immediately
+	//   to the active phrase (bypassing the 150ms inter-tool dwell so stale
+	//   settled text never shimmers on re-entry).
+	// - Settling (`!active`) bypasses dwell/grace immediately so settled text and
+	//   locale switches never flash a stale phrase.
+	const enteredActive = active && !prevActive;
+	if (prevActive !== active) {
+		setPrevActive(active);
+	}
+	if (active && !running) {
+		setRunning(true);
+	}
+	if ((!active || enteredActive) && displayedText !== text) {
+		setDisplayedText(text);
+	}
+
+	// Keep `data-run="true"` alive for 200ms after `active: true -> false` so the
+	// wave smoothly cross-fades out instead of snapping mid-sweep, then unmount
+	// the CSS animation completely for zero settled compositor cost.
+	useEffect(() => {
+		if (active || !running) return;
+		const timer = setTimeout(() => {
+			setRunning(false);
+		}, EXIT_FADE_MS);
+		return () => clearTimeout(timer);
+	}, [active, running]);
+
+	// Dwell rapid active tool-to-tool intent swaps (150ms) and hold across brief
+	// inter-tool thinking gaps (400ms) so consecutive tool calls feel calm.
+	useEffect(() => {
+		const now = typeof performance !== "undefined" ? performance.now() : 0;
+		const wasActive = prevActiveRef.current;
+		prevActiveRef.current = active;
+		if (!active) {
+			displayedAtRef.current = now;
+			return;
+		}
+		if (!wasActive) {
+			displayedAtRef.current = now;
+			if (text !== displayedText) {
+				setDisplayedText(text);
+			}
+			return;
+		}
+		if (text === displayedText) return;
+		const delay =
+			thinkingGap && displayedText.length > 0
+				? THINKING_GAP_GRACE_MS
+				: Math.max(
+						0,
+						PROCESS_TITLE_MINIMUM_MS - (now - displayedAtRef.current),
+					);
+		if (delay === 0) {
+			setDisplayedText(text);
+			displayedAtRef.current = now;
+			return;
+		}
+		const timer = setTimeout(() => {
+			setDisplayedText(text);
+			displayedAtRef.current =
+				typeof performance !== "undefined" ? performance.now() : 0;
+		}, delay);
+		return () => clearTimeout(timer);
+	}, [text, active, thinkingGap, displayedText]);
+
+	const style = {
+		"--lo-shimmer-phase": phaseDelay,
+	} as CSSProperties;
+
+	return (
+		<span
+			className={cn("lo-intent-shimmer", className)}
+			data-active={active ? "true" : undefined}
+			style={style}
+		>
+			<span
+				className={cn(
+					"lo-intent-shimmer-base",
+					active
+						? "text-ink"
+						: "text-ink-dim group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
+				)}
+			>
+				{displayedText}
+			</span>
+			<span
+				aria-hidden={true}
+				className="lo-intent-shimmer-wave"
+				data-run={running ? "true" : undefined}
+				data-shimmer-text={running ? displayedText : undefined}
+			/>
+		</span>
+	);
+};

@@ -829,6 +829,21 @@ export function partitionRun(
 		if (index < options.from) return;
 		if (record.kind === "user") visible.add(index);
 		else if (
+			/*
+			 * Pin paintable streaming assistant prose in BOTH `by-turn` and
+			 * `by-response` modes: because live tool spans now condense immediately
+			 * from row #1, any streaming answer prose that has started emitting text
+			 * must sit visibly outside condensed tool-group bars rather than being
+			 * swallowed inside the trailing span. Empty `message_start` placeholders
+			 * (`!options.paints(record)`) stay unpinned so they never split adjacent
+			 * tools before the first prose token arrives.
+			 */
+			record.kind === "assistant" &&
+			record.streaming &&
+			options.paints(record)
+		) {
+			visible.add(index);
+		} else if (
 			options.paints(record) &&
 			/*
 			 * BOTH HALVES: V4 keeps the stop-declared lead-in rows the shape test

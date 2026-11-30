@@ -1351,7 +1351,7 @@ test("the turn's totals stop at the answer; a post-terminal reply's actions are 
 	);
 });
 
-test("focus hold is per segment: only the span holding the focused row stays open", () => {
+test("focus hold is per segment: only the span holding the focused row gets focusHeld while staying mounted as a bar", () => {
 	const rows = seq("U T C T A").map((record) => ({
 		record,
 		gap: "item",
@@ -1360,8 +1360,13 @@ test("focus hold is per segment: only the span holding the focused row stays ope
 	const held = collapsePlan(rows, { live: false, focusHold: "T3" }).runs[0];
 	assert.deepEqual(
 		held.segments.map((s) => s.collapsed),
-		[true, false],
-		"the span holding T3 draws in place; the other still condenses",
+		[true, true],
+		"both spans stay mounted as condensed bars (never vanishing into loose rows)",
+	);
+	assert.deepEqual(
+		held.segments.map((s) => Boolean(s.focusHeld)),
+		[false, true],
+		"only the span holding T3 carries focusHeld so it stays auto-opened",
 	);
 	const open = collapsePlan(rows, {
 		live: false,
@@ -1372,18 +1377,49 @@ test("focus hold is per segment: only the span holding the focused row stays ope
 		open.segments.map((s) => s.collapsed),
 		[true, true],
 	);
+	assert.deepEqual(
+		open.segments.map((s) => Boolean(s.focusHeld)),
+		[false, false],
+		"an already-open bar does not need focusHeld",
+	);
 });
 
-test("a live run with nothing settled never collapses any segment", () => {
-	// Liveness is the in-flight cycle's (PR-4): this run has no settled close yet.
-	const rows = seq("U T C T S").map((record) => ({
+test("a live run condenses immediately: active while tools run, settled once streaming prose paints below", () => {
+	// Single-tier immediate condensing: a live tail tool span is `active: true`,
+	// and once paintable streaming assistant prose (`S`) starts below it, the
+	// completed tool bars above settle (`active: false`) while `S` stays visible.
+	const running = seq("U T C T").map((record) => ({
 		record,
 		gap: "item",
 		closesTurn: false,
 	}));
-	const run = collapsePlan(rows, { live: true }).runs[0];
-	assert.equal(run.collapses, false);
-	assert.ok(run.segments.every((s) => s.collapsed === false));
+	const liveRun = collapsePlan(running, { live: true }).runs[0];
+	assert.equal(liveRun.collapses, true);
+	assert.deepEqual(
+		liveRun.segments.map((s) => [s.collapsed, s.active]),
+		[
+			[true, false],
+			[true, true],
+		],
+		"only the live tail span shimmers; the completed span above compaction is already settled",
+	);
+
+	const streaming = seq("U T C T S").map((record) => ({
+		record,
+		gap: "item",
+		closesTurn: false,
+	}));
+	const streamRun = collapsePlan(streaming, { live: true }).runs[0];
+	assert.equal(streamRun.collapses, true);
+	assert.ok(streamRun.segments.every((s) => s.collapsed === true));
+	assert.ok(
+		streamRun.segments.every((s) => s.active === false),
+		"once paintable streaming prose paints below, finished tool spans settle",
+	);
+	assert.ok(
+		!streamRun.segments.some((s) => s.segmentIds.includes("S4")),
+		"streaming assistant prose stays visibly pinned outside collapsed bars",
+	);
 });
 
 test("one definition of a completion marker: the partition, the pin list and the classifier agree", () => {
@@ -1437,7 +1473,7 @@ const barsOfRun = (run) =>
 		segment.collapsed,
 	]);
 
-test("PR-4 F2: the settled sequence stays condensed when a wake starts the next cycle (the operator's shape)", () => {
+test("PR-4 F2: the settled sequence stays condensed and settled when a wake starts the next cycle (the operator's shape)", () => {
 	// `U T88 A1(stop) W T3 A2(stop) K`, stepped through the states the pane shows.
 	const states = [
 		[
@@ -1456,16 +1492,28 @@ test("PR-4 F2: the settled sequence stays condensed when a wake starts the next 
 			true,
 			`${name}: the sequence the reader had condensed stays condensed`,
 		);
+		assert.equal(
+			first.active,
+			false,
+			`${name}: the settled bar above stays settled (never shimmers)`,
+		);
 		assert.equal(first.rows.length, 88, `${name}: it is the 88-action bar`);
 		assert.equal(run.segments.length, count, `${name}: span count`);
 		// A lone receipt after the answer is a trailing statement: it stays visible
-		// and there is no in-flight span yet. Otherwise the tail span is the cycle.
+		// and there is no in-flight span yet. Otherwise the tail span condenses
+		// immediately as an active bar.
 		const tail = count === 2 ? run.segments[1] : null;
 		if (tail !== null) {
 			assert.equal(
 				tail.collapsed,
-				false,
-				`${name}: only the in-flight cycle draws in place`,
+				true,
+				`${name}: the in-flight cycle condenses immediately`,
+			);
+			const expectActive = !spec.endsWith(" S");
+			assert.equal(
+				tail.active,
+				expectActive,
+				`${name}: tail is active until streaming prose paints below it`,
 			);
 			assert.ok(
 				!tail.rows.some((r) => first.segmentIds.includes(r.record.id)),
@@ -1486,30 +1534,38 @@ test("PR-4 F2: nothing above the in-flight cycle changes between the wake landin
 	];
 	const aboveOf = (run) => {
 		const first = run.segments[0];
-		return [first.key, first.collapsed, first.segmentIds.length];
+		return [first.key, first.collapsed, first.active, first.segmentIds.length];
 	};
 	const baseline = aboveOf(steps[0]);
 	for (const [i, run] of steps.entries()) {
 		assert.deepEqual(
 			aboveOf(run),
 			baseline,
-			`step ${i}: the first bar is the same bar`,
+			`step ${i}: the first bar is the same settled bar`,
 		);
 	}
-	// The settle adds exactly one bar, at the tail, and it condenses once the cycle's close exists.
+	// The in-flight wake cycle condenses immediately with `active: true` and
+	// transitions smoothly to `active: false` once its close exists.
 	assert.equal(
 		steps[2].segments.length,
 		2,
 		"the wake cycle is one in-flight span",
 	);
-	assert.equal(steps[2].segments[1].collapsed, false);
+	assert.equal(steps[2].segments[1].collapsed, true);
+	assert.equal(steps[2].segments[1].active, true);
 	assert.equal(steps[3].segments.length, 2);
 	assert.equal(
 		steps[3].segments[1].collapsed,
 		true,
+		"its close exists: the cycle stays condensed",
+	);
+	assert.equal(
+		steps[3].segments[1].active,
+		false,
 		"its close exists: the cycle has settled",
 	);
 	assert.equal(steps[4].segments[1].collapsed, true);
+	assert.equal(steps[4].segments[1].active, false);
 });
 
 test("PR-4 F2: segment keys do not change when a cycle settles", () => {
@@ -1532,54 +1588,89 @@ test("PR-4 F2: segment keys do not change when a cycle settles", () => {
 	);
 });
 
-test("PR-4 control: `U T A U2` - the next message opens its own run, the settled one condenses as it always did", () => {
+test("PR-4 control: `U T A U2` - the next message opens its own run, earlier settles and newest is active", () => {
 	const runs = planFor("U T A U T", true);
 	assert.equal(runs.length, 2);
 	assert.equal(runs[0].collapses, true, "the earlier turn condenses");
 	assert.equal(
-		runs[1].collapses,
+		runs[0].segments[0].active,
 		false,
-		"the run being written draws in place",
+		"the earlier turn is settled",
+	);
+	assert.equal(
+		runs[1].collapses,
+		true,
+		"the run being written condenses immediately",
+	);
+	assert.equal(runs[1].segments[0].active, true, "and is marked active");
+});
+
+test("PR-4: a first turn with no settled close condenses immediately and settles once streaming prose paints", () => {
+	const running = planFor("U T N T T", true)[0];
+	assert.equal(running.collapses, true);
+	assert.deepEqual(
+		running.segments.map((s) => [s.collapsed, s.active]),
+		[[true, true]],
+		"in-flight tool span condenses immediately as active",
+	);
+	const streaming = planFor("U T N T T S", true)[0];
+	assert.equal(streaming.collapses, true);
+	assert.deepEqual(
+		streaming.segments.map((s) => [s.collapsed, s.active]),
+		[[true, false]],
+		"once streaming prose starts below, the finished tool bar dims cleanly",
 	);
 });
 
-test("PR-4: a first turn with no settled close is live as a whole (shipped behaviour)", () => {
-	const run = planFor("U T N T T S", true)[0];
-	assert.equal(run.collapses, false);
-	assert.ok(run.segments.every((s) => s.collapsed === false));
-});
-
-test("PR-4: a lead-in that has not yet been followed by its call is not a settle (stopReason toolUse)", () => {
+test("PR-4: a lead-in followed by its call merges into one active condensed bar (stopReason toolUse)", () => {
 	/*
-	 * The frame that carries text AND tool calls settles its prose a moment before
-	 * its tool row paints, and for that moment the lead-in is the last row, which
-	 * `cyclesOf` reads as a close. Condensing at that instant and expanding the
-	 * moment the call arrived would be the very flip this change removes, so a
-	 * close the provider declared `toolUse` is positive evidence the cycle goes on.
+	 * While `L` (`stopReason: "toolUse"`) is the last row it sits visibly below
+	 * finished `[T1, T2]`; once its call `T4` lands, `L` folds into the same span
+	 * and the combined bar becomes `active: true`.
 	 */
 	const before = planFor("U T T L", true)[0];
+	assert.equal(before.collapses, true);
+	assert.equal(before.segments[0].collapsed, true);
 	const after = planFor("U T T L T", true)[0];
-	for (const run of [before, after]) {
-		assert.equal(run.collapses, false, "nothing condenses around a lead-in");
-	}
+	assert.equal(after.collapses, true);
+	assert.deepEqual(
+		after.segments.map((s) => [s.collapsed, s.active]),
+		[[true, true]],
+		"once the follow-up tool arrives, the lead-in folds into one active bar",
+	);
 	// The same shape with an absent declaration is the design's boundary: a close.
 	const unknown = planFor("U T T N", true)[0];
 	assert.equal(unknown.segments[0].collapsed, true);
+	assert.equal(unknown.segments[0].active, false);
 });
 
-test("PR-4: a segment is live only when it lies wholly after the last settled close; a focus hold and an open bar still apply per segment", () => {
+test("PR-4: a segment is active only when it lies wholly after the last settled close; focusHold and openRuns apply per segment", () => {
 	const run = planFor("U T A W T T", true, { focusHold: "T1" })[0];
 	assert.deepEqual(barsOfRun(run), [
-		["T1", false],
-		["W3,T4,T5", false],
+		["T1", true],
+		["W3,T4,T5", true],
 	]);
+	assert.deepEqual(
+		run.segments.map((s) => [s.active, Boolean(s.focusHeld)]),
+		[
+			[false, true],
+			[true, false],
+		],
+	);
 	const open = planFor("U T A W T T", true, {
 		openRuns: new Set(["seg:A2"]),
 	})[0];
 	assert.deepEqual(barsOfRun(open), [
 		["T1", true],
-		["W3,T4,T5", false],
+		["W3,T4,T5", true],
 	]);
+	assert.deepEqual(
+		open.segments.map((s) => [s.active, Boolean(s.focusHeld)]),
+		[
+			[false, false],
+			[true, false],
+		],
+	);
 });
 
 test("PR-4: a pre-answer span is keyed by the visible row that ends it, so no later span can inherit its key", () => {
@@ -1617,7 +1708,7 @@ test("PR-4: a pre-answer span is keyed by the visible row that ends it, so no la
 
 /* ------ what SETTLES a cycle: markers, and a `stop` row followed by more work ------ */
 
-test("PR-4: a turn closed by a terminal or completion marker stays condensed when a wake or peer message re-opens it", () => {
+test("PR-4: a turn closed by a terminal or completion marker stays condensed and settled when a wake or peer message re-opens it", () => {
 	/*
 	 * The operator's report in the shape of an interrupted, failed or receipt-closed
 	 * turn: there is NO assistant close, so reading only closes left the whole run
@@ -1641,38 +1732,51 @@ test("PR-4: a turn closed by a terminal or completion marker stays condensed whe
 			`${spec}: the settled span is the same span`,
 		);
 		assert.equal(first.collapsed, true, `${spec}: and it stays condensed`);
-		assert.ok(
-			run.segments.slice(1).every((s) => s.collapsed === false),
-			`${spec}: only the in-flight cycle draws in place`,
-		);
+		assert.equal(first.active, false, `${spec}: and stays settled`);
+		if (spec === "U T T K W") {
+			// Lone receipt after a non-answer completion marker (0 tools, 1 receipt)
+			// stays uncondensed inline per the lone opening receipt safety rule.
+			assert.ok(
+				run.segments.slice(1).every((s) => s.collapsed === false),
+				`${spec}: lone receipt with 0 tools stays visible inline`,
+			);
+		} else {
+			assert.ok(
+				run.segments
+					.slice(1)
+					.every((s) => s.collapsed === true && s.active === true),
+				`${spec}: only the in-flight cycle is marked active`,
+			);
+		}
 	}
 });
 
-test("PR-4: a `stop` row followed by more work with no new trigger (the todo guardrail's re-entry) does not flip the span above it", () => {
+test("PR-4: a `stop` row followed by more work with no new trigger (the todo guardrail's re-entry) keeps the span above settled", () => {
 	/*
 	 * `U T T A T`: cyclesOf reads A as narration (a step follows it), so the close
-	 * list alone said nothing had settled and the live plan drew [T1,T2] in place
-	 * while the idle plan (`U T T A`) and the idle plan after (`U T T A T`)
-	 * condensed it. The pane IS live across that gap (the harness is working), so
-	 * the declared `stop` is what says the first span is finished.
+	 * list alone said nothing had settled; the declared `stop` says the first span
+	 * is settled (`active: false`) while the follow-up cycle condenses as `active: true`.
 	 */
 	for (const spec of ["U T T A T", "U T T A T T", "U T T A S"]) {
 		const run = planFor(spec, true)[0];
 		const first = run.segments[0];
 		assert.deepEqual(first.segmentIds, ["T1", "T2"], `${spec}: same span`);
 		assert.equal(first.collapsed, true, `${spec}: stays condensed`);
+		assert.equal(first.active, false, `${spec}: stays settled`);
 		assert.ok(
-			run.segments.slice(1).every((s) => s.collapsed === false),
-			`${spec}: only what follows the stop draws in place`,
+			run.segments
+				.slice(1)
+				.every((s) => s.collapsed === true && s.active === true),
+			`${spec}: only what follows the stop is active`,
 		);
 	}
 	// An undeclared row is NOT a settle (unknown is absent): a mid-cycle narration
-	// followed by a step is still work in flight.
+	// followed by a step stays inside one active condensed segment.
 	const undeclared = planFor("U T N T", true)[0];
-	assert.equal(
-		undeclared.collapses,
-		false,
-		"undeclared narration settles nothing",
+	assert.equal(undeclared.collapses, true);
+	assert.ok(
+		undeclared.segments.every((s) => s.active === true),
+		"undeclared narration settles nothing (remains active)",
 	);
 });
 

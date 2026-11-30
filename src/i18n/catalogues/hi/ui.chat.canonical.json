@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "अमान्य आर्ग्युमेंट",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "डुप्लिकेट id",
 	"ui.chat.canonical.image_gen.error_class.denied": "अस्वीकृत",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "गेट विफल"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "गेट विफल",
+	"ui.chat.canonical.tool_group.thinking": "सोच रहा है",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, =1 {एक कॉल लिखी जा रही है} one {{count, number, ::group-off} कॉल लिखी जा रही है} other {{count, number, ::group-off} कॉल लिखी जा रही हैं}}",
+	"ui.chat.canonical.tool_group.queued": "चलने का इंतज़ार है",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} चरण} other {{count, number, ::group-off} चरण}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ चरण} other {{count, number, ::group-off}+ चरण}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} और",
+	"ui.chat.canonical.tool_group.message_from": "{name} की ओर से संदेश"
 }

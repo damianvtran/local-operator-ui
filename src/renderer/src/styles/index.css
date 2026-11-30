@@ -111,6 +111,93 @@
 	}
 }
 
+/* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
+ * Two grid-stacked layers share one persistent element so active->settled
+ * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
+ * settled rows drop `data-run` so zero animations remain active at rest.
+ *
+ * Sweep math (240% highlight layer with bright peak at 50%):
+ *   x_peak(P) = W * (1.2 - 1.4 * P/100)
+ *   P = 120% -> -0.48W (just off the left edge)
+ *   P =  50% -> +0.50W (dead center)
+ *   P = -20% -> +1.48W (just past the right edge)
+ * Sweeps smoothly left-to-right; base ink is `var(--color-ink-muted)` (>=5.5:1)
+ * and peak is `var(--color-ink)` (>=8.0:1) across all 59 themes + contrast
+ * presets + Window Glass. Generated pseudo-element text (`attr(data-shimmer-text)`)
+ * avoids duplicating DOM text nodes for selection, Cmd+F, and assistive tech. */
+@keyframes lo-intent-shimmer-sweep {
+	from {
+		background-position: 120% 0, 0 0;
+	}
+	to {
+		background-position: -20% 0, 0 0;
+	}
+}
+.lo-intent-shimmer {
+	display: inline-grid;
+	min-width: 0;
+	max-width: 100%;
+}
+.lo-intent-shimmer-base,
+.lo-intent-shimmer-wave {
+	grid-area: 1 / 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	transition: opacity 200ms var(--ease-out-quart), color 200ms
+		var(--ease-out-quart);
+}
+.lo-intent-shimmer-base {
+	opacity: 1;
+}
+.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
+	opacity: 0;
+}
+.lo-intent-shimmer-wave {
+	opacity: 0;
+	pointer-events: none;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	background-image: linear-gradient(
+			90deg,
+			transparent 32%,
+			var(--color-ink) 50%,
+			transparent 68%
+		), linear-gradient(var(--color-ink-muted), var(--color-ink-muted));
+	background-size: 240% 100%, 100% 100%;
+	background-repeat: no-repeat;
+	background-position: 120% 0, 0 0;
+}
+.lo-intent-shimmer-wave::before {
+	content: attr(data-shimmer-text);
+}
+.lo-intent-shimmer-wave:not([data-run="true"]) {
+	display: none;
+}
+.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-wave {
+	opacity: 1;
+}
+.lo-intent-shimmer-wave[data-run="true"] {
+	animation: lo-intent-shimmer-sweep 1.8s linear infinite;
+	animation-delay: var(--lo-shimmer-phase, 0ms);
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-run="true"] {
+	animation-direction: reverse;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+	.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
+		opacity: 1;
+	}
+	.lo-intent-shimmer-wave,
+	.lo-intent-shimmer-wave[data-run="true"] {
+		display: none;
+		animation: none;
+	}
+}
+
 /* The composer's refused-send cue (design round 1, D5, onboarding friction
  * 2026-11). A refused Send re-keys the block line's fix control
  * (`send-recovery-action.tsx`, `cue`), which replays this ONE-SHOT accent ring:
