@@ -1173,23 +1173,19 @@ test("a tool row opens its own menu and copies its fenced result", async () => {
 	await rig.unmount();
 });
 
-test("a fold header opens a menu with its summary line", async () => {
+test("a turn-summary bar opens a menu with its summary line", async () => {
 	const rig = await mountTranscript(MULTI_TURN);
 	const dom = rig.dom;
 	const bar = dom.window.document.querySelector(
-		'[data-turn-summary] button[aria-expanded="false"]',
+		"[data-turn-summary] button[aria-expanded]",
 	);
 	assert.ok(bar, "the turn opens as a bar");
-	await rig.click(bar);
-	const fold = dom.window.document.querySelector("[data-fold-ids]");
-	assert.ok(fold, "the three ledger calls folded into one header");
-	const summary = fold.querySelector("[data-fold-summary]");
-	const menu = await rig.openMenu(summary ?? fold);
+	const menu = await rig.openMenu(bar);
 	await rig.click(rig.menuItem(menu, "Copy text"));
-	assert.deepEqual(
-		rig.written,
-		[(summary?.textContent ?? "").trim()],
-		"the copied text is the header's own summary line",
+	assert.equal(rig.written.length, 1, "copied one summary line");
+	assert.ok(
+		rig.written[0].includes((bar.textContent ?? "").trim()),
+		"the copied text carries the bar's own summary line",
 	);
 	await rig.unmount();
 });
@@ -1443,14 +1439,9 @@ test("a selection outside a quotable turn still gets the shared Copy/Speak strip
 	const rig = await mountTranscript(MULTI_TURN);
 	const dom = rig.dom;
 	const bar = dom.window.document.querySelector(
-		'[data-turn-summary] button[aria-expanded="false"]',
+		"[data-turn-summary] button[aria-expanded]",
 	);
 	assert.ok(bar, "the turn opens as a bar");
-	await rig.click(bar);
-	const fold = dom.window.document.querySelector("[data-fold-ids]");
-	assert.ok(fold, "the ledger fold is on screen");
-	const summary = fold.querySelector("[data-fold-summary]");
-	assert.ok(summary, "the fold header is the line to select");
 	const findText = (node) => {
 		if (node.nodeType === 3 && node.textContent.trim().length > 0) return node;
 		for (const child of node.childNodes) {
@@ -1459,8 +1450,8 @@ test("a selection outside a quotable turn still gets the shared Copy/Speak strip
 		}
 		return null;
 	};
-	const textNode = findText(summary);
-	assert.ok(textNode, "the fold header has a text node to select");
+	const textNode = findText(bar);
+	assert.ok(textNode, "the bar header has a text node to select");
 	const range = dom.window.document.createRange();
 	range.selectNodeContents(textNode);
 	const selection = dom.window.getSelection();
@@ -1475,7 +1466,7 @@ test("a selection outside a quotable turn still gets the shared Copy/Speak strip
 	assert.equal(
 		dom.window.document.querySelector("[data-lo-quote-toolkit]") === null,
 		true,
-		"no quote strip owns a ledger header",
+		"no quote strip owns a tool-group header",
 	);
 	const shared = dom.window.document.querySelector(
 		"[data-lo-selection-toolbar]",
@@ -1636,13 +1627,8 @@ test("a non-quotable selection also publishes the column marker", async () => {
 	const rig = await mountTranscript(MULTI_TURN);
 	const dom = rig.dom;
 	const doc = dom.window.document;
-	const bar = doc.querySelector(
-		'[data-turn-summary] button[aria-expanded="false"]',
-	);
+	const bar = doc.querySelector("[data-turn-summary] button[aria-expanded]");
 	assert.ok(bar, "the turn opens as a bar");
-	await rig.click(bar);
-	const summary = doc.querySelector("[data-fold-ids] [data-fold-summary]");
-	assert.ok(summary, "the fold header is the line to select");
 	const findText = (node) => {
 		if (node.nodeType === 3 && node.textContent.trim().length > 0) return node;
 		for (const child of node.childNodes) {
@@ -1651,7 +1637,7 @@ test("a non-quotable selection also publishes the column marker", async () => {
 		}
 		return null;
 	};
-	const textNode = findText(summary);
+	const textNode = findText(bar);
 	const range = doc.createRange();
 	range.selectNodeContents(textNode);
 	const selection = dom.window.getSelection();

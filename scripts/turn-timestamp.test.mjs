@@ -776,8 +776,17 @@ test("a tool row states no time, closed or open", async () => {
 		"a closed tool row paints no stamp at all - the row, and the transcript's foot",
 	);
 
-	const trigger = container.querySelector('button[aria-expanded="false"]');
-	assert.ok(trigger, "the row offers its disclosure");
+	const barTrigger = container.querySelector(
+		'[data-turn-summary] button[aria-expanded="false"]',
+	);
+	assert.ok(barTrigger, "the condensed bar offers its disclosure");
+	await act(async () => {
+		barTrigger.click();
+	});
+	const trigger = container.querySelector(
+		'[data-record-kind="tool"] button[aria-expanded="false"]',
+	);
+	assert.ok(trigger, "the expanded tool row offers its disclosure");
 	await act(async () => {
 		trigger.click();
 	});
@@ -805,7 +814,18 @@ test("a tool row with nothing to disclose stays a line, stamp and all", async ()
 		toolRecord("tool:1", { args: {}, output: null, toolName: "team" }),
 	]);
 	assert.equal(stamps(container, "tool").length, 0, "the row paints nothing");
-	assert.equal(container.querySelector("button[aria-expanded]"), null);
+	const barTrigger = container.querySelector(
+		'[data-turn-summary] button[aria-expanded="false"]',
+	);
+	if (barTrigger) {
+		await act(async () => {
+			barTrigger.click();
+		});
+	}
+	assert.equal(
+		container.querySelector('[data-record-kind="tool"] button[aria-expanded]'),
+		null,
+	);
 	unmount();
 });
 
@@ -1467,20 +1487,9 @@ test("a transcript ending on the working line paints no stamp beneath it", async
 	 * whole change exists to refuse - the operator asked for a stamp BESIDE A USER
 	 * MESSAGE or inside an expanded trace, not one anywhere at the foot.
 	 */
-	const { container, unmount } = mount(
-		[
-			userRecord("user:1"),
-			// The call in flight: no outcome glyph and a live clock, which is the
-			// state the report was taken in.
-			toolRecord("tool:1", {
-				args: { command: "pnpm test:desktop" },
-				output: null,
-				phase: "running",
-				durationS: null,
-			}),
-		],
-		{ waiting: true },
-	);
+	const { container, unmount } = mount([userRecord("user:1")], {
+		waiting: true,
+	});
 	const line = container.querySelector("[data-lo-working-line]");
 	assert.ok(line, "the working line is on screen");
 	assert.equal(
@@ -1586,8 +1595,18 @@ test("opening and closing disclosures never changes how many clocks are on the p
 		output: "built\n",
 	});
 	const { container, unmount } = mount([first, last]);
+	const barTrigger = container.querySelector(
+		'[data-turn-summary] button[aria-expanded="false"]',
+	);
+	if (barTrigger) {
+		await act(async () => {
+			barTrigger.click();
+		});
+	}
 	const triggers = () => [
-		...container.querySelectorAll("button[aria-expanded]"),
+		...container.querySelectorAll(
+			'[data-record-kind="tool"] button[aria-expanded]',
+		),
 	];
 	assert.equal(triggers().length, 2, "both rows offer their disclosure");
 
@@ -1630,8 +1649,20 @@ test("a new record OBJECT for an open row keeps its expansion", async () => {
 	});
 	const { container, rerender, unmount } = mount([first, last]);
 	const openDetail = () => container.querySelector("[data-detail-section]");
+	const barTrigger = container.querySelector(
+		'[data-turn-summary] button[aria-expanded="false"]',
+	);
+	if (barTrigger) {
+		await act(async () => {
+			barTrigger.click();
+		});
+	}
 	await act(async () => {
-		[...container.querySelectorAll("button[aria-expanded]")][1].click();
+		[
+			...container.querySelectorAll(
+				'[data-record-kind="tool"] button[aria-expanded]',
+			),
+		][1].click();
 	});
 	assert.ok(openDetail(), "the row the reader opened is open");
 

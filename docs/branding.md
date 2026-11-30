@@ -1308,7 +1308,17 @@ longer than 240ms, and only something entering the screen earns that.
   layout property, and under reduced motion the app's existing `0.01ms` cap
   applies to it like everything else: the contract is that the element is
   **visible** with the animation never running, which the cap honours because the
-  keyframes carry no `opacity: 0` start.
+  keyframes carry no `opacity: 0` start. For condensed tool groups, the active
+  bar owns liveness via `<IntentShimmer>` (`lo-intent-shimmer-sweep`, 1.8s
+  linear left-to-right `background-position` sweep using `var(--color-ink-muted)`
+  base and `var(--color-ink)` peak, anchored to the monotonic clock so phase
+  stays unbroken across updates, 150ms dwell on rapid intent swaps, 400ms grace
+  on inter-tool thinking gaps, and 200ms cross-fade to dimmed `text-ink-dim` on
+  settle with zero active animations once settled). Under reduced motion or
+  forced colors, the sweep layer is hidden and the accessible base text renders
+  statically at full opacity. `<WorkingLine>` yields inside its reserved
+  `min-h-[1lh]` slot whenever an active collapsed bar owns liveness so only one
+  pulsing/shimmering element paints on screen.
 - Transition `color`, `background-color`, `border-color`, `opacity`, and
   `transform` only for entrances.
 - **Nothing lifts, scales, or translates on hover.** Hover is a colour step.
@@ -1790,40 +1800,31 @@ equally important**, and the interface must not present them as though they are.
 
 - A completed action is **one line**. Not a card, not a bordered panel, not a
   header with an icon tile.
-- **Above one line per action there is an aggregation tier.** A run of three or
-  more consecutive actions folds into one summary line in the user's terms —
-  the counts by class, or by kind when no sentence can phrase them (`Explored 4
-  files, 1 search`, `3 shell · 1 python`). It is **condensed by default**: it
-  opens on the reader's own press and on nothing else, so a collapsed run still
-  answers "what is it doing right now?" by naming the call in flight (`Running
-  pnpm vitest run`) beside its counts and its wall-clock span. It condenses
-  the same way — the reader's press is the only close; no state update closes
-  a fold — and ordinary human work does not condense while a call in it is still running, nor
-  while the turn waits on the reader's own gate (an approval or question parks
-  the turn; a parked turn is unsettled, so nothing condenses). A finished turn
-  also carries one turn-foot line (`Worked for 1m 12s · 8 actions`) — EXCEPT a
-  turn that has condensed to ONE summary bar: there the foot stands down and the
-  bar IS the line (its own stamp replaces the foot's, so the answer keeps one
-  stamp for the turn).
-  A turn's hidden rows condense as SEGMENTS: one bar per contiguous hidden span,
-  in place, around the rows that stay on screen (a compaction, a stop or incident
-  marker, the turn's answer). When a pinned row splits the work into several
-  bars, no single bar states the turn, so the foot keeps the totals and the
-  stamp and the bars state their parts. **Bars and foot state ONE quantity**:
-  the seconds the calls themselves reported, summed (`Took` on a bar, `Worked
-  for` on the foot), so a ladder's bars add up to the foot's figure the way
-  their action counts do; a span with no reported work states no duration. A bar
-  that is not the ordinary work-under-the-answer one is named by what it holds,
-  in the app's own nouns and one word per concept — `Wake`, `Peer message`,
-  `Job result`, or `Steered` when the reader's own message is inside — and
-  carries a `success` check when that section ran to a real end (never on a bar
-  a stop marker cut off, never on the ordinary bar the answer already vouches
-  for). The agent-output tier therefore reads as two levels — the turn's bars,
-  then the runs' folds inside them once opened. The fold is a
-  VIEW: it hides rows and never reorders them, so the placement rule a few lines
-  down and its `applyLiveSeed`/`withTimeOrder` guard are untouched. Without this
-  tier a 40-step turn is 40 lines, which is the "every internal step at equal
-  weight" failure of § 0.
+- **Above one line per action there is one unified condensed tool-group bar
+  (`TurnSummary`).** Rather than competing `<TraceFold>` and `<TurnSummary>`
+  tiers, every contiguous work span condenses immediately from row #1 into a
+  single quiet, borderless `text-body-sm` line with an inline trailing chevron
+  (`ChevronRight` ⇄ `ChevronDown` right beside the intent phrase, never pinned
+  to the far edge) and no bottom hairline rule or leading icon. While active,
+  the bar displays the current tool's intent (or a single concise running /
+  composing / waiting phrase, transitioning to `Thinking` after a 400ms grace
+  during inter-tool pauses) with the left-to-right `<IntentShimmer>` sweep.
+  Once settled, it cross-fades cleanly to dimmed `text-ink-dim` showing the
+  intent summary (1 intent alone, 2 short intents joined by `·`, or the
+  culminating intent for 3+, with the full chronological list, step count, and
+  duration in the hover tooltip; legacy history without intents shows
+  `Worked for <duration>`, a 1–2 class sentence, or `Worked · <N> steps` —
+  never a multi-bucket tool-count laundry list, and never a `· N failed`
+  tally). Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed
+  body (`border-l border-hairline pl-3`) with zero nested folds. Streaming
+  assistant prose always pins visibly outside collapsed bars, and a lone
+  opening receipt with zero tool calls and no preceding settled answer stays
+  uncondensed inline so its content remains readable. A finished turn still
+  retains one turn-foot line (`Worked for 1m 12s · 8 actions`) when multiple
+  bars split the turn around pinned rows; when one sole pre-answer bar covers
+  the turn, its right-aligned `TurnTimestamp` carries the turn's single stamp
+  and the foot stands down. The bar is a VIEW: it hides rows in place and never
+  reorders them, keeping `applyLiveSeed`/`withTimeOrder` intact.
 - **The answer's own mark is an opt-in setting, default off (#665; revised after
   #708).** The turn's elected answer (`closesTurn`: the last response cycle's
   close, never a post-dispose status reply) can hang a vertical rule in the

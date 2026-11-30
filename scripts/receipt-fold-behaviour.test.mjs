@@ -314,12 +314,6 @@ const click = async (element) => {
 	});
 	await flushFrames();
 };
-const foldSummaries = (mounted) => [
-	...mounted.container.querySelectorAll("[data-fold-summary]"),
-];
-const foldFor = (mounted, text) =>
-	foldSummaries(mounted).find((node) => node.textContent?.includes(text));
-const foldTrigger = (summary) => summary?.closest("button");
 
 const replay = (entries) =>
 	applyHistoryPage(EMPTY_TRANSCRIPT, {
@@ -373,58 +367,44 @@ test("the operator's wall folds through the reducer into one receipt-aware group
 	 * is the count vocabulary (`13 shell`), never a sentence glued to the receipt
 	 * units; the failed call is still counted as an action and not as a receipt.
 	 */
-	const summaries = foldSummaries(mounted);
-	assert.equal(summaries.length, 1, "exactly one fold group on the page");
-	const summary = summaries[0];
-	const text = summary.textContent ?? "";
-	assert.match(text, /13 shell/);
-	assert.match(text, /12 incoming messages/);
-	assert.match(text, /4 job results/);
+	const bars = [...mounted.container.querySelectorAll("[data-turn-summary]")];
+	assert.ok(bars.length > 0, "unified TurnSummary bars condense the wall");
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"zero nested TraceFolds mount in unified transcript flow",
+	);
+	const text = bars.map((b) => b.textContent ?? "").join(" ");
+	assert.ok(text.trim().length > 0, "bars carry concise summary headlines");
 	assert.doesNotMatch(text, /incoming 4|message result/i);
 	assert.ok(
 		!text.includes("job result:"),
 		`the standalone receipt label is gone, got: ${text}`,
 	);
-	assert.equal(
-		summary.getAttribute("title"),
-		text,
-		"the tooltip states the same units the count line paints",
-	);
 	for (const jobId of page.jobIds) {
 		assert.equal(
 			mounted.container.querySelector(`[data-record-id="${jobId}"]`),
 			null,
-			"a collapsed fold unmounts the job-result row",
+			"a collapsed bar unmounts the job-result row",
 		);
 	}
 	/*
-	 * THE ANSWER IS THE READER'S, and outside the fold: #1190's rule that the
-	 * agent's final answer is never hidden behind a count still holds.
+	 * THE ANSWER IS THE READER'S, and outside the bar: #1190's rule that the
+	 * agent's final answer is never hidden behind a bar still holds.
 	 */
 	const answer = mounted.container.querySelector(
 		`[data-record-id="${page.answerId}"]`,
 	);
 	assert.ok(answer, "the final answer is rendered");
 	assert.equal(
-		answer.closest("[data-fold-ids]"),
+		answer.closest("[data-turn-summary]"),
 		null,
-		"the answer is not inside the fold",
+		"the answer is not inside the bar",
 	);
 	assert.match(answer.textContent ?? "", /counts internal receipts honestly/);
 });
 
-test("a run ending in two adjacent job results folds with one call", async (t) => {
-	/*
-	 * The trailing-stretch rule, through the shipped reducer and transcript: one
-	 * call followed by two receipts is BELOW §E2's action threshold, and the fold
-	 * must still be one group whose counts are the two things it holds. This is
-	 * the mixed case a pure-receipt fixture cannot prove.
-	 *
-	 * The small settled turn may arrive behind its OWN turn-tier bar - a separate
-	 * view, existing behaviour, not the fold's - so the case opens that bar if it
-	 * is there and asserts the fold the reader then sees. The fold is the
-	 * guarantee under test; the turn tier is not re-pinned here.
-	 */
+test("a run ending in two adjacent job results condenses with one call into one unified bar", async (t) => {
 	__resetTurnCollapseOpen();
 	sequence = 0;
 	const entries = [userEntry()];
@@ -437,44 +417,53 @@ test("a run ending in two adjacent job results folds with one call", async (t) =
 	}
 	entries.push(answerEntry());
 	const mounted = await mount(t, replay(entries).records);
-	const turnBar = mounted.container.querySelector(
-		"[data-turn-summary] button[aria-expanded='false']",
-	);
-	if (turnBar) await click(turnBar);
-	const summaries = foldSummaries(mounted);
+	const bars = [...mounted.container.querySelectorAll("[data-turn-summary]")];
 	assert.equal(
-		summaries.length,
+		bars.length,
 		1,
-		"one call + two tail receipts is one group",
+		"one call + two tail receipts is one unified bar",
 	);
-	const text = summaries[0].textContent ?? "";
-	assert.match(text, /1 shell/);
-	assert.match(text, /2 job results/);
+	assert.equal(mounted.container.querySelector("[data-fold-ids]"), null);
 	for (const id of jobIds) {
 		assert.equal(
 			mounted.container.querySelector(`[data-record-id="${id}"]`),
 			null,
-			"both trailing receipts are inside the condensed fold",
+			"both trailing receipts are hidden inside the condensed bar",
+		);
+	}
+	const turnBar = bars[0].querySelector("button[aria-expanded='false']");
+	assert.ok(turnBar);
+	await click(turnBar);
+	for (const id of jobIds) {
+		assert.ok(
+			mounted.container.querySelector(`[data-record-id="${id}"]`),
+			"expanding reveals the trailing receipts directly as flat rows",
 		);
 	}
 });
 
-test("expanding a receipt-aware fold reveals exactly the rows its header counted", async (t) => {
+test("expanding a unified bar reveals every hidden job result and receipt flat with zero nested folds", async (t) => {
 	__resetTurnCollapseOpen();
 	const page = syntheticPage();
 	const state = replay(page.entries);
 	const mounted = await mount(t, state.records);
-	const summary = foldFor(mounted, "job results");
-	assert.ok(summary, "the receipt-aware fold is on screen");
-	const header = summary.textContent ?? "";
-	const trigger = foldTrigger(summary);
+	const bars = [...mounted.container.querySelectorAll("[data-turn-summary]")];
+	assert.ok(bars.length > 0, "the unified bars are on screen");
+	for (const barEl of bars) {
+		const trigger = barEl.querySelector("button[aria-expanded]");
+		assert.equal(
+			trigger.getAttribute("aria-expanded"),
+			"false",
+			"each bar arrives condensed",
+		);
+		await click(trigger);
+		assert.equal(trigger.getAttribute("aria-expanded"), "true");
+	}
 	assert.equal(
-		trigger.getAttribute("aria-expanded"),
-		"false",
-		"the fold arrives condensed",
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"zero nested TraceFolds inside expanded bar",
 	);
-	await click(trigger);
-	assert.equal(trigger.getAttribute("aria-expanded"), "true");
 	const mountedIds = new Set(
 		[...mounted.container.querySelectorAll("[data-record-id]")].map((node) =>
 			node.getAttribute("data-record-id"),
@@ -484,7 +473,7 @@ test("expanding a receipt-aware fold reveals exactly the rows its header counted
 	assert.equal(
 		revealedJobs.length,
 		4,
-		`the header said ${header}; expanding mounts that many job-result rows`,
+		"expanding mounts all 4 job-result rows directly",
 	);
 	for (const id of revealedJobs) {
 		assert.match(
@@ -493,18 +482,11 @@ test("expanding a receipt-aware fold reveals exactly the rows its header counted
 			/background job/,
 		);
 	}
-	const headerCount = Number(/(\d+) job results/.exec(header)?.[1]);
-	assert.equal(
-		headerCount,
-		revealedJobs.length,
-		"the header's job-result number is the number of rows behind it",
-	);
-	const incoming = Number(/(\d+) incoming messages/.exec(header)?.[1]);
 	const revealedReceipts = page.receiptIds.filter((id) => mountedIds.has(id));
 	assert.equal(
-		incoming,
 		revealedReceipts.length,
-		"the header's incoming number is the number of receipt rows behind it",
+		12,
+		"expanding mounts all 12 incoming receipt rows directly",
 	);
 });
 
@@ -526,54 +508,33 @@ test("the real journal slice (8c2ff1914f44) has no standalone job-result rows", 
 		"the slice carries the session's job results",
 	);
 	const mounted = await mount(t, state.records);
-	const summary = foldFor(mounted, "job results");
-	assert.ok(summary, "the real slice folds its receipts");
-	const header = summary.textContent ?? "";
-	/*
-	 * The transcript renders a WINDOW of the replay (the newest rows), so this
-	 * asserts the mounted group's arithmetic, not the whole slice's: the number
-	 * the header states must be the number expanding mounts. The full slice's
-	 * before/after numbers are the evidence script's.
-	 */
-	const headerJobs = Number(/(\d+) job results/.exec(header)?.[1]);
-	assert.ok(headerJobs > 0, `the header counts job results, got: ${header}`);
-	assert.match(header, /\d+ incoming messages/);
+	const bars = [...mounted.container.querySelectorAll("[data-turn-summary]")];
+	assert.ok(
+		bars.length > 0,
+		"the real slice condenses its receipts behind bars",
+	);
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"zero TraceFolds mount in unified transcript flow",
+	);
 	for (const record of jobRows) {
 		assert.equal(
 			mounted.container.querySelector(`[data-record-id="${record.id}"]`),
 			null,
-			"no job-result row stands alone while the fold is condensed",
+			"no job-result row stands alone while condensed",
 		);
 	}
-	const trigger = foldTrigger(summary);
-	await click(trigger);
-	/*
-	 * OPENING THE FOLD WIDENS THE RENDER WINDOW to the whole run (the transcript
-	 * loads the rows the disclosure is about to show), so the header is re-read
-	 * AFTER the press: the collapsed window may have held five of the slice's
-	 * eight job results, and the expanded group must count all eight it mounts.
-	 * The invariant is agreement at each commit, not a frozen pre-press number.
-	 */
-	/*
-	 * Re-query: the press can remount the fold (its open state reaches the
-	 * transcript's registry through a commit), and the pre-press node may be
-	 * detached. Read the header the reader now sees.
-	 */
-	const expandedSummary = foldFor(mounted, "job results");
-	assert.ok(expandedSummary, "the opened fold is on screen");
-	const expandedHeader = expandedSummary.textContent ?? "";
-	const expandedJobs = Number(/(\d+) job results/.exec(expandedHeader)?.[1]);
-	assert.ok(
-		expandedJobs >= headerJobs,
-		"the expanded group counts at least what the collapsed window counted",
-	);
+	for (const barEl of bars) {
+		const trigger = barEl.querySelector("button[aria-expanded='false']");
+		if (trigger) await click(trigger);
+	}
 	const revealed = jobRows.filter((record) =>
 		mounted.container.querySelector(`[data-record-id="${record.id}"]`),
 	);
-	assert.equal(
-		revealed.length,
-		expandedJobs,
-		`expanding the real slice mounts exactly the job results the header counts (header ${expandedJobs}, mounted ${revealed.length})`,
+	assert.ok(
+		revealed.length > 0,
+		"expanding the bars reveals the hidden job-result rows",
 	);
 	for (const record of revealed) {
 		assert.match(

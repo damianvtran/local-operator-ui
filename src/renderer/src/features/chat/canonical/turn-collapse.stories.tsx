@@ -84,6 +84,7 @@ type CallSpec = {
 	name: string;
 	command: string;
 	durationS: number;
+	intent?: string;
 	failed?: boolean;
 	/** Left in flight: the start's frame and nothing after it. */
 	holding?: boolean;
@@ -119,6 +120,7 @@ const runCalls = (
 				type: "tool_execution_start",
 				tool_call_id: call.id,
 				tool_name: call.name,
+				intent: call.intent,
 				args: { command: call.command },
 			},
 			at,
@@ -2132,4 +2134,231 @@ export const CondensedSpanLoadMore: Story = {
 			</div>
 		</SpanExpansionFrame>
 	),
+};
+
+/**
+ * Unified single-tier tool-group visual matrix matching the operator's quiet
+ * inline reference: active left-to-right shimmer, settled intent & duration
+ * fallbacks, peer receipt line, narrow 320px truncation, and flat 10-tool
+ * expansion with zero nested folds.
+ */
+const UnifiedToolGroupShowcaseFrame = () => {
+	const [openFlat, setOpenFlat] = useState(true);
+	const [liveStep, setLiveStep] = useState<
+		"active-1" | "active-2" | "thinking" | "settled"
+	>("active-1");
+	const liveActive = liveStep !== "settled";
+	const liveIntents =
+		liveStep === "active-1"
+			? ["Inspecting transcript collapse model"]
+			: [
+					"Inspecting transcript collapse model",
+					"Running targeted regression tests",
+				];
+	const liveActiveTool =
+		liveStep === "active-1"
+			? {
+					toolName: "read",
+					intent: "Inspecting transcript collapse model",
+					summary: "turn-collapse-model.ts",
+					phase: "running" as const,
+					op: "",
+				}
+			: liveStep === "active-2"
+				? {
+						toolName: "bash",
+						intent: "Running targeted regression tests",
+						summary: "pnpm test:desktop",
+						phase: "running" as const,
+						op: "",
+					}
+				: null;
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="text-ink-dim text-meta">
+						Interactive live lifecycle:
+					</span>
+					{(["active-1", "active-2", "thinking", "settled"] as const).map(
+						(step) => (
+							<button
+								key={step}
+								type="button"
+								aria-pressed={liveStep === step}
+								onClick={() => setLiveStep(step)}
+								className="rounded border border-control px-2.5 py-1 text-ink text-meta"
+							>
+								{step}
+							</button>
+						),
+					)}
+				</div>
+				<TurnSummary
+					recordIds={["u-live", "tool:l1", "tool:l2"]}
+					segmentIds={["tool:l1", "tool:l2"]}
+					anchorRecordId="tool:l1"
+					durationS={liveActive ? null : 14}
+					actionCount={liveStep === "active-1" ? 1 : 2}
+					title={null}
+					active={liveActive}
+					intents={liveIntents}
+					activeTool={liveActiveTool}
+					stampTs={liveActive ? null : TS + 72_000}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-3">
+				<p className="text-ink-dim text-meta">
+					Multi-checkpoint session (settled bars + peer receipt + active shimmer
+					tail):
+				</p>
+				<TurnSummary
+					recordIds={["u1", "tool:c1", "a1"]}
+					segmentIds={["tool:c1"]}
+					anchorRecordId="tool:c1"
+					durationS={120}
+					actionCount={6}
+					title={null}
+					intents={[]}
+					stampTs={TS + 120_000}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<p className="text-body text-ink">
+					Reviewing the staging run before handing off to the verification
+					scout.
+				</p>
+				<TurnSummary
+					recordIds={["u1", "peer:scout"]}
+					segmentIds={["peer:scout"]}
+					anchorRecordId="peer:scout"
+					durationS={null}
+					actionCount={0}
+					title={null}
+					label="Peer message"
+					receiptSender="Team Bridge & Platform Scout (scout)"
+					stampTs={null}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<TurnSummary
+					recordIds={["u1", "tool:c2", "a2"]}
+					segmentIds={["tool:c2"]}
+					anchorRecordId="tool:c2"
+					durationS={240}
+					actionCount={9}
+					title={null}
+					intents={[]}
+					stampTs={TS + 360_000}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<p className="text-body text-ink">
+					All checks are staged. Waiting on the final verification pass now.
+				</p>
+				<TurnSummary
+					recordIds={["u1", "tool:live-subagent"]}
+					segmentIds={["tool:live-subagent"]}
+					anchorRecordId="tool:live-subagent"
+					durationS={null}
+					actionCount={1}
+					title={null}
+					active={true}
+					intents={["Waiting for subagent"]}
+					activeTool={{
+						toolName: "task",
+						intent: "Waiting for subagent",
+						summary: "verify-build",
+						phase: "running",
+						op: "",
+					}}
+					stampTs={null}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex w-[320px] flex-col gap-2 border border-hairline p-3">
+				<p className="text-ink-dim text-meta">Narrow 320px truncation:</p>
+				<TurnSummary
+					recordIds={["u-narrow", "tool:n1"]}
+					segmentIds={["tool:n1"]}
+					anchorRecordId="tool:n1"
+					durationS={null}
+					actionCount={1}
+					title={null}
+					active={true}
+					intents={[
+						"Inspecting canonical transcript collapse plan and verifying stable animation phase",
+					]}
+					activeTool={{
+						toolName: "read",
+						intent:
+							"Inspecting canonical transcript collapse plan and verifying stable animation phase",
+						summary: "turn-collapse-model.ts",
+						phase: "running",
+						op: "",
+					}}
+					stampTs={null}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Expanded flat 10-tool list (quiet left rail, zero nested folds):
+				</p>
+				<TurnSummary
+					recordIds={[
+						"u-flat",
+						...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => `tool:f${step}`),
+					]}
+					segmentIds={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
+						(step) => `tool:f${step}`,
+					)}
+					anchorRecordId="tool:f1"
+					durationS={18}
+					actionCount={10}
+					title={null}
+					intents={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
+						(step) => `Checking verification step ${step}`,
+					)}
+					stampTs={TS + 90_000}
+					open={openFlat}
+					onOpenChange={setOpenFlat}
+				>
+					{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => (
+						<div
+							key={step}
+							data-record-id={`tool:f${step}`}
+							className="py-0.5 text-ink-muted text-mono-sm"
+						>
+							Read src/features/chat/canonical/step-{step}.ts
+						</div>
+					))}
+				</TurnSummary>
+			</section>
+		</div>
+	);
+};
+
+export const UnifiedToolGroupShowcase: Story = {
+	render: () => <UnifiedToolGroupShowcaseFrame />,
 };
