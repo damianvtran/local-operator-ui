@@ -68,10 +68,7 @@
  * `t()` instance `@shared/i18n` re-exports.
  */
 import { t } from "../../../../../i18n/messages";
-import {
-	DEFAULT_TRANSCRIPT_DISPLAY_MODE,
-	type TranscriptDisplayMode,
-} from "../transcript-display-mode";
+import type { TranscriptDisplayMode } from "../transcript-display-mode";
 import {
 	type TranscriptRecord,
 	isInterruptedFault,
@@ -778,104 +775,25 @@ export function partitionRun(
 			visible.add(last.closeIndex);
 		}
 	}
-	const responseCycleRows = new Set<number>();
 	/*
-	 * V5 IS SCOPED TO A RESPONSE CYCLE (review round 3, finding 2). A handover in a
-	 * cycle that is ANSWERING something (the request, a job, a hub relay, a monitor
-	 * prompt) is the operator's bar case. A COMMENTARY cycle's close is a different
-	 * fact - post-terminal chatter - and pinning it made a narration-only tail
-	 * unfold (measured: `turn-collapse-model.test.mjs`'s post-terminal wake shape).
-	 * V2 still keeps the run's LAST close, so a commentary close that ends the run
-	 * stays on screen; only one that would otherwise fold does.
-	 *
-	 * A ROW IS A MEMBER OF THE CYCLE THAT CONTAINS IT, on its index range: every
-	 * emitted response cycle contributes `start..closeIndex`, and the OPEN TAIL
-	 * (rows after the last close, plus a run with no close at all) is covered
-	 * separately below. An anchor on `closeIndex` alone is not enough - a row that
-	 * is still being written has no close yet, and F5's monotonicity invariant
-	 * caught it (`U F T T F T A`: the row left the set when a step demoted it from
-	 * close to narration, before the cycle that owns it had a close).
+	 * Pin every user row and every paintable assistant row (`options.paints` —
+	 * both streaming and settled, whether `callsTools` is true or false, in both
+	 * `by-turn` and `by-response` modes). Helpful mid-turn progress narration
+	 * (e.g. "I'll start by reading the delivery guide...", "Dispatching the
+	 * coder...") stays visible inline and splits tool groups around it instead
+	 * of being swallowed inside one huge tool bar. Empty tool-call-only assistant
+	 * rows (`!options.paints(record)`, e.g. `text === ""` with no inline UI) stay
+	 * unpinned so consecutive tool calls without intervening prose still collapse
+	 * into ONE unified tool group. `electAnswer` is untouched, so only the true
+	 * closing answer carries `closesTurn` and its bottom action/timestamp bar.
 	 */
-	for (const cycle of cycles) {
-		if (cycle.class !== "response") continue;
-		for (let i = cycle.start; i <= cycle.closeIndex; i += 1) {
-			responseCycleRows.add(i);
-		}
-	}
-	/*
-	 * THE OPEN TAIL belongs to the cycle that will own it, and an unfinished cycle
-	 * has stated no close yet. `cyclesOf` only emits a cycle at a close, so two
-	 * shapes would otherwise lose their pin mid-stream: a run with no close at all
-	 * (its FIRST cycle is a response by `cyclesOf`'s head rule) and the rows after
-	 * the last response cycle's close, which are the cycle currently being written.
-	 * Both are covered here so a live handover does not vanish when the next call
-	 * arrives and reappear when its turn closes.
-	 *
-	 * THE TAIL STARTS AT 0, not 1: a head-cut run has no opening user row, so its
-	 * first row is a record whose own bar depends on this clause (round 4, C2 -
-	 * `partitionRun([F, T], { from: 0 })` lost `F0`).
-	 */
-	const last = cycles.at(-1);
-	const openTailFrom =
-		last === undefined
-			? 0
-			: last.class === "response"
-				? last.closeIndex + 1
-				: records.length;
-	for (let i = openTailFrom; i < records.length; i += 1) {
-		responseCycleRows.add(i);
-	}
 	records.forEach((record, index) => {
 		if (index < options.from) return;
 		if (record.kind === "user") visible.add(index);
-		else if (
-			/*
-			 * Pin paintable streaming assistant prose in BOTH `by-turn` and
-			 * `by-response` modes: because live tool spans now condense immediately
-			 * from row #1, any streaming answer prose that has started emitting text
-			 * must sit visibly outside condensed tool-group bars rather than being
-			 * swallowed inside the trailing span. Empty `message_start` placeholders
-			 * (`!options.paints(record)`) stay unpinned so they never split adjacent
-			 * tools before the first prose token arrives.
-			 */
-			record.kind === "assistant" &&
-			record.streaming &&
-			options.paints(record)
-		) {
-			visible.add(index);
-		} else if (
-			options.paints(record) &&
-			/*
-			 * BOTH HALVES: V4 keeps the stop-declared lead-in rows the shape test
-			 * cannot see (they carry calls), and V5 keeps every handover the phase
-			 * declaration is missing - but only inside a RESPONSE cycle (see above).
-			 * Written as an OR rather than folded into one predicate so neither
-			 * clause can lose the population the other exists for.
-			 */
-			(reportsCompletedThought(record) ||
-				(isFinalResponse(record) && responseCycleRows.has(index)))
-		) {
+		else if (record.kind === "assistant" && options.paints(record)) {
 			visible.add(index);
 		}
 	});
-
-	/*
-	 * BY-RESPONSE WIDENING (issue #756). The reader asked to see every settled
-	 * response rather than only the rows the invariant is forced to keep, so every
-	 * settled text-bearing row joins the visible set - `streaming` rows are
-	 * excluded because the in-flight cycle is drawn in place by the liveness rule
-	 * anyway, and `paints` excludes an assistant row that carries no text. This
-	 * runs AFTER the clauses above and only ever ADDS, which is what keeps
-	 * `by-turn` untouched and keeps the elected answer's marking intact: the
-	 * answer is still `electAnswer`'s, and no clause is recomputed.
-	 */
-	if ((options.mode ?? DEFAULT_TRANSCRIPT_DISPLAY_MODE) === "by-response") {
-		records.forEach((record, index) => {
-			if (index < options.from) return;
-			if (record.kind !== "assistant" || record.streaming) return;
-			if (options.paints(record)) visible.add(index);
-		});
-	}
 
 	const segments: SegmentSpan[] = [];
 	let open: number | null = null;

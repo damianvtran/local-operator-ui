@@ -91,8 +91,9 @@ export type DisclosureProps = {
 	/**
 	 * Chevron placement. `leading` (default) is the app idiom; `trailing` is
 	 * for full-width rows whose leading slot already carries an icon; `inline`
-	 * sizes the trigger to its summary text (`w-fit max-w-full`) so the chevron
-	 * sits directly to the right of the phrase rather than pinned to the far edge.
+	 * keeps the trigger full-width for a generous full-row hover/click target
+	 * while placing the chevron directly beside the summary text rather than
+	 * pinned to the far trailing edge.
 	 */
 	chevron?: "leading" | "trailing" | "inline";
 	/** Extra classes on the outer wrapper. */
@@ -247,6 +248,9 @@ export type DisclosureProps = {
 	 * relying on the pair, and if a third caller ever genuinely needs both, this is
 	 * where the guard belongs rather than a third paragraph of prose.
 	 */
+	/** Optional native `title` tooltip placed directly on the full-width trigger button. */
+	triggerTitle?: string;
+	/** Optional element pinned to the trailing edge outside the button. */
 	trailing?: ReactNode;
 	/**
 	 * Reports every requested open state, for copy that has to state its VERB and
@@ -332,6 +336,7 @@ export const Disclosure = ({
 	rowClassName,
 	disabled = false,
 	triggerLabel,
+	triggerTitle,
 	triggerTooltip,
 	tooltipClassName,
 	trailing,
@@ -626,13 +631,14 @@ export const Disclosure = ({
 				// target. Animated bodies likewise expose the relationship only open.
 				aria-controls={isOpen && children != null ? contentId : undefined}
 				aria-label={triggerLabel}
+				title={triggerTitle}
 				ref={buttonRef}
 				onMouseDown={onMouseDown}
 				onClick={onClick}
 				onKeyDown={onKeyDown}
 				className={cn(
 					ROW,
-					chevron === "inline" && "min-w-0 w-fit max-w-full",
+					chevron === "inline" && "min-w-0",
 					rowAlign,
 					"cursor-pointer select-none",
 					"text-ink-dim transition-colors duration-fast ease-out-quart hover:text-ink-muted",
@@ -693,13 +699,8 @@ export const Disclosure = ({
 			 * SCOPE is the primitive's own markup rather than whatever wrapper a caller
 			 * happens to draw: no call site can widen it without changing this component.
 			 */}
-			{trailing || chevron === "inline" ? (
-				<div
-					className={cn(
-						"group flex items-center",
-						chevron === "inline" && "min-w-0 gap-2",
-					)}
-				>
+			{trailing ? (
+				<div className="group flex items-center">
 					{trigger}
 					{trailing}
 				</div>

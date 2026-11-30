@@ -187,11 +187,12 @@ test("response-actions-response: the LAST response cycle is the answer, and BOTH
 	sound(p);
 });
 
-test("narration is not a close: text followed by a step belongs to the cycle it works in", () => {
+test("narration is not a close: text followed by a step stays visible inline while the cycle stays one", () => {
 	const p = partition("U N T N T A");
 	assert.equal(p.result.cycles.length, 1, "three texts, one close");
 	assert.equal(answerId(p), "A5");
-	assert.deepEqual(hiddenIds(p), [["N1", "T2", "N3", "T4"]]);
+	assert.deepEqual(visibleIds(p), ["N1", "N3", "A5"]);
+	assert.deepEqual(hiddenIds(p), [["T2"], ["T4"]]);
 	sound(p);
 });
 
@@ -334,10 +335,11 @@ test("two closers with no work between: the later one wins (identical text is no
 	sound(p);
 });
 
-test("structural-only boundaries: a run of pinned rows has no segments and no answer", () => {
+test("structural-only boundaries: terminal markers stay pinned while compaction hides cleanly", () => {
 	const p = partition("U C M I");
 	assert.equal(p.result.answer, null);
-	assert.deepEqual(p.result.segments, []);
+	assert.deepEqual(hiddenIds(p), [["C1"]]);
+	assert.deepEqual(visibleIds(p), ["M2", "I3"]);
 	sound(p);
 });
 
@@ -364,13 +366,13 @@ test("an assistant that paints nothing is never a close", () => {
 
 /* --------------------------- segments and pinned rows -------------------- */
 
-test("pinned-between-hidden: the compaction sits BETWEEN two segments, in order", () => {
+test("compaction-between-tools: mid-turn compaction rolls up inside one tool group instead of splitting it", () => {
 	const p = partition("U T C T A");
-	assert.deepEqual(hiddenIds(p), [["T1"], ["T3"]]);
+	assert.deepEqual(hiddenIds(p), [["T1", "C2", "T3"]]);
 	assert.deepEqual(
 		[...p.result.visible].sort((a, b) => a - b),
-		[2, 4],
-		"the compaction and the answer stay",
+		[4],
+		"only the closing answer stays visible; compaction rolls into the tool group",
 	);
 	sound(p);
 });
@@ -561,19 +563,18 @@ test("completed: a bar the disposal cut off carries no false receipt (D4)", () =
 
 test("R1-3: a span holding only a bare receipt is not completed", () => {
 	/*
-	 * The reviewer's repros: the wake / peer row alone between two pinned rows
-	 * used to fall through to `return true`, so its bar read `Wake ✓` over
-	 * nothing. Nothing in it finished.
+	 * Mid-turn compaction now rolls up into `[W4, C5, T6]`, which closes at A7;
+	 * testing a bare receipt span directly confirms `segmentIsCompleted` still
+	 * returns false when no work closed.
 	 */
-	assert.deepEqual(completedOf("U T A M W C T A"), [false, false, true]);
-	assert.deepEqual(completedOf("U T A M P C T A"), [false, false, true]);
+	assert.deepEqual(completedOf("U T A M W C T A"), [false, true]);
+	assert.deepEqual(completedOf("U T A M P C T A"), [false, true]);
 	// The receipt-only span's own verdict, isolated.
 	const p = partition("U T A M W C T A");
-	const span = p.result.segments[1];
-	assert.equal(p.records[span.from].kind, "wake");
-	assert.equal(span.from, span.to, "the span is the wake row alone");
+	const bareWakeSpan = { from: 4, to: 4 };
+	assert.equal(p.records[bareWakeSpan.from].kind, "wake");
 	assert.equal(
-		segmentIsCompleted(p.records, p.result.cycles, span, 2, true),
+		segmentIsCompleted(p.records, p.result.cycles, bareWakeSpan, 2, true),
 		false,
 	);
 });
@@ -625,7 +626,7 @@ test("an empty plan is not a sound plan: hiding nothing over a span with work fa
 });
 
 test("the invariant check catches overlap, a hidden answer and a hidden pinned row", () => {
-	const { records, result } = partition("U T C T A");
+	const { records, result } = partition("U T M T A");
 	const overlapping = {
 		...result,
 		segments: [
@@ -684,11 +685,11 @@ test("every fixture is sound AND non-vacuous: literal hidden-row counts, not der
 	 */
 	const table = [
 		["U T A", 1, 1],
-		["U T C T A", 2, 2],
+		["U T C T A", 3, 1],
 		// T1 | (answer A2, marker M3 stay) | W4 T5 | A6 - the last close is visible
 		// (V2), so the follow-up's receipt span ends above it.
 		["U T A M W T A", 3, 2],
-		["U N T N T A", 4, 1],
+		["U N T N T A", 2, 2],
 		["U T M T A", 2, 2],
 		["U T T", 2, 1],
 		["U A", 0, 0],
@@ -832,27 +833,40 @@ test("F2: the operator's 9:50 PM row list - the fulsome close above its own bar,
 	sound(long);
 });
 
-test("F4: an absent `stopReason` keeps today's behaviour exactly (the compat rule)", () => {
-	// `N` carries no phase field at all, and `L` carries the lead-in phase: both
-	// hide exactly as they did before this rule existed.
+test("F4: paintable assistant narration stays visible regardless of stopReason, while empty assistant rows stay unpinned", () => {
+	// Paintable mid-turn narration (`N` and `L`) stays visible inline and splits
+	// the surrounding tool calls into separate bars without becoming a close.
 	const p = partition("U T N T A");
 	assert.equal(p.result.cycles.length, 1);
-	assert.deepEqual(visibleIds(p), ["A4"]);
-	assert.deepEqual(hiddenIds(p), [["T1", "N2", "T3"]]);
+	assert.deepEqual(visibleIds(p), ["N2", "A4"]);
+	assert.deepEqual(hiddenIds(p), [["T1"], ["T3"]]);
 	sound(p);
 	const leadIn = partition("U T L T A");
 	assert.deepEqual(
 		visibleIds(leadIn),
-		["A4"],
-		"`toolUse` is the lead-in shape",
+		["L2", "A4"],
+		"`toolUse` lead-in prose stays visible inline",
 	);
+	assert.deepEqual(hiddenIds(leadIn), [["T1"], ["T3"]]);
 	sound(leadIn);
-	// Explicit null and undefined are the same absent field.
+	// Explicit null and undefined keep paintable narration visible; empty
+	// tool-call-only assistant rows (`text: ""`) stay unpinned so tools merge.
 	for (const value of [null, undefined]) {
 		const records = seq("U T L T A");
 		records[2] = { ...records[2], stopReason: value };
 		const result = partitionRun(records, { ...OPTS, from: 1, pinned: PINNED });
-		assert.equal(result.visible.has(2), false, `stopReason: ${String(value)}`);
+		assert.equal(result.visible.has(2), true, `stopReason: ${String(value)}`);
+		records[2] = { ...records[2], text: "" };
+		const emptyResult = partitionRun(records, {
+			...OPTS,
+			from: 1,
+			pinned: PINNED,
+		});
+		assert.equal(
+			emptyResult.visible.has(2),
+			false,
+			`empty text with stopReason: ${String(value)} stays unpinned`,
+		);
 	}
 });
 
@@ -1003,14 +1017,22 @@ test("F8: a final response's row survives collapse; a commentary row still folds
 	);
 	assert.equal(run.answerId, "F4", "the last handover is still the answer");
 
-	// The same turn with a COMMENTARY row where the tool run is: it folds.
+	// Paintable mid-turn narration (`N2`) also stays visible inline and splits
+	// the tool call below it into its own condensed span, while `F4` stays the
+	// sole elected closing answer.
 	const commentary = buildRows(seq("U F N T F"), []);
 	const folded = collapsePlan(commentary, { live: false }).runs[0];
-	assert.ok(
+	assert.equal(
 		folded.segments.some((segment) =>
 			segment.rows.some((row) => row.record.id === "N2"),
 		),
-		"narration still folds into the span - the new clause did not un-hide it",
+		false,
+		"paintable mid-turn narration stays visible inline instead of hiding in a tool bar",
+	);
+	assert.deepEqual(
+		folded.segments.map((segment) => segment.rows.map((row) => row.record.id)),
+		[["T3"]],
+		"the tool call below narration still condenses cleanly",
 	);
 });
 
@@ -1060,12 +1082,12 @@ test("F3c: a genuine mid-work steer stays in place, and `Steered` becomes a back
 	);
 });
 
-test("the boundary vocabulary is one function: pin list and terminal test cannot disagree", () => {
+test("the boundary vocabulary is one function: pin list keeps only terminal markers while compaction folds", () => {
 	for (const spec of "C M K I O Q T N W P".split(" ")) {
 		const record = RECORDS[spec]("x", 0);
 		assert.equal(
 			staysVisibleWhileCollapsed(record),
-			boundaryKindOf(record) !== null,
+			boundaryKindOf(record) === "terminal",
 			spec,
 		);
 	}
@@ -1127,7 +1149,8 @@ test("the operator's journal: the elector picks row 1196 and classifies the repl
 });
 
 test("the operator's journal: the bar's totals belong to the turn, and the follow-up has its own bar", () => {
-	const { plan, journal, indexOfId } = operatorPlan();
+	const { plan, rows, journal, indexOfId } = operatorPlan();
+	const rowAt = new Map(rows.map((r, i) => [r.record.id, i]));
 	const run = plan.runs[0];
 	const toolsThroughAnswer = journal.entries
 		.slice(0, 1196)
@@ -1150,15 +1173,21 @@ test("the operator's journal: the bar's totals belong to the turn, and the follo
 	 */
 	assert.equal(
 		follow.length,
-		2,
-		"two truthful spans around the visible notice",
+		6,
+		"peer episode + five tool spans split cleanly around visible narration",
 	);
 	assert.deepEqual(follow[0].segmentIds, ["entry-001203", "entry-001204"]);
 	assert.equal(follow[0].facts.actions, 0);
 	assert.equal(follow[0].internal.receipts, 2);
-	assert.equal(follow[1].internal, null);
-	assert.equal(follow[1].facts.actions, toolsAfter);
-	assert.equal(follow[1].completed, true, "the ordinary tail has settled");
+	assert.ok(
+		follow.slice(1).every((s) => s.internal === null && s.completed === true),
+		"every ordinary follow-up tool span after the notice has settled",
+	);
+	assert.equal(
+		follow.slice(1).reduce((sum, s) => sum + s.facts.actions, 0),
+		toolsAfter,
+		"the follow-up tool spans partition all 8 post-answer actions",
+	);
 	const hidden = new Set(run.segments.flatMap((segment) => segment.segmentIds));
 	assert.equal(
 		hidden.has("entry-001206"),
@@ -1174,7 +1203,7 @@ test("the operator's journal: the bar's totals belong to the turn, and the follo
 	assert.ok(
 		indexOfId.get(follow[0].segmentIds.at(-1)) < indexOfId.get("entry-001206"),
 	);
-	assert.ok(indexOfId.get("entry-001206") < indexOfId.get(follow[1].firstId));
+	assert.ok(rowAt.get("entry-001206") < rowAt.get(follow[1].firstId));
 
 	assert.equal(
 		run.segments
@@ -1199,21 +1228,23 @@ test("the operator's journal: every visible row keeps its chronological order", 
 		pinned.map((i) => indexOfId.get(rows[i].record.id)),
 		[664, 964],
 	);
-	// A bar takes the slot of ITS OWN first hidden row, so the bars and the
-	// compactions interleave exactly as the journal does: bar, compaction, bar,
-	// compaction, bar.
+	// A bar takes the slot of ITS OWN first hidden row, so bars stay strictly
+	// increasing and straddle both compactions and the answer in journal order.
+	const answerSlot = at.get(run.answerId);
 	assert.ok(
-		bars[0] < pinned[0] &&
-			pinned[0] < bars[1] &&
-			bars[1] < pinned[1] &&
-			pinned[1] < bars[2],
-		`bars ${bars.join(",")} straddle the compactions ${pinned.join(",")} in order`,
+		bars.every((slot, i) => i === 0 || slot > bars[i - 1]),
+		"bars stay strictly chronological",
 	);
 	assert.ok(
-		bars[2] < at.get(run.answerId),
-		"and the last pre-answer bar is above the answer",
+		bars.some((slot) => slot < pinned[0]) &&
+			bars.some((slot) => slot > pinned[0] && slot < pinned[1]) &&
+			bars.some((slot) => slot > pinned[1] && slot < answerSlot),
+		`bars straddle compactions ${pinned.join(",")} before answer ${answerSlot} in order`,
 	);
-	assert.ok(bars[3] > at.get(run.answerId), "the follow-up bar is below it");
+	assert.ok(
+		bars.some((slot) => slot > answerSlot),
+		"the follow-up bars sit below the answer",
+	);
 });
 
 test("the operator's journal: every segment survives the invariant check on the real records", () => {
@@ -1318,14 +1349,18 @@ test("a head-cut run's cut span keeps the same key once the head lands", () => {
 	const after = keyed(whole);
 	assert.equal(
 		before.length,
-		2,
-		"T T | C | T: the compaction splits the loaded span",
+		1,
+		"T T T C T: mid-turn compaction rolls up inside the single loaded span",
 	);
-	assert.deepEqual(before, after, "the same two keys, in the same order");
 	assert.deepEqual(
 		before,
-		["seg:C4", "seg:A6"],
-		"every span is keyed by the VISIBLE row that ends it, which cannot change",
+		after,
+		"the same stable key before and after head load",
+	);
+	assert.deepEqual(
+		before,
+		["seg:A6"],
+		"the span is keyed by the VISIBLE row that ends it, which cannot change",
 	);
 });
 
@@ -1352,7 +1387,7 @@ test("the turn's totals stop at the answer; a post-terminal reply's actions are 
 });
 
 test("focus hold is per segment: only the span holding the focused row gets focusHeld while staying mounted as a bar", () => {
-	const rows = seq("U T C T A").map((record) => ({
+	const rows = seq("U T M T A").map((record) => ({
 		record,
 		gap: "item",
 		closesTurn: false,
@@ -1397,11 +1432,8 @@ test("a live run condenses immediately: active while tools run, settled once str
 	assert.equal(liveRun.collapses, true);
 	assert.deepEqual(
 		liveRun.segments.map((s) => [s.collapsed, s.active]),
-		[
-			[true, false],
-			[true, true],
-		],
-		"only the live tail span shimmers; the completed span above compaction is already settled",
+		[[true, true]],
+		"mid-turn compaction rolls up so the live tool run stays ONE active bar",
 	);
 
 	const streaming = seq("U T C T S").map((record) => ({
@@ -1610,23 +1642,29 @@ test("PR-4: a first turn with no settled close condenses immediately and settles
 	assert.equal(running.collapses, true);
 	assert.deepEqual(
 		running.segments.map((s) => [s.collapsed, s.active]),
-		[[true, true]],
-		"in-flight tool span condenses immediately as active",
+		[
+			[true, false],
+			[true, true],
+		],
+		"settled tool span above visible narration dims while trailing in-flight span stays active",
 	);
 	const streaming = planFor("U T N T T S", true)[0];
 	assert.equal(streaming.collapses, true);
 	assert.deepEqual(
 		streaming.segments.map((s) => [s.collapsed, s.active]),
-		[[true, false]],
-		"once streaming prose starts below, the finished tool bar dims cleanly",
+		[
+			[true, false],
+			[true, false],
+		],
+		"once streaming prose starts below, finished tool bars dim cleanly",
 	);
 });
 
-test("PR-4: a lead-in followed by its call merges into one active condensed bar (stopReason toolUse)", () => {
+test("PR-4: a paintable lead-in stays visible and splits earlier tools from its follow-up active bar (stopReason toolUse)", () => {
 	/*
-	 * While `L` (`stopReason: "toolUse"`) is the last row it sits visibly below
-	 * finished `[T1, T2]`; once its call `T4` lands, `L` folds into the same span
-	 * and the combined bar becomes `active: true`.
+	 * `L` (`stopReason: "toolUse"`, non-empty prose) stays visible inline both
+	 * before and after its follow-up call `T4` arrives, so `[T1, T2]` settles
+	 * cleanly above `L` and `[T4]` becomes the live active bar below `L`.
 	 */
 	const before = planFor("U T T L", true)[0];
 	assert.equal(before.collapses, true);
@@ -1635,8 +1673,11 @@ test("PR-4: a lead-in followed by its call merges into one active condensed bar 
 	assert.equal(after.collapses, true);
 	assert.deepEqual(
 		after.segments.map((s) => [s.collapsed, s.active]),
-		[[true, true]],
-		"once the follow-up tool arrives, the lead-in folds into one active bar",
+		[
+			[true, false],
+			[true, true],
+		],
+		"follow-up tool opens a fresh active bar below the visible lead-in prose",
 	);
 	// The same shape with an absent declaration is the design's boundary: a close.
 	const unknown = planFor("U T T N", true)[0];
@@ -1770,13 +1811,18 @@ test("PR-4: a `stop` row followed by more work with no new trigger (the todo gua
 			`${spec}: only what follows the stop is active`,
 		);
 	}
-	// An undeclared row is NOT a settle (unknown is absent): a mid-cycle narration
-	// followed by a step stays inside one active condensed segment.
+	// Paintable narration (`N`) stays visible and splits the turn into an earlier
+	// dimmed segment (`active: false`, `turnActive: true`) and the live tail
+	// segment (`active: true`, `turnActive: true`).
 	const undeclared = planFor("U T N T", true)[0];
 	assert.equal(undeclared.collapses, true);
-	assert.ok(
-		undeclared.segments.every((s) => s.active === true),
-		"undeclared narration settles nothing (remains active)",
+	assert.deepEqual(
+		undeclared.segments.map((s) => [s.active, s.turnActive]),
+		[
+			[false, true],
+			[true, true],
+		],
+		"earlier finished span above narration dims while trailing span stays active",
 	);
 });
 
@@ -1813,27 +1859,19 @@ test("PR-4: a pre-answer key is `seg:<the visible row after the span>` - and tha
 	}
 });
 
-test("RESIDUAL (named): an undeclared answer that a later non-trigger step demotes is absorbed into its span, so that span's key MOVES - and the old key names nothing", () => {
+test("RESIDUAL (resolved): paintable narration stays visible so an earlier bar's key never moves when a later step arrives", () => {
 	/*
-	 * `U T T N T N2` with `N` carrying NO `stopReason`: N was a close (and the
-	 * span's anchor) until a step arrived after it with no trigger between, which
-	 * makes it narration INSIDE the span. No visible row survives to anchor on, so
-	 * the key moves from the old end to the new one. Real journals never produce it
-	 * (every text-bearing assistant row carries its `stop_reason`, and a `stop` row
-	 * stays visible so it is a stable anchor - the sibling case below), only
-	 * hand-built fixtures and the 0.11 % of rows that declare `length`/`aborted`.
-	 * What IS guaranteed is the safe failure: the old key is on no bar.
+	 * `U T T N T N` with `N` carrying NO `stopReason`: because paintable
+	 * assistant text now stays visible unconditionally, `N3` remains visible and
+	 * anchors `seg:N3` permanently when `T4` arrives below it.
 	 */
 	const before = planFor("U T T N", false)[0].segments;
 	const after = planFor("U T T N T N", false)[0].segments;
 	assert.equal(before[0].key, "seg:N3");
-	assert.equal(after.length, 1, "one absorbed span");
-	assert.equal(after[0].key, "seg:N5", "the key moved with the span's end");
-	assert.ok(
-		after.every((s) => s.key !== before[0].key),
-		"and no span inherited the old key",
-	);
-	// The declared sibling is stable: the `stop` row stays visible and anchors.
+	assert.equal(after.length, 2, "narration stays visible and splits two spans");
+	assert.equal(after[0].key, "seg:N3", "the earlier span keeps its exact key");
+	assert.equal(after[1].key, "seg:N5", "the follow-up span anchors on N5");
+	// The declared sibling is equally stable: the `stop` row stays visible and anchors.
 	const stopBefore = planFor("U T T A", false)[0].segments;
 	const stopAfter = planFor("U T T A T A", false)[0].segments;
 	assert.equal(
@@ -1932,13 +1970,13 @@ test("case 2: hiding a receipt inside a span does not move the bar that hides it
 		);
 	assert.deepEqual(
 		keysOf(all),
-		["seg:C4", "seg:A6"],
-		"with the receipt on hand (hidden inside the span)",
+		["seg:A6"],
+		"with the receipt and compaction hidden inside the single span",
 	);
 	assert.deepEqual(
 		keysOf(withoutReceipt),
-		["seg:C4", "seg:A6"],
-		"the same two bars under the same names, once the filter hides it",
+		["seg:A6"],
+		"the same bar under the same key once the cross-session filter hides the receipt",
 	);
 });
 
@@ -1962,27 +2000,14 @@ test("case 2: a cycle settling does not rename the bars around it", () => {
 	);
 });
 
-test("case 2 RESIDUAL (named): an undeclared answer a later step demotes is absorbed into its span - its key MOVES, and the old key names nothing", () => {
-	/*
-	 * `U T T N T N2` with `N` carrying NO `stopReason`: N was a close (and the
-	 * span's anchor) until a step arrived after it with no trigger between, which
-	 * makes it narration INSIDE the span. No visible row survives to anchor on, so
-	 * the key moves from the old end to the new one. Real journals never produce it
-	 * (every text-bearing assistant row carries its `stop_reason`, and a `stop` row
-	 * stays visible so it is a stable anchor - the sibling below), only hand-built
-	 * fixtures and the ~0.11 % of rows that declare `length`/`aborted`. What IS
-	 * guaranteed is the safe failure: the old key is on no bar.
-	 */
+test("case 2 RESIDUAL (resolved): paintable narration stays visible so an earlier bar's key never moves when a later step arrives", () => {
 	const before = planFor("U T T N", false)[0].segments;
 	const after = planFor("U T T N T N", false)[0].segments;
 	assert.equal(before[0].key, "seg:N3");
-	assert.equal(after.length, 1, "one absorbed span");
-	assert.equal(after[0].key, "seg:N5", "the key moved with the span's end");
-	assert.ok(
-		after.every((s) => s.key !== before[0].key),
-		"and no span inherited the old key",
-	);
-	// The declared sibling is stable: the `stop` row stays visible and anchors.
+	assert.equal(after.length, 2, "narration stays visible and splits two spans");
+	assert.equal(after[0].key, "seg:N3", "the earlier span keeps its exact key");
+	assert.equal(after[1].key, "seg:N5", "the follow-up span anchors on N5");
+	// The declared sibling is equally stable: the `stop` row stays visible and anchors.
 	const stopBefore = planFor("U T T A", false)[0].segments;
 	const stopAfter = planFor("U T T A T A", false)[0].segments;
 	assert.equal(
@@ -2075,17 +2100,21 @@ test("the display-mode parser answers the shipped default for every unknown toke
 	}
 });
 
-test("by-response shows every settled text-bearing row; by-turn hides the narration", () => {
+test("both by-turn and by-response keep every paintable assistant row visible while condensing tools around them", () => {
 	const turn = "U N T N T A";
 	const condensed = partition(turn);
-	assert.deepEqual(visibleIds(condensed), ["A5"], "by-turn: the answer alone");
-	assert.deepEqual(hiddenIds(condensed), [["N1", "T2", "N3", "T4"]]);
+	assert.deepEqual(
+		visibleIds(condensed),
+		["N1", "N3", "A5"],
+		"by-turn: paintable narration and answer all stay visible inline",
+	);
+	assert.deepEqual(hiddenIds(condensed), [["T2"], ["T4"]]);
 
 	const widened = partitionIn(turn, "by-response");
 	assert.deepEqual(
 		visibleIds(widened),
 		["N1", "N3", "A5"],
-		"by-response: both settled responses, in place",
+		"by-response: matches by-turn with every paintable assistant row visible",
 	);
 	assert.deepEqual(
 		hiddenIds(widened),
@@ -2095,19 +2124,12 @@ test("by-response shows every settled text-bearing row; by-turn hides the narrat
 	assert.equal(
 		answerId(widened),
 		answerId(condensed),
-		"the elected answer does not move when the set widens",
+		"the elected answer stays sole closing answer A5",
 	);
 	sound(widened);
 });
 
-test("by-response widens a commentary close the invariant need not keep, and elects no second answer", () => {
-	/*
-	 * `U T A M W N W T N`: A2 is the elected answer; the terminal marker M3 makes
-	 * every later cycle commentary, so N5 - neither the run's last close nor
-	 * `stop`-declared - is hidden in by-turn (the rare but real shape the module's
-	 * own doc names; `N` carries no `stopReason`, which is what keeps V4 from
-	 * rescuing it). Widening shows it in place without promoting it.
-	 */
+test("commentary prose stays visible in both modes while electing no second answer", () => {
 	const turn = "U T A M W N W T N";
 	const condensed = partition(turn);
 	assert.equal(
@@ -2115,15 +2137,15 @@ test("by-response widens a commentary close the invariant need not keep, and ele
 		"A2",
 		"the answer is the one before the marker",
 	);
-	assert.deepEqual(visibleIds(condensed), ["A2", "M3", "N8"]);
-	assert.deepEqual(hiddenIds(condensed), [["T1"], ["W4", "N5", "W6", "T7"]]);
+	assert.deepEqual(visibleIds(condensed), ["A2", "M3", "N5", "N8"]);
+	assert.deepEqual(hiddenIds(condensed), [["T1"], ["W4"], ["W6", "T7"]]);
 
 	const widened = partitionIn(turn, "by-response");
 	assert.equal(answerId(widened), "A2", "still exactly one elected answer");
 	assert.deepEqual(
 		visibleIds(widened),
 		["A2", "M3", "N5", "N8"],
-		"the hidden commentary close joins the visible set, in place",
+		"commentary prose stays visible in place without promoting it",
 	);
 	assert.deepEqual(hiddenIds(widened), [["T1"], ["W4"], ["W6", "T7"]]);
 	sound(widened);
@@ -2188,21 +2210,13 @@ test("the bars state honest counts in both modes: every hidden call is inside ex
 	}
 });
 
-test("by-response keeps the reporter's two-answer turn on screen, with the final answer elected", () => {
-	/*
-	 * THE REPORTER'S SHAPE at the plan level (the QA lane's own case): a substance
-	 * response, the run continued through more work, then a final response. Both
-	 * closes stay on screen in both modes (V1 keeps a response close); by-response
-	 * is what additionally keeps the NARRATION the turn wrote along the way, and the
-	 * run still elects ONE answer - the final response - which is what the caption
-	 * and the foot key on.
-	 */
+test("both modes keep the reporter's two-answer turn and narration on screen, with the final answer elected", () => {
 	const turn = "U N T A N T A";
 	const condensed = planFor(turn, false)[0];
 	assert.deepEqual(
 		condensed.hidden.map((row) => row.record.id),
-		["N1", "T2", "N4", "T5"],
-		"by-turn: the narration is inside the bars",
+		["T2", "T5"],
+		"by-turn: only the tool work hides while narration and answers stay visible",
 	);
 	assert.equal(
 		condensed.answerId,

@@ -1309,16 +1309,17 @@ longer than 240ms, and only something entering the screen earns that.
   applies to it like everything else: the contract is that the element is
   **visible** with the animation never running, which the cap honours because the
   keyframes carry no `opacity: 0` start. For condensed tool groups, the active
-  bar owns liveness via `<IntentShimmer>` (`lo-intent-shimmer-sweep`, 1.8s
-  linear left-to-right `background-position` sweep using `var(--color-ink-muted)`
-  base and `var(--color-ink)` peak, anchored to the monotonic clock so phase
-  stays unbroken across updates, 150ms dwell on rapid intent swaps, 400ms grace
-  on inter-tool thinking gaps, and 200ms cross-fade to dimmed `text-ink-dim` on
-  settle with zero active animations once settled). Under reduced motion or
-  forced colors, the sweep layer is hidden and the accessible base text renders
-  statically at full opacity. `<WorkingLine>` yields inside its reserved
-  `min-h-[1lh]` slot whenever an active collapsed bar owns liveness so only one
-  pulsing/shimmering element paints on screen.
+  bar owns liveness via `<IntentShimmer>` (`lo-intent-shimmer-sweep`, 1.5s
+  linear left-to-right `background-position` sweep with scheme-aware
+  `light-dark()` + `color-mix(in oklab)` trough/peak tokens for 5x–8x peak-to-trough
+  dynamic range across all dark and light themes + Window Glass, anchored to the
+  monotonic clock so phase stays unbroken across updates, 150ms dwell on rapid
+  intent swaps, 400ms grace on inter-tool thinking gaps, and 200ms cross-fade to
+  dimmed `text-ink-dim` on settle with zero active animations once settled). Under
+  reduced motion or forced colors, the sweep layer is hidden and the accessible
+  base text renders statically at full opacity. `<WorkingLine>` yields inside its
+  reserved `min-h-[1lh]` slot whenever an active collapsed bar owns liveness so
+  only one pulsing/shimmering element paints on screen.
 - Transition `color`, `background-color`, `border-color`, `opacity`, and
   `transform` only for entrances.
 - **Nothing lifts, scales, or translates on hover.** Hover is a colour step.
@@ -1803,29 +1804,38 @@ equally important**, and the interface must not present them as though they are.
 - **Above one line per action there is one unified condensed tool-group bar
   (`TurnSummary`).** Rather than competing `<TraceFold>` and `<TurnSummary>`
   tiers, every contiguous work span condenses immediately from row #1 into a
-  single quiet, borderless `text-body-sm` line with an inline trailing chevron
-  (`ChevronRight` ⇄ `ChevronDown` right beside the intent phrase, never pinned
-  to the far edge) and no bottom hairline rule or leading icon. While active,
-  the bar displays the current tool's intent (or a single concise running /
-  composing / waiting phrase, transitioning to `Thinking` after a 400ms grace
-  during inter-tool pauses) with the left-to-right `<IntentShimmer>` sweep.
-  Once settled, it cross-fades cleanly to dimmed `text-ink-dim` showing the
-  intent summary (1 intent alone, 2 short intents joined by `·`, or the
-  culminating intent for 3+, with the full chronological list, step count, and
-  duration in the hover tooltip; legacy history without intents shows
-  `Worked for <duration>`, a 1–2 class sentence, or `Worked · <N> steps` —
-  never a multi-bucket tool-count laundry list, and never a `· N failed`
-  tally). Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed
-  body (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
-  assistant prose always pins visibly outside collapsed bars, and a lone
-  opening receipt with no preceding user row, no closing answer, and no older
-  rows stays uncondensed inline so its verdict or request remains readable while
-  any following tools condense cleanly beneath it. A finished turn still
-  retains one turn-foot line (`Worked for 1m 12s · 8 actions`) when multiple
-  bars split the turn around pinned rows; when one sole pre-answer bar covers
-  the turn, its right-aligned `TurnTimestamp` carries the turn's single stamp
-  and the foot stands down. The bar is a VIEW: it hides rows in place and never
-  reorders them, keeping `applyLiveSeed`/`withTimeOrder` intact.
+  single quiet, borderless `text-body-sm` full-width `min-h-8` (32px) interactive
+  row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5 rounded-md hover:bg-row-hover`)
+  with an inline trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside
+  the label/elapsed time, never pinned to the far edge) and no bottom hairline
+  rule, leading icon, or wall-clock timestamp. While active, the bar displays the
+  current tool's intent (or a single concise running / composing / waiting
+  phrase, transitioning to `Thinking` after a 400ms grace during inter-tool
+  pauses) with the high-contrast left-to-right `<IntentShimmer>` sweep, plus a
+  live 1Hz elapsed working duration between the intent and the inline chevron
+  once the active group has worked for at least 10 seconds (`ACTIVE_ELAPSED_REVEAL_S`).
+  Once a segment settles inside a still-active turn (e.g. behind a pinned row or
+  mid-turn note while the tail continues working), it drops shimmer and live
+  elapsed time and may keep its dimmed latest intent until the turn finishes.
+  Once the turn itself completes, every tool bar switches cleanly to a dimmed
+  past-tense summary (`Worked for <duration>`, a past-tense 1–2 class sentence,
+  or `Worked · <N> steps` — never a present-participle `-ing` intent on a
+  finished turn, never a multi-bucket tool-count laundry list, and never a
+  `· N failed` tally), while preserving the full chronological intent list, step
+  count, and duration in the hover tooltip. Receipt-only bars keep their noun
+  labels (`Message from <name>`, `Peer messages · 3`, `Wake`, `Job result`).
+  Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed body
+  (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
+  assistant prose always pins visibly outside collapsed bars, and a lone opening
+  receipt with no preceding user row, no closing answer, and no older rows stays
+  uncondensed inline so its verdict or request remains readable while any
+  following tools condense cleanly beneath it. A finished turn's final agent
+  message always carries its own bottom-right `<TurnTimestamp>` beside Copy /
+  Speak / Fork (never moved onto the collapsed tool bar above it), while the
+  redundant `Worked for … · N actions` foot caption stands down whenever a sole
+  pre-answer bar already summarizes the turn. The bar is a VIEW: it hides rows
+  in place and never reorders them, keeping `applyLiveSeed`/`withTimeOrder`
+  intact.
 - **The answer's own mark is an opt-in setting, default off (#665; revised after
   #708).** The turn's elected answer (`closesTurn`: the last response cycle's
   close, never a post-dispose status reply) can hang a vertical rule in the

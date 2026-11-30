@@ -539,11 +539,10 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 		"the answer's foot line yields to the bar: one summary per turn",
 	);
 	/*
-	 * TWO STAMPS, per message (operator, 2026-10-20): the reader's own message
-	 * keeps its time on its action line, and the closing answer's re-homes to the
-	 * bar with the foot it replaces. The answer-side count is what this test is
-	 * about - one per turn, on the bar - and the reader's stamp is a different
-	 * carrier with a different name.
+	 * TWO STAMPS, per message (operator, 2026-10-20; revised 2026-11-30): the
+	 * reader's own message keeps its time on its action line, and the closing
+	 * final agent answer always keeps its own time beside Copy/Speak/Fork — never
+	 * moved onto the condensed tool group bar above it.
 	 */
 	const userStamps = mounted.container.querySelectorAll(
 		'time[data-stamp="turn"]',
@@ -553,9 +552,14 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 		'time[data-stamp="answer"]',
 	);
 	assert.equal(answerStamps.length, 1, "one answer stamp for the turn");
-	assert.ok(
+	assert.equal(
 		summary.contains(answerStamps[0]),
-		"and it lives on the bar rather than on the answer it closed",
+		false,
+		"the condensed tool group bar carries no wall-clock timestamp",
+	);
+	assert.ok(
+		rowBox(mounted, "answer:1")?.contains(answerStamps[0]),
+		"and the closing answer carries its own timestamp",
 	);
 });
 
@@ -1334,13 +1338,13 @@ test("the row under the bar takes the block step, and the bar is borderless with
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1"),
-		compactionRecord("compaction:1"),
+		incidentRecord("incident:1"),
 		toolRecord("tool:2"),
 		answerRecord("answer:1", { settledAt: TS + 70_000 }),
 	]);
 	assert.ok(bar(mounted), "the run collapsed");
-	const row = rowBox(mounted, "compaction:1");
-	assert.ok(row, "the compaction row is pinned below the bar");
+	const row = rowBox(mounted, "incident:1");
+	assert.ok(row, "the incident row is pinned below the bar");
 	assert.ok(
 		row.classList.contains(GAP.item[0]),
 		`the first row under the bar renders at the item tier (${GAP.item[0]}), not the trace tier it was built with`,
@@ -2412,16 +2416,16 @@ test("the incident row under the bar takes the block step too (operator report, 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1"),
-		compactionRecord("compaction:1"),
+		noticeRecord("marker:1"),
 		toolRecord("tool:2"),
 		incidentRecord("incident:1"),
 	]);
 	assert.ok(bar(mounted), "the run collapsed");
-	const statement = rowBox(mounted, "compaction:1");
-	assert.ok(statement, "the memory statement is pinned below the bar");
+	const statement = rowBox(mounted, "marker:1");
+	assert.ok(statement, "the terminal notice is pinned below the bar");
 	assert.ok(
 		statement.classList.contains(GAP.item[0]),
-		`the memory statement renders at the item tier (${GAP.item[0]})`,
+		`the terminal notice renders at the item tier (${GAP.item[0]})`,
 	);
 	const incident = rowBox(mounted, "incident:1");
 	assert.ok(incident, "the incident reason is pinned below the bar");
@@ -2457,21 +2461,21 @@ const barsOf = (mounted) => [
 test("a pinned row between two hidden spans stays BETWEEN their bars, before and after a press", async (t) => {
 	/*
 	 * The E8 reorder, as a rendered assertion. One bar at the first hidden row's
-	 * slot used to put the compaction AFTER a bar that preceded it - and moved it
+	 * slot used to put a pinned row AFTER a bar that preceded it - and moved it
 	 * when the bar opened. Each span is its own bar now, so the order is fixed.
 	 */
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		incidentRecord("incident:1", { ts: TS + 2_000 }),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
 	const expected = [
 		"user:1",
 		"bar:tool:1",
-		"compaction:1",
+		"incident:1",
 		"bar:tool:2",
 		"answer:1",
 	];
@@ -2500,7 +2504,12 @@ test("one answer stamp per turn with several bars: the answer's foot keeps it", 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Checking the remaining invoices.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
@@ -2686,7 +2695,12 @@ test("a reveal names the bar that holds the row: data-segment-ids decides among 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Moving to the second check.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
@@ -2758,12 +2772,22 @@ test("D5: a turn still running condenses immediately while the turns above it we
 		[
 			userRecord("user:1"),
 			toolRecord("tool:1", { ts: TS + 1_000, durationS: 4 }),
-			compactionRecord("compaction:1", { ts: TS + 2_000 }),
+			answerRecord("mid:1", {
+				ts: TS + 2_000,
+				callsTools: true,
+				stopReason: "toolUse",
+				text: "First half done.",
+			}),
 			toolRecord("tool:2", { ts: TS + 3_000, durationS: 6 }),
 			answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 			userRecord("user:2", { ts: TS + 5_000 }),
 			toolRecord("tool:3", { ts: TS + 6_000, durationS: 2 }),
-			compactionRecord("compaction:2", { ts: TS + 7_000 }),
+			answerRecord("mid:2", {
+				ts: TS + 7_000,
+				callsTools: true,
+				stopReason: "toolUse",
+				text: "Checking the live branch.",
+			}),
 			toolRecord("tool:4", { ts: TS + 8_000, durationS: 2 }),
 		],
 		{ waiting: true },
@@ -2784,8 +2808,8 @@ test("D5: a turn still running condenses immediately while the turns above it we
 	assert.equal(bars[1].getAttribute("data-segment-active"), null);
 	assert.equal(bars[3].getAttribute("data-segment-active"), "true");
 	assert.ok(
-		rowBox(mounted, "compaction:2"),
-		"compaction boundary stays pinned visibly between bars",
+		rowBox(mounted, "mid:2"),
+		"mid-turn narration stays visible between bars",
 	);
 });
 
@@ -2833,7 +2857,12 @@ test("QA-1/QA-3: the completion word ends the bar's accessible name, and only wh
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000, durationS: 1 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Continuing to second step.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000, durationS: 2 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 		noticeRecord("marker:1", {
@@ -4803,7 +4832,7 @@ test("Bridge current and legacy metadata agree across live delta, lazy history a
 	);
 });
 
-test("Bridge admitted history media retains its own row while nearby incoming receipts fold", async (t) => {
+test("Bridge admitted history media rolls into the receipt episode and surfaces via FoldMedia collage", async (t) => {
 	__resetTurnCollapseOpen();
 	const fixture = JSON.parse(
 		await readFile(
@@ -4829,11 +4858,21 @@ test("Bridge admitted history media retains its own row while nearby incoming re
 		receipts[1],
 		toolRecord("bridge-media-quiet", { toolName: "no_reply" }),
 	]);
-	assert.ok(
+	assert.equal(
 		rowBox(mounted, "bridge-media-history"),
-		"admitted screenshot owner stays inline outside the collapsed episode",
+		null,
+		"picture-only bridge history call rolls into the collapsed episode instead of splitting it",
 	);
-	assert.equal(mounted.container.querySelectorAll("img").length, 1);
+	assert.equal(
+		mounted.container.querySelectorAll("[data-turn-summary]").length,
+		1,
+		"incoming receipts and picture-only tool stay unified in ONE tool group",
+	);
+	assert.equal(
+		mounted.container.querySelectorAll("img").length,
+		1,
+		"FoldMedia renders the picture collage thumbnail beneath the collapsed bar",
+	);
 	assert.ok(
 		rowBox(mounted, "bridge-media-final"),
 		"real final answer remains outside receipt condensation",

@@ -387,7 +387,6 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/renderer/src/features/chat/components/trace/receipt-row-model.ts",
 	"src/renderer/src/features/chat/components/trace/tool-group-header-model.ts",
 	"src/renderer/src/features/chat/components/trace/tool-row-model.ts",
-	"src/renderer/src/features/chat/transcript-display-mode.ts",
 	"src/shared/profile-consent.ts",
 ]);
 

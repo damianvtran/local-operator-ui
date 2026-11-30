@@ -1556,7 +1556,7 @@ test("R1-3: 2+ collapsed segments merged under by-response -> by-turn aggregate 
 				3,
 				10003,
 				[{ id: "c3", name: "read", arguments: { path: "b.ts" } }],
-				"Halfway done, reading second batch.",
+				"",
 			),
 			assistantAnswerEntry("a1", 6, 10006, "Audit complete."),
 		],
@@ -1752,7 +1752,7 @@ test("R1-3: 2+ collapsed segments merged under by-response -> by-turn aggregate 
 	assert.equal(segAfter.collapsedSpan ?? null, null);
 });
 
-test("B2: collapsed peer internal episode followed by failed tool pins failed row visibly with accurate run facts", () => {
+test("B2: collapsed peer internal episode followed by failed tool rolls failed tool into group while preserving accurate run facts", () => {
 	const page = {
 		condensed: true,
 		condensed_state: "indexed",
@@ -1822,8 +1822,8 @@ test("B2: collapsed peer internal episode followed by failed tool pins failed ro
 	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
 	assert.equal(
 		hiddenIds.has("tool:cfail"),
-		false,
-		"failed tool row beside collapsed internal episode must stay pinned visible outside segments",
+		true,
+		"failed tool row beside collapsed internal episode rolls up cleanly into the tool group instead of splitting it",
 	);
 	// Also test pre-answer collapsed internal episode + failed tool to verify run.facts.failed & actions.
 	const preAnswerPage = {
@@ -1862,7 +1862,7 @@ test("B2: collapsed peer internal episode followed by failed tool pins failed ro
 		mode: "by-turn",
 	});
 	const preHidden = new Set(prePlan.runs[0].hidden.map((r) => r.record.id));
-	assert.equal(preHidden.has("tool:cfail"), false);
+	assert.equal(preHidden.has("tool:cfail"), true);
 	assert.equal(prePlan.runs[0].facts.failed, 1);
 	assert.equal(prePlan.runs[0].facts.actions, 3);
 });
@@ -2385,20 +2385,20 @@ test("B5: multi-segment run sums unclamped workedSeconds (0.4s + 2.7s = 3.1s) in
 			journal_order_state: "ready",
 			entries: [
 				userEntry("u1", 0, 17000, "Check"),
-				{
-					id: "cmp1",
-					ts: 17002,
-					journal_seq: 2,
-					type: "compaction",
-					payload: { tokens_before: 1000 },
-				},
+				assistantCallsEntry(
+					"nar2",
+					2,
+					17002,
+					[{ id: "c2", name: "bash", arguments: {} }],
+					"Checked files, running command next.",
+				),
 				assistantAnswerEntry("a1", 4, 17004, "Checked"),
 			],
 			collapsed_segments: [
 				{
 					id: collapsedSegmentId("m1"),
 					run_key: "a1",
-					segment_key: "seg:cmp1",
+					segment_key: "seg:nar2",
 					first_id: "tool:c1",
 					span_start_id: "m1",
 					span_end_id: "m1",
@@ -2630,7 +2630,7 @@ test("U1-1 & R1-3 mounted DOM: TranscriptEntrySlot and TurnSummary nodes + focus
 					3,
 					20003,
 					[{ id: "c3", name: "bash", arguments: {} }],
-					"Mid narration",
+					"",
 				),
 				assistantAnswerEntry("a1", 6, 20006, "Finished."),
 			],
@@ -2897,7 +2897,6 @@ test("D1-1/D1-2/D1-3/U1-2/U1-4/B1: TurnSummary spanExpansion uses shared Button/
 						durationS: 4,
 						actionCount: 3,
 						title: "Read 3 files",
-						stampTs: 1_760_000_000_000,
 						open: true,
 						onOpenChange: () => {},
 						spanExpansion,
@@ -3698,7 +3697,7 @@ test("B2-residual: single-receipt peer turn (internal=null, has_internal_origin=
 	);
 });
 
-test("B2-residual: chained peer episode after no_reply (internal=null) keeps failed tool visible inline", () => {
+test("B2-residual: chained peer episode after no_reply (internal=null) pins ask boundary while rolling failed bash into group", () => {
 	const page = {
 		condensed: true,
 		condensed_state: "indexed",
@@ -3719,13 +3718,27 @@ test("B2-residual: chained peer episode after no_reply (internal=null) keeps fai
 					provider_payload: { duration_s: 1.0 },
 				},
 			},
-			assistantAnswerEntry("a1", 5, 13005, "Handled peer failure."),
+			{
+				id: "t_ask",
+				ts: 13005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "cask",
+					tool_name: "ask",
+					is_error: false,
+					content: [{ type: "text", text: "Approved." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 6, 13006, "Handled peer failure."),
 		],
 		collapsed_segments: [
 			{
 				id: collapsedSegmentId("nr0"),
 				run_key: "a1",
-				segment_key: "seg:tool:cfail",
+				segment_key: "seg:tool:cask",
 				first_id: "nr0",
 				span_start_id: "nr0",
 				span_end_id: "p2",
@@ -3765,11 +3778,16 @@ test("B2-residual: chained peer episode after no_reply (internal=null) keeps fai
 	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
 	assert.equal(
 		hiddenIds.has("tool:cfail"),
+		true,
+		"ordinary failed bash rolls cleanly into the tool group instead of splitting it",
+	);
+	assert.equal(
+		hiddenIds.has("tool:cask"),
 		false,
-		"failed bash after chained peer episode with internal=null + exits_receipt_context=true must stay visible inline",
+		"ask tool after chained peer episode with internal=null + exits_receipt_context=true stays visible inline",
 	);
 	assert.equal(run.facts.failed, 1);
-	assert.equal(run.facts.actions, 2);
+	assert.equal(run.facts.actions, 3);
 
 	// Asymmetric case: has_internal_origin=true, exits_receipt_context=false
 	// still pins material artifacts (via firstOrigin) without pinning non-artifact boundaries.
@@ -3821,7 +3839,7 @@ test("B2-residual: chained peer episode after no_reply (internal=null) keeps fai
 });
 
 test("B2-residual: older Core without has_internal_origin/exits_receipt_context falls back cleanly to internal !== null", () => {
-	// 1. Older Core emitting internal != null without the new booleans still pins failed tool & generate_image.
+	// 1. Older Core emitting internal != null without the new booleans still pins ask & generate_image while rolling failed bash into group.
 	const legacyEpisodePage = {
 		condensed: true,
 		condensed_state: "indexed",
@@ -3845,9 +3863,23 @@ test("B2-residual: older Core without has_internal_origin/exits_receipt_context 
 				},
 			},
 			{
-				id: "img_legacy",
+				id: "t_ask_legacy",
 				ts: 14005,
 				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "legacyask",
+					tool_name: "ask",
+					is_error: false,
+					content: [{ type: "text", text: "Approved." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			{
+				id: "img_legacy",
+				ts: 14006,
+				journal_seq: 6,
 				type: "message",
 				payload: {
 					role: "tool",
@@ -3907,7 +3939,8 @@ test("B2-residual: older Core without has_internal_origin/exits_receipt_context 
 		mode: "by-turn",
 	});
 	const epHidden = new Set(epPlan.runs[0].hidden.map((r) => r.record.id));
-	assert.equal(epHidden.has("tool:legacyfail"), false);
+	assert.equal(epHidden.has("tool:legacyfail"), true);
+	assert.equal(epHidden.has("tool:legacyask"), false);
 	assert.equal(epHidden.has("tool:imglegacy"), false);
 
 	// 2. Older Core emitting internal: null without the new booleans does NOT falsely pin ordinary work.

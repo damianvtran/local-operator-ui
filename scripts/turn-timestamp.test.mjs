@@ -1014,21 +1014,14 @@ test("an answer that is still arriving carries none", async () => {
 	unmount();
 });
 
-test("a collapsed turn re-homes the answer's stamp to the bar, and the user's stays put", async () => {
+test("a collapsed turn keeps the answer's stamp on the final agent message, not on the bar, and the user's stays put", async () => {
 	/*
-	 * THE SHAPE ROUND 1 FOUND THE PREVIOUS GATE PAINTING WRONG (design D1, QA Q-2).
-	 * Prose, the calls it narrates, more prose: gating on `!record.streaming` put a
-	 * caption under EACH settled prose row, so this fixture carried two identical
-	 * clocks interleaved with the ledger in one turn - and the frames showed the
-	 * worst version of it, two clocks 56px apart with one sentence between them.
-	 *
-	 * THE ANSWER'S STAMP IS STILL ONE PER FINAL RESPONSE, and the collapse still
-	 * moves its carrier: a turn with in-between rows condenses (the frozen
-	 * design's §4), and the closing answer's stamp moves up to the bar with the
-	 * foot it re-homes. The narration that opened the turn carries its own
-	 * `tool_calls`, so it is not a final response and paints nothing; the user's
-	 * message keeps its own stamp outside the bar, because it is the reader's
-	 * message and not a fact of the collapsed run.
+	 * THE ANSWER'S STAMP STAYS ON THE FINAL AGENT MESSAGE (operator report,
+	 * 2026-11-30): a condensed tool group bar never displays a wall-clock
+	 * timestamp, while the closing final agent answer always displays its own
+	 * `<TurnTimestamp scope="answer">` beside Copy/Speak/Fork. Only the
+	 * redundant `Worked for … · N actions` foot caption stands down when the
+	 * collapsed bar above already summarizes the turn.
 	 */
 	const { container, unmount } = mount([
 		userRecord("user:1"),
@@ -1050,19 +1043,20 @@ test("a collapsed turn re-homes the answer's stamp to the bar, and the user's st
 		1,
 		"one answer stamp for the turn, not one per settled prose row",
 	);
-	assert.ok(
+	assert.equal(
 		captions[0].closest("[data-turn-summary]"),
-		"and with a bar over the run, the bar is what carries it",
+		null,
+		"the condensed tool group bar carries no wall-clock timestamp",
 	);
 	assert.equal(
 		captions[0].closest("[data-record-id]")?.getAttribute("data-record-id"),
-		"answer:1",
-		"the bar stands at the first hidden row's slot, and the stamp sits in it",
+		"answer:2",
+		"the closing final agent message carries the answer timestamp",
 	);
 	assert.equal(
 		container.textContent.includes("Worked"),
 		false,
-		"the foot line it replaces is not painted beside it",
+		"the redundant foot caption is not painted beside the bar",
 	);
 	assert.equal(
 		stamps(container, "tool").length,
@@ -1072,7 +1066,7 @@ test("a collapsed turn re-homes the answer's stamp to the bar, and the user's st
 	assert.deepEqual(
 		allStamps(container).map((time) => time.getAttribute("data-stamp")),
 		["turn", "answer"],
-		"the user's message states its own time; the collapsed run states the answer's once",
+		"the user's message states its own time; the final agent answer states its own once",
 	);
 	unmount();
 

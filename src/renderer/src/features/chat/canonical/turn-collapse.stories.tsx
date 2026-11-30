@@ -29,6 +29,7 @@ import {
 	type ComponentProps,
 	type ReactNode,
 	useEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -1368,7 +1369,7 @@ export const PinnedCompaction: Story = {
 	render: () => (
 		<Frame
 			transcript={compactedTurn()}
-			caption="The memory statement among the call rows — the pinned row the collapsed bar keeps below its rule."
+			caption="Mid-turn context compaction among call rows — rolls cleanly into the single collapsed tool group bar and remains inspectable on expand."
 		/>
 	),
 };
@@ -2066,7 +2067,6 @@ const SpanExpansionFrame = ({
 					durationS={12.9}
 					actionCount={12}
 					title="Ran 8 commands, read 4 files"
-					stampTs={TS + 72_000}
 					open={open}
 					onOpenChange={setOpen}
 					spanExpansion={spanExpansion}
@@ -2137,38 +2137,61 @@ export const CondensedSpanLoadMore: Story = {
 };
 
 /**
- * Unified single-tier tool-group visual matrix matching the operator's quiet
- * inline reference: active left-to-right shimmer, settled intent & duration
- * fallbacks, peer receipt line, narrow 320px truncation, and flat 10-tool
- * expansion with zero nested folds.
+ * Unified single-tier tool-group visual matrix:
+ * - High-contrast active left-to-right shimmer (`< 10s` without elapsed timer,
+ *   `>= 10s` with `1m 9s` elapsed timer directly before the inline chevron)
+ * - Full-row 32px hover/click target (`min-h-8`)
+ * - Past-tense settled bars (`Worked for 2m >`, no wall-clock timestamp on bar)
+ *   above a settled final answer carrying `[Copy | Speak | Fork]  <time>`
+ * - Narrow 320px truncation with elapsed clock + expanded flat 10-tool list
  */
+const settledTwoMinuteTurn = (): TranscriptState =>
+	finishedTurn([
+		{
+			id: "s1",
+			name: "bash",
+			command: "web_search latest headlines",
+			durationS: 75,
+			intent: "Finding latest domestic headlines",
+		},
+		{
+			id: "s2",
+			name: "bash",
+			command: "web_search anthropic ipo",
+			durationS: 45,
+			intent: "Checking Anthropic IPO reporting",
+		},
+	]);
+
 const UnifiedToolGroupShowcaseFrame = () => {
 	const [openFlat, setOpenFlat] = useState(true);
 	const [liveStep, setLiveStep] = useState<
 		"active-1" | "active-2" | "thinking" | "settled"
 	>("active-1");
+	const settledRef = useRef<HTMLDivElement>(null);
+	const settledTranscript = useMemo(() => settledTwoMinuteTurn(), []);
 	const liveActive = liveStep !== "settled";
 	const liveIntents =
 		liveStep === "active-1"
-			? ["Inspecting transcript collapse model"]
+			? ["Finding latest domestic headlines"]
 			: [
-					"Inspecting transcript collapse model",
-					"Running targeted regression tests",
+					"Finding latest domestic headlines",
+					"Diagnosing shimmer contrast gap across all 59 themes",
 				];
 	const liveActiveTool =
 		liveStep === "active-1"
 			? {
 					toolName: "read",
-					intent: "Inspecting transcript collapse model",
-					summary: "turn-collapse-model.ts",
+					intent: "Finding latest domestic headlines",
+					summary: "headlines.ts",
 					phase: "running" as const,
 					op: "",
 				}
 			: liveStep === "active-2"
 				? {
 						toolName: "bash",
-						intent: "Running targeted regression tests",
-						summary: "pnpm test:desktop",
+						intent: "Diagnosing shimmer contrast gap across all 59 themes",
+						summary: "pnpm check-themes",
 						phase: "running" as const,
 						op: "",
 					}
@@ -2179,7 +2202,7 @@ const UnifiedToolGroupShowcaseFrame = () => {
 			<section className="flex max-w-[810px] flex-col gap-2">
 				<div className="flex flex-wrap items-center gap-2">
 					<span className="text-ink-dim text-meta">
-						Interactive live lifecycle:
+						Active shimmer (&lt;10s hidden elapsed vs &gt;=10s live 1m 9s):
 					</span>
 					{(["active-1", "active-2", "thinking", "settled"] as const).map(
 						(step) => (
@@ -2203,9 +2226,37 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					actionCount={liveStep === "active-1" ? 1 : 2}
 					title={null}
 					active={liveActive}
+					activeStartedAtMs={
+						liveStep === "active-1"
+							? NOW - 4_000
+							: liveActive
+								? NOW - 69_000
+								: null
+					}
 					intents={liveIntents}
 					activeTool={liveActiveTool}
-					stampTs={liveActive ? null : TS + 72_000}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<TurnSummary
+					recordIds={["u-elapsed", "tool:e1"]}
+					segmentIds={["tool:e1"]}
+					anchorRecordId="tool:e1"
+					durationS={null}
+					actionCount={2}
+					title={null}
+					active={true}
+					activeStartedAtMs={NOW - 69_000}
+					intents={["Diagnosing shimmer contrast gap across all 59 themes"]}
+					activeTool={{
+						toolName: "bash",
+						intent: "Diagnosing shimmer contrast gap across all 59 themes",
+						summary: "pnpm check-themes",
+						phase: "running",
+						op: "",
+					}}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2213,7 +2264,34 @@ const UnifiedToolGroupShowcaseFrame = () => {
 				</TurnSummary>
 			</section>
 
-			<section className="flex max-w-[810px] flex-col gap-3">
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Settled turn (past-tense Worked for 2m bar without clock + final
+					answer carrying timestamp):
+				</p>
+				<div
+					ref={settledRef}
+					data-settled-turn-showcase=""
+					className="flex h-[260px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-4"
+				>
+					<CanonicalTranscript
+						transcript={settledTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={settledRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-2">
 				<p className="text-ink-dim text-meta">
 					Multi-checkpoint session (settled bars + peer receipt + active shimmer
 					tail):
@@ -2225,8 +2303,7 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					durationS={120}
 					actionCount={6}
 					title={null}
-					intents={[]}
-					stampTs={TS + 120_000}
+					intents={["Checking Anthropic IPO reporting"]}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2245,7 +2322,6 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					title={null}
 					label="Peer message"
 					receiptSender="Team Bridge & Platform Scout (scout)"
-					stampTs={null}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2259,7 +2335,6 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					actionCount={9}
 					title={null}
 					intents={[]}
-					stampTs={TS + 360_000}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2276,6 +2351,7 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					actionCount={1}
 					title={null}
 					active={true}
+					activeStartedAtMs={NOW - 3_000}
 					intents={["Waiting for subagent"]}
 					activeTool={{
 						toolName: "task",
@@ -2284,7 +2360,6 @@ const UnifiedToolGroupShowcaseFrame = () => {
 						phase: "running",
 						op: "",
 					}}
-					stampTs={null}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2302,6 +2377,7 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					actionCount={1}
 					title={null}
 					active={true}
+					activeStartedAtMs={NOW - 69_000}
 					intents={[
 						"Inspecting canonical transcript collapse plan and verifying stable animation phase",
 					]}
@@ -2313,7 +2389,6 @@ const UnifiedToolGroupShowcaseFrame = () => {
 						phase: "running",
 						op: "",
 					}}
-					stampTs={null}
 					open={false}
 					onOpenChange={() => {}}
 				>
@@ -2340,7 +2415,6 @@ const UnifiedToolGroupShowcaseFrame = () => {
 					intents={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
 						(step) => `Checking verification step ${step}`,
 					)}
-					stampTs={TS + 90_000}
 					open={openFlat}
 					onOpenChange={setOpenFlat}
 				>
