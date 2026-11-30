@@ -62,10 +62,10 @@ import {
  * condensed transcript can leave the windowed row in view with little or no
  * room to scroll; the reader need not know which gesture or source reveals
  * more. The pump still spends a deliberate press on local rows first.
- * Failure and unproven history keep their own retries. While loading, the
- * same-height Button uses `aria-disabled` to keep keyboard focus. When the
- * windowed transport is down, its statement makes no promise of a fetch;
- * the exhausted row has nothing left to operate. All arms keep the same box.
+ * The page action keeps its node while loading or retrying a live failure;
+ * unproven history has its own retry. When the windowed transport is down,
+ * its statement makes no promise of a fetch; the exhausted row has nothing
+ * left to operate. All arms keep the same box.
  */
 
 export type OlderHistoryState =
@@ -196,8 +196,12 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 					: null;
 
 	const busy = state === "loading";
-	const showLoadAction =
-		busy || state === "idle" || (state === "windowed" && !transportDown);
+	const canRetryPage = state === "failed" && !transportDown;
+	const showPageAction =
+		busy ||
+		canRetryPage ||
+		state === "idle" ||
+		(state === "windowed" && !transportDown);
 	const actionRef = useRef<HTMLButtonElement | null>(null);
 	const handoff = useRef(false);
 	const trackAction = useCallback((node: HTMLButtonElement | null) => {
@@ -215,7 +219,7 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 		const target = focusReturnRef?.current;
 		if (
 			ownedFocus &&
-			!showLoadAction &&
+			!showPageAction &&
 			(state === "exhausted" || transportDown) &&
 			target?.isConnected &&
 			target.ownerDocument.activeElement === target.ownerDocument.body
@@ -224,7 +228,7 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 			// that took focus or undo the pager's scroll anchor.
 			target.focus({ preventScroll: true });
 		}
-	}, [focusReturnRef, showLoadAction, state, transportDown]);
+	}, [focusReturnRef, showPageAction, state, transportDown]);
 
 	return (
 		<div className={BOX}>
@@ -271,7 +275,7 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 						{t("ui.chat.canonical.older_history.transport.long")}
 					</span>
 				</span>
-			) : state === "failed" ? (
+			) : canRetryPage ? (
 				// Red, and not the terminal UI's quiet note. The TUI can afford a
 				// calm phrasing because it classifies the failure first and only
 				// stays quiet for the transport case that heals itself; the desktop
@@ -283,49 +287,18 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 				// `min-w-0` + `truncate` on the sentence and `shrink-0` on the action
 				// is what keeps this one line; the short spelling is what keeps the
 				// words when truncation would eat them. See the head comment.
-				<>
-					<span
-						className="min-w-0 truncate text-danger text-meta"
-						title={t("ui.chat.canonical.older_history.failed.long")}
-					>
-						<span className={SHORT_COPY}>
-							{t("ui.chat.canonical.older_history.failed.short")}
-						</span>
-						<span className={FULL_COPY}>
-							{t("ui.chat.canonical.older_history.failed.long")}
-						</span>
-					</span>
-					<Button
-						variant="ghost"
-						size="sm"
-						className="shrink-0"
-						onClick={onLoadOlder}
-					>
-						{t("ui.chat.canonical.older_history.try_again")}
-					</Button>
-				</>
-			) : showLoadAction ? (
-				<Button
-					ref={trackAction}
-					variant="ghost"
-					size="sm"
-					// Keep the same node while busy. Native `disabled` would blur it.
-					aria-disabled={busy || undefined}
-					onClick={busy ? (event) => event.preventDefault() : onLoadOlder}
-					className={busy ? "min-w-0 text-ink-muted" : undefined}
+				<span
+					className="min-w-0 truncate text-danger text-meta"
+					title={t("ui.chat.canonical.older_history.failed.long")}
 				>
-					{busy ? (
-						// The shared indicator fits the same h-7 box; the output above
-						// already announces it, so don't announce it again in the button.
-						<ConversationLoadingIndicator
-							variant={loadingVariant}
-							announce={false}
-						/>
-					) : (
-						t("ui.chat.canonical.older_history.load")
-					)}
-				</Button>
-			) : state === "windowed" ? (
+					<span className={SHORT_COPY}>
+						{t("ui.chat.canonical.older_history.failed.short")}
+					</span>
+					<span className={FULL_COPY}>
+						{t("ui.chat.canonical.older_history.failed.long")}
+					</span>
+				</span>
+			) : showPageAction ? null : state === "windowed" ? (
 				<span
 					id={OLDER_HISTORY_HINT_ID}
 					className="min-w-0 truncate text-ink-dim text-meta"
@@ -386,6 +359,38 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 				<span className="min-w-0 truncate text-ink-dim text-meta">
 					{t("ui.chat.canonical.older_history.conversation_start")}
 				</span>
+			)}
+			{/* Keep the action in one sibling slot: inserting or clearing the fault
+			    sentence must not remount the focused button on failure or retry. */}
+			{showPageAction && (
+				<Button
+					ref={trackAction}
+					variant="ghost"
+					size="sm"
+					// Native `disabled` would blur the button while a page is in flight.
+					aria-disabled={busy || undefined}
+					onClick={busy ? (event) => event.preventDefault() : onLoadOlder}
+					className={
+						busy
+							? "min-w-0 text-ink-muted"
+							: canRetryPage
+								? "shrink-0"
+								: undefined
+					}
+				>
+					{busy ? (
+						// The shared indicator fits the same h-7 box; the output above
+						// already announces it, so don't announce it again in the button.
+						<ConversationLoadingIndicator
+							variant={loadingVariant}
+							announce={false}
+						/>
+					) : canRetryPage ? (
+						t("ui.chat.canonical.older_history.try_again")
+					) : (
+						t("ui.chat.canonical.older_history.load")
+					)}
+				</Button>
 			)}
 		</div>
 	);

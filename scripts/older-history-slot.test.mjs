@@ -213,7 +213,7 @@ test("the windowed row keeps the statement and offers no action while reconnecti
 	assert.equal(html.includes("<button"), false);
 });
 
-test("the history action only hands off focus it owned, without moving the transcript", (t) => {
+test("the history action keeps focus through retry and only hands off focus it owned", (t) => {
 	const dom = new JSDOM(
 		'<!doctype html><button id="other">Other</button><div id="transcript" tabindex="0"></div>',
 	);
@@ -257,18 +257,41 @@ test("the history action only hands off focus it owned, without moving the trans
 
 		render("windowed");
 		const action = transcript.querySelector("button");
+		const assertFocusedAction = (message) => {
+			assert.equal(transcript.querySelector("button"), action, message);
+			assert.equal(document.activeElement, action, message);
+		};
 		action.focus();
-		assert.equal(document.activeElement, action);
+		assertFocusedAction("the reader focused the load action");
 		act(() => action.click()); // A native button's keyboard activation arrives as click.
 		render("loading");
-		assert.equal(
-			document.activeElement,
-			action,
-			"the busy button is the same node",
-		);
+		assertFocusedAction("the busy button is the same node");
 		assert.equal(action.getAttribute("aria-disabled"), "true");
 		act(() => action.click());
 		assert.equal(presses, 1, "a busy button is not operable again yet");
+
+		render("failed");
+		assertFocusedAction("a live failure keeps the focused action");
+		assert.equal(action.textContent, "Try again");
+		assert.equal(action.getAttribute("aria-disabled"), null);
+		assert.equal(presses, 1, "no retry before an explicit press");
+
+		act(() => action.click());
+		assert.equal(presses, 2, "Try again requests one page");
+		render("loading");
+		assertFocusedAction("retry keeps the original action while busy");
+		assert.equal(action.getAttribute("aria-disabled"), "true");
+		act(() => action.click());
+		assert.equal(presses, 2, "a busy retry cannot request another page");
+
+		render("idle");
+		assertFocusedAction("settling with more history keeps the focused action");
+		assert.equal(action.textContent, "Load earlier messages");
+		assert.equal(action.getAttribute("aria-disabled"), null);
+		assert.equal(presses, 2, "settling does not request another page");
+
+		act(() => action.click());
+		render("loading");
 		render("exhausted");
 		assert.equal(transcript.querySelector("button"), null);
 		assert.equal(document.activeElement, transcript);
