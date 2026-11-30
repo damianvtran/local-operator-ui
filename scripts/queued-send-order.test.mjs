@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -26,7 +25,7 @@ import { build } from "esbuild";
  * the pane's own echo (held, or discharged by `releasedEchoes` but still
  * press-stamped) and the pane asks
  * the owner about each one directly (`sessions.history` anchored with
- * `aroundId`) at every round ending; the anchored page carries the owner's
+ * `aroundId`) at every run ending; the anchored page carries the owner's
  * record and `applyHistoryPage` ends the hold by carriage — the row takes the
  * owner's slot AND the owner's instant. Invariant: a user row's order and
  * timestamp come from the owner's record for that request id; the local echo
@@ -34,14 +33,11 @@ import { build } from "esbuild";
  *
  * The instants are the session's own journal stamps; the rows are synthetic
  * stand-ins with those stamps (no operator text is copied here).
+ *
+ * This file is the REDUCER half. When the pane asks (the run-ending trigger,
+ * single-flight, the session-switch guards, the snapshot-time ask, the pass
+ * bound) is driven through the real hook in `queued-send-settle.test.mjs`.
  */
-
-const SETTLE_CALL_RE =
-	/if \(view\.turnsCompleted === 0\) return;\s*void settleHeldEchoes\(\);\s*\}, \[view\.turnsCompleted, settleHeldEchoes\]\);/;
-const AROUND_READ_RE =
-	/const held = unsettledEchoIds\(viewRef\.current\.transcript\)[\s\S]{0,1200}?op: "sessions\.history",[\s\S]{0,200}?aroundId,/;
-const NAMES_ID_RE =
-	/if \(!page\.entries\.some\(\(entry\) => entry\.id === aroundId\)\) continue;/;
 
 const bundle = await build({
 	stdin: {
@@ -164,7 +160,7 @@ test("unsettledEchoIds names exactly the sends whose row is still the pane's ech
 
 test("the owner's record, read by id, puts the send in delivery order with the delivery time", () => {
 	let state = reported();
-	// What the pane's round-ending settle does: one anchored read per held id.
+	// What the pane's run-ending settle does: one anchored read per held id.
 	for (const id of unsettledEchoIds(state)) {
 		assert.equal(id, SEND_ID);
 		state = applyHistoryPage(state, anchoredPage(), { keepPaging: true });
@@ -232,22 +228,5 @@ test("an anchored read made while the send still waits changes nothing", () => {
 		unsettledEchoIds(after),
 		[SEND_ID],
 		"the next ending asks again",
-	);
-});
-
-test("the pane asks the owner about each held id at every round ending (source pin)", () => {
-	const hook = readFileSync(
-		new URL(
-			"../src/renderer/src/shared/hooks/use-canonical-session.ts",
-			import.meta.url,
-		),
-		"utf8",
-	);
-	assert.match(hook, SETTLE_CALL_RE, "the settle runs on each round ending");
-	assert.match(hook, AROUND_READ_RE, "it reads a page anchored on the id");
-	assert.match(
-		hook,
-		NAMES_ID_RE,
-		"and merges only a page that names the id it asked about",
 	);
 });
