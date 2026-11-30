@@ -169,7 +169,14 @@ function Jump() {
 
 export function mountLibrary(container, nowMs) {
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: {
+			queries: {
+				retry: false,
+				retryDelay: 10,
+				gcTime: Number.POSITIVE_INFINITY,
+			},
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const root = createRoot(container);
 	root.render(
@@ -671,16 +678,18 @@ dom.window.api = api;
 const flush = async (rounds = 8) => {
 	for (let index = 0; index < rounds; index += 1) {
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 100));
+			await new Promise((resolve) => setTimeout(resolve, 40));
 		});
 	}
 };
 
-/** Poll a rendered condition without guessing how many 100ms rounds it needs. */
-const waitFor = async (predicate, rounds = 24) => {
+/** Poll a rendered condition without guessing how many rounds it needs. */
+const waitFor = async (predicate, rounds = 120) => {
 	for (let index = 0; index < rounds; index += 1) {
 		if (predicate()) return;
-		await flush(1);
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 25));
+		});
 	}
 	assert.fail("the rendered condition did not appear within the wait budget");
 };
@@ -690,15 +699,22 @@ const MOUNTED = [];
 const mount = async (nowMs = NOW) => {
 	const container = document.createElement("div");
 	document.body.append(container);
-	const { root, client } = mountLibrary(container, nowMs);
+	let root;
+	let client;
+	await act(async () => {
+		({ root, client } = mountLibrary(container, nowMs));
+	});
 	MOUNTED.push({ root, client });
-	await flush();
+	await flush(6);
 	return { container, root, client };
 };
 
 after(async () => {
 	for (const { root, client } of MOUNTED) {
 		await act(async () => root.unmount());
+		for (const mutation of client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
 		client.clear();
 	}
 	dom.window.close();

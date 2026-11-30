@@ -1253,13 +1253,49 @@ const {
 } = run;
 
 const CONTRAST = contrastPresetFromEnv();
+/*
+ * `LO_COMPOSED_PALETTES_FILE` lets `check-contrast-presets.mjs` hand over the
+ * exact `applyContrast(palette, CONTRAST, { id }).palette` objects it already
+ * computed for the reach and order legs, instead of every preset child
+ * re-running `applyContrast` over all 59 palettes with a cold colour cache.
+ * Fails closed if the file's contrast value disagrees with `LO_CONTRAST_PRESET`
+ * or omits any authored palette id.
+ */
+function loadComposedPalettes(authored, contrast) {
+	const file = process.env.LO_COMPOSED_PALETTES_FILE;
+	if (!file) {
+		return authored.map((e) => ({
+			...e,
+			palette: applyContrast(e.palette, contrast, { id: e.id }).palette,
+		}));
+	}
+	const payload = JSON.parse(readFileSync(file, "utf8"));
+	if (
+		!payload ||
+		payload.contrast !== contrast ||
+		!payload.palettes ||
+		typeof payload.palettes !== "object"
+	) {
+		console.error(
+			`LO_COMPOSED_PALETTES_FILE does not match LO_CONTRAST_PRESET=${contrast}`,
+		);
+		process.exit(1);
+	}
+	return authored.map((e) => {
+		if (!Object.prototype.hasOwnProperty.call(payload.palettes, e.id)) {
+			console.error(
+				`LO_COMPOSED_PALETTES_FILE missing palette ${JSON.stringify(e.id)}`,
+			);
+			process.exit(1);
+		}
+		return { ...e, palette: payload.palettes[e.id] };
+	});
+}
+
 const palettes =
 	CONTRAST === 0
 		? loadPalettes()
-		: loadPalettes().map((e) => ({
-				...e,
-				palette: applyContrast(e.palette, CONTRAST, { id: e.id }).palette,
-			}));
+		: loadComposedPalettes(loadPalettes(), CONTRAST);
 
 if (palettes.length === 0) {
 	console.error(`No palettes found in ${PALETTE_DIR}`);

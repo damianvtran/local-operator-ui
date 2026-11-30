@@ -47,35 +47,76 @@ async function loadWithBridge(request) {
 }
 
 /**
+ * Drive `fn` under Node's fake `setTimeout`/`Date` clock so the real shipped
+ * 25s transport deadline and React Query retry delay run through their exact
+ * code paths without burning 75s of real wall-clock sleep.
+ */
+async function runWithFakeClock(
+	t,
+	fn,
+	{ stepMs = 1_000, maxMs = 120_000 } = {},
+) {
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+	let settled = false;
+	const pending = Promise.resolve()
+		.then(fn)
+		.finally(() => {
+			settled = true;
+		});
+	// Attach a no-op handler while ticking so rejections surface at `await pending`.
+	pending.catch(() => {});
+	try {
+		let advanced = 0;
+		while (!settled && advanced <= maxMs) {
+			await new Promise((resolve) => setImmediate(resolve));
+			if (settled) break;
+			t.mock.timers.tick(stepMs);
+			advanced += stepMs;
+		}
+		return await pending;
+	} finally {
+		t.mock.timers.reset();
+	}
+}
+
+/**
  * Time how long a caller waits before it can render an actionable error,
  * fetching through React Query exactly as `useConfig` does: same retry
  * predicate, and `desktopResult`, which throws on non-2xx so the retry
  * machinery genuinely engages.
  */
-async function timeToError(bridge, { retry }) {
+async function timeToError(t, bridge, { retry }) {
 	const { desktopResult, retryDesktopQuery, QueryClient } =
 		await loadWithBridge(bridge);
-	const client = new QueryClient();
-	let attempts = 0;
-	const started = Date.now();
-	let error;
-	try {
-		await client.fetchQuery({
-			queryKey: ["config"],
-			queryFn: () => {
-				attempts += 1;
-				return desktopResult({ op: "config.get" });
+	return runWithFakeClock(t, async () => {
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { gcTime: Number.POSITIVE_INFINITY },
+				mutations: { gcTime: Number.POSITIVE_INFINITY },
 			},
-			retry: retry === "shipped" ? retryDesktopQuery : retry,
-			// The client's real backoff is short next to a 30s deadline; pinning it
-			// keeps the measurement about the deadline rather than about jitter.
-			retryDelay: 10,
 		});
-	} catch (caught) {
-		error = caught;
-	}
-	client.clear();
-	return { elapsed: Date.now() - started, attempts, error };
+		let attempts = 0;
+		const started = Date.now();
+		let error;
+		try {
+			await client.fetchQuery({
+				queryKey: ["config"],
+				queryFn: () => {
+					attempts += 1;
+					return desktopResult({ op: "config.get" });
+				},
+				retry: retry === "shipped" ? retryDesktopQuery : retry,
+				// The client's real backoff is short next to a 30s deadline; pinning it
+				// keeps the measurement about the deadline rather than about jitter.
+				retryDelay: 10,
+			});
+		} catch (caught) {
+			error = caught;
+		} finally {
+			client.clear();
+		}
+		return { elapsed: Date.now() - started, attempts, error };
+	});
 }
 
 /** Never answers: the exact issue-89 fault, and the shape main cannot report. */
@@ -91,8 +132,8 @@ const ANSWERS_503 = async () => ({
 // rejection to propagate, NOT against the ~60s the retry used to cost.
 const ACTIONABLE_WITHIN_MS = 35000;
 
-test("a stalled config load reaches an actionable error within one deadline, not two", async () => {
-	const { elapsed, attempts, error } = await timeToError(NEVER_REPLIES, {
+test("a stalled config load reaches an actionable error within one deadline, not two", async (t) => {
+	const { elapsed, attempts, error } = await timeToError(t, NEVER_REPLIES, {
 		retry: "shipped",
 	});
 
@@ -116,11 +157,11 @@ test("a stalled config load reaches an actionable error within one deadline, not
 	assert.equal(error.status, null);
 });
 
-test("a backend that answers is still retried, because a 503 can be transient", async () => {
+test("a backend that answers is still retried, because a 503 can be transient", async (t) => {
 	// The retry is suppressed for "we waited and heard nothing", not for
 	// "something answered and refused". Dropping the retry wholesale would lose
 	// a real recovery, so the predicate has to distinguish the two.
-	const { attempts, error } = await timeToError(ANSWERS_503, {
+	const { attempts, error } = await timeToError(t, ANSWERS_503, {
 		retry: "shipped",
 	});
 
@@ -144,11 +185,13 @@ test("the queries a user waits on actually use the predicate", async () => {
 	}
 });
 
-test("the old behaviour would have exceeded the budget", async () => {
+test("the old behaviour would have exceeded the budget", async (t) => {
 	// The mutation check, run as a test rather than by hand: with the inherited
 	// `retry: 1` the same stall pays the deadline twice and blows the budget.
 	// If this ever passes, the budget is no longer measuring anything.
-	const { elapsed, attempts } = await timeToError(NEVER_REPLIES, { retry: 1 });
+	const { elapsed, attempts } = await timeToError(t, NEVER_REPLIES, {
+		retry: 1,
+	});
 
 	assert.equal(attempts, 2);
 	assert.ok(

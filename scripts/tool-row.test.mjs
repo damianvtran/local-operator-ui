@@ -6362,6 +6362,7 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 		`.bridge-resolver-${process.pid}.mjs`,
 	);
 	await writeFile(path, resolverBundle.outputFiles[0].text);
+	let client;
 	try {
 		const {
 			bridgeConversationResolver,
@@ -6369,7 +6370,12 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 			radientUserKeys,
 			QueryClient,
 		} = await import(pathToFileURL(path).href);
-		const client = new QueryClient();
+		client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+				mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			},
+		});
 		assert.equal(
 			bridgeConversationResolver(undefined),
 			null,
@@ -6428,6 +6434,7 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 			"Posted in #release · Tagged",
 		);
 	} finally {
+		client?.clear();
 		await unlink(path);
 	}
 });

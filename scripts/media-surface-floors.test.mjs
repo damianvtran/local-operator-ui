@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
 	cpSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -36,8 +37,27 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PALETTES = join("src", "renderer", "src", "shared", "themes", "palettes");
 
 const probeRoot = mkdtempSync(join(tmpdir(), "lo-media-surface-floors-"));
-cpSync(join(ROOT, "scripts"), join(probeRoot, "scripts"), { recursive: true });
-cpSync(join(ROOT, "src"), join(probeRoot, "src"), { recursive: true });
+// Copy only the gate scripts and `src/` subtrees `contrast-contract.mjs` reads
+// (omitting `src/i18n`, `src/main`, and unrelated scripts) so every recursive
+// `cpSync` stays well below `no-hardlink-write.mjs`'s 4,000-entry ceiling.
+mkdirSync(join(probeRoot, "scripts"), { recursive: true });
+for (const file of [
+	"scripts/contrast-contract.mjs",
+	"scripts/derive-glass-floors.mjs",
+	"scripts/entry-point.mjs",
+	"scripts/palette-source.mjs",
+]) {
+	cpSync(join(ROOT, file), join(probeRoot, file));
+}
+for (const dir of [
+	"src/shared",
+	"src/renderer/src/styles",
+	"src/renderer/src/shared",
+	"src/renderer/src/features",
+]) {
+	mkdirSync(dirname(join(probeRoot, dir)), { recursive: true });
+	cpSync(join(ROOT, dir), join(probeRoot, dir), { recursive: true });
+}
 after(() => rmSync(probeRoot, { recursive: true, force: true }));
 
 /** The gate's own verdict, as text. */

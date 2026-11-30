@@ -151,6 +151,10 @@ async function mount(element) {
 		render,
 		async unmount() {
 			await act(async () => root.unmount());
+			// Flush Radix FocusScope's `setTimeout(..., 0)` unmount cleanup so a
+			// menu unmounted while open cannot fire focus restoration into the
+			// next test.
+			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 			container.remove();
 		},
 	};
@@ -560,7 +564,17 @@ test("late peer placement withdraws Confirm without changing ordinary Send, Decl
 		assert.ok(menuItem("Confirm and send…"), "unknown still offers Confirm");
 		await setAskPlacement(sessionId, "remote");
 		assert.equal(trigger.getAttribute("aria-expanded"), "false");
-		assert.equal(document.activeElement, trigger);
+		// Radix FocusScope restores focus to the trigger inside a
+		// `setTimeout(..., 0)` unmount callback; React's `act()` flushes via
+		// `setImmediate`, which can beat that timer under Node 22. Flush the
+		// macrotask first, and compare by identity in `assert.ok` so any future
+		// focus mismatch fails cheaply instead of making Node 22's
+		// `assert.equal` inspect React-attached JSDOM nodes into a multi-GB OOM.
+		await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+		assert.ok(
+			document.activeElement === trigger,
+			`expected focus to return to the More actions trigger, got ${document.activeElement?.tagName ?? "null"}`,
+		);
 		const send = buttonWithText(row, "Send answer");
 		assertRemoteHint(send);
 		assert.equal(row.textContent.includes("Only a confirmed answer"), false);

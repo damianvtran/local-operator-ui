@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -212,15 +212,54 @@ globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
 // React only wraps updates in `act` when it is told this is a test environment.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+/** Track EVERY unsettled bridge request so teardown releases them and lets
+ * `desktop-api`'s `withDeadline` `.finally()` cancel its 95s timers (even when
+ * a test uses `openUsage({ hang: true })` or overwrites a local `release`). */
+const pendingBridgeResolvers = new Set();
+function holdBridgeRequest() {
+	return new Promise((resolve) => {
+		const cancel = () => {
+			pendingBridgeResolvers.delete(cancel);
+			resolve({ status: 503, body: { detail: "test teardown" } });
+		};
+		pendingBridgeResolvers.add(cancel);
+	});
+}
+function releaseHeldBridgeRequests() {
+	for (const cancel of [...pendingBridgeResolvers]) {
+		cancel();
+	}
+	pendingBridgeResolvers.clear();
+}
 dom.window.api = {
 	desktop: {
-		request: async (request) => {
+		request: (request) => {
 			requests.push(request);
-			return respond(request);
+			return new Promise((resolve, reject) => {
+				let settled = false;
+				const finish = (fn, value) => {
+					if (settled) return;
+					settled = true;
+					pendingBridgeResolvers.delete(cancel);
+					fn(value);
+				};
+				const cancel = () =>
+					finish(resolve, { status: 503, body: { detail: "test teardown" } });
+				pendingBridgeResolvers.add(cancel);
+				Promise.resolve()
+					.then(() => respond(request))
+					.then(
+						(value) => finish(resolve, value),
+						(error) => finish(reject, error),
+					);
+			});
 		},
 	},
 };
+afterEach(releaseHeldBridgeRequests);
+
 after(() => {
+	releaseHeldBridgeRequests();
 	dom.window.close();
 });
 
@@ -337,6 +376,10 @@ const newClient = () =>
 			...defaultQueryOptions,
 			queries: {
 				...defaultQueryOptions.queries,
+				gcTime: Number.POSITIVE_INFINITY,
+			},
+			mutations: {
+				...defaultQueryOptions.mutations,
 				gcTime: Number.POSITIVE_INFINITY,
 			},
 		},
@@ -884,7 +927,7 @@ test("a cold open paints the cached rows while the live read is still out", asyn
 	const client = newClient();
 	respond = async (request) =>
 		request.live
-			? new Promise(() => undefined)
+			? holdBridgeRequest()
 			: { status: 200, body: { result: payload("cached") } };
 	const view = await mountUsage(client);
 	await view.settle(60);
@@ -965,7 +1008,7 @@ test("the checking story's args are the ones the container hands over, and the c
 	// `isLoading` is false, then let the re-check hang: that is the instant the
 	// story depicts.
 	await client.fetchQuery(usageQueryOptions(undefined, "auto"));
-	respond = async () => new Promise(() => undefined);
+	respond = async () => holdBridgeRequest();
 	const view = await mountUsage(client);
 	await view.settle();
 	const observer = new QueryObserver(
@@ -1094,7 +1137,7 @@ test("the last-known payload is scoped to the provider argument", async () => {
 	radientOnly.reports[0].identity = "radient@example.com";
 	respond = async (request) =>
 		request.provider === "anthropic"
-			? new Promise(() => undefined)
+			? holdBridgeRequest()
 			: { status: 200, body: { result: radientOnly } };
 	const view = await mountUsage(client, "radient");
 	try {
