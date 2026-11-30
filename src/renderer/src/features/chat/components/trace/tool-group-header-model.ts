@@ -239,6 +239,13 @@ export function buildToolGroupHeader(
 			if (activeIntent !== null) {
 				text = activeIntent;
 				kind = "intent";
+			} else if (activeTool.toolName.trim().toLowerCase() === "wait") {
+				// `wait` carries raw job UUIDs and timeout clauses (`· 25m`) in its
+				// argument summary; when an older core or composing/queued frame lacks
+				// an explicit intent, always render the clean localized "Waiting for
+				// jobs" verb rather than raw UUIDs, "Preparing action", or "Thinking".
+				text = toolRowLabel("wait", "", null, true, "").verb;
+				kind = "active-tool";
 			} else if (activeTool.phase === "running") {
 				const rowLabel = toolRowLabel(
 					activeTool.toolName,

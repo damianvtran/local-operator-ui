@@ -271,12 +271,10 @@ test("a completed run collapses over its in-between rows, bar at the first hidde
 
 test("narration-only in-betweens collapse and state no duration: no call measured any work", () => {
 	/*
-	 * §5 case 3: a span whose hidden rows are PROSE states no action clause. The
-	 * span has to be one the visibility invariant still folds - prose a lead-in to
-	 * the call that follows it, or a COMMENTARY close that is not the run's last
-	 * (V1 keeps every response close, V2 the last close of all) - so this fixture
-	 * is the second shape: the disposal, then a wake whose narration closed a
-	 * commentary cycle, then one more close.
+	 * §5 case 3: a receipt span with zero calls states no action clause and no
+	 * duration. Paintable assistant prose (`p1`) stays visible inline and splits
+	 * the bar around it, leaving the wake receipt (`w1`) as its own zero-action
+	 * collapsed span.
 	 */
 	const plan = planOf([
 		user("u1"),
@@ -294,8 +292,8 @@ test("narration-only in-betweens collapse and state no duration: no call measure
 	assert.equal(run.collapses, true);
 	assert.deepEqual(
 		run.hidden.map((hidden) => hidden.record.id),
-		["w1", "p1"],
-		"the wake's own span: the receipt and a commentary close",
+		["w1"],
+		"the wake receipt collapses on its own while paintable assistant prose stays visible inline",
 	);
 	assert.equal(run.facts.actions, 0);
 	assert.equal(run.facts.title, null, "no actions, no hover sentence");
@@ -1166,8 +1164,8 @@ test("in-turn receipts hide with the work; the pinned kinds keep their place", (
 	]);
 	assert.deepEqual(
 		withMemory.runs[0].hidden.map((hidden) => hidden.record.id),
-		["t1"],
-		"the memory statement stays on screen",
+		["c9", "t1"],
+		"mid-turn compaction rolls up inside the tool group instead of splitting it",
 	);
 });
 
@@ -1212,13 +1210,11 @@ test("a receipt after the answer is not part of the collapsed span", () => {
 /* -------------------------------- pins ---------------------------------- */
 
 test("the pin list is one predicate, and every kind is decided by it", () => {
-	for (const kind of ["compaction"]) {
-		assert.equal(
-			staysVisibleWhileCollapsed({ kind, id: "x", ts: TS }),
-			true,
-			kind,
-		);
-	}
+	assert.equal(
+		staysVisibleWhileCollapsed({ kind: "compaction", id: "x", ts: TS }),
+		false,
+		"mid-turn compaction rolls into tool groups rather than splitting them",
+	);
 	/*
 	 * ISSUE #5 (operator feedback, 2026-09-29): the receipts collapse with the
 	 * work. The v1 pins argued "a message the reader never saw"; real turns
@@ -1474,9 +1470,31 @@ test("the bars and the foot state ONE quantity: the pre-answer bars sum to the t
 	const plan = planOf([
 		user("u1", { ts: 1_000 }),
 		tool("t1", { ts: 2_000, durationS: 60 }, "turn"),
-		row("c1", "compaction", { text: "Context compacted", ts: 3_000 }, "item"),
+		row(
+			"n1",
+			"assistant",
+			{
+				text: "First batch verified.",
+				streaming: false,
+				callsTools: true,
+				stopReason: "toolUse",
+				ts: 3_000,
+			},
+			"item",
+		),
 		tool("t2", { ts: 4_000, durationS: 30 }, "item"),
-		row("c2", "compaction", { text: "Context compacted", ts: 5_000 }, "item"),
+		row(
+			"n2",
+			"assistant",
+			{
+				text: "Second batch verified.",
+				streaming: false,
+				callsTools: true,
+				stopReason: "toolUse",
+				ts: 5_000,
+			},
+			"item",
+		),
 		tool("t3", { ts: 6_000, durationS: 10 }, "item"),
 		answer("a1", { ts: 99_999_000, settledAt: 99_999_000 }),
 	]);
@@ -2289,7 +2307,7 @@ const smallestReveal = (rows, mountedSize, options, mode) => {
 	return size;
 };
 
-test("paintedRows: the count is the READER's mode, so by-response matches the by-response paint (M1/Q1)", () => {
+test("paintedRows: the count is the READER's mode, so both by-turn and by-response match actual paint with visible narration (M1/Q1)", () => {
 	const rows = narratedTurns(30);
 	for (const size of [20, 40, 60, 120, 200, 320]) {
 		const before = paintedRowsBeforeModes(rows, size, MODE_OPTIONS);
@@ -2307,18 +2325,24 @@ test("paintedRows: the count is the READER's mode, so by-response matches the by
 			`an explicit by-turn is the pre-mode arithmetic at window ${size}`,
 		);
 		assert.equal(
+			byTurn,
+			paintedAt(rows, size, { mode: "by-turn" }),
+			`the metric must match the by-turn paint at window ${size}`,
+		);
+		assert.equal(
 			byResponse,
 			paintedAt(rows, size, { mode: "by-response" }),
 			`the metric must match the by-response paint at window ${size}`,
 		);
-		assert.ok(
-			byResponse > byTurn,
-			`${size}: the narration by-response keeps on screen is not counted as hidden (${byTurn} -> ${byResponse})`,
+		assert.equal(
+			byResponse,
+			byTurn,
+			`${size}: both modes keep paintable narration visible inline (${byTurn} === ${byResponse})`,
 		);
 	}
 });
 
-test("widenTarget: the step's stop is measured in the reader's mode, not a by-turn opinion (M1/Q1)", () => {
+test("widenTarget: the step's stop is measured in the reader's mode (M1/Q1)", () => {
 	const rows = narratedTurns(30);
 	const mounted = 60;
 	const byTurnTarget = widenTarget(rows, mounted, MODE_OPTIONS);
@@ -2341,9 +2365,10 @@ test("widenTarget: the step's stop is measured in the reader's mode, not a by-tu
 			8,
 		"and that size really is a reveal in the reader's own currency",
 	);
-	assert.ok(
-		byResponseTarget < byTurnTarget,
-		`by-response reaches a reveal sooner than the by-turn opinion does (${byResponseTarget} < ${byTurnTarget})`,
+	assert.equal(
+		byResponseTarget,
+		byTurnTarget,
+		`both modes keep paintable narration visible and reach the reveal at the same window (${byResponseTarget} === ${byTurnTarget})`,
 	);
 });
 
@@ -2852,40 +2877,30 @@ test("#665: the answer is never hidden behind the bar", () => {
 	 * LAST segment, and its `segmentIds` are exactly the rows that bar stands in
 	 * for - the post-answer receipts and the calls they prompted.
 	 */
-	const followUp = plan.runs[0].segments.at(-1);
-	assert.equal(followUp?.afterAnswer, true, "the last bar is the follow-up's");
+	const followUps = plan.runs[0].segments.filter((s) => s.afterAnswer);
+	assert.equal(
+		followUps.at(-1)?.afterAnswer,
+		true,
+		"the last bar is the follow-up's",
+	);
 	/*
-	 * THE FOLLOW-UP BAR IS ITS OWN WORK ONLY, by the sanctioned contract:
-	 * the two post-answer peer receipts (entry-001203, entry-001204) form
-	 * their own compact internal episode - measured as the segment
-	 * [entry-001203,entry-001204], collapsed, carrying internal facts - and
-	 * entry-001206 (`message:session_mcp_unavailable`) is a notice boundary,
-	 * NOT an internal origin, so it stays painted inline for the reader. Both
-	 * facts are why those three rows are absent here rather than folded in.
-	 * The episode condenses AT SETTLEMENT (this plan runs live:false), never
-	 * while the turn is thinking - the one-bar gate owns that half.
-	 *
-	 * The invariants above are unchanged and are not negotiable: the answer
-	 * (1196) stays mounted, and so does the run's last close (1229).
+	 * Paintable mid-turn assistant narration (`entry-001208`, `entry-001211`,
+	 * `entry-001214`, `entry-001223`, `entry-001226`) stays visible inline and
+	 * splits tool groups cleanly around it, while every follow-up tool call still
+	 * condenses into its own bar and the two post-answer peer receipts stay in
+	 * their own compact internal episode above notice `entry-001206`.
 	 */
 	assert.deepEqual(
-		followUp?.segmentIds,
+		followUps.map((s) => s.segmentIds),
 		[
-			"entry-001208",
-			"tool:call-1208-0",
-			"entry-001211",
-			"tool:call-1211-0",
-			"entry-001214",
-			"tool:call-1214-0",
-			"tool:call-1217-0",
-			"tool:call-1220-0",
-			"entry-001223",
-			"tool:call-1223-0",
-			"entry-001226",
-			"tool:call-1226-0",
-			"tool:call-1226-1",
+			["entry-001203", "entry-001204"],
+			["tool:call-1208-0"],
+			["tool:call-1211-0"],
+			["tool:call-1214-0", "tool:call-1217-0", "tool:call-1220-0"],
+			["tool:call-1223-0"],
+			["tool:call-1226-0", "tool:call-1226-1"],
 		],
-		"the follow-up's own work still condenses into its bar, row for row",
+		"the follow-up tool work condenses around visible narration rows, row for row",
 	);
 });
 
@@ -3165,14 +3180,7 @@ test("F3: the below-minimum span and the group it grows into carry the SAME key"
 	assert.equal(scanned[0].key, group.segments[0].key);
 });
 
-test("F1: a pinned compaction statement splits on BOTH entry points, row for row", () => {
-	/*
-	 * The design-round disagreement: `quietGroupsOf` scanned across the pinned
-	 * memory statement while `planRun` could never render a span containing it
-	 * (the pin list keeps it on screen). The splitter now IS the pin list
-	 * (`staysVisibleWhileCollapsed`), so the two entry points state the same
-	 * groups by construction rather than by a second copy of the vocabulary.
-	 */
+test("F1: compaction rolls into ordinary tool groups while quietGroupsOf still splits quiet groups at compaction", () => {
 	const rows = [
 		user("u1"),
 		peerRow("p1"),
@@ -3184,18 +3192,18 @@ test("F1: a pinned compaction statement splits on BOTH entry points, row for row
 	const plan = planOf(rows).runs[0];
 	assert.deepEqual(
 		plan.segments.map((s) => s.key),
-		["seg:c1", "qg:p3"],
-		"two groups around the pinned statement: the tail span carries the group key, the mid-run one the visible anchor",
+		["qg:p1"],
+		"mid-turn compaction rolls up inside the single collapsed span instead of splitting it",
 	);
 	assert.deepEqual(
 		plan.segments.map((s) => s.collapsed),
-		[true, true],
+		[true],
 	);
 	const scanned = quietGroupsOf(rows.map((r) => r.record));
 	assert.deepEqual(
 		scanned.map((g) => g.key),
 		["qg:p1", "qg:p3"],
-		"the scanner states the groups' own keys",
+		"the scanner keeps compaction as a quiet-group splitter for quiet-groups parity",
 	);
 	assert.deepEqual(
 		scanned.map((g) => g.rowIds),
@@ -3203,12 +3211,7 @@ test("F1: a pinned compaction statement splits on BOTH entry points, row for row
 			["p1", "p2"],
 			["p3", "p4"],
 		],
-		"membership agrees, row for row - the compaction splits on both entry points",
-	);
-	assert.equal(
-		plan.segments[1].key,
-		scanned[1].key,
-		"the tail group's segment key IS the group key (the appendable span rule)",
+		"quietGroupsOf membership stays aligned with quiet-groups.parity.json",
 	);
 });
 
@@ -4727,11 +4730,12 @@ test("empty streaming placeholder protects the first actual token and never remo
 	}
 });
 
-test("produced image and video rows stay inline outside internal folds", () => {
+test("generated image and video rows stay inline outside internal folds, while picture-only read calls roll up into the fold", () => {
 	for (const kind of ["image", "video"]) {
 		const artifact = tool(
 			`artifact-${kind}`,
 			{
+				toolName: kind === "image" ? "generate_image" : "bash",
 				images: [
 					{
 						id: `asset-${kind}`,
@@ -4769,6 +4773,45 @@ test("produced image and video rows stay inline outside internal folds", () => {
 			assert.equal(internalSpanOf(plan, "asset-j").collapsed, true);
 		}
 	}
+
+	// Plain picture-only `read` tool calls roll up cleanly into the internal fold
+	// so `<FoldMedia>` shows their preview collage without splitting the group.
+	const imageRead = tool(
+		"read-screenshot",
+		{
+			toolName: "read",
+			images: [
+				{
+					id: "read-img-1",
+					attachment: "synthetic-read-digest",
+					data: null,
+					mimeType: "image/png",
+					kind: "image",
+				},
+			],
+		},
+		"trace",
+	);
+	const readPlan = planOf(
+		[
+			...internalOpening(),
+			peerRow("read-p"),
+			imageRead,
+			jobReceipt("read-j"),
+			tool("read-next", { phase: "running" }, "trace"),
+		],
+		true,
+	);
+	assert.equal(
+		allCollapsedIds(readPlan).has(imageRead.record.id),
+		true,
+		"picture-only read call rolls into the internal fold instead of splitting it",
+	);
+	assert.equal(
+		readPlan.runs.flatMap((r) => r.segments).length,
+		1,
+		"peer + image read + job receipt + running tool stay in ONE unified tool group",
+	);
 });
 
 test("old unstamped hub-like users remain human; quiet failures and eval text never prove a quiet close", () => {

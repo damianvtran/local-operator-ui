@@ -120,6 +120,7 @@ const bundle = await build({
 		contents: [
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { buildRows } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
+			'export { foldImages } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { TurnSummary, ACTIVE_ELAPSED_REVEAL_S } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
@@ -169,6 +170,7 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	buildRows,
+	foldImages,
 	collapsePlan,
 	CanonicalTranscript,
 	TurnSummary,
@@ -1720,7 +1722,7 @@ test("13. Active turn earlier segment keeps dimmed latest intent; completed turn
 		defaultOptions: { queries: { retry: false } },
 	});
 	const liveNow = Date.now();
-	// In-flight turn split by a pinned compaction boundary:
+	// In-flight turn split by visible mid-turn assistant narration:
 	// - earlier segment (tool:early) is settled (`active: false`) inside an active turn (`turnActive: true`)
 	// - tail segment (tool:tail) is actively running (`active: true, turnActive: true`)
 	const inFlightRecords = [
@@ -1733,14 +1735,15 @@ test("13. Active turn earlier segment keeps dimmed latest intent; completed turn
 			endedAt: liveNow - 14_000,
 			ts: liveNow - 18_000,
 		}),
-		{
-			kind: "compaction",
-			id: "cmp-1",
-			ts: liveNow - 10_000,
-			text: "Context compacted",
-			tokensBefore: 32000,
-			tokensAfter: 12000,
-		},
+		makeAssistant(
+			"mid-split-note",
+			"Review verdict verified; checking approval status next.",
+			{
+				callsTools: true,
+				stopReason: "toolUse",
+				ts: liveNow - 10_000,
+			},
+		),
 		makeTool("tail", {
 			phase: "running",
 			intent: "Checking recorded approval status",
@@ -1969,5 +1972,551 @@ test("14. Failed/error/stopped/never-sent tool calls roll up inside one tool gro
 	assert.ok(
 		bars[0].querySelector('[data-record-id="tool:e-neversent-1"]'),
 		"never-sent tool remains inspectable inside the expanded tool group",
+	);
+});
+
+test("15. Between-call assistant prose stays visible and splits tool groups while empty tool-only assistant rows merge", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	// Turn with:
+	// - empty tool-call-only assistant row between t1 and t2 -> MUST merge into ONE group
+	// - paintable mid-turn narration (`callsTools: true`, non-empty text) -> MUST stay visible and split groups
+	// - t3 running/settled after narration -> own tool group
+	// - final closing answer -> carries `<time data-stamp="answer">`, while mid-turn narration does NOT.
+	const records = [
+		makeUser("u-nar", "Ship the release", TS),
+		makeTool("nar-t1", {
+			phase: "done",
+			toolName: "read",
+			intent: "Reading delivery guide",
+			durationS: 2,
+			startedAt: TS + 100,
+			endedAt: TS + 2_100,
+			ts: TS + 100,
+		}),
+		makeAssistant("nar-empty", "", {
+			callsTools: true,
+			stopReason: "toolUse",
+			ts: TS + 2_200,
+		}),
+		makeTool("nar-t2", {
+			phase: "done",
+			toolName: "read",
+			intent: "Checking project rules",
+			durationS: 3,
+			startedAt: TS + 2_300,
+			endedAt: TS + 5_300,
+			ts: TS + 2_300,
+		}),
+		makeAssistant(
+			"nar-mid",
+			"Investigation is far enough along to brief the coder.",
+			{
+				callsTools: true,
+				stopReason: "toolUse",
+				ts: TS + 5_500,
+			},
+		),
+		makeTool("nar-t3", {
+			phase: "done",
+			toolName: "bash",
+			intent: "Running verification checks",
+			durationS: 4,
+			startedAt: TS + 5_600,
+			endedAt: TS + 9_600,
+			ts: TS + 5_600,
+		}),
+		makeAssistant("nar-final", "Release verified and ready.", {
+			callsTools: false,
+			stopReason: "stop",
+			ts: TS + 10_000,
+		}),
+	];
+
+	for (const mode of ["by-turn", "by-response"]) {
+		const plan = collapsePlan(buildRows(records, []), { live: false, mode });
+		assert.equal(plan.runs.length, 1);
+		assert.equal(
+			plan.runs[0].segments.length,
+			2,
+			`${mode}: empty assistant merges t1+t2, paintable narration splits t3 into second bar`,
+		);
+		assert.deepEqual(
+			plan.runs[0].segments[0].segmentIds,
+			["tool:nar-t1", "tool:nar-t2"],
+			`${mode}: consecutive tools separated only by empty assistant row stay in ONE bar`,
+		);
+		assert.deepEqual(
+			plan.runs[0].segments[1].segmentIds,
+			["tool:nar-t3"],
+			`${mode}: tool after paintable narration gets its own bar`,
+		);
+		assert.equal(
+			plan.runs[0].answerId,
+			"nar-final",
+			`${mode}: only the closing answer is elected`,
+		);
+	}
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-nar-split", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(
+		bars.length,
+		2,
+		"mounted transcript splits into two bars around mid-turn narration",
+	);
+	const midRow = container.querySelector('[data-record-id="nar-mid"]');
+	assert.ok(midRow, "mid-turn assistant narration renders visibly inline");
+	assert.equal(
+		midRow.querySelector('time[data-stamp="answer"]'),
+		null,
+		"mid-turn callsTools narration carries NO final-answer timestamp",
+	);
+	const finalRow = container.querySelector('[data-record-id="nar-final"]');
+	assert.ok(
+		finalRow?.querySelector('time[data-stamp="answer"]'),
+		"true closing answer carries the final-answer timestamp",
+	);
+});
+
+test("16. Picture-only read calls in receipt episodes roll into ONE tool group with FoldMedia collage while generate_image/video stay inline", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const liveNow = Date.now();
+	const readImg = {
+		id: "img-read-1",
+		data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+		mimeType: "image/png",
+		kind: "image",
+	};
+	const records = [
+		makeUser("u-img", "Inspect screenshots", liveNow - 20_000),
+		makeAssistant("a-img-0", "Initial review posted.", {
+			ts: liveNow - 18_000,
+		}),
+		{
+			kind: "peer",
+			id: "peer-img-1",
+			ts: liveNow - 15_000,
+			body: "Uploaded two screenshots.",
+			sender: {
+				pid: "",
+				conversationName: "designer",
+				cwd: "",
+				sessionId: "",
+				modelLabel: "",
+			},
+		},
+		makeTool("img-read-call", {
+			phase: "done",
+			toolName: "read",
+			intent: "Inspecting dark screenshot",
+			args: { path: "~/.local-operator/attachments/dea93.bin" },
+			images: [readImg],
+			durationS: 1,
+			startedAt: liveNow - 14_000,
+			endedAt: liveNow - 13_000,
+			ts: liveNow - 14_000,
+		}),
+		makeTool("img-next-call", {
+			phase: "running",
+			toolName: "bash",
+			intent: "Checking theme tokens",
+			args: { command: "pnpm check-themes" },
+			durationS: null,
+			startedAt: liveNow - 3_000,
+			endedAt: null,
+			ts: liveNow - 3_000,
+		}),
+	];
+
+	const plan = collapsePlan(buildRows(records, []), { live: true });
+	const segments = plan.runs.flatMap((r) => r.segments);
+	assert.equal(
+		segments.length,
+		1,
+		"peer receipt + image read + live bash stay in ONE tool group",
+	);
+	assert.equal(
+		foldImages(segments[0].rows).length,
+		1,
+		"foldImages collects the picture read attachment for FoldMedia",
+	);
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-img-read", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: true,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(bars.length, 1, "mounted receipt turn has ONE tool group bar");
+	assert.equal(
+		container.querySelector('[data-record-id="tool:img-read-call"]'),
+		null,
+		"picture-only read call does not pop out inline while collapsed",
+	);
+	assert.equal(
+		bars[0].querySelectorAll("img").length,
+		1,
+		"FoldMedia renders the picture collage thumbnail beneath the active collapsed bar",
+	);
+	// Expanding reveals the Read call with its image inside the group.
+	await act(async () => {
+		bars[0].querySelector("button[aria-expanded]").click();
+	});
+	assert.ok(
+		bars[0].querySelector('[data-record-id="tool:img-read-call"]'),
+		"expanding the bar reveals the Read call inside the tool group",
+	);
+
+	// Control: generate_image and video tool calls still stay pinned inline.
+	const genPlan = collapsePlan(
+		buildRows(
+			[
+				makeUser("u-gen", "Create assets", liveNow - 20_000),
+				makeAssistant("a-gen-0", "Starting asset work.", {
+					ts: liveNow - 18_000,
+				}),
+				{
+					kind: "peer",
+					id: "peer-gen-1",
+					ts: liveNow - 15_000,
+					body: "Ready",
+					sender: {
+						pid: "",
+						conversationName: "art",
+						cwd: "",
+						sessionId: "",
+						modelLabel: "",
+					},
+				},
+				makeTool("gen-img", {
+					phase: "done",
+					toolName: "generate_image",
+					images: [readImg],
+					ts: liveNow - 14_000,
+				}),
+				makeTool("vid-tool", {
+					phase: "done",
+					toolName: "bash",
+					images: [
+						{
+							id: "vid-1",
+							attachment: "vid-digest",
+							data: null,
+							mimeType: "video/mp4",
+							kind: "video",
+						},
+					],
+					ts: liveNow - 13_000,
+				}),
+				makeTool("gen-tail", {
+					phase: "running",
+					toolName: "read",
+					ts: liveNow - 12_000,
+				}),
+			],
+			[],
+		),
+		{ live: true },
+	);
+	const collapsedIds = new Set(
+		genPlan.runs[0].segments.flatMap((s) => s.segmentIds),
+	);
+	assert.equal(
+		collapsedIds.has("tool:gen-img"),
+		false,
+		"generate_image stays pinned inline",
+	);
+	assert.equal(
+		collapsedIds.has("tool:vid-tool"),
+		false,
+		"video tool attachment stays pinned inline",
+	);
+});
+
+test("17. Active wait tool shows explicit wait intent or clean localized 'Waiting for jobs' fallback (never Thinking or raw UUIDs)", () => {
+	setLocale("en");
+	// (a) Explicit model or backend-synthesized wait intent renders directly.
+	for (const intent of [
+		"Awaiting remaining discovery reports",
+		"Waiting for scout-mobile, scout-desktop",
+	]) {
+		const res = buildToolGroupHeader({
+			active: true,
+			intents: [intent],
+			activeTool: {
+				toolName: "wait",
+				intent,
+				phase: "running",
+				summary: "deadbeef1234 · 25m",
+				op: "",
+			},
+			actionCount: 1,
+		});
+		assert.equal(res.text, intent);
+		assert.equal(res.kind, "intent");
+	}
+
+	// (b) Missing intent (older core or composing/queued before `i`) renders
+	// clean "Waiting for jobs" — NEVER "Thinking", "Preparing action", raw
+	// UUIDs, or "· 25m"!
+	for (const phase of ["running", "composing", "queued"]) {
+		const res = buildToolGroupHeader({
+			active: true,
+			intents: [],
+			activeTool: {
+				toolName: "wait",
+				intent: null,
+				phase,
+				summary: "deadbeef1234 · 25m",
+				op: "",
+			},
+			actionCount: 1,
+		});
+		assert.equal(
+			res.text,
+			"Waiting for jobs",
+			`wait (${phase}) without intent shows clean localized 'Waiting for jobs'`,
+		);
+		assert.equal(res.kind, "active-tool");
+		assert.equal(res.text.includes("Thinking"), false);
+		assert.equal(res.text.includes("deadbeef"), false);
+		assert.equal(res.text.includes("25m"), false);
+	}
+
+	// (c) Reducer preserves `intent` and `phase: "running"` across
+	// `tool_execution_update` (`details: { waiting_on: 2 }`).
+	let state = EMPTY_TRANSCRIPT;
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "wait-1",
+			tool_name: "wait",
+			intent: "Waiting for scout-mobile",
+			args: { job_ids: ["deadbeef1234"], wait_ms: 1_500_000 },
+		},
+		TS,
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_update",
+			tool_call_id: "wait-1",
+			tool_name: "wait",
+			partial_result: { details: { waiting_on: 2 } },
+		},
+		TS + 5_000,
+	);
+	const waitRow = state.records.find((r) => r.id === "tool:wait-1");
+	assert.equal(waitRow?.phase, "running");
+	assert.equal(waitRow?.intent, "Waiting for scout-mobile");
+
+	const plan = collapsePlan(
+		buildRows(
+			[makeUser("u-wait", "Coordinate scouts", TS - 1_000), waitRow],
+			[],
+		),
+		{ live: true },
+	);
+	const seg = plan.runs[0].segments[0];
+	assert.equal(seg.active, true);
+	assert.equal(seg.facts.activeTool?.toolName, "wait");
+	assert.equal(seg.facts.activeTool?.intent, "Waiting for scout-mobile");
+	const header = buildToolGroupHeader({
+		active: seg.active,
+		turnActive: seg.turnActive,
+		intents: seg.facts.intents,
+		activeTool: seg.facts.activeTool,
+		actionCount: seg.facts.actions,
+	});
+	assert.equal(header.text, "Waiting for scout-mobile");
+});
+
+test("18. Mid-turn context compaction rolls up inside tool groups instead of splitting them, while standalone post-answer compaction stays visible", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const compactionRecord = {
+		kind: "compaction",
+		id: "compact-mid-1",
+		ts: TS + 2_500,
+		text: "Compacted earlier context.",
+		tokensBefore: 120_000,
+		tokensAfter: 34_000,
+	};
+	const records = [
+		makeUser("u-cmp", "Finish audit", TS),
+		makeTool("cmp-t1", {
+			phase: "done",
+			toolName: "read",
+			intent: "Reading audit logs",
+			durationS: 2,
+			startedAt: TS + 100,
+			endedAt: TS + 2_100,
+			ts: TS + 100,
+		}),
+		compactionRecord,
+		makeTool("cmp-t2", {
+			phase: "done",
+			toolName: "bash",
+			intent: "Running final checks",
+			durationS: 3,
+			startedAt: TS + 2_600,
+			endedAt: TS + 5_600,
+			ts: TS + 2_600,
+		}),
+		makeAssistant("a-cmp", "Audit complete.", {
+			callsTools: false,
+			stopReason: "stop",
+			ts: TS + 6_000,
+		}),
+	];
+
+	const plan = collapsePlan(buildRows(records, []), { live: false });
+	assert.equal(plan.runs.length, 1);
+	assert.equal(
+		plan.runs[0].segments.length,
+		1,
+		"[tool1, compaction, tool2] collapses into ONE tool group",
+	);
+	assert.deepEqual(
+		plan.runs[0].segments[0].segmentIds,
+		["tool:cmp-t1", "compact-mid-1", "tool:cmp-t2"],
+		"mid-turn compaction stays inside the single tool group span",
+	);
+
+	// Mounted DOM: 1 bar, compaction hidden while collapsed and visible inside expanded rail.
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-cmp-rollup", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(
+		bars.length,
+		1,
+		"mid-turn compaction does not split rendered TurnSummary bars",
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="compact-mid-1"]'),
+		null,
+		"mid-turn compaction is tucked inside the collapsed bar",
+	);
+	await act(async () => {
+		bars[0].querySelector("button[aria-expanded]").click();
+	});
+	assert.ok(
+		bars[0].querySelector('[data-record-id="compact-mid-1"]'),
+		"expanding the bar reveals the compaction row inside the expanded rail",
+	);
+
+	// Standalone post-answer `/compact` remains visible via `isStatementRow`.
+	const standaloneRecords = [
+		makeUser("u-cmp-post", "Summarize", TS + 10_000),
+		makeTool("cmp-post-t1", {
+			phase: "done",
+			toolName: "read",
+			intent: "Reading summary",
+			durationS: 1,
+			ts: TS + 10_100,
+		}),
+		makeAssistant("a-cmp-post", "Done.", {
+			callsTools: false,
+			stopReason: "stop",
+			ts: TS + 12_000,
+		}),
+		{
+			kind: "compaction",
+			id: "compact-post-1",
+			ts: TS + 12_500,
+			text: "Manual compaction after answer.",
+			tokensBefore: 90_000,
+			tokensAfter: 25_000,
+		},
+	];
+	const standalonePlan = collapsePlan(buildRows(standaloneRecords, []), {
+		live: false,
+	});
+	const standaloneHidden = new Set(
+		standalonePlan.runs[0].segments.flatMap((s) => s.segmentIds),
+	);
+	assert.equal(
+		standaloneHidden.has("compact-post-1"),
+		false,
+		"standalone post-answer compaction remains visible outside the collapsed tool group",
 	);
 });

@@ -81,6 +81,7 @@ import {
 	type TranscriptImage,
 	type TranscriptRecord,
 	isInterruptedFault,
+	isPictureRef,
 } from "./transcript-reducer";
 import {
 	type Row,
@@ -96,7 +97,6 @@ import {
 	type SegmentSpan,
 	type TriggerKind,
 	type TurnCycle,
-	boundaryKindOf,
 	isQuietTurnCall,
 	isQuietTurnClose,
 	isTerminalMarker,
@@ -144,13 +144,14 @@ import {
  */
 export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
 	/*
-	 * THE PIN LIST IS THE BOUNDARY VOCABULARY (`boundaryKindOf`): the same
-	 * predicate the classifier reads to decide a turn is over, so a marker that
-	 * ends a turn is always also a marker that stays on screen - the two rules
-	 * used to be copies, and the `closed`/`retired` receipts were the case that
-	 * could have drifted between them.
+	 * Pin only TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
+	 * completion/stopped notices and error-level session incidents). Mid-turn
+	 * `compaction` rows roll up cleanly inside their tool group instead of
+	 * splitting `[tool 1, compaction, tool 2]` into separate bars (they stay
+	 * inspectable inside the expanded rail, and a standalone `/compact` after a
+	 * closing answer remains visible via `isStatementRow`).
 	 */
-	return boundaryKindOf(record) !== null;
+	return isTerminalMarker(record);
 }
 
 /**
@@ -361,6 +362,10 @@ function quietFamilyOf(trigger: TriggerKind): QuietGroupFamily | null {
  */
 function groupSplitterOf(record: TranscriptRecord): boolean {
 	if (record.kind === "user") return true;
+	// Preserve compaction as a quiet-group splitter so `quietGroupsOf` and
+	// `quiet-groups.parity.json` stay aligned even though mid-turn compaction
+	// rolls up inside ordinary tool groups.
+	if (record.kind === "compaction") return true;
 	if (staysVisibleWhileCollapsed(record)) return true;
 	// Kept in step with `collapsePlan`'s `pinned` seam: a row the plan never
 	// hides must not sit inside a quiet group either.
@@ -411,11 +416,7 @@ function isInternalEpisodeOrigin(record: TranscriptRecord): boolean {
 /** Both turn and action folds must retain actual material owners inline. */
 export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
 	if (record.kind === "supplement") return true;
-	if (
-		(record.kind === "tool" || record.kind === "custom") &&
-		record.images?.length
-	)
-		return true;
+	if (record.kind === "custom" && record.images?.length) return true;
 	/*
 	 * A MUSIC SETTLEMENT IS MATERIAL EVEN WITH NO BYTES. A wholly failed music
 	 * job's `job_result` carries its receipt - every track marked failed, each
@@ -432,7 +433,13 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
 	// and cancellation UI; keep ALL phases, not only successful picture rows.
 	if (record.kind !== "tool") return false;
 	if (isImageGenTool(record.toolName)) return true;
-	return ownsDetachedMusicJob(record);
+	if (ownsDetachedMusicJob(record)) return true;
+	// Picture-only `read` (and other non-generator picture-bearing tool) calls
+	// roll cleanly into their tool group with `<FoldMedia>` rendering the
+	// preview collage beneath the collapsed bar. Only non-picture tool
+	// attachments that `<FoldMedia>` cannot preview (video/audio players) stay
+	// pinned inline.
+	return Boolean(record.images?.some((image) => !isPictureRef(image)));
 }
 
 /**
