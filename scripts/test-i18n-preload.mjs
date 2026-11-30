@@ -20,17 +20,25 @@
  *  - Leaves `esbuild.buildSync` untouched because esbuild's synchronous API
  *    forbids plugins by design (`Cannot use plugins in synchronous API calls`).
  *  - Skips `entry-point` imports of `keys.gen.ts` directly.
+ *  - Skips `format: "iife"` builds (self-contained browser scripts such as
+ *    JSDOM `window.eval` overlay tests where neither `process` nor `require`
+ *    exists).
  *  - Matches ONLY the exact resolved `<repo>/src/i18n/keys.gen.ts` path, so
  *    fixture tests that generate temporary `keys.gen.ts` files in `os.tmpdir()`
  *    (e.g. `typed-keys.test.mjs`, `activation.test.mjs`) are never intercepted.
- *  - Appends after any caller-supplied plugins so test-specific `keys.gen`
- *    plugins always take precedence.
- *  - The generated virtual module loads JSON via `process.getBuiltinModule("node:fs")`,
- *    requiring zero `import`/`require` statements so it works identically under
- *    `platform: "node"`, `"browser"`, and `"neutral"`, in both ESM and CJS
- *    outputs, and inside `data:text/javascript;base64,...` module URLs.
+ *  - Registers FIRST before caller-supplied plugins so our `onLoad` for the
+ *    dedicated `lo-i18n-preload` namespace always handles our virtual module
+ *    before any caller wildcard `onLoad` lacking a `namespace` filter (e.g.
+ *    `onboarding-i18n-contract.test.mjs`).
+ *  - The generated virtual module reads cached locale JSON via a host-bridged
+ *    symbol (also bridged transiently into `node:vm` sandboxes that lack both
+ *    `process` and `require`, e.g. `toast-lifetime.test.mjs`), falling back to
+ *    `globalThis.process?.getBuiltinModule?.("node:fs")` and then CJS
+ *    `require("node:fs")` so it works identically across `platform: "node"`,
+ *    `"browser"`, and `"neutral"`, in ESM, CJS, `data:` URLs, and VM realms.
  */
 
+import { readFileSync } from "node:fs";
 import module, { createRequire } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -44,6 +52,29 @@ import {
 const OUT_DIR = join(REPO_ROOT, "out");
 const VIRTUAL_ESBUILD_URL = "lo-i18n-preload:esbuild";
 const REAL_ESBUILD_URL = "lo-i18n-preload:esbuild-real";
+const READ_LOCALE_KEY = "local-operator-ui.i18n-preload.readLocaleJson";
+const READ_LOCALE_SYMBOL = Symbol.for(READ_LOCALE_KEY);
+
+const rawLocaleJsonCache = new Map();
+
+function readCachedLocaleJson(cacheDir, loc) {
+	if (
+		typeof loc !== "string" ||
+		loc.length === 0 ||
+		loc.includes("/") ||
+		loc.includes("\\") ||
+		loc.includes("..")
+	) {
+		throw new Error(`lo-i18n-preload: invalid locale ${JSON.stringify(loc)}`);
+	}
+	const filePath = join(cacheDir, `${loc}.json`);
+	let raw = rawLocaleJsonCache.get(filePath);
+	if (raw === undefined) {
+		raw = readFileSync(filePath, "utf8");
+		rawLocaleJsonCache.set(filePath, raw);
+	}
+	return raw;
+}
 
 function isUnderDir(candidate, dir) {
 	const abs = resolve(candidate);
@@ -53,8 +84,11 @@ function isUnderDir(candidate, dir) {
 function shouldInterceptBuild(opts) {
 	if (!opts || typeof opts !== "object") return false;
 	// esbuild defaults `bundle` to `false`; non-bundled builds never traverse
-	// transitive imports like `keys.gen.ts` and must not have plugins appended.
+	// transitive imports like `keys.gen.ts` and must not have plugins injected.
 	if (!opts.bundle) return false;
+	// IIFE bundles are self-contained browser scripts (e.g. JSDOM `window.eval`
+	// overlay documents) where neither Node globals nor `node:vm` hooks exist.
+	if (opts.format === "iife") return false;
 	if (opts.metafile === true) return false;
 	if (typeof opts.outdir === "string" && isUnderDir(opts.outdir, OUT_DIR)) {
 		return false;
@@ -79,20 +113,47 @@ function resolvesToRepoKeysGen(specifier, resolveDir) {
 }
 
 function buildVirtualKeysGenSource(cacheDir, locales) {
-	// Zero `import`/`require` statements: `process.getBuiltinModule("node:fs")`
-	// works across esbuild `platform: "node" | "browser" | "neutral"` and inside
-	// `data:` module URLs without needing `node:fs` marked external.
+	// Zero `import`/`require` statements at top level so esbuild never emits a
+	// static `node:fs` dependency under `platform: "browser" | "neutral"`.
+	// Prefers the host-bridged reader (available both in the host realm and
+	// transiently inside `node:vm` sandboxes that omit `process` and `require`),
+	// falling back to `process.getBuiltinModule("node:fs")` and CJS `require`.
+	// Returning raw JSON text and parsing inside the bundle's own realm keeps
+	// `Object.prototype` identical to the realm's built-in `Object`.
 	return `
-const __fs = globalThis.process.getBuiltinModule("node:fs");
+const __readLocaleJson = globalThis[Symbol.for(${JSON.stringify(READ_LOCALE_KEY)})];
+// Indirect lookup keeps esbuild from statically analyzing a \`require("node:fs")\`
+// call and rejecting it under \`platform: "browser"\` or \`"neutral"\`.
+const __req = typeof require === "function" ? require : null;
+const __nodeFsId = "node:" + "fs";
+const __fs =
+	typeof __readLocaleJson === "function"
+		? null
+		: typeof globalThis.process !== "undefined" &&
+				typeof globalThis.process.getBuiltinModule === "function"
+			? globalThis.process.getBuiltinModule(__nodeFsId)
+			: __req
+				? __req(__nodeFsId)
+				: null;
 const __cacheDir = ${JSON.stringify(cacheDir)};
 const __locales = ${JSON.stringify(locales)};
 const __loaded = Object.create(null);
 
 function __loadLocale(loc) {
 	if (!(loc in __loaded)) {
-		__loaded[loc] = JSON.parse(
-			__fs.readFileSync(__cacheDir + "/" + loc + ".json", "utf8"),
-		);
+		if (typeof __readLocaleJson === "function") {
+			__loaded[loc] = JSON.parse(__readLocaleJson(__cacheDir, loc));
+		} else if (__fs) {
+			__loaded[loc] = JSON.parse(
+				__fs.readFileSync(__cacheDir + "/" + loc + ".json", "utf8"),
+			);
+		} else {
+			throw new Error(
+				"lo-i18n-preload: cannot load locale " +
+					JSON.stringify(loc) +
+					" without node:fs in this realm",
+			);
+		}
 	}
 	return __loaded[loc];
 }
@@ -162,11 +223,94 @@ export function wrapEsbuildOptions(opts, plugin) {
 	if (existingPlugins.some((p) => p && p.name === "lo-i18n-preload")) {
 		return opts;
 	}
-	// Append after caller plugins so any test-owned `keys.gen` plugin takes precedence.
+	// Register FIRST so our `onLoad({ namespace: "lo-i18n-preload" })` runs
+	// before any caller wildcard `onLoad` plugin that omits `namespace: "file"`.
 	return {
 		...opts,
-		plugins: [...existingPlugins, plugin],
+		plugins: [plugin, ...existingPlugins],
 	};
+}
+
+function installVmLocaleBridge(req) {
+	// Expose the read-only cached JSON reader non-enumerably on the host realm.
+	Object.defineProperty(globalThis, READ_LOCALE_SYMBOL, {
+		value: readCachedLocaleJson,
+		enumerable: false,
+		configurable: true,
+	});
+
+	let vm;
+	try {
+		vm = req("node:vm");
+	} catch {
+		return;
+	}
+
+	const withTransientBridge = (fn, code, sandbox, rest, createIfMissing) => {
+		if (typeof code !== "string" || !code.includes(READ_LOCALE_KEY)) {
+			return fn.call(vm, code, sandbox, ...rest);
+		}
+		const target = createIfMissing && sandbox === undefined ? {} : sandbox;
+		const canAttach =
+			target !== null &&
+			typeof target === "object" &&
+			Object.isExtensible(target) &&
+			!Object.prototype.hasOwnProperty.call(target, READ_LOCALE_SYMBOL);
+		if (canAttach) {
+			Object.defineProperty(target, READ_LOCALE_SYMBOL, {
+				value: readCachedLocaleJson,
+				enumerable: false,
+				configurable: true,
+			});
+		}
+		try {
+			return fn.call(vm, code, target, ...rest);
+		} finally {
+			// The virtual module captures `__readLocaleJson` during evaluation, so
+			// removing the symbol leaves zero trace on caller-owned sandboxes.
+			if (canAttach) {
+				delete target[READ_LOCALE_SYMBOL];
+			}
+		}
+	};
+
+	const origRunInNewContext = vm.runInNewContext;
+	if (typeof origRunInNewContext === "function") {
+		vm.runInNewContext = function runInNewContextWithI18nPreload(
+			code,
+			contextObject,
+			...rest
+		) {
+			return withTransientBridge(
+				origRunInNewContext,
+				code,
+				contextObject,
+				rest,
+				true,
+			);
+		};
+	}
+
+	const origRunInContext = vm.runInContext;
+	if (typeof origRunInContext === "function") {
+		vm.runInContext = function runInContextWithI18nPreload(
+			code,
+			contextifiedObject,
+			...rest
+		) {
+			return withTransientBridge(
+				origRunInContext,
+				code,
+				contextifiedObject,
+				rest,
+				false,
+			);
+		};
+	}
+
+	if (typeof module.syncBuiltinESMExports === "function") {
+		module.syncBuiltinESMExports();
+	}
 }
 
 const INSTALLED_SYMBOL = Symbol.for("local-operator-ui.i18n-preload.installed");
@@ -186,6 +330,7 @@ function installEsbuildPreload() {
 	} catch {
 		return;
 	}
+	installVmLocaleBridge(req);
 	const realEsbuild = req(esbuildId);
 	const wrappedEsbuild = {};
 	for (const key of Object.keys(realEsbuild)) {
