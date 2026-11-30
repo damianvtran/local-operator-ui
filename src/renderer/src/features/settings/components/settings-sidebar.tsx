@@ -1,341 +1,150 @@
-import { RadientMark } from "@shared/components/common/radient-mark";
-import { Tooltip } from "@shared/components/ui/tooltip";
-import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import type { FC, ReactNode } from "react";
 import {
-	AudioLines,
-	Bell,
-	Download,
-	FolderInput,
-	Keyboard,
-	MessageSquare,
-	Paintbrush,
-	Plug,
-	Puzzle,
-	Settings,
-	ShieldCheck,
-	SlidersHorizontal,
-} from "lucide-react";
-import type { ComponentType, FC } from "react";
+	SETTINGS_PANELS,
+	SETTINGS_PANEL_GROUPS,
+	type SettingsPanelDef,
+} from "../settings-panels";
+import type { SettingsPanelId } from "../settings-target";
 
-/**
- * A section's glyph. Every entry is now a component that draws itself in
- * `currentColor` at a given size — lucide's shape, which `RadientMark` also
- * satisfies. It used to be `LucideIcon | string` with an `isImage` flag, so
- * that one section could hand over a PNG; both call sites then carried a
- * branch, and the image branch had to be sized separately to stop the list
- * jumping. One kind of glyph needs neither.
- */
-/*
- * `ComponentType`, not `FC`: lucide icons are forward-ref components, which
- * are not `FC`s. The old type only ever passed because every section icon
- * happened to be a plain function component; the first forward-ref icon
- * (RadientMark) broke it.
- */
-export type SectionIcon = ComponentType<{
-	size?: string | number;
-	className?: string;
-}>;
-
-/**
- * Type definition for settings sections
- */
-export type SettingsSection = {
-	id: string;
-	label: string;
-	icon: SectionIcon;
-};
-
-/**
- * Props for the SettingsSidebar component
- */
 type SettingsSidebarProps = {
-	/** The currently active settings section */
-	activeSection: string;
-	/** Callback function when a section is selected */
-	onSelectSection: (sectionId: string) => void;
-	/** List of available settings sections */
-	sections: SettingsSection[];
+	/** The panel on show. */
+	activePanel: SettingsPanelId;
+	/** A row click: switch panels instantly (no scroll, no route change). */
+	onSelectPanel: (id: SettingsPanelId) => void;
+	/** The panels this build shows, in rail order (conditional ones filtered). */
+	panels: readonly SettingsPanelDef[];
+	/** The settings search field, under the "Settings" label (global across panels). */
+	search?: ReactNode;
 };
 
 /**
- * Onboarding tour anchors, keyed by section id. A section with no entry gets no
- * tag, which is what the tour expects — `features/onboarding` matches these
- * values by selector, so a renamed value breaks the tour silently.
- */
-const TOUR_TAGS: Record<string, string> = {
-	general: "settings-sidebar-general",
-	radient: "settings-sidebar-radient-account",
-	integrations: "settings-sidebar-integrations",
-	appearance: "settings-sidebar-appearance",
-	updates: "settings-sidebar-application-updates",
-};
-
-/**
- * The rail's groups, in render order. Sections are matched by id rather than
- * sliced by position, so a section this file does not know about is left out of
- * every group instead of landing under the wrong heading.
- *
- * The order within a group must match the order the sections appear in
- * `settings-page`. This is a jump list over one long document, not a page
- * switcher, and the active row is chosen by whichever section is most visible
- * — so a rail that disagrees with document order makes the highlight jump
- * backwards as you scroll forwards. Account used to list credentials before
- * integrations while the page rendered them the other way round.
- */
-const SECTION_GROUPS: { label: string; ids: string[] }[] = [
-	/*
-	 * Speech voicing rides with General and Appearance because it is the same kind
-	 * of destination: how the app behaves for the reader, as opposed to what it
-	 * talks to (Account) or what its backend stores (Backend). Keyboard shortcuts
-	 * joined it for the same reason (issue #928) - and its document position
-	 * follows this list, per the rule below. Notifications sits after Appearance
-	 * (notification-sound settings spec §2.1): it is a preference about how the
-	 * app behaves for the reader, and it owns the promoted master switch.
-	 */
-	{
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.general");
-		},
-		ids: ["general", "appearance", "notifications", "speech", "keyboard"],
-	},
-	/*
-	 * Model providers first (design audit section 2 / D13): it is the section a
-	 * new install cannot work without, and "Radient account" ahead of it read as
-	 * the place to sign in -- while Radient is ALSO a provider row. The page's
-	 * document order below follows the same order, per the rule above.
-	 */
-	{
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.account");
-		},
-		ids: ["providers", "integrations", "radient", "agent-messages"],
-	},
-	// The backend registry section was rendered but reachable only by deep
-	// link because it sat in no group; the rail filters by group membership.
-	{
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.backend");
-		},
-		ids: ["backend", "imports"],
-	},
-	{
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.system");
-		},
-		ids: ["privacy", "updates"],
-	},
-];
-
-/**
- * SettingsSidebar component
- *
- * Displays a sidebar with navigation for different settings sections.
+ * THE SETTINGS DIALOG'S RAIL.
  *
  * ## Why plain list markup
  *
  * A nav rail is a list of destinations, so it is `nav > ul > li > button` and
  * nothing more: a row must be a real control to be reachable by keyboard, and
  * the active row carries `aria-current="page"` as well as its colour, because
- * the accent wash behind it is invisible to assistive tech — colour alone is
- * not a state.
+ * colour alone is not a state.
  *
- * Unlike selected conversations, settings destinations share one resting
- * ground, including the current page (the operator requested matching
- * backgrounds). Current-page ink, semibold weight, an accent glyph and a
- * decorative dot in the existing gutter carry the state; `aria-current`
- * carries it for assistive technology. All destinations use the same hover
- * ground. The dot is absolute so neither labels nor collapsed icons reflow.
+ * Destinations share one resting ground, including the current one (the
+ * operator requested matching backgrounds). Current-panel ink, semibold
+ * weight, an accent glyph and a decorative dot in the gutter carry the state;
+ * `aria-current` carries it for assistive technology. The dot is absolute so
+ * labels never reflow.
  *
  * ## Density
  *
- * 32px rows, 16px marks, 13px labels, 8px between mark and label — the same
- * numbers as the app rail, because two rails sitting side by side that
- * disagree about row height read as a mistake rather than as a hierarchy.
+ * 32px rows, 16px marks, 13px labels, 8px between mark and label - the same
+ * numbers as the app rail.
  *
- * ## Why there is no "Settings" title above the list
+ * ## "Settings" at the top, and groups
  *
- * There was, and the word then appeared three times in one viewport: on the
- * app rail's nav item, at the head of this rail, and as the page's own `h1`
- * beside it. This rail is a jump list within one page, and the page already
- * carries the title — so the groups start at the top, which is how Linear's
- * and 1Password's settings rails are built.
+ * The route-era rail had no title because the page carried one beside it. In
+ * the dialog the rail IS the dialog's head (the reference design), so the
+ * "Settings" label tops it, with the search field under it. Groups are by
+ * theme and purpose (`settings-panels.ts`); the first group has no heading.
  *
- * ## Why no edge of its own
+ * ## Always labelled
  *
- * The rail draws no boundary. It used to carry one hairline from its wrapper in
- * `settings-page`, for the stacked layout below `md` — and that is the line the
- * operator reported as stopping partway up the window (2026-09-27). The
- * stacked layout is gone (the rail has no `max-*` utilities any more) and the
- * boundary that remains is the tone step the rail's own ground makes against
- * the `canvas` content on its right (`surface` against `canvas`). On its left
- * there is no tone step (the rail and the app sidebar are both `surface`; see
- * the ground note below), the same flat join the agents roster makes beside the
- * sidebar. The only boundary on that join is the shell's 1px `PanelEdge` seam
- * (2026-10-30, `chat-layout.tsx`), which marks where the app sidebar ends on
- * every route - it is not a line this page draws. A drawn edge here would be a
- * second seam beside the shell's, and the one the old wrapper drew was the one
- * that stopped at mid-height.
+ * The route-era rail collapsed to 48px icons below 1040px because it sat
+ * beside the 220px app rail. In the dialog the app rail is under the scrim, so
+ * the rail keeps its labels at every width: at the 727px zoomed floor the
+ * content column is still about 470px.
  *
- * ## Why it drops its labels below 1040px
+ * ## Ground
  *
- * This rail and the global app rail are both 220px and both on screen at once,
- * so on a 900px window the two of them plus their gaps took roughly half the
- * width before any setting was drawn. Of the two, this is the one that gives:
- * the app rail is global navigation and is reachable from every screen, while
- * this is a jump list within a page the user is already on.
- *
- * So below 1040px it becomes a 48px icon rail with tooltips, the same
- * treatment and the same width as the collapsed app rail. 1040 is where two
- * 220px rails still leave 600px of content; under it, 220px of labels is a
- * fifth of the window spent on a jump list.
- *
- * It does not narrow instead, because it cannot usefully: "Application
- * updates" measures 121px of text and needs a 186px rail to render whole, so
- * every width between 48 and 220 costs a destination its name and returns
- * almost nothing.
+ * The rail's ground is `surface` and its rows sit directly on it; the hover
+ * role is authored against `surface` (`docs/design/row-states-refinement.md`
+ * § 4). Against the dialog's `canvas` content the boundary is a tone step, so
+ * the rail draws no edge. `scripts/chat-sidebar-selection.test.mjs` pins the
+ * nav's ground by name and requires the group `<ul>` to carry no ground of its
+ * own (the mismatched-blocks defect the operator reported on 2026-09-30).
  */
 export const SettingsSidebar: FC<SettingsSidebarProps> = ({
-	activeSection,
-	onSelectSection,
-	sections,
+	activePanel,
+	onSelectPanel,
+	panels,
+	search,
 }) => {
 	useI18nLocale();
-	/*
-	 * Paired with the `min-[1040px]:` width class on the rail's wrapper in
-	 * `settings-page`. The two carry the same breakpoint and have to move
-	 * together: a mismatch shows labels in a 48px rail or a 220px rail of bare
-	 * icons. It is a hook rather than a Tailwind variant because what changes
-	 * is what is RENDERED — a tooltip is a portalled subtree, and one hidden
-	 * with a `hidden` variant would still mount on every row at every width.
-	 */
-	const labelled = useMediaQuery("(min-width: 1040px)");
 
-	const renderSection = (section: SettingsSection) => {
-		const isActive = activeSection === section.id;
-
-		const button = (
-			<button
-				type="button"
-				onClick={() => onSelectSection(section.id)}
-				aria-current={isActive ? "page" : undefined}
-				/* Unlabelled the row is an icon and nothing else, and a tooltip
-				   cannot stand in for a name: Radix's `Trigger` contributes
-				   `aria-describedby`, and only while the tooltip is open, which is a
-				   description of a control that still has no name. */
-				aria-label={labelled ? undefined : section.label}
-				data-tour-tag={TOUR_TAGS[section.id]}
-				className={cn(
-					"relative flex h-8 w-full items-center rounded-sm bg-transparent text-start text-body-sm hover:bg-row-hover hover:text-ink",
-					"transition-colors duration-fast ease-out-quart",
-					labelled ? "justify-start gap-2 px-3" : "justify-center",
-					/* A settings destination is not a selected conversation. Keep the
-					 * resting rail continuous as requested; ink, weight, the glyph
-					 * and a gutter dot identify the current page without a plate. */
-					isActive ? "font-semibold text-ink" : "text-ink-muted",
-				)}
-			>
-				{isActive && (
-					<span
-						aria-hidden="true"
-						className="absolute start-1 top-1/2 size-1 -translate-y-1/2 rounded-full bg-accent"
-					/>
-				)}
-				{/* Decorative in both layouts: labelled, the text beside it names the
-				    destination; unlabelled, the button's own `aria-label` does. */}
-				<span
-					aria-hidden="true"
+	const renderPanel = (panel: SettingsPanelDef) => {
+		const isActive = activePanel === panel.id;
+		return (
+			<li key={panel.id}>
+				<button
+					type="button"
+					onClick={() => onSelectPanel(panel.id)}
+					aria-current={isActive ? "page" : undefined}
+					data-settings-rail-row={panel.id}
+					data-tour-tag={panel.tourTag}
 					className={cn(
-						"flex size-4 shrink-0 items-center justify-center",
-						isActive ? "text-accent" : "text-ink-dim",
+						"relative flex h-8 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink",
+						"transition-colors duration-fast ease-out-quart",
+						isActive ? "font-semibold text-ink" : "text-ink-muted",
 					)}
 				>
-					<section.icon size={16} />
-				</span>
-				{labelled && <span className="truncate">{section.label}</span>}
-			</button>
-		);
-
-		/* Unlabelled, the tooltip is the only *visible* name the row has, and it
-		   wraps the button so a keyboard reaches it on focus rather than only a
-		   pointer on hover. The accessible name is the button's `aria-label`. */
-		return labelled ? (
-			<li key={section.id}>{button}</li>
-		) : (
-			<li key={section.id}>
-				<Tooltip content={section.label} side="right">
-					{button}
-				</Tooltip>
+					{isActive && (
+						<span
+							aria-hidden="true"
+							className="absolute start-1 top-1/2 size-1 -translate-y-1/2 rounded-full bg-accent"
+						/>
+					)}
+					<span
+						aria-hidden="true"
+						className={cn(
+							"flex size-4 shrink-0 items-center justify-center",
+							isActive ? "text-accent" : "text-ink-dim",
+						)}
+					>
+						<panel.icon size={16} />
+					</span>
+					<span className="truncate">{panel.label}</span>
+				</button>
 			</li>
 		);
 	};
 
-	/* The rail's ground is `surface`, and its rows sit directly on it.
-	 *
-	 * The hover role is authored against `surface`
-	 * (`docs/design/row-states-refinement.md` § 4), so this remains the same
-	 * ground as the app sidebar beside it. The current destination no longer
-	 * spends a separate fill, but that does not change the hover's contract.
-	 *
-	 * That is where it started, and where it comes back after a round on
-	 * `elevated`. The rail took the rung on 2026-09-27 to separate itself from
-	 * the sidebar (ΔE00 2.02-6.62 over all 59 palettes) and paid for it with a
-	 * SPLIT ground: the nav wore the rung and each group's LIST carried the
-	 * `surface` its rows were authored against (the canvas Files list's shape,
-	 * #564). The split is what the operator then reported on 2026-09-30 — the
-	 * list blocks read as panels of a different tone inside the rail ("the
-	 * buttons/tabs are not the same color as the background on the settings left
-	 * sidebar") — so the rung is given up rather than the split kept: one flat
-	 * `surface` rail, the rows on the rail's own ground, and no list ground left
-	 * to disagree with it. Against the `canvas` content the leading boundary is
-	 * still a tone step; against the sidebar the two panels are one tone, which
-	 * is how the agents roster already sits beside it (`agents-sidebar.tsx`).
-	 *
-	 * `scripts/chat-sidebar-selection.test.mjs` pins both halves by name: the nav
-	 * is resolved as the rows' ground, so a re-grounding fails; and the rail's own
-	 * `<ul>` is read and required to carry no ground role at all, so a list
-	 * re-acquiring a ground of its own fails - which is the defect above. */
 	return (
 		<nav
 			aria-label={t(
 				"ui.settings.navigation.settings_sidebar.settings_sections",
 			)}
 			data-glass-region="page-sidebar"
-			data-workspace-safe-content=""
-			className="flex h-full w-full flex-col overflow-hidden bg-surface"
+			className="flex h-full w-full flex-col overflow-visible rounded-s-xl bg-surface"
 		>
-			{/* `gap-6` between groups rather than a margin on each: a stacking
+			<div className="flex flex-col gap-2 px-2 pt-4 pb-2">
+				<div className="px-3 text-meta text-ink-dim">
+					{t("ui.settings.page.title")}
+				</div>
+				{search}
+			</div>
+			{/* `gap-5` between groups rather than a margin on each: a stacking
 			    margin needs a `last:` reset to stop it adding a phantom row of
 			    space under the final group. */}
 			<div
 				data-lo-pane-edge-cues=""
-				className="flex flex-1 flex-col gap-6 overflow-y-auto px-2 py-4"
+				className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 pt-2 pb-4"
 			>
-				{SECTION_GROUPS.map((group) => {
-					const groupSections = sections.filter((s) =>
-						group.ids.includes(s.id),
-					);
-					if (groupSections.length === 0) return null;
-
+				{SETTINGS_PANEL_GROUPS.map((group) => {
+					const groupPanels = panels.filter((p) => p.group === group.id);
+					if (groupPanels.length === 0) return null;
 					return (
-						<div key={group.label}>
+						<div key={group.id}>
 							{/* Sentence case, dim, one step below the rows: a group label
-							    is a divider that happens to have a name, not a heading
-							    competing with the destinations under it. Unlabelled there
-							    is no room for the name and the `gap-6` between groups is
-							    left to carry the grouping on its own. */}
-							{labelled && (
+							    is a divider that happens to have a name. */}
+							{group.label && (
 								<div className="px-3 pb-1 text-meta text-ink-dim">
 									{group.label}
 								</div>
 							)}
-							{/* No ground of its own: the rows sit on the rail's `surface`
-							    (see the ground note at the top). A list that carried one was
-							    the split the operator reported as mismatched blocks. */}
+							{/* No ground of its own: the rows sit on the rail's `surface`. */}
 							<ul className="flex flex-col gap-0.5">
-								{groupSections.map(renderSection)}
+								{groupPanels.map(renderPanel)}
 							</ul>
 						</div>
 					);
@@ -346,100 +155,9 @@ export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 };
 
 /**
- * Default settings sections
+ * Every panel, unfiltered. Kept under its route-era name for the palette and
+ * the stories that render the rail: the palette's "settings section" rows are
+ * the rail's panels (their `?section=` ids resolve through the alias table).
  */
-export const DEFAULT_SETTINGS_SECTIONS: SettingsSection[] = [
-	{
-		id: "general",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.general_settings");
-		},
-		icon: Settings,
-	},
-	{
-		id: "radient",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.radient_account");
-		},
-		icon: RadientMark,
-	},
-	{
-		// Present only while the agent-messages status says Settings is part of
-		// the surface (RFC §5.6); settings-page filters this entry out otherwise.
-		id: "agent-messages",
-		get label() {
-			return t("ui.agentMessages.settings.section");
-		},
-		icon: MessageSquare,
-	},
-	{
-		id: "integrations",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.integrations");
-		},
-		icon: Puzzle,
-	},
-	{
-		id: "appearance",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.appearance");
-		},
-		icon: Paintbrush,
-	},
-	{
-		id: "notifications",
-		get label() {
-			return t("ui.settings.notifications.section.title");
-		},
-		icon: Bell,
-	},
-	{
-		id: "speech",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.speech_voicing");
-		},
-		icon: AudioLines,
-	},
-	{
-		id: "keyboard",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.keyboard_shortcuts");
-		},
-		icon: Keyboard,
-	},
-	{
-		id: "providers",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.model_providers");
-		},
-		icon: Plug,
-	},
-	{
-		id: "backend",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.backend_settings");
-		},
-		icon: SlidersHorizontal,
-	},
-	{
-		id: "imports",
-		get label() {
-			return t("ui.settings.imports.title");
-		},
-		icon: FolderInput,
-	},
-	{
-		id: "privacy",
-		get label() {
-			return t("ui.settings.privacy.title");
-		},
-		icon: ShieldCheck,
-	},
-	{
-		id: "updates",
-		get label() {
-			return t("ui.settings.navigation.settings_sidebar.application_updates");
-		},
-		icon: Download,
-	},
-];
+export const DEFAULT_SETTINGS_SECTIONS: readonly SettingsPanelDef[] =
+	SETTINGS_PANELS;

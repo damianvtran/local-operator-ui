@@ -323,6 +323,7 @@ test("a registry row's destination is the sidebar section its jump lands in", ()
 	 */
 	const sidebar = [
 		{ id: "general", label: "General settings" },
+		{ id: "model-settings", label: "Models" },
 		{ id: "appearance", label: "Appearance" },
 		{ id: "backend", label: "Backend settings" },
 	];
@@ -338,8 +339,9 @@ test("a registry row's destination is the sidebar section its jump lands in", ()
 
 	// A promoted key: the section whose control actually takes the reader.
 	const effort = byKey("model_effort");
-	assert.equal(effort.sectionId, "general");
-	assert.equal(effort.sectionLabel, "General settings");
+	// (The model defaults live in the settings dialog's Models panel.)
+	assert.equal(effort.sectionId, "model-settings");
+	assert.equal(effort.sectionLabel, "Models");
 	assert.equal(
 		effort.fields.section.includes("model"),
 		true,

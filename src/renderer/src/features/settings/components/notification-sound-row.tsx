@@ -262,6 +262,8 @@ export const CustomSoundRow: FC<CustomSoundRowProps> = ({
 				className="flex flex-col gap-2 border-b border-hairline px-2 py-2"
 				data-sound-row={sound.id}
 				data-row-mode="confirm-remove"
+				// Escape cancels the removal, not the settings dialog.
+				data-settings-escape-owner=""
 				onKeyDown={(event: KeyboardEvent) => {
 					if (event.key === "Escape") {
 						event.stopPropagation();

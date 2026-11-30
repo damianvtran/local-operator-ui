@@ -703,7 +703,13 @@ export const NotificationSoundList = forwardRef<
 		const chooseAnother = () => fileInput.current?.click();
 
 		return (
-			<div className="flex flex-col gap-3" onKeyDown={onGroupKeyDown}>
+			<div
+				className="flex flex-col gap-3"
+				/* While a preview plays, Escape stops it rather than closing the
+				   settings dialog (`settings-escape.ts`). */
+				data-settings-escape-owner={preview ? "" : undefined}
+				onKeyDown={onGroupKeyDown}
+			>
 				<span id={listLabelId} className="sr-only">
 					{t("ui.settings.notifications.list.label")}
 				</span>

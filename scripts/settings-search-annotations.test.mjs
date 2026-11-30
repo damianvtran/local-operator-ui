@@ -370,24 +370,28 @@ test("every sidebar section the index offers has a resolvable root", () => {
 	 * states — the page mounts MUI and the whole query graph — and the
 	 * attributes are static in every one of these files.
 	 */
+	/*
+	 * The settings dialog's panels hold these sections (`sections` in
+	 * `settings-panels.ts`, read from source so a panel gaining a section is
+	 * checked without editing this file).
+	 */
+	const panels = readFileSync(
+		"src/renderer/src/features/settings/settings-panels.ts",
+		"utf8",
+	);
 	const SIDEBAR_IDS = [
-		"general",
-		"appearance",
-		"speech",
-		"keyboard",
-		"providers",
-		"integrations",
-		"radient",
-		"agent-messages",
-		"backend",
-		"imports",
-		"updates",
-	];
+		...panels.matchAll(/^\t\tsections: \[([^\]]*)\],$/gm),
+	].flatMap((match) =>
+		[...match[1].matchAll(/"([a-z-]+)"/g)].map((id) => id[1]),
+	);
+	assert.ok(SIDEBAR_IDS.length >= 14, `parsed ${SIDEBAR_IDS.length} sections`);
 	const sources = [
 		"src/renderer/src/features/settings/components/settings-page.tsx",
 		"src/renderer/src/features/settings/components/speech-section.tsx",
 		"src/renderer/src/features/settings/components/keyboard-shortcuts-section.tsx",
 		"src/renderer/src/features/settings/components/mcp-management-section.tsx",
+		"src/renderer/src/features/settings/components/notifications-section.tsx",
+		"src/renderer/src/features/settings/components/privacy-section.tsx",
 	].map((file) => readFileSync(file, "utf8"));
 	const declared = new Set();
 	for (const source of sources) {
