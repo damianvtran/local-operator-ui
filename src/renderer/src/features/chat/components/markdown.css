@@ -303,6 +303,18 @@
 }
 
 /*
+ * An inline PR/MR pill (`CodeRequestPill`) is still a real `<a>` so click,
+ * middle-click, copy-link and keyboard focus work natively, while its pill
+ * chrome owns its colour and removes the prose link underline. Two classes
+ * outrank `.lo-markdown a` (0,1,1) without `!important`.
+ */
+.lo-markdown a.lo-code-request-pill,
+.lo-markdown a.lo-code-request-pill:hover {
+	color: var(--lo-ink);
+	text-decoration: none;
+}
+
+/*
  * A LINKIFIED INLINE-CODE SPAN takes the anchor's own colour.
  *
  * `code` above sets `color: var(--lo-ink)`, which is right for a fragment the

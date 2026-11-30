@@ -2590,6 +2590,27 @@ export const CONTROLS = [
 		ink: "ink",
 		edge: false,
 	},
+	/*
+	 * INLINE CODE-REQUEST PILLS (`code-request-pill.tsx`): compact `#N` / `!N`
+	 * pills collapsed from canonical PR/MR URLs in markdown prose. Painted in
+	 * transcripts (`canvas`, `messageSurface`), panels (`surface`) and quotes /
+	 * tables (`sunken`). Rest wears `surface` + `borderControl` + `ink`, hover
+	 * steps to `elevated` + `borderControl` + `ink`.
+	 */
+	{
+		name: "code request inline pill",
+		on: ["canvas", "surface", "sunken", "messageSurface"],
+		fill: "surface",
+		border: "borderControl",
+		ink: "ink",
+	},
+	{
+		name: "code request inline pill (hover)",
+		on: ["canvas", "surface", "sunken", "messageSurface"],
+		fill: "elevated",
+		border: "borderControl",
+		ink: "ink",
+	},
 ];
 
 /**
@@ -2643,6 +2664,26 @@ export const ADJACENT = [
  * set of semantics that passes on average is not a set of semantics.
  */
 export const GRAPHICS = [
+	/*
+	 * INLINE CODE-REQUEST PILL ICONS (`code-request-pill.tsx`): 12px semantic
+	 * glyphs painted inside the inline pill's rest (`surface`) and hover
+	 * (`elevated`) fills. Each owes the 3:1 non-text floor across all palettes.
+	 */
+	{
+		name: "code request inline pill icon (open)",
+		on: ["surface", "elevated"],
+		fg: "info",
+	},
+	{
+		name: "code request inline pill icon (merged)",
+		on: ["surface", "elevated"],
+		fg: "success",
+	},
+	{
+		name: "code request inline pill icon (neutral)",
+		on: ["surface", "elevated"],
+		fg: "inkDim",
+	},
 	{
 		/*
 		 * THE SELECTED RAIL ROW'S GLYPH (contract C4): the kind glyph (`#`,
