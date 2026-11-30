@@ -17,8 +17,9 @@ import { cn } from "@shared/lib/utils";
 import { LogOut, RotateCw, Settings, Shield, User } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import React, { type FC } from "react";
-import { useNavigate } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
+import { openSettings } from "../../../features/settings/settings-dialog-store";
+import type { SettingsTarget } from "../../../features/settings/settings-target";
 
 /**
  * Props for the UserProfileSidebar component
@@ -59,7 +60,6 @@ type UserProfileSidebarProps = {
 export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 	({ expanded, useAuth = false }) => {
 		const direction = useTextDirection();
-		const navigate = useNavigate();
 
 		const { user, isAuthenticated, accountRead, signOut } = useRadientAuth();
 		/*
@@ -103,9 +103,10 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 		const secondLine = reconnect
 			? t("ui.shell.user_profile_sidebar.reconnect_radient")
 			: userEmail;
-		const settingsTarget = reconnect
-			? "/settings?section=providers&provider=radient"
-			: "/settings";
+		// Settings opens as a dialog over the current view (no navigation).
+		const settingsTarget: SettingsTarget = reconnect
+			? { panel: "models", provider: "radient" }
+			: {};
 		const collapsedLabel = reconnect
 			? t("ui.shell.user_profile_sidebar.reconnect_radient")
 			: t("ui.shell.user_profile_sidebar.account_settings");
@@ -159,7 +160,7 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 		const row = (
 			<button
 				type="button"
-				onClick={useAuth ? undefined : () => navigate(settingsTarget)}
+				onClick={useAuth ? undefined : () => openSettings(settingsTarget)}
 				/* Collapsed the row is an avatar, and its initials — or the fallback
 				   mark, when there is no name to initialise — are not a name for
 				   what the control does. The tooltip only contributes
@@ -307,12 +308,12 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 				)}
 				<DropdownMenuContent align="end" side="top" className="min-w-50">
 					{reconnect ? (
-						<DropdownMenuItem onSelect={() => navigate(settingsTarget)}>
+						<DropdownMenuItem onSelect={() => openSettings(settingsTarget)}>
 							<RotateCw size={16} aria-hidden="true" />
 							{t("ui.shell.user_profile_sidebar.reconnect_radient")}
 						</DropdownMenuItem>
 					) : null}
-					<DropdownMenuItem onSelect={() => navigate("/settings")}>
+					<DropdownMenuItem onSelect={() => openSettings()}>
 						<Settings size={16} aria-hidden="true" />
 						{t("ui.shell.user_profile_sidebar.settings")}
 					</DropdownMenuItem>

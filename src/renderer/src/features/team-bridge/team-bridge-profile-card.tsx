@@ -32,9 +32,9 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { directoryIdentity } from "../../../../shared/identity-avatar";
 import type { TeamBridgeDirectoryMember } from "../../../../shared/team-bridge-contract";
+import { openSettings } from "../settings/settings-dialog-store";
 import { personDisplayLabel, personInitial } from "./team-bridge-model";
 
 /*
@@ -307,7 +307,6 @@ function AvatarPlate({
 function NativeProfileEditButton({
 	onBeforeNavigate,
 }: { onBeforeNavigate: () => boolean }) {
-	const navigate = useNavigate();
 	return (
 		<Button
 			/*
@@ -321,7 +320,7 @@ function NativeProfileEditButton({
 			size="sm"
 			className="w-full"
 			onClick={() => {
-				if (onBeforeNavigate()) navigate("/settings");
+				if (onBeforeNavigate()) openSettings({ panel: "account" });
 			}}
 		>
 			{t("ui.settings.personal_profile.edit")}

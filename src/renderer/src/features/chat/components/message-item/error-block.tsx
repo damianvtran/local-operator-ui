@@ -13,7 +13,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { Info } from "lucide-react";
 import type { FC } from "react";
-import { Link } from "react-router-dom";
+import { SettingsAwareLink } from "../../../settings/components/settings-aware-link";
 
 /**
  * Props for the ErrorBlock component
@@ -45,9 +45,12 @@ const settingsLink = (
 		| "ui.chat.error_block.link.providers" = "ui.chat.error_block.link.settings",
 	to = "/settings",
 ) => (
-	<Link to={to} className="text-accent underline underline-offset-2">
+	<SettingsAwareLink
+		to={to}
+		className="text-accent underline underline-offset-2"
+	>
 		{t(labelKey)}
-	</Link>
+	</SettingsAwareLink>
 );
 
 /*
@@ -64,7 +67,7 @@ const settingsLink = (
  * Each sentence is split around its settings link because `t()` returns TEXT,
  * not elements: the clause before the link and the clause after it are
  * separate keys, and the link's label is a third. That split is the cost of
- * keeping a real <Link> inside the sentence — a single string could not route
+ * keeping a real <SettingsAwareLink> inside the sentence — a single string could not route
  * the reader anywhere. Translators get the two halves plus the link label with
  * the sentence's context in `ui.chat.error_block.context.json`, so the halves
  * must be translated as one sentence.

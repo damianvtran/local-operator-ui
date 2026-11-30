@@ -34,6 +34,7 @@ import { Building2, Globe } from "lucide-react";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { openSettings } from "../settings/settings-dialog-store";
 import { AgentCardContainer } from "./components/agent-card-container";
 import { AgentCategoriesSidebar } from "./components/agent-categories-sidebar";
 import { categoryEntry } from "./components/agent-tags-and-categories";
@@ -1653,7 +1654,7 @@ export const AgentHubPage: React.FC = () => {
 								) : (
 									<PublicTeamsLibrary
 										signedIn={isAuthenticated}
-										onOpenSettings={() => navigate("/settings")}
+										onOpenSettings={() => openSettings({ panel: "account" })}
 									/>
 								))}
 						</div>

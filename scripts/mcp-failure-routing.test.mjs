@@ -415,9 +415,18 @@ test("the route lands on the row, and it is the one the settings page reads", ()
 		"src/renderer/src/features/settings/components/settings-page.tsx",
 		"utf8",
 	);
-	// Both halves of the route have to be read by the page that receives it.
-	assert.match(settingsPage, /params\.get\("mcp"\)/);
-	assert.match(settingsPage, /sectionFromQuery/);
+	/*
+	 * Both halves of the route have to reach the page. Settings is a dialog
+	 * now: the route string is parsed into a target (`parseSettingsHref`, whose
+	 * `section=integrations` resolves to the Integrations panel and whose `mcp`
+	 * rides in the request), and the page reads `mcp` off that request.
+	 */
+	const target = readFileSync(
+		"src/renderer/src/features/settings/settings-target.ts",
+		"utf8",
+	);
+	assert.match(target, /"setting", "filter", "provider", "mcp"/);
+	assert.match(settingsPage, /request\?\.mcp/);
 	assert.match(settingsPage, /highlightServer=\{mcpTarget\}/);
 });
 

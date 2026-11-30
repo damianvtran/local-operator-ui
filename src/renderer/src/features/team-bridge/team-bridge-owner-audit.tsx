@@ -19,12 +19,12 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Link } from "react-router-dom";
 import type { TeamBridgeDirectoryMember } from "../../../../shared/team-bridge-contract";
 import type {
 	OwnerAuditConversation,
 	OwnerAuditMessage,
 } from "../../../../shared/team-bridge-owner-audit-contract";
+import { SettingsAwareLink } from "../settings/components/settings-aware-link";
 import { toBridgeFileDescriptor } from "./attachments/attachment-model";
 import { AuditAttachmentGroup } from "./attachments/audit-attachment-group";
 import { auditMessageScope } from "./attachments/audit-attachment-scope";
@@ -144,9 +144,9 @@ export function AuditFailure({
 			</p>
 			{state === "auth" && (
 				<Button variant="ghost" asChild>
-					<Link to="/settings?section=radient">
+					<SettingsAwareLink to="/settings?section=radient">
 						{t("ui.ownerAudit.sign_in")}
-					</Link>
+					</SettingsAwareLink>
 				</Button>
 			)}
 			{(state === "error" || state === "unavailable") && (

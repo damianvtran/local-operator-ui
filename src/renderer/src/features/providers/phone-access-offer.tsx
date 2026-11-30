@@ -46,15 +46,17 @@ import {
 import { requestPhoneAccessFocus } from "@shared/hooks/phone-access-navigation";
 import { phoneSetupKeys } from "@shared/hooks/use-phone-setup";
 import { useRadientAuth } from "@shared/hooks/use-radient-auth";
-import { useCurrentView } from "@shared/hooks/use-route-params";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { Smartphone } from "lucide-react";
 import { type FC, useCallback, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { phoneSetupResultSchema } from "../../../../shared/desktop-contract";
+import {
+	openSettings,
+	useSettingsDialogStore,
+} from "../settings/settings-dialog-store";
 
 /**
  * One key, a JSON list of the Radient account ids that answered "Not now" on
@@ -113,7 +115,8 @@ export function usePhoneAccessOffer(): {
 	const dismissed =
 		accountId !== null &&
 		(dismissedNow === accountId || isPhoneOfferDismissed(accountId));
-	const currentView = useCurrentView();
+	// Settings is a dialog now: "already in Settings" is the dialog being open.
+	const settingsOpen = useSettingsDialogStore((state) => state.open);
 
 	// The SAME key and request as the block's local read, so the two share one
 	// cache entry: the block's run poll updates it, and the card leaves the moment
@@ -142,7 +145,7 @@ export function usePhoneAccessOffer(): {
 		accountId !== null &&
 		!dismissed &&
 		// Already in Settings, where the block itself is the offer.
-		currentView !== "settings" &&
+		!settingsOpen &&
 		data !== undefined &&
 		data.configured === false &&
 		!data.in_progress;
@@ -173,19 +176,16 @@ const focusAfter = (anchor: Element | null): void => {
 };
 
 /**
- * [Set up phone access]: navigate, and ask the Phone access block to take
- * focus when it mounts there (UX review U3c). Plain `/settings`, not the
- * `?section=radient` deep link: that link re-scrolls to the top of the Radient
- * section once the page settles, which would undo the block's own landing a
- * second later (see `PhoneAccessBody`).
+ * [Set up phone access]: open Settings on the Radient account panel (where the
+ * Phone access block lives) and ask the block to take focus when it mounts
+ * there (UX review U3c). The dialog body mounts on open, so the one-shot focus
+ * request is consumed by the block's own mount.
  */
-const useSetUp = (): (() => void) => {
-	const navigate = useNavigate();
-	return useCallback(() => {
+const useSetUp = (): (() => void) =>
+	useCallback(() => {
 		requestPhoneAccessFocus();
-		navigate("/settings");
-	}, [navigate]);
-};
+		openSettings({ panel: "account" });
+	}, []);
 
 /** The card's content, shared by the docked foot and the collapsed strip. */
 const OfferCard: FC<{

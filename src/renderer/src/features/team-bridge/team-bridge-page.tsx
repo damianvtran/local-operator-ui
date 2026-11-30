@@ -69,7 +69,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import type { TeamBridgeFilesCapability } from "../../../../shared/team-bridge-contract";
 import type {
 	TeamBridgeAttachmentCapability,
@@ -84,6 +84,7 @@ import type {
 } from "../../../../shared/team-bridge-contract";
 import { browserDraftStorage } from "../../shared/store/team-bridge-draft-account";
 import { rowCurrent } from "../chat/components/chat-sidebar";
+import { SettingsAwareLink } from "../settings/components/settings-aware-link";
 import { TeamBridgeTrialEmpty } from "../team-bridge-trial/team-bridge-trial-empty";
 import {
 	subscribeUrlFor,
@@ -717,12 +718,12 @@ export const TeamBridgeEligibilityPanel: FC<{
 					</p>
 					{action === "settings" && (
 						<Button asChild variant="secondary" size="sm" className="mt-4">
-							<Link
+							<SettingsAwareLink
 								to={`/settings?setting=${TEAM_BRIDGE_ENABLED_SETTING_KEY}`}
 								data-team-bridge-off-action="settings"
 							>
 								{t("ui.agentMessages.page_off.action")}
-							</Link>
+							</SettingsAwareLink>
 						</Button>
 					)}
 					{/*
@@ -733,12 +734,12 @@ export const TeamBridgeEligibilityPanel: FC<{
 					 */}
 					{action === "sign_in" && (
 						<Button asChild variant="secondary" size="sm" className="mt-4">
-							<Link
+							<SettingsAwareLink
 								to={RADIENT_ACCOUNT_SETTINGS_ROUTE}
 								data-team-bridge-gate-action="sign-in"
 							>
 								{t("ui.teamBridge.plan.sign_in_title")}
-							</Link>
+							</SettingsAwareLink>
 						</Button>
 					)}
 					{/*

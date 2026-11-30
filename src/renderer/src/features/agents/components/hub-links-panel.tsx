@@ -1,5 +1,6 @@
 import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-query";
 import { usableOrgs } from "@features/agent-hub/org-access";
+import { openSettings } from "@features/settings/settings-dialog-store";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import {
 	type HubLinkAction,
@@ -37,7 +38,7 @@ import { formatDateTime, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useEffect, useId, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { hubLinkView } from "../hub-link-adapter";
 import {
 	hubActionFailureText,
@@ -1017,7 +1018,6 @@ export function HubLinksPanel({
 	 * the active organization as the destination.
 	 */
 	const { isAuthenticated } = useRadientAuth();
-	const navigate = useNavigate();
 	/*
 	 * A `?resolve=1` deep link (the sidebar's unresolved affordance) opens the
 	 * source-confirmation region on arrival, so the roster indicator lands the
@@ -1217,7 +1217,7 @@ export function HubLinksPanel({
 					source={approvedSource}
 					organizations={organizations}
 					isAuthenticated={isAuthenticated}
-					onSignIn={() => navigate("/settings")}
+					onSignIn={() => openSettings({ panel: "account" })}
 					initialOpen={openResolve}
 					onResolved={() => setResolutionCompleted(true)}
 				/>

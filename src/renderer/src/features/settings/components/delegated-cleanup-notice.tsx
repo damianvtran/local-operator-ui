@@ -35,11 +35,12 @@ import { Alert, Button } from "@shared/components/ui";
 import { useDelegatedCleanupNoticeStore } from "@shared/store/delegated-cleanup-notice-store";
 import { X } from "lucide-react";
 import type { FC } from "react";
-import { useNavigate } from "react-router-dom";
 import type { DelegatedCleanupNotice } from "../../../../../shared/desktop-contract";
 import { DELEGATED_SECTION } from "../retention-duration";
+import { openSettings } from "../settings-dialog-store";
+import { parseSettingsHref } from "../settings-target";
 
-/** Where `Open settings` lands: the section's own rows, via the page's deep link. */
+/** Where `Open settings` lands: the registry row itself (`?setting=`), in Advanced. */
 export const DELEGATED_SETTINGS_HREF =
 	"/settings?setting=session.cleanup.delegated.max_age_hours";
 
@@ -134,13 +135,15 @@ export const DelegatedCleanupNoticeView: FC<
 export const DelegatedCleanupNoticeBand: FC = () => {
 	useI18nLocale();
 	const notice = useDelegatedCleanupNoticeStore((state) => state.notice);
-	const navigate = useNavigate();
 	if (!notice) return null;
 	return (
 		<DelegatedCleanupNoticeView
 			notice={notice}
 			onDismiss={dismissDelegatedCleanupNotice}
-			onOpenSettings={() => navigate(DELEGATED_SETTINGS_HREF)}
+			// Opens the settings dialog over the current view, on the row itself.
+			onOpenSettings={() =>
+				openSettings(parseSettingsHref(DELEGATED_SETTINGS_HREF))
+			}
 		/>
 	);
 };

@@ -156,6 +156,7 @@ const bundle = await build({
 			export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 			export { QueryClient, QueryClientProvider, CancelledError } from "@tanstack/react-query";
 			export { MemoryRouter, useLocation } from "react-router-dom";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
  export { useOwnerAuditStartupScene } from "./src/renderer/src/dev-driver/owner-audit-startup";
  export { useOwnerAuditConversations } from "./src/renderer/src/features/team-bridge/use-team-bridge-owner-audit";
 			export { radientUserKeys, beginRadientAuthoritySignOut } from "./src/renderer/src/shared/hooks/radient-account-authority";
@@ -943,11 +944,22 @@ for (const [state, expectedButtons] of [
 			if (state === "auth") {
 				const signIn = view.host.querySelector("a");
 				assert.equal(signIn?.getAttribute("href"), "/settings?section=radient");
+				/*
+				 * The link keeps its real href (a modified click still routes,
+				 * and the URL shim opens the dialog), but a plain click opens
+				 * Settings as a dialog on the Radient account panel and leaves
+				 * the route under it alone.
+				 */
+				const route = view.host.querySelector("output").dataset.currentRoute;
+				m.useSettingsDialogStore.setState({ open: false, request: null });
 				await act(async () => signIn.click());
 				assert.equal(
 					view.host.querySelector("output").dataset.currentRoute,
-					"/settings?section=radient",
+					route,
 				);
+				assert.equal(m.useSettingsDialogStore.getState().open, true);
+				assert.equal(m.useSettingsDialogStore.getState().panel, "account");
+				m.useSettingsDialogStore.setState({ open: false, request: null });
 			}
 		} finally {
 			await view.close();
