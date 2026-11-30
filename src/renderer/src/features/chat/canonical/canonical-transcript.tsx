@@ -356,6 +356,8 @@ import {
 import { turnAnswerMarkClass } from "./turn-answer-rail";
 import {
 	ALIGN_WALK_MAX_PAGES,
+	type CollapsePlan,
+	type CollapsedSpanRef,
 	type RunCollapsePlan,
 	type SegmentPlan,
 	WIDEN_MAX_STEPS,
@@ -751,6 +753,26 @@ export type CanonicalTranscriptProps = {
 	 * the control.
 	 */
 	onRetryHydration?: () => void;
+	/**
+	 * Lazily hydrate a server-projected `collapsed_segment` span when the reader
+	 * expands its `<TurnSummary>` bar, presses "Show N more steps", or jumps to a
+	 * buried row inside it.
+	 */
+	onExpandSpan?: (
+		spanStartId: string,
+		spanEndId: string,
+		afterId?: string,
+		onBeforeCommit?: () => void,
+	) => Promise<{
+		has_more_in_span?: boolean;
+		next_after_id?: string | null;
+	} | null>;
+	/**
+	 * Fetch a condensed history window centered on `aroundId` when Find/Jump
+	 * targets an interior row buried inside an unhydrated `collapsed_segment` or
+	 * off-page.
+	 */
+	onLoadAround?: (aroundId: string) => Promise<boolean>;
 	/**
 	 * The older-history row's transport truth, where the caller knows it better
 	 * than `status` does.
@@ -3890,7 +3912,11 @@ function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
 }
 
 const mountKeyOf = (record: TranscriptRecord): string =>
-	record.kind === "tool" ? (record.mountKey ?? record.id) : record.id;
+	record.kind === "tool"
+		? (record.mountKey ?? record.id)
+		: record.kind === "collapsed_segment"
+			? record.firstId
+			: record.id;
 
 function isPureAssistantProseDelta(prev: Row, next: Row): boolean {
 	if (prev.gap !== next.gap) return false;
@@ -4344,6 +4370,9 @@ const TranscriptRow = memo(function TranscriptRow({
 				/>
 			);
 			break;
+		case "collapsed_segment":
+			body = null;
+			break;
 		default:
 			body = (
 				<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
@@ -4572,6 +4601,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	loadingOlder,
 	onLoadOlder,
 	onLoadOlderOutcome,
+	onExpandSpan,
+	onLoadAround,
 	olderFailed,
 	onRetryHydration,
 	olderTransportDown,
@@ -5172,8 +5203,139 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		},
 		[containerRef],
 	);
+	const SPAN_LOADING_DEBOUNCE_MS = 100;
+	type SpanExpandStatus = "loading" | "retrying" | "loading-more" | "error";
+	const [spanStatus, setSpanStatus] = useState<
+		Record<string, SpanExpandStatus>
+	>({});
+	const spanStatusRef = useRef(spanStatus);
+	spanStatusRef.current = spanStatus;
+	const spanLoadingTimersRef = useRef(
+		new Map<string, ReturnType<typeof setTimeout>>(),
+	);
+	const spanRequestTokenRef = useRef(new Map<string, number>());
+	const spanAutoRequestedRef = useRef(new Set<string>());
+	const collapseRef = useRef<CollapsePlan | null>(null);
+	const transcriptRef = useRef(transcript);
+	transcriptRef.current = transcript;
+
+	useEffect(() => {
+		void conversation;
+		void transcript.viewEpoch;
+		for (const timer of spanLoadingTimersRef.current.values()) {
+			clearTimeout(timer);
+		}
+		spanLoadingTimersRef.current.clear();
+		spanRequestTokenRef.current.clear();
+		spanAutoRequestedRef.current.clear();
+		setSpanStatus({});
+	}, [conversation, transcript.viewEpoch]);
+
+	useEffect(() => {
+		const timers = spanLoadingTimersRef.current;
+		return () => {
+			for (const timer of timers.values()) clearTimeout(timer);
+			timers.clear();
+		};
+	}, []);
+
+	const requestSpanExpand = useCallback(
+		(
+			firstId: string,
+			spanStartId: string,
+			spanEndId: string,
+			afterId?: string,
+			trigger: "open" | "retry" | "more" = "open",
+		) => {
+			if (!onExpandSpan) return;
+			spanAutoRequestedRef.current.add(spanStartId);
+			const token = (spanRequestTokenRef.current.get(spanStartId) ?? 0) + 1;
+			spanRequestTokenRef.current.set(spanStartId, token);
+			const existingTimer = spanLoadingTimersRef.current.get(spanStartId);
+			if (existingTimer !== undefined) {
+				clearTimeout(existingTimer);
+				spanLoadingTimersRef.current.delete(spanStartId);
+			}
+			// Reserve the 100 ms loading debounce strictly for opening a closed bar.
+			// Explicit `Retry` / `Show N more steps` presses enter an immediate
+			// in-flight state (`retrying` / `loading-more`) so the pressed `<Button>`
+			// stays mounted and focused with `aria-disabled` + `aria-busy` instead of
+			// flashing blank during a 100 ms gap.
+			if (trigger === "retry" || trigger === "more") {
+				const immediate: SpanExpandStatus =
+					trigger === "retry" ? "retrying" : "loading-more";
+				setSpanStatus((current) =>
+					current[spanStartId] === immediate
+						? current
+						: { ...current, [spanStartId]: immediate },
+				);
+			} else {
+				setSpanStatus((current) => {
+					if (current[spanStartId] === undefined) return current;
+					const next = { ...current };
+					delete next[spanStartId];
+					return next;
+				});
+				const timer = setTimeout(() => {
+					spanLoadingTimersRef.current.delete(spanStartId);
+					if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+					setSpanStatus((current) =>
+						current[spanStartId] === "loading"
+							? current
+							: { ...current, [spanStartId]: "loading" },
+					);
+				}, SPAN_LOADING_DEBOUNCE_MS);
+				spanLoadingTimersRef.current.set(spanStartId, timer);
+			}
+
+			const captureBarAnchor = () => {
+				const bar = barFor(firstId);
+				if (bar) {
+					pressedBar.current = {
+						id: firstId,
+						top: bar.getBoundingClientRect().top,
+					};
+				}
+			};
+			void onExpandSpan(spanStartId, spanEndId, afterId, captureBarAnchor)
+				.then(() => {
+					const pending = spanLoadingTimersRef.current.get(spanStartId);
+					if (pending !== undefined) {
+						clearTimeout(pending);
+						spanLoadingTimersRef.current.delete(spanStartId);
+					}
+					if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+					setSpanStatus((current) => {
+						if (current[spanStartId] === undefined) return current;
+						const next = { ...current };
+						delete next[spanStartId];
+						return next;
+					});
+				})
+				.catch(() => {
+					const pending = spanLoadingTimersRef.current.get(spanStartId);
+					if (pending !== undefined) {
+						clearTimeout(pending);
+						spanLoadingTimersRef.current.delete(spanStartId);
+					}
+					if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+					setSpanStatus((current) =>
+						current[spanStartId] === "error"
+							? current
+							: { ...current, [spanStartId]: "error" },
+					);
+				});
+		},
+		[barFor, onExpandSpan],
+	);
+
 	const openBar = useCallback(
-		(runKey: string, firstId: string, open: boolean) => {
+		(
+			runKey: string,
+			firstId: string,
+			open: boolean,
+			collapsedSpans?: readonly CollapsedSpanRef[] | null,
+		) => {
 			/*
 			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
 			 * was compensated first because that is where the defect was measured;
@@ -5191,8 +5353,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				};
 			}
 			setRunOpen(runKey, open);
+			if (open && collapsedSpans && collapsedSpans.length > 0) {
+				for (const span of collapsedSpans) {
+					if (span.continuationAfterId !== undefined) continue;
+					requestSpanExpand(
+						firstId,
+						span.spanStartId,
+						span.spanEndId,
+						undefined,
+						"open",
+					);
+				}
+			}
 		},
-		[barFor, setRunOpen],
+		[barFor, requestSpanExpand, setRunOpen],
 	);
 	const total = rows.length;
 	// What the working line says, and which phase it is timing. The derivation
@@ -6265,6 +6439,131 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const epoch = transcriptEpoch.current;
 			const release = mountAdapter.current?.acquire(id);
 			try {
+				const resolveTargetId = (): string =>
+					rowsRef.current.find(
+						(row) => row.record.id === id || row.record.sourceEntryId === id,
+					)?.record.id ?? id;
+				const hasTargetLoaded = (): boolean =>
+					rowsRef.current.some(
+						(row) => row.record.id === id || row.record.sourceEntryId === id,
+					);
+				// Auto-expand an unhydrated `collapsed_segment` when Find or a jump
+				// targets an id or journal_seq that falls inside its collapsed span.
+				const expandCoveringCollapsedSpan = async (): Promise<
+					"expanded" | "error" | "none"
+				> => {
+					if (!onExpandSpan) return "none";
+					const state = transcriptRef.current;
+					const targetSeq = state.journalPositions?.get(id)?.seq;
+					const covering = state.records.find(
+						(
+							record,
+						): record is Extract<
+							TranscriptRecord,
+							{ kind: "collapsed_segment" }
+						> => {
+							if (record.kind !== "collapsed_segment") return false;
+							if (
+								record.firstId === id ||
+								record.spanStartId === id ||
+								record.spanEndId === id
+							) {
+								return true;
+							}
+							return (
+								typeof targetSeq === "number" &&
+								record.firstSeq !== undefined &&
+								record.lastSeq !== undefined &&
+								targetSeq >= record.firstSeq &&
+								targetSeq <= record.lastSeq
+							);
+						},
+					);
+					if (!covering) return "none";
+					const owningKey =
+						collapseRef.current?.runs
+							.flatMap((run) => run.segments)
+							.find((seg) => seg.segmentIds.includes(covering.id))?.key ??
+						covering.segmentKey;
+					spanAutoRequestedRef.current.add(covering.spanStartId);
+					setRunOpen(owningKey, true);
+					let afterId = covering.continuationAfterId;
+					for (let chunk = 0; chunk < 20; chunk += 1) {
+						if (
+							foldSession.current !== generation ||
+							transcriptEpoch.current !== epoch
+						) {
+							return "none";
+						}
+						let failed = false;
+						const page = await onExpandSpan(
+							covering.spanStartId,
+							covering.spanEndId,
+							afterId,
+						).catch(() => {
+							failed = true;
+							return null;
+						});
+						if (failed) {
+							if (
+								foldSession.current === generation &&
+								transcriptEpoch.current === epoch
+							) {
+								setSpanStatus((current) =>
+									current[covering.spanStartId] === "error"
+										? current
+										: { ...current, [covering.spanStartId]: "error" },
+								);
+							}
+							return "error";
+						}
+						await new Promise<void>((resolve) =>
+							requestAnimationFrame(() => resolve()),
+						);
+						if (
+							hasTargetLoaded() ||
+							!page?.has_more_in_span ||
+							!page.next_after_id
+						) {
+							break;
+						}
+						afterId = page.next_after_id;
+					}
+					return "expanded";
+				};
+				let expandOutcome: "expanded" | "error" | "none" = "none";
+				if (!hasTargetLoaded()) {
+					expandOutcome = await expandCoveringCollapsedSpan();
+				}
+				if (expandOutcome === "error") return;
+				// Condensed jump fallback (`around_id` + `condensed=1`): when Find/Jump
+				// targets an interior row buried inside an unhydrated span (whose id
+				// and journal_seq are not yet resident client-side) or an off-page row,
+				// ask Core for the pre-expanded window around `id`.
+				if (
+					!hasTargetLoaded() &&
+					onLoadAround &&
+					(transcriptRef.current.records.some(
+						(record) => record.kind === "collapsed_segment",
+					) ||
+						transcriptRef.current.hasMore)
+				) {
+					const loadedAround = await onLoadAround(id).catch(() => false);
+					if (
+						foldSession.current !== generation ||
+						transcriptEpoch.current !== epoch
+					) {
+						return;
+					}
+					if (loadedAround) {
+						await new Promise<void>((resolve) =>
+							requestAnimationFrame(() => resolve()),
+						);
+						if (!hasTargetLoaded()) {
+							await expandCoveringCollapsedSpan();
+						}
+					}
+				}
 				// Only the opt-in adapter schedules a DOM lease commit. The intrinsic
 				// path must retain its synchronous history/refusal behavior.
 				if (mountAdapter.current?.requested)
@@ -6275,10 +6574,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					isReachable: () =>
 						foldSession.current !== generation ||
 						transcriptEpoch.current !== epoch ||
-						isRecordReachable(root, id),
+						isRecordReachable(root, resolveTargetId()),
 					rowDistance: () => {
+						const targetId = resolveTargetId();
 						const index = rowsRef.current.findIndex(
-							(row) => row.record.id === id,
+							(row) => row.record.id === targetId,
 						);
 						return index === -1 ? null : rowsRef.current.length - index;
 					},
@@ -6298,7 +6598,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							current >= distance ? current : distance,
 						);
 					},
-					loadOlder: walkLoadOlder,
+					loadOlder: async () => {
+						const applied = await walkLoadOlder();
+						if (applied) await expandCoveringCollapsedSpan();
+						return applied;
+					},
 				});
 				if (
 					foldSession.current !== generation ||
@@ -6312,7 +6616,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const outcome = await jumpToEntry(
 					root,
 					region,
-					id,
+					resolveTargetId(),
 					() =>
 						foldSession.current === generation &&
 						transcriptEpoch.current === epoch,
@@ -6332,7 +6636,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				release?.();
 			}
 		},
-		[containerRef, walkLoadOlder],
+		[containerRef, onExpandSpan, onLoadAround, setRunOpen, walkLoadOlder],
 	);
 	/*
 	 * The rail's ticks and the search overlay both land through this near path
@@ -6897,6 +7201,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		);
 		return plan;
 	}, [collapseKey, sessionId, transcript.viewEpoch]);
+	collapseRef.current = collapse;
+	// Auto-hydrate visible unhydrated bars whose key is already remembered open
+	// in `openRuns` (e.g. restored from `turn-collapse-open.ts` after a paint
+	// cache trim or session revisit) so pre-expanded bars never sit open over
+	// empty space.
+	useEffect(() => {
+		if (!onExpandSpan) return;
+		for (const run of collapse.runs) {
+			for (const segment of run.segments) {
+				if (!segment.collapsed || !openRuns.has(segment.key)) continue;
+				const spans =
+					segment.collapsedSpans ??
+					(segment.collapsedSpan ? [segment.collapsedSpan] : []);
+				for (const span of spans) {
+					if (span.continuationAfterId !== undefined) continue;
+					if (spanAutoRequestedRef.current.has(span.spanStartId)) continue;
+					if (spanStatusRef.current[span.spanStartId] !== undefined) continue;
+					requestSpanExpand(
+						segment.firstId,
+						span.spanStartId,
+						span.spanEndId,
+						undefined,
+						"open",
+					);
+				}
+			}
+		}
+	}, [collapse.runs, onExpandSpan, openRuns, requestSpanExpand]);
 	// A producer-anchored phase can move to the summary without resetting its
 	// clock. If old-core thinking has no anchor, leave the mounted footer clock
 	// intact: a new leaf must not call its own mount-time zero the phase's age.
@@ -7456,7 +7788,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							segment,
 							runIds: plan.recordIds,
 							children: held,
-							images: foldImages(segment.rows),
+							images:
+								segment.condensedMedia && segment.condensedMedia.length > 0
+									? [...segment.condensedMedia]
+									: foldImages(segment.rows),
 						});
 						afterBar = true;
 					}
@@ -7905,16 +8240,93 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 
 	const openBarRef = useRef(openBar);
 	openBarRef.current = openBar;
+	const requestSpanExpandRef = useRef(requestSpanExpand);
+	requestSpanExpandRef.current = requestSpanExpand;
+	const barSpansByKeyRef = useRef(
+		new Map<string, readonly NonNullable<SegmentPlan["collapsedSpan"]>[]>(),
+	);
 	const barOpenHandlersRef = useRef(new Map<string, (next: boolean) => void>());
-	const getBarOpenHandler = (key: string, firstId: string) => {
+	const barRetryHandlersRef = useRef(new Map<string, () => void>());
+	const barLoadMoreHandlersRef = useRef(new Map<string, () => void>());
+	const getBarOpenHandler = (
+		key: string,
+		firstId: string,
+		barSpans: readonly NonNullable<SegmentPlan["collapsedSpan"]>[],
+	) => {
 		const cacheKey = `${key}\u0000${firstId}`;
+		if (barSpans.length > 0) {
+			if (barSpansByKeyRef.current.size > 1024) {
+				barSpansByKeyRef.current.clear();
+			}
+			barSpansByKeyRef.current.set(cacheKey, barSpans);
+		} else {
+			barSpansByKeyRef.current.delete(cacheKey);
+		}
 		let handler = barOpenHandlersRef.current.get(cacheKey);
 		if (!handler) {
 			if (barOpenHandlersRef.current.size > 256) {
 				barOpenHandlersRef.current.clear();
 			}
-			handler = (next: boolean) => openBarRef.current(key, firstId, next);
+			handler = (next: boolean) =>
+				openBarRef.current(
+					key,
+					firstId,
+					next,
+					barSpansByKeyRef.current.get(cacheKey) ?? [],
+				);
 			barOpenHandlersRef.current.set(cacheKey, handler);
+		}
+		return handler;
+	};
+	const getBarRetryHandler = (key: string, firstId: string) => {
+		const cacheKey = `${key}\u0000${firstId}`;
+		let handler = barRetryHandlersRef.current.get(cacheKey);
+		if (!handler) {
+			if (barRetryHandlersRef.current.size > 256) {
+				barRetryHandlersRef.current.clear();
+			}
+			handler = () => {
+				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const erroredSpans = spans.filter(
+					(span) => spanStatusRef.current[span.spanStartId] === "error",
+				);
+				const targets = erroredSpans.length > 0 ? erroredSpans : spans;
+				for (const span of targets) {
+					requestSpanExpandRef.current(
+						firstId,
+						span.spanStartId,
+						span.spanEndId,
+						span.continuationAfterId,
+						"retry",
+					);
+				}
+			};
+			barRetryHandlersRef.current.set(cacheKey, handler);
+		}
+		return handler;
+	};
+	const getBarLoadMoreHandler = (key: string, firstId: string) => {
+		const cacheKey = `${key}\u0000${firstId}`;
+		let handler = barLoadMoreHandlersRef.current.get(cacheKey);
+		if (!handler) {
+			if (barLoadMoreHandlersRef.current.size > 256) {
+				barLoadMoreHandlersRef.current.clear();
+			}
+			handler = () => {
+				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const continuationSpan = spans.find(
+					(span) => span.continuationAfterId !== undefined,
+				);
+				if (!continuationSpan?.continuationAfterId) return;
+				requestSpanExpandRef.current(
+					firstId,
+					continuationSpan.spanStartId,
+					continuationSpan.spanEndId,
+					continuationSpan.continuationAfterId,
+					"more",
+				);
+			};
+			barLoadMoreHandlersRef.current.set(cacheKey, handler);
 		}
 		return handler;
 	};
@@ -8111,7 +8523,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					</TraceFold>
 				</div>
 			</TranscriptCopyMenu>
-		) : (
+		) : group.row.record.kind === "collapsed_segment" ? null : (
 			<TranscriptRow
 				sessionCwd={frontend?.cwd}
 				approvalEpoch={frontend?.epoch ?? null}
@@ -8252,7 +8664,52 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						onOpenChange={getBarOpenHandler(
 							entry.segment.key,
 							entry.segment.firstId,
+							entry.segment.collapsedSpans ??
+								(entry.segment.collapsedSpan
+									? [entry.segment.collapsedSpan]
+									: []),
 						)}
+						spanExpansion={(() => {
+							const barSpans =
+								entry.segment.collapsedSpans ??
+								(entry.segment.collapsedSpan
+									? [entry.segment.collapsedSpan]
+									: []);
+							if (barSpans.length === 0) return null;
+							const errored = barSpans.some(
+								(span) => spanStatus[span.spanStartId] === "error",
+							);
+							const retrying = barSpans.some(
+								(span) => spanStatus[span.spanStartId] === "retrying",
+							);
+							const loadingMore = barSpans.some(
+								(span) => spanStatus[span.spanStartId] === "loading-more",
+							);
+							const loading = barSpans.some(
+								(span) => spanStatus[span.spanStartId] === "loading",
+							);
+							const continuationSpan = barSpans.find(
+								(span) => span.continuationAfterId !== undefined,
+							);
+							return {
+								loading,
+								retrying,
+								loadingMore,
+								error: errored,
+								onRetry: getBarRetryHandler(
+									entry.segment.key,
+									entry.segment.firstId,
+								),
+								continuationAfterId: continuationSpan?.continuationAfterId,
+								remainingRows: continuationSpan?.remainingRows,
+								onLoadMore: continuationSpan?.continuationAfterId
+									? getBarLoadMoreHandler(
+											entry.segment.key,
+											entry.segment.firstId,
+										)
+									: undefined,
+							};
+						})()}
 						/*
 						 * The span's pictures, while the rows that draw them are
 						 * unmounted - the same composition and the same rule as
@@ -8271,7 +8728,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									)
 								: undefined
 						}
-						mediaCount={entry.images.length}
+						mediaCount={
+							entry.segment.condensedMediaCount ?? entry.images.length
+						}
 					>
 						<DeferredTranscriptRows
 							render={() =>

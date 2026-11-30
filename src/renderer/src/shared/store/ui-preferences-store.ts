@@ -36,6 +36,7 @@ import {
 import {
 	DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 	type TranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
 } from "@features/chat/transcript-display-mode";
 import type { PaletteSort } from "@features/command-palette/palette-search";
 import {
@@ -3097,6 +3098,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			merge: mergePersistedUiPreferences,
 		},
 	),
+);
+
+registerTranscriptDisplayModeReader(
+	() => useUiPreferencesStore.getState().transcriptDisplayMode,
 );
 
 /**

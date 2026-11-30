@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "2b9c75fb-dd64-42c5-a71b-73da78ee001d",
+  "model": "google/gemini-3.1-pro",
+  "actual_model_source": "served runtime model (no fallback)",
+  "independent_from_translator_session": true,
+  "instance": "audit-20261129-condensed-span-zh-CN",
+  "date": "2026-11-29",
+  "status": "passed",
+  "namespace": "ui.chat.condensed_span",
+  "locale": "zh-CN",
+  "key_count": 4,
+  "reviewed_keys": [
+    "ui.chat.condensed_span.load_failed",
+    "ui.chat.condensed_span.loading_steps",
+    "ui.chat.condensed_span.retry",
+    "ui.chat.condensed_span.show_more_steps"
+  ],
+  "sha256": {
+    "zh-CN": "97c1dfed5075e6a9351aacb82f0539d9017b8a7ec4b4b40a045215f961f9b631",
+    "en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+  },
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.condensed_span.json",
+      "sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.condensed_span.context.json",
+      "sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83"
+    },
+    "zh-CN": {
+      "path": "src/i18n/catalogues/zh-CN/ui.chat.condensed_span.json",
+      "sha256": "97c1dfed5075e6a9351aacb82f0539d9017b8a7ec4b4b40a045215f961f9b631"
+    }
+  },
+  "findings": [],
+  "checks": {
+    "mechanical": "Valid UTF-8 JSON without BOM, Biome-clean, exact 4-key parity with en, check-duplicates ok, context-parity ok, locale-parity.test.mjs 45/45 pass, ICU AST + IntlMessageFormat render verified for counts 0/1/2/5/1000/12345.",
+    "accuracy_and_idiom": "All 4 keys preserve exact meaning in natural modern mainland Simplified Chinese: 无法加载这些步骤 (plain status, no period, no directive 请), 正在加载步骤…… (two-mark mainland ellipsis U+2026 U+2026), 重试 (canonical action button verb per zh-CN.md), {count, plural, other {再显示{count, number, ::group-off}个步骤}} (CLDR other-only plural, byte-identical ::group-off skeleton, no spaces around digits, natural classifier 个, consistent with house 再显示{N}<cl><noun> pattern across sidebar/run_details/schedules).",
+    "fit": "All 4 values are compact (4 to 16 cells plus digits) and fit inline beside/inside turn-summary.tsx without overflow risk.",
+    "note": "generate.mjs --check reported src/i18n/keys.gen.ts stale across the worktree (outside zh-CN catalogue scope; expected until parent regenerates/commits keys.gen.ts)."
+  }
+}

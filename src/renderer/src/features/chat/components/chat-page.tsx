@@ -156,6 +156,7 @@ import { activityFingerprint } from "../canonical/new-activity";
 import { editDraftOf } from "../canonical/skill-row";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
+import { useCrossSessionVisibility } from "../canonical/use-cross-session-hidden";
 import { useOpenPrefetch } from "../canonical/use-open-prefetch";
 import {
 	ownerAnswered,
@@ -227,6 +228,7 @@ import {
 	effortQueryModel,
 	modelAccessLocality,
 } from "../session-status/session-model";
+import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import { encodeAttachments } from "../utils/attachment-encode";
 import {
@@ -429,6 +431,10 @@ function SessionPanel({
 	 * the subscription would already have gone out.
 	 */
 	const panelCapabilities = useDesktopCapabilities();
+	const transcriptDisplayMode = useUiPreferencesStore(
+		(state) => state.transcriptDisplayMode,
+	);
+	const crossSessionVisibility = useCrossSessionVisibility();
 	/*
 	 * The third answer is the one only this pane can give: whether `streamId`
 	 * names a session a page can be owed for, or a DRAFT's bridge subscription
@@ -461,6 +467,12 @@ function SessionPanel({
 			 * answer is there.
 			 */
 			openFrame: desktopFeatureEnabled(panelCapabilities.data, "open_frame"),
+			condensedHistory: desktopFeatureEnabled(
+				panelCapabilities.data,
+				"condensed_history",
+			),
+			displayMode: parseTranscriptDisplayMode(transcriptDisplayMode),
+			hideCrossSession: crossSessionVisibility !== "visible",
 			inlineUi: desktopFeatureEnabled(panelCapabilities.data, "inline_ui"),
 			journalOrder: desktopFeatureEnabled(
 				panelCapabilities.data,

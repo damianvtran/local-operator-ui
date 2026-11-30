@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "无法加载这些步骤",
+	"ui.chat.condensed_span.loading_steps": "正在加载步骤……",
+	"ui.chat.condensed_span.retry": "重试",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, other {再显示{count, number, ::group-off}个步骤}}"
+}

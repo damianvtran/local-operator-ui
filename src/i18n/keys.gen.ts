@@ -71,6 +71,7 @@ import enUiChatCommentaryActions from "./catalogues/en/ui.chat.commentary_action
 import enUiChatComposer from "./catalogues/en/ui.chat.composer.json";
 import enUiChatComposerMedia from "./catalogues/en/ui.chat.composer_media.json";
 import enUiChatComposerNotes from "./catalogues/en/ui.chat.composer_notes.json";
+import enUiChatCondensedSpan from "./catalogues/en/ui.chat.condensed_span.json";
 import enUiChatCredentialNotice from "./catalogues/en/ui.chat.credential_notice.json";
 import enUiChatDevice from "./catalogues/en/ui.chat.device.json";
 import enUiChatDeviceMove from "./catalogues/en/ui.chat.device_move.json";
@@ -262,6 +263,7 @@ import esUiChatCommentaryActions from "./catalogues/es/ui.chat.commentary_action
 import esUiChatComposer from "./catalogues/es/ui.chat.composer.json";
 import esUiChatComposerMedia from "./catalogues/es/ui.chat.composer_media.json";
 import esUiChatComposerNotes from "./catalogues/es/ui.chat.composer_notes.json";
+import esUiChatCondensedSpan from "./catalogues/es/ui.chat.condensed_span.json";
 import esUiChatCredentialNotice from "./catalogues/es/ui.chat.credential_notice.json";
 import esUiChatDevice from "./catalogues/es/ui.chat.device.json";
 import esUiChatDeviceMove from "./catalogues/es/ui.chat.device_move.json";
@@ -453,6 +455,7 @@ import frUiChatCommentaryActions from "./catalogues/fr/ui.chat.commentary_action
 import frUiChatComposer from "./catalogues/fr/ui.chat.composer.json";
 import frUiChatComposerMedia from "./catalogues/fr/ui.chat.composer_media.json";
 import frUiChatComposerNotes from "./catalogues/fr/ui.chat.composer_notes.json";
+import frUiChatCondensedSpan from "./catalogues/fr/ui.chat.condensed_span.json";
 import frUiChatCredentialNotice from "./catalogues/fr/ui.chat.credential_notice.json";
 import frUiChatDevice from "./catalogues/fr/ui.chat.device.json";
 import frUiChatDeviceMove from "./catalogues/fr/ui.chat.device_move.json";
@@ -644,6 +647,7 @@ import hiUiChatCommentaryActions from "./catalogues/hi/ui.chat.commentary_action
 import hiUiChatComposer from "./catalogues/hi/ui.chat.composer.json";
 import hiUiChatComposerMedia from "./catalogues/hi/ui.chat.composer_media.json";
 import hiUiChatComposerNotes from "./catalogues/hi/ui.chat.composer_notes.json";
+import hiUiChatCondensedSpan from "./catalogues/hi/ui.chat.condensed_span.json";
 import hiUiChatCredentialNotice from "./catalogues/hi/ui.chat.credential_notice.json";
 import hiUiChatDevice from "./catalogues/hi/ui.chat.device.json";
 import hiUiChatDeviceMove from "./catalogues/hi/ui.chat.device_move.json";
@@ -835,6 +839,7 @@ import ruUiChatCommentaryActions from "./catalogues/ru/ui.chat.commentary_action
 import ruUiChatComposer from "./catalogues/ru/ui.chat.composer.json";
 import ruUiChatComposerMedia from "./catalogues/ru/ui.chat.composer_media.json";
 import ruUiChatComposerNotes from "./catalogues/ru/ui.chat.composer_notes.json";
+import ruUiChatCondensedSpan from "./catalogues/ru/ui.chat.condensed_span.json";
 import ruUiChatCredentialNotice from "./catalogues/ru/ui.chat.credential_notice.json";
 import ruUiChatDevice from "./catalogues/ru/ui.chat.device.json";
 import ruUiChatDeviceMove from "./catalogues/ru/ui.chat.device_move.json";
@@ -1026,6 +1031,7 @@ import urUiChatCommentaryActions from "./catalogues/ur/ui.chat.commentary_action
 import urUiChatComposer from "./catalogues/ur/ui.chat.composer.json";
 import urUiChatComposerMedia from "./catalogues/ur/ui.chat.composer_media.json";
 import urUiChatComposerNotes from "./catalogues/ur/ui.chat.composer_notes.json";
+import urUiChatCondensedSpan from "./catalogues/ur/ui.chat.condensed_span.json";
 import urUiChatCredentialNotice from "./catalogues/ur/ui.chat.credential_notice.json";
 import urUiChatDevice from "./catalogues/ur/ui.chat.device.json";
 import urUiChatDeviceMove from "./catalogues/ur/ui.chat.device_move.json";
@@ -1217,6 +1223,7 @@ import viUiChatCommentaryActions from "./catalogues/vi/ui.chat.commentary_action
 import viUiChatComposer from "./catalogues/vi/ui.chat.composer.json";
 import viUiChatComposerMedia from "./catalogues/vi/ui.chat.composer_media.json";
 import viUiChatComposerNotes from "./catalogues/vi/ui.chat.composer_notes.json";
+import viUiChatCondensedSpan from "./catalogues/vi/ui.chat.condensed_span.json";
 import viUiChatCredentialNotice from "./catalogues/vi/ui.chat.credential_notice.json";
 import viUiChatDevice from "./catalogues/vi/ui.chat.device.json";
 import viUiChatDeviceMove from "./catalogues/vi/ui.chat.device_move.json";
@@ -1408,6 +1415,7 @@ import zhCNUiChatCommentaryActions from "./catalogues/zh-CN/ui.chat.commentary_a
 import zhCNUiChatComposer from "./catalogues/zh-CN/ui.chat.composer.json";
 import zhCNUiChatComposerMedia from "./catalogues/zh-CN/ui.chat.composer_media.json";
 import zhCNUiChatComposerNotes from "./catalogues/zh-CN/ui.chat.composer_notes.json";
+import zhCNUiChatCondensedSpan from "./catalogues/zh-CN/ui.chat.condensed_span.json";
 import zhCNUiChatCredentialNotice from "./catalogues/zh-CN/ui.chat.credential_notice.json";
 import zhCNUiChatDevice from "./catalogues/zh-CN/ui.chat.device.json";
 import zhCNUiChatDeviceMove from "./catalogues/zh-CN/ui.chat.device_move.json";
@@ -1602,6 +1610,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatComposer,
 	...enUiChatComposerMedia,
 	...enUiChatComposerNotes,
+	...enUiChatCondensedSpan,
 	...enUiChatCredentialNotice,
 	...enUiChatDevice,
 	...enUiChatDeviceMove,
@@ -1801,6 +1810,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatComposer,
 		...esUiChatComposerMedia,
 		...esUiChatComposerNotes,
+		...esUiChatCondensedSpan,
 		...esUiChatCredentialNotice,
 		...esUiChatDevice,
 		...esUiChatDeviceMove,
@@ -1994,6 +2004,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatComposer,
 		...frUiChatComposerMedia,
 		...frUiChatComposerNotes,
+		...frUiChatCondensedSpan,
 		...frUiChatCredentialNotice,
 		...frUiChatDevice,
 		...frUiChatDeviceMove,
@@ -2187,6 +2198,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatComposer,
 		...hiUiChatComposerMedia,
 		...hiUiChatComposerNotes,
+		...hiUiChatCondensedSpan,
 		...hiUiChatCredentialNotice,
 		...hiUiChatDevice,
 		...hiUiChatDeviceMove,
@@ -2380,6 +2392,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatComposer,
 		...ruUiChatComposerMedia,
 		...ruUiChatComposerNotes,
+		...ruUiChatCondensedSpan,
 		...ruUiChatCredentialNotice,
 		...ruUiChatDevice,
 		...ruUiChatDeviceMove,
@@ -2573,6 +2586,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatComposer,
 		...urUiChatComposerMedia,
 		...urUiChatComposerNotes,
+		...urUiChatCondensedSpan,
 		...urUiChatCredentialNotice,
 		...urUiChatDevice,
 		...urUiChatDeviceMove,
@@ -2766,6 +2780,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatComposer,
 		...viUiChatComposerMedia,
 		...viUiChatComposerNotes,
+		...viUiChatCondensedSpan,
 		...viUiChatCredentialNotice,
 		...viUiChatDevice,
 		...viUiChatDeviceMove,
@@ -2959,6 +2974,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatComposer,
 		...zhCNUiChatComposerMedia,
 		...zhCNUiChatComposerNotes,
+		...zhCNUiChatCondensedSpan,
 		...zhCNUiChatCredentialNotice,
 		...zhCNUiChatDevice,
 		...zhCNUiChatDeviceMove,
@@ -6131,6 +6147,10 @@ export type MessageParams = {
 	"ui.chat.composer_notes.skill_empty_body": { name: string };
 	"ui.chat.composer_notes.skill_load_failed": { name: string };
 	"ui.chat.composer_notes.slash_needs_name": { command: string };
+	"ui.chat.condensed_span.load_failed": undefined;
+	"ui.chat.condensed_span.loading_steps": undefined;
+	"ui.chat.condensed_span.retry": undefined;
+	"ui.chat.condensed_span.show_more_steps": { count: number };
 	"ui.chat.credential_notice.armed": undefined;
 	"ui.chat.credential_notice.chip_chars": { chars: number };
 	"ui.chat.credential_notice.chip_title": { index: number; chars: number };
