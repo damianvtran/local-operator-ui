@@ -277,6 +277,7 @@ export const TraceLine = ({
 
 	return (
 		<Disclosure
+			animate
 			summary={row}
 			chevron="leading"
 			summaryAlign={summaryAlign}

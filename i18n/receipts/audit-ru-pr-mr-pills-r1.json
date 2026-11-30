@@ -1,0 +1,23 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini",
+  "instance": "audit-ru-pr-mr-pills-r1",
+  "locale": "ru",
+  "status": "passed",
+  "namespace": "ui.code_review",
+  "key_count": 83,
+  "sha256": {
+    "en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+    "context": "24e41a3a69471ae5128b3a626c8372fb1851bf360e07608c14b1435ae692f530",
+    "ru": "eb1b7b2de4a2becd3450a9080ee38520cb07af93b317b553b48d3696c8bd4097"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "key": "ui.code_review.chip.mentioned",
+      "current": "{count, plural, one {{countText} упомянут} few {{countText} упомянуты} many {{countText} упомянуты} other {{countText} упомянуты}}",
+      "problem": "Pre-existing key (unchanged in pr-mr-pills). In Russian, bare cardinal numerals in the many (0, 5-20, 25-30...) and other categories pair more naturally with neuter singular «упомянуто» (e.g. «5 упомянуто»), matching sibling key ui.code_review.chip.opened («{countText} открыто» in few/many/other) and ui.code_review.code_review_pane.mentioned («Упомянуто»).",
+      "suggested": "{count, plural, one {{countText} упомянут} few {{countText} упомянуто} many {{countText} упомянуто} other {{countText} упомянуто}}"
+    }
+  ]
+}

@@ -66,6 +66,13 @@ export {
 	DropdownMenuSubTrigger,
 	DropdownMenuTrigger,
 } from "./dropdown-menu";
+export {
+	HoverCard,
+	HoverCardContent,
+	HoverCardPortal,
+	HoverCardTrigger,
+} from "./hover-card";
+export type { HoverCardContentProps, HoverCardProps } from "./hover-card";
 export { Input, inputVariants } from "./input";
 export type { InputProps } from "./input";
 export { Label } from "./label";

@@ -172,7 +172,7 @@ const bundle = await build({
 			export { useWorkspaceTabs } from "./src/renderer/src/features/chat/components/use-workspace-tabs";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
-			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { hasPendingAttachmentIntake, useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		resolveDir: process.cwd(),
@@ -208,6 +208,7 @@ const {
 	MessageInput,
 	QueryClient,
 	QueryClientProvider,
+	hasPendingAttachmentIntake,
 	useConversationInputStore,
 	useWorkspaceTabs,
 	useCanonicalSessionsStore: canonical,
@@ -249,6 +250,15 @@ const band = () => window.document.querySelector("[data-lo-composer-band]");
 const staged = (conversationId) =>
 	useConversationInputStore.getState().inputByConversation[conversationId]
 		?.attachments ?? [];
+
+// Snapshot at notification time, not after act() has drained the intake.
+const recordWarm = (calls) => (id) => {
+	calls.push({
+		id,
+		paths: staged(id).map(({ path }) => path),
+		pending: hasPendingAttachmentIntake(id),
+	});
+};
 
 /**
  * One drag event, as the handler sees it.
@@ -313,18 +323,24 @@ const rigFile = (name, type = "image/png") =>
 const destination = "000000aaaaaa";
 const navigate = (path) => window.history.replaceState({}, "", `#${path}`);
 let workspace;
-function WorkspaceComposer(props) {
+function WorkspaceComposer({ onWarm, ...props }) {
 	workspace = useWorkspaceTabs(navigate, () => {}, false);
 	const id = canonical(
 		(state) => state.activeDraftKey ?? state.activeSessionId,
 	);
-	return React.createElement(MessageInput, { ...props, conversationId: id });
+	// Like ChatPage, bind each render's callback to the chat it represents.
+	return React.createElement(MessageInput, {
+		...props,
+		conversationId: id,
+		onComposerInput: onWarm ? () => onWarm(id) : undefined,
+	});
 }
 
 async function mount({
 	unavailable = false,
 	conversationId = `drop-${++mountSeq}`,
 	withWorkspace = false,
+	onWarm,
 } = {}) {
 	window.localStorage.clear();
 	useConversationInputStore.setState({ inputByConversation: {} });
@@ -354,6 +370,7 @@ async function mount({
 					conversationId,
 					unavailable,
 					onSendMessage: async () => true,
+					...(withWorkspace && { onWarm }),
 				}),
 			),
 		);
@@ -408,9 +425,15 @@ test("a dropped file attaches by PATH - the same representation the attach butto
 	);
 });
 
-test("several files attach, all of them, in the drag's own order", async () => {
-	const conversationId = await mount();
+test("several paths attach in order and warm once; an empty drop does not warm", async () => {
+	const calls = [];
+	const conversationId = await mount({
+		withWorkspace: true,
+		onWarm: recordWarm(calls),
+	});
 	setPathBridge((file) => `/tmp/rig/${file.name}`);
+	await drop({ files: [] });
+	assert.deepEqual(calls, []);
 	await drop({
 		files: [rigFile("first.png"), rigFile("second.txt", "text/plain")],
 	});
@@ -419,6 +442,10 @@ test("several files attach, all of them, in the drag's own order", async () => {
 		["/tmp/rig/first.png", "/tmp/rig/second.txt"],
 		"dataTransfer.files is a list: the rule is all of them, in the order the OS listed them",
 	);
+	assert.deepEqual(calls, [
+		{ id: conversationId, paths: ["/tmp/rig/first.png"], pending: true },
+	]);
+	assert.equal(hasPendingAttachmentIntake(conversationId), false);
 });
 
 test("a file with no path on disk still lands, by the paste route", async () => {
@@ -452,29 +479,42 @@ function deferredReaders(t) {
 	return readers;
 }
 
-for (const [gesture, start] of [
-	["image paste", (file) => pasteFile(file)],
-	["pathless drop", (file) => drop({ files: [file] })],
-]) {
+for (const gesture of ["image paste", "mixed drop"]) {
 	test(`a pending ${gesture} stays reachable and writes only the origin draft`, async (t) => {
-		const origin = await mount({ withWorkspace: true });
-		setPathBridge(() => "");
+		const calls = [];
+		const origin = await mount({
+			withWorkspace: true,
+			onWarm: recordWarm(calls),
+		});
+		const trailingPath = "/tmp/rig/path-backed.png";
+		setPathBridge((file) =>
+			file.name === "path-backed.png" ? trailingPath : "",
+		);
 		const reads = deferredReaders(t);
 		const file = rigFile("pending.png");
-		await start(file);
+		if (gesture === "mixed drop")
+			await drop({ files: [file, rigFile("path-backed.png")] });
+		else await pasteFile(file);
 		assert.equal(reads.length, 1);
 		assert.equal(reads[0].file, file);
 		assert.deepEqual(staged(origin), []);
 		await switchAway();
 		assert.equal(window.location.hash, `#/chat/${destination}`);
+		assert.deepEqual(
+			calls,
+			[],
+			"pending intake alone must not warm either chat",
+		);
 		const retained = Boolean(tab(origin));
 		const result = "data:image/png;base64,AQIDBA==";
 		await act(() => reads[0].reader.onload({ target: { result } }));
 		assert.deepEqual(
 			staged(origin).map(({ path }) => path),
-			[result],
+			gesture === "mixed drop" ? [result, trailingPath] : [result],
 		);
 		assert.deepEqual(staged(destination), []);
+		assert.deepEqual(calls, [{ id: origin, paths: [result], pending: true }]);
+		assert.equal(hasPendingAttachmentIntake(origin), false);
 		assert.ok(
 			retained,
 			"origin tab must survive the switch before any chip exists",
@@ -484,19 +524,26 @@ for (const [gesture, start] of [
 	});
 }
 
-test("settling one of two file reads keeps the other protected; failed reads leave no hold", async (t) => {
-	const origin = await mount({ withWorkspace: true });
+test("overlapping file reads stay protected; failures neither warm nor leave a hold", async (t) => {
+	const calls = [];
+	const origin = await mount({
+		withWorkspace: true,
+		onWarm: recordWarm(calls),
+	});
 	setPathBridge(() => "");
 	const reads = deferredReaders(t);
 	await pasteFile(rigFile("aborted.png"));
 	await drop({ files: [rigFile("failed.png")] });
 	await act(() => reads[0].reader.onabort());
+	assert.deepEqual(calls, []);
 	await switchAway();
 	assert.ok(tab(origin), "the second read is still pending");
 	await openOrigin(origin);
 	await act(() => reads[1].reader.onerror());
 	await pasteFile(rigFile("throws.png"));
 	assert.deepEqual(staged(origin), []);
+	assert.deepEqual(calls, []);
+	assert.equal(hasPendingAttachmentIntake(origin), false);
 	await switchAway();
 	assert.equal(
 		tab(origin),
@@ -505,9 +552,13 @@ test("settling one of two file reads keeps the other protected; failed reads lea
 	);
 });
 
-for (const outcome of ["selected", "cancelled", "rejected"]) {
+for (const outcome of ["selected", "cancelled", "empty", "rejected"]) {
 	test(`a native picker keeps its origin while pending and releases when ${outcome}`, async (t) => {
-		const origin = await mount({ withWorkspace: true });
+		const calls = [];
+		const origin = await mount({
+			withWorkspace: true,
+			onWarm: recordWarm(calls),
+		});
 		const picker = Promise.withResolvers();
 		const originalInvoke = window.electron.ipcRenderer.invoke;
 		const invoke = t.mock.method(
@@ -535,21 +586,30 @@ for (const outcome of ["selected", "cancelled", "rejected"]) {
 			tab(origin),
 			"the picker can settle after the renderer switches origin",
 		);
-		const path = "/synthetic/photo.png";
+		assert.deepEqual(calls, []);
+		const paths =
+			outcome === "selected"
+				? ["/synthetic/photo.png", "/synthetic/two.png"]
+				: [];
 		await act(() => {
 			if (outcome === "rejected")
 				picker.reject(new Error("fixture dialog failure"));
 			else
 				picker.resolve({
-					canceled: outcome !== "selected",
-					filePaths: outcome === "selected" ? [path] : [],
+					canceled: outcome === "cancelled",
+					filePaths: paths,
 				});
 		});
 		assert.deepEqual(
 			staged(origin).map((attachment) => attachment.path),
-			outcome === "selected" ? [path] : [],
+			paths,
 		);
 		assert.deepEqual(staged(destination), []);
+		assert.deepEqual(
+			calls,
+			paths.length ? [{ id: origin, paths, pending: true }] : [],
+		);
+		assert.equal(hasPendingAttachmentIntake(origin), false);
 		await openOrigin(origin);
 		await switchAway();
 		assert.equal(Boolean(tab(origin)), outcome === "selected");

@@ -1,0 +1,20 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "subagent self-identification (exact Antigravity served Gemini checkpoint tag not exposed in subagent context)",
+	"session": "80afd784-619c-4a4a-99f3-4e3785debf8d",
+	"independent_from_translator_session": true,
+	"instance": "audit-20261129-condensed-span-ur",
+	"date": "2026-11-29",
+	"status": "passed",
+	"namespace": "ui.chat.condensed_span",
+	"locale": "ur",
+	"key_count": 4,
+	"sha256": {
+		"ur": "249e39bae3ed87149fccf16119d2c6a1ac776bbde97cea2aeebb0f94738b0271",
+		"en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+	},
+	"context_sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83",
+	"findings": []
+}

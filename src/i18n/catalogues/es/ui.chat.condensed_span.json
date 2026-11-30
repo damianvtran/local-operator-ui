@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "No se pudieron cargar estos pasos",
+	"ui.chat.condensed_span.loading_steps": "Cargando pasos…",
+	"ui.chat.condensed_span.retry": "Reintentar",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, one {Mostrar {count, number, ::group-off} paso más} many {Mostrar {count, number, ::group-off} de pasos más} other {Mostrar {count, number, ::group-off} pasos más}}"
+}

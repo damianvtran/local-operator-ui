@@ -156,6 +156,14 @@ export type RelaySubscribeArgs = {
 	 * stripped (pre-contract) frame family.
 	 */
 	peerJournalSource?: boolean;
+	/**
+	 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+	 * Forwarded only when the renderer negotiated the capability for a local
+	 * session; absent leaves the stream query shape identical to legacy builds.
+	 */
+	condensed?: boolean;
+	displayMode?: "by-turn" | "by-response";
+	hideCrossSession?: boolean;
 };
 
 export type RelayEvent =
@@ -293,10 +301,16 @@ export class DesktopStreamRelay {
 		 * that already distinguishes the open frame distinguishing this too. An older
 		 * backend ignores the unknown parameter and keeps dropping the rows.
 		 */
-		const firstPaint = args.openFrame === true;
-		if (firstPaint) {
+		const firstPaint = args.openFrame === true || args.condensed === true;
+		if (args.openFrame === true) {
 			query.set("open_frame", "1");
 			query.set("diff_bindings", "1");
+		}
+		if (args.condensed === true) {
+			query.set("condensed", "1");
+			query.set("diff_bindings", "1");
+			if (args.displayMode) query.set("display_mode", args.displayMode);
+			if (args.hideCrossSession === true) query.set("hide_cross_session", "1");
 		}
 		if (args.journalOrder === true) {
 			query.set("journal_order", "1");

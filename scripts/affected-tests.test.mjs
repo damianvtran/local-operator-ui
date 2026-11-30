@@ -478,20 +478,149 @@ test("argument parsing refuses ambiguity instead of guessing", () => {
 	assert.deepEqual(parseArgs(["./src/a.ts", "--run"]).paths, ["src/a.ts"]);
 });
 
-test("GUARD_TESTS is the one list: in the inventory, and what CI's Guards job runs", () => {
+test("GUARD_TESTS is the one list: in the inventory, excludes chat-sidebar-selection, and what CI's Guards step runs", () => {
 	const inventory = discoverDesktopTests();
 	for (const guard of GUARD_TESTS)
 		assert.ok(inventory.includes(guard), `${guard} is not a desktop test`);
+	// Moved out of unconditional GUARD_TESTS into affected-only (17.8s).
+	assert.ok(!GUARD_TESTS.includes("scripts/chat-sidebar-selection.test.mjs"));
 	const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 	assert.equal(
 		pkg.scripts["test:guards"],
 		"node scripts/affected-tests.mjs --guards --run",
 	);
 	const ci = readFileSync(".github/workflows/ci.yml", "utf8");
-	assert.match(
-		ci,
-		/\n {2}guards:\n {4}name: Guards\n[\s\S]*?run: pnpm test:guards\n/,
+	assert.match(ci, /id: check_guards\n[\s\S]*?run: pnpm test:guards\n/);
+});
+
+test("i18n catalogue barrel fanout and type-only imports are decoupled; 2-hop bound is enforced", () => {
+	const root = tree({
+		"src/i18n/catalogues/en/ui.chat.ask_attest.json": '{"k":"v"}\n',
+		"src/i18n/keys.gen.ts":
+			'import ask from "./catalogues/en/ui.chat.ask_attest.json";\nexport const bundled = { ask };\n',
+		"src/i18n/index.ts": 'export * from "./keys.gen";\n',
+		"src/renderer/src/features/a/card.tsx":
+			'import { bundled } from "../../../../i18n/index";\nexport const x = bundled;\n',
+		"scripts/unrelated-card.test.mjs":
+			'build({ entryPoints: ["src/renderer/src/features/a/card.tsx"] });\n',
+		"scripts/direct-catalogue.test.mjs":
+			'const p = "src/i18n/catalogues/en/ui.chat.ask_attest.json";\n',
+		"src/shared/contract.ts":
+			"export interface Foo { a: string }\nexport const bar = 1;\n",
+		"src/renderer/src/features/b/type-only.ts":
+			'import type { Foo } from "../../../../shared/contract";\nexport type Bar = Foo;\n',
+		"src/renderer/src/features/b/hop1.ts":
+			'import { bar } from "../../../../shared/contract";\nexport const b1 = bar;\n',
+		"src/renderer/src/features/b/hop2.ts":
+			'import { b1 } from "./hop1";\nexport const b2 = b1;\n',
+		"scripts/type-only.test.mjs":
+			'build({ entryPoints: ["src/renderer/src/features/b/type-only.ts"] });\n',
+		"scripts/hop2.test.mjs":
+			'build({ entryPoints: ["src/renderer/src/features/b/hop1.ts"] });\n',
+		"scripts/hop3.test.mjs":
+			'build({ entryPoints: ["src/renderer/src/features/b/hop2.ts"] });\n',
+	});
+	const graph = buildGraph(root);
+	const inventory = [
+		"scripts/unrelated-card.test.mjs",
+		"scripts/direct-catalogue.test.mjs",
+		"scripts/type-only.test.mjs",
+		"scripts/hop2.test.mjs",
+		"scripts/hop3.test.mjs",
+	];
+	// Catalogue edit selects direct mention/pin but does NOT fan out via keys.gen/index.
+	const catSel = selectTests(
+		["src/i18n/catalogues/en/ui.chat.ask_attest.json"],
+		{ graph, inventory, exempt: {} },
 	);
+	assert.deepEqual(catSel.affected, ["scripts/direct-catalogue.test.mjs"]);
+
+	// Default 2-hop bound selects hop2.test.mjs (contract -> hop1 -> test), skips
+	// pure `import type` consumer and 3-hop consumer; unlimited reaches hop3 too.
+	const bounded = selectTests(["src/shared/contract.ts"], {
+		graph,
+		inventory,
+		exempt: {},
+	});
+	assert.deepEqual(bounded.affected, ["scripts/hop2.test.mjs"]);
+	const full = selectTests(["src/shared/contract.ts"], {
+		graph,
+		inventory,
+		exempt: {},
+		maxHops: Number.POSITIVE_INFINITY,
+	});
+	assert.deepEqual(full.affected, [
+		"scripts/hop2.test.mjs",
+		"scripts/hop3.test.mjs",
+	]);
+	assert.equal(
+		parseArgs(["--max-hops", "unlimited"]).maxHops,
+		Number.POSITIVE_INFINITY,
+	);
+	assert.equal(parseArgs(["--max-hops", "3"]).maxHops, 3);
+});
+
+test("workflow and merge-gate selector paths are classified BROAD, and full-suite.yml enforces escalation and nightly dedupe", () => {
+	const graph = { importers: new Map(), dirMentions: new Map() };
+	const inventory = [...GUARD_TESTS, "scripts/other.test.mjs"];
+	for (const path of [
+		".github/workflows/full-suite.yml",
+		".github/workflows/ci.yml",
+		"scripts/affected-tests.mjs",
+		"scripts/merge-gate-verdict.mjs",
+	]) {
+		const res = selectTests([path], { graph, inventory, exempt: {} });
+		assert.deepEqual(
+			res.broad,
+			[path],
+			`${path} must be classified BROAD so PR merge gates escalate to full 6-shard suite`,
+		);
+	}
+	const fullSuite = readFileSync(".github/workflows/full-suite.yml", "utf8");
+	// MAJOR-1: nightly SHA dedupe counts schedule runs only, never workflow_dispatch
+	// (which defaults native_proofs=false and can run full_suite=false).
+	assert.match(fullSuite, /\.event == \\"schedule\\"\)\]/);
+	assert.doesNotMatch(
+		fullSuite,
+		/\.event == \\"schedule\\" or \.event == \\"workflow_dispatch\\"/,
+	);
+	// MAJOR-3: direct escalation before invoking PR-head affected-tests.mjs, and
+	// workflow_dispatch with full_suite=false resolves real merge-base + escalates.
+	assert.match(fullSuite, /select_mode_for_base\(\)/);
+	assert.match(
+		fullSuite,
+		/scripts\/affected-tests\\\.mjs\$\|scripts\/merge-gate-verdict\\\.mjs\$/,
+	);
+	assert.match(fullSuite, /select_mode_for_base "\$merge_base"/);
+	assert.doesNotMatch(fullSuite, /git fetch --no-tags --depth=1 origin main/);
+	// Base `ci-scope.mjs` before PR #2181 omits `release_bump=` from
+	// `--github-output`; under GitHub Actions' `bash -eo pipefail`, unguarded
+	// `grep` exits 1 and aborts Change Scope before `select_mode_for_base`.
+	// Also forbid `git diff ... | grep -q` / `tar ... | grep -q` pipes under
+	// `pipefail`, where `grep -q` early-exit SIGPIPE (141) turns a match false.
+	const fullSuiteCode = fullSuite.replace(/^\s*#.*$/gm, "");
+	assert.doesNotMatch(fullSuiteCode, /\|\s*grep\s+-[A-Za-z]*q/);
+	const unitLine = fullSuite.match(/^\s*unit_flag=.*$/m)?.[0];
+	const bumpLine = fullSuite.match(/^\s*bump_flag=.*$/m)?.[0];
+	assert.ok(unitLine && bumpLine, "unit_flag and bump_flag lines must exist");
+	const scopeFile = join(scratch, "scope-no-release-bump.txt");
+	writeFileSync(scopeFile, "lint=true\ntypes=true\nunit=true\npack=false\n");
+	const parsed = spawnSync(
+		"bash",
+		[
+			"--noprofile",
+			"--norc",
+			"-euo",
+			"pipefail",
+			"-c",
+			`scope_out=$1\n${unitLine}\n${bumpLine}\nprintf 'unit=%s bump=%s\\n' "$unit_flag" "\${bump_flag:-false}"`,
+			"--",
+			scopeFile,
+		],
+		{ encoding: "utf8" },
+	);
+	assert.equal(parsed.status, 0, parsed.stderr);
+	assert.equal(parsed.stdout.trim(), "unit=true bump=false");
 });
 
 test("the CLI lists a real selection without running it", () => {

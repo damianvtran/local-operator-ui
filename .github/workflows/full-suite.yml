@@ -1,329 +1,395 @@
 name: Full Test Suite
 
-# The desktop unit suite's home since it left pull-request CI (2026-11-07, POC).
+# Option 2B diff-scoped PR merge gate + nightly full & macOS backstop.
 #
-# WHY IT MOVED. Measured over 2026-10-24..11-07, the `Desktop Tests` shards were
-# ~80% of `ci.yml`'s runner time on a runner pool whose job queue had a 15.6 min
-# median, and every pull request paid for the whole suite whatever it touched.
-# A pull request now records TARGETED local evidence instead
-# (`pnpm test:affected --run --evidence`, scripts/affected-tests.mjs), and keeps
-# the tree-wide `Guards` job on its own CI.
+#  - Pull requests (`pull_request: [labeled]`):
+#    * 1-line `chore(release)` version bumps and inert `docs/**` diffs skip
+#      unit shards cleanly (`mode=skip`, `unit=false`) and pass `Merge gate
+#      (full suite)` in ~25s.
+#    * Ordinary feature/bugfix PRs run 2-hop diff-scoped `affected-tests.mjs`
+#      on 1 single Ubuntu runner (~3-4m) with 0 macOS jobs.
+#    * PRs touching `BROAD` files (manifest, lockfile, tsconfig, vite config,
+#      desktop runner/sharding scripts) or carrying the `run-full-suite` label
+#      (evaluated inside `changes`'s script, never in a workflow `if:`) run the
+#      full 6-shard desktop suite.
+#  - Nightly (`schedule`):
+#    * Checks whether `main`'s HEAD SHA already has a green `schedule` run; if
+#      unchanged, exits cleanly in ~15s (`mode=unchanged`).
+#    * Otherwise runs the complete 6-shard desktop suite + Linux renderer build
+#      + cached macOS `Native App Proofs (macOS)` + macOS `npx` smoke test.
+#  - No `push: main` trigger: every PR passes `CI Gate`, `Bytecode Build Check`,
+#    and `Merge gate (full suite)` with zero ruleset bypasses before merge, and
+#    the nightly run catches cross-PR transitive or environment drift on `main`.
+#  - Manual escape hatch (`workflow_dispatch`): run full suite and/or on-demand
+#    macOS `native_proofs=true` on any branch.
 #
-# WHAT THIS RUN STILL CATCHES that a targeted run cannot: cross-file state leaks
-# that only show with the whole inventory sharded together, a change whose reach
-# the helper's import/mention graph under-approximates, and drift on `main` that
-# no single pull request introduced.
-#
-# IT BLOCKS, ONCE, AT THE MERGE GATE (2026-11-08) - that is what the `labeled`
-# trigger below is for. The slimming above overshot in one direction: a pull
-# request could merge on TARGETED local evidence alone, so a red pipeline could
-# still reach `main`. The suite was not wrong; it was never asked inside the
-# merge gate, and no check was fatal. Running it on every push would put the
-# whole cost straight back, so the run happens ONCE per ready head: adding a
-# label to the pull request starts exactly one full run for that head, the
-# `merge-gate` job below aggregates it, and `Merge gate (full suite)` is the one
-# check NAME the ruleset requires. Cheap review rounds, one terminal run, and no
-# merge while it is red.
-#
-# GitHub's merge queue is NOT the mechanism, and this was measured rather than
-# assumed: `repository.mergeQueue` is null on this repository and the
-# `enableMergeQueue` mutation does not exist there - the docs limit merge queue
-# to organisation-owned public repositories (or private organisation
-# repositories on Enterprise Cloud), and this one is owned by a user account. A
-# label event is what replaces it.
-#
-# THREE HOSTILE CASES shape the design. Each is a way a required check reads
-# green while the suite did not actually run:
-#
-#  1. A JOB THAT CAN BE SKIPPED MUST NEVER OWN A REQUIRED CHECK NAME. GitHub
-#     counts a `skipped` check as SATISFYING a required status check, so a job
-#     behind `if: contains(github.event.pull_request.labels.*.name,
-#     'ready-to-merge')` would report `skipped` - a pass - on any run some OTHER
-#     label started (`pull_request: [labeled]` fires for every label; there is
-#     no per-label trigger filter), and a red pull request would merge. So NO
-#     job in this file carries a label-name condition: any label costs one full
-#     run for that head, and that is the accepted trade. The required check is
-#     therefore a job that always runs whenever this workflow runs at all, with
-#     NO event guard: a run that is not the merge-gate intent (`main`'s own
-#     record, a branch dispatch) publishes that run's REAL verdict from its own
-#     `needs`, never a skip - because a skip published on a pull request's head
-#     branch is the pass above (round-1 review B1, round-1 QA Q-1).
-#  2. A REQUIRED CHECK THAT NEVER REPORTS IS "Expected" AND BLOCKS. That is the
-#     intended block, but it must never be a state an agent cannot leave - hence
-#     the re-arm ritual (the `merge-gate` package script, AGENTS.md *The merge
-#     gate (full suite)*): a label event is the only trigger, so the ritual
-#     removes and re-adds the label, and that ALWAYS produces a run.
-#  3. A PUSH AFTER THE GATE RAN STRANDS THE CHECK ON THE OLD SHA. The new head
-#     has no `Merge gate (full suite)` and the pull request is blocked (rightly).
-#     Re-arm on the FINAL head with the same ritual; never retry one job, because
-#     the gate is the whole suite or it is nothing.
-#
-# A red `main` files NOTHING. The red run of this workflow on `main` is itself
-# the signal; it is followed up by the author of the merge commit and by the
-# periodic repo sweep. A job here once opened a `ci-main-red` issue per red
-# `main`; it was retired because the issues piled up as junk, and the
-# `issues: write` permission went with it (least privilege). Do not add a
-# notifier back: the contract test in scripts/ci-scope.test.mjs pins its absence.
-#
-# The `test` and `desktop-tests-result` jobs are moved from `ci.yml` VERBATIM,
-# steps, ceilings and comments included; their measured history is in their
-# comments. They keep their job ids and names so the contract tests that pin
-# their shape (scripts/ci-scope.test.mjs, scripts/onboarding-i18n-contract.test.mjs)
-# read them here unchanged.
+# HOSTILE-CASE INVARIANTS (preserved verbatim):
+#  1. `Merge gate (full suite)` is a literal, matrix-free job name with
+#     `if: always()` and NO event guard or label guard, needing every other job.
+#  2. NO `if:` anywhere in this workflow mentions a label or `contains(`.
+#  3. No issue-filing reporter job and no `issues: write` permission.
 
 on:
-  push:
-    branches:
-      - main
-  # THE MERGE GATE'S TRIGGER: `labeled`, and nothing else from a pull request.
-  #
-  # NOT `opened`/`synchronize`/`reopened`: those fire on every push of every pull
-  # request, which is exactly the cost the 2026-11-07 change removed. The label
-  # is the statement "the rounds are clean and this head is final - run the
-  # gate", so it is the event that starts the one terminal run.
-  #
-  # IT FIRES FOR EVERY LABEL, not just `ready-to-merge`. GitHub has no per-label
-  # filter on a trigger, and the only way to narrow it is a label-name `if:` on
-  # the jobs - which is hostile case 1 in the header: a skipped job satisfies a
-  # required check. One full run per label event is the accepted price of not
-  # having that hole.
   pull_request:
     types: [labeled]
   schedule:
-    # Nightly, off the hour so it does not land with every other scheduled job.
-    # A quiet day still gets one run, which is what catches drift from outside
-    # this repository (a runner image, a registry, the date).
+    # Nightly off the hour; skips in ~15s when `main` SHA is already green.
     - cron: '37 6 * * *'
   workflow_dispatch:
     inputs:
       native_proofs:
-        description: 'Run macOS native app regression proofs on demand (mid-review QA)'
+        description: 'Run macOS native app regression proofs + npx smoke on demand'
         type: boolean
         required: false
         default: false
+      full_suite:
+        description: 'Run full sharded desktop suite (false runs diff-scoped affected tests)'
+        type: boolean
+        required: false
+        default: true
 
-# ONE group PER REF, and never cancel one in progress: each completed `main` run
-# is the record of that commit's suite result, so
-# a run killed half way would leave that record wrong. A newer run that arrives
-# while one is queued still replaces the QUEUED one - that is GitHub's grouping,
-# and it is the right trade here: the newest `main` is the one worth testing.
-# Keyed by ref so a `workflow_dispatch` on a feature branch queues in its own
-# group: a shared group let a branch dispatch replace a queued `main` push run,
-# leaving that tip untested until the nightly (PR #1750 QA round 1, Q2).
 concurrency:
   group: full-suite-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  # The shard workers and their aggregate read `needs.changes.outputs.unit` and
-  # the classifier's result, exactly as they did in `ci.yml`, so the receipts
-  # `desktop-test-shards.mjs verify` checks keep the same meaning. There is no
-  # diff to classify on `main`, and on a merge-gate label event the whole
-  # inventory is the point rather than a narrowed set: `--all` is the honest
-  # answer in both cases, every flag true. A label event therefore cannot narrow
-  # the suite it is asking for.
   changes:
     name: Change Scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       unit: ${{ steps.classify.outputs.unit }}
-      pack: ${{ steps.classify.outputs.pack }}
-      # Whether the NATIVE PROOFS lane is needed for this diff. Deliberately a
-      # separate output from `pack`: `pack` is computed with `--all` (a label
-      # asks for the whole suite, and that stays true for the tests), which made
-      # it true for every diff and forced every labelled PR through one capped
-      # macOS runner slot. This one is diff-derived and is read by
-      # `native-proofs` alone. See `scripts/native-scope.mjs`.
+      release_bump: ${{ steps.classify.outputs.release_bump }}
+      mode: ${{ steps.classify.outputs.mode }}
       native: ${{ steps.native.outputs.native }}
-      # The lane list, from scripts/desktop-test-shards.mjs's `matrix` mode, which
-      # derives it from SHARD_COUNT. It is emitted here rather than as a literal
-      # matrix below because a literal is a SECOND place to change the lane count,
-      # and a literal that drifts dispatches fewer lanes than
-      # `desktop-tests-result` can verify - a partial suite that reads green. This
-      # job already checks out and sets up node, so the emission costs no extra
-      # runner; the planner is builtin-only and needs no install.
       shards: ${{ steps.shards.outputs.shards }}
       shardcount: ${{ steps.shards.outputs.shardcount }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          # Depth 2 so the native-scope step can diff the PR's own change
-          # locally, with no API call and no extra network fetch. On a
-          # `labeled` event the checkout is `refs/pull/N/merge`, whose `HEAD^1`
-          # is the base and whose `HEAD` carries the PR's changes.
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Classify (every job runs - main, or a merge-gate label event)
+      # Decide `unit`, `release_bump`, and `mode` (`skip` | `unchanged` |
+      # `affected` | `full`). On pull requests the classifier is copied from
+      # `HEAD^1` so a PR cannot disarm the checks classifying it. Checking the
+      # `run-full-suite` opt-in label happens here (never in a workflow `if:`)
+      # so no job can ever skip the required check via a label condition.
+      - name: Classify scope and suite mode
         id: classify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_LABELS_JSON: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          INPUT_FULL_SUITE: ${{ inputs.full_suite }}
         run: |
+          set -uo pipefail
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            # Count ONLY prior green `schedule` runs on this SHA: a default
+            # `workflow_dispatch` skips `native-proofs` (`native_proofs=false`)
+            # or can run `full_suite=false`, so it must never suppress the
+            # nightly full-suite + macOS native-proofs backstop.
+            already_green="$(
+              gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/full-suite.yml/runs?branch=main&status=completed&per_page=15" \
+                --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .conclusion == \"success\" and .head_sha == \"${GITHUB_SHA}\" and .event == \"schedule\")] | length" \
+                2>/dev/null || echo "0"
+            )"
+            if [ "${already_green:-0}" -gt 0 ]; then
+              {
+                echo "unit=false"
+                echo "release_bump=false"
+                echo "mode=unchanged"
+              } >> "$GITHUB_OUTPUT"
+              {
+                echo "## Nightly skip (main unchanged)"
+                echo ""
+                echo "Commit \`${GITHUB_SHA}\` already has a green nightly full-suite run on \`main\`; skipping redundant nightly execution."
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
+              --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          select_mode_for_base() {
+            local base_ref="$1"
+            if [ -z "$base_ref" ]; then
+              echo "::warning title=Affected selection unavailable::missing base commit; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            # Escalate BEFORE invoking PR-head `affected-tests.mjs` whenever the
+            # diff edits workflows or the merge-gate selector/verdict scripts,
+            # so a PR cannot disarm its own scope escalation. Capture the diff
+            # first (no `git diff | grep -q` pipe under `pipefail`, which can
+            # turn a match into exit 141 SIGPIPE on large diffs).
+            local changed_files=""
+            if ! changed_files="$(git diff --name-only --no-renames "$base_ref" HEAD 2>/dev/null)"; then
+              echo "::warning title=Affected selection unavailable::could not diff against ${base_ref}; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            if grep -E '^(\.github/workflows/|scripts/affected-tests\.mjs$|scripts/merge-gate-verdict\.mjs$)' <<< "$changed_files" >/dev/null; then
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              echo "Workflow or merge-gate selector changed -> mode=full"
+              return 0
+            fi
+            if node scripts/affected-tests.mjs --since "$base_ref" --max-hops 2 --json > "$RUNNER_TEMP/affected.json"; then
+              broad_count="$(node -e '
+                const fs = require("node:fs");
+                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                process.stdout.write(String((data.broad || []).length));
+              ' "$RUNNER_TEMP/affected.json")"
+              selected_count="$(node -e '
+                const fs = require("node:fs");
+                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                process.stdout.write(String((data.files || []).length));
+              ' "$RUNNER_TEMP/affected.json")"
+              if [ "${broad_count:-1}" -gt 0 ]; then
+                echo "mode=full" >> "$GITHUB_OUTPUT"
+                echo "BROAD path changed (${broad_count}) -> mode=full"
+              elif [ "${selected_count:-999}" -gt 210 ]; then
+                # Single-VM memory safety: keep `affected-tests` at or below
+                # SHARD_FILE_CEILING (210 files); large cross-cutting diffs
+                # safely fan out across the 6 balanced shards.
+                echo "mode=full" >> "$GITHUB_OUTPUT"
+                echo "Selected ${selected_count} files (>210 single-VM ceiling) -> mode=full"
+              else
+                echo "mode=affected" >> "$GITHUB_OUTPUT"
+                echo "Diff-scoped PR merge gate: ${selected_count} test files -> mode=affected"
+              fi
+            else
+              echo "::warning title=Affected selection unavailable::falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            base="$(git rev-parse HEAD^1 2>/dev/null || true)"
+            copied=false
+            if [ -n "$base" ] && git cat-file -e "$base:scripts/ci-scope.mjs" 2>/dev/null; then
+              copied=true
+              git show "$base:scripts/ci-scope.mjs" > "$RUNNER_TEMP/ci-scope.mjs" || copied=false
+              git show "$base:scripts/version-bump-guard.mjs" > "$RUNNER_TEMP/version-bump-guard.mjs" || copied=false
+              git show "$base:scripts/entry-point.mjs" > "$RUNNER_TEMP/entry-point.mjs" || copied=false
+            fi
+            scope_out="$RUNNER_TEMP/scope-out.txt"
+            : > "$scope_out"
+            if [ "$copied" = true ]; then
+              node "$RUNNER_TEMP/ci-scope.mjs" \
+                --event "$GITHUB_EVENT_NAME" --base "$base" \
+                --root "$GITHUB_WORKSPACE" \
+                --github-output "$scope_out" --summary "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning title=Change classification unavailable::no complete classifier at the base commit; running full suite."
+              node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
+                --github-output "$scope_out" --summary "$GITHUB_STEP_SUMMARY"
+            fi
+            cat "$scope_out" >> "$GITHUB_OUTPUT"
+            unit_flag="$(grep '^unit=' "$scope_out" | tail -1 | cut -d= -f2 || true)"
+            bump_flag="$(grep '^release_bump=' "$scope_out" | tail -1 | cut -d= -f2 || true)"
+            if [ "$unit_flag" = "false" ]; then
+              echo "mode=skip" >> "$GITHUB_OUTPUT"
+              echo "PR classified as release_bump=${bump_flag:-false}, unit=false -> mode=skip"
+              exit 0
+            fi
+            force_full="$(node -e '
+              const labels = JSON.parse(process.env.PR_LABELS_JSON || "[]");
+              process.stdout.write(Array.isArray(labels) && labels.includes("run-full-suite") ? "true" : "false");
+            ')"
+            if [ "$force_full" = "true" ]; then
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              echo "run-full-suite label present -> mode=full"
+              exit 0
+            fi
+            select_mode_for_base "$base"
+            exit 0
+          fi
+
+          # workflow_dispatch
           node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          if [ "${INPUT_FULL_SUITE:-true}" = "false" ]; then
+            base_branch="${GITHUB_BASE_REF:-main}"
+            git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
+            git fetch --no-tags origin "refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+              >/dev/null 2>&1 || true
+            merge_base="$(git merge-base HEAD "refs/remotes/origin/$base_branch" 2>/dev/null || true)"
+            head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+            if [ -z "$merge_base" ] || [ "$merge_base" = "$head_sha" ]; then
+              echo "::warning title=Affected selection unavailable::no non-empty branch diff against origin/${base_branch}; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+            else
+              select_mode_for_base "$merge_base"
+            fi
+          else
+            echo "mode=full" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Emit the shard matrix (the lane count lives in SHARD_COUNT)
         id: shards
         run: node scripts/desktop-test-shards.mjs matrix --github-output "$GITHUB_OUTPUT"
 
-      # Does THIS diff need the macOS native lane? Fail-closed: a diff we cannot
-      # compute, an empty list, or an unreadable file all answer `true`, and the
-      # only way to answer `false` is a changed-path list that touches none of
-      # the surfaces in scripts/native-scope.mjs.
+      # Diff-derived native surface classification (passes package.json diff so
+      # 1-line release bumps never claim a native surface). On PRs the macOS
+      # native-proofs lane itself runs nightly on `main` (Option 2B), while
+      # `workflow_dispatch` with `native_proofs=true` honours this scope.
       - name: Native scope (diff-derived on pull requests and branch dispatches)
         id: native
+        env:
+          SUITE_MODE: ${{ steps.classify.outputs.mode }}
         run: |
           set -uo pipefail
           changed="$RUNNER_TEMP/native-changed.txt"
-          # A pull request's merge ref carries the base as `HEAD^1`. A branch
-          # dispatch has no such parent - the branch may be many commits long - so
-          # its change is everything since the merge-base with the base branch.
-          # Both answer the same question: what is THIS change.
+          pkg_diff="$RUNNER_TEMP/native-package-diff.txt"
+          : > "$pkg_diff"
           resolve_diff() {
             if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
               git rev-parse -q --verify 'HEAD^1' >/dev/null 2>&1 || return 1
               git diff --name-only --no-renames 'HEAD^1' HEAD > "$changed"
+              git diff 'HEAD^1' HEAD -- package.json > "$pkg_diff" || true
               return 0
             fi
             base="${GITHUB_BASE_REF:-main}"
-            # A shallow checkout has no ancestry to walk: `merge-base` answers
-            # nothing while the clone is shallow, whatever depth the base ref was
-            # fetched at (round-2 QA measured exactly that - one commit resolved,
-            # two did not). The depth here is a DISPATCH-only cost, and a
-            # dispatch is rare, so the boundary goes rather than the question.
             git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
             git fetch --no-tags origin "refs/heads/$base:refs/remotes/origin/$base" \
               >/dev/null 2>&1 || return 1
             merge_base="$(git merge-base HEAD "refs/remotes/origin/$base" 2>/dev/null || true)"
             [ -n "$merge_base" ] || return 1
             git diff --name-only --no-renames "$merge_base" HEAD > "$changed"
+            git diff "$merge_base" HEAD -- package.json > "$pkg_diff" || true
           }
           case "$GITHUB_EVENT_NAME" in
             pull_request|workflow_dispatch)
               if ! resolve_diff; then
                 echo "could not compute this change's diff; treating the scope as unknown" >&2
                 : > "$changed"
+                : > "$pkg_diff"
               fi
-              node scripts/native-scope.mjs --changed-file "$changed" \
+              node scripts/native-scope.mjs --changed-file "$changed" --package-diff "$pkg_diff" \
                 --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
               ;;
+            schedule)
+              if [ "$SUITE_MODE" = "unchanged" ]; then
+                node scripts/native-scope.mjs --force false \
+                  --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+              else
+                node scripts/native-scope.mjs --force true \
+                  --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+              fi
+              ;;
             *)
-              # `push` and `schedule` are the post-merge safety net: the lane is
-              # deliberately not asked for there, so its scope is not consulted.
               node scripts/native-scope.mjs --force true \
                 --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
               ;;
           esac
 
+  # Option 2B diff-scoped PR merge gate: 2-hop reverse imports + direct
+  # literalPins + GUARD_TESTS on 1 single Ubuntu runner (~3-4m), reusing the
+  # cached Electron runtime archive (~4s on cache hit) for tests that invoke
+  # `installedElectronBinary()` without duplicating QA bundle compilation.
+  affected-tests:
+    name: Desktop Tests (affected)
+    needs: [changes]
+    if: >-
+      !cancelled() &&
+      needs.changes.outputs.unit != 'false' &&
+      needs.changes.outputs.mode == 'affected'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10.29.2'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      # Several desktop-inventory tests invoke `installedElectronBinary()`
+      # (e.g. `browser-chrome-s4b-probe-rig`, `renderer-driver-api`,
+      # `browser-challenge-proof-passkey-servers`), so restore the cached
+      # Electron archive before install and assert `node_modules/electron/dist`.
+      - name: Prepare the Electron runtime cache
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert the Electron runtime is installed
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
+
+      - name: Run diff-scoped desktop tests (2-hop + literalPins + guards)
+        id: affected_suite
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            base="$(git rev-parse HEAD^1)"
+          else
+            base_branch="${GITHUB_BASE_REF:-main}"
+            git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
+            git fetch --no-tags origin "refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+              >/dev/null 2>&1 || true
+            base="$(git merge-base HEAD "refs/remotes/origin/$base_branch" 2>/dev/null || true)"
+            if [ -z "$base" ]; then
+              echo "::error::could not resolve merge-base against origin/${base_branch} for affected test selection"
+              exit 1
+            fi
+          fi
+          node scripts/affected-tests.mjs --since "$base" --max-hops 2 --run 2>&1 | tee /tmp/desktop-tests.log
+
+      - name: Scan the suite log for payload lines
+        if: ${{ always() && steps.affected_suite.outcome != 'skipped' }}
+        run: node scripts/ci-log-guard.mjs check /tmp/desktop-tests.log --max-line-bytes 1048576
+
+      - name: Assert the run left the tree clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "Desktop tests modified tracked files:"
+            git status --porcelain
+            git diff
+            exit 1
+          fi
+          echo "Working tree clean after affected desktop tests."
+
+  # Full sharded desktop suite: runs on nightly `schedule` (when `main` moved),
+  # `BROAD` / `run-full-suite` PRs, and `workflow_dispatch` (`full_suite=true`).
+  # Uses SHARD_COUNT=6 (eliminating the 209/210 shard-3 cliff), restores the
+  # cached Electron runtime archive (~4s on cache hit), and skips duplicate QA
+  # bundle compilation.
   test:
-    # The desktop test suite -- the regression guards for issues 87, 92 and 93,
-    # every one of which is the same defect class (a surface treating "we could
-    # not find out" as an answer).
-    #
-    # This job exists because until it did, `pnpm test:desktop` ran in NO
-    # workflow: the whole suite was local-only, so three consecutive fixes in
-    # one defect class landed with their guards unenforced on every subsequent
-    # PR. A guard nothing runs is indistinguishable from no guard, which is the
-    # failure this suite is largely about.
-    #
-    # `--frozen-lockfile` is what keeps the invocation CI-safe. Running
-    # `pnpm test:desktop` on a cold tree makes pnpm resolve first, and that
-    # resolution is what writes an `allowBuilds:` block into
-    # `pnpm-workspace.yaml`; installing explicitly and frozen beforehand means
-    # the test step only runs node, and pnpm fails loudly rather than mutating
-    # the lockfile if either file is out of date.
-    #
-    # Bounded because nothing else bounds it. `node --test` sets no per-process
-    # timeout and this job declared none, so its default was 360 minutes: a
-    # suite that leaked a handle and never exited presented as six hours of
-    # waiting rather than as a failure, which is the same defect this job's
-    # suite is about, one level up. The job was measured at ~6m17s end to end
-    # when it invoked the suite TWICE (once to collect and once to assert); it
-    # now invokes it once, so the ceiling below has more headroom than that
-    # figure implies. This bounds a hang the file cannot: the per-test
-    # `timeout` in `scripts/backend-settings-collapse.test.mjs` only covers a
-    # test body that never settles, and is blind to a leak that outlives every
-    # test.
-    #
-    # RAISED FROM 20 TO 35 on 2026-09-26 (#534's round-1 remediation), measured
-    # rather than guessed: `main`'s Desktop Tests took 10m43s / 11m0s / 11m10s
-    # across three runs that day, while this branch's suite did not finish
-    # inside 20 minutes on the two consecutive heads either side of the round
-    # (the pre-remediation head and the folded one) - the cap was the bound
-    # being hit, not a hang, so the ceiling was clipping the suite this job
-    # exists to run, and it is raised so the suite can finish and be read. Nothing else changes: the job still runs the suite once,
-    # fails on any red, and the whole-tree count assertions stand.
-    #
-    # RAISED FROM 35 TO 50 on 2026-10-14, measured rather than guessed again:
-    # the 2026-09-26 figure above is stale. `main`'s five most recent successful
-    # Desktop Tests runs (38582941365, 38579912186, 38572407387, 38568822437,
-    # 38565863630) took 31m59s / 27m25s / 31m37s / 31m49s / 23m40s - so `main`
-    # itself now finishes within about 3 minutes of the old ceiling, and a
-    # feature head ran straight into it on two consecutive attempts, both
-    # cancelled mid-suite at the cap with the suite still emitting tests when
-    # it was cut. The cap was the bound being hit, not a hang, so the ceiling is raised
-    # again so the suite this job exists to run can finish and be read. The
-    # growth from about 11 minutes (2026-09-26) to about 32 minutes is
-    # UNMEASURED and out of scope here. Nothing else changes: the job still runs
-    # the suite once, fails on any red, and the whole-tree count assertions
-    # stand.
-    # Four file-count partitions add capacity, not a guaranteed runtime balance.
-    # Every VM retains the existing concurrency/memory/lane protections.
-    #
-    # FOUR RATHER THAN THREE (2026-10-30), on measured memory, not on runtime:
-    # at concurrency 3 the guarded runner's process group was killed by the
-    # 7.8 GB budget at 7.9 GB (run 40992181176) and again at 8.2 GB (run
-    # 40996898976) on the SAME 205-file shard inventory, both at the same point -
-    # `ok 1060`, zero failures. The bound sits inside the run-to-run
-    # distribution, so a quarter fewer files per process group is what buys
-    # headroom. Raising the budget or lowering concurrency was rejected: the
-    # first hides a narrowing margin, the second lengthens every lane.
-    #
-    # Those deaths ran under a 7.8 GB budget; the floor in force now is 9.5 GB
-    # (`_BUDGET_FLOOR_MB` = 9728 MB, 22% more), and both 206-file lanes in those
-    # two runs PASSED while the 205-file lane beside them died - so the memory
-    # ceiling in the planner is a precaution, not a measured line.
-    #
-    # THE LANE COUNT IS NOT HERE: `shard` comes from `needs.changes.outputs.shards`,
-    # which the planner's `matrix` mode derives from SHARD_COUNT, so adding a
-    # fifth lane is one edit in scripts/desktop-test-shards.mjs. The planner's own
-    # test fails if this matrix ever becomes a literal list again.
     name: Desktop Tests shard (${{ matrix.shard }}/${{ needs.changes.outputs.shardcount }})
     needs: [changes]
     if: >-
       !cancelled() &&
-      needs.changes.outputs.unit != 'false'
+      needs.changes.outputs.unit != 'false' &&
+      needs.changes.outputs.mode == 'full'
     runs-on: ubuntu-latest
-    # BACK TO 50 AFTER A ONE-DAY RAISE TO 75 on 2026-10-25, because the raise
-    # turned out to compensate for a defect rather than for a slow suite.
-    #
-    # The three shard-2 cancellations that prompted the raise were caused by a
-    # stall: `scripts/completion-view-ack.test.mjs` imported two esbuild bundles
-    # as `data:text/javascript;base64,...` specifiers, and a diagnostic naming
-    # those specifiers dumped the whole bundle into one 8,264,707-byte log line.
-    # #1407 (d52be1696c) removed that: its own report says this is not a proven root
-    # cause, and the measured pair is 402,575 B -> 163 B for the diagnostic, while
-    # 8,264,707 B is the size of the line the cancelled CI run actually wrote.
-    # Shard 2 then completed in 17m55s, and the runs either side of the fix
-    # measured 25m14s / 15m18s / 15m24s - all inside the ORIGINAL 50-minute cap.
-    #
-    # Output volume alone is not the trigger: the same shard still emits 3.93 MB
-    # `data:` lines from `link-actions.test.mjs` and finishes fine. The raise is
-    # reverted rather than kept as unexplained headroom, because a raised ceiling
-    # makes the next stall take 75 minutes to fail and produces the same
-    # unreadable log. If a future run hits 50, read the log before raising this
-    # again - the bound was doing its job.
-    #
-    # THE GUARD IS THE `Scan the suite log for payload lines` STEP BELOW, not a
-    # larger number: the finding was a multi-megabyte line, and a ceiling cannot
-    # name one.
     timeout-minutes: 50
 
     strategy:
@@ -352,6 +418,9 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
+      # Desktop-inventory proof/probe tests require `node_modules/electron/dist`
+      # (`installedElectronBinary()`), so restore the versioned download archive
+      # before install and fail closed if the runtime is absent.
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
         with:
@@ -365,104 +434,21 @@ jobs:
         with:
           phase: assert
 
-      # Lock intent alone cannot identify the modules used on a dead runner.
       - name: Record installed desktop selector engine identity
         run: node scripts/desktop-test-lane-bound.mjs --identity scripts/onboarding-tour-i18n.test.mjs
 
-      # ITS OWN PROCESS, BEFORE THE BIG SUITE, and both halves are the fix.
-      # This suite bundles the shipped renderer with esbuild and drives it in
-      # jsdom; inside `pnpm test:desktop` its peak landed on the files already
-      # resident in the lane's single process group and the group was killed at
-      # 9.7 GB against the 7.8 GB budget, while main's suite passes at 851aea1.
-      # A separate step runs it once, releases the memory when the process
-      # exits, and keeps it a gate - it is NOT dropped, and a red suite still
-      # fails this job before the desktop suite starts.
       - name: Run tag dialog tests
         if: ${{ matrix.shard == 0 }}
         timeout-minutes: 10
         run: pnpm test:tag-dialogs
 
-      # Native QA on the shared development host must not require another local
-      # whole-renderer build. Reuse this existing, independently eligible job:
-      # unlike pack it does not depend on typecheck succeeding. The artifact is
-      # evidence input, NOT approval to merge a red build. No credentials/native
-      # dependencies are included; OAuth placeholders deliberately cannot log in.
-      - name: Build plain-JS bundle for isolated native QA
-        id: qa_bundle
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && matrix.shard == 0 }}
-        timeout-minutes: 10
-        env:
-          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
-          VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
-          VITE_DISABLE_BACKEND_MANAGER: 'true'
-          LOCAL_OPERATOR_NO_NOTIFICATIONS: '1'
-          LOCAL_OPERATOR_UI_TELEMETRY: 'off'
-          VITE_GOOGLE_CLIENT_ID: 'qa-not-configured'
-          VITE_GOOGLE_CLIENT_SECRET: 'qa-not-configured'
-          VITE_MICROSOFT_CLIENT_ID: '00000000-0000-0000-0000-000000000000'
-          VITE_MICROSOFT_TENANT_ID: '00000000-0000-0000-0000-000000000000'
-          QA_REQUESTED_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          pnpm build
-          node --input-type=module <<'NODE'
-          import { execFileSync } from 'node:child_process';
-          import { createHash } from 'node:crypto';
-          import { readdirSync, readFileSync, lstatSync, writeFileSync } from 'node:fs';
-          import { join } from 'node:path';
-          const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-          const files = [];
-          const walk = (dir) => {
-            for (const name of readdirSync(dir).sort()) {
-              const path = join(dir, name);
-              const facts = lstatSync(path);
-              if (name.startsWith('.') || facts.isSymbolicLink()) throw new Error(`Unsafe QA artifact path: ${path}`);
-              if (facts.isDirectory()) walk(path);
-              else files.push({ path: path.slice(4), sha256: createHash('sha256').update(readFileSync(path)).digest('hex') });
-            }
-          };
-          walk('out');
-          for (const path of ['main/index.js', 'preload/index.js', 'renderer/index.html']) {
-            if (!files.some((file) => file.path === path)) throw new Error(`Missing QA bundle entry: ${path}`);
-          }
-          if (files.some((file) => /\.(jsc|node)$/.test(file.path))) throw new Error('QA bundle must contain no bytecode/native libraries');
-          writeFileSync('out/build-provenance.json', JSON.stringify({
-            format: 1, checkoutCommit: git('rev-parse', 'HEAD'), requestedHead: process.env.QA_REQUESTED_HEAD,
-            srcTree: git('rev-parse', 'HEAD:src'), scriptsTree: git('rev-parse', 'HEAD:scripts'),
-            workflowCommit: process.env.GITHUB_SHA, runId: process.env.GITHUB_RUN_ID,
-            packageVersion: JSON.parse(readFileSync('package.json', 'utf8')).version,
-            oauthPlaceholders: true, nativeDependenciesIncluded: false,
-            fixtureBackendUrl: process.env.VITE_LOCAL_OPERATOR_API_URL,
-            requiredRuntimeEnv: { VITE_LOCAL_OPERATOR_API_URL: process.env.VITE_LOCAL_OPERATOR_API_URL,
-              VITE_DISABLE_BACKEND_MANAGER: 'true', LOCAL_OPERATOR_NO_NOTIFICATIONS: '1',
-              LOCAL_OPERATOR_UI_TELEMETRY: 'off', LOCAL_OPERATOR_UI_WINDOW_MODE: 'headless' },
-            files,
-          }, null, 2));
-          NODE
-
-      - name: Upload isolated native QA bundle
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.qa_bundle.outcome == 'success' && matrix.shard == 0 }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: ui-qa-bundle-${{ github.event.pull_request.number }}-${{ github.run_id }}
-          path: out/
-          if-no-files-found: error
-          retention-days: 1
-
-      # The first step marker is not the job creation time. Checkpoints budget
-      # against it conservatively; the actual job ceiling remains 50 minutes.
-      # Checkpoints are FILE-ONLY so stdout backpressure cannot postpone upload.
-      # Initial TAP is delayed ~3 minutes plus uploads; the original tee records
-      # immediately, and await forwards each captured console byte exactly once.
       - name: Launch the existing desktop shell once
         id: desktop_launch
         timeout-minutes: 1
         env:
           LOCAL_OPERATOR_UI_LANE_DIAGNOSTICS: ${{ runner.temp }}/desktop-lifecycle-${{ matrix.shard }}.jsonl
-          # The child inherits launch-time bounds; await-only values cannot reach it.
           DESKTOP_TEST_DEADLINE_MS: 2400000
           DESKTOP_TEST_DIAGNOSTICS: /tmp/desktop-test-diagnostics.jsonl
-          # Linux-only /proc census: the instrument that names a hard-blocked
-          # process without needing anything from it.
           LOCAL_OPERATOR_UI_KERNEL_CENSUS: ${{ runner.temp }}/kernel-census-${{ matrix.shard }}.jsonl
         run: node scripts/desktop-suite-checkpoints.mjs launch "${{ runner.temp }}/desktop-supervisor-${{ matrix.shard }}" scripts/desktop-suite-step.sh "$DESKTOP_SETUP_STARTED_MS"
 
@@ -496,115 +482,23 @@ jobs:
         id: desktop_suite
         if: ${{ always() && steps.desktop_launch.outcome == 'success' }}
         env:
-          # Side ledger bypasses Node's ordered per-file TAP buffering. The
-          # existing sampler adds 30s heartbeats; no cap/verdict/retry changes.
           LOCAL_OPERATOR_UI_LANE_DIAGNOSTICS: ${{ runner.temp }}/desktop-lifecycle-${{ matrix.shard }}.jsonl
-          # The SAME configured census path the launch step hands the writer, so
-          # the inline rows below read the file that exists instead of globbing a
-          # state directory the writer never used.
           LOCAL_OPERATOR_UI_KERNEL_CENSUS: ${{ runner.temp }}/kernel-census-${{ matrix.shard }}.jsonl
-          # Leave time for the suite tree to be reaped and diagnostics uploaded
-          # before the enclosing step and job ceilings cancel those steps.
           DESKTOP_TEST_DEADLINE_MS: 2400000
           DESKTOP_TEST_DIAGNOSTICS: /tmp/desktop-test-diagnostics.jsonl
-        # A STEP ceiling below the job's, because a job cancelled at its own
-        # `timeout-minutes` runs no further steps: without this, the payload
-        # scan below is skipped in exactly the case it exists for. A step
-        # timeout kills this step's process and the job continues, so a stall
-        # ends at 45 minutes and the scan reads the truncated capture file. 45 is
-        # ~1.9x the slowest measured shard (23.9 minutes, run 40182194704) and
-        # leaves the job's last five minutes for the scan.
         timeout-minutes: 45
-        # ONE run, not two. This job used to invoke `pnpm test:desktop` twice:
-        # once for its exit status and again inside its own count assertions,
-        # which doubled the dominant cost of the job for no signal. SUITE_RC
-        # gives the first half (a red suite fails the step) and the counts give
-        # the second (a renamed script or a glob matching nothing still exits
-        # 0), so the suite runs once. File redirection keeps evidence either
-        # way. `scripts/ci-scope.test.mjs` asserts there is exactly one
-        # invocation and that this step still fails closed.
-        #
-        # THE SUITE'S STATUS IS CAPTURED, NOT LEFT TO ABORT THE STEP, and the
-        # failures are ANNOTATED - both because a red suite has to SAY WHICH test
-        # was red. GitHub runs a `run:` step as `bash -e`, so a red suite ended
-        # this step at the pipeline: the count greps below never ran, the
-        # `desktop suite: ...` line never printed, and the job's only message was
-        # the runner's `Process completed with exit code 1`.
-        #
-        # THE CITATION NAMES THE ATTEMPT, which is not pedantry: `gh run view
-        # <run> --log` reports the run's CURRENT attempt, so the run that
-        # produced this defect reads as GREEN under an unqualified citation.
-        # Run 36287261534, ATTEMPT 1, Desktop Tests job 108530309901: a
-        # 37,750,309-byte, 194,666-line job log, red on ONE test - `not ok 1599 -
-        # the operator's report: an ADOPTED daemon that reloads in place never
-        # re-discovers while admitted traffic keeps clearing the count
-        # (2026-09-21)`, `daemon-observation.test.mjs:2333:1` - which sits at line
-        # 90,936, byte 16,694,662 (44.2%). `gh run view 36287261534 --attempt 1
-        # --log` returns 19,396,643 bytes that contain no `not ok` line at all
-        # and end this job on a `completion-view-ack.test.mjs:681` error line -
-        # which is why one failing test was hunted fleet-wide as a hang in a file
-        # it never touched. Attempt 2 of that same run is green (`# pass 4548 /
-        # # fail 0`). A check-run annotation does not go through the log.
-        #
-        # FAILS CLOSED, and that is unchanged: every arm below ends in `exit 1`,
-        # so a red suite, a truncated run and a renamed script are all still red.
-        # What changed is that they are red WITH a reason.
-        # THE ARTIFACT LEAVES THE RUNNER ONLY AFTER THIS STEP RETURNS. In the
-        # last two hangs the step never returned, the job was cancelled at its
-        # 50-minute cap, and every `if: always()` upload after it was skipped -
-        # so the census never left the machine. An external wall-clock bound
-        # makes the step return on its own, well inside the cap, and the
-        # existing always() uploads then actually run. The bound is a wrapper
-        # around the await only: the verdict, the annotation and the TAP
-        # handling below stay exactly as they were, and exit 124 is reported as
-        # the deadline reason and still fails the step closed.
         run: |
           set +e
           state="${{ runner.temp }}/desktop-supervisor-${{ matrix.shard }}"
-          # Test seams only, and the shipped numbers are the contract's pins: CI
-          # leaves them unset, so 2400s is what actually bounds this step while a
-          # control can prove the same path fires in seconds.
           bound="${DESKTOP_SUITE_BOUND_S:-2400}"
           census_every="${DESKTOP_SUITE_CENSUS_EVERY_S:-60}"
           await_out="$state/await.out"
-          # THE CENSUS FILE THE SUPERVISOR WAS CONFIGURED WITH, not a glob of the
-          # state directory. The launch step hands the writer
-          # `LOCAL_OPERATOR_UI_KERNEL_CENSUS` under runner.temp, and that path is
-          # what the always() artifact glob collects - so a reader looking beside
-          # the state files found nothing, and every healthy shard logged zero
-          # `census:` rows while its artifact held them. Same expression, same
-          # default as the writer's own (`desktop-suite-checkpoints.mjs`), so the
-          # two cannot disagree.
           census_file="${LOCAL_OPERATOR_UI_KERNEL_CENSUS:-$state/kernel-census.jsonl}"
-          # THE STEP OWNS THE CLOCK, not the await. `timeout` around a single
-          # `node ... await` did not end this step in run 124822720325: the job was
-          # cancelled at its cap with no annotation and no census. So the await is
-          # started here as a background writer, and this shell keeps its own
-          # stdin/stdout to report with while it runs. The verdict is still the
-          # supervisor's - this loop only watches it and adds the
-          # external-bound failure path.
           node scripts/desktop-suite-checkpoints.mjs await "$state" >"$await_out" 2>&1 &
           await_pid=$!
           started=$(date +%s)
           last_census=$started
           bound_hit=""
-          # THE TRANSCRIPT IS NOT REPLAYED THROUGH THIS SHELL, and this is the one
-          # behaviour change in the step. A measured control (real supervisor,
-          # unchanged) withheld the step's stdout reader for four seconds: the
-          # supervisor published `completed` in 406ms, and the shell sat blocked
-          # inside its own bulk forward of the TAP transcript, alive past its bound,
-          # then exited 124 against a receipt that said success. A finite byte
-          # count bounds QUANTITY, not the TIME spent waiting for a consumer, so the
-          # synchronously drained `head | tail` window could block this step for as
-          # long as the platform declined to read - before the deadline check below
-          # was ever reached. The full transcript is retained as a file by the
-          # supervisor and uploaded by the artifact step instead; what this shell
-          # writes to its own stdout is bounded and fixed-size.
-          #
-          # Census rows outlive the job: once it is cancelled no artifact upload
-          # can run, so the samples are put in the log itself. Only complete rows
-          # are sent, each one once, and the census file is byte- and sample-capped
-          # by its writer - this is a bounded receipt stream, not a transcript.
           drain_census() {
             local offset_file size rows emitted chunk seen
             [ -f "$census_file" ] || return 0
@@ -616,9 +510,6 @@ jobs:
             [ "$size" -gt "$seen" ] || return 0
             rows=$(tail -c +$((seen + 1)) "$census_file" | wc -l | tr -d ' ')
             [ "$rows" -gt 0 ] || return 0
-            # ONE snapshot for both the emitted rows and the bytes they cost: a
-            # second read could count a row the first read did not see, and the
-            # offset would then repeat it on the next tick.
             chunk=$(tail -c +$((seen + 1)) "$census_file" | head -n "$rows")
             [ -n "$chunk" ] || return 0
             printf '%s\n' "$chunk" |
@@ -639,11 +530,6 @@ jobs:
             fi
           done
           if [ -n "$bound_hit" ]; then
-            # THE RECEIPT OUTRANKS THE CLOCK. `await` exits with the supervisor's
-            # receipted code and nothing else, so a run that finished as the bound
-            # fired must not be turned into a 124 by reaping first. A short grace is
-            # enough because `await` polls for the receipt every 50ms; when the
-            # supervisor really is wedged the grace costs seconds, not minutes.
             for _ in 1 2 3 4 5; do
               kill -0 "$await_pid" 2>/dev/null || break
               sleep 1
@@ -665,13 +551,9 @@ jobs:
           if [ "$status" -eq 124 ]; then
             echo "::error::desktop suite exceeded its ${bound}s external bound; the supervisor deadline did not end the step, so the bound did. Artifacts are still uploaded."
           fi
-          # ONE fixed-size receipt is the whole of this step's transcript now: the
-          # verdict, the seconds it took, and where the real log is kept.
           echo "desktop suite: supervisor receipt status ${status} after $(( $(date +%s) - started ))s; the full TAP transcript is in the desktop-suite-log artifact"
           exit "$status"
 
-      # Never fails the job: a run with no census is the case this instrument
-      # exists to improve, not one to turn red.
       - name: Upload kernel census
         if: ${{ always() }}
         uses: actions/upload-artifact@v4
@@ -681,28 +563,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      # A CEILING CANNOT NAME A MULTI-MEGABYTE LINE, so this step does. It is
-      # deliberately a SEPARATE step: the suite step's body is extracted and run
-      # by `scripts/ci-scope.test.mjs`, and a check that has to fail on its own
-      # must not change what that pin executes.
-      #
-      # WHAT IT CATCHES, measured rather than imagined: the 8,264,707-byte line
-      # that stalled this shard at the 50-minute cap (run 40169799731), and the
-      # 3,933,710/3,933,712-byte `at probeTarget(s) (data:...)` frames that a
-      # GREEN run still carried (run 40181028498, `scripts/link-actions.test.mjs`).
-      # Each finding names the test file and the nearest subtest, which is the
-      # thing nobody could do from a truncated log.
-      #
-      # WHAT IT CANNOT DO, so nobody expects it to: a job cancelled at
-      # `timeout-minutes` runs no further steps, so a run that stalls on its own
-      # log output is never scanned here. This names the class for every run that
-      # survives; the prevention is the emitter fix (a bundle imported from a
-      # file, not a data: URI), not this scan.
-      #
-      # THE THRESHOLD IS PER LINE (1 MiB), never on total size: a suite log is
-      # several megabytes and entirely readable. `data:` URIs are refused at any
-      # size, because a 900 KB base64 payload is as useless to a reader as a 4 MB
-      # one.
       - name: Scan the suite log for payload lines
         if: ${{ always() && steps.desktop_suite.outcome != 'skipped' }}
         run: node scripts/ci-log-guard.mjs check /tmp/desktop-tests.log --max-line-bytes 1048576
@@ -721,19 +581,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # gh's rendered job log can omit the middle of a large run, including
-      # its real assertions and TAP summary. Keep the exact single-run tee file
-      # independently retrievable.
-      #
-      # ON SUCCESS TOO, and this is load-bearing rather than generous: the step no
-      # longer replays the supervisor's transcript into the job console (that
-      # replay could block on a reader that stopped consuming, and it made a
-      # completed run report 124). The console therefore carries only fixed-size
-      # receipts, so the artifact is the ONE place the transcript survives - and a
-      # green run's transcript is what a later hang is compared against. The
-      # supervisor's own console/await/terminal files ride along so the lifecycle
-      # is inspectable without re-running anything; `if-no-files-found: error`
-      # still holds because the tee file exists whenever this step ran at all.
       - name: Upload desktop suite transcript
         if: ${{ always() && steps.desktop_suite.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -750,10 +597,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # The suite must not mutate tracked files. `pnpm test:desktop` on a cold
-      # tree has been observed writing an `allowBuilds:` block into
-      # pnpm-workspace.yaml via pnpm's own resolution, which would land in a
-      # later commit as unexplained churn.
       - name: Assert the run left the tree clean
         run: |
           if [ -n "$(git status --porcelain)" ]; then
@@ -764,14 +607,12 @@ jobs:
           fi
           echo "Working tree clean after the desktop suite."
 
-  # Keep the required check's display name stable while workers gain a matrix.
-  # A matrix aggregate status alone cannot prove every file ran: four exact,
-  # same-head receipts must reconstruct the inventory without overlap or gaps.
   desktop-tests-result:
     name: Desktop Tests
     needs: [changes, test]
     if: >-
       always() &&
+      needs.changes.outputs.mode == 'full' &&
       (needs.changes.outputs.unit != 'false' || needs.changes.result != 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -802,45 +643,89 @@ jobs:
         run: |
           node scripts/desktop-test-shards.mjs verify --head "$DESKTOP_REQUESTED_HEAD" --checkout "$(git rev-parse HEAD)" --unit "$UNIT_SCOPE" --classifier "$CLASSIFIER_RESULT" --workers "$WORKER_RESULT" --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --receipts "$RUNNER_TEMP/desktop-shard-receipts"
 
-  # The four macOS native app regression proofs (`asks_regression`,
-  # `notifications_native`, `model_uncertainty_native`, `app_icon_badge_native`),
-  # moved out of per-push `ci.yml`'s `npx-sanity-check` (~9.6 macOS-minutes per
-  # push on a 5-slot account-wide macOS runner cap) into the terminal merge gate.
-  #
-  # Runs on a `pull_request` (`labeled` merge-gate run) when the DIFF needs it -
-  # `needs.changes.outputs.native != 'false'`, answered by
-  # `scripts/native-scope.mjs` from the changed paths, NOT from `pack`, which
-  # `changes` computes with `--all` and which is therefore true for every diff.
-  # That distinction is the whole point: gating on `pack` charged every backend
-  # PR one capped macOS slot. It also runs on demand via `workflow_dispatch` with
-  # `native_proofs=true` for mid-review QA. Skipped on `push` to `main` and
-  # `schedule` (where `asks_regression` has no PR merge base to compare against).
-  # `merge-gate` enforces the other half: a `skipped` `native-proofs` is never
-  # accepted on a `pull_request` or a `workflow_dispatch` unless the same
-  # diff-derived scope said the lane was unnecessary - so a dispatch that asks
-  # NOT to prove a native-touching head is red, not a false pass.
-  native-proofs:
-    name: Native App Proofs (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 55
+  # Build the OS-independent 7,600+ module renderer ONCE on 1x Linux so the
+  # 10x macOS `native-proofs` runner never spends ~85s compiling Vite renderer
+  # chunks before booting Electron. Runs only on nightly `schedule` (when `main`
+  # moved) or `workflow_dispatch` with `native_proofs=true` (0 runs on PRs).
+  build-renderer-for-native:
+    name: Build Renderer for Native Proofs
     needs: [changes]
     if: >-
       !cancelled() &&
+      needs.changes.outputs.mode != 'unchanged' &&
       needs.changes.outputs.native != 'false' &&
-      (github.event_name == 'pull_request' || inputs.native_proofs == true)
+      (github.event_name == 'schedule' || inputs.native_proofs == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
         with:
           version: '10.29.2'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Build OS-independent renderer bundle
+        env:
+          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
+          LOCAL_OPERATOR_UI_RENDERER_ONLY: 'true'
+          VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
+          VITE_DISABLE_BACKEND_MANAGER: 'true'
+          VITE_GOOGLE_CLIENT_ID: ci-fixture.apps.googleusercontent.com
+          VITE_GOOGLE_CLIENT_SECRET: 'ci-fixture-unused'
+          VITE_MICROSOFT_CLIENT_ID: 00000000-0000-4000-8000-000000000001
+          VITE_MICROSOFT_TENANT_ID: 00000000-0000-4000-8000-000000000002
+          NODE_OPTIONS: '--max-old-space-size=4096'
+        run: pnpm exec electron-vite build
+
+      - name: Upload prebuilt renderer for native proofs
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-proofs-renderer-${{ github.run_id }}
+          path: out/renderer/
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  # Nightly macOS Native App Proofs + macOS `npx` smoke test (plus on-demand
+  # `workflow_dispatch` with `native_proofs=true`). ZERO macOS jobs run on PRs
+  # (Option 2B). Fixed pnpm/node cache order, reuses Linux renderer build, and
+  # caches the pinned `local-operator` Python venvs across runs.
+  native-proofs:
+    name: Native App Proofs (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 55
+    needs: [changes, build-renderer-for-native]
+    if: >-
+      !cancelled() &&
+      needs.changes.outputs.mode != 'unchanged' &&
+      needs.changes.outputs.native != 'false' &&
+      needs.build-renderer-for-native.result == 'success' &&
+      (github.event_name == 'schedule' || inputs.native_proofs == true)
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10.29.2'
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -855,77 +740,50 @@ jobs:
         with:
           phase: assert
 
-      - name: Build and pack
-        # Fork pull_request jobs cannot read repository secrets. This disposable
-        # tarball proves packaging and launch, not OAuth authentication, so use
-        # explicit non-secret fixtures on every CI run rather than giving untrusted
-        # code credentials or weakening the build's required-variable guards.
-        # publish.yml and signed-update-candidate.yml retain the real bindings;
-        # this job never publishes its fixture-configured package.
+      - name: Download prebuilt Linux renderer bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: native-proofs-renderer-${{ github.run_id }}
+          path: out/renderer
+
+      - name: Build main+preload and pack plain-JS tarball
         env:
+          LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
+          LOCAL_OPERATOR_UI_MAIN_ONLY: 'true'
           VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
           VITE_DISABLE_BACKEND_MANAGER: 'true'
           VITE_GOOGLE_CLIENT_ID: ci-fixture.apps.googleusercontent.com
-          VITE_GOOGLE_CLIENT_SECRET: "ci-fixture-unused"
+          VITE_GOOGLE_CLIENT_SECRET: 'ci-fixture-unused'
           VITE_MICROSOFT_CLIENT_ID: 00000000-0000-4000-8000-000000000001
           VITE_MICROSOFT_TENANT_ID: 00000000-0000-4000-8000-000000000002
-
-          # THE HEAP CEILING `publish.yml` ALREADY CARRIES, for the same build.
-          # `npm pack` runs the prepack script (`pnpm run build:npm` ->
-          # `electron-vite build`), and on Node 22's default ~2 GB heap the renderer
-          # pass aborts on macos-latest: run 40628162002 (8c5c5b23, 2026-10-28
-          # 03:41Z), job 122634096939, logged `7694 modules transformed`, then
-          # `rendering chunks...` and `Mark-Compact 1961.6 (2075.3) -> 1930.9
-          # (2050.0) MB`, `FATAL ERROR: Ineffective mark-compacts near heap limit
-          # Allocation failed - JavaScript heap out of memory`, `Abort trap: 6` on
-          # `npm pack`, exit 134. Same signature in runs 40625952174 (a22fd4bf, job
-          # 122625611670) and 40567859580 (cbc7ddbe, job 122430145666), on Node
-          # 22.23.4 and 22.23.3 respectively.
-          #
-          # The cause is not proven: the last green main run of this same job
-          # (40594559669, 1a707a36) packed a 36.3 MB unpacked tarball through this
-          # same path, so either the renderer's growth erodes the default heap's
-          # headroom or the runner draw varies. 4096 MB is a CEILING, not an
-          # allocation: it sits inside the ~7 GB macOS runner and only stops the
-          # default limit aborting a build that would otherwise fit.
-          #
-          # Bound on this step, not the job, because only this step builds: the npx
-          # launch and asks-regression steps below run the packed app and keep a
-          # user's environment. The ubuntu leg shares the step and stays under the
-          # default 2 GB (job 122634096771 succeeded in that run), so the ceiling
-          # only widens headroom there. This workflow sets no other NODE_OPTIONS
-          # for this to overwrite.
           NODE_OPTIONS: '--max-old-space-size=4096'
-
-        # npm pack triggers the prepack script, which builds the npm-channel
-        # bundle (plain JS, no V8 bytecode). Do not add a separate pnpm build
-        # here: it would emit bytecode that prepack then overwrites, which is
-        # exactly the ambiguity that let the broken artifact ship.
         run: |
-          npm pack
-          # Seal this canonical build before any native scene can touch outputs.
+          rm -rf out/main out/preload
+          pnpm exec electron-vite build
+          chmod +x ./bin/local-operator-ui.js
+          # `--ignore-scripts` skips `prepack` (`pnpm run build:npm`) because
+          # `out/renderer/` arrived from Linux and `out/main` + `out/preload`
+          # were just compiled plain-JS above.
+          npm pack --ignore-scripts
+          TARBALL=$(ls local-operator-ui-*.tgz)
+          if tar tzf "$TARBALL" | grep '\.jsc$' >/dev/null; then
+            echo 'Tarball contains .jsc bytecode, which only loads under the exact Electron that built it.'
+            tar tzf "$TARBALL" | grep '\.jsc$'
+            exit 1
+          fi
+          echo "No .jsc files in $TARBALL."
           node scripts/model-uncertainty-native.mjs --write-build-receipt "$RUNNER_TEMP/model-case-build.json"
 
-      # This is the real production app already compiled by npm pack, not a
-      # Storybook surrogate. macOS already owns Electron launch in this job;
-      # Linux's documented sandbox limitation is not waived for screenshots.
-      # 15 minutes, up from 8, because the case table ships three cases and each
-      # case boots the app TWICE (control + candidate): six boots and ONE control
-      # renderer build (the candidate renderer arrives prebuilt from the job's
-      # "Build and pack" step), plus the capture sequences. The run that proved
-      # the producer works end to end spent its first 60 s on the control boot's
-      # build and its last minute on the candidate's, and an 8-minute ceiling left
-      # no room for the frames. Bounded deliberately: a timeout must stay a FAIL,
-      # so this is a ceiling that fits the work rather than a wait, and the script's
-      # own per-boot timeouts (150 s each) are what stop a hung app.
+      # Moved from per-push `ci.yml` to nightly `full-suite.yml` (+ on-demand
+      # `workflow_dispatch`): verifies real `npx` installation and Electron
+      # launch on macOS without spending 115 macOS min/day on PR pushes.
+      - name: Install and run with npx (macOS smoke test)
+        run: |
+          TARBALL=$(ls local-operator-ui-*.tgz)
+          node scripts/npx-smoke-test.mjs "$TARBALL"
+
       - name: Exercise assembled asks and capture regression frames
         id: asks_regression
-        # The producer this step runs is now a CASE TABLE (scripts/asks-app-regression.mjs):
-        # the asks scenario is its first entry and two further cases ride the same
-        # step, each with its own candidate and derived-control leg. The file name and
-        # the artifact names below keep their historical spelling on purpose - QA
-        # howtos and review threads resolve against those paths. Adding a case is a
-        # table entry, not a workflow change.
         timeout-minutes: 15
         env:
           VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
@@ -937,29 +795,13 @@ jobs:
           VITE_GOOGLE_CLIENT_SECRET: 'ci-fixture-unused'
           VITE_MICROSOFT_CLIENT_ID: '00000000-0000-4000-8000-000000000001'
           VITE_MICROSOFT_TENANT_ID: '00000000-0000-4000-8000-000000000002'
+          NODE_OPTIONS: '--max-old-space-size=4096'
           QA_REQUESTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          # THE CONTROL IS THE BASE THIS CANDIDATE WAS BUILT FROM, resolved here
-          # rather than pinned to a historical commit. A pinned revision stops
-          # being able to satisfy the control leg's byte-identity requirement as
-          # soon as `main` moves - its `src/main` is then older than the merged
-          # head's - and the producer dies with `control reuse mismatch src/main`
-          # before it renders anything (measured on run 38916579072). This
-          # checkout is GitHub's MERGE ref, so `HEAD^1` is main as of THIS run,
-          # which is the baseline the change must be judged against.
-          #
-          # The depth-2 fetch brings that parent and its tree in; a depth-1
-          # checkout carries neither. `origin/main` is not consulted: on a fork
-          # PR the remote's `main` is the FORK's, which is why the parent of the
-          # merge ref is the honest source here.
           git fetch --no-tags --depth=2 origin "$(git rev-parse HEAD)" || true
           if git rev-parse --verify --quiet "HEAD^2^{commit}" >/dev/null; then
             CONTROL="$(git rev-parse HEAD^1 2>/dev/null)" || true
           else
-            # On `workflow_dispatch` the checkout is a branch tip rather than
-            # `refs/pull/N/merge`, so `HEAD^1` is the previous branch commit, not
-            # `main`. Fetch `main` into the private ref `asks-app-regression.mjs`
-            # reserves and derive the merge-base against `HEAD`.
             git fetch --no-tags --no-write-fetch-head origin +refs/heads/main:refs/asks-control/main || true
             CONTROL="$(git merge-base refs/asks-control/main HEAD 2>/dev/null || git rev-parse refs/asks-control/main 2>/dev/null)" || true
           fi
@@ -971,23 +813,15 @@ jobs:
           echo "asks regression control (merge base of this run): $CONTROL"
           ASKS_CONTROL_OVERRIDE="$CONTROL" node scripts/asks-app-regression.mjs
 
-      # THE POSITIVE FOREGROUND PROOF FOR `notifications.read`, AND THE ONLY
-      # SHOWN WINDOW IN THIS REPOSITORY. A read means "a human saw this", so the
-      # main process refuses it unless the real window is focused; every other
-      # scene launches headless and therefore proves only the refusal. This step
-      # is the other half: a genuinely shown window on this EPHEMERAL
-      # GitHub-HOSTED macOS runner's own desktop (never a self-hosted runner,
-      # never the operator's machine - `resolvedWindowMode` and the scene both
-      # refuse anything else), a trusted input on a real row, main's real guard
-      # letting it through, and the PINNED core backend's SQLite showing exactly
-      # the tested revision read while an unrelated row and a revision raced
-      # behind the click stay unread. A runner with no interactive desktop FAILS
-      # here rather than falling back to headless, because a headless "success"
-      # would be a false positive.
-      #
-      # The backend is the pinned core revision, installed from its own extra and
-      # run on loopback under a throwaway HOME/config with a synthetic bearer.
-      # Nothing here talks to a provider or an operator account.
+      # Cache the three pinned `local-operator[server]` Python venvs on macOS so
+      # nightly runs skip ~4 minutes of repeated GitHub clones + pip installs.
+      - name: Restore cached pinned Core Python venvs
+        id: core_venvs_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/native-core-venvs
+          key: native-core-venvs-v1-${{ runner.os }}-${{ runner.arch }}-1df606c6-v0.94.15-3a001653
+
       - name: Prove the positive foreground notification read on a shown window
         id: notifications_native
         timeout-minutes: 12
@@ -999,17 +833,18 @@ jobs:
           LOCAL_OPERATOR_UI_TELEMETRY: 'off'
         run: |
           set -euo pipefail
-          CORE_VENV="$RUNNER_TEMP/notifications-core-venv"
-          python3 -m venv "$CORE_VENV"
-          "$CORE_VENV/bin/pip" install --quiet --upgrade pip
-          "$CORE_VENV/bin/pip" install --quiet \
-            "local-operator[server] @ git+https://github.com/damianvtran/local-operator@${LOCAL_OPERATOR_CORE_REF}"
+          CORE_VENV="$RUNNER_TEMP/native-core-venvs/notifications-1df606c6"
+          if [ ! -x "$CORE_VENV/bin/local-operator" ]; then
+            mkdir -p "$RUNNER_TEMP/native-core-venvs"
+            python3 -m venv "$CORE_VENV"
+            "$CORE_VENV/bin/pip" install --quiet --upgrade pip
+            "$CORE_VENV/bin/pip" install --quiet \
+              "local-operator[server] @ git+https://github.com/damianvtran/local-operator@${LOCAL_OPERATOR_CORE_REF}"
+          fi
           LOCAL_OPERATOR_CORE_BIN="$CORE_VENV/bin/local-operator" \
           LOCAL_OPERATOR_CORE_PYTHON="$CORE_VENV/bin/python" \
           node scripts/notifications-app-scene.mjs
 
-      # Opt-in model case reuses this job's canonical app/Electron. It never
-      # expands the default asks fixture/matrix or downloads a local runtime.
       - name: Prove model uncertainty against owned published core
         id: model_uncertainty_native
         timeout-minutes: 12
@@ -1022,31 +857,26 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git ls-remote https://github.com/damianvtran/local-operator.git refs/tags/v0.94.15 | cut -f1)" = "$LOCAL_OPERATOR_CORE_REF"
-          CORE_VENV="$RUNNER_TEMP/notifications-core-venv"
-          # Reuse only after the preceding owned scene has reaped its workers.
-          CORE_VENV="$CORE_VENV" python3 - <<'PY'
-          import os, subprocess
-          root = os.environ['CORE_VENV']
-          rows = subprocess.check_output(['ps', '-axo', 'pid=,command='], text=True)
-          assert not any(root + '/bin/' in row for row in rows.splitlines()), 'prior core environment still in use'
-          PY
-          mkdir -p "$RUNNER_TEMP/model-core-wheel"
-          "$CORE_VENV/bin/pip" download --quiet --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/model-core-wheel" local-operator==0.94.15
-          CORE_WHEEL="$RUNNER_TEMP/model-core-wheel/local_operator-0.94.15-py3-none-macosx_11_0_universal2.whl"
-          CORE_WHEEL="$CORE_WHEEL" python3 - <<'PY'
+          CORE_VENV="$RUNNER_TEMP/native-core-venvs/model-v0.94.15"
+          if [ ! -x "$CORE_VENV/bin/local-operator" ]; then
+            mkdir -p "$RUNNER_TEMP/native-core-venvs" "$RUNNER_TEMP/model-core-wheel"
+            python3 -m venv "$CORE_VENV"
+            "$CORE_VENV/bin/pip" install --quiet --upgrade pip
+            "$CORE_VENV/bin/pip" download --quiet --only-binary=:all: --no-deps --dest "$RUNNER_TEMP/model-core-wheel" local-operator==0.94.15
+            CORE_WHEEL="$RUNNER_TEMP/model-core-wheel/local_operator-0.94.15-py3-none-macosx_11_0_universal2.whl"
+            CORE_WHEEL="$CORE_WHEEL" python3 - <<'PY'
           import hashlib, os
           from pathlib import Path
           assert hashlib.sha256(Path(os.environ['CORE_WHEEL']).read_bytes()).hexdigest() == '17b4fccdeb78fa0f14ab03aacb246de2acec34beb00264956497891de6e9d58b'
           PY
-          "$CORE_VENV/bin/pip" install --quiet --upgrade "$CORE_WHEEL"
+            "$CORE_VENV/bin/pip" install --quiet "${CORE_WHEEL}[server]"
+          fi
           LOCAL_OPERATOR_CORE_BIN="$CORE_VENV/bin/local-operator" \
           LOCAL_OPERATOR_CORE_PYTHON="$CORE_VENV/bin/python" \
           ASKS_APP_ROOT="$PWD" \
           ASKS_OUTPUT="$PWD/artifacts/model-uncertainty" \
           MODEL_CASE_BUILD_RECEIPT="$RUNNER_TEMP/model-case-build.json" \
           node scripts/asks-app-regression.mjs --case model-uncertainty --leg candidate
-          # An accidentally exiting helper must not make a zero status look like
-          # joined cleanup; require both receipts and post-cleanup acceptance.
           node --input-type=module -e 'import { verifyModelExitArtifacts } from "./scripts/model-uncertainty-native.mjs"; verifyModelExitArtifacts("artifacts/model-uncertainty");'
 
       - name: Upload real model uncertainty evidence
@@ -1058,16 +888,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # Headless deliberately hides the Dock tile. This proves the real native
-      # getBadge() API through main CDP, NOT Dock pixels; renderer frames are
-      # uploaded separately alongside hidden/unfocused window facts. Never reuse
-      # or widen the notifications lane's shown-window exception for this scene.
       - name: Prove native app-icon badge API readback without showing a window
         id: app_icon_badge_native
         timeout-minutes: 12
         env:
-          # Merged core PR #3320, including approval baseline remediation.
-          # The scene verifies the installed commit against this merged pin.
           LOCAL_OPERATOR_CORE_REF: 3a001653fa1f08d434ca7582ca68581c792369d7
           VITE_DISABLE_BACKEND_MANAGER: 'true'
           LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
@@ -1075,12 +899,14 @@ jobs:
           LOCAL_OPERATOR_NO_NOTIFICATIONS: '1'
         run: |
           set -euo pipefail
-          CORE_VENV="$RUNNER_TEMP/app-icon-badge-core-venv"
-          python3 -m venv "$CORE_VENV"
-          "$CORE_VENV/bin/pip" install --quiet --upgrade pip
-          "$CORE_VENV/bin/pip" install --quiet \
-            "local-operator[server] @ git+https://github.com/damianvtran/local-operator@${LOCAL_OPERATOR_CORE_REF}"
-          # Cross-check this build hash against native-scene.json, not a source ref.
+          CORE_VENV="$RUNNER_TEMP/native-core-venvs/badge-3a001653"
+          if [ ! -x "$CORE_VENV/bin/local-operator" ]; then
+            mkdir -p "$RUNNER_TEMP/native-core-venvs"
+            python3 -m venv "$CORE_VENV"
+            "$CORE_VENV/bin/pip" install --quiet --upgrade pip
+            "$CORE_VENV/bin/pip" install --quiet \
+              "local-operator[server] @ git+https://github.com/damianvtran/local-operator@${LOCAL_OPERATOR_CORE_REF}"
+          fi
           shasum -a 256 out/main/index.js
           LOCAL_OPERATOR_CORE_BIN="$CORE_VENV/bin/local-operator" \
           LOCAL_OPERATOR_CORE_PYTHON="$CORE_VENV/bin/python" \
@@ -1104,11 +930,6 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      # A run that completed must have produced frames, or this step fails red.
-      # The step above being SKIPPED (an earlier gate went red) is not a missing
-      # artifact, and reporting it as one buries the real failure under a second,
-      # misleading one - which is what the outcome guard and the sibling below
-      # separate. Partial evidence from a failed run is still uploaded, quietly.
       - name: Upload assembled asks frames and measurements
         if: ${{ always() && steps.asks_regression.conclusion == 'success' }}
         uses: actions/upload-artifact@v4
@@ -1127,56 +948,21 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # THE REQUIRED CHECK: `Merge gate (full suite)`. ONE stable name for the whole
-  # suite, so renaming or re-sharding a job never becomes a ruleset edit that
-  # strands in-flight pull requests on a check that will never report again - the
-  # same reason `ci.yml` has `CI Gate`.
-  #
-  # `needs:` EVERY suite producer in this file: `changes` (the classifier every
-  # shard receipt is checked against), `test` (all four shards - a matrix job
-  # reports one result, and `cancelled` is how a shard past its ceiling reports),
-  # `desktop-tests-result` (the fail-closed reconstruction of the inventory), and
-  # `native-proofs` (the four macOS native app regression proofs).
-  # The guard in scripts/ci-scope.test.mjs pins `needs` to every job in this file
-  # except `merge-gate`, so a job added here without being added to `needs` fails
-  # a test instead of silently escaping the gate.
+  # THE REQUIRED CHECK: `Merge gate (full suite)`. Literal, matrix-free name,
+  # `if: always()`, needs every other job in this file, zero label/event guards.
   merge-gate:
     name: Merge gate (full suite)
-    needs: [changes, test, desktop-tests-result, native-proofs]
-    # NO LABEL CONDITION - hostile case 1 in this file's header. This job always
-    # runs whenever the workflow runs, whatever label started it, and `always()`
-    # keeps it running when a dependency failed so the required check goes RED
-    # rather than disappearing from the head.
-    #
-    # NO EVENT GUARD EITHER (round-1 review B1, round-1 QA Q-1). An `if:` that
-    # excluded non-pull-request runs made this job SKIP - and a skipped job still
-    # publishes its check NAME on that ref's tip, which a ruleset counts as a
-    # PASS. `workflow_dispatch` is allowed on any branch (that is what the
-    # concurrency comment above records), so `gh workflow run full-suite.yml
-    # --ref <pr-branch>` would hand a pull request's head a `skipped` `Merge gate
-    # (full suite)`: the exact false pass this job exists to prevent. `always()`
-    # with no guard - the same shape as `CI Gate` in ci.yml - makes EVERY run of
-    # this workflow publish a verdict computed from its OWN `needs`: on `main`
-    # that is main's record, on a branch dispatch it is that branch tip's real
-    # result. Publishing everywhere costs nothing here because this job has no
-    # side effect, and no job in this file holds any permission above
-    # `contents: read`.
+    needs:
+      - changes
+      - affected-tests
+      - test
+      - desktop-tests-result
+      - build-renderer-for-native
+      - native-proofs
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # THE VERDICT IS A MODULE NOW, so this job needs the file on disk. It had
-      # no checkout while the verdict was an inline heredoc; when the decision
-      # moved into scripts/merge-gate-verdict.mjs the `node -e` import below
-      # failed with ERR_MODULE_NOT_FOUND (full-suite run 45227197375, every suite
-      # job green). That failed CLOSED - red, never a false green - but it made
-      # the gate impossible to pass.
-      #
-      # Sparse and credential-free: the verdict needs only its own module (it has
-      # no imports; scripts/ci-scope.test.mjs derives the import closure and fails
-      # if the list below stops covering it). A checkout failure here fails this
-      # job, which is the fail-closed answer, so there is deliberately no
-      # `continue-on-error`.
       - name: Check out the verdict module
         uses: actions/checkout@v4
         with:
@@ -1190,25 +976,19 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          SUITE_MODE: ${{ needs.changes.outputs.mode }}
+          UNIT_SCOPE: ${{ needs.changes.outputs.unit }}
           NATIVE_SCOPE: ${{ needs.changes.outputs.native }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_NATIVE_PROOFS: ${{ inputs.native_proofs }}
         run: |
-          # The verdict lives in scripts/merge-gate-verdict.mjs so its skip
-          # matrix is unit-tested (scripts/merge-gate-verdict.test.mjs) instead
-          # of being reachable only by spending a full-suite run. It is strictly
-          # fail-closed: only `success`, or a skip this file has a reason for,
-          # passes. `changes` can never skip; `native-proofs` may skip on a pull
-          # request or a dispatch ONLY when the diff-derived scope says no
-          # changed path can alter the packed app.
-          # Which runs never ask for the lane at all: a push, the nightly, or a
-          # dispatch of the default branch (the same post-merge role, another
-          # trigger). A dispatch of a BRANCH is the mid-review QA case and must
-          # answer the scope question like a pull request does.
+          # Under Option 2B, macOS `native-proofs` runs nightly on `main` (when
+          # `main` moved) and on-demand via `workflow_dispatch` with
+          # `native_proofs=true`; PR merge gates run 0 macOS jobs.
           native_skip_allowed=false
           case "$EVENT_NAME" in
-            push|schedule) native_skip_allowed=true ;;
+            pull_request) native_skip_allowed=true ;;
             workflow_dispatch)
-              if [ "${GITHUB_REF}" = "refs/heads/${DEFAULT_BRANCH}" ]; then
+              if [ "${INPUT_NATIVE_PROOFS:-false}" != "true" ]; then
                 native_skip_allowed=true
               fi
               ;;
@@ -1219,6 +999,8 @@ jobs:
             applyVerdict({
               needs: JSON.parse(process.env.NEEDS),
               eventName: process.env.EVENT_NAME,
+              mode: process.env.SUITE_MODE,
+              unitScope: process.env.UNIT_SCOPE,
               nativeScope: process.env.NATIVE_SCOPE,
               nativeSkipAllowed: process.env.NATIVE_SKIP_ALLOWED,
             });

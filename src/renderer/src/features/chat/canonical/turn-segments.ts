@@ -381,6 +381,22 @@ export function cyclesOf(
 	 * before the next trigger. Walking from the end keeps it linear.
 	 */
 	let stepAhead = false;
+	const collapsedTriggerOf = (
+		record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+	): TriggerKind | null => {
+		const lk = record.labelKind;
+		if (!lk) return null;
+		if (lk.kind === "wake") return "wake";
+		if (lk.kind === "peer") return "peer";
+		if (lk.kind === "job") return "job_result";
+		if (lk.kind === "group") {
+			if (lk.family === "peer") return "peer";
+			if (lk.family === "wake" || lk.family === "mixed") return "wake";
+			if (lk.family === "job") return "job_result";
+			if (lk.family === "monitor") return "monitor_prompt";
+		}
+		return null;
+	};
 	for (let i = n - 1; i >= 0; i -= 1) {
 		const record = records[i];
 		if (triggerOf(record) !== null) stepAhead = false;
@@ -395,6 +411,17 @@ export function cyclesOf(
 			 */
 			if (isQuietTurnClose(record)) isClose[i] = true;
 			stepAhead = true;
+		} else if (record.kind === "collapsed_segment") {
+			if (record.closesQuietly) isClose[i] = true;
+			// A leading receipt/trigger inside the collapsed span resets `stepAhead`
+			// for prose before the span (the trigger came before the span's steps in
+			// raw order); an ordinary tool span with no leading trigger leaves
+			// `stepAhead = true` so preceding narration stays narration.
+			if (collapsedTriggerOf(record) !== null) {
+				stepAhead = false;
+			} else if (record.isStep || record.closesQuietly) {
+				stepAhead = true;
+			}
 		} else if (
 			record.kind === "assistant" &&
 			!record.streaming &&
@@ -416,14 +443,44 @@ export function cyclesOf(
 		let firstStepIndex = -1;
 		const initiators: TriggerKind[] = [];
 		for (let j = start; j < i; j += 1) {
-			const trigger = triggerOf(records[j]);
-			if (firstStepIndex === -1 && records[j].kind === "tool") {
+			const row = records[j];
+			const trigger =
+				row.kind === "collapsed_segment"
+					? collapsedTriggerOf(row)
+					: triggerOf(row);
+			// For a collapsed_segment, its trigger precedes its steps, so record the
+			// trigger before marking `firstStepIndex` on the same record.
+			if (
+				row.kind === "collapsed_segment" &&
+				trigger !== null &&
+				firstStepIndex === -1
+			) {
+				initiators.push(trigger);
+			}
+			if (
+				firstStepIndex === -1 &&
+				(row.kind === "tool" ||
+					(row.kind === "collapsed_segment" && row.isStep))
+			) {
 				firstStepIndex = j;
 			}
 			// Initiators are what preceded the work, except that a `user` row
 			// anywhere in the cycle is a request (a steer arrives mid-work).
-			if (trigger !== null && (firstStepIndex === -1 || trigger === "user")) {
+			if (
+				row.kind !== "collapsed_segment" &&
+				trigger !== null &&
+				(firstStepIndex === -1 || trigger === "user")
+			) {
 				initiators.push(trigger);
+			}
+		}
+		// A quiet-close `collapsed_segment` (`closesQuietly: true`) carries both
+		// its leading trigger (`wake` / `peer`) and its closing `no_reply` in one
+		// record at `records[i]`, so check its trigger when no earlier step ran.
+		if (record.kind === "collapsed_segment" && firstStepIndex === -1) {
+			const selfTrigger = collapsedTriggerOf(record);
+			if (selfTrigger !== null) {
+				initiators.push(selfTrigger);
 			}
 		}
 
@@ -522,7 +579,11 @@ export function electAnswer(
 	}
 	for (let i = cycles.length - 1; i >= 0; i -= 1) {
 		if (cycles[i].class !== "response") continue;
-		if (isQuietTurnClose(records[cycles[i].closeIndex])) {
+		const close = records[cycles[i].closeIndex];
+		if (
+			isQuietTurnClose(close) ||
+			(close.kind === "collapsed_segment" && close.closesQuietly)
+		) {
 			/*
 			 * A quiet close is excluded AS A CANDIDATE ONLY (design §5(c)): the run
 			 * handed the reader nothing, so nothing may carry the caption, the foot
@@ -691,14 +752,17 @@ export function partitionRun(
 	 * a run can have several response closes and all of them stay.
 	 */
 	for (const cycle of cycles) {
+		const close = records[cycle.closeIndex];
 		if (
 			cycle.class === "response" &&
-			!isQuietTurnClose(records[cycle.closeIndex])
+			!isQuietTurnClose(close) &&
+			!(close.kind === "collapsed_segment" && close.closesQuietly)
 		)
 			visible.add(cycle.closeIndex);
 	}
 	if (cycles.length > 0) {
 		const last = cycles[cycles.length - 1];
+		const close = records[last.closeIndex];
 		/*
 		 * A QUIET CLOSE IS NOT FORCED VISIBLE (design §10.10: "the row is hidden at
 		 * paint"). It paints nothing, so forcing it on screen would only split
@@ -707,7 +771,10 @@ export function partitionRun(
 		 * close for every closure consumer (above and in `electAnswer`), and the
 		 * collapsible gate carries it via `quietCloseId` instead.
 		 */
-		if (!isQuietTurnClose(records[last.closeIndex])) {
+		if (
+			!isQuietTurnClose(close) &&
+			!(close.kind === "collapsed_segment" && close.closesQuietly)
+		) {
 			visible.add(last.closeIndex);
 		}
 	}

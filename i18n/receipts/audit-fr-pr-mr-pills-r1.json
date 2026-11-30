@@ -1,0 +1,46 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini",
+  "model_source": "Native Google Gemini model identity; no exact version banner was injected into this subagent session.",
+  "instance": "audit-fr-pr-mr-pills-r1",
+  "session": "0ff9a6b4-11e4-474d-b9c6-d976150e0361",
+  "independent_from_translator_session": true,
+  "locale": "fr",
+  "namespace": "ui.code_review",
+  "date": "2026-11-30",
+  "status": "passed",
+  "keys_audited": 83,
+  "delta_keys_audited": 7,
+  "sha256": {
+    "en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+    "fr": "1fc7b8074005bae697db43adcfb8eaa20687dedb3edd62084399dea066e3ac58",
+    "context": "24e41a3a69471ae5128b3a626c8372fb1851bf360e07608c14b1435ae692f530"
+  },
+  "validators": {
+    "check_duplicates": "passed (1746 files, 0 duplicate keys)",
+    "check_strings": "passed (1928 files, 0 literals at or below baseline)",
+    "context_parity": "passed (83/83 keys covered)",
+    "generate_check": "passed (keys.gen.ts byte-identical)"
+  },
+  "summary": "Full 83-key French audit of ui.code_review with focus on the 7 new ui.code_review.pill.* keys. All 7 new pill keys are clean (0 findings): placeholders preserved byte-for-byte, U+202F before colons, U+2019 apostrophes, vous register, infinitive action label ('Ouvrir sur {host}' matching ui.teamBridge.alerts.open_on), and consistent terminology ('Auteur', 'Branche', 'Contrôles', 's’ouvre dans votre navigateur'). Two non-blocking pre-existing findings noted outside the PR delta (1 minor, 1 nit).",
+  "findings": [
+    {
+      "id": "FR-CR-1",
+      "severity": "minor",
+      "key": "ui.code_review.tool.more",
+      "scope": "pre-existing",
+      "current": "{count, plural, one {{countText}{capped} de plus vus dans la sortie de l’outil} many {{countText}{capped} de plus vus dans la sortie de l’outil} other {{countText}{capped} de plus vus dans la sortie de l’outil}}",
+      "problem": "In French, the `one` plural branch (0 and 1) takes singular agreement, but uses plural past participle `vus` (`1 de plus vus`).",
+      "suggestion": "{count, plural, one {{countText}{capped} de plus vu dans la sortie de l’outil} many {{countText}{capped} de plus vus dans la sortie de l’outil} other {{countText}{capped} de plus vus dans la sortie de l’outil}}"
+    },
+    {
+      "id": "FR-CR-2",
+      "severity": "nit",
+      "key": "ui.code_review.code_review_row.possibly_opened_by_this_session_the_evidence_did_not_prove_it_was",
+      "scope": "pre-existing",
+      "current": "Peut-être ouverte par cette conversation ; les preuves ne l’ont pas démontré.",
+      "problem": "Renders English `this session` as `cette conversation` rather than glossary term `session`, though it matches neighbouring `ui.code_review.code_review_pane.*` keys whose English copy uses `conversation`.",
+      "suggestion": "Peut-être ouverte par cette session ; les preuves ne l’ont pas démontré."
+    }
+  ]
+}

@@ -573,8 +573,8 @@ test("MessageInput wires node-valued refs and delegates its existing splash pred
 	 */
 	assert.match(
 		handler,
-		/if \(!newMessage\) onComposerInput\?\.\(\);/,
-		"a press into an empty box is the same first-keystroke edge the textarea fires, so it warms the session too",
+		/if \(suggestion\) onComposerInput\?\.\(\);/,
+		"filling a non-empty suggestion triggers composer input warming just like typing",
 	);
 	assert.match(
 		handler,

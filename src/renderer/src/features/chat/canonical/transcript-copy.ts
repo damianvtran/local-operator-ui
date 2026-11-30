@@ -300,6 +300,8 @@ export function copyTextForRecord(record: TranscriptRecord): string {
 			return askTimeoutSummary(record);
 		case "supplement":
 			return record.files.map((file) => file.path).join("\n");
+		case "collapsed_segment":
+			return "";
 	}
 }
 

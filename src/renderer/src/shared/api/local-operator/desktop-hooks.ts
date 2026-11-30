@@ -784,6 +784,12 @@ export type DesktopFeature =
 	 * post-paint align walk that the facts retire.
 	 */
 	| "open_frame"
+	/**
+	 * CONDENSED HISTORY PROJECTION (`features.condensed_history >= 1`):
+	 * `condensed=1` on `/events`, `GET .../{id}`, `GET .../{id}/history`, plus
+	 * lazy span expansion via `GET .../{id}/history/span`.
+	 */
+	| "condensed_history"
 	/** Verified journal-index order; absent keeps the explicit legacy lane. */
 	| "journal_order"
 	/**
@@ -1374,6 +1380,7 @@ function streamCapabilityFlags(
 ): StreamCapabilityFlags {
 	return {
 		openFrame: desktopFeatureEnabled(capabilities, "open_frame"),
+		condensedHistory: desktopFeatureEnabled(capabilities, "condensed_history"),
 		inlineUi: desktopFeatureEnabled(capabilities, "inline_ui"),
 		journalOrder: desktopFeatureEnabled(capabilities, "journal_order"),
 		peerJournalSource: desktopFeatureEnabled(

@@ -1,0 +1,4034 @@
+import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import { act, createElement as h, useState } from "react";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const CACHE = join(ROOT, "node_modules", ".cache", "condensed-session-load");
+const READ_ONLY_DEADLINE_RE = /Nothing was read/;
+const PX_1_RE = /\bpx-1\b/;
+const FLEX_WRAP_RE = /\bflex-wrap\b/;
+const H_7_RE = /\bh-7\b/;
+const ROUNDED_SM_RE = /\brounded-sm\b/;
+
+const bundle = await build({
+	stdin: {
+		contents: `
+export {
+	desktopEndpoint,
+	desktopRequestDeadlineDetail,
+	desktopRequestSchema,
+} from "./src/shared/desktop-contract";
+export {
+	EMPTY_TRANSCRIPT,
+	applyEvent,
+	applyHistoryPage,
+	applyHistorySpan,
+	collapsedSegmentId,
+	reanchorCandidate,
+} from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+export {
+	agentTurnHeads,
+	buildRows,
+	isStatementRow,
+	paintsSomething,
+	runsOf,
+} from "./src/renderer/src/features/chat/canonical/transcript-rows";
+export {
+	cyclesOf,
+	electAnswer,
+	partitionRun,
+} from "./src/renderer/src/features/chat/canonical/turn-segments";
+export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";
+export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";
+export { openFrameCoversHeld } from "./src/renderer/src/features/chat/canonical/open-frame";
+export {
+	__resetPaintCache,
+	readPaint,
+	writePaint,
+} from "./src/renderer/src/shared/store/paint-cache";
+export {
+	__resetTurnCollapseOpen,
+	writeRunExpanded,
+} from "./src/renderer/src/shared/store/turn-collapse-open";
+export {
+	needsNarrationModeReload,
+	useCanonicalSessionStream,
+} from "./src/renderer/src/shared/hooks/use-canonical-session";
+export {
+	prewarmSessionStream,
+	subscribeDesktopStream,
+} from "./src/renderer/src/shared/api/local-operator/desktop-api";
+export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
+export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
+export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
+export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
+export {
+	readCurrentTranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
+} from "./src/renderer/src/features/chat/transcript-display-mode";
+`,
+		resolveDir: ROOT,
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	mainFields: ["module", "main"],
+	conditions: ["import"],
+	jsx: "automatic",
+	define: { "import.meta.env": "{}" },
+	external: [
+		"react",
+		"react-dom",
+		"react-dom/client",
+		"react/jsx-runtime",
+		"@tanstack/react-query",
+	],
+	alias: {
+		"@renderer": "./src/renderer/src",
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
+	},
+	loader: {
+		".css": "empty",
+		".png": "dataurl",
+		".svg": "text",
+		".webp": "dataurl",
+	},
+	write: false,
+});
+
+mkdirSync(CACHE, { recursive: true });
+const bundlePath = join(CACHE, "condensed-session-load.mjs");
+writeFileSync(bundlePath, bundle.outputFiles[0].text);
+
+const mod = await import(new URL(`file://${bundlePath}`).href);
+const {
+	desktopEndpoint,
+	desktopRequestDeadlineDetail,
+	desktopRequestSchema,
+	EMPTY_TRANSCRIPT,
+	applyEvent,
+	applyHistoryPage,
+	applyHistorySpan,
+	collapsedSegmentId,
+	reanchorCandidate,
+	agentTurnHeads,
+	buildRows,
+	isStatementRow,
+	paintsSomething,
+	runsOf,
+	cyclesOf,
+	electAnswer,
+	collapsePlan,
+	visibleRecords,
+	openFrameCoversHeld,
+	__resetPaintCache,
+	readPaint,
+	writePaint,
+	__resetTurnCollapseOpen,
+	writeRunExpanded,
+	needsNarrationModeReload,
+	useCanonicalSessionStream,
+	prewarmSessionStream,
+	subscribeDesktopStream,
+	recordStreamCapabilityFlags,
+	CanonicalTranscript,
+	TurnSummary,
+	useVoiceStore,
+	readCurrentTranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
+} = mod;
+
+const SID = "abcdef012345";
+
+function userEntry(id, seq, tsSec, text) {
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "message",
+		payload: { role: "user", content: [{ type: "text", text }] },
+	};
+}
+
+function assistantCallsEntry(id, seq, tsSec, calls, text = "") {
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "message",
+		payload: {
+			role: "assistant",
+			content: text ? [{ type: "text", text }] : [],
+			stop_reason: "toolUse",
+			tool_calls: calls,
+		},
+	};
+}
+
+function assistantAnswerEntry(id, seq, tsSec, text) {
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "message",
+		payload: {
+			role: "assistant",
+			content: [{ type: "text", text }],
+			stop_reason: "stop",
+		},
+	};
+}
+
+function toolResultEntry(
+	id,
+	seq,
+	tsSec,
+	callId,
+	toolName,
+	{ output = "ok", durationS = 1.5, isError = false, images = [] } = {},
+) {
+	const content = [
+		{ type: "text", text: output },
+		...images.map((img) => ({
+			type: "image",
+			attachment: img.attachment,
+			mime_type: img.mime_type,
+			width: img.width,
+			height: img.height,
+			name: img.name,
+		})),
+	];
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "message",
+		payload: {
+			role: "tool",
+			tool_call_id: callId,
+			tool_name: toolName,
+			is_error: isError,
+			duration_s: durationS,
+			provider_payload: { duration_s: durationS },
+			content,
+		},
+	};
+}
+
+function wakeEntry(id, seq, tsSec, text = "Scheduled wake") {
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "message",
+		payload: {
+			kind: "custom",
+			custom_type: "wake_prompt",
+			content: [{ type: "text", text }],
+			details: { text },
+		},
+	};
+}
+
+function terminalEntry(id, seq, tsSec, anchor) {
+	return {
+		id,
+		ts: tsSec,
+		journal_seq: seq,
+		type: "custom",
+		payload: {
+			custom_type: "completion_attention",
+			details: { anchor, kind: "closed" },
+		},
+	};
+}
+
+test("contract schemas and endpoints wire condensed params and sessions.historySpan", () => {
+	const spanReq = desktopRequestSchema.parse({
+		op: "sessions.historySpan",
+		sessionId: SID,
+		fromId: "m2",
+		toId: "m5",
+		afterId: "m3",
+		limit: 400,
+		maxBytes: 1_572_864,
+		inlineUi: true,
+		journalOrder: true,
+	});
+	const spanEndpoint = desktopEndpoint(spanReq);
+	assert.equal(spanEndpoint.method, "GET");
+	const spanUrl = new URL(spanEndpoint.path, "http://127.0.0.1");
+	assert.equal(spanUrl.pathname, `/v1/desktop/sessions/${SID}/history/span`);
+	assert.equal(spanUrl.searchParams.get("from_id"), "m2");
+	assert.equal(spanUrl.searchParams.get("to_id"), "m5");
+	assert.equal(spanUrl.searchParams.get("after_id"), "m3");
+	assert.equal(spanUrl.searchParams.get("limit"), "400");
+	assert.equal(spanUrl.searchParams.get("max_bytes"), "1572864");
+	assert.equal(spanUrl.searchParams.get("entry_ts"), "1");
+	assert.equal(spanUrl.searchParams.get("journal_order"), "1");
+	assert.equal(spanUrl.searchParams.get("supplements"), "1");
+	assert.equal(spanUrl.searchParams.get("diff_bindings"), "1");
+	assert.equal(spanUrl.searchParams.get("inline_ui"), "1");
+	assert.match(
+		desktopRequestDeadlineDetail("sessions.historySpan", 30_000).message,
+		READ_ONLY_DEADLINE_RE,
+		"sessions.historySpan is registered in READ_ONLY_OPS",
+	);
+
+	const condensedHistory = desktopEndpoint(
+		desktopRequestSchema.parse({
+			op: "sessions.history",
+			sessionId: SID,
+			condensed: true,
+			displayMode: "by-response",
+			hideCrossSession: true,
+		}),
+	);
+	const histUrl = new URL(condensedHistory.path, "http://127.0.0.1");
+	assert.equal(histUrl.searchParams.get("condensed"), "1");
+	assert.equal(histUrl.searchParams.get("display_mode"), "by-response");
+	assert.equal(histUrl.searchParams.get("hide_cross_session"), "1");
+	assert.equal(histUrl.searchParams.get("limit"), "12");
+
+	const legacyHistory = desktopEndpoint(
+		desktopRequestSchema.parse({
+			op: "sessions.history",
+			sessionId: SID,
+		}),
+	);
+	const legacyUrl = new URL(legacyHistory.path, "http://127.0.0.1");
+	assert.equal(legacyUrl.searchParams.get("condensed"), null);
+	assert.equal(legacyUrl.searchParams.get("display_mode"), null);
+	assert.equal(legacyUrl.searchParams.get("limit"), "100");
+});
+
+test("applyHistoryPage projects collapsed_segments, advances next_before_id, and enforces hydrated-wins", () => {
+	const seg = {
+		id: collapsedSegmentId("m2"),
+		run_key: "m5",
+		segment_key: "seg:m5",
+		first_id: "tool:c1",
+		span_start_id: "m2",
+		span_end_id: "m4",
+		first_seq: 1,
+		last_seq: 3,
+		first_ts: 1001,
+		last_ts: 1003,
+		row_count: 3,
+		paintable_count: 2,
+		saw_work: true,
+		is_step: true,
+		closes_quietly: false,
+		quiet_close_id: null,
+		after_answer: false,
+		completed: false,
+		has_narration_rows: false,
+		all_cross_session: false,
+		label_kind: null,
+		action_count: 2,
+		failed_count: 0,
+		worked_seconds: 3.5,
+		partial: false,
+		complete: true,
+		cross_session_action_count: 0,
+		cross_session_worked_seconds: null,
+		action_buckets: [
+			{ name: "read", count: 1 },
+			{ name: "bash", count: 1 },
+		],
+		group: null,
+		internal: null,
+		media: [],
+		media_count: 0,
+		stamp_ts: 1004,
+		carries_turn_head: true,
+	};
+
+	const condensedPage = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-1",
+		journal_order_state: "ready",
+		entries: [assistantAnswerEntry("m5", 4, 1004, "All done.")],
+		collapsed_segments: [seg],
+		next_before_id: "m2",
+		has_more: true,
+		cursor_missing: false,
+	};
+
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, condensedPage, {
+		authoritative: true,
+	});
+	assert.equal(
+		state.oldestId,
+		"m2",
+		"next_before_id wins when oldest item is a collapsed segment",
+	);
+	assert.equal(reanchorCandidate(state), "m2");
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["seg-span:m2", "m5"],
+		"collapsed_segment sorts into its exact journal_seq slot before m5",
+	);
+
+	// Hydrate the span via applyHistorySpan and verify argsByCall restoration.
+	const spanPage = {
+		entries: [
+			assistantCallsEntry("m2", 1, 1001, [
+				{ id: "c1", name: "read", arguments: { path: "README.md" } },
+				{ id: "c2", name: "bash", arguments: { command: "pnpm test" } },
+			]),
+			toolResultEntry("m3", 2, 1002, "c1", "read", { durationS: 1.5 }),
+			toolResultEntry("m4", 3, 1003, "c2", "bash", { durationS: 2.0 }),
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-1",
+		journal_order_state: "ready",
+	};
+
+	state = applyHistorySpan(state, "m2", spanPage);
+	assert.equal(state.index.has("seg-span:m2"), false);
+	assert.equal(state.hydratedSpans?.has("m2"), true);
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["m2", "tool:c1", "tool:c2", "m5"],
+	);
+	const readTool = state.records.find((r) => r.id === "tool:c1");
+	assert.deepEqual(readTool?.args, { path: "README.md" });
+	const bashTool = state.records.find((r) => r.id === "tool:c2");
+	assert.deepEqual(bashTool?.args, { command: "pnpm test" });
+	assert.equal(state.journalCallOwners?.get("c1"), "m2");
+	assert.equal(state.journalCallSlots?.get("c2"), 1);
+
+	// Reconnect snapshot under the SAME generation must NOT re-insert seg-span:m2.
+	const afterReconnect = applyHistoryPage(state, condensedPage, {
+		authoritative: true,
+	});
+	assert.equal(
+		afterReconnect.index.has("seg-span:m2"),
+		false,
+		"hydrated-wins invariant keeps expanded span hydrated across reconnect",
+	);
+	assert.deepEqual(
+		afterReconnect.records.map((r) => r.id),
+		["m2", "tool:c1", "tool:c2", "m5"],
+	);
+
+	// A new journal_generation resets hydratedSpans so placeholders re-apply cleanly.
+	const rotated = applyHistoryPage(
+		afterReconnect,
+		{
+			...condensedPage,
+			journal_generation: "gen-2",
+		},
+		{ authoritative: true, replace: true },
+	);
+	assert.equal(rotated.hydratedSpans, undefined);
+	assert.equal(rotated.index.has("seg-span:m2"), true);
+});
+
+test("applyHistorySpan handles chunked continuation (has_more_in_span) and preserves progress on reconnect", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-chunk",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 2000, "Run big batch"),
+			assistantAnswerEntry("a1", 10, 2010, "Finished"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:k1",
+				span_start_id: "m1",
+				span_end_id: "m6",
+				first_seq: 1,
+				last_seq: 6,
+				first_ts: 2001,
+				last_ts: 2006,
+				row_count: 6,
+				paintable_count: 4,
+				saw_work: true,
+				is_step: true,
+				action_count: 4,
+				failed_count: 0,
+				worked_seconds: 8,
+				action_buckets: [{ name: "bash", count: 4 }],
+				stamp_ts: 2010,
+				carries_turn_head: true,
+			},
+		],
+		next_before_id: "u1",
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, page, { authoritative: true });
+
+	// Chunk 1 returns 2 of 4 tool results with has_more_in_span: true.
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			assistantCallsEntry("m1", 1, 2001, [
+				{ id: "k1", name: "bash", arguments: { command: "echo 1" } },
+				{ id: "k2", name: "bash", arguments: { command: "echo 2" } },
+			]),
+			toolResultEntry("m2", 2, 2002, "k1", "bash", { durationS: 2 }),
+			toolResultEntry("m3", 3, 2003, "k2", "bash", { durationS: 2 }),
+		],
+		has_more_in_span: true,
+		next_after_id: "m3",
+		remaining_rows: 2,
+		journal_generation: "gen-chunk",
+		journal_order_state: "ready",
+	});
+
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u1", "m1", "tool:k1", "tool:k2", "seg-span:m1", "a1"],
+		"continuation placeholder sorts AFTER chunk 1 entries and BEFORE the answer",
+	);
+	const placeholder = state.records.find((r) => r.id === "seg-span:m1");
+	assert.equal(placeholder?.kind, "collapsed_segment");
+	assert.equal(placeholder?.continuationAfterId, "m3");
+	assert.equal(placeholder?.remainingRows, 2);
+	assert.equal(state.hydratedSpans?.has("m1") ?? false, false);
+
+	// Reconnect snapshot must not wipe continuationAfterId / remainingRows.
+	state = applyHistoryPage(state, page, { authoritative: true });
+	const afterReconnectPlaceholder = state.records.find(
+		(r) => r.id === "seg-span:m1",
+	);
+	assert.equal(afterReconnectPlaceholder?.continuationAfterId, "m3");
+	assert.equal(afterReconnectPlaceholder?.remainingRows, 2);
+
+	// Chunk 2 finishes the span.
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			assistantCallsEntry("m4", 4, 2004, [
+				{ id: "k3", name: "bash", arguments: { command: "echo 3" } },
+				{ id: "k4", name: "bash", arguments: { command: "echo 4" } },
+			]),
+			toolResultEntry("m5", 5, 2005, "k3", "bash", { durationS: 2 }),
+			toolResultEntry("m6", 6, 2006, "k4", "bash", { durationS: 2 }),
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-chunk",
+		journal_order_state: "ready",
+	});
+
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u1", "m1", "tool:k1", "tool:k2", "m4", "tool:k3", "tool:k4", "a1"],
+	);
+	assert.equal(state.hydratedSpans?.has("m1"), true);
+});
+
+test("differential parity: condensed projection matches full raw collapsePlan before and after expand", () => {
+	const mediaRef = {
+		attachment: "deadbeef".repeat(4),
+		mime_type: "image/png",
+		width: 512,
+		height: 512,
+		name: "preview.png",
+	};
+
+	// Full raw journal covering:
+	// Turn 1: user + tools (read, bash, send, generate_image w/ media) + answer
+	//         + terminal marker + post-terminal wake commentary
+	// Turn 2: user + quiet no_reply close
+	// Turn 3: user + mid-turn steer + answer
+	const rawEntries = [
+		userEntry("u1", 0, 3000, "Build and verify"),
+		assistantCallsEntry("ac1", 1, 3001, [
+			{ id: "c1", name: "read", arguments: { path: "a.ts" } },
+			{ id: "c2", name: "bash", arguments: { command: "pnpm check" } },
+			{ id: "c3", name: "send", arguments: { to: "peer" } },
+			{ id: "c4", name: "generate_image", arguments: { prompt: "logo" } },
+		]),
+		toolResultEntry("t1", 2, 3002, "c1", "read", { durationS: 1.5 }),
+		toolResultEntry("t2", 3, 3003, "c2", "bash", { durationS: 2.5 }),
+		toolResultEntry("t3", 4, 3004, "c3", "send", { durationS: 1.0 }),
+		toolResultEntry("t4", 5, 3005, "c4", "generate_image", {
+			durationS: 3.0,
+			images: [mediaRef],
+		}),
+		assistantAnswerEntry("a1", 6, 3006, "Build succeeded."),
+		terminalEntry("term1", 7, 3007, "term:1"),
+		wakeEntry("w1", 8, 3008, "Follow-up wake"),
+		assistantCallsEntry("ac2", 9, 3009, [
+			{ id: "c5", name: "read", arguments: { path: "b.ts" } },
+		]),
+		toolResultEntry("t5", 10, 3010, "c5", "read", { durationS: 2.0 }),
+		assistantAnswerEntry("a1_comm", 11, 3011, "Checked follow-up."),
+
+		// Turn 2: quiet close
+		userEntry("u2", 12, 3020, "Check quietly"),
+		assistantCallsEntry("ac3", 13, 3021, [
+			{ id: "c6", name: "bash", arguments: { command: "true" } },
+			{ id: "c7", name: "no_reply", arguments: {} },
+		]),
+		toolResultEntry("t6", 14, 3022, "c6", "bash", { durationS: 2.0 }),
+		toolResultEntry("t7", 15, 3023, "c7", "no_reply", { durationS: 0.1 }),
+
+		// Turn 3: mid-turn steer
+		userEntry("u3", 16, 3030, "Start refactor"),
+		assistantCallsEntry("ac4", 17, 3031, [
+			{ id: "c8", name: "read", arguments: { path: "c.ts" } },
+		]),
+		toolResultEntry("t8", 18, 3032, "c8", "read", { durationS: 2.0 }),
+		userEntry("u3_steer", 19, 3033, "Also rename foo"),
+		assistantAnswerEntry("a3", 20, 3034, "Refactored and renamed."),
+	];
+
+	const rawState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			entries: rawEntries,
+			has_more: false,
+			cursor_missing: false,
+			journal_generation: "gen-parity",
+			journal_order_state: "ready",
+		},
+		{ authoritative: true },
+	);
+
+	// Condensed projection of the exact same journal.
+	const condensedState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-parity",
+			journal_order_state: "ready",
+			entries: [
+				rawEntries[0], // u1
+				rawEntries[6], // a1
+				rawEntries[7], // term1
+				rawEntries[11], // a1_comm
+				rawEntries[12], // u2
+				rawEntries[16], // u3
+				rawEntries[19], // u3_steer
+				rawEntries[20], // a3
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("ac1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c1",
+					span_start_id: "ac1",
+					span_end_id: "t4",
+					first_seq: 1,
+					last_seq: 5,
+					first_ts: 3001,
+					last_ts: 3005,
+					row_count: 5,
+					paintable_count: 4,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: false,
+					quiet_close_id: null,
+					after_answer: false,
+					completed: false,
+					has_narration_rows: false,
+					all_cross_session: false,
+					label_kind: null,
+					action_count: 4,
+					failed_count: 0,
+					worked_seconds: 8.0,
+					partial: false,
+					complete: true,
+					cross_session_action_count: 1,
+					cross_session_worked_seconds: 1.0,
+					action_buckets: [
+						{ name: "read", count: 1 },
+						{ name: "bash", count: 1 },
+						{ name: "send", count: 1 },
+						{ name: "generate_image", count: 1 },
+					],
+					group: null,
+					internal: null,
+					media: [
+						{
+							id: "tool:c4:0",
+							attachment: mediaRef.attachment,
+							mime_type: mediaRef.mime_type,
+							width: mediaRef.width,
+							height: mediaRef.height,
+							name: mediaRef.name,
+						},
+					],
+					media_count: 1,
+					stamp_ts: 3006,
+					carries_turn_head: true,
+				},
+				{
+					id: collapsedSegmentId("w1"),
+					run_key: "a1",
+					segment_key: "seg:w1",
+					first_id: "w1",
+					span_start_id: "w1",
+					span_end_id: "t5",
+					first_seq: 8,
+					last_seq: 10,
+					first_ts: 3008,
+					last_ts: 3010,
+					row_count: 3,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: false,
+					quiet_close_id: null,
+					after_answer: true,
+					completed: true,
+					has_narration_rows: false,
+					all_cross_session: false,
+					label_kind: { kind: "wake" },
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2.0,
+					partial: false,
+					complete: true,
+					cross_session_action_count: 0,
+					cross_session_worked_seconds: null,
+					action_buckets: [{ name: "read", count: 1 }],
+					group: null,
+					internal: null,
+					media: [],
+					media_count: 0,
+					stamp_ts: null,
+					carries_turn_head: false,
+				},
+				{
+					id: collapsedSegmentId("ac3"),
+					run_key: "t7",
+					segment_key: "seg:tool:c7",
+					first_id: "tool:c6",
+					span_start_id: "ac3",
+					span_end_id: "t7",
+					first_seq: 13,
+					last_seq: 15,
+					first_ts: 3021,
+					last_ts: 3023,
+					row_count: 3,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: true,
+					quiet_close_id: "tool:c7",
+					after_answer: false,
+					completed: true,
+					has_narration_rows: false,
+					all_cross_session: false,
+					label_kind: null,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2.0,
+					partial: false,
+					complete: true,
+					cross_session_action_count: 0,
+					cross_session_worked_seconds: null,
+					action_buckets: [{ name: "bash", count: 1 }],
+					group: null,
+					internal: null,
+					media: [],
+					media_count: 0,
+					stamp_ts: null,
+					carries_turn_head: true,
+				},
+				{
+					id: collapsedSegmentId("ac4"),
+					run_key: "a3",
+					segment_key: "seg:u3_steer",
+					first_id: "tool:c8",
+					span_start_id: "ac4",
+					span_end_id: "t8",
+					first_seq: 17,
+					last_seq: 18,
+					first_ts: 3031,
+					last_ts: 3032,
+					row_count: 2,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: false,
+					quiet_close_id: null,
+					after_answer: false,
+					completed: false,
+					has_narration_rows: false,
+					all_cross_session: false,
+					label_kind: null,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2.0,
+					partial: false,
+					complete: true,
+					cross_session_action_count: 0,
+					cross_session_worked_seconds: null,
+					action_buckets: [{ name: "read", count: 1 }],
+					group: null,
+					internal: null,
+					media: [],
+					media_count: 0,
+					stamp_ts: 3034,
+					carries_turn_head: true,
+				},
+			],
+			next_before_id: "u1",
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	for (const hide of [false, true]) {
+		const rawRows = buildRows(visibleRecords(rawState.records, hide), []);
+		const condRows = buildRows(
+			visibleRecords(condensedState.records, hide),
+			[],
+		);
+
+		const rawRuns = runsOf(rawRows);
+		const condRuns = runsOf(condRows);
+		assert.equal(
+			condRuns.length,
+			rawRuns.length,
+			`same turn count (hide=${hide})`,
+		);
+		assert.deepEqual(
+			condRuns.map((r) => r.closingAnswerId),
+			rawRuns.map((r) => r.closingAnswerId),
+			`identical elected answers (hide=${hide})`,
+		);
+		assert.deepEqual(
+			condRuns.map((r) => r.quietCloseId),
+			rawRuns.map((r) => r.quietCloseId),
+			`identical quiet close boundaries (hide=${hide})`,
+		);
+
+		const rawPlan = collapsePlan(rawRows, { hideCrossSession: hide });
+		const condPlan = collapsePlan(condRows, { hideCrossSession: hide });
+		assert.equal(condPlan.runs.length, rawPlan.runs.length);
+
+		for (let i = 0; i < rawPlan.runs.length; i += 1) {
+			const rRun = rawPlan.runs[i];
+			const cRun = condPlan.runs[i];
+			assert.equal(cRun.segments.length, rRun.segments.length);
+			for (let j = 0; j < rRun.segments.length; j += 1) {
+				const rSeg = rRun.segments[j];
+				const cSeg = cRun.segments[j];
+				assert.equal(cSeg.key, rSeg.key, `SegmentPlan.key parity [${i},${j}]`);
+				assert.equal(cSeg.firstId, rSeg.firstId, `firstId parity [${i},${j}]`);
+				assert.equal(cSeg.label, rSeg.label, `label parity [${i},${j}]`);
+				assert.deepEqual(cSeg.labelKind, rSeg.labelKind);
+				assert.equal(cSeg.completed, rSeg.completed);
+				assert.equal(cSeg.stampTs, rSeg.stampTs);
+				assert.equal(cSeg.facts.actions, rSeg.facts.actions);
+				assert.equal(cSeg.facts.durationS, rSeg.facts.durationS);
+				assert.equal(cSeg.facts.title, rSeg.facts.title);
+				assert.deepEqual(cSeg.facts.countUnits, rSeg.facts.countUnits);
+			}
+		}
+		assert.equal(
+			condPlan.runs[0].segments[0].condensedMedia?.length,
+			1,
+			"condensed bar carries FoldMedia picture ref before expand",
+		);
+		assert.equal(
+			condPlan.runs[0].segments[0].condensedMedia?.[0].attachment,
+			mediaRef.attachment,
+		);
+		// Verify turn heads include the collapsed bar's placeholder for turns starting with work.
+		const condHeads = agentTurnHeads(condRows);
+		assert.equal(condHeads.has("seg-span:ac1"), true);
+		assert.equal(condHeads.has("a1"), false);
+	}
+
+	// Expanding every collapsed segment produces identical records & zero SegmentPlan.key changes.
+	const beforeKeys = collapsePlan(
+		buildRows(condensedState.records, []),
+		{},
+	).runs.flatMap((r) => r.segments.map((s) => s.key));
+	let expanded = condensedState;
+	expanded = applyHistorySpan(expanded, "ac1", {
+		entries: rawEntries.slice(1, 6),
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-parity",
+		journal_order_state: "ready",
+	});
+	expanded = applyHistorySpan(expanded, "w1", {
+		entries: rawEntries.slice(8, 11),
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-parity",
+		journal_order_state: "ready",
+	});
+	expanded = applyHistorySpan(expanded, "ac3", {
+		entries: rawEntries.slice(13, 16),
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-parity",
+		journal_order_state: "ready",
+	});
+	expanded = applyHistorySpan(expanded, "ac4", {
+		entries: rawEntries.slice(17, 19),
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-parity",
+		journal_order_state: "ready",
+	});
+	const afterKeys = collapsePlan(
+		buildRows(expanded.records, []),
+		{},
+	).runs.flatMap((r) => r.segments.map((s) => s.key));
+	assert.deepEqual(
+		afterKeys,
+		beforeKeys,
+		"SegmentPlan.key is identical before and after hydration (zero remounts)",
+	);
+	assert.deepEqual(
+		expanded.records.map((r) => r.id),
+		rawState.records.map((r) => r.id),
+		"fully expanded transcript matches raw load record-for-record",
+	);
+});
+
+test("visibleRecords drops allCrossSession collapsed_segments when hide=true", () => {
+	const state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-xs",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 4000, "Ping"),
+				assistantAnswerEntry("a1", 3, 4003, "Done"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("p1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:send1",
+					span_start_id: "p1",
+					span_end_id: "p2",
+					first_seq: 1,
+					last_seq: 2,
+					first_ts: 4001,
+					last_ts: 4002,
+					row_count: 2,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					all_cross_session: true,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 1.5,
+					cross_session_action_count: 1,
+					cross_session_worked_seconds: 1.5,
+					action_buckets: [{ name: "send", count: 1 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	assert.equal(visibleRecords(state.records, false).length, 3);
+	assert.deepEqual(
+		visibleRecords(state.records, true).map((r) => r.id),
+		["u1", "a1"],
+	);
+});
+
+test("paint-cache round-trips collapsed_segments, firstId scroll anchors, and hydratedSpans", () => {
+	__resetPaintCache();
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-pc",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 5000, "Hello"),
+				assistantAnswerEntry("a1", 4, 5004, "Hi"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m3",
+					first_seq: 1,
+					last_seq: 3,
+					first_ts: 5001,
+					last_ts: 5003,
+					row_count: 3,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 3,
+					action_buckets: [{ name: "read", count: 2 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	state = { ...state, hydratedSpans: new Set(["older-span"]) };
+	writePaint(SID, {
+		transcript: state,
+		scroll: { pinned: false, id: "tool:c1", offsetPx: 14 },
+	});
+	const cached = readPaint(SID);
+	assert.ok(cached);
+	assert.equal(cached.transcript.records.length, 3);
+	assert.equal(cached.transcript.records[1].kind, "collapsed_segment");
+	assert.deepEqual(
+		cached.scroll,
+		{ pinned: false, id: "tool:c1", offsetPx: 14 },
+		"scroll anchor on TurnSummary firstId survives paint-cache write",
+	);
+	assert.equal(cached.transcript.hydratedSpans?.has("older-span"), true);
+	__resetPaintCache();
+});
+
+test("openFrameCoversHeld handles condensed snapshots without spurious reconcileTail", () => {
+	const condensedPage = {
+		condensed: true,
+		condensed_state: "indexed",
+		entries: [
+			userEntry("u1", 0, 6000, "One"),
+			assistantAnswerEntry("a1", 5, 6005, "Done"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m4",
+				first_seq: 1,
+				last_seq: 4,
+				first_ts: 6001,
+				last_ts: 6004,
+				row_count: 4,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				action_count: 3,
+				failed_count: 0,
+				worked_seconds: 3,
+				action_buckets: [{ name: "read", count: 3 }],
+			},
+		],
+		has_more: true,
+		cursor_missing: false,
+	};
+	const carried = new Set(["u1", "a1", collapsedSegmentId("m1")]);
+	// Held raw tool row inside the collapsed segment's timestamp span is covered.
+	assert.equal(
+		openFrameCoversHeld(
+			condensedPage,
+			new Map([
+				["u1", 6_000_000],
+				["tool:c1", 6_002_000],
+				["a1", 6_005_000],
+			]),
+			carried,
+		),
+		true,
+	);
+	// Negative control: disjoint cached block older than page start still triggers reconcile.
+	assert.equal(
+		openFrameCoversHeld(
+			condensedPage,
+			new Map([["old-row", 5_000_000]]),
+			carried,
+		),
+		false,
+	);
+	// Negative control: live receipt row with null journal instant declines conservatively.
+	assert.equal(
+		openFrameCoversHeld(condensedPage, new Map([["live-row", null]]), carried),
+		false,
+	);
+});
+
+test("by-turn -> by-response reload detection and replaceCollapsed merge", () => {
+	const pageByTurn = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-mode",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 7000, "Investigate"),
+			assistantAnswerEntry("a1", 6, 7006, "Final answer"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m5",
+				first_seq: 1,
+				last_seq: 5,
+				first_ts: 7001,
+				last_ts: 7005,
+				row_count: 5,
+				paintable_count: 4,
+				saw_work: true,
+				is_step: true,
+				has_narration_rows: true,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 4,
+				action_buckets: [{ name: "read", count: 2 }],
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, pageByTurn, {
+		authoritative: true,
+	});
+	assert.equal(
+		needsNarrationModeReload(state.records, "by-turn", "by-response"),
+		true,
+	);
+	assert.equal(
+		needsNarrationModeReload(state.records, "by-response", "by-turn"),
+		false,
+		"by-response -> by-turn stays 0 ms local",
+	);
+	assert.equal(
+		needsNarrationModeReload(state.records, "by-turn", "by-turn"),
+		false,
+	);
+
+	// Reload in by-response mode splits wide seg-span:m1 around narration m3.
+	const reloaded = applyHistoryPage(
+		state,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-mode",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 7000, "Investigate"),
+				assistantCallsEntry(
+					"m3",
+					3,
+					7003,
+					[{ id: "c2", name: "read", arguments: { path: "two.ts" } }],
+					"Found the culprit, checking the second file now.",
+				),
+				assistantAnswerEntry("a1", 6, 7006, "Final answer"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:m3",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m2",
+					first_seq: 1,
+					last_seq: 2,
+					first_ts: 7001,
+					last_ts: 7002,
+					row_count: 2,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					has_narration_rows: false,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2,
+					action_buckets: [{ name: "read", count: 1 }],
+				},
+				{
+					id: collapsedSegmentId("m4"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c2",
+					span_start_id: "m4",
+					span_end_id: "m5",
+					first_seq: 4,
+					last_seq: 5,
+					first_ts: 7004,
+					last_ts: 7005,
+					row_count: 2,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					has_narration_rows: false,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2,
+					action_buckets: [{ name: "read", count: 1 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ keepPaging: true, replaceCollapsed: true },
+	);
+	assert.deepEqual(
+		reloaded.records.map((r) => r.id),
+		["u1", "seg-span:m1", "m3", "seg-span:m4", "a1"],
+	);
+	assert.equal(
+		needsNarrationModeReload(reloaded.records, "by-turn", "by-response"),
+		false,
+	);
+});
+
+test("prewarmSessionStream negotiates condensed=1 for local sessions and adopts cleanly", () => {
+	const calls = [];
+	const prevWindow = globalThis.window;
+	globalThis.window = {
+		api: {
+			desktop: {
+				stream: {
+					subscribe(args) {
+						calls.push(args);
+						return { dispose() {} };
+					},
+				},
+			},
+		},
+	};
+	try {
+		recordStreamCapabilityFlags({
+			openFrame: true,
+			journalOrder: true,
+			peerJournalSource: false,
+			condensedHistory: true,
+		});
+		prewarmSessionStream(SID, {
+			remoteOwned: false,
+			displayMode: "by-turn",
+			hideCrossSession: false,
+		});
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].condensed, true);
+		assert.equal(calls[0].displayMode, "by-turn");
+
+		const decisions = [];
+		const dispose = subscribeDesktopStream(
+			{
+				sessionId: SID,
+				openFrame: true,
+				journalOrder: true,
+				condensed: true,
+				displayMode: "by-turn",
+				hideCrossSession: false,
+				orderIds: [],
+			},
+			() => {},
+			(decision) => decisions.push(decision),
+		);
+		assert.equal(calls.length, 1, "condensed prewarm adopted without refusal");
+		assert.deepEqual(decisions, ["adopted"]);
+		dispose();
+	} finally {
+		recordStreamCapabilityFlags(null);
+		globalThis.window = prevWindow;
+	}
+});
+
+/* ---------------- Round 1 remediation regression tests ---------------- */
+
+test("R1-1: cold-streaming (no journal_seq) + same-ms tie Turn 1 expand stays in place before Turn 2", () => {
+	// Same millisecond timestamp across both turns and no journal_seq (cold-streaming / building).
+	const T = 8000;
+	const condensedPage = {
+		condensed: true,
+		condensed_state: "streaming",
+		journal_order_state: "building",
+		entries: [
+			{
+				id: "u1",
+				ts: T,
+				type: "message",
+				payload: { role: "user", content: [{ type: "text", text: "Turn 1" }] },
+			},
+			{
+				id: "a1",
+				ts: T,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [{ type: "text", text: "Answer 1" }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "u2",
+				ts: T,
+				type: "message",
+				payload: { role: "user", content: [{ type: "text", text: "Turn 2" }] },
+			},
+			{
+				id: "a2",
+				ts: T,
+				type: "message",
+				payload: {
+					role: "assistant",
+					content: [{ type: "text", text: "Answer 2" }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_ts: T,
+				last_ts: T,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 2,
+				action_buckets: [{ name: "read", count: 2 }],
+			},
+			{
+				id: collapsedSegmentId("m5"),
+				run_key: "a2",
+				segment_key: "seg:a2",
+				first_id: "tool:c5",
+				span_start_id: "m5",
+				span_end_id: "m6",
+				first_ts: T,
+				last_ts: T,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				action_buckets: [{ name: "read", count: 1 }],
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, condensedPage, {
+		authoritative: true,
+	});
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u1", "seg-span:m1", "a1", "u2", "seg-span:m5", "a2"],
+	);
+
+	// Chunk 1 of Turn 1 with identical ms timestamp and no journal_seq:
+	// must splice in place BEFORE a1 and u2, never teleporting to the tail.
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			{
+				id: "m1",
+				ts: T,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "read",
+					content: [{ type: "text", text: "first" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more_in_span: true,
+		next_after_id: "m1",
+		remaining_rows: 1,
+		journal_order_state: "building",
+	});
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u1", "tool:c1", "seg-span:m1", "a1", "u2", "seg-span:m5", "a2"],
+	);
+
+	// Chunk 2 completes Turn 1 in place right before a1 and Turn 2.
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			{
+				id: "m2",
+				ts: T,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c2",
+					tool_name: "read",
+					content: [{ type: "text", text: "second" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_order_state: "building",
+	});
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u1", "tool:c1", "tool:c2", "a1", "u2", "seg-span:m5", "a2"],
+	);
+});
+
+test("R1-2: 20-turn condensed transcript reloaded with 10-turn by-response page preserves older turns s1..s10", () => {
+	const entries = [];
+	const segments = [];
+	for (let turn = 1; turn <= 20; turn += 1) {
+		const baseSeq = (turn - 1) * 4;
+		const baseTs = 9000 + turn * 10;
+		entries.push(userEntry(`u${turn}`, baseSeq, baseTs, `Prompt ${turn}`));
+		segments.push({
+			id: collapsedSegmentId(`s${turn}`),
+			run_key: `a${turn}`,
+			segment_key: `seg:a${turn}`,
+			first_id: `tool:c${turn}`,
+			span_start_id: `s${turn}`,
+			span_end_id: `e${turn}`,
+			first_seq: baseSeq + 1,
+			last_seq: baseSeq + 2,
+			first_ts: baseTs + 1,
+			last_ts: baseTs + 2,
+			row_count: 2,
+			paintable_count: 2,
+			saw_work: true,
+			is_step: true,
+			has_narration_rows: turn >= 11,
+			action_count: 1,
+			failed_count: 0,
+			worked_seconds: 2,
+			action_buckets: [{ name: "read", count: 1 }],
+		});
+		entries.push(
+			assistantAnswerEntry(`a${turn}`, baseSeq + 3, baseTs + 3, `Ans ${turn}`),
+		);
+	}
+	const full20 = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-20",
+			journal_order_state: "ready",
+			entries,
+			collapsed_segments: segments,
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	// Reload ONLY the last 10 turns (11..20) in by-response mode with replaceCollapsed: true.
+	const tailEntries = [];
+	const tailSegments = [];
+	for (let turn = 11; turn <= 20; turn += 1) {
+		const baseSeq = (turn - 1) * 4;
+		const baseTs = 9000 + turn * 10;
+		tailEntries.push(userEntry(`u${turn}`, baseSeq, baseTs, `Prompt ${turn}`));
+		tailEntries.push(
+			assistantCallsEntry(
+				`nar${turn}`,
+				baseSeq + 2,
+				baseTs + 2,
+				[{ id: `c${turn}`, name: "read", arguments: {} }],
+				`Narration ${turn}`,
+			),
+		);
+		tailSegments.push({
+			id: collapsedSegmentId(`s${turn}_a`),
+			run_key: `a${turn}`,
+			segment_key: `seg:nar${turn}`,
+			first_id: `tool:c${turn}`,
+			span_start_id: `s${turn}_a`,
+			span_end_id: `s${turn}_a`,
+			first_seq: baseSeq + 1,
+			last_seq: baseSeq + 1,
+			first_ts: baseTs + 1,
+			last_ts: baseTs + 1,
+			row_count: 1,
+			paintable_count: 1,
+			saw_work: true,
+			is_step: true,
+			has_narration_rows: false,
+			action_count: 1,
+			failed_count: 0,
+			worked_seconds: 2,
+			action_buckets: [{ name: "read", count: 1 }],
+		});
+		tailEntries.push(
+			assistantAnswerEntry(`a${turn}`, baseSeq + 3, baseTs + 3, `Ans ${turn}`),
+		);
+	}
+
+	const reloaded = applyHistoryPage(
+		full20,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-20",
+			journal_order_state: "ready",
+			next_before_id: "u11",
+			entries: tailEntries,
+			collapsed_segments: tailSegments,
+			has_more: true,
+			cursor_missing: false,
+		},
+		{ keepPaging: true, replaceCollapsed: true },
+	);
+
+	const ids = new Set(reloaded.records.map((r) => r.id));
+	for (let turn = 1; turn <= 10; turn += 1) {
+		assert.equal(
+			ids.has(collapsedSegmentId(`s${turn}`)),
+			true,
+			`older turn ${turn} collapsed bar must remain intact outside reload window`,
+		);
+	}
+	for (let turn = 11; turn <= 20; turn += 1) {
+		assert.equal(
+			ids.has(collapsedSegmentId(`s${turn}`)),
+			false,
+			`reloaded turn ${turn} old wide bar must be replaced`,
+		);
+		assert.equal(
+			ids.has(collapsedSegmentId(`s${turn}_a`)),
+			true,
+			`reloaded turn ${turn} new split bar must be present`,
+		);
+		assert.equal(ids.has(`nar${turn}`), true);
+	}
+});
+
+test("R1-3: 2+ collapsed segments merged under by-response -> by-turn aggregate facts/media, keep stable key, and track all spans", () => {
+	const pageByResponse = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-r1-3",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 10000, "Audit repo"),
+			assistantCallsEntry(
+				"m3",
+				3,
+				10003,
+				[{ id: "c3", name: "read", arguments: { path: "b.ts" } }],
+				"Halfway done, reading second batch.",
+			),
+			assistantAnswerEntry("a1", 6, 10006, "Audit complete."),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:m3",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 10001,
+				last_ts: 10002,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 1.5,
+				complete: true,
+				action_buckets: [{ name: "read", count: 2 }],
+				media: [{ digest: "img1", media_type: "image/png" }],
+				media_count: 1,
+			},
+			{
+				id: collapsedSegmentId("m4"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c3",
+				span_start_id: "m4",
+				span_end_id: "m5",
+				first_seq: 4,
+				last_seq: 5,
+				first_ts: 10004,
+				last_ts: 10005,
+				row_count: 3,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				action_count: 3,
+				failed_count: 1,
+				worked_seconds: 2.5,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 3 }],
+				media: [
+					{ digest: "img2", media_type: "image/png" },
+					{ digest: "img3", media_type: "image/png" },
+				],
+				media_count: 2,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, pageByResponse, {
+		authoritative: true,
+	});
+	// Locally re-collapse under by-turn (narration m3 becomes hidden inside the single span).
+	const planBefore = collapsePlan(buildRows(state.records, []), {
+		mode: "by-turn",
+	});
+	assert.equal(planBefore.runs.length, 1);
+	assert.equal(planBefore.runs[0].segments.length, 1);
+	const mergedSeg = planBefore.runs[0].segments[0];
+	assert.equal(mergedSeg.key, "seg:a1");
+	assert.equal(mergedSeg.firstId, "tool:c1");
+	assert.equal(mergedSeg.facts.actions, 5);
+	assert.equal(mergedSeg.facts.failed, 1);
+	assert.equal(mergedSeg.facts.durationS, 4);
+	assert.equal(mergedSeg.condensedMediaCount, 3);
+	assert.equal(mergedSeg.condensedMedia?.length, 3);
+	assert.deepEqual(
+		mergedSeg.collapsedSpans?.map((s) => s.spanStartId),
+		["m1", "m4"],
+	);
+
+	// Hydrate first constituent span m1 -> key & firstId MUST remain stable,
+	// facts MUST keep total 5 actions / 4s, and m4 stays in collapsedSpans!
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			{
+				id: "m1",
+				ts: 10001,
+				journal_seq: 1,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "read",
+					content: [{ type: "text", text: "a" }],
+					provider_payload: { duration_s: 0.5 },
+				},
+			},
+			{
+				id: "m2",
+				ts: 10002,
+				journal_seq: 2,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c2",
+					tool_name: "read",
+					content: [{ type: "text", text: "b" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-r1-3",
+		journal_order_state: "ready",
+	});
+	const planMid = collapsePlan(buildRows(state.records, []), {
+		mode: "by-turn",
+	});
+	const segMid = planMid.runs[0].segments[0];
+	assert.equal(
+		segMid.key,
+		"seg:a1",
+		"key must stay stable after span 1 hydrates",
+	);
+	assert.equal(segMid.firstId, "tool:c1");
+	assert.equal(segMid.facts.actions, 5);
+	assert.equal(segMid.facts.durationS, 4);
+	assert.deepEqual(
+		segMid.collapsedSpans?.map((s) => s.spanStartId),
+		["m4"],
+	);
+
+	// Hydrate second constituent span m4 -> all raw, key STILL seg:a1!
+	state = applyHistorySpan(state, "m4", {
+		entries: [
+			{
+				id: "m4",
+				ts: 10004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c3",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			{
+				id: "m4b",
+				ts: 10004.5,
+				journal_seq: 4.5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c4",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			{
+				id: "m5",
+				ts: 10005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c5",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "err" }],
+					provider_payload: { duration_s: 0.5 },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-r1-3",
+		journal_order_state: "ready",
+	});
+	const planAfter = collapsePlan(buildRows(state.records, []), {
+		mode: "by-turn",
+	});
+	const segAfter = planAfter.runs[0].segments[0];
+	assert.equal(segAfter.key, "seg:a1");
+	assert.equal(segAfter.firstId, "tool:c1");
+	assert.equal(segAfter.facts.actions, 5);
+	assert.equal(segAfter.facts.durationS, 4);
+	assert.equal(segAfter.collapsedSpan ?? null, null);
+});
+
+test("B2: collapsed peer internal episode followed by failed tool pins failed row visibly with accurate run facts", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 11000, "Start task"),
+			assistantAnswerEntry("a1", 1, 11001, "Done."),
+			{
+				id: "t_fail",
+				ts: 11005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "cfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 2.0 },
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("p1"),
+				run_key: "a1",
+				segment_key: "qg:p1",
+				first_id: "p1",
+				span_start_id: "p1",
+				span_end_id: "p3",
+				first_seq: 2,
+				last_seq: 4,
+				first_ts: 11002,
+				last_ts: 11004,
+				row_count: 3,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				after_answer: true,
+				completed: false,
+				label_kind: { kind: "peer" },
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 3.0,
+				complete: true,
+				action_buckets: [{ name: "read", count: 2 }],
+				internal: {
+					receipts: 1,
+					first_ts: 11002,
+					live: false,
+					unsettled: false,
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+		authoritative: true,
+	});
+	const rows = buildRows(state.records, []);
+	const plan = collapsePlan(rows, { mode: "by-turn" });
+	assert.equal(plan.runs.length, 1);
+	const run = plan.runs[0];
+	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
+	assert.equal(
+		hiddenIds.has("tool:cfail"),
+		false,
+		"failed tool row beside collapsed internal episode must stay pinned visible outside segments",
+	);
+	// Also test pre-answer collapsed internal episode + failed tool to verify run.facts.failed & actions.
+	const preAnswerPage = {
+		...page,
+		entries: [
+			userEntry("u1", 0, 11000, "Start task"),
+			{
+				id: "t_fail",
+				ts: 11005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "cfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 2.0 },
+				},
+			},
+			assistantAnswerEntry("a2", 6, 11006, "Recovered."),
+		],
+		collapsed_segments: [
+			{
+				...page.collapsed_segments[0],
+				run_key: "a2",
+				segment_key: "seg:tool:cfail",
+				after_answer: false,
+			},
+		],
+	};
+	const preState = applyHistoryPage(EMPTY_TRANSCRIPT, preAnswerPage, {
+		authoritative: true,
+	});
+	const prePlan = collapsePlan(buildRows(preState.records, []), {
+		mode: "by-turn",
+	});
+	const preHidden = new Set(prePlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(preHidden.has("tool:cfail"), false);
+	assert.equal(prePlan.runs[0].facts.failed, 1);
+	assert.equal(prePlan.runs[0].facts.actions, 3);
+});
+
+test("R1-5 / B1: applyHistorySpan preserves remaining_rows: null cleanly", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b1",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 12000, "Run"),
+			assistantAnswerEntry("a1", 5, 12005, "Done"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m4",
+				first_seq: 1,
+				last_seq: 4,
+				first_ts: 12001,
+				last_ts: 12004,
+				row_count: 4,
+				paintable_count: 4,
+				saw_work: true,
+				is_step: true,
+				action_count: 4,
+				failed_count: 0,
+				worked_seconds: 4,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 4 }],
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+	let state = applyHistoryPage(EMPTY_TRANSCRIPT, page, { authoritative: true });
+	state = applyHistorySpan(state, "m1", {
+		entries: [
+			{
+				id: "m1",
+				ts: 12001,
+				journal_seq: 1,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "bash",
+					content: [{ type: "text", text: "ok" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more_in_span: true,
+		next_after_id: "m1",
+		remaining_rows: null,
+		journal_generation: "gen-b1",
+		journal_order_state: "ready",
+	});
+	const placeholder = state.records.find((r) => r.kind === "collapsed_segment");
+	assert.ok(placeholder);
+	assert.equal(placeholder.continuationAfterId, "m1");
+	assert.equal(placeholder.remainingRows, null);
+});
+
+test("R1-8: hydrated-wins skips duplicate placeholders for live settled turns and split hydrated spans", () => {
+	// Case A: Live settled turn (never expanded via applyHistorySpan) + reconnect condensed snapshot.
+	let liveState = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "message_start",
+			message: {
+				id: "u1",
+				role: "user",
+				content: [{ type: "text", text: "Go" }],
+			},
+		},
+		13_000_000,
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_start",
+			toolCallId: "c1",
+			toolName: "read",
+			args: { path: "a.ts" },
+		},
+		13_001_000,
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_end",
+			toolCallId: "c1",
+			toolName: "read",
+			result: { content: [{ type: "text", text: "ok" }] },
+			duration_s: 1,
+		},
+		13_002_000,
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "message_end",
+			message: {
+				id: "a1",
+				role: "assistant",
+				content: [{ type: "text", text: "All set" }],
+				stop_reason: "stop",
+			},
+		},
+		13_003_000,
+	);
+
+	const afterReconnect = applyHistoryPage(liveState, {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-live",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 13000, "Go"),
+			assistantAnswerEntry("a1", 3, 13003, "All set"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 13001,
+				last_ts: 13002,
+				row_count: 2,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				action_buckets: [{ name: "read", count: 1 }],
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	assert.equal(
+		afterReconnect.records.some((r) => r.kind === "collapsed_segment"),
+		false,
+		"live settled turn must not get a duplicate collapsed_segment on reconnect",
+	);
+
+	// Case B: Split of already-hydrated wide span m1..m5 into m1..m2 and m4..m5.
+	let wide = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-split",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 14000, "Go"),
+				assistantAnswerEntry("a1", 6, 14006, "Done"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m5",
+					first_seq: 1,
+					last_seq: 5,
+					first_ts: 14001,
+					last_ts: 14005,
+					row_count: 5,
+					paintable_count: 3,
+					saw_work: true,
+					is_step: true,
+					has_narration_rows: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 2,
+					action_buckets: [{ name: "read", count: 2 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	wide = applyHistorySpan(wide, "m1", {
+		entries: [
+			{
+				id: "m1",
+				ts: 14001,
+				journal_seq: 1,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "read",
+					content: [{ type: "text", text: "1" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+			assistantCallsEntry("m3", 3, 14003, [], "Checking second."),
+			{
+				id: "m4",
+				ts: 14004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c2",
+					tool_name: "read",
+					content: [{ type: "text", text: "2" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-split",
+		journal_order_state: "ready",
+	});
+	const afterSplitReconnect = applyHistoryPage(wide, {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-split",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 14000, "Go"),
+			assistantCallsEntry("m3", 3, 14003, [], "Checking second."),
+			assistantAnswerEntry("a1", 6, 14006, "Done"),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:m3",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 14001,
+				last_ts: 14002,
+				row_count: 2,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				action_buckets: [{ name: "read", count: 1 }],
+			},
+			{
+				id: collapsedSegmentId("m4"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c2",
+				span_start_id: "m4",
+				span_end_id: "m5",
+				first_seq: 4,
+				last_seq: 5,
+				first_ts: 14004,
+				last_ts: 14005,
+				row_count: 2,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1,
+				action_buckets: [{ name: "read", count: 1 }],
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	assert.equal(
+		afterSplitReconnect.records.some((r) => r.kind === "collapsed_segment"),
+		false,
+		"split reconnect must not re-insert seg-span:m4 when raw rows 4..5 are already resident",
+	);
+});
+
+test("R1-10: post-terminal quiet-close collapsed_segment + commentary classifies identically to raw rows", () => {
+	const rawState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			entries: [
+				userEntry("u1", 0, 15000, "Work"),
+				assistantAnswerEntry("a1", 1, 15001, "Main answer"),
+				{
+					id: "k1",
+					ts: 15002,
+					journal_seq: 2,
+					type: "custom",
+					payload: {
+						custom_type: "completion_attention",
+						details: { anchor: "completion-1", kind: "closed" },
+					},
+				},
+				{
+					id: "w1",
+					ts: 15003,
+					journal_seq: 3,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: { text: "wake" },
+					},
+				},
+				{
+					id: "nr1",
+					ts: 15004,
+					journal_seq: 4,
+					type: "message",
+					payload: {
+						role: "tool",
+						tool_call_id: "nr1",
+						tool_name: "no_reply",
+						content: [{ type: "text", text: "" }],
+						provider_payload: { details: { quiet: true } },
+					},
+				},
+				assistantAnswerEntry("a2", 5, 15005, "Post-terminal chatter"),
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	const condensedState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-r1-10",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 15000, "Work"),
+				assistantAnswerEntry("a1", 1, 15001, "Main answer"),
+				{
+					id: "k1",
+					ts: 15002,
+					journal_seq: 2,
+					type: "custom",
+					payload: {
+						custom_type: "completion_attention",
+						details: { anchor: "completion-1", kind: "closed" },
+					},
+				},
+				assistantAnswerEntry("a2", 5, 15005, "Post-terminal chatter"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("w1"),
+					run_key: "a1",
+					segment_key: "seg:w1",
+					first_id: "w1",
+					span_start_id: "w1",
+					span_end_id: "nr1",
+					first_seq: 3,
+					last_seq: 4,
+					first_ts: 15003,
+					last_ts: 15004,
+					row_count: 2,
+					paintable_count: 1,
+					saw_work: false,
+					is_step: true,
+					closes_quietly: true,
+					quiet_close_id: "tool:nr1",
+					after_answer: true,
+					completed: true,
+					label_kind: { kind: "wake" },
+					action_count: 0,
+					failed_count: 0,
+					worked_seconds: null,
+					action_buckets: [],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	const rawCycles = cyclesOf(rawState.records, paintsSomething);
+	const condensedCycles = cyclesOf(condensedState.records, paintsSomething);
+	assert.deepEqual(
+		condensedCycles.map((c) => ({ class: c.class, why: c.why })),
+		rawCycles.map((c) => ({ class: c.class, why: c.why })),
+	);
+	const rawAnswer = electAnswer(rawState.records, rawCycles, {
+		paints: paintsSomething,
+		isStatement: isStatementRow,
+	});
+	const condensedAnswer = electAnswer(condensedState.records, condensedCycles, {
+		paints: paintsSomething,
+		isStatement: isStatementRow,
+	});
+	assert.equal(rawState.records[rawAnswer.closeIndex].id, "a1");
+	assert.equal(condensedState.records[condensedAnswer.closeIndex].id, "a1");
+});
+
+test("B4: quiet-close run key equals quietCloseId before and after hydration", () => {
+	const condensed = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b4",
+			journal_order_state: "ready",
+			entries: [],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("p1"),
+					run_key: "tool:nr1",
+					segment_key: "qg:p1",
+					first_id: "p1",
+					span_start_id: "p1",
+					span_end_id: "nr1",
+					first_seq: 0,
+					last_seq: 2,
+					first_ts: 16000,
+					last_ts: 16002,
+					row_count: 3,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					closes_quietly: true,
+					quiet_close_id: "tool:nr1",
+					completed: true,
+					label_kind: { kind: "peer" },
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 1,
+					action_buckets: [{ name: "read", count: 1 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	const runsBefore = runsOf(buildRows(condensed.records, []));
+	assert.equal(runsBefore.length, 1);
+	assert.equal(runsBefore[0].key, "tool:nr1");
+
+	const hydrated = applyHistorySpan(condensed, "p1", {
+		entries: [
+			{
+				id: "p1",
+				ts: 16000,
+				journal_seq: 0,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "peer_message",
+					details: { body: "ping", sender: { conversationName: "ops" } },
+				},
+			},
+			{
+				id: "t1",
+				ts: 16001,
+				journal_seq: 1,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c1",
+					tool_name: "read",
+					content: [{ type: "text", text: "ok" }],
+					provider_payload: { duration_s: 1 },
+				},
+			},
+			{
+				id: "nr1",
+				ts: 16002,
+				journal_seq: 2,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "nr1",
+					tool_name: "no_reply",
+					content: [{ type: "text", text: "" }],
+					provider_payload: { details: { quiet: true } },
+				},
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: 0,
+		journal_generation: "gen-b4",
+		journal_order_state: "ready",
+	});
+	const runsAfter = runsOf(buildRows(hydrated.records, []));
+	assert.equal(runsAfter.length, 1);
+	assert.equal(runsAfter[0].key, "tool:nr1");
+});
+
+test("B5: multi-segment run sums unclamped workedSeconds (0.4s + 2.7s = 3.1s) in run.facts.durationS", () => {
+	const state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-b5",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 17000, "Check"),
+				{
+					id: "cmp1",
+					ts: 17002,
+					journal_seq: 2,
+					type: "compaction",
+					payload: { tokens_before: 1000 },
+				},
+				assistantAnswerEntry("a1", 4, 17004, "Checked"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:cmp1",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m1",
+					first_seq: 1,
+					last_seq: 1,
+					first_ts: 17001,
+					last_ts: 17001,
+					row_count: 1,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 0.4,
+					complete: true,
+					action_buckets: [{ name: "read", count: 1 }],
+				},
+				{
+					id: collapsedSegmentId("m3"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c2",
+					span_start_id: "m3",
+					span_end_id: "m3",
+					first_seq: 3,
+					last_seq: 3,
+					first_ts: 17003,
+					last_ts: 17003,
+					row_count: 1,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 2.7,
+					complete: true,
+					action_buckets: [{ name: "bash", count: 1 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	const plan = collapsePlan(buildRows(state.records, []), {
+		mode: "by-turn",
+	});
+	assert.equal(plan.runs.length, 1);
+	assert.equal(plan.runs[0].segments.length, 2);
+	assert.equal(
+		plan.runs[0].segments[0].facts.durationS,
+		null,
+		"individual 0.4s bar stays clamped under 1s display floor",
+	);
+	assert.equal(plan.runs[0].segments[1].facts.durationS, 2.7);
+	assert.ok(
+		Math.abs((plan.runs[0].facts.durationS ?? 0) - 3.1) < 1e-9,
+		`expected run.facts.durationS to be 3.1, got ${plan.runs[0].facts.durationS}`,
+	);
+});
+
+test("R1-12: openFrameCoversHeld enforces strict ts > firstMs at leading page head when has_more is true", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		entries: [assistantAnswerEntry("a1", 2, 18005, "Done")],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "tool:c1",
+				span_start_id: "m1",
+				span_end_id: "m1",
+				first_seq: 1,
+				last_seq: 1,
+				first_ts: 18000,
+				last_ts: 18004,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: true,
+				is_step: true,
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 2,
+				action_buckets: [{ name: "read", count: 1 }],
+			},
+		],
+		has_more: true,
+		cursor_missing: false,
+	};
+	assert.equal(
+		openFrameCoversHeld(
+			page,
+			new Map([["held-at-cut", 18000 * 1000]]),
+			new Set(),
+		),
+		false,
+		"held row sitting on exact leading boundary (firstMs === startMs) with has_more must not claim coverage",
+	);
+	assert.equal(
+		openFrameCoversHeld(
+			page,
+			new Map([["held-strictly-inside", 18001 * 1000]]),
+			new Set(),
+		),
+		true,
+	);
+});
+
+/* ---------------- Mounted JSDOM UI / UX / Hook regression tests ---------------- */
+
+function createDomEnv() {
+	const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+		url: "http://localhost/",
+		pretendToBeVisual: true,
+	});
+	const { window } = dom;
+	const rafQueue = [];
+	const originals = new Map();
+	const shims = {
+		window,
+		document: window.document,
+		HTMLElement: window.HTMLElement,
+		Node: window.Node,
+		Element: window.Element,
+		SVGElement: window.SVGElement,
+		MouseEvent: window.MouseEvent,
+		KeyboardEvent: window.KeyboardEvent,
+		FocusEvent: window.FocusEvent,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		localStorage: window.localStorage,
+		navigator: window.navigator,
+		getComputedStyle: window.getComputedStyle.bind(window),
+		requestAnimationFrame: (cb) => {
+			rafQueue.push(cb);
+			return rafQueue.length;
+		},
+		cancelAnimationFrame: () => {},
+		IS_REACT_ACT_ENVIRONMENT: true,
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+		MutationObserver: window.MutationObserver,
+		NodeFilter: window.NodeFilter,
+		HTMLInputElement: window.HTMLInputElement,
+		IntersectionObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+			takeRecords() {
+				return [];
+			}
+		},
+		matchMedia: () => ({
+			matches: true,
+			media: "",
+			onchange: null,
+			addEventListener() {},
+			removeEventListener() {},
+			addListener() {},
+			removeListener() {},
+			dispatchEvent: () => false,
+		}),
+	};
+	for (const [key, value] of Object.entries(shims)) {
+		originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, {
+			configurable: true,
+			writable: true,
+			value,
+		});
+	}
+	window.matchMedia = shims.matchMedia;
+	window.requestAnimationFrame = shims.requestAnimationFrame;
+	window.cancelAnimationFrame = shims.cancelAnimationFrame;
+	window.Element.prototype.scrollIntoView = () => {};
+	const flushRaf = async () => {
+		let guard = 0;
+		while (rafQueue.length > 0 && guard < 20) {
+			guard += 1;
+			const batch = rafQueue.splice(0);
+			await act(async () => {
+				for (const cb of batch) cb(Date.now());
+			});
+		}
+	};
+	const teardown = () => {
+		dom.window.close();
+		for (const [key, descriptor] of originals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globalThis[key];
+		}
+	};
+	return { dom, window, flushRaf, teardown };
+}
+
+test("U1-1 & R1-3 mounted DOM: TranscriptEntrySlot and TurnSummary nodes + focus stay identical across fast, chunked, and merged 2-span expand", async (t) => {
+	const env = createDomEnv();
+	__resetTurnCollapseOpen();
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		env.teardown();
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+
+	const initialState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-u1-1",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 20000, "Inspect"),
+				assistantCallsEntry(
+					"m3",
+					3,
+					20003,
+					[{ id: "c3", name: "bash", arguments: {} }],
+					"Mid narration",
+				),
+				assistantAnswerEntry("a1", 6, 20006, "Finished."),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:m3",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m2",
+					first_seq: 1,
+					last_seq: 2,
+					first_ts: 20001,
+					last_ts: 20002,
+					row_count: 2,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 2,
+					complete: true,
+					action_buckets: [{ name: "read", count: 2 }],
+				},
+				{
+					id: collapsedSegmentId("m4"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c3",
+					span_start_id: "m4",
+					span_end_id: "m5",
+					first_seq: 4,
+					last_seq: 5,
+					first_ts: 20004,
+					last_ts: 20005,
+					row_count: 1,
+					paintable_count: 1,
+					saw_work: true,
+					is_step: true,
+					action_count: 1,
+					failed_count: 0,
+					worked_seconds: 1,
+					complete: true,
+					action_buckets: [{ name: "bash", count: 1 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	const expandedCalls = [];
+	function Harness() {
+		const [transcript, setTranscript] = useState(initialState);
+		const onExpandSpan = async (spanStartId, spanEndId, afterId) => {
+			expandedCalls.push({ spanStartId, spanEndId, afterId });
+			await Promise.resolve();
+			if (spanStartId === "m1" && !afterId) {
+				const chunk1 = {
+					entries: [
+						{
+							id: "m1",
+							ts: 20001,
+							journal_seq: 1,
+							type: "message",
+							payload: {
+								role: "tool",
+								tool_call_id: "c1",
+								tool_name: "read",
+								content: [{ type: "text", text: "chunk1" }],
+								provider_payload: { duration_s: 1 },
+							},
+						},
+					],
+					has_more_in_span: true,
+					next_after_id: "m1",
+					remaining_rows: 1,
+					journal_generation: "gen-u1-1",
+					journal_order_state: "ready",
+				};
+				setTranscript((prev) => applyHistorySpan(prev, "m1", chunk1));
+				return chunk1;
+			}
+			if (spanStartId === "m1" && afterId === "m1") {
+				const chunk2 = {
+					entries: [
+						{
+							id: "m2",
+							ts: 20002,
+							journal_seq: 2,
+							type: "message",
+							payload: {
+								role: "tool",
+								tool_call_id: "c2",
+								tool_name: "read",
+								content: [{ type: "text", text: "chunk2" }],
+								provider_payload: { duration_s: 1 },
+							},
+						},
+					],
+					has_more_in_span: false,
+					next_after_id: null,
+					remaining_rows: 0,
+					journal_generation: "gen-u1-1",
+					journal_order_state: "ready",
+				};
+				setTranscript((prev) => applyHistorySpan(prev, "m1", chunk2));
+				return chunk2;
+			}
+			if (spanStartId === "m4") {
+				const page4 = {
+					entries: [
+						{
+							id: "m4",
+							ts: 20004,
+							journal_seq: 4,
+							type: "message",
+							payload: {
+								role: "tool",
+								tool_call_id: "c3",
+								tool_name: "bash",
+								content: [{ type: "text", text: "span2" }],
+								provider_payload: { duration_s: 1 },
+							},
+						},
+					],
+					has_more_in_span: false,
+					next_after_id: null,
+					remaining_rows: 0,
+					journal_generation: "gen-u1-1",
+					journal_order_state: "ready",
+				};
+				setTranscript((prev) => applyHistorySpan(prev, "m4", page4));
+				return page4;
+			}
+			return null;
+		};
+		return h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: null,
+				transcript,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				onExpandSpan,
+				containerRef: { current: container },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+	}
+	await act(async () => {
+		root.render(h(Harness));
+	});
+
+	const barBefore = container.querySelector("[data-turn-summary]");
+	assert.ok(barBefore);
+	const slotBefore = barBefore.closest("[data-lo-entry-key]");
+	assert.ok(slotBefore);
+	assert.equal(slotBefore.getAttribute("data-lo-entry-key"), "tool:c1");
+	const toggleBefore = barBefore.querySelector("button[aria-expanded]");
+	assert.ok(toggleBefore);
+	toggleBefore.focus();
+	assert.equal(env.window.document.activeElement, toggleBefore);
+
+	// Click bar toggle -> expands BOTH m1 (chunk 1) and m4!
+	await act(async () => {
+		toggleBefore.click();
+	});
+	await env.flushRaf();
+
+	const barAfterChunk1 = container.querySelector("[data-turn-summary]");
+	const slotAfterChunk1 = barAfterChunk1?.closest("[data-lo-entry-key]");
+	assert.equal(
+		slotAfterChunk1 === slotBefore,
+		true,
+		"TranscriptEntrySlot DOM node must NOT remount on lazy expand (U1-1)",
+	);
+	assert.equal(
+		barAfterChunk1 === barBefore,
+		true,
+		"TurnSummary DOM node must NOT remount on lazy expand (U1-1)",
+	);
+	assert.equal(
+		toggleBefore.getAttribute("aria-expanded"),
+		"true",
+		"merged bar must stay open without snapping shut (R1-3)",
+	);
+	assert.equal(
+		env.window.document.activeElement,
+		toggleBefore,
+		"keyboard focus must remain on TurnSummary toggle button after chunked expand (U1-1)",
+	);
+	assert.deepEqual(
+		expandedCalls.map((c) => c.spanStartId).sort(),
+		["m1", "m4"],
+		"opening a merged bar must expand ALL constituent unhydrated spans (R1-3)",
+	);
+
+	// Click "Show 1 more step" while focused -> completes final chunk and transfers
+	// focus off document.body cleanly (U1-2) while keeping slot & bar nodes identical!
+	const moreBtn = container.querySelector("[data-condensed-span-more]");
+	assert.ok(
+		moreBtn,
+		"Show N more steps button must render for chunk 1 continuation",
+	);
+	moreBtn.focus();
+	assert.equal(env.window.document.activeElement, moreBtn);
+	await act(async () => {
+		moreBtn.click();
+	});
+	await env.flushRaf();
+
+	assert.equal(
+		container.querySelector("[data-turn-summary]") === barBefore,
+		true,
+		"TurnSummary DOM node stays identical after final chunk completes",
+	);
+	assert.equal(
+		container
+			.querySelector("[data-turn-summary]")
+			?.closest("[data-lo-entry-key]") === slotBefore,
+		true,
+		"TranscriptEntrySlot DOM node stays identical after final chunk completes",
+	);
+	assert.notEqual(
+		env.window.document.activeElement,
+		env.window.document.body,
+		"final chunk completion must transfer focus cleanly off document.body (U1-2)",
+	);
+});
+
+test("D1-1/D1-2/D1-3/U1-2/U1-4/B1: TurnSummary spanExpansion uses shared Button/Spinner/CircleAlert, persistent output live region, keeps pressed buttons mounted & focused, and handles remainingRows: null", async (t) => {
+	const env = createDomEnv();
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		env.teardown();
+	});
+
+	let retryCalls = 0;
+	let moreCalls = 0;
+	const renderSummary = async (spanExpansion, children = null) => {
+		await act(async () => {
+			root.render(
+				h(
+					TurnSummary,
+					{
+						recordIds: ["u1", "tool:c1", "a1"],
+						segmentIds: ["seg-span:m1", "tool:c1"],
+						anchorRecordId: "tool:c1",
+						durationS: 4,
+						actionCount: 3,
+						title: "Read 3 files",
+						stampTs: 1_760_000_000_000,
+						open: true,
+						onOpenChange: () => {},
+						spanExpansion,
+					},
+					children,
+				),
+			);
+		});
+	};
+
+	// 1. Error state: persistent <output>, danger text + CircleAlert, ghost/sm <Button> in px-1 flex-wrap row.
+	await renderSummary({
+		loading: false,
+		error: true,
+		onRetry: () => {
+			retryCalls += 1;
+		},
+	});
+	const outputNode = container.querySelector("output");
+	assert.ok(
+		outputNode,
+		"persistent polite <output> live region must mount (U1-4)",
+	);
+	assert.equal(outputNode.textContent, "Couldn't load these steps");
+	const errorWrap = container.querySelector("[data-condensed-span-error]");
+	assert.ok(errorWrap);
+	assert.match(errorWrap.className, PX_1_RE);
+	assert.match(errorWrap.className, FLEX_WRAP_RE);
+	assert.ok(errorWrap.querySelector(".text-danger"));
+	assert.ok(errorWrap.querySelector("svg"));
+	const retryBtn = container.querySelector("[data-condensed-span-retry]");
+	assert.ok(retryBtn);
+	assert.match(
+		retryBtn.className,
+		H_7_RE,
+		"uses shared Button size='sm' (28px)",
+	);
+	assert.match(retryBtn.className, ROUNDED_SM_RE);
+	retryBtn.focus();
+	assert.equal(env.window.document.activeElement, retryBtn);
+
+	// 2. Retrying state: SAME <button> & <output> DOM nodes stay mounted, aria-disabled + aria-busy + click guard!
+	await renderSummary({
+		loading: false,
+		retrying: true,
+		error: false,
+		onRetry: () => {
+			retryCalls += 1;
+		},
+	});
+	assert.equal(
+		container.querySelector("output"),
+		outputNode,
+		"same <output> DOM node persists across transitions (U1-4)",
+	);
+	assert.equal(outputNode.textContent, "Loading steps…");
+	const retryingBtn = container.querySelector("[data-condensed-span-retry]");
+	assert.equal(
+		retryingBtn,
+		retryBtn,
+		"Retry button DOM node must stay mounted while retrying (U1-2)",
+	);
+	assert.equal(retryingBtn.getAttribute("aria-disabled"), "true");
+	assert.equal(retryingBtn.getAttribute("aria-busy"), "true");
+	assert.equal(env.window.document.activeElement, retryingBtn);
+	await act(async () => {
+		retryingBtn.click();
+	});
+	assert.equal(retryCalls, 0, "busy Retry button must guard duplicate clicks");
+
+	// 3. B1: has_more_in_span with remainingRows: null still renders Show 1 more step!
+	await renderSummary({
+		loading: false,
+		error: false,
+		onRetry: () => {},
+		continuationAfterId: "m1",
+		remainingRows: null,
+		onLoadMore: () => {
+			moreCalls += 1;
+		},
+	});
+	const moreBtn = container.querySelector("[data-condensed-span-more]");
+	assert.ok(
+		moreBtn,
+		"continuationAfterId gates Load More even when remainingRows is null (B1)",
+	);
+	assert.equal(moreBtn.textContent, "Show 1 more step");
+	moreBtn.focus();
+
+	// 4. Loading more state: SAME <button> stays mounted, aria-disabled + aria-busy + click guard!
+	await renderSummary({
+		loading: false,
+		loadingMore: true,
+		error: false,
+		onRetry: () => {},
+		continuationAfterId: "m1",
+		remainingRows: null,
+		onLoadMore: () => {
+			moreCalls += 1;
+		},
+	});
+	assert.equal(
+		container.querySelector("[data-condensed-span-more]"),
+		moreBtn,
+		"Show N more steps button must stay mounted while loading next chunk (U1-2)",
+	);
+	assert.equal(moreBtn.getAttribute("aria-disabled"), "true");
+	assert.equal(moreBtn.getAttribute("aria-busy"), "true");
+	assert.equal(env.window.document.activeElement, moreBtn);
+	await act(async () => {
+		moreBtn.click();
+	});
+	assert.equal(
+		moreCalls,
+		0,
+		"busy Load More button must guard duplicate clicks",
+	);
+
+	// 5. Final chunk completes (spanExpansion -> null): focus transfers cleanly to newly appended row!
+	await renderSummary(
+		null,
+		h(
+			"div",
+			{ "data-record-id": "tool:c2" },
+			h("button", { type: "button", id: "hydrated-row-btn" }, "Read file"),
+		),
+	);
+	assert.equal(
+		env.window.document.activeElement?.id,
+		"hydrated-row-btn",
+		"focus transfers cleanly to newly hydrated row when final continuation button unmounts (U1-2)",
+	);
+});
+
+test("U1-3: pre-opened condensed bar auto-hydrates on mount and Find/Jump expand failure records error + Retry", async (t) => {
+	const env = createDomEnv();
+	__resetTurnCollapseOpen();
+	// Pre-open the bar in turn-collapse-open.ts before mount (simulating revisit after paint-cache trim).
+	writeRunExpanded(SID, "seg:a1", true);
+
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		env.teardown();
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+
+	const state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-u1-3",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 21000, "Go"),
+				assistantAnswerEntry("a1", 3, 21003, "Done"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m2",
+					first_seq: 1,
+					last_seq: 2,
+					first_ts: 21001,
+					last_ts: 21002,
+					row_count: 2,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 2,
+					complete: true,
+					action_buckets: [{ name: "read", count: 2 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	const expandCalls = [];
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: { session_id: SID },
+					attachmentScope: { sessionId: SID },
+					transcript: state,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => false,
+					onExpandSpan: async (fromId, toId) => {
+						expandCalls.push({ fromId, toId });
+						throw new Error("simulated span fetch failure");
+					},
+					containerRef: { current: container },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+	});
+	await act(async () => {
+		await Promise.resolve();
+	});
+	assert.equal(
+		expandCalls.length,
+		1,
+		"already-open condensed bar must auto-hydrate once on mount without retry loop (U1-3)",
+	);
+	assert.ok(
+		container.querySelector("[data-condensed-span-error]"),
+		"failed auto-hydrate renders inline error + Retry instead of blank space",
+	);
+});
+
+test("R1-6 & R1-7: useCanonicalSession reloads condensed history on hideCrossSession toggle and supports aroundId jump fallback", async (t) => {
+	const env = createDomEnv();
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		env.teardown();
+	});
+
+	const requests = [];
+	let emitStream = null;
+	env.window.api = {
+		desktop: {
+			request: async (req) => {
+				requests.push(req);
+				if (req.op === "sessions.history" && req.aroundId === "m3") {
+					return {
+						status: 200,
+						body: {
+							result: {
+								condensed: true,
+								condensed_state: "indexed",
+								journal_generation: "gen-hook",
+								journal_order_state: "ready",
+								entries: [
+									userEntry("u1", 0, 22000, "Go"),
+									assistantCallsEntry(
+										"m3",
+										2,
+										22002,
+										[],
+										"Buried interior row",
+									),
+									assistantAnswerEntry("a1", 4, 22004, "Done"),
+								],
+								collapsed_segments: [],
+								has_more: false,
+								cursor_missing: false,
+							},
+						},
+					};
+				}
+				if (req.op === "sessions.history") {
+					return {
+						status: 200,
+						body: {
+							result: {
+								condensed: true,
+								condensed_state: "indexed",
+								journal_generation: "gen-hook",
+								journal_order_state: "ready",
+								entries: [
+									userEntry("u1", 0, 22000, "Go"),
+									{
+										id: "p_restored",
+										ts: 22001,
+										journal_seq: 1,
+										type: "message",
+										payload: {
+											kind: "custom",
+											custom_type: "peer_message",
+											details: {
+												body: "restored peer",
+												sender: { conversationName: "worker" },
+											},
+										},
+									},
+									assistantAnswerEntry("a1", 4, 22004, "Done"),
+								],
+								collapsed_segments: [
+									{
+										id: collapsedSegmentId("m1"),
+										run_key: "a1",
+										segment_key: "seg:a1",
+										first_id: "tool:c1",
+										span_start_id: "m1",
+										span_end_id: "m3",
+										first_seq: 2,
+										last_seq: 3,
+										first_ts: 22002,
+										last_ts: 22003,
+										row_count: 2,
+										paintable_count: 2,
+										saw_work: true,
+										is_step: true,
+										action_count: 2,
+										failed_count: 0,
+										worked_seconds: 2,
+										action_buckets: [{ name: "read", count: 2 }],
+									},
+								],
+								has_more: false,
+								cursor_missing: false,
+							},
+						},
+					};
+				}
+				return { status: 200, body: { result: {} } };
+			},
+			stream: {
+				subscribe: (_args, listener) => {
+					emitStream = listener;
+					return { dispose() {} };
+				},
+			},
+		},
+	};
+
+	let handle = null;
+	function Harness({ hideCrossSession }) {
+		handle = useCanonicalSessionStream(SID, true, true, SID, {
+			openFrame: true,
+			condensedHistory: true,
+			displayMode: "by-turn",
+			hideCrossSession,
+			journalOrder: true,
+		});
+		return null;
+	}
+
+	await act(async () => {
+		root.render(h(Harness, { hideCrossSession: true }));
+	});
+	// Deliver initial condensed snapshot (with hideCrossSession: true).
+	await act(async () => {
+		emitStream?.({
+			kind: "data",
+			data: JSON.stringify({
+				session_id: SID,
+				epoch: "ep-hook",
+				seq: 1,
+				type: "snapshot",
+				payload: {
+					frontend: {
+						epoch: "ep-hook",
+						sequence: 1,
+						snapshot: { pending_gate: null },
+					},
+					history: {
+						condensed: true,
+						condensed_state: "indexed",
+						journal_generation: "gen-hook",
+						journal_order_state: "ready",
+						entries: [
+							userEntry("u1", 0, 22000, "Go"),
+							assistantAnswerEntry("a1", 4, 22004, "Done"),
+						],
+						collapsed_segments: [
+							{
+								id: collapsedSegmentId("m1"),
+								run_key: "a1",
+								segment_key: "seg:a1",
+								first_id: "tool:c1",
+								span_start_id: "m1",
+								span_end_id: "m3",
+								first_seq: 2,
+								last_seq: 3,
+								first_ts: 22002,
+								last_ts: 22003,
+								row_count: 2,
+								paintable_count: 2,
+								saw_work: true,
+								is_step: true,
+								action_count: 2,
+								failed_count: 0,
+								worked_seconds: 2,
+								action_buckets: [{ name: "read", count: 2 }],
+							},
+						],
+						has_more: false,
+						cursor_missing: false,
+					},
+					cold: false,
+				},
+			}),
+		});
+	});
+	await env.flushRaf();
+
+	// R1-6: Toggle hideCrossSession true -> false in condensed mode triggers condensed reload!
+	const beforeToggleCount = requests.filter(
+		(r) => r.op === "sessions.history",
+	).length;
+	await act(async () => {
+		root.render(h(Harness, { hideCrossSession: false }));
+	});
+	await act(async () => {
+		await Promise.resolve();
+		await Promise.resolve();
+	});
+	const historyReqs = requests.filter((r) => r.op === "sessions.history");
+	assert.equal(
+		historyReqs.length,
+		beforeToggleCount + 1,
+		"toggling hideCrossSession true -> false in condensed mode must trigger a condensed reload (R1-6)",
+	);
+	assert.equal(historyReqs.at(-1).condensed, true);
+	assert.equal(historyReqs.at(-1).hideCrossSession, undefined);
+	assert.equal(
+		handle.transcript.records.some((r) => r.id === "p_restored"),
+		true,
+		"reloaded peer entry is merged into transcript",
+	);
+
+	// R1-7: loadAround('m3') sends sessions.history with aroundId + condensed: true and splices buried interior row!
+	let loadedAround = false;
+	await act(async () => {
+		loadedAround = await handle.loadAround("m3");
+	});
+	assert.equal(loadedAround, true);
+	const aroundReq = requests.find((r) => r.aroundId === "m3");
+	assert.ok(
+		aroundReq,
+		"loadAround dispatches sessions.history with aroundId (R1-7)",
+	);
+	assert.equal(aroundReq.condensed, true);
+	assert.equal(
+		handle.transcript.records.some((r) => r.id === "m3"),
+		true,
+		"buried interior row m3 is spliced into transcript",
+	);
+	assert.equal(
+		handle.transcript.records.some((r) => r.id === collapsedSegmentId("m1")),
+		false,
+		"overlapped placeholder is removed when aroundId pre-expands its span",
+	);
+});
+
+test("R1-7 & U1-3 mounted CanonicalTranscript: jumpTo uses onLoadAround fallback for buried interior row and records error on expandCoveringCollapsedSpan reject", async (t) => {
+	const env = createDomEnv();
+	__resetTurnCollapseOpen();
+	const { createRoot } = await import("react-dom/client");
+	const container = env.window.document.createElement("div");
+	env.window.document.body.appendChild(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		env.teardown();
+	});
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+
+	const initialState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			condensed: true,
+			condensed_state: "indexed",
+			journal_generation: "gen-jump",
+			journal_order_state: "ready",
+			entries: [
+				userEntry("u1", 0, 23000, "Go"),
+				assistantAnswerEntry("a1", 4, 23004, "Done"),
+			],
+			collapsed_segments: [
+				{
+					id: collapsedSegmentId("m1"),
+					run_key: "a1",
+					segment_key: "seg:a1",
+					first_id: "tool:c1",
+					span_start_id: "m1",
+					span_end_id: "m3",
+					first_seq: 1,
+					last_seq: 3,
+					first_ts: 23001,
+					last_ts: 23003,
+					row_count: 3,
+					paintable_count: 3,
+					saw_work: true,
+					is_step: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 2,
+					complete: true,
+					action_buckets: [{ name: "read", count: 2 }],
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+
+	const aroundIds = [];
+	let rejectExpand = false;
+	function JumpHarness() {
+		const [transcript, setTranscript] = useState(initialState);
+		const onLoadAround = async (id) => {
+			aroundIds.push(id);
+			await Promise.resolve();
+			setTranscript((prev) =>
+				applyHistoryPage(
+					prev,
+					{
+						condensed: true,
+						condensed_state: "indexed",
+						journal_generation: "gen-jump",
+						journal_order_state: "ready",
+						entries: [
+							userEntry("u1", 0, 23000, "Go"),
+							assistantCallsEntry("m2", 2, 23002, [], "Buried interior match"),
+							assistantAnswerEntry("a1", 4, 23004, "Done"),
+						],
+						collapsed_segments: [],
+						has_more: false,
+						cursor_missing: false,
+					},
+					{ keepPaging: true },
+				),
+			);
+			return true;
+		};
+		const onExpandSpan = async () => {
+			if (rejectExpand) throw new Error("expand failed");
+			return null;
+		};
+		return h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: SID },
+				attachmentScope: { sessionId: SID },
+				transcript,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => false,
+				onExpandSpan,
+				onLoadAround,
+				containerRef: { current: container },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+	}
+
+	await act(async () => {
+		root.render(h(JumpHarness));
+	});
+
+	// First test U1-3: jump targeting boundary id "tool:c1" when onExpandSpan rejects -> records error!
+	rejectExpand = true;
+	await act(async () => {
+		useVoiceStore.setState({
+			reveal: { sessionId: SID, messageId: "tool:c1", nonce: 1 },
+		});
+	});
+	await env.flushRaf();
+	assert.ok(
+		container.querySelector("[data-condensed-span-error]"),
+		"rejected expandCoveringCollapsedSpan during jump must record error + Retry (U1-3)",
+	);
+
+	// Now test R1-7: jump targeting buried interior id "m2" -> triggers onLoadAround("m2") and lands on m2!
+	rejectExpand = false;
+	await act(async () => {
+		useVoiceStore.setState({
+			reveal: { sessionId: SID, messageId: "m2", nonce: 2 },
+		});
+	});
+	await env.flushRaf();
+	await act(async () => {
+		await Promise.resolve();
+	});
+	await env.flushRaf();
+	assert.deepEqual(aroundIds, ["m2"]);
+	assert.ok(
+		container.querySelector('[data-record-id="m2"]'),
+		"buried interior row m2 is mounted and reachable after aroundId jump fallback (R1-7)",
+	);
+	useVoiceStore.setState({ reveal: null });
+});
+
+test("B2-residual: single-receipt peer turn (internal=null, has_internal_origin=true) keeps generate_image inline between 2 bars", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-single",
+		journal_order_state: "ready",
+		entries: [
+			{
+				id: "img1",
+				ts: 12004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "img1",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [
+						{ type: "text", text: "Generated image." },
+						{ type: "image", mime_type: "image/png", data: "iVBORw0KGgo=" },
+					],
+					provider_payload: { duration_s: 1.5 },
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("p1"),
+				run_key: "p1",
+				segment_key: "seg:tool:img1",
+				first_id: "p1",
+				span_start_id: "p1",
+				span_end_id: "p3",
+				first_seq: 1,
+				last_seq: 3,
+				first_ts: 12001,
+				last_ts: 12003,
+				row_count: 3,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: false,
+				carries_turn_head: true,
+				label_kind: { kind: "peer" },
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 2.0,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 1 }],
+				internal: null,
+				has_internal_origin: true,
+				exits_receipt_context: true,
+			},
+			{
+				id: collapsedSegmentId("nr1"),
+				run_key: "p1",
+				segment_key: "qg:nr1",
+				first_id: "nr1",
+				span_start_id: "nr1",
+				span_end_id: "nr1",
+				first_seq: 5,
+				last_seq: 5,
+				first_ts: 12005,
+				last_ts: 12005,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: false,
+				is_step: false,
+				after_answer: false,
+				completed: false,
+				closes_quietly: true,
+				label_kind: null,
+				action_count: 0,
+				failed_count: 0,
+				worked_seconds: 0,
+				complete: true,
+				action_buckets: [],
+				internal: null,
+				has_internal_origin: false,
+				exits_receipt_context: false,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+		authoritative: true,
+	});
+	const seg1 = state.records.find((r) => r.id === collapsedSegmentId("p1"));
+	const seg2 = state.records.find((r) => r.id === collapsedSegmentId("nr1"));
+	assert.equal(seg1?.kind, "collapsed_segment");
+	assert.equal(seg1.hasInternalOrigin, true);
+	assert.equal(seg1.exitsReceiptContext, true);
+	assert.equal(seg2?.kind, "collapsed_segment");
+	assert.equal(seg2.hasInternalOrigin, false);
+	assert.equal(seg2.exitsReceiptContext, false);
+
+	// Paint cache must preserve both flags intact across cold restore.
+	__resetPaintCache();
+	writePaint("b2-res-paint", {
+		transcript: state,
+		scroll: null,
+	});
+	const restored = readPaint("b2-res-paint");
+	const restoredSeg1 = restored?.transcript.records.find(
+		(r) => r.id === collapsedSegmentId("p1"),
+	);
+	assert.equal(restoredSeg1?.kind, "collapsed_segment");
+	assert.equal(restoredSeg1.hasInternalOrigin, true);
+	assert.equal(restoredSeg1.exitsReceiptContext, true);
+	__resetPaintCache();
+
+	const rows = buildRows(state.records, []);
+	const plan = collapsePlan(rows, { mode: "by-turn" });
+	assert.equal(plan.runs.length, 1);
+	const run = plan.runs[0];
+	assert.equal(
+		run.segments.length,
+		2,
+		"single-receipt peer turn must keep two bars split around generate_image",
+	);
+	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
+	assert.equal(
+		hiddenIds.has("tool:img1"),
+		false,
+		"generate_image must stay visible inline between the 2 bars when seg1 has internal=null and has_internal_origin=true",
+	);
+	assert.equal(
+		run.hidden.some((r) => r.record.id === collapsedSegmentId("p1")),
+		true,
+	);
+	assert.equal(
+		run.hidden.some((r) => r.record.id === collapsedSegmentId("nr1")),
+		true,
+	);
+
+	// Verify post-boundary seg2 (has_internal_origin=false, exits_receipt_context=false)
+	// does NOT spuriously re-enable receiptContext for a subsequent failed tool.
+	const withTrailingFailure = {
+		...page,
+		entries: [
+			...page.entries,
+			{
+				id: "t_late_fail",
+				ts: 12006,
+				journal_seq: 6,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "latefail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a_late", 7, 12007, "Recovered."),
+		],
+	};
+	const lateState = applyHistoryPage(EMPTY_TRANSCRIPT, withTrailingFailure, {
+		authoritative: true,
+	});
+	const latePlan = collapsePlan(buildRows(lateState.records, []), {
+		mode: "by-turn",
+	});
+	assert.equal(latePlan.runs.length, 1);
+	const lateHidden = new Set(latePlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		lateHidden.has("tool:img1"),
+		false,
+		"generate_image remains pinned inline",
+	);
+	assert.equal(
+		lateHidden.has("tool:latefail"),
+		true,
+		"post-boundary no_reply segment must not spuriously re-enable receiptContext",
+	);
+});
+
+test("B2-residual: chained peer episode after no_reply (internal=null) keeps failed tool visible inline", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-chained",
+		journal_order_state: "ready",
+		entries: [
+			{
+				id: "t_fail",
+				ts: 13004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "cfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 5, 13005, "Handled peer failure."),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("nr0"),
+				run_key: "a1",
+				segment_key: "seg:tool:cfail",
+				first_id: "nr0",
+				span_start_id: "nr0",
+				span_end_id: "p2",
+				first_seq: 1,
+				last_seq: 3,
+				first_ts: 13001,
+				last_ts: 13003,
+				row_count: 3,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: false,
+				carries_turn_head: true,
+				label_kind: { kind: "peer" },
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 2.0,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 1 }],
+				internal: null,
+				has_internal_origin: true,
+				exits_receipt_context: true,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+		authoritative: true,
+	});
+	const plan = collapsePlan(buildRows(state.records, []), { mode: "by-turn" });
+	assert.equal(plan.runs.length, 1);
+	const run = plan.runs[0];
+	assert.equal(run.answerId, "a1");
+	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
+	assert.equal(
+		hiddenIds.has("tool:cfail"),
+		false,
+		"failed bash after chained peer episode with internal=null + exits_receipt_context=true must stay visible inline",
+	);
+	assert.equal(run.facts.failed, 1);
+	assert.equal(run.facts.actions, 2);
+
+	// Asymmetric case: has_internal_origin=true, exits_receipt_context=false
+	// still pins material artifacts (via firstOrigin) without pinning non-artifact boundaries.
+	const asymmetricPage = {
+		...page,
+		entries: [
+			page.entries[0],
+			{
+				id: "img2",
+				ts: 13005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "img2",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [{ type: "text", text: "Generated." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 6, 13006, "Handled peer failure."),
+		],
+		collapsed_segments: [
+			{
+				...page.collapsed_segments[0],
+				has_internal_origin: true,
+				exits_receipt_context: false,
+			},
+		],
+	};
+	const asymState = applyHistoryPage(EMPTY_TRANSCRIPT, asymmetricPage, {
+		authoritative: true,
+	});
+	const asymPlan = collapsePlan(buildRows(asymState.records, []), {
+		mode: "by-turn",
+	});
+	const asymHidden = new Set(asymPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		asymHidden.has("tool:img2"),
+		false,
+		"has_internal_origin=true keeps material artifact pinned even when exits_receipt_context=false",
+	);
+	assert.equal(
+		asymHidden.has("tool:cfail"),
+		true,
+		"exits_receipt_context=false does not pin non-artifact failed tool",
+	);
+});
+
+test("B2-residual: older Core without has_internal_origin/exits_receipt_context falls back cleanly to internal !== null", () => {
+	// 1. Older Core emitting internal != null without the new booleans still pins failed tool & generate_image.
+	const legacyEpisodePage = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-legacy-ep",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 14000, "Start"),
+			assistantAnswerEntry("a0", 1, 14001, "Initial."),
+			{
+				id: "t_fail",
+				ts: 14004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "legacyfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			{
+				id: "img_legacy",
+				ts: 14005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "imglegacy",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [{ type: "text", text: "Generated." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("p1"),
+				run_key: "a0",
+				segment_key: "qg:p1",
+				first_id: "p1",
+				span_start_id: "p1",
+				span_end_id: "p2",
+				first_seq: 2,
+				last_seq: 3,
+				first_ts: 14002,
+				last_ts: 14003,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				after_answer: true,
+				completed: false,
+				label_kind: { kind: "peer" },
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1.0,
+				complete: true,
+				action_buckets: [{ name: "read", count: 1 }],
+				internal: {
+					receipts: 1,
+					first_ts: 14002,
+					live: false,
+					unsettled: false,
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const epState = applyHistoryPage(EMPTY_TRANSCRIPT, legacyEpisodePage, {
+		authoritative: true,
+	});
+	const epSeg = epState.records.find((r) => r.id === collapsedSegmentId("p1"));
+	assert.equal(epSeg?.kind, "collapsed_segment");
+	assert.equal(epSeg.hasInternalOrigin, undefined);
+	assert.equal(epSeg.exitsReceiptContext, undefined);
+
+	const epPlan = collapsePlan(buildRows(epState.records, []), {
+		mode: "by-turn",
+	});
+	const epHidden = new Set(epPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(epHidden.has("tool:legacyfail"), false);
+	assert.equal(epHidden.has("tool:imglegacy"), false);
+
+	// 2. Older Core emitting internal: null without the new booleans does NOT falsely pin ordinary work.
+	const legacyOrdinaryPage = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-legacy-ord",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 15000, "Run build"),
+			{
+				id: "t_fail",
+				ts: 15003,
+				journal_seq: 3,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "ordfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 4, 15004, "Build failed."),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "m1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 15001,
+				last_ts: 15002,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: true,
+				label_kind: null,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 1.5,
+				complete: true,
+				action_buckets: [{ name: "read", count: 2 }],
+				internal: null,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const ordState = applyHistoryPage(EMPTY_TRANSCRIPT, legacyOrdinaryPage, {
+		authoritative: true,
+	});
+	const ordSeg = ordState.records.find(
+		(r) => r.id === collapsedSegmentId("m1"),
+	);
+	assert.equal(ordSeg?.kind, "collapsed_segment");
+	assert.equal(ordSeg.hasInternalOrigin, undefined);
+	assert.equal(ordSeg.exitsReceiptContext, undefined);
+
+	const ordPlan = collapsePlan(buildRows(ordState.records, []), {
+		mode: "by-turn",
+	});
+	const ordHidden = new Set(ordPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		ordHidden.has("tool:ordfail"),
+		true,
+		"ordinary human turn with internal=null and omitted flags keeps failed tool folded inside the turn bar",
+	);
+});
+
+test("readCurrentTranscriptDisplayMode uses registered reader and falls back cleanly to localStorage", () => {
+	const hadLocalStorage = Object.hasOwn(globalThis, "localStorage");
+	const originalDesc = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"localStorage",
+	);
+	try {
+		// 1. Registered reader takes precedence over localStorage.
+		let liveMode = "by-response";
+		registerTranscriptDisplayModeReader(() => liveMode);
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-response");
+		liveMode = "by-turn";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+		liveMode = "unknown-mode";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+
+		// 2. Unregistered falls back to persisted localStorage safely.
+		registerTranscriptDisplayModeReader(null);
+		let stored = JSON.stringify({
+			state: { transcriptDisplayMode: "by-response" },
+		});
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: {
+				getItem: (key) => (key === "ui-preferences-storage" ? stored : null),
+			},
+		});
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-response");
+
+		// Malformed JSON and missing/throwing storage default safely to by-turn.
+		stored = "{not-valid-json";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: {
+				getItem: () => {
+					throw new Error("storage blocked");
+				},
+			},
+		});
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+	} finally {
+		registerTranscriptDisplayModeReader(null);
+		if (hadLocalStorage && originalDesc) {
+			Object.defineProperty(globalThis, "localStorage", originalDesc);
+		} else {
+			Reflect.deleteProperty(globalThis, "localStorage");
+		}
+	}
+});

@@ -115,6 +115,12 @@ export type WorkingLineProps = {
 	 * this component already owns.
 	 */
 	clock?: boolean;
+	/**
+	 * Whether this working line is entering live (fades in via `.lo-transcript-arrival`).
+	 * Cold-opened mid-turn transcripts and reconnect catch-ups pass `false` so
+	 * already-running sessions never replay an arrival animation on restore.
+	 */
+	enter?: boolean;
 	className?: string;
 };
 
@@ -123,6 +129,7 @@ export const WorkingLine = ({
 	phase,
 	startedAt,
 	clock,
+	enter = true,
 	className,
 }: WorkingLineProps) => {
 	// Subscribes this line to the active language; `workingActivityText` reads it
@@ -262,9 +269,32 @@ export const WorkingLine = ({
 		};
 	}, [reduceMotion, showsClock]);
 
+	const entered = useRef(enter);
+	const activityText = workingActivityText(activity);
+	// Derive activity text transitions during render and alternate the twin fade
+	// classes on ONE persistent `<span>` (zero React `key` remount, zero
+	// childList churn inside `aria-live="polite"`).
+	const [activityFade, setActivityFade] = useState<{
+		prevText: string;
+		rev: number;
+	}>({ prevText: activityText, rev: 0 });
+	if (activityFade.prevText !== activityText) {
+		setActivityFade({ prevText: activityText, rev: activityFade.rev + 1 });
+	}
+	const activityFadeClass =
+		activityFade.rev === 0
+			? null
+			: activityFade.rev % 2 === 1
+				? "lo-tool-state-fade"
+				: "lo-tool-state-fade-alt";
+
 	return (
 		<div
-			className={cn("flex items-center gap-2", className)}
+			className={cn(
+				entered.current && "lo-transcript-arrival",
+				"flex items-center gap-2",
+				className,
+			)}
 			data-lo-working-line={true}
 			// One live region for the whole turn, `polite` so it does not
 			// interrupt: a screen reader user gets "running 3 tools" once when the
@@ -291,9 +321,12 @@ export const WorkingLine = ({
 				{SPINNER_FRAMES[frame]}
 			</span>
 			<span
-				className={cn("min-w-0 truncate font-mono text-ink-dim text-mono-sm")}
+				className={cn(
+					"min-w-0 truncate font-mono text-ink-dim text-mono-sm",
+					activityFadeClass,
+				)}
 			>
-				{workingActivityText(activity)}
+				{activityText}
 			</span>
 			<span
 				aria-hidden={true}

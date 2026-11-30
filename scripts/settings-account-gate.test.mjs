@@ -74,8 +74,32 @@ const bundle = await build({
 			export { desktopResult, DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { classifyRadientAccountFailure, commissionAccountRead, forgetAccountReadFailure, radientUserKeys, useRadientUserQuery };
 
+			/*
+			 * "renderToStaticMarkup" is used intentionally so static reads do not
+			 * mount effects or trigger queries. Filter ONLY React's expected
+			 * "useLayoutEffect" SSR notice (which otherwise emits 9,230 warnings /
+			 * ~27 MB of TAP noise per run), forwarding every other "console.error".
+			 */
+			const renderStaticWithoutLayoutWarning = (element) => {
+				const origError = console.error;
+				console.error = (...args) => {
+					if (
+						typeof args[0] === "string" &&
+						args[0].includes("useLayoutEffect does nothing on the server")
+					) {
+						return;
+					}
+					origError.apply(console, args);
+				};
+				try {
+					return renderToStaticMarkup(element);
+				} finally {
+					console.error = origError;
+				}
+			};
+
 			export const renderSettings = (client) =>
-				renderToStaticMarkup(
+				renderStaticWithoutLayoutWarning(
 					createElement(
 						QueryClientProvider,
 						{ client },
@@ -96,7 +120,7 @@ const bundle = await build({
 			 * are made against the component that says it, not a restatement.
 			 */
 			export const renderFoot = (client) =>
-				renderToStaticMarkup(
+				renderStaticWithoutLayoutWarning(
 					createElement(
 						QueryClientProvider,
 						{ client },
@@ -695,7 +719,7 @@ async function mountAccountRead(behaviour) {
 	 * rather than a newly mounted one.
 	 */
 	globalThis.__accountReadMounts = 0;
-	const client = clientWithConfig({ gcTime: 0 });
+	const client = clientWithConfig({ gcTime: Number.POSITIVE_INFINITY });
 	const container = bootstrapDOM.window.document.createElement("div");
 	bootstrapDOM.window.document.body.appendChild(container);
 	/*

@@ -720,11 +720,20 @@ test("deny: the decision post, then a Denied line until closed", async () => {
 	);
 });
 
-test("busy: both buttons disabled while the decision is in flight", async () => {
+test("busy: both buttons disabled while the decision is in flight", async (t) => {
+	const heldResolvers = [];
+	t.after(() => {
+		while (heldResolvers.length > 0) {
+			heldResolvers.pop()({ status: 503, body: { detail: "test teardown" } });
+		}
+	});
 	script = {
 		capabilities: caps(PAIRING),
 		"approvals.list": list(pairRow()),
-		"approvals.deny": () => new Promise(() => {}),
+		"approvals.deny": () =>
+			new Promise((resolve) => {
+				heldResolvers.push(resolve);
+			}),
 	};
 	await render(createElement(PhonePairingHost));
 	await until(() => $("pairing-deny"), "Deny");
