@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { parse } from "yaml";
+
+const LINE_ENDING_RE = /\r?\n/g;
 
 const read = (path) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -117,6 +121,31 @@ test("cache identity is exact and the resolver reads the actual lockfile", () =>
 		result.stdout,
 		String(lock.importers["."].optionalDependencies.electron.version),
 	);
+});
+
+test("resolver reads Electron version from a CRLF pnpm-lock.yaml without trailing CR", () => {
+	const resolver = steps.find((step) => step.id === "electron_runtime");
+	const command = `${resolver.run.slice(0, resolver.run.indexOf('echo "version='))}printf "%s" "$version"`;
+	const rawLock = read("pnpm-lock.yaml");
+	const crlfLock = rawLock.replace(LINE_ENDING_RE, "\r\n");
+	assert.ok(crlfLock.includes("\r\n"), "fixture lockfile must use CRLF");
+	const dir = mkdtempSync(join(tmpdir(), "electron-runtime-crlf-"));
+	try {
+		writeFileSync(join(dir, "pnpm-lock.yaml"), crlfLock, "utf8");
+		const result = spawnSync("bash", ["-c", command], {
+			cwd: dir,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 0, result.stderr);
+		const lock = parse(rawLock);
+		const expected = String(
+			lock.importers["."].optionalDependencies.electron.version,
+		);
+		assert.equal(result.stdout, expected);
+		assert.equal(result.stdout.includes("\r"), false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("healthy runtime clears the clock without failing", () => {
