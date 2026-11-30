@@ -40,8 +40,15 @@ import { build } from "esbuild";
 
 // ---------------------------------------------------------------- fixtures
 
-/** Blob handles the module creates, so a leak is a countable fact. */
-const blobs = { created: 0, revoked: 0, live: new Set() };
+/**
+ * Blob handles the module creates, so a leak is a countable fact.
+ *
+ * `revokes` counts per URL, because the parked cache (see `evictEverything`)
+ * is module-wide and an eviction in one test may revoke an entry an EARLIER
+ * test parked: a bare revoke total is not this test's number, while "this
+ * URL was revoked exactly once" always is.
+ */
+const blobs = { created: 0, revoked: 0, live: new Set(), revokes: new Map() };
 let nextBlobId = 0;
 globalThis.URL = {
 	createObjectURL: () => {
@@ -52,6 +59,7 @@ globalThis.URL = {
 	},
 	revokeObjectURL: (url) => {
 		blobs.revoked += 1;
+		blobs.revokes.set(url, (blobs.revokes.get(url) ?? 0) + 1);
 		blobs.live.delete(url);
 	},
 };
@@ -176,6 +184,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { useAttachmentUrl, fetchAttachmentBlob, AttachmentGoneError, AttachmentOwnerUnreachableError, ATTACHMENT_RETRY_DELAYS_MS } from "./src/renderer/src/features/chat/canonical/use-attachment-url";',
+			'export { setParkedByteBudgetForTests, parkedByteCount, PARKED_BYTE_BUDGET } from "./src/renderer/src/shared/lib/blob-url-cache";',
 			'export { useWaveform } from "./src/renderer/src/features/chat/canonical/use-waveform";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -232,6 +241,9 @@ const {
 	AttachmentOwnerUnreachableError,
 	ATTACHMENT_RETRY_DELAYS_MS,
 	useWaveform,
+	setParkedByteBudgetForTests,
+	parkedByteCount,
+	PARKED_BYTE_BUDGET,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -260,6 +272,45 @@ function reset() {
 const digestFor = (seed) =>
 	`${namespace}`.padStart(4, "0") + `${seed}`.padStart(28, "0");
 
+/**
+ * THE PARKED CACHE CHANGES WHAT "THE LAST HOLDER LEAVING" PROVES.
+ *
+ * A transcript digest's bytes are published PARKED (blob-url-cache rule 4):
+ * the last release keeps the URL inside a byte budget instead of revoking it,
+ * because the row that scrolled away is the row that comes back, and every
+ * re-mount used to pay the whole IPC -> main -> HTTP -> daemon trip again.
+ * So "no blob outlives its last holder" is no longer the invariant; "a blob
+ * whose last holder has gone is EVICTABLE, and a budget pressure revokes it
+ * exactly once" is. The refcount bugs these tests pin (a ratcheted reference,
+ * a phantom StrictMode retain, a stranger's record decremented) all show up
+ * the same way under the new rule: the entry never reaches zero holders, so it
+ * never parks and can never be evicted. `evictEverything` is the probe: it
+ * drops the budget to nothing and publishes one more parked entry, which
+ * forces every parked entry out - and only parked entries.
+ */
+function evictEverything() {
+	// Every fixture blob is ONE byte (`settleLast`), so a one-byte budget holds
+	// exactly the newest parked entry: publishing the probe evicts everything
+	// parked before it. (A zero budget would admit nothing and run no pass: an
+	// entry over the whole budget is published under rule 3.) Publishing goes
+	// through the hook - a fresh digest, mounted, settled, unmounted - so the
+	// test never reaches into the module.
+	setParkedByteBudgetForTests(1);
+	const probe = mountImage(durable(digestFor(999)));
+	settleLast();
+	return tick().then(() => {
+		probe.unmount();
+		setParkedByteBudgetForTests(PARKED_BYTE_BUDGET);
+		// The probe's own blob is the one entry the budget keeps, so after this
+		// `blobs.live` is exactly `{probeUrl}` when everything else was
+		// evictable.
+		return probe.value.url;
+	});
+}
+
+/** The live set minus the probe's own blob: what a test expects to be empty. */
+const liveBesides = (probeUrl) => [...blobs.live].filter((u) => u !== probeUrl);
+
 const durable = (digest) => ({
 	id: "r:0",
 	data: null,
@@ -286,6 +337,8 @@ const mountImage = (
 	);
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** A turn of the event loop that survives mocked timers (`setImmediate`). */
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 // ------------------------------------------------------------------- tests
 
@@ -319,18 +372,26 @@ test("a warm mount does not ratchet the refcount (R1)", async () => {
 	assert.equal(blobs.revoked, 0, "and a warm cycle revokes nothing early");
 
 	// The whole point: the holder is now the ONLY holder again, so its unmount
-	// must drop the count to zero and revoke. Before the fix the initializer had
-	// added one ref per warm mount (refs=6) and this blob lived forever.
+	// must drop the count to zero. Before the fix the initializer had added one
+	// ref per warm mount (refs=6) and this blob lived forever. At zero the entry
+	// is PARKED (rule 4), not revoked - the URL survives for the next mount -
+	// and the proof that the count really reached zero is that budget pressure
+	// can evict it: a ratcheted entry would survive this.
 	holder.unmount();
-	// The revoke is deferred to the end of the task now (rule 3) so a handover
-	// can cancel it; one tick is past that point.
 	await tick();
+	assert.equal(blobs.live.size, 1, "the blob is parked, not revoked");
+	assert.equal(blobs.revoked, 0, "nothing revoked at the last release");
+	const back = mountImage(durable(digest));
+	assert.equal(back.value.url, url, "a parked digest paints with no fetch");
+	assert.equal(requests.length, 0, "and issues no request");
+	back.unmount();
+	await evictEverything();
 	assert.equal(
-		blobs.live.size,
-		0,
-		"five warm cycles net zero — the pre-fix code stranded this blob at refs=5",
+		blobs.live.has(url),
+		false,
+		"five warm cycles net zero — evictable, where the pre-fix code stranded this blob at refs=5",
 	);
-	assert.equal(blobs.revoked, 1, "the blob is actually revoked");
+	assert.equal(blobs.revokes.get(url), 1, "the blob is revoked exactly once");
 });
 
 test("a handover inside one task re-reads nothing and creates nothing (M1/Q1)", async () => {
@@ -366,8 +427,10 @@ test("a handover inside one task re-reads nothing and creates nothing (M1/Q1)", 
 
 	second.unmount();
 	await tick();
-	assert.equal(blobs.revoked, 1, "and the last holder leaving still revokes");
-	assert.equal(blobs.live.size, 0, "with no blob left behind");
+	assert.equal(blobs.revoked, 0, "the last holder leaving parks (rule 4)");
+	assert.equal(blobs.live.size, 1, "so the blob is kept for the next holder");
+	await evictEverything();
+	assert.equal(blobs.live.has(url), false, "and it is evictable");
 });
 
 test("StrictMode's double-invoked initializer takes no reference (R1)", async () => {
@@ -395,10 +458,17 @@ test("StrictMode's double-invoked initializer takes no reference (R1)", async ()
 
 	holder.unmount();
 	await tick();
-	assert.equal(blobs.live.size, 0, "no blob outlives its last holder");
+	const url = holder.value.url;
+	assert.equal(blobs.live.has(url), true, "parked, not revoked, at zero");
+	await evictEverything();
+	assert.equal(
+		blobs.live.has(url),
+		false,
+		"and evictable: a phantom StrictMode reference would have pinned it",
+	);
 });
 
-test("a fetch landing after its requester left orphans nothing (R2)", async () => {
+test("a fetch landing after its requester left is parked, never stranded (R2)", async () => {
 	reset();
 	// Fast scrolling: twenty distinct screenshots pass through the viewport and
 	// every row unmounts before its bytes arrive.
@@ -410,15 +480,29 @@ test("a fetch landing after its requester left orphans nothing (R2)", async () =
 	while (requests.length) settleLast();
 	await tick();
 
-	assert.equal(
-		blobs.live.size,
-		0,
-		"no unreachable blob — the pre-fix code stranded 20 at refs:0",
+	// Fast scrolling is the motion that brings the row back, so the bytes are
+	// KEPT - parked under the budget - rather than revoked. The pre-fix code
+	// stranded 20 at refs:0 with no holder able to release them; the difference
+	// between stranded and parked is that parked is bounded and evictable.
+	assert.equal(blobs.live.size, 20, "the twenty blobs are parked");
+	const urls = [...blobs.live];
+	assert.ok(parkedByteCount() > 0, "and the budget's books carry them");
+	const back = mountImage(durable(digestFor(3)));
+	assert.ok(
+		back.value.url?.startsWith("blob:"),
+		"a row coming back paints at once",
 	);
-	assert.equal(
-		blobs.revoked,
-		blobs.created,
-		"every blob created for a departed requester is revoked",
+	assert.equal(requests.length, 0, "with no request");
+	back.unmount();
+	const probeUrl = await evictEverything();
+	assert.deepEqual(
+		liveBesides(probeUrl),
+		[],
+		"every parked blob is evictable - nothing is stranded",
+	);
+	assert.ok(
+		urls.every((url) => blobs.revokes.get(url) === 1),
+		"and each is revoked exactly once",
 	);
 });
 
@@ -439,7 +523,13 @@ test("a requester that stays gets its bytes even when others leave (R2)", async 
 	assert.equal(blobs.live.size, 1, "the blob it is showing is alive");
 	c.unmount();
 	await tick();
-	assert.equal(blobs.live.size, 0, "and dies with it");
+	assert.equal(blobs.live.size, 1, "and is parked when it leaves");
+	const probeUrl = await evictEverything();
+	assert.deepEqual(
+		liveBesides(probeUrl),
+		[],
+		"evictable: the two leavers took no reference",
+	);
 });
 
 test("a departed row does not starve one still waiting on the same digest (R1/r2)", async () => {
@@ -448,11 +538,11 @@ test("a departed row does not starve one still waiting on the same digest (R1/r2
 	// `inflight` is keyed by DIGEST, not by fetch attempt, so a mount whose own
 	// fetch already finished and deleted its record must not decrement the NEXT
 	// record for that digest — one it never joined. The trigger is ordinary: a
-	// non-2xx or transport failure resolves `null` without throwing
-	// (`desktop-media.ts` returns `{kind:"error"}`), leaving the row mounted on
+	// 404 resolves `null` without throwing (`desktop-media.ts` returns
+	// `{kind:"error", status: 404}`), leaving the row mounted on
 	// `BrokenAttachment` while a later row retries the same digest.
 	const stale = mountImage(durable(digest));
-	requests.pop().resolve({ kind: "error", message: "transient relay failure" });
+	requests.pop().resolve({ kind: "error", status: 404, message: "gone" });
 	await tick();
 	assert.equal(
 		stale.value.state,
@@ -481,7 +571,13 @@ test("a departed row does not starve one still waiting on the same digest (R1/r2
 	);
 	waiting.unmount();
 	await tick();
-	assert.equal(blobs.live.size, 0, "the last holder leaving still revokes");
+	assert.equal(blobs.live.size, 1, "the last holder leaving parks");
+	const probeUrl = await evictEverything();
+	assert.deepEqual(
+		liveBesides(probeUrl),
+		[],
+		"and the parked blob is evictable",
+	);
 });
 
 test("an inline image never touches the cache or the network", () => {
@@ -498,10 +594,10 @@ test("an inline image never touches the cache or the network", () => {
 	row.unmount();
 });
 
-test("an image that fails to resolve reports `missing` rather than throwing", async () => {
+test("a 404 reports `missing` rather than throwing", async () => {
 	reset();
 	const row = mountImage(durable(digestFor(4)));
-	requests.pop().resolve({ kind: "error", message: "gone" });
+	requests.pop().resolve({ kind: "error", status: 404, message: "gone" });
 	await tick();
 	assert.equal(
 		row.value.state,
@@ -510,6 +606,57 @@ test("an image that fails to resolve reports `missing` rather than throwing", as
 	);
 	assert.equal(blobs.created, 0, "a failure creates no blob");
 	row.unmount();
+});
+
+test("a status-less or 5xx refusal is transient: the box stays reserved and the attempt is repeated", async (t) => {
+	/*
+	 * The operator's report: "first a message that images failed, then an empty
+	 * square, then the image". Main answers 503 `noCredential` before the claim
+	 * lands on app start and on every daemon attach, and 503 `transportFailed`
+	 * while the daemon restarts; the relay throwing is a `null` status. None of
+	 * those is a fact about the bytes, and painting the receipt for them branded
+	 * a picture that the next attempt would show. The row keeps the reserved box
+	 * through the backoff and ends on Retry - never on the receipt.
+	 */
+	reset();
+	mock.timers.enable({ apis: ["setTimeout"] });
+	t.after(() => mock.timers.reset());
+	for (const refusal of [
+		{ kind: "error", message: "relay threw" },
+		{ kind: "error", status: 503, code: "no_credential" },
+		{ kind: "error", status: 502 },
+	]) {
+		const row = mountImage(durable(digestFor(40 + (refusal.status ?? 0))));
+		requests.pop().resolve(refusal);
+		await flush();
+		assert.equal(
+			row.value.state,
+			"resolving",
+			`${JSON.stringify(refusal)}: the box stays reserved`,
+		);
+		assert.equal(
+			row.value.pending,
+			false,
+			"and the wait is the quiet one: no device is named for a local transient",
+		);
+		mock.timers.tick(ATTACHMENT_RETRY_DELAYS_MS[0]);
+		assert.equal(requests.length, 1, "the attempt is repeated on the schedule");
+		settleLast();
+		await flush();
+		assert.equal(row.value.state, "ready", "and the picture lands");
+		row.unmount();
+	}
+	// Exhausting the schedule on a transient ends on Retry, never on the receipt.
+	const stuck = mountImage(durable(digestFor(49)));
+	for (const delay of [...ATTACHMENT_RETRY_DELAYS_MS, null]) {
+		requests.pop().resolve({ kind: "error", status: 503 });
+		await flush();
+		if (delay === null) break;
+		assert.equal(stuck.value.state, "resolving");
+		mock.timers.tick(delay);
+	}
+	assert.equal(stuck.value.state, "retryable", "Retry, not the receipt");
+	stuck.unmount();
 });
 
 test("a child's row fetches through the child-scoped op, with both ids", async () => {
@@ -561,11 +708,11 @@ test("a cold digest is `resolving` before it is `missing`, so a caller can reser
 	row.unmount();
 });
 
-test("a digest whose attempt came back empty is `missing`, and that is the only path to it", async () => {
+test("a digest whose attempt came back 404 is `missing`, and that is the only path to it", async () => {
 	reset();
 	const row = mountImage(durable(digestFor(9)));
 	assert.equal(row.value.state, "resolving", "not missing before the attempt");
-	requests.pop().resolve({ kind: "error", message: "gone" });
+	requests.pop().resolve({ kind: "error", status: 404, message: "gone" });
 	await tick();
 	assert.equal(
 		row.value.state,
@@ -589,18 +736,39 @@ test("the parent's rows keep the parent-scoped op", async () => {
 	row.unmount();
 });
 
-test("a null scope issues no request at all", async () => {
-	// The panel hands a scope only when the `subagent_transcript` capability
-	// negotiated AND the row has both ids; without one, a digest row waits for a
-	// reader that never comes rather than fetching on faith.
+test("a null scope issues no request and keeps the box reserved - it is 'not yet', never 'absent'", async () => {
+	/*
+	 * The transcript derives its scope from the live `frontend`, which is null
+	 * until the stream's first snapshot and through every reconnect gap, while
+	 * the rows are already on screen. Answering `missing` here painted the
+	 * unavailable receipt on every durable picture for that render and swapped
+	 * it for the reserved box a snapshot later - the operator's "first a message
+	 * that images failed". Nothing is known about the bytes without a scope, and
+	 * the only honest paint for "unknown" is the reserved box. (The run panel's
+	 * null-scope case - no capability - lands on the same box, not on a claim.)
+	 */
 	reset();
 	const row = mountImage(durable(digestFor(7)), undefined, null);
 	await tick();
 	assert.equal(requests.length, 0, "no request without a scope");
 	assert.equal(
 		row.value.state,
-		"missing",
-		"and the row renders the unavailable note",
+		"resolving",
+		"the box is reserved, not the receipt",
+	);
+	// The scope arriving resolves the row through the ordinary fetch.
+	row.props = {
+		...row.props,
+		scope: { sessionId: "8ca681d7aa73", childId: null },
+	};
+	row.render();
+	assert.equal(requests.length, 1, "the scope landing issues the request");
+	settleLast();
+	await tick();
+	assert.equal(
+		row.value.state,
+		"ready",
+		"and the picture lands without a receipt in between",
 	);
 	row.unmount();
 });
@@ -682,7 +850,6 @@ test("fetchAttachmentBlob uses the child-scoped op when a child id is given", as
  * so the next mount asks again. Timers are node's mock clock: the backoff is
  * real `setTimeout` in the hook, advanced here by exact milliseconds.
  */
-const flush = () => new Promise((resolve) => setImmediate(resolve));
 const refuse = (status) =>
 	requests.pop().resolve({ kind: "error", status, detail: "refused" });
 

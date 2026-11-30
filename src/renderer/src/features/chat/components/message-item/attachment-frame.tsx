@@ -21,10 +21,15 @@
  *
  * No spinner while loading. A local file decodes in a frame or two and a
  * spinner would flash; the recessed ground already says "something belongs
- * here".
+ * here". A DURABLE picture is different: its bytes come over IPC, main, HTTP
+ * and the daemon, and the operator read the bare well that waited for them as
+ * "an empty black square". `ReservedAttachment` is the answer for that wait:
+ * the same box, at the size the picture will take, pulsing on the media
+ * ground the way every other loading slot in the app does (`Skeleton`).
  */
 
 import { Spinner } from "@shared/components/common/spinner";
+import { Skeleton } from "@shared/components/ui/skeleton";
 import { isolateLtr, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -128,6 +133,99 @@ export const AttachmentFrame = ({
 	>
 		{children}
 	</div>
+);
+
+/**
+ * The pixel box a `full`-size picture will occupy once it decodes.
+ *
+ * The transcript's ceiling is 240px (`PICTURE_CLASS.full` in
+ * `image-attachment.tsx`), so a picture whose dimensions are known reserves
+ * exactly its drawn size: the ceiling height, or its own when shorter, and the
+ * width its aspect gives. One whose dimensions are NOT known (a tool's
+ * screenshot carries only a digest and a mime type) reserves the ceiling at
+ * 16:10 - the aspect of the displays screenshots come from, and the shape the
+ * row ends up with for every landscape capture: a 1024x631 capture draws
+ * 389x240, a 640x400 draws 384x240. The point of the guess is the HEIGHT: a
+ * placeholder that already stands 240px tall means the picture landing moves
+ * nothing below it, and a wrong width moves only the row's own right edge.
+ * Before this the `full` placeholder was the frame's 64px floor stretched to
+ * the column, so every picture landing pushed the transcript 176px.
+ */
+export type ReservedBox = { width: number; height: number };
+
+const FULL_CEILING_PX = 240;
+export const DEFAULT_FULL_RESERVED_BOX: ReservedBox = {
+	width: 384,
+	height: FULL_CEILING_PX,
+};
+
+export function reservedBoxFor(
+	width: number | null | undefined,
+	height: number | null | undefined,
+): ReservedBox {
+	if (!width || !height || width <= 0 || height <= 0)
+		return DEFAULT_FULL_RESERVED_BOX;
+	const drawnHeight = Math.min(FULL_CEILING_PX, height);
+	return {
+		width: Math.round((width * drawnHeight) / height),
+		height: drawnHeight,
+	};
+}
+
+/**
+ * The quiet loading fill, pulsing on the media ground. Shared by the reserved
+ * box (before the bytes arrive) and by `ImageAttachment` (while a painted
+ * `<img>` decodes), so the two stages are one placeholder to the eye.
+ */
+export const AttachmentPlaceholderFill = () => (
+	<Skeleton
+		aria-hidden="true"
+		className="absolute inset-0 rounded-none bg-media-surface"
+	/>
+);
+
+export type ReservedAttachmentProps = {
+	/** `thumbnail` reserves the strip's fixed slot; `full` reserves `box`. */
+	size: "full" | "thumbnail";
+	/** The `full` box. Ignored for a thumbnail, whose slot is fixed. */
+	box?: ReservedBox;
+	className?: string;
+} & Omit<ComponentPropsWithoutRef<"div">, "children" | "className" | "style">;
+
+/**
+ * A reserved box for a picture whose bytes are on their way.
+ *
+ * The thumbnail reserves its EXACT slot, because the tile's box is fixed by
+ * construction (115x76 inside a 1px border: 117x78) and that is what makes the
+ * first paint free - and the three places that spell that number (`PICTURE_CLASS`,
+ * this, the compact receipt) must move together. The `full` size reserves the
+ * box the picture will draw into (`reservedBoxFor`), clamped to the column.
+ *
+ * It carries `data-attachment-reserved` for the rigs, the way `data-fold-media`
+ * is carried: the box has no picture and no text, so a test can only tell it
+ * from the receipt by a marker that states which STATE it is.
+ */
+export const ReservedAttachment = ({
+	size,
+	box = DEFAULT_FULL_RESERVED_BOX,
+	className,
+	...rest
+}: ReservedAttachmentProps) => (
+	<AttachmentFrame
+		boundary={size === "thumbnail" ? "control" : "hairline"}
+		className={cn(
+			"relative",
+			size === "thumbnail" ? "h-[78px] w-[117px]" : "max-w-full",
+			className,
+		)}
+		style={
+			size === "full" ? { width: box.width, height: box.height } : undefined
+		}
+		data-attachment-reserved=""
+		{...rest}
+	>
+		<AttachmentPlaceholderFill />
+	</AttachmentFrame>
 );
 
 export type BrokenAttachmentProps = {

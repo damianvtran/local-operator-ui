@@ -1098,12 +1098,20 @@ test("Copy image on a PNG is the byte-exact pass-through, with no canvas in the 
 test("a canonical picture with no bytes is a failure row, not an untappable picture", async () => {
 	await mount(async (api) => {
 		/*
-		 * A digest whose bytes the store does not hold. `useAttachmentUrl` answers
-		 * `null` for it (the relay's `{kind:"error"}` half is
-		 * `attachment-url.test.mjs`'s), and this is what the view does with that
-		 * answer — the precondition the overlay's own failure state rests on: with
-		 * no bytes there is no button, so there is nothing to expand.
+		 * A digest whose bytes the store does not hold. The relay answers 404 -
+		 * the store's own "no such digest", and the ONLY answer that may paint the
+		 * receipt: a status-less or 5xx refusal is a transient now and keeps the
+		 * reserved box (`use-attachment-url.ts`, `isDefinitiveRefusal`), so this
+		 * test names the status rather than relying on the rig's dead port. What
+		 * the view does with `missing` is the precondition the overlay's own
+		 * failure state rests on: with no bytes there is no button, so there is
+		 * nothing to expand.
 		 */
+		api.window.api = {
+			desktop: {
+				media: async () => ({ status: 404, kind: "error", detail: "gone" }),
+			},
+		};
 		await api.render(
 			React.createElement(CanonicalImage, {
 				image: {

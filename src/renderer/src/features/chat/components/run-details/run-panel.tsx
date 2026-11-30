@@ -959,8 +959,10 @@ export const RunPanel = ({
 					 * `subagents.transcript`, its images come from that route family's
 					 * attachment twin, and a backend that advertises one and not the other
 					 * does not exist. `childrenOpenable` is false without the capability, and
-					 * a null scope leaves a digest row on the honest unavailable note rather
-					 * than issuing a request on faith.
+					 * a null scope issues no request at all: the digest row keeps its
+					 * reserved box (the resolver reads a null scope as "not resolvable
+					 * yet", never as "absent" - `use-attachment-url.ts`), which is what a
+					 * reader without the route can honestly be shown.
 					 */
 					attachmentScope={
 						childrenOpenable && sessionId && row.childSessionId

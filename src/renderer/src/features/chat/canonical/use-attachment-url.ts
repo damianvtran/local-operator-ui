@@ -21,20 +21,25 @@
  *
  * Three properties this hook owes its caller:
  *
- * - **Blob URLs are revoked.** The transcript window is 60 rows and rows
- *   unmount as the reader scrolls, so an unrevoked blob per mount is a leak
- *   proportional to scrolling.
- * - **Digests are cached module-wide.** A digest is content-addressed and
- *   immutable, and the same screenshot recurs across rows and across sessions,
- *   so refetching per mount is pure waste. The cache holds the URL, and the
- *   revoke above is therefore reference-counted rather than unconditional —
- *   revoking a cached URL on the first unmount would break every other row
- *   holding it.
- * - **Failure returns `null`, never throws.** A missing attachment is an
- *   ordinary outcome (`session/attachments.py:149-153`: an interrupted write, a
- *   store the user pruned), and the view answers it with `BrokenAttachment`,
- *   which is the design-approved analogue of the TUI's own
- *   `▨ image unavailable` receipt.
+ * - **Blob URLs are bounded.** The transcript window is 60 rows and rows
+ *   unmount as the reader scrolls, so an unrevoked blob per mount would be a
+ *   leak proportional to scrolling. The cache is reference-counted, and a
+ *   digest whose last holder leaves is PARKED inside a byte budget rather
+ *   than revoked (blob-url-cache rule 4), so memory is bounded by the budget
+ *   and not by how far the reader scrolled.
+ * - **Digests are cached module-wide, across mounts.** A digest is
+ *   content-addressed and immutable, and the same screenshot recurs across
+ *   rows and across sessions, so refetching per mount is pure waste - and
+ *   before parking, every scroll-back and every conversation switch paid the
+ *   whole IPC -> main -> HTTP -> daemon round trip again for bytes this
+ *   renderer had held a moment earlier.
+ * - **Only a definitive refusal is `missing`; nothing throws.** A missing
+ *   attachment is an ordinary outcome (`session/attachments.py`: an interrupted
+ *   write, a store the user pruned), and the view answers a 404 with
+ *   `BrokenAttachment`, the design-approved analogue of the TUI's own
+ *   `▨ image unavailable` receipt. A transient refusal - no credential yet, a
+ *   daemon mid-restart, a relay error - is NOT that outcome and never paints
+ *   the receipt (`isDefinitiveRefusal`).
  */
 
 import { desktopMedia } from "@shared/api/local-operator/desktop-api";
@@ -45,7 +50,6 @@ import {
 	publish,
 	release,
 	retain,
-	revokeBlobUrl,
 } from "@shared/lib/blob-url-cache";
 import { useEffect, useState } from "react";
 import type { TranscriptImage } from "./transcript-reducer";
@@ -91,20 +95,44 @@ const inflight = new Map<
  * a peer-held digest whose owner is unreachable, or whose transfer is still
  * running, answers 504 and is worth asking again; a 404/409 is a permanent
  * answer from the store or the owner. `null` is a transport failure with no
- * status, which keeps today's `missing` meaning.
+ * status - the relay threw - which is transient by nature.
  */
 type FetchOutcome = { url: string } | { url: null; status: number | null };
 
 /**
- * The retry schedule for a 504, in milliseconds between attempts: five
- * attempts in all (the first plus four waits), then a click-to-retry state.
- * 2 + 4 + 8 + 16 = 30 s covers a transfer the backend left running after its
- * own 20 s wait (`REMOTE_FETCH_WAIT_S`) without polling an owner that is gone.
+ * The retry schedule for a transient refusal, in milliseconds between
+ * attempts: five attempts in all (the first plus four waits), then a
+ * click-to-retry state. 2 + 4 + 8 + 16 = 30 s covers a transfer the backend
+ * left running after its own 20 s wait (`REMOTE_FETCH_WAIT_S`) without polling
+ * an owner that is gone, and it comfortably covers the local transients below
+ * (a daemon restart measured at a few seconds; the credential arrives with the
+ * first claim, well under the first 2 s wait).
  */
 export const ATTACHMENT_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000] as const;
 
-/** The status the backend uses for "ask again" and nothing else. */
-const RETRYABLE_STATUS = 504;
+/** The status a peer-held digest's SLOW owner answers with (and nothing else). */
+const OWNER_SLOW_STATUS = 504;
+
+/**
+ * Whether a refusal means the bytes are ABSENT, as opposed to not here YET.
+ *
+ * THE INVARIANT: only a definitive answer from the store may paint the
+ * unavailable receipt. 404 is the store saying "no such digest" (a pruned
+ * store, an interrupted write) and 409 is a peer owner refusing; both are
+ * facts about the bytes. Everything else is a fact about the MOMENT: 503 is
+ * main refusing to send because it holds no credential yet (`desktop-media.ts`
+ * answers `noCredential` before the claim lands on app start and on every
+ * daemon attach) or because the socket failed (`transportFailed`, a daemon
+ * mid-restart); 502 is a relay or proxy failure; a `null` status is the relay
+ * throwing. Painting "could not be displayed" for those was the operator's
+ * report - "first a message that images failed, then an empty square, then
+ * the image" - because the row branded itself on a refusal the next attempt
+ * would not repeat. A transient refusal keeps the box reserved and asks again
+ * on the schedule above; when the schedule runs out the row offers Retry
+ * rather than claiming the bytes are gone.
+ */
+const isDefinitiveRefusal = (status: number | null): boolean =>
+	status === 404 || status === 409;
 
 /*
  * `peek`, `retain` and `release` come from `shared/lib/blob-url-cache`, keyed by
@@ -118,13 +146,15 @@ const RETRYABLE_STATUS = 504;
 /**
  * Fetch one digest's bytes, collapsing N concurrent mounts onto one request.
  *
- * `abandonFetch` is the other half and must be called by every caller that
- * stops caring, because a blob created for nobody is unreachable garbage: the
- * cache entry would sit at `refs: 0` with no holder left to drive it to zero,
- * and `release` is a documented no-op on a digest that was absent when the
- * unmount ran. Fast scrolling through a screenshot-heavy transcript is exactly
- * the motion that produces that race, so the resolver counts its waiters and
- * discards a result nobody is left to hold.
+ * `abandonFetch` is the other half and is called by every caller that stops
+ * caring, so the outcome is handed only to a holder that is still there (a
+ * departed row's `then` never runs anyway; the count is what keeps a stranger
+ * retrying the same digest from being handed a result it did not ask for).
+ * The bytes themselves are no longer discarded when the last waiter leaves:
+ * they are published PARKED (blob-url-cache rule 4), bounded by that cache's
+ * budget, because fast scrolling through a screenshot-heavy transcript - the
+ * motion that produces this race - is exactly the motion that brings the row
+ * back a moment later.
  */
 function fetchAttachment(
 	scope: AttachmentScope,
@@ -161,15 +191,22 @@ function fetchAttachment(
 			if (result.kind !== "bytes")
 				return { url: null, status: result.status ?? null };
 			const url = createBlobUrl(result.data as BlobPart, result.mimeType);
-			if (record.holders <= 0) {
-				// Everyone who asked for this is gone. Publishing it would strand an
-				// entry no unmount can ever release, so it is revoked here instead
-				// (the cache's own revoke, so the bytes it keeps for `Copy image`
-				// go with the URL).
-				revokeBlobUrl(url);
-				return { url: null, status: null };
-			}
-			publish(digest, url);
+			/*
+			 * PARKED, not merely published (blob-url-cache rule 4): a digest is
+			 * content-addressed and immutable, so once its bytes are here they stay
+			 * paintable - within the cache's byte budget - after the last row showing
+			 * them unmounts. That is what makes scrolling back, re-opening the
+			 * conversation and the fold strip's cold path paint on their first frame
+			 * instead of paying IPC -> main -> HTTP -> daemon again for bytes this
+			 * renderer held a moment ago. It also answers the "everyone who asked
+			 * has gone" case that used to revoke the URL here: fast scrolling is
+			 * exactly the motion that brings the row BACK, and a parked entry is
+			 * bounded by the budget rather than stranded, so the bytes are kept for
+			 * it. `holders` still matters for the reader of the outcome: a result
+			 * nobody is waiting on is not handed to anyone.
+			 */
+			publish(digest, url, { retention: "park" });
+			if (record.holders <= 0) return { url: null, status: null };
 			return { url };
 		} catch {
 			// Never throw: the caller's contract is that an unresolvable image is
@@ -237,7 +274,7 @@ export async function fetchAttachmentBlob(
 		// interrupted write); anything else is the relay failing, which a retry can
 		// clear. The two want different sentences, so the type says which it was.
 		if (result.status === 404) throw new AttachmentGoneError();
-		if (result.status === RETRYABLE_STATUS)
+		if (result.status === OWNER_SLOW_STATUS)
 			throw new AttachmentOwnerUnreachableError();
 		throw new Error("These bytes are not available right now");
 	}
@@ -411,9 +448,9 @@ export function useAttachmentSource(
 				joined = false;
 				if (!live) return;
 				if (outcome.url === null) {
-					if (outcome.status !== RETRYABLE_STATUS) {
-						// The bytes are absent rather than late - a 404/409 or a transport
-						// failure - and this is the only path allowed to say so.
+					if (isDefinitiveRefusal(outcome.status)) {
+						// The bytes are absent rather than late - a 404/409 - and this is
+						// the only path allowed to say so (see `isDefinitiveRefusal`).
 						setFailed("missing");
 						setWaitingFor(null);
 						return;
@@ -423,7 +460,11 @@ export function useAttachmentSource(
 						setFailed("retryable");
 						return;
 					}
-					setWaitingFor(digest);
+					// The LABELLED wait ("<device> did not answer") is a fact about a
+					// peer owner and is only claimed for the status that owner answers
+					// with; a local transient keeps the quiet reserved box, because
+					// naming a device that is this machine would be wrong.
+					if (outcome.status === OWNER_SLOW_STATUS) setWaitingFor(digest);
 					wait = setTimeout(() => {
 						wait = undefined;
 						if (live) attempt(index + 1);
@@ -454,13 +495,23 @@ export function useAttachmentSource(
 	const url = inline ?? resolved;
 	if (url) return { state: "ready", url };
 	/*
-	 * No URL. An attachment with a digest and a scope to fetch it within is
-	 * RESOLVING until an attempt comes back empty; anything else - no digest at
-	 * all, or no scope to ask - can never produce one, and says so on the first
-	 * render.
+	 * No URL. An attachment with a digest is RESOLVING until an attempt comes
+	 * back with a definitive refusal; a ref with no digest and no inline bytes
+	 * can never produce one, and says so on the first render.
+	 *
+	 * A NULL SCOPE IS "NOT YET", NOT "ABSENT". The transcript derives its scope
+	 * from the live `frontend`, which is null until the stream's first snapshot
+	 * lands and null again through every reconnect gap - while the rows (seeded
+	 * from the paint cache, or kept across the gap) are already on screen. This
+	 * hook used to answer `missing` for that render, so every durable picture
+	 * opened its life as the unavailable receipt and re-painted as the reserved
+	 * box one snapshot later (the operator's "first a message that images
+	 * failed"). Nothing about the bytes is known without a scope, and the only
+	 * honest paint for "unknown" is the reserved box. A caller that KNOWS a
+	 * digest cannot be served (no capability) has no scope to hand over, and the
+	 * box is still the right answer there: the reader is told nothing false.
 	 */
-	if (!ref.attachment || !scopeSessionId || failed === "missing")
-		return { state: "missing" };
+	if (!ref.attachment || failed === "missing") return { state: "missing" };
 	if (failed === "retryable")
 		return {
 			state: "retryable",
