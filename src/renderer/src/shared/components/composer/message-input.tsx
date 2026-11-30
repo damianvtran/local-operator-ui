@@ -185,6 +185,7 @@ import {
 	type Reply,
 	flushComposerDraftPersist,
 	useConversationInputStore,
+	withAttachmentIntake,
 } from "@shared/store/conversation-input-store";
 import { intentOverride } from "@shared/store/settings-intents";
 import type { AskDrawerCloseOptions } from "@shared/store/ui-preferences-store";
@@ -1755,22 +1756,23 @@ export const steerHintKey = (
 };
 
 /**
- * A `File`'s bytes as a data URL, or `null` when the read cannot produce one.
- *
- * The paste path spells this read out on `FileReader` inline because it fires and
- * forgets. A drop needs to know when the bytes are ready - several files land in
- * one gesture and the attachments are added in the drag's own order - so this is
- * the same read with a promise around it, in one place rather than twice.
+ * Paste and pathless drop hold their origin until this read and the chip write
+ * finish. Abort, error and failure to start must also settle the read: none
+ * produced a chip, so none should leave a blank draft marked as busy.
  */
 const readFileAsDataUrl = (file: File): Promise<string | null> =>
 	new Promise((resolve) => {
-		const reader = new FileReader();
-		reader.onload = (event) =>
-			resolve(
-				typeof event.target?.result === "string" ? event.target.result : null,
-			);
-		reader.onerror = () => resolve(null);
-		reader.readAsDataURL(file);
+		try {
+			const reader = new FileReader();
+			reader.onload = (event) =>
+				resolve(
+					typeof event.target?.result === "string" ? event.target.result : null,
+				);
+			reader.onabort = reader.onerror = () => resolve(null);
+			reader.readAsDataURL(file);
+		} catch {
+			resolve(null);
+		}
 	});
 
 /**
@@ -8393,22 +8395,23 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		};
 
 		const handleAttachFile = async () => {
-			const result = await window.electron.ipcRenderer.invoke(
-				"show-open-dialog",
-				{
-					properties: ["openFile", "multiSelections"],
-				},
-			);
-
-			if (!result.canceled && result.filePaths.length > 0) {
-				if (conversationId) {
+			const origin = conversationId;
+			if (!origin) return;
+			// A native dialog can reply after the renderer has switched chats. Both
+			// the reservation and any chosen paths belong to the click's origin.
+			try {
+				await withAttachmentIntake(origin, async () => {
+					const result = await window.electron.ipcRenderer.invoke(
+						"show-open-dialog",
+						{ properties: ["openFile", "multiSelections"] },
+					);
+					if (result.canceled) return;
 					for (const path of result.filePaths) {
-						addAttachment(conversationId, {
-							id: uuidv4(),
-							path: normalizePath(path),
-						});
+						addAttachment(origin, { id: uuidv4(), path: normalizePath(path) });
 					}
-				}
+				});
+			} catch (error) {
+				console.error("Failed to attach files from the native picker:", error);
 			}
 		};
 
@@ -8482,27 +8485,14 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				event.preventDefault();
 			else if (pasted) pastedRun.current = pastedCredentialRun(pasted);
 			const items = event.clipboardData?.items;
-			if (items) {
-				for (let i = 0; i < items.length; i++) {
-					if (
-						items[i].type.indexOf("image") !== -1 ||
-						items[i].kind === "file"
-					) {
-						const file = items[i].getAsFile();
-						if (file) {
-							const reader = new FileReader();
-							reader.onload = (e) => {
-								if (e.target?.result && conversationId) {
-									addAttachment(conversationId, {
-										id: uuidv4(),
-										path: e.target.result as string,
-									});
-								}
-							};
-							reader.readAsDataURL(file);
-						}
-					}
-				}
+			const origin = conversationId;
+			if (!items || !origin) return;
+			for (let i = 0; i < items.length; i++) {
+				if (items[i].type.indexOf("image") === -1 && items[i].kind !== "file")
+					continue;
+				const file = items[i].getAsFile();
+				if (!file) continue;
+				void withAttachmentIntake(origin, () => addFileBytes(origin, file));
 			}
 		};
 
@@ -8571,8 +8561,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 */
 			event.preventDefault();
 			event.stopPropagation();
-			if (!conversationId) return;
-			void addDroppedFiles(conversationId, Array.from(files));
+			const origin = conversationId;
+			if (!origin) return;
+			const dropped = Array.from(files);
+			// One reservation covers the ordered gesture, including the gaps between reads.
+			void withAttachmentIntake(origin, () => addDroppedFiles(origin, dropped));
+		};
+
+		const addFileBytes = async (target: string, file: File) => {
+			const dataUrl = await readFileAsDataUrl(file);
+			if (dataUrl) addAttachment(target, { id: uuidv4(), path: dataUrl });
 		};
 
 		/*
@@ -8613,8 +8611,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					addAttachment(target, { id: uuidv4(), path: normalizePath(path) });
 					continue;
 				}
-				const dataUrl = await readFileAsDataUrl(file);
-				if (dataUrl) addAttachment(target, { id: uuidv4(), path: dataUrl });
+				await addFileBytes(target, file);
 			}
 		};
 		const [fileDragActive, setFileDragActive] = useState(false);

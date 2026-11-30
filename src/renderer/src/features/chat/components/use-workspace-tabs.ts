@@ -2,6 +2,7 @@ import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import {
 	composerHasUnsentPayload,
+	hasPendingAttachmentIntake,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
@@ -9,6 +10,7 @@ import { getCurrentPath } from "@shared/utils/path-utils";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { NavigateFunction } from "react-router-dom";
+import { dictatedSends } from "../dictated-send";
 import { openConversation } from "../open-conversation";
 import {
 	type WorkspaceTab,
@@ -53,6 +55,9 @@ function emptyDepartedDraftId(state: CanonicalState, id: string | null) {
 		!useConversationInputStore.persist.hasHydrated()
 	)
 		return;
+	// Transcription and attachment intake can both land back in this draft
+	// after navigation, before any text or chip exists to protect the tab.
+	if (dictatedSends.has(id) || hasPendingAttachmentIntake(id)) return;
 	const { inputByConversation } = useConversationInputStore.getState();
 	// The pending console has a shared owner across all drafts, so a fresh
 	// New chat can still reach its shells after this particular tab leaves.

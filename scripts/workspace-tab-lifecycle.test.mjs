@@ -27,6 +27,7 @@ const bundle = await build({
 		contents: `
 			export {useWorkspaceTabs} from './src/renderer/src/features/chat/components/use-workspace-tabs';
 			export {openConversation} from './src/renderer/src/features/chat/open-conversation';
+			export {dictatedSends, resetDictatedSendsForTests} from './src/renderer/src/features/chat/dictated-send';
 			export {useCanonicalSessionsStore} from './src/renderer/src/shared/store/canonical-sessions-store';
 			export {useConversationInputStore} from './src/renderer/src/shared/store/conversation-input-store';
 			export {useUiPreferencesStore} from './src/renderer/src/shared/store/ui-preferences-store';
@@ -54,6 +55,8 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 const {
 	useWorkspaceTabs,
 	openConversation,
+	dictatedSends,
+	resetDictatedSendsForTests,
 	useCanonicalSessionsStore: canonical,
 	useConversationInputStore: composer,
 	useUiPreferencesStore: preferences,
@@ -266,6 +269,44 @@ test("departed draft tabs retain same-gesture composer writes, chips, and send r
 		assert.equal(canonical.getState().activeDraftKey, id);
 		assert.equal(dom.window.location.hash, "#/chat");
 	}
+});
+
+test("a transcribing draft tab stays reachable for away delivery to its origin", async (t) => {
+	await mount(t);
+	t.after(resetDictatedSendsForTests);
+	await act(pageStartDraft);
+	const origin = canonical.getState().activeDraftKey;
+	const intent = dictatedSends.begin(origin, {
+		draftAtPress: "",
+		owner: "fixture-composer",
+	});
+	assert.ok(intent);
+	dictatedSends.markTranscribing(intent);
+	assert.equal(dictatedSends.intentForOrigin(origin)?.stage, "transcribing");
+	assert.equal(composer.getState().getCurrentInput(origin), "");
+	await act(() => current.select(find(B)));
+	assert.equal(dom.window.location.hash, `#/chat/${B}`);
+	const retainedDuringTranscription = ids();
+
+	// Refused away delivery keeps the exact transcript instead of posting it.
+	const transcript = "keep these dictated words in their own draft";
+	let attempted;
+	dictatedSends.register(origin, async (text, options) => {
+		attempted = { text, ...options };
+		return "unavailable";
+	});
+	await act(() => dictatedSends.deliverAway(intent, transcript, "dictated"));
+	assert.deepEqual(attempted, {
+		text: transcript,
+		originId: origin,
+		inputMode: "dictated",
+	});
+	assert.equal(dictatedSends.has(origin), false);
+	assert.equal(composer.getState().getCurrentInput(origin), transcript);
+	assert.equal(composer.getState().getCurrentInput(B), "");
+	assert.deepEqual(retainedDuringTranscription, [A, B, origin]);
+	await act(() => current.select(find(origin)));
+	assert.equal(canonical.getState().activeDraftKey, origin);
 });
 
 test("a composer that has not finished hydrating is not proof of an empty draft", async (t) => {

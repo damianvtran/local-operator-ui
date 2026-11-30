@@ -169,6 +169,9 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input.tsx";
+			export { useWorkspaceTabs } from "./src/renderer/src/features/chat/components/use-workspace-tabs";
+			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
@@ -206,6 +209,9 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	useConversationInputStore,
+	useWorkspaceTabs,
+	useCanonicalSessionsStore: canonical,
+	useUiPreferencesStore: preferences,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -219,7 +225,8 @@ const client = new QueryClient({
 let root = null;
 let mountSeq = 0;
 
-after(() => {
+after(async () => {
+	await act(() => root?.unmount());
 	for (const id of liveTimers) {
 		clearTimeout(id);
 		clearInterval(id);
@@ -287,6 +294,7 @@ const pasteFile = async (file) => {
 	const event = new window.Event("paste", { bubbles: true, cancelable: true });
 	Object.defineProperty(event, "clipboardData", {
 		value: {
+			getData: () => "",
 			items: [{ kind: "file", type: file.type, getAsFile: () => file }],
 		},
 	});
@@ -302,22 +310,45 @@ const pasteFile = async (file) => {
 const rigFile = (name, type = "image/png") =>
 	new window.File([new Uint8Array([1, 2, 3, 4])], name, { type });
 
+const destination = "000000aaaaaa";
+const navigate = (path) => window.history.replaceState({}, "", `#${path}`);
+let workspace;
+function WorkspaceComposer(props) {
+	workspace = useWorkspaceTabs(navigate, () => {}, false);
+	const id = canonical(
+		(state) => state.activeDraftKey ?? state.activeSessionId,
+	);
+	return React.createElement(MessageInput, { ...props, conversationId: id });
+}
+
 async function mount({
 	unavailable = false,
 	conversationId = `drop-${++mountSeq}`,
+	withWorkspace = false,
 } = {}) {
 	window.localStorage.clear();
 	useConversationInputStore.setState({ inputByConversation: {} });
 	await act(async () => {
 		root?.unmount();
 	});
+	if (withWorkspace) {
+		canonical.setState({ sessions: [], drafts: {}, forgotten: {} });
+		canonical.getState().setActiveSession(destination);
+		preferences.setState({
+			workspaceTabs: [{ id: destination, pinned: false }],
+			workspaceAutoClose: false,
+		});
+		canonical.getState().stageDraft(undefined, true);
+		conversationId = canonical.getState().activeDraftKey;
+		navigate("/chat");
+	}
 	root = createRoot(window.document.getElementById("root"));
 	await act(async () => {
 		root.render(
 			React.createElement(
 				QueryClientProvider,
 				{ client },
-				React.createElement(MessageInput, {
+				React.createElement(withWorkspace ? WorkspaceComposer : MessageInput, {
 					isLoading: false,
 					messages: [{ id: "m", role: "system", timestamp: new Date(0) }],
 					conversationId,
@@ -405,6 +436,125 @@ test("a file with no path on disk still lands, by the paste route", async () => 
 		"a File the OS did not back has no path, so its bytes are all the renderer will ever have",
 	);
 });
+
+const tab = (id) => workspace.tabs.find(({ target }) => target.id === id);
+const switchAway = () => act(() => workspace.select(tab(destination)));
+const openOrigin = (id) => act(() => workspace.select(tab(id)));
+
+// Replace only FileReader's timing. Dispatch the same events the mounted
+// composer already uses; neither the test nor a lookalike handler writes chips.
+function deferredReaders(t) {
+	const readers = [];
+	t.mock.method(window.FileReader.prototype, "readAsDataURL", function (file) {
+		if (file.name === "throws.png") throw new Error("reader failed to start");
+		readers.push({ reader: this, file });
+	});
+	return readers;
+}
+
+for (const [gesture, start] of [
+	["image paste", (file) => pasteFile(file)],
+	["pathless drop", (file) => drop({ files: [file] })],
+]) {
+	test(`a pending ${gesture} stays reachable and writes only the origin draft`, async (t) => {
+		const origin = await mount({ withWorkspace: true });
+		setPathBridge(() => "");
+		const reads = deferredReaders(t);
+		const file = rigFile("pending.png");
+		await start(file);
+		assert.equal(reads.length, 1);
+		assert.equal(reads[0].file, file);
+		assert.deepEqual(staged(origin), []);
+		await switchAway();
+		assert.equal(window.location.hash, `#/chat/${destination}`);
+		const retained = Boolean(tab(origin));
+		const result = "data:image/png;base64,AQIDBA==";
+		await act(() => reads[0].reader.onload({ target: { result } }));
+		assert.deepEqual(
+			staged(origin).map(({ path }) => path),
+			[result],
+		);
+		assert.deepEqual(staged(destination), []);
+		assert.ok(
+			retained,
+			"origin tab must survive the switch before any chip exists",
+		);
+		await openOrigin(origin);
+		assert.equal(canonical.getState().activeDraftKey, origin);
+	});
+}
+
+test("settling one of two file reads keeps the other protected; failed reads leave no hold", async (t) => {
+	const origin = await mount({ withWorkspace: true });
+	setPathBridge(() => "");
+	const reads = deferredReaders(t);
+	await pasteFile(rigFile("aborted.png"));
+	await drop({ files: [rigFile("failed.png")] });
+	await act(() => reads[0].reader.onabort());
+	await switchAway();
+	assert.ok(tab(origin), "the second read is still pending");
+	await openOrigin(origin);
+	await act(() => reads[1].reader.onerror());
+	await pasteFile(rigFile("throws.png"));
+	assert.deepEqual(staged(origin), []);
+	await switchAway();
+	assert.equal(
+		tab(origin),
+		undefined,
+		"abort, error and a synchronous throw all release",
+	);
+});
+
+for (const outcome of ["selected", "cancelled", "rejected"]) {
+	test(`a native picker keeps its origin while pending and releases when ${outcome}`, async (t) => {
+		const origin = await mount({ withWorkspace: true });
+		const picker = Promise.withResolvers();
+		const originalInvoke = window.electron.ipcRenderer.invoke;
+		const invoke = t.mock.method(
+			window.electron.ipcRenderer,
+			"invoke",
+			(channel, ...args) =>
+				channel === "show-open-dialog"
+					? picker.promise
+					: originalInvoke(channel, ...args),
+		);
+		await act(() => {
+			window.document
+				.querySelector('[data-tour-tag="chat-input-attach-file-button"]')
+				.click();
+		});
+		assert.deepEqual(
+			invoke.mock.calls
+				.filter(({ arguments: [channel] }) => channel === "show-open-dialog")
+				.map(({ arguments: args }) => args),
+			[["show-open-dialog", { properties: ["openFile", "multiSelections"] }]],
+		);
+		assert.deepEqual(staged(origin), []);
+		await switchAway();
+		assert.ok(
+			tab(origin),
+			"the picker can settle after the renderer switches origin",
+		);
+		const path = "/synthetic/photo.png";
+		await act(() => {
+			if (outcome === "rejected")
+				picker.reject(new Error("fixture dialog failure"));
+			else
+				picker.resolve({
+					canceled: outcome !== "selected",
+					filePaths: outcome === "selected" ? [path] : [],
+				});
+		});
+		assert.deepEqual(
+			staged(origin).map((attachment) => attachment.path),
+			outcome === "selected" ? [path] : [],
+		);
+		assert.deepEqual(staged(destination), []);
+		await openOrigin(origin);
+		await switchAway();
+		assert.equal(Boolean(tab(origin)), outcome === "selected");
+	});
+}
 
 test("a refusing box takes no drop, exactly as it takes no paste", async () => {
 	const conversationId = await mount({ unavailable: true });
