@@ -8826,6 +8826,17 @@ export type MessageParams = {
 	"ui.code_review.lane.state.remediation_posted": undefined;
 	"ui.code_review.lane.state.terminal": undefined;
 	"ui.code_review.lane.state.unstated": undefined;
+	"ui.code_review.pill.aria_fallback": { identity: string };
+	"ui.code_review.pill.aria_with_state": {
+		identity: string;
+		title: string;
+		state: string;
+	};
+	"ui.code_review.pill.aria_with_title": { identity: string; title: string };
+	"ui.code_review.pill.author": undefined;
+	"ui.code_review.pill.branch": undefined;
+	"ui.code_review.pill.checks": undefined;
+	"ui.code_review.pill.open_on_host": { host: string };
 	"ui.code_review.refresh.try_again": undefined;
 	"ui.code_review.relation.inherited": undefined;
 	"ui.code_review.relation.subagent": undefined;

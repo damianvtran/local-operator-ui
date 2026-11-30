@@ -7058,8 +7058,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "95ed1c71e9cdc5b5394ea0458582d102540129074de34e193b8a260d1ff475f9",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "0c1402aa1c4999b5e07c5443a1fe00f0f095d965b60b005f2fe862d1f15e5016",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "deepseek/deepseek-flash",
@@ -7067,19 +7067,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.1-pro",
-					"date": "2026-10-24",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "32818c8f857f",
+					"instance": "audit-es-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/32818c8f857f.json",
-					"receipt_sha256": "dd9f3d21d37499ef78506d9998f3f37c71faa888b55c3402c8c078710ab0c3f9"
+					"receipt": "i18n/receipts/audit-es-pr-mr-pills-r1.json",
+					"receipt_sha256": "22cc5bd6b71c3484792c0d0a1926102c603d6ed53dd02a27398d7ac8111a5075"
 				}
 			],
 			"status": "audited",
@@ -7103,6 +7103,28 @@
 							"receipt": "i18n/receipts/ea3629c2a645.json",
 							"receipt_sha256": "1adcf5201c953c8581cc9ebb888ae927bb4547d324f2ae550e1b8ca27f25874d",
 							"scope": "Deterministic semantic sample 17/75; exhaustive mechanical checks; exact keys in receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "95ed1c71e9cdc5b5394ea0458582d102540129074de34e193b8a260d1ff475f9",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.1-pro",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "32818c8f857f",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/32818c8f857f.json",
+							"receipt_sha256": "dd9f3d21d37499ef78506d9998f3f37c71faa888b55c3402c8c078710ab0c3f9"
 						}
 					],
 					"status": "audited"
@@ -21841,8 +21863,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "7f27f1d909eb316174bfeb411c175cf25a2cf02a8891881c3e8a7da9161af650",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "1fc7b8074005bae697db43adcfb8eaa20687dedb3edd62084399dea066e3ac58",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "deepseek/deepseek-flash",
@@ -21850,19 +21872,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-24",
-					"result": "clean",
-					"instance": "d94011de0dc0",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "audit-fr-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/d94011de0dc0-surfaces.json",
-					"receipt_sha256": "cdab18d3bc3b8c91215c07a178c64af0c5a1b44bf181c0b6d31e4bad14be3e8f"
+					"receipt": "i18n/receipts/audit-fr-pr-mr-pills-r1.json",
+					"receipt_sha256": "29302c7fda56183a487b8635e9a8f1113280592bbb6a424c999d916dc6946696"
 				}
 			],
 			"status": "audited",
@@ -21887,6 +21909,28 @@
 							"receipt_sha256": "384b9a6c0380589c8f2b2dad6f1e929275d213c813d99b564438f82337297c7d",
 							"scope": "Chunk D at 1516984ec99ae09e635b0cb58c4f2e747de1483c; full 206 new keys plus prior408 full coverage retained with typography-only delta.",
 							"note": "Actual automatic quota-fallback model verified; same resumed auditor, not second independent auditor. Nonblocking minors retained as deferred."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "7f27f1d909eb316174bfeb411c175cf25a2cf02a8891881c3e8a7da9161af650",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "d94011de0dc0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d94011de0dc0-surfaces.json",
+							"receipt_sha256": "cdab18d3bc3b8c91215c07a178c64af0c5a1b44bf181c0b6d31e4bad14be3e8f"
 						}
 					],
 					"status": "audited"
@@ -36721,8 +36765,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "6529804c8ff678330cda45b9e7bfae822684806d00aa19b5b5bb0d6297c6d5c4",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "16a52240bb863d06c1ff4743182cc9112d6630d192ce3ce0f7b3155b76961493",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.1-sol",
@@ -36730,19 +36774,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-24",
-					"result": "clean",
-					"instance": "dab47dfc690a",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-3.1-pro",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "audit-hi-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/dab47dfc690a-surfaces.json",
-					"receipt_sha256": "ef467c191feb9a91c8e4ada0c2814ec7a710506dcfd5fe0a8a4d964dc5738290"
+					"receipt": "i18n/receipts/audit-hi-pr-mr-pills-r1.json",
+					"receipt_sha256": "5ea7262f0ec1adc53e39c0f1ad8ed379b198fb5c73cf00d1760847f96aa4ef6e"
 				}
 			],
 			"status": "audited",
@@ -36767,6 +36811,28 @@
 							"receipt_sha256": "d0d2adb696d84959d52ff8b95d2e6d484d9d9dd5678a31049089009e14326ddd",
 							"scope": "hi ui.code_review vs en source — round 1 independent full pass, 75 keys",
 							"note": "Independent audit on openai/gpt-6.1-sol after the pinned anthropic/claude-sonnet-5-5 quota fallback."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "6529804c8ff678330cda45b9e7bfae822684806d00aa19b5b5bb0d6297c6d5c4",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "dab47dfc690a",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/dab47dfc690a-surfaces.json",
+							"receipt_sha256": "ef467c191feb9a91c8e4ada0c2814ec7a710506dcfd5fe0a8a4d964dc5738290"
 						}
 					],
 					"status": "audited"
@@ -51284,8 +51350,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "161d67313db2455af16a568bc47a51dc3fc2517423c75aaf5cf4d46fef31f7e9",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "eb1b7b2de4a2becd3450a9080ee38520cb07af93b317b553b48d3696c8bd4097",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "deepseek/deepseek-flash",
@@ -51293,20 +51359,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-24",
-					"result": "clean",
-					"instance": "23463a773a32-surfaces",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "audit-ru-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/23463a773a32-surfaces.json",
-					"receipt_sha256": "ffb00483f5a5b874782f3512f5de45836a54200b23fad9579f69d5803171188b",
-					"scope": "Remediation delta only: every ru value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical English/context hashes and the per-namespace target hashes recor"
+					"receipt": "i18n/receipts/audit-ru-pr-mr-pills-r1.json",
+					"receipt_sha256": "a05662c29beb71c1c4d7fc6440bb8b27443c589582f6904a601085f3ccc5c465"
 				}
 			],
 			"status": "audited",
@@ -51330,6 +51395,29 @@
 								"minor": 0,
 								"nit": 0
 							}
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "161d67313db2455af16a568bc47a51dc3fc2517423c75aaf5cf4d46fef31f7e9",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "23463a773a32-surfaces",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/23463a773a32-surfaces.json",
+							"receipt_sha256": "ffb00483f5a5b874782f3512f5de45836a54200b23fad9579f69d5803171188b",
+							"scope": "Remediation delta only: every ru value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical English/context hashes and the per-namespace target hashes recor"
 						}
 					],
 					"status": "audited"
@@ -65912,8 +66000,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "c78342cab8d4ca187049f7db1621cd54db0b82c35f92c3628d588765231fd48c",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "76dbd90129057ac21e921dcfbc0c1eeb24a985530a7a826abacd252b9d39239f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.1-sol",
@@ -65921,20 +66009,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-24",
-					"result": "clean",
-					"instance": "21fe6c635cf3",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "audit-ur-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/21fe6c635cf3-surfaces.json",
-					"receipt_sha256": "c8a545503607c32407442b73c7b61ccb33fd68447cdf9c01d3a3415fcb578086",
-					"scope": "Remediation delta only: every value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical hashes recorded below."
+					"receipt": "i18n/receipts/audit-ur-pr-mr-pills-r1.json",
+					"receipt_sha256": "2b4afec483eb193978734f5c3f50b79c5f6c9dfc32ce11b7dc27dd0814aa1002"
 				}
 			],
 			"status": "audited",
@@ -65959,6 +66046,29 @@
 							"receipt_sha256": "11b824728f0286d4fa11611a7074595b8ecdd038242c5f9af2f7fb97fffc3061",
 							"scope": "Remediation delta audit: changed keys and direct neighbours; zero findings at the final bytes.",
 							"note": "Independent auditor post-dates the translator; all findings remediated and re-audited to zero. Audit model fell back from anthropic/claude-sonnet-5-5 to openai/gpt-6.1-sol due to provider quota."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "c78342cab8d4ca187049f7db1621cd54db0b82c35f92c3628d588765231fd48c",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "21fe6c635cf3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/21fe6c635cf3-surfaces.json",
+							"receipt_sha256": "c8a545503607c32407442b73c7b61ccb33fd68447cdf9c01d3a3415fcb578086",
+							"scope": "Remediation delta only: every value this remediation changed in the audited namespaces, plus the round-1 findings themselves. Unchanged keys are not re-audited; their round-1 coverage stands on the byte-identical hashes recorded below."
 						}
 					],
 					"status": "audited"
@@ -80515,8 +80625,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "f094c2cc035c35f73ed540157fa4dd1a40674c8558d4c3d847e895189310cc1d",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "ae90cb54f313053d0235e7bae55c3ffc6e7cc4af1a6e0fccd63b22e3f111380e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.1-sol",
@@ -80524,19 +80634,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "radient/auto",
-					"date": "2026-10-24",
-					"result": "clean",
-					"instance": "b928c7f0c96d",
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "audit-vi-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/b928c7f0c96d-surfaces.json",
-					"receipt_sha256": "3f79234f1f321130c46e9a6532ee7b90826101c21da47314852c169711c070fe"
+					"receipt": "i18n/receipts/audit-vi-pr-mr-pills-r1.json",
+					"receipt_sha256": "833d468c28a63bdeb8bf585fddab49dbc543a2b20192a8e42870c8c58fff4535"
 				}
 			],
 			"status": "audited",
@@ -80561,6 +80671,28 @@
 							"receipt_sha256": "b8473f0bb43d392991a770e096cff672f331841a5937753f21eb21d29c5c888c",
 							"scope": "full namespace; post-remediation verification of round-1 native audit findings",
 							"note": "Full-UI vi tranche. Independent audit of the English source, context sidecar and Vietnamese bytes. Translator and auditor both ran on the harness-reported fallback model openai/gpt-6.1-sol after the pinned Anthropic model was unavailable."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "f094c2cc035c35f73ed540157fa4dd1a40674c8558d4c3d847e895189310cc1d",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "radient/auto",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "b928c7f0c96d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b928c7f0c96d-surfaces.json",
+							"receipt_sha256": "3f79234f1f321130c46e9a6532ee7b90826101c21da47314852c169711c070fe"
 						}
 					],
 					"status": "audited"
@@ -95732,8 +95864,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.code_review",
-			"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
-			"target_sha256": "87687d5b752ff56a3274f74d8c255f88c4cc743fad5422e8f5087288a27ec074",
+			"source_sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+			"target_sha256": "b4e101f108502dbd8c7fd459a1559b6c150f55d6d906b0ffd2464fe5f0f6913b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.1-sol",
@@ -95742,19 +95874,19 @@
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.1-pro",
-					"date": "2026-10-24",
+					"agent": "i18n-auditor",
+					"model": "google/gemini-3.1-pro",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "5e4bc8838c01-surfaces-zh-cn-r1",
+					"instance": "audit-zh-CN-pr-mr-pills-r1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/5e4bc8838c01-surfaces-zh-cn-r1.json",
-					"receipt_sha256": "11f672f8fa16f25cea4e723052c6f80dadc42be4d9fc458158b32f208d42194a"
+					"receipt": "i18n/receipts/audit-zh-CN-pr-mr-pills-r1.json",
+					"receipt_sha256": "83f7ace548a3805dad70f511c523f98a62053bd659e6348906ee7c636146b5fc"
 				}
 			],
 			"status": "audited",
@@ -95803,6 +95935,28 @@
 							"receipt_sha256": "99e0592c9ae5be34e0f97e6daa70acad9bf13cc65782598311f187ecb8744401",
 							"scope": "Register-only audit of the re-derived zh-CN rows: 141 changed strings read natively, 158 您 -> 0, mechanical key/ICU/punctuation checks; audited bytes are 46420b7eb2's, replayed byte-identically as 30566d8100.",
 							"note": "Receipt 4c6c213dd0d8. Superseded entries retain the prior full audits."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "52c1c5147bded8beb2e223c43e7cdb44d236a9ab4c2722627868a5a0fca1a312",
+					"target_sha256": "87687d5b752ff56a3274f74d8c255f88c4cc743fad5422e8f5087288a27ec074",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.1-pro",
+							"date": "2026-10-24",
+							"result": "clean",
+							"instance": "5e4bc8838c01-surfaces-zh-cn-r1",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/5e4bc8838c01-surfaces-zh-cn-r1.json",
+							"receipt_sha256": "11f672f8fa16f25cea4e723052c6f80dadc42be4d9fc458158b32f208d42194a"
 						}
 					],
 					"status": "audited"

@@ -1,0 +1,20 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini-3.1-pro",
+	"instance": "audit-hi-pr-mr-pills-r1",
+	"status": "passed",
+	"namespace": "ui.code_review",
+	"sha256": {
+		"en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+		"hi": "16a52240bb863d06c1ff4743182cc9112d6630d192ce3ce0f7b3155b76961493"
+	},
+	"findings": [
+		{
+			"severity": "MINOR",
+			"key": "ui.code_review.code_review_model.code_review_is_showing",
+			"current": "कोड समीक्षा में दिख रहा है",
+			"problem": "Pre-existing unchanged key (not part of the 7 new pill.* keys): reads as 'is showing in code review' (extraneous 'में' and masculine verb 'दिख रहा है') rather than stating that the code review pane itself is showing ('समीक्षा' is feminine).",
+			"suggested": "कोड समीक्षा दिख रही है"
+		}
+	]
+}
