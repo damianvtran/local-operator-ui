@@ -420,6 +420,13 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   canonical `data-glass-overlay` translucency on Window glass) wrapping an inset
   `[data-picker-well]` (`elevated` on solid, deepened/brightened glass well on
   Window glass) — while keeping the shared short finish and `shadow-overlay`.
+  The Command Palette (`[data-command-palette]`) adopts the same opaque two-tier
+  Composer Sibling material over its modal scrim: a `surface` outer shell with
+  the composer shelf's top specular ridge and bottom settling depth wrapping one
+  concentric gleaming `[data-palette-well]` (`elevated`), with theme-ink active
+  rows (`--palette-active`), danger-wash destructive rows with a 2px leading
+  `--lo-danger` pill, a tinted search scope chip, and a borderless outer footer
+  tray holding clickable scope pills and the clickable `esc to close` control.
   An optional shallow top gleam fades out before the corners and never traces
   the perimeter. Use the shared primitives, palette roles
   and semantic state treatments, not per-panel hex values or bespoke shadows.
