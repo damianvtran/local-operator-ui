@@ -73,6 +73,7 @@ const WORKED_RE = /Worked/;
 /** The frames the app queued but the test has not run yet. */
 const rafQueue = [];
 const scrollCalls = [];
+let reduceMotion = false;
 const shims = {
 	window,
 	document: window.document,
@@ -120,7 +121,7 @@ const shims = {
 		}
 	},
 	matchMedia: (query) => ({
-		matches: false,
+		matches: query === "(prefers-reduced-motion: reduce)" && reduceMotion,
 		media: query,
 		onchange: null,
 		addEventListener() {},
@@ -451,13 +452,24 @@ const bar = (mounted) => mounted.container.querySelector("[data-turn-summary]");
 const rowBox = (mounted, id) =>
 	mounted.container.querySelector(`[data-record-id="${id}"][data-record-kind]`);
 const barTrigger = (mounted) => bar(mounted)?.querySelector("button");
-const click = async (element) => {
+const finishExit = async (root, propertyName = "grid-template-rows") => {
+	const scope = root?.closest?.("[data-turn-summary]") ?? root;
+	const body = scope?.querySelector?.("[data-disclosure-body]");
+	if (!body) return;
+	const event = new window.Event("transitionend", { bubbles: true });
+	Object.defineProperty(event, "propertyName", { value: propertyName });
+	await act(async () => body.dispatchEvent(event));
+};
+const click = async (element, finish = true) => {
 	assert.ok(element, "the control exists");
 	await act(async () => {
 		element.dispatchEvent(
 			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
 		);
 	});
+	if (finish && element.getAttribute("aria-expanded") === "false") {
+		await finishExit(element);
+	}
 };
 /** Run the queued animation frames, inside `act` so the commits they trigger settle. */
 const flushFrames = async () => {
@@ -4950,5 +4962,108 @@ test("a head-cut group bar speaks and titles itself in the active locale", async
 		mounted.container.querySelector("[data-condense-announcement]")
 			?.textContent,
 		"⟦fr⟧ pairs ⟦fr⟧: ⟦fr⟧ au moins 2 ⟦fr⟧.",
+	);
+});
+
+test("text-only turn summary retains exit body inert until grid-template-rows transitionend, then unmounts", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:anim-1"),
+		toolRecord("tool:anim-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:anim-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed turn bar mounts zero animated disclosure wrapper DOM at rest",
+	);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:anim-1"), "opening reveals the hidden row");
+	await click(barTrigger(mounted), false);
+	const body = bar(mounted)?.querySelector("[data-disclosure-body]");
+	assert.ok(body, "closing retains the animated body while height collapses");
+	assert.ok(rowBox(mounted, "tool:anim-1"), "row survives during height exit");
+	assert.equal(body.getAttribute("aria-hidden"), "true");
+	assert.equal(body.hasAttribute("inert"), true);
+	await finishExit(bar(mounted), "opacity");
+	assert.ok(
+		rowBox(mounted, "tool:anim-1"),
+		"opacity transitionend must not cut off grid-template-rows exit",
+	);
+	await finishExit(bar(mounted), "grid-template-rows");
+	assert.equal(
+		rowBox(mounted, "tool:anim-1"),
+		null,
+		"row unmounts once grid-template-rows finishes",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"animated wrapper unmounts completely at closed steady state",
+	);
+});
+
+test("turn summary closes immediately without exit retention under prefers-reduced-motion", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	reduceMotion = true;
+	t.after(() => {
+		reduceMotion = false;
+	});
+	const mounted = await mount(t, [
+		userRecord("user:rm-1"),
+		toolRecord("tool:rm-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:rm-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:rm-1"));
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:rm-1"),
+		null,
+		"reduced motion unmounts the closed body immediately",
+	);
+	assert.equal(bar(mounted)?.querySelector("[data-disclosure-body]"), null);
+});
+
+test("media-bearing turn summary swaps atomically without exit retention or duplicate images", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:media-1"),
+		toolRecord("tool:media-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+			images: [shotImage("tool:media-1", 0)],
+		}),
+		answerRecord("answer:media-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed media bar has no animated body",
+	);
+	await click(barTrigger(mounted), false);
+	assert.ok(rowBox(mounted, "tool:media-1"), "opening reveals the media row");
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:media-1"),
+		null,
+		"closing a media-bearing bar unmounts immediately without exit retention",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"no exit-retained disclosure body beside the condensed media strip",
 	);
 });

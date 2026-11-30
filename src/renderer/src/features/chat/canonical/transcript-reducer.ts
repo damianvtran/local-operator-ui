@@ -432,6 +432,13 @@ type TranscriptPayloadRecord =
 	| {
 			kind: "tool";
 			id: string;
+			/**
+			 * Original React mount identity preserved across `supersedes_tool_call_id`
+			 * rekey (`tool:compose:0` -> `tool:call_xyz`). Keeping the initial key on
+			 * the record lets the transcript preserve the exact DOM instance across
+			 * promotion without remounting `ToolRow` or replaying `.lo-transcript-arrival`.
+			 */
+			mountKey?: string;
 			ts: number;
 			toolCallId: string;
 			toolName: string;
@@ -2108,34 +2115,48 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 	const position = state.index.get(record.id);
 	if (position !== undefined) {
 		const current = state.records[position];
-		if (shallowEqual(current, record)) return state;
+		// Preserve the stable mount identity across every live update once a tool
+		// record was promoted via `supersedesRekey`, so later start/update/end
+		// frames never drop `mountKey` and trigger a DOM remount.
+		const mergedRecord =
+			current.kind === "tool" &&
+			current.mountKey !== undefined &&
+			record.kind === "tool" &&
+			record.mountKey === undefined
+				? freezeRecordDeep({ ...record, mountKey: current.mountKey })
+				: record;
+		if (shallowEqual(current, mergedRecord)) return state;
 		const records = state.records.slice();
 		records[position] = state.journalMode
 			? freezeRecordDeep({
-					...record,
+					...mergedRecord,
 					...(current.sourceEntryId
-						? { sourceEntryId: record.sourceEntryId ?? current.sourceEntryId }
+						? {
+								sourceEntryId:
+									mergedRecord.sourceEntryId ?? current.sourceEntryId,
+							}
 						: {}),
 					// The arrival slot is the ROW's, not the frame's: every live frame
 					// rebuilds the record, and a rebuild that dropped the stamp would
 					// have `stampArrival` re-derive it against a list that has moved
 					// since (the hop `scripts/stream-order-live.test.mjs` pins).
-					...(current.sourceAdmissionAnchor && !record.sourceAdmissionAnchor
+					...(current.sourceAdmissionAnchor &&
+					!mergedRecord.sourceAdmissionAnchor
 						? { sourceAdmissionAnchor: current.sourceAdmissionAnchor }
 						: {}),
 					// The continuation stamp is the row's for the same reason.
-					...(current.sourcePrecedes && !record.sourcePrecedes
+					...(current.sourcePrecedes && !mergedRecord.sourcePrecedes
 						? { sourcePrecedes: current.sourcePrecedes }
 						: {}),
 					...(current.journalGeneration
 						? {
 								journalGeneration:
-									record.journalGeneration ?? current.journalGeneration,
-								journalSeq: record.journalSeq ?? current.journalSeq,
+									mergedRecord.journalGeneration ?? current.journalGeneration,
+								journalSeq: mergedRecord.journalSeq ?? current.journalSeq,
 							}
 						: {}),
 				})
-			: record;
+			: mergedRecord;
 		if (!state.journalMode) return { ...state, records };
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
@@ -2204,6 +2225,24 @@ function supersedesRetire(
  * one that has already settled — which is half of what makes the repeat
  * announcement a no-op (the caller's equality gate is the other half).
  */
+/**
+ * Monotonic per-instance mount identity for live `tool_call_compose` rows.
+ *
+ * Placeholders repeat across turns and steps (`compose:0`, `compose:1`, ...).
+ * Minting a unique mount key per live compose row ensures promoting step 1
+ * (`compose:0 -> call_1`) and then starting/promoting step 2 (`compose:0 -> call_2`)
+ * never collides React keys, DOM-window slots, extents, or arrival ledgers.
+ *
+ * Minted ONLY for live `tool_call_compose` records when no announced row exists
+ * yet (never for durable history rows) so `condense.parity.json` stays
+ * deterministic.
+ */
+let nextToolMountSeq = 0;
+function mintToolMountKey(): string {
+	nextToolMountSeq += 1;
+	return `tool-mount:${nextToolMountSeq}`; // i18n: ignore internal React mount key; never rendered
+}
+
 function supersedesRekey(
 	state: TranscriptState,
 	placeholderCallId: string,
@@ -2220,7 +2259,14 @@ function supersedesRekey(
 	)
 		return state;
 	const records = state.records.slice();
-	records[at] = freezeRecordDeep(record);
+	// Keep the placeholder's original monotonic mount identity on the promoted
+	// record so React preserves the mounted `ToolRow` DOM instance across the id
+	// change without colliding with future `compose:0` rows.
+	const promoted =
+		record.kind === "tool"
+			? { ...record, mountKey: announcing.mountKey ?? mintToolMountKey() }
+			: record;
+	records[at] = freezeRecordDeep(promoted);
 	return { ...state, records, index: withIndex(records) };
 }
 
@@ -5043,10 +5089,15 @@ export function applyHistoryPage(
 		}
 		// Durable rows are authoritative over live projections of the same
 		// message, but a durable tool row lacks the args the live start
-		// carried, so keep those.
+		// carried — and lacks the live `mountKey` that keeps promoted rows
+		// mounted across turn settle — so preserve both.
 		if (current.kind === "tool" && record.kind === "tool") {
+			const preservedMountKey = record.mountKey ?? current.mountKey;
 			const merged: TranscriptRecord = freezeRecordDeep({
 				...record,
+				...(preservedMountKey !== undefined
+					? { mountKey: preservedMountKey }
+					: {}),
 				args: record.args ?? current.args,
 				intent: record.intent ?? current.intent,
 				// A durable row has DIGESTS, a live row has BYTES, and the bytes are
@@ -6485,6 +6536,9 @@ export function applyEvent(
 			const record: TranscriptRecord = {
 				kind: "tool",
 				id,
+				// Unique monotonic mount identity per live compose row so repeated
+				// `compose:{index}` placeholders across steps/turns never collide.
+				mountKey: announced?.mountKey ?? mintToolMountKey(),
 				// The row's own time survives: it was ANNOUNCED then, and the identity
 				// arriving now does not move it — the same reason the TUI carries the
 				// card's navigation anchor over when it moves the card's id.
@@ -6600,6 +6654,9 @@ export function applyEvent(
 			return upsert(seeded, {
 				kind: "tool",
 				id,
+				...(current?.kind === "tool" && current.mountKey !== undefined
+					? { mountKey: current.mountKey }
+					: {}),
 				ts: current?.ts ?? now,
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),

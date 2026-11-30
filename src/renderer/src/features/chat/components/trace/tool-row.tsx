@@ -486,15 +486,18 @@ const nameInk = (outcome: ToolRowOutcome): string => {
 const DiffCounters = ({
 	added,
 	removed,
+	settledFresh = false,
 }: {
 	added: number;
 	removed: number;
+	settledFresh?: boolean;
 }) => {
 	if (added <= 0 && removed <= 0) return null;
 	return (
 		<span
 			className={cn(
 				"hidden shrink-0 gap-1 font-mono text-mono-sm tabular-nums @[34rem]/toolrow:flex",
+				settledFresh && "lo-tool-state-fade",
 			)}
 		>
 			{/*
@@ -613,6 +616,7 @@ const StatusCluster = ({
 	failureWord = null,
 	durationS,
 	startedAt,
+	settledFresh = false,
 }: {
 	/** Picks the tool-specific delivery copy (`bridge` rewords `unconfirmed`). */
 	toolName?: string;
@@ -631,6 +635,8 @@ const StatusCluster = ({
 	deliveryState?: SendDeliveryState | null;
 	durationS: number | null;
 	startedAt?: number | null;
+	/** True only after a live `running -> settled` transition on this mounted row. */
+	settledFresh?: boolean;
 }) => {
 	const running = outcome === "running";
 	const elapsed = useRunningElapsed(running ? (startedAt ?? null) : null);
@@ -736,6 +742,7 @@ const StatusCluster = ({
 	const wordClass = cn(
 		"font-medium text-meta",
 		wordInk,
+		settledFresh && "lo-tool-state-fade",
 		partial &&
 			(shortWord
 				? "hidden @[40rem]/toolrow:inline"
@@ -744,6 +751,7 @@ const StatusCluster = ({
 	const shortWordClass = cn(
 		"font-medium text-meta",
 		wordInk,
+		settledFresh && "lo-tool-state-fade",
 		"hidden @[20rem]/toolrow:inline @[40rem]/toolrow:hidden",
 	);
 	/*
@@ -859,6 +867,7 @@ const StatusCluster = ({
 					"flex shrink-0 [&_svg]:size-3.5",
 					Glyph && "size-3.5",
 					glyphInk,
+					settledFresh && Boolean(Glyph) && "lo-tool-state-fade",
 				)}
 			>
 				{Glyph ? <Glyph aria-hidden={true} /> : null}
@@ -886,6 +895,7 @@ const StatusCluster = ({
 			<span
 				className={cn(
 					"hidden w-[5ch] text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
+					settledFresh && Boolean(text) && "lo-tool-state-fade",
 				)}
 			>
 				{text}
@@ -938,6 +948,77 @@ export const ToolRow = ({
 	 * direction, which a keyed-copy summary takes (see `summaryIsCopy`). */
 	const direction = useTextDirection();
 	const running = outcome === "running";
+	/*
+	 * Live in-place state transitions (strictly post-mount, never on history or
+	 * cold open): derive summary-resolution and running->settled transitions
+	 * during render (zero extra layout-effect commit, zero `<bdi>` remounts).
+	 * `settledFresh` clears after the 120ms settle fade finishes so resizing a
+	 * settled row across container-query breakpoints never replays the fade.
+	 */
+	const [rowMotion, setRowMotion] = useState<{
+		prevOutcome: ToolRowOutcome;
+		prevSummaryIsCopy: boolean;
+		prevSummaryHold: boolean;
+		summaryFadeRev: number;
+		settledFresh: boolean;
+	}>({
+		prevOutcome: outcome,
+		prevSummaryIsCopy: summaryIsCopy,
+		prevSummaryHold: summaryHold,
+		summaryFadeRev: 0,
+		settledFresh: false,
+	});
+	if (
+		rowMotion.prevOutcome !== outcome ||
+		rowMotion.prevSummaryIsCopy !== summaryIsCopy ||
+		rowMotion.prevSummaryHold !== summaryHold
+	) {
+		const summaryResolved =
+			(rowMotion.prevSummaryIsCopy && !summaryIsCopy) ||
+			(rowMotion.prevSummaryHold && !summaryHold);
+		const justSettled =
+			rowMotion.prevOutcome === "running" && outcome !== "running";
+		const restarted =
+			rowMotion.prevOutcome !== "running" && outcome === "running";
+		setRowMotion({
+			prevOutcome: outcome,
+			prevSummaryIsCopy: summaryIsCopy,
+			prevSummaryHold: summaryHold,
+			summaryFadeRev: summaryResolved
+				? rowMotion.summaryFadeRev + 1
+				: rowMotion.summaryFadeRev,
+			settledFresh: justSettled
+				? true
+				: restarted
+					? false
+					: rowMotion.settledFresh,
+		});
+	}
+	const settledFresh = rowMotion.settledFresh;
+	const summaryFadeClass =
+		rowMotion.summaryFadeRev === 0
+			? undefined
+			: rowMotion.summaryFadeRev % 2 === 1
+				? "lo-tool-state-fade"
+				: "lo-tool-state-fade-alt";
+	useEffect(() => {
+		if (!settledFresh) return;
+		if (
+			typeof window !== "undefined" &&
+			window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+		) {
+			setRowMotion((prev) =>
+				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+			);
+			return;
+		}
+		const timer = window.setTimeout(() => {
+			setRowMotion((prev) =>
+				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+			);
+		}, 180);
+		return () => window.clearTimeout(timer);
+	}, [settledFresh]);
 	// The GROUND is gated on the `error` outcome alone, deliberately: see
 	// `neverSent` below, which states why a not-run row does not claim the wash.
 	// Its INK is not gated the same way — the name and the tool glyph take
@@ -976,7 +1057,7 @@ export const ToolRow = ({
 			<span
 				aria-hidden={true}
 				className={cn(
-					"flex size-3.5 shrink-0 [&_svg]:size-3.5",
+					"flex size-3.5 shrink-0 transition-colors duration-fast ease-out-quart [&_svg]:size-3.5",
 					// THE ONE EXPRESSION. The tool glyph reads exactly the ink the name
 					// below reads, so identity and state cannot be painted differently
 					// inside one row — this pair used to be two expressions, and the
@@ -1018,7 +1099,7 @@ export const ToolRow = ({
 					className={cn(
 						// §E1: the verb is a word, so it takes the sans ramp at
 						// `text-body-sm`/13; the monospace belongs to the OBJECT.
-						"min-w-0 truncate text-body-sm",
+						"min-w-0 truncate text-body-sm transition-colors duration-fast ease-out-quart",
 						nameInk(outcome),
 					)}
 					// The tool's wire name stays on the hover (it always did); the verb
@@ -1049,6 +1130,7 @@ export const ToolRow = ({
 					summaryWrap
 						? "min-w-0 flex-1 break-words whitespace-normal font-mono text-ink-muted text-mono-sm"
 						: "min-w-0 flex-1 truncate font-mono text-ink-muted text-mono-sm",
+					!summaryHold && summaryFadeClass,
 				)}
 				// The name beside it has carried a `title` since it became truncatable;
 				// this cell truncates too, and at 390px the summary is the half that
@@ -1146,7 +1228,11 @@ export const ToolRow = ({
 					<bdi dir={summaryIsCopy ? direction : "ltr"}>{summaryText}</bdi>
 				)}
 			</span>
-			<DiffCounters added={added} removed={removed} />
+			<DiffCounters
+				added={added}
+				removed={removed}
+				settledFresh={settledFresh}
+			/>
 			<StatusCluster
 				toolName={toolName}
 				outcome={outcome}
@@ -1154,6 +1240,7 @@ export const ToolRow = ({
 				failureWord={failureWord}
 				durationS={durationS}
 				startedAt={startedAt}
+				settledFresh={settledFresh}
 			/>
 		</span>
 	);
@@ -1191,17 +1278,22 @@ export const ToolRow = ({
 	// yet still has to read as running.
 	const body = details ? (
 		<Disclosure
+			animate
 			summary={row}
 			chevron="leading"
 			defaultOpen={defaultOpen}
-			className={cn("@container/toolrow", className)}
+			// Keep the symmetrical 8px outer bleed on both branches so switching
+			// `(running, no-details) -> (settled, with-details)` lets the outer
+			// wrapper fade its running ground smoothly without shifting its box.
+			className={cn("@container/toolrow -mx-2 rounded-sm px-2", className)}
 			triggerData={glassState}
 			rowClassName={ROW_HEIGHT}
 			// The whole row is the target, so it takes a row-shaped ground that
 			// bleeds 8px past the text on both sides while the text stays on the
-			// rail — the same idiom `TraceLine` uses, and the one a list row has in
-			// Warp, Zed and VS Code.
-			triggerClassName={cn("-mx-2 rounded-sm px-2", ground)}
+			// rail — `w-[calc(100%+1rem)]` matches `TurnSummary` and the disabled
+			// wrapper's `100% + 16px` box so the right edge shifts 0px when a
+			// composing row becomes expandable.
+			triggerClassName={cn("-mx-2 w-[calc(100%+1rem)] rounded-sm px-2", ground)}
 		>
 			{details}
 		</Disclosure>
@@ -1214,8 +1306,8 @@ export const ToolRow = ({
 			triggerData={glassState}
 			rowClassName={ROW_HEIGHT}
 			className={cn(
-				"@container/toolrow",
-				(running || failed) && cn("-mx-2 rounded-sm px-2", ground),
+				"@container/toolrow -mx-2 rounded-sm px-2",
+				(running || failed) && ground,
 				className,
 			)}
 		/>

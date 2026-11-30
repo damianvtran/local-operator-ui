@@ -1266,28 +1266,34 @@ isolation.**
 **Motion** — durations 80 / 120 / 180 / 240ms. Nothing in this app animates for
 longer than 240ms, and only something entering the screen earns that.
 
-- **Text-only aggregate trace folds opt into a 180ms height/opacity transition;
-  media-bearing folds and individual tool disclosures remain immediate.** The
-  shared `Disclosure` clips an intrinsically sized grid and retains children
-  only during closing, then unmounts them. Media folds atomically swap expanded
+- **Individual tool disclosures and text-only aggregate trace folds/turn bars
+  opt into a 180ms height/opacity transition; media-bearing folds and turn bars
+  remain immediate.** The shared `Disclosure` mounts its intrinsically sized
+  grid wrapper lazily on open, retains children only during closing, and
+  unmounts wrapper and payload afterward. Media folds atomically swap expanded
   pictures for their condensed strip: retaining both would duplicate pictures
   and grow the fold before shrinking it. A closed forty-row turn therefore does
-  not pay for forty hidden payloads. Reduced motion removes the transition and
-  exit retention. The chevron still swaps (`ChevronRight` ⇄ `ChevronDown`)
-  rather than rotating; folding hides rows in place, never reorders them.
+  not pay for forty hidden payloads or closed-state media-query listeners.
+  Reduced motion removes the transition and exit retention. The chevron still
+  swaps (`ChevronRight` ⇄ `ChevronDown`) rather than rotating; folding hides
+  rows in place, never reorders them.
 - **Structural transcript replacements use one persistent slot and one payload.**
   Two inline actions becoming a three-action fold, and text-only turn segments
   becoming a bar, may interpolate their measured scalar extent for 180ms while
-  the new ink fades. The leading gap and upstream document geometry stay fixed;
-  the shared scroll-layout owner preserves the reader's anchor during genuine
-  downstream reflow. No outgoing tree, duplicated media, sibling transforms or
+  the new ink fades from 0.25 opacity rather than 0 (never flashing blank). The
+  leading gap and upstream document geometry stay fixed; the shared
+  scroll-layout owner preserves the reader's anchor during genuine downstream
+  reflow. No outgoing tree, duplicated media, sibling transforms or
   height-from-zero entrance. Media, offscreen updates and reduced motion swap
-  atomically. Newly appended passive row ink and new prose in a live answer
-  fade from readable opacity over 120ms, in place. The live Markdown parse adds
-  inline spans only for new source-matched prose; it never fades the previous
-  text, an answer's parent, history, or a reconnected prefix. Literal code and
-  links keep their normal rendering, and the final answer uses the canonical
-  whole-message parse immediately.
+  atomically. Newly appended passive row ink fades from readable 0.25 opacity
+  over 180ms in place; in-place tool-line state transitions (resolved args,
+  settled verdicts/diffs, newly available disclosure chevrons, fold live-clause
+  swaps, working-line activity changes) fade from 0.3 opacity over 120ms
+  strictly post-mount; new prose in a live answer fades from 0.25 opacity in
+  place. The live Markdown parse adds inline spans only for new source-matched
+  prose; it never fades the previous text, an answer's parent, history, or a
+  reconnected prefix. Literal code and links keep their normal rendering, and
+  the final answer uses the canonical whole-message parse immediately.
 - **Indeterminate liveness is exempt from the 240ms ceiling** — a shimmer or a
   spinner that must run until the machine stops cannot be capped at 240ms. One
   such element per surface, `opacity` or `background-position` only, never a
