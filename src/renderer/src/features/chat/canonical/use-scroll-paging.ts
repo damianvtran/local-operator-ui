@@ -903,6 +903,13 @@ export function useScrollPaging({
 			setRevealInFlight(
 				action !== "none" || slotClaimsLoad(next, geo, frameNow),
 			);
+			const waitsForSettle = next.armed || next.pageWidenOwed;
+			if (!waitsForSettle && settleTimer.current) {
+				// Another frame already answered or retired the demand. The old
+				// wakeup cannot contribute to this act (or the next one).
+				window.clearTimeout(settleTimer.current);
+				settleTimer.current = 0;
+			}
 			if (action === "none") {
 				// An armed demand waiting only on the settle debounce needs someone to
 				// ask again once the debounce expires: no further input is coming, by
@@ -911,7 +918,7 @@ export function useScrollPaging({
 				// shows the just-fetched rows is owed to the reader NOW, and without
 				// this it waited for the next arbitrary event — input, a resize, a
 				// content change — while the slot sat on "Loading earlier messages".
-				if ((next.armed || next.pageWidenOwed) && !settleTimer.current) {
+				if (waitsForSettle && !settleTimer.current) {
 					settleTimer.current = window.setTimeout(() => {
 						settleTimer.current = 0;
 						schedule();

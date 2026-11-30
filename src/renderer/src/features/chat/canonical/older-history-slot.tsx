@@ -1,7 +1,14 @@
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import type { FC } from "react";
+import {
+	type FC,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import {
 	ConversationLoadingIndicator,
 	conversationLoadingLabel,
@@ -98,6 +105,8 @@ export type OlderHistorySlotProps = {
 	 * than stacking a second, louder, contradicting line on top of it.
 	 */
 	transportDown?: boolean;
+	/** The surviving transcript stop, not another stop in the history row. */
+	focusReturnRef?: RefObject<HTMLElement>;
 	onLoadOlder: () => void;
 	/**
 	 * Re-ask the conversation's authoritative history read (the `unproven` arm's
@@ -147,10 +156,15 @@ const FULL_COPY = "@max-[260px]/olderhistory:hidden";
 /** Stable id so the scroller can point `aria-describedby` at the hint. */
 export const OLDER_HISTORY_HINT_ID = "lo-older-history-hint";
 
+// Only a mounted DOM has a focus owner; static markup needs no layout effect.
+const useFocusLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 	state,
 	loadingVariant = "older",
 	transportDown = false,
+	focusReturnRef,
 	onLoadOlder,
 	onRetryHydration,
 }) => {
@@ -182,6 +196,35 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 					: null;
 
 	const busy = state === "loading";
+	const showLoadAction =
+		busy || state === "idle" || (state === "windowed" && !transportDown);
+	const actionRef = useRef<HTMLButtonElement | null>(null);
+	const handoff = useRef(false);
+	const trackAction = useCallback((node: HTMLButtonElement | null) => {
+		// The ref detaches before React removes the button, while its real
+		// focus owner can still be read. An automatic fill isn't a focus claim.
+		const action = actionRef.current;
+		if (!node && action) {
+			handoff.current = action.ownerDocument.activeElement === action;
+		}
+		actionRef.current = node;
+	}, []);
+	useFocusLayoutEffect(() => {
+		const ownedFocus = handoff.current;
+		handoff.current = false;
+		const target = focusReturnRef?.current;
+		if (
+			ownedFocus &&
+			!showLoadAction &&
+			(state === "exhausted" || transportDown) &&
+			target?.isConnected &&
+			target.ownerDocument.activeElement === target.ownerDocument.body
+		) {
+			// Only a surviving slot may hand off. Don't disturb another control
+			// that took focus or undo the pager's scroll anchor.
+			target.focus({ preventScroll: true });
+		}
+	}, [focusReturnRef, showLoadAction, state, transportDown]);
 
 	return (
 		<div className={BOX}>
@@ -261,34 +304,26 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 						{t("ui.chat.canonical.older_history.try_again")}
 					</Button>
 				</>
-			) : busy ? (
+			) : showLoadAction ? (
 				<Button
+					ref={trackAction}
 					variant="ghost"
 					size="sm"
-					// Not `disabled`: see the head comment. The click is ignored here
-					// rather than by the platform, so focus stays where the reader put
-					// it and the label keeps a readable ink role.
-					aria-disabled
-					onClick={(event) => {
-						event.preventDefault();
-					}}
-					className="min-w-0 text-ink-muted"
+					// Keep the same node while busy. Native `disabled` would blur it.
+					aria-disabled={busy || undefined}
+					onClick={busy ? (event) => event.preventDefault() : onLoadOlder}
+					className={busy ? "min-w-0 text-ink-muted" : undefined}
 				>
-					{/* The shared conversation-loading indicator, not a spinner of its
-					    own: one idiom for every wait on a conversation. `announce` off,
-					    because this slot's sr-only `<output>` above already announces
-					    the state and a status region nested in a button is a second
-					    announcement of the same words. The indicator's 17.4px line box
-					    sits inside the Button's `h-7`, which is the slot's own height,
-					    so the arm changes content, never height. */}
-					<ConversationLoadingIndicator
-						variant={loadingVariant}
-						announce={false}
-					/>
-				</Button>
-			) : state === "idle" || (state === "windowed" && !transportDown) ? (
-				<Button variant="ghost" size="sm" onClick={onLoadOlder}>
-					{t("ui.chat.canonical.older_history.load")}
+					{busy ? (
+						// The shared indicator fits the same h-7 box; the output above
+						// already announces it, so don't announce it again in the button.
+						<ConversationLoadingIndicator
+							variant={loadingVariant}
+							announce={false}
+						/>
+					) : (
+						t("ui.chat.canonical.older_history.load")
+					)}
 				</Button>
 			) : state === "windowed" ? (
 				<span

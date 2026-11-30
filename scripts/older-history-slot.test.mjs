@@ -3,7 +3,9 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
-import { createElement as h } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement as h } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
 /*
@@ -209,6 +211,102 @@ test("the windowed row keeps the statement and offers no action while reconnecti
 	assert.match(textOf(html), WINDOWED_STATEMENT);
 	assert.match(html, WINDOWED_TITLE, "full text survives truncation");
 	assert.equal(html.includes("<button"), false);
+});
+
+test("the history action only hands off focus it owned, without moving the transcript", (t) => {
+	const dom = new JSDOM(
+		'<!doctype html><button id="other">Other</button><div id="transcript" tabindex="0"></div>',
+	);
+	const { window } = dom;
+	const { document } = window;
+	const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true };
+	const previous = Object.fromEntries(
+		Object.keys(globals).map((name) => [
+			name,
+			Object.getOwnPropertyDescriptor(globalThis, name),
+		]),
+	);
+	Object.assign(globalThis, globals);
+	const transcript = document.getElementById("transcript");
+	const other = document.getElementById("other");
+	const focusReturnRef = { current: transcript };
+	const focus = t.mock.method(transcript, "focus");
+	const root = createRoot(transcript);
+	let presses = 0;
+	const render = (
+		state,
+		{ transportDown = false, key = "conversation" } = {},
+	) =>
+		act(() =>
+			root.render(
+				h(OlderHistorySlot, {
+					key,
+					state,
+					transportDown,
+					focusReturnRef,
+					onLoadOlder: () => {
+						presses++;
+					},
+				}),
+			),
+		);
+	try {
+		render("loading");
+		render("exhausted");
+		assert.equal(document.activeElement, document.body, "automatic fill");
+
+		render("windowed");
+		const action = transcript.querySelector("button");
+		action.focus();
+		assert.equal(document.activeElement, action);
+		act(() => action.click()); // A native button's keyboard activation arrives as click.
+		render("loading");
+		assert.equal(
+			document.activeElement,
+			action,
+			"the busy button is the same node",
+		);
+		assert.equal(action.getAttribute("aria-disabled"), "true");
+		act(() => action.click());
+		assert.equal(presses, 1, "a busy button is not operable again yet");
+		render("exhausted");
+		assert.equal(transcript.querySelector("button"), null);
+		assert.equal(document.activeElement, transcript);
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("windowed", { transportDown: true });
+		assert.equal(transcript.querySelector("button"), null);
+		assert.equal(document.activeElement, transcript);
+		assert.deepEqual(
+			focus.mock.calls.map(({ arguments: args }) => args),
+			[[{ preventScroll: true }], [{ preventScroll: true }]],
+		);
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("loading");
+		other.focus();
+		render("exhausted");
+		assert.equal(document.activeElement, other, "the reader moved focus away");
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("exhausted", { key: "different-conversation" });
+		assert.equal(
+			document.activeElement,
+			document.body,
+			"the new slot did not own focus",
+		);
+		assert.equal(focus.mock.callCount(), 2);
+	} finally {
+		act(() => root.unmount());
+		window.close();
+		for (const [name, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else Reflect.deleteProperty(globalThis, name);
+		}
+	}
 });
 
 test("a failed page ask keeps the fault and the action, when the transport is up", () => {

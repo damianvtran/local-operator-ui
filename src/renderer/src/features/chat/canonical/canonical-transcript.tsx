@@ -5908,6 +5908,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// A stream can drop its frontend on reconnect or lag a tab switch. Scope the
 	// pager to the selected pane, and let only its own authoritative rows start
 	// the opening fill. A restored reading position wins over that fill.
+	const pagingSessionKey =
+		pagingSessionId === undefined ? conversation : pagingSessionId;
 	const pageMatchesSelection =
 		pagingSessionId === undefined ||
 		(pagingSessionId !== null && sessionId === pagingSessionId);
@@ -5930,7 +5932,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		layout: scrollLayout,
 	} = useScrollPaging({
 		containerRef,
-		sessionKey: pagingSessionId === undefined ? conversation : pagingSessionId,
+		sessionKey: pagingSessionKey,
 		viewEpoch: transcript.viewEpoch,
 		openingPresentation,
 		hiddenRows: hidden,
@@ -8441,20 +8443,24 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							!holdFiltering && <OlderHistorySlotReserve />}
 						{showOlderHistory && (
 							<OlderHistorySlot
-									state={slotState}
-									/* For a peer's conversation whose history is not yet proven,
-									 * the slot's pending row IS the sync (the `unproven` arm's
-									 * retry, or the warm re-arm's walk), so it says so; once a
-									 * page has proven the history, an earlier page is an ordinary
-									 * older-page load. */
-									loadingVariant={remote && !hydrationProven ? "remote" : "older"}
-										transportDown={transportDown}
-									onLoadOlder={requestOlder}
-									/* The `unproven` arm's control: the same read the cold
-									* open fires, re-asked by the reader's own hand. */
-									onRetryHydration={onRetryHydration}
-									/>
-									)}
+								/* A new conversation or clear must not inherit the old
+								 * history action's focus handoff. */
+								key={`${pagingSessionKey}:${transcript.viewEpoch}`}
+								state={slotState}
+								/* For a peer's conversation whose history is not yet proven,
+								 * the slot's pending row IS the sync (the `unproven` arm's
+								 * retry, or the warm re-arm's walk), so it says so; once a
+								 * page has proven the history, an earlier page is an ordinary
+								 * older-page load. */
+								loadingVariant={remote && !hydrationProven ? "remote" : "older"}
+								transportDown={transportDown}
+								focusReturnRef={containerRef}
+								onLoadOlder={requestOlder}
+								/* The `unproven` arm's control: the same read the cold
+								 * open fires, re-asked by the reader's own hand. */
+								onRetryHydration={onRetryHydration}
+							/>
+						)}
 
 						{/*
 						 * THE STALE INDICATOR IS NOT PAINTED IN HERE EITHER (design round 2, D10):

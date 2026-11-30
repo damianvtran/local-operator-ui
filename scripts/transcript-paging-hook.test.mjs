@@ -223,11 +223,11 @@ function mountHook(options = {}) {
 		);
 		flushFrame();
 	};
-	const readerInput = () =>
+	const readerInput = (deltaY = -80) =>
 		act(() =>
 			scroller.dispatchEvent(
 				new window.WheelEvent("wheel", {
-					deltaY: -80,
+					deltaY,
 					bubbles: true,
 				}),
 			),
@@ -339,7 +339,8 @@ function mountHook(options = {}) {
 		},
 		presentHistory: (page) => {
 			({ rowCount, hiddenRows, hasMore, hydrationProven, scrollHeight } = page);
-			if (page.openingPresentation) openingPresentation = page.openingPresentation;
+			if (page.openingPresentation)
+				openingPresentation = page.openingPresentation;
 			if (page.viewEpoch !== undefined) viewEpoch = page.viewEpoch;
 			render();
 		},
@@ -436,7 +437,11 @@ for (const hiddenRows of [30, 0]) {
 				hiddenRows ? [1, 0] : [0, 1],
 				"the first authoritative underfill should widen/ask once without a gesture",
 			);
-			assert.equal(hook.scrollTop, 0, "opening stays anchored to the newest row");
+			assert.equal(
+				hook.scrollTop,
+				0,
+				"opening stays anchored to the newest row",
+			);
 		} finally {
 			hook.close();
 		}
@@ -526,6 +531,127 @@ test("an explicit history press works across a tiny tail-overlapping scroll rang
 		hook.close();
 	}
 });
+
+const heldPageOutcome = {
+	kind: "applied",
+	newRecords: skinnyPage.hiddenRows,
+	exhausted: false,
+};
+
+for (const overlapsOlderEdge of [true, false]) {
+	const edge = overlapsOlderEdge
+		? "at the older edge"
+		: "away from the older edge";
+	test(`a durable page held behind the window at the tail settles ${edge}`, async (t) => {
+		const page = Promise.withResolvers();
+		const hook = mountHook({
+			hiddenRows: 0,
+			scrollTop: -2,
+			scrollHeight: 802,
+			measuresPaint: true,
+			onLoadOlderOutcome: () => page.promise,
+		});
+		try {
+			const timers = t.mock.method(
+				hook.scroller.ownerDocument.defaultView,
+				"setTimeout",
+			);
+			assert.equal(hook.slotState, "idle");
+			hook.requestOlder();
+			hook.flushFrames();
+			assert.deepEqual(
+				[hook.asked, hook.widenCalls, hook.slotState],
+				[1, 0, "loading"],
+			);
+			const timersAfterInput = timers.mock.callCount();
+
+			// The request spends the press before this page lands. In the short
+			// case the extent is unchanged; in the refusal case its older edge
+			// moved away while the reader is still at the newest rows.
+			hook.presentHistory({
+				...skinnyPage,
+				scrollHeight: overlapsOlderEdge ? 802 : 1000,
+			});
+			await act(async () => page.resolve(heldPageOutcome));
+			hook.flushFrames(3);
+			if (overlapsOlderEdge) {
+				assert.deepEqual([hook.widenCalls, hook.slotState], [1, "loading"]);
+				// The window finishes, but a condensed reveal could still paint no
+				// extra line. The debt must not give that chain network authority.
+				hook.setHiddenRows(0);
+				hook.flushFrames(3);
+				assert.equal(hook.slotState, "idle");
+			} else {
+				assert.deepEqual([hook.widenCalls, hook.slotState], [0, "windowed"]);
+			}
+			assert.equal(hook.asked, 1, "no further ask without a press");
+			assert.equal(
+				timers.mock.callCount(),
+				timersAfterInput,
+				"no debt retry at the tail",
+			);
+		} finally {
+			hook.close();
+		}
+	});
+}
+
+test("newer input during an opening widen ends its invisible chain", async () => {
+	const hook = mountHook({
+		...openingSkeleton,
+		measuresPaint: true,
+		onLoadOlderOutcome: async () => ({ kind: "nothing-to-load" }),
+	});
+	try {
+		hook.presentHistory(skinnyPage);
+		hook.flushFrames();
+		assert.deepEqual(
+			[hook.widenCalls, hook.asked, hook.slotState],
+			[1, 0, "loading"],
+		);
+		hook.readerInput(80);
+		hook.setHiddenRows(0); // The local rows drain without changing the paint count.
+		await act(async () => hook.flushFrames(4));
+		assert.deepEqual(
+			[hook.widenCalls, hook.asked, hook.slotState],
+			[1, 0, "idle"],
+		);
+		hook.requestOlder();
+		await act(async () => hook.flushFrames(4));
+		assert.equal(hook.asked, 1, "the next explicit request still works");
+	} finally {
+		hook.close();
+	}
+});
+
+for (const requestAgain of [false, true]) {
+	const input = requestAgain ? "a fresh older press" : "only newer input";
+	test(`a durable opening landing honours ${input} during the ask`, async () => {
+		const page = Promise.withResolvers();
+		const hook = mountHook({
+			...openingSkeleton,
+			measuresPaint: true,
+			onLoadOlderOutcome: () => page.promise,
+		});
+		try {
+			hook.presentHistory({ ...skinnyPage, hiddenRows: 0 });
+			hook.flushFrames();
+			assert.deepEqual([hook.asked, hook.widenCalls], [1, 0]);
+			hook.readerInput(80);
+			if (requestAgain) hook.requestOlder();
+			hook.setHiddenRows(skinnyPage.hiddenRows);
+			await act(async () => page.resolve(heldPageOutcome));
+			hook.flushFrames(3);
+			assert.deepEqual(
+				[hook.asked, hook.widenCalls, hook.slotState],
+				requestAgain ? [1, 1, "loading"] : [1, 0, "windowed"],
+				"the landing can widen only if a request still owns the reveal",
+			);
+		} finally {
+			hook.close();
+		}
+	});
+}
 
 test("the mounted paging hook holds layout growth but yields to later reader input", () => {
 	const layoutOnly = mountHook();
