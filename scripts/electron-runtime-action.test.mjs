@@ -61,6 +61,7 @@ test("every pinned consumer job restores before install and asserts before build
 		".github/workflows/ci.yml",
 		".github/workflows/full-suite.yml",
 		".github/workflows/publish.yml",
+		".github/workflows/cache-maintenance.yml",
 	]) {
 		const workflow = parse(read(path));
 		for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -98,20 +99,41 @@ test("every pinned consumer job restores before install and asserts before build
 		"publish.yml:build-macos",
 		"publish.yml:build-windows",
 		"publish.yml:build-linux",
+		"cache-maintenance.yml:warm-macos",
+		"cache-maintenance.yml:warm-windows",
+		"cache-maintenance.yml:warm-linux",
 	]);
 });
 
-test("cache identity is exact and the resolver reads the actual lockfile", () => {
-	const cache = steps.find((step) => step.uses === "actions/cache@v4");
-	assert.equal(
-		cache.with.key,
-		"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}",
+test("cache identity is exact, non-main refs restore read-only, and the resolver reads the actual lockfile", () => {
+	const mainCache = steps.find((step) => step.uses === "actions/cache@v4");
+	const roCache = steps.find(
+		(step) => step.uses === "actions/cache/restore@v4",
+	);
+	assert.ok(mainCache, "main branch must save the shared Electron cache");
+	assert.ok(
+		roCache,
+		"non-main refs (PRs and release tags) must restore read-only to avoid duplicate copies",
 	);
 	assert.equal(
-		cache.with.path,
-		"${{ runner.temp }}/electron-runtime-downloads",
+		mainCache.if,
+		"inputs.phase == 'prepare' && github.ref == 'refs/heads/main'",
 	);
-	assert.equal(cache.with["restore-keys"], undefined);
+	assert.equal(
+		roCache.if,
+		"inputs.phase == 'prepare' && github.ref != 'refs/heads/main'",
+	);
+	for (const cache of [mainCache, roCache]) {
+		assert.equal(
+			cache.with.key,
+			"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}",
+		);
+		assert.equal(
+			cache.with.path,
+			"${{ runner.temp }}/electron-runtime-downloads",
+		);
+		assert.equal(cache.with["restore-keys"], undefined);
+	}
 	const resolver = steps.find((step) => step.id === "electron_runtime");
 	const command = `${resolver.run.slice(0, resolver.run.indexOf('echo "version='))}printf "%s" "$version"`;
 	const result = spawnSync("bash", ["-c", command], { encoding: "utf8" });
