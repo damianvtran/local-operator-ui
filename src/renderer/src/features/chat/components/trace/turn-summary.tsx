@@ -39,12 +39,14 @@
  * the state, one press away, and nothing here tallies them.
  */
 
+import { Spinner } from "@shared/components/common/spinner";
+import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { CircleCheck } from "lucide-react";
-import { type FC, type ReactNode, useRef } from "react";
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { type FC, type ReactNode, useLayoutEffect, useRef } from "react";
 import { foldMediaClause } from "../../canonical/trace-fold-model";
 import { TurnTimestamp } from "../message-item/turn-timestamp";
 import { formatDuration } from "./tool-row-model";
@@ -208,15 +210,21 @@ export type TurnSummaryProps = {
 	 * with lazy `Disclosure` mounting and leaves non-condensed bars untouched.
 	 */
 	spanExpansion?: {
-		/** Debounced loading indicator (`true` only after 100 ms in flight). */
+		/** Debounced loading indicator (`true` after 100 ms on initial bar open). */
 		loading: boolean;
+		/** Immediate in-flight state after pressing `Retry` (keeps button mounted & focused). */
+		retrying?: boolean;
+		/** Immediate in-flight state after pressing `Show N more steps` (keeps button mounted & focused). */
+		loadingMore?: boolean;
 		/** True when the last `sessions.historySpan` call failed. */
 		error: boolean;
 		/** Retry callback for the failed expand or failed continuation chunk. */
 		onRetry: () => void;
-		/** Remaining unhydrated rows after a chunked expand (`has_more_in_span`). */
-		remainingRows?: number;
-		/** Load next chunk callback when `remainingRows > 0`. */
+		/** Continuation cursor when `has_more_in_span` is true; gates the load-more control. */
+		continuationAfterId?: string;
+		/** Remaining unhydrated rows after a chunked expand (`null` when unknown). */
+		remainingRows?: number | null;
+		/** Load next chunk callback when `continuationAfterId` is present. */
 		onLoadMore?: () => void;
 	} | null;
 };
@@ -292,6 +300,98 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 	 * a removed node leaves it on `<body>`.
 	 */
 	const rootRef = useRef<HTMLDivElement>(null);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	const actionHadFocusRef = useRef(false);
+	const preLoadRecordIdsRef = useRef<Set<string> | null>(null);
+	const hadActionButtonRef = useRef(false);
+
+	const hasContinuation = Boolean(
+		spanExpansion?.continuationAfterId && spanExpansion?.onLoadMore,
+	);
+	const isError = Boolean(spanExpansion?.error);
+	const isRetrying = Boolean(spanExpansion?.retrying);
+	const isLoadingMore = Boolean(spanExpansion?.loadingMore);
+	const isOpeningLoad =
+		Boolean(spanExpansion?.loading) &&
+		!isError &&
+		!isRetrying &&
+		!isLoadingMore;
+	const hasActionButton =
+		open &&
+		Boolean(spanExpansion) &&
+		(isError || isRetrying || isLoadingMore || hasContinuation);
+
+	const snapshotLoadedRecords = () => {
+		const ids = new Set<string>();
+		for (const el of bodyRef.current?.querySelectorAll<HTMLElement>(
+			"[data-record-id]",
+		) ?? []) {
+			const rid = el.getAttribute("data-record-id");
+			if (rid) ids.add(rid);
+		}
+		preLoadRecordIdsRef.current = ids;
+	};
+
+	useLayoutEffect(() => {
+		const hadButton = hadActionButtonRef.current;
+		hadActionButtonRef.current = hasActionButton;
+		if (!open) {
+			actionHadFocusRef.current = false;
+			preLoadRecordIdsRef.current = null;
+			return;
+		}
+		if (!hadButton || hasActionButton) return;
+		const shouldTransferFocus = actionHadFocusRef.current;
+		const preIds = preLoadRecordIdsRef.current;
+		actionHadFocusRef.current = false;
+		preLoadRecordIdsRef.current = null;
+		if (!shouldTransferFocus) return;
+		const active = document.activeElement;
+		if (
+			active !== null &&
+			active !== document.body &&
+			rootRef.current?.contains(active)
+		) {
+			return;
+		}
+		// When the final continuation chunk or retry finishes and the footer
+		// button unmounts while focused, transfer focus to the first newly
+		// appended focusable row control (or the bar's disclosure toggle) so
+		// keyboard focus never drops to `document.body`.
+		const body = bodyRef.current;
+		let target: HTMLElement | null = null;
+		if (body) {
+			const rows = body.querySelectorAll<HTMLElement>("[data-record-id]");
+			for (const rowEl of rows) {
+				const rid = rowEl.getAttribute("data-record-id");
+				if (preIds && rid && preIds.has(rid)) continue;
+				const focusable = rowEl.matches(
+					"button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+				)
+					? rowEl
+					: rowEl.querySelector<HTMLElement>(
+							"button:not([disabled]), a[href], [tabindex]:not([tabindex='-1'])",
+						);
+				if (focusable) {
+					target = focusable;
+					break;
+				}
+			}
+		}
+		if (!target) {
+			target =
+				rootRef.current?.querySelector<HTMLElement>("button[aria-expanded]") ??
+				null;
+		}
+		target?.focus();
+	}, [hasActionButton, open]);
+
+	const spanAnnouncement = isError
+		? t("ui.chat.condensed_span.load_failed")
+		: isOpeningLoad || isRetrying || isLoadingMore
+			? t("ui.chat.condensed_span.loading_steps")
+			: null;
+
 	const revealFromStrip = () => {
 		rootRef.current
 			?.querySelector<HTMLElement>("button[aria-expanded]")
@@ -612,49 +712,112 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 				 * padding and takes its gap out of the run, so the expansion measures
 				 * what the same run measures unfolded: N x 20px + (N-1) x 2px.
 				 */}
-				<div className={cn("flex flex-col")}>
+				<div ref={bodyRef} className={cn("flex flex-col")}>
 					{children}
-					{spanExpansion?.error ? (
+					{/*
+					 * Persistent polite live region mounted for the entire time an open
+					 * bar carries `spanExpansion` (matching `OlderHistorySlot`), so both
+					 * loading and failure transitions announce reliably to assistive tech.
+					 */}
+					{spanExpansion && (
+						<output className="sr-only" aria-live="polite">
+							{spanAnnouncement}
+						</output>
+					)}
+					{hasActionButton && spanExpansion ? (
 						<div
-							data-condensed-span-error=""
+							data-condensed-span-error={isError ? "" : undefined}
+							data-condensed-span-loading={
+								isRetrying || isLoadingMore ? "" : undefined
+							}
 							className={cn(
-								"mt-1 flex items-center gap-2 py-1 text-body-sm text-ink-muted",
+								// 4 px inline/block inset (`px-1 py-1`) clears Button size="sm"'s
+								// 3 px focus-visible ring inside `AnimatedDisclosureBody`'s
+								// `overflow-clip` in LTR, RTL, and narrow columns.
+								"mt-1 flex min-w-0 flex-wrap items-center gap-2 px-1 py-1",
 							)}
 						>
-							<span>{t("ui.chat.condensed_span.load_failed")}</span>
-							<button
+							{isError && (
+								<span
+									className={cn(
+										"inline-flex min-w-0 items-center gap-1.5 text-danger text-meta",
+									)}
+								>
+									<CircleAlert
+										className="size-3.5 shrink-0"
+										aria-hidden="true"
+									/>
+									<span className="min-w-0">
+										{t("ui.chat.condensed_span.load_failed")}
+									</span>
+								</span>
+							)}
+							<Button
+								key="condensed-span-action"
 								type="button"
-								onClick={spanExpansion.onRetry}
+								variant="ghost"
+								size="sm"
+								data-condensed-span-more={
+									!isError && !isRetrying && (hasContinuation || isLoadingMore)
+										? ""
+										: undefined
+								}
+								data-condensed-span-retry={
+									isError || isRetrying ? "" : undefined
+								}
+								aria-disabled={isRetrying || isLoadingMore ? true : undefined}
+								aria-busy={isRetrying || isLoadingMore ? true : undefined}
 								className={cn(
-									"rounded border border-control px-2 py-0.5 text-meta font-medium text-ink transition-colors hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+									"min-w-0 shrink-0",
+									(isRetrying || isLoadingMore) && "text-ink-muted",
 								)}
+								onFocus={() => {
+									actionHadFocusRef.current = true;
+								}}
+								onBlur={(event) => {
+									if (event.currentTarget.isConnected) {
+										actionHadFocusRef.current = false;
+									}
+								}}
+								onClick={(event) => {
+									if (isRetrying || isLoadingMore) {
+										event.preventDefault();
+										return;
+									}
+									actionHadFocusRef.current = true;
+									snapshotLoadedRecords();
+									if (isError) {
+										spanExpansion.onRetry();
+									} else {
+										spanExpansion.onLoadMore?.();
+									}
+								}}
 							>
-								{t("ui.chat.condensed_span.retry")}
-							</button>
+								{isRetrying || isLoadingMore ? (
+									<>
+										<Spinner size="sm" className="border-2" />
+										<span>{t("ui.chat.condensed_span.loading_steps")}</span>
+									</>
+								) : isError ? (
+									t("ui.chat.condensed_span.retry")
+								) : (
+									t("ui.chat.condensed_span.show_more_steps", {
+										count: Math.max(1, spanExpansion.remainingRows ?? 1),
+									})
+								)}
+							</Button>
 						</div>
-					) : spanExpansion?.loading ? (
+					) : isOpeningLoad ? (
 						<div
 							data-condensed-span-loading=""
-							aria-live="polite"
-							className={cn("mt-1 py-1 text-body-sm text-ink-muted")}
+							className={cn(
+								"mt-1 flex min-w-0 items-center gap-2 px-1 py-1 text-ink-muted text-meta",
+							)}
 						>
-							{t("ui.chat.condensed_span.loading_steps")}
-						</div>
-					) : (spanExpansion?.remainingRows ?? 0) > 0 &&
-						spanExpansion?.onLoadMore ? (
-						<div className={cn("mt-1 py-1")}>
-							<button
-								type="button"
-								data-condensed-span-more=""
-								onClick={spanExpansion.onLoadMore}
-								className={cn(
-									"rounded border border-control px-2 py-0.5 text-meta font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-								)}
-							>
-								{t("ui.chat.condensed_span.show_more_steps", {
-									count: spanExpansion.remainingRows ?? 0,
-								})}
-							</button>
+							<Spinner size="sm" className="border-2" />
+							<span className="min-w-0">
+								{t("ui.chat.condensed_span.loading_steps")}
+							</span>
 						</div>
 					) : null}
 				</div>

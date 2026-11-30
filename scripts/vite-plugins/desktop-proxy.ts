@@ -74,6 +74,12 @@ export function desktopProxyPlugin(): Plugin {
 					const frontendReplace =
 						requestUrl.searchParams.get("frontend_replace") ?? "";
 					const openFrame = requestUrl.searchParams.get("open_frame") ?? "";
+					const condensed = requestUrl.searchParams.get("condensed") ?? "";
+					const displayMode = requestUrl.searchParams.get("display_mode");
+					const hideCrossSession =
+						requestUrl.searchParams.get("hide_cross_session") ?? "";
+					const diffBindings =
+						requestUrl.searchParams.get("diff_bindings") ?? "";
 					const inlineUi = requestUrl.searchParams.get("inline_ui") === "1";
 					const journalOrder = requestUrl.searchParams.get("journal_order");
 					const peerJournalSource = requestUrl.searchParams.get(
@@ -83,6 +89,9 @@ export function desktopProxyPlugin(): Plugin {
 					// Same count/string bounds as strict IPC: the proxy may forward
 					// cached identities, never an unbounded index-lookup envelope.
 					if (
+						(displayMode !== null &&
+							displayMode !== "by-turn" &&
+							displayMode !== "by-response") ||
 						(journalOrder !== null && !["0", "1"].includes(journalOrder)) ||
 						(peerJournalSource !== null &&
 							!["0", "1"].includes(peerJournalSource)) ||
@@ -148,12 +157,21 @@ export function desktopProxyPlugin(): Plugin {
 					 * proxy that claimed it for a stale bundle would hand that bundle a
 					 * page shape it does not read.
 					 */
-					// `diff_bindings` is forwarded only beside the open frame it rides
-					// with, never invented (`src/main/desktop-stream.ts`).
+					// `diff_bindings` is forwarded alongside `open_frame=1` or
+					// `condensed=1`, never invented (`src/main/desktop-stream.ts`).
 					if (openFrame === "1") {
 						query.set("open_frame", "1");
-						if (requestUrl.searchParams.get("diff_bindings") === "1")
-							query.set("diff_bindings", "1");
+						if (diffBindings === "1") query.set("diff_bindings", "1");
+					}
+					if (condensed === "1") {
+						query.set("condensed", "1");
+						if (diffBindings === "1") query.set("diff_bindings", "1");
+						if (displayMode === "by-turn" || displayMode === "by-response") {
+							query.set("display_mode", displayMode);
+						}
+						if (hideCrossSession === "1") {
+							query.set("hide_cross_session", "1");
+						}
 					}
 					if (journalOrder === "1") {
 						query.set("journal_order", "1");

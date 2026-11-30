@@ -1544,49 +1544,57 @@ export const FAST_SNAPSHOT_PARSE_BYTES = 32 * 1024;
 
 /** Maximum byte span scanned for the `payload.frontend` object before falling back. */
 const FAST_FRONTEND_SCAN_MAX_BYTES = 64 * 1024;
-const HEAD_TYPE_RE = /(?:^|[{,\s])"type"\s*:\s*"([^"\\]+)"\s*[,}]/;
-const TAIL_TYPE_RE = /,\s*"type"\s*:\s*"([^"\\]+)"\s*\}\s*$/;
-const FRONTEND_HEAD_RE = /"frontend"\s*:\s*\{/;
-const FRONTEND_TAIL_RE = /^"frontend"\s*:\s*\{/;
 
-/**
- * Detect whether a raw SSE JSON payload is a top-level `"type": "snapshot"`
- * frame without parsing `history.entries`. Returns `true` / `false` when the
- * top-level `type` property is unambiguously present at the envelope head or
- * tail, or `null` when callers should fall back to `JSON.parse`.
- */
-export function detectSnapshotFrameEnvelope(data: string): boolean | null {
-	const payloadIdx = data.indexOf('"payload"');
-	const headEnd =
-		payloadIdx > 0 && payloadIdx < 512
-			? payloadIdx
-			: Math.min(data.length, 512);
-	const head = data.slice(0, headEnd);
-	const headType = HEAD_TYPE_RE.exec(head);
-	if (headType) return headType[1] === "snapshot";
-	const tail = data.slice(Math.max(0, data.length - 128));
-	const tailType = TAIL_TYPE_RE.exec(tail);
-	if (tailType) return tailType[1] === "snapshot";
-	return null;
+function skipJsonWhitespace(data: string, pos: number): number {
+	let i = pos;
+	while (i < data.length) {
+		const ch = data.charCodeAt(i);
+		if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+			i += 1;
+		} else {
+			break;
+		}
+	}
+	return i;
 }
 
 /**
- * Scan one JSON object literal starting at `openBraceIndex` (`data[i] === "{"`),
- * respecting quoted string literals and backslash escapes, bounded by
- * `maxBytes`. Returns the inclusive closing brace index, or `-1` if unbalanced
- * or larger than `maxBytes`.
+ * Scan a JSON string literal starting at its opening `"` (`data[openQuote]`).
+ * Returns the index of the closing unescaped `"`, or `-1` if malformed.
  */
-function findMatchingJsonObjectEnd(
+function scanJsonStringEnd(data: string, openQuote: number): number {
+	if (data.charCodeAt(openQuote) !== 34 /* " */) return -1;
+	let escaped = false;
+	for (let i = openQuote + 1; i < data.length; i += 1) {
+		const ch = data.charCodeAt(i);
+		if (escaped) {
+			escaped = false;
+		} else if (ch === 92 /* \ */) {
+			escaped = true;
+		} else if (ch === 34 /* " */) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/**
+ * Scan one JSON object or array literal starting at `openIndex` (`{` or `[`),
+ * respecting quoted string literals and backslash escapes, optionally bounded
+ * by `maxBytes`. Returns the inclusive closing brace/bracket index, or `-1`.
+ */
+function findMatchingJsonContainerEnd(
 	data: string,
-	openBraceIndex: number,
-	maxBytes: number,
+	openIndex: number,
+	maxBytes = Number.POSITIVE_INFINITY,
 ): number {
-	if (data[openBraceIndex] !== "{") return -1;
-	const limit = Math.min(data.length, openBraceIndex + maxBytes);
+	const openCh = data.charCodeAt(openIndex);
+	if (openCh !== 123 /* { */ && openCh !== 91 /* [ */) return -1;
+	const limit = Math.min(data.length, openIndex + maxBytes);
 	let depth = 0;
 	let inString = false;
 	let escaped = false;
-	for (let i = openBraceIndex; i < limit; i += 1) {
+	for (let i = openIndex; i < limit; i += 1) {
 		const ch = data.charCodeAt(i);
 		if (inString) {
 			if (escaped) {
@@ -1600,9 +1608,9 @@ function findMatchingJsonObjectEnd(
 		}
 		if (ch === 34 /* " */) {
 			inString = true;
-		} else if (ch === 123 /* { */) {
+		} else if (ch === 123 /* { */ || ch === 91 /* [ */) {
 			depth += 1;
-		} else if (ch === 125 /* } */) {
+		} else if (ch === 125 /* } */ || ch === 93 /* ] */) {
 			depth -= 1;
 			if (depth === 0) return i;
 		}
@@ -1611,41 +1619,152 @@ function findMatchingJsonObjectEnd(
 }
 
 /**
+ * Advance past one JSON value starting at `start` without allocating substrings
+ * or AST nodes. Returns the index immediately after the value, or `-1` on
+ * malformed input.
+ */
+function skipJsonValue(data: string, start: number): number {
+	if (start >= data.length) return -1;
+	const ch = data.charCodeAt(start);
+	if (ch === 34 /* " */) {
+		const end = scanJsonStringEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	if (ch === 123 /* { */ || ch === 91 /* [ */) {
+		const end = findMatchingJsonContainerEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (
+			c === 44 /* , */ ||
+			c === 125 /* } */ ||
+			c === 93 /* ] */ ||
+			c === 32 ||
+			c === 9 ||
+			c === 10 ||
+			c === 13
+		) {
+			break;
+		}
+		i += 1;
+	}
+	return i > start ? i : -1;
+}
+
+/**
+ * Walk ONLY the direct (depth-1) keys of a JSON object literal starting at
+ * `openBrace`. Nested strings and objects are skipped via structural depth
+ * tracking so keys inside tool arguments or message prose can never spoof or
+ * shadow top-level properties. Returns `false` if syntax is unexpected or a
+ * key contains escape sequences (signaling callers to fall back to `JSON.parse`).
+ */
+function scanDirectObjectKeys(
+	data: string,
+	openBrace: number,
+	onKey: (key: string, valueStart: number) => "stop" | "continue",
+): boolean {
+	if (data.charCodeAt(openBrace) !== 123 /* { */) return false;
+	let pos = skipJsonWhitespace(data, openBrace + 1);
+	if (pos >= data.length) return false;
+	if (data.charCodeAt(pos) === 125 /* } */) return true;
+	while (pos < data.length) {
+		if (data.charCodeAt(pos) !== 34 /* " */) return false;
+		const keyEnd = scanJsonStringEnd(data, pos);
+		if (keyEnd < 0) return false;
+		const rawKey = data.slice(pos + 1, keyEnd);
+		if (rawKey.includes("\\")) return false;
+		pos = skipJsonWhitespace(data, keyEnd + 1);
+		if (data.charCodeAt(pos) !== 58 /* : */) return false;
+		const valueStart = skipJsonWhitespace(data, pos + 1);
+		if (valueStart >= data.length) return false;
+		if (onKey(rawKey, valueStart) === "stop") return true;
+		const valueEnd = skipJsonValue(data, valueStart);
+		if (valueEnd < 0) return false;
+		pos = skipJsonWhitespace(data, valueEnd);
+		const sep = data.charCodeAt(pos);
+		if (sep === 44 /* , */) {
+			pos = skipJsonWhitespace(data, pos + 1);
+			continue;
+		}
+		if (sep === 125 /* } */) return true;
+		return false;
+	}
+	return false;
+}
+
+/**
+ * Detect whether a raw SSE JSON payload is a top-level `"type": "snapshot"`
+ * frame without parsing `history.entries`. Walks ONLY direct top-level keys of
+ * the JSON object with string/brace depth tracking so nested `"type":"snapshot"`
+ * text inside payloads can never spoof a snapshot envelope. Returns `null` when
+ * callers should fall back to `JSON.parse`.
+ */
+export function detectSnapshotFrameEnvelope(data: string): boolean | null {
+	const start = skipJsonWhitespace(data, 0);
+	if (start >= data.length || data.charCodeAt(start) !== 123 /* { */) {
+		return null;
+	}
+	let result: boolean | null = null;
+	const ok = scanDirectObjectKeys(data, start, (key, valueStart) => {
+		if (key !== "type") return "continue";
+		if (data.charCodeAt(valueStart) !== 34 /* " */) return "stop";
+		const endQuote = scanJsonStringEnd(data, valueStart);
+		if (endQuote < 0) return "stop";
+		const rawVal = data.slice(valueStart + 1, endQuote);
+		if (rawVal.includes("\\")) return "stop";
+		result = rawVal === "snapshot";
+		return "stop";
+	});
+	return ok ? result : null;
+}
+
+/**
  * Extract `frontend.epoch` and whether `frontend.snapshot.pending_gate` is
  * non-null from a large raw `snapshot` SSE string without parsing
- * `history.entries`. Returns `null` on any unexpected layout so callers fall
- * back safely to full `JSON.parse`.
+ * `history.entries`. Walks direct top-level keys of the envelope and of
+ * `payload` so a nested `"frontend"` object inside `history` or inside
+ * `pending_gate.arguments` can never shadow the real `payload.frontend`.
+ * Returns `null` on any unexpected layout so callers fall back safely to full
+ * `JSON.parse`.
  */
 export function extractSnapshotFrontendFast(
 	data: string,
 ): { epoch: string; hasPendingGate: boolean } | null {
-	const historyIdx = data.indexOf('"history"');
-	let frontendBrace = -1;
-	// Standard `DesktopSnapshot` order places `payload.frontend` ahead of
-	// `payload.history` within the first few hundred bytes.
-	const headLimit =
-		historyIdx > 0 ? Math.min(historyIdx, 1024) : Math.min(data.length, 1024);
-	const headMatch = FRONTEND_HEAD_RE.exec(data.slice(0, headLimit));
-	if (headMatch) {
-		frontendBrace = headMatch.index + headMatch[0].length - 1;
-	} else if (historyIdx >= 0) {
-		// Alternative serializer order (`history` before `frontend`): look only
-		// inside the bounded tail window after `history`.
-		const tailStart = Math.max(
-			historyIdx,
-			data.length - FAST_FRONTEND_SCAN_MAX_BYTES,
-		);
-		const tailSlice = data.slice(tailStart);
-		const tailIdx = tailSlice.lastIndexOf('"frontend"');
-		if (tailIdx >= 0) {
-			const tailMatch = FRONTEND_TAIL_RE.exec(tailSlice.slice(tailIdx));
-			if (tailMatch) {
-				frontendBrace = tailStart + tailIdx + tailMatch[0].length - 1;
-			}
-		}
+	const rootBrace = skipJsonWhitespace(data, 0);
+	if (rootBrace >= data.length || data.charCodeAt(rootBrace) !== 123 /* { */) {
+		return null;
 	}
-	if (frontendBrace < 0) return null;
-	const endBrace = findMatchingJsonObjectEnd(
+	let payloadBrace = -1;
+	const foundPayload = scanDirectObjectKeys(
+		data,
+		rootBrace,
+		(key, valueStart) => {
+			if (key !== "payload") return "continue";
+			if (data.charCodeAt(valueStart) === 123 /* { */) {
+				payloadBrace = valueStart;
+			}
+			return "stop";
+		},
+	);
+	if (!foundPayload || payloadBrace < 0) return null;
+
+	let frontendBrace = -1;
+	const foundFrontend = scanDirectObjectKeys(
+		data,
+		payloadBrace,
+		(key, valueStart) => {
+			if (key !== "frontend") return "continue";
+			if (data.charCodeAt(valueStart) === 123 /* { */) {
+				frontendBrace = valueStart;
+			}
+			return "stop";
+		},
+	);
+	if (!foundFrontend || frontendBrace < 0) return null;
+
+	const endBrace = findMatchingJsonContainerEnd(
 		data,
 		frontendBrace,
 		FAST_FRONTEND_SCAN_MAX_BYTES,

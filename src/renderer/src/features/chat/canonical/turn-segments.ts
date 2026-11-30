@@ -474,6 +474,15 @@ export function cyclesOf(
 				initiators.push(trigger);
 			}
 		}
+		// A quiet-close `collapsed_segment` (`closesQuietly: true`) carries both
+		// its leading trigger (`wake` / `peer`) and its closing `no_reply` in one
+		// record at `records[i]`, so check its trigger when no earlier step ran.
+		if (record.kind === "collapsed_segment" && firstStepIndex === -1) {
+			const selfTrigger = collapsedTriggerOf(record);
+			if (selfTrigger !== null) {
+				initiators.push(selfTrigger);
+			}
+		}
 
 		const previous = cycles.at(-1) ?? null;
 		let cls: CycleClass;

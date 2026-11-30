@@ -709,6 +709,13 @@ export type CanonicalSessionHandle = CanonicalSessionView & {
 		afterId?: string,
 		onBeforeCommit?: () => void,
 	) => Promise<DesktopHistorySpanPage | null>;
+	/**
+	 * Fetch a condensed history window centered on `aroundId` (`sessions.history`
+	 * with `aroundId` + `condensed: true`) so Find / Jump can reach an interior
+	 * row buried inside an unhydrated `collapsed_segment` or off-page without
+	 * walking every older page. Returns `true` when entries were spliced.
+	 */
+	loadAround: (aroundId: string) => Promise<boolean>;
 	/** View-only clear (the `/clear` contract): nothing is deleted. */
 	clearView: () => void;
 	/**
@@ -1238,7 +1245,7 @@ type LabelWalk = {
  */
 type WalkSeam = {
 	keys: Set<string>;
-	oldest: DesktopHistoryPage["entries"][number] | null;
+	oldest: { id: string; ts?: number | null } | null;
 	hasMore: boolean;
 	joined: boolean;
 	reachedHeld: boolean;
@@ -2545,6 +2552,8 @@ function markPageBorn(
  * locally in 0 ms, while `by-turn -> by-response` only needs a reload when at
  * least one unhydrated `collapsed_segment` hides mid-turn narration prose.
  */
+const SAFE_AROUND_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+
 export function needsNarrationModeReload(
 	records: readonly TranscriptRecord[],
 	previousMode: DesktopDisplayMode,
@@ -4318,7 +4327,31 @@ export function useCanonicalSessionStream(
 				// are contiguous (`beforeId` is exclusive), so the last non-empty
 				// page's first entry IS the chain's oldest.
 				for (const entry of page.entries) seam.keys.add(entryRecordKey(entry));
-				if (oldest) seam.oldest = oldest;
+				for (const seg of page.collapsed_segments ?? []) seam.keys.add(seg.id);
+				const oldestSeg = page.collapsed_segments?.[0];
+				const nextCursor =
+					typeof page.next_before_id === "string" &&
+					page.next_before_id.length > 0
+						? page.next_before_id
+						: undefined;
+				const oldestEdge =
+					oldest && oldestSeg
+						? (oldestSeg.first_ts ?? Number.POSITIVE_INFINITY) <
+							(oldest.ts ?? Number.POSITIVE_INFINITY)
+							? {
+									id: nextCursor ?? oldestSeg.span_start_id,
+									ts: oldestSeg.first_ts,
+								}
+							: { id: nextCursor ?? oldest.id, ts: oldest.ts }
+						: oldest
+							? { id: nextCursor ?? oldest.id, ts: oldest.ts }
+							: oldestSeg
+								? {
+										id: nextCursor ?? oldestSeg.span_start_id,
+										ts: oldestSeg.first_ts,
+									}
+								: null;
+				if (oldestEdge) seam.oldest = oldestEdge;
 				seam.hasMore = page.has_more;
 				seam.joined = joined;
 				seam.reachedHeld = reachedHeld;
@@ -8071,37 +8104,121 @@ export function useCanonicalSessionStream(
 		[commitView, sessionId],
 	);
 
+	const loadAround = useCallback(
+		async (aroundId: string): Promise<boolean> => {
+			if (
+				!sessionId ||
+				!aroundId ||
+				!condensedNow() ||
+				!SAFE_AROUND_ID_RE.test(aroundId)
+			) {
+				return false;
+			}
+			const requested = sessionId;
+			const epoch = epochRef.current.epoch;
+			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+			try {
+				const page = await desktopResult<DesktopHistoryPage>({
+					op: "sessions.history",
+					inlineUi: inlineUiRef.current,
+					sessionId: requested,
+					aroundId,
+					limit: 12,
+					openFrame: openFrameRef.current,
+					condensed: true,
+					displayMode: displayModeRef.current,
+					...(hideCrossSessionRef.current ? { hideCrossSession: true } : {}),
+					...(journalOrderRef.current
+						? {
+								journalOrder: true,
+								orderIds: journalLookupIds(viewRef.current.transcript).slice(
+									0,
+									512,
+								),
+							}
+						: {}),
+				});
+				if (
+					epochRef.current.epoch !== epoch ||
+					sessionRef.current !== requested ||
+					viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
+				) {
+					return false;
+				}
+				if (
+					page.entries.length === 0 &&
+					(page.collapsed_segments?.length ?? 0) === 0
+				) {
+					return false;
+				}
+				admitPageDiffBindings(page, requested, true);
+				commitView((current) => {
+					if (current.transcript.viewEpoch !== viewEpochAtDispatch) {
+						return current;
+					}
+					const transcript = applyHistoryPage(current.transcript, page, {
+						keepPaging: true,
+						peerSource: streamDeclaredNow(),
+					});
+					return transcript === current.transcript
+						? current
+						: { ...current, transcript };
+				});
+				forgetReplayBorn(replayBornIds.current, page.entries);
+				markPageBorn(
+					pageBornIds.current,
+					page.entries,
+					page.collapsed_segments,
+				);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		[commitView, condensedNow, sessionId, streamDeclaredNow],
+	);
+
 	/*
-	 * MODE-SWITCH RELOAD (`by-turn -> by-response`): `by-response -> by-turn` is
-	 * always 0 ms local re-collapse; the reverse needs a fast condensed reload
-	 * ONLY when at least one unhydrated `collapsed_segment` hides narration prose
-	 * (`hasNarrationRows === true`). Hydrated spans are preserved via
-	 * `replaceCollapsed: true` while wide unhydrated bars split cleanly around
-	 * newly returned narration rows.
+	 * MODE & CROSS-SESSION RELOAD:
+	 * - `by-response -> by-turn` is always 0 ms local re-collapse; the reverse
+	 *   needs one fast condensed reload ONLY when an unhydrated
+	 *   `collapsed_segment` hides mid-turn narration (`hasNarrationRows === true`).
+	 * - Toggling `hideCrossSession` in condensed mode reloads so server-omitted
+	 *   `peer`/`send` entries, `all_cross_session` segments, and cross-session
+	 *   counts match the new setting cleanly.
+	 * Window-bounded `replaceCollapsed: true` replaces unhydrated bars inside
+	 * the reloaded tail while preserving hydrated spans and older loaded turns.
 	 */
-	const previousDisplayModeRef = useRef<{
+	const previousCondensedViewRef = useRef<{
 		sessionId: string | undefined;
 		mode: DesktopDisplayMode;
-	}>({ sessionId, mode: displayMode });
+		hideCrossSession: boolean;
+	}>({ sessionId, mode: displayMode, hideCrossSession });
 	const modeReloadSeqRef = useRef(0);
 	useEffect(() => {
-		const prev = previousDisplayModeRef.current;
-		previousDisplayModeRef.current = { sessionId, mode: displayMode };
+		const prev = previousCondensedViewRef.current;
+		previousCondensedViewRef.current = {
+			sessionId,
+			mode: displayMode,
+			hideCrossSession,
+		};
 		if (!sessionId || !enabled || prev.sessionId !== sessionId) return;
 		if (!condensedNow()) return;
-		if (
-			!needsNarrationModeReload(
-				viewRef.current.transcript.records,
-				prev.mode,
-				displayMode,
-			)
-		) {
+		const narrationNeedsReload = needsNarrationModeReload(
+			viewRef.current.transcript.records,
+			prev.mode,
+			displayMode,
+		);
+		const crossSessionToggled = prev.hideCrossSession !== hideCrossSession;
+		if (!narrationNeedsReload && !crossSessionToggled) {
 			return;
 		}
 		const requested = sessionId;
 		const epoch = epochRef.current.epoch;
 		const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
 		const seq = ++modeReloadSeqRef.current;
+		const targetDisplayMode = displayMode;
+		const targetHideCrossSession = hideCrossSession;
 		const loadedRuns = Math.max(
 			12,
 			Math.min(
@@ -8118,8 +8235,8 @@ export function useCanonicalSessionStream(
 			limit: loadedRuns,
 			openFrame: openFrameRef.current,
 			condensed: true,
-			displayMode: "by-response",
-			...(hideCrossSessionRef.current ? { hideCrossSession: true } : {}),
+			displayMode: targetDisplayMode,
+			...(targetHideCrossSession ? { hideCrossSession: true } : {}),
 			...(journalOrderRef.current
 				? {
 						journalOrder: true,
@@ -8135,7 +8252,8 @@ export function useCanonicalSessionStream(
 					modeReloadSeqRef.current !== seq ||
 					epochRef.current.epoch !== epoch ||
 					sessionRef.current !== requested ||
-					displayModeRef.current !== "by-response" ||
+					displayModeRef.current !== targetDisplayMode ||
+					hideCrossSessionRef.current !== targetHideCrossSession ||
 					viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
 				) {
 					return;
@@ -8163,13 +8281,14 @@ export function useCanonicalSessionStream(
 			})
 			.catch(() => {
 				// Best-effort refresh: existing condensed bars remain interactive and
-				// expandable on demand even if the mode reload fails.
+				// expandable on demand even if the reload fails.
 			});
 	}, [
 		commitView,
 		condensedNow,
 		displayMode,
 		enabled,
+		hideCrossSession,
 		sessionId,
 		streamDeclaredNow,
 	]);
@@ -8189,6 +8308,7 @@ export function useCanonicalSessionStream(
 			loadOlder,
 			loadOlderDetailed,
 			expandSpan,
+			loadAround,
 			refreshTail,
 			clearView,
 			addNote,
@@ -8206,6 +8326,7 @@ export function useCanonicalSessionStream(
 			loadOlder,
 			loadOlderDetailed,
 			expandSpan,
+			loadAround,
 			refreshTail,
 			clearView,
 			addNote,

@@ -267,3 +267,92 @@ test("observeRaw falls back safely when frontend exceeds fast-scan cap", () => {
 		globalThis.__testNotifications = undefined;
 	}
 });
+
+test("R1-11: nested 'frontend' inside pending_gate.arguments or history never shadows top-level payload.frontend", () => {
+	shownNotifications.length = 0;
+	globalThis.__testNotifications = shownNotifications;
+	const notifier = makeNotifier({ windowRaise: "focus" });
+	const gate = {
+		request_id: "req-nested-fe",
+		kind: "approval",
+		title: "Apply config",
+		detail: "Update frontend payload",
+		arguments: {
+			// Adversarial nested `"frontend"` object that previously shadowed the
+			// real top-level `payload.frontend` via `lastIndexOf('"frontend"')`.
+			frontend: {
+				epoch: "spoof-epoch",
+				snapshot: { pending_gate: null },
+			},
+		},
+		options: [{ label: "Approve" }],
+		secret: false,
+		question_index: 0,
+		question_total: 1,
+	};
+	const rawSnapshot = makeLargeSnapshotJson({
+		pendingGate: gate,
+		historyFirst: true,
+		epoch: "ep-real-gate",
+	});
+	assert.equal(detectSnapshotFrameEnvelope(rawSnapshot), true);
+	const fast = extractSnapshotFrontendFast(rawSnapshot);
+	assert.deepEqual(fast, {
+		epoch: "ep-real-gate",
+		hasPendingGate: true,
+	});
+	try {
+		assert.equal(notifier.observeRaw("abcdef012345", rawSnapshot), true);
+		assert.equal(
+			shownNotifications.length,
+			1,
+			"real pending_gate notification fires even when arguments contain nested frontend",
+		);
+	} finally {
+		globalThis.__testNotifications = undefined;
+	}
+});
+
+test("R1-11: detectSnapshotFrameEnvelope ignores nested 'type':'snapshot' inside non-snapshot payloads and handles tail type", () => {
+	const nonSnapshotWithNestedText = JSON.stringify({
+		session_id: "abcdef012345",
+		meta: { note: '{"type":"snapshot"}' },
+		payload: { type: "snapshot", text: '"type":"snapshot"' },
+		type: "event",
+	});
+	assert.equal(
+		detectSnapshotFrameEnvelope(nonSnapshotWithNestedText),
+		false,
+		"non-snapshot frame with nested 'type':'snapshot' must not match snapshot envelope",
+	);
+
+	const tailTypedSnapshot = JSON.stringify({
+		session_id: "abcdef012345",
+		payload: {
+			history: {
+				entries: [
+					{
+						id: "e1",
+						ts: 1700000000,
+						type: "message",
+						payload: {
+							role: "assistant",
+							content: [
+								{ type: "text", text: 'escaped \\"type\\":\\"event\\"' },
+							],
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			},
+			frontend: { epoch: "ep-tail-type", snapshot: { pending_gate: null } },
+		},
+		type: "snapshot",
+	});
+	assert.equal(detectSnapshotFrameEnvelope(tailTypedSnapshot), true);
+	assert.deepEqual(extractSnapshotFrontendFast(tailTypedSnapshot), {
+		epoch: "ep-tail-type",
+		hasPendingGate: false,
+	});
+});

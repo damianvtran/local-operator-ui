@@ -1002,7 +1002,13 @@ type TranscriptPayloadRecord =
 			carriesTurnHead: boolean;
 			/** Present after partial expansion of a >400-row / >1.5 MiB segment. */
 			continuationAfterId?: string;
-			remainingRows?: number;
+			remainingRows?: number | null;
+			/**
+			 * Record ids already hydrated from this partially-expanded placeholder so
+			 * `planRun` excludes only this placeholder's own hydrated chunks (never
+			 * unrelated sibling rows) when avoiding double-counting.
+			 */
+			hydratedIds?: readonly string[];
 	  };
 
 export type TranscriptRecord = TranscriptPayloadRecord & JournalPosition;
@@ -4976,14 +4982,43 @@ function mergeIncomingWithSegments(
 	entries: TranscriptRecord[],
 	segments: TranscriptRecord[],
 	positions: ReadonlyMap<string, SourceCoordinate> | undefined,
+	runKeyBySegId?: ReadonlyMap<string, string>,
 ): TranscriptRecord[] {
 	if (segments.length === 0) return entries;
+	const entryIndex = new Map<string, number>();
+	for (let i = 0; i < entries.length; i += 1) {
+		entryIndex.set(entries[i].id, i);
+	}
+	const anchorSlotFor = (
+		record: TranscriptRecord,
+		fallback: number,
+	): number => {
+		if (record.kind !== "collapsed_segment") return fallback;
+		if (record.segmentKey.startsWith("seg:")) {
+			const idx = entryIndex.get(record.segmentKey.slice(4));
+			if (idx !== undefined) {
+				return record.afterAnswer ? idx + 0.5 : idx - 0.5;
+			}
+		}
+		const runKey = runKeyBySegId?.get(record.id);
+		if (runKey) {
+			const idx = entryIndex.get(runKey);
+			if (idx !== undefined) {
+				return record.afterAnswer ? idx + 0.5 : idx - 0.5;
+			}
+		}
+		return fallback;
+	};
 	const combined = [
-		...entries.map((record, order) => ({ record, order, isSeg: false })),
+		...entries.map((record, order) => ({
+			record,
+			order,
+			anchorSlot: order,
+		})),
 		...segments.map((record, idx) => ({
 			record,
 			order: entries.length + idx,
-			isSeg: true,
+			anchorSlot: anchorSlotFor(record, entries.length + idx),
 		})),
 	];
 	const seqOf = (record: TranscriptRecord): number | undefined => {
@@ -5005,17 +5040,8 @@ function mergeIncomingWithSegments(
 		if (left.record.ts !== right.record.ts) {
 			return left.record.ts - right.record.ts;
 		}
-		const a = left.record;
-		const b = right.record;
-		if (a.kind === "collapsed_segment" && b.kind !== "collapsed_segment") {
-			if (a.segmentKey === `seg:${b.id}`) return -1;
-			if (b.kind === "user") return 1;
-			if (b.kind === "assistant") return a.afterAnswer ? 1 : -1;
-		}
-		if (b.kind === "collapsed_segment" && a.kind !== "collapsed_segment") {
-			if (b.segmentKey === `seg:${a.id}`) return 1;
-			if (a.kind === "user") return -1;
-			if (a.kind === "assistant") return b.afterAnswer ? -1 : 1;
+		if (left.anchorSlot !== right.anchorSlot) {
+			return left.anchorSlot - right.anchorSlot;
 		}
 		return left.order - right.order;
 	});
@@ -5384,17 +5410,56 @@ export function applyHistoryPage(
 	const generationRotated =
 		previousOrder.journalGeneration !== undefined &&
 		previousOrder.journalGeneration !== state.journalGeneration;
-	const hydratedSpans =
+	let hydratedSpans =
 		options.replace || generationRotated ? undefined : state.hydratedSpans;
+	const residentRawIds = new Set<string>();
+	const residentRawSeqs: number[] = [];
+	if (!options.replace) {
+		for (const record of backfilled) {
+			if (record.kind === "collapsed_segment") continue;
+			residentRawIds.add(record.id);
+			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
+			const seq =
+				typeof record.journalSeq === "number"
+					? record.journalSeq
+					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
+							?.seq ?? state.journalPositions?.get(record.id)?.seq);
+			if (typeof seq === "number") residentRawSeqs.push(seq);
+		}
+	}
 	const incomingSegments: TranscriptRecord[] = [];
 	const incomingSegmentIds = new Set<string>();
+	const runKeyBySegId = new Map<string, string>();
 	if (!clearedView && collapsedSegments.length > 0) {
 		for (const seg of collapsedSegments) {
-			// Hydrated-wins invariant: once the reader expanded this span under the
-			// same journal generation, a later reconnect snapshot or tail refresh
-			// must never re-insert its collapsed placeholder.
+			// Hydrated-wins invariant: once the reader expanded this span (or raw
+			// rows from a live settled turn / split hydrated span already cover its
+			// range under the same journal generation), a later reconnect snapshot or
+			// tail refresh must never re-insert a duplicate collapsed placeholder.
 			if (hydratedSpans?.has(seg.span_start_id)) continue;
 			const previous = state.records[state.index.get(seg.id) ?? -1];
+			if (
+				!options.replace &&
+				previous?.kind === "collapsed_segment" &&
+				previous.continuationAfterId !== undefined
+			) {
+				// Preserve partial hydration progress untouched.
+				continue;
+			}
+			if (!options.replace) {
+				const segFirstSeq = seg.first_seq;
+				const segLastSeq = seg.last_seq;
+				const coveredByResidentRaw =
+					residentRawIds.has(seg.span_start_id) ||
+					residentRawIds.has(seg.span_end_id) ||
+					residentRawIds.has(seg.first_id) ||
+					(typeof segFirstSeq === "number" &&
+						typeof segLastSeq === "number" &&
+						residentRawSeqs.some(
+							(seq) => seq >= segFirstSeq && seq <= segLastSeq,
+						));
+				if (coveredByResidentRaw) continue;
+			}
 			const precedes =
 				previous?.sourcePrecedes ??
 				(options.pagedBefore !== undefined && !previous
@@ -5408,18 +5473,42 @@ export function applyHistoryPage(
 			);
 			incomingSegments.push(projected);
 			incomingSegmentIds.add(projected.id);
+			if (seg.run_key) runKeyBySegId.set(projected.id, seg.run_key);
 		}
 	}
 	const incomingAll = mergeIncomingWithSegments(
 		incoming,
 		incomingSegments,
 		state.journalPositions,
+		runKeyBySegId,
 	);
 	const incomingEntrySeqs: number[] = [];
+	let pageMinSeq: number | undefined;
+	let pageMinTs: number | undefined;
+	const notePageSeq = (seq: number | null | undefined) => {
+		if (typeof seq !== "number") return;
+		if (pageMinSeq === undefined || seq < pageMinSeq) pageMinSeq = seq;
+	};
+	const notePageTs = (tsSec: number | null | undefined) => {
+		const ms = Math.round((tsSec ?? 0) * 1000);
+		if (ms > 0 && (pageMinTs === undefined || ms < pageMinTs)) pageMinTs = ms;
+	};
 	for (const entry of page.entries) {
 		if (typeof entry.journal_seq === "number") {
 			incomingEntrySeqs.push(entry.journal_seq);
+			notePageSeq(entry.journal_seq);
 		}
+		notePageTs(entry.ts);
+	}
+	for (const seg of collapsedSegments) {
+		notePageSeq(seg.first_seq);
+		notePageTs(seg.first_ts);
+	}
+	if (
+		typeof page.next_before_id === "string" &&
+		page.next_before_id.length > 0
+	) {
+		notePageSeq(state.journalPositions?.get(page.next_before_id)?.seq);
 	}
 	const incomingRecordIds = new Set(incoming.map((record) => record.id));
 	const base = options.replace
@@ -5438,17 +5527,65 @@ export function applyHistoryPage(
 		(!options.replace && backfilled !== state.records) ||
 		hydratedSpans !== state.hydratedSpans;
 	if (!options.replace) {
+		const hasReloadContent =
+			page.entries.length > 0 || collapsedSegments.length > 0;
+		let baseIndexById: Map<string, number> | undefined;
+		let reloadStartIndex: number | undefined;
+		if (options.replaceCollapsed === true && hasReloadContent) {
+			baseIndexById = new Map<string, number>();
+			const baseIndexBySpanStart = new Map<string, number>();
+			for (let idx = 0; idx < base.records.length; idx += 1) {
+				const rec = base.records[idx];
+				baseIndexById.set(rec.id, idx);
+				if (rec.kind === "collapsed_segment") {
+					baseIndexBySpanStart.set(rec.spanStartId, idx);
+				}
+			}
+			if (
+				typeof page.next_before_id === "string" &&
+				page.next_before_id.length > 0
+			) {
+				reloadStartIndex =
+					baseIndexById.get(page.next_before_id) ??
+					baseIndexBySpanStart.get(page.next_before_id);
+			}
+			if (reloadStartIndex === undefined) {
+				for (const rec of incomingAll) {
+					const idx = baseIndexById.get(rec.id);
+					if (
+						idx !== undefined &&
+						(reloadStartIndex === undefined || idx < reloadStartIndex)
+					) {
+						reloadStartIndex = idx;
+					}
+				}
+			}
+		}
 		for (const [key, current] of byId) {
 			if (current.kind !== "collapsed_segment") continue;
 			if (current.continuationAfterId !== undefined) continue;
 			if (incomingSegmentIds.has(key)) continue;
 			if (
 				options.replaceCollapsed === true &&
+				hasReloadContent &&
 				!hydratedSpans?.has(current.spanStartId)
 			) {
-				byId.delete(key);
-				changed = true;
-				continue;
+				// Bound replacement strictly to the reloaded page window so older turns
+				// above the reload tail are never wiped when reloading `by-turn ->
+				// by-response` or toggling `hideCrossSession`.
+				const inReloadedWindow =
+					current.firstSeq !== undefined && pageMinSeq !== undefined
+						? current.firstSeq >= pageMinSeq
+						: reloadStartIndex !== undefined && baseIndexById !== undefined
+							? (baseIndexById.get(key) ?? -1) >= reloadStartIndex
+							: pageMinTs !== undefined
+								? current.ts >= pageMinTs
+								: false;
+				if (inReloadedWindow) {
+					byId.delete(key);
+					changed = true;
+					continue;
+				}
 			}
 			const firstSeq = current.firstSeq;
 			const lastSeq = current.lastSeq;
@@ -5460,6 +5597,11 @@ export function applyHistoryPage(
 					incomingEntrySeqs.some((seq) => seq >= firstSeq && seq <= lastSeq));
 			if (overlappedByRaw) {
 				byId.delete(key);
+				if (!hydratedSpans?.has(current.spanStartId)) {
+					const nextSet = new Set(hydratedSpans);
+					nextSet.add(current.spanStartId);
+					hydratedSpans = nextSet;
+				}
 				changed = true;
 			}
 		}
@@ -5825,16 +5967,25 @@ export function applyHistorySpan(
 		: state.records;
 
 	const placeholderId = collapsedSegmentId(spanStartId);
-	const byId = new Map(backfilled.map((record) => [record.id, record]));
-	const existingPlaceholder = byId.get(placeholderId);
+	const existingById = new Map(backfilled.map((record) => [record.id, record]));
+	const existingPlaceholder = existingById.get(placeholderId);
+	const updatedById = new Map<string, TranscriptRecord>();
+	const newIncoming: TranscriptRecord[] = [];
+	const newIncomingIndex = new Map<string, number>();
 	for (const record of incoming) {
-		const current = byId.get(record.id);
+		const current = existingById.get(record.id);
 		if (!current) {
-			byId.set(record.id, record);
+			const existingNewIdx = newIncomingIndex.get(record.id);
+			if (existingNewIdx === undefined) {
+				newIncomingIndex.set(record.id, newIncoming.length);
+				newIncoming.push(record);
+			} else {
+				newIncoming[existingNewIdx] = record;
+			}
 			continue;
 		}
 		if (current.kind === "tool" && record.kind === "tool") {
-			byId.set(
+			updatedById.set(
 				record.id,
 				freezeRecordDeep({
 					...record,
@@ -5846,13 +5997,13 @@ export function applyHistorySpan(
 			continue;
 		}
 		if (!shallowEqual(current, record)) {
-			byId.set(record.id, record);
+			updatedById.set(record.id, record);
 		}
 	}
 
 	let hydratedSpans = state.hydratedSpans;
+	let updatedPlaceholder: TranscriptRecord | undefined;
 	if (!page.has_more_in_span) {
-		byId.delete(placeholderId);
 		if (!hydratedSpans?.has(spanStartId)) {
 			const nextSet = new Set(hydratedSpans);
 			nextSet.add(spanStartId);
@@ -5881,7 +6032,13 @@ export function applyHistorySpan(
 			});
 			state = { ...state, journalPositions: nextPositions };
 		}
-		const updatedPlaceholder: TranscriptRecord = freezeRecordDeep({
+		const nextHydratedIds = Array.from(
+			new Set([
+				...(existingPlaceholder.hydratedIds ?? []),
+				...incoming.map((record) => record.id),
+			]),
+		);
+		updatedPlaceholder = freezeRecordDeep({
 			...existingPlaceholder,
 			ts: Math.max(existingPlaceholder.ts, lastEntryTs),
 			...(nextSeq !== undefined ? { firstSeq: nextSeq } : {}),
@@ -5889,20 +6046,37 @@ export function applyHistorySpan(
 				? { journalSeq: nextSeq, journalGeneration: state.journalGeneration }
 				: {}),
 			continuationAfterId: page.next_after_id ?? undefined,
-			remainingRows: Math.max(0, page.remaining_rows),
+			remainingRows:
+				typeof page.remaining_rows === "number"
+					? Math.max(0, page.remaining_rows)
+					: null,
+			hydratedIds: nextHydratedIds,
 		});
-		// Delete and re-insert after `incoming` so timestamp tie-breaking keeps
-		// the continuation footer behind chunk 1's entries.
-		byId.delete(placeholderId);
-		byId.set(placeholderId, updatedPlaceholder);
+	}
+
+	// Splice `newIncoming` (and `updatedPlaceholder` when chunked) IN PLACE at
+	// the exact slot of `placeholderId` before `withTimeOrder`. In cold-streaming
+	// (`journal_order_state: "building"`, no `journal_seq`) and same-millisecond
+	// timestamp ties, `withTimeOrder` breaks ties by array position, so in-place
+	// splicing keeps Turn 1's hydrated rows inside Turn 1 instead of teleporting
+	// them to the tail past later turns.
+	const ordered: TranscriptRecord[] = [];
+	let spliced = false;
+	for (const record of backfilled) {
+		if (record.id === placeholderId) {
+			spliced = true;
+			for (const item of newIncoming) ordered.push(item);
+			if (updatedPlaceholder) ordered.push(updatedPlaceholder);
+			continue;
+		}
+		ordered.push(updatedById.get(record.id) ?? record);
+	}
+	if (!spliced) {
+		for (const item of newIncoming) ordered.push(item);
 	}
 
 	const records = collapseSettledCompactions(
-		withTimeOrder(
-			[...byId.values()],
-			new Set(incoming.map((record) => record.id)),
-			state,
-		),
+		withTimeOrder(ordered, new Set(incoming.map((record) => record.id)), state),
 	);
 	return {
 		...state,

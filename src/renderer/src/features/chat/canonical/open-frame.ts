@@ -350,7 +350,12 @@ export function openFrameCoversHeld(
 				const insideSegment = segments.some((seg) => {
 					const firstMs = Math.round((seg.first_ts ?? 0) * 1000);
 					const lastMs = Math.round((seg.last_ts ?? seg.first_ts ?? 0) * 1000);
-					return ts >= firstMs && ts <= lastMs;
+					// Strict lower bound at the page head (`firstMs === startMs`): a
+					// held row sitting on the exact leading millisecond boundary may
+					// precede the segment on the other side of the cut (#876/#883).
+					return firstMs === startMs
+						? ts > firstMs && ts <= lastMs
+						: ts >= firstMs && ts <= lastMs;
 				});
 				if (!insideSegment) return false;
 			}

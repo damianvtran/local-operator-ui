@@ -2039,7 +2039,7 @@ export type DesktopHistorySpanPage = {
 	entries: DesktopHistoryEntry[];
 	has_more_in_span: boolean;
 	next_after_id: string | null;
-	remaining_rows: number;
+	remaining_rows: number | null;
 	journal_generation?: string;
 	journal_order_state?: "ready" | "building" | "unavailable" | "unsupported";
 	inline_ui?: unknown;
