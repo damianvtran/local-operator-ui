@@ -327,6 +327,7 @@ import {
 	type ThreadTarget,
 	threadTargetFromSearch,
 } from "./team-bridge-thread-read";
+import { TeamBridgeThreadDock } from "./team-bridge-thread-reader";
 import {
 	TeamBridgeTypingLine,
 	TeamBridgeTypingProvider,
@@ -3939,9 +3940,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			<section
 				/* The reading column alone owns the canvas alpha. The rail/thread
 				 * own their surface alpha directly, never over a canvas backing. */
-				data-glass-region="canvas-content"
+				data-glass-region={ownerAudit?.active ? undefined : "canvas-content"}
 				className={cn(
-					"flex min-w-0 flex-1 flex-col bg-canvas",
+					"flex min-w-0 flex-1 flex-col",
+					!ownerAudit?.active && "bg-canvas",
 					!clearanceReserved && "panel-top-pad",
 					(threadIsOpen || membersPanelShown) &&
 						"@max-[1024px]/bridge:invisible",
@@ -4951,23 +4953,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				threadSelection.tenantId === shown.tenant_id &&
 				!previewSelected &&
 				!selectedOrganizationUnknown && (
-					/* Below a 1024px conversation region a second flex column would leave
-					   too little for the timeline, so the thread takes over the region
-					   rather than shrinking either reading measure. Where the takeover
-					   STARTS depends on where the rail is: in the app it sits in the
-					   shell's column, outside this container, so the thread starts at
-					   the container's edge (`start-0`; `start-72` opened a 288px canvas
-					   gap there). Inline (stories, static markup) the 288px rail is
-					   still inside this `relative` container and the thread starts after
-					   it. `@container/bridge` then measures conversation + thread only,
-					   which is why the thread docks at a narrower window than it did
-					   with two sidebars. */
-					<div
-						className={cn(
-							"absolute inset-y-0 end-0 z-20 min-w-0 @min-[1024px]/bridge:static @min-[1024px]/bridge:w-[min(26rem,45%)] @min-[1024px]/bridge:min-w-72 @min-[1024px]/bridge:shrink-0",
-							railHosted ? "start-0" : "start-72",
-						)}
-					>
+					<TeamBridgeThreadDock inlineRail={!railHosted}>
 						{renderThreadPane ? (
 							renderThreadPane(threadSelection, () => {
 								setThreadSelection(null);
@@ -5007,7 +4993,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								}}
 							/>
 						)}
-					</div>
+					</TeamBridgeThreadDock>
 				)}
 			{/* MEMBERS: the thread pane's slot and geometry (see the comment above),
 			    and mutually exclusive with it - opening either closes the other. */}

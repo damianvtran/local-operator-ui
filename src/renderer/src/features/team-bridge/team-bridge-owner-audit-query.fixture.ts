@@ -10,11 +10,10 @@ import { teamBridgeKeys } from "./team-bridge-keys";
 export const OWNER_AUDIT_NOFETCH_SENTINEL =
 	"https://query-history-fixture.invalid/unadmitted-preview.png";
 
-// The fixture owns the outer marker; the shipped panel owns its direct scroll
-// child. Avoid a semantic-tag assumption (the real panel root is a section)
-// and do not accidentally measure a nested markdown/code overflow element.
+// Measure the shipped timeline, never the new sibling thread scroller or a
+// nested markdown/code overflow element.
 export const QUERY_HISTORY_VIEWPORT_SELECTOR =
-	"[data-query-history-panel] > :only-child > .overflow-auto";
+	"[data-query-history-panel] [data-audit-timeline]";
 
 export function queryHistoryViewport(root: ParentNode | null) {
 	return (
@@ -75,6 +74,8 @@ export function createOwnerAuditQueryFixture(options: {
 	let latest = 10000;
 	let expanded = false;
 	let threadLatest = 20000;
+	const lastReplyAt = () =>
+		new Date(Date.UTC(2026, 10, 29, 22, threadLatest - 20000)).toISOString();
 	let threadMode: "backward" | "old-server" | "old-runtime" = "backward";
 	const envelope = (result: unknown, status = 200, code?: string) => ({
 		status,
@@ -191,6 +192,8 @@ export function createOwnerAuditQueryFixture(options: {
 				thread_root_id: undefined,
 				reply_count:
 					mode === "empty" ? 0 : mode === "short" ? 3 : threadLatest - rootSeq,
+				last_reply_at: lastReplyAt(),
+				body: `Query fixture ${input.tenant_id} message ${rootSeq}.`,
 				attachments: [],
 				attachment_count: 0,
 			};
@@ -268,6 +271,8 @@ export function createOwnerAuditQueryFixture(options: {
 				conversation_id: input.conversation_id,
 				seq,
 				reply_count: seq === 9999 ? threadLatest - 9999 : 0,
+				last_reply_at: seq === 9999 ? lastReplyAt() : null,
+				reply_participants: seq === 9999 ? ["Aida", "Ellis"] : null,
 				body:
 					mode === "unavailable"
 						? base.body
@@ -318,8 +323,8 @@ export function createOwnerAuditQueryFixture(options: {
 			olderReplyFailure = value;
 		},
 		resetReplyQueries() {
-			// Reset ONLY the mounted reply query. Resetting the parent messages
-			// unmounts AuditReplies and cannot prove its own loading/error UI.
+			// Reset ONLY the mounted reply query so the failure belongs to the
+			// thread pane and does not also replace the conversation timeline.
 			return client.resetQueries({
 				predicate: (query) =>
 					query.queryKey[0] === "team-bridge" &&
@@ -335,6 +340,9 @@ export function createOwnerAuditQueryFixture(options: {
 		},
 		arrive() {
 			latest += 1;
+			threadLatest += 1;
+		},
+		arriveReply() {
 			threadLatest += 1;
 		},
 		setThreadMode(value: "backward" | "old-server" | "old-runtime") {

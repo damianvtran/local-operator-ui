@@ -896,10 +896,13 @@ function replyFixtureViewport(root: ParentNode | null) {
 }
 function measureReplyFixture(host: HTMLElement | null) {
 	const box = host?.getBoundingClientRect();
-	const selector = host?.closest("[data-query-member-thread]")
-		? "[data-thread-replies] [data-message-id]"
-		: "[data-message-id]";
-	const rows = host ? [...host.querySelectorAll<HTMLElement>(selector)] : [];
+	const rows = host
+		? [
+				...host.querySelectorAll<HTMLElement>(
+					"[data-thread-replies] [data-message-id]",
+				),
+			]
+		: [];
 	const visible = box
 		? rows.filter((row) => {
 				const r = row.getBoundingClientRect();
@@ -934,7 +937,10 @@ function measureReplyFixture(host: HTMLElement | null) {
 }
 
 /** The actual rail/selection/private panel, not the props-only Section wrapper. */
-function QueryHistorySurface({ tenantId }: { tenantId: string }) {
+function QueryHistorySurface({
+	tenantId,
+	wide,
+}: { tenantId: string; wide: boolean }) {
 	const slot = useOwnerAuditSurface({
 		accountId: OWNER,
 		enabled: true,
@@ -944,7 +950,10 @@ function QueryHistorySurface({ tenantId }: { tenantId: string }) {
 	});
 	return (
 		<div className="flex h-screen min-h-0 overflow-hidden bg-canvas text-ink">
-			<aside className="min-h-0 w-[300px] shrink-0 overflow-auto bg-panel">
+			<aside
+				className="min-h-0 w-[300px] shrink-0 overflow-auto bg-panel"
+				style={wide ? { width: 200 } : undefined}
+			>
 				{slot?.rail(() => {})}
 				<button type="button" onClick={() => slot?.clear()}>
 					Fixture close panel
@@ -978,6 +987,7 @@ function QueryBackedHistoryExercise({
 		}),
 	);
 	const [tenantId, setTenantId] = useState(TENANT);
+	const [wide, setWide] = useState(false);
 	const [ready, setReady] = useState(false);
 	const [setupError, setSetupError] = useState(false);
 	const [geometry, setGeometry] = useState("");
@@ -1119,7 +1129,7 @@ function QueryBackedHistoryExercise({
 						{memberThread ? (
 							<QueryMemberThreadSurface tenantId={tenantId} />
 						) : (
-							<QueryHistorySurface tenantId={tenantId} />
+							<QueryHistorySurface tenantId={tenantId} wide={wide} />
 						)}
 					</QueryClientProvider>
 				)
@@ -1149,6 +1159,14 @@ function QueryBackedHistoryExercise({
 				>
 					Fixture transport arrival
 				</button>{" "}
+				<button type="button" onClick={() => fixture.arriveReply()}>
+					Fixture stage reply-only arrival
+				</button>{" "}
+				{!memberThread && (
+					<button type="button" onClick={() => setWide((value) => !value)}>
+						Fixture toggle wide pane
+					</button>
+				)}{" "}
 				<button
 					type="button"
 					onClick={() => {
