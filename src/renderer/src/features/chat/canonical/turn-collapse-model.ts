@@ -2035,8 +2035,13 @@ export function snapWindowToRunBoundary(
 	 * row is in the store. Only such a run may use the bigger allowance; a
 	 * head-cut run refuses both, because there is no boundary to land on yet.
 	 */
+	// A completed older run at the top of the window keeps its full 720-row
+	// snap allowance even while a newer tail run is live, so sending a new
+	// message (`live: false -> true`) never slices rows off an already-settled
+	// run above. Only an in-flight tail run itself stays capped at `maxExtra`.
+	const isLiveTailRun = live && enclosing.endIndex === rows.length - 1;
 	const bound =
-		enclosing.opensWithUserRow && !live
+		enclosing.opensWithUserRow && !isLiveTailRun
 			? Math.max(maxExtra, completedRunMaxExtra)
 			: enclosing.opensWithUserRow
 				? maxExtra

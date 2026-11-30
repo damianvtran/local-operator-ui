@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -237,4 +238,101 @@ test("no downloaded directory and malformed run context produce only typed fallb
 		result.message,
 		"Signed update proof: BLOCKED (unknown trigger, unknown run) — NO_PROOF_ARTIFACT: no proof artifact with a valid, nonempty matrix",
 	);
+});
+
+test("signed-update-candidate.yml fails closed when provenance fails even with use_release_assets=true", () => {
+	// Defect (PR #2181 round 1, BLOCKER-3): when `provenance` failed, `build`
+	// became `skipped`; without `provenance` in `needs` and `needs.provenance
+	// .result == 'success'` in `if:`, `use_release_assets == 'true' &&
+	// needs.build.result == 'skipped'` evaluated true and ran `exact-update`
+	// and `proof-gate` against an unverified candidate SHA.
+	const require = createRequire(import.meta.url);
+	const builderRequire = createRequire(
+		require.resolve("electron-builder/package.json"),
+	);
+	const { load } = createRequire(builderRequire.resolve("app-builder-lib"))(
+		"js-yaml",
+	);
+	const workflow = load(
+		readFileSync(
+			new URL(
+				"../.github/workflows/signed-update-candidate.yml",
+				import.meta.url,
+			),
+			"utf8",
+		),
+	);
+	const exactUpdate = workflow.jobs["exact-update"];
+	const proofGate = workflow.jobs["proof-gate"];
+	assert.ok(
+		[].concat(exactUpdate.needs).includes("provenance"),
+		"exact-update must declare provenance in needs",
+	);
+	assert.ok(
+		[].concat(proofGate.needs).includes("provenance"),
+		"proof-gate must declare provenance in needs",
+	);
+
+	const evalIf = (expr, { provenance, build, useReleaseAssets }) => {
+		const code = String(expr)
+			.replace(/!cancelled\(\)/g, "true")
+			.replace(/always\(\)/g, "true")
+			.replace(/needs\.([\w-]+)\.result/g, 'needs["$1"].result')
+			.replace(
+				/needs\.([\w-]+)\.outputs\.([\w-]+)/g,
+				'needs["$1"].outputs["$2"]',
+			);
+		return Boolean(
+			Function(
+				"github",
+				"needs",
+				`return (${code})`,
+			)(
+				{ event_name: "repository_dispatch", ref: "refs/heads/main" },
+				{
+					derive: { outputs: { use_release_assets: useReleaseAssets } },
+					provenance: { result: provenance },
+					build: { result: build },
+				},
+			),
+		);
+	};
+
+	// Negative controls: any non-success provenance MUST block both jobs even
+	// when `use_release_assets == 'true'` causes `build` to be `skipped`.
+	for (const provenance of ["failure", "skipped", "cancelled"]) {
+		const state = {
+			provenance,
+			build: "skipped",
+			useReleaseAssets: "true",
+		};
+		assert.equal(
+			evalIf(exactUpdate.if, state),
+			false,
+			`exact-update must not run when provenance=${provenance}`,
+		);
+		assert.equal(
+			evalIf(proofGate.if, state),
+			false,
+			`proof-gate must not run when provenance=${provenance}`,
+		);
+	}
+
+	// Positive controls: release-asset reuse and manual built candidate paths.
+	for (const state of [
+		{ provenance: "success", build: "skipped", useReleaseAssets: "true" },
+		{ provenance: "success", build: "success", useReleaseAssets: "false" },
+	]) {
+		assert.equal(evalIf(exactUpdate.if, state), true, JSON.stringify(state));
+		assert.equal(evalIf(proofGate.if, state), true, JSON.stringify(state));
+	}
+
+	// Failed manual build must block both jobs.
+	const failedBuild = {
+		provenance: "success",
+		build: "failure",
+		useReleaseAssets: "false",
+	};
+	assert.equal(evalIf(exactUpdate.if, failedBuild), false);
+	assert.equal(evalIf(proofGate.if, failedBuild), false);
 });

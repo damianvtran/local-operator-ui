@@ -1,0 +1,21 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini",
+  "instance": "audit-vi-pr-mr-pills-r1",
+  "status": "passed",
+  "locale": "vi",
+  "namespace": "ui.code_review",
+  "sha256": {
+    "en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+    "vi": "ae90cb54f313053d0235e7bae55c3ffc6e7cc4af1a6e0fccd63b22e3f111380e"
+  },
+  "findings": [
+    {
+      "severity": "nit",
+      "key": "ui.code_review.activity.merge",
+      "current": "đã hợp nhất (also pre-existing ui.code_review.activity.push: \"đã đẩy\", ui.code_review.code_review_model.merged: \"Đã hợp nhất\")",
+      "problem": "Pre-existing untouched keys translate git/forge operations `merge`/`push` instead of keeping them English per glossary §2 ('merge / pull / push / commit') and vi.md ('Kept-English technical list'), while `pull_requests_and_merge_requests_...` keeps `pull request`/`merge request` in English. Natural in Vietnamese UI badges and consistent with prior shipped audits in local-operator-ui, so non-blocking.",
+      "suggestion": "Leave untouched in this PR (or align to `đã merge` / `đã push` / `Đã merge` only as part of a repo-wide Vietnamese terminology pass)."
+    }
+  ]
+}

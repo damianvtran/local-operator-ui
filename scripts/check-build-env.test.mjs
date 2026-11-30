@@ -465,12 +465,12 @@ test("NPX sanity packs fork PRs with non-secret fixtures, never release credenti
 	// it verifies packaging and launch, while publish keeps the real bindings.
 	const result = checkWorkflows();
 	const pack = result.checked.filter(
-		(entry) => entry.file === "ci.yml" && entry.job === "npx-sanity-check",
+		(entry) => entry.file === "full-suite.yml" && entry.job === "native-proofs",
 	);
 	assert.equal(
 		pack.length,
 		1,
-		"the real NPX pack invocation must be inspected",
+		"the real NPX pack invocation in full-suite.yml native-proofs must be inspected",
 	);
 	const fixtures = {
 		VITE_GOOGLE_CLIENT_ID: "ci-fixture.apps.googleusercontent.com",

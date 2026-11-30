@@ -2590,6 +2590,33 @@ export const CONTROLS = [
 		ink: "ink",
 		edge: false,
 	},
+	/*
+	 * INLINE CODE-REQUEST PILLS (`code-request-pill.tsx`): compact `#N` / `!N`
+	 * pills collapsed from canonical PR/MR URLs in markdown prose. Painted in
+	 * transcripts (`canvas`, `messageSurface`), panels (`surface`) and quotes /
+	 * tables (`sunken`). Rest wears a calm tonal chip (`elevated` + decorative
+	 * `hairline` + `ink`) that steps lighter than every host ground including
+	 * user bubbles; hover shifts gently to `rowHover` + `hairlineStrong` + `ink`.
+	 * `edge: false` follows the same quiet-mark convention as `code review state
+	 * pill (closed)` and `library origin badge`: the ink and semantic icon carry
+	 * the contrast floors, while `forced-colors` adds an explicit outline.
+	 */
+	{
+		name: "code request inline pill",
+		on: ["canvas", "surface", "sunken", "messageSurface"],
+		fill: "elevated",
+		border: "hairline",
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "code request inline pill (hover)",
+		on: ["canvas", "surface", "sunken", "messageSurface"],
+		fill: "rowHover",
+		border: "hairlineStrong",
+		ink: "ink",
+		edge: false,
+	},
 ];
 
 /**
@@ -2643,6 +2670,26 @@ export const ADJACENT = [
  * set of semantics that passes on average is not a set of semantics.
  */
 export const GRAPHICS = [
+	/*
+	 * INLINE CODE-REQUEST PILL ICONS (`code-request-pill.tsx`): 12px semantic
+	 * glyphs painted inside the inline pill's rest (`elevated`) and hover
+	 * (`rowHover`) fills. Each owes the 3:1 non-text floor across all palettes.
+	 */
+	{
+		name: "code request inline pill icon (open)",
+		on: ["elevated", "rowHover"],
+		fg: "info",
+	},
+	{
+		name: "code request inline pill icon (merged)",
+		on: ["elevated", "rowHover"],
+		fg: "success",
+	},
+	{
+		name: "code request inline pill icon (neutral)",
+		on: ["elevated", "rowHover"],
+		fg: "inkDim",
+	},
 	{
 		/*
 		 * THE SELECTED RAIL ROW'S GLYPH (contract C4): the kind glyph (`#`,

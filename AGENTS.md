@@ -1335,7 +1335,8 @@ argument; `scripts/hold-lifetime-rig.mjs` spawns a packaged `.app`'s
 `npx electron`). Each of those rows asserts the switch's call is present, so a
 rig that loses it fails the scan by name. **It is a sibling of the notification scan rather than another column in
 it, because the two disagree on real rows**: `scripts/npx-smoke-test.mjs` (the
-`npx-sanity-check` job, which LAUNCHES the packed app on macOS) and
+macOS `npx` smoke step in `full-suite.yml`'s `native-proofs` job, which LAUNCHES
+the packed app on macOS) and
 `scripts/verify-signed-update.mjs` (which boots the real packaged app three times
 on GitHub's runner) are deliberately unguarded for notifications — a released
 build has no parked gate to banner about — and are guarded here, because they are
@@ -2174,42 +2175,126 @@ LOCAL_OPERATOR_UI_SMOKE_TEST=true LOCAL_OPERATOR_UI_WINDOW_MODE=headless \
 
 ## Change scope
 
-CI used to run its whole job set on every pull request: a one-line `docs/` edit
-paid for a typecheck, a build, the 108-file desktop suite and a two-runner pack
-and launch. Each job is now gated on a **change-scope classifier**,
-`scripts/ci-scope.mjs` — the SAME module `pnpm check-changed` runs locally, so
-the local gate and CI cannot drift into two opinions.
+CI runs a consolidated 2-job Linux pass on every pull request (`CI Gate` +
+`Bytecode Build Check`) plus a diff-scoped merge gate (`Merge gate (full suite)`
+in `.github/workflows/full-suite.yml`), gated by `scripts/ci-scope.mjs` — the
+SAME module `pnpm check-changed` runs locally, so the local gate and CI cannot
+drift into two opinions.
 
 What that means when you read a check list:
 
-- **A skipped job is a CLAIM, not a pass.** The `Change Scope` job writes the diff
-  base and its SHA, every changed path with the category it got, every flag with
-  its reason and the resulting run/skip job list into that run's step summary, and
-  into the job's own log. Read it before treating a green PR as evidence, and treat
-  a skip you cannot justify as a finding. Two checks on a diff that only touched
-  prose is the design working, not a truncated run.
+- **A skipped check is a CLAIM, not a pass.** The `Classify the change` step
+  writes the diff base and its SHA, every changed path with the category it got,
+  every flag with its reason and the resulting run/skip plan into that run's step
+  summary, and into the job's own log. Read it before treating a green PR as
+  evidence, and treat a skip you cannot justify as a finding.
 - **The inert set is `docs/**` (minus `docs/evidence/**`) and root `*.md`.**
   `docs/evidence/**` is committed test INPUT — several `test:desktop` files read it
   at runtime — so it keeps the desktop suite. Anything unrecognised counts as live.
 - **Some diffs run everything on purpose.** Any `.github/**` path (the gating
-  itself), anything that is not a `pull_request` event (`main` is the safety net
-  for the narrowed pull-request matrix), and every fail-open path: an unresolvable
+  itself), non-`pull_request` events, and every fail-open path: an unresolvable
   diff base or a failed `git diff` sets every flag true and prints a `::warning::`
   rather than guessing.
-- **No gate can be skipped silently.** Every job reads `<flag> != 'false'` and
+- **No gate can be skipped silently.** Every step reads `<flag> != 'false'` and
   never `== 'true'`, because an output that was never written is empty — so a
-  classifier that died runs the jobs rather than skipping them.
-- **A version-only `package.json` bump runs nothing in `ci.yml`**, so on a release
-  bump the PR-side evidence is the version guard plus the classifier that decided
-  so. See *PRs do not bump the version; merging is not releasing*.
+  classifier that died runs the checks rather than skipping them.
+- **Path-scoped `release_contracts`:** the ~60s release/workflow contract suite
+  (`test-publish-workflow.mjs`, `ci-scope.test.mjs`, `check-build-env.mjs`, etc.)
+  runs only when `.github/**`, `package.json` (non-bump), lockfiles, build config,
+  or release/CI scripts change (fail-open on unrecognised paths).
+- **A version-only `package.json` bump runs only `version-bump-guard` and
+  classification** in `ci.yml` (~20s, zero `pnpm install`) and skips unit/native
+  work cleanly in `full-suite.yml` (~25s). See *PRs do not bump the version;
+  merging is not releasing*.
 
-`pnpm check-changed` is the local equivalent of the whole job set: it classifies
+`pnpm check-changed` is the local equivalent of the check set: it classifies
 the index, the working tree and untracked files against the merge base with
-`origin/main`, then runs the selected jobs' own commands. It prints each job it
-does not run locally and why — `audit` would red for findings CI deliberately
-tolerates and needs the npm registry, and the pack and launch legs need the four
-`VITE_*` build secrets and a macOS runner. A green `pnpm check-changed` means
-"the gates CI will run on this diff passed", never "everything passed".
+`origin/main`, then runs the selected checks' own commands. It prints each check it
+does not run locally and why (`audit` and hosted PR-head checks). A green
+`pnpm check-changed` means "the gates CI will run on this diff passed", never
+"everything passed".
+
+## CI and test efficiency standards
+
+GitHub runner minutes (especially macOS at 10x billing weight and a 5-slot
+account-wide concurrency cap) and PR wall-clock time are a shared commons. Keep
+both workflows and tests fast by construction:
+
+### CI topology (Option 2B)
+
+- **PR pushes (`.github/workflows/ci.yml`):** exactly **2 Linux jobs, 0 macOS
+  jobs**:
+  1. `CI Gate` (`ubuntu-latest`): single checkout + single
+     `pnpm install --frozen-lockfile --ignore-scripts`, runs base-ref
+     `ci-scope.mjs` + `version-bump-guard` (exits in ~20s with zero install on
+     1-line release bumps and docs-only diffs), then runs scope-flagged `lint`,
+     `lint:scripts`, `i18n-coverage`, `locale-activation`, `condense-parity`,
+     `runtime-deps`, `evidence`, `audit`, `check-types`, path-scoped
+     `release-contracts`, `guards`, and `browser-owner-finish`.
+  2. `Bytecode Build Check` (`ubuntu-latest`, literal matrix-free required
+     check): runs `LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build` to compile only
+     `out/main/index.jsc` (+ `preload`) without building the 7,600+ module
+     renderer, and exits cleanly when `bytecode == 'false'`.
+  - `qa-bundle`, `bytecode-build-macos`, and `music-acceptance` are opt-in via
+    `workflow_dispatch` only.
+- **PR merge gate (`.github/workflows/full-suite.yml`, `pull_request: [labeled]`):**
+  - Preserves literal matrix-free required check `Merge gate (full suite)`.
+  - 1-line `chore(release)` version bumps and inert `docs/**` diffs fast-pass
+    with zero test execution (`mode=skip`).
+  - Ordinary feature/bugfix PRs run 2-hop diff-scoped `scripts/affected-tests.mjs`
+    (+ direct `literalPins` + `GUARD_TESTS`) on **1 Ubuntu runner** with **0
+    macOS jobs** and cached `.github/actions/electron-runtime` restoration.
+  - `BROAD` changes (manifest, lockfile, tsconfig, vite config, workflows,
+    merge-gate selector/verdict, desktop runner) or PRs carrying the
+    `run-full-suite` opt-in label run the full 6-shard desktop suite.
+- **Nightly backstop (`.github/workflows/full-suite.yml`, `schedule`):**
+  - Checks whether `main`'s HEAD SHA already has a green `schedule` run;
+    skips in ~15s if unchanged (`mode=unchanged`).
+  - Otherwise runs the full 6-shard desktop suite + Linux-built shared renderer
+    + cached `Native App Proofs (macOS)` + macOS `npx` smoke test.
+  - Require the latest nightly `main` run to be green before cutting a release;
+    use `workflow_dispatch` (`native_proofs=true`) on branches explicitly
+    modifying Electron fuses, signing, notifications, dock badges, or packaging.
+
+### Test authoring rules
+
+- **Always tear down async resources and timers.** Every test using
+  `QueryClient`, `MutationCache`, `withDeadline`, intervals, servers, or child
+  processes MUST configure `gcTime: 0` (or call `clear()` / `close()` / abort
+  timers in `afterEach` / `t.after`) so `node --test` processes exit immediately
+  without waiting out 5-minute idle GC timers.
+- **Never add pure source-text-grep tests or historical i18n paydown-copy tests.**
+  `pnpm check-i18n` (`catalogues`, `added-strings`, `coverage`) and `tsc`
+  already enforce zero-baseline i18n coverage and typed keys; assert runtime
+  behaviour or contracts instead of scanning source text for copy strings.
+- **Never loop redundant heavy computations or burn multi-second real sleeps in
+  unit tests.** Do not repeat identical `applyContrast()` / theme calculations
+  across inner loops when a single precomputed result suffices, and use injected
+  clocks or millisecond-scale bounds instead of multi-second `setTimeout` waits.
+- **Use the pre-merged i18n test preload rather than bundling 14 MB of locale
+  JSON per test file.** Avoid pulling all 81 locale catalogues through esbuild
+  when testing ordinary UI components.
+
+### Workflow authoring rules
+
+- **Never add per-push macOS runners.** macOS runs belong in nightly
+  `full-suite.yml`, `publish.yml`, or explicit opt-in `workflow_dispatch`.
+- **Never add redundant `electron-vite build` steps.** Use
+  `LOCAL_OPERATOR_UI_MAIN_ONLY=true` for bytecode / per-platform main passes and
+  `LOCAL_OPERATOR_UI_RENDERER_ONLY=true` to compile the OS-independent renderer
+  once on Ubuntu and share it across platforms.
+- **Never check out the full ~490 MB tree for small scripts or cron sweeps.**
+  Use `sparse-checkout` (with `fetch-depth: 1`) on cron, gate, and orchestration
+  jobs, and pass `--ignore-scripts` to `pnpm install` whenever a job does not
+  boot Electron.
+- **Never add duplicate `push: main` full matrices.** Branch protection enforces
+  required checks before merge with zero bypasses; use nightly SHA-deduped
+  schedules for post-merge drift instead of re-running the entire matrix on every
+  merge commit.
+- **Batch combined releases instead of cutting single-PR releases every hour.**
+  Each `publish.yml` run still spends macOS signing/notarization minutes across
+  two architectures; widening combined release windows from ~60 min to ~4-8 h
+  cuts release runner spend proportionally.
 
 ## The pre-push gate
 
@@ -2402,15 +2487,19 @@ look is a rule that fails on the day someone does not.
 
 ### The merge gate (full suite)
 
-**The full desktop suite and macOS native app proofs run for a pull request
-EXACTLY ONCE, at the merge gate, and a red gate blocks the merge.** Review rounds
-stay cheap: nothing here runs the suite or the four PR native scenes per push
-(*Targeted tests* above). The trigger is a LABEL EVENT -
-`pull_request: [labeled]` in `.github/workflows/full-suite.yml` - and the check
-carrying the verdict is `Merge gate (full suite)`, reported by that workflow's
-`merge-gate` job from the `changes`, `test`, `desktop-tests-result` and
-`native-proofs` results. Mid-review QA can also run `native-proofs` on demand via
-`gh workflow run full-suite.yml --ref <branch> -f native_proofs=true`.
+**The diff-scoped merge gate runs for a pull request EXACTLY ONCE, at the merge
+gate, and a red gate blocks the merge.** Review rounds stay cheap: nothing here
+runs the desktop test suite or macOS native scenes per push (*Targeted tests*
+above). The trigger is a LABEL EVENT - `pull_request: [labeled]` in
+`.github/workflows/full-suite.yml` - and the check carrying the verdict is
+`Merge gate (full suite)`, reported by that workflow's `merge-gate` job from
+the `changes`, `affected-tests`, `test`, `desktop-tests-result`,
+`build-renderer-for-native`, and `native-proofs` results. Ordinary PRs execute
+2-hop `affected-tests` on 1 Linux runner (0 macOS jobs); `BROAD` / `>210`-file /
+`run-full-suite`-labelled PRs run the full 6-shard `test` + `desktop-tests-result`
+suite; and nightly `schedule` runs on `main` (plus on-demand
+`gh workflow run full-suite.yml --ref <branch> -f native_proofs=true`) run the
+full 6-shard suite + macOS `native-proofs` + `npx` smoke.
 
 **The procedure.** When the code, QA, design and UX rounds are clean and the head
 is FINAL, run `pnpm merge-gate <n>` (`scripts/merge-gate.mjs`). It creates
@@ -3226,8 +3315,8 @@ index outside the count and `verify` demands exactly one receipt per lane. The
 other lever, re-picking `SHARD_SALT`, is worth at most 2 files: a 20,000-salt
 sweep over the 786-file inventory bottoms out at 197, the arithmetic floor
 `ceil(786/4)`. Tag-dialog tests are owned by shard 0
-only; the native QA bundle moved to `ci.yml`'s own `qa-bundle` job, which still
-runs on every PR.
+only; the native QA bundle lives in `ci.yml`'s opt-in `qa-bundle` job
+(`workflow_dispatch`).
 
 The suite's aggregate is still **Desktop Tests** (`desktop-tests-result`), now
 in `full-suite.yml`, where `report` reads it; it is no longer a per-push PR check,

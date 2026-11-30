@@ -76,6 +76,11 @@ import remarkGuardedMath from "./markdown-math-guarded";
 import { MarkdownTable } from "./markdown-table";
 import "./markdown.css";
 import { MAX_PROBE_PATHS } from "../../../../../shared/desktop-contract";
+import { useCodeRequestsMap } from "../../code-review/code-requests-context";
+import {
+	CodeRequestPill,
+	resolveCodeRequestPill,
+} from "../../code-review/components/code-request-pill";
 import { ChatDiagram } from "./chat-diagram";
 import { containsRenderableMath } from "./markdown-math";
 import { SEPARATOR_CLASS, SEPARATOR_RUN } from "./slash-token";
@@ -237,12 +242,22 @@ const NEWLINE_REGEX = /\n$/;
  * markdown surface in the app and only one of them has a pane at all; with no
  * provider the context answers `null` and the click is the click of before.
  */
-const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = ({
-	href,
-	children,
-}) => {
+const MarkdownAnchorBase: FC<{
+	href?: string;
+	children?: React.ReactNode;
+	pillsEnabled: boolean;
+}> = ({ href, children, pillsEnabled }) => {
+	const codeRequests = useCodeRequestsMap();
 	const target = classifyHref(href);
 	const pane = useCanvasPane();
+	if (pillsEnabled && typeof href === "string") {
+		const pill = resolveCodeRequestPill(href, children, codeRequests);
+		if (pill) {
+			return (
+				<CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />
+			);
+		}
+	}
 	if (!target || target.kind === "other") {
 		return (
 			<a href={href} target="_blank" rel="noopener noreferrer">
@@ -278,6 +293,15 @@ const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = ({
 		</a>
 	);
 };
+
+const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = (
+	props,
+) => <MarkdownAnchorBase {...props} pillsEnabled={true} />;
+
+const MarkdownAnchorNoPills: FC<{
+	href?: string;
+	children?: React.ReactNode;
+}> = (props) => <MarkdownAnchorBase {...props} pillsEnabled={false} />;
 
 /**
  * The one href shape this renderer keeps alive, asked of the classifier itself.
@@ -450,6 +474,11 @@ const MARKDOWN_COMPONENTS: Components = {
  * memo would read, and because it gives `citationAwareAnchor` one object identity
  * to be built into rather than one per frame.
  */
+const MARKDOWN_COMPONENTS_NO_PILLS: Components = {
+	...MARKDOWN_COMPONENTS,
+	a: MarkdownAnchorNoPills,
+};
+
 const MARKDOWN_COMPONENTS_WITH_CITATIONS: Components = {
 	...MARKDOWN_COMPONENTS,
 	// The factory is called HERE, once at module scope, so the override keeps one
@@ -457,6 +486,11 @@ const MARKDOWN_COMPONENTS_WITH_CITATIONS: Components = {
 	// frame - and the anchor it delegates to is the renderer's own, which is the
 	// only link implementation in the app.
 	a: citationAwareAnchor(MarkdownAnchor),
+};
+
+const MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS: Components = {
+	...MARKDOWN_COMPONENTS,
+	a: citationAwareAnchor(MarkdownAnchorNoPills),
 };
 
 const GFM_ONLY = [remarkGfm, remarkTableHtml];
@@ -827,19 +861,44 @@ function StreamingAwareAnchor({
 	return <MarkdownAnchor {...props} />;
 }
 
+function StreamingAwareAnchorNoPills({
+	node,
+	...props
+}: ComponentProps<typeof MarkdownAnchor> & ExtraProps) {
+	const { openStart } = useContext(MarkdownInsertContext);
+	if (
+		openStart !== undefined &&
+		(node?.position?.start.offset ?? Number.POSITIVE_INFINITY) >= openStart
+	)
+		return <>{props.children}</>;
+	return <MarkdownAnchorNoPills {...props} />;
+}
+
 // react-markdown keys siblings by tag occurrence. A stable component type
 // and a top-level slot keep the same figure DOM across deltas and end.
 const WIDGET_COMPONENTS = {
 	a: StreamingAwareAnchor,
 	"lo-inline-widget": MarkdownWidget,
 };
+const WIDGET_COMPONENTS_NO_PILLS = {
+	a: StreamingAwareAnchorNoPills,
+	"lo-inline-widget": MarkdownWidget,
+};
 const RICH_MARKDOWN_COMPONENTS = {
 	...MARKDOWN_COMPONENTS,
 	...WIDGET_COMPONENTS,
 };
+const RICH_MARKDOWN_COMPONENTS_NO_PILLS = {
+	...MARKDOWN_COMPONENTS_NO_PILLS,
+	...WIDGET_COMPONENTS_NO_PILLS,
+};
 const RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS = {
 	...MARKDOWN_COMPONENTS_WITH_CITATIONS,
 	...WIDGET_COMPONENTS,
+};
+const RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS = {
+	...MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS,
+	...WIDGET_COMPONENTS_NO_PILLS,
 };
 const ORDERED_LIST_MARKER = /^\d{1,9}(?=[.)])/;
 
@@ -954,13 +1013,21 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		 */
 		useLinkEvidence(trimmed, linkify, documentId);
 		const hasWidgets = Boolean(inserts?.length);
-		const baseComponents = credentialCitations
-			? hasWidgets
-				? RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS
-				: MARKDOWN_COMPONENTS_WITH_CITATIONS
-			: hasWidgets
-				? RICH_MARKDOWN_COMPONENTS
-				: MARKDOWN_COMPONENTS;
+		const baseComponents = linkify
+			? credentialCitations
+				? hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS
+					: MARKDOWN_COMPONENTS_WITH_CITATIONS
+				: hasWidgets
+					? RICH_MARKDOWN_COMPONENTS
+					: MARKDOWN_COMPONENTS
+			: credentialCitations
+				? hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS
+					: MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS
+				: hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_NO_PILLS
+					: MARKDOWN_COMPONENTS_NO_PILLS;
 		const inline = useMemo(
 			() =>
 				inserts?.length

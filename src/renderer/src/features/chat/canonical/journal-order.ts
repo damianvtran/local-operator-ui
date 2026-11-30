@@ -299,11 +299,29 @@ function stampArrival(
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
 	let previous: TranscriptRecord | undefined;
+	let priorTurnInFlight = false;
 	for (let i = 0; i < records.length; i++) {
 		const record = records[i];
 		if (record.kind === "user" && record.provisional === true) {
-			previous = record;
+			// When a user queues or steers a message while the preceding turn is
+			// still actively running (streaming assistant prose or an in-flight tool
+			// call), keep `previous` pointing at the active turn's last row so
+			// continuation rows from that turn anchor onto their own turn instead of
+			// getting trapped behind the provisional echo. Once the prior turn is
+			// idle, the provisional echo becomes `previous` so replies to it stay
+			// behind it.
+			if (!priorTurnInFlight) {
+				previous = record;
+			}
 			continue;
+		}
+		if (record.kind === "user") {
+			priorTurnInFlight = false;
+		} else if (
+			(record.kind === "assistant" && record.streaming) ||
+			(record.kind === "tool" && record.phase !== "done")
+		) {
+			priorTurnInFlight = true;
 		}
 		// A LOADED row is not an arrival (`JournalPosition.sourcePrecedes`): it
 		// never takes an arrival anchor, and one it already carries is dropped, so
@@ -764,7 +782,10 @@ export function journalOrderedRecords(
 			record.provisional === true &&
 			own === undefined
 		)
-			return [1, 0, 0, 0, index];
+			// Preserve arrival order (`index`) among unplaced rows so an optimistic
+			// user send never leaps ahead of earlier unplaced live rows or prior
+			// replies while waiting for its `journal_seq`.
+			return [1, index, 0, 0, index];
 		const anchor =
 			record.kind === "supplement"
 				? record.anchor
@@ -936,7 +957,10 @@ function journalOrderedPeerRecords(
 			record.provisional === true &&
 			own === undefined
 		)
-			return [1, 0, 0, 0, index];
+			// Preserve arrival order (`index`) among unplaced rows so an optimistic
+			// user send never leaps ahead of earlier unplaced live rows or prior
+			// replies while waiting for its `journal_seq`.
+			return [1, index, 0, 0, index];
 		const anchor =
 			record.kind === "supplement"
 				? record.anchor

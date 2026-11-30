@@ -7964,6 +7964,37 @@ export type DesktopCodeRequestSummary = {
 	 * rather than omitting it (`service.py`'s summary projection).
 	 */
 	comments?: number | null;
+	/**
+	 * Source branch ref (e.g. `feat/code-request-pills`), when the forge reported
+	 * it. Optional and nullable so older backends omitting the field remain
+	 * wire-compatible and the hover preview omits the Branch row cleanly.
+	 */
+	head_ref?: string | null;
+	/**
+	 * Target branch ref (e.g. `main`), paired with `head_ref` in the hover card.
+	 * Optional and nullable for backward compatibility with older backends.
+	 */
+	base_ref?: string | null;
+	/**
+	 * Forge author handle/login (without leading `@`, though callers normalize
+	 * defensively). Optional and nullable for older backends.
+	 */
+	author?: string | null;
+	/**
+	 * Plain-text excerpt of the PR/MR description sent by the backend for inline
+	 * hover previews. Optional and nullable so older backends omit it cleanly.
+	 */
+	body_excerpt?: string | null;
+	/**
+	 * Epoch seconds when the PR/MR was created, when reported by the forge.
+	 * Optional and nullable for older backends.
+	 */
+	created_at?: number | null;
+	/**
+	 * Canonical forge URL mirrored on the summary payload, when reported.
+	 * Optional and nullable for older backends.
+	 */
+	url?: string | null;
 };
 
 /**

@@ -59,6 +59,7 @@ globalise("HTMLElement", dom.window.HTMLElement);
 globalise("HTMLInputElement", dom.window.HTMLInputElement);
 globalise("Element", dom.window.Element);
 globalise("Node", dom.window.Node);
+globalise("NodeFilter", dom.window.NodeFilter);
 globalise("KeyboardEvent", dom.window.KeyboardEvent);
 globalise("MouseEvent", dom.window.MouseEvent);
 globalise("Event", dom.window.Event);
@@ -704,7 +705,7 @@ const effortRows = [
 	{ value: "high", label: "High" },
 ];
 
-test("only an anchored quick picker uses solid paper and local row tones", () => {
+test("anchored quick pickers wear the glass overlay, inset well, header close and theme-tinted row states", () => {
 	for (const kind of ["model", "effort"]) {
 		const props = {
 			open: true,
@@ -720,11 +721,21 @@ test("only an anchored quick picker uses solid paper and local row tones", () =>
 				document.querySelector(`[data-quick-picker="${kind}"]`);
 			assert.equal(panel().dataset.pickerPlacement, "fallback");
 			assert.ok(panel().classList.contains("lo-dialog-surface"));
+			assert.ok(panel().querySelector("[data-picker-well]"));
+			assert.ok(panel().querySelector("[data-picker-close]"));
+			assert.equal(
+				panel().querySelector("[data-picker-footer] [data-picker-close]"),
+				null,
+			);
+			const currentCheck = () =>
+				panel().querySelector("[data-picker-current-check]");
+			assert.ok(currentCheck());
+			assert.ok(!currentCheck().classList.contains("text-ink-dim"));
 			const toolbar = () =>
 				panel().querySelector("[data-test-toolbar]").parentElement;
 			const selected = () =>
 				panel().querySelector('[role="option"][aria-selected="true"]');
-			assert.ok(toolbar().classList.contains("divider-inset"));
+			assert.ok(!toolbar().classList.contains("divider-inset"));
 			assert.ok(selected().classList.contains("bg-sunken"));
 			assert.ok(selected().classList.contains("outline-control"));
 			assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
@@ -739,7 +750,14 @@ test("only an anchored quick picker uses solid paper and local row tones", () =>
 			assert.equal(panel().dataset.pickerPlacement, "anchored");
 			assert.ok(panel().hasAttribute("data-lo-floating"));
 			assert.ok(panel().hasAttribute("data-lo-floating-finish"));
-			assert.ok(!panel().hasAttribute("data-glass-overlay"));
+			// Anchored quick pickers inherit PopoverContent's canonical glass overlay.
+			assert.ok(panel().hasAttribute("data-glass-overlay"));
+			assert.ok(panel().querySelector("[data-picker-well]"));
+			assert.ok(panel().querySelector("[data-picker-close]"));
+			assert.equal(
+				panel().querySelector("[data-picker-footer] [data-picker-close]"),
+				null,
+			);
 			assert.ok(panel().classList.contains("shadow-overlay"));
 			assert.ok(!toolbar().classList.contains("divider-inset"));
 			assert.ok(!selected().classList.contains("bg-sunken"));
@@ -747,6 +765,30 @@ test("only an anchored quick picker uses solid paper and local row tones", () =>
 			// Spacing belongs inside a group: headings and the scrollport don't
 			// need a trailing spacer, and the fallback keeps its own rhythm.
 			assert.ok(selected().parentElement.classList.contains("space-y-0.5"));
+		} finally {
+			view.unmount();
+		}
+	}
+});
+
+test("quick pickers suppress only the programmatic open-focus ring and restore it on blur or Tab", () => {
+	for (const [kind, selector] of [
+		["model", 'input[role="combobox"]'],
+		["effort", '[role="listbox"]'],
+	]) {
+		const view = mount({
+			open: true,
+			onClose() {},
+			title: kind,
+			quick: { kind },
+			options: effortRows,
+			onPick() {},
+		});
+		try {
+			const target = document.querySelector(selector);
+			assert.equal(target.getAttribute("data-picker-open-focus"), "true");
+			key(target, "Tab");
+			assert.equal(target.getAttribute("data-picker-open-focus"), null);
 		} finally {
 			view.unmount();
 		}
@@ -901,7 +943,13 @@ test("effort parks focus on Close until a ladder exists, without advertising ret
 	};
 	const view = mount({ ...props, loading: true });
 	try {
-		const close = document.querySelector("[data-picker-footer] button");
+		const close = document.querySelector("[data-picker-close]");
+		assert.ok(close, "quick picker close button lives in the header");
+		assert.equal(
+			document.querySelector("[data-picker-footer] [data-picker-close]"),
+			null,
+			"close button is no longer duplicated in the quick footer",
+		);
 		assert.equal(document.activeElement, close);
 		const list = () => document.querySelector('[role="listbox"]');
 		for (const state of [
@@ -1207,6 +1255,122 @@ test("a busy host drops picks unless picksWhileBusy says the pick is a durable i
 	await press();
 	assert.equal(picked.length, 1, "with the capability the pick goes through");
 	view.unmount();
+});
+
+test("model receipt renders in-flow below listbox inside the height-locked envelope (never absolute)", () => {
+	const base = {
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		quick: { kind: "model" },
+		options: interleaved(),
+	};
+	const view = mount(base);
+	try {
+		const list = document.querySelector('[role="listbox"]');
+		assert.ok(list, "model listbox mounted");
+		const envelope = list.parentElement;
+		assert.ok(envelope, "model body envelope mounted");
+		assert.equal(envelope.style.height, "");
+		// Provide a healthy multi-row resting measurement and trigger a re-measure
+		// before a refusal arrives (jsdom has no real layout box).
+		envelope.getBoundingClientRect = () => ({ height: 220 });
+		view.render({ ...base, options: [...interleaved()] });
+		// Now show a refusal receipt: it must sit in-flow inside `envelope` right
+		// after `[role="listbox"]` (no `absolute` overlay), holding `220px`.
+		view.render({
+			...base,
+			result: { tone: "danger", text: "The default was not saved." },
+		});
+		const receipt = document.querySelector("[data-picker-receipt]");
+		assert.ok(receipt, "receipt mounted");
+		assert.equal(
+			receipt.parentElement,
+			envelope,
+			"receipt must render inside modelBodyRef as a flex sibling below listbox",
+		);
+		assert.equal(
+			receipt.previousElementSibling,
+			list,
+			"receipt must sit directly below [role='listbox'] in flow",
+		);
+		assert.doesNotMatch(
+			receipt.className,
+			/\babsolute\b/,
+			"receipt must never use absolute positioning that overlays listbox rows",
+		);
+		assert.equal(
+			envelope.style.height,
+			"220px",
+			"envelope pins its pre-receipt height so the popover never jumps",
+		);
+		// Clearing the receipt releases the height lock when query is empty.
+		view.render({ ...base, result: null });
+		assert.equal(envelope.style.height, "");
+	} finally {
+		view.unmount();
+	}
+});
+
+test("effort cold-load retires open-focus suppression when user moves focus off Close before rows arrive", () => {
+	const options = [
+		{ value: "low", label: "Low" },
+		{ value: "medium", label: "Medium", current: true },
+		{ value: "high", label: "High" },
+	];
+	const base = {
+		open: true,
+		onClose: () => {},
+		title: "Reasoning effort",
+		quick: { kind: "effort" },
+		options,
+	};
+	// Case 1: user moves focus away from parked Close before options arrive.
+	const moved = mount({ ...base, loading: true, options: [] });
+	try {
+		const close = document.querySelector("[data-picker-close]");
+		assert.equal(document.activeElement, close);
+		const other = document.createElement("button");
+		other.type = "button";
+		document.body.append(other);
+		act(() => {
+			other.focus();
+		});
+		assert.equal(document.activeElement, other);
+		moved.render({ ...base, loading: false });
+		const list = document.querySelector('[role="listbox"]');
+		assert.ok(list, "effort listbox mounted after cold load");
+		assert.equal(
+			document.activeElement,
+			other,
+			"arrival must not steal focus back from the control the user moved to",
+		);
+		assert.equal(
+			list.getAttribute("data-picker-open-focus"),
+			null,
+			"open-focus suppression must retire so Tabbing onto the list shows its focus ring",
+		);
+	} finally {
+		moved.unmount();
+	}
+	// Case 2: normal cold-load arrival while focus stays parked on Close keeps suppression until blur.
+	const stayed = mount({ ...base, loading: true, options: [] });
+	try {
+		const close = document.querySelector("[data-picker-close]");
+		assert.equal(document.activeElement, close);
+		stayed.render({ ...base, loading: false });
+		const list = document.querySelector('[role="listbox"]');
+		assert.equal(document.activeElement, list);
+		assert.equal(
+			list.getAttribute("data-picker-open-focus"),
+			"true",
+			"normal cold-load arrival keeps open-focus suppression active",
+		);
+		key(list, "Tab");
+		assert.equal(list.getAttribute("data-picker-open-focus"), null);
+	} finally {
+		stayed.unmount();
+	}
 });
 
 test("the bundled component was built from this tree", () => {

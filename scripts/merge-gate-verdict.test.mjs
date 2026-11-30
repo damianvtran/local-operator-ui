@@ -153,3 +153,109 @@ test("other suite jobs may still skip, as they could before", () => {
 	});
 	assert.deepEqual(bad, []);
 });
+
+test("Option 2B modes: skip, unchanged, affected, full, and fail-closed unknown mode", () => {
+	const v2 = (overrides = {}) => ({
+		changes: { result: "success" },
+		"affected-tests": { result: "skipped" },
+		test: { result: "skipped" },
+		"desktop-tests-result": { result: "skipped" },
+		"build-renderer-for-native": { result: "skipped" },
+		"native-proofs": { result: "skipped" },
+		...overrides,
+	});
+	// PR release bump / inert docs (mode=skip, unitScope=false) passes cleanly.
+	assert.deepEqual(
+		gateVerdict({
+			needs: v2(),
+			eventName: "pull_request",
+			mode: "skip",
+			unitScope: "false",
+			nativeScope: "false",
+			nativeSkipAllowed: "true",
+		}).bad,
+		[],
+	);
+	// mode=skip WITHOUT unitScope=false fails closed!
+	assert.ok(
+		gateVerdict({
+			needs: v2(),
+			eventName: "pull_request",
+			mode: "skip",
+			unitScope: "true",
+			nativeScope: "false",
+			nativeSkipAllowed: "true",
+		}).bad.length > 0,
+	);
+	// Nightly unchanged main SHA passes cleanly on schedule, fails closed on PR.
+	assert.deepEqual(
+		gateVerdict({
+			needs: v2(),
+			eventName: "schedule",
+			mode: "unchanged",
+			unitScope: "false",
+			nativeScope: "false",
+			nativeSkipAllowed: "false",
+		}).bad,
+		[],
+	);
+	assert.ok(
+		gateVerdict({
+			needs: v2(),
+			eventName: "pull_request",
+			mode: "unchanged",
+			unitScope: "false",
+			nativeScope: "false",
+			nativeSkipAllowed: "true",
+		}).bad.length > 0,
+	);
+	// PR diff-scoped mode=affected requires affected-tests=success.
+	assert.deepEqual(
+		gateVerdict({
+			needs: v2({ "affected-tests": { result: "success" } }),
+			eventName: "pull_request",
+			mode: "affected",
+			unitScope: "true",
+			nativeScope: "true",
+			nativeSkipAllowed: "true",
+		}).bad,
+		[],
+	);
+	assert.deepEqual(
+		gateVerdict({
+			needs: v2(),
+			eventName: "pull_request",
+			mode: "affected",
+			unitScope: "true",
+			nativeScope: "true",
+			nativeSkipAllowed: "true",
+		}).bad,
+		[{ job: "affected-tests", result: "skipped" }],
+	);
+	// Full mode requires test and desktop-tests-result=success.
+	assert.deepEqual(
+		gateVerdict({
+			needs: v2({
+				test: { result: "success" },
+				"desktop-tests-result": { result: "success" },
+			}),
+			eventName: "pull_request",
+			mode: "full",
+			unitScope: "true",
+			nativeScope: "true",
+			nativeSkipAllowed: "true",
+		}).bad,
+		[],
+	);
+	// Unknown/empty mode on new workflow fails closed.
+	assert.ok(
+		gateVerdict({
+			needs: v2(),
+			eventName: "pull_request",
+			mode: "",
+			unitScope: "true",
+			nativeScope: "false",
+			nativeSkipAllowed: "true",
+		}).bad.length > 0,
+	);
+});

@@ -1,0 +1,1122 @@
+/**
+ * Unit & jsdom tests for inline PR/MR pills:
+ *  - Pure URL parser (`parseCodeRequestUrl`, `lookupCodeRequestRow`, `pillDisplayLabel`)
+ *  - Label-collapse policy (`extractCollapsibleLabel`, `shouldCollapseCodeRequestLabel`)
+ *  - Rendered DOM & markdown integration (`CodeRequestPill`, `MarkdownRenderer`,
+ *    `StreamingMarkdown`, `CodeRequestsProvider`, `TeamBridgeMarkdown`, `ProjectMarkdown`)
+ */
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { after, afterEach, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+const bootstrap = new JSDOM("<!doctype html>", { url: "http://localhost/" });
+const savedGlobals = {
+	Event: globalThis.Event,
+	CustomEvent: globalThis.CustomEvent,
+};
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+globalThis.window = bootstrap.window;
+globalThis.document = bootstrap.window.document;
+globalThis.localStorage = bootstrap.window.localStorage;
+globalThis.sessionStorage = bootstrap.window.sessionStorage;
+globalThis.getComputedStyle = bootstrap.window.getComputedStyle;
+globalThis.NodeFilter = bootstrap.window.NodeFilter;
+globalThis.Node = bootstrap.window.Node;
+globalThis.Element = bootstrap.window.Element;
+globalThis.HTMLElement = bootstrap.window.HTMLElement;
+globalThis.Event = bootstrap.window.Event;
+globalThis.CustomEvent = bootstrap.window.CustomEvent;
+// Radix HoverCard / Popper observe ResizeObserver on mount in jsdom.
+if (typeof globalThis.ResizeObserver === "undefined") {
+	globalThis.ResizeObserver = class ResizeObserver {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	};
+}
+if (typeof globalThis.DOMRect === "undefined") {
+	globalThis.DOMRect = class DOMRect {
+		constructor(x = 0, y = 0, width = 0, height = 0) {
+			this.x = x;
+			this.y = y;
+			this.width = width;
+			this.height = height;
+			this.top = y;
+			this.left = x;
+			this.right = x + width;
+			this.bottom = y + height;
+		}
+		static fromRect(rect = {}) {
+			return new DOMRect(rect.x, rect.y, rect.width, rect.height);
+		}
+	};
+}
+const { createRoot } = await import("react-dom/client");
+after(() => {
+	bootstrap.window.close();
+	globalThis.Event = savedGlobals.Event;
+	globalThis.CustomEvent = savedGlobals.CustomEvent;
+	for (const name of [
+		"IS_REACT_ACT_ENVIRONMENT",
+		"window",
+		"document",
+		"localStorage",
+		"sessionStorage",
+		"getComputedStyle",
+		"NodeFilter",
+		"Node",
+		"Element",
+		"HTMLElement",
+		"ResizeObserver",
+		"DOMRect",
+	]) {
+		Reflect.deleteProperty(globalThis, name);
+	}
+});
+
+// Bundle pure URL module separately so we verify it has zero React/DOM deps.
+const urlBundle = await build({
+	stdin: {
+		contents:
+			'export * from "./src/renderer/src/features/code-review/code-request-url";',
+		resolveDir: ROOT,
+		loader: "ts",
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	logLevel: "silent",
+});
+const urlMod = await import(
+	`data:text/javascript;base64,${Buffer.from(urlBundle.outputFiles[0].text).toString("base64")}`
+);
+const {
+	canonicalCodeRequestKey,
+	extractCollapsibleLabel,
+	lookupCodeRequestRow,
+	parseCodeRequestUrl,
+	pillDisplayLabel,
+	shouldCollapseCodeRequestLabel,
+} = urlMod;
+
+// Bundle shipped renderer components into a temp file under `node_modules/.cache`
+// so externalized React/ReactDOM imports resolve to this process's React instance.
+const EXTERNAL_REACT = /^(react|react-dom)(\/.*)?$/;
+const BARE_SPECIFIER = /^[^./]/;
+const CACHE_ROOT = join(ROOT, "node_modules", ".cache");
+mkdirSync(CACHE_ROOT, { recursive: true });
+const CACHE = mkdtempSync(
+	join(CACHE_ROOT, `code-request-pill-${process.pid}-`),
+);
+after(() => rmSync(CACHE, { recursive: true, force: true }));
+
+const uiBundle = await build({
+	stdin: {
+		contents: [
+			'export { CodeRequestsProvider, indexCodeRequestRows } from "./src/renderer/src/features/code-review/code-requests-context";',
+			'export { CodeRequestPill, resolveCodeRequestPill, codeRequestPillState } from "./src/renderer/src/features/code-review/components/code-request-pill";',
+			'export { MarkdownRenderer, StreamingMarkdown } from "./src/renderer/src/features/chat/components/markdown-renderer";',
+			'export { TeamBridgeMarkdown } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";',
+			'export { ProjectMarkdown } from "./src/renderer/src/features/projects/project-markdown";',
+		].join("\n"),
+		resolveDir: ROOT,
+		loader: "ts",
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	jsx: "automatic",
+	mainFields: ["module", "main"],
+	conditions: ["import", "module", "default"],
+	define: { "import.meta.env": "__viteEnv" },
+	banner: {
+		js: 'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45998" };',
+	},
+	write: false,
+	plugins: [
+		{
+			name: "react-stays-out",
+			setup(builder) {
+				builder.onResolve({ filter: BARE_SPECIFIER }, (args) =>
+					EXTERNAL_REACT.test(args.path)
+						? { path: args.path, external: true }
+						: null,
+				);
+			},
+		},
+	],
+	alias: {
+		"@shared": join(ROOT, "src/renderer/src/shared"),
+		"@features": join(ROOT, "src/renderer/src/features"),
+		"@assets": join(ROOT, "src/renderer/src/assets"),
+	},
+	loader: {
+		".css": "empty",
+		".png": "empty",
+		".svg": "empty",
+		".woff2": "empty",
+	},
+	logLevel: "silent",
+});
+const uiOutfile = join(CACHE, "bundle.mjs");
+writeFileSync(uiOutfile, uiBundle.outputFiles[0].text);
+const uiMod = await import(pathToFileURL(uiOutfile).href);
+const {
+	CodeRequestsProvider,
+	CodeRequestPill,
+	MarkdownRenderer,
+	StreamingMarkdown,
+	TeamBridgeMarkdown,
+	ProjectMarkdown,
+	indexCodeRequestRows,
+} = uiMod;
+
+const makeRow = (overrides = {}) => ({
+	key: "github.com/damianvtran/local-operator-ui#2176",
+	url: "https://github.com/damianvtran/local-operator-ui/pull/2176",
+	forge: "github",
+	host: "github.com",
+	project: "damianvtran/local-operator-ui",
+	number: 2176,
+	relation: "opened",
+	via: null,
+	acted: [],
+	mention: { sources: ["assistant"], count: 1, last_at: 1_700_000_000 },
+	link_only: false,
+	lanes: [],
+	fetched_at: 1_700_000_000,
+	stale: false,
+	refresh_error: null,
+	fetch_state: "ready",
+	summary: {
+		state: "open",
+		draft: false,
+		title: "feat(chat): inline PR/MR pills with hover previews",
+		head_sha: "abc1234",
+		head_ref: "feat/code-request-pills",
+		base_ref: "main",
+		author: "@damianvtran",
+		body_excerpt: "Collapses canonical PR and MR links into compact pills.",
+		ci: { status: "success", total: 12, passed: 12, failed: 0, pending: 0 },
+		updated_at: 1_700_000_000,
+		comments: 2,
+	},
+	...overrides,
+});
+
+const mountedRoots = [];
+const renderInto = (element) => {
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	act(() => {
+		root.render(element);
+	});
+	mountedRoots.push({ root, container });
+	return container;
+};
+
+const unmountAll = async () => {
+	await act(async () => {
+		await new Promise((resolveTick) => setTimeout(resolveTick, 0));
+	});
+	while (mountedRoots.length > 0) {
+		const { root, container } = mountedRoots.pop();
+		act(() => {
+			root.unmount();
+		});
+		container.remove();
+	}
+	document.body.innerHTML = "";
+};
+
+afterEach(unmountAll);
+
+/* ---- 1. URL parsing ----------------------------------------------------- */
+
+test("parseCodeRequestUrl matches canonical public GitHub PR and GitLab MR URLs", () => {
+	const gh = parseCodeRequestUrl(
+		"https://github.com/damianvtran/local-operator-ui/pull/2176",
+	);
+	assert.deepEqual(gh, {
+		forge: "github",
+		host: "github.com",
+		project: "damianvtran/local-operator-ui",
+		number: 2176,
+		key: "github.com/damianvtran/local-operator-ui#2176",
+		url: "https://github.com/damianvtran/local-operator-ui/pull/2176",
+		canonicalUrl: "https://github.com/damianvtran/local-operator-ui/pull/2176",
+	});
+	assert.equal(pillDisplayLabel(gh), "#2176");
+
+	const ghTrailing = parseCodeRequestUrl(
+		"HTTPS://WWW.GITHUB.COM:443/damianvtran/local-operator-ui/pull/2176/",
+	);
+	assert.equal(ghTrailing?.host, "www.github.com");
+	assert.equal(
+		ghTrailing?.key,
+		"www.github.com/damianvtran/local-operator-ui#2176",
+	);
+	assert.equal(
+		ghTrailing?.canonicalUrl,
+		"https://www.github.com/damianvtran/local-operator-ui/pull/2176",
+	);
+
+	const gl = parseCodeRequestUrl(
+		"https://gitlab.com/minervaai/services/core/-/merge_requests/42/",
+	);
+	assert.equal(gl?.forge, "gitlab");
+	assert.equal(gl?.host, "gitlab.com");
+	assert.equal(gl?.project, "minervaai/services/core");
+	assert.equal(gl?.number, 42);
+	assert.equal(gl?.key, "gitlab.com/minervaai/services/core!42");
+	assert.equal(pillDisplayLabel(gl), "!42");
+
+	const selfHostedGl = parseCodeRequestUrl(
+		"https://gitlab.internal.example/platform/team/api/-/merge_requests/19",
+	);
+	assert.equal(selfHostedGl?.forge, "gitlab");
+	assert.equal(selfHostedGl?.host, "gitlab.internal.example");
+	assert.equal(
+		selfHostedGl?.key,
+		"gitlab.internal.example/platform/team/api!19",
+	);
+});
+
+test("parseCodeRequestUrl rejects deep links, queries, fragments, non-PRs and contradicted hosts", () => {
+	const rejected = [
+		"https://github.com/o/r/pull/42/files",
+		"https://github.com/o/r/pull/42/commits",
+		"https://github.com/o/r/pull/42/checks",
+		"https://github.com/o/r/pull/42#issuecomment-12345",
+		"https://github.com/o/r/pull/42#",
+		"https://github.com/o/r/pull/42?w=1",
+		"https://github.com/o/r/pull/42?",
+		"https://github.com/o/r/pull/new",
+		"https://github.com/o/r/pull/0",
+		"https://github.com/o/r/issues/42",
+		"https://gitlab.com/o/r/-/merge_requests/42/diffs",
+		"https://gitlab.com/o/r/-/merge_requests/42#note_99",
+		"https://gitlab.com/o/r/pull/3",
+		"https://github.com/o/r/-/merge_requests/3",
+		"https://user:pass@github.com/o/r/pull/42",
+		"javascript:alert(1)",
+		"not-a-url",
+	];
+	for (const href of rejected) {
+		assert.equal(parseCodeRequestUrl(href), null, `expected null for ${href}`);
+	}
+});
+
+test("parseCodeRequestUrl admits public & self-hosted Gitea / Forgejo / Codeberg standalone while rejecting contradicted public hosts", () => {
+	const giteaCases = [
+		[
+			"https://codeberg.org/forgejo/forgejo/pulls/42",
+			"codeberg.org",
+			"forgejo/forgejo",
+			42,
+			"codeberg.org/forgejo/forgejo#42",
+		],
+		[
+			"https://www.codeberg.org/forgejo/forgejo/pulls/42/",
+			"www.codeberg.org",
+			"forgejo/forgejo",
+			42,
+			"www.codeberg.org/forgejo/forgejo#42",
+		],
+		[
+			"https://gitea.com/gitea/tea/pulls/123",
+			"gitea.com",
+			"gitea/tea",
+			123,
+			"gitea.com/gitea/tea#123",
+		],
+		[
+			"https://www.gitea.com/gitea/tea/pulls/123",
+			"www.gitea.com",
+			"gitea/tea",
+			123,
+			"www.gitea.com/gitea/tea#123",
+		],
+		[
+			"https://git.example.com/org/repo/pulls/12",
+			"git.example.com",
+			"org/repo",
+			12,
+			"git.example.com/org/repo#12",
+		],
+	];
+	for (const [href, host, project, number, key] of giteaCases) {
+		const parsed = parseCodeRequestUrl(href, null);
+		assert.ok(parsed, `expected standalone Gitea match for ${href}`);
+		assert.equal(parsed.forge, "gitea");
+		assert.equal(parsed.host, host);
+		assert.equal(parsed.project, project);
+		assert.equal(parsed.number, number);
+		assert.equal(parsed.key, key);
+		assert.equal(pillDisplayLabel(parsed), `#${number}`);
+	}
+
+	// Contradicted public hosts must never parse as Gitea (and gitea.com must not parse as GitHub/GitLab).
+	for (const rejected of [
+		"https://github.com/o/r/pulls/12",
+		"https://gitlab.com/o/r/pulls/12",
+		"https://bitbucket.org/o/r/pulls/12",
+		"https://dev.azure.com/o/r/pulls/12",
+		"https://gitea.com/o/r/pull/12",
+		"https://gitea.com/o/r/-/merge_requests/12",
+		"https://codeberg.org/o/r/pull/12",
+		"https://codeberg.org/o/r/pulls/12/files",
+	]) {
+		assert.equal(
+			parseCodeRequestUrl(rejected, null),
+			null,
+			`expected null for ${rejected}`,
+		);
+	}
+});
+
+test("parseCodeRequestUrl gates GHES, Bitbucket, Azure and Gerrit on knownRows and enforces matching forge", () => {
+	const rows = indexCodeRequestRows([
+		makeRow({
+			key: "ghe.corp.example/eng/app#11",
+			url: "https://ghe.corp.example/eng/app/pull/11",
+			forge: "github",
+			host: "ghe.corp.example",
+			project: "eng/app",
+			number: 11,
+		}),
+		makeRow({
+			key: "git.corp.example/eng/app#7",
+			url: "https://git.corp.example/eng/app/pulls/7",
+			forge: "gitea",
+			host: "git.corp.example",
+			project: "eng/app",
+			number: 7,
+		}),
+		makeRow({
+			key: "bitbucket.org/acme/web#88",
+			url: "https://bitbucket.org/acme/web/pull-requests/88",
+			forge: "bitbucket",
+			host: "bitbucket.org",
+			project: "acme/web",
+			number: 88,
+		}),
+		makeRow({
+			key: "dev.azure.com/acme/core/_git/api#5",
+			url: "https://dev.azure.com/acme/core/_git/api/pullrequest/5",
+			forge: "azure",
+			host: "dev.azure.com",
+			project: "acme/core/_git/api",
+			number: 5,
+		}),
+		makeRow({
+			key: "gerrit.corp.example/infra/net#301",
+			url: "https://gerrit.corp.example/c/infra/net/+/301",
+			forge: "gerrit",
+			host: "gerrit.corp.example",
+			project: "infra/net",
+			number: 301,
+		}),
+	]);
+
+	const cases = [
+		[
+			"https://ghe.corp.example/eng/app/pull/11",
+			"github",
+			"ghe.corp.example/eng/app#11",
+		],
+		[
+			"https://bitbucket.org/acme/web/pull-requests/88",
+			"bitbucket",
+			"bitbucket.org/acme/web#88",
+		],
+		[
+			"https://dev.azure.com/acme/core/_git/api/pullrequest/5",
+			"azure",
+			"dev.azure.com/acme/core/_git/api#5",
+		],
+		[
+			"https://gerrit.corp.example/c/infra/net/+/301",
+			"gerrit",
+			"gerrit.corp.example/infra/net#301",
+		],
+	];
+	for (const [href, forge, key] of cases) {
+		assert.equal(
+			parseCodeRequestUrl(href),
+			null,
+			`${href} must not match without knownRows`,
+		);
+		const matched = parseCodeRequestUrl(href, rows);
+		assert.equal(matched?.forge, forge);
+		assert.equal(matched?.key, key);
+	}
+
+	// R1-2: ledger-gated branches must reject a matching `#` key whose row belongs to another forge.
+	assert.equal(
+		parseCodeRequestUrl("https://git.corp.example/eng/app/pull/7", rows),
+		null,
+	);
+	assert.equal(
+		parseCodeRequestUrl(
+			"https://ghe.corp.example/eng/app/pull-requests/11",
+			rows,
+		),
+		null,
+	);
+	assert.equal(
+		parseCodeRequestUrl("https://ghe.corp.example/c/eng/app/+/11", rows),
+		null,
+	);
+});
+
+test("indexCodeRequestRows returns a stable singleton empty map and normalizes www. hosts symmetrically", () => {
+	// R1-1: repeated empty calls return the exact same Map reference.
+	const emptyA = indexCodeRequestRows([]);
+	const emptyB = indexCodeRequestRows([]);
+	assert.equal(emptyA, emptyB);
+	assert.equal(emptyA.size, 0);
+
+	// R1-5 / Q2: www. <-> apex normalization holds for GitHub, GitLab, Codeberg and Gitea.
+	const hostPairs = [
+		{
+			forge: "github",
+			apexHost: "github.com",
+			wwwHost: "www.github.com",
+			project: "damianvtran/local-operator-ui",
+			number: 2176,
+			sigil: "#",
+			apexUrl: "https://github.com/damianvtran/local-operator-ui/pull/2176",
+			wwwUrl: "https://www.github.com/damianvtran/local-operator-ui/pull/2176",
+		},
+		{
+			forge: "gitlab",
+			apexHost: "gitlab.com",
+			wwwHost: "www.gitlab.com",
+			project: "minervaai/minerva-skills",
+			number: 57,
+			sigil: "!",
+			apexUrl:
+				"https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57",
+			wwwUrl:
+				"https://www.gitlab.com/minervaai/minerva-skills/-/merge_requests/57",
+		},
+		{
+			forge: "gitea",
+			apexHost: "codeberg.org",
+			wwwHost: "www.codeberg.org",
+			project: "forgejo/forgejo",
+			number: 42,
+			sigil: "#",
+			apexUrl: "https://codeberg.org/forgejo/forgejo/pulls/42",
+			wwwUrl: "https://www.codeberg.org/forgejo/forgejo/pulls/42",
+		},
+		{
+			forge: "gitea",
+			apexHost: "gitea.com",
+			wwwHost: "www.gitea.com",
+			project: "gitea/tea",
+			number: 123,
+			sigil: "#",
+			apexUrl: "https://gitea.com/gitea/tea/pulls/123",
+			wwwUrl: "https://www.gitea.com/gitea/tea/pulls/123",
+		},
+	];
+	for (const item of hostPairs) {
+		const apexRow = makeRow({
+			key: `${item.apexHost}/${item.project}${item.sigil}${item.number}`,
+			url: item.apexUrl,
+			forge: item.forge,
+			host: item.apexHost,
+			project: item.project,
+			number: item.number,
+		});
+		const apexMap = indexCodeRequestRows([apexRow]);
+		const parsedWww = parseCodeRequestUrl(item.wwwUrl);
+		assert.ok(parsedWww);
+		assert.equal(lookupCodeRequestRow(parsedWww, apexMap), apexRow);
+
+		const wwwRow = makeRow({
+			key: `${item.wwwHost}/${item.project}${item.sigil}${item.number}`,
+			url: item.wwwUrl,
+			forge: item.forge,
+			host: item.wwwHost,
+			project: item.project,
+			number: item.number,
+		});
+		const wwwMap = indexCodeRequestRows([wwwRow]);
+		const parsedApex = parseCodeRequestUrl(item.apexUrl);
+		assert.ok(parsedApex);
+		assert.equal(lookupCodeRequestRow(parsedApex, wwwMap), wwwRow);
+
+		// Explicit www. key takes precedence over apex when both exist.
+		const both = new Map([
+			[apexRow.key, apexRow],
+			[wwwRow.key, wwwRow],
+		]);
+		assert.equal(lookupCodeRequestRow(parsedWww, both), wwwRow);
+	}
+	assert.equal(
+		canonicalCodeRequestKey("GitHub.COM", "o/r", "github", 9),
+		"github.com/o/r#9",
+	);
+});
+
+/* ---- 2. Label collapse rules -------------------------------------------- */
+
+test("shouldCollapseCodeRequestLabel collapses bare URLs and boilerplate shorthand only", () => {
+	const ghUrl = "https://github.com/damianvtran/local-operator-ui/pull/2176";
+	const gh = parseCodeRequestUrl(ghUrl);
+	assert.ok(gh);
+
+	for (const label of [
+		ghUrl,
+		`${ghUrl}/`,
+		"HTTPS://GITHUB.COM/damianvtran/local-operator-ui/pull/2176",
+		"github.com/damianvtran/local-operator-ui/pull/2176",
+		"#2176",
+		"PR #2176",
+		"pr 2176",
+		"Pull Request #2176",
+		"local-operator-ui#2176",
+		"damianvtran/local-operator-ui#2176",
+		"DAMIANVTRAN/LOCAL-OPERATOR-UI #2176",
+	]) {
+		assert.equal(
+			shouldCollapseCodeRequestLabel(label, gh, ghUrl),
+			true,
+			`expected "${label}" to collapse`,
+		);
+	}
+
+	for (const preserved of [
+		"the auth refactor",
+		"PR #2176 — fix leak",
+		"#99",
+		"PR #99",
+		"other-repo#2176",
+		"!2176",
+		"see #2176",
+	]) {
+		assert.equal(
+			shouldCollapseCodeRequestLabel(preserved, gh, ghUrl),
+			false,
+			`expected "${preserved}" to stay an underlined link`,
+		);
+	}
+
+	const glUrl =
+		"https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57";
+	const gl = parseCodeRequestUrl(glUrl);
+	assert.ok(gl);
+	for (const label of [
+		glUrl,
+		"!57",
+		"MR !57",
+		"Merge Request 57",
+		"minerva-skills!57",
+		"minervaai/minerva-skills!57",
+	]) {
+		assert.equal(shouldCollapseCodeRequestLabel(label, gl, glUrl), true);
+	}
+	assert.equal(
+		shouldCollapseCodeRequestLabel("MR !57 — docs", gl, glUrl),
+		false,
+	);
+});
+
+test("extractCollapsibleLabel rejects formatted React children", () => {
+	assert.equal(extractCollapsibleLabel("#42"), "#42");
+	assert.equal(extractCollapsibleLabel(["PR ", "#42"]), "PR #42");
+	assert.equal(
+		extractCollapsibleLabel([
+			React.createElement("strong", null, "bold"),
+			" (#42)",
+		]),
+		null,
+	);
+});
+
+/* ---- 3. DOM rendering & markdown integration ---------------------------- */
+
+test("MarkdownRenderer renders pills without data-lo-kind, preserves prose & deep links, and honours linkify=false", () => {
+	const row = makeRow();
+	const content = [
+		"Shipped https://github.com/damianvtran/local-operator-ui/pull/2176 and [the auth refactor](https://github.com/damianvtran/local-operator-ui/pull/2176) plus https://github.com/damianvtran/local-operator-ui/pull/2176/files.",
+	].join("\n");
+
+	const container = renderInto(
+		React.createElement(
+			CodeRequestsProvider,
+			{ rows: [row] },
+			React.createElement(MarkdownRenderer, { content }),
+		),
+	);
+
+	const pills = container.querySelectorAll("a[data-lo-code-request-pill]");
+	assert.equal(pills.length, 1);
+	const pill = pills[0];
+	assert.equal(pill.textContent, "#2176");
+	assert.equal(pill.getAttribute("target"), "_blank");
+	assert.equal(pill.getAttribute("rel"), "noopener noreferrer");
+	assert.equal(pill.getAttribute("data-code-request-state"), "open");
+	assert.equal(pill.getAttribute("data-lo-kind"), null);
+	assert.equal(pill.getAttribute("data-lo-target"), null);
+
+	// Custom prose link and deep `/files` link stay normal `data-lo-kind="url"` anchors.
+	const normalLinks = container.querySelectorAll('a[data-lo-kind="url"]');
+	assert.equal(normalLinks.length, 2);
+	assert.equal(normalLinks[0].textContent, "the auth refactor");
+	assert.ok(normalLinks[1].getAttribute("href")?.endsWith("/files"));
+
+	// linkify={false} suppresses PR/MR pills entirely.
+	const noPills = renderInto(
+		React.createElement(
+			CodeRequestsProvider,
+			{ rows: [row] },
+			React.createElement(MarkdownRenderer, { content, linkify: false }),
+		),
+	);
+	assert.equal(
+		noPills.querySelectorAll("a[data-lo-code-request-pill]").length,
+		0,
+	);
+});
+
+test("StreamingMarkdown suppresses pills in an open block and renders them once closed", () => {
+	const row = makeRow();
+	const openContent =
+		"Still typing https://github.com/damianvtran/local-operator-ui/pull/2176";
+	const openEl = renderInto(
+		React.createElement(
+			CodeRequestsProvider,
+			{ rows: [row] },
+			React.createElement(StreamingMarkdown, { content: openContent }),
+		),
+	);
+	assert.equal(
+		openEl.querySelectorAll("a[data-lo-code-request-pill]").length,
+		0,
+	);
+
+	const closedContent = `${openContent}\n\nNext paragraph.`;
+	const closedEl = renderInto(
+		React.createElement(
+			CodeRequestsProvider,
+			{ rows: [row] },
+			React.createElement(StreamingMarkdown, { content: closedContent }),
+		),
+	);
+	assert.equal(
+		closedEl.querySelectorAll("a[data-lo-code-request-pill]").length,
+		1,
+	);
+});
+
+test("CodeRequestPill hover card renders rich metadata, strips double @@, and degrades gracefully for older backends", async () => {
+	const richRow = makeRow();
+	const parsed = parseCodeRequestUrl(richRow.url);
+	assert.ok(parsed);
+
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: richRow.url,
+			parsed,
+			row: richRow,
+			open: true,
+		}),
+	);
+
+	const bodyText = document.body.textContent ?? "";
+	assert.ok(bodyText.includes("damianvtran/local-operator-ui#2176"));
+	assert.ok(
+		bodyText.includes("feat(chat): inline PR/MR pills with hover previews"),
+	);
+	assert.ok(bodyText.includes("feat/code-request-pills \u2192 main"));
+	assert.ok(bodyText.includes("@damianvtran"));
+	assert.equal(bodyText.includes("@@damianvtran"), false);
+	assert.ok(bodyText.includes("12/12 passed"));
+	assert.ok(
+		bodyText.includes(
+			"Collapses canonical PR and MR links into compact pills.",
+		),
+	);
+
+	// Older backend omitting head_ref, base_ref, author, body_excerpt.
+	await unmountAll();
+	const minimalRow = makeRow({
+		summary: {
+			state: "merged",
+			draft: false,
+			title: "Legacy summary without optional fields",
+			head_sha: "1234567",
+			ci: null,
+			updated_at: 1_700_000_000,
+			comments: null,
+		},
+	});
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: minimalRow.url,
+			parsed,
+			row: minimalRow,
+			open: true,
+		}),
+	);
+	const minimalText = document.body.textContent ?? "";
+	assert.ok(minimalText.includes("Legacy summary without optional fields"));
+	assert.equal(minimalText.includes("Branch"), false);
+	assert.equal(minimalText.includes("Author"), false);
+	assert.equal(minimalText.includes("Checks"), false);
+
+	// Pending state & fallback with no row.
+	await unmountAll();
+	const pendingRow = makeRow({
+		link_only: true,
+		fetch_state: "pending",
+		summary: null,
+	});
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: pendingRow.url,
+			parsed,
+			row: pendingRow,
+			open: true,
+		}),
+	);
+	assert.ok(
+		(document.body.textContent ?? "").includes("Fetching current state…"),
+	);
+
+	await unmountAll();
+	const selfHostedUrl = "https://gitlab.internal/team/api/-/merge_requests/12";
+	const selfHostedParsed = parseCodeRequestUrl(selfHostedUrl);
+	assert.ok(selfHostedParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: selfHostedUrl,
+			parsed: selfHostedParsed,
+			row: null,
+			open: true,
+		}),
+	);
+	assert.ok(
+		(document.body.textContent ?? "").includes("Open on gitlab.internal"),
+	);
+});
+
+test("TeamBridgeMarkdown and ProjectMarkdown collapse GitHub, GitLab and Gitea links while keeping hold proofs literal", () => {
+	const md =
+		"Review https://github.com/damianvtran/local-operator-ui/pull/2176, https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57, and https://codeberg.org/forgejo/forgejo/pulls/42";
+	const bridge = renderInto(React.createElement(TeamBridgeMarkdown, null, md));
+	assert.deepEqual(
+		Array.from(
+			bridge.querySelectorAll("a[data-lo-code-request-pill]"),
+			(el) => el.textContent,
+		),
+		["#2176", "!57", "#42"],
+	);
+
+	const proof = renderInto(
+		React.createElement(TeamBridgeMarkdown, { showDestinations: true }, md),
+	);
+	assert.equal(
+		proof.querySelectorAll("a[data-lo-code-request-pill]").length,
+		0,
+	);
+
+	const project = renderInto(React.createElement(ProjectMarkdown, null, md));
+	assert.deepEqual(
+		Array.from(
+			project.querySelectorAll("a[data-lo-code-request-pill]"),
+			(el) => el.textContent,
+		),
+		["#2176", "!57", "#42"],
+	);
+});
+
+test("Hover card splits header number span, includes self-hosted host, sets dir=ltr on metadata, renders Gitea glyph and clickable fallback link", async () => {
+	// D1 / U4 / R1-4 / Q4: rich GitHub hover card header & LTR metadata.
+	const richRow = makeRow();
+	const richParsed = parseCodeRequestUrl(richRow.url);
+	assert.ok(richParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: richRow.url,
+			parsed: richParsed,
+			row: richRow,
+			open: true,
+		}),
+	);
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card);
+	const headerLink = card.querySelector("a");
+	assert.ok(headerLink);
+	assert.equal(headerLink.getAttribute("dir"), "ltr");
+	assert.equal(
+		headerLink.getAttribute("title"),
+		"damianvtran/local-operator-ui#2176",
+	);
+	const headerSpans = headerLink.querySelectorAll("span");
+	assert.equal(headerSpans.length, 2);
+	assert.equal(headerSpans[0].textContent, "damianvtran/local-operator-ui");
+	assert.ok(headerSpans[0].className.includes("truncate"));
+	assert.equal(headerSpans[1].textContent, "#2176");
+	assert.ok(headerSpans[1].className.includes("shrink-0"));
+
+	const dds = card.querySelectorAll("dd");
+	assert.ok(dds.length >= 2);
+	assert.equal(dds[0].getAttribute("dir"), "ltr");
+	assert.equal(dds[1].getAttribute("dir"), "ltr");
+
+	// D5: Gitea forge glyph renders distinct teacup SVG.
+	await unmountAll();
+	const giteaUrl = "https://codeberg.org/forgejo/forgejo/pulls/42";
+	const giteaParsed = parseCodeRequestUrl(giteaUrl);
+	assert.ok(giteaParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: giteaUrl,
+			parsed: giteaParsed,
+			row: null,
+			open: true,
+		}),
+	);
+	assert.ok(
+		document.querySelector('[data-lo-floating] svg[data-forge-glyph="gitea"]'),
+		"expected distinct Gitea SVG glyph inside hover card",
+	);
+
+	// D6 / U5 / U7 / D3 / U2: self-hosted link-only fallback includes host in header & aria-label and renders clickable <a> footer.
+	await unmountAll();
+	const selfHostedUrl =
+		"https://gitlab.internal/platform/core/-/merge_requests/128";
+	const selfHostedParsed = parseCodeRequestUrl(selfHostedUrl);
+	assert.ok(selfHostedParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: selfHostedUrl,
+			parsed: selfHostedParsed,
+			row: null,
+			open: true,
+		}),
+	);
+	const trigger = document.querySelector("a[data-lo-code-request-pill]");
+	assert.ok(trigger);
+	assert.ok(
+		(trigger.getAttribute("aria-label") ?? "").includes(
+			"gitlab.internal/platform/core!128",
+		),
+	);
+	const selfHostedCard = document.querySelector("[data-lo-floating]");
+	assert.ok(selfHostedCard);
+	const anchors = selfHostedCard.querySelectorAll("a");
+	assert.equal(
+		anchors.length,
+		2,
+		"expected header link + clickable fallback footer link",
+	);
+	assert.equal(
+		anchors[0].getAttribute("title"),
+		"gitlab.internal/platform/core!128",
+	);
+	assert.equal(
+		anchors[0].querySelectorAll("span")[0].textContent,
+		"gitlab.internal/platform/core",
+	);
+	assert.equal(anchors[0].querySelectorAll("span")[1].textContent, "!128");
+	assert.equal(anchors[1].getAttribute("href"), selfHostedUrl);
+	assert.equal(anchors[1].getAttribute("target"), "_blank");
+	assert.equal(anchors[1].getAttribute("rel"), "noopener noreferrer");
+	assert.ok((anchors[1].textContent ?? "").includes("Open on gitlab.internal"));
+
+	// U7: pending & unauthenticated states announce status in aria-label.
+	await unmountAll();
+	const pendingRow = makeRow({
+		link_only: true,
+		fetch_state: "pending",
+		summary: null,
+	});
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: richRow.url,
+			parsed: richParsed,
+			row: pendingRow,
+		}),
+	);
+	const pendingTrigger = document.querySelector("a[data-lo-code-request-pill]");
+	assert.ok(
+		(pendingTrigger?.getAttribute("aria-label") ?? "").includes(
+			"fetching its current state",
+		),
+	);
+});
+
+test("Keyboard copy shortcut, live-region announcement, ArrowDown/Escape focus, scroll dismissal, and single-card coordination", async () => {
+	const copiedUrls = [];
+	const origNavigator = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"navigator",
+	);
+	const origWindowNavigator = Object.getOwnPropertyDescriptor(
+		window,
+		"navigator",
+	);
+	const fakeClipboard = {
+		writeText: async (text) => {
+			copiedUrls.push(text);
+		},
+	};
+	Object.defineProperty(window, "navigator", {
+		configurable: true,
+		value: { clipboard: fakeClipboard },
+	});
+	Object.defineProperty(globalThis, "navigator", {
+		configurable: true,
+		value: { clipboard: fakeClipboard },
+	});
+
+	try {
+		const url1 = "https://github.com/damianvtran/local-operator-ui/pull/2176";
+		const url2 =
+			"https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57";
+		const parsed1 = parseCodeRequestUrl(url1);
+		const parsed2 = parseCodeRequestUrl(url2);
+		assert.ok(parsed1 && parsed2);
+
+		const openEvents1 = [];
+		const openEvents2 = [];
+		renderInto(
+			React.createElement(
+				"div",
+				null,
+				React.createElement(CodeRequestPill, {
+					href: url1,
+					parsed: parsed1,
+					row: makeRow(),
+					onOpenChange: (next) => openEvents1.push(next),
+				}),
+				React.createElement(CodeRequestPill, {
+					href: url2,
+					parsed: parsed2,
+					row: null,
+					onOpenChange: (next) => openEvents2.push(next),
+				}),
+			),
+		);
+
+		const pills = document.querySelectorAll("a[data-lo-code-request-pill]");
+		assert.equal(pills.length, 2);
+
+		// U3 / U7: Cmd/Ctrl+C on focused pill with empty selection copies URL and updates aria-live region.
+		const liveRegions = document.querySelectorAll('[aria-live="polite"]');
+		assert.equal(liveRegions.length, 2);
+		assert.equal(liveRegions[0].textContent, "");
+
+		await act(async () => {
+			pills[0].dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "c",
+					metaKey: true,
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		assert.deepEqual(copiedUrls, [url1]);
+		assert.equal(liveRegions[0].textContent, "Copied");
+
+		// Open pill 1 via focus + wait past 250ms openDelay.
+		await act(async () => {
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+
+		// U3: ArrowDown moves focus into Copy button; Escape closes card and returns focus to trigger.
+		await act(async () => {
+			pills[0].dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowDown",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		const copyBtn = document.querySelector("[data-lo-floating] button");
+		assert.ok(copyBtn);
+		assert.equal(document.activeElement, copyBtn);
+
+		await act(async () => {
+			copyBtn.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(
+			document.querySelectorAll("[data-lo-floating]").length,
+			0,
+			"Escape must close card and not re-open on focus return",
+		);
+		assert.equal(document.activeElement, pills[0]);
+
+		// R1-3: scroll dismissal closes uncontrolled hover card AND notifies onOpenChange(false).
+		await act(async () => {
+			pills[0].blur();
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+		openEvents1.length = 0;
+		await act(async () => {
+			window.dispatchEvent(new window.Event("scroll"));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 0);
+		assert.deepEqual(openEvents1, [false]);
+
+		// U8: opening pill 2 immediately closes pill 1 so at most one hover card is open.
+		await act(async () => {
+			pills[0].blur();
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+		openEvents1.length = 0;
+		await act(async () => {
+			// Dispatch focusin on pill 2 WITHOUT blurring pill 1 (simulating pointer hover on pill 1 + keyboard focus on pill 2).
+			pills[1].dispatchEvent(
+				new window.FocusEvent("focusin", { bubbles: true }),
+			);
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(
+			document.querySelectorAll("[data-lo-floating]").length,
+			1,
+			"opening pill 2 must close pill 1 so only one hover card stays open",
+		);
+		assert.ok(openEvents1.includes(false));
+		assert.ok(openEvents2.includes(true));
+	} finally {
+		if (origWindowNavigator) {
+			Object.defineProperty(window, "navigator", origWindowNavigator);
+		}
+		if (origNavigator) {
+			Object.defineProperty(globalThis, "navigator", origNavigator);
+		}
+	}
+});

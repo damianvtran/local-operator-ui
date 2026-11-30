@@ -160,6 +160,7 @@ import { useCrossSessionVisibility } from "../canonical/use-cross-session-hidden
 import { useOpenPrefetch } from "../canonical/use-open-prefetch";
 import {
 	ownerAnswered,
+	ownerInFlight,
 	stoppedAfterAdmission,
 	turnStopped,
 } from "../canonical/working-line-model";
@@ -1099,6 +1100,10 @@ function SessionPanel({
 		canonical.transcript.records,
 		admitted.current?.requestId,
 	);
+	const inFlightAfterAdmission = ownerInFlight(
+		canonical.transcript.records,
+		admitted.current?.requestId,
+	);
 	const stopped =
 		turnStopped(canonical.transcript.records, admitted.current?.requestId) ||
 		stoppedAfterAdmission(
@@ -1126,10 +1131,16 @@ function SessionPanel({
 	 * a remount), so resolving the claim removes the WAIT and nothing else - the
 	 * row stays on screen, and after a reload it is re-painted from `undelivered`
 	 * (`resynthesisePendingSend`).
+	 *
+	 * HANDOFF BRIDGE: if `answered` flips true from an in-flight streaming row or
+	 * running/composing tool BEFORE `turnAlive` (`frontend.streaming`) catches up,
+	 * keep `admitted.current` alive until either `turnAlive` takes over or the
+	 * answer settles (`!inFlightAfterAdmission`). That prevents a 1-frame
+	 * `paneIsLive = false` dip from wiping `foldLatch` or condensing the active run.
 	 */
 	if (
 		admitted.current &&
-		(answered ||
+		((answered && (turnAlive || !inFlightAfterAdmission)) ||
 			stopped ||
 			Boolean(draft?.error) ||
 			/*
@@ -5577,7 +5588,9 @@ function SessionPanel({
 					hasNewActivity={hasNewActivity}
 					messagesContainerRef={container}
 					scrollToBottom={scrollToBottom}
-					rawInfoContent={JSON.stringify(canonical.frontend, null, 2)}
+					rawInfoContent={
+						tab === "raw" ? JSON.stringify(canonical.frontend, null, 2) : ""
+					}
 					onSendMessage={stableSend}
 					/*
 					 * THIS PAGE APPLIES THE SEAM: `send` forwards it to `admitChatDraft`

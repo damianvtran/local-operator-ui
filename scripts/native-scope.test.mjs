@@ -55,6 +55,43 @@ test("a backend-only diff does not select the native lane", () => {
 	assert.deepEqual(nativeSurfacePaths(BACKEND_ONLY_DIFF), []);
 });
 
+test("1-line package.json release version bumps and src/i18n copy edits do not select the native lane", () => {
+	const bumpDiff = [
+		"diff --git a/package.json b/package.json",
+		"--- a/package.json",
+		"+++ b/package.json",
+		"@@ -2,3 +2,3 @@",
+		'-  "version": "0.64.22",',
+		'+  "version": "0.64.23",',
+	].join("\n");
+	assert.equal(
+		requiresNativeProof(["package.json"], undefined, { packageDiff: bumpDiff }),
+		false,
+	);
+	assert.deepEqual(
+		nativeSurfacePaths(["package.json"], undefined, { packageDiff: bumpDiff }),
+		[],
+	);
+	// A real dependency edit in package.json still selects native proofs.
+	const depDiff = [
+		"diff --git a/package.json b/package.json",
+		"--- a/package.json",
+		"+++ b/package.json",
+		"@@ -10,3 +10,3 @@",
+		'-  "electron": "45.0.0"',
+		'+  "electron": "45.1.0"',
+	].join("\n");
+	assert.equal(
+		requiresNativeProof(["package.json"], undefined, { packageDiff: depDiff }),
+		true,
+	);
+	// Editing localized UI copy under src/i18n/ does not select native proofs.
+	assert.equal(
+		requiresNativeProof(["src/i18n/catalogues/en/ui.chat.ask_attest.json"]),
+		false,
+	);
+});
+
 test("a shared-policy diff selects the lane", () => {
 	// The reviewer's counter-example: the macOS entitlement policy lives under
 	// `src/shared`, is read by `src/main/update-install.ts`, and 61 main-process

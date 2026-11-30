@@ -9,6 +9,11 @@ import { unified } from "unified";
 import { MarkdownTable } from "../chat/components/markdown-table";
 import { remarkTableHtml } from "../chat/utils/remark-table-html";
 import "../chat/components/markdown.css";
+import { useCodeRequestsMap } from "../code-review/code-requests-context";
+import {
+	CodeRequestPill,
+	resolveCodeRequestPill,
+} from "../code-review/components/code-request-pill";
 import type { MessageMentionRun } from "./mentions/message-mentions";
 import { remarkTeamBridgeMentions } from "./mentions/remark-mentions";
 import { EXTERNAL_HREF } from "./team-bridge-external-href";
@@ -33,7 +38,7 @@ import { EXTERNAL_HREF } from "./team-bridge-external-href";
  * drops images, active elements and attributes; `rehype-raw` is not enabled.
  * Attachments, when Team Bridge has them, will be a separate, explicit surface.
  */
-const BridgeLink: NonNullable<Components["a"]> = ({ href, children }) =>
+const ProofBridgeLink: NonNullable<Components["a"]> = ({ href, children }) =>
 	typeof href === "string" && EXTERNAL_HREF.test(href) ? (
 		<a href={href} target="_blank" rel="noreferrer">
 			{children}
@@ -41,6 +46,24 @@ const BridgeLink: NonNullable<Components["a"]> = ({ href, children }) =>
 	) : (
 		<span className="font-mono text-mono-sm">{children}</span>
 	);
+
+const BridgeLink: NonNullable<Components["a"]> = ({ href, children }) => {
+	const codeRequests = useCodeRequestsMap();
+	if (typeof href === "string" && EXTERNAL_HREF.test(href)) {
+		const pill = resolveCodeRequestPill(href, children, codeRequests);
+		if (pill) {
+			return (
+				<CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />
+			);
+		}
+		return (
+			<a href={href} target="_blank" rel="noreferrer">
+				{children}
+			</a>
+		);
+	}
+	return <span className="font-mono text-mono-sm">{children}</span>;
+};
 
 const COMPONENTS: Components = {
 	a: BridgeLink,
@@ -53,12 +76,13 @@ const COMPONENTS: Components = {
 };
 
 // A Deliver binds more than the link label. In the approval inbox, print the
-// destination too, but retain the normal external-link and no-image policies.
+// destination too, keeping links uncollapsed so the reviewer reads the exact
+// destination URL.
 const PROOF_COMPONENTS: Components = {
 	...COMPONENTS,
 	a: ({ href, children }) => (
 		<>
-			<BridgeLink href={href}>{children}</BridgeLink>
+			<ProofBridgeLink href={href}>{children}</ProofBridgeLink>
 			{href && href !== children && (
 				<span className="text-ink-muted"> ({href})</span>
 			)}

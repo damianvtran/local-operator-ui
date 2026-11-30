@@ -38,6 +38,23 @@ const emitBytecode = process.env.LOCAL_OPERATOR_UI_NO_BYTECODE !== "true";
 // was discovered at publish rather than at the pull request.
 const bytecodePlugins = emitBytecode ? [bytecodePlugin()] : [];
 
+// Partial-build switches for CI and release pipelines:
+// - `LOCAL_OPERATOR_UI_MAIN_ONLY=true` omits `renderer` so bytecode checks and
+//   platform-specific Electron builds compile only `main` (and `preload`) into
+//   `out/main` and `out/preload` without re-compiling the OS-independent 7,600+
+//   module renderer (or touching an already-populated `out/renderer`).
+// - `LOCAL_OPERATOR_UI_RENDERER_ONLY=true` omits `main` and `preload` so a
+//   single Linux job can build the OS-independent `out/renderer` once and share
+//   it across macOS/Windows/Linux packaging jobs without needing an Electron
+//   binary.
+const mainOnly = process.env.LOCAL_OPERATOR_UI_MAIN_ONLY === "true";
+const rendererOnly = process.env.LOCAL_OPERATOR_UI_RENDERER_ONLY === "true";
+if (mainOnly && rendererOnly) {
+	throw new Error(
+		"LOCAL_OPERATOR_UI_MAIN_ONLY and LOCAL_OPERATOR_UI_RENDERER_ONLY are mutually exclusive.",
+	);
+}
+
 // The PRELOAD never gets bytecode, not even in the packaged desktop builds.
 //
 // electron-vite's bytecode loader requires Node's `vm` and `v8` modules and
@@ -54,48 +71,48 @@ const bytecodePlugins = emitBytecode ? [bytecodePlugin()] : [];
 // loader is fine where Node's `vm` still works, and unusable where it does not.
 // The preload is a few KB, so plain JS there costs nothing.
 
-export default defineConfig({
-	assetsInclude: ["**/*.sh", "**/*.ps1"],
-	main: {
-		plugins: [
-			externalizeDepsPlugin(),
-			...bytecodePlugins,
-			replaceBackendConfigPlugin(),
-		],
-	},
-	preload: {
-		// No bytecode plugin here on purpose -- see the note above. It is absent
-		// rather than an empty spread, so the decision reads as one.
-		plugins: [externalizeDepsPlugin()],
-		/*
-		 * TWO PRELOADS. The app window's is `index`; S6b's card gets its own
-		 * purpose-built bridge so the smallest possible surface (two verbs) is the
-		 * one exposed to a second document. An explicit object input is required:
-		 * electron-vite otherwise builds the single default `index` entry and the
-		 * card's preload path would not exist at runtime.
-		 */
-		build: {
-			rollupOptions: {
-				input: {
-					index: resolve(__dirname, "src/preload/index.ts"),
-					"browser-approvals-overlay": resolve(
-						__dirname,
-						"src/preload/browser-approvals-overlay.ts",
-					),
-					// The hidden H.264 encoder window's own bridge (two channels).
-					"recording-encoder": resolve(
-						__dirname,
-						"src/preload/recording-encoder.ts",
-					),
-					// The hidden voice page's own, narrow preload (plan D2). A
-					// sandboxed preload cannot require siblings, so it is its own entry.
-					"voice-page": resolve(__dirname, "src/preload/voice-page.ts"),
-				},
+const buildMainConfig = () => ({
+	plugins: [
+		externalizeDepsPlugin(),
+		...bytecodePlugins,
+		replaceBackendConfigPlugin(),
+	],
+});
+
+const preloadConfig = {
+	// No bytecode plugin here on purpose -- see the note above. It is absent
+	// rather than an empty spread, so the decision reads as one.
+	plugins: [externalizeDepsPlugin()],
+	/*
+	 * TWO PRELOADS. The app window's is `index`; S6b's card gets its own
+	 * purpose-built bridge so the smallest possible surface (two verbs) is the
+	 * one exposed to a second document. An explicit object input is required:
+	 * electron-vite otherwise builds the single default `index` entry and the
+	 * card's preload path would not exist at runtime.
+	 */
+	build: {
+		rollupOptions: {
+			input: {
+				index: resolve(__dirname, "src/preload/index.ts"),
+				"browser-approvals-overlay": resolve(
+					__dirname,
+					"src/preload/browser-approvals-overlay.ts",
+				),
+				// The hidden H.264 encoder window's own bridge (two channels).
+				"recording-encoder": resolve(
+					__dirname,
+					"src/preload/recording-encoder.ts",
+				),
+				// The hidden voice page's own, narrow preload (plan D2). A
+				// sandboxed preload cannot require siblings, so it is its own entry.
+				"voice-page": resolve(__dirname, "src/preload/voice-page.ts"),
 			},
 		},
 	},
-	renderer: {
-		resolve: {
+};
+
+const rendererConfig = {
+	resolve: {
 			alias: {
 				"@renderer": resolve("src/renderer/src"),
 				"@components": resolve("src/renderer/src/components"),
@@ -249,5 +266,12 @@ export default defineConfig({
 				},
 			},
 		},
-	},
+};
+
+export default defineConfig({
+	assetsInclude: ["**/*.sh", "**/*.ps1"],
+	...(rendererOnly
+		? {}
+		: { main: buildMainConfig(), preload: preloadConfig }),
+	...(mainOnly ? {} : { renderer: rendererConfig }),
 });

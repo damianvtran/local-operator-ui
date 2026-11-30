@@ -107,8 +107,8 @@ test("picker hover keeps the anchored palette treatment separate from dialog and
 	for (const [file, from, to, diagnostic] of [
 		[
 			css,
-			"color-mix(in srgb, var(--picker-paper), black 10%)",
-			"color-mix(in srgb, var(--picker-paper), var(--color-accent) 10%)",
+			"color-mix(in srgb, var(--picker-paper), var(--lo-ink) 6%)",
+			"color-mix(in srgb, var(--picker-paper), var(--color-accent) 6%)",
 			"anchored picker option row pointer tone",
 		],
 		...[

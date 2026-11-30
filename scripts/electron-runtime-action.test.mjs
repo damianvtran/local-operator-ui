@@ -56,6 +56,7 @@ test("every pinned consumer job restores before install and asserts before build
 	for (const path of [
 		".github/workflows/ci.yml",
 		".github/workflows/full-suite.yml",
+		".github/workflows/publish.yml",
 	]) {
 		const workflow = parse(read(path));
 		for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -77,17 +78,22 @@ test("every pinned consumer job restores before install and asserts before build
 	}
 	// Each consumer must restore the cached Electron download archive before
 	// `pnpm install` and run the bounded, fail-closed runtime assertion before
-	// building. Pinning the jobs by name, not
-	// by count, makes a new consumer or a lost one fail here naming the job:
-	// a consumer that drops the prepare step disappears from this list, and
-	// one that gains it without the prepare -> install -> assert order fails
-	// the per-job assertions above. Update this list deliberately.
+	// building or testing. Desktop test jobs (`full-suite.yml:affected-tests`
+	// and `full-suite.yml:test`) restore the cached binary (~4s hit) for tests
+	// that invoke `installedElectronBinary()`; macOS `npx` smoke lives in
+	// `full-suite.yml:native-proofs`; release builders in `publish.yml` reuse
+	// the same cache action. Pinning the jobs by name makes a new or lost
+	// consumer fail here naming the job. Update this list deliberately.
 	assert.deepEqual(consumers, [
 		"ci.yml:bytecode-build",
 		"ci.yml:bytecode-build-macos",
-		"ci.yml:npx-sanity-check",
+		"ci.yml:music-acceptance",
+		"full-suite.yml:affected-tests",
 		"full-suite.yml:test",
 		"full-suite.yml:native-proofs",
+		"publish.yml:build-macos",
+		"publish.yml:build-windows",
+		"publish.yml:build-linux",
 	]);
 });
 
@@ -95,7 +101,7 @@ test("cache identity is exact and the resolver reads the actual lockfile", () =>
 	const cache = steps.find((step) => step.uses === "actions/cache@v4");
 	assert.equal(
 		cache.with.key,
-		"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}",
+		"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}",
 	);
 	assert.equal(
 		cache.with.path,
