@@ -8251,8 +8251,10 @@ export function useCanonicalSessionStream(
 	 * `applyHistoryPage` ends the hold by carriage, exactly as a tail read that
 	 * happened to reach it would.
 	 *
-	 * WHEN: once per durable round ending (`turnsCompleted`), and on mount for
-	 * echoes re-seeded from the pending-send registry. A spooled send is
+	 * WHEN: once per durable round ending (`turnsCompleted`), never on mount:
+	 * a pane that opens or switches back is answered by its snapshot's page,
+	 * and an anchored read there would be paid before that page lands (the
+	 * switch-back read budget `reconnect-page-gap.test.mjs` pins). A spooled send is
 	 * recorded when the owner's drain starts its turn, so the round that answers
 	 * it ends after the record exists; a read made while it still waits finds
 	 * no anchor (`cursor_missing`, no entries) and changes nothing, and the
@@ -8361,8 +8363,9 @@ export function useCanonicalSessionStream(
 		streamDeclaredNow,
 	]);
 	useEffect(() => {
-		// `turnsCompleted` is the trigger, read for its change alone.
-		void view.turnsCompleted;
+		// Zero is a fresh mount or a switched conversation: no round has ended
+		// under this view yet, so there is nothing new to ask the owner.
+		if (view.turnsCompleted === 0) return;
 		void settleHeldEchoes();
 	}, [view.turnsCompleted, settleHeldEchoes]);
 

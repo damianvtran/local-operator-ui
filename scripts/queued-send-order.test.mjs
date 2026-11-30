@@ -37,7 +37,7 @@ import { build } from "esbuild";
  */
 
 const SETTLE_CALL_RE =
-	/void settleHeldEchoes\(\);\s*\}, \[view\.turnsCompleted, settleHeldEchoes\]\);/;
+	/if \(view\.turnsCompleted === 0\) return;\s*void settleHeldEchoes\(\);\s*\}, \[view\.turnsCompleted, settleHeldEchoes\]\);/;
 const AROUND_READ_RE =
 	/const held = unsettledEchoIds\(viewRef\.current\.transcript\)[\s\S]{0,1200}?op: "sessions\.history",[\s\S]{0,200}?aroundId,/;
 const NAMES_ID_RE =
