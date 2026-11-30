@@ -27,6 +27,10 @@ const RENDERER_ARGUMENT_FUNCTION =
 	/function rendererArgumentFlags\([\s\S]*?\n\}/;
 const RAIL_WIDTH_EXPRESSION = /\bconst railWidth\s*=\s*([^;]+);/;
 const NAV_WRAPPER = /<div[^>]*data-desktop-navigation=""[^>]*>/;
+const NAV_DEFAULT_MARGIN =
+	/^\[data-desktop-navigation-shell\]\s*\{[^}]*--app-navigation-margin:\s*8px;/m;
+const NAV_WINDOWED_MAC_MARGIN =
+	/^\[data-chrome-mode="integrated"\]\[data-chrome-platform="mac"\]:not\(\s*\[data-chrome-fullscreen="true"\]\s*\)\s+\[data-desktop-navigation-shell\]\s*\{\s*--app-navigation-margin:\s*0px;/m;
 const NAV_BUTTON_NO_DRAG =
 	/\[data-chrome-mode="integrated"\]\s+\[data-desktop-navigation\]\s*>\s*button\s*\{\s*-webkit-app-region:\s*no-drag;/;
 const ROOT = process.cwd();
@@ -619,6 +623,15 @@ test("the main window takes the frame and the ground from the closed decision", 
 	assert.throws(() => assertChromeReachesRenderer(withoutDelivery), {
 		code: "ERR_ASSERTION",
 	});
+});
+
+test("only windowed integrated macOS skips the extra navigation gutter", () => {
+	const css = readSource("src/renderer/src/styles/index.css");
+	assert.ok(NAV_DEFAULT_MARGIN.test(css), "keep the shared 8px gutter");
+	assert.ok(
+		NAV_WINDOWED_MAC_MARGIN.test(css),
+		"windowed integrated macOS should start at the traffic-light inset, with no extra gutter",
+	);
 });
 
 test("navigation spacing does not subtract from the integrated drag lane", () => {
