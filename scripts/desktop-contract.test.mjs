@@ -3158,11 +3158,18 @@ test("long-budget reads get a budget sized for what makes them slow, and control
 // The real path, against a real socket that accepts and never answers: what an
 // expired read now returns, and that it is NOT what a dead backend returns.
 //
-// It waits out the control budget for real (20 s). That is the point - the
-// expired path is a clock, and the only honest fixture for it is a listener that
-// stalls - and it is the same trade `desktop-renderer-transport.test.mjs`
-// already makes for the renderer's 30 s deadline.
+// It exercises the real loopback HTTP server and real `AbortSignal.timeout`
+// `TimeoutError` abort path with a 200x clock scale on `AbortSignal.timeout`
+// (20s -> 100ms) while still asserting the exact unscaled 20_000ms budget passed
+// by `requestDesktopOutcome`, avoiding 20s of idle wall-clock sleep.
 test("a request that runs out of its budget answers 504 with its own code, not an unreachable 503", async () => {
+	const SCALE = 200;
+	const origTimeout = AbortSignal.timeout;
+	const observedMs = [];
+	AbortSignal.timeout = (ms) => {
+		observedMs.push(ms);
+		return origTimeout.call(AbortSignal, Math.max(10, Math.round(ms / SCALE)));
+	};
 	const stall = createServer(() => {});
 	await new Promise((resolve) => stall.listen(0, "127.0.0.1", resolve));
 	const stallUrl = `http://127.0.0.1:${stall.address().port}`;
@@ -3174,6 +3181,11 @@ test("a request that runs out of its budget answers 504 with its own code, not a
 			token,
 		);
 		const elapsed = Date.now() - started;
+		assert.deepEqual(
+			observedMs,
+			[20000],
+			"the control op must hand fetch the 20s control budget",
+		);
 		assert.equal(outcome.response.status, 504);
 		assert.equal(
 			outcome.response.body.detail.code,
@@ -3185,10 +3197,11 @@ test("a request that runs out of its budget answers 504 with its own code, not a
 		// alone by the branch above.
 		assert.equal(outcome.answered, false);
 		assert.ok(
-			elapsed >= 19000 && elapsed < 40000,
-			`the control budget is 20 s; this took ${elapsed}ms`,
+			elapsed >= 80 && elapsed < 5000,
+			`the scaled control budget is ~100ms; this took ${elapsed}ms`,
 		);
 	} finally {
+		AbortSignal.timeout = origTimeout;
 		await new Promise((resolve) => stall.close(resolve));
 	}
 });
@@ -3196,17 +3209,22 @@ test("a request that runs out of its budget answers 504 with its own code, not a
 // The transport's ACTUAL signal for a ledger op, which no assertion on the table
 // can bind (review round 1, R2).
 //
-// The table test above reads `desktopRequestDeadlineMs`, and the renderer test
-// derives its own bound from the same function — so both pass for every op and
-// would keep passing if the transport handed `fetch` a second literal, grew an
-// attempt loop, or sized its signal off the byte budget instead. This one holds
-// a real socket for longer than the OLD control budget and asks for a ledger
-// read: an answered 200 is proof that the signal `fetch` received is the long
-// one, because at 20 s the same request used to come back 504.
+// With the same 200x `AbortSignal.timeout` scale (20s control -> 100ms, 90s
+// ledger -> 450ms), holding the real socket for 130ms (> scaled control budget)
+// proves `fetch` received the real 90_000ms ledger signal rather than the 20s
+// control budget, without burning 22s of real wall-clock sleep.
 test("a ledger read outlives the old control budget and still answers", async () => {
-	const HOLD_MS = 22_000;
+	const SCALE = 200;
+	const origTimeout = AbortSignal.timeout;
+	const observedMs = [];
+	AbortSignal.timeout = (ms) => {
+		observedMs.push(ms);
+		return origTimeout.call(AbortSignal, Math.max(10, Math.round(ms / SCALE)));
+	};
+	const HOLD_MS = 130;
+	let timer;
 	const stall = createServer((_req, res) => {
-		setTimeout(() => {
+		timer = setTimeout(() => {
 			res.writeHead(200, { "content-type": "application/json" });
 			res.end(JSON.stringify({ result: { data: {} } }));
 		}, HOLD_MS);
@@ -3221,6 +3239,11 @@ test("a ledger read outlives the old control budget and still answers", async ()
 			token,
 		);
 		const elapsed = Date.now() - started;
+		assert.deepEqual(
+			observedMs,
+			[90000],
+			"a ledger read must hand fetch the 90s ledger budget",
+		);
 		assert.equal(
 			outcome.response.status,
 			200,
@@ -3228,10 +3251,12 @@ test("a ledger read outlives the old control budget and still answers", async ()
 		);
 		assert.equal(outcome.answered, true);
 		assert.ok(
-			elapsed >= HOLD_MS,
+			elapsed >= HOLD_MS - 10,
 			`the socket held ${HOLD_MS}ms; this returned in ${elapsed}ms`,
 		);
 	} finally {
+		clearTimeout(timer);
+		AbortSignal.timeout = origTimeout;
 		await new Promise((resolve) => stall.close(resolve));
 	}
 });
