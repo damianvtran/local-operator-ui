@@ -435,6 +435,38 @@ type UiPreferencesState = {
 	restoreDefaultRightSlotWidth: () => void;
 
 	/**
+	 * "SPLIT EVENLY" (`docs/SUBAGENT_COMPOSER.md` § 5): while a child READER is
+	 * open in the run pane, the slot takes half the row instead of the shared
+	 * width — the Antigravity shape the operator named, where the child's
+	 * trajectory and composer sit beside the parent's at equal weight.
+	 *
+	 * A PRESET, NOT A CAP CHANGE: `resolveRightSlotWidth` answers
+	 * `floor(row / 2)` under the SAME floors (`CHAT_PANE_MIN_PX` for the
+	 * conversation, `RUN_PANEL_MIN_PX` for the pane) and the slot's one ceiling
+	 * (`RIGHT_SLOT_MAX_PX`), so no window can draw a split a drag could not have
+	 * reached. A BOOLEAN rather than a stored half-width because the half has to
+	 * follow the window: a pixel value written at one size is wrong at the next.
+	 * It leaves `rightSlotWidth` untouched, so turning the split off returns the
+	 * slot to exactly the width it had.
+	 *
+	 * PERSISTED (a preference the user set); whether a reader is open is NOT
+	 * (`runReaderOpen`, below, a fact of this launch).
+	 */
+	rightSlotSplit: boolean;
+	setRightSlotSplit: (on: boolean) => void;
+
+	/**
+	 * Whether the run pane is showing a child READER rather than its roster — the
+	 * second term of the split preset, published by the pane's owner
+	 * (`chat-content.tsx`, which already holds `readerChildId` for the trigger's
+	 * attention dot). The resolver cannot read React state, and the reader is a
+	 * mode of the pane, not a preference (`docs/run-sidebar.md` § 3.5), so it is a
+	 * transient fact here: never persisted, reset on every launch.
+	 */
+	runReaderOpen: boolean;
+	setRunReaderOpen: (open: boolean) => void;
+
+	/**
 	 * WHAT THE CURRENT ROUTE CAN DRAW INTO THE SLOT - the half of the slot's truth
 	 * the flags cannot answer alone (#868).
 	 *
@@ -1859,6 +1891,21 @@ export function resolveRightSlotWidth(
 	if (pane === "canvas" || pane === "ask") {
 		return Math.min(preferred, canvasDockWidth(rowWidth));
 	}
+	/*
+	 * THE SPLIT PRESET (`docs/SUBAGENT_COMPOSER.md` § 5): a child reader open in
+	 * the run pane with "Split evenly" on takes half the row, under the SAME two
+	 * floors and the one ceiling the drag obeys. Stated as its own step so the
+	 * arithmetic reads: half the row, lifted to the pane's floor, held to the
+	 * slot's ceiling, then the row's leftover beside a conversation at its floor
+	 * — which is what makes a split at a row narrower than 2 × 480 degrade
+	 * exactly as a drag to that width would (the conversation keeps 480).
+	 */
+	if (pane === "run" && state.rightSlotSplit && state.runReaderOpen) {
+		preferred = Math.min(
+			RIGHT_SLOT_MAX_PX,
+			Math.max(RUN_PANEL_MIN_PX, Math.floor(rowWidth / 2)),
+		);
+	}
 	return Math.min(preferred, Math.max(0, rowWidth - CHAT_PANE_MIN_PX));
 }
 
@@ -2371,6 +2418,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 					};
 				}),
 			rightSlotWidth: 0,
+			rightSlotSplit: false,
+			runReaderOpen: false,
 			chatSidebarWidth: DEFAULT_CHAT_SIDEBAR_WIDTH,
 			/*
 			 * Both defaults are the SHIPPED panel: no stored height means the list
@@ -2793,6 +2842,18 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set({
 					rightSlotWidth: 0,
 				});
+			},
+
+			setRightSlotSplit: (on: boolean) => {
+				set((state) =>
+					state.rightSlotSplit === on ? {} : { rightSlotSplit: on },
+				);
+			},
+
+			setRunReaderOpen: (open: boolean) => {
+				set((state) =>
+					state.runReaderOpen === open ? {} : { runReaderOpen: open },
+				);
 			},
 
 			bindRightSlotKey: (key, options) => {
@@ -3245,12 +3306,14 @@ export function persistedUiPreferences<
 		isConsolePaneOpen: unknown;
 		isCodeReviewPaneOpen: unknown;
 		rightSlotKey: unknown;
+		runReaderOpen: unknown;
 		rightSlotMemory: RightSlotMemory;
 	},
 >(
 	state: T,
 ): Omit<
 	T,
+	| "runReaderOpen"
 	| "runPanelReveal"
 	| "codeReviewReveal"
 	| "consoleOpenIntent"
@@ -3315,6 +3378,13 @@ export function persistedUiPreferences<
 		isConsolePaneOpen: _console,
 		isCodeReviewPaneOpen: _code,
 		rightSlotKey: _key,
+		/*
+		 * THE READER IS A MODE OF THE PANE, not a preference (`docs/run-sidebar.md`
+		 * § 3.5): a restored `true` would tell the resolver to split the slot on a
+		 * launch whose pane is at its roster. The split PREFERENCE beside it
+		 * (`rightSlotSplit`) does persist.
+		 */
+		runReaderOpen: _readerOpen,
 		...persisted
 	} = state;
 	/*

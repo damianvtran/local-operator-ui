@@ -1,0 +1,706 @@
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+/*
+ * THE CHILD COMPOSER'S HOST, DRIVEN (`docs/SUBAGENT_COMPOSER.md` § 5): the real
+ * `useChildComposer` over a faked transport, and the real `RunChildReader` over
+ * the capability flag.
+ *
+ * WHAT IS REAL: the hook, its pure model, the shared `MessageInput` (mounted by
+ * the reader's composer), the reader, the fixture rows. WHAT IS FAKED, and only
+ * that: `desktopResult`, routed to `globalThis.__childRequest` so each case can
+ * answer the wire with § 7's fixtures (`injected`, `resumed` with a new id,
+ * `409 child_not_live (resumable)`), and the capability hook, which this file
+ * does not exercise.
+ *
+ * WHAT IT PINS.
+ *  1. A send on a LIVE child is `subagents.message` with no `resume` and the
+ *     chord's delivery; the ack is accepted and nothing re-keys.
+ *  2. A send on a SETTLED child carries `resume: true`, and a `resumed` ack
+ *     re-keys the host (`jobId`, `conversationId`, `speechRegistrationId`) and
+ *     calls `onResumed` with the NEW id (§ 3.5's rule for every client).
+ *  3. A `child_not_live (resumable)` refusal is surfaced through `sendError`
+ *     with the resumable key, and the NEXT press carries `resume: true` — the
+ *     race § 3.1 names, closed without a relaunch the user did not see coming.
+ *  4. Stop while live is `subagents.pause`; `/model` and `/effort` with an
+ *     argument are `subagents.set_model` and re-read `subagents.status`.
+ *  5. The reader mounts the composer with the capability and the read-only
+ *     foot (plus the `unsupported` sentence) without it.
+ *
+ * jsdom has no layout engine; nothing here is visual evidence.
+ */
+
+const DOM = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/chat",
+});
+const FORCE_FROM_JSDOM = [
+	"Event",
+	"CustomEvent",
+	"UIEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"InputEvent",
+	"CompositionEvent",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"DocumentFragment",
+	"Range",
+	"Selection",
+	"DOMRect",
+	"DOMRectReadOnly",
+	"getComputedStyle",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+];
+for (const key of Object.getOwnPropertyNames(DOM.window)) {
+	if (key === "window" || key === "self" || key === "globalThis") continue;
+	if (key in globalThis && !FORCE_FROM_JSDOM.includes(key)) continue;
+	try {
+		globalThis[key] = DOM.window[key];
+	} catch {
+		// jsdom's own accessors refuse to be read out of scope.
+	}
+}
+globalThis.window = DOM.window;
+globalThis.document = DOM.window.document;
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const storage = new Map();
+Object.defineProperty(DOM.window, "localStorage", {
+	configurable: true,
+	value: {
+		getItem: (key) => storage.get(key) ?? null,
+		setItem: (key, value) => storage.set(key, String(value)),
+		removeItem: (key) => storage.delete(key),
+		clear: () => storage.clear(),
+		key: (index) => [...storage.keys()][index] ?? null,
+		get length() {
+			return storage.size;
+		},
+	},
+});
+globalThis.localStorage = DOM.window.localStorage;
+DOM.window.matchMedia = (query) => ({
+	media: query,
+	matches: false,
+	addEventListener: () => {},
+	removeEventListener: () => {},
+	dispatchEvent: () => false,
+});
+globalThis.requestAnimationFrame = (callback) =>
+	setTimeout(() => callback(Date.now()), 0);
+globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+globalThis.ResizeObserver = class {
+	observe() {}
+	disconnect() {}
+	unobserve() {}
+};
+DOM.window.HTMLCanvasElement.prototype.getContext = () => ({
+	measureText: (text) => ({ width: String(text).length * 8 }),
+	font: "",
+	fillText: () => {},
+	clearRect: () => {},
+	save: () => {},
+	restore: () => {},
+});
+DOM.window.electron = {
+	ipcRenderer: {
+		on: () => () => {},
+		removeListener: () => {},
+		send: () => {},
+		invoke: async (channel) =>
+			channel === "get-platform-info"
+				? { platform: "darwin" }
+				: { canceled: true, filePaths: [] },
+	},
+};
+DOM.window.api = {
+	ipcRenderer: {
+		invoke: async () => ({}),
+		send: () => {},
+		on: () => {},
+		once: () => {},
+		removeListener: () => {},
+		removeAllListeners: () => {},
+	},
+	readFile: undefined,
+	platform: "darwin",
+};
+globalThis.api = DOM.window.api;
+if (!globalThis.crypto?.randomUUID) {
+	const { webcrypto } = await import("node:crypto");
+	globalThis.crypto = webcrypto;
+}
+
+/** The faked wire: every `desktopResult` lands here, in order. */
+const requests = [];
+let answer = async () => ({});
+globalThis.__childRequest = async (request) => {
+	requests.push(request);
+	return answer(request);
+};
+
+const DESKTOP_API_MODULE_RE = /@shared\/api\/local-operator\/desktop-api$/;
+const ANY_MODULE_RE = /.*/;
+const SOURCE = "src/renderer/src/features/chat/components/run-details";
+const bundle = await build({
+	stdin: {
+		contents: `
+			export { useChildComposer } from "./${SOURCE}/use-child-composer";
+			export { RunChildReader } from "./${SOURCE}/run-child-reader";
+			export { childrenOf, deriveRunDetails } from "./${SOURCE}/run-detail-model";
+			export * as fixtures from "./${SOURCE}/run-details.fixtures";
+		`,
+		loader: "tsx",
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	mainFields: ["module", "main"],
+	conditions: ["import", "module", "default"],
+	jsx: "automatic",
+	external: [
+		"react",
+		"react-dom",
+		"react-dom/client",
+		"react/jsx-runtime",
+		"@tanstack/react-query",
+	],
+	alias: {
+		"@assets": `${process.cwd()}/src/renderer/src/assets`,
+		"@features": `${process.cwd()}/src/renderer/src/features`,
+		"@renderer": `${process.cwd()}/src/renderer/src`,
+		"@shared": `${process.cwd()}/src/renderer/src/shared`,
+	},
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
+	define: { "import.meta.env": "__viteEnv" },
+	banner: {
+		js: [
+			'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+			'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45999" };',
+		].join("\n"),
+	},
+	plugins: [
+		{
+			name: "child-composer-transport-fixture",
+			setup(builder) {
+				builder.onResolve({ filter: DESKTOP_API_MODULE_RE }, () => ({
+					path: "transport",
+					namespace: "child-fixture",
+				}));
+				builder.onLoad(
+					{ filter: ANY_MODULE_RE, namespace: "child-fixture" },
+					() => ({
+						contents: `export * from ${JSON.stringify(
+							`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
+						)};
+export const desktopResult = (request) => globalThis.__childRequest(request);`,
+						loader: "js",
+						resolveDir: process.cwd(),
+					}),
+				);
+			},
+		},
+	],
+	logLevel: "silent",
+});
+const CACHE = join(
+	process.cwd(),
+	"node_modules",
+	".cache",
+	"child-composer-host",
+);
+mkdirSync(CACHE, { recursive: true });
+const bundlePath = join(CACHE, "host.mjs");
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+const {
+	useChildComposer,
+	RunChildReader,
+	childrenOf,
+	deriveRunDetails,
+	fixtures,
+} = await import(pathToFileURL(bundlePath).href);
+const { createRoot } = await import("react-dom/client");
+const { QueryClient, QueryClientProvider } = await import(
+	"@tanstack/react-query"
+);
+
+const h = React.createElement;
+const SESSION = "a1b2c3d4e5f6";
+const UUID_RE = /^[0-9a-f-]{36}$/;
+
+/** A roster row for the hook, from the fixture's reader child. */
+const details = deriveRunDetails({
+	nowMs: fixtures.FIXTURE_NOW_MS,
+	jobs: [fixtures.readerChild()],
+	todos: [],
+});
+const baseRow = details.lineage.find((row) => row.id === "job-reader");
+assert.ok(baseRow, "the fixture must carry the reader child");
+/** The same row, re-ided to a wire-shaped child id and re-stated. */
+const rowWith = (overrides) => ({
+	...baseRow,
+	id: "0123456789ab",
+	childSessionId: "fedcba987654",
+	...overrides,
+});
+
+const mounts = [];
+after(async () => {
+	for (const { root, client } of mounts) {
+		await act(async () => root.unmount());
+		client.clear();
+	}
+});
+
+/**
+ * A probe that renders nothing and hands the hook's answer out through
+ * `onHost`, so every case reads the real host object rather than a copy.
+ */
+const Probe = ({ input, onHost }) => {
+	const host = useChildComposer(input);
+	onHost(host);
+	return null;
+};
+const mountHook = async (input) => {
+	let latest = null;
+	const hostEl = document.createElement("div");
+	document.body.append(hostEl);
+	const root = createRoot(hostEl);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const render = async (next) => {
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(Probe, {
+						input: next,
+						onHost: (host) => {
+							latest = host;
+						},
+					}),
+				),
+			);
+		});
+	};
+	await render(input);
+	mounts.push({ root, client });
+	return { host: () => latest, render };
+};
+
+const settle = () =>
+	act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+test("a live child: send is subagents.message with the chord's delivery and no resume", async () => {
+	requests.length = 0;
+	answer = async (request) =>
+		request.op === "subagents.status"
+			? {
+					job_id: "0123456789ab",
+					model: { provider: "anthropic", model_id: "claude", label: "Claude" },
+					effort: "high",
+					effort_choices: ["low", "high"],
+				}
+			: {
+					detail: "steer injected",
+					job_id: "0123456789ab",
+					outcome: "injected",
+				};
+	const resumed = [];
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "running", streaming: true }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: (id) => resumed.push(id),
+	});
+	await settle();
+	assert.equal(host().mode, "live");
+	// The status read happened once on open and shaped the strip.
+	assert.equal(requests.filter((r) => r.op === "subagents.status").length, 1);
+	assert.equal(
+		host().input.sessionStatus.frontend.effective_model.model_id,
+		"claude",
+	);
+	assert.equal(
+		host().input.sessionStatus.frontend.effective_model.reasoning_effort,
+		"high",
+	);
+	assert.deepEqual(
+		host().input.sessionStatus.effortEntities.map((e) => e.name),
+		["low", "high"],
+	);
+	assert.equal(host().input.isLoading, true, "isLoading is JobState.streaming");
+	assert.equal(host().input.canonicalStop.active, true);
+	assert.equal(host().input.conversationId, `subagent:${SESSION}:0123456789ab`);
+	assert.equal(host().input.speechRegistrationId, "subagent:0123456789ab");
+
+	let outcome;
+	await act(async () => {
+		outcome = await host().input.onSendMessage(
+			"look at the tests",
+			[],
+			undefined,
+			undefined,
+			undefined,
+			"typed",
+			undefined,
+			"queue",
+		);
+	});
+	assert.equal(outcome, true);
+	const send = requests.find((r) => r.op === "subagents.message");
+	assert.ok(send, "a subagents.message was issued");
+	assert.equal(send.sessionId, SESSION);
+	assert.equal(send.childId, "0123456789ab");
+	assert.match(send.requestId, UUID_RE);
+	assert.equal(send.text, "look at the tests");
+	assert.equal(send.delivery, "queue");
+	assert.equal(send.inputMode, "typed");
+	assert.equal("resume" in send, false, "a live child never carries resume");
+	assert.equal("mode" in send, false, "the child op has no mode");
+	assert.deepEqual(resumed, []);
+	// A queued steer is recallable: Esc issues subagents.recall with its id.
+	assert.equal(host().recallable, 1);
+	let prevented = false;
+	await act(async () => {
+		host().onKeyDown({
+			key: "Escape",
+			defaultPrevented: false,
+			preventDefault: () => {
+				prevented = true;
+			},
+			stopPropagation: () => {},
+		});
+	});
+	await settle();
+	assert.equal(prevented, true);
+	const recall = requests.find((r) => r.op === "subagents.recall");
+	assert.ok(recall, "Esc recalls the queued steer");
+	assert.equal(recall.commandId, send.requestId);
+	assert.equal(host().recallable, 0);
+
+	// Stop while live is a pause.
+	await act(async () => {
+		host().input.canonicalStop.onStop();
+	});
+	await settle();
+	const pause = requests.find((r) => r.op === "subagents.pause");
+	assert.ok(pause, "Stop pauses the child");
+	assert.equal(pause.childId, "0123456789ab");
+
+	// /effort and /model with an argument land as set_model and re-read status.
+	const statusBefore = requests.filter(
+		(r) => r.op === "subagents.status",
+	).length;
+	await act(async () => {
+		host().input.sessionStatus.onCommand({ name: "effort", args: "low" });
+	});
+	await settle();
+	const effort = requests.find(
+		(r) => r.op === "subagents.set_model" && r.effort,
+	);
+	assert.ok(effort, "/effort <rung> is subagents.set_model");
+	assert.equal(effort.effort, "low");
+	assert.equal("provider" in effort, false);
+	await act(async () => {
+		host().input.sessionStatus.onCommand({
+			name: "model",
+			args: "openai/gpt-5",
+		});
+	});
+	await settle();
+	const model = requests.find(
+		(r) => r.op === "subagents.set_model" && r.provider,
+	);
+	assert.ok(model, "/model provider/id is subagents.set_model");
+	assert.equal(model.provider, "openai");
+	assert.equal(model.modelId, "gpt-5");
+	assert.equal(
+		requests.filter((r) => r.op === "subagents.status").length,
+		statusBefore + 2,
+		"each pick re-reads the child's status",
+	);
+	// A bare /model opens the child's own picker rather than dispatching anything.
+	await act(async () => {
+		host().input.sessionStatus.onCommand(
+			{ name: "model", args: "" },
+			document.body,
+		);
+	});
+	assert.equal(host().picker?.kind, "model");
+	// /context has no child route and is ignored, never forwarded.
+	const before = requests.length;
+	await act(async () => {
+		host().input.sessionStatus.onCommand({ name: "context", args: "" });
+	});
+	assert.equal(requests.length, before);
+});
+
+test("a settled child: send carries resume and a resumed ack re-keys the host", async () => {
+	requests.length = 0;
+	answer = async (request) =>
+		request.op === "subagents.status"
+			? {}
+			: {
+					detail: "resumed",
+					job_id: "9c21aabbccdd",
+					outcome: "resumed",
+					resumed_from: "0123456789ab",
+				};
+	const resumed = [];
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "done" }),
+		messagingEnabled: true,
+		busyDefault: "queue",
+		onResumed: (id) => resumed.push(id),
+	});
+	await settle();
+	assert.equal(host().mode, "resume");
+	assert.equal(
+		host().input.canonicalStop.active,
+		false,
+		"nothing to stop on a settled child",
+	);
+	await act(async () => {
+		await host().input.onSendMessage(
+			"continue",
+			[],
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			"queue",
+		);
+	});
+	await settle();
+	const send = requests.find((r) => r.op === "subagents.message");
+	assert.equal(send.resume, true);
+	assert.equal("delivery" in send, false, "a resume has nothing to steer");
+	assert.deepEqual(resumed, ["9c21aabbccdd"]);
+	assert.equal(host().jobId, "9c21aabbccdd");
+	assert.equal(host().input.conversationId, `subagent:${SESSION}:9c21aabbccdd`);
+	assert.equal(host().input.speechRegistrationId, "subagent:9c21aabbccdd");
+});
+
+test("child_not_live (resumable) is surfaced and arms the next press to resume", async () => {
+	requests.length = 0;
+	const { DesktopControlError } = await import(
+		pathToFileURL(bundlePath).href
+	).then(() =>
+		import(
+			`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`
+		).catch(() => ({})),
+	);
+	let refuse = true;
+	answer = async (request) => {
+		if (request.op === "subagents.status") return {};
+		if (refuse) {
+			refuse = false;
+			const error = new Error("child is not live");
+			Object.assign(error, {
+				status: 409,
+				code: "child_not_live",
+				detail: {
+					code: "child_not_live",
+					resumable: true,
+					message: "child is not live",
+				},
+			});
+			throw error;
+		}
+		return {
+			job_id: "9c21aabbccdd",
+			outcome: "resumed",
+			resumed_from: "0123456789ab",
+		};
+	};
+	void DesktopControlError;
+	const resumed = [];
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "running" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: (id) => resumed.push(id),
+	});
+	await settle();
+	assert.equal(host().mode, "live");
+	let outcome;
+	await act(async () => {
+		outcome = await host().input.onSendMessage("hello", []);
+	});
+	await settle();
+	assert.equal(outcome, false, "the text stays in the box");
+	assert.equal(host().input.sendError?.code, "child_not_live");
+	assert.equal(
+		host().input.sendError?.messageKey,
+		"ui.chat.run_details.composer.error_not_live_resumable",
+	);
+	assert.equal(host().input.sendError?.retry, true);
+	assert.equal(
+		host().mode,
+		"resume",
+		"the runtime's word outranks the stale row",
+	);
+	await act(async () => {
+		outcome = await host().input.onSendMessage("hello", []);
+	});
+	await settle();
+	assert.equal(outcome, true);
+	const sends = requests.filter((r) => r.op === "subagents.message");
+	assert.equal(sends.length, 2);
+	assert.equal("resume" in sends[0], false, "the first press did not guess");
+	assert.equal(sends[1].resume, true, "the second press resumes explicitly");
+	assert.deepEqual(resumed, ["9c21aabbccdd"]);
+	assert.equal(
+		host().input.sendError,
+		undefined,
+		"a landed send clears the notice",
+	);
+});
+
+test("unknown_job and a bare 404 map to their sentences; nothing is sent without the capability", async () => {
+	requests.length = 0;
+	answer = async (request) => {
+		if (request.op === "subagents.status") return {};
+		const error = new Error("no such job");
+		Object.assign(error, { status: 404, code: "unknown_job" });
+		throw error;
+	};
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "running" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	await act(async () => {
+		await host().input.onSendMessage("x", []);
+	});
+	await settle();
+	assert.equal(
+		host().input.sendError?.messageKey,
+		"ui.chat.run_details.composer.error_unknown_job",
+	);
+	assert.equal(host().input.sendError?.retry, false);
+
+	requests.length = 0;
+	const { host: closed } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "running" }),
+		messagingEnabled: false,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	assert.equal(closed().mode, "unsupported");
+	assert.equal(closed().input.unavailable, true);
+	let outcome;
+	await act(async () => {
+		outcome = await closed().input.onSendMessage("x", []);
+	});
+	assert.equal(outcome, false);
+	assert.deepEqual(
+		requests,
+		[],
+		"no status read and no send without the capability",
+	);
+});
+
+test("the reader mounts the composer with the capability and the read-only foot without it", async () => {
+	requests.length = 0;
+	answer = async () => ({});
+	const page = fixtures.childPage({ includeTool: true });
+	const row = details.lineage.find(
+		(candidate) => candidate.id === "job-reader",
+	);
+	const readerEl = (messagingEnabled) =>
+		h(RunChildReader, {
+			row,
+			childRows: childrenOf(details.lineage, row),
+			childrenOpenable: true,
+			onOpenChild: () => undefined,
+			sessionId: SESSION,
+			pulse: 4,
+			live: true,
+			previewPage: page,
+			attachmentScope: null,
+			onUnopenable: () => undefined,
+			measuredAtMs: fixtures.FIXTURE_NOW_MS,
+			measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+			paneWidth: 560,
+			messagingEnabled,
+		});
+	for (const enabled of [true, false]) {
+		const hostEl = document.createElement("div");
+		document.body.append(hostEl);
+		const root = createRoot(hostEl);
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		});
+		await act(async () => {
+			root.render(h(QueryClientProvider, { client }, readerEl(enabled)));
+		});
+		await settle();
+		mounts.push({ root, client });
+		const foot = hostEl.querySelector("[data-child-composer]");
+		assert.ok(foot, "the reader's foot carries its state");
+		if (enabled) {
+			assert.equal(foot.dataset.childComposer, "live");
+			const box = hostEl.querySelector("textarea");
+			assert.ok(box, "the composer's textarea is mounted");
+			assert.equal(box.getAttribute("placeholder"), "Message subagent…");
+			assert.ok(
+				hostEl
+					.querySelector("[data-child-composer-note]")
+					?.textContent.includes("not to the parent"),
+				"the state note names the child as the addressee",
+			);
+			// The composer is a `shrink-0` sibling of the `flex-1` body, not inside it.
+			assert.ok(foot.className.includes("shrink-0"));
+			assert.equal(
+				foot.closest("[data-lo-child-reader-body], [data-lo-child-chip-band]"),
+				null,
+				"the composer is outside the scroll body",
+			);
+			// Previewed: no CHILD request left this mount (the shared composer's
+			// own reads — the settings query behind its chords — are its business).
+			assert.deepEqual(
+				requests.filter((r) => String(r.op).startsWith("subagents.")),
+				[],
+			);
+		} else {
+			assert.equal(foot.dataset.childComposer, "unsupported");
+			assert.equal(hostEl.querySelector("textarea"), null);
+			assert.ok(foot.textContent.includes("Read-only"));
+			assert.ok(foot.textContent.includes("predates subagent messaging"));
+		}
+	}
+});

@@ -106,6 +106,66 @@
 	"ui.chat.run_details.reader.failed": {
 		"note": "Label above the subagent's own error text."
 	},
+	"ui.chat.run_details.composer.placeholder_live": {
+		"note": "Composer placeholder in the subagent reader while the subagent is running; keep the ellipsis."
+	},
+	"ui.chat.run_details.composer.placeholder_resume": {
+		"note": "Composer placeholder when the subagent has finished or is paused; sending relaunches it."
+	},
+	"ui.chat.run_details.composer.placeholder_pending": {
+		"note": "Composer placeholder when the subagent has not started yet; the message waits for it."
+	},
+	"ui.chat.run_details.composer.note_live": {
+		"note": "One-line note under the subagent composer while it runs. 'Enter' is the keyboard key; 'steers' means the message is injected into the running turn."
+	},
+	"ui.chat.run_details.composer.note_live_recall": {
+		"note": "Same note as note_live, shown while a queued message can still be taken back with the Esc key."
+	},
+	"ui.chat.run_details.composer.note_pending": {
+		"note": "Note under the subagent composer before the subagent has started."
+	},
+	"ui.chat.run_details.composer.resume_hint": {
+		"note": "Note under the subagent composer when the subagent has settled (finished/paused); sending resumes it."
+	},
+	"ui.chat.run_details.composer.unsupported": {
+		"note": "Sentence appended to the read-only footer when the connected runtime is too old to accept messages for subagents."
+	},
+	"ui.chat.run_details.composer.split_toggle": {
+		"note": "Toggle button label/tooltip in the subagent reader header: make the reader pane and the conversation equal width."
+	},
+	"ui.chat.run_details.composer.actor_operator": {
+		"note": "Label on a transcript row the human operator sent to the subagent directly (as opposed to the parent agent)."
+	},
+	"ui.chat.run_details.composer.actor_parent": {
+		"note": "Label on a transcript row the parent agent sent to the subagent."
+	},
+	"ui.chat.run_details.composer.error_not_live_resumable": {
+		"note": "Send error: the subagent finished between the screen painting and the press; the same send again will resume it."
+	},
+	"ui.chat.run_details.composer.error_not_live": {
+		"note": "Send error: the subagent is not running and the runtime says it cannot be resumed."
+	},
+	"ui.chat.run_details.composer.error_unknown_job": {
+		"note": "Send error: the runtime has no record of this subagent's job id."
+	},
+	"ui.chat.run_details.composer.error_foreign_job": {
+		"note": "Send error: the job id exists but belongs to a different session."
+	},
+	"ui.chat.run_details.composer.error_attachment_missing": {
+		"note": "Send error: an uploaded attachment's digest is no longer in the attachment store."
+	},
+	"ui.chat.run_details.composer.model_title": {
+		"note": "Title of the small picker card that changes which model the subagent runs on."
+	},
+	"ui.chat.run_details.composer.effort_title": {
+		"note": "Title of the small picker card that changes the subagent's reasoning effort level."
+	},
+	"ui.chat.run_details.composer.model_none": {
+		"note": "Empty state of the subagent model picker when the filter matches no model."
+	},
+	"ui.chat.run_details.composer.effort_none": {
+		"note": "Empty state of the subagent effort picker when the subagent's model has no effort levels."
+	},
 	"ui.chat.run_details.subagents_of": {
 		"note": "Section label naming the parent whose subagents are listed."
 	},

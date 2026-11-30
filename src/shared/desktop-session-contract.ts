@@ -2218,6 +2218,55 @@ export type DesktopOpenFrameRun = {
 export type DesktopChildTranscriptPage = DesktopHistoryPage & {
 	state: "ready" | "pending" | "gone";
 };
+
+/**
+ * The ack a child message answers with (`docs/SUBAGENT_COMPOSER.md` § 3.3).
+ *
+ * `job_id` is the CANONICAL id after the call and it is load-bearing: a send
+ * with `resume: true` relaunches a settled child under a NEW job id, and the
+ * composer re-keys its page, draft and watch to it (`resumed_from` keeps the old
+ * one as a back-reference). `outcome` names what the runtime did with the
+ * message — `injected` into a running turn, `queued` on a child that has not
+ * started, or `resumed`.
+ */
+export type DesktopChildInputAck = {
+	detail?: string | null;
+	job_id: string;
+	outcome: "injected" | "queued" | "resumed";
+	resumed_from?: string | null;
+};
+
+/**
+ * One child's live readings for the reader's composer strip (§ 3.5).
+ *
+ * Read on demand rather than carried on every `JobState` row because the
+ * effort rungs are per-model and the frame has a byte budget. `model` is the
+ * child's own spec in the shape the parent's strip already reads
+ * (`CanonicalModel`'s `provider`/`model_id`), with the runtime's `label` as
+ * the display name; `effort_choices` are the rungs `/effort` accepts on this
+ * child. Every field is optional on the read side because the frame is wire
+ * data: a missing or malformed field is "unknown", never a crash.
+ */
+export type DesktopChildStatus = {
+	job_id?: string;
+	status?: string;
+	live?: boolean;
+	paused?: boolean;
+	resumable?: boolean;
+	streaming?: boolean;
+	queued_steers?: number;
+	input_ready?: boolean;
+	model?: {
+		provider?: string | null;
+		model_id?: string | null;
+		label?: string | null;
+		requested_label?: string | null;
+	} | null;
+	effort?: string | null;
+	effort_choices?: string[] | null;
+	audio_capable?: boolean;
+	session_id?: string | null;
+};
 export type DesktopSnapshot = {
 	frontend: CanonicalFrontendSync;
 	history: DesktopHistoryPage;

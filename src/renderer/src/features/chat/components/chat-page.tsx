@@ -1317,6 +1317,16 @@ function SessionPanel({
 		"subagent_transcript",
 	);
 	/*
+	 * And whether a child can be MESSAGED from that reader
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5): its own key, read here beside the
+	 * transcript one for the same reason, so the reader keeps working read-only
+	 * against a backend that serves pages but predates the child routes.
+	 */
+	const childrenMessageable = desktopFeatureEnabled(
+		capabilities.data,
+		"subagent_messaging",
+	);
+	/*
 	 * Whether the composer may offer `@` at all, folded from the TWO facts that
 	 * decide it and computed HERE because this is where each of them already is:
 	 *
@@ -5729,6 +5739,7 @@ function SessionPanel({
 					jobControls={jobControls}
 					wakeAida={wakeAida}
 					childrenOpenable={childrenOpenable}
+					childrenMessageable={childrenMessageable}
 					mentionsEnabled={mentionsEnabled}
 					mentionsUnsupported={mentionsUnsupported}
 					pulses={canonical.subagentPulses}

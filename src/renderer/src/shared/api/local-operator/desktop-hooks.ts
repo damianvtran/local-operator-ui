@@ -648,6 +648,19 @@ export type DesktopFeature =
 	 * reader that fails silently when a row is clicked.
 	 */
 	| "subagent_transcript"
+	/**
+	 * Messaging a child from its reader (`docs/SUBAGENT_COMPOSER.md` § 3.6):
+	 * the five `…/children/{child_id}/{messages,model,recall,pause,status}`
+	 * routes behind `subagents.message` and its siblings.
+	 *
+	 * ITS OWN KEY rather than a bump of `subagent_transcript`, on this union's
+	 * standing rule: the reader is a working surface on every backend that can
+	 * serve a child's page, and it must keep working — read-only, with its foot
+	 * line saying so — against a backend that cannot take a message for one.
+	 * Absent here means the reader mounts the read-only foot with the
+	 * `unsupported` sentence instead of a composer whose every send would 404.
+	 */
+	| "subagent_messaging"
 	| "radient"
 	/*
 	 * The two diagnostics reads (`info.get`, `sessions.report`). A SEPARATE key
