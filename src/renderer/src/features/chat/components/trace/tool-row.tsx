@@ -54,7 +54,13 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import { type ReactNode, useEffect, useState } from "react";
+import {
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	AwaitingAcceptanceGlyph,
 	DeliveryUnconfirmedGlyph,
@@ -486,15 +492,18 @@ const nameInk = (outcome: ToolRowOutcome): string => {
 const DiffCounters = ({
 	added,
 	removed,
+	settledFresh = false,
 }: {
 	added: number;
 	removed: number;
+	settledFresh?: boolean;
 }) => {
 	if (added <= 0 && removed <= 0) return null;
 	return (
 		<span
 			className={cn(
 				"hidden shrink-0 gap-1 font-mono text-mono-sm tabular-nums @[34rem]/toolrow:flex",
+				settledFresh && "lo-tool-state-fade",
 			)}
 		>
 			{/*
@@ -549,6 +558,9 @@ const OUTCOME_LABEL_KEY = {
 	// covered by the working line, which names the running phase in turn.
 	receipt: "",
 } as const;
+
+const useIsomorphicLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * The row's verdict word for `outcome`, resolved when the row renders.
@@ -613,6 +625,7 @@ const StatusCluster = ({
 	failureWord = null,
 	durationS,
 	startedAt,
+	settledFresh = false,
 }: {
 	/** Picks the tool-specific delivery copy (`bridge` rewords `unconfirmed`). */
 	toolName?: string;
@@ -631,6 +644,8 @@ const StatusCluster = ({
 	deliveryState?: SendDeliveryState | null;
 	durationS: number | null;
 	startedAt?: number | null;
+	/** True only after a live `running -> settled` transition on this mounted row. */
+	settledFresh?: boolean;
 }) => {
 	const running = outcome === "running";
 	const elapsed = useRunningElapsed(running ? (startedAt ?? null) : null);
@@ -736,6 +751,7 @@ const StatusCluster = ({
 	const wordClass = cn(
 		"font-medium text-meta",
 		wordInk,
+		settledFresh && "lo-tool-state-fade",
 		partial &&
 			(shortWord
 				? "hidden @[40rem]/toolrow:inline"
@@ -744,6 +760,7 @@ const StatusCluster = ({
 	const shortWordClass = cn(
 		"font-medium text-meta",
 		wordInk,
+		settledFresh && "lo-tool-state-fade",
 		"hidden @[20rem]/toolrow:inline @[40rem]/toolrow:hidden",
 	);
 	/*
@@ -859,6 +876,7 @@ const StatusCluster = ({
 					"flex shrink-0 [&_svg]:size-3.5",
 					Glyph && "size-3.5",
 					glyphInk,
+					settledFresh && Boolean(Glyph) && "lo-tool-state-fade",
 				)}
 			>
 				{Glyph ? <Glyph aria-hidden={true} /> : null}
@@ -938,6 +956,33 @@ export const ToolRow = ({
 	 * direction, which a keyed-copy summary takes (see `summaryIsCopy`). */
 	const direction = useTextDirection();
 	const running = outcome === "running";
+	/*
+	 * Live in-place state transitions (strictly post-mount, never on history or
+	 * cold open): fade newly resolved arguments/summaries when composing copy or
+	 * a pending hold clears, and fade newly appearing diff counts / verdict words
+	 * / outcome glyphs when a live running row settles.
+	 */
+	const prevOutcomeRef = useRef(outcome);
+	const prevSummaryIsCopyRef = useRef(summaryIsCopy);
+	const prevSummaryHoldRef = useRef(summaryHold);
+	const [summaryFadeKey, setSummaryFadeKey] = useState(0);
+	const [settledFresh, setSettledFresh] = useState(false);
+	useIsomorphicLayoutEffect(() => {
+		if (
+			(prevSummaryIsCopyRef.current && !summaryIsCopy) ||
+			(prevSummaryHoldRef.current && !summaryHold)
+		) {
+			setSummaryFadeKey((count) => count + 1);
+		}
+		if (prevOutcomeRef.current === "running" && outcome !== "running") {
+			setSettledFresh(true);
+		} else if (outcome === "running" && prevOutcomeRef.current !== "running") {
+			setSettledFresh(false);
+		}
+		prevOutcomeRef.current = outcome;
+		prevSummaryIsCopyRef.current = summaryIsCopy;
+		prevSummaryHoldRef.current = summaryHold;
+	}, [outcome, summaryIsCopy, summaryHold]);
 	// The GROUND is gated on the `error` outcome alone, deliberately: see
 	// `neverSent` below, which states why a not-run row does not claim the wash.
 	// Its INK is not gated the same way — the name and the tool glyph take
@@ -976,7 +1021,7 @@ export const ToolRow = ({
 			<span
 				aria-hidden={true}
 				className={cn(
-					"flex size-3.5 shrink-0 [&_svg]:size-3.5",
+					"flex size-3.5 shrink-0 transition-colors duration-fast ease-out-quart [&_svg]:size-3.5",
 					// THE ONE EXPRESSION. The tool glyph reads exactly the ink the name
 					// below reads, so identity and state cannot be painted differently
 					// inside one row — this pair used to be two expressions, and the
@@ -1018,7 +1063,7 @@ export const ToolRow = ({
 					className={cn(
 						// §E1: the verb is a word, so it takes the sans ramp at
 						// `text-body-sm`/13; the monospace belongs to the OBJECT.
-						"min-w-0 truncate text-body-sm",
+						"min-w-0 truncate text-body-sm transition-colors duration-fast ease-out-quart",
 						nameInk(outcome),
 					)}
 					// The tool's wire name stays on the hover (it always did); the verb
@@ -1143,10 +1188,20 @@ export const ToolRow = ({
 					 * locale that is `ltr` again, so every LTR row is byte-identical to
 					 * before; the size inside the copy is already its own FSI..PDI run.
 					 */
-					<bdi dir={summaryIsCopy ? direction : "ltr"}>{summaryText}</bdi>
+					<bdi
+						key={summaryFadeKey > 0 ? summaryFadeKey : undefined}
+						className={summaryFadeKey > 0 ? "lo-tool-state-fade" : undefined}
+						dir={summaryIsCopy ? direction : "ltr"}
+					>
+						{summaryText}
+					</bdi>
 				)}
 			</span>
-			<DiffCounters added={added} removed={removed} />
+			<DiffCounters
+				added={added}
+				removed={removed}
+				settledFresh={settledFresh}
+			/>
 			<StatusCluster
 				toolName={toolName}
 				outcome={outcome}
@@ -1154,6 +1209,7 @@ export const ToolRow = ({
 				failureWord={failureWord}
 				durationS={durationS}
 				startedAt={startedAt}
+				settledFresh={settledFresh}
 			/>
 		</span>
 	);
@@ -1191,6 +1247,7 @@ export const ToolRow = ({
 	// yet still has to read as running.
 	const body = details ? (
 		<Disclosure
+			animate
 			summary={row}
 			chevron="leading"
 			defaultOpen={defaultOpen}

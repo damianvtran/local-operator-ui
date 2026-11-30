@@ -337,6 +337,11 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 			data-record-id={anchorRecordId}
 		>
 			<Disclosure
+				// Match `TraceFold`: text-only turn bars animate expand/collapse over
+				// 180ms with zero closed-state retention; media-bearing bars disable
+				// exit retention so expanded rows and condensed strip swap atomically
+				// with zero duplicate images.
+				animate={open || !condensedMedia}
 				/*
 				 * CONTROLLED, because the transcript owns this state as well as the
 				 * reader (`turn-collapse-open.ts`): a second open-state owner beside
@@ -469,6 +474,7 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 											phase={episode.phaseLine.phase}
 											startedAt={episode.phaseLine.startedAt}
 											clock={episode.phaseLine.clock}
+											enter={false}
 											className="min-w-0"
 										/>
 									</>

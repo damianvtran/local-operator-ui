@@ -4664,6 +4664,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		feedReady: boolean;
 	} | null>(null);
 	/*
+	 * Whether this session/epoch has already committed painted rows to the DOM.
+	 * Updated only in `useLayoutEffect` so cold-opened mid-turn transcripts (whose
+	 * first history snapshot lands alongside the session id) never pass
+	 * `enter={true}` to `WorkingLine`, while a subsequent live turn starting on an
+	 * already-painted conversation does animate `WorkingLine` in.
+	 */
+	const workingLinePainted = useRef<{
+		session: string | null;
+		epoch: number;
+		painted: boolean;
+	}>({ session: null, epoch: -1, painted: false });
+	/*
 	 * The attachment scope: the caller's when it supplied one (the child
 	 * reader), otherwise the live session with no child. One value, computed
 	 * once, so no row can disagree with another about where its bytes come
@@ -7250,17 +7262,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// A view slot may own the two pre-threshold entries. chatEntries itself and
 	// its row/segment IDs remain the authoritative, unchanged model partition.
 
+	const mountKeyOf = (record: TranscriptRecord): string =>
+		record.kind === "tool" ? (record.mountKey ?? record.id) : record.id;
+
 	const deferredFolds = new Set<string>();
 	for (const entry of chatEntries) {
 		if (entry.kind !== "group" || entry.group.kind !== "run") continue;
 		const group = entry.group;
-		if (slotExtents.current.get(group.id)?.representation !== "inline")
-			continue;
+		const slotKey = mountKeyOf(group.rows[0].record);
+		if (slotExtents.current.get(slotKey)?.representation !== "inline") continue;
 		const owner = Array.from(
 			containerRef.current?.querySelectorAll<HTMLElement>(
 				"[data-lo-entry-key]",
 			) ?? [],
-		).find((element) => element.dataset.loEntryKey === group.id);
+		).find((element) => element.dataset.loEntryKey === slotKey);
 		const selectedOwner = Boolean(
 			owner &&
 				selection?.rangeCount &&
@@ -7273,7 +7288,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			Boolean(owner?.querySelector('button[aria-expanded="true"]'));
 		if (
 			deferAggregateFormation(
-				slotExtents.current.get(group.id)?.representation,
+				slotExtents.current.get(slotKey)?.representation,
 				interacting,
 			)
 		)
@@ -7389,7 +7404,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			renderSignature: entryRows
 				.map((row) => entryRecordRevision(row.record))
 				.join(","),
-			firstId: ids[0],
+			// Use `mountKeyOf` for the slot identity so promoting the first tool in a
+			// run (`tool:compose:0` -> `tool:call_xyz`) keeps the same `TranscriptEntrySlot`
+			// instance alive while `ids` and `data-record-id` still reflect the real id.
+			firstId: mountKeyOf(first.record),
 			ids,
 			gap,
 			open,
@@ -7467,6 +7485,18 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		enabled: domWindow.enabled,
 		entryIds: new Map(descriptors.map((entry) => [entry.key, entry.recordIds])),
 	};
+	const recordKnownKeys = (record: TranscriptRecord): readonly string[] =>
+		record.kind === "tool" && record.mountKey
+			? [record.id, record.mountKey]
+			: [record.id];
+	const isKnownRow = (
+		knownIds: ReadonlySet<string>,
+		record: TranscriptRecord,
+	) =>
+		knownIds.has(record.id) ||
+		(record.kind === "tool" &&
+			record.mountKey !== undefined &&
+			knownIds.has(record.mountKey));
 	// Arrival is a model-tail event, never a history prepend or DOM remount.
 	if (
 		arrivalLedger.current?.session !== foldKey ||
@@ -7476,7 +7506,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			session: foldKey,
 			stated: foldIdentity.current.session,
 			epoch: transcript.viewEpoch,
-			ids: new Set(rows.map((row) => row.record.id)),
+			ids: new Set(rows.flatMap((row) => recordKnownKeys(row.record))),
 			feedReady: motionFeedReady,
 		};
 		slotExtents.current.clear();
@@ -7506,7 +7536,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			...arrivalLedger.current,
 			stated: foldIdentity.current.session,
 			ids: new Set(
-				rows.map((row) => row.record.id).filter((id) => !painted.has(id)),
+				rows
+					.flatMap((row) => recordKnownKeys(row.record))
+					.filter((id) => !painted.has(id)),
 			),
 		};
 	}
@@ -7514,7 +7546,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const known = ledger.ids;
 	let lastKnown = -1;
 	rows.forEach((row, index) => {
-		if (known.has(row.record.id)) lastKnown = index;
+		if (isKnownRow(known, row.record)) lastKnown = index;
 	});
 	const arriving = new Set(
 		paneIsLive
@@ -7523,6 +7555,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					.filter(
 						({ record }) =>
 							!record.sourcePrecedes &&
+							!isKnownRow(known, record) &&
 							((motionFeedReady && ledger.feedReady) ||
 								(record.kind === "user" && record.local)),
 					)
@@ -7533,7 +7566,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// A reconnect may deliver its catch-up tail in the same commit as
 		// `status: live`. Seed that commit before allowing another arrival.
 		ledger.feedReady = motionFeedReady;
-		for (const row of rows) known.add(row.record.id);
+		workingLinePainted.current = {
+			session: foldKey,
+			epoch: transcript.viewEpoch,
+			painted: rows.length > 0,
+		};
+		for (const row of rows) {
+			for (const knownId of recordKnownKeys(row.record)) known.add(knownId);
+		}
 		viewState.current.store.prune(
 			new Set(rawRecords.current.map((record) => record.id)),
 		);
@@ -7584,7 +7624,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				<TranscriptRow
 					sessionCwd={frontend?.cwd}
 					approvalEpoch={frontend?.epoch ?? null}
-					key={row.record.id}
+					key={mountKeyOf(row.record)}
 					row={index === 0 ? atTraceTier(row) : row}
 					enter={arriving.has(row.record.id)}
 					animateStream={
@@ -7720,7 +7760,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									<TranscriptRow
 										sessionCwd={frontend?.cwd}
 										approvalEpoch={frontend?.epoch ?? null}
-										key={row.record.id}
+										key={mountKeyOf(row.record)}
 										row={index === 0 ? atTraceTier(row) : row}
 										enter={arriving.has(row.record.id)}
 										animateStream={
@@ -7764,7 +7804,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			<TranscriptRow
 				sessionCwd={frontend?.cwd}
 				approvalEpoch={frontend?.epoch ?? null}
-				key={group.row.record.id}
+				key={mountKeyOf(group.row.record)}
 				row={group.row}
 				enter={arriving.has(group.row.record.id)}
 				animateStream={
@@ -8686,10 +8726,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												oldPlan.representations.get(slot.key) !==
 												facts[0].representation;
 											const oldPieces = structural
-												? oldPlan.entries.filter((entry) =>
-														entry.recordIds.every((id) =>
-															descriptor.recordIds.includes(id),
-														),
+												? oldPlan.entries.filter(
+														(entry) =>
+															entry.key === slot.key ||
+															entry.recordIds.every((id) =>
+																descriptor.recordIds.includes(id),
+															),
 													)
 												: [];
 											// Read only the changing span's OLD mounted boxes. Omitted pieces
@@ -8818,6 +8860,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										phase={working.phase}
 										startedAt={working.startedAt}
 										clock={working.clock}
+										enter={
+											paneIsLive &&
+											motionFeedReady &&
+											ledger.feedReady &&
+											workingLinePainted.current.session === foldKey &&
+											workingLinePainted.current.epoch ===
+												transcript.viewEpoch &&
+											workingLinePainted.current.painted
+										}
 									/>
 								) : stale && showStaleCaption ? (
 									/*

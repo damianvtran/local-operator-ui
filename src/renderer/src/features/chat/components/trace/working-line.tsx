@@ -53,10 +53,13 @@
 import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { workingActivityText } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
 import { formatDuration } from "./tool-row-model";
+
+const useIsomorphicLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * The eight braille frames, the same tuple the TUI's status band, session
@@ -115,6 +118,12 @@ export type WorkingLineProps = {
 	 * this component already owns.
 	 */
 	clock?: boolean;
+	/**
+	 * Whether this working line is entering live (fades in via `.lo-transcript-arrival`).
+	 * Cold-opened mid-turn transcripts and reconnect catch-ups pass `false` so
+	 * already-running sessions never replay an arrival animation on restore.
+	 */
+	enter?: boolean;
 	className?: string;
 };
 
@@ -123,6 +132,7 @@ export const WorkingLine = ({
 	phase,
 	startedAt,
 	clock,
+	enter = true,
 	className,
 }: WorkingLineProps) => {
 	// Subscribes this line to the active language; `workingActivityText` reads it
@@ -262,9 +272,24 @@ export const WorkingLine = ({
 		};
 	}, [reduceMotion, showsClock]);
 
+	const entered = useRef(enter);
+	const activityText = workingActivityText(activity);
+	const prevActivityTextRef = useRef(activityText);
+	const [activityRevision, setActivityRevision] = useState(0);
+	useIsomorphicLayoutEffect(() => {
+		if (prevActivityTextRef.current !== activityText) {
+			prevActivityTextRef.current = activityText;
+			setActivityRevision((revision) => revision + 1);
+		}
+	}, [activityText]);
+
 	return (
 		<div
-			className={cn("flex items-center gap-2", className)}
+			className={cn(
+				entered.current && "lo-transcript-arrival",
+				"flex items-center gap-2",
+				className,
+			)}
 			data-lo-working-line={true}
 			// One live region for the whole turn, `polite` so it does not
 			// interrupt: a screen reader user gets "running 3 tools" once when the
@@ -291,9 +316,13 @@ export const WorkingLine = ({
 				{SPINNER_FRAMES[frame]}
 			</span>
 			<span
-				className={cn("min-w-0 truncate font-mono text-ink-dim text-mono-sm")}
+				key={activityRevision > 0 ? `activity-${activityRevision}` : undefined}
+				className={cn(
+					"min-w-0 truncate font-mono text-ink-dim text-mono-sm",
+					activityRevision > 0 && "lo-tool-state-fade",
+				)}
 			>
-				{workingActivityText(activity)}
+				{activityText}
 			</span>
 			<span
 				aria-hidden={true}

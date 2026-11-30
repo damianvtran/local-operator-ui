@@ -58,13 +58,14 @@
  * as the reader, and a second open-state owner beside the disclosure's own is
  * exactly how the two end up disagreeing about whether the fold is open.
  *
- * Text-only aggregates opt into §B7's 180ms fold transition. The shared
- * primitive clips an intrinsically sized grid, retains children only during
- * closing, and unmounts them afterward. Media-bearing aggregates keep an atomic
- * swap: exit retention plus the condensed strip would paint each picture twice
- * and add the strip's height before shrinking. Immediate replacement preserves
- * one presentation and monotonic geometry in both directions, including a fold
- * restored already open. Individual tool details keep the same immediate path.
+ * Text-only aggregates and individual tool disclosures opt into § 5's 180ms
+ * fold transition. The shared primitive mounts its intrinsically sized grid
+ * wrapper lazily on open, retains children only during closing, and unmounts
+ * them afterward. Media-bearing aggregates keep an atomic swap: exit retention
+ * plus the condensed strip would paint each picture twice and add the strip's
+ * height before shrinking. Immediate replacement preserves one presentation
+ * and monotonic geometry in both directions, including a fold restored already
+ * open.
  *
  * ## The fold never reorders anything
  *
@@ -77,7 +78,14 @@
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	Fragment,
+	type ReactNode,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { TextDirection } from "../../../../../../i18n/direction";
 import {
 	foldMediaClause,
@@ -121,6 +129,9 @@ const unitsTitle = (units: string[], dir: TextDirection): string =>
 	units
 		.map((unit) => (dir === "rtl" ? `\u2067${unit}\u2069` : unit))
 		.join(foldUnitSeparator());
+
+const useIsomorphicLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** The fold's clock ticks at 1Hz, the interval the row's own clock uses. */
 const FOLD_CLOCK_MS = 1000;
@@ -246,6 +257,26 @@ export const TraceFold = ({
 	// The locale's direction, re-rendered on a language switch (see `unitsTitle`).
 	const direction = useTextDirection();
 	/*
+	 * Smoothly fade newly appearing or swapping live clauses after initial mount
+	 * (e.g. tool 3 finishes and tool 4 starts while the fold stays collapsed).
+	 * Never plays on initial mount; synchronous removal when `live === null`
+	 * stays intact.
+	 */
+	const liveKey = live ? `${live.verb}:${live.object}` : null;
+	const mountedLiveRef = useRef(false);
+	const prevLiveKeyRef = useRef<string | null>(liveKey);
+	const [liveRevision, setLiveRevision] = useState(0);
+	useIsomorphicLayoutEffect(() => {
+		if (mountedLiveRef.current) {
+			if (liveKey !== null && prevLiveKeyRef.current !== liveKey) {
+				setLiveRevision((revision) => revision + 1);
+			}
+		} else {
+			mountedLiveRef.current = true;
+		}
+		prevLiveKeyRef.current = liveKey;
+	}, [liveKey]);
+	/*
 	 * NO CONDENSE EVENT LIVES IN THIS COMPONENT, and that is now the whole of the
 	 * state rule (operator report, 2026-09-27): a fold is opened and closed by
 	 * the reader's own press, and the transcript's registry holds that across
@@ -358,6 +389,7 @@ export const TraceFold = ({
 								 * behaviour suite drives (`scripts/trace-fold-behaviour.test.mjs`).
 								 */}
 								<span
+									key={liveRevision > 0 ? `live-${liveRevision}` : undefined}
 									data-fold-live=""
 									/*
 									 * `shrink-[100000]`: THE NAME IS THE ELEMENT THAT YIELDS, and it yields to
@@ -371,7 +403,10 @@ export const TraceFold = ({
 									 * (Chrome, 1280px, this story), so the weight is an order of magnitude
 									 * higher rather than one step.
 									 */
-									className={cn("min-w-0 shrink-[100000] truncate")}
+									className={cn(
+										"min-w-0 shrink-[100000] truncate",
+										liveRevision > 0 && "lo-tool-state-fade",
+									)}
 									/*
 									 * The name is the only element here that truncates, so the full text
 									 * would otherwise be reachable only by expanding the fold; the tooltip

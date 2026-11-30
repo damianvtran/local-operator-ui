@@ -62,6 +62,7 @@ export function TranscriptEntrySlot({
 	const runningTarget = useRef<number | null>(null);
 	const entered = useRef(arrival);
 	const stop = useRef<(() => void) | null>(null);
+	const retarget = useRef<((nextHeight: number) => void) | null>(null);
 	useLayoutEffect(() => {
 		const shell = shellRef.current;
 		const payload = payloadRef.current;
@@ -141,15 +142,17 @@ export function TranscriptEntrySlot({
 			stop.current = finish;
 		}
 		if (!changed) {
-			if (
-				stop.current &&
-				(media ||
-					(runningTarget.current !== null &&
-						Math.abs(
-							payload.getBoundingClientRect().height - runningTarget.current,
-						) > 0.01))
-			)
-				stop.current();
+			if (stop.current) {
+				if (media) {
+					stop.current();
+				} else if (runningTarget.current !== null) {
+					const currentHeight = payload.getBoundingClientRect().height;
+					if (Math.abs(currentHeight - runningTarget.current) > 0.5) {
+						if (retarget.current) retarget.current(currentHeight);
+						else stop.current();
+					}
+				}
+			}
 			// Plain rows do not read layout on every streaming commit. Their old
 			// scalar is read on-demand BEFORE a structural swap; the window's shared
 			// observer owns exact geometry while enabled. Membership is cheap state.
@@ -176,9 +179,12 @@ export function TranscriptEntrySlot({
 			rect.bottom > viewport.top &&
 			rect.top < viewport.bottom;
 		const natural = payload.getBoundingClientRect();
-		const target = natural.height;
+		let target = natural.height;
+		// Allow subpixel fractional layout drift (<= 0.5px) across DPI scales so
+		// floating-point width jitter does not cancel an eligible swap animation.
 		const compatibleRegime =
-			cached?.width === natural.width &&
+			cached !== undefined &&
+			Math.abs(cached.width - natural.width) <= 0.5 &&
 			cached.font === window.getComputedStyle(payload).font &&
 			cached.gap === gap;
 		const knownBefore = new Set(
@@ -211,17 +217,32 @@ export function TranscriptEntrySlot({
 		const release = layout.retainMotion();
 		let timer = 0;
 		let done = false;
+		const applyTargetHeight = (nextHeight: number) => {
+			if (done) return;
+			if (deadline.current === null || performance.now() >= deadline.current) {
+				finish();
+				return;
+			}
+			// Retarget the running height transition instead of abort-snapping when
+			// payload height shifts mid-flight (e.g. a live clause wrapping) while
+			// column width stays within tolerance.
+			target = nextHeight;
+			runningTarget.current = nextHeight;
+			shell.dataset.loTargetHeight = String(nextHeight);
+			shell.style.height = `${nextHeight}px`;
+		};
 		// The shell's observer already runs before paint on every interpolated
 		// height change. A parallel rAF sampler also committed the anchor with
 		// stale geometry, doubling the scroll work on the animating path.
 		const geometry = new ResizeObserver(() => {
 			const next = payload.getBoundingClientRect();
-			if (
-				Math.abs(next.height - target) > 0.01 ||
-				next.width !== cached.width
-			) {
+			if (Math.abs(next.width - cached.width) > 0.5) {
 				finish();
 				return;
+			}
+			if (Math.abs(next.height - target) > 0.5) {
+				applyTargetHeight(next.height);
+				if (done) return;
 			}
 			const current = extents.get(entryKey);
 			if (current)
@@ -240,9 +261,11 @@ export function TranscriptEntrySlot({
 			geometry.disconnect();
 			runningTarget.current = null;
 			deadline.current = null;
+			retarget.current = null;
 			clearTimeout(timer);
 			preference.removeEventListener("change", finish);
-			shell.removeEventListener("transitionend", complete);
+			shell.removeEventListener("transitionend", completeShell);
+			payload.removeEventListener("transitionend", completePayload);
 			for (const property of ["height", "overflow", "transition"])
 				shell.style.removeProperty(property);
 			for (const property of ["opacity", "transition"])
@@ -253,15 +276,29 @@ export function TranscriptEntrySlot({
 			layout.commit();
 			stop.current = null;
 		};
-		const complete = (event: TransitionEvent) => {
+		const completeShell = (event: TransitionEvent) => {
 			if (event.target === shell && event.propertyName === "height") finish();
+		};
+		const completePayload = (event: TransitionEvent) => {
+			// When `from` and `target` match within 0.5px, CSS height will not emit
+			// `transitionend`; settle on the payload's opacity completion at 180ms
+			// instead of waiting for the 240ms fallback timer.
+			if (
+				event.target === payload &&
+				event.propertyName === "opacity" &&
+				Math.abs(from - target) < 0.5
+			) {
+				finish();
+			}
 		};
 		shell.dataset.loTransitionPhase = "locked";
 		shell.dataset.loFromHeight = String(from);
 		shell.dataset.loTargetHeight = String(target);
 		shell.style.overflow = "clip";
 		shell.style.height = `${from}px`;
-		payload.style.opacity = "0";
+		// Start from readable 0.25 ink instead of 0 so structural swaps never
+		// flash blank on the first frame.
+		payload.style.opacity = "0.25";
 		extents.set(entryKey, {
 			recordIds,
 			height: from,
@@ -284,7 +321,9 @@ export function TranscriptEntrySlot({
 		shell.dataset.loTransitionPhase = "interpolating";
 		timer = window.setTimeout(finish, remaining);
 		preference.addEventListener("change", finish);
-		shell.addEventListener("transitionend", complete);
+		shell.addEventListener("transitionend", completeShell);
+		payload.addEventListener("transitionend", completePayload);
+		retarget.current = applyTargetHeight;
 		stop.current = finish;
 	});
 	useLayoutEffect(() => () => stop.current?.(), []);

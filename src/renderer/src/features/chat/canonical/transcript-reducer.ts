@@ -432,6 +432,13 @@ type TranscriptPayloadRecord =
 	| {
 			kind: "tool";
 			id: string;
+			/**
+			 * Original React mount identity preserved across `supersedes_tool_call_id`
+			 * rekey (`tool:compose:0` -> `tool:call_xyz`). Keeping the initial key on
+			 * the record lets the transcript preserve the exact DOM instance across
+			 * promotion without remounting `ToolRow` or replaying `.lo-transcript-arrival`.
+			 */
+			mountKey?: string;
 			ts: number;
 			toolCallId: string;
 			toolName: string;
@@ -2108,34 +2115,48 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 	const position = state.index.get(record.id);
 	if (position !== undefined) {
 		const current = state.records[position];
-		if (shallowEqual(current, record)) return state;
+		// Preserve the stable mount identity across every live update once a tool
+		// record was promoted via `supersedesRekey`, so later start/update/end
+		// frames never drop `mountKey` and trigger a DOM remount.
+		const mergedRecord =
+			current.kind === "tool" &&
+			current.mountKey !== undefined &&
+			record.kind === "tool" &&
+			record.mountKey === undefined
+				? freezeRecordDeep({ ...record, mountKey: current.mountKey })
+				: record;
+		if (shallowEqual(current, mergedRecord)) return state;
 		const records = state.records.slice();
 		records[position] = state.journalMode
 			? freezeRecordDeep({
-					...record,
+					...mergedRecord,
 					...(current.sourceEntryId
-						? { sourceEntryId: record.sourceEntryId ?? current.sourceEntryId }
+						? {
+								sourceEntryId:
+									mergedRecord.sourceEntryId ?? current.sourceEntryId,
+							}
 						: {}),
 					// The arrival slot is the ROW's, not the frame's: every live frame
 					// rebuilds the record, and a rebuild that dropped the stamp would
 					// have `stampArrival` re-derive it against a list that has moved
 					// since (the hop `scripts/stream-order-live.test.mjs` pins).
-					...(current.sourceAdmissionAnchor && !record.sourceAdmissionAnchor
+					...(current.sourceAdmissionAnchor &&
+					!mergedRecord.sourceAdmissionAnchor
 						? { sourceAdmissionAnchor: current.sourceAdmissionAnchor }
 						: {}),
 					// The continuation stamp is the row's for the same reason.
-					...(current.sourcePrecedes && !record.sourcePrecedes
+					...(current.sourcePrecedes && !mergedRecord.sourcePrecedes
 						? { sourcePrecedes: current.sourcePrecedes }
 						: {}),
 					...(current.journalGeneration
 						? {
 								journalGeneration:
-									record.journalGeneration ?? current.journalGeneration,
-								journalSeq: record.journalSeq ?? current.journalSeq,
+									mergedRecord.journalGeneration ?? current.journalGeneration,
+								journalSeq: mergedRecord.journalSeq ?? current.journalSeq,
 							}
 						: {}),
 				})
-			: record;
+			: mergedRecord;
 		if (!state.journalMode) return { ...state, records };
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
@@ -2220,7 +2241,13 @@ function supersedesRekey(
 	)
 		return state;
 	const records = state.records.slice();
-	records[at] = freezeRecordDeep(record);
+	// Keep the placeholder's original mount identity on the promoted record so
+	// React preserves the mounted `ToolRow` DOM instance across the id change.
+	const promoted =
+		record.kind === "tool"
+			? { ...record, mountKey: announcing.mountKey ?? announcing.id }
+			: record;
+	records[at] = freezeRecordDeep(promoted);
 	return { ...state, records, index: withIndex(records) };
 }
 
