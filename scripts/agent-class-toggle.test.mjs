@@ -764,7 +764,10 @@ const mount = async (path, rows, options) => {
 	const container = document.createElement("div");
 	document.body.append(container);
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	ownedClients.add(client);
 	const root = createRoot(container);

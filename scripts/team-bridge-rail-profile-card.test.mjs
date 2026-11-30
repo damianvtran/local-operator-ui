@@ -133,7 +133,10 @@ const {
 	QueryClientProvider,
 } = await import(file.href);
 await unlink(file);
-after(() => dom.window.close());
+after(() => {
+	mock.timers.reset();
+	dom.window.close();
+});
 
 const bea = {
 	account_id: "acct_bea",
@@ -160,7 +163,12 @@ async function mount(element) {
 	const host = document.createElement("ul");
 	document.body.append(host);
 	const root = createRoot(host);
-	const client = new QueryClient();
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	await act(async () =>
 		root.render(h(QueryClientProvider, { client }, element)),
 	);
@@ -168,6 +176,7 @@ async function mount(element) {
 		host,
 		async close() {
 			await act(async () => root.unmount());
+			client.clear();
 			host.remove();
 		},
 	};

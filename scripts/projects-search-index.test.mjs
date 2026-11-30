@@ -203,6 +203,7 @@ let scenario = {
 
 /** Every request the page issued, in order — the "which op, with what" record. */
 let requests = [];
+const heldSearchResolvers = [];
 
 const answer = (request) => {
 	requests.push(request);
@@ -223,7 +224,11 @@ const answer = (request) => {
 		return { status: 200, body: { result: { projects: ROWS } } };
 	}
 	if (request.op === "projects.search") {
-		if (scenario.indexHangs) return new Promise(() => {});
+		if (scenario.indexHangs) {
+			return new Promise((resolve) => {
+				heldSearchResolvers.push(resolve);
+			});
+		}
 		if (scenario.indexFails) {
 			return { status: 500, body: { detail: scenario.indexFails } };
 		}
@@ -271,7 +276,10 @@ export { PROJECTS_SEARCH_DEBOUNCE_MS } from "./src/renderer/src/features/project
 
 export function mount(container, nowMs) {
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const root = createRoot(container);
 	root.render(
@@ -650,6 +658,17 @@ test("an over-bound paste asks both engines the SAME string", async () => {
 after(() => {
 	for (const { container, handle } of mounted) {
 		handle.root.unmount();
+		for (const mutation of handle.client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
+		handle.client.clear();
 		container.remove();
 	}
+	while (heldSearchResolvers.length > 0) {
+		heldSearchResolvers.pop()({
+			status: 503,
+			body: { detail: "test teardown" },
+		});
+	}
+	dom.window.close();
 });

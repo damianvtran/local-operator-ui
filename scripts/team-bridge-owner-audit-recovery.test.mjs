@@ -423,16 +423,29 @@ test("late old-epoch audit bodies never warm cache; new authority commissions a 
 	}
 });
 
-test("a never-settling IPC read reaches the existing deadline and an actionable error", async () => {
-	const rig = await mount((_request, attempt) =>
-		attempt === 1 ? new Promise(() => {}) : ok,
-	);
+test("a never-settling IPC read reaches the existing deadline and an actionable error", async (t) => {
+	// Drive the shipped 25s `withDeadline` timer through Node's fake clock so we
+	// verify the exact shipped deadline & retry recovery without sleeping 25s.
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+	let rig;
 	try {
+		rig = await mount((_request, attempt) =>
+			attempt === 1 ? new Promise(() => {}) : ok,
+		);
 		const timeout = m.desktopRequestTimeoutMs(rig.requests[0]);
 		console.log(
 			`hanging: initial=${m.readState(rig.query())}, existing deadline=${timeout}ms`,
 		);
-		await until(() => rig.query().isError, timeout + 1500);
+		await act(async () => {
+			t.mock.timers.tick(timeout);
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		for (let i = 0; i < 20 && !rig.query().isError; i++) {
+			await act(async () => {
+				t.mock.timers.tick(50);
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+		}
 		console.log(
 			`hanging: final=${m.readState(rig.query())}, code=${rig.query().error.code}, requests=${rig.requests.length}, text=${rig.text()}`,
 		);
@@ -440,12 +453,14 @@ test("a never-settling IPC read reaches the existing deadline and an actionable 
 		assert.equal(m.readState(rig.query()), "error");
 		assert.match(rig.text(), TRY_AGAIN);
 		assert.equal(rig.requests.length, 1);
+		t.mock.timers.reset();
 		await act(async () => document.querySelector("button").click());
 		await until(() => rig.query().isSuccess);
 		assert.equal(rig.requests.length, 2);
 		assert.equal(m.readState(rig.query()), "ready");
 	} finally {
-		await rig.close();
+		t.mock.timers.reset();
+		await rig?.close();
 	}
 });
 

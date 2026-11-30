@@ -765,7 +765,10 @@ test(
 // Round 2: receipts, overlapping intents, count fences and filtered pagination.
 function seedLedger() {
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const a = row(7);
 	const b = { ...row(6), session: { id: "bbbbbbbbbbb2", title: "other" } };
@@ -976,6 +979,7 @@ test(
 					),
 				),
 			);
+		const heldResolvers = [];
 		try {
 			await page.settle(() => page.tabCount() === "5");
 			await render(SESSION);
@@ -983,7 +987,9 @@ test(
 			const original = window.api.desktop.request;
 			window.api.desktop.request = async (request) =>
 				request.sessionId === "bbbbbbbbbbb2"
-					? new Promise(() => {})
+					? new Promise((resolve) => {
+							heldResolvers.push(resolve);
+						})
 					: original(request);
 			await render("bbbbbbbbbbb2");
 			assert.equal(host.textContent, "0");
@@ -996,6 +1002,9 @@ test(
 			host.remove();
 			await page.unmount();
 			page.client.clear();
+			while (heldResolvers.length > 0) {
+				heldResolvers.pop()({ status: 503, body: { detail: "test teardown" } });
+			}
 		}
 	},
 );
@@ -1812,7 +1821,10 @@ test("QA: replay an actual core HTTP partial receipt, preserving the global fact
 	);
 	const { facts, receipt } = captured;
 	const client = new QueryClient({
-		defaultOptions: { queries: { gcTime: 0, retry: false } },
+		defaultOptions: {
+			queries: { gcTime: Number.POSITIVE_INFINITY, retry: false },
+			mutations: { gcTime: Number.POSITIVE_INFINITY, retry: false },
+		},
 	});
 	try {
 		client.setQueryData(DRAWER.notificationKeys.facts("all"), facts);

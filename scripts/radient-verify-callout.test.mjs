@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -174,11 +174,31 @@ const ACCOUNT = {
 
 const CLAIM_URL = "https://console.radienthq.com/dashboard/verification";
 
+/** Track every QueryClient created by tests so per-hook `gcTime` timers (e.g.
+ * `useDesktopCapabilities`'s 600s GC timeout) are cancelled immediately after
+ * each test instead of holding the Node event loop open for 10 minutes. */
+const activeClients = new Set();
+function clearActiveClients() {
+	for (const client of activeClients) {
+		for (const mutation of client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
+		client.clear();
+	}
+	activeClients.clear();
+}
+afterEach(clearActiveClients);
+after(clearActiveClients);
+
 /** The client every case renders against: the section's reads all seeded. */
 function seededClient({ verification, prices } = {}) {
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
+	activeClients.add(client);
 	client.setQueryData(desktopKeys.capabilities, {
 		desktop_available: true,
 		features: { radient: 1 },

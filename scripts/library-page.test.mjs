@@ -23,6 +23,11 @@ test("Library page integration suite", () => {
 			"--test",
 			"--test-force-exit",
 			`--import=${new URL("./no-hardlink-write-preload.mjs", import.meta.url).href}`,
+			...(process.env.LO_DISABLE_I18N_PRELOAD === "1"
+				? []
+				: [
+						`--import=${new URL("./test-i18n-preload.mjs", import.meta.url).href}`,
+					]),
 			new URL("./library-page.cases.mjs", import.meta.url).pathname,
 		],
 		{

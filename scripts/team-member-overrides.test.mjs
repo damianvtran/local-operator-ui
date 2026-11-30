@@ -613,6 +613,7 @@ const installBridge = (outcome = "ok") => {
 	 * values from before it.
 	 */
 	let probes = 0;
+	const heldResolvers = [];
 	const handler = async (request) => {
 		calls.push(request.op);
 		switch (request.op) {
@@ -621,7 +622,9 @@ const installBridge = (outcome = "ok") => {
 			case "teams.effective":
 				probes += 1;
 				if (outcome === "pending" || (outcome === "slow-second" && probes > 1))
-					return new Promise(() => {});
+					return new Promise((resolve) => {
+						heldResolvers.push(resolve);
+					});
 				if (typeof outcome === "number")
 					return { status: outcome, body: { detail: "no such route" } };
 				return {
@@ -639,7 +642,12 @@ const installBridge = (outcome = "ok") => {
 		}
 	};
 	window.api = { desktop: { request: handler } };
-	return { calls, writes };
+	const releaseHeld = () => {
+		while (heldResolvers.length > 0) {
+			heldResolvers.pop()({ status: 503, body: { detail: "test teardown" } });
+		}
+	};
+	return { calls, writes, releaseHeld };
 };
 
 /**
@@ -664,7 +672,10 @@ const mountEditor = async (
 	const container = document.createElement("div");
 	document.body.append(container);
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const root = createRoot(container);
 	await act(async () => {
@@ -755,7 +766,11 @@ const withEditor = async (outcome, body, options) => {
 			 * finishes its tests and then never exits - which, under
 			 * `scripts/run-desktop-tests.mjs`, is a hung suite rather than a red one.
 			 */
+			for (const mutation of mounted.client.getMutationCache().getAll()) {
+				mutation.destroy?.();
+			}
 			mounted.client.clear();
+			mounted.releaseHeld?.();
 		}
 		document.body.innerHTML = "";
 	}
