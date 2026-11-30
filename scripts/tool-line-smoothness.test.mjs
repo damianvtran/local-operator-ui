@@ -356,9 +356,11 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	);
 
 	const initialBdi = live.container.querySelector("bdi");
+	const initialBdiWrapper = initialBdi?.parentElement;
 	assert.ok(initialBdi, "initial bdi mounted");
+	assert.ok(initialBdiWrapper, "initial bdi fade wrapper mounted");
 
-	// Step A: Composing copy -> real args while staying disabled: <bdi> stays the exact same DOM node (U2).
+	// Step A: Composing copy -> real args while staying disabled: wrapper and <bdi> stay exact same DOM nodes (U2).
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -370,13 +372,19 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		}),
 	);
 	const bdi = live.container.querySelector("bdi");
+	const bdiWrapper = bdi?.parentElement;
 	assert.equal(
 		bdi === initialBdi,
 		true,
-		"resolved args fade on the exact same <bdi> DOM node (zero key remount)",
+		"resolved args keep the exact same <bdi> DOM node (zero key remount)",
+	);
+	assert.equal(
+		bdiWrapper === initialBdiWrapper,
+		true,
+		"resolved args fade on the exact same persistent wrapper node around <bdi>",
 	);
 	assert.ok(
-		bdi.classList.contains("lo-tool-state-fade"),
+		bdiWrapper?.classList.contains("lo-tool-state-fade"),
 		"resolved args fade in",
 	);
 
@@ -527,7 +535,7 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	assert.ok(
 		held.container
 			.querySelector("bdi")
-			?.classList.contains("lo-tool-state-fade"),
+			?.parentElement?.classList.contains("lo-tool-state-fade"),
 		"releasing summaryHold fades the resolved summary in",
 	);
 });
@@ -877,28 +885,34 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 		"exact ToolRow DOM node survives tool_execution_end",
 	);
 
-	// Step 4 (R1-2): durable history page lands over promoted call_1; mountKey and DOM nodes stay identical.
+	// Step 4 (R1-2 / R2-1): durable history page lands over promoted call_1; durable merge runs and preserves mountKey and DOM nodes.
 	state = applyHistoryPage(state, {
 		entries: [
 			{
 				type: "message",
 				id: "hist-tool-1",
 				ts: (TS + 1_500) / 1000,
-				message: {
+				payload: {
 					role: "tool",
 					tool_call_id: "call_1",
 					tool_name: "read",
-					content: [{ type: "text", text: "ok" }],
+					content: [{ type: "text", text: "durable-ok" }],
 					is_error: false,
-					duration_s: 0.3,
+					provider_payload: { duration_s: 0.3 },
 				},
 			},
 		],
 		has_more: false,
-		next_before: null,
+		cursor_missing: false,
 	});
+	const mergedCall1 = state.records.find((r) => r.id === "tool:call_1");
 	assert.equal(
-		state.records.find((r) => r.id === "tool:call_1")?.mountKey,
+		mergedCall1?.output,
+		"durable-ok",
+		"durable applyHistoryPage genuinely merged the durable tool payload (R2-1)",
+	);
+	assert.equal(
+		mergedCall1?.mountKey,
 		firstComposeMountKey,
 		"durable applyHistoryPage preserves promoted live tool mountKey (R1-2)",
 	);

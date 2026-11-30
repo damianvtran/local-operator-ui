@@ -1130,6 +1130,7 @@ export const ToolRow = ({
 					summaryWrap
 						? "min-w-0 flex-1 break-words whitespace-normal font-mono text-ink-muted text-mono-sm"
 						: "min-w-0 flex-1 truncate font-mono text-ink-muted text-mono-sm",
+					!summaryHold && summaryFadeClass,
 				)}
 				// The name beside it has carried a `title` since it became truncatable;
 				// this cell truncates too, and at 390px the summary is the half that
@@ -1224,12 +1225,7 @@ export const ToolRow = ({
 					 * locale that is `ltr` again, so every LTR row is byte-identical to
 					 * before; the size inside the copy is already its own FSI..PDI run.
 					 */
-					<bdi
-						className={summaryFadeClass}
-						dir={summaryIsCopy ? direction : "ltr"}
-					>
-						{summaryText}
-					</bdi>
+					<bdi dir={summaryIsCopy ? direction : "ltr"}>{summaryText}</bdi>
 				)}
 			</span>
 			<DiffCounters
