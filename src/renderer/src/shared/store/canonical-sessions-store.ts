@@ -3510,7 +3510,14 @@ export async function admitChatDraft(
 			 */
 			const liveAfterCreate = useCanonicalSessionsStore.getState();
 			const liveDraft = liveAfterCreate.drafts[key];
-			if (liveDraft && liveDraft.warmId !== id) {
+			// Gate on `activeDraftKey === key` so a background draft whose create
+			// resolves after the user switched to another conversation/draft does
+			// not evict the active navigation's prewarm or leak an unclaimed stream.
+			if (
+				liveAfterCreate.activeDraftKey === key &&
+				liveDraft &&
+				liveDraft.warmId !== id
+			) {
 				try {
 					invokePrewarmSessionStream(id, {
 						remoteOwned: remoteOwnedId(
@@ -9175,6 +9182,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							useConversationInputStore.getState().inputByConversation[key];
 						if (composerRow) removedComposer[key] = composerRow;
 						delete drafts[key];
+						draftWarmInFlight.delete(key);
 						useConversationInputStore.getState().clearAll(key);
 						if (state.activeDraftKey === key) activeCleared = true;
 					}

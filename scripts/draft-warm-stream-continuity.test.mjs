@@ -54,14 +54,18 @@ globalThis.cancelAnimationFrame = () => {};
 
 const subscriptions = [];
 const rpcRequests = [];
+const activeTimers = new Map();
 let rpcHandler = async () => ({ status: 200, body: { result: {} } });
 
 globalThis.window = {
-	setTimeout: () => {
+	setTimeout: (callback, delay) => {
 		timerSeq += 1;
+		activeTimers.set(timerSeq, { callback, delay });
 		return timerSeq;
 	},
-	clearTimeout: () => {},
+	clearTimeout: (id) => {
+		activeTimers.delete(id);
+	},
 	api: {
 		desktop: {
 			request: async (request) => {
@@ -112,9 +116,9 @@ const bundle = await build({
 			export { useCanonicalSessionsStore, admitChatDraft } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
 			export { useWarmSession, WARM_SESSION_CATALOGUE_VERSION } from "./src/renderer/src/shared/hooks/use-warm-session";
-			export { subscribeDesktopStream, discardPrewarmedStream, prewarmedSessionStreamId } from "./src/renderer/src/shared/api/local-operator/desktop-api";
+			export { subscribeDesktopStream, prewarmSessionStream, discardPrewarmedStream, prewarmedSessionStreamId } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";
-			export { registerTranscriptDisplayModeReader } from "./src/renderer/src/features/chat/transcript-display-mode";
+			export { registerPrewarmDisplayModeReader } from "./src/renderer/src/shared/api/local-operator/stream-prewarm-seam";
 			export { DISPLAY_SEED_STORAGE_KEY, HIDE_CROSS_SESSION_KEY } from "./src/renderer/src/features/chat/canonical/display-settings";
 		`,
 		resolveDir: process.cwd(),
@@ -166,10 +170,11 @@ const {
 	useWarmSession,
 	WARM_SESSION_CATALOGUE_VERSION,
 	subscribeDesktopStream,
+	prewarmSessionStream,
 	discardPrewarmedStream,
 	prewarmedSessionStreamId,
 	recordStreamCapabilityFlags,
-	registerTranscriptDisplayModeReader,
+	registerPrewarmDisplayModeReader,
 	DISPLAY_SEED_STORAGE_KEY,
 	HIDE_CROSS_SESSION_KEY,
 } = loaded;
@@ -299,9 +304,10 @@ function resetHarness() {
 	if (existing) discardPrewarmedStream(existing);
 	subscriptions.length = 0;
 	rpcRequests.length = 0;
+	activeTimers.clear();
 	rafQueue = [];
 	storage.clear();
-	registerTranscriptDisplayModeReader(null);
+	registerPrewarmDisplayModeReader(null);
 	recordStreamCapabilityFlags(null);
 	rpcHandler = async (request) => {
 		if (request.op === "sessions.history") {
@@ -1057,7 +1063,7 @@ test("U4: cold admitChatDraft prewarms /events immediately after sessions.create
 		peerJournalSource: false,
 		condensedHistory: true,
 	});
-	registerTranscriptDisplayModeReader(() => "by-response");
+	registerPrewarmDisplayModeReader(() => "by-response");
 	localStorage.setItem(
 		DISPLAY_SEED_STORAGE_KEY,
 		JSON.stringify({ [HIDE_CROSS_SESSION_KEY]: true }),
@@ -1244,4 +1250,538 @@ test("U4: fallback where backend mints id !== draft.warmId DOES prewarm the newl
 	);
 	assert.equal(subscriptions[0].args.sessionId, FALLBACK_ID);
 	discardPrewarmedStream(FALLBACK_ID);
+});
+
+/* ========================================================================== *
+ * Round-1 Remediation Regressions (Findings 2, 3, 4, 5)                      *
+ * ========================================================================== */
+
+test("U4 (Finding 2): cold admitChatDraft with optimistic echo adopts prewarm through mounted useCanonicalSessionStream under journalOrder", async () => {
+	resetHarness();
+	recordStreamCapabilityFlags({
+		openFrame: true,
+		inlineUi: true,
+		journalOrder: true,
+		peerJournalSource: false,
+		condensedHistory: true,
+	});
+	registerPrewarmDisplayModeReader(() => "by-response");
+	localStorage.setItem(
+		DISPLAY_SEED_STORAGE_KEY,
+		JSON.stringify({ [HIDE_CROSS_SESSION_KEY]: true }),
+	);
+
+	const CREATED_ID = "coldreal0001";
+	rpcHandler = async (request) => {
+		if (request.op === "sessions.create") {
+			return {
+				status: 200,
+				body: {
+					result: { session_id: CREATED_ID, binding: { kind: "none" } },
+				},
+			};
+		}
+		if (request.op === "sessions.history") {
+			return {
+				status: 200,
+				body: {
+					result: { entries: [], has_more: false, cursor_missing: false },
+				},
+			};
+		}
+		return { status: 200, body: { result: {} } };
+	};
+
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft();
+
+	// Mount panel as an unwarmed draft (`streamId = undefined`, `isSession = false`)
+	// so `admitChatDraft`'s `paintPendingSend` paints the optimistic echo synchronously
+	// before `sessions.create` resolves, matching the live desktop flow.
+	let streamId = undefined;
+	let isSession = false;
+	let identity = key;
+	let handle = null;
+	const streamOptions = {
+		openFrame: true,
+		inlineUi: true,
+		journalOrder: true,
+		condensedHistory: true,
+		displayMode: "by-response",
+		hideCrossSession: true,
+	};
+	const runtime = makeRuntime();
+	runtime.render = () => {
+		handle = useCanonicalSessionStream(
+			streamId,
+			Boolean(streamId),
+			isSession,
+			identity,
+			streamOptions,
+		);
+		return handle;
+	};
+	runtime.rerender();
+
+	const admittedId = await admitChatDraft(key, {
+		text: "cold send under journalOrder",
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		cwd: CWD,
+	});
+	assert.equal(admittedId, CREATED_ID);
+	assert.equal(
+		subscriptions.length,
+		1,
+		"admitChatDraft prewarmed SSE #1 immediately on create",
+	);
+	assert.equal(prewarmedSessionStreamId(), CREATED_ID);
+	assert.equal(
+		handle.transcript.records.length,
+		1,
+		"optimistic local/provisional user echo is already painted in transcript",
+	);
+
+	// Buffer open + snapshot on the prewarmed stream before React commits the new id.
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(openFrame(CREATED_ID, 1)),
+	});
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(snapshotFrame(CREATED_ID, 2, false)),
+	});
+
+	// React commits the created session id on the mounted panel -> must ADOPT,
+	// NOT refuse with `why=resuming` due to the local/provisional echo in `orderIds`.
+	streamId = CREATED_ID;
+	isSession = true;
+	identity = CREATED_ID;
+	runtime.rerender();
+	await pump();
+
+	assert.equal(
+		subscriptions.length,
+		1,
+		"useCanonicalSessionStream must adopt the prewarmed stream instead of opening a second SSE",
+	);
+	assert.equal(
+		subscriptions[0].disposed,
+		false,
+		"adopted prewarmed stream must stay open",
+	);
+	assert.equal(prewarmedSessionStreamId(), null);
+	assert.equal(handle.status, "live");
+
+	// Live thinking update lands on the single adopted stream.
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(frontendUpdateFrame(CREATED_ID, 3, 2, true)),
+	});
+	await pump();
+	assert.equal(handle.frontend?.streaming, true);
+	runtime.unmount();
+
+	// Also verify fresh mount seeded with a local/provisional echo adopts prewarm cleanly.
+	resetHarness();
+	recordStreamCapabilityFlags({
+		openFrame: true,
+		inlineUi: true,
+		journalOrder: true,
+		peerJournalSource: false,
+		condensedHistory: true,
+	});
+	const SEEDED_ID = "coldseeded02";
+	paintPendingSend(SEEDED_ID, {
+		id: "req-seeded-echo",
+		text: "seeded cold send",
+		images: [],
+	});
+	prewarmSessionStream(SEEDED_ID, {
+		remoteOwned: false,
+		displayMode: "by-turn",
+		hideCrossSession: false,
+	});
+	assert.equal(subscriptions.length, 1);
+
+	let seededHandle = null;
+	const seededRuntime = makeRuntime();
+	seededRuntime.render = () => {
+		seededHandle = useCanonicalSessionStream(SEEDED_ID, true, true, SEEDED_ID, {
+			openFrame: true,
+			inlineUi: true,
+			journalOrder: true,
+			condensedHistory: true,
+			displayMode: "by-turn",
+			hideCrossSession: false,
+		});
+		return seededHandle;
+	};
+	seededRuntime.rerender();
+	assert.equal(
+		subscriptions.length,
+		1,
+		"fresh mount with only a seeded local/provisional echo must still adopt the prewarm",
+	);
+	assert.equal(subscriptions[0].disposed, false);
+	seededRuntime.unmount();
+});
+
+test("U4 (Finding 2): warmId -> fallbackId after warm stream recorded reconnect cursor adopts prewarm without leaking stale cursor", async () => {
+	resetHarness();
+	recordStreamCapabilityFlags({
+		openFrame: true,
+		inlineUi: true,
+		journalOrder: true,
+		peerJournalSource: false,
+		condensedHistory: true,
+	});
+
+	const WARM_ID = "warmcursor01";
+	const FALLBACK_ID = "fallback0002";
+	rpcHandler = async (request) => {
+		if (request.op === "sessions.draft") {
+			return { status: 200, body: { result: { draft_id: WARM_ID } } };
+		}
+		if (request.op === "sessions.create") {
+			return {
+				status: 200,
+				body: {
+					result: { session_id: FALLBACK_ID, binding: { kind: "none" } },
+				},
+			};
+		}
+		if (request.op === "sessions.history") {
+			return {
+				status: 200,
+				body: {
+					result: { entries: [], has_more: false, cursor_missing: false },
+				},
+			};
+		}
+		return { status: 200, body: { result: {} } };
+	};
+
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft();
+	store.ensureDraftWarm(key);
+	await settle();
+
+	let streamId = WARM_ID;
+	let isSession = false;
+	let identity = key;
+	let handle = null;
+	const streamOptions = {
+		openFrame: true,
+		inlineUi: true,
+		journalOrder: true,
+		condensedHistory: true,
+		displayMode: "by-turn",
+		hideCrossSession: false,
+	};
+	const runtime = makeRuntime();
+	runtime.render = () => {
+		handle = useCanonicalSessionStream(
+			streamId,
+			Boolean(streamId),
+			isSession,
+			identity,
+			streamOptions,
+		);
+		return handle;
+	};
+	runtime.rerender();
+	assert.equal(subscriptions.length, 1);
+
+	// Warm stream receives frames, then drops so `reconnectRef.current` holds `{ epoch, afterSeq }`.
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(openFrame(WARM_ID, 1)),
+	});
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(snapshotFrame(WARM_ID, 2, false)),
+	});
+	await pump();
+	subscriptions[0].onEvent({ kind: "error", detail: "warm bridge dropped" });
+	await pump();
+	assert.equal(handle.status, "reconnecting");
+
+	// Send falls back to FALLBACK_ID !== WARM_ID -> prewarms FALLBACK_ID (sub[1]).
+	const admittedId = await admitChatDraft(key, {
+		text: "fallback after warm cursor",
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		cwd: CWD,
+	});
+	assert.equal(admittedId, FALLBACK_ID);
+	assert.equal(subscriptions.length, 2);
+	assert.equal(prewarmedSessionStreamId(), FALLBACK_ID);
+
+	// Panel moves from WARM_ID -> FALLBACK_ID: must adopt sub[1] without sending
+	// WARM_ID's stale `epoch`/`afterSeq` or opening sub[2].
+	streamId = FALLBACK_ID;
+	isSession = true;
+	identity = FALLBACK_ID;
+	runtime.rerender();
+	await pump();
+
+	assert.equal(
+		subscriptions.length,
+		2,
+		"fallback panel must adopt prewarmed sub[1] and not open a 3rd stream",
+	);
+	assert.equal(subscriptions[0].disposed, true);
+	assert.equal(
+		subscriptions[1].disposed,
+		false,
+		"prewarmed fallback stream must stay open",
+	);
+	assert.equal(subscriptions[1].args.epoch, undefined);
+	assert.equal(subscriptions[1].args.afterSeq, undefined);
+	assert.equal(prewarmedSessionStreamId(), null);
+
+	runtime.unmount();
+});
+
+test("U1 (Finding 3): adopting an unavailable draft stream immediately reconnects instead of stranding the session", async () => {
+	resetHarness();
+	const WARM_ID = "deadwarm0001";
+	const DRAFT_KEY = "draft:test-u1-unavailable";
+
+	const streamId = WARM_ID;
+	let isSession = false;
+	let identity = DRAFT_KEY;
+	let handle = null;
+
+	const runtime = makeRuntime();
+	runtime.render = () => {
+		handle = useCanonicalSessionStream(
+			streamId,
+			Boolean(streamId),
+			isSession,
+			identity,
+		);
+		return handle;
+	};
+	runtime.rerender();
+
+	// Exhaust the retry budget on the draft bridge stream so it becomes `"unavailable"`.
+	let guard = 0;
+	while (handle.status !== "unavailable" && guard < 20) {
+		guard += 1;
+		const latest = subscriptions.at(-1);
+		latest.onEvent({ kind: "error", detail: "transport lost" });
+		await pump();
+		if (handle.status === "unavailable") break;
+		// Fire the retry backoff timer (shortest delay; ignore the 20 s snapshot deadline).
+		const retryEntry = [...activeTimers.entries()].find(
+			([, entry]) => entry.delay < 20_000,
+		);
+		assert.ok(retryEntry, "retry backoff timer must be armed");
+		activeTimers.delete(retryEntry[0]);
+		retryEntry[1].callback();
+	}
+	assert.equal(handle.status, "unavailable");
+	const subsBeforeAdopt = subscriptions.length;
+	assert.equal(subscriptions.at(-1).disposed, true);
+
+	// Adopt the same id (`isSession: false -> true`): must immediately open a fresh SSE!
+	isSession = true;
+	identity = WARM_ID;
+	runtime.rerender();
+
+	assert.equal(
+		subscriptions.length,
+		subsBeforeAdopt + 1,
+		"adopting an unavailable draft stream must immediately reconnect",
+	);
+	assert.equal(subscriptions.at(-1).args.sessionId, WARM_ID);
+	assert.equal(subscriptions.at(-1).disposed, false);
+	assert.equal(handle.status, "connecting");
+	assert.equal(handle.failure, null);
+
+	// Fresh stream delivers open + snapshot + thinking cleanly.
+	subscriptions.at(-1).onEvent({
+		kind: "data",
+		data: JSON.stringify(openFrame(WARM_ID, 1)),
+	});
+	subscriptions.at(-1).onEvent({
+		kind: "data",
+		data: JSON.stringify(snapshotFrame(WARM_ID, 2, true)),
+	});
+	await pump();
+	assert.equal(handle.status, "live");
+	assert.equal(handle.frontend?.streaming, true);
+
+	runtime.unmount();
+});
+
+test("U1 (Finding 3): adopting a reconnecting draft stream cancels backoff timer and reconnects immediately", async () => {
+	resetHarness();
+	const WARM_ID = "reconnwarm01";
+	const DRAFT_KEY = "draft:test-u1-reconnecting";
+
+	const streamId = WARM_ID;
+	let isSession = false;
+	let identity = DRAFT_KEY;
+	let handle = null;
+
+	const runtime = makeRuntime();
+	runtime.render = () => {
+		handle = useCanonicalSessionStream(
+			streamId,
+			Boolean(streamId),
+			isSession,
+			identity,
+		);
+		return handle;
+	};
+	runtime.rerender();
+
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(openFrame(WARM_ID, 1)),
+	});
+	subscriptions[0].onEvent({
+		kind: "data",
+		data: JSON.stringify(snapshotFrame(WARM_ID, 2, false)),
+	});
+	await pump();
+	assert.equal(handle.status, "live");
+
+	// Drop the draft stream once -> enters `"reconnecting"` with a retry backoff timer.
+	activeTimers.clear();
+	subscriptions[0].onEvent({ kind: "error", detail: "temporary drop" });
+	await pump();
+	assert.equal(handle.status, "reconnecting");
+	assert.equal(subscriptions[0].disposed, true);
+	const backoffTimer = [...activeTimers.entries()].find(
+		([, entry]) => entry.delay < 20_000,
+	);
+	assert.ok(backoffTimer, "retry backoff timer must be armed");
+
+	// Adopt the same id (`isSession: false -> true`) -> cancels backoff and connects immediately.
+	isSession = true;
+	identity = WARM_ID;
+	runtime.rerender();
+
+	assert.equal(
+		activeTimers.has(backoffTimer[0]),
+		false,
+		"pending backoff timer must be cancelled on immediate reconnect",
+	);
+	assert.equal(
+		subscriptions.length,
+		2,
+		"adopting a reconnecting draft stream must open a fresh subscription immediately",
+	);
+	assert.equal(subscriptions[1].args.sessionId, WARM_ID);
+	assert.equal(subscriptions[1].disposed, false);
+
+	runtime.unmount();
+});
+
+test("U4 (Finding 4): background draft create completing after switching away does NOT evict active navigation prewarm", async () => {
+	resetHarness();
+	let releaseCreate;
+	const createGate = new Promise((resolve) => {
+		releaseCreate = resolve;
+	});
+	rpcHandler = async (request) => {
+		if (request.op === "sessions.create") {
+			await createGate;
+			return {
+				status: 200,
+				body: {
+					result: { session_id: "bgdraft0001", binding: { kind: "none" } },
+				},
+			};
+		}
+		return { status: 200, body: { result: {} } };
+	};
+
+	const store = useCanonicalSessionsStore.getState();
+	const keyA = store.stageDraft();
+	const sendPromise = admitChatDraft(keyA, {
+		text: "background send",
+		attachments: [],
+		images: [],
+		mode: "prompt",
+		cwd: CWD,
+	});
+	await settle();
+
+	// User switches away to Session B while Draft A's create is still in flight.
+	useCanonicalSessionsStore.getState().setActiveSession("active-sess-B");
+	prewarmSessionStream("active-sess-B", {
+		remoteOwned: false,
+		displayMode: "by-turn",
+		hideCrossSession: false,
+	});
+	assert.equal(prewarmedSessionStreamId(), "active-sess-B");
+	assert.equal(subscriptions.length, 1);
+	assert.equal(subscriptions[0].disposed, false);
+
+	// Background Draft A finishes `sessions.create` -> must NOT evict Session B's prewarm.
+	releaseCreate();
+	const createdId = await sendPromise;
+	assert.equal(createdId, "bgdraft0001");
+	assert.equal(
+		prewarmedSessionStreamId(),
+		"active-sess-B",
+		"background draft create must not replace active navigation prewarm",
+	);
+	assert.equal(
+		subscriptions[0].disposed,
+		false,
+		"active Session B prewarm must remain live",
+	);
+	assert.equal(
+		subscriptions.length,
+		1,
+		"background draft create must not leak an unclaimed SSE stream",
+	);
+	discardPrewarmedStream("active-sess-B");
+});
+
+test("U2 (Finding 5): bulk discardDrafts clears draftWarmInFlight for discarded keys", async () => {
+	resetHarness();
+	const resolvers = [];
+	rpcHandler = async (request) => {
+		if (request.op === "sessions.draft") {
+			return new Promise((resolve) => {
+				resolvers.push({ request, resolve });
+			});
+		}
+		return { status: 200, body: { result: {} } };
+	};
+
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft({ kind: "agent", name: "scout" });
+	store.ensureDraftWarm(key);
+	assert.equal(rpcRequests.filter((r) => r.op === "sessions.draft").length, 1);
+
+	// Bulk discard removes the draft and must clear `draftWarmInFlight` for `key`.
+	useCanonicalSessionsStore.getState().discardDrafts([key]);
+	// Undo restores the exact same deterministic key and `draftRequestId` while
+	// the original mint is still unsettled.
+	useCanonicalSessionsStore.getState().restoreDraftsUndo();
+	useCanonicalSessionsStore.getState().ensureDraftWarm(key);
+	assert.equal(
+		rpcRequests.filter((r) => r.op === "sessions.draft").length,
+		2,
+		"restored draft after bulk discardDrafts must not be blocked by stale in-flight tracking",
+	);
+
+	// Settle both pending promises cleanly.
+	for (const entry of resolvers) {
+		entry.resolve({
+			status: 200,
+			body: { result: { draft_id: "bulkclean001" } },
+		});
+	}
+	await settle();
 });

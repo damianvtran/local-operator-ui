@@ -6085,21 +6085,41 @@ export function useCanonicalSessionStream(
 				openFrameRef.current || condensedArgs.condensed
 					? (sessionId ?? null)
 					: null;
+			/*
+			 * On a session-id change (including `undefined -> id` on cold send or
+			 * `warmId -> fallbackId` on unadopted create), Effect 1 runs BEFORE
+			 * Effect 2 clears `reconnectRef.current` and `receiptRef.current`. Do
+			 * not carry the previous stream's resume cursor onto the new session,
+			 * and omit `orderIds` when the transcript holds zero durable journal
+			 * state (e.g. only `local === true` optimistic echoes from
+			 * `paintPendingSend`, no `oldestId`, and no `journalBodyOwedIds`) so
+			 * `takePrewarmedStream` adopts the newly created session's prewarm
+			 * instead of refusing it as `why=resuming`.
+			 */
+			const sameStreamSession = transcriptSession.current === sessionId;
+			const reconnect = sameStreamSession ? reconnectRef.current : {};
+			const transcript = viewRef.current.transcript;
+			const hasDurableJournalState =
+				sameStreamSession &&
+				(transcript.records.some(
+					(record) => !(record.kind === "user" && record.local === true),
+				) ||
+					Boolean(transcript.oldestId) ||
+					journalBodyOwedIds(transcript).length > 0);
 			dispose = subscribeDesktopStream(
 				{
 					sessionId,
-					epoch: reconnectRef.current.epoch,
-					afterSeq: reconnectRef.current.afterSeq,
+					epoch: reconnect.epoch,
+					afterSeq: reconnect.afterSeq,
 					openFrame: openFrameRef.current,
 					inlineUi,
 					...condensedArgs,
 					...(journalOrderRef.current
 						? {
 								journalOrder,
-								orderIds: journalLookupIds(viewRef.current.transcript).slice(
-									0,
-									512,
-								),
+								orderIds: hasDurableJournalState
+									? journalLookupIds(transcript).slice(0, 512)
+									: [],
 								...(peerDeclared ? { peerJournalSource: true } : {}),
 							}
 						: {}),
@@ -6712,9 +6732,13 @@ export function useCanonicalSessionStream(
 		 * A warmed draft adopted in place (`streamId` unchanged, `isSession`
 		 * flipping `false -> true`) keeps its live SSE stream, `frontend`,
 		 * `status`, `hydrated`, and receipt cursor intact rather than wiping back
-		 * to `frontend: null` / `status: "connecting"`. Only advance
+		 * to `frontend: null` / `status: "connecting"`. Advance
 		 * `transcriptWasSession` so any later change to a different session id
-		 * treats this adopted session as a real session and resets normally.
+		 * treats this adopted session as a real session and resets normally. If
+		 * the draft bridge stream had already failed (`unavailable`) or parked in
+		 * retry backoff (`reconnecting`) while masked by the draft chrome, kick
+		 * `retryRef.current` immediately so the newly created session connects
+		 * right away instead of staying stranded or stalled behind backoff.
 		 */
 		if (
 			sessionId !== undefined &&
@@ -6723,6 +6747,12 @@ export function useCanonicalSessionStream(
 			isSession
 		) {
 			transcriptWasSession.current = true;
+			if (
+				viewRef.current.status === "unavailable" ||
+				viewRef.current.status === "reconnecting"
+			) {
+				retryRef.current?.();
+			}
 			return;
 		}
 		reconnectRef.current = {};
