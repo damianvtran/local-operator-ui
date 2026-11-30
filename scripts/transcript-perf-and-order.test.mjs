@@ -99,7 +99,7 @@ const bundle = await build({
 			'export * as Working from "./src/renderer/src/features/chat/canonical/working-line-model";',
 			'export * as CollapseOpen from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export * as CollapseWatched from "./src/renderer/src/shared/store/turn-collapse-watched";',
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { CanonicalTranscript, dbgRowGroupsRebuilds } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
 			'export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";',
 			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
@@ -154,6 +154,7 @@ const {
 	CollapseOpen,
 	CollapseWatched,
 	CanonicalTranscript,
+	dbgRowGroupsRebuilds,
 	ToolRow,
 	TraceFold,
 	TurnSummary,
@@ -645,6 +646,38 @@ test("A3: ownerInFlight bridges the 1-frame admitted->turnAlive handoff gap with
 		null,
 		"active run must not prematurely condense during 1-frame admitted->turnAlive handoff",
 	);
+	assert.equal(
+		CollapseWatched.watchedRunOf("perf-session"),
+		"req-1",
+		"live handoff latches watchedRun because paneIsLive is true",
+	);
+
+	// R1-7 / U5: once the stream is terminally unavailable, `hasStartingInFlight`
+	// must NOT keep `paneIsLive = true` stuck (tested on a fresh mount without a
+	// prior live watchedRun latch).
+	await mountTranscript(
+		t,
+		[
+			echo,
+			toolRec("done-1", { ts: TS + 10 }),
+			toolRec("done-2", { ts: TS + 20 }),
+			toolRec("done-3", { ts: TS + 30 }),
+			running,
+		],
+		{
+			sessionId: "a3-unavailable",
+			waiting: false,
+			starting: true,
+			startingAfterId: "req-1",
+			status: "unavailable",
+			extra: { failure: { kind: "network", message: "disconnected" } },
+		},
+	);
+	assert.equal(
+		CollapseWatched.watchedRunOf("a3-unavailable"),
+		null,
+		"terminal unavailable stream must gate hasStartingInFlight so paneIsLive does not stick true",
+	);
 });
 
 test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when newest answerless run grows", async (t) => {
@@ -727,6 +760,108 @@ test("A5: opening a new run preserves prior tail TurnSummary DOM identity and ex
 			?.getAttribute("aria-expanded"),
 		"true",
 		"expanded non-internal tail bar must stay expanded when a new run opens",
+	);
+
+	// U1: focusing/selecting a child inside the expanded non-internal `qg:` tail
+	// bar and then blurring/clearing must NOT vanish the bar into loose rows or
+	// evict its `qg:` key and snap it shut on blur.
+	const childRow = barAfterOpen.querySelector('[data-record-id="tool:t4"]');
+	assert.ok(childRow !== null, "expanded tail bar mounts its child row");
+	const childButton = childRow.querySelector("button");
+	assert.ok(
+		childButton !== null,
+		"expanded tail bar child row mounts a focusable button",
+	);
+	await act(async () => {
+		childButton.focus();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusin", { bubbles: true }),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusing a child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusing a child inside expanded non-internal qg: bar keeps aria-expanded='true'",
+	);
+	await act(async () => {
+		childButton.blur();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusout", {
+				bubbles: true,
+				relatedTarget: null,
+			}),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"blurring child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"blurring child inside expanded non-internal qg: bar keeps it open",
+	);
+	// Also exercise `focusHold` via `selectedRecordId` (text selection inside
+	// `[data-record-id="tool:t4"]`), which directly flips `turn-collapse-model`'s
+	// pre-transfer focus hold on the `seg:` key.
+	const origGetSelection = window.getSelection.bind(window);
+	let activeSelectionText = "file-t4.ts";
+	let activeSelectionNode = childRow;
+	window.getSelection = () => ({
+		rangeCount: activeSelectionText ? 1 : 0,
+		anchorNode: activeSelectionText ? activeSelectionNode : null,
+		focusNode: activeSelectionText ? activeSelectionNode : null,
+		toString: () => activeSelectionText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(activeSelectionText && node.contains(activeSelectionNode)),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar open",
+	);
+	activeSelectionText = "";
+	activeSelectionNode = null;
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"clearing focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"clearing focusHold/selection must NOT snap expanded non-internal qg: bar shut",
 	);
 
 	// Case 2: collapsed tail bar also keeps the exact same DOM node (no remount).
@@ -876,6 +1011,7 @@ test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, ze
 	});
 
 	const planBefore = C.dbgCollapsePlanCalls.count;
+	const rowGroupsBefore = dbgRowGroupsRebuilds.count;
 	const settledBarsBefore = Array.from(
 		mounted.container.querySelectorAll("[data-turn-summary]"),
 	);
@@ -885,9 +1021,12 @@ test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, ze
 	for (let token = 0; token < 30; token++) {
 		accumulated += `word${token} `;
 		const nextRecords = records.slice();
+		// Advance `frame` on every delta just like live `transcript-reducer.ts`
+		// so `isPureAssistantProseDelta` is exercised under real streaming frames.
 		nextRecords[nextRecords.length - 1] = {
 			...nextRecords[nextRecords.length - 1],
 			text: accumulated,
+			frame: { epoch: 1, seq: token + 1 },
 		};
 		await mounted.render(nextRecords, {
 			sessionId: "b-perf-session",
@@ -896,10 +1035,16 @@ test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, ze
 	}
 
 	const planDelta = C.dbgCollapsePlanCalls.count - planBefore;
+	const rowGroupsDelta = dbgRowGroupsRebuilds.count - rowGroupsBefore;
 	assert.equal(
 		planDelta,
 		0,
 		"prose-only streaming tokens must trigger 0 collapsePlan recomputations",
+	);
+	assert.equal(
+		rowGroupsDelta,
+		0,
+		"prose-only streaming tokens with advancing frame must trigger 0 rowGroups/foldRuns rebuilds",
 	);
 	assert.equal(
 		entryKeyQueries,
@@ -923,4 +1068,422 @@ test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, ze
 			`settled bar ${i} must never remount during streaming`,
 		);
 	}
+});
+
+/* ------------------------- Round 1 regression tests ---------------------- */
+
+test("R1-4: upsert fast path bypasses when rememberJournalCalls updates call slots or when sourceAdmissionAnchor was removed", () => {
+	// Part 1: rememberJournalCalls updates journalCallOwners/journalCallSlots on
+	// an in-place message_update and on a replayed message_end.
+	let state = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		{
+			entries: [historyEntry("u0", 0, 1000, msg("u0", "user", "go"))],
+			has_more: false,
+			cursor_missing: false,
+			journal_generation: "g-r14",
+			journal_order_state: "ready",
+		},
+		{ authoritative: true },
+	);
+	state = R.applyEvent(
+		state,
+		{ type: "message_start", message: msg("a1", "assistant", "") },
+		1_001_000,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "message_update",
+			message: msg("a1", "assistant", ""),
+			delta: "running ",
+		},
+		1_001_010,
+	);
+	// Two sibling tool calls arrive in reverse slot order (c2 before c1).
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "c2",
+			tool_name: "read",
+			args: { path: "b.ts" },
+		},
+		1_001_020,
+	);
+	state = R.applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "c1",
+			tool_name: "read",
+			args: { path: "a.ts" },
+		},
+		1_001_030,
+	);
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u0", "a1", "tool:c2", "tool:c1"],
+	);
+	// An in-place message_update carries tool_calls declaring slot 0=c1, 1=c2.
+	state = R.applyEvent(
+		state,
+		{
+			type: "message_update",
+			message: {
+				...msg("a1", "assistant", ""),
+				tool_calls: [{ id: "c1" }, { id: "c2" }],
+			},
+			delta: "tools",
+		},
+		1_001_040,
+	);
+	assert.deepEqual(
+		state.records.map((r) => r.id),
+		["u0", "a1", "tool:c1", "tool:c2"],
+		"in-place message_update with new tool_calls must reorder sibling calls",
+	);
+
+	// Also verify a replayed message_end (already settled streaming=false) with
+	// updated tool_calls bypasses the fast path and reorders sibling calls.
+	let replayed = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		{
+			entries: [historyEntry("u0", 0, 1000, msg("u0", "user", "go"))],
+			has_more: false,
+			cursor_missing: false,
+			journal_generation: "g-r14-replay",
+			journal_order_state: "ready",
+		},
+		{ authoritative: true },
+	);
+	replayed = R.applyEvent(
+		replayed,
+		{ type: "message_end", message: msg("a2", "assistant", "calling") },
+		1_002_000,
+	);
+	replayed = R.applyEvent(
+		replayed,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "d2",
+			tool_name: "read",
+			args: { path: "d2.ts" },
+		},
+		1_002_010,
+	);
+	replayed = R.applyEvent(
+		replayed,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "d1",
+			tool_name: "read",
+			args: { path: "d1.ts" },
+		},
+		1_002_020,
+	);
+	assert.deepEqual(
+		replayed.records.map((r) => r.id),
+		["u0", "a2", "tool:d2", "tool:d1"],
+	);
+	replayed = R.applyEvent(
+		replayed,
+		{
+			type: "message_end",
+			message: {
+				...msg("a2", "assistant", "calling"),
+				tool_calls: [{ id: "d1" }, { id: "d2" }],
+			},
+		},
+		1_002_030,
+	);
+	assert.deepEqual(
+		replayed.records.map((r) => r.id),
+		["u0", "a2", "tool:d1", "tool:d2"],
+		"replayed message_end updating tool_calls must reorder sibling calls",
+	);
+
+	// Part 2: when a row's sourceAdmissionAnchor was removed (e.g. retired
+	// compose placeholder via removeMatching), the next in-place update must
+	// bypass the fast path and self-heal its sourceAdmissionAnchor.
+	let anchored = R.applyHistoryPage(
+		R.EMPTY_TRANSCRIPT,
+		{
+			entries: [historyEntry("u0", 0, 1000, msg("u0", "user", "start"))],
+			has_more: false,
+			cursor_missing: false,
+			journal_generation: "g-r14-anchor",
+			journal_order_state: "ready",
+		},
+		{ authoritative: true },
+	);
+	anchored = R.applyEvent(
+		anchored,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "read",
+			argument_bytes: 12,
+		},
+		1_003_000,
+	);
+	anchored = R.applyEvent(
+		anchored,
+		{ type: "message_start", message: msg("a-after", "assistant", "") },
+		1_003_010,
+	);
+	assert.equal(
+		anchored.records.find((r) => r.id === "a-after")?.sourceAdmissionAnchor,
+		"tool:compose:0",
+		"a-after initially anchors behind the compose placeholder",
+	);
+	// Create the real tool row first, then retire the placeholder via
+	// `tool_call_compose` with `supersedes_tool_call_id: "compose:0"` (which
+	// runs `supersedesRetire` -> `removeMatching` on `tool:compose:0`).
+	anchored = R.applyEvent(
+		anchored,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "real-0",
+			tool_name: "read",
+			args: { path: "x.ts" },
+		},
+		1_003_020,
+	);
+	anchored = R.applyEvent(
+		anchored,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "real-0",
+			tool_name: "read",
+			argument_bytes: 12,
+			supersedes_tool_call_id: "compose:0",
+		},
+		1_003_030,
+	);
+	assert.equal(
+		anchored.index.has("tool:compose:0"),
+		false,
+		"retired placeholder is removed from index",
+	);
+	assert.equal(
+		anchored.records.find((r) => r.id === "a-after")?.sourceAdmissionAnchor,
+		"tool:compose:0",
+		"before update, a-after still carries the removed anchor",
+	);
+	anchored = R.applyEvent(
+		anchored,
+		{
+			type: "message_update",
+			message: msg("a-after", "assistant", ""),
+			delta: "healed",
+		},
+		1_003_040,
+	);
+	const healedAnchor = anchored.records.find(
+		(r) => r.id === "a-after",
+	)?.sourceAdmissionAnchor;
+	assert.ok(
+		healedAnchor !== undefined &&
+			healedAnchor !== "tool:compose:0" &&
+			anchored.index.has(healedAnchor),
+		`in-place update must self-heal a removed sourceAdmissionAnchor (got ${String(healedAnchor)})`,
+	);
+});
+
+test("R1-5 / U2: clearing selection releases deferredFolds immediately and arriving clears on unchanged rows", async (t) => {
+	// Part 1: deferredFolds releases immediately when selectionchange clears
+	// selection without changing `rows`/`chatEntries`.
+	const initial = [
+		userRec("u1", "inspect", TS),
+		toolRec("t1", { ts: TS + 100 }),
+		toolRec("t2", { ts: TS + 200 }),
+	];
+	const mounted = await mountTranscript(t, initial, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	const firstSlot = mounted.container.querySelector(
+		'[data-lo-entry-key="tool:t1"]',
+	);
+	assert.ok(firstSlot !== null, "initial 2-tool inline slot mounts");
+
+	const origGetSelection = window.getSelection.bind(window);
+	let selectedText = "file-t1.ts";
+	window.getSelection = () => ({
+		rangeCount: selectedText ? 1 : 0,
+		anchorNode: selectedText ? firstSlot : null,
+		focusNode: selectedText ? firstSlot : null,
+		toString: () => selectedText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(
+					selectedText && (node === firstSlot || node.contains(firstSlot)),
+				),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	// Append a 3rd tool so `foldRuns` produces a foldable run group; active
+	// selection inside the inline slot must defer TraceFold formation.
+	const threeTools = [...initial, toolRec("t3", { ts: TS + 300 })];
+	await mounted.render(threeTools, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"selection inside inline slot defers TraceFold formation",
+	);
+
+	// Clear the selection WITHOUT changing `records`/`rows`/`chatEntries`:
+	// TraceFold must form immediately on `selectionchange`.
+	selectedText = "";
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+	assert.notEqual(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"clearing selection immediately releases selection-deferred inline run into TraceFold",
+	);
+
+	// Part 2: `arriving` becomes empty on the next render with unchanged `rows`.
+	// Mount a live transcript, wait for initial commit (seeds ledger), then
+	// append a collapsed 3-tool TraceFold (live arrival), then expand that fold
+	// with UNCHANGED `rows`: its newly mounted child rows must NOT receive
+	// stale `.lo-transcript-arrival`.
+	const arrivalBase = [userRec("u-arr", "go", TS)];
+	const arrivalMounted = await mountTranscript(t, arrivalBase, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const withFold = [
+		...arrivalBase,
+		toolRec("af1", { ts: TS + 100 }),
+		toolRec("af2", { ts: TS + 200 }),
+		toolRec("af3", { ts: TS + 300 }),
+	];
+	await arrivalMounted.render(withFold, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const foldTrigger = arrivalMounted.container.querySelector(
+		"[data-fold-ids] button[aria-expanded]",
+	);
+	assert.ok(
+		foldTrigger !== null,
+		"live 3-tool run arrives as collapsed TraceFold",
+	);
+	// Click trigger to expand while `rows` is unchanged: `arriving` must now be
+	// empty (ledger.ids already recorded the rows in the prior layout effect).
+	await act(async () => {
+		foldTrigger.click();
+	});
+	const childToolRow = arrivalMounted.container.querySelector(
+		'[data-record-id="tool:af1"]',
+	);
+	assert.ok(childToolRow !== null, "expanding TraceFold mounts child rows");
+	assert.equal(
+		childToolRow.classList.contains("lo-transcript-arrival"),
+		false,
+		"re-render with unchanged rows must not serve stale arriving IDs",
+	);
+});
+
+test("R1-3 / U3: structural swap with !domWindow.enabled reads live grown slot height via slotElementsRef (0 DOM scans)", async (t) => {
+	// Initial mount: 2 inline tools (`t1`, `t2`) in a live turn.
+	const initial = [
+		userRec("u1", "work", TS),
+		toolRec("g1", { ts: TS + 100 }),
+		toolRec("g2", { ts: TS + 200 }),
+	];
+	const origRect = window.HTMLElement.prototype.getBoundingClientRect;
+	let slotHeight = 24;
+	const rectReadsByKey = new Map();
+	window.HTMLElement.prototype.getBoundingClientRect = function () {
+		const key = this.dataset?.loEntryKey;
+		if (key) {
+			rectReadsByKey.set(key, (rectReadsByKey.get(key) ?? 0) + 1);
+			return {
+				top: 100,
+				bottom: 100 + slotHeight,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: slotHeight,
+				x: 0,
+				y: 100,
+			};
+		}
+		if (this.hasAttribute?.("data-lo-transcript-scroll")) {
+			return {
+				top: 0,
+				bottom: 800,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: 800,
+				x: 0,
+				y: 0,
+			};
+		}
+		return {
+			top: 100,
+			bottom: 100 + slotHeight,
+			left: 0,
+			right: 600,
+			width: 600,
+			height: slotHeight,
+			x: 0,
+			y: 100,
+		};
+	};
+	t.after(() => {
+		window.HTMLElement.prototype.getBoundingClientRect = origRect;
+	});
+
+	const mounted = await mountTranscript(t, initial, {
+		sessionId: "r13-grown-slot",
+		waiting: true,
+	});
+	// Simulate the inline slot growing from 24px (cached at initial mount in
+	// `slotExtents`) to 180px before collapsing into a TraceFold.
+	slotHeight = 180;
+	rectReadsByKey.clear();
+	let entryKeyQueries = 0;
+	const origQsa = mounted.container.querySelectorAll.bind(mounted.container);
+	mounted.container.querySelectorAll = (selector) => {
+		if (String(selector).includes("data-lo-entry-key")) entryKeyQueries += 1;
+		return origQsa(selector);
+	};
+
+	// Trigger structural representation swap (`inline` -> `fold`) by appending a 3rd tool.
+	await mounted.render([...initial, toolRec("g3", { ts: TS + 300 })], {
+		sessionId: "r13-grown-slot",
+		waiting: true,
+	});
+
+	assert.equal(
+		entryKeyQueries,
+		0,
+		"structural swap must read outgoing slot via slotElementsRef with 0 querySelectorAll scans",
+	);
+	assert.ok(
+		(rectReadsByKey.get("tool:g1") ?? 0) > 0,
+		"structural swap with !domWindow.enabled must read live outgoing slot height via getBoundingClientRect",
+	);
+	const foldSlotShell = mounted.container.querySelector(
+		'[data-lo-entry-key="tool:g1"] [data-lo-transition-phase]',
+	);
+	assert.ok(
+		foldSlotShell !== null,
+		"TraceFold slot mounted with transition shell",
+	);
 });

@@ -457,6 +457,7 @@ const ROW_BODY_STYLE_SMALL: MarkdownStyleProps = {
  */
 export const dbgFeetRebuilds = { count: 0 };
 export const dbgChatEntriesRebuilds = { count: 0 };
+export const dbgRowGroupsRebuilds = { count: 0 };
 
 /**
  * How far the render window may be extended to land its top edge on a run
@@ -3896,6 +3897,10 @@ function isPureAssistantProseDelta(prev: Row, next: Row): boolean {
 	const a = prev.record;
 	const b = next.record;
 	if (a.kind !== "assistant" || b.kind !== "assistant") return false;
+	// Deliberately omit `frame`: live streaming writes a fresh `{ epoch, seq }`
+	// object on every token delta, while `foldRuns`/`latchFoldedRuns`/`foldImages`
+	// never read `frame` and the patched `{ kind: "row", row }` still receives
+	// the new `visible[i]` record with its updated `frame`.
 	return (
 		a.id === b.id &&
 		a.streaming === b.streaming &&
@@ -3903,8 +3908,7 @@ function isPureAssistantProseDelta(prev: Row, next: Row): boolean {
 		a.error === b.error &&
 		a.callsTools === b.callsTools &&
 		a.complete === b.complete &&
-		a.inlineUi === b.inlineUi &&
-		a.frame === b.frame
+		a.inlineUi === b.inlineUi
 	);
 }
 /**
@@ -5196,6 +5200,20 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// own admitted send rather than from a frame) lives in
 	// `working-line-model.ts`; this is only the memo that keeps it off the
 	// per-token path.
+	const paneUnavailable = canonicalTranscriptTerminal({
+		status,
+		failure,
+		missing,
+		/*
+		 * A stale pane is terminal because it has not painted the run above it.
+		 * The paint cache's `busy` flag is the exception that proves it: the
+		 * cache DID paint that run's last durable rows and says a turn was in
+		 * flight, so the line is the honest claim for the revalidate window and
+		 * the snapshot withdraws it if the turn has ended. Without it a return
+		 * to a running session reads as idle (UX review, 2026-11-12, U2).
+		 */
+		stale: stale && !paintRunning,
+	});
 	const paneWorking = useMemo(
 		() =>
 			// One input builder for this claim's two readers - this rung and the
@@ -5264,24 +5282,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					// so the rung and the composer's hint cannot disagree about which
 					// statements end a claim; see its doc for the full rule and
 					// `reconnect-gap.stories.tsx`'s `RestoredRunning` for the frame.
-					//
-					// The four fields are spelled out rather than handed over as
-					// `paneView`: this is a memo, and a fresh object would make its deps
-					// depend on the view's identity instead of on the facts it reads.
-					unavailable: canonicalTranscriptTerminal({
-						status,
-						failure,
-						missing,
-						/*
-						 * A stale pane is terminal because it has not painted the run above it.
-						 * The paint cache's `busy` flag is the exception that proves it: the
-						 * cache DID paint that run's last durable rows and says a turn was in
-						 * flight, so the line is the honest claim for the revalidate window and
-						 * the snapshot withdraws it if the turn has ended. Without it a return
-						 * to a running session reads as idle (UX review, 2026-11-12, U2).
-						 */
-						stale: stale && !paintRunning,
-					}),
+					unavailable: paneUnavailable,
 					records: shownRecords,
 				}),
 			),
@@ -5308,11 +5309,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// rule as `stopping`.
 			idleDisputed,
 			gate,
-			status,
-			failure,
-			// The pane's two click-path states, because the predicate above reads them
-			// and a memo that missed them would keep a claim the pane has withdrawn.
-			missing,
+			paneUnavailable,
 			stale,
 			paintRunning,
 			shownRecords,
@@ -5328,8 +5325,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * — the cost the window exists to bound. See `snapWindowToRunBoundary`.
 	 */
 	const hasStartingInFlight = useMemo(
-		() => starting && ownerInFlight(shownRecords, startingAfterId),
-		[starting, shownRecords, startingAfterId],
+		() =>
+			!paneUnavailable &&
+			starting &&
+			ownerInFlight(shownRecords, startingAfterId),
+		[paneUnavailable, starting, shownRecords, startingAfterId],
 	);
 	const paneIsLive =
 		(workingLine === undefined ? paneWorking : workingLine) !== null ||
@@ -5614,6 +5614,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * `fold-open.ts`), and the map below carries only the run's images - the
 		 * media lane's own decoration, documented at its own site.
 		 */
+		dbgRowGroupsRebuilds.count += 1;
 		const groups = foldRuns(visible, {
 			nameOf: (row) => ledgerName(row.record),
 			/*
@@ -6760,13 +6761,37 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		for (const run of plan.runs) {
 			for (const segment of run.segments) runOfSegment.set(segment, run);
 		}
+		const priorQgTailKeys = internalEpisodeKeys.current.priorQgTailKeys;
+		const focusHold = collapseInputs.focusHold;
+		// Any collapsed (or internal) segment that held a `qg:` key is eligible
+		// to keep that key across a new run opening below (`appendable: true ->
+		// false`), so an expanded non-internal tail bar never silently collapses
+		// when the user sends a follow-up message. Also keep a focus-held segment
+		// eligible when its prior `qg:` key is explicitly open in `openRuns`:
+		// `turn-collapse-model` stands down `segment.collapsed` under the
+		// pre-transfer `seg:` key while a child holds focus/selection, and
+		// dropping eligibility here would evict the `qg:` key and snap the bar
+		// shut on blur.
+		const isEligibleForQgRetention = (segment: SegmentPlan): boolean => {
+			if (segment.internal != null || segment.collapsed) return true;
+			if (focusHold === null || !segment.segmentIds.includes(focusHold))
+				return false;
+			const prior = priorQgTailKeys.get(segment.firstId);
+			if (prior !== undefined && openRuns.has(prior.key)) return true;
+			const priorOwner = internalEpisodeKeys.current.evidence.owners.get(
+				segment.firstId,
+			);
+			if (priorOwner !== undefined && priorOwner.ordinal >= 0) {
+				const priorKey = internalEpisodeKeys.current.evidence.keys.get(
+					priorOwner.ordinal,
+				);
+				if (priorKey !== undefined && openRuns.has(priorKey)) return true;
+			}
+			return false;
+		};
 		const identities = episodes.map((segment) => ({
 			...segment,
-			// Any collapsed (or internal) segment that held a `qg:` key is eligible
-			// to keep that key across a new run opening below (`appendable: true ->
-			// false`), so an expanded non-internal tail bar never silently collapses
-			// when the user sends a follow-up message.
-			eligible: segment.internal != null || segment.collapsed,
+			eligible: isEligibleForQgRetention(segment),
 		}));
 		function* visibleIds() {
 			for (const row of visible) yield row.record.id;
@@ -6795,7 +6820,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// (`run.endIndex < visible.length - 1`) and the segment's exact member IDs
 		// are unchanged, so sending a new message does not unmount/remount the
 		// previous run's tail `TurnSummary` slot (`qg:` -> `seg:`).
-		const priorQgTailKeys = internalEpisodeKeys.current.priorQgTailKeys;
 		if (priorQgTailKeys.size > 0) {
 			const usedKeys = new Set(episodes.map((segment) => segment.key));
 			for (const segment of episodes) {
@@ -6811,6 +6835,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					usedKeys.delete(segment.key);
 					segment.key = prior.key;
 					usedKeys.add(prior.key);
+					if (openRuns.has(prior.key)) segment.collapsed = true;
 				}
 			}
 		}
@@ -6822,16 +6847,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const firstBar = run.segments.find((segment) => segment.collapsed);
 			if (firstBar !== undefined) run.gap = firstBar.gap;
 		}
+		// Iterate newest-to-oldest so capping at 128 retains the newest tail bars
+		// (the ones actually bordering a newly opened run) instead of older ones.
 		const nextQgTailKeys = new Map<
 			string,
 			{ key: string; segmentIds: readonly string[] }
 		>();
-		for (const segment of episodes) {
-			if (
-				segment.collapsed &&
-				segment.key.startsWith("qg:") &&
-				nextQgTailKeys.size < 128
-			) {
+		for (
+			let i = episodes.length - 1;
+			i >= 0 && nextQgTailKeys.size < 128;
+			i -= 1
+		) {
+			const segment = episodes[i];
+			if (segment.collapsed && segment.key.startsWith("qg:")) {
 				nextQgTailKeys.set(segment.firstId, {
 					key: segment.key,
 					segmentIds: segment.segmentIds,
@@ -6848,7 +6876,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				episodes.map((segment) => ({
 					key: segment.key,
 					segmentIds: segment.segmentIds,
-					eligible: segment.internal != null || segment.collapsed,
+					eligible:
+						segment.internal != null ||
+						segment.collapsed ||
+						(focusHold !== null &&
+							segment.segmentIds.includes(focusHold) &&
+							openRuns.has(segment.key)),
 				})),
 				openRuns,
 				focusedRecordId,
@@ -7459,40 +7492,44 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// A view slot may own the two pre-threshold entries. chatEntries itself and
 	// its row/segment IDs remain the authoritative, unchanged model partition.
 
-	const deferredFolds = useMemo(() => {
-		let next: Set<string> | null = null;
-		for (const entry of chatEntries) {
-			if (entry.kind !== "group" || entry.group.kind !== "run") continue;
-			const group = entry.group;
-			const slotKey = mountKeyOf(group.rows[0].record);
-			if (slotExtents.current.get(slotKey)?.representation !== "inline")
-				continue;
-			// Look up the mounted slot via `slotElementsRef` (O(1)) instead of
-			// scanning `containerRef.current.querySelectorAll("[data-lo-entry-key]")`
-			// inside render.
-			const owner = slotElementsRef.current.get(slotKey);
-			const selectedOwner = Boolean(
-				owner &&
-					selection?.rangeCount &&
-					selection.toString() &&
-					selection.getRangeAt(0).intersectsNode(owner),
-			);
-			const interacting =
-				selectedOwner ||
-				group.rows.some((row) => row.record.id === focusedRecordId) ||
-				Boolean(owner?.querySelector('button[aria-expanded="true"]'));
-			if (
-				deferAggregateFormation(
-					slotExtents.current.get(slotKey)?.representation,
-					interacting,
-				)
-			) {
-				if (next === null) next = new Set<string>();
-				next.add(group.id);
-			}
+	// Compute `deferredFolds` directly instead of memoizing on the mutable
+	// `window.getSelection()` singleton: clearing a selection flips
+	// `selectionActive` without changing `selection`'s object identity, which
+	// would leave a selection-deferred inline tool run stuck unfolded. The loop
+	// skips non-inline slots in O(1) and returns `EMPTY_STRING_SET` whenever
+	// nothing is deferred so downstream memos stay referentially stable.
+	let deferredFoldsNext: Set<string> | null = null;
+	for (const entry of chatEntries) {
+		if (entry.kind !== "group" || entry.group.kind !== "run") continue;
+		const group = entry.group;
+		const slotKey = mountKeyOf(group.rows[0].record);
+		if (slotExtents.current.get(slotKey)?.representation !== "inline") continue;
+		// Look up the mounted slot via `slotElementsRef` (O(1)) instead of
+		// scanning `containerRef.current.querySelectorAll("[data-lo-entry-key]")`
+		// inside render.
+		const owner = slotElementsRef.current.get(slotKey);
+		const selectedOwner = Boolean(
+			owner &&
+				selection?.rangeCount &&
+				selection.toString() &&
+				selection.getRangeAt(0).intersectsNode(owner),
+		);
+		const interacting =
+			selectedOwner ||
+			group.rows.some((row) => row.record.id === focusedRecordId) ||
+			Boolean(owner?.querySelector('button[aria-expanded="true"]'));
+		if (
+			deferAggregateFormation(
+				slotExtents.current.get(slotKey)?.representation,
+				interacting,
+			)
+		) {
+			if (deferredFoldsNext === null) deferredFoldsNext = new Set<string>();
+			deferredFoldsNext.add(group.id);
 		}
-		return next ?? EMPTY_STRING_SET;
-	}, [chatEntries, focusedRecordId, selection]);
+	}
+	const deferredFolds: ReadonlySet<string> =
+		deferredFoldsNext ?? EMPTY_STRING_SET;
 	/*
 	 * THE ROWS A SLOT RENDERS, for the one rule that decides the mark. A bar
 	 * stands for the groups it hides, a run group for its rows, and a single-row
@@ -7767,30 +7804,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}
 	const ledger = arrivalLedger.current;
 	const known = ledger.ids;
-	const arriving = useMemo<ReadonlySet<string>>(() => {
-		if (!paneIsLive || rows.length === 0) return EMPTY_STRING_SET;
-		// Scan backward from the tail so the common streaming case (tail row
-		// already known) finishes in O(1) with zero allocations.
+	// Scan backward from the tail without `useMemo`: `known` (`ledger.ids`) and
+	// `ledger.feedReady` are mutated in place in `useLayoutEffect`, so memoizing
+	// on them would return stale arriving IDs on renders where `rows` is
+	// unchanged. The common streaming case (tail row already known) exits in O(1)
+	// with `EMPTY_STRING_SET`, keeping downstream memo inputs stable.
+	let arriving: ReadonlySet<string> = EMPTY_STRING_SET;
+	if (paneIsLive && rows.length > 0) {
 		let lastKnown = rows.length - 1;
 		while (lastKnown >= 0 && !known.has(mountKeyOf(rows[lastKnown].record))) {
 			lastKnown -= 1;
 		}
-		if (lastKnown === rows.length - 1) return EMPTY_STRING_SET;
-		let next: Set<string> | null = null;
-		for (let i = lastKnown + 1; i < rows.length; i += 1) {
-			const { record } = rows[i];
-			if (
-				!record.sourcePrecedes &&
-				!known.has(mountKeyOf(record)) &&
-				((motionFeedReady && ledger.feedReady) ||
-					(record.kind === "user" && record.local))
-			) {
-				if (next === null) next = new Set<string>();
-				next.add(record.id);
+		if (lastKnown < rows.length - 1) {
+			let next: Set<string> | null = null;
+			for (let i = lastKnown + 1; i < rows.length; i += 1) {
+				const { record } = rows[i];
+				if (
+					!record.sourcePrecedes &&
+					!known.has(mountKeyOf(record)) &&
+					((motionFeedReady && ledger.feedReady) ||
+						(record.kind === "user" && record.local))
+				) {
+					if (next === null) next = new Set<string>();
+					next.add(record.id);
+				}
 			}
+			if (next !== null) arriving = next;
 		}
-		return next ?? EMPTY_STRING_SET;
-	}, [paneIsLive, rows, known, motionFeedReady, ledger]);
+	}
 	// Prune the session-owned view-state map only when record count or session
 	// changes, rather than rebuilding a full `new Set(rawRecords)` on every
 	// streaming token commit.
@@ -9011,14 +9052,24 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															),
 													)
 												: [];
-											// Read cached committed heights from `oldPlan.heights` /
-											// `slotExtents.current` (already measured in layout effects
-											// and ResizeObserver) instead of querying the DOM or calling
-											// `getBoundingClientRect()` during render.
+											// Read only the changing span's OLD mounted boxes when a
+											// structural representation swap actually happens
+											// (`oldPieces` is empty on non-structural updates such as
+											// streaming prose tokens). When `domWindow.enabled`, use
+											// the window's exact spacer/prefix heights from `oldPlan`;
+											// when `!domWindow.enabled`, read the live mounted slot
+											// via O(1) `slotElementsRef` so slots that grew after
+											// initial mount supply accurate `fromHeight` without
+											// scanning the DOM.
 											const oldHeights = oldPieces.map((entry) => {
 												if (domWindow.enabled) {
 													const planned = oldPlan.heights.get(entry.key);
 													if (planned !== undefined) return planned;
+												} else {
+													const el = slotElementsRef.current.get(entry.key);
+													if (el?.isConnected) {
+														return el.getBoundingClientRect().height;
+													}
 												}
 												const extent = slotExtents.current.get(entry.key);
 												if (extent !== undefined)
@@ -9066,9 +9117,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 													extents={slotExtents.current}
 													onSlotElement={registerSlotElement}
 												>
-													{slot.indices.flatMap((index) =>
-														renderEntry(chatEntries[index]),
-													)}
+													{slot.indices.length === 1
+														? renderEntry(chatEntries[slot.indices[0]])
+														: slot.indices.flatMap((index) =>
+																renderEntry(chatEntries[index]),
+															)}
 												</TranscriptEntrySlot>
 											);
 										})}

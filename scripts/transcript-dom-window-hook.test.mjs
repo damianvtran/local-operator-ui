@@ -342,3 +342,75 @@ test("a majority of unmigrated state degrades explicitly instead of promising a 
 		await view.close();
 	}
 });
+
+test("layout.begin() and layout.commit() stay 1:1 balanced across non-entry re-renders", async () => {
+	let openTransactions = 0;
+	let beginCount = 0;
+	let commitCount = 0;
+	const layout = {
+		begin() {
+			beginCount += 1;
+			openTransactions += 1;
+		},
+		commit() {
+			commitCount += 1;
+			openTransactions = 0;
+			return true;
+		},
+		heldId: () => "r40",
+		cancel() {
+			openTransactions = 0;
+		},
+		retainNavigation() {
+			return () => {};
+		},
+	};
+	const view = await mounted(true, layout, entries);
+	try {
+		assert.equal(
+			openTransactions,
+			0,
+			"initial mount must leave no open scroll-anchor transaction",
+		);
+		const beginsBefore = beginCount;
+		const commitsBefore = commitCount;
+		const readsBefore = reads;
+		// Re-render 5 times with the exact same `entries`, `requested`, `layout`,
+		// and `sessionKey` (simulating unrelated parent state re-renders where
+		// the 16-dep measurement effect skips).
+		for (let step = 0; step < 5; step += 1) {
+			await act(async () =>
+				view.root.render(
+					React.createElement(Harness, {
+						entries,
+						requested: true,
+						layout,
+						report: () => {},
+					}),
+				),
+			);
+			assert.equal(
+				openTransactions,
+				0,
+				`non-entry re-render ${step} must balance layout.begin() with layout.commit()`,
+			);
+		}
+		assert.equal(
+			beginCount - beginsBefore,
+			5,
+			"each non-entry re-render opens one layout transaction",
+		);
+		assert.equal(
+			commitCount - commitsBefore,
+			5,
+			"each non-entry re-render commits its layout transaction 1:1",
+		);
+		assert.equal(
+			reads,
+			readsBefore,
+			"dep-scoped DOM measurement effect stays skipped on non-entry re-renders",
+		);
+	} finally {
+		await view.close();
+	}
+});

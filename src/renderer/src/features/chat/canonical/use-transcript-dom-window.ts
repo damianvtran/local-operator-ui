@@ -67,9 +67,13 @@ export function useTranscriptDomWindow({
 	const editorPins = useRef(new Set<string>());
 	const [revision, setRevision] = useState(0);
 	const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
+	const viewportRef = useRef(viewport);
+	viewportRef.current = viewport;
 	const [interaction, setInteraction] = useState<string | null>(null);
 	const [selection, setSelection] = useState(false);
 	const [fault, setFault] = useState<string | null>(null);
+	const faultRef = useRef(fault);
+	faultRef.current = fault;
 	const generation = useRef(sessionKey);
 	const committedSession = useRef(sessionKey);
 	const descriptors = useMemo(
@@ -86,10 +90,13 @@ export function useTranscriptDomWindow({
 		navigation.current.clear();
 		editorPins.current.clear();
 		layout.cancel();
+		faultRef.current = null;
 		setFault(null);
 		setInteraction(null);
 		setSelection(false);
-		setViewport({ top: 0, bottom: 0, width: 0 });
+		const emptyViewport = { top: 0, bottom: 0, width: 0 };
+		viewportRef.current = emptyViewport;
+		setViewport(emptyViewport);
 	}
 	const refresh = useCallback(() => {
 		const region = regionRef.current;
@@ -98,13 +105,16 @@ export function useTranscriptDomWindow({
 		const box = area.getBoundingClientRect();
 		const top = region.getBoundingClientRect().top + region.clientTop - box.top;
 		const next = { top, bottom: top + region.clientHeight, width: box.width };
-		setViewport((previous) =>
+		const previous = viewportRef.current;
+		if (
 			previous.top === next.top &&
 			previous.bottom === next.bottom &&
 			previous.width === next.width
-				? previous
-				: next,
-		);
+		) {
+			return;
+		}
+		viewportRef.current = next;
+		setViewport(next);
 	}, [regionRef, entriesRef]);
 	const recordToEntry = useMemo(() => {
 		const map = new Map<string, number>();
@@ -199,13 +209,21 @@ export function useTranscriptDomWindow({
 	const cueGeometry = useRef("");
 	// React's layout phase cannot capture removed DOM; the transaction above
 	// already sampled the old committed tree and included its exact lease.
-
+	// Keep `layout.commit()` ungated so every render that called `layout.begin()`
+	// balances 1:1 even when the 16-dep measurement effect below skips.
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
 		if (requested && contentPresent) {
 			// A vanished row is a transient fail-open, not a session-long opt-out.
-			setFault(layout.commit() ? null : "missing-held-node");
+			const nextFault = layout.commit() ? null : "missing-held-node";
+			if (faultRef.current !== nextFault) {
+				faultRef.current = nextFault;
+				setFault(nextFault);
+			}
 		}
+	});
+
+	useLayoutEffect(() => {
 		const area = entriesRef.current;
 		if (!area || !requested || !contentPresent) return;
 		const width = area.getBoundingClientRect().width;
@@ -266,7 +284,6 @@ export function useTranscriptDomWindow({
 	}, [
 		requested,
 		contentPresent,
-		sessionKey,
 		entries,
 		descriptors,
 		enabled,
