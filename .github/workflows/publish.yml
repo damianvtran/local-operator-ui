@@ -145,8 +145,23 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-          cache: 'pnpm'
           registry-url: 'https://registry.npmjs.org'
+
+      # Release tags are immutable in GitHub Actions: saving under refs/tags/*
+      # creates private 215 MB copies no future release can read. Restore the
+      # shared `refs/heads/main` pnpm store read-only instead.
+      - name: Locate pnpm store (renderer)
+        id: pnpm_store
+        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared pnpm store cache (renderer, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
 
       # The npm channel is part of a publication, and only a manual repair is not
       # one. These four steps are keyed on "this is not a repair" rather than on
@@ -278,7 +293,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-          cache: 'pnpm'
+
+      - name: Locate pnpm store (macOS)
+        id: pnpm_store
+        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared pnpm store cache (macOS, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
 
       - name: Prepare the Electron runtime cache (arm64 + x64)
         uses: ./.github/actions/electron-runtime
@@ -334,7 +361,7 @@ jobs:
 
       - name: Restore cached bundled Python & uv (macOS)
         id: bundled_runtime_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             resources/python
@@ -344,7 +371,7 @@ jobs:
           key: macos-bundled-runtime-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/prune-python-seed.mjs', 'scripts/bundled-runtime-layout.mjs') }}
 
       - name: Restore cached electron-builder cache (macOS)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/Library/Caches/electron-builder
           key: macos-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}
@@ -677,7 +704,21 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-          cache: 'pnpm'
+
+      - name: Locate pnpm store (Windows)
+        id: pnpm_store
+        run: |
+          $dir = (pnpm store path --silent).Trim()
+          "dir=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Restore shared pnpm store cache (Windows, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -700,7 +741,7 @@ jobs:
 
       - name: Restore cached bundled uv (Windows)
         id: bundled_uv_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             resources/uv
@@ -708,7 +749,7 @@ jobs:
           key: windows-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.ps1', 'scripts/bundled-runtime-layout.mjs') }}
 
       - name: Restore cached electron-builder cache (Windows)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~\AppData\Local\electron-builder\Cache
           key: windows-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}
@@ -822,7 +863,19 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-          cache: 'pnpm'
+
+      - name: Locate pnpm store (Linux)
+        id: pnpm_store
+        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore shared pnpm store cache (Linux, read-only)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.pnpm_store.outputs.dir }}
+          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: |
+            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+            node-cache-${{ runner.os }}-
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -845,7 +898,7 @@ jobs:
 
       - name: Restore cached bundled uv (Linux)
         id: bundled_uv_cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             resources/uv
@@ -853,7 +906,7 @@ jobs:
           key: linux-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/bundled-runtime-layout.mjs') }}
 
       - name: Restore cached electron-builder cache (Linux)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/electron-builder
           key: linux-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}

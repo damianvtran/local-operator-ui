@@ -1185,12 +1185,17 @@ test("shared OS-independent renderer upload supports re-runs without 409 Conflic
 	}
 });
 
-test("release builds cache bundled runtimes and electron-builder caches and parallelize macOS verification", () => {
+test("release builds restore shared main caches read-only (zero dead tag-scoped writes) and parallelize macOS verification", () => {
 	const macRuntimeCache = step(
 		"build-macos",
 		"Restore cached bundled Python & uv (macOS)",
 	);
 	assert.ok(macRuntimeCache);
+	assert.equal(
+		macRuntimeCache.uses,
+		"actions/cache/restore@v4",
+		"release tags must restore read-only from main instead of writing tag-scoped duplicates",
+	);
 	assert.match(
 		macRuntimeCache.with.key,
 		/bundled-runtime-layout\.json/,
@@ -1212,9 +1217,11 @@ test("release builds cache bundled runtimes and electron-builder caches and para
 		"Restore cached bundled uv (Windows)",
 	);
 	assert.ok(winUvCache);
+	assert.equal(winUvCache.uses, "actions/cache/restore@v4");
 	assert.match(winUvCache.with.key, /setup-python-resource\.ps1/);
 	const linUvCache = step("build-linux", "Restore cached bundled uv (Linux)");
 	assert.ok(linUvCache);
+	assert.equal(linUvCache.uses, "actions/cache/restore@v4");
 	assert.match(linUvCache.with.key, /setup-python-resource\.sh/);
 
 	for (const [job, label] of [
@@ -1224,7 +1231,26 @@ test("release builds cache bundled runtimes and electron-builder caches and para
 	]) {
 		const ebCache = step(job, label);
 		assert.ok(ebCache, `${job} missing electron-builder cache`);
+		assert.equal(ebCache.uses, "actions/cache/restore@v4");
 		assert.match(ebCache.with.key, /pnpm-lock\.yaml/);
+	}
+
+	// No job in publish.yml may write tag-scoped pnpm or actions/cache entries.
+	for (const [jobId, job] of Object.entries(workflow.jobs)) {
+		for (const s of job.steps ?? []) {
+			assert.notEqual(
+				s.uses,
+				"actions/cache@v4",
+				`${jobId} step '${s.name}' must use actions/cache/restore@v4 on release tags`,
+			);
+			if (s.uses?.startsWith("actions/setup-node")) {
+				assert.equal(
+					s.with?.cache,
+					undefined,
+					`${jobId} setup-node must not use built-in cache: pnpm on release tags`,
+				);
+			}
+		}
 	}
 
 	const verifyMac = step("build-macos", "Verify macOS artifacts");

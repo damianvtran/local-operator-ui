@@ -49,12 +49,22 @@ runs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "Electron runtime the download cache is keyed on: $version"
 
-    - name: Restore the Electron runtime download cache
-      if: inputs.phase == 'prepare'
+    # Save only on `refs/heads/main` so every PR and every release tag shares
+    # the exact same default-branch archive without writing private 115-234 MB
+    # tag/PR copies that cannot be read by subsequent runs.
+    - name: Restore and save the Electron runtime download cache (main)
+      if: inputs.phase == 'prepare' && github.ref == 'refs/heads/main'
       uses: actions/cache@v4
       with:
         # Outside the checkout so archive restoration never dirties the tree.
         # GITHUB_ENV below shares it with the install's postinstall hook.
+        path: ${{ runner.temp }}/electron-runtime-downloads
+        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
+
+    - name: Restore the Electron runtime download cache (read-only)
+      if: inputs.phase == 'prepare' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
         path: ${{ runner.temp }}/electron-runtime-downloads
         key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
 
