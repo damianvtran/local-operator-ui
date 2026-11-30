@@ -36,7 +36,8 @@ runs:
             // The RESOLVED lockfile entry is what the installer fetches. The
             // declared pin (optionalDependencies.electron) is exact today;
             // reading the resolved entry is what keeps that true of a range.
-            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+            // Normalize CRLF checkouts on windows-latest before line-anchored matching.
+            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8").replace(/\r\n?/g, "\n");
             const entry = /^ {6}electron:\n {8}specifier: \S+\n {8}version: (\S+)$/m.exec(lock);
             if (!entry) {
               console.error("local-operator-ui: no resolved electron entry in pnpm-lock.yaml. The download cache key cannot be built, and guessing one would cache a runtime the installer will not use.");
