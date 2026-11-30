@@ -195,9 +195,16 @@ meaning in the composer (its slash-command menu), and a palette where `/` means
 settings would teach two answers to one gesture. `,` is VS Code's settings
 prefix, which is the convention most users have met.
 
-The scope legend is rendered in the palette's footer for a browse — a query that
-names no terms, its list empty or full — and for a typed search that found
-nothing: the states where a hint is worth its pixels.
+The scope legend is rendered in the palette's footer tray (directly on the
+outer `--lo-surface` Composer Sibling shell below the gleaming inset
+`[data-palette-well]`) for a browse — a query that names no terms, its list
+empty or full — and for a typed search that found nothing: the states where a
+hint is worth its pixels. Each scope entry (`[data-palette-scope-pill]`) is a
+clickable toggle button (`tabIndex={-1}`, `onMouseDown` `preventDefault`) that
+toggles or switches the active prefix while preserving typed terms and keeping
+focus and the caret seated in the search field; the right-aligned `esc to close`
+affordance (`[data-palette-footer-btn]`) is likewise clickable in both footer
+modes without disturbing focus before closing.
 
 The footer draws ONE legend at a time, and the split is deliberate (design round
 1, D2; its widths are re-measured here over the committed PAIR, which is only

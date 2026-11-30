@@ -6220,3 +6220,113 @@ test("an unfinished music call after three reads never joins their fold", () => 
 		true,
 	);
 });
+
+test("A2: snapWindowToRunBoundary preserves 720-row allowance for settled top run even while live tail run is active", () => {
+	const snapTs = 1_760_000_000_000;
+	const makeRow = (record, gap = "trace") => ({
+		record,
+		gap,
+		closesTurn: false,
+	});
+	const userRec = (id, text, ts = snapTs) => ({
+		kind: "user",
+		id,
+		ts,
+		text,
+		images: [],
+	});
+	const assistantRec = (id, text, extra = {}) => ({
+		kind: "assistant",
+		id,
+		ts: snapTs + 1000,
+		text,
+		streaming: false,
+		stopReason: "stop",
+		error: false,
+		...extra,
+	});
+	const toolRec = (id, extra = {}) => ({
+		kind: "tool",
+		id: `tool:${id}`,
+		toolCallId: id,
+		toolName: "read",
+		intent: null,
+		args: { path: `file-${id}.ts` },
+		phase: "done",
+		argumentBytes: 0,
+		output: "ok",
+		isError: false,
+		durationS: 0.2,
+		startedAt: snapTs + 200,
+		endedAt: snapTs + 400,
+		ts: snapTs + 200,
+		images: [],
+		added: 0,
+		removed: 0,
+		diff: null,
+		diffTruncatedRows: 0,
+		diffFull: null,
+		stopped: false,
+		notRunReason: null,
+		notRunKind: null,
+		neverSent: false,
+		...extra,
+	});
+
+	// Settled top run: 1 user + 400 tools + 1 closing answer = 402 rows.
+	const settledRun = [
+		makeRow(userRec("u1", "first", snapTs), "first"),
+		...Array.from({ length: 400 }, (_, i) =>
+			makeRow(
+				toolRec(`s-${i}`, { ts: snapTs + 100 + i }),
+				i === 0 ? "turn" : "trace",
+			),
+		),
+		makeRow(
+			assistantRec("a1", "settled answer", { ts: snapTs + 10_000 }),
+			"item",
+		),
+	];
+	// New live tail run: 1 user + 10 running/recent tools = 11 rows.
+	const liveTail = [
+		makeRow(userRec("u2", "second", snapTs + 20_000), "turn"),
+		...Array.from({ length: 10 }, (_, i) =>
+			makeRow(
+				toolRec(`l-${i}`, {
+					ts: snapTs + 20_100 + i,
+					phase: i === 9 ? "running" : "done",
+				}),
+				i === 0 ? "turn" : "trace",
+			),
+		),
+	];
+	const allRows = [...settledRun, ...liveTail]; // 413 rows total
+	// Window of 60 lands at index 353 (inside settledRun, extra = 353 > 300, <= 720).
+	const snappedIdle = snapWindowToRunBoundary(allRows, 60, 300, 720, false);
+	const snappedLive = snapWindowToRunBoundary(allRows, 60, 300, 720, true);
+	assert.equal(snappedIdle, allRows.length);
+	assert.equal(
+		snappedLive,
+		allRows.length,
+		"sending a new live message must not slice rows off a settled older run at the window top",
+	);
+
+	// Control: when the 402-row run ITSELF is the live tail run, cap stays at maxExtra (300).
+	const liveBigRun = [
+		makeRow(userRec("u-big", "big live", snapTs), "first"),
+		...Array.from({ length: 400 }, (_, i) =>
+			makeRow(
+				toolRec(`b-${i}`, {
+					ts: snapTs + 100 + i,
+					phase: i === 399 ? "running" : "done",
+				}),
+				i === 0 ? "turn" : "trace",
+			),
+		),
+	];
+	assert.equal(
+		snapWindowToRunBoundary(liveBigRun, 60, 300, 720, true),
+		60,
+		"in-flight tail run itself remains bounded by maxExtra (300)",
+	);
+});

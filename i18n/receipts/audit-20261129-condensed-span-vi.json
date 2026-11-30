@@ -1,0 +1,36 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "bedfc2e3-83de-4cca-be95-ab90cad4eeb5",
+	"model": "google/gemini-3.1-pro",
+	"model_provenance": "Self-reported served model identity (google/gemini-3.1-pro); no model-ID banner or fallback notice was injected into the Antigravity subagent prompt.",
+	"independent_from_translator_session": true,
+	"independence": "Independent i18n-auditor session bedfc2e3-83de-4cca-be95-ab90cad4eeb5; authored none of the translations and edited no catalogue or repository files.",
+	"instance": "audit-20261129-condensed-span-vi",
+	"date": "2026-11-29",
+	"status": "passed",
+	"result": "clean",
+	"namespace": "ui.chat.condensed_span",
+	"locale": "vi",
+	"key_count": 4,
+	"paths": {
+		"en": "src/i18n/catalogues/en/ui.chat.condensed_span.json",
+		"en_context": "src/i18n/catalogues/en/ui.chat.condensed_span.context.json",
+		"vi": "src/i18n/catalogues/vi/ui.chat.condensed_span.json"
+	},
+	"sha256": {
+		"vi": "a84275160358a6bca692109f2f89cbe37f71e6ccd6bab161f62ea7a3af302e2c",
+		"en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+		"en_context": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83"
+	},
+	"reference_sha256": {
+		"glossary": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+		"style_guide": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+	},
+	"checks": {
+		"mechanical": "Valid JSON, exact 4-key parity with en, NFC precomposed (0 combining marks), U+2026 ellipsis with no leading space, ICU plural uses vi CLDR category 'other' only with byte-identical '{count, number, ::group-off}' verified via IntlMessageFormat for counts 0, 1, 2, 5, 1000, 12345. Repo checks: check-duplicates ok, context-parity ok, catalogue-locale/format tests 18/18 pass.",
+		"semantic_and_idiom": "All 4 keys preserve exact meaning and natural modern Vietnamese UI register (terse, sentence case, no period on load_failed/retry/show_more_steps, no unnecessary 'bạn'/'Vui lòng'/'!'). 'Không tải được ...' matches ui.chat.canonical load errors; 'Đang tải các bước…' uses natural pluralizer 'các bước'; 'Thử lại' matches vi.md and all ~30 Retry buttons; 'Hiện thêm {count} bước' matches 8/9 Show-more buttons in ui.chat.* and omits 'các' after numerals.",
+		"fit": "Text-length audit against turn-summary.tsx disclosure layout: load_failed 27 vs 25 en chars, loading_steps 18 vs 14, retry 7 vs 5, show_more_steps (count=12) 17 vs 18. Low overflow risk; no live rendered screenshot captured."
+	},
+	"findings": []
+}

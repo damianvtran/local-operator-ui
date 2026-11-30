@@ -1,12 +1,24 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { usePostHog } from "posthog-js/react";
-import { Profiler, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+	Profiler,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { flushSync } from "react-dom";
 import "../../../styles/index.css";
 import type { DesktopRequest } from "../../../../../shared/desktop-contract";
 import type { CanonicalFrontendState } from "../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "./canonical-transcript";
-import type { TranscriptRecord, TranscriptState } from "./transcript-reducer";
+import {
+	EMPTY_TRANSCRIPT,
+	type TranscriptRecord,
+	type TranscriptState,
+	applyEvent,
+} from "./transcript-reducer";
 
 const TS = 1_760_000_000_000;
 const assistant = (id: string, text: string): TranscriptRecord => ({
@@ -1210,4 +1222,453 @@ export const DurableOlder: Story = { render: () => <Frame durable /> };
 export const MotionPaths: Story = { render: () => <Frame motion /> };
 export const LeaseInteractions: Story = {
 	render: () => <Frame interactions />,
+};
+
+/**
+ * Interactive real-transcript harness for tool-line motion smoothness:
+ * (a) live arrival + `composing -> promoted -> running -> settled` (success/error),
+ * (b) inline [T1, T2] -> 3-row `TraceFold` + live-clause swap,
+ * (c) `TraceFold -> TurnSummary` collapse,
+ * (d) `TurnSummary` and individual `ToolRow` animated disclosures.
+ */
+function ToolLineTransitionsFrame() {
+	const analytics = usePostHog();
+	useLayoutEffect(() => analytics?.opt_out_capturing(), [analytics]);
+	const regionRef = useRef<HTMLDivElement>(null);
+	const firstToolNodeRef = useRef<HTMLElement | null>(null);
+	const makeSeed = (): TranscriptState => {
+		const seedRecords: TranscriptRecord[] = [
+			{
+				kind: "user",
+				id: "tls-u-1",
+				ts: Date.now() - 5_000,
+				text: "Inspect the smoothness of tool lines across every transition.",
+				images: [],
+			},
+		];
+		return stateOf(seedRecords);
+	};
+	const [transcript, setTranscript] = useState<TranscriptState>(makeSeed);
+	const [waiting, setWaiting] = useState(false);
+	const [workingPhase, setWorkingPhase] = useState<
+		"thinking" | "running" | "responding"
+	>("thinking");
+	const [workingText, setWorkingText] = useState("Planning tool checks");
+	const [stepLog, setStepLog] = useState<string>("seed");
+	const [report, setReport] = useState<string>("idle");
+
+	const captureTelemetry = useCallback((label: string) => {
+		const region = regionRef.current;
+		if (!region) return;
+		const firstRow = region.querySelector<HTMLElement>(
+			'[data-record-kind="tool"]',
+		);
+		if (!firstToolNodeRef.current && firstRow) {
+			firstToolNodeRef.current = firstRow;
+		}
+		const sameFirstToolNode = Boolean(
+			firstToolNodeRef.current &&
+				firstRow &&
+				firstToolNodeRef.current === firstRow,
+		);
+		const slots = [
+			...region.querySelectorAll<HTMLElement>("[data-lo-entry-key]"),
+		].map((node) => {
+			const shell = node.querySelector<HTMLElement>(
+				"[data-lo-transition-phase]",
+			);
+			return {
+				key: node.dataset.loEntryKey,
+				phase: shell?.dataset.loTransitionPhase ?? null,
+				fromHeight: shell?.dataset.loFromHeight ?? null,
+				targetHeight: shell?.dataset.loTargetHeight ?? null,
+			};
+		});
+		const arrivals = [
+			...region.querySelectorAll<HTMLElement>(".lo-transcript-arrival"),
+		].map(
+			(el) => el.dataset.recordId ?? el.dataset.loWorkingLine ?? el.tagName,
+		);
+		const stateFades = [
+			...region.querySelectorAll<HTMLElement>(
+				".lo-tool-state-fade, .lo-tool-state-fade-alt",
+			),
+		].map((el) => el.textContent?.trim().slice(0, 40) ?? el.tagName);
+		const disclosureBodies = [
+			...region.querySelectorAll<HTMLElement>("[data-disclosure-body]"),
+		].map((el) => ({
+			ariaHidden: el.getAttribute("aria-hidden"),
+			inert: el.hasAttribute("inert"),
+			classes: el.className,
+		}));
+		const workingEl = region.querySelector<HTMLElement>(
+			"[data-lo-working-line]",
+		);
+		setReport(
+			JSON.stringify(
+				{
+					step: label,
+					sameFirstToolNode,
+					arrivals,
+					stateFades,
+					disclosureBodies,
+					workingLine: workingEl?.textContent?.trim() ?? null,
+					slots,
+				},
+				null,
+				2,
+			),
+		);
+	}, []);
+
+	useEffect(() => {
+		captureTelemetry(
+			`${stepLog}:${transcript.records.length}:${waiting}:${workingText}`,
+		);
+	}, [
+		captureTelemetry,
+		stepLog,
+		transcript.records.length,
+		waiting,
+		workingText,
+	]);
+
+	const reset = () => {
+		firstToolNodeRef.current = null;
+		setTranscript(makeSeed());
+		setWaiting(false);
+		setWorkingPhase("thinking");
+		setWorkingText("Planning tool checks");
+		setStepLog("reset");
+	};
+
+	const stepComposing = () => {
+		const now = Date.now();
+		setWaiting(true);
+		setWorkingPhase("thinking");
+		setWorkingText("Drafting tool call");
+		setTranscript((prev) =>
+			applyEvent(
+				prev,
+				{
+					type: "tool_call_compose",
+					tool_call_id: "compose:0",
+					tool_name: "read",
+					argument_bytes: 42,
+				},
+				now - 3_000,
+			),
+		);
+		setStepLog("1: composing (compose:0)");
+	};
+
+	const stepPromoteAndRun = () => {
+		const now = Date.now();
+		setWorkingPhase("running");
+		setWorkingText("Running 1 tool");
+		setTranscript((prev) => {
+			const promoted = applyEvent(
+				prev,
+				{
+					type: "tool_call_compose",
+					tool_call_id: "call_1",
+					supersedes_tool_call_id: "compose:0",
+					tool_name: "read",
+					argument_bytes: 64,
+					dictation_complete: true,
+				},
+				now - 2_400,
+			);
+			return applyEvent(
+				promoted,
+				{
+					type: "tool_execution_start",
+					tool_call_id: "call_1",
+					tool_name: "read",
+					args: { path: "src/renderer/src/styles/index.css" },
+					started_at_epoch: (now - 1_200) / 1000,
+				},
+				now - 2_200,
+			);
+		});
+		setStepLog("2: promoted & running (call_1)");
+	};
+
+	const stepSettleSuccess = () => {
+		const now = Date.now();
+		setTranscript((prev) =>
+			applyEvent(
+				prev,
+				{
+					type: "tool_execution_end",
+					tool_call_id: "call_1",
+					tool_name: "read",
+					result: {
+						content: [{ type: "text", text: "Read 140 lines from index.css" }],
+						details: { added: 12, removed: 3 },
+					},
+					is_error: false,
+					duration_s: 0.4,
+				},
+				now - 1_800,
+			),
+		);
+		setStepLog("3: settled success (+12 -3, expandable)");
+	};
+
+	const stepSecondToolError = () => {
+		const now = Date.now();
+		setWorkingText("Running 1 tool");
+		setTranscript((prev) => {
+			const started = applyEvent(
+				prev,
+				{
+					type: "tool_execution_start",
+					tool_call_id: "call_2",
+					tool_name: "bash",
+					args: { command: "pnpm check-types" },
+					started_at_epoch: (now - 1_500) / 1000,
+				},
+				now - 1_500,
+			);
+			return applyEvent(
+				started,
+				{
+					type: "tool_execution_end",
+					tool_call_id: "call_2",
+					tool_name: "bash",
+					result: {
+						content: [{ type: "text", text: "Command exited with code 1" }],
+					},
+					is_error: true,
+					duration_s: 0.8,
+				},
+				now - 1_200,
+			);
+		});
+		setStepLog("4: second tool settled error (inline [T1, T2])");
+	};
+
+	const stepFoldThirdTool = () => {
+		const now = Date.now();
+		setWorkingPhase("running");
+		setWorkingText("Running 1 tool");
+		setTranscript((prev) =>
+			applyEvent(
+				prev,
+				{
+					type: "tool_execution_start",
+					tool_call_id: "call_3",
+					tool_name: "grep",
+					args: { pattern: "lo-transcript-arrival" },
+					started_at_epoch: (now - 2_500) / 1000,
+				},
+				now - 1_000,
+			),
+		);
+		setStepLog("5: inline [T1, T2] -> 3-row TraceFold (call_3 live)");
+	};
+
+	const stepSwapFoldLiveClause = () => {
+		const now = Date.now();
+		setWorkingText("Running 1 tool");
+		setTranscript((prev) => {
+			const ended = applyEvent(
+				prev,
+				{
+					type: "tool_execution_end",
+					tool_call_id: "call_3",
+					tool_name: "grep",
+					result: {
+						content: [{ type: "text", text: "Matched 4 files" }],
+					},
+					is_error: false,
+					duration_s: 0.3,
+				},
+				now - 500,
+			);
+			return applyEvent(
+				ended,
+				{
+					type: "tool_execution_start",
+					tool_call_id: "call_4",
+					tool_name: "read",
+					args: { path: "docs/branding.md" },
+					started_at_epoch: (now - 1_200) / 1000,
+				},
+				now - 400,
+			);
+		});
+		setStepLog("6: TraceFold live clause swapped (call_3 -> call_4)");
+	};
+
+	const stepCollapseToTurnSummary = () => {
+		const now = Date.now();
+		setWaiting(false);
+		setWorkingPhase("responding");
+		setWorkingText("Responding");
+		setTranscript((prev) => {
+			const ended = applyEvent(
+				prev,
+				{
+					type: "tool_execution_end",
+					tool_call_id: "call_4",
+					tool_name: "read",
+					result: {
+						content: [{ type: "text", text: "Read docs/branding.md" }],
+					},
+					is_error: false,
+					duration_s: 0.2,
+				},
+				now - 100,
+			);
+			const answerRec: TranscriptRecord = {
+				kind: "assistant",
+				id: "tls-a-1",
+				ts: now,
+				text: "All four tool steps completed and collapsed cleanly into the turn summary bar.",
+				streaming: false,
+				complete: true,
+				stopReason: null,
+				error: false,
+			};
+			const nextRecords = [...ended.records, answerRec];
+			return {
+				...EMPTY_TRANSCRIPT,
+				...ended,
+				records: nextRecords,
+				index: new Map(nextRecords.map((r, i) => [r.id, i])),
+			};
+		});
+		setStepLog("7: TraceFold -> TurnSummary collapse");
+	};
+
+	const toggleFirstDisclosure = () => {
+		const btn = regionRef.current?.querySelector<HTMLButtonElement>(
+			"button[aria-expanded]",
+		);
+		btn?.click();
+		window.setTimeout(() => captureTelemetry("toggled first disclosure"), 40);
+	};
+
+	return (
+		<div className="bg-canvas p-4 text-ink">
+			<div className="mb-3 flex flex-wrap gap-2">
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={reset}
+				>
+					Reset
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepComposing}
+				>
+					1. Composing arrival
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepPromoteAndRun}
+				>
+					2. Promote + run
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepSettleSuccess}
+				>
+					3. Settle success
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepSecondToolError}
+				>
+					4. Add error tool
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepFoldThirdTool}
+				>
+					5. Fold to 3-row TraceFold
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepSwapFoldLiveClause}
+				>
+					6. Swap fold live clause
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={stepCollapseToTurnSummary}
+				>
+					7. Collapse to TurnSummary
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={toggleFirstDisclosure}
+				>
+					Toggle first disclosure
+				</button>
+				<button
+					type="button"
+					className="rounded border border-control px-2 py-1 text-meta"
+					onClick={() => captureTelemetry("snapshot")}
+				>
+					Snapshot telemetry
+				</button>
+			</div>
+			<div
+				className="flex flex-col rounded border border-hairline"
+				style={{ width: 760, height: 420 }}
+			>
+				<CanonicalTranscript
+					frontend={
+						{
+							session_id: "tool-line-transitions",
+						} as CanonicalFrontendState
+					}
+					transcript={transcript}
+					gate={null}
+					waiting={waiting}
+					starting={false}
+					startingAfterId={null}
+					loadingOlder={false}
+					onLoadOlder={async () => true}
+					containerRef={regionRef}
+					isSmallView={false}
+					status="live"
+					failure={null}
+					awaitingHydration={false}
+					onReconnect={() => {}}
+					workingLine={
+						waiting
+							? {
+									activity: { kind: "text", text: workingText },
+									phase: workingPhase,
+									clock: false,
+								}
+							: null
+					}
+				/>
+			</div>
+			<pre
+				data-lo-smoothness-report
+				className="mt-4 whitespace-pre-wrap text-code-sm"
+			>
+				{report}
+			</pre>
+		</div>
+	);
+}
+
+export const ToolLineTransitions: Story = {
+	render: () => <ToolLineTransitionsFrame />,
 };

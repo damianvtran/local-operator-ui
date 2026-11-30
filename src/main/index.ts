@@ -3812,19 +3812,9 @@ app
 			void backendService.getDesktopFeedRelay().start();
 			void publishViewerPresence();
 		});
-		backendService.observeStream((sessionId, data) => {
-			let snapshot: true | undefined;
-			try {
-				const frame = JSON.parse(data);
-				// Reuse type knowledge even if a notification side effect throws;
-				// otherwise the diagnostic could silently label a later snapshot first.
-				if (frame?.type === "snapshot") snapshot = true;
-				desktopNotifier.observe(sessionId, frame);
-			} catch {
-				// A frame the renderer cannot parse is not a notification either.
-			}
-			return snapshot;
-		});
+		backendService.observeStream((sessionId, data) =>
+			desktopNotifier.observeRaw(sessionId, data),
+		);
 		// The ONE trusted renderer URL: the dev server while developing, the packaged
 		// document otherwise. Named rather than inlined because a second consumer
 		// (the browser IPC namespace) checks the same value, and two spellings of

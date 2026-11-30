@@ -1,0 +1,49 @@
+{
+  "auditor": "i18n-auditor",
+  "session": "d09e20e8-e322-46d7-8e18-5806a11120f0",
+  "model": "google/gemini",
+  "model_note": "Antigravity subagent runtime did not expose an exact model version SKU in-prompt; no model switch or fallback occurred during this audit.",
+  "independent_from_translator_session": true,
+  "instance": "audit-ur-pr-mr-pills-r1",
+  "locale": "ur",
+  "namespace": "ui.code_review",
+  "audit_date": "2026-11-30",
+  "key_count": 83,
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+    "ur": "76dbd90129057ac21e921dcfbc0c1eeb24a985530a7a826abacd252b9d39239f"
+  },
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.code_review.json",
+      "sha256": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.code_review.context.json",
+      "sha256": "24e41a3a69471ae5128b3a626c8372fb1851bf360e07608c14b1435ae692f530"
+    },
+    "ur": {
+      "path": "src/i18n/catalogues/ur/ui.code_review.json",
+      "sha256": "76dbd90129057ac21e921dcfbc0c1eeb24a985530a7a826abacd252b9d39239f"
+    }
+  },
+  "validators_run": [
+    "node scripts/i18n/generate.mjs --check (pass)",
+    "node scripts/i18n/check-duplicates.mjs (pass: 1746 files, 0 duplicates)",
+    "node scripts/i18n/context-parity.mjs (pass)",
+    "node scripts/i18n/check-strings.mjs (pass: 1928 files)",
+    "node --test scripts/i18n/ur-activation.test.mjs scripts/i18n/bidi-isolation.test.mjs scripts/i18n/rtl-code-tokens.test.mjs scripts/i18n/locale-parity.test.mjs scripts/i18n/catalogue-locale.test.mjs (pass: 78/78)"
+  ],
+  "findings": [
+    {
+      "id": "UR-N1",
+      "severity": "NIT",
+      "key": "ui.code_review.tool.more",
+      "current": "{count, plural, one {ٹول کے آؤٹ پٹ میں مزید {countText}{capped} نظر آئے} other {ٹول کے آؤٹ پٹ میں مزید {countText}{capped} نظر آئے}}",
+      "problem": "Pre-existing key (outside the 7 new pill.* keys): the `one` branch uses plural verb «نظر آئے»; when count is 1 and uncapped, singular «نظر آیا» reads slightly more grammatically in Urdu.",
+      "suggested": "{count, plural, one {ٹول کے آؤٹ پٹ میں مزید {countText}{capped} نظر آیا} other {ٹول کے آؤٹ پٹ میں مزید {countText}{capped} نظر آئے}}"
+    }
+  ]
+}

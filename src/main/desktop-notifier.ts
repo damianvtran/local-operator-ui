@@ -656,6 +656,60 @@ export class DesktopNotifier {
 	 * backend — so two entry points would be two places to keep that true, and
 	 * the pair would eventually be delivered twice instead of once.
 	 */
+	/**
+	 * Whether main-process stream observation can ever trigger a notification
+	 * right now. Lets `observeRaw` skip `JSON.parse` altogether when native
+	 * notifications are unavailable or suppressed (`windowRaise === "never"`).
+	 */
+	shouldObserve(): boolean {
+		return this.canNotify && this.windowRaise !== "never";
+	}
+
+	/**
+	 * Fast-path raw SSE frame observer for Electron main (`observeStream`).
+	 *
+	 * Returns `true` iff `data` is a `snapshot` frame (preserving `SnapshotReceipt`
+	 * instrumentation in `DesktopStreamRelay`), while avoiding synchronously
+	 * `JSON.parse`ing multi-megabyte `history.entries` payloads in Electron main
+	 * before the renderer parses the same string:
+	 *
+	 * - When `!this.shouldObserve()`: detects `snapshot` envelopes from head/tail
+	 *   bytes without calling `JSON.parse` at all.
+	 * - When `data.length > FAST_SNAPSHOT_PARSE_BYTES` (32 KiB) and the frame is
+	 *   a `snapshot`: extracts only the bounded `frontend` object via a string-safe
+	 *   balanced-brace scan to record `frontend.epoch` and check `pending_gate`.
+	 *   Falls back to full `JSON.parse` ONLY if a non-null `pending_gate` is
+	 *   present or fast extraction misses.
+	 */
+	observeRaw(sessionId: string, data: string): true | undefined {
+		const fastSnapshot = detectSnapshotFrameEnvelope(data);
+		if (!this.shouldObserve()) {
+			if (fastSnapshot !== null) return fastSnapshot ? true : undefined;
+			try {
+				const frame = JSON.parse(data) as { type?: unknown };
+				return frame?.type === "snapshot" ? true : undefined;
+			} catch {
+				return undefined;
+			}
+		}
+		if (data.length > FAST_SNAPSHOT_PARSE_BYTES && fastSnapshot === true) {
+			const fast = extractSnapshotFrontendFast(data);
+			if (fast !== null && fast.hasPendingGate === false) {
+				this.epochs.set(sessionId, fast.epoch);
+				return true;
+			}
+		}
+		let snapshot: true | undefined;
+		try {
+			const frame = JSON.parse(data) as DesktopSessionFrame | DesktopFeedFrame;
+			if (frame?.type === "snapshot") snapshot = true;
+			this.observe(sessionId, frame);
+		} catch {
+			// A frame the renderer cannot parse is not a notification either.
+		}
+		return snapshot;
+	}
+
 	observe(
 		sessionId: string,
 		frame: DesktopSessionFrame | DesktopFeedFrame,
@@ -1479,5 +1533,260 @@ export class DesktopNotifier {
 			});
 		});
 		notification.show();
+	}
+}
+
+/**
+ * Threshold above which `DesktopNotifier.observeRaw` avoids full `JSON.parse`
+ * on `snapshot` SSE frames by fast-extracting only `payload.frontend`.
+ */
+export const FAST_SNAPSHOT_PARSE_BYTES = 32 * 1024;
+
+/** Maximum byte span scanned for the `payload.frontend` object before falling back. */
+const FAST_FRONTEND_SCAN_MAX_BYTES = 64 * 1024;
+
+function skipJsonWhitespace(data: string, pos: number): number {
+	let i = pos;
+	while (i < data.length) {
+		const ch = data.charCodeAt(i);
+		if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+			i += 1;
+		} else {
+			break;
+		}
+	}
+	return i;
+}
+
+/**
+ * Scan a JSON string literal starting at its opening `"` (`data[openQuote]`).
+ * Returns the index of the closing unescaped `"`, or `-1` if malformed.
+ */
+function scanJsonStringEnd(data: string, openQuote: number): number {
+	if (data.charCodeAt(openQuote) !== 34 /* " */) return -1;
+	let escaped = false;
+	for (let i = openQuote + 1; i < data.length; i += 1) {
+		const ch = data.charCodeAt(i);
+		if (escaped) {
+			escaped = false;
+		} else if (ch === 92 /* \ */) {
+			escaped = true;
+		} else if (ch === 34 /* " */) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+/**
+ * Scan one JSON object or array literal starting at `openIndex` (`{` or `[`),
+ * respecting quoted string literals and backslash escapes, optionally bounded
+ * by `maxBytes`. Returns the inclusive closing brace/bracket index, or `-1`.
+ */
+function findMatchingJsonContainerEnd(
+	data: string,
+	openIndex: number,
+	maxBytes = Number.POSITIVE_INFINITY,
+): number {
+	const openCh = data.charCodeAt(openIndex);
+	if (openCh !== 123 /* { */ && openCh !== 91 /* [ */) return -1;
+	const limit = Math.min(data.length, openIndex + maxBytes);
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	for (let i = openIndex; i < limit; i += 1) {
+		const ch = data.charCodeAt(i);
+		if (inString) {
+			if (escaped) {
+				escaped = false;
+			} else if (ch === 92 /* \ */) {
+				escaped = true;
+			} else if (ch === 34 /* " */) {
+				inString = false;
+			}
+			continue;
+		}
+		if (ch === 34 /* " */) {
+			inString = true;
+		} else if (ch === 123 /* { */ || ch === 91 /* [ */) {
+			depth += 1;
+		} else if (ch === 125 /* } */ || ch === 93 /* ] */) {
+			depth -= 1;
+			if (depth === 0) return i;
+		}
+	}
+	return -1;
+}
+
+/**
+ * Advance past one JSON value starting at `start` without allocating substrings
+ * or AST nodes. Returns the index immediately after the value, or `-1` on
+ * malformed input.
+ */
+function skipJsonValue(data: string, start: number): number {
+	if (start >= data.length) return -1;
+	const ch = data.charCodeAt(start);
+	if (ch === 34 /* " */) {
+		const end = scanJsonStringEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	if (ch === 123 /* { */ || ch === 91 /* [ */) {
+		const end = findMatchingJsonContainerEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (
+			c === 44 /* , */ ||
+			c === 125 /* } */ ||
+			c === 93 /* ] */ ||
+			c === 32 ||
+			c === 9 ||
+			c === 10 ||
+			c === 13
+		) {
+			break;
+		}
+		i += 1;
+	}
+	return i > start ? i : -1;
+}
+
+/**
+ * Walk ONLY the direct (depth-1) keys of a JSON object literal starting at
+ * `openBrace`. Nested strings and objects are skipped via structural depth
+ * tracking so keys inside tool arguments or message prose can never spoof or
+ * shadow top-level properties. Returns `false` if syntax is unexpected or a
+ * key contains escape sequences (signaling callers to fall back to `JSON.parse`).
+ */
+function scanDirectObjectKeys(
+	data: string,
+	openBrace: number,
+	onKey: (key: string, valueStart: number) => "stop" | "continue",
+): boolean {
+	if (data.charCodeAt(openBrace) !== 123 /* { */) return false;
+	let pos = skipJsonWhitespace(data, openBrace + 1);
+	if (pos >= data.length) return false;
+	if (data.charCodeAt(pos) === 125 /* } */) return true;
+	while (pos < data.length) {
+		if (data.charCodeAt(pos) !== 34 /* " */) return false;
+		const keyEnd = scanJsonStringEnd(data, pos);
+		if (keyEnd < 0) return false;
+		const rawKey = data.slice(pos + 1, keyEnd);
+		if (rawKey.includes("\\")) return false;
+		pos = skipJsonWhitespace(data, keyEnd + 1);
+		if (data.charCodeAt(pos) !== 58 /* : */) return false;
+		const valueStart = skipJsonWhitespace(data, pos + 1);
+		if (valueStart >= data.length) return false;
+		if (onKey(rawKey, valueStart) === "stop") return true;
+		const valueEnd = skipJsonValue(data, valueStart);
+		if (valueEnd < 0) return false;
+		pos = skipJsonWhitespace(data, valueEnd);
+		const sep = data.charCodeAt(pos);
+		if (sep === 44 /* , */) {
+			pos = skipJsonWhitespace(data, pos + 1);
+			continue;
+		}
+		if (sep === 125 /* } */) return true;
+		return false;
+	}
+	return false;
+}
+
+/**
+ * Detect whether a raw SSE JSON payload is a top-level `"type": "snapshot"`
+ * frame without parsing `history.entries`. Walks ONLY direct top-level keys of
+ * the JSON object with string/brace depth tracking so nested `"type":"snapshot"`
+ * text inside payloads can never spoof a snapshot envelope. Returns `null` when
+ * callers should fall back to `JSON.parse`.
+ */
+export function detectSnapshotFrameEnvelope(data: string): boolean | null {
+	const start = skipJsonWhitespace(data, 0);
+	if (start >= data.length || data.charCodeAt(start) !== 123 /* { */) {
+		return null;
+	}
+	let result: boolean | null = null;
+	const ok = scanDirectObjectKeys(data, start, (key, valueStart) => {
+		if (key !== "type") return "continue";
+		if (data.charCodeAt(valueStart) !== 34 /* " */) return "stop";
+		const endQuote = scanJsonStringEnd(data, valueStart);
+		if (endQuote < 0) return "stop";
+		const rawVal = data.slice(valueStart + 1, endQuote);
+		if (rawVal.includes("\\")) return "stop";
+		result = rawVal === "snapshot";
+		return "stop";
+	});
+	return ok ? result : null;
+}
+
+/**
+ * Extract `frontend.epoch` and whether `frontend.snapshot.pending_gate` is
+ * non-null from a large raw `snapshot` SSE string without parsing
+ * `history.entries`. Walks direct top-level keys of the envelope and of
+ * `payload` so a nested `"frontend"` object inside `history` or inside
+ * `pending_gate.arguments` can never shadow the real `payload.frontend`.
+ * Returns `null` on any unexpected layout so callers fall back safely to full
+ * `JSON.parse`.
+ */
+export function extractSnapshotFrontendFast(
+	data: string,
+): { epoch: string; hasPendingGate: boolean } | null {
+	const rootBrace = skipJsonWhitespace(data, 0);
+	if (rootBrace >= data.length || data.charCodeAt(rootBrace) !== 123 /* { */) {
+		return null;
+	}
+	let payloadBrace = -1;
+	const foundPayload = scanDirectObjectKeys(
+		data,
+		rootBrace,
+		(key, valueStart) => {
+			if (key !== "payload") return "continue";
+			if (data.charCodeAt(valueStart) === 123 /* { */) {
+				payloadBrace = valueStart;
+			}
+			return "stop";
+		},
+	);
+	if (!foundPayload || payloadBrace < 0) return null;
+
+	let frontendBrace = -1;
+	const foundFrontend = scanDirectObjectKeys(
+		data,
+		payloadBrace,
+		(key, valueStart) => {
+			if (key !== "frontend") return "continue";
+			if (data.charCodeAt(valueStart) === 123 /* { */) {
+				frontendBrace = valueStart;
+			}
+			return "stop";
+		},
+	);
+	if (!foundFrontend || frontendBrace < 0) return null;
+
+	const endBrace = findMatchingJsonContainerEnd(
+		data,
+		frontendBrace,
+		FAST_FRONTEND_SCAN_MAX_BYTES,
+	);
+	if (endBrace < 0) return null;
+	try {
+		const frontend = JSON.parse(data.slice(frontendBrace, endBrace + 1)) as {
+			epoch?: unknown;
+			snapshot?: { pending_gate?: unknown } | null;
+		};
+		if (
+			typeof frontend?.epoch !== "string" ||
+			!frontend.snapshot ||
+			typeof frontend.snapshot !== "object"
+		) {
+			return null;
+		}
+		return {
+			epoch: frontend.epoch,
+			hasPendingGate: frontend.snapshot.pending_gate != null,
+		};
+	} catch {
+		return null;
 	}
 }

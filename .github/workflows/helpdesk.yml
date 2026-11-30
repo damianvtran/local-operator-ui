@@ -75,10 +75,10 @@ run-name: >-
 
 on:
   schedule:
-    # The sweep. Its cadence is the wait's granularity: an engagement fires
-    # after REVIEW_DELAY_MINUTES (or VERDICT_SETTLE_MINUTES), plus at most one
-    # sweep interval of scheduling slack.
-    - cron: '*/15 * * * *'
+    # Hourly sweep off the hour (24/day instead of 96/day): reconcile.sh waits
+    # 30m (REVIEW_DELAY_MINUTES) / 15m (VERDICT_SETTLE_MINUTES) before engaging
+    # anyway, so 15-minute polling wasted 72 billed runner-min/day.
+    - cron: '17 * * * *'
   issues:
     types: [opened]
   issue_comment:
@@ -191,6 +191,9 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
+          # Only `.github/helpdesk` is needed (~25 KB); avoid pulling the 490 MB
+          # tracked tree on every scheduled sweep.
+          sparse-checkout: .github/helpdesk
       - name: Sweep — decide which engagements are due
         id: sweep
         if: steps.key.outputs.enabled == 'true'

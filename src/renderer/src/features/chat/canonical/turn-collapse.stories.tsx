@@ -25,12 +25,19 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { useEffect, useRef, useState } from "react";
+import {
+	type ComponentProps,
+	type ReactNode,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import "../../../styles/index.css";
 import type {
 	DesktopHistoryPage,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { TurnSummary } from "../components/trace/turn-summary";
 import { CanonicalTranscript } from "./canonical-transcript";
 import type { CanonicalTranscriptStatus } from "./transcript-pane";
 import {
@@ -2032,4 +2039,97 @@ const QuietExchangeStagesFrame = () => {
 /** Stable capture id: chat-turn-collapse--quiet-exchange-stages. */
 export const QuietExchangeStages: Story = {
 	render: () => <QuietExchangeStagesFrame />,
+};
+
+const SpanExpansionFrame = ({
+	caption,
+	spanExpansion,
+	children,
+}: {
+	caption: string;
+	spanExpansion: NonNullable<
+		ComponentProps<typeof TurnSummary>["spanExpansion"]
+	>;
+	children?: ReactNode;
+}) => {
+	const [open, setOpen] = useState(true);
+	return (
+		<div className="bg-canvas p-6 text-ink">
+			<p className="mb-3 text-ink-dim text-meta">{caption}</p>
+			<div className="max-w-[810px]">
+				<TurnSummary
+					recordIds={["u1", "tool:c1", "tool:c2", "a1"]}
+					segmentIds={["seg-span:m1", "tool:c1"]}
+					anchorRecordId="tool:c1"
+					durationS={12.9}
+					actionCount={12}
+					title="Ran 8 commands, read 4 files"
+					stampTs={TS + 72_000}
+					open={open}
+					onOpenChange={setOpen}
+					spanExpansion={spanExpansion}
+				>
+					{children}
+				</TurnSummary>
+			</div>
+		</div>
+	);
+};
+
+/** Condensed span lazy-expand loading indicator (Spinner + Loading steps…). */
+export const CondensedSpanLoading: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Condensed span lazy expand while waiting >100 ms — shared Spinner beside muted loading label."
+			spanExpansion={{
+				loading: true,
+				error: false,
+				onRetry: () => {},
+			}}
+		/>
+	),
+};
+
+/** Condensed span lazy-expand error state (CircleAlert + danger text + ghost Retry button). */
+export const CondensedSpanError: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Condensed span lazy expand failure — danger icon + sentence beside ghost Retry button."
+			spanExpansion={{
+				loading: false,
+				error: true,
+				onRetry: () => {},
+			}}
+		/>
+	),
+};
+
+/** Condensed span chunked continuation footer (hydrated prefix + Show N more steps ghost button). */
+export const CondensedSpanLoadMore: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Chunked condensed span expansion — hydrated rows above the inline Show N more steps ghost button."
+			spanExpansion={{
+				loading: false,
+				error: false,
+				onRetry: () => {},
+				continuationAfterId: "m400",
+				remainingRows: 42,
+				onLoadMore: () => {},
+			}}
+		>
+			<div
+				data-record-id="tool:c1"
+				className="py-0.5 text-ink-muted text-mono-sm"
+			>
+				Read src/invoices/query.ts
+			</div>
+			<div
+				data-record-id="tool:c2"
+				className="py-0.5 text-ink-muted text-mono-sm"
+			>
+				Ran pnpm test:desktop
+			</div>
+		</SpanExpansionFrame>
+	),
 };

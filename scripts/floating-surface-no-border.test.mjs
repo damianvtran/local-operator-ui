@@ -172,6 +172,7 @@ const FLOATING_PRIMITIVES = [
 	"context-menu.tsx",
 	"dialog.tsx",
 	"dropdown-menu.tsx",
+	"hover-card.tsx",
 	"popover.tsx",
 	"select.tsx",
 	"sheet.tsx",
@@ -424,7 +425,7 @@ test("O-6 the focus rule's box-shadow reset never reaches a floating panel", () 
 
 /** The components whose panel is a shared floating primitive's panel. */
 const FLOATING_CALL_SITES =
-	/^(DropdownMenu(Sub)?Content|ContextMenu(Sub)?Content|PopoverContent|TooltipContent|SelectContent|DialogContent|SheetContent)$/;
+	/^(DropdownMenu(Sub)?Content|ContextMenu(Sub)?Content|HoverCardContent|PopoverContent|TooltipContent|SelectContent|DialogContent|SheetContent)$/;
 /** Tailwind's own shadow scale - anything in the `shadow` group but the one shadow. */
 const OTHER_SHADOW =
 	/(?<![\w-])shadow-(?:2xs|xs|sm|md|lg|xl|2xl|none|inner)(?![\w-])/g;

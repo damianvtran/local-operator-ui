@@ -280,6 +280,9 @@ function walkTurns<T>(
 		for (const cycle of cycles) {
 			const close = records[cycle.closeIndex];
 			if (isQuietTurnClose(close)) quietCloseId = close.id;
+			else if (close.kind === "collapsed_segment" && close.closesQuietly) {
+				quietCloseId = close.quietCloseId ?? close.id;
+			}
 		}
 		return {
 			answerId: answer === null ? null : records[answer.closeIndex].id,
@@ -359,8 +362,19 @@ function walkTurns<T>(
 		}
 		if (paintsSomething(record) && !isStatementRow(record)) last = record;
 		if (isTerminalMarker(record)) sawTerminal = true;
-		if (isQuietTurnClose(record)) sawQuietClose = true;
-		if (record.kind === "tool" || record.kind === "assistant") sawWork = true;
+		if (
+			isQuietTurnClose(record) ||
+			(record.kind === "collapsed_segment" && record.closesQuietly)
+		) {
+			sawQuietClose = true;
+		}
+		if (
+			record.kind === "tool" ||
+			record.kind === "assistant" ||
+			(record.kind === "collapsed_segment" && record.sawWork)
+		) {
+			sawWork = true;
+		}
 		open.endIndex = index;
 	});
 	flush("end", items.length - 1);
@@ -425,7 +439,11 @@ export type TurnRun = {
  */
 export function runsOf(rows: Row[]): TurnRun[] {
 	return walkTurns(rows, (row) => row.record).map((span) => ({
-		key: span.closingAnswerId ?? rows[span.endIndex]?.record.id ?? "",
+		key:
+			span.closingAnswerId ??
+			span.quietCloseId ??
+			rows[span.endIndex]?.record.id ??
+			"",
 		opensWithUserRow: span.openingUserIndex !== null,
 		openingIndex: span.openingIndex,
 		endIndex: span.endIndex,
@@ -516,7 +534,8 @@ export function agentTurnHeads(rows: Row[]): Set<string> {
 	const renders = (row: Row | undefined) =>
 		row !== undefined &&
 		(row.record.kind === "assistant" ||
-			(row.record.kind === "tool" && !isQuietTurnCall(row.record)));
+			(row.record.kind === "tool" && !isQuietTurnCall(row.record)) ||
+			(row.record.kind === "collapsed_segment" && row.record.carriesTurnHead));
 
 	for (const span of runsOf(rows)) {
 		const anchored =
@@ -702,7 +721,8 @@ export function isTraceLike(record: TranscriptRecord): boolean {
 		// they take the ledger's gap tier rather than prose's air. A note that
 		// arrived mid-run belongs to the run.
 		record.kind === "peer" ||
-		record.kind === "wake"
+		record.kind === "wake" ||
+		record.kind === "collapsed_segment"
 	);
 }
 

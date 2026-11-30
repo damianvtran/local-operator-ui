@@ -435,6 +435,12 @@ export function useScrollPaging({
 	 */
 	const [failureSuperseded, setFailureSuperseded] = useState(false);
 
+	// Monotonic commit counter bumped in `useLayoutEffect` whenever row count,
+	// hidden count, or `hasMore` commits. Lets `awaitLanding` settle on the first
+	// real post-load commit even when `snapWindowToRunBoundary` absorbs the entire
+	// landed page (`hiddenRows === 0`), avoiding an 8-rAF (~167 ms/page) stall.
+	const commitSeq = useRef(0);
+
 	// Latest values for the rAF pump, which must not be re-created per render.
 	const live = useRef({
 		hiddenRows,
@@ -443,6 +449,7 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
+		commitSeq: 0,
 	});
 	live.current = {
 		hiddenRows,
@@ -451,6 +458,7 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
+		commitSeq: commitSeq.current,
 	};
 
 	const anchor = useRef<{
@@ -689,9 +697,12 @@ export function useScrollPaging({
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */
 	const correctAnchor = useCallback(() => {
-		const el = containerRef.current;
+		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
+		// so token-stream commits while no anchor is held force zero layout reads.
 		const held = anchor.current.sample;
-		if (!el || !held || navigating.current || flying.current) return;
+		if (!held || navigating.current || flying.current) return;
+		const el = containerRef.current;
+		if (!el) return;
 		/*
 		 * THE TAIL GATE. At the tail the reader is following, not holding: the
 		 * newest content must stay pinned, and a correction fired out there would
@@ -1073,6 +1084,7 @@ export function useScrollPaging({
 			// A generation rather than the key itself: A -> B -> A returns to an equal
 			// key with a policy state that was reset twice in between.
 			const askedFor = sessionEpoch.current;
+			const commitBefore = commitSeq.current;
 			void ask().then((outcome) => {
 				if (sessionEpoch.current !== askedFor) return;
 				if (outcome.kind === "failed") {
@@ -1101,21 +1113,22 @@ export function useScrollPaging({
 				 * the pre-landing `hiddenRows` — and that zero is precisely the state
 				 * rule 6 is about. Measured on the real surface: a durable page landed
 				 * with `rows 200 -> 200` and `hiddenRows 0 -> 60`, i.e. the reader's
-				 * arrival was answered and nothing on screen changed. Polling the value
-				 * the decision reads is the fix that does not depend on knowing how
-				 * many frames React needs, and the cap is the same guard the widen path
-				 * uses: a page that legitimately mounts nothing must still settle.
+				 * arrival was answered and nothing on screen changed. Polling `commitSeq`
+				 * alongside `hiddenRows` settles on the very first committed frame even
+				 * when `snapWindowToRunBoundary` absorbs the entire page (`hiddenRows`
+				 * stays 0), eliminating the 8-rAF (~167 ms/page) dead stall; the frame
+				 * cap remains as the backstop for silent pages that move neither count.
 				 */
-				// The same guard as the widen path's `awaitCommit` above, and the same
-				// hazard at the other end of the ask (loader-continuity round 2, R2-1):
-				// this is the continuation that carries `hiddenRowsAfter`, which is what a
-				// stale landing would hand the new conversation as rule 6's debt.
 				const landedFor = sessionEpoch.current;
 				let waited = 0;
 				const awaitLanding = () => {
 					if (sessionEpoch.current !== landedFor) return;
 					const after = live.current.hiddenRows;
-					if (after > 0 || waited >= COMMIT_WAIT_FRAMES) {
+					if (
+						live.current.commitSeq > commitBefore ||
+						after > 0 ||
+						waited >= COMMIT_WAIT_FRAMES
+					) {
 						/*
 						 * The reveal's growth, read at the settle rather than at a
 						 * fixed frame: the rows a page mounts author their height over
@@ -1616,11 +1629,25 @@ export function useScrollPaging({
 	 * shifting"). The drift computation is what keeps the every-commit run free:
 	 * a commit that moved nothing computes zero and writes nothing.
 	 */
+	// Advance `commitSeq` whenever landed rows/paging metadata actually commit
+	// to the DOM, without firing on `revealInFlight`-only re-renders.
+	useLayoutEffect(() => {
+		void rowCount;
+		void hiddenRows;
+		void hasMore;
+		commitSeq.current += 1;
+		live.current.commitSeq = commitSeq.current;
+	}, [rowCount, hiddenRows, hasMore]);
+
 	useLayoutEffect(() => {
 		// `rowCount` stays read for the reason it exists in this signature: it is
 		// the caller's row-arrival signal, now one of the commits this runs on
 		// rather than the only trigger.
 		void rowCount;
+		// Short-circuit before touching any DOM layout property (`scrollTop`,
+		// `getBoundingClientRect`) when no anchor sample is held (e.g. tail-pinned
+		// streaming commits).
+		if (anchor.current.sample === null) return;
 		correctAnchor();
 	});
 

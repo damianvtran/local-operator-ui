@@ -1577,9 +1577,10 @@ test("the picker lists the providers by itself, on the backend's cadence", () =>
 		"Checking…",
 		"and the automatic label fits INSIDE the reserved width (design D1)",
 	);
-	assert.ok(
-		picker.includes('className="min-w-[149px]"'),
-		"the refresh slot reserves the IDLE label's own box (149px, read off the DOM), so the narrower busy labels swap inside a slot whose edges do not move and the controls beside it do not slide (design D1: 38px, twice per open and again on every cadence tick)",
+	assert.match(
+		picker,
+		/className="[^"]*min-w-\[172px\][^"]*"/,
+		"the tonal refresh slot reserves the IDLE icon+label's own box (172px), so the narrower busy labels swap inside a slot whose edges do not move and the controls beside it do not slide (design D1: 38px, twice per open and again on every cadence tick)",
 	);
 	assert.match(
 		picker,

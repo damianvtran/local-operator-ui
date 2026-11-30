@@ -90,3 +90,45 @@ export function transcriptDisplayModeLabel(
 		? t("ui.settings.appearance.transcript_display_mode_setting.by_response")
 		: t("ui.settings.appearance.transcript_display_mode_setting.by_turn");
 }
+
+const UI_PREFERENCES_STORAGE_KEY = "ui-preferences-storage";
+
+let transcriptDisplayModeReader: (() => TranscriptDisplayMode) | null = null;
+
+/**
+ * Register the live store reader for `transcriptDisplayMode`.
+ *
+ * Dependency inversion: lightweight callers such as `open-conversation.ts`
+ * (reached from `project-board.tsx` and node tests) must read the active
+ * display mode without importing `ui-preferences-store.ts`, which pulls in
+ * `@shared/themes` and `@mui/material/styles`. The store registers its reader
+ * on module load; callers without the store fall back cleanly to persisted
+ * `localStorage` or `DEFAULT_TRANSCRIPT_DISPLAY_MODE`.
+ */
+export function registerTranscriptDisplayModeReader(
+	reader: (() => TranscriptDisplayMode) | null,
+): void {
+	transcriptDisplayModeReader = reader;
+}
+
+/**
+ * Read the current `TranscriptDisplayMode` without coupling callers to the
+ * UI-preferences store module graph.
+ */
+export function readCurrentTranscriptDisplayMode(): TranscriptDisplayMode {
+	if (transcriptDisplayModeReader !== null) {
+		return parseTranscriptDisplayMode(transcriptDisplayModeReader());
+	}
+	try {
+		const storage =
+			typeof globalThis !== "undefined" ? globalThis.localStorage : undefined;
+		const raw = storage?.getItem(UI_PREFERENCES_STORAGE_KEY);
+		if (!raw) return DEFAULT_TRANSCRIPT_DISPLAY_MODE;
+		const parsed = JSON.parse(raw) as {
+			state?: { transcriptDisplayMode?: unknown };
+		} | null;
+		return parseTranscriptDisplayMode(parsed?.state?.transcriptDisplayMode);
+	} catch {
+		return DEFAULT_TRANSCRIPT_DISPLAY_MODE;
+	}
+}

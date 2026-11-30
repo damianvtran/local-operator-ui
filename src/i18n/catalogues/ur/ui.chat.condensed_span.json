@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "یہ مراحل لوڈ نہیں ہو سکے",
+	"ui.chat.condensed_span.loading_steps": "مراحل لوڈ ہو رہے ہیں…",
+	"ui.chat.condensed_span.retry": "دوبارہ کوشش کریں",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, one {مزید {count, number, ::group-off} مرحلہ دکھائیں} other {مزید {count, number, ::group-off} مراحل دکھائیں}}"
+}

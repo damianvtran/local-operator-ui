@@ -446,6 +446,63 @@
 		"note": "A review exists but its verdict was not stated.",
 		"length": "One row; avoid adding an explanatory sentence."
 	},
+	"ui.code_review.pill.aria_fallback": {
+		"role": "accessible link name",
+		"tone": "Concise, factual spoken label.",
+		"note": "Accessible name for an inline pull/merge request pill when no fetched title is available yet. Clicking opens the request in the system browser.",
+		"length": "One concise spoken phrase.",
+		"placeholders": {
+			"identity": "Repository path and request number, e.g. owner/repo#42 or group/project!17, verbatim."
+		}
+	},
+	"ui.code_review.pill.aria_with_state": {
+		"role": "accessible link name",
+		"tone": "Concise, factual spoken label.",
+		"note": "Accessible name for an inline pull/merge request pill with a fetched title and lifecycle state. Clicking opens the request in the system browser.",
+		"length": "One concise spoken phrase.",
+		"placeholders": {
+			"identity": "Repository path and request number, e.g. owner/repo#42 or group/project!17, verbatim.",
+			"title": "Pull/merge request title from the forge, verbatim.",
+			"state": "Already localized lifecycle state word (Open, Draft, Merged, Closed)."
+		}
+	},
+	"ui.code_review.pill.aria_with_title": {
+		"role": "accessible link name",
+		"tone": "Concise, factual spoken label.",
+		"note": "Accessible name for an inline pull/merge request pill with a fetched title and no lifecycle badge. Clicking opens the request in the system browser.",
+		"length": "One concise spoken phrase.",
+		"placeholders": {
+			"identity": "Repository path and request number, e.g. owner/repo#42 or group/project!17, verbatim.",
+			"title": "Pull/merge request title from the forge, verbatim."
+		}
+	},
+	"ui.code_review.pill.author": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the PR/MR hover preview card naming the pull/merge request author.",
+		"length": "One word."
+	},
+	"ui.code_review.pill.branch": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the PR/MR hover preview card naming the source/target git branch (e.g. feat/x -> main).",
+		"length": "One word."
+	},
+	"ui.code_review.pill.checks": {
+		"role": "metadata field label",
+		"tone": "Short noun label in sentence case.",
+		"note": "Metadata row label inside the PR/MR hover preview card naming CI/pipeline checks status.",
+		"length": "One word."
+	},
+	"ui.code_review.pill.open_on_host": {
+		"role": "footer action label",
+		"tone": "Concise verb phrase in sentence case.",
+		"note": "Fallback footer hint in the PR/MR hover preview card when no forge metadata row is loaded and the link points to a custom or self-hosted forge host.",
+		"length": "One short line.",
+		"placeholders": {
+			"host": "Hostname of the forge (e.g. gitlab.internal), verbatim."
+		}
+	},
 	"ui.code_review.relation.inherited": {
 		"role": "provenance status",
 		"tone": "Short lowercase provenance/status clause; preserve the existing register.",

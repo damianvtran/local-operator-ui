@@ -73,6 +73,7 @@ const WORKED_RE = /Worked/;
 /** The frames the app queued but the test has not run yet. */
 const rafQueue = [];
 const scrollCalls = [];
+let reduceMotion = false;
 const shims = {
 	window,
 	document: window.document,
@@ -120,7 +121,7 @@ const shims = {
 		}
 	},
 	matchMedia: (query) => ({
-		matches: false,
+		matches: query === "(prefers-reduced-motion: reduce)" && reduceMotion,
 		media: query,
 		onchange: null,
 		addEventListener() {},
@@ -168,14 +169,19 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { CanonicalTranscript, dbgRowGroupsRebuilds } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { __resetTurnCollapseOpen, writeRunExpanded, expandedRunsOf, forgetTurnCollapseOpen, __turnCollapseOpenStats } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			/* The settle latch's store: the per-test reset the latch cases below owe, exactly as the expansions' is owed. */
 			'export { __resetWatchedRuns, watchedRunOf, writeWatchedRun } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 			/* The gap tiers as VALUES, so the report's spacing asserts against the shipped table rather than a retyped class. */
 			'export { GAP } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
-			/* The walk's bound, so the assertion below names the shipped number. */
-			'export { ALIGN_WALK_MAX_PAGES } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
+			/* The walk's bound and plan counter, so the assertions below name the shipped module. */
+			'export { ALIGN_WALK_MAX_PAGES, dbgCollapsePlanCalls } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
+			'export { deriveWorkingLine, ownerInFlight } from "./src/renderer/src/features/chat/canonical/working-line-model";',
+			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
+			'export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";',
+			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
+			'export { TranscriptEntrySlot } from "./src/renderer/src/features/chat/canonical/transcript-entry-slot";',
 			/* The settle cadence the walk's wake arms on, so the counter below reads the
 			 * module's own number rather than a retyped one. */
 			'export { SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";',
@@ -238,6 +244,7 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	dbgRowGroupsRebuilds,
 	__resetTurnCollapseOpen,
 	writeRunExpanded,
 	expandedRunsOf,
@@ -248,6 +255,13 @@ const {
 	writeWatchedRun,
 	GAP,
 	ALIGN_WALK_MAX_PAGES,
+	dbgCollapsePlanCalls,
+	deriveWorkingLine,
+	ownerInFlight,
+	ToolRow,
+	TraceFold,
+	TurnSummary,
+	TranscriptEntrySlot,
 	SETTLE_MS,
 	backendSettingsKeys,
 	desktopKeys,
@@ -451,13 +465,24 @@ const bar = (mounted) => mounted.container.querySelector("[data-turn-summary]");
 const rowBox = (mounted, id) =>
 	mounted.container.querySelector(`[data-record-id="${id}"][data-record-kind]`);
 const barTrigger = (mounted) => bar(mounted)?.querySelector("button");
-const click = async (element) => {
+const finishExit = async (root, propertyName = "grid-template-rows") => {
+	const scope = root?.closest?.("[data-turn-summary]") ?? root;
+	const body = scope?.querySelector?.("[data-disclosure-body]");
+	if (!body) return;
+	const event = new window.Event("transitionend", { bubbles: true });
+	Object.defineProperty(event, "propertyName", { value: propertyName });
+	await act(async () => body.dispatchEvent(event));
+};
+const click = async (element, finish = true) => {
 	assert.ok(element, "the control exists");
 	await act(async () => {
 		element.dispatchEvent(
 			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
 		);
 	});
+	if (finish && element.getAttribute("aria-expanded") === "false") {
+		await finishExit(element);
+	}
 };
 /** Run the queued animation frames, inside `act` so the commits they trigger settle. */
 const flushFrames = async () => {
@@ -4950,5 +4975,840 @@ test("a head-cut group bar speaks and titles itself in the active locale", async
 		mounted.container.querySelector("[data-condense-announcement]")
 			?.textContent,
 		"⟦fr⟧ pairs ⟦fr⟧: ⟦fr⟧ au moins 2 ⟦fr⟧.",
+	);
+});
+
+test("text-only turn summary retains exit body inert until grid-template-rows transitionend, then unmounts", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:anim-1"),
+		toolRecord("tool:anim-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:anim-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed turn bar mounts zero animated disclosure wrapper DOM at rest",
+	);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:anim-1"), "opening reveals the hidden row");
+	await click(barTrigger(mounted), false);
+	const body = bar(mounted)?.querySelector("[data-disclosure-body]");
+	assert.ok(body, "closing retains the animated body while height collapses");
+	assert.ok(rowBox(mounted, "tool:anim-1"), "row survives during height exit");
+	assert.equal(body.getAttribute("aria-hidden"), "true");
+	assert.equal(body.hasAttribute("inert"), true);
+	await finishExit(bar(mounted), "opacity");
+	assert.ok(
+		rowBox(mounted, "tool:anim-1"),
+		"opacity transitionend must not cut off grid-template-rows exit",
+	);
+	await finishExit(bar(mounted), "grid-template-rows");
+	assert.equal(
+		rowBox(mounted, "tool:anim-1"),
+		null,
+		"row unmounts once grid-template-rows finishes",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"animated wrapper unmounts completely at closed steady state",
+	);
+});
+
+test("turn summary closes immediately without exit retention under prefers-reduced-motion", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	reduceMotion = true;
+	t.after(() => {
+		reduceMotion = false;
+	});
+	const mounted = await mount(t, [
+		userRecord("user:rm-1"),
+		toolRecord("tool:rm-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:rm-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:rm-1"));
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:rm-1"),
+		null,
+		"reduced motion unmounts the closed body immediately",
+	);
+	assert.equal(bar(mounted)?.querySelector("[data-disclosure-body]"), null);
+});
+
+test("media-bearing turn summary swaps atomically without exit retention or duplicate images", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:media-1"),
+		toolRecord("tool:media-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+			images: [shotImage("tool:media-1", 0)],
+		}),
+		answerRecord("answer:media-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed media bar has no animated body",
+	);
+	await click(barTrigger(mounted), false);
+	assert.ok(rowBox(mounted, "tool:media-1"), "opening reveals the media row");
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:media-1"),
+		null,
+		"closing a media-bearing bar unmounts immediately without exit retention",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"no exit-retained disclosure body beside the condensed media strip",
+	);
+});
+
+/* -------- Condensing continuity & streaming performance regressions ------ */
+
+const PERF_TS = 1_760_000_000_000;
+
+const perfUserRec = (id, text = "hello", ts = PERF_TS) => ({
+	kind: "user",
+	id,
+	ts,
+	text,
+	images: [],
+});
+
+const perfAssistantRec = (id, text = "answer", extra = {}) => ({
+	kind: "assistant",
+	id,
+	ts: PERF_TS + 1000,
+	text,
+	streaming: false,
+	stopReason: "stop",
+	error: false,
+	...extra,
+});
+
+const perfToolRec = (id, extra = {}) => ({
+	kind: "tool",
+	id: `tool:${id}`,
+	toolCallId: id,
+	toolName: "read",
+	intent: null,
+	args: { path: `file-${id}.ts` },
+	phase: "done",
+	argumentBytes: 0,
+	output: "ok",
+	isError: false,
+	durationS: 0.2,
+	startedAt: PERF_TS + 200,
+	endedAt: PERF_TS + 400,
+	ts: PERF_TS + 200,
+	images: [],
+	added: 0,
+	removed: 0,
+	diff: null,
+	diffTruncatedRows: 0,
+	diffFull: null,
+	stopped: false,
+	notRunReason: null,
+	notRunKind: null,
+	neverSent: false,
+	...extra,
+});
+
+const perfBuildState = (records, extra = {}) => ({
+	...EMPTY_TRANSCRIPT,
+	records,
+	index: new Map(records.map((record, idx) => [record.id, idx])),
+	...extra,
+});
+
+async function mountPerfTranscript(t, initialRecords, initialProps = {}) {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const container = window.document.createElement("div");
+	window.document.body.appendChild(container);
+	const containerRef = { current: container };
+	const root = createRoot(container);
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	});
+	let currentRecords = initialRecords;
+	let currentProps = initialProps;
+	const renderNow = async (
+		nextRecords = currentRecords,
+		nextProps = currentProps,
+	) => {
+		currentRecords = nextRecords;
+		currentProps = nextProps;
+		const transcript = perfBuildState(nextRecords, nextProps.transcriptExtra);
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client: queryClient },
+					h(CanonicalTranscript, {
+						transcript,
+						frontend: nextProps.frontend ?? {
+							session_id: nextProps.sessionId ?? "perf-session",
+							streaming: Boolean(nextProps.waiting),
+							cwd: "/tmp",
+						},
+						status: nextProps.status ?? "live",
+						waiting: Boolean(nextProps.waiting),
+						starting: Boolean(nextProps.starting),
+						startingAfterId: nextProps.startingAfterId ?? null,
+						startingSession: false,
+						gate: null,
+						loadingOlder: false,
+						onLoadOlder: async () => false,
+						containerRef,
+						isSmallView: false,
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+						...nextProps.extra,
+					}),
+				),
+			);
+		});
+	};
+	await renderNow(initialRecords, initialProps);
+	return { container, render: renderNow };
+}
+
+test("A3: ownerInFlight bridges the 1-frame admitted->turnAlive handoff gap without altering deriveWorkingLine", async (t) => {
+	const echo = perfUserRec("req-1", "run checks", PERF_TS);
+	const running = perfToolRec("c1", { phase: "running", ts: PERF_TS + 100 });
+	const settled = perfToolRec("c1", { phase: "done", ts: PERF_TS + 100 });
+	const streaming = perfAssistantRec("a1", "working...", {
+		streaming: true,
+		stopReason: null,
+		ts: PERF_TS + 200,
+	});
+	const finished = perfAssistantRec("a1", "all done", {
+		streaming: false,
+		stopReason: "stop",
+		ts: PERF_TS + 300,
+	});
+
+	assert.equal(ownerInFlight([echo], "req-1"), false);
+	assert.equal(ownerInFlight([echo, running], "req-1"), true);
+	assert.equal(ownerInFlight([echo, streaming], "req-1"), true);
+	assert.equal(ownerInFlight([echo, settled], "req-1"), false);
+	assert.equal(ownerInFlight([echo, settled, finished], "req-1"), false);
+	// Existing deriveWorkingLine unit contract remains unchanged.
+	assert.equal(
+		deriveWorkingLine({
+			waiting: false,
+			compacting: false,
+			starting: true,
+			startingAfterId: "req-1",
+			gate: false,
+			unavailable: false,
+			records: [echo, running],
+		}),
+		null,
+	);
+
+	// Mounted transcript: starting=true, waiting=false (frontend.streaming lagging 1 frame)
+	// with a running tool must keep paneIsLive=true so the active run does NOT condense.
+	const mounted = await mountPerfTranscript(
+		t,
+		[
+			echo,
+			perfToolRec("done-1", { ts: PERF_TS + 10 }),
+			perfToolRec("done-2", { ts: PERF_TS + 20 }),
+			perfToolRec("done-3", { ts: PERF_TS + 30 }),
+			running,
+		],
+		{ waiting: false, starting: true, startingAfterId: "req-1" },
+	);
+	assert.equal(
+		mounted.container.querySelector("[data-turn-summary]"),
+		null,
+		"active run must not prematurely condense during 1-frame admitted->turnAlive handoff",
+	);
+	assert.equal(
+		watchedRunOf("perf-session"),
+		"req-1",
+		"live handoff latches watchedRun because paneIsLive is true",
+	);
+
+	// R1-7 / U5: once the stream is terminally unavailable, `hasStartingInFlight`
+	// must NOT keep `paneIsLive = true` stuck (tested on a fresh mount without a
+	// prior live watchedRun latch).
+	await mountPerfTranscript(
+		t,
+		[
+			echo,
+			perfToolRec("done-1", { ts: PERF_TS + 10 }),
+			perfToolRec("done-2", { ts: PERF_TS + 20 }),
+			perfToolRec("done-3", { ts: PERF_TS + 30 }),
+			running,
+		],
+		{
+			sessionId: "a3-unavailable",
+			waiting: false,
+			starting: true,
+			startingAfterId: "req-1",
+			status: "unavailable",
+			extra: { failure: { kind: "network", message: "disconnected" } },
+		},
+	);
+	assert.equal(
+		watchedRunOf("a3-unavailable"),
+		null,
+		"terminal unavailable stream must gate hasStartingInFlight so paneIsLive does not stick true",
+	);
+});
+
+test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when newest answerless run grows", async (t) => {
+	const base = [
+		perfUserRec("u1", "start", PERF_TS),
+		perfToolRec("t1", { ts: PERF_TS + 100 }),
+		perfToolRec("t2", { ts: PERF_TS + 200 }),
+		perfToolRec("t3", { ts: PERF_TS + 300 }),
+	];
+	// Initial idle open: arrives collapsed (baseline).
+	const mounted = await mountPerfTranscript(t, base, {
+		sessionId: "a4-session",
+		waiting: false,
+	});
+	assert.ok(
+		mounted.container.querySelector("[data-turn-summary]") !== null,
+		"initial idle mount arrives collapsed",
+	);
+	// Now a new tool row appends to the tail of the newest answerless run while
+	// `waiting` is still false: synchronous latching must immediately uncondense
+	// on the SAME commit (never staying collapsed for an extra post-effect frame).
+	await mounted.render([...base, perfToolRec("t4", { ts: PERF_TS + 400 })], {
+		sessionId: "a4-session",
+		waiting: false,
+	});
+	assert.equal(
+		mounted.container.querySelector("[data-turn-summary]"),
+		null,
+		"tail growth on an answerless newest run latches watchedRun synchronously",
+	);
+	assert.equal(
+		watchedRunOf("a4-session"),
+		"u1",
+		"watchedRun persists to the conversation store",
+	);
+});
+
+test("A5: opening a new run preserves prior tail TurnSummary DOM identity and expanded state", async (t) => {
+	// A settled run closing quietly (`no_reply`) with a non-internal tail
+	// segment (`t4`, `t5`): while it is the newest run, `appendable === true`
+	// gives that tail bar `qg:tool:t4`; when `u2` opens a new run below,
+	// `appendable` flips `true -> false` (`qg:tool:t4` -> `seg:tool:t5`).
+	const tailRun = [
+		perfUserRec("u1", "first task", PERF_TS),
+		perfAssistantRec("a1", "primary answer", { ts: PERF_TS + 100 }),
+		perfToolRec("t4", { ts: PERF_TS + 200 }),
+		perfToolRec("t5", { toolName: "no_reply", args: {}, ts: PERF_TS + 300 }),
+	];
+	// Case 1: reader expands the non-internal tail bar, then sends a new message.
+	const mountedOpen = await mountPerfTranscript(t, tailRun, {
+		sessionId: "a5-open",
+		waiting: false,
+	});
+	const barBeforeOpen = mountedOpen.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.ok(barBeforeOpen !== null, "tail bar renders");
+	const trigger = barBeforeOpen.querySelector("button[aria-expanded]");
+	assert.ok(trigger !== null);
+	await act(async () => {
+		trigger.click();
+	});
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+	await mountedOpen.render(
+		[...tailRun, perfUserRec("u2", "second task", PERF_TS + 5000)],
+		{ sessionId: "a5-open", waiting: true },
+	);
+	const barAfterOpen = mountedOpen.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.equal(
+		barAfterOpen,
+		barBeforeOpen,
+		"expanded tail TurnSummary DOM node must not remount when a new run opens",
+	);
+	assert.equal(
+		barAfterOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"expanded non-internal tail bar must stay expanded when a new run opens",
+	);
+
+	// U1: focusing/selecting a child inside the expanded non-internal `qg:` tail
+	// bar and then blurring/clearing must NOT vanish the bar into loose rows or
+	// evict its `qg:` key and snap it shut on blur.
+	const childRow = barAfterOpen.querySelector('[data-record-id="tool:t4"]');
+	assert.ok(childRow !== null, "expanded tail bar mounts its child row");
+	const childButton = childRow.querySelector("button");
+	assert.ok(
+		childButton !== null,
+		"expanded tail bar child row mounts a focusable button",
+	);
+	await act(async () => {
+		childButton.focus();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusin", { bubbles: true }),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusing a child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusing a child inside expanded non-internal qg: bar keeps aria-expanded='true'",
+	);
+	await act(async () => {
+		childButton.blur();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusout", {
+				bubbles: true,
+				relatedTarget: null,
+			}),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"blurring child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"blurring child inside expanded non-internal qg: bar keeps it open",
+	);
+	// Also exercise `focusHold` via `selectedRecordId` (text selection inside
+	// `[data-record-id="tool:t4"]`), which directly flips `turn-collapse-model`'s
+	// pre-transfer focus hold on the `seg:` key.
+	const origGetSelection = window.getSelection.bind(window);
+	let activeSelectionText = "file-t4.ts";
+	let activeSelectionNode = childRow;
+	window.getSelection = () => ({
+		rangeCount: activeSelectionText ? 1 : 0,
+		anchorNode: activeSelectionText ? activeSelectionNode : null,
+		focusNode: activeSelectionText ? activeSelectionNode : null,
+		toString: () => activeSelectionText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(activeSelectionText && node.contains(activeSelectionNode)),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar open",
+	);
+	activeSelectionText = "";
+	activeSelectionNode = null;
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"clearing focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"clearing focusHold/selection must NOT snap expanded non-internal qg: bar shut",
+	);
+
+	// Case 2: collapsed tail bar also keeps the exact same DOM node (no remount).
+	const mountedClosed = await mountPerfTranscript(t, tailRun, {
+		sessionId: "a5-closed",
+		waiting: false,
+	});
+	const barBeforeClosed = mountedClosed.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.ok(barBeforeClosed !== null);
+	await mountedClosed.render(
+		[...tailRun, perfUserRec("u2", "second task", PERF_TS + 5000)],
+		{ sessionId: "a5-closed", waiting: true },
+	);
+	const barAfterClosed = mountedClosed.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.equal(
+		barAfterClosed,
+		barBeforeClosed,
+		"collapsed tail TurnSummary DOM node must not remount when a new run opens",
+	);
+});
+
+test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, zero collapsePlan re-runs, and memoized trace components", async (t) => {
+	// Verify TraceFold, TurnSummary, ToolRow, and TranscriptEntrySlot are all React.memo wrapped.
+	const MEMO_TYPE = Symbol.for("react.memo");
+	assert.equal(ToolRow.$$typeof, MEMO_TYPE, "ToolRow is memoized");
+	assert.equal(TraceFold.$$typeof, MEMO_TYPE, "TraceFold is memoized");
+	assert.equal(TurnSummary.$$typeof, MEMO_TYPE, "TurnSummary is memoized");
+	assert.equal(
+		TranscriptEntrySlot.$$typeof,
+		MEMO_TYPE,
+		"TranscriptEntrySlot is memoized",
+	);
+
+	// Build a realistic 15-turn transcript with tool runs + a streaming tail answer.
+	const records = [];
+	for (let turn = 0; turn < 15; turn++) {
+		const baseTs = PERF_TS + turn * 10_000;
+		records.push(perfUserRec(`u-${turn}`, `Question ${turn}`, baseTs));
+		for (let j = 0; j < 4; j++) {
+			records.push(
+				perfToolRec(`t-${turn}-${j}`, { ts: baseTs + 100 + j * 50 }),
+			);
+		}
+		records.push(
+			perfAssistantRec(`a-${turn}`, `Settled answer ${turn}`, {
+				ts: baseTs + 5000,
+			}),
+		);
+	}
+	const streamBase = PERF_TS + 200_000;
+	records.push(perfUserRec("u-live", "Stream me a response", streamBase));
+	records.push(
+		perfAssistantRec("a-live", "Initial ", {
+			streaming: true,
+			stopReason: null,
+			ts: streamBase + 100,
+		}),
+	);
+
+	const mounted = await mountPerfTranscript(t, records, {
+		sessionId: "b-perf-session",
+		waiting: true,
+	});
+	// Drain queued rAFs so the initial render window widens to mount all 15
+	// settled turns before measuring per-token streaming work.
+	await flushFrames();
+
+	// Spy on querySelectorAll("[data-lo-entry-key]") and getBoundingClientRect
+	// across 30 streamed prose tokens.
+	let entryKeyQueries = 0;
+	let rectReads = 0;
+	const origQsa = mounted.container.querySelectorAll.bind(mounted.container);
+	mounted.container.querySelectorAll = (selector) => {
+		if (String(selector).includes("data-lo-entry-key")) entryKeyQueries += 1;
+		return origQsa(selector);
+	};
+	const origRect = window.HTMLElement.prototype.getBoundingClientRect;
+	window.HTMLElement.prototype.getBoundingClientRect = function (...args) {
+		rectReads += 1;
+		return origRect.apply(this, args);
+	};
+	t.after(() => {
+		window.HTMLElement.prototype.getBoundingClientRect = origRect;
+	});
+
+	const planBefore = dbgCollapsePlanCalls.count;
+	const rowGroupsBefore = dbgRowGroupsRebuilds.count;
+	const settledBarsBefore = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.ok(settledBarsBefore.length >= 15, "settled turn bars mounted");
+
+	let accumulated = "Initial ";
+	for (let token = 0; token < 30; token++) {
+		accumulated += `word${token} `;
+		const nextRecords = records.slice();
+		// Advance `frame` on every delta just like live `transcript-reducer.ts`
+		// so `isPureAssistantProseDelta` is exercised under real streaming frames.
+		nextRecords[nextRecords.length - 1] = {
+			...nextRecords[nextRecords.length - 1],
+			text: accumulated,
+			frame: { epoch: 1, seq: token + 1 },
+		};
+		await mounted.render(nextRecords, {
+			sessionId: "b-perf-session",
+			waiting: true,
+		});
+	}
+
+	const planDelta = dbgCollapsePlanCalls.count - planBefore;
+	const rowGroupsDelta = dbgRowGroupsRebuilds.count - rowGroupsBefore;
+	assert.equal(
+		planDelta,
+		0,
+		"prose-only streaming tokens must trigger 0 collapsePlan recomputations",
+	);
+	assert.equal(
+		rowGroupsDelta,
+		0,
+		"prose-only streaming tokens with advancing frame must trigger 0 rowGroups/foldRuns rebuilds",
+	);
+	assert.equal(
+		entryKeyQueries,
+		0,
+		"streaming commits must perform 0 querySelectorAll('[data-lo-entry-key]') scans",
+	);
+	assert.equal(
+		rectReads,
+		0,
+		"streaming commits must perform 0 getBoundingClientRect() layout reflow reads",
+	);
+
+	const settledBarsAfter = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(settledBarsAfter.length, settledBarsBefore.length);
+	for (let i = 0; i < settledBarsBefore.length; i++) {
+		assert.equal(
+			settledBarsAfter[i],
+			settledBarsBefore[i],
+			`settled bar ${i} must never remount during streaming`,
+		);
+	}
+});
+
+test("R1-5 / U2: clearing selection releases deferredFolds immediately and arriving clears on unchanged rows", async (t) => {
+	// Part 1: deferredFolds releases immediately when selectionchange clears
+	// selection without changing `rows`/`chatEntries`.
+	const initial = [
+		perfUserRec("u1", "inspect", PERF_TS),
+		perfToolRec("t1", { ts: PERF_TS + 100 }),
+		perfToolRec("t2", { ts: PERF_TS + 200 }),
+	];
+	const mounted = await mountPerfTranscript(t, initial, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	const firstSlot = mounted.container.querySelector(
+		'[data-lo-entry-key="tool:t1"]',
+	);
+	assert.ok(firstSlot !== null, "initial 2-tool inline slot mounts");
+
+	const origGetSelection = window.getSelection.bind(window);
+	let selectedText = "file-t1.ts";
+	window.getSelection = () => ({
+		rangeCount: selectedText ? 1 : 0,
+		anchorNode: selectedText ? firstSlot : null,
+		focusNode: selectedText ? firstSlot : null,
+		toString: () => selectedText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(
+					selectedText && (node === firstSlot || node.contains(firstSlot)),
+				),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	// Append a 3rd tool so `foldRuns` produces a foldable run group; active
+	// selection inside the inline slot must defer TraceFold formation.
+	const threeTools = [...initial, perfToolRec("t3", { ts: PERF_TS + 300 })];
+	await mounted.render(threeTools, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"selection inside inline slot defers TraceFold formation",
+	);
+
+	// Clear the selection WITHOUT changing `records`/`rows`/`chatEntries`:
+	// TraceFold must form immediately on `selectionchange`.
+	selectedText = "";
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+	assert.notEqual(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"clearing selection immediately releases selection-deferred inline run into TraceFold",
+	);
+
+	// Part 2: `arriving` becomes empty on the next render with unchanged `rows`.
+	// Mount a live transcript, wait for initial commit (seeds ledger), then
+	// append a collapsed 3-tool TraceFold (live arrival), then expand that fold
+	// with UNCHANGED `rows`: its newly mounted child rows must NOT receive
+	// stale `.lo-transcript-arrival`.
+	const arrivalBase = [perfUserRec("u-arr", "go", PERF_TS)];
+	const arrivalMounted = await mountPerfTranscript(t, arrivalBase, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const withFold = [
+		...arrivalBase,
+		perfToolRec("af1", { ts: PERF_TS + 100 }),
+		perfToolRec("af2", { ts: PERF_TS + 200 }),
+		perfToolRec("af3", { ts: PERF_TS + 300 }),
+	];
+	await arrivalMounted.render(withFold, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const foldTrigger = arrivalMounted.container.querySelector(
+		"[data-fold-ids] button[aria-expanded]",
+	);
+	assert.ok(
+		foldTrigger !== null,
+		"live 3-tool run arrives as collapsed TraceFold",
+	);
+	// Click trigger to expand while `rows` is unchanged: `arriving` must now be
+	// empty (ledger.ids already recorded the rows in the prior layout effect).
+	await act(async () => {
+		foldTrigger.click();
+	});
+	const childToolRow = arrivalMounted.container.querySelector(
+		'[data-record-id="tool:af1"]',
+	);
+	assert.ok(childToolRow !== null, "expanding TraceFold mounts child rows");
+	assert.equal(
+		childToolRow.classList.contains("lo-transcript-arrival"),
+		false,
+		"re-render with unchanged rows must not serve stale arriving IDs",
+	);
+});
+
+test("R1-3 / U3: structural swap with !domWindow.enabled reads live grown slot height via slotElementsRef (0 DOM scans)", async (t) => {
+	// Initial mount: 2 inline tools (`g1`, `g2`) in a live turn.
+	const initial = [
+		perfUserRec("u1", "work", PERF_TS),
+		perfToolRec("g1", { ts: PERF_TS + 100 }),
+		perfToolRec("g2", { ts: PERF_TS + 200 }),
+	];
+	const origRect = window.HTMLElement.prototype.getBoundingClientRect;
+	let slotHeight = 24;
+	const rectReadsByKey = new Map();
+	window.HTMLElement.prototype.getBoundingClientRect = function () {
+		const key = this.dataset?.loEntryKey;
+		if (key) {
+			rectReadsByKey.set(key, (rectReadsByKey.get(key) ?? 0) + 1);
+			return {
+				top: 100,
+				bottom: 100 + slotHeight,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: slotHeight,
+				x: 0,
+				y: 100,
+			};
+		}
+		if (this.hasAttribute?.("data-lo-transcript-scroll")) {
+			return {
+				top: 0,
+				bottom: 800,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: 800,
+				x: 0,
+				y: 0,
+			};
+		}
+		return {
+			top: 100,
+			bottom: 100 + slotHeight,
+			left: 0,
+			right: 600,
+			width: 600,
+			height: slotHeight,
+			x: 0,
+			y: 100,
+		};
+	};
+	t.after(() => {
+		window.HTMLElement.prototype.getBoundingClientRect = origRect;
+	});
+
+	const mounted = await mountPerfTranscript(t, initial, {
+		sessionId: "r13-grown-slot",
+		waiting: true,
+	});
+	// Simulate the inline slot growing from 24px (cached at initial mount in
+	// `slotExtents`) to 180px before collapsing into a TraceFold.
+	slotHeight = 180;
+	rectReadsByKey.clear();
+	let entryKeyQueries = 0;
+	const origQsa = mounted.container.querySelectorAll.bind(mounted.container);
+	mounted.container.querySelectorAll = (selector) => {
+		if (String(selector).includes("data-lo-entry-key")) entryKeyQueries += 1;
+		return origQsa(selector);
+	};
+
+	// Trigger structural representation swap (`inline` -> `fold`) by appending a 3rd tool.
+	await mounted.render([...initial, perfToolRec("g3", { ts: PERF_TS + 300 })], {
+		sessionId: "r13-grown-slot",
+		waiting: true,
+	});
+
+	assert.equal(
+		entryKeyQueries,
+		0,
+		"structural swap must read outgoing slot via slotElementsRef with 0 querySelectorAll scans",
+	);
+	assert.ok(
+		(rectReadsByKey.get("tool:g1") ?? 0) > 0,
+		"structural swap with !domWindow.enabled must read live outgoing slot height via getBoundingClientRect",
+	);
+	const foldSlotShell = mounted.container.querySelector(
+		'[data-lo-entry-key="tool:g1"] [data-lo-transition-phase]',
+	);
+	assert.ok(
+		foldSlotShell !== null,
+		"TraceFold slot mounted with transition shell",
 	);
 });

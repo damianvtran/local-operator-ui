@@ -165,6 +165,7 @@ const SUMMARY_GROWN = /5 shell · 1 python/;
 const NEVER_A_ZERO = /0s/;
 const LIVE_SPAN_SECONDS = /^4[45]s$/;
 const BIDI_ISOLATES = /[\u2066-\u2069]/g;
+const SHRINK_LIVE_RE = /shrink-\[100000\]/;
 
 const element = (props) =>
 	createElement(ControlledFold, {
@@ -954,3 +955,75 @@ for (const [locale, dir] of [
 		}
 	});
 }
+
+test("closed fold mounts lazily with zero animated wrapper DOM until opened", async (t) => {
+	const mounted = await mount(t, { span: null, live: null });
+	assert.equal(
+		mounted.container.querySelector("[data-disclosure-body]"),
+		null,
+		"closed fold keeps zero animated wrapper DOM at rest",
+	);
+	await click(mounted);
+	assert.ok(
+		mounted.container.querySelector("[data-disclosure-body]"),
+		"opening mounts the animated wrapper",
+	);
+	await click(mounted);
+	assert.equal(
+		mounted.container.querySelector("[data-disclosure-body]"),
+		null,
+		"settled close unmounts the animated wrapper cleanly",
+	);
+});
+
+test("live clause fades only on post-mount swap and still removes synchronously on null", async (t) => {
+	const mounted = await mount(t, {
+		span: null,
+		live: { verb: "Running", object: "pnpm test" },
+	});
+	const initial = mounted.container.querySelector("[data-fold-live]");
+	assert.ok(initial, "live clause mounts");
+	assert.equal(
+		initial.classList.contains("lo-tool-state-fade"),
+		false,
+		"initial mount never plays the swap fade",
+	);
+	await mounted.render({
+		span: null,
+		live: { verb: "Reading", object: "docs/branding.md" },
+	});
+	const swapped = mounted.container.querySelector("[data-fold-live]");
+	assert.ok(swapped, "swapped live clause is present");
+	assert.equal(
+		swapped === initial,
+		true,
+		"live-clause swap keeps the exact same DOM node (no key remount)",
+	);
+	assert.equal(
+		swapped.classList.contains("lo-tool-state-fade"),
+		true,
+		"post-mount live-clause change applies lo-tool-state-fade",
+	);
+	assert.match(swapped.className, SHRINK_LIVE_RE);
+	await mounted.render({
+		span: null,
+		live: { verb: "Editing", object: "src/index.ts" },
+	});
+	const swappedAgain = mounted.container.querySelector("[data-fold-live]");
+	assert.equal(
+		swappedAgain === initial,
+		true,
+		"consecutive live-clause swap keeps the exact same DOM node",
+	);
+	assert.equal(
+		swappedAgain.classList.contains("lo-tool-state-fade-alt"),
+		true,
+		"second swap alternates to lo-tool-state-fade-alt to re-trigger CSS fade without remounting",
+	);
+	await mounted.render({ span: null, live: null });
+	assert.equal(
+		mounted.container.querySelector("[data-fold-live]"),
+		null,
+		"live === null removes the clause synchronously",
+	);
+});

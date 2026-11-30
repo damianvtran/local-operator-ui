@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -48,6 +48,11 @@ globalThis.document = bootstrap.window.document;
 globalThis.localStorage = bootstrap.window.localStorage;
 // React refuses `act` outside a declared act environment, and says so on every render.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+// Close the shared JSDOM window on exit so component countdown intervals
+// (window.setInterval) do not keep the Node event loop alive for 30s after pass.
+after(() => {
+	bootstrap.window.close();
+});
 const { createRoot } = await import("react-dom/client");
 
 const bundle = await build({

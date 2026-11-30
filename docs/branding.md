@@ -415,11 +415,18 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   `--shadow-overlay`. It is a static check; a computed border is a browser
   run's evidence.
 - **Give floating panels a quiet, palette-driven finish.** Use a low-contrast
-  tone-on-tone gradient on the panel ground. Where the material calls for an
-  opaque ground, use `elevated`: the anchored Model and Effort pickers are
-  the solid-paper reference. They keep the palette's hue and share the
-  short finish of the composer's @ and / panels, without copying the
-  [Nested dock](#composer-the-nested-dock)'s in-flow treatment.
+  tone-on-tone gradient on the panel ground. Anchored Model and Effort pickers
+  mirror the composer's two-tier material — an outer shell (`surface` on solid,
+  canonical `data-glass-overlay` translucency on Window glass) wrapping an inset
+  `[data-picker-well]` (`elevated` on solid, deepened/brightened glass well on
+  Window glass) — while keeping the shared short finish and `shadow-overlay`.
+  The Command Palette (`[data-command-palette]`) adopts the same opaque two-tier
+  Composer Sibling material over its modal scrim: a `surface` outer shell with
+  the composer shelf's top specular ridge and bottom settling depth wrapping one
+  concentric gleaming `[data-palette-well]` (`elevated`), with theme-ink active
+  rows (`--palette-active`), danger-wash destructive rows with a 2px leading
+  `--lo-danger` pill, a tinted search scope chip, and a borderless outer footer
+  tray holding clickable scope pills and the clickable `esc to close` control.
   An optional shallow top gleam fades out before the corners and never traces
   the perimeter. Use the shared primitives, palette roles
   and semantic state treatments, not per-panel hex values or bespoke shadows.
@@ -431,9 +438,8 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   makes it a border drawn with a shadow.
 - **The finish does not change the panel's material.** Keep the existing
   [Window glass](#window-glass-translucency-on-by-default-where-supported)
-  coverage, contrast preferences and opacity exceptions. The anchored composer
-  pickers deliberately stay solid; do not extend that exception to other
-  pickers by default. Menus, popovers, tooltips and select lists that use glass
+  coverage, contrast preferences and opacity exceptions. Menus, popovers,
+  anchored composer pickers, tooltips and select lists that use glass
   stay translucent with a 12px backdrop blur (#1706); the finish must not add
   an opaque plate. Their contact layer is the same `scrim` contact pulled 50%
   toward black - darker and a little stronger, never stepped toward `ink`.
@@ -1266,28 +1272,34 @@ isolation.**
 **Motion** — durations 80 / 120 / 180 / 240ms. Nothing in this app animates for
 longer than 240ms, and only something entering the screen earns that.
 
-- **Text-only aggregate trace folds opt into a 180ms height/opacity transition;
-  media-bearing folds and individual tool disclosures remain immediate.** The
-  shared `Disclosure` clips an intrinsically sized grid and retains children
-  only during closing, then unmounts them. Media folds atomically swap expanded
+- **Individual tool disclosures and text-only aggregate trace folds/turn bars
+  opt into a 180ms height/opacity transition; media-bearing folds and turn bars
+  remain immediate.** The shared `Disclosure` mounts its intrinsically sized
+  grid wrapper lazily on open, retains children only during closing, and
+  unmounts wrapper and payload afterward. Media folds atomically swap expanded
   pictures for their condensed strip: retaining both would duplicate pictures
   and grow the fold before shrinking it. A closed forty-row turn therefore does
-  not pay for forty hidden payloads. Reduced motion removes the transition and
-  exit retention. The chevron still swaps (`ChevronRight` ⇄ `ChevronDown`)
-  rather than rotating; folding hides rows in place, never reorders them.
+  not pay for forty hidden payloads or closed-state media-query listeners.
+  Reduced motion removes the transition and exit retention. The chevron still
+  swaps (`ChevronRight` ⇄ `ChevronDown`) rather than rotating; folding hides
+  rows in place, never reorders them.
 - **Structural transcript replacements use one persistent slot and one payload.**
   Two inline actions becoming a three-action fold, and text-only turn segments
   becoming a bar, may interpolate their measured scalar extent for 180ms while
-  the new ink fades. The leading gap and upstream document geometry stay fixed;
-  the shared scroll-layout owner preserves the reader's anchor during genuine
-  downstream reflow. No outgoing tree, duplicated media, sibling transforms or
+  the new ink fades from 0.25 opacity rather than 0 (never flashing blank). The
+  leading gap and upstream document geometry stay fixed; the shared
+  scroll-layout owner preserves the reader's anchor during genuine downstream
+  reflow. No outgoing tree, duplicated media, sibling transforms or
   height-from-zero entrance. Media, offscreen updates and reduced motion swap
-  atomically. Newly appended passive row ink and new prose in a live answer
-  fade from readable opacity over 120ms, in place. The live Markdown parse adds
-  inline spans only for new source-matched prose; it never fades the previous
-  text, an answer's parent, history, or a reconnected prefix. Literal code and
-  links keep their normal rendering, and the final answer uses the canonical
-  whole-message parse immediately.
+  atomically. Newly appended passive row ink fades from readable 0.25 opacity
+  over 180ms in place; in-place tool-line state transitions (resolved args,
+  settled verdicts/diffs, newly available disclosure chevrons, fold live-clause
+  swaps, working-line activity changes) fade from 0.3 opacity over 120ms
+  strictly post-mount; new prose in a live answer fades from 0.25 opacity in
+  place. The live Markdown parse adds inline spans only for new source-matched
+  prose; it never fades the previous text, an answer's parent, history, or a
+  reconnected prefix. Literal code and links keep their normal rendering, and
+  the final answer uses the canonical whole-message parse immediately.
 - **Indeterminate liveness is exempt from the 240ms ceiling** — a shimmer or a
   spinner that must run until the machine stops cannot be capped at 240ms. One
   such element per surface, `opacity` or `background-position` only, never a
