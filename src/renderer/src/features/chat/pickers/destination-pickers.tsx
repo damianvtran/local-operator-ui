@@ -102,6 +102,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { BookmarkCheck, RefreshCw } from "lucide-react";
 import {
 	type FC,
 	useCallback,
@@ -2365,13 +2366,14 @@ export const ModelPicker: FC<PickerContext> = ({
 							{scopeControl}
 						</div>
 					)}
-					<div className="flex min-w-0 flex-wrap items-center">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
 						{!draft && (
 							<Button
-								data-picker-hover=""
-								variant="ghost"
+								data-picker-action=""
+								variant="tonal"
 								size="sm"
 								type="button"
+								className="h-7 gap-1.5 px-2.5 font-medium text-meta"
 								disabled={
 									!modelInForce ||
 									command.busy ||
@@ -2382,12 +2384,13 @@ export const ModelPicker: FC<PickerContext> = ({
 									if (modelInForce) void saveModelDefault(modelInForce);
 								}}
 							>
+								<BookmarkCheck aria-hidden="true" />
 								{t("ui.chat.pickers.models.set_as_default")}
 							</Button>
 						)}
 						<Button
-							data-picker-hover=""
-							variant="ghost"
+							data-picker-action=""
+							variant="tonal"
 							size="sm"
 							type="button"
 							/*
@@ -2415,15 +2418,20 @@ export const ModelPicker: FC<PickerContext> = ({
 							}}
 							disabled={catalogue.isFetching}
 							// Keep this slot stable when its label swaps on provider refresh.
-							className="min-w-[149px]"
+							className="h-7 min-w-[172px] gap-1.5 px-2.5 font-medium text-meta"
 						>
 							{refreshing ? (
-								<span className="flex items-center gap-2">
+								<>
 									<Spinner size="xs" />
 									{refreshingLabel}
-								</span>
+								</>
 							) : (
-								t("ui.chat.pickers.destination_pickers.refresh_from_providers")
+								<>
+									<RefreshCw aria-hidden="true" />
+									{t(
+										"ui.chat.pickers.destination_pickers.refresh_from_providers",
+									)}
+								</>
 							)}
 						</Button>
 					</div>
@@ -2635,6 +2643,9 @@ export const EffortPicker: FC<PickerContext> = ({
 	const label = model
 		? `${model.provider}/${model.model_id}`
 		: t("ui.chat.pickers.destination_pickers.the_current_model");
+	// Show the human-readable display name in the compact header while keeping
+	// the raw `provider/model` selector available on hover.
+	const headerModelLabel = model?.display_name?.trim() || label;
 	/*
 	 * An empty rung list has TWO causes and they are different facts, only one
 	 * of which is about the model.
@@ -2725,7 +2736,9 @@ export const EffortPicker: FC<PickerContext> = ({
 			quick={{
 				kind: "effort",
 				anchor: quickPickerAnchor,
-				context: noOptions ? undefined : label,
+				context: noOptions ? undefined : headerModelLabel,
+				contextTitle:
+					!noOptions && headerModelLabel !== label ? label : undefined,
 				onCloseOutside,
 			}}
 			toolbar={

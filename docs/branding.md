@@ -415,11 +415,11 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   `--shadow-overlay`. It is a static check; a computed border is a browser
   run's evidence.
 - **Give floating panels a quiet, palette-driven finish.** Use a low-contrast
-  tone-on-tone gradient on the panel ground. Where the material calls for an
-  opaque ground, use `elevated`: the anchored Model and Effort pickers are
-  the solid-paper reference. They keep the palette's hue and share the
-  short finish of the composer's @ and / panels, without copying the
-  [Nested dock](#composer-the-nested-dock)'s in-flow treatment.
+  tone-on-tone gradient on the panel ground. Anchored Model and Effort pickers
+  mirror the composer's two-tier material — an outer shell (`surface` on solid,
+  canonical `data-glass-overlay` translucency on Window glass) wrapping an inset
+  `[data-picker-well]` (`elevated` on solid, deepened/brightened glass well on
+  Window glass) — while keeping the shared short finish and `shadow-overlay`.
   An optional shallow top gleam fades out before the corners and never traces
   the perimeter. Use the shared primitives, palette roles
   and semantic state treatments, not per-panel hex values or bespoke shadows.
@@ -431,9 +431,8 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   makes it a border drawn with a shadow.
 - **The finish does not change the panel's material.** Keep the existing
   [Window glass](#window-glass-translucency-on-by-default-where-supported)
-  coverage, contrast preferences and opacity exceptions. The anchored composer
-  pickers deliberately stay solid; do not extend that exception to other
-  pickers by default. Menus, popovers, tooltips and select lists that use glass
+  coverage, contrast preferences and opacity exceptions. Menus, popovers,
+  anchored composer pickers, tooltips and select lists that use glass
   stay translucent with a 12px backdrop blur (#1706); the finish must not add
   an opaque plate. Their contact layer is the same `scrim` contact pulled 50%
   toward black - darker and a little stronger, never stepped toward `ink`.

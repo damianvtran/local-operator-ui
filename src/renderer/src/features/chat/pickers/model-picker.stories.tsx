@@ -1306,15 +1306,14 @@ export const Busy: Story = {
 				screen.getByText("Switching the model…", { exact: true }),
 			).toBeTruthy(),
 		);
-		// Find the row attached to the visible busy hint rather than the whole
-		// dialog: DialogContent's icon-only dismiss button intentionally shares
-		// the accessible name, but it is not the footer action this play tests.
+		// Scope the Close lookup to the active quick picker containing the busy
+		// hint rather than the whole document.
 		const busyHint = screen.getByText("Switching the model…", { exact: true });
-		const footer = busyHint.closest<HTMLElement>("[data-picker-footer]");
-		if (!footer) throw new Error("Picker footer was not rendered");
+		const dialog = busyHint.closest<HTMLElement>("[data-quick-picker]");
+		if (!dialog) throw new Error("Picker dialog was not rendered");
 		await waitFor(() =>
 			expect(
-				within(footer).getByRole("button", { name: "Close" }),
+				within(dialog).getByRole("button", { name: "Close" }),
 			).toBeTruthy(),
 		);
 		// U1's ordering: the paint is already on the band's side of the wire
