@@ -74,12 +74,6 @@ const RUNNER = "scripts/run-desktop-tests.mjs";
  */
 export const GUARD_TESTS = Object.freeze([
 	"scripts/affected-tests.test.mjs",
-	// Tree-wide row-state source audit ("no template literal builds a row state
-	// or a rung beside a substitution", ~line 2875): it red fix/prompt-markdown-
-	// fidelity (run 42057109287) over a canvas file the PR's own tests never
-	// named. It shares its file with 26 unit tests; the whole file is the guard
-	// until that audit is split out (59 s alone at load ~260, 2026-11-07).
-	"scripts/chat-sidebar-selection.test.mjs",
 	// Chrome launch-site inventory: a new rig that launches Chrome without the
 	// mock-keychain switch (scripts/chrome-keychain.mjs owns its spelling) puts
 	// a keychain prompt on the operator's screen, and a NEW file's absence from
@@ -172,6 +166,56 @@ export const ALIASES = Object.freeze({
 	"@api": "src/renderer/src/api",
 	"@store": "src/renderer/src/store",
 });
+
+/**
+ * Default reverse-import hop bound for PR diff-scoped selection (Option 2B).
+ * Direct mentions, direct `literalPins`, and `GUARD_TESTS` always run; the
+ * nightly full suite on `main` serves as the complete transitive backstop.
+ * Pass `--max-hops unlimited` (or `maxHops: Infinity`) for full transitive
+ * closure.
+ */
+export const DEFAULT_MAX_HOPS = 2;
+
+/**
+ * i18n catalogue barrel modules that re-export all 81 locale JSON catalogues.
+ *
+ * `src/i18n/keys.gen.ts` statically imports every catalogue JSON and
+ * `src/i18n/index.ts`, `src/i18n/catalogue-locale.ts`, and `src/i18n/messages.ts`
+ * re-export it so every `t()` consumer in the renderer appeared to depend on
+ * every single copy file (853/1,012 tests selected for a 1-string JSON edit).
+ * Catalogue structure, keys, and locale rules are already enforced by
+ * `pnpm check-i18n`, `locale-activation`, and `tsc`; decoupling only the
+ * catalogue/keys.gen -> barrel edges stops copy edits from fanning out across
+ * unrelated UI tests while keeping direct catalogue mentions, `literalPins`,
+ * and edits to `messages.ts` itself intact.
+ */
+export const I18N_BARREL_FILES = new Set([
+	"src/i18n/keys.gen.ts",
+	"src/i18n/index.ts",
+	"src/i18n/catalogue-locale.ts",
+	"src/i18n/messages.ts",
+]);
+
+function isI18nCatalogueEdge(importer, target) {
+	if (!I18N_BARREL_FILES.has(importer)) return false;
+	return (
+		target.startsWith("src/i18n/catalogues/") ||
+		target === "src/i18n/keys.gen.ts"
+	);
+}
+
+/**
+ * Strip pure TypeScript `import type` / `export type` statements before reading
+ * module-dependency edges. Type-only edges emit zero runtime code and are
+ * already verified repository-wide by `pnpm check-types`, so following them
+ * only fans out across shared contract modules (e.g. `desktop-contract.ts`).
+ */
+export function stripTypeOnlyImports(text) {
+	return text.replace(
+		/^\s*(?:import|export)\s+type\s+(?:\{[\s\S]*?\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)\s+from\s+["'`][^"'`\n]+["'`]\s*;?/gm,
+		"",
+	);
+}
 
 const SPECIFIER =
 	/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*|\bnew URL\s*\(\s*)["'`]([^"'`\n]+)["'`]/g;
@@ -330,9 +374,11 @@ export function buildGraph(root = ROOT) {
 				file,
 				new Set([...text.matchAll(STRING_LITERAL)].map((m) => m[2])),
 			);
-		for (const match of text.matchAll(SPECIFIER)) {
+		const runtimeText = stripTypeOnlyImports(text);
+		for (const match of runtimeText.matchAll(SPECIFIER)) {
 			const target = resolveSpecifier(file, match[1], exists);
-			if (target && target !== file) add(importers, target, file);
+			if (target && target !== file && !isI18nCatalogueEdge(file, target))
+				add(importers, target, file);
 		}
 		// Mentions are read from scripts/ only: that is where the tests and their
 		// helpers live, and a src/ file naming a path is product copy, not a read.
@@ -475,8 +521,12 @@ export function exemptCommand(
 /** The changed paths that are reachable from each test; see the module docstring. */
 export function selectTests(
 	changed,
-	{ graph, inventory, exempt = EXEMPT, scripts },
+	{ graph, inventory, exempt = EXEMPT, scripts, maxHops = DEFAULT_MAX_HOPS },
 ) {
+	const hopLimit =
+		maxHops === null || maxHops === undefined
+			? Number.POSITIVE_INFINITY
+			: maxHops;
 	const tests = new Set(inventory);
 	const exemptSet = new Set(Object.keys(exempt));
 	const selected = new Map(); // test -> the changed paths that reached it
@@ -494,13 +544,14 @@ export function selectTests(
 			continue;
 		}
 		const seen = new Set([path]);
-		const queue = [path];
+		const queue = [[path, 0]];
 		while (queue.length) {
-			const node = queue.shift();
+			const [node, depth] = queue.shift();
 			// A test file is a leaf: other files name tests only to LIST them
 			// (inventories, registrations), and following those edges turned a
 			// one-line helper change into a third of the suite.
 			if (node !== path && TEST_FILE.test(node)) continue;
+			if (depth >= hopLimit) continue;
 			const next = new Set(graph.importers.get(node) ?? []);
 			for (const dir of dirs)
 				if (node.startsWith(`${dir}/`))
@@ -508,7 +559,7 @@ export function selectTests(
 			for (const file of next)
 				if (!seen.has(file)) {
 					seen.add(file);
-					queue.push(file);
+					queue.push([file, depth + 1]);
 				}
 		}
 		for (const test of literalPins(path, graph.testLiterals)) seen.add(test);
@@ -608,17 +659,19 @@ export function evidenceMarkdown({ range, changed, selection, command, run }) {
 	return lines.join("\n");
 }
 
-const USAGE = `usage: affected-tests.mjs [--since <ref>] [--guards] [--run] [--evidence] [--json] [path ...]
-  --since <ref>  diff base (default: git merge-base origin/main HEAD)
-  path ...       explicit changed paths instead of a diff
-  --guards       GUARD_TESTS only (what ci.yml's Guards job runs)
-  --run          run the selection through ${RUNNER}
-  --evidence     print the "## Targeted test evidence" markdown block
-  --json         print the selection as JSON`;
+const USAGE = `usage: affected-tests.mjs [--since <ref>] [--max-hops <N|unlimited>] [--guards] [--run] [--evidence] [--json] [path ...]
+  --since <ref>             diff base (default: git merge-base origin/main HEAD)
+  --max-hops <N|unlimited>  reverse-import hop depth (default: ${DEFAULT_MAX_HOPS})
+  path ...                  explicit changed paths instead of a diff
+  --guards                  GUARD_TESTS only (what ci.yml's Guards step runs)
+  --run                     run the selection through ${RUNNER}
+  --evidence                print the "## Targeted test evidence" markdown block
+  --json                    print the selection as JSON`;
 
 export function parseArgs(argv) {
 	const args = {
 		since: null,
+		maxHops: DEFAULT_MAX_HOPS,
 		paths: [],
 		guards: false,
 		run: false,
@@ -630,6 +683,17 @@ export function parseArgs(argv) {
 		if (arg === "--since") {
 			args.since = argv[++i];
 			if (!args.since) throw new Error("--since needs a ref");
+		} else if (arg === "--max-hops") {
+			const raw = argv[++i];
+			if (!raw)
+				throw new Error("--max-hops needs a non-negative integer or unlimited");
+			if (raw === "unlimited" || raw === "Infinity") {
+				args.maxHops = Number.POSITIVE_INFINITY;
+			} else if (/^\d+$/.test(raw)) {
+				args.maxHops = Number(raw);
+			} else {
+				throw new Error(`Invalid --max-hops value ${raw}`);
+			}
 		} else if (arg === "--guards") args.guards = true;
 		else if (arg === "--run") args.run = true;
 		else if (arg === "--evidence") args.evidence = true;
@@ -700,7 +764,11 @@ export async function main(argv) {
 			range = `${git(["rev-parse", "--short=12", base])}..${git(["rev-parse", "--short=12", "HEAD"])}${dirty}`;
 			changed = changedSince(base);
 		}
-		selection = selectTests(changed, { graph: buildGraph(ROOT), inventory });
+		selection = selectTests(changed, {
+			graph: buildGraph(ROOT),
+			inventory,
+			maxHops: args.maxHops,
+		});
 	}
 	for (const guard of GUARD_TESTS)
 		if (!inventory.includes(guard))

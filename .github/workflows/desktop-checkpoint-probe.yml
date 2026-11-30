@@ -6,7 +6,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/desktop-checkpoint-probe.yml'
-      - '.github/workflows/ci.yml'
+      - '.github/workflows/full-suite.yml'
       - 'scripts/desktop-suite-checkpoints*.mjs'
       - 'scripts/desktop-suite-step.sh'
       - 'scripts/desktop-test-lane-bound*.mjs'

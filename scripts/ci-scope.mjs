@@ -435,6 +435,32 @@ const PARITY_PIN_FILES = new Set([
 const PARITY_MODEL_PREFIX = "src/renderer/src/features/chat/canonical/";
 
 /**
+ * Paths whose change can affect the release, workflow, build-env, or CI
+ * contract suites (~60s total). Scoping them behind their own fail-open flag
+ * keeps feature/UI PRs from paying 60s of workflow contract tests when zero
+ * workflow, manifest, build-config, or release/CI script changed.
+ *
+ * Fail-open: any unrecognised path outside `KNOWN_LIVE_PREFIXES`, any
+ * `.github/**` edit (`CAT_CI`), and any non-bump `package.json`/lockfile edit
+ * all set `release_contracts = true`.
+ */
+export const RELEASE_CONTRACT_PREFIXES = ["scripts/vite-plugins/", "build/"];
+
+export const RELEASE_CONTRACT_EXACT = new Set(["electron.vite.config.js"]);
+
+export const RELEASE_CONTRACT_SCRIPT_RE =
+	/^scripts\/(?:ci-scope|version-bump-guard|test-version-bump-guard|validate-release|test-validate-release|test-release-safety|test-publish-workflow|release-state|release-baseline|release-candidate|upload-release|mac-build-arch|merge-update-feed|notarize|verify-macos-artifacts|render-mac-entitlements|macos-entitlement-policy|check-packaged-closure|verify-bundled-uv|appimage-update-info|native-bytecode-artifact|check-build-env|entry-point|require-report|require-notarized-dmg|desktop-suite-checkpoints|desktop-suite-step|desktop-test-|merge-gate|native-scope|affected-tests|apply-release-bump|incumbent-|signed-update-|verify-signed-update)/;
+
+export function isReleaseContractPath(path) {
+	const p = normalise(path);
+	return (
+		RELEASE_CONTRACT_EXACT.has(p) ||
+		RELEASE_CONTRACT_PREFIXES.some((prefix) => p.startsWith(prefix)) ||
+		RELEASE_CONTRACT_SCRIPT_RE.test(p)
+	);
+}
+
+/**
  * Whether the category table NAMED this path's tree, rather than reaching its
  * answer through the `other` catch-all. See `KNOWN_LIVE_PREFIXES`.
  */
@@ -505,38 +531,52 @@ export const FLAGS = [
 	"audit",
 	"pack",
 	"parity",
+	"release_contracts",
 ];
 
 /**
- * job id in `ci.yml` -> the flags that gate it, in `ci.yml` job order (which is
- * also the order the summary prints). Every flag here must be one of `FLAGS`
- * and the job's `if:` must read each of them (asserted A1).
+ * Scope-gated check id -> the flags that gate it, in CI execution order.
  *
- * `version-bump-guard` is in `UNGATED_JOBS` below rather than here: it is gated
- * on the EVENT (`pull_request`) rather than on a scope flag, so that a PR
- * cannot influence whether the guard that reads its own version line runs.
+ * `ci.yml` consolidates the fast Linux checks into one `ci-gate` VM (each
+ * check gated on its own step `if: steps.classify.outputs.<flag> != 'false'`)
+ * plus one literal matrix-free `bytecode-build` VM (`Bytecode Build Check`).
+ * Every flag here must be one of `FLAGS`, and `scripts/ci-scope.test.mjs`
+ * asserts that each check's step(s) in `ci.yml` read every flag listed here
+ * with `!= 'false'`.
  */
 export const JOB_FLAGS = {
-	lint: ["lint"],
-	"condense-parity": ["parity"],
-	"locale-activation": ["i18n"],
-	"i18n-coverage": ["i18n", "types"],
 	"runtime-deps": ["runtime_deps"],
-	"check-types": ["types"],
-	// The desktop suite's shard matrix and its aggregate left this workflow for
-	// full-suite.yml (main, nightly); pull requests keep the tree-wide guards
-	// and the native-QA bundle the first shard used to build.
-	guards: ["unit"],
-	"browser-owner-finish": ["unit"],
-	"qa-bundle": ["unit"],
-	"bytecode-build": ["bytecode"],
-	// The Mac arm64 native-bytecode artifact leg, split from `bytecode-build`
-	// so the required `Bytecode Build Check` keeps a literal name (ci.yml); it
-	// runs on exactly the same flag.
-	"bytecode-build-macos": ["bytecode"],
+	lint: ["lint"],
+	"i18n-coverage": ["i18n", "types"],
+	"locale-activation": ["i18n"],
+	"condense-parity": ["parity"],
 	evidence: ["evidence"],
 	audit: ["audit"],
-	"npx-sanity-check": ["pack"],
+	"check-types": ["types"],
+	"release-contracts": ["release_contracts"],
+	guards: ["unit"],
+	"browser-owner-finish": ["unit"],
+	"bytecode-build": ["bytecode"],
+};
+
+/**
+ * Which job in `ci.yml` hosts each scope-gated check's steps.
+ * Kept explicit so `scripts/ci-scope.test.mjs` verifies the consolidated
+ * 2-job layout directly instead of assuming one VM per check.
+ */
+export const CHECK_HOST_JOB = {
+	"runtime-deps": "ci-gate",
+	lint: "ci-gate",
+	"i18n-coverage": "ci-gate",
+	"locale-activation": "ci-gate",
+	"condense-parity": "ci-gate",
+	evidence: "ci-gate",
+	audit: "ci-gate",
+	"check-types": "ci-gate",
+	"release-contracts": "ci-gate",
+	guards: "ci-gate",
+	"browser-owner-finish": "ci-gate",
+	"bytecode-build": "bytecode-build",
 };
 
 /** Jobs whose CI condition is OR; every other job retains the original AND. */
@@ -551,62 +591,39 @@ export function jobMatchesFlags(job, flags) {
 }
 
 /**
- * Jobs in `ci.yml` that take no scope flag, each with the reason. Everything in
- * `ci.yml` is either here or in `JOB_FLAGS`; a job in neither is a job that
- * pays full price unnoticed (asserted A1).
+ * Top-level jobs in `ci.yml`, each with the reason it is not a standalone
+ * scope-gated job. Every job in `ci.yml` must be listed here (asserted A1),
+ * preventing an unguarded job from quietly adding runner cost on every push.
  */
 export const UNGATED_JOBS = {
-	changes:
-		"always runs: it IS the classifier, and every gated job `needs:` it, so an " +
-		"event condition here would collaterally skip the whole workflow on a push " +
-		"to `main` (D7). The event-conditional behaviour lives inside this module, " +
-		"which returns every flag true for anything that is not a `pull_request`.",
-	"version-bump-guard":
-		"PR-only event guard (`if: github.event_name == 'pull_request'`), node " +
-		"builtins only (~15s): a PR must never influence whether the guard reading " +
-		"its own version line runs, and `CI Gate` fails closed if it skips on a PR.",
 	"ci-gate":
-		"always runs: it is the ONE stable check name a ruleset requires, and it " +
-		"reads every other job's result, so a scope flag here would let a skipped " +
-		"gate stand in for a failed one. It costs a few seconds and runs no suite.",
+		"always runs: consolidated Linux gate (`CI Gate`) that runs base-ref " +
+		"`ci-scope.mjs`, `version-bump-guard` on pull requests, and all " +
+		"scope-flagged static checks in one VM (~20s with zero install on " +
+		"release bumps and docs-only diffs).",
+	"qa-bundle":
+		"opt-in `workflow_dispatch` (`inputs.qa_bundle == true`) only: never " +
+		"runs on PR pushes.",
+	"bytecode-build-macos":
+		"opt-in `workflow_dispatch` (`inputs.bytecode_macos == true`) only: " +
+		"never runs on PR pushes.",
+	"music-acceptance":
+		"opt-in `workflow_dispatch` (`inputs.music_acceptance_mode != 'off'`) " +
+		"only: never runs on PR pushes.",
 };
 
 /**
- * Dependency pairs that may use the PERMISSIVE clause
- * (`needs.D.result == 'success' || needs.D.result == 'skipped'`) instead of the
- * strict `needs.D.result == 'success'`.
- *
- * The invariant `scripts/ci-scope.test.mjs` enforces (A4): for each
- * `(job, dependency)` pair, either this module guarantees
- * `types(job) => types(dependency)` - then the strict clause is required, and
- * the pair must NOT appear here - or the pair is listed here WITH A NON-EMPTY
- * REASON, and the workflow must use the permissive clause. Without that, a
- * deliberately skipped cheap gate silently skips the expensive job it guards.
- *
- * `npx-sanity-check` needs `lint` and `check-types` strictly (both are set by
- * every `pack`-setting diff, since `pack`, `lint` and `types` share one
- * predicate) and `audit` permissively: a `src/**` change must run the pack and
- * macOS-launch legs without paying for an audit of a lockfile that did not
- * move, and an audit that was deliberately SKIPPED carries no signal about
- * whether the tarball launches. A FAILED audit still blocks the pack.
+ * Cross-job dependency pairs in `ci.yml` that may use a permissive skipped
+ * clause. Empty now that static checks run inside one `ci-gate` VM and the
+ * macOS `npx` smoke test moved to nightly `full-suite.yml`.
  */
-export const PERMISSIVE_DEPS = [
-	{
-		job: "npx-sanity-check",
-		dependency: "audit",
-		reason:
-			"`audit` is set by `package.json` and the lockfile, `pack` by every source " +
-			"change: requiring `success` here would run a registry audit on every " +
-			"`src/**` change for no signal about the tarball, and would let a failed " +
-			"audit block a pack that is otherwise clean. A failed audit still blocks.",
-	},
-];
+export const PERMISSIVE_DEPS = [];
 
 /**
- * job id -> the commands a developer runs for that job, in CI order. These are
- * real local spellings: the `<job>` steps in `ci.yml` are the same commands, so
- * a developer's run and CI's run cannot drift into two opinions (A11 compares
- * this table against the workflow's `run:` blocks).
+ * check id -> the commands a developer runs for that check, in CI order. These
+ * are real local spellings: the corresponding step(s) in `ci.yml` run the same
+ * commands, so a developer's run and CI's run cannot drift into two opinions
+ * (A11 compares this table against the workflow's `run:` blocks).
  */
 export const JOB_COMMANDS = {
 	lint: ["pnpm lint", "pnpm lint:scripts"],
@@ -618,7 +635,7 @@ export const JOB_COMMANDS = {
 		"pnpm check-i18n:added-strings",
 		"pnpm check-i18n:coverage",
 	],
-	// The same command the job runs, with the same argument order: a local
+	// The same command the step runs, with the same argument order: a local
 	// spelling that regenerated instead of checking would write the fixture it
 	// was supposed to judge.
 	"condense-parity": ["node scripts/generate-condense-parity.mjs --check"],
@@ -629,59 +646,45 @@ export const JOB_COMMANDS = {
 	],
 	"runtime-deps": [
 		// The CI spelling, wrapper and all, because the wrapper is part of what the
-		// job verifies: `require-report.sh` refuses to read a silent success as a
+		// check verifies: `require-report.sh` refuses to read a silent success as a
 		// pass, and a local spelling that skipped it would be a weaker check than
 		// the one that gates the merge.
 		'bash scripts/require-report.sh "Runtime dependency allowlist" node scripts/check-runtime-deps.mjs',
 	],
-	"check-types": [
-		"pnpm check-types",
-		"pnpm check-edit-diffs",
-		// The release-contract spellings must retain the checkpoint unit in
-		// the same real command as CI, or local check-changed silently omits it.
-		// `ci-scope.test.mjs` rides in the first list so this classifier's own
-		// assertions CANNOT stop running: a suite that leaves the job list and is
-		// not noticed is the "guard nothing runs" defect this change is about.
+	"check-types": ["pnpm check-types", "pnpm check-edit-diffs"],
+	// Path-scoped release/CI/workflow contracts: only run when workflows,
+	// manifests, build config, or release/CI scripts change.
+	"release-contracts": [
 		"node scripts/test-validate-release.mjs",
 		"node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs",
+		"node --test scripts/mac-build-arch.test.mjs",
 		"node --test scripts/appimage-update-info.test.mjs",
 		"node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs",
+		"node --test scripts/upload-release.test.mjs",
 		'bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs',
 	],
 	// The guard list, not the suite: a pull request's unit evidence is the
 	// targeted `pnpm test:affected --run --evidence`, chosen from the diff.
 	guards: ["pnpm test:guards"],
-	// The same command the job runs, with the developer's own `.env` supplying
-	// the four `VITE_*` values the build config refuses to start without. CI
-	// substitutes placeholders; neither set ends up in a shipped artifact.
-	"bytecode-build": ["pnpm build"],
-	// The STRUCTURAL half of the evidence gate - the command CI's `Evidence
-	// Structure` job runs. It is cheap (a git listing, the manifest and one
-	// guard call) because the pixel sweep is NOT here: `pnpm check-evidence`
-	// decodes the captured frames tree, which is rig output in an ignored tree,
-	// so it runs at release on a captured checkout (AGENTS.md).
+	// Main-only bytecode compilation: skips the 7,600+ module renderer and
+	// compiles only `out/main/index.jsc` (+ preload), matching CI's required
+	// `Bytecode Build Check` step.
+	"bytecode-build": ["LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build"],
+	// The STRUCTURAL half of the evidence gate - the command CI's Evidence
+	// Structure step runs.
 	evidence: ["node scripts/check-evidence-structure.mjs"],
 };
 
 /**
- * Jobs in `JOB_FLAGS` that deliberately have no local spelling, each with the
+ * Checks in `JOB_FLAGS` that deliberately have no local spelling, each with the
  * reason it cannot be one. `--run` prints these, so a local green is never
  * quietly narrower than it looks.
  */
 export const LOCAL_EXCLUSIONS = {
 	"browser-owner-finish":
-		"the hosted job verifies the exact pull request head and requires the named " +
+		"the hosted step verifies the exact pull request head and requires the named " +
 		"passing TAP row. A local check-changed run has no PR-head provenance and " +
 		"cannot stand in for that gate.",
-	"bytecode-build-macos":
-		"its local spelling is `bytecode-build`'s `pnpm build`, which already runs; " +
-		"what this job adds is an artifact for another machine - built on a macOS " +
-		"arm64 runner, hash-manifested and uploaded for native QA - not a check a " +
-		"developer's second `pnpm build` would tell them anything new about.",
-	"qa-bundle":
-		"it builds and uploads the plain-JS bundle isolated native QA downloads from " +
-		"the run. That is an artifact for another machine, not a check: a local " +
-		"`pnpm build` produces the same tree and proves nothing a developer reads.",
 	audit:
 		"no faithful local spelling. CI reads the critical-severity COUNT out of " +
 		"`pnpm audit --json` and tolerates every other advisory; a bare local " +
@@ -690,17 +693,11 @@ export const LOCAL_EXCLUSIONS = {
 		"the npm registry (offline would be a second false red). Excluded rather " +
 		"than kept as a gate that cries wolf; the audit stays a CI check and the " +
 		"classifier cannot skip it on any manifest or lockfile diff.",
-	"npx-sanity-check":
-		"it packs the npm-channel tarball and LAUNCHES it. The pack needs the four " +
-		"`VITE_*` build secrets the vite plugin refuses to build without, and the " +
-		"launch leg installs the tarball through `npx` on a macOS runner. Neither " +
-		"belongs in a default local pass; `pnpm pack` and `node " +
-		"scripts/npx-smoke-test.mjs <tarball>` remain the manual spellings.",
 };
 
 /**
  * Human-readable predicate per flag, written into the summary so the reason a
- * job ran - or did not - is recorded where a reviewer reads it (D13).
+ * check ran - or did not - is recorded where a reviewer reads it (D13).
  */
 export const FLAG_REASONS = {
 	lint: "a changed path that is neither prose nor committed evidence",
@@ -716,6 +713,8 @@ export const FLAG_REASONS = {
 	pack: "a changed path that is neither prose nor committed evidence",
 	parity:
 		"a source the condense parity pin declares in its own `modelSources` or `sources` (the model files it bundles and the suites it harvests shape literals from), the pin's fixture, manifest and generator inputs, or a file in the model's own directory `src/renderer/src/features/chat/canonical/` (a module added beside the model is a source the next regeneration names)",
+	release_contracts:
+		"a workflow (`.github/**`), install manifest/lockfile (`package.json` non-bump, `pnpm-lock.yaml`, `pnpm-workspace.yaml`), build config (`electron.vite.config.js`, `scripts/vite-plugins/**`, `build/**`), release/CI/contract script, or an unrecognised path (fail-open)",
 };
 
 /** A flag could not be rendered as `true`/`false`. See `flagValue`. */
@@ -891,6 +890,19 @@ export function flagsFor(categories, paths, releaseBump) {
 			path.startsWith(PARITY_MODEL_PREFIX),
 	);
 	const parity = manifest || cats.has(CAT_LOCK) || parityPaths;
+	/*
+	 * Release, workflow, and build-env contract tests (~60s). Fail-open on
+	 * unrecognised paths and install/manifest changes so ordinary UI/renderer
+	 * PRs do not pay 60s of workflow YAML assertions when nothing in `.github/`,
+	 * `package.json`, build config, or release/CI scripts moved.
+	 */
+	const releaseContractsPaths = [...pathSet].some(
+		(path) =>
+			isReleaseContractPath(path) ||
+			(categoryOf(path) === CAT_OTHER && !isNamedLivePath(path)),
+	);
+	const release_contracts =
+		manifest || cats.has(CAT_LOCK) || releaseContractsPaths;
 
 	return {
 		lint: live,
@@ -905,6 +917,7 @@ export function flagsFor(categories, paths, releaseBump) {
 			manifest || [...pathSet].some((path) => RUNTIME_DEP_SCRIPTS.has(path)),
 		audit: manifest || cats.has(CAT_LOCK),
 		pack: live,
+		release_contracts,
 		release_bump: false,
 	};
 }
@@ -1449,6 +1462,9 @@ export function main(argv = process.argv.slice(2)) {
 			// malformed one is not a decision at all.
 			body += `${flag}=${flagValue(flag, flags)}\n`;
 		}
+		// Also emit `release_bump` so downstream workflows (such as full-suite.yml)
+		// can distinguish a 1-line version bump cleanly without re-diffing.
+		body += `release_bump=${flagValue("release_bump", flags)}\n`;
 		appendFileSync(args.githubOutput, body, "utf8");
 	}
 

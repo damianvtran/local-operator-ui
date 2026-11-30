@@ -598,7 +598,7 @@ const { load } = createRequire(builderRequire.resolve("app-builder-lib"))(
 const workflow = load(
 	readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8"),
 );
-const guardStep = workflow.jobs["version-bump-guard"].steps.find((step) =>
+const guardStep = workflow.jobs["ci-gate"].steps.find((step) =>
 	step.name?.includes("Reject a version bump"),
 );
 
