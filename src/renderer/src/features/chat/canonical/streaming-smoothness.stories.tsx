@@ -1226,8 +1226,11 @@ export const LeaseInteractions: Story = {
 
 /**
  * Interactive real-transcript harness for tool-line motion smoothness:
- * (a) live arrival + `composing -> promoted -> running -> settled` (success/error),
- * (b) inline [T1, T2] -> 3-row `TraceFold` + live-clause swap,
+ * (a) live arrival + `composing -> promoted -> running -> settled` (success/error)
+ *     with steady full-opacity summaries and ticking durations, fading only newly
+ *     appearing marks (`+N -M`, error verdict, newly revealed chevron),
+ * (b) inline [T1, T2] -> 3-row `TraceFold` + steady full-opacity live-clause and
+ *     count updates (`workingLine` intent/count updates also stay flicker-free),
  * (c) `TraceFold -> TurnSummary` collapse,
  * (d) `TurnSummary` and individual `ToolRow` animated disclosures.
  */
@@ -1290,9 +1293,7 @@ function ToolLineTransitionsFrame() {
 			(el) => el.dataset.recordId ?? el.dataset.loWorkingLine ?? el.tagName,
 		);
 		const stateFades = [
-			...region.querySelectorAll<HTMLElement>(
-				".lo-tool-state-fade, .lo-tool-state-fade-alt",
-			),
+			...region.querySelectorAll<HTMLElement>(".lo-tool-state-fade"),
 		].map((el) => el.textContent?.trim().slice(0, 40) ?? el.tagName);
 		const disclosureBodies = [
 			...region.querySelectorAll<HTMLElement>("[data-disclosure-body]"),
@@ -1452,7 +1453,7 @@ function ToolLineTransitionsFrame() {
 	const stepFoldThirdTool = () => {
 		const now = Date.now();
 		setWorkingPhase("running");
-		setWorkingText("Running 1 tool");
+		setWorkingText("Searching motion classes");
 		setTranscript((prev) =>
 			applyEvent(
 				prev,
@@ -1471,7 +1472,7 @@ function ToolLineTransitionsFrame() {
 
 	const stepSwapFoldLiveClause = () => {
 		const now = Date.now();
-		setWorkingText("Running 1 tool");
+		setWorkingText("Reading branding motion rules");
 		setTranscript((prev) => {
 			const ended = applyEvent(
 				prev,
@@ -1499,7 +1500,9 @@ function ToolLineTransitionsFrame() {
 				now - 400,
 			);
 		});
-		setStepLog("6: TraceFold live clause swapped (call_3 -> call_4)");
+		setStepLog(
+			"6: TraceFold live clause & working intent swapped (zero flicker fades)",
+		);
 	};
 
 	const stepCollapseToTurnSummary = () => {

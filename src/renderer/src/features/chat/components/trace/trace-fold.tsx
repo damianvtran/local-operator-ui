@@ -290,31 +290,6 @@ export const TraceFold = memo(function TraceFold({
 	// The locale's direction, re-rendered on a language switch (see `unitsTitle`).
 	const direction = useTextDirection();
 	/*
-	 * Smoothly fade newly appearing or swapping live clauses after initial mount
-	 * (e.g. tool 3 finishes and tool 4 starts while the fold stays collapsed).
-	 * Derived during render with alternating twin fade classes on ONE persistent
-	 * `<span data-fold-live="">` so hover tooltips and selection survive swaps;
-	 * never plays on initial mount and synchronous removal on `live === null`
-	 * stays intact.
-	 */
-	const liveKey = live ? `${live.verb}:${live.object}` : null;
-	const [liveFade, setLiveFade] = useState<{
-		prevLiveKey: string | null;
-		rev: number;
-	}>({ prevLiveKey: liveKey, rev: 0 });
-	if (liveFade.prevLiveKey !== liveKey) {
-		setLiveFade({
-			prevLiveKey: liveKey,
-			rev: liveKey !== null ? liveFade.rev + 1 : liveFade.rev,
-		});
-	}
-	const liveFadeClass =
-		liveFade.rev === 0
-			? null
-			: liveFade.rev % 2 === 1
-				? "lo-tool-state-fade"
-				: "lo-tool-state-fade-alt";
-	/*
 	 * NO CONDENSE EVENT LIVES IN THIS COMPONENT, and that is now the whole of the
 	 * state rule (operator report, 2026-09-27): a fold is opened and closed by
 	 * the reader's own press, and the transcript's registry holds that across
@@ -440,10 +415,14 @@ export const TraceFold = memo(function TraceFold({
 									 * (Chrome, 1280px, this story), so the weight is an order of magnitude
 									 * higher rather than one step.
 									 */
-									className={cn(
-										"min-w-0 shrink-[100000] truncate",
-										liveFadeClass,
-									)}
+									/*
+									 * Keep ONE persistent `<span data-fold-live="">` at steady
+									 * full opacity (no key remount, no opacity-dip animation):
+									 * swapping the active tool or incrementing run counts must
+									 * stay visually steady while preserving hover tooltips and
+									 * selection.
+									 */
+									className="min-w-0 shrink-[100000] truncate"
 									/*
 									 * The name is the only element here that truncates, so the full text
 									 * would otherwise be reachable only by expanding the fold; the tooltip

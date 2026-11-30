@@ -617,6 +617,7 @@ const StatusCluster = ({
 	durationS,
 	startedAt,
 	settledFresh = false,
+	settledDurationFresh = false,
 }: {
 	/** Picks the tool-specific delivery copy (`bridge` rewords `unconfirmed`). */
 	toolName?: string;
@@ -637,6 +638,12 @@ const StatusCluster = ({
 	startedAt?: number | null;
 	/** True only after a live `running -> settled` transition on this mounted row. */
 	settledFresh?: boolean;
+	/**
+	 * True only when the settled duration is appearing from an empty slot (the
+	 * running row had no live clock). When a ticking clock was already painted,
+	 * the duration stays at steady full opacity so settling never blinks.
+	 */
+	settledDurationFresh?: boolean;
 }) => {
 	const running = outcome === "running";
 	const elapsed = useRunningElapsed(running ? (startedAt ?? null) : null);
@@ -895,7 +902,7 @@ const StatusCluster = ({
 			<span
 				className={cn(
 					"hidden w-[5ch] text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
-					settledFresh && Boolean(text) && "lo-tool-state-fade",
+					settledDurationFresh && Boolean(text) && "lo-tool-state-fade",
 				)}
 			>
 				{text}
@@ -948,77 +955,74 @@ export const ToolRow = memo(function ToolRow({
 	 * direction, which a keyed-copy summary takes (see `summaryIsCopy`). */
 	const direction = useTextDirection();
 	const running = outcome === "running";
+	const hasRunningClock = running && startedAt != null;
 	/*
-	 * Live in-place state transitions (strictly post-mount, never on history or
-	 * cold open): derive summary-resolution and running->settled transitions
-	 * during render (zero extra layout-effect commit, zero `<bdi>` remounts).
-	 * `settledFresh` clears after the 120ms settle fade finishes so resizing a
-	 * settled row across container-query breakpoints never replays the fade.
+	 * Live post-mount settle transitions (strictly post-mount, never on history
+	 * or cold open): fade ONLY genuinely newly-appearing marks (`DiffCounters`,
+	 * error/partial `Glyph`, verdict word, and duration appearing from an empty
+	 * slot when the running row had no live clock). Already-visible summary text
+	 * and ticking durations stay at steady full opacity so updates never blink.
+	 * `settledFresh` / `settledDurationFresh` clear after the settle fade window
+	 * so resizing a settled row across container-query breakpoints never replays.
 	 */
 	const [rowMotion, setRowMotion] = useState<{
 		prevOutcome: ToolRowOutcome;
-		prevSummaryIsCopy: boolean;
-		prevSummaryHold: boolean;
-		summaryFadeRev: number;
+		prevHadRunningClock: boolean;
 		settledFresh: boolean;
+		settledDurationFresh: boolean;
 	}>({
 		prevOutcome: outcome,
-		prevSummaryIsCopy: summaryIsCopy,
-		prevSummaryHold: summaryHold,
-		summaryFadeRev: 0,
+		prevHadRunningClock: hasRunningClock,
 		settledFresh: false,
+		settledDurationFresh: false,
 	});
 	if (
 		rowMotion.prevOutcome !== outcome ||
-		rowMotion.prevSummaryIsCopy !== summaryIsCopy ||
-		rowMotion.prevSummaryHold !== summaryHold
+		rowMotion.prevHadRunningClock !== hasRunningClock
 	) {
-		const summaryResolved =
-			(rowMotion.prevSummaryIsCopy && !summaryIsCopy) ||
-			(rowMotion.prevSummaryHold && !summaryHold);
 		const justSettled =
 			rowMotion.prevOutcome === "running" && outcome !== "running";
 		const restarted =
 			rowMotion.prevOutcome !== "running" && outcome === "running";
 		setRowMotion({
 			prevOutcome: outcome,
-			prevSummaryIsCopy: summaryIsCopy,
-			prevSummaryHold: summaryHold,
-			summaryFadeRev: summaryResolved
-				? rowMotion.summaryFadeRev + 1
-				: rowMotion.summaryFadeRev,
+			prevHadRunningClock: hasRunningClock,
 			settledFresh: justSettled
 				? true
 				: restarted
 					? false
 					: rowMotion.settledFresh,
+			settledDurationFresh: justSettled
+				? !rowMotion.prevHadRunningClock
+				: restarted
+					? false
+					: rowMotion.settledDurationFresh,
 		});
 	}
 	const settledFresh = rowMotion.settledFresh;
-	const summaryFadeClass =
-		rowMotion.summaryFadeRev === 0
-			? undefined
-			: rowMotion.summaryFadeRev % 2 === 1
-				? "lo-tool-state-fade"
-				: "lo-tool-state-fade-alt";
+	const settledDurationFresh = rowMotion.settledDurationFresh;
 	useEffect(() => {
-		if (!settledFresh) return;
+		if (!settledFresh && !settledDurationFresh) return;
 		if (
 			typeof window !== "undefined" &&
 			window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
 		) {
 			setRowMotion((prev) =>
-				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+				prev.settledFresh || prev.settledDurationFresh
+					? { ...prev, settledFresh: false, settledDurationFresh: false }
+					: prev,
 			);
 			return;
 		}
 		const timer = window.setTimeout(() => {
 			setRowMotion((prev) =>
-				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+				prev.settledFresh || prev.settledDurationFresh
+					? { ...prev, settledFresh: false, settledDurationFresh: false }
+					: prev,
 			);
 		}, 180);
 		return () => window.clearTimeout(timer);
-	}, [settledFresh]);
+	}, [settledFresh, settledDurationFresh]);
 	// The GROUND is gated on the `error` outcome alone, deliberately: see
 	// `neverSent` below, which states why a not-run row does not claim the wash.
 	// Its INK is not gated the same way — the name and the tool glyph take
@@ -1130,7 +1134,6 @@ export const ToolRow = memo(function ToolRow({
 					summaryWrap
 						? "min-w-0 flex-1 break-words whitespace-normal font-mono text-ink-muted text-mono-sm"
 						: "min-w-0 flex-1 truncate font-mono text-ink-muted text-mono-sm",
-					!summaryHold && summaryFadeClass,
 				)}
 				// The name beside it has carried a `title` since it became truncatable;
 				// this cell truncates too, and at 390px the summary is the half that
@@ -1241,6 +1244,7 @@ export const ToolRow = memo(function ToolRow({
 				durationS={durationS}
 				startedAt={startedAt}
 				settledFresh={settledFresh}
+				settledDurationFresh={settledDurationFresh}
 			/>
 		</span>
 	);

@@ -8,14 +8,15 @@ import { JSDOM } from "jsdom";
 import { createElement as h } from "react";
 
 /*
- * Regression suite for tool-line motion smoothness (all 6 targeted slices):
- * 1. CSS motion contract (.lo-transcript-arrival 0.25/180ms, .lo-tool-state-fade 0.3/120ms)
- * 2. ToolRow state-transition ink/color fades + lazy-mounted animated Disclosure
+ * Regression suite for tool-line motion smoothness:
+ * 1. CSS motion contract (.lo-transcript-arrival 0.25/180ms, .lo-tool-state-fade 0.3/120ms,
+ *    no .lo-tool-state-fade-alt / lo-stream-ink-alt)
+ * 2. ToolRow steady in-place summaries/ticking clocks + newly-appearing settle marks & lazy Disclosure
  * 3. TurnSummary animated disclosure (covered in turn-collapse-behaviour.test.mjs as well)
  * 4. TranscriptEntrySlot 4 snap/flash fixes (0.25 opacity start, 0.5px width tolerance,
  *    mid-flight height retargeting, equal-height opacity transitionend completion)
- * 5. supersedes_tool_call_id DOM identity preservation & no arrival replay
- * 6. TraceFold live-clause swap & WorkingLine live entrance / activity-change fade
+ * 5. supersedes_tool_call_id DOM identity preservation (both inline ToolRow and TraceFold leading-tool promotion)
+ * 6. WorkingLine live entrance (skip cold open) + steady full-opacity intent/count/phase updates
  */
 
 const dom = new JSDOM("<!doctype html>", {
@@ -124,8 +125,6 @@ const ARRIVAL_ANIM_RE =
 const STATE_FADE_FROM_RE = /--lo-stream-ink-from:\s*0\.3;/;
 const STATE_FADE_ANIM_RE =
 	/animation:\s*lo-stream-ink var\(--duration-fast\) var\(--ease-out-quart\) backwards;/;
-const STATE_FADE_ALT_ANIM_RE =
-	/animation:\s*lo-stream-ink-alt var\(--duration-fast\) var\(--ease-out-quart\)\s+backwards;/;
 const TRANSFORM_RE = /transform/;
 const GRID_CLOSED_RE = /grid-rows-\[0fr\]/;
 const GRID_OPEN_RE = /grid-rows-\[1fr\]/;
@@ -135,6 +134,11 @@ const RETARGET_TRANSITION_RE = /^height \d+ms var\(--ease-out-quart\)$/;
 const TOOL_MOUNT_RE = /^tool-mount:\d+$/;
 const TWO_RE = /2/;
 const THREE_RE = /3/;
+const COMPOSING_RE = /composing/i;
+const QUEUED_RE = /queued|waiting/i;
+const READING_FOO_RE = /Reading foo\.ts/;
+const EDITING_BAR_RE = /Editing bar\.ts/;
+const RESPONDING_RE = /responding/i;
 
 const bundle = await build({
 	stdin: {
@@ -235,7 +239,7 @@ const dispatchTransitionEnd = async (node, propertyName) => {
 	await act(async () => node.dispatchEvent(event));
 };
 
-test("1. index.css defines smooth opacity-only arrival (0.25/180ms) and tool-state fade (0.3/120ms)", () => {
+test("1. index.css defines smooth opacity-only arrival (0.25/180ms) and tool-state fade (0.3/120ms) with no alternating flicker keyframes", () => {
 	const css = readFileSync("src/renderer/src/styles/index.css", "utf8");
 	const rule = (selector) => {
 		const at = css.indexOf(`${selector} {`);
@@ -252,10 +256,16 @@ test("1. index.css defines smooth opacity-only arrival (0.25/180ms) and tool-sta
 	assert.match(stateFade, STATE_FADE_ANIM_RE);
 	assert.doesNotMatch(stateFade, TRANSFORM_RE);
 
-	const stateFadeAlt = rule(".lo-tool-state-fade-alt");
-	assert.match(stateFadeAlt, STATE_FADE_FROM_RE);
-	assert.match(stateFadeAlt, STATE_FADE_ALT_ANIM_RE);
-	assert.doesNotMatch(stateFadeAlt, TRANSFORM_RE);
+	assert.equal(
+		css.includes(".lo-tool-state-fade-alt"),
+		false,
+		"alternating flicker class .lo-tool-state-fade-alt is removed",
+	);
+	assert.equal(
+		css.includes("lo-stream-ink-alt"),
+		false,
+		"alternating flicker keyframe lo-stream-ink-alt is removed",
+	);
 });
 
 test("2a. closed expandable ToolRow mounts lazily with zero disclosure DOM and zero matchMedia listeners", async (t) => {
@@ -360,7 +370,8 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	assert.ok(initialBdi, "initial bdi mounted");
 	assert.ok(initialBdiWrapper, "initial bdi fade wrapper mounted");
 
-	// Step A: Composing copy -> real args while staying disabled: wrapper and <bdi> stay exact same DOM nodes (U2).
+	// Step A: Composing copy -> real args while staying disabled: wrapper and <bdi> stay exact same DOM nodes
+	// at steady full opacity (zero lo-tool-state-fade / lo-tool-state-fade-alt on summary cell).
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -381,11 +392,13 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	assert.equal(
 		bdiWrapper === initialBdiWrapper,
 		true,
-		"resolved args fade on the exact same persistent wrapper node around <bdi>",
+		"resolved args stay on the exact same persistent summary wrapper node",
 	);
-	assert.ok(
-		bdiWrapper?.classList.contains("lo-tool-state-fade"),
-		"resolved args fade in",
+	assert.equal(
+		bdiWrapper?.classList.contains("lo-tool-state-fade") ||
+			bdiWrapper?.classList.contains("lo-tool-state-fade-alt"),
+		false,
+		"already-visible summary updating from copy to resolved args stays steady at full opacity",
 	);
 
 	// Step B: Details arrive (disabled -> expandable): chevron fades in, outer wrapper survives,
@@ -428,7 +441,8 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		"newly available chevron fades in when Disclosure transitions disabled -> enabled",
 	);
 
-	// Running -> settled error with diff counters and duration.
+	// Running (with live clock startedAt !== null) -> settled error with diff counters and duration:
+	// newly appearing diff counters and failure word fade in; already-visible duration stays steady (no blink).
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -452,9 +466,10 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		fades.some((text) => text.toLowerCase().includes("failed")),
 		"newly appearing failure word fades in on running -> settled",
 	);
-	assert.ok(
+	assert.equal(
 		fades.some((text) => text.includes("0.4s")),
-		"settled duration span joins the settle fade (D5)",
+		false,
+		"settled duration stays steady at full opacity when the running row already showed a ticking clock",
 	);
 
 	// After the 180ms settle window, settledFresh clears so container-query resizes never replay fades (U3).
@@ -472,10 +487,11 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 				text.includes("0.4s"),
 		),
 		false,
-		"settledFresh clears lo-tool-state-fade from diff counters, failure word, and duration after settle window",
+		"settledFresh clears lo-tool-state-fade from diff counters and failure word after settle window",
 	);
 
-	// Direct (running, no-details) -> (settled, with-details) keeps outer wrapper transition-colors intact (D1).
+	// Direct (running, startedAt === null, no-details) -> (settled, with-details, duration):
+	// duration is appearing from an empty slot so it DOES fade in, and outer wrapper keeps transition-colors (D1).
 	const directSettle = await mount(
 		t,
 		h(ToolRow, {
@@ -494,7 +510,8 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 			toolName: "read",
 			summary: "README.md",
 			summaryIsCopy: false,
-			outcome: "success",
+			outcome: "partial",
+			deliveryState: "mailbox",
 			durationS: 0.2,
 			details: h("pre", null, "hello"),
 		}),
@@ -505,8 +522,36 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		directSettle.container.querySelector("button[aria-expanded]").className,
 		BLEED_WIDTH_RE,
 	);
+	const directFades = [
+		...directSettle.container.querySelectorAll(".lo-tool-state-fade"),
+	];
+	assert.ok(
+		directFades.some((el) => el.textContent?.includes("0.2s")),
+		"settled duration fades in when appearing from an empty slot (startedAt === null)",
+	);
+	assert.ok(
+		directFades.some((el) => el.querySelector("svg") !== null),
+		"newly appearing partial outcome Glyph fades in on settle",
+	);
+	assert.equal(
+		directSettle.container
+			.querySelector("bdi")
+			?.parentElement?.classList.contains("lo-tool-state-fade"),
+		false,
+		"resolved summary cell stays steady at full opacity during direct settle",
+	);
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 220));
+	});
+	assert.equal(
+		[...directSettle.container.querySelectorAll(".lo-tool-state-fade")].some(
+			(el) => el.textContent?.includes("0.2s"),
+		),
+		false,
+		"settledDurationFresh clears after the settle window",
+	);
 
-	// summaryHold: true -> false (pending ellipsis -> resolved summary) also fades in.
+	// summaryHold: true -> false (pending ellipsis -> resolved summary) stays steady at full opacity (zero fade).
 	const held = await mount(
 		t,
 		h(ToolRow, {
@@ -532,11 +577,18 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 			startedAt: Date.now(),
 		}),
 	);
-	assert.ok(
+	assert.equal(
 		held.container
 			.querySelector("bdi")
 			?.parentElement?.classList.contains("lo-tool-state-fade"),
-		"releasing summaryHold fades the resolved summary in",
+		false,
+		"releasing summaryHold keeps summary cell steady at full opacity with zero fade",
+	);
+	assert.equal(
+		held.container.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
+		0,
 	);
 });
 
@@ -1056,7 +1108,195 @@ test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repe
 	);
 });
 
-test("6. WorkingLine animates live entrance (and skips cold open) plus fades in-place with zero childList churn inside aria-live", async (t) => {
+test("5b. TraceFold preserves DOM identity when its leading tool promotes via supersedes_tool_call_id and updates counts without fade classes", async (t) => {
+	const TS = 1_760_000_000_000;
+	const userRecord = {
+		kind: "user",
+		id: "u-fold-promote",
+		ts: TS,
+		text: "Run parallel tools",
+		images: [],
+	};
+	let state = {
+		...EMPTY_TRANSCRIPT,
+		records: [userRecord],
+		index: new Map([["u-fold-promote", 0]]),
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const propsOf = (transcript) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-fold-promote", cwd: "/tmp", epoch: 1 },
+				transcript,
+				gate: null,
+				waiting: true,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+
+	const { container, render } = await mount(t, propsOf(state));
+
+	// Three tools composing in parallel form a 3-row TraceFold led by compose:0.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 12,
+		},
+		TS + 100,
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:1",
+			tool_name: "bash",
+			argument_bytes: 14,
+		},
+		TS + 200,
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:2",
+			tool_name: "bash",
+			argument_bytes: 16,
+		},
+		TS + 300,
+	);
+	await render(propsOf(state));
+
+	const foldBefore = container.querySelector("[data-fold-ids]");
+	const foldButtonBefore = foldBefore?.querySelector("button[aria-expanded]");
+	assert.ok(foldBefore, "3-tool TraceFold mounted");
+	assert.ok(foldButtonBefore, "TraceFold trigger button mounted");
+	assert.equal(
+		foldBefore.getAttribute("data-fold-ids"),
+		"tool:compose:0 tool:compose:1 tool:compose:2",
+	);
+
+	// Leading tool promotes compose:0 -> call_lead via supersedes_tool_call_id.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "call_lead",
+			supersedes_tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 28,
+			dictation_complete: true,
+		},
+		TS + 400,
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "call_lead",
+			tool_name: "bash",
+			args: { command: "echo first" },
+			started_at_epoch: (TS + 450) / 1000,
+		},
+		TS + 450,
+	);
+	await render(propsOf(state));
+
+	const foldAfterPromote = container.querySelector("[data-fold-ids]");
+	const foldButtonAfterPromote = foldAfterPromote?.querySelector(
+		"button[aria-expanded]",
+	);
+	assert.equal(
+		foldAfterPromote === foldBefore,
+		true,
+		"TraceFold root DOM node survives leading-tool supersedes_tool_call_id promotion without remounting",
+	);
+	assert.equal(
+		foldButtonAfterPromote === foldButtonBefore,
+		true,
+		"TraceFold trigger button survives leading-tool promotion without remounting",
+	);
+	assert.equal(
+		foldAfterPromote.getAttribute("data-fold-ids"),
+		"tool:call_lead tool:compose:1 tool:compose:2",
+		"data-fold-ids reflects the promoted leading tool id",
+	);
+	assert.equal(
+		foldAfterPromote.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
+		0,
+		"leading-tool promotion inside TraceFold applies zero flicker fade classes",
+	);
+
+	// 4th and 5th tools update the run count (3 -> 4 -> 5) and swap live tool with zero flicker fades.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_end",
+			tool_call_id: "call_lead",
+			tool_name: "bash",
+			result: { content: [{ type: "text", text: "first" }] },
+			is_error: false,
+			duration_s: 0.2,
+		},
+		TS + 500,
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "call_4",
+			tool_name: "bash",
+			args: { command: "echo fourth" },
+			started_at_epoch: (TS + 550) / 1000,
+		},
+		TS + 550,
+	);
+	await render(propsOf(state));
+	assert.equal(container.querySelector("[data-fold-ids]") === foldBefore, true);
+	assert.equal(
+		foldBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
+			.length,
+		0,
+		"4th tool count increment + live clause update keeps zero fade classes on TraceFold",
+	);
+
+	state = applyEvent(
+		state,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "call_5",
+			tool_name: "bash",
+			args: { command: "echo fifth" },
+			started_at_epoch: (TS + 600) / 1000,
+		},
+		TS + 600,
+	);
+	await render(propsOf(state));
+	assert.equal(container.querySelector("[data-fold-ids]") === foldBefore, true);
+	assert.equal(
+		foldBefore.querySelectorAll(".lo-tool-state-fade, .lo-tool-state-fade-alt")
+			.length,
+		0,
+		"5th tool count increment keeps zero fade classes on TraceFold",
+	);
+});
+
+test("6. WorkingLine animates live entrance (and skips cold open) while keeping intent, count, and phase updates steady with zero fade classes and zero childList churn", async (t) => {
 	// Live entrance (default enter=true): gets lo-transcript-arrival; initial activity has no state fade.
 	const live = await mount(
 		t,
@@ -1070,7 +1310,9 @@ test("6. WorkingLine animates live entrance (and skips cold open) plus fades in-
 	assert.ok(rootEl);
 	assert.equal(rootEl.classList.contains("lo-transcript-arrival"), true);
 	assert.equal(
-		live.container.querySelectorAll(".lo-tool-state-fade").length,
+		live.container.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
 		0,
 	);
 	const initialActivitySpan = rootEl.children[1];
@@ -1085,45 +1327,99 @@ test("6. WorkingLine animates live entrance (and skips cold open) plus fades in-
 	observer.observe(rootEl, { childList: true });
 	t.after(() => observer.disconnect());
 
-	// Activity text change 1: same <span> node, zero childList mutations, applies .lo-tool-state-fade.
-	await live.render(
-		h(WorkingLine, {
-			activity: { kind: "running_tools", count: 2 },
-			phase: "running",
-			clock: false,
-		}),
-	);
-	assert.equal(
-		rootEl.children[1] === initialActivitySpan,
-		true,
-		"WorkingLine activity change keeps exact same <span> DOM node (U1)",
-	);
-	assert.equal(
-		initialActivitySpan.classList.contains("lo-tool-state-fade"),
-		true,
-		"first activity change applies lo-tool-state-fade",
-	);
-	assert.match(initialActivitySpan.textContent, TWO_RE);
+	const assertSteadyUpdate = async (activity, phase, expectedRe, label) => {
+		await live.render(
+			h(WorkingLine, {
+				activity,
+				phase,
+				clock: false,
+			}),
+		);
+		assert.equal(
+			rootEl.children[1] === initialActivitySpan,
+			true,
+			`${label}: keeps exact same <span> DOM node`,
+		);
+		assert.equal(
+			initialActivitySpan.classList.contains("lo-tool-state-fade") ||
+				initialActivitySpan.classList.contains("lo-tool-state-fade-alt"),
+			false,
+			`${label}: stays steady at full opacity with zero fade classes`,
+		);
+		assert.equal(
+			live.container.querySelectorAll(
+				".lo-tool-state-fade, .lo-tool-state-fade-alt",
+			).length,
+			0,
+			`${label}: zero flicker fade classes anywhere in WorkingLine`,
+		);
+		assert.match(initialActivitySpan.textContent, expectedRe);
+	};
 
-	// Activity text change 2: same <span> node, alternates to .lo-tool-state-fade-alt.
-	await live.render(
-		h(WorkingLine, {
-			activity: { kind: "running_tools", count: 3 },
-			phase: "running",
-			clock: false,
-		}),
+	// Intent-to-intent updates stay steady with zero flicker.
+	await assertSteadyUpdate(
+		{ kind: "text", text: "Reading foo.ts" },
+		"running",
+		READING_FOO_RE,
+		"thinking -> intent",
 	);
-	assert.equal(rootEl.children[1] === initialActivitySpan, true);
-	assert.equal(
-		initialActivitySpan.classList.contains("lo-tool-state-fade-alt"),
-		true,
-		"second activity change alternates to lo-tool-state-fade-alt on same node",
+	await assertSteadyUpdate(
+		{ kind: "text", text: "Editing bar.ts" },
+		"running",
+		EDITING_BAR_RE,
+		"intent -> intent",
 	);
-	assert.match(initialActivitySpan.textContent, THREE_RE);
+
+	// Tool count updates: running 2 -> 3, composing 1 -> 2, queued 2 -> 1.
+	await assertSteadyUpdate(
+		{ kind: "running_tools", count: 2 },
+		"running",
+		TWO_RE,
+		"running 2 tools",
+	);
+	await assertSteadyUpdate(
+		{ kind: "running_tools", count: 3 },
+		"running",
+		THREE_RE,
+		"running 3 tools",
+	);
+	await assertSteadyUpdate(
+		{ kind: "composing", count: 1 },
+		"composing",
+		COMPOSING_RE,
+		"composing 1",
+	);
+	await assertSteadyUpdate(
+		{ kind: "composing", count: 2 },
+		"composing",
+		TWO_RE,
+		"composing 2",
+	);
+	await assertSteadyUpdate(
+		{ kind: "queued", count: 2 },
+		"queued",
+		TWO_RE,
+		"queued 2",
+	);
+	await assertSteadyUpdate(
+		{ kind: "queued", count: 1 },
+		"queued",
+		QUEUED_RE,
+		"queued 1",
+	);
+
+	// Phase transition to responding stays steady.
+	await assertSteadyUpdate(
+		{ kind: "responding" },
+		"responding",
+		RESPONDING_RE,
+		"responding phase",
+	);
+
 	assert.equal(
 		childListMutations,
 		0,
-		"zero childList add/remove inside aria-live=polite across activity changes (U1)",
+		"zero childList add/remove inside aria-live=polite across all activity/count/phase changes",
 	);
 
 	// Cold open (enter=false): no lo-transcript-arrival on root.

@@ -24,7 +24,7 @@
  * contrast. The global Reduce Motion cap still applies. Keep `--duration-ink`
  * equal to `INK_DURATION_MS` for compaction. Passive row arrival uses the same
  * readable 0.25 floor over `--duration-base` (180ms) so live tool rows glide in
- * instead of popping; in-place tool-line state fades use 0.3 over
+ * instead of popping; newly appearing post-mount tool marks use 0.3 over
  * `--duration-fast` (120ms). */
 @keyframes lo-stream-ink {
 	from {
@@ -42,31 +42,17 @@
 	--lo-stream-ink-from: 0.25;
 	animation: lo-stream-ink var(--duration-base) var(--ease-out-quart) backwards;
 }
-/* Strictly post-mount in-place tool-line state transitions (resolved args,
- * settled diff/verdict marks, newly available disclosure chevron, fold
- * live-clause swaps, working-line activity changes). Never applied on cold open
- * or history rows; opacity-only so layout stays fixed and reduced motion's
- * global 0.01ms cap never strands ink invisible. */
+/* Strictly for genuinely newly-appearing post-mount tool marks (where nothing
+ * was painted before: settled diff counters, error/partial verdict words and
+ * outcome glyphs, newly available disclosure chevrons, and settled duration
+ * appearing from an empty slot). Never applied on cold open, history rows, or
+ * already-visible in-place text updates (working-line intents/counts, fold live
+ * clauses/counts, tool summaries, or ticking durations), which stay at steady
+ * full opacity to avoid flicker. Opacity-only so layout stays fixed and reduced
+ * motion's global 0.01ms cap never strands ink invisible. */
 .lo-tool-state-fade {
 	--lo-stream-ink-from: 0.3;
 	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart) backwards;
-}
-/* Alternating twin keyframe for persistent-node in-place state fades (working
- * line activity, fold live clause, resolved tool summary): toggling between
- * `.lo-tool-state-fade` and `.lo-tool-state-fade-alt` restarts the 120ms
- * opacity fade on the same DOM node without remounting via React `key`. */
-@keyframes lo-stream-ink-alt {
-	from {
-		opacity: var(--lo-stream-ink-from, 0.55);
-	}
-	to {
-		opacity: 1;
-	}
-}
-.lo-tool-state-fade-alt {
-	--lo-stream-ink-from: 0.3;
-	animation: lo-stream-ink-alt var(--duration-fast) var(--ease-out-quart)
-		backwards;
 }
 
 /* A USER MESSAGE FADES INTO POSITION (operator request, 2026-11-11: "the
