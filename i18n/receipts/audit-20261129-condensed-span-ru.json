@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "session": "e9346282-2c10-4b23-9187-cac87fcd1b5b",
+  "model": "google/gemini-3.1-pro",
+  "actual_model_source": "served runtime model (no fallback)",
+  "independent_from_translator_session": true,
+  "instance": "audit-20261129-condensed-span-ru",
+  "date": "2026-11-29",
+  "status": "passed",
+  "namespace": "ui.chat.condensed_span",
+  "locale": "ru",
+  "key_count": 4,
+  "reviewed_keys": [
+    "ui.chat.condensed_span.load_failed",
+    "ui.chat.condensed_span.loading_steps",
+    "ui.chat.condensed_span.retry",
+    "ui.chat.condensed_span.show_more_steps"
+  ],
+  "sha256": {
+    "ru": "b59bf699e37b8aa65519bd62601f28b72f280fce2bb087f196faa1ca57ad33c4",
+    "en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+  },
+  "context_sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83",
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.condensed_span.json",
+      "sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.condensed_span.context.json",
+      "sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/ru/ui.chat.condensed_span.json",
+      "sha256": "b59bf699e37b8aa65519bd62601f28b72f280fce2bb087f196faa1ca57ad33c4"
+    }
+  },
+  "scope": "Full independent mechanical and linguistic audit of all 4 keys in ru/ui.chat.condensed_span against glossary.md, style-guides/ru.md, en catalogue + context sidecar, sibling ru catalogues, and turn-summary.tsx layout.",
+  "findings": []
+}

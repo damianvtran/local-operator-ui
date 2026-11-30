@@ -136568,6 +136568,216 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "6e7f0023cdd97181db76f5fb632f65d83982cd74e4cbd93e9f3225f395f75617",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-fr.json",
+					"receipt_sha256": "7ff1d9e6dd97f00deb19cb8d8edd765f4a6c7d353f38f025623355b694a2ee7f",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "9085aafe39b465af78f244c376605d21a6565a9a36f4cb4da9fc85ac38f938a2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-es.json",
+					"receipt_sha256": "98d2638a731e705abaace3bb90dd17ae9d87d8eee2d6ff642ceb99c8de968456",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "97c1dfed5075e6a9351aacb82f0539d9017b8a7ec4b4b40a045215f961f9b631",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-3.1-pro",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-3.1-pro",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-zh-CN.json",
+					"receipt_sha256": "6ed7fa10fe61343942e2564cc894812d7ff95c12b10801999c96dee4b23d6a7d",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "b59bf699e37b8aa65519bd62601f28b72f280fce2bb087f196faa1ca57ad33c4",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-3.1-pro",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-3.1-pro",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-ru.json",
+					"receipt_sha256": "fc5c771f2b2d684b6b8e01008c4d3ddd0ea3d1dc5defc954f7e3fc8948853c3e",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "a84275160358a6bca692109f2f89cbe37f71e6ccd6bab161f62ea7a3af302e2c",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-3.1-pro",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini-3.1-pro",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-vi.json",
+					"receipt_sha256": "c301bcdb865c8ffbe57be3c90a9541d940dd6389dadaa2b59eece3e27dfb2cda",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "249e39bae3ed87149fccf16119d2c6a1ac776bbde97cea2aeebb0f94738b0271",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-ur.json",
+					"receipt_sha256": "f9cc2bc883cde55a1fa253944f5119d5a89132044194db5f9385d5aa777bf296",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.condensed_span",
+			"source_sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8",
+			"target_sha256": "8ab9914bae26b2913e269c8ce3a48a104a77ec935c9e5d21315b327c28c7d0e8",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini",
+				"date": "2026-11-29"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-11-29",
+					"result": "clean",
+					"instance": "audit-20261129-condensed-span-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/audit-20261129-condensed-span-hi.json",
+					"receipt_sha256": "ad351c62ded7fc763028ea4e153a4f0f42b2276f8d0306f2548d8e5c5b821dc8",
+					"scope": "ui.chat.condensed_span (4 keys)"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

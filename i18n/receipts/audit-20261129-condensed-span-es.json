@@ -1,0 +1,48 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Subagent runtime is Google Gemini in Antigravity; the harness does not inject a granular checkpoint/version tag into the subagent prompt or environment, so no unverified checkpoint suffix is claimed.",
+	"session": "54d9d9d6-f17c-46cc-ada3-5dc30054dbf2",
+	"instance": "audit-20261129-condensed-span-es",
+	"independent_from_translator_session": true,
+	"date": "2026-11-29",
+	"status": "passed",
+	"namespace": "ui.chat.condensed_span",
+	"locale": "es",
+	"key_count": 4,
+	"sha256": {
+		"es": "9085aafe39b465af78f244c376605d21a6565a9a36f4cb4da9fc85ac38f938a2",
+		"en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+	},
+	"input_hashes": {
+		"en": {
+			"path": "src/i18n/catalogues/en/ui.chat.condensed_span.json",
+			"sha256": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.chat.condensed_span.context.json",
+			"sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83"
+		},
+		"es": {
+			"path": "src/i18n/catalogues/es/ui.chat.condensed_span.json",
+			"sha256": "9085aafe39b465af78f244c376605d21a6565a9a36f4cb4da9fc85ac38f938a2"
+		},
+		"glossary": {
+			"path": "../local-operator/.worktrees/perf-condensed-session-load/i18n/glossary.md",
+			"sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+		},
+		"style_guide": {
+			"path": "../local-operator/.worktrees/perf-condensed-session-load/i18n/style-guides/es.md",
+			"sha256": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6"
+		}
+	},
+	"checks": {
+		"check_duplicates": "passed (0 duplicate keys across 1755 files)",
+		"context_parity": "passed (ui.chat.condensed_span 4/4 keys covered)",
+		"biome_check_es_catalogue": "passed (0 issues)",
+		"icu_parse_and_format_es": "passed (@formatjs/icu-messageformat-parser + IntlMessageFormat tested for count=0,1,2,5,25,1000,1234,1000000,1500000,2000000; group-off and one/many/other verified)",
+		"generate_check_note": "src/i18n/keys.gen.ts reported stale by generate.mjs --check in worktree (pre-regeneration state, outside auditor edit scope)"
+	},
+	"findings": []
+}
