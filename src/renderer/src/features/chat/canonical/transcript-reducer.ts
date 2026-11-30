@@ -996,6 +996,9 @@ type TranscriptPayloadRecord =
 			actionBuckets: readonly { name: string; op?: string; count: number }[];
 			group: Omit<QuietGroup, "rowIds"> | null;
 			internal: InternalEpisodeFacts | null;
+			/** Preserved only when stated by Core; omitted falls back to `internal !== null`. */
+			hasInternalOrigin?: boolean;
+			exitsReceiptContext?: boolean;
 			media: readonly TranscriptImage[];
 			mediaCount: number;
 			stampTs: number | null;
@@ -4958,6 +4961,12 @@ function projectCollapsedSegment(
 		actionBuckets,
 		group,
 		internal,
+		...(typeof seg.has_internal_origin === "boolean"
+			? { hasInternalOrigin: seg.has_internal_origin }
+			: {}),
+		...(typeof seg.exits_receipt_context === "boolean"
+			? { exitsReceiptContext: seg.exits_receipt_context }
+			: {}),
 		media,
 		mediaCount: seg.media_count ?? media.length,
 		stampTs: seg.stamp_ts != null ? Math.round(seg.stamp_ts * 1000) : null,

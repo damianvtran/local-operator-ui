@@ -531,10 +531,23 @@ function internalEpisodeBoundary(record: TranscriptRecord): boolean {
 	return staysVisibleWhileCollapsed(record);
 }
 
+function collapsedSegmentHasInternalOrigin(
+	record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+): boolean {
+	return record.hasInternalOrigin ?? record.internal !== null;
+}
+
+function collapsedSegmentExitsReceiptContext(
+	record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+): boolean {
+	return record.exitsReceiptContext ?? record.internal !== null;
+}
+
 function isInternalEpisodeOriginOrCollapsed(record: TranscriptRecord): boolean {
 	return (
 		isInternalEpisodeOrigin(record) ||
-		(record.kind === "collapsed_segment" && record.internal !== null)
+		(record.kind === "collapsed_segment" &&
+			collapsedSegmentHasInternalOrigin(record))
 	);
 }
 
@@ -546,7 +559,17 @@ function internalEpisodePins(records: readonly TranscriptRecord[]): {
 	let receiptContext = false;
 	for (let i = 0; i < records.length; i += 1) {
 		const record = records[i];
-		if (isInternalEpisodeOriginOrCollapsed(record)) receiptContext = true;
+		if (record.kind === "collapsed_segment") {
+			const segHasOrigin = collapsedSegmentHasInternalOrigin(record);
+			const segExitsReceipt = collapsedSegmentExitsReceiptContext(record);
+			if (segExitsReceipt) {
+				receiptContext = true;
+			} else if (segHasOrigin) {
+				receiptContext = false;
+			}
+			continue;
+		}
+		if (isInternalEpisodeOrigin(record)) receiptContext = true;
 		if (receiptContext && internalEpisodeBoundary(record)) {
 			pins.add(record);
 			receiptContext = false;

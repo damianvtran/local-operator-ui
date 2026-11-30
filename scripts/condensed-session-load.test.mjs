@@ -3506,3 +3506,472 @@ test("R1-7 & U1-3 mounted CanonicalTranscript: jumpTo uses onLoadAround fallback
 	);
 	useVoiceStore.setState({ reveal: null });
 });
+
+test("B2-residual: single-receipt peer turn (internal=null, has_internal_origin=true) keeps generate_image inline between 2 bars", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-single",
+		journal_order_state: "ready",
+		entries: [
+			{
+				id: "img1",
+				ts: 12004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "img1",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [
+						{ type: "text", text: "Generated image." },
+						{ type: "image", mime_type: "image/png", data: "iVBORw0KGgo=" },
+					],
+					provider_payload: { duration_s: 1.5 },
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("p1"),
+				run_key: "p1",
+				segment_key: "seg:tool:img1",
+				first_id: "p1",
+				span_start_id: "p1",
+				span_end_id: "p3",
+				first_seq: 1,
+				last_seq: 3,
+				first_ts: 12001,
+				last_ts: 12003,
+				row_count: 3,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: false,
+				carries_turn_head: true,
+				label_kind: { kind: "peer" },
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 2.0,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 1 }],
+				internal: null,
+				has_internal_origin: true,
+				exits_receipt_context: true,
+			},
+			{
+				id: collapsedSegmentId("nr1"),
+				run_key: "p1",
+				segment_key: "qg:nr1",
+				first_id: "nr1",
+				span_start_id: "nr1",
+				span_end_id: "nr1",
+				first_seq: 5,
+				last_seq: 5,
+				first_ts: 12005,
+				last_ts: 12005,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: false,
+				is_step: false,
+				after_answer: false,
+				completed: false,
+				closes_quietly: true,
+				label_kind: null,
+				action_count: 0,
+				failed_count: 0,
+				worked_seconds: 0,
+				complete: true,
+				action_buckets: [],
+				internal: null,
+				has_internal_origin: false,
+				exits_receipt_context: false,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+		authoritative: true,
+	});
+	const seg1 = state.records.find((r) => r.id === collapsedSegmentId("p1"));
+	const seg2 = state.records.find((r) => r.id === collapsedSegmentId("nr1"));
+	assert.equal(seg1?.kind, "collapsed_segment");
+	assert.equal(seg1.hasInternalOrigin, true);
+	assert.equal(seg1.exitsReceiptContext, true);
+	assert.equal(seg2?.kind, "collapsed_segment");
+	assert.equal(seg2.hasInternalOrigin, false);
+	assert.equal(seg2.exitsReceiptContext, false);
+
+	// Paint cache must preserve both flags intact across cold restore.
+	__resetPaintCache();
+	writePaint("b2-res-paint", {
+		transcript: state,
+		scroll: null,
+	});
+	const restored = readPaint("b2-res-paint");
+	const restoredSeg1 = restored?.transcript.records.find(
+		(r) => r.id === collapsedSegmentId("p1"),
+	);
+	assert.equal(restoredSeg1?.kind, "collapsed_segment");
+	assert.equal(restoredSeg1.hasInternalOrigin, true);
+	assert.equal(restoredSeg1.exitsReceiptContext, true);
+	__resetPaintCache();
+
+	const rows = buildRows(state.records, []);
+	const plan = collapsePlan(rows, { mode: "by-turn" });
+	assert.equal(plan.runs.length, 1);
+	const run = plan.runs[0];
+	assert.equal(
+		run.segments.length,
+		2,
+		"single-receipt peer turn must keep two bars split around generate_image",
+	);
+	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
+	assert.equal(
+		hiddenIds.has("tool:img1"),
+		false,
+		"generate_image must stay visible inline between the 2 bars when seg1 has internal=null and has_internal_origin=true",
+	);
+	assert.equal(
+		run.hidden.some((r) => r.record.id === collapsedSegmentId("p1")),
+		true,
+	);
+	assert.equal(
+		run.hidden.some((r) => r.record.id === collapsedSegmentId("nr1")),
+		true,
+	);
+
+	// Verify post-boundary seg2 (has_internal_origin=false, exits_receipt_context=false)
+	// does NOT spuriously re-enable receiptContext for a subsequent failed tool.
+	const withTrailingFailure = {
+		...page,
+		entries: [
+			...page.entries,
+			{
+				id: "t_late_fail",
+				ts: 12006,
+				journal_seq: 6,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "latefail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a_late", 7, 12007, "Recovered."),
+		],
+	};
+	const lateState = applyHistoryPage(EMPTY_TRANSCRIPT, withTrailingFailure, {
+		authoritative: true,
+	});
+	const latePlan = collapsePlan(buildRows(lateState.records, []), {
+		mode: "by-turn",
+	});
+	assert.equal(latePlan.runs.length, 1);
+	const lateHidden = new Set(latePlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		lateHidden.has("tool:img1"),
+		false,
+		"generate_image remains pinned inline",
+	);
+	assert.equal(
+		lateHidden.has("tool:latefail"),
+		true,
+		"post-boundary no_reply segment must not spuriously re-enable receiptContext",
+	);
+});
+
+test("B2-residual: chained peer episode after no_reply (internal=null) keeps failed tool visible inline", () => {
+	const page = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-chained",
+		journal_order_state: "ready",
+		entries: [
+			{
+				id: "t_fail",
+				ts: 13004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "cfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 5, 13005, "Handled peer failure."),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("nr0"),
+				run_key: "a1",
+				segment_key: "seg:tool:cfail",
+				first_id: "nr0",
+				span_start_id: "nr0",
+				span_end_id: "p2",
+				first_seq: 1,
+				last_seq: 3,
+				first_ts: 13001,
+				last_ts: 13003,
+				row_count: 3,
+				paintable_count: 3,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: false,
+				carries_turn_head: true,
+				label_kind: { kind: "peer" },
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 2.0,
+				complete: true,
+				action_buckets: [{ name: "bash", count: 1 }],
+				internal: null,
+				has_internal_origin: true,
+				exits_receipt_context: true,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+		authoritative: true,
+	});
+	const plan = collapsePlan(buildRows(state.records, []), { mode: "by-turn" });
+	assert.equal(plan.runs.length, 1);
+	const run = plan.runs[0];
+	assert.equal(run.answerId, "a1");
+	const hiddenIds = new Set(run.hidden.map((r) => r.record.id));
+	assert.equal(
+		hiddenIds.has("tool:cfail"),
+		false,
+		"failed bash after chained peer episode with internal=null + exits_receipt_context=true must stay visible inline",
+	);
+	assert.equal(run.facts.failed, 1);
+	assert.equal(run.facts.actions, 2);
+
+	// Asymmetric case: has_internal_origin=true, exits_receipt_context=false
+	// still pins material artifacts (via firstOrigin) without pinning non-artifact boundaries.
+	const asymmetricPage = {
+		...page,
+		entries: [
+			page.entries[0],
+			{
+				id: "img2",
+				ts: 13005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "img2",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [{ type: "text", text: "Generated." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 6, 13006, "Handled peer failure."),
+		],
+		collapsed_segments: [
+			{
+				...page.collapsed_segments[0],
+				has_internal_origin: true,
+				exits_receipt_context: false,
+			},
+		],
+	};
+	const asymState = applyHistoryPage(EMPTY_TRANSCRIPT, asymmetricPage, {
+		authoritative: true,
+	});
+	const asymPlan = collapsePlan(buildRows(asymState.records, []), {
+		mode: "by-turn",
+	});
+	const asymHidden = new Set(asymPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		asymHidden.has("tool:img2"),
+		false,
+		"has_internal_origin=true keeps material artifact pinned even when exits_receipt_context=false",
+	);
+	assert.equal(
+		asymHidden.has("tool:cfail"),
+		true,
+		"exits_receipt_context=false does not pin non-artifact failed tool",
+	);
+});
+
+test("B2-residual: older Core without has_internal_origin/exits_receipt_context falls back cleanly to internal !== null", () => {
+	// 1. Older Core emitting internal != null without the new booleans still pins failed tool & generate_image.
+	const legacyEpisodePage = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-legacy-ep",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 14000, "Start"),
+			assistantAnswerEntry("a0", 1, 14001, "Initial."),
+			{
+				id: "t_fail",
+				ts: 14004,
+				journal_seq: 4,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "legacyfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			{
+				id: "img_legacy",
+				ts: 14005,
+				journal_seq: 5,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "imglegacy",
+					tool_name: "generate_image",
+					is_error: false,
+					content: [{ type: "text", text: "Generated." }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("p1"),
+				run_key: "a0",
+				segment_key: "qg:p1",
+				first_id: "p1",
+				span_start_id: "p1",
+				span_end_id: "p2",
+				first_seq: 2,
+				last_seq: 3,
+				first_ts: 14002,
+				last_ts: 14003,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				after_answer: true,
+				completed: false,
+				label_kind: { kind: "peer" },
+				action_count: 1,
+				failed_count: 0,
+				worked_seconds: 1.0,
+				complete: true,
+				action_buckets: [{ name: "read", count: 1 }],
+				internal: {
+					receipts: 1,
+					first_ts: 14002,
+					live: false,
+					unsettled: false,
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const epState = applyHistoryPage(EMPTY_TRANSCRIPT, legacyEpisodePage, {
+		authoritative: true,
+	});
+	const epSeg = epState.records.find((r) => r.id === collapsedSegmentId("p1"));
+	assert.equal(epSeg?.kind, "collapsed_segment");
+	assert.equal(epSeg.hasInternalOrigin, undefined);
+	assert.equal(epSeg.exitsReceiptContext, undefined);
+
+	const epPlan = collapsePlan(buildRows(epState.records, []), {
+		mode: "by-turn",
+	});
+	const epHidden = new Set(epPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(epHidden.has("tool:legacyfail"), false);
+	assert.equal(epHidden.has("tool:imglegacy"), false);
+
+	// 2. Older Core emitting internal: null without the new booleans does NOT falsely pin ordinary work.
+	const legacyOrdinaryPage = {
+		condensed: true,
+		condensed_state: "indexed",
+		journal_generation: "gen-b2-res-legacy-ord",
+		journal_order_state: "ready",
+		entries: [
+			userEntry("u1", 0, 15000, "Run build"),
+			{
+				id: "t_fail",
+				ts: 15003,
+				journal_seq: 3,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "ordfail",
+					tool_name: "bash",
+					is_error: true,
+					content: [{ type: "text", text: "exit 1" }],
+					provider_payload: { duration_s: 1.0 },
+				},
+			},
+			assistantAnswerEntry("a1", 4, 15004, "Build failed."),
+		],
+		collapsed_segments: [
+			{
+				id: collapsedSegmentId("m1"),
+				run_key: "a1",
+				segment_key: "seg:a1",
+				first_id: "m1",
+				span_start_id: "m1",
+				span_end_id: "m2",
+				first_seq: 1,
+				last_seq: 2,
+				first_ts: 15001,
+				last_ts: 15002,
+				row_count: 2,
+				paintable_count: 2,
+				saw_work: true,
+				is_step: true,
+				after_answer: false,
+				completed: true,
+				label_kind: null,
+				action_count: 2,
+				failed_count: 0,
+				worked_seconds: 1.5,
+				complete: true,
+				action_buckets: [{ name: "read", count: 2 }],
+				internal: null,
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	};
+
+	const ordState = applyHistoryPage(EMPTY_TRANSCRIPT, legacyOrdinaryPage, {
+		authoritative: true,
+	});
+	const ordSeg = ordState.records.find(
+		(r) => r.id === collapsedSegmentId("m1"),
+	);
+	assert.equal(ordSeg?.kind, "collapsed_segment");
+	assert.equal(ordSeg.hasInternalOrigin, undefined);
+	assert.equal(ordSeg.exitsReceiptContext, undefined);
+
+	const ordPlan = collapsePlan(buildRows(ordState.records, []), {
+		mode: "by-turn",
+	});
+	const ordHidden = new Set(ordPlan.runs[0].hidden.map((r) => r.record.id));
+	assert.equal(
+		ordHidden.has("tool:ordfail"),
+		true,
+		"ordinary human turn with internal=null and omitted flags keeps failed tool folded inside the turn bar",
+	);
+});

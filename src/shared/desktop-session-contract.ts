@@ -2025,6 +2025,19 @@ export type DesktopCollapsedSegment = {
 		live: boolean;
 		unsettled: boolean;
 	} | null;
+	/**
+	 * True when this collapsed span contains at least one `isInternalEpisodeOrigin`
+	 * row (`peer_message`, `wake`, `monitor`, `job`, `subagent:`), even if
+	 * `internal` is `null` (e.g. single-receipt turn with no prior settled answer
+	 * or chained episode after `no_reply`). Absent on older cores.
+	 */
+	has_internal_origin?: boolean;
+	/**
+	 * True when walking this collapsed span's hidden rows leaves `receiptContext`
+	 * active at the span's tail so an immediately following `internalEpisodeBoundary`
+	 * (failed tool, material artifact) stays pinned inline. Absent on older cores.
+	 */
+	exits_receipt_context?: boolean;
 	media?: DesktopCollapsedSegmentMedia[];
 	media_count?: number;
 	stamp_ts?: number | null;
