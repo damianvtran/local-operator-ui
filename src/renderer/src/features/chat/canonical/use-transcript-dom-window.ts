@@ -50,6 +50,7 @@ export function useTranscriptDomWindow({
 	sessionKey,
 	requested,
 	contentPresent = true,
+	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
 	regionRef: RefObject<HTMLElement | null>;
@@ -58,6 +59,7 @@ export function useTranscriptDomWindow({
 	sessionKey: string;
 	requested: boolean;
 	contentPresent?: boolean;
+	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
 	const estimates = useRef(new Map<string, EntryMeasurement>());
@@ -65,9 +67,13 @@ export function useTranscriptDomWindow({
 	const editorPins = useRef(new Set<string>());
 	const [revision, setRevision] = useState(0);
 	const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
+	const viewportRef = useRef(viewport);
+	viewportRef.current = viewport;
 	const [interaction, setInteraction] = useState<string | null>(null);
 	const [selection, setSelection] = useState(false);
 	const [fault, setFault] = useState<string | null>(null);
+	const faultRef = useRef(fault);
+	faultRef.current = fault;
 	const generation = useRef(sessionKey);
 	const committedSession = useRef(sessionKey);
 	const descriptors = useMemo(
@@ -84,10 +90,13 @@ export function useTranscriptDomWindow({
 		navigation.current.clear();
 		editorPins.current.clear();
 		layout.cancel();
+		faultRef.current = null;
 		setFault(null);
 		setInteraction(null);
 		setSelection(false);
-		setViewport({ top: 0, bottom: 0, width: 0 });
+		const emptyViewport = { top: 0, bottom: 0, width: 0 };
+		viewportRef.current = emptyViewport;
+		setViewport(emptyViewport);
 	}
 	const refresh = useCallback(() => {
 		const region = regionRef.current;
@@ -96,13 +105,16 @@ export function useTranscriptDomWindow({
 		const box = area.getBoundingClientRect();
 		const top = region.getBoundingClientRect().top + region.clientTop - box.top;
 		const next = { top, bottom: top + region.clientHeight, width: box.width };
-		setViewport((previous) =>
+		const previous = viewportRef.current;
+		if (
 			previous.top === next.top &&
 			previous.bottom === next.bottom &&
 			previous.width === next.width
-				? previous
-				: next,
-		);
+		) {
+			return;
+		}
+		viewportRef.current = next;
+		setViewport(next);
 	}, [regionRef, entriesRef]);
 	const recordToEntry = useMemo(() => {
 		const map = new Map<string, number>();
@@ -146,18 +158,23 @@ export function useTranscriptDomWindow({
 					: missingLease
 						? "missing-anchor-entry"
 						: null));
-	const prefix = requested
-		? buildHeightIndex(
-				seedEntryEstimates(
-					entries,
-					cache.current,
-					estimates.current,
-					viewport.width,
-				),
-				cache.current,
-				viewport.width,
-			)
-		: [0];
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is the explicit version counter bumped whenever `cache.current` or `estimates.current` changes.
+	const prefix = useMemo(
+		() =>
+			requested
+				? buildHeightIndex(
+						seedEntryEstimates(
+							entries,
+							cache.current,
+							estimates.current,
+							viewport.width,
+						),
+						cache.current,
+						viewport.width,
+					)
+				: [0],
+		[requested, entries, viewport.width, revision, sessionKey],
+	);
 	// Tiny conversations stay intrinsic; estimates must not defeat mb-auto.
 	const enabled =
 		reason === null &&
@@ -192,13 +209,21 @@ export function useTranscriptDomWindow({
 	const cueGeometry = useRef("");
 	// React's layout phase cannot capture removed DOM; the transaction above
 	// already sampled the old committed tree and included its exact lease.
-
+	// Keep `layout.commit()` ungated so every render that called `layout.begin()`
+	// balances 1:1 even when the 16-dep measurement effect below skips.
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
 		if (requested && contentPresent) {
 			// A vanished row is a transient fail-open, not a session-long opt-out.
-			setFault(layout.commit() ? null : "missing-held-node");
+			const nextFault = layout.commit() ? null : "missing-held-node";
+			if (faultRef.current !== nextFault) {
+				faultRef.current = nextFault;
+				setFault(nextFault);
+			}
 		}
+	});
+
+	useLayoutEffect(() => {
 		const area = entriesRef.current;
 		if (!area || !requested || !contentPresent) return;
 		const width = area.getBoundingClientRect().width;
@@ -208,9 +233,11 @@ export function useTranscriptDomWindow({
 		for (const key of estimates.current.keys())
 			if (!keys.has(key)) estimates.current.delete(key);
 		let changed = false;
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		)) {
+		const slotElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of slotElements) {
 			const descriptor = descriptors.get(element.dataset.loEntryKey ?? "");
 			if (
 				!descriptor ||
@@ -254,7 +281,23 @@ export function useTranscriptDomWindow({
 			cueGeometry.current = cueKey;
 			regionRef.current?.dispatchEvent(new Event("lo:transcript-layout"));
 		}
-	});
+	}, [
+		requested,
+		contentPresent,
+		entries,
+		descriptors,
+		enabled,
+		mountedKeysKey,
+		viewport.top,
+		viewport.bottom,
+		viewport.width,
+		prefix,
+		layout,
+		refresh,
+		regionRef,
+		entriesRef,
+		slotElementsRef,
+	]);
 
 	useLayoutEffect(() => {
 		if (!requested || !contentPresent) return;
@@ -306,9 +349,11 @@ export function useTranscriptDomWindow({
 		});
 		observer.observe(region);
 		observer.observe(area);
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		))
+		const observedElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of observedElements)
 			if (mountedKeys.has(element.dataset.loEntryKey ?? ""))
 				observer.observe(element);
 		// Commit synchronously on scroll: a scrollbar teleport must not paint an
@@ -367,6 +412,7 @@ export function useTranscriptDomWindow({
 		mountedKeysKey,
 		contentPresent,
 		sessionKey,
+		slotElementsRef,
 	]);
 
 	useLayoutEffect(() => {

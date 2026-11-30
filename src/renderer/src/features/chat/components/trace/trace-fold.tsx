@@ -78,7 +78,14 @@
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	Fragment,
+	type ReactNode,
+	memo,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import type { TextDirection } from "../../../../../../i18n/direction";
 import {
 	foldMediaClause,
@@ -232,7 +239,43 @@ function useNowMs(active: boolean): number {
 	return nowMs;
 }
 
-export const TraceFold = ({
+const spanEqual = (a: FoldSpan | null, b: FoldSpan | null): boolean =>
+	a === b ||
+	(a !== null &&
+		b !== null &&
+		a.startedAtMs === b.startedAtMs &&
+		a.endedAtMs === b.endedAtMs &&
+		a.running === b.running);
+
+const liveEqual = (a: FoldLive | null, b: FoldLive | null): boolean =>
+	a === b ||
+	(a !== null && b !== null && a.verb === b.verb && a.object === b.object);
+
+const traceFoldPropsEqual = (
+	prev: TraceFoldProps,
+	next: TraceFoldProps,
+): boolean => {
+	if (
+		prev.open !== next.open ||
+		prev.summary !== next.summary ||
+		!spanEqual(prev.span, next.span) ||
+		!liveEqual(prev.live, next.live) ||
+		prev.onOpenChange !== next.onOpenChange ||
+		prev.className !== next.className ||
+		prev.condensedMedia !== next.condensedMedia ||
+		prev.mediaCount !== next.mediaCount ||
+		prev.recordIds !== next.recordIds
+	) {
+		return false;
+	}
+	// While collapsed, `Disclosure` does not mount `children`, so fresh
+	// deferred-wrapper elements passed from parent streaming renders need not
+	// force a re-render of settled closed folds.
+	if (!prev.open && !next.open) return true;
+	return prev.children === next.children;
+};
+
+export const TraceFold = memo(function TraceFold({
 	summary,
 	span,
 	live,
@@ -243,7 +286,7 @@ export const TraceFold = ({
 	mediaCount = 0,
 	recordIds,
 	children,
-}: TraceFoldProps) => {
+}: TraceFoldProps) {
 	// The locale's direction, re-rendered on a language switch (see `unitsTitle`).
 	const direction = useTextDirection();
 	/*
@@ -613,4 +656,4 @@ export const TraceFold = ({
 			{!open && condensedMedia && condensedMedia(revealFromStrip)}
 		</div>
 	);
-};
+}, traceFoldPropsEqual);

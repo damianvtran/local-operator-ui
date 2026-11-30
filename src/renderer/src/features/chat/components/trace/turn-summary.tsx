@@ -44,7 +44,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { CircleCheck } from "lucide-react";
-import { type FC, type ReactNode, useRef } from "react";
+import { type FC, type ReactNode, memo, useRef } from "react";
 import { foldMediaClause } from "../../canonical/trace-fold-model";
 import { TurnTimestamp } from "../message-item/turn-timestamp";
 import { formatDuration } from "./tool-row-model";
@@ -211,7 +211,57 @@ const Dot: FC = () => (
 	</span>
 );
 
-export const TurnSummary: FC<TurnSummaryProps> = ({
+const groupEqual = (
+	a: TurnSummaryProps["group"],
+	b: TurnSummaryProps["group"],
+): boolean =>
+	a === b ||
+	(a != null && b != null && a.count === b.count && a.spanS === b.spanS);
+
+const episodeEqual = (
+	a: TurnSummaryProps["episode"],
+	b: TurnSummaryProps["episode"],
+): boolean =>
+	a === b ||
+	(a != null &&
+		b != null &&
+		a.receipts === b.receipts &&
+		a.active === b.active &&
+		a.phaseLine === b.phaseLine);
+
+const turnSummaryPropsEqual = (
+	prev: TurnSummaryProps,
+	next: TurnSummaryProps,
+): boolean => {
+	if (
+		prev.open !== next.open ||
+		prev.recordIds !== next.recordIds ||
+		prev.segmentIds !== next.segmentIds ||
+		prev.anchorRecordId !== next.anchorRecordId ||
+		prev.className !== next.className ||
+		prev.durationS !== next.durationS ||
+		prev.actionCount !== next.actionCount ||
+		prev.partial !== next.partial ||
+		prev.title !== next.title ||
+		prev.stampTs !== next.stampTs ||
+		prev.label !== next.label ||
+		prev.completed !== next.completed ||
+		prev.onOpenChange !== next.onOpenChange ||
+		prev.condensedMedia !== next.condensedMedia ||
+		prev.mediaCount !== next.mediaCount ||
+		!groupEqual(prev.group, next.group) ||
+		!episodeEqual(prev.episode, next.episode)
+	) {
+		return false;
+	}
+	// While collapsed, `Disclosure` does not mount `children`, so fresh
+	// deferred-wrapper elements passed during streaming need not re-render
+	// settled closed turn bars.
+	if (!prev.open && !next.open) return true;
+	return prev.children === next.children;
+};
+
+export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	recordIds,
 	segmentIds,
 	anchorRecordId,
@@ -230,7 +280,7 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 	mediaCount = 0,
 	group = null,
 	episode = null,
-}) => {
+}: TurnSummaryProps) {
 	useI18nLocale();
 	/*
 	 * The count clause and the sentence behind it, derived once: the visible words
@@ -619,4 +669,4 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 			)}
 		</div>
 	);
-};
+}, turnSummaryPropsEqual);

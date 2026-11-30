@@ -2104,7 +2104,11 @@ function sameSkill(a: SkillRow, b: SkillRow): boolean {
  * Upsert one record. Returns the same state when the record is unchanged
  * (by shallow field equality), so the caller's identity gate holds.
  */
-function upsert(state: TranscriptState, record: TranscriptRecord) {
+function upsert(
+	state: TranscriptState,
+	record: TranscriptRecord,
+	forceReorder = false,
+) {
 	// Freeze at emit, in development only: this is the reducer's one choke point
 	// for live records (every `upsert` caller, `markLiveRecordsTruncated` and
 	// `appendPendingUser` included), and the frozen record is what makes a later
@@ -2125,7 +2129,13 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 			record.mountKey === undefined
 				? freezeRecordDeep({ ...record, mountKey: current.mountKey })
 				: record;
-		if (shallowEqual(current, mergedRecord)) return state;
+		if (shallowEqual(current, mergedRecord)) {
+			if (!forceReorder || !state.journalMode) return state;
+			const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+			return ordered === state.records
+				? state
+				: { ...state, records: ordered, index: withIndex(ordered) };
+		}
 		const records = state.records.slice();
 		records[position] = state.journalMode
 			? freezeRecordDeep({
@@ -2158,6 +2168,43 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 				})
 			: mergedRecord;
 		if (!state.journalMode) return { ...state, records };
+		const next = records[position];
+		const orderUnchanged =
+			!forceReorder &&
+			current.kind === next.kind &&
+			(current.kind !== "user" ||
+				(next.kind === "user" && current.provisional === next.provisional)) &&
+			current.journalGeneration === next.journalGeneration &&
+			current.journalSeq === next.journalSeq &&
+			current.sourceEntryId === next.sourceEntryId &&
+			current.sourceAdmissionAnchor === next.sourceAdmissionAnchor &&
+			current.sourcePrecedes === next.sourcePrecedes &&
+			(current.kind !== "assistant" ||
+				(next.kind === "assistant" && current.streaming === next.streaming)) &&
+			(current.kind !== "tool" ||
+				(next.kind === "tool" &&
+					current.toolCallId === next.toolCallId &&
+					current.phase === next.phase)) &&
+			(current.kind !== "supplement" ||
+				(next.kind === "supplement" && current.anchor === next.anchor));
+		const alreadyStampedOrPlaced =
+			position === 0 ||
+			(next.kind === "user" && next.provisional === true) ||
+			next.sourcePrecedes !== undefined ||
+			(next.sourceAdmissionAnchor !== undefined &&
+				state.index.has(next.sourceAdmissionAnchor)) ||
+			(next.journalGeneration === state.journalGeneration &&
+				typeof next.journalSeq === "number" &&
+				Number.isInteger(next.journalSeq) &&
+				next.journalSeq >= 0);
+		// Fast path for in-place live updates (e.g. every streamed `message_update`
+		// delta): when no ordering-relevant field (or call ownership/slot map)
+		// changed and the row already has a valid placement or live arrival stamp,
+		// `journalOrderedRecords` cannot reorder or mutate `records`, so skip
+		// O(N log N) sorting and index rebuilding.
+		if (orderUnchanged && alreadyStampedOrPlaced) {
+			return { ...state, records };
+		}
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
 	}
@@ -5586,7 +5633,9 @@ export function applyEvent(
 			? state
 			: { ...next, records, index: withIndex(records) };
 	}
+	const stateBeforeCalls = state;
 	if (message) state = rememberJournalCalls(state, message);
+	const journalCallsChanged = state !== stateBeforeCalls;
 	const incoming = options.frame;
 	/*
 	 * The settle-only ask mode (see the option's own doc), bound once per fold
@@ -5810,10 +5859,10 @@ export function applyEvent(
 				return upsert(state, {
 					kind: "user",
 					id: messageId,
-					// `monotonicStamp`, not `now`, mirrors #534's doctrine: a
-					// locally-derived time may never lift the row above what is
-					// already painted.
-					ts: keepsHold ? monotonicStamp(state, now) : now,
+					// `monotonicStamp` on live frames (and held echoes) ensures a lagging
+					// client clock never lifts a newly started row above earlier history,
+					// while seeded replays keep their historical `seededClock`.
+					ts: keepsHold || !options.seed ? monotonicStamp(state, now) : now,
 					text,
 					images: extractImages(
 						message,
@@ -5827,11 +5876,17 @@ export function applyEvent(
 			}
 			if (message.role !== "assistant") return state;
 			// A durable row already painted for this id outranks a replayed start.
-			if (current) return state;
+			if (current) {
+				if (!journalCallsChanged || !state.journalMode) return state;
+				const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+				return ordered === state.records
+					? state
+					: { ...state, records: ordered, index: withIndex(ordered) };
+			}
 			return upsert(state, {
 				kind: "assistant",
 				id: messageId,
-				ts: now,
+				ts: options.seed ? now : monotonicStamp(state, now),
 				text: "",
 				streaming: true,
 				...(incoming ? { frame: incoming } : {}),
@@ -5883,19 +5938,23 @@ export function applyEvent(
 				const attested = readInlineUi(overlay, text, undefined, options.seed);
 				const inlineUi = attested?.widgets.length ? attested : undefined;
 				if (!text && !inlineUi) return state;
-				return upsert(state, {
-					kind: "assistant",
-					id: messageId,
-					ts: now,
-					text,
-					...(inlineUi ? { inlineUi } : {}),
-					streaming: true,
-					truncated:
-						!body && !(options.seed && attested) ? "prefix" : undefined,
-					...(incoming ? { frame: incoming } : {}),
-					stopReason: null,
-					error: false,
-				});
+				return upsert(
+					state,
+					{
+						kind: "assistant",
+						id: messageId,
+						ts: now,
+						text,
+						...(inlineUi ? { inlineUi } : {}),
+						streaming: true,
+						truncated:
+							!body && !(options.seed && attested) ? "prefix" : undefined,
+						...(incoming ? { frame: incoming } : {}),
+						stopReason: null,
+						error: false,
+					},
+					journalCallsChanged,
+				);
 			}
 			const current = state.records[position];
 			if (current.kind !== "assistant") return state;
@@ -5980,17 +6039,21 @@ export function applyEvent(
 					? readInlineUi(overlay, delta, current.inlineUi, true)
 					: undefined;
 				if (seededInlineUi && delta.startsWith(current.text)) {
-					return upsert(state, {
-						...current,
-						text: delta,
-						// Empty is wire provenance, not a figure or a way to erase an
-						// already painted valid figure on an overlapping seed.
-						inlineUi: seededInlineUi.widgets.length
-							? seededInlineUi
-							: current.inlineUi && { ...current.inlineUi, text: delta },
-						truncated: undefined,
-						...(nextFrame ? { frame: nextFrame } : {}),
-					});
+					return upsert(
+						state,
+						{
+							...current,
+							text: delta,
+							// Empty is wire provenance, not a figure or a way to erase an
+							// already painted valid figure on an overlapping seed.
+							inlineUi: seededInlineUi.widgets.length
+								? seededInlineUi
+								: current.inlineUi && { ...current.inlineUi, text: delta },
+							truncated: undefined,
+							...(nextFrame ? { frame: nextFrame } : {}),
+						},
+						journalCallsChanged,
+					);
 				}
 				/*
 				 * A SEEDED DELTA-ONLY frame, against a row already on screen.
@@ -6031,22 +6094,26 @@ export function applyEvent(
 				if (!text && !inlineUi) return state;
 				const { inlineUi: _previousOverlay, ...base } = current;
 				streamDiagnostics.seededDeltaWithheld += current.text ? 1 : 0;
-				return upsert(state, {
-					...base,
-					text,
-					...(inlineUi ? { inlineUi } : {}),
-					// The seed states the row as of the snapshot, so the snapshot's
-					// own cursor is the position this text belongs to — advanced,
-					// never regressed (see `advancedFrame`).
-					...(nextFrame ? { frame: nextFrame } : {}),
-					/*
-					 * Which claim depends on the SAME fact the counter reads: a row that already
-					 * had text had a chunk withheld from the middle of what it holds, while a
-					 * row with none takes this delta as its first text and holds nothing
-					 * before it — the join's own state, minted one branch up.
-					 */
-					truncated: current.text ? "interrupted" : "prefix",
-				});
+				return upsert(
+					state,
+					{
+						...base,
+						text,
+						...(inlineUi ? { inlineUi } : {}),
+						// The seed states the row as of the snapshot, so the snapshot's
+						// own cursor is the position this text belongs to — advanced,
+						// never regressed (see `advancedFrame`).
+						...(nextFrame ? { frame: nextFrame } : {}),
+						/*
+						 * Which claim depends on the SAME fact the counter reads: a row that already
+						 * had text had a chunk withheld from the middle of what it holds, while a
+						 * row with none takes this delta as its first text and holds nothing
+						 * before it — the join's own state, minted one branch up.
+						 */
+						truncated: current.text ? "interrupted" : "prefix",
+					},
+					journalCallsChanged,
+				);
 			}
 			// Append-only contract: each update carries its own delta and the
 			// loop only assembles `message.content` at the END of the stream, so
@@ -6075,31 +6142,43 @@ export function applyEvent(
 			const inlineUi = readInlineUi(overlay, next, current.inlineUi);
 			// A widget can complete without a prose delta. Still require the
 			// exact basis and the normal cursor/order checks above.
-			if (next === current.text && (!inlineUi || inlineUi === current.inlineUi))
-				return state;
+			if (
+				next === current.text &&
+				(!inlineUi || inlineUi === current.inlineUi)
+			) {
+				if (!journalCallsChanged) return state;
+				const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+				return ordered === state.records
+					? state
+					: { ...state, records: ordered, index: withIndex(ordered) };
+			}
 			const { inlineUi: _previousOverlay, ...base } = current;
-			return upsert(state, {
-				...base,
-				text: next,
-				...(inlineUi ? { inlineUi } : {}),
-				// The frame that carried this text IS the row's new position: a later
-				// re-delivery of the same frame (or an interleave from the
-				// predecessor stream) is refused by the gate above rather than
-				// appended. Without a frame in hand the previous cursor is kept, and
-				// it is only ever ADVANCED — a snapshot's older cursor cannot pull
-				// the row's position backwards (see `advancedFrame`).
-				...(nextFrame ? { frame: nextFrame } : {}),
-				/*
-				 * A frame with a body supplies the whole running text, so the row stops
-				 * being missing anything and the mark goes on the SAME frame that
-				 * supplies it (code review round 1, R1-2: keeping it here left the
-				 * caption outliving the text it qualifies until `message_end`, which is a
-				 * false claim for as long as it lasts). The delta-only frame is the
-				 * shipped producer's shape and says nothing about the row's continuity,
-				 * so there the mark is carried unchanged.
-				 */
-				truncated: body ? undefined : current.truncated,
-			});
+			return upsert(
+				state,
+				{
+					...base,
+					text: next,
+					...(inlineUi ? { inlineUi } : {}),
+					// The frame that carried this text IS the row's new position: a later
+					// re-delivery of the same frame (or an interleave from the
+					// predecessor stream) is refused by the gate above rather than
+					// appended. Without a frame in hand the previous cursor is kept, and
+					// it is only ever ADVANCED — a snapshot's older cursor cannot pull
+					// the row's position backwards (see `advancedFrame`).
+					...(nextFrame ? { frame: nextFrame } : {}),
+					/*
+					 * A frame with a body supplies the whole running text, so the row stops
+					 * being missing anything and the mark goes on the SAME frame that
+					 * supplies it (code review round 1, R1-2: keeping it here left the
+					 * caption outliving the text it qualifies until `message_end`, which is a
+					 * false claim for as long as it lasts). The delta-only frame is the
+					 * shipped producer's shape and says nothing about the row's continuity,
+					 * so there the mark is carried unchanged.
+					 */
+					truncated: body ? undefined : current.truncated,
+				},
+				journalCallsChanged,
+			);
 		}
 		case "message_end": {
 			const messageId = liveMessageId(message);
@@ -6182,7 +6261,7 @@ export function applyEvent(
 						? { complete: true }
 						: {}),
 				};
-				return upsert(state, settled);
+				return upsert(state, settled, journalCallsChanged);
 			}
 			if (message.role !== "assistant") return state;
 			const position = state.index.get(messageId);
@@ -6255,7 +6334,7 @@ export function applyEvent(
 				 */
 				...(incoming ? { frame: incoming } : {}),
 			};
-			return upsert(state, settled);
+			return upsert(state, settled, journalCallsChanged);
 		}
 		case "history_delta": {
 			// Settled rows that were never streamed here: same projection as a
@@ -6542,7 +6621,7 @@ export function applyEvent(
 				// The row's own time survives: it was ANNOUNCED then, and the identity
 				// arriving now does not move it — the same reason the TUI carries the
 				// card's navigation anchor over when it moves the card's id.
-				ts: announced?.ts ?? now,
+				ts: announced?.ts ?? (options.seed ? now : monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent: (event.intent as string | null) ?? null,
@@ -6657,7 +6736,11 @@ export function applyEvent(
 				...(current?.kind === "tool" && current.mountKey !== undefined
 					? { mountKey: current.mountKey }
 					: {}),
-				ts: current?.ts ?? now,
+				ts:
+					current?.ts ??
+					(options.seed || epochMs(event) !== null
+						? now
+						: monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent:
@@ -6788,7 +6871,10 @@ export function applyEvent(
 					: {
 							kind: "tool" as const,
 							id,
-							ts: now,
+							ts:
+								options.seed || epochMs(event) !== null
+									? now
+									: monotonicStamp(state, now),
 							toolCallId: callId,
 							toolName: String(event.tool_name ?? ""),
 							intent: null,
