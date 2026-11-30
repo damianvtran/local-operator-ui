@@ -1,5 +1,4 @@
 import { TeamBridgeApi } from "@shared/api/local-operator/team-bridge-api";
-import { PanelEdge } from "@shared/components/common/panel-edge";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { ScrollArea } from "@shared/components/ui/scroll-area";
@@ -7,7 +6,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { composeRefs } from "@shared/lib/compose-refs";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, X } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import {
 	useCallback,
 	useEffect,
@@ -33,13 +32,13 @@ import {
 import { isAttachmentNotFound } from "./team-bridge-attachments-model";
 import { TeamBridgeFilesStrip } from "./team-bridge-files-strip";
 import { TeamBridgeMessageList } from "./team-bridge-message-list";
-import { manageThreadFocus } from "./team-bridge-thread-focus";
 import { TEAM_BRIDGE_THREADS_SHIPPED_IN_THIS_BUILD } from "./team-bridge-thread-gate";
 import {
 	type ThreadTarget,
 	loadThreadPage,
 	observeDisplayedThreadReplies,
 } from "./team-bridge-thread-read";
+import { TeamBridgeThreadReader } from "./team-bridge-thread-reader";
 import { TeamBridgeTypingLine } from "./team-bridge-typing-line";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { teamBridgeKeys, useMarkTeamBridgeThreadRead } from "./use-team-bridge";
@@ -225,12 +224,6 @@ function TeamBridgeThreadPaneBody({
 		return () => clearTimeout(timer);
 	}, [paging]);
 	const pane = useRef<HTMLElement>(null);
-	const close = useRef(onClose);
-	close.current = onClose;
-	useEffect(() => {
-		if (pane.current)
-			return manageThreadFocus(pane.current, () => close.current());
-	}, []);
 	useEffect(() => {
 		if (!pane.current || state !== "ready" || !onRead) return;
 		return observeDisplayedThreadReplies(pane.current, replies, onRead);
@@ -367,37 +360,7 @@ function TeamBridgeThreadPaneBody({
 		}
 	};
 	return (
-		<aside
-			/* A sibling reading sidebar, not a surface stacked over the timeline.
-			 * The shared split-page contract owns its material through the top pad. */
-			data-glass-region="page-sidebar"
-			ref={pane}
-			aria-label={t("ui.teamBridge.replies.title")}
-			/* THE THREAD IS THE THIRD PLANE (visual refresh §3.2): `surface` beside
-			   the `canvas` timeline, with the one sanctioned `PanelEdge` seam on its
-			   leading edge (`relative` is the seam's containing block). It was
-			   `canvas`, the same ground as the timeline it sits beside, so only the
-			   seam separated two reading planes. Rows inside it hover to `elevated`
-			   (`density="compact"`), the next step up from this ground.
-			   `--thread-row-host` / `--thread-row-message-hover` hand both grounds to
-			   the thread row's facepile ring (`team-bridge-thread-row.tsx`). */
-			className="panel-top-pad relative flex h-full min-h-0 w-full min-w-0 shrink-0 flex-col bg-surface [--thread-row-host:var(--color-surface)] [--thread-row-message-hover:var(--color-elevated)]"
-		>
-			<PanelEdge side="start" />
-			<header className="flex h-12 shrink-0 items-center justify-between px-4">
-				<h2 className="font-semibold text-[15px] text-ink">
-					{t("ui.teamBridge.replies.title")}
-				</h2>
-				<Button
-					data-thread-close
-					size="icon-sm"
-					variant="ghost"
-					onClick={onClose}
-					aria-label={t("ui.teamBridge.replies.close")}
-				>
-					<X size={16} />
-				</Button>
-			</header>
+		<TeamBridgeThreadReader onClose={onClose} paneRef={pane}>
 			{windowMode === "legacy" && (
 				<p className="px-5 py-2 text-meta text-ink-dim">
 					{t("ui.teamBridge.replies.legacy_window")}
@@ -644,7 +607,7 @@ function TeamBridgeThreadPaneBody({
 					)}
 				</div>
 			)}
-		</aside>
+		</TeamBridgeThreadReader>
 	);
 }
 

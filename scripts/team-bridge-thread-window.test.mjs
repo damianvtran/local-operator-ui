@@ -50,18 +50,6 @@ const oldOwnerSource = control
 		)
 	: null;
 const OWNER_QUERY_MODULE = /\/use-team-bridge-owner-audit\.ts$/;
-const AUDIT_VIEW_MODULE = /\/team-bridge-owner-audit\.tsx$/;
-const viewControl = process.env.THREAD_WINDOW_VIEW_CONTROL_REF;
-const oldViewSource = viewControl
-	? execFileSync(
-			"git",
-			[
-				"show",
-				`${viewControl}:src/renderer/src/features/team-bridge/team-bridge-owner-audit.tsx`,
-			],
-			{ encoding: "utf8" },
-		)
-	: null;
 // Reuse the audit render suite's dependency boundary: the rail needs one
 // sidebar token, not the chat application. The panel and list stay real.
 const sidebarSource = readFileSync(
@@ -88,19 +76,12 @@ const viewPlugin = {
 				loader: "js",
 			}),
 		);
-		b.onLoad({ filter: AUDIT_VIEW_MODULE }, (args) => ({
-			// Test-only visibility into the real private inline component; no
-			// production export or alternate implementation of the reader.
-			contents: `${oldViewSource ?? readFileSync(args.path, "utf8")}\nexport {ReplyDisclosure};`,
-			loader: "tsx",
-			resolveDir: dirname(args.path),
-		}));
 	},
 };
 const bundle = await build({
 	stdin: {
 		contents: `
-		export {OwnerAuditPanelView, ReplyDisclosure} from './src/renderer/src/features/team-bridge/team-bridge-owner-audit';
+		export {OwnerAuditPanelView} from './src/renderer/src/features/team-bridge/team-bridge-owner-audit';
 		export * from './src/renderer/src/features/team-bridge/use-thread-reply-window';
 		export {useOwnerAuditReplies} from './src/renderer/src/features/team-bridge/use-team-bridge-owner-audit';
 		export {loadThreadPage} from './src/renderer/src/features/team-bridge/team-bridge-thread-read';
@@ -853,23 +834,56 @@ test("conflicting IDs inside the initial page are refused before private cache a
 	}
 });
 
-// JSDOM has no layout engine: model only the outer transcript's block geometry
-// and native scroll clamping, then drive the REAL panel/disclosure/query hooks.
-// This is a deterministic scroll-policy regression, not browser pixel evidence.
-async function assertCombinedArrival(heldInner) {
+const AUDIT_THREAD_LABEL = /50 replies.*Last reply/;
+
+// Exercise the audited panel, real transport/query, and browser-independent
+// accessibility state. Storybook separately proves real responsive geometry.
+test("owner audit thread pane opens lazily, refreshes thread-only activity, and fails closed", async () => {
 	let response = page(9951);
-	transport((input) => {
-		// A held inner reader refreshes at its fixed upper boundary and peeks
-		// LIMIT1 for new replies. Honor both to exercise the real transition
-		// from no Refresh action to a newly inserted Refresh action.
-		if (response.replies.length === 0) return response;
-		const end = Math.min(
-			response.replies.at(-1).seq,
-			(input.before_seq ?? Number.POSITIVE_INFINITY) - 1,
-		);
-		const count = Math.min(input.limit ?? 50, end - 1);
-		return page(end - count + 1, count);
-	});
+	let denied = false;
+	const calls = [];
+	window.api = {
+		desktop: {
+			request: async (input) => {
+				calls.push(input);
+				return denied
+					? {
+							status: 403,
+							kind: "json",
+							body: { status: 403, detail: "Synthetic refusal" },
+						}
+					: {
+							status: 200,
+							kind: "json",
+							body: { status: 200, result: response },
+						};
+			},
+		},
+	};
+	const conversation = {
+		id: CID,
+		tenant_id: TENANT,
+		kind: "dm",
+		members: [],
+		agent: {
+			account_id: "acct_agent_fixture",
+			display_label: "Agent",
+			state: "active",
+			joined_seq: 1,
+		},
+	};
+	const scope = { accountId: OWNER, tenantId: TENANT };
+	let messages = [
+		{
+			...rootMessage,
+			reply_count: 50,
+			reply_participants: ["Aida"],
+			last_reply_at: "2026-11-29T20:00:00Z",
+			thread_unread_count: 9,
+		},
+	];
+	// Seeded authority is observed via the cache, not a mounted useQuery in this
+	// fixture. Keep those seeds until the explicit client.clear() in finally.
 	const client = new m.QueryClient({
 		defaultOptions: {
 			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
@@ -884,21 +898,7 @@ async function assertCombinedArrival(heldInner) {
 		read_only: false,
 		local: { enabled: true },
 	});
-	const conversation = {
-		id: CID,
-		tenant_id: TENANT,
-		kind: "channel",
-		name: "Fixture",
-		members: [],
-		agent: {
-			account_id: "acct_agent_fixture",
-			display_label: "Agent",
-			state: "active",
-			joined_seq: 1,
-		},
-	};
-	const scope = { accountId: OWNER, tenantId: TENANT };
-	let parents = [{ ...rootMessage, reply_count: 10000 }];
+	let headerRefreshes = 0;
 	const host = document.createElement("div");
 	document.body.append(host);
 	const reactRoot = createRoot(host);
@@ -908,192 +908,159 @@ async function assertCombinedArrival(heldInner) {
 			{ client },
 			React.createElement(m.OwnerAuditPanelView, {
 				conversation,
-				messages: parents,
+				attachmentScope: scope,
+				messages,
 				state: "ready",
-				retry() {},
+				retry() {
+					headerRefreshes++;
+				},
 				readerAccountId: OWNER,
-				renderReplies: (root) =>
-					React.createElement(m.ReplyDisclosure, {
-						scope,
-						conversation,
-						root,
-						people: [],
-					}),
 			}),
 		);
+	const viewport = () => host.querySelector("[data-audit-reply-window]");
+	const replies = () => [
+		...(viewport()?.querySelectorAll(
+			"[data-thread-replies] [data-message-id]",
+		) ?? []),
+	];
 	try {
 		await act(async () => reactRoot.render(draw()));
-		const disclosure = host.querySelector("details");
-		const outer = disclosure.closest(".overflow-auto");
-		assert.ok(outer);
+		const opener = host.querySelector("[data-thread-row]");
+		const outer = host.querySelector("[data-audit-timeline]");
+		assert.ok(opener && outer.contains(opener));
+		assert.match(opener.getAttribute("aria-label"), AUDIT_THREAD_LABEL);
+		assert.ok(opener.querySelector("[data-thread-face]"));
+		assert.equal(opener.hasAttribute("data-unread"), false);
+		assert.equal(opener.getAttribute("aria-expanded"), "false");
+		assert.equal(calls.length, 0, "closed rows must not fetch bodies");
+		// JSDOM has no layout; model the timeline's live edge and its retained
+		// root, then prove opening the pane holds that timeline across arrivals.
 		let scrollTop = 600;
-		const outerWrites = [];
-		const height = () => 1200 + (parents.length - 1) * 52;
+		const writes = [];
 		Object.defineProperties(outer, {
-			clientHeight: { configurable: true, get: () => 600 },
-			scrollHeight: { configurable: true, get: height },
+			clientHeight: { get: () => 600 },
+			scrollHeight: { get: () => 1200 + (messages.length - 1) * 52 },
 			scrollTop: {
-				configurable: true,
 				get: () => scrollTop,
 				set: (value) => {
-					outerWrites.push(value);
-					scrollTop = Math.max(0, Math.min(value, height() - 600));
+					writes.push(value);
+					scrollTop = value;
 				},
 			},
 		});
-		const box = (top, h) => ({
-			top,
-			bottom: top + h,
-			height: h,
-			left: 0,
-			right: 600,
-			width: 600,
+		outer.getBoundingClientRect = () => ({
+			top: 100,
+			bottom: 700,
+			height: 600,
 		});
-		outer.getBoundingClientRect = () => box(100, 600);
-		const parentRow = disclosure.closest("[data-message-id]");
-		assert.ok(parentRow);
-		parentRow.getBoundingClientRect = () => box(760 - scrollTop, 400);
+		opener.closest("[data-message-id]").getBoundingClientRect = () => ({
+			top: 760 - scrollTop,
+			bottom: 800 - scrollTop,
+			height: 40,
+		});
 		await act(async () => outer.dispatchEvent(new window.Event("scroll")));
 		await act(async () => {
-			disclosure.open = true;
-			disclosure.dispatchEvent(new window.Event("toggle"));
+			opener.focus();
+			opener.click();
 		});
-		await until(
-			() =>
-				host.querySelectorAll("[data-audit-reply-window] [data-message-id]")
-					.length === 50,
-		);
-		const inline = host.querySelector("[data-audit-reply-window]");
-		// Model ordinary block flow, including controls inserted BEFORE the
-		// reader. The old constant-top model could never see this defect.
-		// 28px is a synthetic button height, not a rendered measurement.
-		inline.getBoundingClientRect = () => {
-			let precedingHeight = 0;
-			for (
-				let sibling = inline.previousElementSibling;
-				sibling;
-				sibling = sibling.previousElementSibling
-			) {
-				if (sibling.tagName === "BUTTON") precedingHeight += 28;
-			}
-			return box(860 - scrollTop + precedingHeight, 320);
-		};
-		const refreshControl = () =>
-			[...inline.parentElement.children].find(
-				(node) => node.tagName === "BUTTON" && node.textContent === "Refresh",
-			);
+		await until(() => replies().length === 50);
+		const pane = viewport().closest("aside");
+		const close = pane.querySelector("[data-thread-close]");
+		assert.equal(document.activeElement, close);
+		assert.equal(opener.getAttribute("aria-expanded"), "true");
 		assert.equal(
-			refreshControl(),
-			undefined,
-			"Refresh must initially be absent",
+			outer.contains(pane),
+			false,
+			"pane is outside the timeline scrollport",
 		);
-		// Starts at the inner end (2000 - 320); the held case then scrolls UP.
-		let innerScrollTop = 1680;
-		if (heldInner) {
-			Object.defineProperties(inline, {
-				clientHeight: { configurable: true, value: 320 },
-				scrollHeight: { configurable: true, value: 2000 },
-				scrollTop: {
-					configurable: true,
-					get: () => innerScrollTop,
-					set: (value) => {
-						innerScrollTop = value;
-					},
-				},
-			});
-			[...inline.querySelectorAll("[data-message-id]")].forEach(
-				(node, index) => {
-					node.getBoundingClientRect = () =>
-						box(
-							inline.getBoundingClientRect().top + index * 20 - innerScrollTop,
-							20,
-						);
-				},
-			);
-			// Model the reader's real gesture: observed at the end, then an upward
-			// scroll to 800. useStickToBottom judges intent by direction against
-			// the position it last observed, not by geometry alone, so a single
-			// scroll event that teleports from jsdom's unlaid-out 0/0 mount
-			// geometry to 880px above the end is neither "up" nor "toward the
-			// end" and correctly leaves the pin alone. No browser reaches 800
-			// from a pinned end without that upward scroll.
-			await act(async () => inline.dispatchEvent(new window.Event("scroll")));
-			innerScrollTop = 800;
-			await act(async () => inline.dispatchEvent(new window.Event("scroll")));
-		}
-		const before = inline.getBoundingClientRect().top;
-		// Both arrivals are committed together. The parent append used to call
-		// toBottom(), shifting this entire box upward by the parent's 52px.
-		outerWrites.length = 0;
-		response = page(9952);
-		parents = [
-			...parents,
-			{ ...rootMessage, id: "bcmsg_parent_arrival", seq: 10002 },
+		assert.ok(viewport().querySelector(`[data-message-id="${ROOT}"]`));
+		assert.deepEqual(
+			replies().map((reply) => reply.dataset.messageId),
+			response.replies.map((reply) => reply.id),
+		);
+		assert.equal(pane.querySelector("textarea"), null);
+		assert.equal(calls.length, 1);
+		assert.equal(calls[0].limit, 50);
+		assert.equal(calls[0].tenant_id, TENANT);
+		assert.equal(calls[0].expected_account_id, OWNER);
+		assert.equal(calls[0].message_id, ROOT);
+		assert.equal(calls[0].order, "desc");
+		assert.ok(pane.textContent.includes("Load older replies"));
+
+		writes.length = 0;
+		messages = [
+			...messages,
+			{
+				...rootMessage,
+				id: "bcmsg_parent_arrival",
+				seq: 10001,
+				reply_count: 0,
+			},
 		];
-		await act(async () => {
-			await client.invalidateQueries({
-				queryKey: ["team-bridge", "owner-audit"],
-			});
-			reactRoot.render(draw());
-		});
-		if (heldInner) {
-			await until(() => refreshControl());
-			assert.ok(
-				refreshControl(),
-				"first combined arrival must insert the real Refresh control",
-			);
-			assert.equal(
-				inline.querySelector('[data-message-id="bcmsg_reply00010001"]'),
-				null,
-				"a held reader retains its admitted upper boundary",
-			);
-		} else {
-			await until(() =>
-				inline.querySelector('[data-message-id="bcmsg_reply00010001"]'),
-			);
-		}
-		assert.equal(
-			inline.getBoundingClientRect().top,
-			before,
-			"combined arrival and inserted controls must not move the outer inline surface",
-		);
-		assert.equal(scrollTop, 600, "the parent's held offset is unchanged");
+		await act(async () => reactRoot.render(draw()));
+		assert.equal(scrollTop, 600);
 		assert.ok(
-			outerWrites.every((value) => value === 600),
-			"no intermediate jump-then-scroll correction in the outer transcript",
+			writes.every((value) => value === 600),
+			"the held timeline must not jump before restoring its anchor",
+		);
+
+		// Chronologically old root, new reply, and unchanged roots array. A
+		// conversation Refresh must explicitly reopen the newest reply window.
+		response = page(9952);
+		const headerRefresh = [
+			...host.querySelectorAll("section header button"),
+		].find((button) => button.textContent === "Refresh");
+		await act(async () => headerRefresh.click());
+		await until(
+			() => replies().at(-1)?.dataset.messageId === "bcmsg_reply00010001",
 		);
 		assert.equal(
-			inline.querySelectorAll("[data-message-id]").length,
-			50,
-			"combined arrival preserves the bounded newest window",
+			viewport().closest("aside"),
+			pane,
+			"refresh keeps the thread open",
 		);
-		assert.ok(
-			inline.classList.contains("h-80"),
-			"reserve height even for short or empty reply results",
-		);
-		assert.ok(
-			inline.classList.contains("overflow-x-hidden"),
-			"ordinary replies must not reserve a horizontal scrollbar",
-		);
-		assert.ok(host.textContent.includes("Load older replies"));
+		assert.equal(headerRefreshes, 1);
+		assert.equal(calls.at(-1).before_seq, undefined);
+
+		const replyRefresh = () =>
+			[...pane.querySelectorAll("button")].find(
+				(button) => button.textContent === "Refresh",
+			);
 		response = page(2, 0, { has_more: false, next_before_seq: undefined });
-		await act(async () => {
-			await client.invalidateQueries({
-				queryKey: ["team-bridge", "owner-audit"],
-			});
-		});
+		await act(async () => replyRefresh().click());
 		await until(() =>
-			inline.textContent.includes("No replies in this audit window."),
+			viewport().textContent.includes("No replies in this audit window."),
 		);
-		assert.equal(inline.querySelectorAll("[data-message-id]").length, 0);
+		assert.equal(replies().length, 0);
+
+		// A reply-route refusal is distinct from an empty window and cannot
+		// continue showing the root or any body retained from the successful read.
+		denied = true;
+		await act(async () => replyRefresh().click());
+		await until(() => pane.querySelector('[role="alert"]'));
+		assert.ok(
+			pane.textContent.includes(
+				"You do not have access to this audited history.",
+			),
+		);
+		assert.equal(viewport().querySelector("[data-message-id]"), null);
+		assert.equal(replyRefresh(), undefined);
+		assert.equal(calls.length, 4);
+		assert.ok(
+			calls.every((call) => call.op === "team_bridge.owner_audit.replies"),
+		);
+		await act(async () => {
+			close.focus();
+			close.dispatchEvent(
+				new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+			);
+		});
+		assert.equal(viewport(), null);
+		assert.equal(opener.getAttribute("aria-expanded"), "false");
+		assert.equal(document.activeElement, opener);
 	} finally {
 		await act(async () => reactRoot.unmount());
 		client.clear();
 		host.remove();
 	}
-}
-
-for (const heldInner of [false, true]) {
-	test(`combined parent and reply arrival holds the OUTER inline viewport top (${heldInner ? "first Refresh insertion" : "live newest"})`, () =>
-		assertCombinedArrival(heldInner));
-}
+});

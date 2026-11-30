@@ -151,10 +151,8 @@ export function ownerAuditChronology(
  *   human-only surface must never load a private attachment. The caller names
  *   them from the wire row instead.
  * - `reactions`: an audit has none to show and none to add.
- * - the reply rollup (`reply_count`, `reply_participants`, `last_reply_at`):
- *   the list draws its "N replies" button only for a caller that can open the
- *   thread pane, which an audit never is; replies are read through the audit's
- *   own disclosure, fed from the wire row.
+ * - thread unread state: an audit displays the audited reply rollup, not the
+ *   member's inbox state. Opening that row reads from the audit route only.
  *
  * NARROWING. `sender.kind` is a free string on this wire (hub vocabularies are
  * additive). `human`, `agent` and `integration` pass through; anything else
@@ -201,6 +199,9 @@ export function ownerAuditToBridgeMessage(
 		agent_label: message.agent_label ?? undefined,
 		created_at: message.created_at,
 		thread_root_id: message.thread_root_id ?? undefined,
+		reply_count: message.reply_count ?? undefined,
+		last_reply_at: message.last_reply_at ?? undefined,
+		reply_participants: message.reply_participants ?? undefined,
 		// Carried so the owner sees why their agent refused or is holding a
 		// message (`TeamBridgeDeliveryAnnotation`); the hub scopes the entries.
 		delivery_states: message.delivery_states ?? undefined,
