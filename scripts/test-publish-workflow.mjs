@@ -1224,24 +1224,19 @@ test("release builds restore shared main caches read-only (zero dead tag-scoped 
 	assert.equal(linUvCache.uses, "actions/cache/restore@v4");
 	assert.match(linUvCache.with.key, /setup-python-resource\.sh/);
 
-	for (const [job, label] of [
-		["build-macos", "Restore cached electron-builder cache (macOS)"],
-		["build-windows", "Restore cached electron-builder cache (Windows)"],
-		["build-linux", "Restore cached electron-builder cache (Linux)"],
-	]) {
-		const ebCache = step(job, label);
-		assert.ok(ebCache, `${job} missing electron-builder cache`);
-		assert.equal(ebCache.uses, "actions/cache/restore@v4");
-		assert.match(ebCache.with.key, /pnpm-lock\.yaml/);
-	}
-
-	// No job in publish.yml may write tag-scoped pnpm or actions/cache entries.
+	// No job in publish.yml may write tag-scoped pnpm or actions/cache entries,
+	// nor restore dead `*-electron-builder-v1-*` caches that have no main writer.
 	for (const [jobId, job] of Object.entries(workflow.jobs)) {
 		for (const s of job.steps ?? []) {
 			assert.notEqual(
 				s.uses,
 				"actions/cache@v4",
 				`${jobId} step '${s.name}' must use actions/cache/restore@v4 on release tags`,
+			);
+			assert.doesNotMatch(
+				String(s.with?.key || ""),
+				/electron-builder-v1-/,
+				`${jobId} must not restore dead electron-builder caches with no main writer`,
 			);
 			if (s.uses?.startsWith("actions/setup-node")) {
 				assert.equal(

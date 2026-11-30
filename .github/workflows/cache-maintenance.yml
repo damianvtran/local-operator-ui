@@ -12,7 +12,6 @@ on:
       - main
     paths:
       - pnpm-lock.yaml
-      - package.json
       - src/shared/bundled-runtime-layout.json
       - scripts/setup-python-resource.sh
       - scripts/setup-python-resource.ps1
@@ -62,9 +61,10 @@ jobs:
             --keep-main-per-family 2 \
             --max-total-mb 6000
 
-  # Fast 10-second Linux probe using `lookup-only: true` so macOS (10x weight)
-  # and Windows (2x weight) cache warmers ONLY boot when `refs/heads/main` is
-  # actually missing a required release cache key.
+  # Fast Linux probe directly against the GitHub Actions Cache API (avoiding
+  # `actions/cache/restore` cross-OS path-version hash mismatches) so macOS
+  # (10x weight) and Windows (2x weight) cache warmers ONLY boot when
+  # `refs/heads/main` is actually missing a required release cache key.
   check-release-caches:
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -72,6 +72,9 @@ jobs:
        (github.event_name == 'workflow_dispatch' && inputs.warm_release_caches == true))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       need_macos: ${{ steps.plan.outputs.need_macos }}
       need_windows: ${{ steps.plan.outputs.need_windows }}
@@ -79,100 +82,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve Electron version
-        id: electron
-        run: |
-          version="$(node -e '
-            const fs = require("node:fs");
-            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8").replace(/\r\n?/g, "\n");
-            const m = /^ {6}electron:\n {8}specifier: \S+\n {8}version: (\S+)$/m.exec(lock);
-            if (!m) process.exit(1);
-            process.stdout.write(m[1].replace(/\(.*$/, ""));
-          ')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Probe macOS bundled runtime cache
-        id: mac_runtime
-        uses: actions/cache/restore@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          path: resources
-          key: macos-bundled-runtime-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/prune-python-seed.mjs', 'scripts/bundled-runtime-layout.mjs') }}
-          lookup-only: true
+          node-version: "22.13.1"
 
-      - name: Probe macOS dual-arch Electron runtime cache
-        id: mac_electron
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/electron-runtime-downloads
-          key: electron-runtime-macOS-ARM64-${{ steps.electron.outputs.version }}-dual-arch
-          lookup-only: true
-
-      - name: Probe macOS pnpm store cache
-        id: mac_pnpm
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/pnpm-store-probe
-          key: pnpm-store-v1-macOS-ARM64-${{ hashFiles('pnpm-lock.yaml') }}
-          lookup-only: true
-
-      - name: Probe Windows Electron runtime cache
-        id: win_electron
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/electron-runtime-downloads
-          key: electron-runtime-Windows-X64-${{ steps.electron.outputs.version }}
-          lookup-only: true
-
-      - name: Probe Linux bundled uv cache
-        id: lin_uv
-        uses: actions/cache/restore@v4
-        with:
-          path: resources
-          key: linux-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/bundled-runtime-layout.mjs') }}
-          lookup-only: true
-
-      - name: Probe Linux pnpm store cache
-        id: lin_pnpm
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}/pnpm-store-probe
-          key: pnpm-store-v1-Linux-X64-${{ hashFiles('pnpm-lock.yaml') }}
-          lookup-only: true
-
-      - name: Compute warmer plan
+      - name: Probe exact shared release cache keys on main
         id: plan
         env:
-          MAC_RT: ${{ steps.mac_runtime.outputs.cache-hit }}
-          MAC_EL: ${{ steps.mac_electron.outputs.cache-hit }}
-          MAC_PNPM: ${{ steps.mac_pnpm.outputs.cache-hit }}
-          WIN_EL: ${{ steps.win_electron.outputs.cache-hit }}
-          LIN_UV: ${{ steps.lin_uv.outputs.cache-hit }}
-          LIN_PNPM: ${{ steps.lin_pnpm.outputs.cache-hit }}
-          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          need_macos=false
-          if [ "$MAC_RT" != "true" ] || [ "$MAC_EL" != "true" ] || [ "$MAC_PNPM" != "true" ]; then
-            need_macos=true
-          fi
-          # Windows hashFiles() hashes CRLF checkouts differently from Linux LF,
-          # so warm Windows when the Electron version missed or on explicit/path-filtered
-          # dependency/runtime pushes.
-          need_windows=true
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$WIN_EL" = "true" ]; then
-            need_windows=true
-          fi
-          need_linux=false
-          if [ "$LIN_UV" != "true" ] || [ "$LIN_PNPM" != "true" ]; then
-            need_linux=true
-          fi
-          echo "need_macos=$need_macos" >> "$GITHUB_OUTPUT"
-          echo "need_windows=$need_windows" >> "$GITHUB_OUTPUT"
-          echo "need_linux=$need_linux" >> "$GITHUB_OUTPUT"
-          echo "Warm plan: macos=$need_macos windows=$need_windows linux=$need_linux"
+          node scripts/prune-actions-caches.mjs \
+            --check-release-caches \
+            --repo "${{ github.repository }}" \
+            --default-branch main
 
   warm-macos:
     needs: [check-release-caches]
-    if: needs.check-release-caches.outputs.need_macos == 'true'
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -205,13 +132,18 @@ jobs:
           phase: prepare
           key-suffix: -dual-arch
 
-      - name: Install dependencies (populates pnpm store & Electron archive)
+      - name: Install dependencies (populates pnpm store & arm64 Electron archive)
         run: pnpm install --frozen-lockfile
 
-      - name: Assert Electron runtime
+      - name: Assert arm64 Electron runtime
         uses: ./.github/actions/electron-runtime
         with:
           phase: assert
+
+      - name: Fetch x64 Electron archive for dual-arch cache
+        run: |
+          rm -rf node_modules/electron/dist
+          npm_config_arch=x64 node ./bin/ensure-electron.js
 
       - name: Cache bundled Python & uv (macOS)
         id: bundled_runtime
@@ -222,7 +154,7 @@ jobs:
             resources/python_aarch64
             resources/uv
             resources/uv_aarch64
-          key: macos-bundled-runtime-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/prune-python-seed.mjs', 'scripts/bundled-runtime-layout.mjs') }}
+          key: macos-bundled-runtime-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/prune-python-seed.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
 
       - name: Stage bundled Python & uv when cache missed
         if: steps.bundled_runtime.outputs.cache-hit != 'true'
@@ -230,7 +162,7 @@ jobs:
 
   warm-windows:
     needs: [check-release-caches]
-    if: needs.check-release-caches.outputs.need_windows == 'true'
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -280,7 +212,7 @@ jobs:
           path: |
             resources/uv
             resources/uv_aarch64
-          key: windows-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.ps1', 'scripts/bundled-runtime-layout.mjs') }}
+          key: windows-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.ps1', 'src/shared/bundled-runtime-layout.json') }}
 
       - name: Stage bundled uv when cache missed
         if: steps.bundled_uv.outputs.cache-hit != 'true'
@@ -288,7 +220,7 @@ jobs:
 
   warm-linux:
     needs: [check-release-caches]
-    if: needs.check-release-caches.outputs.need_linux == 'true'
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_linux == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -335,7 +267,7 @@ jobs:
           path: |
             resources/uv
             resources/uv_aarch64
-          key: linux-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/bundled-runtime-layout.mjs') }}
+          key: linux-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
 
       - name: Stage bundled uv when cache missed
         if: steps.bundled_uv.outputs.cache-hit != 'true'

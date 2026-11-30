@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parse } from "yaml";
 import {
 	cacheFamily,
+	computeGitHubHashFiles,
+	expectedReleaseCacheKeys,
 	isTagRef,
+	listAllCaches,
+	listOpenPrNumbers,
+	parseCliArgs,
 	planCachePrune,
+	planReleaseCacheWarming,
 	pullRequestNumber,
 } from "./prune-actions-caches.mjs";
 
@@ -13,10 +21,18 @@ const NOW = Date.parse("2026-11-30T22:00:00Z");
 
 const isoAgo = (hours) => new Date(NOW - hours * HOUR).toISOString();
 
-test("cacheFamily normalizes hashes, SHAs, and Electron versions while keeping OS/arch/mode distinct", () => {
+test("cacheFamily normalizes hashes, SHAs, and stable/prerelease Electron versions while keeping OS/arch/mode distinct", () => {
 	assert.equal(
 		cacheFamily("electron-runtime-macOS-ARM64-45.1.0-dual-arch"),
 		"electron-runtime-macOS-ARM64-dual-arch",
+	);
+	assert.equal(
+		cacheFamily("electron-runtime-macOS-ARM64-45.1.0-beta.1-dual-arch"),
+		"electron-runtime-macOS-ARM64-dual-arch",
+	);
+	assert.equal(
+		cacheFamily("electron-runtime-macOS-ARM64-45.1.0-beta.1"),
+		"electron-runtime-macOS-ARM64",
 	);
 	assert.equal(
 		cacheFamily("electron-runtime-macOS-ARM64-45.1.0"),
@@ -177,4 +193,104 @@ test("planCachePrune quota safety valve evicts non-main and secondary main gener
 	assert.equal(deletedById.get(11), "quota-pressure-main-older");
 	assert.equal(deletedById.has(10), false);
 	assert.equal(plan.afterBytes, 400 * MB);
+});
+
+test("CLI parser and planCachePrune reject NaN, negative, non-integer, and missing flag values (M5)", () => {
+	for (const bad of [
+		["--keep-main-per-family"],
+		["--keep-main-per-family", "bad"],
+		["--keep-main-per-family", "0"],
+		["--keep-main-per-family", "1.5"],
+		["--keep-main-per-family", "--dry-run"],
+		["--purge-prefix", "--dry-run"],
+		["--tag-max-age-hours", "-1"],
+		["--branch-max-age-hours", "NaN"],
+		["--max-total-mb", "Infinity"],
+		["--repo"],
+	]) {
+		assert.throws(
+			() => parseCliArgs(bad),
+			`expected parseCliArgs(${JSON.stringify(bad)}) to reject`,
+		);
+	}
+	assert.throws(() =>
+		planCachePrune([], { nowMs: NOW, keepMainPerFamily: Number.NaN }),
+	);
+	assert.throws(() => planCachePrune([], { nowMs: NOW, keepMainPerFamily: 0 }));
+});
+
+test("expectedReleaseCacheKeys and planReleaseCacheWarming compute exact LF/CRLF keys and skip warm platforms (B2, M4)", () => {
+	const expected = expectedReleaseCacheKeys();
+	assert.equal(expected.macos.length, 3);
+	assert.equal(expected.windows.length, 3);
+	assert.equal(expected.linux.length, 3);
+	// LF and CRLF hashes of pnpm-lock.yaml must differ on a multi-line file.
+	assert.notEqual(
+		computeGitHubHashFiles(["pnpm-lock.yaml"], { crlf: false }),
+		computeGitHubHashFiles(["pnpm-lock.yaml"], { crlf: true }),
+	);
+
+	// All 9 keys present on refs/heads/main -> zero warmers needed.
+	const allPresent = [
+		...expected.macos,
+		...expected.windows,
+		...expected.linux,
+	].map((key) => ({ key, ref: "refs/heads/main" }));
+	const noneNeeded = planReleaseCacheWarming(allPresent, expected);
+	assert.equal(noneNeeded.needMacos, false);
+	assert.equal(noneNeeded.needWindows, false);
+	assert.equal(noneNeeded.needLinux, false);
+
+	// Only missing Windows key on main (present only on a tag ref) -> only needWindows is true.
+	const winMissing = allPresent.map((c) =>
+		c.key === expected.windows[0] ? { ...c, ref: "refs/tags/v0.65.0" } : c,
+	);
+	const onlyWin = planReleaseCacheWarming(winMissing, expected);
+	assert.equal(onlyWin.needMacos, false);
+	assert.equal(onlyWin.needWindows, true);
+	assert.equal(onlyWin.needLinux, false);
+	assert.deepEqual(onlyWin.missing.windows, [expected.windows[0]]);
+});
+
+test("listAllCaches deduplicates by id and listOpenPrNumbers fails closed on truncated 10-page results (m2)", async () => {
+	const dupPages = [
+		{ actions_caches: Array.from({ length: 100 }, (_, i) => ({ id: i + 1 })) },
+		{ actions_caches: [{ id: 100 }, { id: 101 }] },
+	];
+	let idx = 0;
+	const deduped = await listAllCaches("o/r", "tok", {
+		fetchJson: async () => dupPages[idx++],
+	});
+	assert.equal(deduped.length, 101);
+
+	const truncated = await listOpenPrNumbers("o/r", "tok", {
+		fetchJson: async () =>
+			Array.from({ length: 100 }, (_, i) => ({ number: i + 1 })),
+	});
+	assert.equal(truncated, null);
+});
+
+test("cache-maintenance.yml warms both arm64 and x64 Electron on macOS and probes exact main keys (B2, B3)", () => {
+	const wf = parse(
+		readFileSync(
+			new URL("../.github/workflows/cache-maintenance.yml", import.meta.url),
+			"utf8",
+		),
+	);
+	assert.equal(
+		wf.on.push.paths.includes("package.json"),
+		false,
+		"package.json is not part of any release cache key and must not trigger warming",
+	);
+	const probeStep = wf.jobs["check-release-caches"].steps.find((s) =>
+		s.run?.includes("--check-release-caches"),
+	);
+	assert.ok(probeStep, "check-release-caches must probe via Actions Cache API");
+	const x64Step = wf.jobs["warm-macos"].steps.find((s) =>
+		s.run?.includes("npm_config_arch=x64 node ./bin/ensure-electron.js"),
+	);
+	assert.ok(
+		x64Step,
+		"warm-macos must fetch x64 Electron before saving the -dual-arch cache",
+	);
 });

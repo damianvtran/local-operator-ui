@@ -61,6 +61,7 @@ test("every pinned consumer job restores before install and asserts before build
 		".github/workflows/ci.yml",
 		".github/workflows/full-suite.yml",
 		".github/workflows/publish.yml",
+		".github/workflows/cache-maintenance.yml",
 	]) {
 		const workflow = parse(read(path));
 		for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -98,6 +99,9 @@ test("every pinned consumer job restores before install and asserts before build
 		"publish.yml:build-macos",
 		"publish.yml:build-windows",
 		"publish.yml:build-linux",
+		"cache-maintenance.yml:warm-macos",
+		"cache-maintenance.yml:warm-windows",
+		"cache-maintenance.yml:warm-linux",
 	]);
 });
 

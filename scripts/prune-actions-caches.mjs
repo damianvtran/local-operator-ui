@@ -1,24 +1,34 @@
 #!/usr/bin/env node
 /**
- * Prune stale, unshareable, and superseded GitHub Actions caches so shared
- * `refs/heads/main` caches stay well below the 10 GB repo quota and are never
- * surprise-evicted by tag-scoped or stale PR-scoped duplicates.
+ * GitHub Actions cache retention & cross-branch/release cache probing.
  *
- * Pure planning logic (`planCachePrune`, `cacheFamily`) is exported for unit
- * testing; executing this file directly applies the plan via the GitHub REST
- * API (or prints it with `--dry-run`).
+ * Modes:
+ *   - Default (prune): prunes immutable `refs/tags/*` caches (>12h), closed or
+ *     stale PR/branch caches (>48h), and superseded `refs/heads/main`
+ *     generations (>2 per family) with a soft quota safety valve so shared
+ *     `main` caches never hit GitHub's 10 GB eviction cliff.
+ *   - `--check-release-caches`: computes the exact 9 shared `refs/heads/main`
+ *     release cache keys (LF hashes for macOS/Linux, CRLF hashes for Windows)
+ *     and checks them against the live Actions Cache API so `warm-macos`,
+ *     `warm-windows`, and `warm-linux` only boot when a key is truly missing.
  */
 
-import { appendFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { appendFileSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { isEntryPoint } from "./entry-point.mjs";
 
 const HOUR_MS = 3_600_000;
 const MB = 1024 * 1024;
 const HASH_SEGMENT_RE = /^[0-9a-f]{12,}$/i;
 const VERSION_SEGMENT_RE = /^v?\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/i;
 const RUN_ID_RE = /^\d{5,}$/;
+const CRLF_NORMALIZE_RE = /\r?\n/g;
+const ELECTRON_LOCK_RE =
+	/^ {6}electron:\n {8}specifier: \S+\n {8}version: (\S+)$/m;
+const ELECTRON_PEER_SUFFIX_RE = /\(.*$/;
 const ELECTRON_FAMILY_RE =
-	/^(electron-runtime-[^-]+-[^-]+)-[^-]+(-dual-arch)?$/;
+	/^(electron-runtime-(?:Linux|macOS|Windows)-(?:X64|ARM64|x64|arm64))-(.+?)(-dual-arch)?$/;
 const NODE_FAMILY_RE = /^(node-cache-[^-]+-[^-]+-[^-]+)-/;
 const PNPM_STORE_FAMILY_RE = /^(pnpm-store-v\d+-[^-]+-[^-]+)-/;
 const UV_FAMILY_RE = /^(setup-uv-\d+-(?:[^-]+-){2,4}\d+\.\d+\.\d+)-/;
@@ -27,6 +37,144 @@ const TSBUILDINFO_FAMILY_RE = /^(tsbuildinfo-v\d+)-/;
 const NATIVE_VENV_FAMILY_RE = /^(native-core-venvs-v\d+-[^-]+-[^-]+)-/;
 const TAG_REF_RE = /(?:^|\/)refs\/tags\//;
 const PR_REF_RE = /^refs\/pull\/(\d+)\/(?:merge|head)$/;
+
+/**
+ * Exact sorted input lists for the shared release caches seeded on `main` and
+ * restored read-only in `.github/workflows/publish.yml`.
+ */
+export const RELEASE_CACHE_INPUTS = {
+	macosBundledRuntime: [
+		"scripts/bundled-runtime-layout.mjs",
+		"scripts/prune-python-seed.mjs",
+		"scripts/setup-python-resource.sh",
+		"src/shared/bundled-runtime-layout.json",
+	],
+	windowsBundledUv: [
+		"scripts/bundled-runtime-layout.mjs",
+		"scripts/setup-python-resource.ps1",
+		"src/shared/bundled-runtime-layout.json",
+	],
+	linuxBundledUv: [
+		"scripts/bundled-runtime-layout.mjs",
+		"scripts/setup-python-resource.sh",
+		"src/shared/bundled-runtime-layout.json",
+	],
+	pnpmLock: ["pnpm-lock.yaml"],
+};
+
+/**
+ * Reproduce GitHub Actions `hashFiles(...)` SHA-256 hex digest over sorted
+ * repo-relative paths. When `crlf` is true, line endings are normalized to
+ * CRLF to match Windows checkouts (`core.autocrlf=true`).
+ *
+ * @param {string[]} relPaths
+ * @param {object} [opts]
+ * @param {string} [opts.root]
+ * @param {boolean} [opts.crlf]
+ * @returns {string}
+ */
+export function computeGitHubHashFiles(relPaths, opts = {}) {
+	const root = opts.root ?? process.cwd();
+	const crlf = Boolean(opts.crlf);
+	const outer = createHash("sha256");
+	for (const rel of [...relPaths].sort()) {
+		let buf = readFileSync(resolve(root, rel));
+		if (crlf) {
+			buf = Buffer.from(
+				buf.toString("utf8").replace(CRLF_NORMALIZE_RE, "\r\n"),
+				"utf8",
+			);
+		}
+		outer.update(createHash("sha256").update(buf).digest());
+	}
+	return outer.digest("hex");
+}
+
+/**
+ * Read the resolved Electron version from `pnpm-lock.yaml` (CRLF-safe).
+ *
+ * @param {string} [root]
+ * @returns {string}
+ */
+export function resolveElectronVersion(root = process.cwd()) {
+	const lock = readFileSync(resolve(root, "pnpm-lock.yaml"), "utf8").replace(
+		CRLF_NORMALIZE_RE,
+		"\n",
+	);
+	const match = ELECTRON_LOCK_RE.exec(lock);
+	if (!match) {
+		throw new Error(
+			"Could not find resolved optionalDependencies.electron entry in pnpm-lock.yaml",
+		);
+	}
+	return match[1].replace(ELECTRON_PEER_SUFFIX_RE, "");
+}
+
+/**
+ * Compute all 9 exact shared `refs/heads/main` release cache keys grouped by OS.
+ *
+ * @param {string} [root]
+ */
+export function expectedReleaseCacheKeys(root = process.cwd()) {
+	const electronVer = resolveElectronVersion(root);
+	const lfLock = computeGitHubHashFiles(RELEASE_CACHE_INPUTS.pnpmLock, {
+		root,
+		crlf: false,
+	});
+	const crlfLock = computeGitHubHashFiles(RELEASE_CACHE_INPUTS.pnpmLock, {
+		root,
+		crlf: true,
+	});
+	return {
+		macos: [
+			`macos-bundled-runtime-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.macosBundledRuntime, { root, crlf: false })}`,
+			`electron-runtime-macOS-ARM64-${electronVer}-dual-arch`,
+			`pnpm-store-v1-macOS-ARM64-${lfLock}`,
+		],
+		windows: [
+			`windows-bundled-uv-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.windowsBundledUv, { root, crlf: true })}`,
+			`electron-runtime-Windows-X64-${electronVer}`,
+			`pnpm-store-v1-Windows-X64-${crlfLock}`,
+		],
+		linux: [
+			`linux-bundled-uv-v1-${computeGitHubHashFiles(RELEASE_CACHE_INPUTS.linuxBundledUv, { root, crlf: false })}`,
+			`electron-runtime-Linux-X64-${electronVer}`,
+			`pnpm-store-v1-Linux-X64-${lfLock}`,
+		],
+	};
+}
+
+/**
+ * Decide which platform warmers must run based on exact key presence on
+ * `refs/heads/<defaultBranch>`.
+ *
+ * @param {Array<{key:string, ref:string}>} caches
+ * @param {{macos:string[], windows:string[], linux:string[]}} expected
+ * @param {string} [defaultBranch]
+ */
+export function planReleaseCacheWarming(
+	caches,
+	expected,
+	defaultBranch = "main",
+) {
+	const defaultRef = `refs/heads/${defaultBranch}`;
+	const present = new Set(
+		caches
+			.filter((c) => String(c.ref || "") === defaultRef)
+			.map((c) => String(c.key || "")),
+	);
+	const missing = {
+		macos: expected.macos.filter((k) => !present.has(k)),
+		windows: expected.windows.filter((k) => !present.has(k)),
+		linux: expected.linux.filter((k) => !present.has(k)),
+	};
+	return {
+		needMacos: missing.macos.length > 0,
+		needWindows: missing.windows.length > 0,
+		needLinux: missing.linux.length > 0,
+		missing,
+	};
+}
 
 /**
  * Derive a stable cache family name by stripping trailing hashes/versions/SHAs
@@ -39,10 +187,9 @@ export function cacheFamily(key) {
 	const raw = String(key || "").trim();
 	if (!raw) return "unknown";
 
-	// Known multi-segment prefixes with structured fields
 	const electronMatch = ELECTRON_FAMILY_RE.exec(raw);
 	if (electronMatch) {
-		return `${electronMatch[1]}${electronMatch[2] || ""}`;
+		return `${electronMatch[1]}${electronMatch[3] || ""}`;
 	}
 
 	const nodeMatch = NODE_FAMILY_RE.exec(raw);
@@ -103,6 +250,25 @@ function timestampMs(cache) {
 	return Number.isFinite(ms) ? ms : 0;
 }
 
+function requireFiniteNonNegative(value, name) {
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+		throw new Error(`Invalid ${name}: expected a finite number >= 0`);
+	}
+	return value;
+}
+
+function requirePositiveInteger(value, name) {
+	if (
+		typeof value !== "number" ||
+		!Number.isInteger(value) ||
+		!Number.isFinite(value) ||
+		value < 1
+	) {
+		throw new Error(`Invalid ${name}: expected an integer >= 1`);
+	}
+	return value;
+}
+
 /**
  * Compute which caches to delete and why.
  *
@@ -115,15 +281,25 @@ function timestampMs(cache) {
  * @param {number} [opts.keepMainPerFamily]
  * @param {number} [opts.maxTotalMb]
  * @param {string[]} [opts.purgePrefixes]
- * @param {Set<number>} [opts.openPullRequests] If provided, PR caches whose PR number is not in this set are deleted immediately.
+ * @param {Set<number> | null} [opts.openPullRequests] If provided, PR caches whose PR number is not in this set are deleted immediately.
  */
 export function planCachePrune(caches, opts = {}) {
-	const nowMs = opts.nowMs ?? Date.now();
+	const nowMs = requireFiniteNonNegative(opts.nowMs ?? Date.now(), "nowMs");
 	const defaultRef = `refs/heads/${opts.defaultBranch || "main"}`;
-	const tagMaxAgeMs = (opts.tagMaxAgeHours ?? 12) * HOUR_MS;
-	const branchMaxAgeMs = (opts.branchMaxAgeHours ?? 48) * HOUR_MS;
-	const keepMainPerFamily = Math.max(1, opts.keepMainPerFamily ?? 2);
-	const maxTotalBytes = (opts.maxTotalMb ?? 6000) * MB;
+	const tagMaxAgeMs =
+		requireFiniteNonNegative(opts.tagMaxAgeHours ?? 12, "tagMaxAgeHours") *
+		HOUR_MS;
+	const branchMaxAgeMs =
+		requireFiniteNonNegative(
+			opts.branchMaxAgeHours ?? 48,
+			"branchMaxAgeHours",
+		) * HOUR_MS;
+	const keepMainPerFamily = requirePositiveInteger(
+		opts.keepMainPerFamily ?? 2,
+		"keepMainPerFamily",
+	);
+	const maxTotalBytes =
+		requireFiniteNonNegative(opts.maxTotalMb ?? 6000, "maxTotalMb") * MB;
 	const purgePrefixes = opts.purgePrefixes ?? [];
 	const openPrs = opts.openPullRequests ?? null;
 
@@ -263,24 +439,37 @@ async function ghJson(url, token, method = "GET") {
 	return resp.json();
 }
 
-async function listAllCaches(repo, token) {
-	const all = [];
+export async function listAllCaches(
+	repo,
+	token,
+	{ ref = "", fetchJson = ghJson } = {},
+) {
+	const byId = new Map();
+	const refParam = ref ? `&ref=${encodeURIComponent(ref)}` : "";
 	for (let page = 1; page <= 20; page++) {
-		const data = await ghJson(
-			`https://api.github.com/repos/${repo}/actions/caches?per_page=100&page=${page}`,
+		const data = await fetchJson(
+			`https://api.github.com/repos/${repo}/actions/caches?per_page=100&page=${page}${refParam}`,
 			token,
 		);
 		const batch = data.actions_caches || [];
-		all.push(...batch);
+		for (const item of batch) {
+			if (item && typeof item.id === "number") {
+				byId.set(item.id, item);
+			}
+		}
 		if (batch.length < 100) break;
 	}
-	return all;
+	return Array.from(byId.values());
 }
 
-async function listOpenPrNumbers(repo, token) {
+export async function listOpenPrNumbers(
+	repo,
+	token,
+	{ fetchJson = ghJson } = {},
+) {
 	const open = new Set();
 	for (let page = 1; page <= 10; page++) {
-		const batch = await ghJson(
+		const batch = await fetchJson(
 			`https://api.github.com/repos/${repo}/pulls?state=open&per_page=100&page=${page}`,
 			token,
 		);
@@ -288,12 +477,23 @@ async function listOpenPrNumbers(repo, token) {
 		for (const pr of batch) {
 			if (typeof pr.number === "number") open.add(pr.number);
 		}
-		if (batch.length < 100) break;
+		if (batch.length < 100) return open;
 	}
-	return open;
+	// Page 10 returned a full page of 100 PRs: list may be truncated, so fail
+	// closed (fall back to age-only PR pruning rather than mistaking open PRs
+	// beyond page 10 for closed ones).
+	return null;
 }
 
-function parseCliArgs(argv) {
+function nextArgValue(argv, idx, flag) {
+	const next = argv[idx + 1];
+	if (next === undefined || next.startsWith("--")) {
+		throw new Error(`Missing value for ${flag}`);
+	}
+	return next;
+}
+
+export function parseCliArgs(argv) {
 	const opts = {
 		repo: process.env.GITHUB_REPOSITORY || "",
 		defaultBranch: "main",
@@ -303,27 +503,89 @@ function parseCliArgs(argv) {
 		maxTotalMb: 6000,
 		purgePrefixes: [],
 		dryRun: false,
+		checkReleaseCaches: false,
+		root: process.cwd(),
 	};
 	for (let i = 0; i < argv.length; i++) {
 		const arg = argv[i];
-		if (arg === "--dry-run") opts.dryRun = true;
-		else if (arg === "--repo") opts.repo = argv[++i];
-		else if (arg === "--default-branch") opts.defaultBranch = argv[++i];
-		else if (arg === "--tag-max-age-hours")
-			opts.tagMaxAgeHours = Number(argv[++i]);
-		else if (arg === "--branch-max-age-hours")
-			opts.branchMaxAgeHours = Number(argv[++i]);
-		else if (arg === "--keep-main-per-family")
-			opts.keepMainPerFamily = Number(argv[++i]);
-		else if (arg === "--max-total-mb") opts.maxTotalMb = Number(argv[++i]);
-		else if (arg === "--purge-prefix") opts.purgePrefixes.push(argv[++i]);
-		else throw new Error(`Unknown argument: ${arg}`);
+		if (arg === "--dry-run") {
+			opts.dryRun = true;
+		} else if (arg === "--check-release-caches") {
+			opts.checkReleaseCaches = true;
+		} else if (arg === "--repo") {
+			opts.repo = nextArgValue(argv, i++, arg);
+		} else if (arg === "--default-branch") {
+			opts.defaultBranch = nextArgValue(argv, i++, arg);
+		} else if (arg === "--root") {
+			opts.root = nextArgValue(argv, i++, arg);
+		} else if (arg === "--tag-max-age-hours") {
+			opts.tagMaxAgeHours = requireFiniteNonNegative(
+				Number(nextArgValue(argv, i++, arg)),
+				arg,
+			);
+		} else if (arg === "--branch-max-age-hours") {
+			opts.branchMaxAgeHours = requireFiniteNonNegative(
+				Number(nextArgValue(argv, i++, arg)),
+				arg,
+			);
+		} else if (arg === "--keep-main-per-family") {
+			opts.keepMainPerFamily = requirePositiveInteger(
+				Number(nextArgValue(argv, i++, arg)),
+				arg,
+			);
+		} else if (arg === "--max-total-mb") {
+			opts.maxTotalMb = requireFiniteNonNegative(
+				Number(nextArgValue(argv, i++, arg)),
+				arg,
+			);
+		} else if (arg === "--purge-prefix") {
+			opts.purgePrefixes.push(nextArgValue(argv, i++, arg));
+		} else {
+			throw new Error(`Unknown argument: ${arg}`);
+		}
 	}
 	return opts;
 }
 
+async function runCheckReleaseCaches(opts, token) {
+	const defaultRef = `refs/heads/${opts.defaultBranch}`;
+	const expected = expectedReleaseCacheKeys(opts.root);
+	const caches = await listAllCaches(opts.repo, token, { ref: defaultRef });
+	const plan = planReleaseCacheWarming(caches, expected, opts.defaultBranch);
+
+	if (process.env.GITHUB_OUTPUT) {
+		appendFileSync(
+			process.env.GITHUB_OUTPUT,
+			`need_macos=${plan.needMacos}\nneed_windows=${plan.needWindows}\nneed_linux=${plan.needLinux}\n`,
+			"utf8",
+		);
+	}
+	const lines = [
+		`### Shared Release Cache Probe (${opts.repo}@${opts.defaultBranch})`,
+		`- \`need_macos\`: **${plan.needMacos}** (${plan.missing.macos.length}/${expected.macos.length} missing)`,
+		`- \`need_windows\`: **${plan.needWindows}** (${plan.missing.windows.length}/${expected.windows.length} missing)`,
+		`- \`need_linux\`: **${plan.needLinux}** (${plan.missing.linux.length}/${expected.linux.length} missing)`,
+	];
+	for (const os of ["macos", "windows", "linux"]) {
+		for (const k of plan.missing[os]) {
+			lines.push(`  - missing (${os}): \`${k}\``);
+		}
+	}
+	const report = `${lines.join("\n")}\n`;
+	process.stdout.write(report);
+	if (process.env.GITHUB_STEP_SUMMARY) {
+		appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`, "utf8");
+	}
+}
+
 async function main() {
-	const opts = parseCliArgs(process.argv.slice(2));
+	let opts;
+	try {
+		opts = parseCliArgs(process.argv.slice(2));
+	} catch (err) {
+		console.error(`prune-actions-caches: ${err.message}`);
+		process.exit(2);
+	}
 	const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN || "";
 	if (!opts.repo) {
 		console.error("Missing --repo or GITHUB_REPOSITORY");
@@ -332,6 +594,11 @@ async function main() {
 	if (!token) {
 		console.error("Missing GITHUB_TOKEN or GH_TOKEN");
 		process.exit(2);
+	}
+
+	if (opts.checkReleaseCaches) {
+		await runCheckReleaseCaches(opts, token);
+		return;
 	}
 
 	const caches = await listAllCaches(opts.repo, token);
@@ -354,6 +621,7 @@ async function main() {
 	}
 
 	let deletedCount = 0;
+	let actualDeletedBytes = 0;
 	let failedCount = 0;
 	if (!opts.dryRun) {
 		for (const d of plan.deletions) {
@@ -364,6 +632,7 @@ async function main() {
 					"DELETE",
 				);
 				deletedCount += 1;
+				actualDeletedBytes += d.cache.size_in_bytes || 0;
 			} catch (err) {
 				failedCount += 1;
 				console.warn(`Failed deleting cache ${d.cache.id}: ${err.message}`);
@@ -372,11 +641,17 @@ async function main() {
 	}
 
 	const fmtMb = (b) => `${(b / MB).toFixed(1)} MB`;
+	const finalCount = opts.dryRun
+		? plan.afterCount
+		: Math.max(0, plan.beforeCount - deletedCount);
+	const finalBytes = opts.dryRun
+		? plan.afterBytes
+		: Math.max(0, plan.beforeBytes - actualDeletedBytes);
 	const lines = [
 		`### GitHub Actions Cache Retention (${opts.repo})${opts.dryRun ? " [DRY RUN]" : ""}`,
 		`- Before: **${plan.beforeCount}** caches (**${fmtMb(plan.beforeBytes)}**)`,
-		`- Planned deletions: **${plan.deletions.length}** (**${fmtMb(plan.deletedBytes)}**)${opts.dryRun ? "" : ` — deleted ${deletedCount}, failed ${failedCount}`}`,
-		`- Projected remaining: **${plan.afterCount}** caches (**${fmtMb(plan.afterBytes)}**)`,
+		`- Planned deletions: **${plan.deletions.length}** (**${fmtMb(plan.deletedBytes)}**)${opts.dryRun ? "" : ` — deleted ${deletedCount} (${fmtMb(actualDeletedBytes)}), failed ${failedCount}`}`,
+		`- ${opts.dryRun ? "Projected remaining" : "Remaining"}: **${finalCount}** caches (**${fmtMb(finalBytes)}**)`,
 	];
 	for (const [reason, stat] of byReason.entries()) {
 		lines.push(`  - \`${reason}\`: ${stat.count} (${fmtMb(stat.bytes)})`);
@@ -386,9 +661,12 @@ async function main() {
 	if (process.env.GITHUB_STEP_SUMMARY) {
 		appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report}\n`, "utf8");
 	}
+	if (failedCount > 0) {
+		process.exitCode = 1;
+	}
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isEntryPoint(import.meta.url)) {
 	main().catch((err) => {
 		console.error(err);
 		process.exit(1);
