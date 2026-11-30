@@ -67,6 +67,10 @@ export { recordStreamCapabilityFlags } from "./src/renderer/src/shared/api/local
 export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
 export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";
 export { useVoiceStore } from "./src/renderer/src/features/voice/voice-store";
+export {
+	readCurrentTranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
+} from "./src/renderer/src/features/chat/transcript-display-mode";
 `,
 		resolveDir: ROOT,
 	},
@@ -137,6 +141,8 @@ const {
 	CanonicalTranscript,
 	TurnSummary,
 	useVoiceStore,
+	readCurrentTranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
 } = mod;
 
 const SID = "abcdef012345";
@@ -3974,4 +3980,55 @@ test("B2-residual: older Core without has_internal_origin/exits_receipt_context 
 		true,
 		"ordinary human turn with internal=null and omitted flags keeps failed tool folded inside the turn bar",
 	);
+});
+
+test("readCurrentTranscriptDisplayMode uses registered reader and falls back cleanly to localStorage", () => {
+	const hadLocalStorage = Object.hasOwn(globalThis, "localStorage");
+	const originalDesc = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"localStorage",
+	);
+	try {
+		// 1. Registered reader takes precedence over localStorage.
+		let liveMode = "by-response";
+		registerTranscriptDisplayModeReader(() => liveMode);
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-response");
+		liveMode = "by-turn";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+		liveMode = "unknown-mode";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+
+		// 2. Unregistered falls back to persisted localStorage safely.
+		registerTranscriptDisplayModeReader(null);
+		let stored = JSON.stringify({
+			state: { transcriptDisplayMode: "by-response" },
+		});
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: {
+				getItem: (key) => (key === "ui-preferences-storage" ? stored : null),
+			},
+		});
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-response");
+
+		// Malformed JSON and missing/throwing storage default safely to by-turn.
+		stored = "{not-valid-json";
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+		Object.defineProperty(globalThis, "localStorage", {
+			configurable: true,
+			value: {
+				getItem: () => {
+					throw new Error("storage blocked");
+				},
+			},
+		});
+		assert.equal(readCurrentTranscriptDisplayMode(), "by-turn");
+	} finally {
+		registerTranscriptDisplayModeReader(null);
+		if (hadLocalStorage && originalDesc) {
+			Object.defineProperty(globalThis, "localStorage", originalDesc);
+		} else {
+			Reflect.deleteProperty(globalThis, "localStorage");
+		}
+	}
 });
