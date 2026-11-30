@@ -184,11 +184,15 @@
 	animation: lo-intent-shimmer-sweep 1.8s linear infinite;
 	animation-delay: var(--lo-shimmer-phase, 0ms);
 }
+:dir(rtl) .lo-intent-shimmer-wave[data-run="true"] {
+	animation-direction: reverse;
+}
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
 	.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
 		opacity: 1;
 	}
-	.lo-intent-shimmer-wave {
+	.lo-intent-shimmer-wave,
+	.lo-intent-shimmer-wave[data-run="true"] {
 		display: none;
 		animation: none;
 	}

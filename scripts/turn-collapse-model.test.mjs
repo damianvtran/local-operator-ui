@@ -667,8 +667,12 @@ test("the settle latch: a liveness flip cannot move a watched run's hide set or 
 	);
 	assert.deepEqual(
 		activeStatesOf(dip),
-		activeStatesOf(live),
-		"the dip does not flip the watched run's active shimmer state",
+		[
+			[true, false],
+			[true, false],
+			[true, false],
+		],
+		"active shimmer dims honestly when live drops and all tools are done (R1-B1)",
 	);
 	// Repeated transitions reach the same plan: idempotent, not just stable once.
 	assert.deepEqual(
@@ -698,7 +702,7 @@ test("the settle latch: a liveness flip cannot move a watched run's hide set or 
  * second pass over the SAME inputs rather than a new shape. */
 const watchedOptions = () => ({ live: false, watchedRunId: "u1" });
 
-test("the latch names ONE run: an unwatched newest run settles while a watched one stays active", () => {
+test("the latch names ONE run: an unwatched newest run settles and a watched idle run dims shimmer cleanly (R1-B1)", () => {
 	const rows = [user("u2"), tool("t4")];
 	const unwatched = collapsePlan(rows, { live: false, watchedRunId: "u1" });
 	assert.equal(unwatched.runs[0].collapses, true);
@@ -711,8 +715,14 @@ test("the latch names ONE run: an unwatched newest run settles while a watched o
 	assert.equal(watched.runs[0].collapses, true);
 	assert.equal(
 		watched.runs[0].segments[0].active,
+		false,
+		"a watched run with all tools done does not keep shimmer stuck when live drops",
+	);
+	const watchedLive = collapsePlan(rows, { live: true, watchedRunId: "u2" });
+	assert.equal(
+		watchedLive.runs[0].segments[0].active,
 		true,
-		"the watched run keeps active=true across a liveness dip",
+		"while live=true (activeTurn=true) it shimmers actively",
 	);
 	// The settle still dims it once the answer lands.
 	const settled = collapsePlan(
@@ -1024,9 +1034,14 @@ test("a head-cut window whose snap grows on the dip frame cannot fold a watched 
 	const dip = snapFrame(rows, false, latchId);
 	assert.equal(dip.align, 644, "the dip frame's snap reaches the true opening");
 	assert.equal(
-		dip.plan.runs.at(-1)?.segments.at(-1)?.active,
+		dip.plan.runs.at(-1)?.segments.at(-1)?.collapsed,
 		true,
-		"the watched post-steer tail bar stays active through the dip",
+		"the watched post-steer tail bar stays condensed through the dip",
+	);
+	assert.equal(
+		dip.plan.runs.at(-1)?.segments.at(-1)?.active,
+		false,
+		"active shimmer dims honestly when live drops and all tools are done",
 	);
 	const paintedLive = paintedOf(live);
 	const paintedDip = paintedOf(dip);
@@ -4873,7 +4888,7 @@ test("head-cut receipt counts are minimum-only, with no invented whole-episode d
  * to batch, so it paints. Rendering proves the content reaches the reader
  * (`canonical-notice.test.mjs`); this pins the plan.
  */
-test("a lone opening receipt with 0 tools stays visible inline; once a tool runs it condenses as active", () => {
+test("a lone opening receipt stays visible inline (alone or beside a tool), while the following tool condenses as active", () => {
 	for (const origin of [
 		jobReceipt("open-job"),
 		peerRow("open-peer"),
@@ -4881,15 +4896,24 @@ test("a lone opening receipt with 0 tools stays visible inline; once a tool runs
 	]) {
 		// Lone receipt alone (0 tools, no preceding settled answer) stays visible.
 		const lone = planOf([origin], true);
-		const loneSegment = lone.runs[0]?.segments[0];
-		if (loneSegment) {
-			assert.equal(loneSegment.collapsed, false, `${origin.record.id} lone`);
-		}
-		// Once a tool runs after it, the span condenses immediately as an active bar.
-		const withTool = internalSpanOf(
-			planOf([origin, tool("open-call", { phase: "running" }, "trace")], true),
-			origin.record.id,
+		assert.equal(
+			allCollapsedIds(lone).has(origin.record.id),
+			false,
+			`${origin.record.id} lone`,
 		);
+		// Beside a running tool, the lone opening receipt stays pinned inline
+		// (so a failed job verdict or opening peer request is never swallowed),
+		// while the following tool condenses cleanly beneath it as an active bar.
+		const planWithTool = planOf(
+			[origin, tool("open-call", { phase: "running" }, "trace")],
+			true,
+		);
+		assert.equal(
+			allCollapsedIds(planWithTool).has(origin.record.id),
+			false,
+			`${origin.record.id} opening receipt remains visible inline beside tool`,
+		);
+		const withTool = internalSpanOf(planWithTool, "open-call");
 		assert.equal(withTool.collapsed, true, origin.record.id);
 		assert.equal(withTool.active, true, origin.record.id);
 		assert.equal(withTool.internal, null, origin.record.id);
@@ -5657,23 +5681,26 @@ test("F4: a reader-opened live episode stays collapsed and keeps its identity wi
 	assert.equal(opened.key, closed.key, "and keeps its identity");
 });
 
-test("olderRowsExist: a head-cut live episode sets internal metadata only when older rows are known to exist", () => {
+test("olderRowsExist: a head-cut live episode condenses the opening receipt and sets internal metadata only when older rows are known to exist", () => {
 	/*
-	 * The span always condenses as an active bar because it carries a running
-	 * tool, while `internal` metadata is seeded only when `olderRowsExist` is true.
+	 * When `olderRowsExist` is false (or omitted), the lone opening receipt stays
+	 * pinned inline while the running tool condenses cleanly beneath it with no
+	 * internal-episode metadata. When `olderRowsExist` is true (head cut), the
+	 * opening receipt joins the active condensed internal episode.
 	 */
 	const rows = [
 		peerRow("oe-peer"),
 		tool("oe-tool", { phase: "running" }, "trace"),
 	];
-	const none = internalSpanOf(
-		collapsePlan(rows, { live: true, olderRowsExist: false }),
-		"oe-peer",
-	);
+	const nonePlan = collapsePlan(rows, { live: true, olderRowsExist: false });
+	assert.equal(allCollapsedIds(nonePlan).has("oe-peer"), false);
+	const none = internalSpanOf(nonePlan, "oe-tool");
 	assert.equal(none.collapsed, true);
 	assert.equal(none.active, true);
 	assert.equal(none.internal, null);
-	const unset = internalSpanOf(collapsePlan(rows, { live: true }), "oe-peer");
+	const unsetPlan = collapsePlan(rows, { live: true });
+	assert.equal(allCollapsedIds(unsetPlan).has("oe-peer"), false);
+	const unset = internalSpanOf(unsetPlan, "oe-tool");
 	assert.equal(unset.collapsed, true);
 	assert.equal(
 		unset.internal,

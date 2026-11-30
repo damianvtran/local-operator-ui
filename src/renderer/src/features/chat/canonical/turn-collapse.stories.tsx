@@ -1318,12 +1318,12 @@ export const Restored: Story = {
 	),
 };
 
-/** The control: a turn in flight renders as it always did. */
+/** Active live turn: work condenses immediately into one shimmering bar. */
 export const Running: Story = {
 	render: () => (
 		<Frame
 			transcript={runningTurn()}
-			caption="A turn still in flight — nothing condenses while it runs."
+			caption="A turn still in flight — work condenses immediately into one active shimmering bar."
 			waiting={true}
 		/>
 	),
@@ -1413,7 +1413,7 @@ export const Parked: Story = {
 	render: () => (
 		<Frame
 			transcript={parkedTurn()}
-			caption="A turn parked on an approval — the gate holds it, so nothing condenses."
+			caption="A turn parked on an approval — work stays condensed and dims quietly while waiting on the gate."
 			gate={PARKED_GATE}
 		/>
 	),

@@ -632,7 +632,7 @@ export const Disclosure = ({
 				onKeyDown={onKeyDown}
 				className={cn(
 					ROW,
-					chevron === "inline" && "w-fit max-w-full",
+					chevron === "inline" && "min-w-0 w-fit max-w-full",
 					rowAlign,
 					"cursor-pointer select-none",
 					"text-ink-dim transition-colors duration-fast ease-out-quart hover:text-ink-muted",
@@ -693,7 +693,7 @@ export const Disclosure = ({
 			 * SCOPE is the primitive's own markup rather than whatever wrapper a caller
 			 * happens to draw: no call site can widen it without changing this component.
 			 */}
-			{trailing ? (
+			{trailing || chevron === "inline" ? (
 				<div
 					className={cn(
 						"group flex items-center",

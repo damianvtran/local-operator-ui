@@ -1816,10 +1816,11 @@ equally important**, and the interface must not present them as though they are.
   `Worked for <duration>`, a 1–2 class sentence, or `Worked · <N> steps` —
   never a multi-bucket tool-count laundry list, and never a `· N failed`
   tally). Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed
-  body (`border-l border-hairline pl-3`) with zero nested folds. Streaming
+  body (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
   assistant prose always pins visibly outside collapsed bars, and a lone
-  opening receipt with zero tool calls and no preceding settled answer stays
-  uncondensed inline so its content remains readable. A finished turn still
+  opening receipt with no preceding user row, no closing answer, and no older
+  rows stays uncondensed inline so its verdict or request remains readable while
+  any following tools condense cleanly beneath it. A finished turn still
   retains one turn-foot line (`Worked for 1m 12s · 8 actions`) when multiple
   bars split the turn around pinned rows; when one sole pre-answer bar covers
   the turn, its right-aligned `TurnTimestamp` carries the turn's single stamp

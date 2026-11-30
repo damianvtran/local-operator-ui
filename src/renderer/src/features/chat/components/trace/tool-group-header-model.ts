@@ -26,7 +26,7 @@ import {
 	foldMediaClause,
 	foldUnitSeparator,
 } from "../../canonical/trace-fold-model";
-import { formatDuration, toolRowLabel } from "./tool-row-model";
+import { displayName, formatDuration, toolRowLabel } from "./tool-row-model";
 
 const WHITESPACE_RUN = /\s+/g;
 const TRAILING_PUNCTUATION = /[.…:]+$/;
@@ -171,19 +171,21 @@ function buildTooltip(
 
 	if (input.actionCount > 0) {
 		const parts: string[] = [];
-		if (input.proseSummary) {
-			parts.push(input.proseSummary);
-		} else if (stepsPhrase !== null) {
-			parts.push(stepsPhrase);
-		}
 		if (partial) {
 			parts.push(
 				t("ui.chat.canonical.turn_summary.actions_at_least", {
 					count: input.actionCount,
 				}),
 			);
-		} else if (input.durationS != null) {
-			parts.push(formatDuration(input.durationS));
+		} else {
+			if (input.proseSummary) {
+				parts.push(input.proseSummary);
+			} else if (stepsPhrase !== null) {
+				parts.push(stepsPhrase);
+			}
+			if (input.durationS != null) {
+				parts.push(formatDuration(input.durationS));
+			}
 		}
 		const joined = parts.join(sep);
 		return joined && joined !== primaryText ? joined : null;
@@ -222,7 +224,8 @@ export function buildToolGroupHeader(
 					true,
 					activeTool.op,
 				);
-				text = [rowLabel.verb, rowLabel.object].filter(Boolean).join(" ");
+				const target = rowLabel.object || displayName(activeTool.toolName);
+				text = [rowLabel.verb, target].filter(Boolean).join(" ");
 				kind = "active-tool";
 			} else if (activeTool.phase === "composing") {
 				text = t("ui.chat.canonical.tool_group.composing", {

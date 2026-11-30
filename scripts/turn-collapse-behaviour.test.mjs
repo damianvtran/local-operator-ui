@@ -1689,7 +1689,7 @@ test("one press on the bar's count reaches the whole set directly with zero nest
 	);
 });
 
-test("a parked turn stays active while the gate holds liveness and settles on a terminal notice", async (t) => {
+test("a parked turn condenses quietly without active shimmer while the gate holds, resumes when cleared, and settles on a terminal notice", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const parked = [
@@ -1714,11 +1714,11 @@ test("a parked turn stays active while the gate holds liveness and settles on a 
 	};
 	const mounted = await mount(t, parked, { gate });
 	const initialBar = bar(mounted);
-	assert.ok(initialBar !== null, "parked turn condenses into an active bar");
+	assert.ok(initialBar !== null, "parked turn condenses into a bar");
 	assert.equal(
 		initialBar.getAttribute("data-segment-active"),
-		"true",
-		"gate holds liveness so bar stays active",
+		null,
+		"parked gate suppresses active shimmer above the approval dock",
 	);
 	await mounted.render(parked, { gate: null });
 	assert.equal(
@@ -1729,7 +1729,7 @@ test("a parked turn stays active while the gate holds liveness and settles on a 
 	assert.equal(
 		initialBar.getAttribute("data-segment-active"),
 		"true",
-		"cleared gate alone does not settle a watched/running turn",
+		"clearing the gate while the tool is still running resumes active shimmer",
 	);
 	await mounted.render(
 		[
@@ -1753,7 +1753,7 @@ test("a parked turn stays active while the gate holds liveness and settles on a 
 	);
 });
 
-test("the settle latch: a steering re-entry cannot flip a watched run's bars or active state (operator report, 2026-10-16)", async (t) => {
+test("the settle latch: a steering re-entry keeps a watched run's bars stable while active shimmer tracks live execution (operator report, 2026-10-16)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-steer" };
@@ -1792,21 +1792,23 @@ test("the settle latch: a steering re-entry cannot flip a watched run's bars or 
 		"user:1",
 		"the live pass latched the watched run, by its opening row id",
 	);
-	// THE DIP, THE RE-ENTRY, A SECOND DIP: one plan throughout.
+	// THE DIP, THE RE-ENTRY, A SECOND DIP: bars never move, and shimmer follows
+	// real live execution rather than staying stuck on an answerless turn end.
 	await mounted.render(steered, { frontend, waiting: false });
 	assert.deepEqual(barIds(), ["tool:1", "tool:2", "tool:3"]);
 	assert.deepEqual(
 		activeFlags(),
-		[false, false, true],
-		"the dip does not flip active state on a watched run",
+		[false, false, false],
+		"dropping waiting with all tools done dims shimmer cleanly",
 	);
 	await mounted.render(steered, { frontend, waiting: true });
+	assert.deepEqual(activeFlags(), [false, false, true]);
 	await mounted.render(steered, { frontend, waiting: false });
 	assert.deepEqual(barIds(), ["tool:1", "tool:2", "tool:3"]);
 	assert.deepEqual(
 		activeFlags(),
-		[false, false, true],
-		"a second dip reaches the same plan",
+		[false, false, false],
+		"a second dip reaches the same quiet settled state",
 	);
 	// A STRUCTURAL END STILL SETTLES: the turn's answer lands.
 	const delivered = [
@@ -1990,14 +1992,22 @@ test("a turn that GROWS while the live flag is down stops condensing (operator f
 	);
 	assert.equal(bar(mounted).getAttribute("data-segment-active"), null);
 	await mounted.render(
-		[...records, prose("grow-p2"), toolRecord("grow-t2")],
+		[
+			...records,
+			prose("grow-p2"),
+			toolRecord("grow-t2", {
+				phase: "running",
+				durationS: null,
+				endedAt: null,
+			}),
+		],
 		over,
 	);
 	assert.ok(bar(mounted) !== null, "growing turn stays condensed in bars");
 	assert.equal(
 		barsOf(mounted).at(-1)?.getAttribute("data-segment-active"),
 		"true",
-		"a run that gained a row latches watchedRun and marks its tail bar active",
+		"a run that gained a running tool latches watchedRun and marks its tail bar active",
 	);
 	assert.equal(watchedRunOf("synthetic-grow"), "grow-user");
 
@@ -2165,16 +2175,17 @@ test("a reconnect gap cannot settle an active bar the pane was watching (operato
 	);
 	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(activeFlags(), [false, true]);
-	// THE GAP: frontend goes away, so the pane reads not-live.
+	// THE GAP: frontend goes away, so the pane reads not-live. Bars stay mounted
+	// in place, while shimmer dims honestly when waiting drops and no tool is running.
 	await mounted.render(rows, { frontend: null, waiting: false });
 	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(
 		activeFlags(),
-		[false, true],
-		"the watched active bar stays active through the reconnect gap",
+		[false, false],
+		"bars stay in place without shimmer when waiting drops and tools are done",
 	);
-	// The snapshot returns: same plan, nothing flickers.
-	await mounted.render(rows, { frontend, waiting: false });
+	// The snapshot returns live: shimmer resumes cleanly without moving bars.
+	await mounted.render(rows, { frontend, waiting: true });
 	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(activeFlags(), [false, true]);
 });
@@ -3080,22 +3091,24 @@ test("the settle latch: a dip in a watched episode's cycle moves nothing, and th
 	const region = () =>
 		mounted.container.querySelector("[data-condense-announcement]")
 			?.textContent ?? "";
-	// THE DIP: same two bars, same DOM nodes, active tail stays active, silence.
+	// THE DIP: same two bars, same DOM nodes, silence (no early announce),
+	// while shimmer dims honestly when waiting drops with no running tool.
 	await mounted.render(running, { frontend, waiting: false });
 	assert.equal(barsOf(mounted).length, 2, "the dip adds no bar");
 	assert.ok(barsOf(mounted)[0] === first, "standing bar is the same element");
 	assert.ok(barsOf(mounted)[1] === second, "tail bar is the same element");
 	assert.equal(
 		second.getAttribute("data-segment-active"),
-		"true",
-		"tail bar stays active through the dip",
+		null,
+		"shimmer dims cleanly when waiting drops and tools are done",
 	);
 	assert.equal(region(), "", "nothing is announced while the cycle runs");
-	// THE RE-ENTRY reaches the same plan again.
+	// THE RE-ENTRY reaches the same plan again and resumes shimmer cleanly.
 	await mounted.render(running, { frontend, waiting: true });
 	assert.equal(barsOf(mounted).length, 2);
 	assert.ok(barsOf(mounted)[0] === first);
 	assert.ok(barsOf(mounted)[1] === second);
+	assert.equal(second.getAttribute("data-segment-active"), "true");
 	// THE SETTLE: the tail bar dims in place and announces once.
 	const settled = [
 		...running,
@@ -3162,7 +3175,7 @@ test("the settle latch: a dip cannot speak a watched episode's sentence early - 
 		"true",
 		"while live it reads active",
 	);
-	// THE DIP: silent, same bar, same element, still active.
+	// THE DIP: silent, same bar, same element; shimmer dims without speaking early.
 	await mounted.render(rows, { frontend, waiting: false });
 	assert.equal(
 		region(),
@@ -3173,11 +3186,12 @@ test("the settle latch: a dip cannot speak a watched episode's sentence early - 
 	assert.ok(bar(mounted) === first, "the bar is the same element");
 	assert.equal(
 		bar(mounted).getAttribute("data-segment-active"),
-		"true",
-		"and it still reads active: the cycle still runs",
+		null,
+		"shimmer dims while waiting is false and no tool is running",
 	);
-	// THE RE-ENTRY: silent again.
+	// THE RE-ENTRY: silent again, shimmer resumes.
 	await mounted.render(rows, { frontend, waiting: true });
+	assert.equal(bar(mounted).getAttribute("data-segment-active"), "true");
 	assert.equal(region(), "", "nor the re-entry");
 	// THE CLOSE LANDS: the one sentence, here.
 	const settled = [
@@ -5226,13 +5240,24 @@ test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when new
 		null,
 		"initial idle mount arrives settled",
 	);
-	// Now a new tool row appends to the tail of the newest answerless run while
-	// `waiting` is still false: synchronous latching must immediately mark the
-	// bar active on the SAME commit without remounting it.
-	await mounted.render([...base, perfToolRec("t4", { ts: PERF_TS + 400 })], {
-		sessionId: "a4-session",
-		waiting: false,
-	});
+	// Now a new running tool row appends to the tail of the newest answerless run
+	// while `waiting` is still false: synchronous latching marks the bar active
+	// on the SAME commit without remounting it.
+	await mounted.render(
+		[
+			...base,
+			perfToolRec("t4", {
+				ts: PERF_TS + 400,
+				phase: "running",
+				durationS: null,
+				endedAt: null,
+			}),
+		],
+		{
+			sessionId: "a4-session",
+			waiting: false,
+		},
+	);
 	const barAfter = mounted.container.querySelector("[data-turn-summary]");
 	assert.equal(
 		barAfter === barBefore,
@@ -5242,7 +5267,7 @@ test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when new
 	assert.equal(
 		barAfter?.getAttribute("data-segment-active"),
 		"true",
-		"tail growth on an answerless newest run latches watchedRun synchronously and marks bar active",
+		"tail growth with a running tool latches watchedRun synchronously and marks bar active",
 	);
 	assert.equal(
 		watchedRunOf("a4-session"),
@@ -5722,11 +5747,15 @@ test("R1-3 / U3: structural swap with !domWindow.enabled reads live grown slot h
 		return origQsa(selector);
 	};
 
-	// Trigger structural representation swap (`inline` -> `turn`) by appending a tool.
-	await mounted.render([...initial, perfToolRec("g3", { ts: PERF_TS + 300 })], {
-		sessionId: "r13-grown-slot",
-		waiting: true,
-	});
+	// Trigger structural representation swap (`inline` -> `turn`) by appending a
+	// second receipt so the lone opening receipt joins a condensed receipt group.
+	await mounted.render(
+		[...initial, peerRecord("p-g2", { ts: PERF_TS + 300 })],
+		{
+			sessionId: "r13-grown-slot",
+			waiting: true,
+		},
+	);
 
 	assert.equal(
 		entryKeyQueries,

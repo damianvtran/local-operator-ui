@@ -53,8 +53,6 @@ export type IntentShimmerProps = {
 	 * inside an open live segment; applies `THINKING_GAP_GRACE_MS` before swapping.
 	 */
 	thinkingGap?: boolean;
-	/** Optional accessible name override (e.g. head-cut minimum count prose). */
-	ariaLabel?: string;
 	className?: string;
 };
 
@@ -68,7 +66,6 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	text,
 	active,
 	thinkingGap = false,
-	ariaLabel,
 	className,
 }) => {
 	// Anchored once on mount to the monotonic clock so virtual remounts join the
@@ -76,18 +73,26 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	const [phaseDelay] = useState<string>(computePhaseDelay);
 	const [displayedText, setDisplayedText] = useState<string>(text);
 	const [running, setRunning] = useState<boolean>(active);
+	const [prevActive, setPrevActive] = useState<boolean>(active);
+	const prevActiveRef = useRef<boolean>(active);
 	const displayedAtRef = useRef<number>(
 		typeof performance !== "undefined" ? performance.now() : 0,
 	);
 
 	// Synchronize immediate render-time transitions without a 1-frame stale paint:
-	// - Entering active starts the sweep on the very first active frame.
+	// - Entering active (`false -> true`) starts the sweep and swaps immediately
+	//   to the active phrase (bypassing the 150ms inter-tool dwell so stale
+	//   settled text never shimmers on re-entry).
 	// - Settling (`!active`) bypasses dwell/grace immediately so settled text and
 	//   locale switches never flash a stale phrase.
+	const enteredActive = active && !prevActive;
+	if (prevActive !== active) {
+		setPrevActive(active);
+	}
 	if (active && !running) {
 		setRunning(true);
 	}
-	if (!active && displayedText !== text) {
+	if ((!active || enteredActive) && displayedText !== text) {
 		setDisplayedText(text);
 	}
 
@@ -106,8 +111,17 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	// inter-tool thinking gaps (400ms) so consecutive tool calls feel calm.
 	useEffect(() => {
 		const now = typeof performance !== "undefined" ? performance.now() : 0;
+		const wasActive = prevActiveRef.current;
+		prevActiveRef.current = active;
 		if (!active) {
 			displayedAtRef.current = now;
+			return;
+		}
+		if (!wasActive) {
+			displayedAtRef.current = now;
+			if (text !== displayedText) {
+				setDisplayedText(text);
+			}
 			return;
 		}
 		if (text === displayedText) return;
@@ -139,7 +153,6 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 		<span
 			className={cn("lo-intent-shimmer", className)}
 			data-active={active ? "true" : undefined}
-			aria-label={ariaLabel}
 			style={style}
 		>
 			<span

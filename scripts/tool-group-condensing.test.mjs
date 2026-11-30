@@ -122,8 +122,10 @@ const bundle = await build({
 			'export { buildRows } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { buildToolGroupHeader, dedupeIntents, normalizeIntent } from "./src/renderer/src/features/chat/components/trace/tool-group-header-model";',
 			'export { IntentShimmer, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
+			'export { setLocale } from "@shared/i18n";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export { __resetWatchedRuns } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 		].join("\n"),
@@ -169,6 +171,7 @@ const {
 	buildRows,
 	collapsePlan,
 	CanonicalTranscript,
+	TurnSummary,
 	buildToolGroupHeader,
 	dedupeIntents,
 	normalizeIntent,
@@ -176,6 +179,7 @@ const {
 	PROCESS_TITLE_MINIMUM_MS,
 	THINKING_GAP_GRACE_MS,
 	EXIT_FADE_MS,
+	setLocale,
 	__resetTurnCollapseOpen,
 	__resetWatchedRuns,
 } = await import(bundlePath.href);
@@ -1107,6 +1111,380 @@ test("6. Expanding a 10-tool bar renders 10 flat ToolRows inside the left rail w
 	);
 	const flatTools = summary.querySelectorAll('[data-record-kind="tool"]');
 	assert.equal(flatTools.length, 10, "all 10 ToolRows render flat directly");
-	const rail = summary.querySelector(".border-l.border-hairline");
-	assert.ok(rail, "expanded flat rows render inside quiet hairline left rail");
+	const rail = summary.querySelector(".border-s.border-hairline");
+	assert.ok(
+		rail,
+		"expanded flat rows render inside quiet logical hairline rail",
+	);
+});
+
+/* ---------------- Wave 1 remediation regression coverage ---------------- */
+
+test("7. R1-B1: active shimmer stops on answerless turn end, status=unavailable, and parked gate", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const runningRecords = [
+		makeUser("u-b1", "Check deploy", TS),
+		makeTool("t-b1", {
+			toolName: "bash",
+			phase: "running",
+			intent: "Checking cluster health",
+			args: { command: "kubectl get pods" },
+			durationS: null,
+			endedAt: null,
+			ts: TS + 100,
+		}),
+	];
+	const doneRecords = [
+		makeUser("u-b1", "Check deploy", TS),
+		makeTool("t-b1", {
+			toolName: "bash",
+			phase: "done",
+			intent: "Checking cluster health",
+			args: { command: "kubectl get pods" },
+			durationS: 3,
+			endedAt: TS + 3_100,
+			ts: TS + 100,
+		}),
+	];
+	const renderWith = (records, over = {}) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-b1", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+				...over,
+			}),
+		);
+
+	// (a) Active turn -> answerless turn end (`waiting: false`, tool settled):
+	// watchedRun stays latched, yet shimmer MUST stop and settle cleanly.
+	const { container, render } = await mountComponent(
+		t,
+		renderWith(runningRecords, { waiting: true }),
+	);
+	const barEl = container.querySelector("[data-turn-summary]");
+	assert.equal(barEl !== null, true);
+	assert.equal(barEl.getAttribute("data-segment-active"), "true");
+
+	await render(renderWith(doneRecords, { waiting: false }));
+	assert.equal(
+		container.querySelector("[data-turn-summary]") === barEl,
+		true,
+		"answerless end keeps exact TurnSummary node",
+	);
+	assert.equal(
+		barEl.getAttribute("data-segment-active"),
+		null,
+		"answerless agent_end stops shimmer cleanly instead of pulsing forever",
+	);
+	assert.equal(
+		barEl.textContent?.trim(),
+		"Checking cluster health",
+		"settled text renders intent instead of Thinking",
+	);
+
+	// (b) Transport becomes unavailable while a tool record is still running:
+	await render(
+		renderWith(runningRecords, {
+			waiting: true,
+			status: "unavailable",
+			failure: { kind: "network", message: "Stream disconnected" },
+		}),
+	);
+	const barUnavailable = container.querySelector("[data-turn-summary]");
+	assert.equal(barUnavailable !== null, true);
+	assert.equal(
+		barUnavailable.getAttribute("data-segment-active"),
+		null,
+		"status=unavailable stops shimmer even if a tool record is still running",
+	);
+
+	// (c) Turn parks on an ask/approval gate: shimmer MUST stay off above the dock,
+	// then resume cleanly if the gate clears while the tool is still running.
+	const gate = {
+		request_id: "gate-b1",
+		kind: "approval",
+		title: "Approve rollout?",
+		detail: "kubectl apply",
+		options: [{ label: "Approve" }, { label: "Deny" }],
+		secret: false,
+		question_index: 0,
+		question_total: 1,
+	};
+	await render(renderWith(runningRecords, { waiting: false, gate }));
+	const barParked = container.querySelector("[data-turn-summary]");
+	assert.equal(barParked !== null, true);
+	assert.equal(
+		barParked.getAttribute("data-segment-active"),
+		null,
+		"parked gate suppresses active shimmer above the approval dock",
+	);
+	assert.equal(
+		barParked.textContent?.includes("Thinking"),
+		false,
+		"parked bar never pulses Thinking above the dock",
+	);
+	await render(renderWith(runningRecords, { waiting: true, gate: null }));
+	assert.equal(
+		barParked.getAttribute("data-segment-active"),
+		"true",
+		"clearing the gate while running resumes shimmer on the same bar",
+	);
+});
+
+test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DOM identity, focus, and 200ms exit cross-fade", async (t) => {
+	const makeSummary = (active, stampTs) =>
+		h(TurnSummary, {
+			recordIds: ["u1", "t1", "a1"],
+			segmentIds: ["t1"],
+			anchorRecordId: "t1",
+			durationS: active ? null : 12,
+			actionCount: 1,
+			active,
+			intents: ["Auditing deployment config"],
+			activeTool: active
+				? {
+						toolName: "read",
+						intent: "Auditing deployment config",
+						phase: "running",
+						summary: "deploy.yaml",
+						op: "",
+					}
+				: null,
+			stampTs,
+			open: false,
+			onOpenChange: () => {},
+		});
+
+	const { container, render } = await mountComponent(
+		t,
+		makeSummary(true, null),
+	);
+	const buttonBefore = container.querySelector("button[aria-expanded]");
+	const shimmerBefore = container.querySelector(".lo-intent-shimmer");
+	assert.equal(buttonBefore !== null, true);
+	assert.equal(shimmerBefore !== null, true);
+	assert.equal(
+		buttonBefore.className.includes("min-w-0"),
+		true,
+		"inline Disclosure button carries min-w-0 for truncation beside TurnTimestamp",
+	);
+	buttonBefore.focus();
+	assert.equal(
+		document.activeElement === buttonBefore,
+		true,
+		"keyboard focus sits on the disclosure button before settle",
+	);
+
+	// Transition active -> settled AND introduce trailing TurnTimestamp in the same commit.
+	await render(makeSummary(false, TS + 12_000));
+	const buttonAfter = container.querySelector("button[aria-expanded]");
+	const shimmerAfter = container.querySelector(".lo-intent-shimmer");
+	assert.equal(
+		buttonAfter === buttonBefore,
+		true,
+		"introducing TurnTimestamp never unmounts/remounts the disclosure button",
+	);
+	assert.equal(
+		shimmerAfter === shimmerBefore,
+		true,
+		"introducing TurnTimestamp never unmounts/remounts IntentShimmer",
+	);
+	assert.equal(
+		document.activeElement === buttonBefore,
+		true,
+		"keyboard focus stays on the disclosure button across settle",
+	);
+
+	// 40ms after settle, the 200ms exit cross-fade is still running (`data-run="true"`).
+	await waitMs(40);
+	const waveMidExit = container.querySelector(".lo-intent-shimmer-wave");
+	assert.equal(
+		waveMidExit?.getAttribute("data-run"),
+		"true",
+		"200ms exit cross-fade survives TurnTimestamp mount",
+	);
+
+	// After 220ms total, exit cross-fade finishes and stops the animation cleanly.
+	await waitMs(220);
+	assert.equal(
+		waveMidExit?.getAttribute("data-run"),
+		null,
+		"exit cross-fade stops cleanly after EXIT_FADE_MS",
+	);
+});
+
+test("9. R1-M1: live en -> fr locale switch repaints condensed bar header in mounted CanonicalTranscript", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	// Two bash tools with no intents and no durationS -> uses `proseSummary`
+	// cached inside `collapsePlan` ("Ran 2 commands"), which must repaint on
+	// a pure locale switch without any row changes.
+	const records = [
+		makeUser("u-loc", "Run checks", TS),
+		makeTool("t-loc-1", {
+			toolName: "bash",
+			intent: null,
+			args: { command: "pnpm lint" },
+			durationS: null,
+			endedAt: null,
+			ts: TS + 100,
+		}),
+		makeTool("t-loc-2", {
+			toolName: "bash",
+			intent: null,
+			args: { command: "pnpm test" },
+			durationS: null,
+			endedAt: null,
+			ts: TS + 200,
+		}),
+		makeAssistant("a-loc", "Done.", { ts: TS + 500 }),
+	];
+
+	t.after(() => {
+		setLocale("en");
+	});
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-locale", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const barEl = container.querySelector("[data-turn-summary]");
+	assert.equal(barEl !== null, true);
+	assert.match(barEl.textContent ?? "", /Ran 2 commands/);
+
+	await act(async () => {
+		setLocale("fr");
+	});
+	assert.match(
+		barEl.textContent ?? "",
+		/2 commandes exécutées/,
+		"pure locale switch repaints collapsePlan-derived bar header live",
+	);
+	assert.doesNotMatch(
+		barEl.textContent ?? "",
+		/Ran 2 commands/,
+		"old English summary is replaced immediately on live locale switch",
+	);
+});
+
+test("10. R1-m2 & R1-m3: bare running tool renders 'Running bash' and active false->true bypasses 150ms dwell", async (t) => {
+	// R1-m2: running tool with empty summary & no intent never shows bare "Running"
+	const header = buildToolGroupHeader({
+		active: true,
+		intents: [],
+		activeTool: {
+			toolName: "bash",
+			intent: null,
+			phase: "running",
+			summary: "",
+			op: "",
+		},
+		actionCount: 1,
+	});
+	assert.equal(header.text, "Running bash");
+
+	// R1-m3: re-activating IntentShimmer (`active: false -> true`) swaps text
+	// immediately on the first active frame instead of dwelling on stale settled copy.
+	const { container, render } = await mountComponent(
+		t,
+		h(IntentShimmer, { text: "Worked for 12s", active: false }),
+	);
+	assert.equal(container.textContent, "Worked for 12s");
+	await render(h(IntentShimmer, { text: "Running tests", active: true }));
+	assert.equal(
+		container.textContent,
+		"Running tests",
+		"re-activating shimmer bypasses 150ms dwell immediately",
+	);
+});
+
+test("11. R1-m1 & R1-m4: partial a11y label sits on native button preserving group family and tooltip has no duplicate phrasing", async (t) => {
+	// R1-m4: partial action tooltip states minimum count once, never "2+ steps · At least 2 actions..."
+	const partialHeader = buildToolGroupHeader({
+		active: false,
+		intents: [],
+		actionCount: 2,
+		partial: true,
+		durationS: null,
+	});
+	assert.equal(
+		partialHeader.tooltip,
+		"At least 2 actions — earlier rows of this turn are not loaded",
+	);
+
+	// R1-m1: partial quiet receipt group places aria-label on native <button>
+	// (never on a bare <span>) and preserves the group family label.
+	const { container } = await mountComponent(
+		t,
+		h(TurnSummary, {
+			recordIds: ["p1", "p2"],
+			segmentIds: ["p1", "p2"],
+			anchorRecordId: "p1",
+			durationS: null,
+			actionCount: 0,
+			partial: true,
+			active: false,
+			label: "Peer messages",
+			group: { count: 2, spanS: null },
+			stampTs: null,
+			open: false,
+			onOpenChange: () => {},
+		}),
+	);
+	const shimmer = container.querySelector(".lo-intent-shimmer");
+	assert.equal(
+		shimmer?.getAttribute("aria-label"),
+		null,
+		"bare IntentShimmer span never carries aria-label",
+	);
+	const button = container.querySelector("button[aria-expanded]");
+	assert.equal(
+		button?.getAttribute("aria-label"),
+		"Peer messages At least 2 messages — earlier rows are not loaded",
+		"native button carries partial aria-label preserving group family",
+	);
 });

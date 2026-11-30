@@ -367,18 +367,37 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 
 	const tooltip =
 		header.tooltip ?? (title && title !== header.text ? title : null);
-	const partialAriaLabel =
-		partial && !isActive && header.kind !== "intent"
-			? group != null
-				? t("ui.chat.canonical.turn_summary.messages_at_least", {
-						count: episode?.receipts ?? group.count,
-					})
-				: actionCount > 0
-					? t("ui.chat.canonical.turn_summary.actions_at_least", {
-							count: actionCount,
-						})
-					: undefined
-			: undefined;
+	// Partial non-intent bars announce their honest minimum on the native
+	// `<button>` (`triggerLabel`) rather than on a bare `<span>` (`role=generic`),
+	// preserving the group family label on quiet receipt groups and any trailing
+	// media / completed announcement.
+	const partialTriggerLabel = (() => {
+		if (!partial || isActive || header.kind === "intent") return undefined;
+		const parts: string[] = [];
+		if (group != null) {
+			parts.push(label ?? t("ui.chat.canonical.segment.group.mixed"));
+			parts.push(
+				t("ui.chat.canonical.turn_summary.messages_at_least", {
+					count: episode?.receipts ?? group.count,
+				}),
+			);
+		} else if (actionCount > 0) {
+			parts.push(
+				t("ui.chat.canonical.turn_summary.actions_at_least", {
+					count: actionCount,
+				}),
+			);
+		} else {
+			return undefined;
+		}
+		if (header.mediaClause !== null && header.text !== header.mediaClause) {
+			parts.push(header.mediaClause);
+		}
+		if (completed) {
+			parts.push(t("ui.chat.canonical.turn_summary.completed"));
+		}
+		return parts.join(" ");
+	})();
 
 	return (
 		<div
@@ -400,6 +419,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				open={open}
 				onOpenChange={onOpenChange}
 				chevron="inline"
+				triggerLabel={partialTriggerLabel}
 				rowClassName={ROW_HEIGHT}
 				triggerClassName={cn(
 					"group/toolgroup -ms-1.5 rounded-sm px-1.5",
@@ -410,7 +430,9 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				)}
 				trailing={
 					stampTs !== null && !isActive ? (
-						<span className={cn("ms-auto shrink-0")}>
+						<span
+							className={cn("ms-auto flex shrink-0 items-center leading-none")}
+						>
 							<TurnTimestamp timestamp={stampTs} scope="answer" />
 						</span>
 					) : undefined
@@ -426,7 +448,6 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							text={header.text}
 							active={isActive}
 							thinkingGap={header.kind === "thinking-gap"}
-							ariaLabel={partialAriaLabel}
 						/>
 						{!isActive &&
 							header.mediaClause !== null &&
@@ -454,14 +475,14 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				}
 			>
 				{/*
-				 * Single flex column wrapped in a quiet left rail (`border-l
+				 * Single flex column wrapped in a quiet logical start rail (`border-s
 				 * border-hairline`) so expanded flat tool rows stay visually grouped
-				 * under their intent header at the ledger's dense pitch.
+				 * under their intent header at the ledger's dense pitch in LTR and RTL.
 				 */}
 				<div
 					ref={bodyRef}
 					className={cn(
-						"mt-1 ml-1 flex flex-col border-l border-hairline pl-3",
+						"mt-1 ms-1 flex flex-col border-s border-hairline ps-3",
 					)}
 				>
 					{children}
@@ -477,7 +498,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 								isRetrying || isLoadingMore ? "" : undefined
 							}
 							className={cn(
-								"mt-1 flex min-w-0 flex-wrap items-center gap-2 px-1 py-1",
+								"mt-1 flex min-w-0 flex-wrap items-center gap-2 py-1",
 							)}
 						>
 							{isError && (
@@ -512,6 +533,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 								aria-busy={isRetrying || isLoadingMore ? true : undefined}
 								className={cn(
 									"min-w-0 shrink-0",
+									!isError && "-ms-2",
 									(isRetrying || isLoadingMore) && "text-ink-muted",
 								)}
 								onFocus={() => {

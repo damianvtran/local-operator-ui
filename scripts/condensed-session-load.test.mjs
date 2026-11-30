@@ -2924,7 +2924,11 @@ test("D1-1/D1-2/D1-3/U1-2/U1-4/B1: TurnSummary spanExpansion uses shared Button/
 	assert.equal(outputNode.textContent, "Couldn't load these steps");
 	const errorWrap = container.querySelector("[data-condensed-span-error]");
 	assert.ok(errorWrap);
-	assert.match(errorWrap.className, PX_1_RE);
+	assert.doesNotMatch(
+		errorWrap.className,
+		PX_1_RE,
+		"no extra px-1 so action controls align with hydrated tool rows inside the rail (D4)",
+	);
 	assert.match(errorWrap.className, FLEX_WRAP_RE);
 	assert.ok(errorWrap.querySelector(".text-danger"));
 	assert.ok(errorWrap.querySelector("svg"));

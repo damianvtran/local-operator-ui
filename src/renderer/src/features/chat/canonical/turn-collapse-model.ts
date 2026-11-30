@@ -1573,6 +1573,20 @@ export function collapsePlan(
 		 * the loaded edge (`!headLoaded`), never for a span inside the page.
 		 */
 		olderRowsExist?: boolean;
+		/**
+		 * Whether the pane is actively executing a live turn right now — distinct
+		 * from `live` (which stays true while parked on a reader gate) and from
+		 * `watchedRunId` (which latches across transient streaming dips). When
+		 * omitted, defaults to `live`.
+		 */
+		activeTurn?: boolean;
+		/**
+		 * Whether active shimmer presentation is suppressed because the pane is
+		 * parked on a reader gate (`gate !== null`) or the transport is terminally
+		 * unavailable (`paneUnavailable`). Suppresses even in-flight tool shimmer
+		 * so a parked dock or failure notice never sits below a pulsing bar.
+		 */
+		activeBlocked?: boolean;
 	},
 ): CollapsePlan {
 	dbgCollapsePlanCalls.count += 1;
@@ -1589,6 +1603,8 @@ export function collapsePlan(
 	const focusHold = options.focusHold ?? null;
 	const openRuns = options.openRuns ?? NO_OPEN_RUNS;
 	const watchedRunId = options.watchedRunId ?? null;
+	const activeTurnOption = options.activeTurn ?? options.live;
+	const activeBlocked = options.activeBlocked === true;
 	return {
 		runs: runs.map((run, index) =>
 			planRun(
@@ -1612,6 +1628,8 @@ export function collapsePlan(
 				index === runs.length - 1 &&
 					watchedRunId !== null &&
 					runHoldsRowId(rows, run, watchedRunId),
+				index === runs.length - 1 && activeTurnOption,
+				activeBlocked,
 			),
 		),
 	};
@@ -1894,6 +1912,8 @@ export function collapsePlanOptionsKey(options: {
 	 * `hasMore` clears, and the bar would stay as the previous pass left it.
 	 */
 	olderRowsExist?: boolean;
+	activeTurn?: boolean;
+	activeBlocked?: boolean;
 }): string {
 	const parts: string[] = [
 		options.live ? "live" : "settled",
@@ -1902,6 +1922,12 @@ export function collapsePlanOptionsKey(options: {
 		options.focusHold ?? "",
 		options.hideCrossSession ? "hide" : "show",
 	];
+	if (options.activeTurn !== undefined) {
+		parts.push(options.activeTurn ? "act:1" : "act:0");
+	}
+	if (options.activeBlocked) {
+		parts.push("act:blocked");
+	}
 	if (options.watchedRunId) parts.push(`watch:${options.watchedRunId}`);
 	if (options.openRuns) {
 		for (const key of [...options.openRuns].sort()) parts.push(`open:${key}`);
@@ -1967,6 +1993,8 @@ export function collapsePlanInputKey(
 		 * edit drops without a warning.
 		 */
 		watchedRunId?: string | null;
+		activeTurn?: boolean;
+		activeBlocked?: boolean;
 	},
 ): string {
 	return `${rowsKey}\u0001${collapsePlanOptionsKey(options)}`;
@@ -3275,6 +3303,8 @@ function planRun(
 	 * liveness dip or re-entry cannot move its hide set.
 	 */
 	watched = false,
+	activeTurn = live,
+	activeBlocked = false,
 ): RunCollapsePlan {
 	const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
 	const records = runRows.map((row) => row.record);
@@ -3364,6 +3394,39 @@ function planRun(
 				fact?.openingUserId != null &&
 				rows[run.openingIndex]?.record.id === fact.openingUserId;
 	const internalContext = internalEpisodePins(records);
+	// Lone opening receipt safety rule (R1-B2): when a run opens directly on an
+	// internal-origin receipt (no user row, no older rows above the window, no
+	// settled closing answer, and strictly < 2 receipts before the first
+	// boundary), pin that opening receipt inline so a failed job verdict or
+	// opening peer request stays visible while any following tools condense
+	// cleanly beneath it.
+	let openingReceiptPin: TranscriptRecord | null = null;
+	if (
+		!run.opensWithUserRow &&
+		!olderRowsExist &&
+		run.closingAnswerId === null &&
+		run.quietCloseId === null &&
+		records.length > 0 &&
+		isInternalEpisodeOrigin(records[0])
+	) {
+		let openingReceipts = 0;
+		for (let i = 0; i < records.length; i += 1) {
+			const rec = records[i];
+			if (
+				staysVisibleWhileCollapsed(rec) ||
+				internalEpisodeBoundary(rec) ||
+				rec.kind === "user" ||
+				rec.kind === "collapsed_segment" ||
+				(rec.kind === "assistant" && rec.streaming !== true)
+			) {
+				break;
+			}
+			if (isInternalEpisodeOrigin(rec)) openingReceipts += 1;
+		}
+		if (openingReceipts < 2) {
+			openingReceiptPin = records[0];
+		}
+	}
 	const partition = partitionRun(records, {
 		from,
 		paints: paintsSomething,
@@ -3374,12 +3437,17 @@ function planRun(
 		 * still folds its pictures under its own bar with the strip, which is the
 		 * base behaviour six ruled design/UX tests pin. Pinning them globally
 		 * stopped those runs collapsing at all. The one exception is a detached
-		 * music job (`ownsDetachedMusicJob`): it has no strip to fall back on.
+		 * music job (`ownsDetachedMusicJob`) and an in-flight music generation
+		 * call before its `job_id` arrives: neither has a strip to fall back on.
 		 */
 		pinned: (record) =>
 			staysVisibleWhileCollapsed(record) ||
 			internalContext.pins.has(record) ||
-			ownsDetachedMusicJob(record),
+			openingReceiptPin === record ||
+			ownsDetachedMusicJob(record) ||
+			(record.kind === "tool" &&
+				isMusicGenTool(record.toolName) &&
+				record.phase !== "done"),
 		mode,
 	});
 	// Reuse authoritative RESPONSE closes for old-core rows without a V4 stop
@@ -3455,7 +3523,8 @@ function planRun(
 	 * still enforced per segment via `headLoaded` / `partial: !headLoaded`.
 	 */
 	const collapsible = partition.segments.length > 0;
-	const anchored = live || watched || runStatesItsOwnLiveness(records);
+	const anchored =
+		live || activeTurn || watched || runStatesItsOwnLiveness(records);
 	const settledAt = anchored ? settledCloseOf(records, partition.cycles) : -1;
 	const liveFrom = anchored ? settledAt + 1 : -1;
 
@@ -3631,10 +3700,16 @@ function planRun(
 						isInFlightToolPhase(row.record.phase) &&
 						!isQuietTurnCall(row.record),
 				);
-				const inOpenLiveCycle =
-					anchored && span.to >= liveFrom && run.endIndex === rows.length - 1;
 				const activeHere =
-					(inOpenLiveCycle && hasInFlightTool) || internal?.live === true;
+					!activeBlocked &&
+					((anchored &&
+						span.to >= liveFrom &&
+						run.endIndex === rows.length - 1 &&
+						hasInFlightTool) ||
+						(activeTurn &&
+							span.to >= liveFrom &&
+							span.to === runRows.length - 1 &&
+							run.endIndex === rows.length - 1));
 				const segmentIds = Array.from(
 					new Set([
 						...segRows.map((row) => row.record.id),
@@ -3828,7 +3903,8 @@ function planRun(
 				group === null &&
 				facts.actions === 0 &&
 				facts.durationS === null &&
-				facts.intents.length === 0;
+				facts.intents.length === 0 &&
+				facts.receiptSender === null;
 			const collapsedHere = foldEligible && !hasNothingToShow;
 			const focusHeldHere =
 				collapsedHere &&
@@ -3841,13 +3917,19 @@ function planRun(
 					isInFlightToolPhase(row.record.phase) &&
 					!isQuietTurnCall(row.record),
 			);
-			const inOpenLiveCycle =
-				anchored && span.to >= liveFrom && run.endIndex === rows.length - 1;
-			const isLiveTailSpan = inOpenLiveCycle && span.to === runRows.length - 1;
+			const isActiveTailSpan =
+				activeTurn &&
+				span.to >= liveFrom &&
+				span.to === runRows.length - 1 &&
+				run.endIndex === rows.length - 1;
 			const activeHere =
-				(inOpenLiveCycle && hasInFlightTool) ||
-				(isLiveTailSpan &&
-					(hasToolRow || receiptCount > 0 || internal !== null));
+				!activeBlocked &&
+				((anchored &&
+					span.to >= liveFrom &&
+					run.endIndex === rows.length - 1 &&
+					hasInFlightTool) ||
+					(isActiveTailSpan &&
+						(hasToolRow || receiptCount > 0 || internal !== null)));
 			return {
 				key,
 				rows: segRows,

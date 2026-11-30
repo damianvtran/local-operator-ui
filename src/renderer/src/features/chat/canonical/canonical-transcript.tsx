@@ -544,6 +544,22 @@ function condenseSentence(segment: SegmentPlan): string {
 			parts: formatList(parts),
 		});
 	}
+	if (
+		segment.facts.intents.length === 0 &&
+		segment.facts.partial &&
+		segment.facts.actions > 0
+	) {
+		const minimum = t("ui.chat.canonical.turn_summary.actions_at_least", {
+			count: segment.facts.actions,
+		});
+		if (segment.label) {
+			return t("ui.chat.canonical.condense.sentence", {
+				lead: segment.label,
+				parts: minimum,
+			});
+		}
+		return t("ui.chat.canonical.condense.sentence_bare", { lead: minimum });
+	}
 	const header = buildToolGroupHeader({
 		active: false,
 		intents: segment.facts.intents,
@@ -4555,12 +4571,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	onReconnect,
 	onStartNewChat,
 }) => {
-	// The pane's own subscription: the notices and status lines below are
-	// translated and the pane must repaint when the locale changes. The value is
-	// also a `rowGroups` dependency: that memo caches `foldLive()` output, which
-	// carries `toolVerb()` text, so a pure locale switch would otherwise leave a
-	// collapsed fold's live clause in the old language until its rows changed.
-	useI18nLocale();
+	// The pane's own subscription: the notices, status lines, and condensed bar
+	// summaries below are translated and must repaint when the locale changes.
+	// The value is also a `collapse` dependency because `collapsePlan` caches
+	// translated segment summaries (`proseSummary`, `label`, `title`), so a pure
+	// locale switch would otherwise leave a bar header in the old language.
+	const locale = useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 	const attachmentsCapable = desktopFeatureEnabled(
 		capabilities.data,
@@ -6736,9 +6752,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * condense stays condensed when a wake / peer message / job result starts the
 	 * next cycle in the same run (operator report, 2026-10-01).
 	 */
+	// Active shimmer tracks actual live execution, decoupled from a parked gate,
+	// terminal transport unavailability, and stale settle-latch history.
+	const paneActiveTurn = !paneUnavailable && gate === null && working !== null;
+	const paneActiveBlocked = paneUnavailable || gate !== null;
 	const collapseInputs = useMemo(
 		() => ({
 			live: paneIsLive,
+			activeTurn: paneActiveTurn,
+			activeBlocked: paneActiveBlocked,
 			focusHold: focusedRecordId ?? selectedRecordId,
 			openRuns,
 			/*
@@ -6800,6 +6822,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			hidden,
 			openFrame,
 			openRuns,
+			paneActiveBlocked,
+			paneActiveTurn,
 			paneIsLive,
 			transcript.hasMore,
 			transcriptDisplayMode,
@@ -6839,6 +6863,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// it belongs to is split by this measure plus `lop:transcript:flush` and
 		// the render mark beside them.
 		performance.mark("lop:transcript:plan:start");
+		// Re-evaluate translated bar summaries (`proseSummary`, `label`, `title`)
+		// whenever the active locale switches live.
+		void locale;
 		const plan = collapsePlan(visible, collapseInputs);
 		const episodes = plan.runs.flatMap((run) => run.segments);
 		const priorQgTailKeys = internalEpisodeKeys.current.priorQgTailKeys;
@@ -7006,7 +7033,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			"lop:transcript:plan:end",
 		);
 		return plan;
-	}, [collapseKey, sessionId, transcript.viewEpoch]);
+	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
 	// Auto-hydrate visible unhydrated bars whose key is already remembered open
 	// in `openRuns` (e.g. restored from `turn-collapse-open.ts` after a paint
@@ -8096,7 +8123,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								? null
 								: {
 										receipts: entry.segment.internal.receipts,
-										active: entry.segment.internal.live,
+										active: entry.segment.active && entry.segment.internal.live,
 										phaseLine: null,
 									}
 						}
