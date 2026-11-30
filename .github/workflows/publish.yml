@@ -332,9 +332,37 @@ jobs:
           security import "$CERTIFICATE" -k "$CSC_KEYCHAIN" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign:,notarize: -s -k "$KEYCHAIN_PASSWORD" "$CSC_KEYCHAIN"
 
+      - name: Restore cached bundled Python & uv (macOS)
+        id: bundled_runtime_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/python
+            resources/python_aarch64
+            resources/uv
+            resources/uv_aarch64
+          key: macos-bundled-runtime-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/prune-python-seed.mjs', 'scripts/bundled-runtime-layout.mjs') }}
+
+      - name: Restore cached electron-builder cache (macOS)
+        uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/electron-builder
+          key: macos-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: macos-electron-builder-v1-
+
       - name: Setup python distributable
+        env:
+          BUNDLED_RUNTIME_CACHE_HIT: ${{ steps.bundled_runtime_cache.outputs.cache-hit }}
         run: |
-          pnpm setup-python
+          if [ "${BUNDLED_RUNTIME_CACHE_HIT:-}" = "true" ] \
+            && [ -x resources/python/bin/python3 ] \
+            && [ -x resources/python_aarch64/bin/python3 ] \
+            && [ -x resources/uv/uv ] \
+            && [ -x resources/uv_aarch64/uv ]; then
+            echo "Reusing cached macOS Python seeds and uv binaries."
+          else
+            pnpm setup-python
+          fi
 
       # PASSKEYS ARE ON: the main executable is signed with the WebAuthn keychain
       # access group, under a Developer ID provisioning profile that authorizes it.
@@ -595,7 +623,11 @@ jobs:
         # that decides whether a release is promotable, and its consumer is the exit
         # status. `pnpm --silent` for the reason given on the notarization step — the
         # banner would otherwise stand in for the report a gate that never ran
-        # cannot produce.
+        # cannot produce. `LOCAL_OPERATOR_UI_VERIFY_JOBS=4` verifies the 6
+        # independent artifacts (2 apps, 2 DMGs, 2 ZIPs) concurrently across
+        # isolated child workers while preserving canonical output and all checks.
+        env:
+          LOCAL_OPERATOR_UI_VERIFY_JOBS: "4"
         run: bash scripts/require-report.sh "macOS artifact verification" pnpm --silent verify-macos-artifacts
 
       # `*.blockmap` is what makes an update a delta rather than a 350 MB
@@ -666,6 +698,22 @@ jobs:
           name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
           path: out/renderer
 
+      - name: Restore cached bundled uv (Windows)
+        id: bundled_uv_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/uv
+            resources/uv_aarch64
+          key: windows-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.ps1', 'scripts/bundled-runtime-layout.mjs') }}
+
+      - name: Restore cached electron-builder cache (Windows)
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\electron-builder\Cache
+          key: windows-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: windows-electron-builder-v1-
+
       # The uv release the Windows install script prefers, staged into
       # `resources/uv` / `resources/uv_aarch64` so `build.win.extraResources`
       # copies it into the app as `resources/uv/<arch>/uv.exe` - the path the app
@@ -675,7 +723,14 @@ jobs:
       # its own stager: the release there is a `.zip` whose layout differs from
       # the tar releases (scripts/setup-python-resource.ps1).
       - name: Stage the bundled uv (Windows)
-        run: pnpm setup-python:win
+        env:
+          BUNDLED_UV_CACHE_HIT: ${{ steps.bundled_uv_cache.outputs.cache-hit }}
+        run: |
+          if ($env:BUNDLED_UV_CACHE_HIT -eq "true" -and (Test-Path "resources/uv/uv.exe") -and (Test-Path "resources/uv_aarch64/uv.exe")) {
+            Write-Host "Reusing cached Windows bundled uv binaries."
+          } else {
+            pnpm setup-python:win
+          }
 
       # The same p12 the macOS job imports, which is now the Radient Inc.
       # organization's Developer ID Application identity. The Windows Authenticode
@@ -788,6 +843,22 @@ jobs:
           name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
           path: out/renderer
 
+      - name: Restore cached bundled uv (Linux)
+        id: bundled_uv_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/uv
+            resources/uv_aarch64
+          key: linux-bundled-uv-v1-${{ hashFiles('src/shared/bundled-runtime-layout.json', 'scripts/setup-python-resource.sh', 'scripts/bundled-runtime-layout.mjs') }}
+
+      - name: Restore cached electron-builder cache (Linux)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/electron-builder
+          key: linux-electron-builder-v1-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: linux-electron-builder-v1-
+
       # The uv release the Linux install script prefers, staged into
       # `resources/uv` / `resources/uv_aarch64` so `build.linux.extraResources`
       # copies it into the app as `resources/uv/<arch>/uv`. The Unix stager
@@ -795,7 +866,16 @@ jobs:
       # releases here, skipping the interpreter seeds Linux does not ship
       # (scripts/setup-python-resource.sh).
       - name: Stage the bundled uv (Linux)
-        run: pnpm setup-python
+        env:
+          BUNDLED_UV_CACHE_HIT: ${{ steps.bundled_uv_cache.outputs.cache-hit }}
+        run: |
+          if [ "${BUNDLED_UV_CACHE_HIT:-}" = "true" ] \
+            && [ -x resources/uv/uv ] \
+            && [ -x resources/uv_aarch64/uv ]; then
+            echo "Reusing cached Linux bundled uv binaries."
+          else
+            pnpm setup-python
+          fi
 
       # `zsyncmake` writes the `.zsync` the AppImage's embedded update
       # information points at (the finalize step below); `7z` unpacks the

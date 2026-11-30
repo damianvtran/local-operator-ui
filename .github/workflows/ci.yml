@@ -230,6 +230,15 @@ jobs:
             exit 0
           fi
 
+      - name: Restore TypeScript incremental build-info cache
+        if: steps.classify.outputs.types != 'false'
+        uses: actions/cache@v4
+        with:
+          path: .cache/typecheck
+          key: tsbuildinfo-v1-${{ hashFiles('tsconfig*.json', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-v1-${{ hashFiles('tsconfig*.json', 'pnpm-lock.yaml') }}-
+
       - name: Check TypeScript types and CodeMirror insertion previews
         id: check_types
         if: steps.classify.outputs.types != 'false'

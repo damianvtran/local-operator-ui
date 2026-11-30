@@ -6663,6 +6663,93 @@ test("the notarization step hands the notarizer an absolute path", async () => {
 	}
 });
 
+test("notarizeArtifacts notarizes multiple DMGs concurrently and rewrites latest-mac.yml atomically", async () => {
+	const root = tempDir("lo-notarize-parallel-");
+	const dist = join(root, "dist");
+	mkdirSync(dist, { recursive: true });
+	const armName = "local-operator-ui-0.18.0-arm64.dmg";
+	const x64Name = "local-operator-ui-0.18.0-x64.dmg";
+	writeFileSync(join(dist, armName), "arm64-dmg-bytes");
+	writeFileSync(join(dist, x64Name), "x64-dmg-bytes");
+	const ymlPath = join(dist, "latest-mac.yml");
+	const preStapleYml = [
+		"version: 0.18.0",
+		"files:",
+		`  - url: ${armName}`,
+		"    sha512: PRE_STAPLE_ARM",
+		"    size: 1",
+		`  - url: ${x64Name}`,
+		"    sha512: PRE_STAPLE_X64",
+		"    size: 1",
+		"",
+	].join("\n");
+	writeFileSync(ymlPath, preStapleYml, "utf8");
+
+	const platform = Object.getOwnPropertyDescriptor(process, "platform");
+	const savedEnv = {
+		NOTARIZE: process.env.NOTARIZE,
+		APPLE_API_KEY: process.env.APPLE_API_KEY,
+		APPLE_API_KEY_ID: process.env.APPLE_API_KEY_ID,
+		APPLE_API_ISSUER: process.env.APPLE_API_ISSUER,
+	};
+	try {
+		Object.defineProperty(process, "platform", {
+			value: "darwin",
+			configurable: true,
+		});
+		process.env.NOTARIZE = "true";
+		process.env.APPLE_API_KEY = "/nonexistent/AuthKey_TEST.p8";
+		process.env.APPLE_API_KEY_ID = "TESTKEY001";
+		process.env.APPLE_API_ISSUER = "00000000-0000-0000-0000-000000000000";
+
+		// Prove both DMGs are in-flight concurrently (maxInFlight === 2).
+		let inFlight = 0;
+		let maxInFlight = 0;
+		globalThis.__loNotarizeCalls = [];
+		globalThis.__loNotarizeBehavior = async () => {
+			inFlight++;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			await new Promise((r) => setTimeout(r, 40));
+			inFlight--;
+		};
+		const logs = [];
+		const res = await notarizeArtifacts({ dist, log: (m) => logs.push(m) });
+		assert.equal(maxInFlight, 2, "both DMGs must be submitted concurrently");
+		assert.equal(res.notarized.length, 2);
+		const afterYml = readFileSync(ymlPath, "utf8");
+		assert.equal(afterYml.includes("PRE_STAPLE_ARM"), false);
+		assert.equal(afterYml.includes("PRE_STAPLE_X64"), false);
+		assert.equal(
+			logs.filter((l) => l.startsWith("Disk image notarized and stapled: "))
+				.length,
+			2,
+		);
+
+		// If one DMG rejects, latest-mac.yml stays completely untouched.
+		writeFileSync(ymlPath, preStapleYml, "utf8");
+		globalThis.__loNotarizeBehavior = async (opts) => {
+			if (String(opts.appPath).endsWith(x64Name)) {
+				throw new Error("x64 rejected");
+			}
+		};
+		await assert.rejects(
+			notarizeArtifacts({ dist, log: () => {} }),
+			/x64 rejected/,
+		);
+		assert.equal(readFileSync(ymlPath, "utf8"), preStapleYml);
+	} finally {
+		if (platform) Object.defineProperty(process, "platform", platform);
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
+		delete globalThis.__loNotarizeCalls;
+		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
+		delete globalThis.__loNotarizeBehavior;
+	}
+});
+
 /**
  * A rejected notarization fails the step, and the CLI exits non-zero.
  *

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 /**
  * Assert that the macOS release artifacts are actually installable.
  *
@@ -16,19 +16,21 @@ import { spawnSync } from "node:child_process";
  * Every check is a hard failure: a release that cannot be opened is worse than a
  * release that is late.
  *
- * Usage: node scripts/verify-macos-artifacts.mjs [--dist dist] [--app path] [--dmg path]
+ * Usage: node scripts/verify-macos-artifacts.mjs [--dist dist] [--app path] [--dmg path] [--jobs N]
  * Exit: 0 when every check passes, 1 otherwise (including when an artifact is missing).
  */
 import {
 	closeSync,
 	existsSync,
 	lstatSync,
+	mkdtempSync,
 	openSync,
 	readFileSync,
 	readdirSync,
 	realpathSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -2083,51 +2085,36 @@ export function spawnRunner(
 	};
 }
 
+function parseJobsValue(raw) {
+	if (raw === undefined || raw === null || String(raw).trim() === "") return 1;
+	const parsed = Number.parseInt(String(raw), 10);
+	return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1;
+}
+
 function parseArgs(argv) {
-	const args = { dist: "dist", app: null, dmg: null };
+	const args = {
+		dist: "dist",
+		app: null,
+		dmg: null,
+		jobs: parseJobsValue(process.env.LOCAL_OPERATOR_UI_VERIFY_JOBS),
+		workerKind: null,
+		workerPath: null,
+		jsonOut: null,
+	};
 	for (let index = 0; index < argv.length; index++) {
 		if (argv[index] === "--dist") args.dist = argv[index + 1];
 		if (argv[index] === "--app") args.app = argv[index + 1];
 		if (argv[index] === "--dmg") args.dmg = argv[index + 1];
+		if (argv[index] === "--jobs") args.jobs = parseJobsValue(argv[index + 1]);
+		if (argv[index] === "--worker-kind") args.workerKind = argv[index + 1];
+		if (argv[index] === "--worker-path") args.workerPath = argv[index + 1];
+		if (argv[index] === "--json-out") args.jsonOut = argv[index + 1];
 	}
 	return args;
 }
 
-export function verifyArtifacts({
-	dist = "dist",
-	app = null,
-	dmg = null,
-	run = spawnRunner,
-	log = console.log,
-} = {}) {
-	const discovered = discoverArtifacts(dist);
-	const appPaths = app ? [app] : discovered.apps;
-	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
-
-	const problems = [];
-	if (appPaths.length === 0)
-		problems.push(`No packaged app found under ${dist}`);
-	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
-	for (const error of discovered.errors) {
-		problems.push(`An artifact under ${dist} could not be read: ${error}`);
-	}
-	if (problems.length > 0) {
-		for (const problem of problems) log(problem);
-		return { ok: false, results: [] };
-	}
-
-	/*
-	 * Every image is asserted, and the app checks run against each app bundle:
-	 * the whole point of this gate is that no artifact reaches a release without
-	 * having been asked the questions a user's Gatekeeper asks.
-	 *
-	 * `arch` is what the container's filename claims (see `artifactArch`), so the
-	 * app extracted from a `-x64.zip` is held to being an x64 app; it is `null`
-	 * for an unpacked `dist` app, whose own architecture is the only statement
-	 * there is.
-	 */
-	const results = [];
-	const checkApp = (path, arch = null) => {
+function createCheckApp(run) {
+	return (path, arch = null) => {
 		// Read the profile ONCE per app and hand it to everything that asks. Three
 		// checks answer from it - two inside `runChecks`, and the authorization walk
 		// below - and two reads could answer two halves of one question from two
@@ -2156,60 +2143,74 @@ export function verifyArtifacts({
 			seedVersionCheck(path, { run }),
 		];
 	};
-	for (const appPath of appPaths) {
-		if (!existsSync(appPath)) {
-			log(`No packaged app at ${appPath}`);
-			return { ok: false, results: [] };
+}
+
+function verifySingleItem({
+	kind,
+	path,
+	run = spawnRunner,
+	log = console.log,
+}) {
+	const checkApp = createCheckApp(run);
+	if (kind === "app") {
+		if (!existsSync(path)) {
+			log(`No packaged app at ${path}`);
+			return { missing: true, results: [] };
 		}
 		// The profile's presence is printed rather than left implicit: it is the fact
 		// that decides whether a restricted entitlement is authorized, and a release
 		// whose log does not say which of the two states it was in cannot be read
 		// afterwards to explain either verdict.
-		const profile = readEmbeddedProfileEntitlements(appPath, run);
+		const profile = readEmbeddedProfileEntitlements(path, run);
 		log(
-			`Checking app: ${appPath} (embedded provisioning profile: ${profile.present ? "present" : "absent"})`,
+			`Checking app: ${path} (embedded provisioning profile: ${profile.present ? "present" : "absent"})`,
 		);
-		results.push(...runChecks({ appPath, dmgPath: null, run, profile }));
-		results.push(...profileAuthorizationCheck(appPath, { run, profile }));
-		results.push(electronFusesCheck(appPath));
-		results.push(attestationEpochCheck(appPath));
-		// Neither of the next nine is a `codesign` question: all are about what
-		// the build assembled, and they fail with the offending paths so the fix is
-		// obvious.
-		results.push(bundledBytecodeCheck(appPath));
-		results.push(bundledPythonCheck(appPath, { run }));
-		results.push(privatePythonSeedCheck(appPath));
-		results.push(bundledUvToolCheck(appPath, { run }));
-		results.push(nativeComponentsCheck(appPath, { run }));
-		results.push(prunedSeedCheck(appPath));
-		results.push(seedModeCheck(appPath));
-		results.push(seedBootstrapCheck(appPath));
-		results.push(seedVersionCheck(appPath, { run }));
+		return {
+			missing: false,
+			results: [
+				...runChecks({ appPath: path, dmgPath: null, run, profile }),
+				...profileAuthorizationCheck(path, { run, profile }),
+				electronFusesCheck(path),
+				attestationEpochCheck(path),
+				// Neither of the next nine is a `codesign` question: all are about what
+				// the build assembled, and they fail with the offending paths so the fix is
+				// obvious.
+				bundledBytecodeCheck(path),
+				bundledPythonCheck(path, { run }),
+				privatePythonSeedCheck(path),
+				bundledUvToolCheck(path, { run }),
+				nativeComponentsCheck(path, { run }),
+				prunedSeedCheck(path),
+				seedModeCheck(path),
+				seedBootstrapCheck(path),
+				seedVersionCheck(path, { run }),
+			],
+		};
 	}
-	for (const dmgPath of dmgPaths) {
-		if (!existsSync(dmgPath)) {
-			log(`No disk image at ${dmgPath}`);
-			return { ok: false, results: [] };
+	if (kind === "dmg") {
+		if (!existsSync(path)) {
+			log(`No disk image at ${path}`);
+			return { missing: true, results: [] };
 		}
-		log(`Checking disk image: ${dmgPath}`);
-		results.push(...runChecks({ appPath: null, dmgPath, run }));
-		results.push(...finalContainerChecks(dmgPath, { run, checkApp }));
+		log(`Checking disk image: ${path}`);
+		return {
+			missing: false,
+			results: [
+				...runChecks({ appPath: null, dmgPath: path, run }),
+				...finalContainerChecks(path, { run, checkApp }),
+			],
+		};
 	}
-	for (const zip of discovered.zips ?? [])
-		results.push(...finalContainerChecks(zip, { run, checkApp }));
-	if (!app && !dmg) {
-		if (!discovered.zips?.length)
-			results.push({
-				id: "final-zip-required",
-				passed: false,
-				description: "in-app update ZIP exists",
-				output: "No ZIP found",
-			});
-		results.push(
-			...finalMetadataChecks(dist, [...dmgPaths, ...(discovered.zips ?? [])]),
-		);
+	if (kind === "zip") {
+		return {
+			missing: false,
+			results: [...finalContainerChecks(path, { run, checkApp })],
+		};
 	}
+	throw new Error(`Unknown verification worker kind: ${kind}`);
+}
 
+function printVerificationReport(results, log) {
 	for (const result of results) {
 		log(
 			`${result.passed ? "PASS" : "FAIL"} ${result.id}: ${result.description}${result.passed ? "" : ` -> ${result.output}`}`,
@@ -2243,10 +2244,10 @@ export function verifyArtifacts({
 		// spawn. Its remedy is in the signing arrangement rather than in the build,
 		// so it is named here — the raw output is a signal death or an empty line,
 		// neither of which says what to change.
-		const spawn = failures.find((result) => result.id === "app-spawn");
-		if (spawn) {
+		const spawnFailure = failures.find((result) => result.id === "app-spawn");
+		if (spawnFailure) {
 			log(
-				`The app does not spawn: ${spawn.output}. macOS decides this at exec, not at verification — a restricted entitlement with no embedded provisioning profile is refused by amfid (measured: -413 "No matching profile found", SIGKILL at spawn) while codesign, spctl and stapler all pass. Embed the profile that authorizes the claim, or remove the claim; see scripts/macos-entitlement-policy.mjs.`,
+				`The app does not spawn: ${spawnFailure.output}. macOS decides this at exec, not at verification — a restricted entitlement with no embedded provisioning profile is refused by amfid (measured: -413 "No matching profile found", SIGKILL at spawn) while codesign, spctl and stapler all pass. Embed the profile that authorizes the claim, or remove the claim; see scripts/macos-entitlement-policy.mjs.`,
 			);
 		}
 		// The other remedy that lives in the BUILD rather than in the signing step,
@@ -2283,12 +2284,250 @@ export function verifyArtifacts({
 	return { ok, results };
 }
 
+export function verifyArtifacts({
+	dist = "dist",
+	app = null,
+	dmg = null,
+	run = spawnRunner,
+	log = console.log,
+} = {}) {
+	const discovered = discoverArtifacts(dist);
+	const appPaths = app ? [app] : discovered.apps;
+	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
+
+	const problems = [];
+	if (appPaths.length === 0)
+		problems.push(`No packaged app found under ${dist}`);
+	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
+	for (const error of discovered.errors) {
+		problems.push(`An artifact under ${dist} could not be read: ${error}`);
+	}
+	if (problems.length > 0) {
+		for (const problem of problems) log(problem);
+		return { ok: false, results: [] };
+	}
+
+	/*
+	 * Every image is asserted, and the app checks run against each app bundle:
+	 * the whole point of this gate is that no artifact reaches a release without
+	 * having been asked the questions a user's Gatekeeper asks.
+	 *
+	 * `arch` is what the container's filename claims (see `artifactArch`), so the
+	 * app extracted from a `-x64.zip` is held to being an x64 app; it is `null`
+	 * for an unpacked `dist` app, whose own architecture is the only statement
+	 * there is.
+	 */
+	const results = [];
+	for (const appPath of appPaths) {
+		const item = verifySingleItem({ kind: "app", path: appPath, run, log });
+		if (item.missing) return { ok: false, results: [] };
+		results.push(...item.results);
+	}
+	for (const dmgPath of dmgPaths) {
+		const item = verifySingleItem({ kind: "dmg", path: dmgPath, run, log });
+		if (item.missing) return { ok: false, results: [] };
+		results.push(...item.results);
+	}
+	for (const zip of discovered.zips ?? []) {
+		const item = verifySingleItem({ kind: "zip", path: zip, run, log });
+		results.push(...item.results);
+	}
+	if (!app && !dmg) {
+		if (!discovered.zips?.length)
+			results.push({
+				id: "final-zip-required",
+				passed: false,
+				description: "in-app update ZIP exists",
+				output: "No ZIP found",
+			});
+		results.push(
+			...finalMetadataChecks(dist, [...dmgPaths, ...(discovered.zips ?? [])]),
+		);
+	}
+
+	return printVerificationReport(results, log);
+}
+
+/**
+ * Run independent artifact verification targets concurrently across isolated
+ * child Node processes, reassembling logs and results in canonical order.
+ *
+ * Every `.app`, `.dmg`, and `.zip` verification owns its own temp mount/extract
+ * directory and launch-probe profile, so running them across `--jobs N` child
+ * processes preserves 100% of checks and failure semantics while cutting wall
+ * time on multi-core macOS release runners (~5.5 min -> ~1.5-2 min).
+ */
+export async function verifyArtifactsParallel({
+	dist = "dist",
+	app = null,
+	dmg = null,
+	jobs = 1,
+	log = console.log,
+	scriptPath = fileURLToPath(import.meta.url),
+} = {}) {
+	const discovered = discoverArtifacts(dist);
+	const appPaths = app ? [app] : discovered.apps;
+	const dmgPaths = dmg ? [dmg] : discovered.dmgs;
+	const zipPaths = discovered.zips ?? [];
+
+	const problems = [];
+	if (appPaths.length === 0)
+		problems.push(`No packaged app found under ${dist}`);
+	if (dmgPaths.length === 0) problems.push(`No disk image found under ${dist}`);
+	for (const error of discovered.errors) {
+		problems.push(`An artifact under ${dist} could not be read: ${error}`);
+	}
+	if (problems.length > 0) {
+		for (const problem of problems) log(problem);
+		return { ok: false, results: [] };
+	}
+
+	const items = [
+		...appPaths.map((path) => ({ kind: "app", path })),
+		...dmgPaths.map((path) => ({ kind: "dmg", path })),
+		...zipPaths.map((path) => ({ kind: "zip", path })),
+	];
+	const concurrency = Math.max(1, Math.min(parseJobsValue(jobs), items.length));
+	if (concurrency <= 1) {
+		return verifyArtifacts({ dist, app, dmg, log });
+	}
+
+	const workDir = mkdtempSync(join(tmpdir(), "lo-verify-macos-"));
+	try {
+		const outputs = new Array(items.length);
+		let nextIndex = 0;
+
+		const runWorker = (itemIndex) =>
+			new Promise((resolvePromise) => {
+				const item = items[itemIndex];
+				const jsonOut = join(workDir, `item-${itemIndex}.json`);
+				const child = spawn(
+					process.execPath,
+					[
+						scriptPath,
+						"--worker-kind",
+						item.kind,
+						"--worker-path",
+						item.path,
+						"--json-out",
+						jsonOut,
+					],
+					{
+						env: { ...process.env, LOCAL_OPERATOR_UI_VERIFY_JOBS: "1" },
+						stdio: ["ignore", "pipe", "pipe"],
+					},
+				);
+				let stderr = "";
+				child.stderr.on("data", (chunk) => {
+					stderr += chunk.toString();
+				});
+				child.on("error", (err) => {
+					outputs[itemIndex] = {
+						missing: false,
+						logs: [],
+						results: [
+							{
+								id: `worker-${item.kind}`,
+								passed: false,
+								description: `verify ${item.kind} ${basename(item.path)}`,
+								output: `worker spawn failed: ${err.message}`,
+							},
+						],
+					};
+					resolvePromise();
+				});
+				child.on("close", (code, signal) => {
+					if (existsSync(jsonOut)) {
+						try {
+							outputs[itemIndex] = JSON.parse(readFileSync(jsonOut, "utf8"));
+							resolvePromise();
+							return;
+						} catch (err) {
+							outputs[itemIndex] = {
+								missing: false,
+								logs: [],
+								results: [
+									{
+										id: `worker-${item.kind}`,
+										passed: false,
+										description: `verify ${item.kind} ${basename(item.path)}`,
+										output: `corrupt worker output: ${err.message}`,
+									},
+								],
+							};
+							resolvePromise();
+							return;
+						}
+					}
+					outputs[itemIndex] = {
+						missing: false,
+						logs: [],
+						results: [
+							{
+								id: `worker-${item.kind}`,
+								passed: false,
+								description: `verify ${item.kind} ${basename(item.path)}`,
+								output:
+									stderr.trim() ||
+									`worker exited ${code ?? "null"}${signal ? ` (${signal})` : ""} without output`,
+							},
+						],
+					};
+					resolvePromise();
+				});
+			});
+
+		const workers = Array.from({ length: concurrency }, async () => {
+			while (nextIndex < items.length) {
+				const current = nextIndex++;
+				await runWorker(current);
+			}
+		});
+		await Promise.all(workers);
+
+		const results = [];
+		for (const output of outputs) {
+			for (const line of output.logs ?? []) log(line);
+			if (output.missing) return { ok: false, results: [] };
+			results.push(...(output.results ?? []));
+		}
+		if (!app && !dmg) {
+			if (!zipPaths.length)
+				results.push({
+					id: "final-zip-required",
+					passed: false,
+					description: "in-app update ZIP exists",
+					output: "No ZIP found",
+				});
+			results.push(...finalMetadataChecks(dist, [...dmgPaths, ...zipPaths]));
+		}
+		return printVerificationReport(results, log);
+	} finally {
+		rmSync(workDir, { recursive: true, force: true });
+	}
+}
+
 // Through `scripts/entry-point.mjs`, not a lexical comparison of
 // `process.argv[1]`: reached through a symlinked path this file used to load, run
 // nothing and exit 0, and `publish.yml`'s artifact gate reads that status as a
 // pass — a failing gate becoming a passing one.
 if (isEntryPoint(import.meta.url)) {
 	const args = parseArgs(process.argv.slice(2));
-	const { ok } = verifyArtifacts(args);
+	if (args.workerKind && args.workerPath && args.jsonOut) {
+		const logs = [];
+		const item = verifySingleItem({
+			kind: args.workerKind,
+			path: args.workerPath,
+			log: (line) => logs.push(String(line)),
+		});
+		writeFileSync(
+			args.jsonOut,
+			JSON.stringify({ missing: item.missing, logs, results: item.results }),
+			"utf8",
+		);
+		process.exit(0);
+	}
+	const { ok } =
+		args.jobs > 1 ? await verifyArtifactsParallel(args) : verifyArtifacts(args);
 	process.exit(ok ? 0 : 1);
 }

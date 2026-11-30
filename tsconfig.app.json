@@ -2,6 +2,7 @@
 	"compilerOptions": {
 		// Build-info writes must stay worktree-local, including noEmit checks;
 		// node_modules may be an exact-lock lender shared with other worktrees.
+		"incremental": true,
 		"tsBuildInfoFile": "./.cache/typecheck/app.tsbuildinfo",
 		"target": "ES2020",
 		"useDefineForClassFields": true,
