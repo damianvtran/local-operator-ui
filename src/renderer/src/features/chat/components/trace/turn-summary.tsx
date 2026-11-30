@@ -484,10 +484,11 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				onOpenChange={onOpenChange}
 				chevron="inline"
 				triggerLabel={partialTriggerLabel}
+				triggerTitle={tooltip ?? undefined}
 				rowClassName={ROW_HEIGHT}
 				triggerClassName={cn(
 					"group/toolgroup -mx-2 w-[calc(100%+1rem)] rounded-md px-2",
-					"hover:bg-row-hover",
+					"hover:bg-row-hover-surface",
 				)}
 				chevronClassName={cn(
 					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
@@ -498,7 +499,6 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							"flex min-w-0 items-center font-normal text-body-sm",
 							showActiveElapsed ? "gap-2" : "gap-1.5",
 						)}
-						title={tooltip ?? undefined}
 					>
 						<IntentShimmer
 							text={header.text}

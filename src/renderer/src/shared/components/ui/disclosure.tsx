@@ -248,6 +248,9 @@ export type DisclosureProps = {
 	 * relying on the pair, and if a third caller ever genuinely needs both, this is
 	 * where the guard belongs rather than a third paragraph of prose.
 	 */
+	/** Optional native `title` tooltip placed directly on the full-width trigger button. */
+	triggerTitle?: string;
+	/** Optional element pinned to the trailing edge outside the button. */
 	trailing?: ReactNode;
 	/**
 	 * Reports every requested open state, for copy that has to state its VERB and
@@ -333,6 +336,7 @@ export const Disclosure = ({
 	rowClassName,
 	disabled = false,
 	triggerLabel,
+	triggerTitle,
 	triggerTooltip,
 	tooltipClassName,
 	trailing,
@@ -627,6 +631,7 @@ export const Disclosure = ({
 				// target. Animated bodies likewise expose the relationship only open.
 				aria-controls={isOpen && children != null ? contentId : undefined}
 				aria-label={triggerLabel}
+				title={triggerTitle}
 				ref={buttonRef}
 				onMouseDown={onMouseDown}
 				onClick={onClick}

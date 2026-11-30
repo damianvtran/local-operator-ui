@@ -4634,7 +4634,7 @@ test("mixed jobs, stream completion notices and tools roll up without body-label
 	assertAllAnswersVisible(plan, ["ia-final"]);
 });
 
-test("real progress, final, steer, ask, attention, error notice and ambiguous assistant rows remain boundaries while failed tools roll into group", () => {
+test("real progress, final, steer, ask, error notice and ambiguous assistant rows remain boundaries while failed tools and non-error hub_messages roll into group", () => {
 	const boundaries = [
 		answer("material-progress", {
 			text: "Real user progress",
@@ -4658,8 +4658,6 @@ test("real progress, final, steer, ask, attention, error notice and ambiguous as
 			level: "error",
 			text: "Interrupted",
 		}),
-		hubReceipt("attention", { expectsReply: true }),
-		hubReceipt("hub-steer", { steer: true }),
 		row("generic-info", "notice", {
 			level: "info",
 			text: "User-facing status, not a proved internal completion",
@@ -4685,20 +4683,27 @@ test("real progress, final, steer, ask, attention, error notice and ambiguous as
 			...(boundary.record.kind === "assistant" ? [boundary.record.id] : []),
 		]);
 	}
-	// Ordinary failed tool calls roll cleanly into the tool group instead of splitting it.
-	const failedToolRows = [
-		...internalOpening(),
-		peerRow("bound-p"),
-		tool("bound-t", {}, "trace"),
+	// Ordinary failed tools and non-error `hub_message` rows roll cleanly into
+	// the tool group instead of splitting it.
+	for (const rolledRow of [
 		tool("real-error", { isError: true, phase: "done" }, "trace"),
-		jobReceipt("bound-j"),
-		tool("bound-last", { phase: "running" }, "trace"),
-	];
-	assert.equal(
-		allCollapsedIds(planOf(failedToolRows, true)).has("real-error"),
-		true,
-		"ordinary failed tool rolls up into its tool group without splitting",
-	);
+		hubReceipt("attention", { expectsReply: true }),
+		hubReceipt("hub-steer", { steer: true }),
+	]) {
+		const rolledRows = [
+			...internalOpening(),
+			peerRow("bound-p"),
+			tool("bound-t", {}, "trace"),
+			rolledRow,
+			jobReceipt("bound-j"),
+			tool("bound-last", { phase: "running" }, "trace"),
+		];
+		assert.equal(
+			allCollapsedIds(planOf(rolledRows, true)).has(rolledRow.record.id),
+			true,
+			`${rolledRow.record.id} rolls up into its tool group without splitting`,
+		);
+	}
 });
 
 test("empty streaming placeholder protects the first actual token and never remounts the prior internal key", () => {

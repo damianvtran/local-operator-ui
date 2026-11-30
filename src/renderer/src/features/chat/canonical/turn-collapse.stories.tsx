@@ -1369,7 +1369,7 @@ export const PinnedCompaction: Story = {
 	render: () => (
 		<Frame
 			transcript={compactedTurn()}
-			caption="The memory statement among the call rows — the pinned row the collapsed bar keeps below its rule."
+			caption="Mid-turn context compaction among call rows — rolls cleanly into the single collapsed tool group bar and remains inspectable on expand."
 		/>
 	),
 };

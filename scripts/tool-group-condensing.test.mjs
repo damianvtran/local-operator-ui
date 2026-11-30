@@ -1678,40 +1678,155 @@ test("12. Live elapsed working clock: hidden <10s, reveals 1m 9s at >=10s, hides
 		"Worked for 1m9s",
 	);
 
-	// (d) Honest start anchor in turn-collapse-model: never resets to 0s when
-	// tool #1 finishes and tool #2 starts inside the same active group.
-	const anchorT1 = now - 69_000;
-	const anchorT2 = now - 3_000;
-	const rows = buildRows(
-		[
-			makeUser("u-multi", "Check themes", anchorT1 - 1_000),
-			makeTool("m1", {
-				phase: "done",
-				intent: "Reading theme definitions",
-				startedAt: anchorT1,
-				endedAt: anchorT1 + 5_000,
-				durationS: 5,
-				ts: anchorT1,
-			}),
-			makeTool("m2", {
-				phase: "running",
-				intent: "Measuring contrast ratios",
-				startedAt: anchorT2,
-				endedAt: null,
-				durationS: null,
-				ts: anchorT2,
-			}),
-		],
-		[],
+	// (d) Honest start anchor in turn-collapse-model via REAL reducer sequences:
+	// never resets to 0s when tool #1 ends (`startedAt` cleared to null on
+	// `tool_execution_end`) and tool #2 starts, OR after durable `applyHistoryPage`
+	// reload + live tool #2.
+	const anchorT1 = Math.floor((now - 69_000) / 1000) * 1000;
+	const endT1 = anchorT1 + 5_000;
+	const anchorT2 = Math.floor((now - 3_000) / 1000) * 1000;
+	let liveState = EMPTY_TRANSCRIPT;
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "message_start",
+			message: {
+				id: "u-multi-live",
+				role: "user",
+				content: [{ type: "text", text: "Check themes" }],
+			},
+		},
+		anchorT1 - 1_000,
 	);
-	const plan = collapsePlan(rows, { live: true });
-	const seg = plan.runs[0]?.segments[0];
-	assert.equal(seg?.active, true);
-	assert.equal(seg?.turnActive, true);
-	assert.equal(
-		seg?.facts.activeStartedAtMs,
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "m1",
+			tool_name: "read",
+			intent: "Reading theme definitions",
+			args: { path: "themes.ts" },
+			started_at_epoch: anchorT1 / 1000,
+		},
 		anchorT1,
-		"activeStartedAtMs stays anchored to earliest tool #1 start rather than resetting to tool #2",
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_end",
+			tool_call_id: "m1",
+			tool_name: "read",
+			result: {
+				content: [{ type: "text", text: "ok" }],
+				details: { duration_s: 5 },
+			},
+			duration_s: 5,
+			is_error: false,
+		},
+		endT1,
+	);
+	liveState = applyEvent(
+		liveState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "m2",
+			tool_name: "bash",
+			intent: "Measuring contrast ratios",
+			args: { command: "pnpm check-themes" },
+			started_at_epoch: anchorT2 / 1000,
+		},
+		anchorT2,
+	);
+	const m1AfterEnd = liveState.records.find((r) => r.id === "tool:m1");
+	assert.equal(
+		m1AfterEnd?.startedAt,
+		null,
+		"sanity check: real reducer clears startedAt on tool_execution_end",
+	);
+	const livePlan = collapsePlan(buildRows(liveState.records, []), {
+		live: true,
+	});
+	const liveSeg = livePlan.runs[0]?.segments[0];
+	assert.equal(liveSeg?.active, true);
+	assert.equal(liveSeg?.turnActive, true);
+	assert.equal(
+		liveSeg?.facts.activeStartedAtMs,
+		anchorT1,
+		"live sequence: activeStartedAtMs stays anchored to tool #1 start after tool #2 starts",
+	);
+
+	// Durable reload + live tool #2 (`applyHistoryPage` entries carry Unix seconds and
+	// project done tool rows with startedAt: null, endedAt: null)
+	let durableState = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			entries: [
+				{
+					id: "u-dur",
+					ts: (anchorT1 - 1_000) / 1000,
+					type: "message",
+					payload: { role: "user", content: "Check themes" },
+				},
+				{
+					id: "a-dur-calls",
+					ts: anchorT1 / 1000,
+					type: "message",
+					payload: {
+						role: "assistant",
+						content: "",
+						tool_calls: [
+							{
+								id: "d1",
+								name: "read",
+								arguments: {
+									path: "themes.ts",
+									i: "Reading theme definitions",
+								},
+							},
+						],
+					},
+				},
+				{
+					id: "r-dur-1",
+					ts: endT1 / 1000,
+					type: "message",
+					payload: {
+						role: "tool",
+						tool_call_id: "d1",
+						tool_name: "read",
+						content: [{ type: "text", text: "ok" }],
+						provider_payload: { duration_s: 5 },
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		},
+		{ authoritative: true },
+	);
+	durableState = applyEvent(
+		durableState,
+		{
+			type: "tool_execution_start",
+			tool_call_id: "d2",
+			tool_name: "bash",
+			intent: "Measuring contrast ratios",
+			args: { command: "pnpm check-themes" },
+			started_at_epoch: anchorT2 / 1000,
+		},
+		anchorT2,
+	);
+	const d1Record = durableState.records.find((r) => r.id === "tool:d1");
+	assert.equal(d1Record?.startedAt, null);
+	assert.equal(d1Record?.endedAt, null);
+	const durablePlan = collapsePlan(buildRows(durableState.records, []), {
+		live: true,
+	});
+	const durableSeg = durablePlan.runs[0]?.segments[0];
+	assert.equal(
+		durableSeg?.facts.activeStartedAtMs,
+		anchorT1,
+		"durable history + live tool #2: activeStartedAtMs derives tool #1 start from ts - durationS and never resets to tool #2",
 	);
 });
 
@@ -2518,5 +2633,258 @@ test("18. Mid-turn context compaction rolls up inside tool groups instead of spl
 		standaloneHidden.has("compact-post-1"),
 		false,
 		"standalone post-answer compaction remains visible outside the collapsed tool group",
+	);
+});
+
+test("19. R3 & D1/D3: post-answer live work keeps settled pre-answer bar in past tense, and full-row button owns hover-surface + tooltip", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const liveNow = Date.now();
+	const records = [
+		makeUser("u-post", "Audit and hand off", liveNow - 30_000),
+		makeTool("pre-t1", {
+			phase: "done",
+			toolName: "bash",
+			intent: "Running initial audit suite",
+			durationS: 12,
+			startedAt: null,
+			endedAt: liveNow - 16_000,
+			ts: liveNow - 28_000,
+		}),
+		makeAssistant("a-post", "Audit passed — handing off to review.", {
+			callsTools: false,
+			stopReason: "stop",
+			ts: liveNow - 15_000,
+		}),
+		{
+			kind: "peer",
+			id: "peer-post-1",
+			ts: liveNow - 10_000,
+			body: "Starting follow-up check.",
+			sender: {
+				pid: "",
+				conversationName: "reviewer",
+				cwd: "",
+				sessionId: "",
+				modelLabel: "",
+			},
+		},
+		makeTool("post-t2", {
+			phase: "running",
+			toolName: "bash",
+			intent: "Verifying post-answer checks",
+			durationS: null,
+			startedAt: liveNow - 3_000,
+			endedAt: null,
+			ts: liveNow - 3_000,
+		}),
+	];
+
+	const plan = collapsePlan(buildRows(records, []), { live: true });
+	assert.equal(plan.runs.length, 1);
+	const [preSeg, postSeg] = plan.runs[0].segments;
+	assert.equal(preSeg.active, false, "pre-answer segment is settled");
+	assert.equal(
+		preSeg.turnActive,
+		false,
+		"R3: pre-answer settled bar stays turnActive: false even when post-answer work is live in the same run",
+	);
+	assert.equal(postSeg.active, true, "post-answer live tail is active");
+	assert.equal(
+		postSeg.turnActive,
+		true,
+		"post-answer live tail sits in the open cycle (turnActive: true)",
+	);
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-r3-d1-d3", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: true,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(bars.length, 2);
+	assert.equal(
+		bars[0].textContent?.trim(),
+		"Worked for 12s",
+		"R3: settled pre-answer bar keeps past-tense summary instead of reverting to present participle",
+	);
+	assert.equal(
+		bars[1].textContent?.trim(),
+		"Verifying post-answer checks",
+		"post-answer live bar shows live intent",
+	);
+	// D1 & D3: native full-row <button> carries hover:bg-row-hover-surface and title tooltip directly
+	const preButton = bars[0].querySelector("button[aria-expanded]");
+	assert.ok(
+		preButton?.className.includes("hover:bg-row-hover-surface"),
+		"D1: trigger button uses canvas-calibrated hover:bg-row-hover-surface",
+	);
+	assert.ok(
+		preButton?.getAttribute("title")?.includes("Running initial audit suite"),
+		"D3: full-width trigger button directly owns the native chronological intents title tooltip",
+	);
+	assert.equal(
+		preButton?.querySelector("span[title]"),
+		null,
+		"D3: tooltip is on the full-width button, not trapped on an inner shrink-wrapped span",
+	);
+});
+
+test("20. Non-error hub_message rows (expectsReply, steer, or legacy absent receipt) roll into tool groups while error incidents stay pinned", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const liveNow = Date.now();
+	const makeHubCustom = (id, ts, receipt) => ({
+		kind: "custom",
+		id,
+		ts,
+		customType: "hub_message",
+		level: "info",
+		category: null,
+		provider: null,
+		headline: "Message from reviewer",
+		detail: null,
+		text: "Message from reviewer",
+		...(receipt !== undefined ? { receipt } : {}),
+	});
+	const records = [
+		makeUser("u-hub", "Run review wave", liveNow - 30_000),
+		makeAssistant("a-hub-0", "Wave 1 dispatched.", {
+			callsTools: false,
+			stopReason: "stop",
+			ts: liveNow - 28_000,
+		}),
+		{
+			kind: "peer",
+			id: "peer-hub-0",
+			ts: liveNow - 25_000,
+			body: "Starting review.",
+			sender: {
+				pid: "",
+				conversationName: "reviewer",
+				cwd: "",
+				sessionId: "",
+				modelLabel: "",
+			},
+		},
+		makeTool("hub-t1", {
+			phase: "done",
+			toolName: "read",
+			intent: "Reading PR diff",
+			durationS: 2,
+			ts: liveNow - 24_000,
+		}),
+		makeHubCustom("hub-reply", liveNow - 20_000, {
+			direction: "to_parent",
+			expectsReply: true,
+			steer: false,
+		}),
+		makeHubCustom("hub-steer", liveNow - 18_000, {
+			direction: "to_child",
+			expectsReply: false,
+			steer: true,
+		}),
+		makeHubCustom("hub-legacy", liveNow - 16_000, undefined),
+		makeTool("hub-t2", {
+			phase: "running",
+			toolName: "bash",
+			intent: "Applying review fixes",
+			durationS: null,
+			startedAt: liveNow - 2_000,
+			endedAt: null,
+			ts: liveNow - 2_000,
+		}),
+	];
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-hub-rollup", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: true,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(
+		bars.length,
+		1,
+		"non-error hub_message rows roll into ONE unified tool group without splitting",
+	);
+	for (const id of ["hub-reply", "hub-steer", "hub-legacy"]) {
+		assert.equal(
+			container.querySelector(`[data-record-id="${id}"]`),
+			null,
+			`${id} does not pop out inline while collapsed`,
+		);
+	}
+
+	// Control: error-level custom session_incident still stays pinned inline.
+	const errorRecords = [
+		...records.slice(0, 4),
+		{
+			kind: "custom",
+			id: "hub-err-incident",
+			ts: liveNow - 19_000,
+			customType: "session_incident",
+			level: "error",
+			category: "mcp",
+			provider: null,
+			headline: "MCP error",
+			detail: null,
+			text: "MCP error",
+		},
+		records[7],
+	];
+	const errorPlan = collapsePlan(buildRows(errorRecords, []), { live: true });
+	const collapsedIds = new Set(
+		errorPlan.runs.flatMap((r) => r.segments.flatMap((s) => s.segmentIds)),
+	);
+	assert.equal(
+		collapsedIds.has("hub-err-incident"),
+		false,
+		"error-level custom session_incident stays pinned inline",
 	);
 });

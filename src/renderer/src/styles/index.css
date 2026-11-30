@@ -119,24 +119,25 @@
  * High-contrast scheme-aware trough/peak (`light-dark()` + `color-mix(in oklab)`):
  * `ink-muted` vs `ink` carries only ~1.07x-1.09x luminance contrast on Tokyo Night,
  * One Dark, and Catppuccin, making the sweep invisible. Mixing `ink-dim` to
- * 46%/50% alpha for the trough and pulling `ink` toward black (light) / white
- * (dark) for the peak yields 5x-6x dynamic range across dark themes and
- * 6.5x-8x across light themes, including over translucent Window Glass.
+ * 64% (light, ~2.65:1 legible trough) / 50% (dark) alpha and pulling `ink`
+ * toward black (light) / white (dark) for the peak yields ~5x-6.4x dynamic
+ * range across both dark and light themes, including over translucent Window
+ * Glass, without washing out into disabled grey on light themes.
  *
- * Sweep math (250% highlight layer with a crisp ±5.5ch peak at 50%):
- *   x_peak(P) = W * (1.25 - 1.5 * P/100)
- *   P = 105% -> -0.325W (entering left edge without off-screen dead time)
- *   P =  50% -> +0.500W (dead center)
- *   P =  -5% -> +1.325W (exiting cleanly past right edge)
- * Sweeps smoothly left-to-right over 1.5s; generated pseudo-element text
- * (`attr(data-shimmer-text)`) avoids duplicating DOM text nodes for selection,
- * Cmd+F, and assistive tech. */
+ * Sweep math (220% highlight layer with a ±6.5ch peak at 50%):
+ *   x_peak(P) = W * (1.10 - 1.20 * P/100)
+ *   P = 96% -> -0.052W (right feather enters first letter immediately at t=0)
+ *   P = 50% -> +0.500W (dead center)
+ *   P =  4% -> +1.052W (left feather clears final letter cleanly at t=100%)
+ * Sweeps smoothly left-to-right over 1.5s with minimal off-text dead gap;
+ * generated pseudo-element text (`attr(data-shimmer-text)`) avoids duplicating
+ * DOM text nodes for selection, Cmd+F, and assistive tech. */
 @keyframes lo-intent-shimmer-sweep {
 	from {
-		background-position: 105% 0, 0 0;
+		background-position: 96% 0, 0 0;
 	}
 	to {
-		background-position: -5% 0, 0 0;
+		background-position: 4% 0, 0 0;
 	}
 }
 .lo-intent-shimmer {
@@ -162,7 +163,7 @@
 }
 .lo-intent-shimmer-wave {
 	--lo-shimmer-base: light-dark(
-		color-mix(in oklab, var(--color-ink-dim) 46%, transparent),
+		color-mix(in oklab, var(--color-ink-dim) 64%, transparent),
 		color-mix(in oklab, var(--color-ink-dim) 50%, transparent)
 	);
 	--lo-shimmer-peak: light-dark(
@@ -177,13 +178,13 @@
 	-webkit-text-fill-color: transparent;
 	background-image: linear-gradient(
 			90deg,
-			transparent calc(50% - 5.5ch),
+			transparent calc(50% - 6.5ch),
 			var(--lo-shimmer-peak) 50%,
-			transparent calc(50% + 5.5ch)
+			transparent calc(50% + 6.5ch)
 		), linear-gradient(var(--lo-shimmer-base), var(--lo-shimmer-base));
-	background-size: 250% 100%, 100% 100%;
+	background-size: 220% 100%, 100% 100%;
 	background-repeat: no-repeat;
-	background-position: 105% 0, 0 0;
+	background-position: 96% 0, 0 0;
 }
 .lo-intent-shimmer-wave::before {
 	content: attr(data-shimmer-text);
