@@ -34,6 +34,8 @@
 	"ui.teamBridge.holds.details_unavailable": "This message could not be loaded here, so it can’t be delivered or discarded yet.",
 	"ui.teamBridge.holds.details_unavailable_hide": "This message could not be loaded here, so it can’t be delivered or discarded. You can hide it on this device.",
 	"ui.teamBridge.holds.deliver": "Deliver",
+	"ui.teamBridge.holds.deliver_text_only": "Deliver text only",
+	"ui.teamBridge.holds.files_not_delivered": "Attachments won’t be sent to your agent.",
 	"ui.teamBridge.holds.discard": "Discard",
 	"ui.teamBridge.holds.deliver_label": "Deliver this message ({sender})",
 	"ui.teamBridge.holds.discard_label": "Discard this message ({sender})",

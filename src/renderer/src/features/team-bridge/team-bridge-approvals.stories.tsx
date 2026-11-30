@@ -482,20 +482,35 @@ const heldBodies: Record<string, [string, string]> = {
 	],
 	bcmsg_h2: ["Omar Haddad", "Please start drafting the onboarding plan."],
 	bcmsg_h3: ["Ben Tran", "Are we still on for the demo?"],
+	bcmsg_file: [
+		"Renee Park",
+		"The revised checklist is ready. Please start with the two items marked urgent.",
+	],
 };
-const heldView = (items: HoldItem[], hideWhenEmpty = false) => (
+const heldFileHash =
+	"8f6349920293b32dd16a56a44a8b688a0cde9b90827946fa2548b3a88a120f85";
+const heldView = (
+	items: HoldItem[],
+	hideWhenEmpty = false,
+	accountId?: string,
+) => (
 	<HeldMessagesView
 		listState="ready"
 		items={items}
 		hideWhenEmpty={hideWhenEmpty}
+		accountId={accountId}
 		now={Date.parse("2026-11-18T12:00:00Z")}
 		onDecide={() => {}}
 		detail={(item) => {
 			const [person, body] = heldBodies[item.message_id] ?? ["", ""];
+			const withFile = item.message_id === "bcmsg_file";
 			return {
 				state: "ready",
 				tenantId: "tnt_story",
-				binding: { state: "shown", hash: "0".repeat(64) },
+				binding: {
+					state: "shown",
+					hash: withFile ? heldFileHash : "0".repeat(64),
+				},
 				message: {
 					id: item.message_id,
 					conversation_id: item.conversation_id,
@@ -506,7 +521,21 @@ const heldView = (items: HoldItem[], hideWhenEmpty = false) => (
 						display_label: person,
 					},
 					body,
-					body_hash: null,
+					body_hash: withFile ? heldFileHash : null,
+					...(withFile
+						? {
+								files: [
+									{
+										id: "file_story_checklist",
+										class: "text",
+										size: 1480,
+										display_name: "revised-checklist.md",
+										state: "bound",
+									},
+								],
+								file_count: 1,
+							}
+						: {}),
 					origin: "human",
 					agent_label: null,
 					created_at: heldAt(16),
@@ -518,6 +547,14 @@ const heldView = (items: HoldItem[], hideWhenEmpty = false) => (
 
 export const HeldOnly: Story = {
 	args: { rows: [], held: heldView(heldItems), heldCount: heldItems.length },
+};
+
+export const HeldWithMarkdownFile: Story = {
+	args: {
+		rows: [],
+		held: heldView([heldItem("bcmsg_file"), heldItems[1]], false, "acct_story"),
+		heldCount: 2,
+	},
 };
 
 export const HeldAndRequests: Story = {

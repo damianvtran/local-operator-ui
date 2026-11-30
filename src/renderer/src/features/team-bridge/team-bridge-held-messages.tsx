@@ -647,7 +647,16 @@ function HeldRow({
 		},
 		[reviewRevision],
 	);
-	const reviewed =
+	// A signed release delivers the verified body, but core grants no generic
+	// files to the agent. Only rows without images may use the text-only path;
+	// file Save remains a separate owner action, not a review requirement.
+	const textOnly =
+		Boolean(attachmentScope) &&
+		files > 0 &&
+		images === 0 &&
+		Boolean(message?.body?.trim());
+	const readyToDeliver =
+		textOnly ||
 		images + files === 0 ||
 		(canReviewImages &&
 			media?.revision === reviewRevision &&
@@ -656,12 +665,17 @@ function HeldRow({
 		!canReviewImages ||
 		(media?.revision === reviewRevision &&
 			Object.values(media.states).includes("unavailable"));
-	const armed = { ...bodyArmed, deliver: bodyArmed.deliver && reviewed };
+	const armed = { ...bodyArmed, deliver: bodyArmed.deliver && readyToDeliver };
 	// Keep the two one-click decisions in distinct, stable slots while the
 	// same image resolves. Visibility reserves the slot; only readiness arms it.
-	const showDeliver = bodyArmed.deliver && (reviewed || canReviewImages);
-	const previewUnavailable = bodyArmed.deliver && !reviewed && mediaUnavailable;
-	const previewStatusId = useId();
+	const showDeliver = bodyArmed.deliver && (readyToDeliver || canReviewImages);
+	const deliveryNote =
+		showDeliver && textOnly
+			? "ui.teamBridge.holds.files_not_delivered"
+			: bodyArmed.deliver && !readyToDeliver && mediaUnavailable
+				? "ui.teamBridge.attachmentCard.metadata_only"
+				: null;
+	const deliveryNoteId = useId();
 	const proofBody = onDecide && bodyArmed.deliver ? message?.body : null;
 	const literal = useMemo(
 		() => Boolean(proofBody && needsLiteralHoldBody(proofBody)),
@@ -846,14 +860,22 @@ function HeldRow({
 								size="sm"
 								variant="primary"
 								disabled={!armed.deliver || busy !== null}
-								aria-busy={!reviewed && !mediaUnavailable ? true : undefined}
-								aria-describedby={
-									previewUnavailable ? previewStatusId : undefined
+								aria-busy={
+									!readyToDeliver && !mediaUnavailable ? true : undefined
 								}
-								aria-label={t("ui.teamBridge.holds.deliver_label", { sender })}
+								aria-describedby={deliveryNote ? deliveryNoteId : undefined}
+								aria-label={
+									textOnly
+										? undefined
+										: t("ui.teamBridge.holds.deliver_label", { sender })
+								}
 								onClick={() => press("deliver")}
 							>
-								{t("ui.teamBridge.holds.deliver")}
+								{t(
+									textOnly
+										? "ui.teamBridge.holds.deliver_text_only"
+										: "ui.teamBridge.holds.deliver",
+								)}
 							</Button>
 						)}
 						{onDecide && armed.discard && (
@@ -888,10 +910,10 @@ function HeldRow({
 						)}
 					</div>
 				)}
-				{/* Failure copy below the controls cannot move either click target. */}
-				{onDecide && previewUnavailable && (
-					<p id={previewStatusId} className="text-meta text-ink-muted">
-						{t("ui.teamBridge.attachmentCard.metadata_only")}
+				{/* Keep decision notes below the controls so neither target moves. */}
+				{onDecide && deliveryNote && (
+					<p id={deliveryNoteId} className="text-meta text-ink-muted">
+						{t(deliveryNote)}
 					</p>
 				)}
 			</div>
