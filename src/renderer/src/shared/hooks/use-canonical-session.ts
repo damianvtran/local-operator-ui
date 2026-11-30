@@ -8264,8 +8264,19 @@ export function useCanonicalSessionStream(
 	 * for an answer known in advance.
 	 */
 	const settlingEchoesRef = useRef(false);
+	/*
+	 * A round that ends while a settle is still reading must not be lost: the
+	 * read in flight may have been answered before the owner recorded the send,
+	 * and this ending may be the one that follows the record. One rerun is owed,
+	 * however many endings land meanwhile.
+	 */
+	const settleAgainRef = useRef(false);
 	const settleHeldEchoes = useCallback(async (): Promise<void> => {
-		if (!sessionId || settlingEchoesRef.current) return;
+		if (!sessionId) return;
+		if (settlingEchoesRef.current) {
+			settleAgainRef.current = true;
+			return;
+		}
 		const held = unsettledEchoIds(viewRef.current.transcript).filter((id) =>
 			SAFE_AROUND_ID_RE.test(id),
 		);
@@ -8288,6 +8299,15 @@ export function useCanonicalSessionStream(
 						limit: 12,
 						openFrame: openFrameRef.current,
 						...condensedQueryArgs(),
+						...(journalOrderRef.current
+							? {
+									journalOrder: true,
+									orderIds: journalLookupIds(viewRef.current.transcript).slice(
+										0,
+										512,
+									),
+								}
+							: {}),
 					});
 				} catch {
 					// A failed read concludes nothing: the hold stands, and the next
@@ -8328,6 +8348,10 @@ export function useCanonicalSessionStream(
 			}
 		} finally {
 			settlingEchoesRef.current = false;
+		}
+		if (settleAgainRef.current) {
+			settleAgainRef.current = false;
+			void settleHeldEchoes();
 		}
 	}, [
 		commitView,
