@@ -17,8 +17,10 @@ import {
 	gray,
 	ratio,
 } from "../src/shared/glass-derivation.mjs";
+import { applyAccent } from "../src/shared/theme-engine/accent.mjs";
 import { deltaE } from "../src/shared/theme-engine/color.mjs";
 import { composeTheme } from "../src/shared/theme-engine/compose.mjs";
+import { applyContrast } from "../src/shared/theme-engine/contrast.mjs";
 import { loadPalettes } from "./palette-source.mjs";
 const bundled = await build({
 	stdin: {
@@ -36,6 +38,37 @@ const { glassPaintFor } = await import(
 const byId = Object.fromEntries(
 	loadPalettes().map(({ id, palette }) => [id, palette]),
 );
+
+/*
+ * `applyContrast(base, contrast)` is pure and independent of the accent layer
+ * (compose.mjs applies THEME -> CONTRAST -> ACCENT in fixed order). Caching
+ * the contrast-stage palette per `(id, contrast)` eliminates ~85 redundant
+ * `applyContrast` runs across the borrowed-accent loop (59 accents over the
+ * exact same `localOperatorLight @ 100`), the 3-accent neighbor matrix, and
+ * repeated presets across tests while keeping every `applyAccent` and
+ * `verifyGlassPaint` assertion bit-identical to `composeTheme`.
+ */
+const contrastCache = new Map();
+const paletteAccentLookup = (accentId) => byId[accentId]?.accent;
+function contrastedPalette(id, contrast) {
+	const key = `${id}:${contrast}`;
+	let cached = contrastCache.get(key);
+	if (cached === undefined) {
+		cached =
+			contrast === 0 ? byId[id] : applyContrast(byId[id], contrast).palette;
+		contrastCache.set(key, cached);
+	}
+	return cached;
+}
+function composedPalette(id, contrast, accent = { kind: "theme" }) {
+	const base = byId[id];
+	const contrasted = contrastedPalette(id, contrast);
+	if (!accent || accent.kind === "theme") return contrasted;
+	return applyAccent(contrasted, accent, {
+		authored: base,
+		paletteAccent: paletteAccentLookup,
+	}).palette;
+}
 
 /** Exercise the actual renderer paint, including the whole dependent stack.
  * Keep failures enumerated by input: a first throw must not hide later cases. */
@@ -138,14 +171,27 @@ function verifyGlassPaint(palette, label) {
 for (const id of ["localOperatorDark", "localOperatorLight", "dracula"]) {
 	test(`${id}: all contrast presets, continuous values and custom accents keep measured glass`, () => {
 		for (const contrast of [-100, -50, 0, 50, 100, -73, 31]) {
-			const palette = composeTheme(byId[id], {
-				contrast,
-				accent: { kind: "custom", hex: "#ff6644" },
-			}).palette;
+			const palette = composedPalette(id, contrast, {
+				kind: "custom",
+				hex: "#ff6644",
+			});
 			verifyGlassPaint(palette, `${id}/${contrast}/custom`);
 		}
 	});
 }
+
+test("hoisted contrast+accent composition matches composeTheme bit-for-bit", () => {
+	const direct = composeTheme(byId.localOperatorLight, {
+		contrast: 100,
+		accent: { kind: "palette", id: "radient" },
+		paletteAccent: paletteAccentLookup,
+	}).palette;
+	const hoisted = composedPalette("localOperatorLight", 100, {
+		kind: "palette",
+		id: "radient",
+	});
+	assert.deepEqual(hoisted, direct);
+});
 
 const PRESETS = [-100, -50, 0, 50, 100];
 test("complete supported glass matrix: 295 authored compositions plus borrowed/custom accents and failing neighbors", () => {
@@ -185,11 +231,7 @@ test("complete supported glass matrix: 295 authored compositions plus borrowed/c
 		const label = `${id}/${contrast}/${JSON.stringify(accent)}`;
 		counts[group] = (counts[group] ?? 0) + 1;
 		try {
-			const palette = composeTheme(byId[id], {
-				contrast,
-				accent,
-				paletteAccent: (id) => byId[id]?.accent,
-			}).palette;
+			const palette = composedPalette(id, contrast, accent);
 			verifyGlassPaint(palette, label);
 		} catch (error) {
 			failures.push(`${label}: ${error.message}`);
@@ -207,7 +249,7 @@ test("complete supported glass matrix: 295 authored compositions plus borrowed/c
 });
 
 test("Mint Light Soft re-solves the canvas when its text-only floor cannot support a lane", () => {
-	const palette = composeTheme(byId.mintLight, { contrast: -100 }).palette;
+	const palette = composedPalette("mintLight", -100);
 	const oldGround = composite(
 		palette.canvas,
 		0.22,
@@ -225,7 +267,7 @@ test("Mint Light Soft re-solves the canvas when its text-only floor cannot suppo
 });
 
 test("Dracula Soft repairs the impossible authored selection rather than disabling glass", () => {
-	const palette = composeTheme(byId.dracula, { contrast: -100 }).palette;
+	const palette = composedPalette("dracula", -100);
 	assert.ok(
 		ratio(palette.inkMuted, composite(palette.ink, 0.08, palette.elevated)) <
 			4.5,

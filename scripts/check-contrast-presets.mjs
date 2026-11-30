@@ -26,6 +26,8 @@
  * host's budget does not have.
  */
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ratio } from "../src/shared/theme-engine/color.mjs";
@@ -54,33 +56,58 @@ const composed = new Map(
    a leg added or removed later cannot make the summary's denominator lie. */
 let legs = 0;
 let failed = 0;
-for (const [name, c] of presets) {
-	/* Reached, not merely legible: a capped palette is a preset the fleet cannot
-	   offer, and it is reported by name with how far it got. */
-	const capped = authored
-		.map(({ id }) => [id, composed.get(id).get(c).effectiveContrast])
-		.filter(([, got]) => got !== c);
-	const run = spawnSync(process.execPath, [CONTRACT], {
-		encoding: "utf8",
-		env: { ...process.env, LO_CONTRAST_PRESET: String(c) },
-	});
-	const out = `${run.stdout ?? ""}${run.stderr ?? ""}`;
-	const summary =
-		out.match(/Contrast contract (?:holds|FAILED)[^\n]*/)?.[0] ??
-		"(no summary line)";
-	const ok = run.status === 0 && capped.length === 0;
-	console.log(`${ok ? "ok  " : "FAIL"} ${name} (${c}): ${summary}`);
-	if (capped.length > 0) {
-		console.log(
-			`     ${capped.length} palette(s) capped below ${name}: ${capped.map(([id, got]) => `${id} -> ${got}`).join(", ")}`,
+/*
+ * Share the composed palettes already computed above with each child
+ * `contrast-contract.mjs` run via a temp file, avoiding 4x59 redundant
+ * `applyContrast()` calls while keeping every preset isolated in its own child
+ * process.
+ */
+const cacheDir = mkdtempSync(join(tmpdir(), "lo-contrast-presets-"));
+try {
+	for (const [name, c] of presets) {
+		/* Reached, not merely legible: a capped palette is a preset the fleet cannot
+		   offer, and it is reported by name with how far it got. */
+		const capped = authored
+			.map(({ id }) => [id, composed.get(id).get(c).effectiveContrast])
+			.filter(([, got]) => got !== c);
+		const palettesFile = join(cacheDir, `preset-${c}.json`);
+		writeFileSync(
+			palettesFile,
+			JSON.stringify({
+				contrast: c,
+				palettes: Object.fromEntries(
+					authored.map(({ id }) => [id, composed.get(id).get(c).palette]),
+				),
+			}),
 		);
+		const run = spawnSync(process.execPath, [CONTRACT], {
+			encoding: "utf8",
+			env: {
+				...process.env,
+				LO_CONTRAST_PRESET: String(c),
+				LO_COMPOSED_PALETTES_FILE: palettesFile,
+			},
+		});
+		const out = `${run.stdout ?? ""}${run.stderr ?? ""}`;
+		const summary =
+			out.match(/Contrast contract (?:holds|FAILED)[^\n]*/)?.[0] ??
+			"(no summary line)";
+		const ok = run.status === 0 && capped.length === 0;
+		console.log(`${ok ? "ok  " : "FAIL"} ${name} (${c}): ${summary}`);
+		if (capped.length > 0) {
+			console.log(
+				`     ${capped.length} palette(s) capped below ${name}: ${capped.map(([id, got]) => `${id} -> ${got}`).join(", ")}`,
+			);
+		}
+		if (run.status !== 0) {
+			for (const line of out.split("\n").filter((l) => l.startsWith("FAIL")))
+				console.log(`     ${line}`);
+		}
+		legs++;
+		if (!ok) failed++;
 	}
-	if (run.status !== 0) {
-		for (const line of out.split("\n").filter((l) => l.startsWith("FAIL")))
-			console.log(`     ${line}`);
-	}
-	legs++;
-	if (!ok) failed++;
+} finally {
+	rmSync(cacheDir, { recursive: true, force: true });
 }
 /*
  * THE ORDER LEG (QA round 1, Q1/Q2 on #1674): reached has to mean the effect
