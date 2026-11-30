@@ -88,7 +88,11 @@ import {
 	sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MAIN_BUNDLE_PREFIXES, MAIN_BUNDLE_ROOT_FILES } from "./ci-scope.mjs";
+import {
+	MAIN_BUNDLE_PREFIXES,
+	MAIN_BUNDLE_ROOT_FILES,
+	isReleaseBump,
+} from "./ci-scope.mjs";
 import { isEntryPoint } from "./entry-point.mjs";
 
 /**
@@ -104,14 +108,13 @@ import { isEntryPoint } from "./entry-point.mjs";
  * they are `DERIVED_PREFIXES`, decided path by path from the repository.
  */
 export const NATIVE_PREFIXES = [
-	// THE MAIN CHUNK IS NOT RE-DECLARED HERE. `scripts/ci-scope.mjs` already owns
-	// the answer to "which paths can change what ships in the main process" -
-	// `src/main/`, `src/shared/`, `src/i18n/`, `scripts/vite-plugins/` and the two
-	// tsconfigs - because the bytecode job needs exactly that set. A second copy
-	// here would drift from it, and the drift is silent: a `src/shared` change
-	// reaches the packed main process through 61 importers under `src/main`, and a
-	// diff confined to it that skipped the lane would merge with no launch proof.
-	...MAIN_BUNDLE_PREFIXES,
+	// THE MAIN CHUNK IS NOT RE-DECLARED HERE. `scripts/ci-scope.mjs` owns the
+	// main-bundle inputs (`src/main/`, `src/shared/`, `scripts/vite-plugins/`).
+	// `src/i18n/` is explicitly excluded here: editing localized UI copy strings
+	// cannot alter macOS signing, entitlements, dock badges, or app launch, and
+	// every catalogue is already verified by `i18n-coverage`, `locale-activation`,
+	// and `tsc`.
+	...MAIN_BUNDLE_PREFIXES.filter((prefix) => prefix !== "src/i18n/"),
 	// `src/preload/` is its own bundle, and `ci-scope.mjs` omits it because the
 	// bytecode job is about the MAIN chunk. The lane is not: every renderer call
 	// into a native capability crosses the preload bridge, so a diff confined to
@@ -759,21 +762,37 @@ export function isNativeSurface(path, derived = nativeSurfacesFor()) {
  * An EMPTY list is "unknown", not "nothing native": a diff that could not be
  * computed and a diff with no files are indistinguishable at this layer, and
  * only one of those is safe to treat as a skip. Both run the lane.
+ *
+ * When `packageDiff` is supplied and `isReleaseBump(paths, packageDiff)` proves
+ * the diff is strictly a 1-line `package.json` version bump, native proofs are
+ * skipped: a version string bump cannot alter packaged native behaviour and
+ * already passes `version-bump-guard`.
  */
-export function requiresNativeProof(paths, derived = nativeSurfacesFor()) {
+export function requiresNativeProof(
+	paths,
+	derived = nativeSurfacesFor(),
+	{ packageDiff = "" } = {},
+) {
 	if (!Array.isArray(paths) || paths.length === 0) return true;
+	if (packageDiff && isReleaseBump(paths, packageDiff)) return false;
 	return paths.some((path) => isNativeSurface(path, derived));
 }
 
 /** The paths that decided it, for the summary line. */
-export function nativeSurfacePaths(paths, derived = nativeSurfacesFor()) {
+export function nativeSurfacePaths(
+	paths,
+	derived = nativeSurfacesFor(),
+	{ packageDiff = "" } = {},
+) {
 	if (!Array.isArray(paths)) return [];
+	if (packageDiff && isReleaseBump(paths, packageDiff)) return [];
 	return paths.filter((path) => isNativeSurface(path, derived));
 }
 
 function parseArguments(argv) {
 	const options = {
 		changedFile: "",
+		packageDiffFile: "",
 		githubOutput: "",
 		summary: "",
 		force: "",
@@ -795,6 +814,7 @@ function parseArguments(argv) {
 		const value = inline ?? argv[index + 1];
 		if (inline === undefined) index += 1;
 		if (flag === "--changed-file") options.changedFile = value ?? "";
+		else if (flag === "--package-diff") options.packageDiffFile = value ?? "";
 		else if (flag === "--github-output") options.githubOutput = value ?? "";
 		else if (flag === "--summary") options.summary = value ?? "";
 		else if (flag === "--root") options.root = resolve(value ?? REPO_ROOT);
@@ -841,6 +861,9 @@ export function main(argv = process.argv.slice(2)) {
 	} else {
 		try {
 			const paths = readChangedPaths(options.changedFile);
+			const packageDiff = options.packageDiffFile
+				? readFileSync(options.packageDiffFile, "utf8")
+				: "";
 			const derived = nativeSurfacesFor(options.root);
 			if (!derived.ok) {
 				// Said out loud: a silent fallback would make every CI-only PR
@@ -853,13 +876,18 @@ export function main(argv = process.argv.slice(2)) {
 						`**Native scope fail-closed:** ${why}\n\n`,
 					);
 			}
-			native = requiresNativeProof(paths, derived);
-			surfaces = nativeSurfacePaths(paths, derived);
+			const releaseBump = Boolean(
+				packageDiff && isReleaseBump(paths, packageDiff),
+			);
+			native = requiresNativeProof(paths, derived, { packageDiff });
+			surfaces = nativeSurfacePaths(paths, derived, { packageDiff });
 			reason = native
 				? surfaces.length
 					? `diff touches a native surface (${surfaces.slice(0, 5).join(", ")}${surfaces.length > 5 ? ", …" : ""})`
 					: "the changed-path list was empty: unknown scope, so the lane runs"
-				: `no native surface in ${paths.length} changed path(s)`;
+				: releaseBump
+					? "1-line release version bump in package.json: native proofs skipped"
+					: `no native surface in ${paths.length} changed path(s)`;
 		} catch (error) {
 			native = true;
 			reason = `could not read the changed-path list (${error.message}): unknown scope, so the lane runs`;

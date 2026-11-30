@@ -7,6 +7,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -18,6 +19,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
 	CATEGORIES,
+	CHECK_HOST_JOB,
 	EVIDENCE_SOURCES,
 	FLAGS,
 	JOB_COMMANDS,
@@ -91,60 +93,94 @@ const desktopJobs = load(
 const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
 const MODULE = "scripts/ci-scope.mjs";
 
-const jobIf = (job) => String(jobs[job]?.if ?? "");
+const CHECK_STEP_ID = {
+	"runtime-deps": "check_runtime_deps",
+	lint: "check_lint",
+	"i18n-coverage": "check_i18n_coverage",
+	"locale-activation": "check_locale_activation",
+	"condense-parity": "check_condense_parity",
+	evidence: "check_evidence",
+	audit: "check_audit",
+	"check-types": "check_types",
+	"release-contracts": "check_release_contracts",
+	guards: "check_guards",
+	"browser-owner-finish": "check_browser_owner_finish",
+};
+const checkStep = (check) => {
+	const host = CHECK_HOST_JOB[check];
+	if (host === "bytecode-build") {
+		return (jobs["bytecode-build"]?.steps ?? []).find(
+			(step) => step.name === "Build main with V8 bytecode",
+		);
+	}
+	return (jobs[host]?.steps ?? []).find(
+		(step) => step.id === CHECK_STEP_ID[check],
+	);
+};
+const checkIf = (check) => String(checkStep(check)?.if ?? "");
+const checkRunBlocks = (check) => {
+	const step = checkStep(check);
+	return step && typeof step.run === "string" ? [step.run] : [];
+};
+const jobIf = (job) =>
+	job in CHECK_HOST_JOB ? checkIf(job) : String(jobs[job]?.if ?? "");
 const jobNeeds = (job) => {
 	const needs = jobs[job]?.needs;
 	if (needs === undefined) return [];
 	return Array.isArray(needs) ? needs : [needs];
 };
-/** Every `run:` body of one job, in order, with the empty ones dropped. */
-const runBlocks = (job, set = jobs) =>
-	(set[job]?.steps ?? [])
+/** Every `run:` body of one job or consolidated check step, in order. */
+const runBlocks = (job, set = jobs) => {
+	if (set === jobs && job in CHECK_HOST_JOB) return checkRunBlocks(job);
+	return (set[job]?.steps ?? [])
 		.map((step) => step.run)
 		.filter((run) => typeof run === "string" && run.trim().length > 0);
+};
 const gatedJobs = Object.keys(JOB_FLAGS);
 
-/** The jobs in `ci.yml` whose `if:` reads the classifier's output at all. */
-const flagged = (job) => jobIf(job).includes("needs.changes.outputs.");
+/** The checks in `ci.yml` whose `if:` reads the in-job classifier's outputs. */
+const flaggedStep = (check) =>
+	checkIf(check).includes("steps.classify.outputs.");
 
 // ---------------------------------------------------------------------------
-// A1 - every job is either gated on flags that exist, or declared ungated
+// A1 - every check is gated on flags that exist, and every job is accounted for
 // ---------------------------------------------------------------------------
 
-/*
- * Defect: a job that takes no flag still runs on every pull request (the whole
- * cost this change exists to remove) and nobody notices, because a job that
- * always runs looks exactly like a job that decided to run; and a gate on a
- * flag the module never writes runs the job forever for the same reason.
- * Mutation: delete one gated job's `if:`; or add a job to `ci.yml` alone.
- */
 test("A1: every job is gated on flags that exist, or is declared ungated", () => {
-	for (const [job, flags] of Object.entries(JOB_FLAGS)) {
-		assert.ok(jobs[job], `${job} is in JOB_FLAGS and not in ${CI_YML}`);
+	for (const [check, flags] of Object.entries(JOB_FLAGS)) {
+		const host = CHECK_HOST_JOB[check];
 		assert.ok(
-			jobNeeds(job).includes("changes"),
-			`${job} is gated but does not \`needs: changes\`, so its flags are read from nothing`,
+			jobs[host],
+			`${check}'s host job '${host}' is absent from ${CI_YML}`,
 		);
-		assert.ok(flags.length > 0, `${job} is gated on an empty flag list`);
+		const step = checkStep(check);
+		assert.ok(
+			step,
+			`${check} is in JOB_FLAGS and has no step in ${CI_YML}:${host}`,
+		);
+		assert.ok(flags.length > 0, `${check} is gated on an empty flag list`);
 		for (const flag of flags) {
 			assert.ok(
 				FLAGS.includes(flag),
-				`${job} is gated on '${flag}', which is not in FLAGS: the module never writes that output, so the gate can never read it`,
+				`${check} is gated on '${flag}', which is not in FLAGS: the module never writes that output, so the gate can never read it`,
 			);
 			assert.ok(
-				jobIf(job).includes(`needs.changes.outputs.${flag}`),
-				`${job}'s \`if:\` does not read needs.changes.outputs.${flag}`,
+				checkIf(check).includes(`steps.classify.outputs.${flag}`),
+				`${check}'s step \`if:\` does not read steps.classify.outputs.${flag}`,
 			);
 		}
 	}
-	const declared = new Set([...gatedJobs, ...Object.keys(UNGATED_JOBS)]);
+	const declaredTopLevel = new Set([
+		...Object.values(CHECK_HOST_JOB),
+		...Object.keys(UNGATED_JOBS),
+	]);
 	for (const job of Object.keys(jobs)) {
 		assert.ok(
-			declared.has(job),
-			`${job} is in ${CI_YML} and in neither JOB_FLAGS nor UNGATED_JOBS: an ungated job pays full price unnoticed`,
+			declaredTopLevel.has(job),
+			`${job} is in ${CI_YML} and in neither CHECK_HOST_JOB nor UNGATED_JOBS: an ungated job pays full price unnoticed`,
 		);
 	}
-	for (const job of declared) {
+	for (const job of declaredTopLevel) {
 		assert.ok(jobs[job], `${job} is declared here and absent from ${CI_YML}`);
 	}
 	for (const [job, reason] of Object.entries(UNGATED_JOBS)) {
@@ -180,21 +216,25 @@ test("A1: the owner-finish regression follows unit scope and stays hosted-only",
  * Mutation: remove `!cancelled()` from a gated job; then remove a
  * `needs.<dep>.result == 'success'` clause.
  */
-test("A2: every gate escapes the implicit success() and names its dependencies", () => {
+test("A2: consolidated jobs have zero unexpected cross-job needs and gated steps read classify outputs", () => {
+	// Under Option 2B, ci.yml runs classification inside `ci-gate` and
+	// `bytecode-build` with zero cross-job `needs:` edges so no job can inherit
+	// a collateral skip. If any top-level job ever adds `needs:`, it must still
+	// escape implicit success() with `!cancelled()` and name every dep result.
 	for (const job of Object.keys(jobs)) {
-		if (!flagged(job)) continue;
-		assert.match(
-			jobIf(job),
-			/!\s*cancelled\(\)/,
-			`${job} is gated without a status-check function, so GitHub's implicit success() applies and a skipped dependency skips it`,
+		const deps = jobNeeds(job);
+		assert.deepEqual(
+			deps,
+			[],
+			`${job} declared unexpected cross-job needs (${deps.join(", ")}): consolidated ci.yml jobs must remain independent to prevent collateral skips`,
 		);
-		for (const dependency of jobNeeds(job)) {
-			if (dependency === "changes") continue;
-			assert.ok(
-				jobIf(job).includes(`needs.${dependency}.result`),
-				`${job} needs ${dependency} without naming its result, so a FAILED ${dependency} would still run it`,
-			);
-		}
+	}
+	assert.ok(gatedJobs.length > 0, "gatedJobs must be non-empty");
+	for (const check of gatedJobs) {
+		assert.ok(
+			flaggedStep(check),
+			`${check} is in JOB_FLAGS but its step if: does not read steps.classify.outputs.*`,
+		);
 	}
 	for (const job of Object.keys(jobs)) {
 		// `ci-gate` CONSUMES results, it starts no work over a skipped job's
@@ -220,17 +260,17 @@ test("A2: every gate escapes the implicit success() and names its dependencies",
  * unknown value instead of raising.
  */
 test("A3: every gate reads != 'false', and the writer refuses to emit a non-decision", () => {
-	for (const job of gatedJobs) {
-		for (const flag of JOB_FLAGS[job]) {
+	for (const check of gatedJobs) {
+		for (const flag of JOB_FLAGS[check]) {
 			assert.ok(
-				jobIf(job).includes(`needs.changes.outputs.${flag} != 'false'`),
-				`${job}'s gate on '${flag}' is not written as \`!= 'false'\`, so an output that was never written would skip it`,
+				checkIf(check).includes(`steps.classify.outputs.${flag} != 'false'`),
+				`${check}'s gate on '${flag}' is not written as \`!= 'false'\`, so an output that was never written would skip it`,
 			);
 		}
 		assert.doesNotMatch(
-			jobIf(job),
+			checkIf(check),
 			/==\s*'true'/,
-			`${job} compares against 'true': a crashed classifier reads as a green PR that ran nothing`,
+			`${check} compares against 'true': a crashed classifier reads as a green PR that ran nothing`,
 		);
 	}
 	// The writer is the second half of the same guarantee, so it is driven
@@ -722,7 +762,8 @@ test("A11: every job's local commands exist and match the workflow's own steps",
 			`'${job}' has no local command, so it must be in LOCAL_EXCLUSIONS with a reason`,
 		);
 		const blocks = runBlocks(job);
-		if (job === "check-types") assertCheckpointUnitParity(commands, blocks);
+		if (job === "release-contracts")
+			assertCheckpointUnitParity(commands, blocks);
 		for (const command of commands) {
 			/*
 			 * THE WHOLE COMMAND, not its first two tokens (agent review round 1,
@@ -835,29 +876,29 @@ test("A11 wiring mutants: extracted command remains reachable once with exact lo
 		shell.replace(DESKTOP_SHARD_COMMAND, `echo '${DESKTOP_SHARD_COMMAND}'`),
 	])
 		assert.throws(() => desktopStepBody(desktopJobs.test, bad));
-	const local = JOB_COMMANDS["check-types"];
-	assertCheckpointUnitParity(local, runBlocks("check-types"));
+	const local = JOB_COMMANDS["release-contracts"];
+	assertCheckpointUnitParity(local, runBlocks("release-contracts"));
 	assert.throws(() =>
 		assertCheckpointUnitParity(
 			local.map((c) =>
 				c.replace(" scripts/desktop-suite-checkpoints.test.mjs", ""),
 			),
-			runBlocks("check-types"),
+			runBlocks("release-contracts"),
 		),
 	);
 });
 
-test("A12: one module is named by both entry points, and FLAGS is the outputs list", () => {
-	const outputs = Object.keys(jobs.changes.outputs).sort();
-	assert.deepEqual(
-		outputs,
-		[...FLAGS].sort(),
-		"the `changes` job's outputs and the module's FLAGS disagree, so a flag exists on one side only",
-	);
-	const changesRun = runBlocks("changes").join("\n");
+test("A12: one module is named by both entry points, and FLAGS covers every scope-gated check", () => {
+	for (const host of ["ci-gate", "bytecode-build"]) {
+		const hostRun = (jobs[host].steps ?? []).map((s) => s.run ?? "").join("\n");
+		assert.ok(
+			hostRun.includes("ci-scope.mjs"),
+			`the \`${host}\` job does not run ${MODULE}`,
+		);
+	}
 	assert.ok(
-		changesRun.includes("ci-scope.mjs"),
-		`the \`changes\` job does not run ${MODULE}`,
+		FLAGS.includes("release_contracts"),
+		"FLAGS must include release_contracts for path-scoped release contract checks",
 	);
 	const checkChanged = String(pkg.scripts["check-changed"] ?? "");
 	assert.ok(
@@ -1022,8 +1063,8 @@ test("A13: the step itself executes the base copy, and fails OPEN without it", (
 		);
 		assert.deepEqual(
 			fellBack.output.trim().split("\n"),
-			FLAGS.map((flag) => `${flag}=true`),
-			"the fallback did not write every flag true, so an unclassifiable diff would skip jobs",
+			[...FLAGS.map((flag) => `${flag}=true`), "release_bump=false"],
+			"the fallback did not write every flag true (and release_bump=false), so an unclassifiable diff would skip jobs",
 		);
 	} finally {
 		for (const dir of temps) rmSync(dir, { recursive: true, force: true });
@@ -1616,7 +1657,7 @@ function assertProbeTransport(probe) {
 	assert.deepEqual(probe.permissions, { contents: "read" });
 	assert.deepEqual(probe.on.pull_request.paths, [
 		".github/workflows/desktop-checkpoint-probe.yml",
-		".github/workflows/ci.yml",
+		".github/workflows/full-suite.yml",
 		"scripts/desktop-suite-checkpoints*.mjs",
 		"scripts/desktop-suite-step.sh",
 		"scripts/desktop-test-lane-bound*.mjs",
@@ -2444,7 +2485,7 @@ test("A17c: every mutation that removes the guarantee changes the outcome", () =
  * Mutation: drop it from the release-contract step; or from `test:desktop`.
  */
 test("A18: this suite is wired into a CI step and the desktop list", () => {
-	const contracts = runBlocks("check-types").join("\n");
+	const contracts = runBlocks("release-contracts").join("\n");
 	assert.ok(
 		contracts.includes("scripts/ci-scope.test.mjs"),
 		"the release-contract step does not run this suite, so nothing would notice it becoming a guard nothing runs",
@@ -2457,6 +2498,75 @@ test("A18: this suite is wired into a CI step and the desktop list", () => {
 		contracts.includes("node scripts/check-build-env.mjs"),
 		"the release-contract step lost the build-environment contract this suite reads the workflow for",
 	);
+	// Path-scoped fail-open verification for release_contracts:
+	assert.equal(
+		classify(["src/renderer/src/features/chat/chat-page.tsx"])
+			.release_contracts,
+		false,
+		"ordinary renderer UI changes skip the 60s release-contract suite",
+	);
+	assert.equal(
+		classify([".github/workflows/ci.yml"]).release_contracts,
+		true,
+		"workflow edits always run release contracts",
+	);
+	assert.equal(
+		classify(["scripts/ci-scope.mjs"]).release_contracts,
+		true,
+		"classifier edits always run release contracts",
+	);
+	for (const lockstep of [
+		"scripts/check-evidence.mjs",
+		"scripts/fixtures/condense.parity.manifest.json",
+	]) {
+		assert.equal(
+			classify([lockstep]).release_contracts,
+			true,
+			`${lockstep} is pinned in lockstep by ci-scope.test.mjs and must trigger release_contracts`,
+		);
+	}
+	assert.equal(
+		classify(["some-new-root-config.toml"]).release_contracts,
+		true,
+		"unrecognised paths fail open to run release contracts",
+	);
+	// Defect (PR #2181 round 1, BLOCKER-1): any workflow job that uses
+	// `sparse-checkout` AND runs `pnpm install` must check out every patch
+	// path declared in package.json `pnpm.patchedDependencies` (pnpm reads
+	// patches even under `--ignore-scripts`).
+	const patchedPaths = Object.values(pkg.pnpm?.patchedDependencies ?? {});
+	assert.ok(
+		patchedPaths.length > 0,
+		"expected patchedDependencies in package.json",
+	);
+	const workflowDir = join(repoRoot, ".github", "workflows");
+	for (const file of readdirSync(workflowDir).filter((f) =>
+		f.endsWith(".yml"),
+	)) {
+		const wf = load(readFileSync(join(workflowDir, file), "utf8"));
+		for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+			const jobSteps = job.steps ?? [];
+			const installsPnpm = jobSteps.some(
+				(s) => typeof s.run === "string" && /\bpnpm\s+install\b/.test(s.run),
+			);
+			if (!installsPnpm) continue;
+			for (const s of jobSteps) {
+				const sparse = s.with?.["sparse-checkout"];
+				if (typeof sparse !== "string") continue;
+				const entries = sparse
+					.split(/\r?\n/)
+					.map((l) => l.trim().replace(/\/+$/, ""))
+					.filter(Boolean);
+				for (const patchPath of patchedPaths) {
+					const topDir = patchPath.split("/")[0];
+					assert.ok(
+						entries.includes(patchPath) || entries.includes(topDir),
+						`${file}:${jobName} runs pnpm install with sparse-checkout missing ${patchPath} (or ${topDir})`,
+					);
+				}
+			}
+		}
+	}
 });
 
 // ---------------------------------------------------------------------------
@@ -2514,8 +2624,8 @@ test("A20: --all writes every flag true", () => {
 		const written = readFileSync(output, "utf8").trim().split("\n");
 		assert.deepEqual(
 			written,
-			FLAGS.map((flag) => `${flag}=true`),
-			"--all did not write every flag as true, so the fallback would skip jobs",
+			[...FLAGS.map((flag) => `${flag}=true`), "release_bump=false"],
+			"--all did not write every flag as true plus release_bump=false, so the fallback would skip jobs",
 		);
 		assert.match(readFileSync(join(repo, ".summary"), "utf8"), /### Jobs/);
 	} finally {
@@ -3032,13 +3142,13 @@ const commitAll = (repo, message) => {
 
 const mv = (from, to, cwd) => git(["mv", from, to], cwd);
 
-/** The `changes` job's classify step, as its own text. */
-function classifyStepRun() {
-	const step = (jobs.changes.steps ?? []).find(
+/** The consolidated `ci-gate` job's classify step, as its own text. */
+function classifyStepRun(host = "ci-gate") {
+	const step = (jobs[host]?.steps ?? []).find(
 		(candidate) =>
 			typeof candidate.run === "string" && candidate.run.includes(MODULE),
 	);
-	assert.ok(step, `the \`changes\` job has no step that runs ${MODULE}`);
+	assert.ok(step, `the \`${host}\` job has no step that runs ${MODULE}`);
 	return step.run;
 }
 
@@ -3286,7 +3396,7 @@ test("A17e: four protected workers feed one exact fail-closed Desktop Tests resu
 	assert.deepEqual(result.needs, ["changes", "test"]);
 	assert.equal(
 		result.if.trim().replace(/\s+/g, " "),
-		"always() && (needs.changes.outputs.unit != 'false' || needs.changes.result != 'success')",
+		"always() && needs.changes.outputs.mode == 'full' && (needs.changes.outputs.unit != 'false' || needs.changes.result != 'success')",
 	);
 	assert.equal(result.env.CLASSIFIER_RESULT, "${{ needs.changes.result }}");
 	assert.equal(result.env.WORKER_RESULT, "${{ needs.test.result }}");
@@ -3349,19 +3459,28 @@ test("A17e: four protected workers feed one exact fail-closed Desktop Tests resu
 		worker.steps.find((step) => step.run === "pnpm test:tag-dialogs").if,
 		"${{ matrix.shard == 0 }}",
 	);
+	// Duplicate QA bundle build steps were removed from `full-suite.yml`'s
+	// desktop test shards (Option 2B), while cached `electron-runtime` stays
+	// wired for desktop-inventory tests that invoke `installedElectronBinary()`.
 	for (const name of [
 		"Build plain-JS bundle for isolated native QA",
 		"Upload isolated native QA bundle",
 	]) {
-		const step = worker.steps.find((candidate) => candidate.name === name);
-		assert.ok(step.if.includes("matrix.shard == 0"));
-		assert.ok(step.if.includes("!cancelled()"));
-		assert.ok(step.if.includes("github.event_name == 'pull_request'"));
+		assert.equal(
+			worker.steps.find((candidate) => candidate.name === name),
+			undefined,
+			`${name} must not duplicate work inside full-suite.yml shards`,
+		);
 	}
-	assert.ok(
-		worker.steps
-			.find((step) => step.name === "Upload isolated native QA bundle")
-			.if.includes("steps.qa_bundle.outcome == 'success'"),
+	const runtimePhases = worker.steps
+		.filter(
+			(candidate) => candidate.uses === "./.github/actions/electron-runtime",
+		)
+		.map((candidate) => candidate.with?.phase);
+	assert.deepEqual(
+		runtimePhases,
+		["prepare", "assert"],
+		"desktop test shards must restore and assert the cached Electron runtime",
 	);
 	/*
 	 * THE LOG-PAYLOAD GUARD: a ceiling cannot name a multi-megabyte line, so the
@@ -3443,77 +3562,36 @@ test("A17e: four protected workers feed one exact fail-closed Desktop Tests resu
  * `cancel-in-progress: true` in full-suite.yml; add `issues: write` or a
  * `gh issue` step back; key the concurrency group by a constant again.
  */
-test("A18: CI Gate needs every job and reds only on failure or cancellation", () => {
+test("A18: consolidated 2-job Linux ci.yml preserves required checks and PR-only triggers", () => {
+	const on = workflow.on ?? workflow[true];
+	// No redundant `push: main` trigger: ruleset enforces CI Gate, Bytecode Build
+	// Check, and Merge gate (full suite) on every PR with zero bypasses.
+	assert.equal(on.push, undefined, "ci.yml must not re-run on push: main");
+	assert.ok(Object.hasOwn(on, "pull_request"));
+	assert.ok(Object.hasOwn(on, "workflow_dispatch"));
+
 	const gate = jobs["ci-gate"];
 	assert.equal(gate.name, "CI Gate");
-	assert.equal(String(gate.if).trim(), "always()");
-	assert.deepEqual(
-		[...gate.needs].sort(),
-		Object.keys(jobs)
-			.filter((job) => job !== "ci-gate")
-			.sort(),
+	assert.equal(gate.strategy, undefined);
+	assert.equal(gate["runs-on"], "ubuntu-latest");
+	// Version bump guard stays event-gated on pull_request inside CI Gate so a
+	// PR can never skip its own version-line check.
+	const bumpStep = gate.steps.find(
+		(step) => step.name === "Reject a version bump outside a release PR",
 	);
-	const body = gate.steps.map((step) => step.run ?? "").join("\n");
-	assert.ok(
-		gate.steps.some(
-			(step) =>
-				step.env?.NEEDS === "${{ toJSON(needs) }}" &&
-				step.env?.EVENT_NAME === "${{ github.event_name }}",
-		),
-	);
-	assert.match(body, /v\.result === 'success'/);
-	assert.match(body, /process\.exit\(1\)/);
-
-	// Execute the real CI Gate step script to prove fail-closed allowlist behaviour:
-	// - `version-bump-guard` skipped on `pull_request` MUST fail; skipped on `push` passes.
-	// - `changes` skipped or any `abandoned`/`failure`/`cancelled` result MUST fail.
-	const gateScript = body.split("<<'NODE'\n")[1].replace(/\n\s*NODE\s*$/, "");
-	const runCiGate = (needsPayload, eventName) =>
-		spawnSync(process.execPath, ["--input-type=module", "-e", gateScript], {
-			encoding: "utf8",
-			env: {
-				PATH: process.env.PATH,
-				NEEDS: JSON.stringify(needsPayload),
-				EVENT_NAME: eventName,
-			},
-		});
-	const allGreenCi = Object.fromEntries(
-		gate.needs.map((n) => [n, { result: "success" }]),
-	);
-	assert.equal(runCiGate(allGreenCi, "pull_request").status, 0);
-	assert.equal(
-		runCiGate(
-			{ ...allGreenCi, "version-bump-guard": { result: "skipped" } },
-			"push",
-		).status,
-		0,
-		"version-bump-guard legitimately skips on push to main",
+	assert.ok(bumpStep, "CI Gate must run version-bump-guard on pull requests");
+	assert.equal(bumpStep.if, "github.event_name == 'pull_request'");
+	assert.match(bumpStep.run, /version-bump-guard\.mjs/);
+	// Single `--ignore-scripts` install inside CI Gate skips Electron downloads.
+	const installStep = gate.steps.find(
+		(step) => step.name === "Install dependencies",
 	);
 	assert.equal(
-		runCiGate(
-			{ ...allGreenCi, "version-bump-guard": { result: "skipped" } },
-			"pull_request",
-		).status,
-		1,
-		"a skipped version-bump-guard on a pull request must fail CI Gate",
-	);
-	assert.equal(
-		runCiGate({ ...allGreenCi, changes: { result: "skipped" } }, "pull_request")
-			.status,
-		1,
-		"a skipped changes classifier must fail CI Gate",
-	);
-	assert.equal(
-		runCiGate({ ...allGreenCi, lint: { result: "abandoned" } }, "pull_request")
-			.status,
-		1,
-		"an abandoned or unknown result must fail closed",
+		installStep.run,
+		"pnpm install --frozen-lockfile --ignore-scripts",
 	);
 
-	// Main-push concurrency coalescing: non-release `main` pushes coalesce into
-	// `'ci-main'` with `cancel-in-progress` false on `main`, while release bumps
-	// (`chore(release)`) and `workflow_dispatch` on `main` keep per-SHA records,
-	// and PR `synchronize` still cancels in-progress runs.
+	// Concurrency cancels superseded PR synchronize runs.
 	assert.match(workflow.concurrency.group, /'ci-main'/u);
 	assert.match(
 		workflow.concurrency.group,
@@ -3524,53 +3602,60 @@ test("A18: CI Gate needs every job and reds only on failure or cancellation", ()
 		workflow.concurrency["cancel-in-progress"],
 		"${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}",
 	);
-	// The existing required check keeps its exact, LITERAL name and no matrix:
-	// a matrix suffixes the rendered name, and an expression name is posted raw
-	// when the job is skipped, so either shape strands the required check
-	// (native-bytecode-artifact.test.mjs guards every required name).
+
+	// Required check `Bytecode Build Check` stays literal, matrix-free, Linux-only,
+	// and compiles main-only bytecode without compiling the renderer.
 	assert.equal(jobs["bytecode-build"].name, "Bytecode Build Check");
 	assert.equal(jobs["bytecode-build"].strategy, undefined);
-	// The Mac artifact twin runs on the same trigger and reds this gate (its
-	// membership in `needs` is covered by the deepEqual above).
-	const mac = jobs["bytecode-build-macos"];
-	assert.equal(mac.name, "Bytecode Build Check (macos-15)");
-	assert.equal(mac["runs-on"], "macos-15");
-	assert.equal(String(mac.if).trim(), String(jobs["bytecode-build"].if).trim());
-	assert.deepEqual(mac.needs, jobs["bytecode-build"].needs);
-	assert.ok(gate.needs.includes("bytecode-build-macos"));
+	assert.equal(jobs["bytecode-build"]["runs-on"], "ubuntu-latest");
 	assert.ok(
-		mac.steps.some((step) => step.uses?.startsWith("actions/upload-artifact@")),
+		jobs["bytecode-build"].steps.some(
+			(step) => step.run === "LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build",
+		),
 	);
-	// The QA bundle survived the shard's removal, under the artifact name QA reads.
-	const upload = jobs["qa-bundle"].steps.find((step) =>
-		step.uses?.startsWith("actions/upload-artifact@"),
-	);
-	assert.equal(
-		upload.with.name,
-		"ui-qa-bundle-${{ github.event.pull_request.number }}-${{ github.run_id }}",
-	);
+
+	// Mac bytecode, QA bundle, and music acceptance are opt-in workflow_dispatch
+	// only (zero macOS runners on PR pushes).
+	for (const [id, input] of [
+		["qa-bundle", "inputs.qa_bundle == true"],
+		["bytecode-build-macos", "inputs.bytecode_macos == true"],
+		["music-acceptance", "inputs.music_acceptance_mode != 'off'"],
+	]) {
+		assert.ok(jobs[id], `${id} opt-in job must exist`);
+		assert.match(
+			String(jobs[id].if),
+			/github\.event_name == 'workflow_dispatch'/,
+			`${id} must be opt-in workflow_dispatch only`,
+		);
+		assert.ok(String(jobs[id].if).includes(input), `${id} input guard`);
+	}
+	// Both `ci-gate` and `bytecode-build` run base-ref classification.
+	assert.ok(classifyStepRun("bytecode-build").includes("git show"));
 });
 
-test("A18: the full suite runs on main, nightly and on demand, and files no issues", () => {
+test("A18: full-suite.yml runs diff-scoped on PRs, full+macOS nightly, no push:main, and files no issues", () => {
 	const full = load(readFileSync(join(repoRoot, FULL_SUITE_YML), "utf8"));
 	const on = full.on ?? full[true];
-	assert.deepEqual(on.push.branches, ["main"]);
+	assert.equal(
+		on.push,
+		undefined,
+		"full-suite.yml must not re-run full shards on every push: main",
+	);
 	assert.ok(on.schedule?.length >= 1);
 	assert.ok(Object.hasOwn(on, "workflow_dispatch"));
 	// The merge gate's trigger, and the ONLY pull-request event this workflow
 	// listens for: `opened`/`synchronize` would run the suite on every push of
-	// every PR again, which is the cost that moved it here.
+	// every PR again.
 	assert.deepEqual(on.pull_request, { types: ["labeled"] });
 	assert.deepEqual(full.concurrency, {
 		group: "full-suite-${{ github.ref }}",
 		"cancel-in-progress": false,
 	});
-	assert.deepEqual(full.permissions, { contents: "read" });
+	assert.deepEqual(full.permissions, { contents: "read", actions: "read" });
 	for (const [id, job] of Object.entries(full.jobs))
 		assert.equal(job.permissions, undefined, `${id} widens permissions`);
 	// Retired: no reporter job, no issue-filing step, no `issues: write` anywhere.
 	assert.equal(full.jobs.report, undefined, "the issue reporter is retired");
-	// Comments may (and do) explain the retirement, so only live YAML is pinned.
 	const text = readFileSync(join(repoRoot, FULL_SUITE_YML), "utf8")
 		.split("\n")
 		.filter((line) => !/^\s*#/u.test(line))
@@ -3578,6 +3663,20 @@ test("A18: the full suite runs on main, nightly and on demand, and files no issu
 	assert.doesNotMatch(text, /issues:\s*write/u);
 	assert.doesNotMatch(text, /gh (issue|label)\b/u);
 	assert.doesNotMatch(text, /Full test suite red on main/u);
+	// Option 2B: zero macOS jobs on pull_request; native-proofs runs nightly + dispatch.
+	assert.doesNotMatch(
+		String(full.jobs["native-proofs"].if),
+		/github\.event_name == 'pull_request'/,
+		"native-proofs must not fire on PR merge gates (moved to nightly + workflow_dispatch)",
+	);
+	assert.match(
+		String(full.jobs["native-proofs"].if),
+		/github\.event_name == 'schedule'/,
+	);
+	assert.ok(
+		full.jobs["affected-tests"],
+		"PR diff-scoped affected-tests job must exist",
+	);
 });
 
 /*

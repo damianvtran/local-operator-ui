@@ -21,9 +21,10 @@ class HostedSetupContracts(unittest.TestCase):
             "const fs=require('fs'),yaml=require('yaml');console.log(JSON.stringify(yaml.parse(fs.readFileSync('.github/workflows/ci.yml','utf8'))));"],
             cwd=UI, capture_output=True, text=True, check=True)
         cls.workflow = json.loads(result.stdout)
-        cls.steps = next(job['steps'] for job in cls.workflow['jobs'].values()
-                         if any(step.get('name') == 'Prepare isolated music acceptance dependencies'
-                                for step in job.get('steps', [])))
+        cls.job = next(job for job in cls.workflow['jobs'].values()
+                       if any(step.get('name') == 'Prepare isolated music acceptance dependencies'
+                              for step in job.get('steps', [])))
+        cls.steps = cls.job['steps']
 
     def step(self, name):
         return next(step for step in self.steps if step.get('name') == name)
@@ -45,8 +46,14 @@ class HostedSetupContracts(unittest.TestCase):
         self.assertLess(dependencies['run'].index('sys.version_info'), dependencies['run'].index('python -m venv'))
         self.assertNotIn('python3 -m venv', dependencies['run'])
         self.assertNotIn('MUSIC_NATIVE_LEASE', json.dumps([init, python, dependencies]))
-        # Evaluate the actual YAML predicates, including automatic/refused modes.
+        # Evaluate the effective YAML predicates (job runs-on + job `if:` +
+        # optional step `if:`), including automatic/refused modes.
+        job_if = self.job.get('if')
+        job_runs_on_macos = str(self.job.get('runs-on', '')).startswith('macos')
         for step in [init, python, dependencies]:
+            clauses = [c for c in (job_if, step.get('if')) if c]
+            self.assertTrue(clauses, f"{step.get('name')} has neither job-level nor step-level if guard")
+            expr = ' and '.join(f"({c.replace('&&', 'and')})" for c in clauses)
             for event, mode, os_name, expected in [('push','native','macOS',False),
                     ('workflow_dispatch','off','macOS',False),
                     ('workflow_dispatch','preflight','macOS',True),
@@ -55,7 +62,9 @@ class HostedSetupContracts(unittest.TestCase):
                 context = dict(runner=SimpleNamespace(os=os_name),
                     github=SimpleNamespace(event_name=event),
                     inputs=SimpleNamespace(music_acceptance_mode=mode))
-                self.assertEqual(eval(step['if'].replace('&&','and'), {}, context), expected)
+                # A dedicated macos-* job can never be scheduled on Linux.
+                os_eligible = (os_name == 'macOS') if job_runs_on_macos else True
+                self.assertEqual(os_eligible and bool(eval(expr, {}, context)), expected)
 
     def test_actual_ffmpeg_acquisition_branch_and_failure_controls(self):
         # Execute the actual dependency acquisition prefix, never brew/ffmpeg on

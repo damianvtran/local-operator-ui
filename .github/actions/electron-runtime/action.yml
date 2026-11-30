@@ -4,6 +4,10 @@ inputs:
   phase:
     description: prepare before dependency installation, assert before using the runtime
     required: true
+  key-suffix:
+    description: optional suffix appended to the cache key (e.g. -dual-arch for macOS arm64+x64 release jobs)
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -51,7 +55,7 @@ runs:
         # Outside the checkout so archive restoration never dirties the tree.
         # GITHUB_ENV below shares it with the install's postinstall hook.
         path: ${{ runner.temp }}/electron-runtime-downloads
-        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}
+        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
 
     - name: Share the archive location with installation and assertion
       if: inputs.phase == 'prepare'

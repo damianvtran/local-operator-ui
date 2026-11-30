@@ -59,6 +59,13 @@ on:
   push:
     branches:
       - main
+    # Only run when the declared version or the guard itself changed; every
+    # non-version merge to `main` cannot rewind `package.json`.
+    paths:
+      - 'package.json'
+      - 'scripts/version-bump-guard.mjs'
+      - 'scripts/entry-point.mjs'
+      - '.github/workflows/release-gate.yml'
   workflow_dispatch:
 
 permissions:
@@ -86,6 +93,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            package.json
+            scripts/version-bump-guard.mjs
+            scripts/entry-point.mjs
+          sparse-checkout-cone-mode: false
 
       # No `pnpm install`: the check imports node builtins and the
       # repository's own scripts, so this job is a checkout and one node

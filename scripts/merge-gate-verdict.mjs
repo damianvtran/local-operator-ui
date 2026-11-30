@@ -34,18 +34,25 @@
  * @param {object} input
  * @param {Record<string, {result: string}>} input.needs  `toJSON(needs)` from the job.
  * @param {string} input.eventName                          `github.event_name`.
+ * @param {string} [input.mode]                             `needs.changes.outputs.mode`: "skip" | "unchanged" | "affected" | "full" | "".
+ * @param {string} [input.unitScope]                        `needs.changes.outputs.unit`: "true" | "false" | "".
  * @param {string} input.nativeScope                        `needs.changes.outputs.native`: "true" | "false" | "".
- * @param {string} [input.nativeSkipAllowed]                "true" for runs that never ask for the lane.
+ * @param {string} [input.nativeSkipAllowed]                "true" for runs that do not require the native lane.
  * @returns {{bad: Array<{job: string, result: string}>, reasons: Record<string, string>}}
  */
 export function gateVerdict({
 	needs,
 	eventName,
+	mode = "",
+	unitScope = "",
 	nativeScope,
 	nativeSkipAllowed,
 }) {
 	const bad = [];
 	const reasons = {};
+	const hasAffectedJob = Object.hasOwn(needs ?? {}, "affected-tests");
+	const unchangedNightly = mode === "unchanged" && eventName === "schedule";
+	const inertOrBumpSkip = mode === "skip" && unitScope === "false";
 	for (const [job, { result }] of Object.entries(needs ?? {})) {
 		if (result === "success") continue;
 		if (result !== "skipped") {
@@ -57,7 +64,36 @@ export function gateVerdict({
 			bad.push({ job, result });
 			continue;
 		}
-		if (job === "native-proofs") {
+		if (unchangedNightly) {
+			reasons[job] = "skip allowed: main SHA already tested green on nightly";
+			continue;
+		}
+		if (inertOrBumpSkip) {
+			reasons[job] = "skip allowed: release bump or inert diff (unit=false)";
+			continue;
+		}
+		if (job === "affected-tests") {
+			if (mode === "full") {
+				reasons[job] = "skip allowed: full sharded suite covers this run";
+				continue;
+			}
+			bad.push({ job, result });
+			continue;
+		}
+		if (job === "test" || job === "desktop-tests-result") {
+			if (mode === "affected") {
+				reasons[job] =
+					"skip allowed: diff-scoped affected-tests covers this PR";
+				continue;
+			}
+			if (!hasAffectedJob && !mode) {
+				reasons[job] = "skip allowed: not a gate-critical job";
+				continue;
+			}
+			bad.push({ job, result });
+			continue;
+		}
+		if (job === "native-proofs" || job === "build-renderer-for-native") {
 			if (nativeScope === "false") {
 				reasons[job] = "skip allowed: no changed path can alter the packed app";
 				continue;
@@ -67,15 +103,9 @@ export function gateVerdict({
 					"skip allowed: this run does not ask for the native lane";
 				continue;
 			}
-			// Everything else is a gate run over a head that needs the proof: a pull
-			// request, or a dispatch of a branch. A dispatch that asked not to run it
-			// cannot certify a head the diff says needs it.
 			bad.push({ job, result });
 			continue;
 		}
-		// Every other skipped job is a scope decision inside the suite, and the
-		// jobs that must never skip (`changes`, `native-proofs` on a gate run)
-		// are handled above.
 		reasons[job] = "skip allowed: not a gate-critical job";
 	}
 	return { bad, reasons };

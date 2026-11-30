@@ -228,7 +228,7 @@ const RETIRED_SECRETS = [
  * cannot outlive the reason for it.
  */
 const NOTARIZATION_CREDENTIAL_CHECKERS = {
-	"publish.yml:preflight-macos:Check required secrets":
+	"publish.yml:validate-release:Check required secrets":
 		"asserts the three credentials exist before the 30-50 minute packaging job; it reads them for emptiness and never prints a value.",
 };
 /** The gate that refuses a notarisation which skipped instead of running. */

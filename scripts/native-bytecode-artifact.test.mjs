@@ -112,24 +112,27 @@ test("Mac CI build gets bounded heap without changing Linux or Electron runtime 
 	}
 });
 
-test("native artifact retains the Linux gate, adds one Mac build job and uploads only staged output", () => {
-	// Same trigger as the gate, so the artifact exists exactly when the gate ran.
-	assert.deepEqual(job.needs, gateJob.needs);
-	assert.equal(String(job.if).trim(), String(gateJob.if).trim());
+test("native artifact retains the Linux gate, makes Mac build opt-in dispatch and uploads only staged output", () => {
+	// Linux gate runs main-only bytecode compilation without compiling the
+	// 7,600+ module renderer, while the Mac native artifact job is opt-in via
+	// `workflow_dispatch` (`inputs.bytecode_macos == true`) so PR pushes spend
+	// zero macOS runner slots.
+	const gateBuild = gateJob.steps.find(
+		(step) => step.name === "Build main with V8 bytecode",
+	);
+	assert.ok(gateBuild, "bytecode-build must retain its build step");
+	assert.equal(gateBuild.run, "LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build");
+	assert.match(
+		String(job.if),
+		/github\.event_name == 'workflow_dispatch' && inputs\.bytecode_macos == true/,
+	);
 	assert.equal(job["runs-on"], "macos-15");
 	assert.equal(job.strategy, undefined);
-	assert.ok(workflow.jobs["ci-gate"].needs.includes("bytecode-build-macos"));
 	assert.equal(job.env.VITE_DISABLE_BACKEND_MANAGER, "true");
 	assert.equal(job.env.VITE_LOCAL_OPERATOR_API_URL, "http://127.0.0.1:9");
 	assert.equal(job.env.VITE_RADIENT_SERVER_BASE_URL, "http://127.0.0.1:9");
 	assert.equal(job.env.VITE_PUBLIC_POSTHOG_HOST, "http://127.0.0.1:9");
 	assert.ok(job.steps[0].with.ref.includes("pull_request.head.sha"));
-	// The Mac artifact is built and validated like the gate's: every step the
-	// gate runs (checkout, toolchain, Electron cache, install, runtime and
-	// bytecode assertions) runs here too, under the same name.
-	const macSteps = new Set(job.steps.map((step) => step.name));
-	for (const step of gateJob.steps)
-		assert.ok(macSteps.has(step.name), step.name);
 	assert.equal(job.steps.filter((step) => step.run === "pnpm build").length, 1);
 	assert.ok(
 		job.steps.some((step) =>

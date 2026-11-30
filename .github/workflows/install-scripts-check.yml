@@ -3,7 +3,6 @@ name: Installation Scripts Sanity Check
 on:
   push:
     branches:
-      - 'dev-*'
       - 'main'
     paths:
       - 'src/main/backend/scripts/**'
@@ -45,6 +44,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src/main/backend/scripts
+            src/shared/bundled-runtime-layout.json
+            scripts/setup-python-resource.sh
+            scripts/setup-python-resource.ps1
+          sparse-checkout-cone-mode: false
       
       - name: Setup environment
         run: |
@@ -211,6 +217,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src/main/backend/scripts
+            src/shared/bundled-runtime-layout.json
+            scripts/setup-python-resource.sh
+            scripts/setup-python-resource.ps1
+          sparse-checkout-cone-mode: false
       
       - name: Setup environment
         shell: pwsh
@@ -412,6 +425,13 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src/main/backend/scripts
+            src/shared/bundled-runtime-layout.json
+            scripts/setup-python-resource.sh
+            scripts/setup-python-resource.ps1
+          sparse-checkout-cone-mode: false
       
       - name: Setup environment
         run: |
@@ -571,6 +591,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            package.json
+            pnpm-lock.yaml
+            pnpm-workspace.yaml
+            patches
+            src/shared/bundled-runtime-layout.json
+            scripts/setup-python-resource.ps1
+          sparse-checkout-cone-mode: false
 
       # The release job's own toolchain setup, mirrored: pnpm 10.29.2 and
       # Node 22.13.1 are the pins `publish.yml`'s build-windows job uses, so
@@ -587,7 +616,7 @@ jobs:
           cache: 'pnpm'
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       # The mechanism this records, so a future reader does not have to
       # re-derive it from a release log. The release's own chain is a pwsh step
