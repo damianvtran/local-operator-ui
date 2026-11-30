@@ -446,7 +446,11 @@ const PARITY_MODEL_PREFIX = "src/renderer/src/features/chat/canonical/";
  */
 export const RELEASE_CONTRACT_PREFIXES = ["scripts/vite-plugins/", "build/"];
 
-export const RELEASE_CONTRACT_EXACT = new Set(["electron.vite.config.js"]);
+export const RELEASE_CONTRACT_EXACT = new Set([
+	"electron.vite.config.js",
+	"scripts/check-evidence.mjs",
+	"scripts/fixtures/condense.parity.manifest.json",
+]);
 
 export const RELEASE_CONTRACT_SCRIPT_RE =
 	/^scripts\/(?:ci-scope|version-bump-guard|test-version-bump-guard|validate-release|test-validate-release|test-release-safety|test-publish-workflow|release-state|release-baseline|release-candidate|upload-release|mac-build-arch|merge-update-feed|notarize|verify-macos-artifacts|render-mac-entitlements|macos-entitlement-policy|check-packaged-closure|verify-bundled-uv|appimage-update-info|native-bytecode-artifact|check-build-env|entry-point|require-report|require-notarized-dmg|desktop-suite-checkpoints|desktop-suite-step|desktop-test-|merge-gate|native-scope|affected-tests|apply-release-bump|incumbent-|signed-update-|verify-signed-update)/;

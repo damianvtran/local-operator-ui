@@ -7,6 +7,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	realpathSync,
 	rmSync,
 	writeFileSync,
@@ -137,8 +138,9 @@ const runBlocks = (job, set = jobs) => {
 };
 const gatedJobs = Object.keys(JOB_FLAGS);
 
-/** The jobs in `ci.yml` whose `if:` reads the classifier's output at all. */
-const flagged = (job) => jobIf(job).includes("needs.changes.outputs.");
+/** The checks in `ci.yml` whose `if:` reads the in-job classifier's outputs. */
+const flaggedStep = (check) =>
+	checkIf(check).includes("steps.classify.outputs.");
 
 // ---------------------------------------------------------------------------
 // A1 - every check is gated on flags that exist, and every job is accounted for
@@ -214,21 +216,25 @@ test("A1: the owner-finish regression follows unit scope and stays hosted-only",
  * Mutation: remove `!cancelled()` from a gated job; then remove a
  * `needs.<dep>.result == 'success'` clause.
  */
-test("A2: every gate escapes the implicit success() and names its dependencies", () => {
+test("A2: consolidated jobs have zero unexpected cross-job needs and gated steps read classify outputs", () => {
+	// Under Option 2B, ci.yml runs classification inside `ci-gate` and
+	// `bytecode-build` with zero cross-job `needs:` edges so no job can inherit
+	// a collateral skip. If any top-level job ever adds `needs:`, it must still
+	// escape implicit success() with `!cancelled()` and name every dep result.
 	for (const job of Object.keys(jobs)) {
-		if (!flagged(job)) continue;
-		assert.match(
-			jobIf(job),
-			/!\s*cancelled\(\)/,
-			`${job} is gated without a status-check function, so GitHub's implicit success() applies and a skipped dependency skips it`,
+		const deps = jobNeeds(job);
+		assert.deepEqual(
+			deps,
+			[],
+			`${job} declared unexpected cross-job needs (${deps.join(", ")}): consolidated ci.yml jobs must remain independent to prevent collateral skips`,
 		);
-		for (const dependency of jobNeeds(job)) {
-			if (dependency === "changes") continue;
-			assert.ok(
-				jobIf(job).includes(`needs.${dependency}.result`),
-				`${job} needs ${dependency} without naming its result, so a FAILED ${dependency} would still run it`,
-			);
-		}
+	}
+	assert.ok(gatedJobs.length > 0, "gatedJobs must be non-empty");
+	for (const check of gatedJobs) {
+		assert.ok(
+			flaggedStep(check),
+			`${check} is in JOB_FLAGS but its step if: does not read steps.classify.outputs.*`,
+		);
 	}
 	for (const job of Object.keys(jobs)) {
 		// `ci-gate` CONSUMES results, it starts no work over a skipped job's
@@ -2509,11 +2515,58 @@ test("A18: this suite is wired into a CI step and the desktop list", () => {
 		true,
 		"classifier edits always run release contracts",
 	);
+	for (const lockstep of [
+		"scripts/check-evidence.mjs",
+		"scripts/fixtures/condense.parity.manifest.json",
+	]) {
+		assert.equal(
+			classify([lockstep]).release_contracts,
+			true,
+			`${lockstep} is pinned in lockstep by ci-scope.test.mjs and must trigger release_contracts`,
+		);
+	}
 	assert.equal(
 		classify(["some-new-root-config.toml"]).release_contracts,
 		true,
 		"unrecognised paths fail open to run release contracts",
 	);
+	// Defect (PR #2181 round 1, BLOCKER-1): any workflow job that uses
+	// `sparse-checkout` AND runs `pnpm install` must check out every patch
+	// path declared in package.json `pnpm.patchedDependencies` (pnpm reads
+	// patches even under `--ignore-scripts`).
+	const patchedPaths = Object.values(pkg.pnpm?.patchedDependencies ?? {});
+	assert.ok(
+		patchedPaths.length > 0,
+		"expected patchedDependencies in package.json",
+	);
+	const workflowDir = join(repoRoot, ".github", "workflows");
+	for (const file of readdirSync(workflowDir).filter((f) =>
+		f.endsWith(".yml"),
+	)) {
+		const wf = load(readFileSync(join(workflowDir, file), "utf8"));
+		for (const [jobName, job] of Object.entries(wf.jobs ?? {})) {
+			const jobSteps = job.steps ?? [];
+			const installsPnpm = jobSteps.some(
+				(s) => typeof s.run === "string" && /\bpnpm\s+install\b/.test(s.run),
+			);
+			if (!installsPnpm) continue;
+			for (const s of jobSteps) {
+				const sparse = s.with?.["sparse-checkout"];
+				if (typeof sparse !== "string") continue;
+				const entries = sparse
+					.split(/\r?\n/)
+					.map((l) => l.trim().replace(/\/+$/, ""))
+					.filter(Boolean);
+				for (const patchPath of patchedPaths) {
+					const topDir = patchPath.split("/")[0];
+					assert.ok(
+						entries.includes(patchPath) || entries.includes(topDir),
+						`${file}:${jobName} runs pnpm install with sparse-checkout missing ${patchPath} (or ${topDir})`,
+					);
+				}
+			}
+		}
+	}
 });
 
 // ---------------------------------------------------------------------------

@@ -560,6 +560,41 @@ test("i18n catalogue barrel fanout and type-only imports are decoupled; 2-hop bo
 	assert.equal(parseArgs(["--max-hops", "3"]).maxHops, 3);
 });
 
+test("workflow and merge-gate selector paths are classified BROAD, and full-suite.yml enforces escalation and nightly dedupe", () => {
+	const graph = { importers: new Map(), dirMentions: new Map() };
+	const inventory = [...GUARD_TESTS, "scripts/other.test.mjs"];
+	for (const path of [
+		".github/workflows/full-suite.yml",
+		".github/workflows/ci.yml",
+		"scripts/affected-tests.mjs",
+		"scripts/merge-gate-verdict.mjs",
+	]) {
+		const res = selectTests([path], { graph, inventory, exempt: {} });
+		assert.deepEqual(
+			res.broad,
+			[path],
+			`${path} must be classified BROAD so PR merge gates escalate to full 6-shard suite`,
+		);
+	}
+	const fullSuite = readFileSync(".github/workflows/full-suite.yml", "utf8");
+	// MAJOR-1: nightly SHA dedupe counts schedule runs only, never workflow_dispatch
+	// (which defaults native_proofs=false and can run full_suite=false).
+	assert.match(fullSuite, /\.event == \\"schedule\\"\)\]/);
+	assert.doesNotMatch(
+		fullSuite,
+		/\.event == \\"schedule\\" or \.event == \\"workflow_dispatch\\"/,
+	);
+	// MAJOR-3: direct escalation before invoking PR-head affected-tests.mjs, and
+	// workflow_dispatch with full_suite=false resolves real merge-base + escalates.
+	assert.match(fullSuite, /select_mode_for_base\(\)/);
+	assert.match(
+		fullSuite,
+		/scripts\/affected-tests\\\.mjs\$\|scripts\/merge-gate-verdict\\\.mjs\$/,
+	);
+	assert.match(fullSuite, /select_mode_for_base "\$merge_base"/);
+	assert.doesNotMatch(fullSuite, /git fetch --no-tags --depth=1 origin main/);
+});
+
 test("the CLI lists a real selection without running it", () => {
 	const result = spawnSync(
 		process.execPath,

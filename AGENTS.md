@@ -1335,7 +1335,8 @@ argument; `scripts/hold-lifetime-rig.mjs` spawns a packaged `.app`'s
 `npx electron`). Each of those rows asserts the switch's call is present, so a
 rig that loses it fails the scan by name. **It is a sibling of the notification scan rather than another column in
 it, because the two disagree on real rows**: `scripts/npx-smoke-test.mjs` (the
-`npx-sanity-check` job, which LAUNCHES the packed app on macOS) and
+macOS `npx` smoke step in `full-suite.yml`'s `native-proofs` job, which LAUNCHES
+the packed app on macOS) and
 `scripts/verify-signed-update.mjs` (which boots the real packaged app three times
 on GitHub's runner) are deliberately unguarded for notifications — a released
 build has no parked gate to banner about — and are guarded here, because they are
@@ -2486,15 +2487,19 @@ look is a rule that fails on the day someone does not.
 
 ### The merge gate (full suite)
 
-**The full desktop suite and macOS native app proofs run for a pull request
-EXACTLY ONCE, at the merge gate, and a red gate blocks the merge.** Review rounds
-stay cheap: nothing here runs the suite or the four PR native scenes per push
-(*Targeted tests* above). The trigger is a LABEL EVENT -
-`pull_request: [labeled]` in `.github/workflows/full-suite.yml` - and the check
-carrying the verdict is `Merge gate (full suite)`, reported by that workflow's
-`merge-gate` job from the `changes`, `test`, `desktop-tests-result` and
-`native-proofs` results. Mid-review QA can also run `native-proofs` on demand via
-`gh workflow run full-suite.yml --ref <branch> -f native_proofs=true`.
+**The diff-scoped merge gate runs for a pull request EXACTLY ONCE, at the merge
+gate, and a red gate blocks the merge.** Review rounds stay cheap: nothing here
+runs the desktop test suite or macOS native scenes per push (*Targeted tests*
+above). The trigger is a LABEL EVENT - `pull_request: [labeled]` in
+`.github/workflows/full-suite.yml` - and the check carrying the verdict is
+`Merge gate (full suite)`, reported by that workflow's `merge-gate` job from
+the `changes`, `affected-tests`, `test`, `desktop-tests-result`,
+`build-renderer-for-native`, and `native-proofs` results. Ordinary PRs execute
+2-hop `affected-tests` on 1 Linux runner (0 macOS jobs); `BROAD` / `>210`-file /
+`run-full-suite`-labelled PRs run the full 6-shard `test` + `desktop-tests-result`
+suite; and nightly `schedule` runs on `main` (plus on-demand
+`gh workflow run full-suite.yml --ref <branch> -f native_proofs=true`) run the
+full 6-shard suite + macOS `native-proofs` + `npx` smoke.
 
 **The procedure.** When the code, QA, design and UX rounds are clean and the head
 is FINAL, run `pnpm merge-gate <n>` (`scripts/merge-gate.mjs`). It creates
@@ -3310,8 +3315,8 @@ index outside the count and `verify` demands exactly one receipt per lane. The
 other lever, re-picking `SHARD_SALT`, is worth at most 2 files: a 20,000-salt
 sweep over the 786-file inventory bottoms out at 197, the arithmetic floor
 `ceil(786/4)`. Tag-dialog tests are owned by shard 0
-only; the native QA bundle moved to `ci.yml`'s own `qa-bundle` job, which still
-runs on every PR.
+only; the native QA bundle lives in `ci.yml`'s opt-in `qa-bundle` job
+(`workflow_dispatch`).
 
 The suite's aggregate is still **Desktop Tests** (`desktop-tests-result`), now
 in `full-suite.yml`, where `report` reads it; it is no longer a per-push PR check,

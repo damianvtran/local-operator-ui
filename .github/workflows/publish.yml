@@ -252,6 +252,7 @@ jobs:
         with:
           name: release-renderer-${{ needs.validate-release.outputs.source_sha }}
           path: out/renderer/
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 

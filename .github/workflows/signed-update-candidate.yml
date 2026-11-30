@@ -661,13 +661,17 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/notary" "$RUNNER_TEMP/embedded.provisionprofile" "$RUNNER_TEMP/entitlements.mac.rendered.plist"
 
   exact-update:
-    needs: [derive, build]
-    # Run after `build` succeeds (manual unmerged candidate), OR directly when
-    # `use_release_assets == 'true'` (published Release path, where `build`
-    # legitimately skips and we download the signed Release assets directly).
+    needs: [derive, provenance, build]
+    # Run only after `provenance` succeeds AND either `build` succeeds (manual
+    # unmerged candidate) or `use_release_assets == 'true'` (published Release
+    # path, where `build` legitimately skips and we download the signed Release
+    # assets directly). Requiring `needs.provenance.result == 'success'` keeps a
+    # failed `provenance` (which also causes `build` to skip) from executing
+    # against an unverified candidate SHA.
     if: >-
       !cancelled() &&
       (github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/main') &&
+      needs.provenance.result == 'success' &&
       ((needs.derive.outputs.use_release_assets == 'true' && needs.build.result == 'skipped') ||
        (needs.derive.outputs.use_release_assets != 'true' && needs.build.result == 'success'))
     runs-on: macos-latest
@@ -812,9 +816,10 @@ jobs:
           retention-days: 14
 
   proof-gate:
-    needs: [derive, build, exact-update]
+    needs: [derive, provenance, build, exact-update]
     if: >-
       always() &&
+      needs.provenance.result == 'success' &&
       ((needs.derive.outputs.use_release_assets == 'true' && needs.build.result == 'skipped') ||
        (needs.derive.outputs.use_release_assets != 'true' && needs.build.result == 'success'))
     runs-on: ubuntu-latest

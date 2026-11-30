@@ -1165,3 +1165,22 @@ test("the Linux build prepares the AppImage toolset before packaging and finaliz
 		/dist\/\*\.AppImage\.zsync/,
 	);
 });
+
+test("shared OS-independent renderer upload supports re-runs without 409 Conflict", () => {
+	// Defect (PR #2181 round 1, MAJOR-2): fixed artifact name without
+	// `overwrite: true` fails with HTTP 409 on "Re-run all jobs". Keeping the
+	// stable SHA-based name + `overwrite: true` lets both "Re-run all jobs"
+	// overwrite cleanly and "Re-run failed jobs" resolve attempt 1's bundle.
+	const upload = step("npm-publish", "Upload OS-independent renderer bundle");
+	assert.ok(upload, "npm-publish must upload the shared renderer bundle");
+	assert.equal(
+		upload.with.name,
+		"release-renderer-${{ needs.validate-release.outputs.source_sha }}",
+	);
+	assert.equal(upload.with.overwrite, true);
+	for (const job of ["build-macos", "build-windows", "build-linux"]) {
+		const dl = step(job, "Download shared Linux renderer bundle");
+		assert.ok(dl, `${job} must download the shared renderer bundle`);
+		assert.equal(dl.with.name, upload.with.name);
+	}
+});

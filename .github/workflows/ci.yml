@@ -363,6 +363,7 @@ jobs:
         with:
           name: ui-qa-bundle-dispatch-${{ github.run_id }}
           path: out/
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
@@ -398,6 +399,7 @@ jobs:
           name: ui-music-storybook-dispatch-${{ github.run_id }}
           path: ${{ runner.temp }}/music-storybook/
           include-hidden-files: true
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
@@ -730,13 +732,11 @@ jobs:
         timeout-minutes: 10
         run: |
           python3 .github/harness/music/check_capacity.py "$LOCAL_OPERATOR_SCRATCHPAD/resource-admission-${{ github.action }}.json" --grant-mib 1536
-          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py \
-            --contract command-status --timeout 600 --memory-mb 1536 -- \
-            "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease
+          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py --contract command-status --timeout 600 --memory-mb 1536 -- "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease
 
       - name: Execute one native music acceptance on the same serving graph
         id: music_native_acceptance
-        if: inputs.music_acceptance_mode == 'native' && steps.music_core_preflight.outcome == 'success'
+        if: github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode == 'native' && steps.music_core_preflight.outcome == 'success'
         timeout-minutes: 10
         env:
           MUSIC_NATIVE_LEASE: '1'
@@ -746,9 +746,7 @@ jobs:
           LOCAL_OPERATOR_UI_WINDOW_MODE: headless
         run: |
           python3 .github/harness/music/check_capacity.py "$LOCAL_OPERATOR_SCRATCHPAD/resource-admission-${{ github.action }}.json" --grant-mib 2560
-          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py \
-            --contract command-status --timeout 600 --memory-mb 2560 -- \
-            "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease --native-after-preflight
+          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py --contract command-status --timeout 600 --memory-mb 2560 -- "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease --native-after-preflight
 
       - name: Collect sanitized music receipts without credential databases
         if: always()

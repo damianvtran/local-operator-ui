@@ -596,6 +596,7 @@ jobs:
             package.json
             pnpm-lock.yaml
             pnpm-workspace.yaml
+            patches
             src/shared/bundled-runtime-layout.json
             scripts/setup-python-resource.ps1
           sparse-checkout-cone-mode: false

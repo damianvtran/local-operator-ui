@@ -13,9 +13,8 @@ name: Full Test Suite
 #      (evaluated inside `changes`'s script, never in a workflow `if:`) run the
 #      full 6-shard desktop suite.
 #  - Nightly (`schedule`):
-#    * Checks whether `main`'s HEAD SHA already has a green `schedule` or
-#      `workflow_dispatch` run; if unchanged, exits cleanly in ~15s
-#      (`mode=unchanged`).
+#    * Checks whether `main`'s HEAD SHA already has a green `schedule` run; if
+#      unchanged, exits cleanly in ~15s (`mode=unchanged`).
 #    * Otherwise runs the complete 6-shard desktop suite + Linux renderer build
 #      + cached macOS `Native App Proofs (macOS)` + macOS `npx` smoke test.
 #  - No `push: main` trigger: every PR passes `CI Gate`, `Bytecode Build Check`,
@@ -95,9 +94,13 @@ jobs:
         run: |
           set -uo pipefail
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            # Count ONLY prior green `schedule` runs on this SHA: a default
+            # `workflow_dispatch` skips `native-proofs` (`native_proofs=false`)
+            # or can run `full_suite=false`, so it must never suppress the
+            # nightly full-suite + macOS native-proofs backstop.
             already_green="$(
               gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/full-suite.yml/runs?branch=main&status=completed&per_page=15" \
-                --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .conclusion == \"success\" and .head_sha == \"${GITHUB_SHA}\" and (.event == \"schedule\" or .event == \"workflow_dispatch\"))] | length" \
+                --jq "[.workflow_runs[] | select(.id != ${GITHUB_RUN_ID} and .conclusion == \"success\" and .head_sha == \"${GITHUB_SHA}\" and .event == \"schedule\")] | length" \
                 2>/dev/null || echo "0"
             )"
             if [ "${already_green:-0}" -gt 0 ]; then
@@ -109,7 +112,7 @@ jobs:
               {
                 echo "## Nightly skip (main unchanged)"
                 echo ""
-                echo "Commit \`${GITHUB_SHA}\` already has a green full-suite run on \`main\`; skipping redundant nightly execution."
+                echo "Commit \`${GITHUB_SHA}\` already has a green nightly full-suite run on \`main\`; skipping redundant nightly execution."
               } >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -118,6 +121,52 @@ jobs:
             echo "mode=full" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+
+          select_mode_for_base() {
+            local base_ref="$1"
+            if [ -z "$base_ref" ]; then
+              echo "::warning title=Affected selection unavailable::missing base commit; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            # Escalate BEFORE invoking PR-head `affected-tests.mjs` whenever the
+            # diff edits workflows or the merge-gate selector/verdict scripts,
+            # so a PR cannot disarm its own scope escalation.
+            if git diff --name-only --no-renames "$base_ref" HEAD \
+              | grep -Eq '^(\.github/workflows/|scripts/affected-tests\.mjs$|scripts/merge-gate-verdict\.mjs$)'; then
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              echo "Workflow or merge-gate selector changed -> mode=full"
+              return 0
+            fi
+            if node scripts/affected-tests.mjs --since "$base_ref" --max-hops 2 --json > "$RUNNER_TEMP/affected.json"; then
+              broad_count="$(node -e '
+                const fs = require("node:fs");
+                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                process.stdout.write(String((data.broad || []).length));
+              ' "$RUNNER_TEMP/affected.json")"
+              selected_count="$(node -e '
+                const fs = require("node:fs");
+                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+                process.stdout.write(String((data.files || []).length));
+              ' "$RUNNER_TEMP/affected.json")"
+              if [ "${broad_count:-1}" -gt 0 ]; then
+                echo "mode=full" >> "$GITHUB_OUTPUT"
+                echo "BROAD path changed (${broad_count}) -> mode=full"
+              elif [ "${selected_count:-999}" -gt 210 ]; then
+                # Single-VM memory safety: keep `affected-tests` at or below
+                # SHARD_FILE_CEILING (210 files); large cross-cutting diffs
+                # safely fan out across the 6 balanced shards.
+                echo "mode=full" >> "$GITHUB_OUTPUT"
+                echo "Selected ${selected_count} files (>210 single-VM ceiling) -> mode=full"
+              else
+                echo "mode=affected" >> "$GITHUB_OUTPUT"
+                echo "Diff-scoped PR merge gate: ${selected_count} test files -> mode=affected"
+              fi
+            else
+              echo "::warning title=Affected selection unavailable::falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+            fi
+          }
 
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             base="$(git rev-parse HEAD^1 2>/dev/null || true)"
@@ -157,34 +206,7 @@ jobs:
               echo "run-full-suite label present -> mode=full"
               exit 0
             fi
-            if [ -n "$base" ] && node scripts/affected-tests.mjs --since "$base" --max-hops 2 --json > "$RUNNER_TEMP/affected.json"; then
-              broad_count="$(node -e '
-                const fs = require("node:fs");
-                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-                process.stdout.write(String((data.broad || []).length));
-              ' "$RUNNER_TEMP/affected.json")"
-              selected_count="$(node -e '
-                const fs = require("node:fs");
-                const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-                process.stdout.write(String((data.files || []).length));
-              ' "$RUNNER_TEMP/affected.json")"
-              if [ "${broad_count:-1}" -gt 0 ]; then
-                echo "mode=full" >> "$GITHUB_OUTPUT"
-                echo "BROAD path changed (${broad_count}) -> mode=full"
-              elif [ "${selected_count:-999}" -gt 210 ]; then
-                # Single-VM memory safety: keep `affected-tests` at or below
-                # SHARD_FILE_CEILING (210 files); large cross-cutting diffs
-                # safely fan out across the 6 balanced shards.
-                echo "mode=full" >> "$GITHUB_OUTPUT"
-                echo "Selected ${selected_count} files (>210 single-VM ceiling) -> mode=full"
-              else
-                echo "mode=affected" >> "$GITHUB_OUTPUT"
-                echo "Diff-scoped PR merge gate: ${selected_count} test files -> mode=affected"
-              fi
-            else
-              echo "::warning title=Affected selection unavailable::falling back to mode=full."
-              echo "mode=full" >> "$GITHUB_OUTPUT"
-            fi
+            select_mode_for_base "$base"
             exit 0
           fi
 
@@ -192,7 +214,18 @@ jobs:
           node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
             --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
           if [ "${INPUT_FULL_SUITE:-true}" = "false" ]; then
-            echo "mode=affected" >> "$GITHUB_OUTPUT"
+            base_branch="${GITHUB_BASE_REF:-main}"
+            git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
+            git fetch --no-tags origin "refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+              >/dev/null 2>&1 || true
+            merge_base="$(git merge-base HEAD "refs/remotes/origin/$base_branch" 2>/dev/null || true)"
+            head_sha="$(git rev-parse HEAD 2>/dev/null || true)"
+            if [ -z "$merge_base" ] || [ "$merge_base" = "$head_sha" ]; then
+              echo "::warning title=Affected selection unavailable::no non-empty branch diff against origin/${base_branch}; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+            else
+              select_mode_for_base "$merge_base"
+            fi
           else
             echo "mode=full" >> "$GITHUB_OUTPUT"
           fi
@@ -298,8 +331,15 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             base="$(git rev-parse HEAD^1)"
           else
-            git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main || true
-            base="$(git merge-base refs/remotes/origin/main HEAD 2>/dev/null || git rev-parse HEAD^1)"
+            base_branch="${GITHUB_BASE_REF:-main}"
+            git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
+            git fetch --no-tags origin "refs/heads/$base_branch:refs/remotes/origin/$base_branch" \
+              >/dev/null 2>&1 || true
+            base="$(git merge-base HEAD "refs/remotes/origin/$base_branch" 2>/dev/null || true)"
+            if [ -z "$base" ]; then
+              echo "::error::could not resolve merge-base against origin/${base_branch} for affected test selection"
+              exit 1
+            fi
           fi
           node scripts/affected-tests.mjs --since "$base" --max-hops 2 --run 2>&1 | tee /tmp/desktop-tests.log
 
@@ -619,8 +659,9 @@ jobs:
       - name: Upload prebuilt renderer for native proofs
         uses: actions/upload-artifact@v4
         with:
-          name: native-proofs-renderer-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-proofs-renderer-${{ github.run_id }}
           path: out/renderer/
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
@@ -670,7 +711,7 @@ jobs:
       - name: Download prebuilt Linux renderer bundle
         uses: actions/download-artifact@v4
         with:
-          name: native-proofs-renderer-${{ github.run_id }}-${{ github.run_attempt }}
+          name: native-proofs-renderer-${{ github.run_id }}
           path: out/renderer
 
       - name: Build main+preload and pack plain-JS tarball
