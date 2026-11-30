@@ -17,7 +17,9 @@ import {
 	DISABLE_ENV,
 	REPO_ROOT,
 	ensureI18nCache,
+	resolveWorkerI18nCache,
 } from "./test-i18n-cache.mjs";
+import { wrapEsbuildOptions } from "./test-i18n-preload.mjs";
 
 const PRELOAD_URL = pathToFileURL(
 	join(REPO_ROOT, "scripts", "test-i18n-preload.mjs"),
@@ -208,4 +210,111 @@ test("preload exports match real bundledEnglish key-for-key when checked via dir
 		`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
 	);
 	assert.deepEqual(cachedEn, realMod.bundledEnglish);
+});
+
+test("preload leaves esbuild.buildSync intact (esbuild forbids plugins in synchronous calls)", () => {
+	const cache = ensureI18nCache();
+	const probe = `
+		import assert from "node:assert/strict";
+		import { createRequire } from "node:module";
+		import { buildSync } from "esbuild";
+
+		const esmOut = buildSync({
+			stdin: {
+				contents: 'export const answer = 42;',
+				resolveDir: process.cwd(),
+				loader: "ts",
+			},
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			write: false,
+		});
+		assert.match(esmOut.outputFiles[0].text, /42/);
+
+		const req = createRequire(import.meta.url);
+		const cjsEsbuild = req("esbuild");
+		const cjsOut = cjsEsbuild.buildSync({
+			stdin: {
+				contents: 'export const answer = 99;',
+				resolveDir: process.cwd(),
+				loader: "ts",
+			},
+			bundle: true,
+			format: "esm",
+			platform: "node",
+			write: false,
+		});
+		assert.match(cjsOut.outputFiles[0].text, /99/);
+		console.log("BUILDSYNC_OK");
+	`;
+	const run = spawnSync(
+		process.execPath,
+		[`--import=${PRELOAD_URL}`, "--input-type=module", "-e", probe],
+		{
+			cwd: REPO_ROOT,
+			encoding: "utf8",
+			env: { ...process.env, [CACHE_DIR_ENV]: cache.cacheDir },
+		},
+	);
+	assert.equal(run.status, 0, `${run.stdout}\n${run.stderr}`);
+	assert.match(run.stdout, /BUILDSYNC_OK/);
+});
+
+test("wrapEsbuildOptions skips non-bundled builds when bundle is omitted or false", () => {
+	const fakePlugin = { name: "lo-i18n-preload", setup() {} };
+
+	const omittedBundle = { entryPoints: ["a.ts"], write: false };
+	assert.equal(wrapEsbuildOptions(omittedBundle, fakePlugin), omittedBundle);
+
+	const falseBundle = { entryPoints: ["a.ts"], bundle: false, write: false };
+	assert.equal(wrapEsbuildOptions(falseBundle, fakePlugin), falseBundle);
+
+	const trueBundle = { entryPoints: ["a.ts"], bundle: true, write: false };
+	const wrapped = wrapEsbuildOptions(trueBundle, fakePlugin);
+	assert.notEqual(wrapped, trueBundle);
+	assert.deepEqual(wrapped.plugins, [fakePlugin]);
+});
+
+test("resolveWorkerI18nCache validates locale JSON existence and rebuilds on partial purge", () => {
+	const scratch = mkdtempSync(join(tmpdir(), "lo-i18n-worker-cache-"));
+	try {
+		const cataloguesDir = join(scratch, "catalogues");
+		const cacheRoot = join(scratch, "cache");
+		mkdirSync(join(cataloguesDir, "en"), { recursive: true });
+		mkdirSync(join(cataloguesDir, "fr"), { recursive: true });
+		writeFileSync(
+			join(cataloguesDir, "en", "ui.sample.json"),
+			JSON.stringify({ "ui.sample.hello": "Hello" }),
+		);
+		writeFileSync(
+			join(cataloguesDir, "fr", "ui.sample.json"),
+			JSON.stringify({ "ui.sample.hello": "Bonjour" }),
+		);
+
+		const built = ensureI18nCache({ cataloguesDir, cacheRoot });
+		const hit = resolveWorkerI18nCache({
+			envDir: built.cacheDir,
+			cataloguesDir,
+			cacheRoot,
+		});
+		assert.equal(hit.hit, true);
+		assert.equal(hit.cacheDir, built.cacheDir);
+		assert.deepEqual(hit.locales, ["en", "fr"]);
+
+		// Simulate a tmpdir reaper deleting one locale JSON while leaving manifest.json.
+		rmSync(join(built.cacheDir, "fr.json"));
+		const rebuilt = resolveWorkerI18nCache({
+			envDir: built.cacheDir,
+			cataloguesDir,
+			cacheRoot,
+		});
+		assert.equal(rebuilt.hit, false);
+		assert.deepEqual(
+			JSON.parse(readFileSync(join(rebuilt.cacheDir, "fr.json"), "utf8")),
+			{ "ui.sample.hello": "Bonjour" },
+		);
+	} finally {
+		rmSync(scratch, { recursive: true, force: true });
+	}
 });

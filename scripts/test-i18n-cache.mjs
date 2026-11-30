@@ -154,17 +154,30 @@ export function ensureI18nCache({
 /**
  * Fast worker-side reader: if the parent runner already populated
  * `LO_I18N_PRELOAD_CACHE_DIR`, read its `manifest.json` directly without
- * re-hashing 1,528 files in every worker process. Falls back to
- * `ensureI18nCache()` when invoked standalone via `node --import`.
+ * re-hashing 1,528 files in every worker process — verifying every listed
+ * `<loc>.json` file still exists so a partially purged tmpdir cleanly falls
+ * back to `ensureI18nCache()` instead of throwing lazily in `__loadLocale`.
  */
-export function resolveWorkerI18nCache() {
-	const envDir = process.env[CACHE_DIR_ENV];
+export function resolveWorkerI18nCache({
+	envDir = process.env[CACHE_DIR_ENV],
+	cataloguesDir = CATALOGUES_DIR,
+	cacheRoot = join(tmpdir(), "lo-i18n-cache"),
+} = {}) {
 	if (envDir) {
 		const manifestPath = join(envDir, "manifest.json");
 		if (existsSync(manifestPath)) {
 			try {
 				const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-				if (Array.isArray(manifest?.locales) && manifest.locales.length > 0) {
+				if (
+					Array.isArray(manifest?.locales) &&
+					manifest.locales.length > 0 &&
+					manifest.locales.every(
+						(loc) =>
+							typeof loc === "string" &&
+							loc.length > 0 &&
+							existsSync(join(envDir, `${loc}.json`)),
+					)
+				) {
 					return {
 						cacheDir: envDir,
 						locales: manifest.locales,
@@ -177,5 +190,5 @@ export function resolveWorkerI18nCache() {
 			}
 		}
 	}
-	return ensureI18nCache();
+	return ensureI18nCache({ cataloguesDir, cacheRoot });
 }

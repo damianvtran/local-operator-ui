@@ -15,7 +15,10 @@
  * SAFETY & BYPASS GUARANTEES.
  *  - Set `LO_DISABLE_I18N_PRELOAD=1` to stand down completely.
  *  - Skips any build requesting `metafile: true` (dependency graph audits).
- *  - Skips non-bundle builds (`bundle: false`) and builds targeting `<repo>/out`.
+ *  - Skips non-bundle builds (`!opts.bundle`, including omitted `bundle`, which
+ *    esbuild defaults to `false`) and builds targeting `<repo>/out`.
+ *  - Leaves `esbuild.buildSync` untouched because esbuild's synchronous API
+ *    forbids plugins by design (`Cannot use plugins in synchronous API calls`).
  *  - Skips `entry-point` imports of `keys.gen.ts` directly.
  *  - Matches ONLY the exact resolved `<repo>/src/i18n/keys.gen.ts` path, so
  *    fixture tests that generate temporary `keys.gen.ts` files in `os.tmpdir()`
@@ -49,7 +52,9 @@ function isUnderDir(candidate, dir) {
 
 function shouldInterceptBuild(opts) {
 	if (!opts || typeof opts !== "object") return false;
-	if (opts.bundle === false) return false;
+	// esbuild defaults `bundle` to `false`; non-bundled builds never traverse
+	// transitive imports like `keys.gen.ts` and must not have plugins appended.
+	if (!opts.bundle) return false;
 	if (opts.metafile === true) return false;
 	if (typeof opts.outdir === "string" && isUnderDir(opts.outdir, OUT_DIR)) {
 		return false;
@@ -189,9 +194,10 @@ function installEsbuildPreload() {
 	wrappedEsbuild.build = function buildWithI18nPreload(opts) {
 		return realEsbuild.build(wrapEsbuildOptions(opts, plugin));
 	};
-	wrappedEsbuild.buildSync = function buildSyncWithI18nPreload(opts) {
-		return realEsbuild.buildSync(wrapEsbuildOptions(opts, plugin));
-	};
+	// Deliberately leave `wrappedEsbuild.buildSync === realEsbuild.buildSync`:
+	// esbuild forbids plugins in synchronous API calls (`Cannot use plugins in
+	// synchronous API calls`), so injecting our plugin breaks `buildSync` callers
+	// such as `scripts/finder-reveal-scroll.test.mjs`.
 	if (typeof realEsbuild.context === "function") {
 		wrappedEsbuild.context = function contextWithI18nPreload(opts) {
 			return realEsbuild.context(wrapEsbuildOptions(opts, plugin));

@@ -2384,13 +2384,10 @@ function watchdogTest(name, optionsOrFn, maybeFn) {
 	const fn = hasOptions ? maybeFn : optionsOrFn;
 	return test(name, options, async (t) => {
 		const owned = new Set();
-		return activeTestWatchdogs.run(owned, async () => {
-			try {
-				await fn(t);
-			} finally {
-				await assertWatchdogsVacated(owned);
-			}
-		});
+		// Register via `t.after` instead of `try/finally` so a watchdog-leak
+		// assertion during teardown never masks an earlier test failure.
+		t.after(() => assertWatchdogsVacated(owned));
+		return activeTestWatchdogs.run(owned, () => fn(t));
 	});
 }
 

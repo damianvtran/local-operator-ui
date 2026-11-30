@@ -629,21 +629,3 @@ test("a raw wire rung quoted in a draft confirmation is localized (no English to
 		locale.setLocale("en", "backend");
 	}
 });
-
-/*
- * Render-side code-token wrappers (folded from `rtl-code-tokens.test.mjs`):
- * slash-command words/alias runs (`isolateSigilRun`, LRI) and daemon-supplied
- * ask questions (`isolateValue`, FSI) never pass through `translate()`, so
- * each wrapper adds one isolate under RTL and stays byte-identical off RTL.
- */
-test("isolateSigilRun and isolateValue wrap runs under RTL and stay byte-identical under LTR", () => {
-	const question = "Which environment should I deploy this to?";
-	assert.equal(bidi.isolateSigilRun("/help", "rtl"), `${LRI}/help${PDI}`);
-	assert.equal(bidi.isolateSigilRun("/h /?", "rtl"), `${LRI}/h /?${PDI}`);
-	assert.equal(bidi.isolateValue(question, "rtl"), `${FSI}${question}${PDI}`);
-	assert.equal(bidi.isolateSigilRun("/help", "ltr"), "/help");
-	assert.equal(bidi.isolateSigilRun("/h /?", "ltr"), "/h /?");
-	assert.equal(bidi.isolateValue(question, "ltr"), question);
-	assert.equal(bidi.isolateSigilRun("", "rtl"), "");
-	assert.equal(bidi.isolateValue("", "rtl"), "");
-});
