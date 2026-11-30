@@ -734,6 +734,14 @@
 	);
 	--app-navigation-exclusion-right: var(--chrome-inset-end);
 }
+/* The macOS traffic-light inset already leaves clearance after the buttons;
+ * skip the extra gutter to match Antigravity's windowed titlebar spacing. */
+[data-chrome-mode="integrated"][data-chrome-platform="mac"]:not(
+		[data-chrome-fullscreen="true"]
+	)
+	[data-desktop-navigation-shell] {
+	--app-navigation-margin: 0px;
+}
 /* Mirror the group except beside physical left-side OS controls. On the
  * right, stop before the native caption hit targets rather than mirroring them. */
 :root:not([data-chrome-platform="mac"], [data-chrome-leading="true"])
