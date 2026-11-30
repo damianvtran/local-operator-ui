@@ -6,6 +6,7 @@ import {
 } from "@shared/components/ui";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import { showErrorToast } from "@shared/utils/toast-manager";
 import {
 	Check,
 	Copy,
@@ -26,7 +27,6 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
 import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
-import { copyTarget } from "../../chat/utils/link-open";
 import {
 	type ParsedCodeRequestUrl,
 	extractCollapsibleLabel,
@@ -68,6 +68,25 @@ const activePillListeners = new Set<PillOpenedListener>();
 function notifyPillOpened(openedId: number): void {
 	for (const listener of activePillListeners) {
 		listener(openedId);
+	}
+}
+
+/**
+ * Copy a PR/MR URL to the clipboard without importing `chat/utils/link-open`
+ * (which transitively pulls `@features/chat/*` into non-chat surfaces like
+ * Team Bridge and Projects). Preserves the same failure toast as `copyTarget`.
+ */
+async function copyUrlToClipboard(text: string): Promise<boolean> {
+	try {
+		if (!navigator.clipboard?.writeText) {
+			throw new Error("Clipboard API unavailable");
+		}
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch (error) {
+		console.error("Failed to copy: ", error);
+		showErrorToast(t("ui.notices.files.copy_failed"));
+		return false;
 	}
 }
 
@@ -321,7 +340,7 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 	}, []);
 
 	const handleCopy = useCallback(() => {
-		void copyTarget(href).then((ok) => {
+		void copyUrlToClipboard(href).then((ok) => {
 			if (!ok || !mountedRef.current) return;
 			setCopied(true);
 			if (copyTimerRef.current !== null) {
