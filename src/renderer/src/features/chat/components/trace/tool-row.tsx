@@ -54,7 +54,7 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, memo, useEffect, useState } from "react";
 import {
 	AwaitingAcceptanceGlyph,
 	DeliveryUnconfirmedGlyph,
@@ -904,7 +904,7 @@ const StatusCluster = ({
 	);
 };
 
-export const ToolRow = ({
+export const ToolRow = memo(function ToolRow({
 	toolName,
 	op = "",
 	/*
@@ -940,7 +940,7 @@ export const ToolRow = ({
 	defaultOpen = false,
 	className,
 	media,
-}: ToolRowProps) => {
+}: ToolRowProps) {
 	/* A subscription, not a value: `outcomeLabel` resolves through `t()` when the
 	 * row renders, and an interface-language switch has to repaint the verdict
 	 * word rather than wait for the next stream event. `useTextDirection` is the
@@ -1322,4 +1322,4 @@ export const ToolRow = ({
 			{media}
 		</div>
 	);
-};
+});

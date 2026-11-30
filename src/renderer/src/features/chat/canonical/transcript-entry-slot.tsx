@@ -1,4 +1,10 @@
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+	type ReactNode,
+	memo,
+	useCallback,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import type { ScrollLayoutCoordinator } from "./transcript-scroll-layout";
 
 export type SlotExtent = {
@@ -15,7 +21,7 @@ export type SlotExtent = {
  * The gap is outside the interpolated shell; the sole new child supplies its
  * own natural target even while the shell is locked. Media always swaps once.
  */
-export function TranscriptEntrySlot({
+export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 	entryKey,
 	signature,
 	sessionKey,
@@ -31,6 +37,7 @@ export function TranscriptEntrySlot({
 	fromFirstHeight,
 	layout,
 	extents,
+	onSlotElement,
 	children,
 }: {
 	entryKey: string;
@@ -48,10 +55,13 @@ export function TranscriptEntrySlot({
 	fromFirstHeight: number | null;
 	layout: ScrollLayoutCoordinator;
 	extents: Map<string, SlotExtent>;
+	onSlotElement?: (key: string, element: HTMLElement | null) => void;
 	children: ReactNode;
 }) {
 	const shellRef = useRef<HTMLDivElement>(null);
 	const payloadRef = useRef<HTMLDivElement>(null);
+	const recordIdsRef = useRef(recordIds);
+	recordIdsRef.current = recordIds;
 	const previous = useRef(representation);
 	const previousExpanded = useRef(expanded);
 	const previousSignature = useRef(signature);
@@ -63,14 +73,21 @@ export function TranscriptEntrySlot({
 	const entered = useRef(arrival);
 	const stop = useRef<(() => void) | null>(null);
 	const retarget = useRef<((nextHeight: number) => void) | null>(null);
+	const slotRef = useCallback(
+		(element: HTMLDivElement | null) => {
+			onSlotElement?.(entryKey, element);
+		},
+		[entryKey, onSlotElement],
+	);
 	useLayoutEffect(() => {
 		const shell = shellRef.current;
 		const payload = payloadRef.current;
 		if (!shell || !payload) return;
+		const currentRecordIds = recordIdsRef.current;
 		const save = () => {
 			const rect = payload.getBoundingClientRect();
 			extents.set(entryKey, {
-				recordIds,
+				recordIds: currentRecordIds,
 				height: rect.height,
 				gap,
 				width: rect.width,
@@ -103,7 +120,12 @@ export function TranscriptEntrySlot({
 			} else if (signatureChanged) {
 				const cached = extents.get(entryKey);
 				if (cached)
-					extents.set(entryKey, { ...cached, recordIds, gap, representation });
+					extents.set(entryKey, {
+						...cached,
+						recordIds: currentRecordIds,
+						gap,
+						representation,
+					});
 			}
 			return;
 		}
@@ -162,7 +184,12 @@ export function TranscriptEntrySlot({
 			} else if (signatureChanged) {
 				const cached = extents.get(entryKey);
 				if (cached)
-					extents.set(entryKey, { ...cached, recordIds, gap, representation });
+					extents.set(entryKey, {
+						...cached,
+						recordIds: currentRecordIds,
+						gap,
+						representation,
+					});
 			}
 			return;
 		}
@@ -190,7 +217,7 @@ export function TranscriptEntrySlot({
 		const knownBefore = new Set(
 			[...extents.values()].flatMap((extent) => extent.recordIds),
 		);
-		const knownSpan = recordIds.every((id) => knownBefore.has(id));
+		const knownSpan = currentRecordIds.every((id) => knownBefore.has(id));
 		if (
 			(!live && !wasLive && !knownSpan) ||
 			media ||
@@ -306,7 +333,7 @@ export function TranscriptEntrySlot({
 		// flash blank on the first frame.
 		payload.style.opacity = "0.25";
 		extents.set(entryKey, {
-			recordIds,
+			recordIds: currentRecordIds,
 			height: from,
 			gap,
 			width: natural.width,
@@ -331,10 +358,24 @@ export function TranscriptEntrySlot({
 		payload.addEventListener("transitionend", completePayload);
 		retarget.current = applyTargetHeight;
 		stop.current = finish;
-	});
+	}, [
+		entryKey,
+		signature,
+		sessionKey,
+		expanded,
+		representation,
+		gap,
+		media,
+		live,
+		fromHeight,
+		fromFirstHeight,
+		layout,
+		extents,
+	]);
 	useLayoutEffect(() => () => stop.current?.(), []);
 	return (
 		<div
+			ref={slotRef}
 			data-lo-entry-key={entryKey}
 			data-lo-entry-signature={signature}
 			className="flex shrink-0 flex-col"
@@ -360,4 +401,4 @@ export function TranscriptEntrySlot({
 			</div>
 		</div>
 	);
-}
+});

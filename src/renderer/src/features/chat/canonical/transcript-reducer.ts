@@ -2158,6 +2158,40 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 				})
 			: mergedRecord;
 		if (!state.journalMode) return { ...state, records };
+		const next = records[position];
+		const orderUnchanged =
+			current.kind === next.kind &&
+			(current.kind !== "user" ||
+				(next.kind === "user" && current.provisional === next.provisional)) &&
+			current.journalGeneration === next.journalGeneration &&
+			current.journalSeq === next.journalSeq &&
+			current.sourceEntryId === next.sourceEntryId &&
+			current.sourceAdmissionAnchor === next.sourceAdmissionAnchor &&
+			current.sourcePrecedes === next.sourcePrecedes &&
+			(current.kind !== "assistant" ||
+				(next.kind === "assistant" && current.streaming === next.streaming)) &&
+			(current.kind !== "tool" ||
+				(next.kind === "tool" &&
+					current.toolCallId === next.toolCallId &&
+					current.phase === next.phase)) &&
+			(current.kind !== "supplement" ||
+				(next.kind === "supplement" && current.anchor === next.anchor));
+		const alreadyStampedOrPlaced =
+			position === 0 ||
+			(next.kind === "user" && next.provisional === true) ||
+			next.sourcePrecedes !== undefined ||
+			next.sourceAdmissionAnchor !== undefined ||
+			(next.journalGeneration === state.journalGeneration &&
+				typeof next.journalSeq === "number" &&
+				Number.isInteger(next.journalSeq) &&
+				next.journalSeq >= 0);
+		// Fast path for in-place live updates (e.g. every streamed `message_update`
+		// delta): when no ordering-relevant field changed and the row already has
+		// its placement/arrival stamp, `journalOrderedRecords` cannot reorder or
+		// mutate `records`, so skip O(N log N) sorting and index rebuilding.
+		if (orderUnchanged && alreadyStampedOrPlaced) {
+			return { ...state, records };
+		}
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
 	}
@@ -5810,10 +5844,10 @@ export function applyEvent(
 				return upsert(state, {
 					kind: "user",
 					id: messageId,
-					// `monotonicStamp`, not `now`, mirrors #534's doctrine: a
-					// locally-derived time may never lift the row above what is
-					// already painted.
-					ts: keepsHold ? monotonicStamp(state, now) : now,
+					// `monotonicStamp` on live frames (and held echoes) ensures a lagging
+					// client clock never lifts a newly started row above earlier history,
+					// while seeded replays keep their historical `seededClock`.
+					ts: keepsHold || !options.seed ? monotonicStamp(state, now) : now,
 					text,
 					images: extractImages(
 						message,
@@ -5831,7 +5865,7 @@ export function applyEvent(
 			return upsert(state, {
 				kind: "assistant",
 				id: messageId,
-				ts: now,
+				ts: options.seed ? now : monotonicStamp(state, now),
 				text: "",
 				streaming: true,
 				...(incoming ? { frame: incoming } : {}),
@@ -6542,7 +6576,7 @@ export function applyEvent(
 				// The row's own time survives: it was ANNOUNCED then, and the identity
 				// arriving now does not move it — the same reason the TUI carries the
 				// card's navigation anchor over when it moves the card's id.
-				ts: announced?.ts ?? now,
+				ts: announced?.ts ?? (options.seed ? now : monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent: (event.intent as string | null) ?? null,
@@ -6657,7 +6691,11 @@ export function applyEvent(
 				...(current?.kind === "tool" && current.mountKey !== undefined
 					? { mountKey: current.mountKey }
 					: {}),
-				ts: current?.ts ?? now,
+				ts:
+					current?.ts ??
+					(options.seed || epochMs(event) !== null
+						? now
+						: monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent:
@@ -6788,7 +6826,10 @@ export function applyEvent(
 					: {
 							kind: "tool" as const,
 							id,
-							ts: now,
+							ts:
+								options.seed || epochMs(event) !== null
+									? now
+									: monotonicStamp(state, now),
 							toolCallId: callId,
 							toolName: String(event.tool_name ?? ""),
 							intent: null,

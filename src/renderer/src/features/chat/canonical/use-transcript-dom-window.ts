@@ -50,6 +50,7 @@ export function useTranscriptDomWindow({
 	sessionKey,
 	requested,
 	contentPresent = true,
+	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
 	regionRef: RefObject<HTMLElement | null>;
@@ -58,6 +59,7 @@ export function useTranscriptDomWindow({
 	sessionKey: string;
 	requested: boolean;
 	contentPresent?: boolean;
+	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
 	const estimates = useRef(new Map<string, EntryMeasurement>());
@@ -146,18 +148,23 @@ export function useTranscriptDomWindow({
 					: missingLease
 						? "missing-anchor-entry"
 						: null));
-	const prefix = requested
-		? buildHeightIndex(
-				seedEntryEstimates(
-					entries,
-					cache.current,
-					estimates.current,
-					viewport.width,
-				),
-				cache.current,
-				viewport.width,
-			)
-		: [0];
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is the explicit version counter bumped whenever `cache.current` or `estimates.current` changes.
+	const prefix = useMemo(
+		() =>
+			requested
+				? buildHeightIndex(
+						seedEntryEstimates(
+							entries,
+							cache.current,
+							estimates.current,
+							viewport.width,
+						),
+						cache.current,
+						viewport.width,
+					)
+				: [0],
+		[requested, entries, viewport.width, revision, sessionKey],
+	);
 	// Tiny conversations stay intrinsic; estimates must not defeat mb-auto.
 	const enabled =
 		reason === null &&
@@ -208,9 +215,11 @@ export function useTranscriptDomWindow({
 		for (const key of estimates.current.keys())
 			if (!keys.has(key)) estimates.current.delete(key);
 		let changed = false;
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		)) {
+		const slotElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of slotElements) {
 			const descriptor = descriptors.get(element.dataset.loEntryKey ?? "");
 			if (
 				!descriptor ||
@@ -254,7 +263,24 @@ export function useTranscriptDomWindow({
 			cueGeometry.current = cueKey;
 			regionRef.current?.dispatchEvent(new Event("lo:transcript-layout"));
 		}
-	});
+	}, [
+		requested,
+		contentPresent,
+		sessionKey,
+		entries,
+		descriptors,
+		enabled,
+		mountedKeysKey,
+		viewport.top,
+		viewport.bottom,
+		viewport.width,
+		prefix,
+		layout,
+		refresh,
+		regionRef,
+		entriesRef,
+		slotElementsRef,
+	]);
 
 	useLayoutEffect(() => {
 		if (!requested || !contentPresent) return;
@@ -306,9 +332,11 @@ export function useTranscriptDomWindow({
 		});
 		observer.observe(region);
 		observer.observe(area);
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		))
+		const observedElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of observedElements)
 			if (mountedKeys.has(element.dataset.loEntryKey ?? ""))
 				observer.observe(element);
 		// Commit synchronously on scroll: a scrollbar teleport must not paint an
@@ -367,6 +395,7 @@ export function useTranscriptDomWindow({
 		mountedKeysKey,
 		contentPresent,
 		sessionKey,
+		slotElementsRef,
 	]);
 
 	useLayoutEffect(() => {
