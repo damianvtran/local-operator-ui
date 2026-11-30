@@ -392,7 +392,14 @@ const api = {
 					sessionId: string;
 					epoch?: string;
 					afterSeq?: number;
+					openFrame?: boolean;
 					inlineUi?: boolean;
+					journalOrder?: boolean;
+					orderIds?: string[];
+					peerJournalSource?: boolean;
+					condensed?: boolean;
+					displayMode?: "by-turn" | "by-response";
+					hideCrossSession?: boolean;
 				},
 				// The contract's own type rather than a fourth transcription of the
 				// frame: a local copy is where a new field (here `status`, which

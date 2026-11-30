@@ -656,6 +656,60 @@ export class DesktopNotifier {
 	 * backend — so two entry points would be two places to keep that true, and
 	 * the pair would eventually be delivered twice instead of once.
 	 */
+	/**
+	 * Whether main-process stream observation can ever trigger a notification
+	 * right now. Lets `observeRaw` skip `JSON.parse` altogether when native
+	 * notifications are unavailable or suppressed (`windowRaise === "never"`).
+	 */
+	shouldObserve(): boolean {
+		return this.canNotify && this.windowRaise !== "never";
+	}
+
+	/**
+	 * Fast-path raw SSE frame observer for Electron main (`observeStream`).
+	 *
+	 * Returns `true` iff `data` is a `snapshot` frame (preserving `SnapshotReceipt`
+	 * instrumentation in `DesktopStreamRelay`), while avoiding synchronously
+	 * `JSON.parse`ing multi-megabyte `history.entries` payloads in Electron main
+	 * before the renderer parses the same string:
+	 *
+	 * - When `!this.shouldObserve()`: detects `snapshot` envelopes from head/tail
+	 *   bytes without calling `JSON.parse` at all.
+	 * - When `data.length > FAST_SNAPSHOT_PARSE_BYTES` (32 KiB) and the frame is
+	 *   a `snapshot`: extracts only the bounded `frontend` object via a string-safe
+	 *   balanced-brace scan to record `frontend.epoch` and check `pending_gate`.
+	 *   Falls back to full `JSON.parse` ONLY if a non-null `pending_gate` is
+	 *   present or fast extraction misses.
+	 */
+	observeRaw(sessionId: string, data: string): true | undefined {
+		const fastSnapshot = detectSnapshotFrameEnvelope(data);
+		if (!this.shouldObserve()) {
+			if (fastSnapshot !== null) return fastSnapshot ? true : undefined;
+			try {
+				const frame = JSON.parse(data) as { type?: unknown };
+				return frame?.type === "snapshot" ? true : undefined;
+			} catch {
+				return undefined;
+			}
+		}
+		if (data.length > FAST_SNAPSHOT_PARSE_BYTES && fastSnapshot === true) {
+			const fast = extractSnapshotFrontendFast(data);
+			if (fast !== null && fast.hasPendingGate === false) {
+				this.epochs.set(sessionId, fast.epoch);
+				return true;
+			}
+		}
+		let snapshot: true | undefined;
+		try {
+			const frame = JSON.parse(data) as DesktopSessionFrame | DesktopFeedFrame;
+			if (frame?.type === "snapshot") snapshot = true;
+			this.observe(sessionId, frame);
+		} catch {
+			// A frame the renderer cannot parse is not a notification either.
+		}
+		return snapshot;
+	}
+
 	observe(
 		sessionId: string,
 		frame: DesktopSessionFrame | DesktopFeedFrame,
@@ -1479,5 +1533,141 @@ export class DesktopNotifier {
 			});
 		});
 		notification.show();
+	}
+}
+
+/**
+ * Threshold above which `DesktopNotifier.observeRaw` avoids full `JSON.parse`
+ * on `snapshot` SSE frames by fast-extracting only `payload.frontend`.
+ */
+export const FAST_SNAPSHOT_PARSE_BYTES = 32 * 1024;
+
+/** Maximum byte span scanned for the `payload.frontend` object before falling back. */
+const FAST_FRONTEND_SCAN_MAX_BYTES = 64 * 1024;
+const HEAD_TYPE_RE = /(?:^|[{,\s])"type"\s*:\s*"([^"\\]+)"\s*[,}]/;
+const TAIL_TYPE_RE = /,\s*"type"\s*:\s*"([^"\\]+)"\s*\}\s*$/;
+const FRONTEND_HEAD_RE = /"frontend"\s*:\s*\{/;
+const FRONTEND_TAIL_RE = /^"frontend"\s*:\s*\{/;
+
+/**
+ * Detect whether a raw SSE JSON payload is a top-level `"type": "snapshot"`
+ * frame without parsing `history.entries`. Returns `true` / `false` when the
+ * top-level `type` property is unambiguously present at the envelope head or
+ * tail, or `null` when callers should fall back to `JSON.parse`.
+ */
+export function detectSnapshotFrameEnvelope(data: string): boolean | null {
+	const payloadIdx = data.indexOf('"payload"');
+	const headEnd =
+		payloadIdx > 0 && payloadIdx < 512
+			? payloadIdx
+			: Math.min(data.length, 512);
+	const head = data.slice(0, headEnd);
+	const headType = HEAD_TYPE_RE.exec(head);
+	if (headType) return headType[1] === "snapshot";
+	const tail = data.slice(Math.max(0, data.length - 128));
+	const tailType = TAIL_TYPE_RE.exec(tail);
+	if (tailType) return tailType[1] === "snapshot";
+	return null;
+}
+
+/**
+ * Scan one JSON object literal starting at `openBraceIndex` (`data[i] === "{"`),
+ * respecting quoted string literals and backslash escapes, bounded by
+ * `maxBytes`. Returns the inclusive closing brace index, or `-1` if unbalanced
+ * or larger than `maxBytes`.
+ */
+function findMatchingJsonObjectEnd(
+	data: string,
+	openBraceIndex: number,
+	maxBytes: number,
+): number {
+	if (data[openBraceIndex] !== "{") return -1;
+	const limit = Math.min(data.length, openBraceIndex + maxBytes);
+	let depth = 0;
+	let inString = false;
+	let escaped = false;
+	for (let i = openBraceIndex; i < limit; i += 1) {
+		const ch = data.charCodeAt(i);
+		if (inString) {
+			if (escaped) {
+				escaped = false;
+			} else if (ch === 92 /* \ */) {
+				escaped = true;
+			} else if (ch === 34 /* " */) {
+				inString = false;
+			}
+			continue;
+		}
+		if (ch === 34 /* " */) {
+			inString = true;
+		} else if (ch === 123 /* { */) {
+			depth += 1;
+		} else if (ch === 125 /* } */) {
+			depth -= 1;
+			if (depth === 0) return i;
+		}
+	}
+	return -1;
+}
+
+/**
+ * Extract `frontend.epoch` and whether `frontend.snapshot.pending_gate` is
+ * non-null from a large raw `snapshot` SSE string without parsing
+ * `history.entries`. Returns `null` on any unexpected layout so callers fall
+ * back safely to full `JSON.parse`.
+ */
+export function extractSnapshotFrontendFast(
+	data: string,
+): { epoch: string; hasPendingGate: boolean } | null {
+	const historyIdx = data.indexOf('"history"');
+	let frontendBrace = -1;
+	// Standard `DesktopSnapshot` order places `payload.frontend` ahead of
+	// `payload.history` within the first few hundred bytes.
+	const headLimit =
+		historyIdx > 0 ? Math.min(historyIdx, 1024) : Math.min(data.length, 1024);
+	const headMatch = FRONTEND_HEAD_RE.exec(data.slice(0, headLimit));
+	if (headMatch) {
+		frontendBrace = headMatch.index + headMatch[0].length - 1;
+	} else if (historyIdx >= 0) {
+		// Alternative serializer order (`history` before `frontend`): look only
+		// inside the bounded tail window after `history`.
+		const tailStart = Math.max(
+			historyIdx,
+			data.length - FAST_FRONTEND_SCAN_MAX_BYTES,
+		);
+		const tailSlice = data.slice(tailStart);
+		const tailIdx = tailSlice.lastIndexOf('"frontend"');
+		if (tailIdx >= 0) {
+			const tailMatch = FRONTEND_TAIL_RE.exec(tailSlice.slice(tailIdx));
+			if (tailMatch) {
+				frontendBrace = tailStart + tailIdx + tailMatch[0].length - 1;
+			}
+		}
+	}
+	if (frontendBrace < 0) return null;
+	const endBrace = findMatchingJsonObjectEnd(
+		data,
+		frontendBrace,
+		FAST_FRONTEND_SCAN_MAX_BYTES,
+	);
+	if (endBrace < 0) return null;
+	try {
+		const frontend = JSON.parse(data.slice(frontendBrace, endBrace + 1)) as {
+			epoch?: unknown;
+			snapshot?: { pending_gate?: unknown } | null;
+		};
+		if (
+			typeof frontend?.epoch !== "string" ||
+			!frontend.snapshot ||
+			typeof frontend.snapshot !== "object"
+		) {
+			return null;
+		}
+		return {
+			epoch: frontend.epoch,
+			hasPendingGate: frontend.snapshot.pending_gate != null,
+		};
+	} catch {
+		return null;
 	}
 }

@@ -71,6 +71,7 @@ import enUiChatCommentaryActions from "./catalogues/en/ui.chat.commentary_action
 import enUiChatComposer from "./catalogues/en/ui.chat.composer.json";
 import enUiChatComposerMedia from "./catalogues/en/ui.chat.composer_media.json";
 import enUiChatComposerNotes from "./catalogues/en/ui.chat.composer_notes.json";
+import enUiChatCondensedSpan from "./catalogues/en/ui.chat.condensed_span.json";
 import enUiChatCredentialNotice from "./catalogues/en/ui.chat.credential_notice.json";
 import enUiChatDevice from "./catalogues/en/ui.chat.device.json";
 import enUiChatDeviceMove from "./catalogues/en/ui.chat.device_move.json";
@@ -1602,6 +1603,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatComposer,
 	...enUiChatComposerMedia,
 	...enUiChatComposerNotes,
+	...enUiChatCondensedSpan,
 	...enUiChatCredentialNotice,
 	...enUiChatDevice,
 	...enUiChatDeviceMove,
@@ -6131,6 +6133,10 @@ export type MessageParams = {
 	"ui.chat.composer_notes.skill_empty_body": { name: string };
 	"ui.chat.composer_notes.skill_load_failed": { name: string };
 	"ui.chat.composer_notes.slash_needs_name": { command: string };
+	"ui.chat.condensed_span.load_failed": undefined;
+	"ui.chat.condensed_span.loading_steps": undefined;
+	"ui.chat.condensed_span.retry": undefined;
+	"ui.chat.condensed_span.show_more_steps": { count: number };
 	"ui.chat.credential_notice.armed": undefined;
 	"ui.chat.credential_notice.chip_chars": { chars: number };
 	"ui.chat.credential_notice.chip_title": { index: number; chars: number };

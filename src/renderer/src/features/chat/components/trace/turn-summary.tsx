@@ -202,6 +202,23 @@ export type TurnSummaryProps = {
 	 * clause at all, which is what keeps a run with no pictures byte-identical.
 	 */
 	mediaCount?: number;
+	/**
+	 * Optional lazy-expand status for a server-projected `collapsed_segment`
+	 * span. Rendered inside the opened disclosure body so it composes cleanly
+	 * with lazy `Disclosure` mounting and leaves non-condensed bars untouched.
+	 */
+	spanExpansion?: {
+		/** Debounced loading indicator (`true` only after 100 ms in flight). */
+		loading: boolean;
+		/** True when the last `sessions.historySpan` call failed. */
+		error: boolean;
+		/** Retry callback for the failed expand or failed continuation chunk. */
+		onRetry: () => void;
+		/** Remaining unhydrated rows after a chunked expand (`has_more_in_span`). */
+		remainingRows?: number;
+		/** Load next chunk callback when `remainingRows > 0`. */
+		onLoadMore?: () => void;
+	} | null;
 };
 
 /** The `·` the line joins its facts with — a flex child, never nested text. */
@@ -230,6 +247,7 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 	mediaCount = 0,
 	group = null,
 	episode = null,
+	spanExpansion = null,
 }) => {
 	useI18nLocale();
 	/*
@@ -594,7 +612,52 @@ export const TurnSummary: FC<TurnSummaryProps> = ({
 				 * padding and takes its gap out of the run, so the expansion measures
 				 * what the same run measures unfolded: N x 20px + (N-1) x 2px.
 				 */}
-				<div className={cn("flex flex-col")}>{children}</div>
+				<div className={cn("flex flex-col")}>
+					{children}
+					{spanExpansion?.error ? (
+						<div
+							data-condensed-span-error=""
+							className={cn(
+								"mt-1 flex items-center gap-2 py-1 text-body-sm text-ink-muted",
+							)}
+						>
+							<span>{t("ui.chat.condensed_span.load_failed")}</span>
+							<button
+								type="button"
+								onClick={spanExpansion.onRetry}
+								className={cn(
+									"rounded border border-control px-2 py-0.5 text-meta font-medium text-ink transition-colors hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+								)}
+							>
+								{t("ui.chat.condensed_span.retry")}
+							</button>
+						</div>
+					) : spanExpansion?.loading ? (
+						<div
+							data-condensed-span-loading=""
+							aria-live="polite"
+							className={cn("mt-1 py-1 text-body-sm text-ink-muted")}
+						>
+							{t("ui.chat.condensed_span.loading_steps")}
+						</div>
+					) : (spanExpansion?.remainingRows ?? 0) > 0 &&
+						spanExpansion?.onLoadMore ? (
+						<div className={cn("mt-1 py-1")}>
+							<button
+								type="button"
+								data-condensed-span-more=""
+								onClick={spanExpansion.onLoadMore}
+								className={cn(
+									"rounded border border-control px-2 py-0.5 text-meta font-medium text-ink-muted transition-colors hover:bg-surface hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+								)}
+							>
+								{t("ui.chat.condensed_span.show_more_steps", {
+									count: spanExpansion.remainingRows ?? 0,
+								})}
+							</button>
+						</div>
+					) : null}
+				</div>
 			</Disclosure>
 			{/*
 			 * The hidden span's pictures, while the rows that would draw them are

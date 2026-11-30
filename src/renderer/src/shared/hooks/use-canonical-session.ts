@@ -67,11 +67,13 @@ import {
 	RECONCILE_TAIL_MAX_ENTRIES,
 	type TranscriptDocument,
 	type TranscriptImage,
+	type TranscriptRecord,
 	type TranscriptState,
 	appendLocalNote,
 	appendPendingUser,
 	applyEvent,
 	applyHistoryPage,
+	applyHistorySpan,
 	applyJournalOrderMetadata,
 	applyLiveSeed,
 	applyPeerSourceFacts,
@@ -137,7 +139,9 @@ import {
 import type {
 	CanonicalFrontendState,
 	CanonicalModel,
+	DesktopDisplayMode,
 	DesktopHistoryPage,
+	DesktopHistorySpanPage,
 	DesktopSessionFrame,
 	DesktopSnapshot,
 	DesktopStreamCursor,
@@ -693,6 +697,18 @@ export type CanonicalSessionHandle = CanonicalSessionView & {
 	 * callers that must tell a failure from a lost race use this one.
 	 */
 	loadOlderDetailed: () => Promise<LoadOlderOutcome>;
+	/**
+	 * Lazily hydrate one server-projected `collapsed_segment` span (`[spanStartId..spanEndId]`)
+	 * or fetch its next chunk (`afterId`) via `sessions.historySpan`. Single-flight per
+	 * span+cursor and fenced against session/view switches; rejects on transport error so
+	 * the bar can render an inline Retry control without collapsing.
+	 */
+	expandSpan: (
+		spanStartId: string,
+		spanEndId: string,
+		afterId?: string,
+		onBeforeCommit?: () => void,
+	) => Promise<DesktopHistorySpanPage | null>;
 	/** View-only clear (the `/clear` contract): nothing is deleted. */
 	clearView: () => void;
 	/**
@@ -2517,8 +2533,28 @@ function forgetReplayBorn(
 function markPageBorn(
 	pageBorn: Set<string>,
 	entries: DesktopHistoryPage["entries"],
+	segments?: DesktopHistoryPage["collapsed_segments"],
 ): void {
 	for (const entry of entries) pageBorn.add(entryRecordKey(entry));
+	for (const seg of segments ?? []) pageBorn.add(seg.id);
+}
+
+/**
+ * Pure check for whether toggling transcript display mode requires one fast
+ * condensed reload from the backend: `by-response -> by-turn` always re-collapses
+ * locally in 0 ms, while `by-turn -> by-response` only needs a reload when at
+ * least one unhydrated `collapsed_segment` hides mid-turn narration prose.
+ */
+export function needsNarrationModeReload(
+	records: readonly TranscriptRecord[],
+	previousMode: DesktopDisplayMode,
+	nextMode: DesktopDisplayMode,
+): boolean {
+	if (previousMode === nextMode || nextMode !== "by-response") return false;
+	return records.some(
+		(record) =>
+			record.kind === "collapsed_segment" && record.hasNarrationRows === true,
+	);
 }
 
 /**
@@ -2640,6 +2676,14 @@ export function useCanonicalSessionStream(
 		 * ref like `journalOrder` and not a state input.
 		 */
 		peerJournalSource?: boolean;
+		/**
+		 * CONDENSED HISTORY CAPABILITY (`features.condensed_history >= 1`).
+		 * Negotiated for local sessions only; absent or false keeps legacy/open-frame
+		 * history reads byte-for-byte unchanged.
+		 */
+		condensedHistory?: boolean;
+		displayMode?: DesktopDisplayMode;
+		hideCrossSession?: boolean;
 	} = {},
 ): CanonicalSessionHandle {
 	const openFrame = options.openFrame === true;
@@ -2649,6 +2693,17 @@ export function useCanonicalSessionStream(
 	journalOrderRef.current = journalOrder;
 	const openFrameRef = useRef(openFrame);
 	openFrameRef.current = openFrame;
+	const inlineUiRef = useRef(inlineUi);
+	inlineUiRef.current = inlineUi;
+	const condensedHistory = options.condensedHistory === true;
+	const condensedHistoryRef = useRef(condensedHistory);
+	condensedHistoryRef.current = condensedHistory;
+	const displayMode: DesktopDisplayMode = options.displayMode ?? "by-turn";
+	const displayModeRef = useRef<DesktopDisplayMode>(displayMode);
+	displayModeRef.current = displayMode;
+	const hideCrossSession = options.hideCrossSession === true;
+	const hideCrossSessionRef = useRef(hideCrossSession);
+	hideCrossSessionRef.current = hideCrossSession;
 	/**
 	 * The session a live subscription declared `open_frame=1&diff_bindings=1`
 	 * for, or `null` when it did not. The snapshot frame's binding rows are
@@ -2716,6 +2771,28 @@ export function useCanonicalSessionStream(
 		const state = useCanonicalSessionsStore.getState();
 		return remoteOwnedId(state.sessions, state.placementFacts, sessionId);
 	}, [sessionId]);
+	/**
+	 * Whether this conversation should negotiate `condensed=1`: capability
+	 * advertised AND local session (peer sessions keep their existing path and
+	 * return `condensed_state: "unsupported"`).
+	 */
+	const condensedNow = useCallback(() => {
+		if (!sessionId || !condensedHistoryRef.current) return false;
+		const state = useCanonicalSessionsStore.getState();
+		return !remoteOwnedId(state.sessions, state.placementFacts, sessionId);
+	}, [sessionId]);
+	const condensedQueryArgs = useCallback((): {
+		condensed?: true;
+		displayMode?: DesktopDisplayMode;
+		hideCrossSession?: true;
+	} => {
+		if (!condensedNow()) return {};
+		return {
+			condensed: true,
+			displayMode: displayModeRef.current,
+			...(hideCrossSessionRef.current ? { hideCrossSession: true } : {}),
+		};
+	}, [condensedNow]);
 	/**
 	 * Whether a READ of this conversation may declare the complete contract
 	 * right now: `peerDeclarable` AND this conversation's own live subscription
@@ -3851,6 +3928,7 @@ export function useCanonicalSessionStream(
 				const orderRead = journalOrderRead(viewRef.current.transcript);
 				const orderAtDispatch = orderRead.revision;
 				try {
+					const condensedArgs = condensedQueryArgs();
 					page = await desktopResult<DesktopHistoryPage>({
 						op: "sessions.history",
 						inlineUi: true,
@@ -3859,8 +3937,11 @@ export function useCanonicalSessionStream(
 						// Never past the walk's own bound: the route clamps at 500 anyway,
 						// and asking for more than the bound leaves is a page the loop
 						// would refuse to continue from.
-						limit: Math.min(limit, RECONCILE_WALK_MAX_ROWS - rows),
+						limit: condensedArgs.condensed
+							? 12
+							: Math.min(limit, RECONCILE_WALK_MAX_ROWS - rows),
 						openFrame: openFrameRef.current,
+						...condensedArgs,
 						...(journalOrderRef.current
 							? {
 									journalOrder: true,
@@ -3873,7 +3954,11 @@ export function useCanonicalSessionStream(
 								}
 							: {}),
 					});
-					admitPageDiffBindings(page, sessionId, openFrameRef.current);
+					admitPageDiffBindings(
+						page,
+						sessionId,
+						openFrameRef.current || Boolean(condensedArgs.condensed),
+					);
 				} catch {
 					// A cleared view has nothing left to read for: without this the
 					// nothing-painted branch below would take the emptied pane for a pane
@@ -4025,7 +4110,11 @@ export function useCanonicalSessionStream(
 				// Merged even when it is the page we already have: durable rows win
 				// by id, so a repeat is free and a partial one is completed.
 				forgetReplayBorn(replayBornIds.current, page.entries);
-				markPageBorn(pageBornIds.current, page.entries);
+				markPageBorn(
+					pageBornIds.current,
+					page.entries,
+					page.collapsed_segments,
+				);
 				commitView((state) => {
 					if (currentOrderRevision(state.transcript) !== orderAtDispatch)
 						return state;
@@ -4105,7 +4194,10 @@ export function useCanonicalSessionStream(
 						 * is in flight cannot re-classify the stale cold answer.
 						 */
 						hydrated:
-							state.hydrated || page.entries.length > 0 || !coldAtDispatch,
+							state.hydrated ||
+							page.entries.length > 0 ||
+							(page.collapsed_segments?.length ?? 0) > 0 ||
+							!coldAtDispatch,
 						labelPending: left.size ? left : NO_LABELS_PENDING,
 						/*
 						 * A MARKED ID THIS PAGE NAMED STOPS BEING MARKED (round 4). The mark is a
@@ -4207,7 +4299,8 @@ export function useCanonicalSessionStream(
 					page.entries.some(
 						(entry) =>
 							painted.has(entryRecordKey(entry)) || fetchedIds.has(entry.id),
-					);
+					) ||
+					(page.collapsed_segments ?? []).some((seg) => painted.has(seg.id));
 				/*
 				 * The held seam, latched the same way and deliberately NOT through
 				 * `fetchedIds`: that arm says the chain is contiguous, which `beforeId`
@@ -4217,7 +4310,8 @@ export function useCanonicalSessionStream(
 				 */
 				reachedHeld =
 					reachedHeld ||
-					page.entries.some((entry) => held.has(entryRecordKey(entry)));
+					page.entries.some((entry) => held.has(entryRecordKey(entry))) ||
+					(page.collapsed_segments ?? []).some((seg) => held.has(seg.id));
 				for (const entry of page.entries) fetchedIds.add(entry.id);
 				// What `walkTail` seals against if the walk ends short: the fetched
 				// chain's oldest edge and whether the journal goes on behind it. Pages
@@ -4303,8 +4397,15 @@ export function useCanonicalSessionStream(
 					reconcileWalkDone(joined && reachedHeld, labelFloor ? 0 : stillBehind)
 				)
 					return false;
-				if (!oldest || !page.has_more) return false;
-				beforeId = oldest.id;
+				const oldestCursor =
+					(typeof page.next_before_id === "string" &&
+					page.next_before_id.length > 0
+						? page.next_before_id
+						: undefined) ??
+					oldest?.id ??
+					page.collapsed_segments?.[0]?.span_start_id;
+				if (!oldestCursor || !page.has_more) return false;
+				beforeId = oldestCursor;
 				// A further page is sized for what is still missing behind it; a walk
 				// that only needs to connect keeps the ordinary page.
 				limit =
@@ -4459,37 +4560,37 @@ export function useCanonicalSessionStream(
 			const pageIsPaintedTail = (
 				frame: Extract<DesktopSessionFrame, { type: "snapshot" }>,
 			) => {
-				const entries = frame.payload.history.entries;
+				const history = frame.payload.history;
+				const entries = history.entries;
+				const segments = history.collapsed_segments ?? [];
+				const isCondensed =
+					history.condensed === true &&
+					history.condensed_state !== "unsupported";
 				const newest = entries.at(-1);
-				if (!newest) return false;
+				if (!newest && !(isCondensed && segments.length > 0)) return false;
 				if (pageIsJournalTail(frame.payload)) {
 					// The seam behind the page, not the page itself: see the two regimes
 					// above and the #876 note on the journal-tail arm.
 					if (heldIds.size === 0) return true;
 					const carried = new Set<string>();
 					for (const entry of entries) carried.add(entryRecordKey(entry));
-					if (entries.some((entry) => heldIds.has(entryRecordKey(entry))))
+					for (const seg of segments) carried.add(seg.id);
+					if (
+						entries.some((entry) => heldIds.has(entryRecordKey(entry))) ||
+						segments.some((seg) => heldIds.has(seg.id))
+					)
 						return true;
 					/*
-					 * THE OPEN-FRAME ARM (C1). An overlap is ONE proof that the page
-					 * connects to the rows the pane holds; a page whose own START the
-					 * server's facts attest - the oldest run's opening user row - is the
-					 * other, and it is the proof the turn-aligned cut is built to give.
-					 * `openFrameCoversHeld` carries the reasoning in full, including why
-					 * its bounds are strict: a held row at or below the attested start is
-					 * the #876/#883 seam and a held row at or above the page's newest
-					 * entry is either the live tail or a row a cut-at-a-cursor page may
-					 * have omitted, and in both cases today's walk stands.
-					 *
-					 * IT COMPARES IDS AND ONE INSTANT, NOT PAGES: the reopen that used to
-					 * spend up to `RECONCILE_WALK_MAX_REQUESTS` serial reads proving there
-					 * was nothing to fetch spends none.
+					 * THE OPEN-FRAME / CONDENSED ARM (C1). An overlap is ONE proof that the
+					 * page connects to the rows the pane holds; a page whose own START the
+					 * server's facts attest - or a condensed snapshot whose covered range
+					 * contains the held rows - is the other.
 					 */
-					return openFrameCoversHeld(
-						frame.payload.history,
-						heldInstants,
-						carried,
-					);
+					return openFrameCoversHeld(history, heldInstants, carried);
+				}
+				if (!newest) {
+					const newestSeg = segments.at(-1);
+					return newestSeg !== undefined && heldIds.has(newestSeg.id);
 				}
 				if (newest.id === frame.payload.frontend.snapshot.history_cursor)
 					return false;
@@ -5101,7 +5202,11 @@ export function useCanonicalSessionStream(
 									snapshot.history.entries,
 								);
 								// And their instants are the journal's (round 2, M1).
-								markPageBorn(pageBornIds.current, snapshot.history.entries);
+								markPageBorn(
+									pageBornIds.current,
+									snapshot.history.entries,
+									snapshot.history.collapsed_segments,
+								);
 							}
 							/*
 							 * AND A SNAPSHOT RESOLVES A HELD SEND (§F2's last bullet, UX round 1's
@@ -5232,7 +5337,9 @@ export function useCanonicalSessionStream(
 								// that answer.
 								hydrated:
 									next.hydrated ||
-									(pageUsable && snapshot.history.entries.length > 0),
+									(pageUsable &&
+										(snapshot.history.entries.length > 0 ||
+											(snapshot.history.collapsed_segments?.length ?? 0) > 0)),
 								/*
 								 * A SNAPSHOT IS THE FIRST PROOF THE VIEW IS CURRENT AGAIN. It is the
 								 * frame a reconnect or a fresh subscription starts from, so whatever
@@ -5926,10 +6033,13 @@ export function useCanonicalSessionStream(
 			 * older request.
 			 */
 			// The scope this subscription's snapshot frames are projected for: the
-			// open frame (and so `diff_bindings=1`) is decided HERE, per subscribe.
-			streamBindingScopeRef.current = openFrameRef.current
-				? (sessionId ?? null)
-				: null;
+			// open frame / condensed projection (and so `diff_bindings=1`) is decided
+			// HERE, per subscribe.
+			const condensedArgs = condensedQueryArgs();
+			streamBindingScopeRef.current =
+				openFrameRef.current || condensedArgs.condensed
+					? (sessionId ?? null)
+					: null;
 			dispose = subscribeDesktopStream(
 				{
 					sessionId,
@@ -5937,6 +6047,7 @@ export function useCanonicalSessionStream(
 					afterSeq: reconnectRef.current.afterSeq,
 					openFrame: openFrameRef.current,
 					inlineUi,
+					...condensedArgs,
 					...(journalOrderRef.current
 						? {
 								journalOrder,
@@ -6520,6 +6631,7 @@ export function useCanonicalSessionStream(
 		peerDeclarable,
 		peerScopedNow,
 		streamDeclaredNow,
+		condensedQueryArgs,
 	]);
 
 	/*
@@ -7530,13 +7642,15 @@ export function useCanonicalSessionStream(
 			readPage: (beforeId) => {
 				// Read once: the page is judged under the flag it was ASKED with.
 				const projected = openFrameRef.current;
+				const condensedArgs = condensedQueryArgs();
 				return desktopResult<DesktopHistoryPage>({
 					op: "sessions.history",
 					inlineUi: true,
 					sessionId: requested,
 					beforeId,
-					limit: 100,
+					limit: condensedArgs.condensed ? 12 : 100,
 					openFrame: projected,
+					...condensedArgs,
 					...(journalOrderRef.current
 						? {
 								journalOrder: true,
@@ -7548,7 +7662,13 @@ export function useCanonicalSessionStream(
 								...(peerScopedNow() ? { peerJournalSource: true } : {}),
 							}
 						: {}),
-				}).then((page) => admitPageDiffBindings(page, requested, projected));
+				}).then((page) =>
+					admitPageDiffBindings(
+						page,
+						requested,
+						projected || Boolean(condensedArgs.condensed),
+					),
+				);
 			},
 			isCurrent: () => stillHere() && notCleared(),
 			commit: (update) =>
@@ -7590,7 +7710,13 @@ export function useCanonicalSessionStream(
 				);
 		}
 		return outcome;
-	}, [commitView, sessionId, peerScopedNow, streamDeclaredNow]);
+	}, [
+		commitView,
+		sessionId,
+		peerScopedNow,
+		streamDeclaredNow,
+		condensedQueryArgs,
+	]);
 	const loadOlder = useCallback(
 		async (): Promise<boolean> =>
 			(await loadOlderDetailed()).kind === "applied",
@@ -7624,12 +7750,14 @@ export function useCanonicalSessionStream(
 				? { epoch: receiptNow.epoch, seq: receiptNow.seq }
 				: null;
 			try {
+				const condensedArgs = condensedQueryArgs();
 				const page = await desktopResult<DesktopHistoryPage>({
 					op: "sessions.history",
 					inlineUi: true,
 					sessionId: requested,
-					limit: 100,
+					limit: condensedArgs.condensed ? 12 : 100,
 					openFrame: openFrameRef.current,
+					...condensedArgs,
 					...(journalOrderRef.current
 						? {
 								journalOrder: true,
@@ -7642,7 +7770,11 @@ export function useCanonicalSessionStream(
 							}
 						: {}),
 				});
-				admitPageDiffBindings(page, requested, openFrameRef.current);
+				admitPageDiffBindings(
+					page,
+					requested,
+					openFrameRef.current || Boolean(condensedArgs.condensed),
+				);
 				if (
 					sessionRef.current !== requested ||
 					currentOrderRevision(viewRef.current.transcript) !== sourceRevision
@@ -7676,7 +7808,11 @@ export function useCanonicalSessionStream(
 							},
 				);
 				forgetReplayBorn(replayBornIds.current, page.entries);
-				markPageBorn(pageBornIds.current, page.entries);
+				markPageBorn(
+					pageBornIds.current,
+					page.entries,
+					page.collapsed_segments,
+				);
 				/*
 				 * Scoped to THIS pass: an outcome written at or after the receipt that
 				 * scheduled the read. An older pass's row — any session's whose last 100
@@ -7692,7 +7828,13 @@ export function useCanonicalSessionStream(
 				refreshingTailRef.current = false;
 			}
 		},
-		[commitView, sessionId, peerScopedNow, streamDeclaredNow],
+		[
+			commitView,
+			sessionId,
+			peerScopedNow,
+			streamDeclaredNow,
+			condensedQueryArgs,
+		],
 	);
 
 	// Registered for as long as this pane is on screen, so the store's echo
@@ -7833,6 +7975,205 @@ export function useCanonicalSessionStream(
 		return () => window.clearTimeout(timer);
 	}, [commitView, view.pendingModel]);
 
+	const spanInflightRef = useRef(
+		new Map<
+			string,
+			{
+				promise: Promise<DesktopHistorySpanPage | null>;
+				beforeCommit: Set<() => void>;
+			}
+		>(),
+	);
+	/*
+	 * Lazy expand for one collapsed segment span (`sessions.historySpan`).
+	 * Single-flight per `(sessionId, epoch, spanStartId, afterId)` so rapid double
+	 * clicks or concurrent jump+click coalesce onto one request, and fenced on
+	 * both session epoch and `/clear` viewEpoch so a slow response never splices
+	 * into another conversation or a cleared pane. `onBeforeCommit` runs right
+	 * before `commitView` splices the hydrated rows so the transcript can
+	 * re-capture the bar's `getBoundingClientRect().top` and lock the scroll
+	 * anchor within <= 1 px across the async splice.
+	 */
+	const expandSpan = useCallback(
+		(
+			spanStartId: string,
+			spanEndId: string,
+			afterId?: string,
+			onBeforeCommit?: () => void,
+		): Promise<DesktopHistorySpanPage | null> => {
+			if (!sessionId || !spanStartId || !spanEndId) {
+				return Promise.resolve(null);
+			}
+			const requested = sessionId;
+			const epoch = epochRef.current.epoch;
+			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+			const key = `${requested}#${epoch}#${spanStartId}#${afterId ?? ""}`;
+			const existing = spanInflightRef.current.get(key);
+			if (existing) {
+				if (onBeforeCommit) existing.beforeCommit.add(onBeforeCommit);
+				return existing.promise;
+			}
+			const beforeCommit = new Set<() => void>();
+			if (onBeforeCommit) beforeCommit.add(onBeforeCommit);
+			const inflight: {
+				promise: Promise<DesktopHistorySpanPage | null>;
+				beforeCommit: Set<() => void>;
+			} = {
+				promise: Promise.resolve(null),
+				beforeCommit,
+			};
+			const task = (async (): Promise<DesktopHistorySpanPage | null> => {
+				try {
+					const page = await desktopResult<DesktopHistorySpanPage>({
+						op: "sessions.historySpan",
+						sessionId: requested,
+						fromId: spanStartId,
+						toId: spanEndId,
+						...(afterId ? { afterId } : {}),
+						inlineUi: inlineUiRef.current,
+						journalOrder: journalOrderRef.current,
+					});
+					if (
+						epochRef.current.epoch !== epoch ||
+						sessionRef.current !== requested ||
+						viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
+					) {
+						return null;
+					}
+					admitProjectedDiffBindings(page.entries ?? [], requested);
+					for (const notify of beforeCommit) notify();
+					commitView((current) => {
+						if (current.transcript.viewEpoch !== viewEpochAtDispatch) {
+							return current;
+						}
+						const transcript = applyHistorySpan(
+							current.transcript,
+							spanStartId,
+							page,
+						);
+						return transcript === current.transcript
+							? current
+							: { ...current, transcript };
+					});
+					forgetReplayBorn(replayBornIds.current, page.entries);
+					markPageBorn(pageBornIds.current, page.entries);
+					return page;
+				} finally {
+					if (spanInflightRef.current.get(key) === inflight) {
+						spanInflightRef.current.delete(key);
+					}
+				}
+			})();
+			inflight.promise = task;
+			spanInflightRef.current.set(key, inflight);
+			return task;
+		},
+		[commitView, sessionId],
+	);
+
+	/*
+	 * MODE-SWITCH RELOAD (`by-turn -> by-response`): `by-response -> by-turn` is
+	 * always 0 ms local re-collapse; the reverse needs a fast condensed reload
+	 * ONLY when at least one unhydrated `collapsed_segment` hides narration prose
+	 * (`hasNarrationRows === true`). Hydrated spans are preserved via
+	 * `replaceCollapsed: true` while wide unhydrated bars split cleanly around
+	 * newly returned narration rows.
+	 */
+	const previousDisplayModeRef = useRef<{
+		sessionId: string | undefined;
+		mode: DesktopDisplayMode;
+	}>({ sessionId, mode: displayMode });
+	const modeReloadSeqRef = useRef(0);
+	useEffect(() => {
+		const prev = previousDisplayModeRef.current;
+		previousDisplayModeRef.current = { sessionId, mode: displayMode };
+		if (!sessionId || !enabled || prev.sessionId !== sessionId) return;
+		if (!condensedNow()) return;
+		if (
+			!needsNarrationModeReload(
+				viewRef.current.transcript.records,
+				prev.mode,
+				displayMode,
+			)
+		) {
+			return;
+		}
+		const requested = sessionId;
+		const epoch = epochRef.current.epoch;
+		const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+		const seq = ++modeReloadSeqRef.current;
+		const loadedRuns = Math.max(
+			12,
+			Math.min(
+				50,
+				viewRef.current.transcript.records.filter(
+					(record) => record.kind === "user",
+				).length + 4,
+			),
+		);
+		void desktopResult<DesktopHistoryPage>({
+			op: "sessions.history",
+			inlineUi: inlineUiRef.current,
+			sessionId: requested,
+			limit: loadedRuns,
+			openFrame: openFrameRef.current,
+			condensed: true,
+			displayMode: "by-response",
+			...(hideCrossSessionRef.current ? { hideCrossSession: true } : {}),
+			...(journalOrderRef.current
+				? {
+						journalOrder: true,
+						orderIds: journalLookupIds(viewRef.current.transcript).slice(
+							0,
+							512,
+						),
+					}
+				: {}),
+		})
+			.then((page) => {
+				if (
+					modeReloadSeqRef.current !== seq ||
+					epochRef.current.epoch !== epoch ||
+					sessionRef.current !== requested ||
+					displayModeRef.current !== "by-response" ||
+					viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
+				) {
+					return;
+				}
+				admitPageDiffBindings(page, requested, true);
+				commitView((current) => {
+					if (current.transcript.viewEpoch !== viewEpochAtDispatch) {
+						return current;
+					}
+					const transcript = applyHistoryPage(current.transcript, page, {
+						keepPaging: true,
+						replaceCollapsed: true,
+						peerSource: streamDeclaredNow(),
+					});
+					return transcript === current.transcript
+						? current
+						: { ...current, transcript };
+				});
+				forgetReplayBorn(replayBornIds.current, page.entries);
+				markPageBorn(
+					pageBornIds.current,
+					page.entries,
+					page.collapsed_segments,
+				);
+			})
+			.catch(() => {
+				// Best-effort refresh: existing condensed bars remain interactive and
+				// expandable on demand even if the mode reload fails.
+			});
+	}, [
+		commitView,
+		condensedNow,
+		displayMode,
+		enabled,
+		sessionId,
+		streamDeclaredNow,
+	]);
+
 	return useMemo(
 		() => ({
 			...view,
@@ -7847,6 +8188,7 @@ export function useCanonicalSessionStream(
 				enabled && Boolean(sessionId) && isSession && !view.hydrated,
 			loadOlder,
 			loadOlderDetailed,
+			expandSpan,
 			refreshTail,
 			clearView,
 			addNote,
@@ -7863,6 +8205,7 @@ export function useCanonicalSessionStream(
 			isSession,
 			loadOlder,
 			loadOlderDetailed,
+			expandSpan,
 			refreshTail,
 			clearView,
 			addNote,

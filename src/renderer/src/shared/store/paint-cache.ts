@@ -471,6 +471,14 @@ export function writePaint(
 		oldestTs: 0,
 		hasMore: false,
 		argsByCall: new Map(),
+		// Keep `hydratedSpans` only when no records were trimmed from the front:
+		// trimming can drop hydrated raw rows, in which case keeping the span in
+		// `hydratedSpans` would cause the reconcile snapshot to skip its
+		// placeholder and leave a gap.
+		hydratedSpans:
+			!trimmed && input.transcript.hydratedSpans?.size
+				? new Set(input.transcript.hydratedSpans)
+				: undefined,
 	};
 	const entry: Entry = {
 		transcript,
@@ -516,6 +524,7 @@ export function writePaint(
 				cache.get(sessionId)?.scroll ??
 				PINNED_SCROLL,
 			transcript.index,
+			transcript.records,
 		),
 		busy: input.busy === true,
 		/*
@@ -587,9 +596,22 @@ const EMPTY_OWED: ReadonlySet<string> = new Set();
 function retainedScroll(
 	scroll: PaintedScroll,
 	index: ReadonlyMap<string, number>,
+	records: TranscriptState["records"],
 ): PaintedScroll {
 	if (scroll.pinned) return PINNED_SCROLL;
-	return index.has(scroll.id) ? scroll : PINNED_SCROLL;
+	if (index.has(scroll.id)) return scroll;
+	// A condensed `<TurnSummary>` bar mounts `data-record-id={firstId}` while its
+	// placeholder record is keyed by `"seg-span:<spanStartId>"`; retain anchors
+	// pointing at a surviving collapsed segment's `firstId`.
+	if (
+		records.some(
+			(record) =>
+				record.kind === "collapsed_segment" && record.firstId === scroll.id,
+		)
+	) {
+		return scroll;
+	}
+	return PINNED_SCROLL;
 }
 
 /** The cached paint for `sessionId`, or null. Does not change eviction order. */

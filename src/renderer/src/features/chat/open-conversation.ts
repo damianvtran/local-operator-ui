@@ -7,9 +7,15 @@ import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import type { NavigateFunction } from "react-router-dom";
+import {
+	HIDE_CROSS_SESSION_KEY,
+	readDisplaySeed,
+} from "./canonical/display-settings";
 import { type OpenEntrance, openTrace, watchSendable } from "./open-trace";
+import { parseTranscriptDisplayMode } from "./transcript-display-mode";
 
 /**
  * A SWITCH'S URL IS WRITTEN HERE, WITH ITS COMMIT.
@@ -195,6 +201,10 @@ export function openConversation(
 					before.placementFacts,
 					sessionId,
 				),
+				displayMode: parseTranscriptDisplayMode(
+					useUiPreferencesStore.getState().transcriptDisplayMode,
+				),
+				hideCrossSession: readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
 			});
 			watchPrewarmAbandonment();
 		} catch {

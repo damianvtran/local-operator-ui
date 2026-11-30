@@ -696,6 +696,9 @@ export function registerDesktopIPC(
 				journalOrder?: unknown;
 				orderIds?: unknown;
 				peerJournalSource?: unknown;
+				condensed?: unknown;
+				displayMode?: unknown;
+				hideCrossSession?: unknown;
 			};
 			if (
 				typeof input?.sessionId !== "string" ||
@@ -708,6 +711,13 @@ export function registerDesktopIPC(
 					typeof input.journalOrder !== "boolean") ||
 				(input.peerJournalSource !== undefined &&
 					typeof input.peerJournalSource !== "boolean") ||
+				(input.condensed !== undefined &&
+					typeof input.condensed !== "boolean") ||
+				(input.displayMode !== undefined &&
+					input.displayMode !== "by-turn" &&
+					input.displayMode !== "by-response") ||
+				(input.hideCrossSession !== undefined &&
+					typeof input.hideCrossSession !== "boolean") ||
 				(input.orderIds !== undefined &&
 					(!Array.isArray(input.orderIds) ||
 						input.orderIds.length > 512 ||
@@ -730,6 +740,12 @@ export function registerDesktopIPC(
 					journalOrder: input.journalOrder as boolean | undefined,
 					orderIds: input.orderIds as string[] | undefined,
 					peerJournalSource: input.peerJournalSource as boolean | undefined,
+					condensed: input.condensed as boolean | undefined,
+					displayMode: input.displayMode as
+						| "by-turn"
+						| "by-response"
+						| undefined,
+					hideCrossSession: input.hideCrossSession as boolean | undefined,
 				},
 				(frame) => {
 					if (sender.isDestroyed()) {

@@ -3173,6 +3173,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											loadingOlder={canonical.view.loadingOlder}
 											onLoadOlder={canonical.view.loadOlder}
 											onLoadOlderOutcome={canonical.view.loadOlderDetailed}
+											onExpandSpan={canonical.view.expandSpan}
 											olderFailed={canonical.view.olderFailed}
 											containerRef={messagesContainerRef}
 											isSmallView={isSmallView}

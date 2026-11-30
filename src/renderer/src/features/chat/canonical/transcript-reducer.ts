@@ -40,7 +40,9 @@ import {
 import {
 	type CanonicalContentBlock,
 	type CanonicalFrontendState,
+	type DesktopCollapsedSegment,
 	type DesktopHistoryPage,
+	type DesktopHistorySpanPage,
 	type DesktopStreamCursor,
 	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
@@ -110,6 +112,8 @@ import {
 	supplementRecordFromDetails,
 	supplementRecordKey,
 } from "./supplement-model";
+import type { InternalEpisodeFacts, QuietGroup } from "./turn-collapse-model";
+import type { QuietGroupFamily, SegmentLabelKind } from "./turn-segments";
 
 /**
  * One image on a transcript row.
@@ -954,11 +958,63 @@ type TranscriptPayloadRecord =
 			 * paints `cancelled · Retry` instead of spinning forever (§2.4/§2.8).
 			 */
 			live: boolean;
+	  }
+	| {
+			/**
+			 * Server-projected placeholder for one contiguous collapsed span inside a
+			 * condensed history page (`features.condensed_history >= 1`). Carries the
+			 * exact structural bits needed for `walkTurns`, `cyclesOf`, `visibleRecords`,
+			 * and `planRun` parity without transferring raw tool payloads before expand.
+			 */
+			kind: "collapsed_segment";
+			id: string;
+			ts: number;
+			segmentKey: string;
+			firstId: string;
+			spanStartId: string;
+			spanEndId: string;
+			firstSeq?: number;
+			lastSeq?: number;
+			rowCount: number;
+			paintableCount: number;
+			sawWork: boolean;
+			isStep: boolean;
+			closesQuietly: boolean;
+			quietCloseId: string | null;
+			afterAnswer: boolean;
+			completed: boolean;
+			hasNarrationRows: boolean;
+			allCrossSession: boolean;
+			labelKind: SegmentLabelKind | null;
+			actionCount: number;
+			failedCount: number;
+			workedSeconds: number | null;
+			partial: boolean;
+			complete: boolean;
+			crossSessionActionCount: number;
+			crossSessionWorkedSeconds: number | null;
+			actionBuckets: readonly { name: string; op?: string; count: number }[];
+			group: Omit<QuietGroup, "rowIds"> | null;
+			internal: InternalEpisodeFacts | null;
+			media: readonly TranscriptImage[];
+			mediaCount: number;
+			stampTs: number | null;
+			carriesTurnHead: boolean;
+			/** Present after partial expansion of a >400-row / >1.5 MiB segment. */
+			continuationAfterId?: string;
+			remainingRows?: number;
 	  };
 
 export type TranscriptRecord = TranscriptPayloadRecord & JournalPosition;
 
 export type TranscriptState = {
+	/**
+	 * `spanStartId`s already hydrated via `applyHistorySpan` in the current
+	 * `journalGeneration`. Enforces the hydrated-wins invariant: a later
+	 * reconnect snapshot or `refreshTail` carrying condensed placeholders must
+	 * never re-collapse a span the reader has already expanded.
+	 */
+	hydratedSpans?: ReadonlySet<string>;
 	/** Non-rendered, bounded profile prunes awaiting their older native target. */
 	profileHistoryPending?: readonly PendingProfileHistoryReplacement[];
 	/** Order revision is independent of turn generation, view epoch and planner facts. */
@@ -2016,6 +2072,26 @@ function releaseHeldPosition(record: TranscriptRecord): TranscriptRecord {
 }
 
 function shallowEqual(a: TranscriptRecord, b: TranscriptRecord) {
+	if (a === b) return true;
+	if (a.kind === "collapsed_segment" && b.kind === "collapsed_segment") {
+		const left = a as unknown as Record<string, unknown>;
+		const right = b as unknown as Record<string, unknown>;
+		const keysA = Object.keys(left);
+		if (keysA.length !== Object.keys(right).length) return false;
+		for (const key of keysA) {
+			if (left[key] === right[key]) continue;
+			if (
+				typeof left[key] === "object" &&
+				left[key] !== null &&
+				typeof right[key] === "object" &&
+				right[key] !== null
+			) {
+				if (JSON.stringify(left[key]) === JSON.stringify(right[key])) continue;
+			}
+			return false;
+		}
+		return true;
+	}
 	// `Record<string, unknown>` rather than the union's own key type: the union
 	// narrows `keyof` to the fields COMMON to every variant, so indexing it
 	// cannot see `images` at all and the comparison below would be typed as
@@ -4087,6 +4163,10 @@ export function reanchorCandidate(
 	state: Pick<TranscriptState, "records">,
 ): string | null {
 	for (const record of state.records) {
+		if (record.kind === "collapsed_segment") {
+			if (!NON_ENTRY_ID.test(record.spanStartId)) return record.spanStartId;
+			continue;
+		}
 		switch (record.kind) {
 			case "user":
 			case "assistant":
@@ -4725,11 +4805,235 @@ export function markSourceUnavailable(
 	return { ...state, journalSourceUnavailable: unavailable };
 }
 
+const QUIET_GROUP_FAMILIES = new Set<QuietGroupFamily>([
+	"peer",
+	"wake",
+	"monitor",
+	"job",
+	"mixed",
+]);
+
+/** Stable placeholder record id for a server-projected collapsed span. */
+export function collapsedSegmentId(spanStartId: string): string {
+	return `seg-span:${spanStartId}`; // i18n: ignore synthetic internal record identifier
+}
+
+function parseCollapsedLabelKind(
+	raw: Record<string, string> | null | undefined,
+): SegmentLabelKind | null {
+	if (!raw || typeof raw.kind !== "string") return null;
+	switch (raw.kind) {
+		case "steered":
+		case "wake":
+		case "peer":
+		case "job":
+		case "ask":
+			return { kind: raw.kind };
+		case "group":
+			if (
+				typeof raw.family === "string" &&
+				QUIET_GROUP_FAMILIES.has(raw.family as QuietGroupFamily)
+			) {
+				return { kind: "group", family: raw.family as QuietGroupFamily };
+			}
+			return null;
+		default:
+			return null;
+	}
+}
+
+function projectCollapsedSegment(
+	seg: DesktopCollapsedSegment,
+	journalMode: boolean | undefined,
+	journalGeneration: string | undefined,
+	sourcePrecedes: string | undefined,
+): TranscriptRecord {
+	const ts = Math.round((seg.first_ts ?? 0) * 1000);
+	const firstSeq =
+		typeof seg.first_seq === "number" &&
+		Number.isSafeInteger(seg.first_seq) &&
+		seg.first_seq >= 0
+			? seg.first_seq
+			: undefined;
+	const lastSeq =
+		typeof seg.last_seq === "number" &&
+		Number.isSafeInteger(seg.last_seq) &&
+		seg.last_seq >= 0
+			? seg.last_seq
+			: undefined;
+	const media: TranscriptImage[] = (seg.media ?? []).map((item) => ({
+		id: item.id,
+		data: null,
+		attachment: item.attachment ?? null,
+		mimeType: item.mime_type,
+		...(item.kind === "image" || item.kind === "video" || item.kind === "audio"
+			? { kind: item.kind }
+			: {}),
+		...(item.width !== undefined ? { width: item.width } : {}),
+		...(item.height !== undefined ? { height: item.height } : {}),
+		...(item.size_bytes !== undefined ? { sizeBytes: item.size_bytes } : {}),
+		...(item.duration_s !== undefined ? { durationS: item.duration_s } : {}),
+		...(item.name !== undefined ? { name: item.name } : {}),
+		...(item.source_url !== undefined ? { sourceUrl: item.source_url } : {}),
+	}));
+	const group: Omit<QuietGroup, "rowIds"> | null =
+		seg.group && QUIET_GROUP_FAMILIES.has(seg.group.family)
+			? {
+					key: seg.group.key,
+					family: seg.group.family,
+					count: seg.group.count,
+					firstTs:
+						seg.group.first_ts != null
+							? Math.round(seg.group.first_ts * 1000)
+							: null,
+					lastTs:
+						seg.group.last_ts != null
+							? Math.round(seg.group.last_ts * 1000)
+							: null,
+					senders: (seg.group.senders ?? []).map((s) => ({
+						label: s.label,
+						count: s.count,
+					})),
+					actions: seg.group.actions,
+					failed: seg.group.failed,
+					open: seg.group.open === true,
+					...(seg.group.reply_requested != null
+						? { replyRequested: seg.group.reply_requested }
+						: {}),
+					...(seg.group.steered != null ? { steered: seg.group.steered } : {}),
+				}
+			: null;
+	const internal: InternalEpisodeFacts | null = seg.internal
+		? {
+				receipts: seg.internal.receipts,
+				firstTs:
+					seg.internal.first_ts != null
+						? Math.round(seg.internal.first_ts * 1000)
+						: null,
+				live: seg.internal.live === true,
+				unsettled: seg.internal.unsettled === true,
+			}
+		: null;
+	const actionBuckets = (seg.action_buckets ?? []).map((bucket) => ({
+		name: bucket.name,
+		...(typeof bucket.op === "string" && bucket.op.length > 0
+			? { op: bucket.op }
+			: {}),
+		count: bucket.count,
+	}));
+	const record: TranscriptRecord = {
+		kind: "collapsed_segment",
+		id: seg.id || collapsedSegmentId(seg.span_start_id),
+		ts,
+		segmentKey: seg.segment_key,
+		firstId: seg.first_id,
+		spanStartId: seg.span_start_id,
+		spanEndId: seg.span_end_id,
+		...(firstSeq !== undefined ? { firstSeq } : {}),
+		...(lastSeq !== undefined ? { lastSeq } : {}),
+		rowCount: seg.row_count,
+		paintableCount: seg.paintable_count,
+		sawWork: seg.saw_work === true,
+		isStep: seg.is_step === true,
+		closesQuietly: seg.closes_quietly === true,
+		quietCloseId: seg.quiet_close_id ?? null,
+		afterAnswer: seg.after_answer === true,
+		completed: seg.completed === true,
+		hasNarrationRows: seg.has_narration_rows === true,
+		allCrossSession: seg.all_cross_session === true,
+		labelKind: parseCollapsedLabelKind(seg.label_kind),
+		actionCount: seg.action_count,
+		failedCount: seg.failed_count,
+		workedSeconds: seg.worked_seconds ?? null,
+		partial: seg.partial === true,
+		complete: seg.complete !== false,
+		crossSessionActionCount: seg.cross_session_action_count ?? 0,
+		crossSessionWorkedSeconds: seg.cross_session_worked_seconds ?? null,
+		actionBuckets,
+		group,
+		internal,
+		media,
+		mediaCount: seg.media_count ?? media.length,
+		stampTs: seg.stamp_ts != null ? Math.round(seg.stamp_ts * 1000) : null,
+		carriesTurnHead: seg.carries_turn_head === true,
+		...(journalMode ? { sourceEntryId: seg.id } : {}),
+		...(journalMode && firstSeq !== undefined && journalGeneration
+			? { journalSeq: firstSeq, journalGeneration }
+			: {}),
+		...(journalMode && sourcePrecedes !== undefined ? { sourcePrecedes } : {}),
+	};
+	return freezeRecordDeep(record);
+}
+
+/**
+ * Interleave projected raw entries and condensed segment placeholders in journal
+ * order. When indexed `journal_seq` is present, sequence numbers govern; in
+ * cold-streaming mode (no `journal_seq`), timestamps govern with deterministic
+ * structural tie-breaking so same-millisecond `[user, collapsed_segment, answer]`
+ * triples stay in exact journal order.
+ */
+function mergeIncomingWithSegments(
+	entries: TranscriptRecord[],
+	segments: TranscriptRecord[],
+	positions: ReadonlyMap<string, SourceCoordinate> | undefined,
+): TranscriptRecord[] {
+	if (segments.length === 0) return entries;
+	const combined = [
+		...entries.map((record, order) => ({ record, order, isSeg: false })),
+		...segments.map((record, idx) => ({
+			record,
+			order: entries.length + idx,
+			isSeg: true,
+		})),
+	];
+	const seqOf = (record: TranscriptRecord): number | undefined => {
+		if (typeof record.journalSeq === "number") return record.journalSeq;
+		if (record.kind === "collapsed_segment" && record.firstSeq !== undefined) {
+			return record.firstSeq;
+		}
+		return (
+			positions?.get(record.sourceEntryId ?? record.id)?.seq ??
+			positions?.get(record.id)?.seq
+		);
+	};
+	combined.sort((left, right) => {
+		const aSeq = seqOf(left.record);
+		const bSeq = seqOf(right.record);
+		if (aSeq !== undefined && bSeq !== undefined && aSeq !== bSeq) {
+			return aSeq - bSeq;
+		}
+		if (left.record.ts !== right.record.ts) {
+			return left.record.ts - right.record.ts;
+		}
+		const a = left.record;
+		const b = right.record;
+		if (a.kind === "collapsed_segment" && b.kind !== "collapsed_segment") {
+			if (a.segmentKey === `seg:${b.id}`) return -1;
+			if (b.kind === "user") return 1;
+			if (b.kind === "assistant") return a.afterAnswer ? 1 : -1;
+		}
+		if (b.kind === "collapsed_segment" && a.kind !== "collapsed_segment") {
+			if (b.segmentKey === `seg:${a.id}`) return 1;
+			if (a.kind === "user") return -1;
+			if (a.kind === "assistant") return b.afterAnswer ? -1 : 1;
+		}
+		return left.order - right.order;
+	});
+	return combined.map((item) => item.record);
+}
+
 export function applyHistoryPage(
 	initialState: TranscriptState,
 	page: DesktopHistoryPage,
 	options: {
 		replace?: boolean;
+		/**
+		 * Replace unhydrated `collapsed_segment` placeholders with this page's
+		 * projection while keeping already-hydrated spans and raw records intact.
+		 * Used when toggling `by-turn -> by-response` so wide bars containing
+		 * mid-turn narration split cleanly around the newly returned prose rows.
+		 */
+		replaceCollapsed?: boolean;
 		keepPaging?: boolean;
 		/**
 		 * The receipt high-water mark the pane had when THIS read was dispatched.
@@ -4805,15 +5109,26 @@ export function applyHistoryPage(
 			),
 			options.peerSource === true,
 		);
+	const collapsedSegments = page.collapsed_segments ?? [];
 	state = receiveJournalOrder(
 		state,
 		page,
-		page.entries.map((entry) => ({
-			id: entry.id,
-			journal_seq: entry.journal_seq,
-			role: entry.payload?.role,
-			tool_call_id: entry.payload?.tool_call_id,
-		})),
+		[
+			...page.entries.map((entry) => ({
+				id: entry.id,
+				journal_seq: entry.journal_seq,
+				role: entry.payload?.role,
+				tool_call_id: entry.payload?.tool_call_id,
+			})),
+			...collapsedSegments.flatMap((seg) =>
+				typeof seg.first_seq === "number"
+					? [
+							{ id: seg.id, journal_seq: seg.first_seq },
+							{ id: seg.span_start_id, journal_seq: seg.first_seq },
+						]
+					: [],
+			),
+		],
 		options.authoritative === true,
 		options.orderRead,
 		{ peer: options.peerSource === true },
@@ -5066,6 +5381,47 @@ export function applyHistoryPage(
 						!incomingIds.has(record.id),
 				)
 			: [];
+	const generationRotated =
+		previousOrder.journalGeneration !== undefined &&
+		previousOrder.journalGeneration !== state.journalGeneration;
+	const hydratedSpans =
+		options.replace || generationRotated ? undefined : state.hydratedSpans;
+	const incomingSegments: TranscriptRecord[] = [];
+	const incomingSegmentIds = new Set<string>();
+	if (!clearedView && collapsedSegments.length > 0) {
+		for (const seg of collapsedSegments) {
+			// Hydrated-wins invariant: once the reader expanded this span under the
+			// same journal generation, a later reconnect snapshot or tail refresh
+			// must never re-insert its collapsed placeholder.
+			if (hydratedSpans?.has(seg.span_start_id)) continue;
+			const previous = state.records[state.index.get(seg.id) ?? -1];
+			const precedes =
+				previous?.sourcePrecedes ??
+				(options.pagedBefore !== undefined && !previous
+					? continuationTop
+					: undefined);
+			const projected = projectCollapsedSegment(
+				seg,
+				state.journalMode,
+				state.journalGeneration,
+				precedes,
+			);
+			incomingSegments.push(projected);
+			incomingSegmentIds.add(projected.id);
+		}
+	}
+	const incomingAll = mergeIncomingWithSegments(
+		incoming,
+		incomingSegments,
+		state.journalPositions,
+	);
+	const incomingEntrySeqs: number[] = [];
+	for (const entry of page.entries) {
+		if (typeof entry.journal_seq === "number") {
+			incomingEntrySeqs.push(entry.journal_seq);
+		}
+	}
+	const incomingRecordIds = new Set(incoming.map((record) => record.id));
 	const base = options.replace
 		? preservedHolds.length > 0
 			? {
@@ -5079,12 +5435,49 @@ export function applyHistoryPage(
 	let changed =
 		state !== previousOrder ||
 		options.replace ||
-		(!options.replace && backfilled !== state.records);
-	for (const record of incoming) {
+		(!options.replace && backfilled !== state.records) ||
+		hydratedSpans !== state.hydratedSpans;
+	if (!options.replace) {
+		for (const [key, current] of byId) {
+			if (current.kind !== "collapsed_segment") continue;
+			if (current.continuationAfterId !== undefined) continue;
+			if (incomingSegmentIds.has(key)) continue;
+			if (
+				options.replaceCollapsed === true &&
+				!hydratedSpans?.has(current.spanStartId)
+			) {
+				byId.delete(key);
+				changed = true;
+				continue;
+			}
+			const firstSeq = current.firstSeq;
+			const lastSeq = current.lastSeq;
+			const overlappedByRaw =
+				incomingIds.has(current.spanStartId) ||
+				incomingRecordIds.has(current.firstId) ||
+				(firstSeq !== undefined &&
+					lastSeq !== undefined &&
+					incomingEntrySeqs.some((seq) => seq >= firstSeq && seq <= lastSeq));
+			if (overlappedByRaw) {
+				byId.delete(key);
+				changed = true;
+			}
+		}
+	}
+	for (const record of incomingAll) {
 		const current = byId.get(record.id);
 		if (!current) {
 			changed = true;
 			byId.set(record.id, record);
+			continue;
+		}
+		if (
+			current.kind === "collapsed_segment" &&
+			record.kind === "collapsed_segment" &&
+			current.continuationAfterId !== undefined
+		) {
+			// Preserve partial hydration progress when a reconnect snapshot re-sends
+			// the unexpanded placeholder for the same span.
 			continue;
 		}
 		// Durable rows are authoritative over live projections of the same
@@ -5174,8 +5567,22 @@ export function applyHistoryPage(
 	 *     re-applied newest page used to replace the cursor with its own first
 	 *     entry and flip a fully loaded conversation's `hasMore` back to true.
 	 */
-	const first = page.entries[0];
-	const firstTs = first ? Math.round((first.ts ?? 0) * 1000) : 0;
+	const firstEntry = page.entries[0];
+	const firstSegment = collapsedSegments[0];
+	const oldestPageId =
+		(typeof page.next_before_id === "string" && page.next_before_id.length > 0
+			? page.next_before_id
+			: undefined) ??
+		firstEntry?.id ??
+		firstSegment?.span_start_id;
+	const firstEntryTs = firstEntry ? Math.round((firstEntry.ts ?? 0) * 1000) : 0;
+	const firstSegmentTs = firstSegment
+		? Math.round((firstSegment.first_ts ?? 0) * 1000)
+		: 0;
+	const firstTs =
+		firstEntryTs > 0 && firstSegmentTs > 0
+			? Math.min(firstEntryTs, firstSegmentTs)
+			: firstEntryTs || firstSegmentTs;
 	/*
 	 * THE DISCHARGE (see `releasedEchoes`), computed BEFORE the no-change early
 	 * return below because releasing a hold is itself a change. A window is a
@@ -5195,28 +5602,28 @@ export function applyHistoryPage(
 		// `has_more` describes the session, not this reader's position (review
 		// round 3, R3-5).
 	} else if (options.replace || state.oldestId === null) {
-		if (first) {
-			oldestId = first.id;
+		if (oldestPageId) {
+			oldestId = oldestPageId;
 			oldestTs = firstTs;
 		}
 		hasMore = page.has_more;
 	} else if (options.pagedBefore !== undefined) {
-		if (first) {
-			oldestId = first.id;
+		if (oldestPageId) {
+			oldestId = oldestPageId;
 			oldestTs = firstTs;
 			hasMore = page.has_more;
 		} else {
 			hasMore = false;
 		}
 	} else if (
-		first &&
+		oldestPageId &&
 		(state.journalMode
-			? (state.journalPositions?.get(first.id)?.seq ??
+			? (state.journalPositions?.get(oldestPageId)?.seq ??
 					Number.POSITIVE_INFINITY) <
 				(state.journalPositions?.get(state.oldestId ?? "")?.seq ?? -1)
 			: firstTs > 0 && firstTs < state.oldestTs)
 	) {
-		oldestId = first.id;
+		oldestId = oldestPageId;
 		oldestTs = firstTs;
 		hasMore = page.has_more;
 	}
@@ -5258,7 +5665,7 @@ export function applyHistoryPage(
 			// block instead.
 			options.statedByOwner === false
 				? NO_OWNER_IDS
-				: new Set(incoming.map((record) => record.id)),
+				: new Set(incomingAll.map((record) => record.id)),
 			state,
 		),
 	);
@@ -5270,7 +5677,13 @@ export function applyHistoryPage(
 		 * earlier" affordance back on a transcript that already held everything —
 		 * and resumed the mentioned-files scan's paging (review round 3, R3-5).
 		 */
-		return finish({ ...state, records, index: withIndex(records), argsByCall });
+		return finish({
+			...state,
+			records,
+			index: withIndex(records),
+			argsByCall,
+			hydratedSpans,
+		});
 	}
 	return finish({
 		...state,
@@ -5283,6 +5696,7 @@ export function applyHistoryPage(
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
 		argsByCall,
+		hydratedSpans,
 		/*
 		 * A durable compaction outcome retires the claim its live frames would
 		 * have. A REFUSAL emits no events at all (`serving.py::
@@ -5294,6 +5708,210 @@ export function applyHistoryPage(
 		compacting: retiresPass ? false : state.compacting,
 		compactingSince: retiresPass ? 0 : state.compactingSince,
 	});
+}
+
+/**
+ * Atomically splice a chunk of raw entries hydrated from
+ * `GET /v1/desktop/sessions/{id}/history/span` into `state` in place of the
+ * `collapsed_segment` placeholder for `spanStartId`.
+ *
+ * Restores `argsByCall` via `rememberJournalCalls` + assistant `tool_calls`
+ * extraction so tool rows inside the expanded span carry their exact command /
+ * path labels identically to a raw history load. When `page.has_more_in_span`
+ * is false, removes `seg-span:<spanStartId>` and records `spanStartId` in
+ * `hydratedSpans` (hydrated-wins invariant); when true, advances the remaining
+ * placeholder's `continuationAfterId`, `remainingRows`, and ordering coordinate
+ * behind the newly hydrated chunk so the inline "Show N more steps" control
+ * sits at the bottom of the open bar.
+ */
+export function applyHistorySpan(
+	initialState: TranscriptState,
+	spanStartId: string,
+	page: DesktopHistorySpanPage,
+): TranscriptState {
+	let state = initialState;
+	state = receiveJournalOrder(
+		state,
+		page,
+		page.entries.map((entry) => ({
+			id: entry.id,
+			journal_seq: entry.journal_seq,
+			role: entry.payload?.role,
+			tool_call_id: entry.payload?.tool_call_id,
+		})),
+		false,
+	);
+	if (
+		page.journal_generation &&
+		state.journalGeneration &&
+		page.journal_generation !== state.journalGeneration
+	) {
+		return state;
+	}
+	for (const entry of page.entries) {
+		state = rememberJournalCalls(state, { ...entry.payload, id: entry.id });
+	}
+	const profileHistory = profileHistoryReplacements(
+		page.entries,
+		state.records,
+		state.profileHistoryPending,
+	);
+	const pendingProfiles = profileHistory.pending.length
+		? profileHistory.pending
+		: undefined;
+	const incoming: TranscriptRecord[] = [];
+	for (const entry of profileHistory.entries) {
+		const previous =
+			state.records[state.index.get(entry.id) ?? -1] ??
+			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
+			previousRecordForSupplement(state, entry);
+		let record = durableRecord(entry, previous, page.inline_ui);
+		if (retainAppliedProfileReplacement(entry, previous) && previous) {
+			record = previous;
+		}
+		if (
+			record &&
+			(state.journalMode ||
+				(record.kind === "tool" &&
+					profileWriteDetails(record.toolName, record.details)))
+		) {
+			record = { ...record, sourceEntryId: entry.id };
+		}
+		if (record) incoming.push(freezeRecordDeep(record));
+	}
+	let argsByCall = state.argsByCall;
+	let argsChanged = false;
+	for (const entry of page.entries) {
+		const calls = entry.payload?.tool_calls;
+		if (!Array.isArray(calls)) continue;
+		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
+		for (const call of calls as Record<string, unknown>[]) {
+			if (!call || typeof call.id !== "string") continue;
+			if (argsByCall.has(call.id)) continue;
+			if (!argsChanged) {
+				argsByCall = new Map(argsByCall);
+				argsChanged = true;
+			}
+			argsByCall.set(call.id, { ...call, anchoredAt, anchorId: entry.id });
+		}
+	}
+	for (let i = 0; i < incoming.length; i += 1) {
+		const record = incoming[i];
+		if (record.kind !== "tool") continue;
+		const call = argsByCall.get(record.toolCallId);
+		if (!call) continue;
+		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		incoming[i] = freezeRecordDeep({
+			...record,
+			args,
+			intent: typeof args?.i === "string" ? args.i : null,
+		});
+	}
+	const backfilled: TranscriptRecord[] = argsChanged
+		? state.records.map((record) => {
+				if (record.kind !== "tool" || record.args) return record;
+				const call = argsByCall.get(record.toolCallId);
+				const args = (call?.arguments ?? null) as Record<
+					string,
+					unknown
+				> | null;
+				if (!args) return record;
+				return freezeRecordDeep({
+					...record,
+					args,
+					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+				});
+			})
+		: state.records;
+
+	const placeholderId = collapsedSegmentId(spanStartId);
+	const byId = new Map(backfilled.map((record) => [record.id, record]));
+	const existingPlaceholder = byId.get(placeholderId);
+	for (const record of incoming) {
+		const current = byId.get(record.id);
+		if (!current) {
+			byId.set(record.id, record);
+			continue;
+		}
+		if (current.kind === "tool" && record.kind === "tool") {
+			byId.set(
+				record.id,
+				freezeRecordDeep({
+					...record,
+					args: record.args ?? current.args,
+					intent: record.intent ?? current.intent,
+					images: pickImages(record.images, current.images, "current"),
+				}),
+			);
+			continue;
+		}
+		if (!shallowEqual(current, record)) {
+			byId.set(record.id, record);
+		}
+	}
+
+	let hydratedSpans = state.hydratedSpans;
+	if (!page.has_more_in_span) {
+		byId.delete(placeholderId);
+		if (!hydratedSpans?.has(spanStartId)) {
+			const nextSet = new Set(hydratedSpans);
+			nextSet.add(spanStartId);
+			hydratedSpans = nextSet;
+		}
+	} else if (existingPlaceholder?.kind === "collapsed_segment") {
+		const lastEntry = page.entries.at(-1);
+		const lastEntryTs = lastEntry
+			? Math.round((lastEntry.ts ?? 0) * 1000)
+			: existingPlaceholder.ts;
+		const lastEntrySeq =
+			typeof lastEntry?.journal_seq === "number"
+				? lastEntry.journal_seq
+				: undefined;
+		const nextSeq =
+			lastEntrySeq !== undefined
+				? existingPlaceholder.lastSeq !== undefined
+					? Math.min(lastEntrySeq + 1, existingPlaceholder.lastSeq)
+					: lastEntrySeq + 1
+				: existingPlaceholder.firstSeq;
+		if (state.journalMode && nextSeq !== undefined) {
+			const nextPositions = new Map(state.journalPositions);
+			nextPositions.set(placeholderId, {
+				entryId: placeholderId,
+				seq: nextSeq,
+			});
+			state = { ...state, journalPositions: nextPositions };
+		}
+		const updatedPlaceholder: TranscriptRecord = freezeRecordDeep({
+			...existingPlaceholder,
+			ts: Math.max(existingPlaceholder.ts, lastEntryTs),
+			...(nextSeq !== undefined ? { firstSeq: nextSeq } : {}),
+			...(state.journalMode && nextSeq !== undefined && state.journalGeneration
+				? { journalSeq: nextSeq, journalGeneration: state.journalGeneration }
+				: {}),
+			continuationAfterId: page.next_after_id ?? undefined,
+			remainingRows: Math.max(0, page.remaining_rows),
+		});
+		// Delete and re-insert after `incoming` so timestamp tie-breaking keeps
+		// the continuation footer behind chunk 1's entries.
+		byId.delete(placeholderId);
+		byId.set(placeholderId, updatedPlaceholder);
+	}
+
+	const records = collapseSettledCompactions(
+		withTimeOrder(
+			[...byId.values()],
+			new Set(incoming.map((record) => record.id)),
+			state,
+		),
+	);
+	return {
+		...state,
+		records,
+		index: withIndex(records),
+		argsByCall,
+		hydratedSpans,
+		profileHistoryPending: pendingProfiles,
+	};
 }
 
 // ------------------------------------------------------------------- seal

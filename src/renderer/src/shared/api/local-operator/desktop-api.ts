@@ -25,6 +25,7 @@ import {
 	isVoiceRefusalCode,
 } from "../../../../../shared/desktop-contract";
 import {
+	type DesktopDisplayMode,
 	SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND,
 	SESSION_IS_REMOTE_CODE,
 } from "../../../../../shared/desktop-session-contract";
@@ -93,7 +94,11 @@ export async function desktopRequest(
 ): Promise<DesktopResponse> {
 	const capabilities = recordedStreamCapabilityFlags();
 	const inlineUi = capabilities?.inlineUi === true;
-	if (request.op === "sessions.get" || request.op === "sessions.history") {
+	if (
+		request.op === "sessions.get" ||
+		request.op === "sessions.history" ||
+		request.op === "sessions.historySpan"
+	) {
 		// Only transcript consumers opt in. Readings/command audits keep their
 		// exact GET shape even when paired to a capable backend.
 		const { inlineUi: wantsOverlay, ...base } = request;
@@ -989,6 +994,13 @@ export type DesktopStreamArgs = {
 	 * the subscription's shape exactly as it was.
 	 */
 	peerJournalSource?: boolean;
+	/**
+	 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+	 * Forwarded only for local sessions when the capability is advertised.
+	 */
+	condensed?: boolean;
+	displayMode?: DesktopDisplayMode;
+	hideCrossSession?: boolean;
 };
 
 /**
@@ -1058,6 +1070,9 @@ type StreamNegotiation = {
 	openFrame: boolean;
 	journalOrder: boolean;
 	peerJournalSource: boolean;
+	condensed: boolean;
+	displayMode: DesktopDisplayMode;
+	hideCrossSession: boolean;
 };
 
 function negotiationOf(args: DesktopStreamArgs): StreamNegotiation {
@@ -1066,6 +1081,9 @@ function negotiationOf(args: DesktopStreamArgs): StreamNegotiation {
 		openFrame: args.openFrame === true,
 		journalOrder: args.journalOrder === true,
 		peerJournalSource: args.peerJournalSource === true,
+		condensed: args.condensed === true,
+		displayMode: args.displayMode ?? "by-turn",
+		hideCrossSession: args.hideCrossSession === true,
 	};
 }
 
@@ -1157,6 +1175,10 @@ export function prewarmSessionStream(
 		 * read here - so a local target never declares the contract.
 		 */
 		remoteOwned?: boolean;
+		/** Reader's current transcript display mode for condensed negotiation parity. */
+		displayMode?: DesktopDisplayMode;
+		/** Reader's current cross-session visibility filter for condensed parity. */
+		hideCrossSession?: boolean;
 	},
 ): void {
 	if (!sessionId) return;
@@ -1176,12 +1198,17 @@ export function prewarmSessionStream(
 	 * probe saw `peerJournalSource: true` on a local target's request).
 	 */
 	const capabilities = recordedStreamCapabilityFlags();
+	const condensed =
+		capabilities?.condensedHistory === true && options?.remoteOwned !== true;
 	const negotiation: StreamNegotiation = {
 		inlineUi: capabilities?.inlineUi === true,
 		openFrame: capabilities?.openFrame === true,
 		journalOrder: capabilities?.journalOrder === true,
 		peerJournalSource:
 			capabilities?.peerJournalSource === true && options?.remoteOwned === true,
+		condensed,
+		displayMode: options?.displayMode ?? "by-turn",
+		hideCrossSession: options?.hideCrossSession === true,
 	};
 	/*
 	 * Whether the record died while the transport was still being opened: an
@@ -1206,6 +1233,13 @@ export function prewarmSessionStream(
 			...(negotiation.openFrame ? { openFrame: true } : {}),
 			...(negotiation.journalOrder ? { journalOrder: true } : {}),
 			...(negotiation.peerJournalSource ? { peerJournalSource: true } : {}),
+			...(negotiation.condensed
+				? {
+						condensed: true,
+						displayMode: negotiation.displayMode,
+						...(negotiation.hideCrossSession ? { hideCrossSession: true } : {}),
+					}
+				: {}),
 		},
 		(event) => {
 			if (record.live) {
@@ -1330,7 +1364,11 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 		wanted.inlineUi !== record.negotiation.inlineUi ||
 		wanted.openFrame !== record.negotiation.openFrame ||
 		wanted.journalOrder !== record.negotiation.journalOrder ||
-		wanted.peerJournalSource !== record.negotiation.peerJournalSource
+		wanted.peerJournalSource !== record.negotiation.peerJournalSource ||
+		wanted.condensed !== record.negotiation.condensed ||
+		(wanted.condensed &&
+			(wanted.displayMode !== record.negotiation.displayMode ||
+				wanted.hideCrossSession !== record.negotiation.hideCrossSession))
 	) {
 		discardPrewarm();
 		return { record: null, refusal: "negotiation", held: record.negotiation };
@@ -1400,6 +1438,20 @@ function logPrewarmDecision(
 				parts.push(
 					`inline=${Number(asked.inlineUi)}/${Number(prewarmedNegotiation.inlineUi)}`,
 				);
+			if (asked.condensed !== prewarmedNegotiation.condensed)
+				parts.push(
+					`condensed=${Number(asked.condensed)}/${Number(prewarmedNegotiation.condensed)}`,
+				);
+			if (
+				asked.condensed &&
+				prewarmedNegotiation.condensed &&
+				(asked.displayMode !== prewarmedNegotiation.displayMode ||
+					asked.hideCrossSession !== prewarmedNegotiation.hideCrossSession)
+			) {
+				parts.push(
+					`condensedOpts=${asked.displayMode}:${Number(asked.hideCrossSession)}/${prewarmedNegotiation.displayMode}:${Number(prewarmedNegotiation.hideCrossSession)}`,
+				);
+			}
 		}
 		if (refusal === "negotiation")
 			parts.push(
@@ -1500,6 +1552,12 @@ function openStreamTransport(
 	if (args.openFrame === true) {
 		query.set("open_frame", "1");
 		query.set("diff_bindings", "1");
+	}
+	if (args.condensed === true) {
+		query.set("condensed", "1");
+		query.set("diff_bindings", "1");
+		if (args.displayMode) query.set("display_mode", args.displayMode);
+		if (args.hideCrossSession === true) query.set("hide_cross_session", "1");
 	}
 	// Browser development must negotiate the same source facts as main's relay;
 	// otherwise a real cold quiet correction is silently filtered out here.

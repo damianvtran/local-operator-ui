@@ -1,0 +1,32 @@
+{
+	"ui.chat.condensed_span.load_failed": {
+		"role": "inline status message inside an expanded turn summary bar when fetching the collapsed steps fails",
+		"tone": "plain, calm, sentence case, no period",
+		"length": "Three to five words; sits beside a Retry button.",
+		"note": "Shown inside the opened turn summary disclosure when lazy span expansion fails.",
+		"placeholders": {}
+	},
+	"ui.chat.condensed_span.loading_steps": {
+		"role": "inline loading label inside an expanded turn summary bar while collapsed steps are being fetched",
+		"tone": "quiet, sentence case",
+		"length": "Two or three words ending with an ellipsis.",
+		"note": "Debounced 100 ms after opening a collapsed turn summary bar so fast local loads never flash.",
+		"placeholders": {}
+	},
+	"ui.chat.condensed_span.retry": {
+		"role": "inline button label to retry loading collapsed steps inside an expanded turn summary bar",
+		"tone": "imperative verb, sentence case",
+		"length": "One word.",
+		"note": "Paired beside ui.chat.condensed_span.load_failed inside the opened turn summary disclosure.",
+		"placeholders": {}
+	},
+	"ui.chat.condensed_span.show_more_steps": {
+		"role": "inline continuation button at the foot of an expanded turn summary bar when a large span paginated after the first chunk",
+		"tone": "plain imperative, sentence case",
+		"length": "Four or five words.",
+		"note": "Shown when a collapsed turn segment has more than one chunk of raw rows; pressing loads the next chunk.",
+		"placeholders": {
+			"count": "number of remaining unhydrated steps in this collapsed span"
+		}
+	}
+}

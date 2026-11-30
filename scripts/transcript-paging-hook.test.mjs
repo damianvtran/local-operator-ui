@@ -66,6 +66,7 @@ function mountHook(options = {}) {
 	const scroller = window.document.querySelector("#transcript");
 	const row = scroller.querySelector("[data-record-id]");
 	let scrollTop = -50;
+	let scrollTopReads = 0;
 	let scrollHeight = 1000;
 	let anchorTop = 120;
 	Object.defineProperties(scroller, {
@@ -76,7 +77,10 @@ function mountHook(options = {}) {
 		},
 		scrollTop: {
 			configurable: true,
-			get: () => scrollTop,
+			get: () => {
+				scrollTopReads += 1;
+				return scrollTop;
+			},
 			set: (value) => {
 				scrollTop = value;
 			},
@@ -166,9 +170,10 @@ function mountHook(options = {}) {
 	 */
 	let historyReadPending = options.historyReadPending ?? false;
 	let sessionKey = options.sessionKey ?? "synthetic-session";
+	const containerRef = { current: scroller };
 	function Harness() {
 		handle = useScrollPaging({
-			containerRef: { current: scroller },
+			containerRef,
 			sessionKey,
 			hiddenRows,
 			hasMore: options.hasMore ?? true,
@@ -329,6 +334,16 @@ function mountHook(options = {}) {
 		setHiddenRows: (value) => {
 			hiddenRows = value;
 			render();
+		},
+		bumpRowCount: (delta = 1) => {
+			rowCount += delta;
+			render();
+		},
+		get scrollTopReads() {
+			return scrollTopReads;
+		},
+		resetScrollTopReads: () => {
+			scrollTopReads = 0;
 		},
 		/**
 		 * The rows the reader can see, for the condensed cases: held still across a
@@ -1537,6 +1552,100 @@ test("a layout transaction begun away from the tail is dropped by the flight and
 			"the reader stays on the tail after landing",
 		);
 		release();
+	} finally {
+		hook.close();
+	}
+});
+
+test("awaitLanding settles on the first frame after a rowCount commit even when hiddenRows stays 0", async () => {
+	let resolveLoad;
+	let calls = 0;
+	const hook = mountHook({
+		hiddenRows: 0,
+		hasMore: true,
+		onLoadOlderOutcome: () => {
+			calls += 1;
+			return new Promise((resolve) => {
+				resolveLoad = resolve;
+			});
+		},
+	});
+	try {
+		// Put reader near top so pump dispatches a page load immediately.
+		hook.setScrollTop(-190);
+		hook.requestOlder();
+		hook.flushFrames(1);
+		assert.equal(calls, 1, "first page load dispatched");
+
+		// Simulate snapWindowToRunBoundary absorbing the landed page:
+		// hiddenRows remains 0, rowCount advances on commit, and the held row
+		// shifts down past the visibility floor so the act is answered cleanly.
+		resolveLoad({ kind: "applied", newRecords: 20, exhausted: false });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		hook.setScrollHeight(2400);
+		hook.setRowTop(120 + 400);
+		hook.bumpRowCount(20);
+
+		// awaitLanding settles on rAF #1 via commitSeq > commitBefore and queues
+		// schedule() on rAF #2 (2 rAFs total instead of burning all 8 COMMIT_WAIT_FRAMES).
+		hook.flushFrames(2);
+		assert.equal(calls, 1, "visible landing answers the act without chaining");
+		assert.equal(
+			hook.slotState,
+			"idle",
+			"settled within 2 rAFs on committed rowCount growth",
+		);
+	} finally {
+		hook.close();
+	}
+
+	// Negative control: when no commit moves rowCount/hiddenRows/hasMore,
+	// awaitLanding does NOT settle within 2 rAFs (keeps waiting up to COMMIT_WAIT_FRAMES).
+	let resolveStalled;
+	const control = mountHook({
+		hiddenRows: 0,
+		hasMore: true,
+		onLoadOlderOutcome: () =>
+			new Promise((resolve) => {
+				resolveStalled = resolve;
+			}),
+	});
+	try {
+		control.setScrollTop(-190);
+		control.requestOlder();
+		control.flushFrames(1);
+		resolveStalled({ kind: "applied", newRecords: 20, exhausted: false });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		control.setScrollHeight(2400);
+		control.setRowTop(120 + 400);
+		control.flushFrames(2);
+		assert.equal(
+			control.slotState,
+			"loading",
+			"negative control stays in-flight after 2 rAFs with no commit or hiddenRows",
+		);
+		// Exhausting COMMIT_WAIT_FRAMES still settles safely.
+		control.flushFrames(10);
+		assert.equal(control.slotState, "idle");
+	} finally {
+		control.close();
+	}
+});
+
+test("tail-pinned commits with no held anchor sample force zero el.scrollTop layout reads", () => {
+	const hook = mountHook({ hiddenRows: 0, hasMore: false });
+	try {
+		hook.setScrollTop(0);
+		hook.flushFrames(2);
+		hook.resetScrollTopReads();
+		for (let i = 0; i < 5; i += 1) {
+			hook.bumpRowCount(1);
+		}
+		assert.equal(
+			hook.scrollTopReads,
+			0,
+			"useLayoutEffect short-circuits before reading el.scrollTop when anchor.sample is null",
+		);
 	} finally {
 		hook.close();
 	}

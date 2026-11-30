@@ -53,7 +53,11 @@ import {
 	peerIdentity,
 } from "../components/trace/receipt-row-model";
 import type { HubReceipt } from "../components/trace/receipt-row-model";
-import { isPartialDelivery, toolOp } from "../components/trace/tool-row-model";
+import {
+	displayName,
+	isPartialDelivery,
+	toolOp,
+} from "../components/trace/tool-row-model";
 import type { TranscriptDisplayMode } from "../transcript-display-mode";
 import { isImageGenTool } from "./image-gen-card-model";
 import { isMusicGenTool, musicJobIdOf } from "./music-gen-tool";
@@ -1203,6 +1207,29 @@ export type SegmentPlan = {
 	 */
 	stampTs: number | null;
 	facts: TurnSummaryFacts;
+	/**
+	 * Server-projected picture refs for a condensed placeholder segment so
+	 * `<TurnSummary condensedMedia={<FoldMedia .../>}>` paints thumbnails before
+	 * raw rows are lazily expanded.
+	 */
+	condensedMedia?: readonly TranscriptImage[];
+	condensedMediaCount?: number;
+	/**
+	 * Present when this segment still holds an unhydrated (or partially
+	 * hydrated) `collapsed_segment` record, carrying the span cursor coordinates
+	 * needed by `openBar` and the inline continuation button.
+	 */
+	collapsedSpan?: {
+		id: string;
+		spanStartId: string;
+		spanEndId: string;
+		firstSeq?: number;
+		lastSeq?: number;
+		rowCount: number;
+		paintableCount: number;
+		continuationAfterId?: string;
+		remainingRows?: number;
+	} | null;
 };
 
 /**
@@ -2542,6 +2569,52 @@ function segmentGap(first: Row, precededByVisibleRow: boolean): Row["gap"] {
 	return precededByVisibleRow && first.gap === "trace" ? "item" : first.gap;
 }
 
+function factsOfCollapsedSegment(
+	placeholder: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+	hideCrossSession: boolean,
+): TurnSummaryFacts {
+	const buckets = hideCrossSession
+		? placeholder.actionBuckets.filter((bucket) => bucket.name !== "send")
+		: placeholder.actionBuckets;
+	const actionsList: FoldableAction[] = [];
+	let failedRemaining = placeholder.failedCount;
+	for (const bucket of buckets) {
+		const mappedName = displayName(bucket.name);
+		const op = bucket.op ?? undefined;
+		for (let k = 0; k < bucket.count; k += 1) {
+			const failedHere = failedRemaining > 0;
+			if (failedHere) failedRemaining -= 1;
+			actionsList.push({ name: mappedName, failed: failedHere, op });
+		}
+	}
+	const actions = hideCrossSession
+		? Math.max(0, placeholder.actionCount - placeholder.crossSessionActionCount)
+		: placeholder.actionCount;
+	const worked =
+		hideCrossSession && placeholder.crossSessionActionCount > 0
+			? placeholder.workedSeconds !== null &&
+				placeholder.crossSessionWorkedSeconds !== null
+				? Math.max(
+						0,
+						placeholder.workedSeconds - placeholder.crossSessionWorkedSeconds,
+					)
+				: null
+			: placeholder.workedSeconds;
+	const partial = placeholder.partial || !placeholder.complete;
+	return {
+		durationS: !partial && worked !== null && worked >= 1 ? worked : null,
+		actions,
+		partial,
+		failed: placeholder.failedCount,
+		firstFailedId: null,
+		title: actionsList.length > 0 ? foldSummary(actionsList) : null,
+		countUnits: actionsList.length > 0 ? foldCountSegments(actionsList) : [],
+		group: placeholder.group
+			? { ...placeholder.group, rowIds: [placeholder.firstId] }
+			: null,
+	};
+}
+
 function factsOf(
 	rows: readonly Row[],
 	options: {
@@ -2550,6 +2623,7 @@ function factsOf(
 		headLoaded: boolean;
 		/** The quiet group this span IS, when it is one (see `TurnSummaryFacts.group`). */
 		group?: QuietGroup | null;
+		hideCrossSession?: boolean;
 	},
 ): TurnSummaryFacts {
 	/*
@@ -2564,9 +2638,45 @@ function factsOf(
 		(row) => !(row.record.kind === "tool" && isQuietTurnCall(row.record)),
 	);
 	const actions: FoldableAction[] = [];
+	let extraActionCount = 0;
 	let failed = 0;
 	let firstFailedId: string | null = null;
+	let collapsedWorkedSum = 0;
+	let hasCollapsedWorked = false;
+	let collapsedPartial = false;
 	for (const row of workRows) {
+		if (row.record.kind === "collapsed_segment") {
+			const segFacts = factsOfCollapsedSegment(
+				row.record,
+				options.hideCrossSession === true,
+			);
+			const buckets =
+				options.hideCrossSession === true
+					? row.record.actionBuckets.filter((b) => b.name !== "send")
+					: row.record.actionBuckets;
+			let bucketCount = 0;
+			let failedRem = row.record.failedCount;
+			for (const bucket of buckets) {
+				const mappedName = displayName(bucket.name);
+				const op = bucket.op ?? undefined;
+				for (let k = 0; k < bucket.count; k += 1) {
+					const failedHere = failedRem > 0;
+					if (failedHere) failedRem -= 1;
+					actions.push({ name: mappedName, failed: failedHere, op });
+					bucketCount += 1;
+				}
+			}
+			if (segFacts.actions > bucketCount) {
+				extraActionCount += segFacts.actions - bucketCount;
+			}
+			failed += segFacts.failed;
+			if (segFacts.partial) collapsedPartial = true;
+			if (segFacts.durationS !== null) {
+				collapsedWorkedSum += segFacts.durationS;
+				hasCollapsedWorked = true;
+			}
+			continue;
+		}
 		if (row.record.kind !== "tool") continue;
 		const failedHere = isFailedCall(row.record);
 		/*
@@ -2586,7 +2696,16 @@ function factsOf(
 			firstFailedId ??= row.record.id;
 		}
 	}
-	const worked = workedSeconds(workRows);
+	const rawWorked = workedSeconds(workRows);
+	const worked =
+		rawWorked !== null && hasCollapsedWorked
+			? rawWorked + collapsedWorkedSum
+			: rawWorked !== null
+				? rawWorked
+				: hasCollapsedWorked
+					? collapsedWorkedSum
+					: null;
+	const totalActions = actions.length + extraActionCount;
 	return {
 		/*
 		 * Shown iff the span's calls reported at least a second - never a `0s`
@@ -2596,14 +2715,16 @@ function factsOf(
 		 * end-loaded rule, the same reason its count carries `+`).
 		 */
 		durationS:
-			options.headLoaded && worked !== null && worked >= 1 ? worked : null,
-		actions: actions.length,
+			options.headLoaded && !collapsedPartial && worked !== null && worked >= 1
+				? worked
+				: null,
+		actions: totalActions,
 		/*
 		 * The count is a MINIMUM for exactly the reason the duration is absent: the
 		 * rows above the loaded span are unknown, so `actions.length` is what has
 		 * been LOADED of this turn. The bar says so (`N+ actions`).
 		 */
-		partial: options.partial,
+		partial: options.partial || collapsedPartial,
 		failed,
 		firstFailedId,
 		title: actions.length > 0 ? foldSummary(actions) : null,
@@ -3111,7 +3232,14 @@ function planRun(
 	 */
 	const quietCloseAt = (() => {
 		if (run.quietCloseId === null) return null;
-		const at = records.findIndex((record) => record.id === run.quietCloseId);
+		const at = records.findIndex(
+			(record) =>
+				record.id === run.quietCloseId ||
+				(record.kind === "collapsed_segment" &&
+					record.closesQuietly &&
+					(record.quietCloseId === run.quietCloseId ||
+						record.id === run.quietCloseId)),
+		);
 		return at === -1 ? null : at;
 	})();
 
@@ -3169,9 +3297,100 @@ function planRun(
 	// focus makes its bar temporarily loose and incorrectly grants the live
 	// episode a second slot. Record pre-focus eligibility, not every loose tail.
 	const ordinarySlots = new Set<number>();
+	const partiallyExpandedRawIds = new Set<string>();
 	const segments: SegmentPlan[] = partition.segments.map(
 		(span: SegmentSpan, i): SegmentPlan => {
 			const segRows = runRows.slice(span.from, span.to + 1);
+			const placeholderRow = segRows.find(
+				(
+					row,
+				): row is Row & {
+					record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>;
+				} => row.record.kind === "collapsed_segment",
+			);
+			if (placeholderRow) {
+				const placeholder = placeholderRow.record;
+				if (segRows.length > 1) {
+					for (const row of segRows) {
+						if (row.record.kind !== "collapsed_segment") {
+							partiallyExpandedRawIds.add(row.record.id);
+						}
+					}
+				}
+				const key = placeholder.segmentKey;
+				const labelKind = placeholder.labelKind;
+				const label = labelWordOf(labelKind);
+				const internal = placeholder.internal;
+				const facts = factsOfCollapsedSegment(placeholder, hideCrossSession);
+				const hasNothingToShow =
+					label === null &&
+					internal === null &&
+					facts.group === null &&
+					facts.actions === 0 &&
+					facts.durationS === null;
+				const foldEligible =
+					(collapsible ||
+						internal !== null ||
+						placeholder.closesQuietly ||
+						placeholder.sawWork) &&
+					(liveFrom < 0 ||
+						span.to < liveFrom ||
+						internal !== null ||
+						openRuns.has(key));
+				if (internal === null && foldEligible && !hasNothingToShow)
+					ordinarySlots.add(i);
+				const collapsedHere =
+					foldEligible &&
+					!hasNothingToShow &&
+					!(
+						focusHold !== null &&
+						!openRuns.has(key) &&
+						segRows.some(
+							(row) =>
+								row.record.id === focusHold ||
+								(row.record.kind === "collapsed_segment" &&
+									row.record.firstId === focusHold),
+						)
+					);
+				const segmentIds = Array.from(
+					new Set([
+						...segRows.map((row) => row.record.id),
+						placeholder.firstId,
+					]),
+				);
+				return {
+					key,
+					rows: segRows,
+					firstId: placeholder.firstId,
+					segmentIds,
+					gap: segmentGap(segRows[0], span.from > from),
+					afterAnswer: placeholder.afterAnswer,
+					label,
+					labelKind,
+					internal,
+					completed: internal?.live ? false : placeholder.completed,
+					collapsed: collapsedHere,
+					stampTs:
+						placeholder.stampTs ??
+						(i === nearest && answerAt !== null && preAnswerCount === 1
+							? records[answerAt].ts
+							: null),
+					facts,
+					condensedMedia: placeholder.media,
+					condensedMediaCount: placeholder.mediaCount,
+					collapsedSpan: {
+						id: placeholder.id,
+						spanStartId: placeholder.spanStartId,
+						spanEndId: placeholder.spanEndId,
+						firstSeq: placeholder.firstSeq,
+						lastSeq: placeholder.lastSeq,
+						rowCount: placeholder.rowCount,
+						paintableCount: placeholder.paintableCount,
+						continuationAfterId: placeholder.continuationAfterId,
+						remainingRows: placeholder.remainingRows,
+					},
+				};
+			}
 			const afterAnswer = answerAt !== null && span.from > answerAt;
 			/*
 			 * A span whose head is the LOADED EDGE - the run's first span - states no
@@ -3403,15 +3622,20 @@ function planRun(
 	 */
 	/* The turn's own totals: the run through its answer, commentary excluded. */
 	const turnRows = answerAt === null ? runRows : runRows.slice(0, answerAt + 1);
+	const turnRowsForFacts =
+		partiallyExpandedRawIds.size === 0
+			? turnRows
+			: turnRows.filter((row) => !partiallyExpandedRawIds.has(row.record.id));
 	/*
 	 * The run-level figures have no reader of their own today, but they are what a
 	 * consumer reads to state this loaded turn's work. They stay in that same
 	 * loaded population; an off-page wire total cannot be reconstructed by
 	 * summing disclosure children. Head uncertainty remains explicit.
 	 */
-	const turnFacts = factsOf(turnRows, {
+	const turnFacts = factsOf(turnRowsForFacts, {
 		partial: !headLoadedIsTheRunsOwn,
 		headLoaded: headLoadedIsTheRunsOwn,
+		hideCrossSession,
 	});
 	const hidden = segments.flatMap((segment) => segment.rows);
 	return {

@@ -1938,6 +1938,112 @@ export type DesktopHistoryEntry = {
 	journal_seq?: number;
 	ts_source?: "entry" | "unstated" | "served";
 };
+export type DesktopDisplayMode = "by-turn" | "by-response";
+export type DesktopCondensedState = "indexed" | "streaming" | "unsupported";
+/**
+ * Picture/media reference carried on a server-projected `DesktopCollapsedSegment`
+ * so `<TurnSummary condensedMedia={<FoldMedia .../>}>` renders thumbnails without
+ * fetching the collapsed raw tool rows until the reader expands the bar.
+ */
+export type DesktopCollapsedSegmentMedia = {
+	id: string;
+	attachment?: string | null;
+	mime_type: string;
+	kind?: string | null;
+	width?: number | null;
+	height?: number | null;
+	size_bytes?: number | null;
+	duration_s?: number | null;
+	name?: string | null;
+	source_url?: string | null;
+};
+/**
+ * Language-neutral tool/op histogram emitted by the backend's condensed
+ * projection so the renderer computes localized `foldSummary` / `foldCountSegments`
+ * copy client-side across all supported locales.
+ */
+export type DesktopCollapsedSegmentActionBucket = {
+	name: string;
+	op?: string | null;
+	count: number;
+};
+/** Quiet-group summary facts carried on a collapsed quiet-group bar. */
+export type DesktopCollapsedSegmentQuietGroup = {
+	key: string;
+	family: "peer" | "wake" | "monitor" | "job" | "mixed";
+	count: number;
+	first_ts: number | null;
+	last_ts: number | null;
+	senders: Array<{ label: string; count: number }>;
+	actions: number;
+	failed: number;
+	open: boolean;
+	reply_requested?: number | null;
+	steered?: number | null;
+};
+/**
+ * Server-projected placeholder for one contiguous collapsed span inside a
+ * condensed `DesktopHistoryPage`. Carries the exact structural bits needed for
+ * `walkTurns`, `cyclesOf`, `visibleRecords`, and `planRun` parity so first paint
+ * matches full raw load with zero bar remounts when lazily expanded via
+ * `sessions.historySpan`.
+ */
+export type DesktopCollapsedSegment = {
+	id: string;
+	run_key: string;
+	segment_key: string;
+	first_id: string;
+	span_start_id: string;
+	span_end_id: string;
+	first_seq?: number | null;
+	last_seq?: number | null;
+	first_ts: number;
+	last_ts: number;
+	row_count: number;
+	paintable_count: number;
+	saw_work: boolean;
+	is_step: boolean;
+	closes_quietly?: boolean;
+	quiet_close_id?: string | null;
+	after_answer?: boolean;
+	completed?: boolean;
+	has_narration_rows?: boolean;
+	all_cross_session?: boolean;
+	label_kind?: Record<string, string> | null;
+	action_count: number;
+	failed_count: number;
+	worked_seconds?: number | null;
+	partial?: boolean;
+	complete?: boolean;
+	cross_session_action_count?: number;
+	cross_session_worked_seconds?: number | null;
+	action_buckets?: DesktopCollapsedSegmentActionBucket[];
+	group?: DesktopCollapsedSegmentQuietGroup | null;
+	internal?: {
+		receipts: number;
+		first_ts: number | null;
+		live: boolean;
+		unsettled: boolean;
+	} | null;
+	media?: DesktopCollapsedSegmentMedia[];
+	media_count?: number;
+	stamp_ts?: number | null;
+	carries_turn_head?: boolean;
+};
+/**
+ * Response envelope for `GET /v1/desktop/sessions/{id}/history/span`
+ * (`sessions.historySpan`), returning bounded chunks of raw stripped entries for
+ * one lazily-expanded `DesktopCollapsedSegment`.
+ */
+export type DesktopHistorySpanPage = {
+	entries: DesktopHistoryEntry[];
+	has_more_in_span: boolean;
+	next_after_id: string | null;
+	remaining_rows: number;
+	journal_generation?: string;
+	journal_order_state?: "ready" | "building" | "unavailable" | "unsupported";
+	inline_ui?: unknown;
+};
 export type DesktopHistoryPage = {
 	/** Optional inline-ui-v1 overlay; validate against each folded row's prose. */
 	inline_ui?: unknown;
@@ -2000,6 +2106,19 @@ export type DesktopHistoryPage = {
 	 * extension", NOT "the page holds whole runs".
 	 */
 	head_cut?: boolean;
+	/*
+	 * CONDENSED HISTORY PROJECTION (`features.condensed_history >= 1`), present
+	 * only when the caller opted in via `condensed=1`. Older cores omit all four
+	 * fields and serve the legacy/open-frame page byte-for-byte.
+	 * `next_before_id` names the exact earliest journal entry covered by this
+	 * page (minimum of `entries[0].id` and `collapsed_segments[0].span_start_id`)
+	 * so `loadOlder` never skips or duplicates rows when the oldest item is a
+	 * collapsed segment.
+	 */
+	condensed?: boolean;
+	condensed_state?: DesktopCondensedState;
+	collapsed_segments?: DesktopCollapsedSegment[];
+	next_before_id?: string | null;
 };
 /**
  * Where an open-frame page's per-run facts came from.

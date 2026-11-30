@@ -308,43 +308,55 @@ export function openFrameAttestedStart(
  */
 export function openFrameCoversHeld(
 	page: DesktopHistoryPage | null | undefined,
-	/**
-	 * EVERY held row, mapped to its instant **when that instant is the journal's**
-	 * and to `null` when it is not (a row that arrived live carries a receipt stamp
-	 * instead - agent review round 1, F7).
-	 *
-	 * WHY THE POPULATION IS COMPLETE AND ONLY THE INSTANT IS OPTIONAL. The arm's
-	 * question is "is EVERY held row inside this page's span?", so a row it does not
-	 * look at is a row it silently blesses - and the row it must not bless is
-	 * exactly the one whose clock cannot be compared: a live row journaled before
-	 * the attested start but receipted after it would read as "inside" and skip a
-	 * walk the pane owes (#883's dropped range). `null` therefore makes the arm
-	 * decline, which is the conservative direction: today's walk, today's rows.
-	 */
 	held: ReadonlyMap<string, number | null>,
-	/**
-	 * The record keys of the page's own entries, as `entryRecordKey` spells them
-	 * (defined in this module: a tool entry keys by its CALL id, a completion marker
-	 * by its anchor). Passed in rather than derived here because the caller maps the
-	 * rows it is holding, and this function must not grow a second spelling of it.
-	 *
-	 * A KNOWN LIMITATION, RECORDED WHERE A GUARD WOULD GO (agent review round 5,
-	 * R5-m2; wording corrected in round 6). A row whose key is in this set is SKIPPED
-	 * below - the page carried it, so there is no seam for the span test to find. That
-	 * is sound for every key the mapping produces today, with one residual edge: a
-	 * completion marker keys by its ANCHOR, and an anchor is NOT always synthetic - a
-	 * completed run's marker is anchored to a real message id, while a provisional one
-	 * carries `completion-<token>`. An anchor that names a row the PAGE did not itself
-	 * carry (that row aged out of the tail window) therefore puts a key in this set
-	 * which no row on the page answers for, and a held row with that id would be
-	 * skipped rather than walked. The guard this wants is to skip only a key the
-	 * mapping DERIVED from an entry, and to resolve an anchor key against the page's
-	 * own rows first - so a held row the page cannot account for still runs the span
-	 * test. It is recorded rather than built because no runtime case was found that
-	 * reaches it, not because the vocabulary excludes one.
-	 */
 	carried: ReadonlySet<string>,
 ): boolean {
+	/*
+	 * CONDENSED SNAPSHOT ARM (`features.condensed_history >= 1`): a condensed
+	 * page returns complete runs with `collapsed_segments` placeholders, so raw
+	 * tool rows from a previously expanded span are not repeated in `entries` by
+	 * id. Treat the condensed page as covering held rows when every non-carried
+	 * held row carries a journal timestamp inside the page's covered range
+	 * (preserving the #876/#883 strict guard against `ts === null` live stamps
+	 * and disjoint cached blocks older than `startMs` when `has_more` is true).
+	 */
+	if (page?.condensed === true && page.condensed_state !== "unsupported") {
+		const entries = page.entries ?? [];
+		const segments = page.collapsed_segments ?? [];
+		if (entries.length === 0 && segments.length === 0) return false;
+		let startMs = Number.POSITIVE_INFINITY;
+		let endMs = Number.NEGATIVE_INFINITY;
+		for (const entry of entries) {
+			const ms = Math.round((entry.ts ?? 0) * 1000);
+			if (ms > 0) {
+				if (ms < startMs) startMs = ms;
+				if (ms > endMs) endMs = ms;
+			}
+		}
+		for (const seg of segments) {
+			const firstMs = Math.round((seg.first_ts ?? 0) * 1000);
+			const lastMs = Math.round((seg.last_ts ?? seg.first_ts ?? 0) * 1000);
+			if (firstMs > 0 && firstMs < startMs) startMs = firstMs;
+			if (lastMs > 0 && lastMs > endMs) endMs = lastMs;
+		}
+		if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || !(endMs > 0)) {
+			return false;
+		}
+		for (const [id, ts] of held) {
+			if (carried.has(id)) continue;
+			if (ts === null) return false;
+			if (ts > endMs) return false;
+			if (page.has_more && !(ts > startMs)) {
+				const insideSegment = segments.some((seg) => {
+					const firstMs = Math.round((seg.first_ts ?? 0) * 1000);
+					const lastMs = Math.round((seg.last_ts ?? seg.first_ts ?? 0) * 1000);
+					return ts >= firstMs && ts <= lastMs;
+				});
+				if (!insideSegment) return false;
+			}
+		}
+		return true;
+	}
 	const start = openFrameAttestedStart(page);
 	const entries = page?.entries;
 	if (start === null || !entries || entries.length === 0) return false;

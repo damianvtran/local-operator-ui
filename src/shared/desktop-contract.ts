@@ -2517,6 +2517,14 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * gate the answer stays byte-for-byte today's.
 			 */
 			peerJournalSource: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * Sent only when negotiated for local sessions; omitted otherwise so
+			 * older cores and peer sessions keep their legacy GET shape byte-for-byte.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 		})
 		.strict(),
 	// The inventory belongs to the backend, not to a renderer filesystem walk.
@@ -2583,6 +2591,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			sessionId,
 			inlineUi: z.boolean().optional(),
 			beforeId: id.optional(),
+			aroundId: id.optional(),
 			limit: z.number().int().min(1).max(500).optional(),
 			/*
 			 * THE OPEN-FRAME NEGOTIATION (`docs/DESKTOP_API.md`, "The open frame").
@@ -2599,6 +2608,15 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * every request this app made before the capability existed - is unchanged.
 			 */
 			openFrame: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * When `condensed: true`, the backend projects visible turns +
+			 * `collapsed_segments` placeholders and interprets `limit` as a target
+			 * turn count (clamped server-side). Omitted when unnegotiated.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 			// The viewer consumes journal positions, not publication seq. These
 			// bounded raw IDs let an off-page cached send learn its exact slot.
 			journalOrder: z.boolean().optional(),
@@ -2623,6 +2641,26 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * domain - so a rebuilt source cannot silently re-rank old bodies.
 			 */
 			expectedJournalGeneration: z.string().min(1).max(128).optional(),
+		})
+		.strict(),
+	/*
+	 * LAZY SPAN EXPAND (`GET /v1/desktop/sessions/{id}/history/span`): hydrates
+	 * the raw stripped journal entries for one collapsed segment `[fromId..toId]`
+	 * on demand when the reader opens its summary bar or jumps to a buried hit.
+	 * Bounded to 1..500 rows and 64 KiB..4 MiB per chunk so mega-runs paginate
+	 * safely under the IPC frame budget.
+	 */
+	z
+		.object({
+			op: z.literal("sessions.historySpan"),
+			sessionId,
+			fromId: id,
+			toId: id,
+			afterId: id.optional(),
+			limit: z.number().int().min(1).max(500).optional(),
+			maxBytes: z.number().int().min(65_536).max(4_194_304).optional(),
+			inlineUi: z.boolean().optional(),
+			journalOrder: z.boolean().optional(),
 		})
 		.strict(),
 	/*
@@ -9002,6 +9040,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"sessions.find",
 	"sessions.get",
 	"sessions.history",
+	"sessions.historySpan",
 	"sessions.files",
 	"sessions.userAttachments",
 	"sessions.list",
@@ -9981,8 +10020,13 @@ export type DesktopAPI = {
 				 * and absent means the backend answers today's page byte for byte.
 				 */
 				openFrame?: boolean;
+				inlineUi?: boolean;
 				journalOrder?: boolean;
 				orderIds?: string[];
+				peerJournalSource?: boolean;
+				condensed?: boolean;
+				displayMode?: "by-turn" | "by-response";
+				hideCrossSession?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;
@@ -11558,6 +11602,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "sessions.get": {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
+			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
 				/*
@@ -11625,8 +11675,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "sessions.history": {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) query.set("inline_ui", "1");
-			query.set("limit", String(request.limit ?? 100));
+			query.set(
+				"limit",
+				String(request.limit ?? (request.condensed ? 12 : 100)),
+			);
 			if (request.beforeId) query.set("before_id", request.beforeId);
+			if (request.aroundId) query.set("around_id", request.aroundId);
 			/*
 			 * `open_frame=1` only when the caller negotiated it (see the request
 			 * schema): the unit of `limit` changes with the flag, so a page served a
@@ -11647,6 +11701,14 @@ export function desktopEndpoint(request: DesktopRequest): {
 				 * backend ignores the unknown parameter and keeps dropping the rows.
 				 */
 				query.set("diff_bindings", "1");
+			}
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				query.set("supplements", "1");
+				query.set("diff_bindings", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
 			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
@@ -11689,6 +11751,23 @@ export function desktopEndpoint(request: DesktopRequest): {
 			}
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/history?${query}`,
+				method: "GET",
+			};
+		}
+		case "sessions.historySpan": {
+			const query = new URLSearchParams();
+			query.set("from_id", request.fromId);
+			query.set("to_id", request.toId);
+			if (request.afterId) query.set("after_id", request.afterId);
+			query.set("limit", String(request.limit ?? 400));
+			query.set("max_bytes", String(request.maxBytes ?? 1_572_864));
+			query.set("entry_ts", "1");
+			if (request.journalOrder !== false) query.set("journal_order", "1");
+			query.set("supplements", "1");
+			query.set("diff_bindings", "1");
+			if (request.inlineUi === true) query.set("inline_ui", "1");
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/history/span?${query}`,
 				method: "GET",
 			};
 		}

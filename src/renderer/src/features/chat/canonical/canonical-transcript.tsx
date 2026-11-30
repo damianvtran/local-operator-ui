@@ -750,6 +750,20 @@ export type CanonicalTranscriptProps = {
 	 */
 	onRetryHydration?: () => void;
 	/**
+	 * Lazily hydrate a server-projected `collapsed_segment` span when the reader
+	 * expands its `<TurnSummary>` bar, presses "Show N more steps", or jumps to a
+	 * buried row inside it.
+	 */
+	onExpandSpan?: (
+		spanStartId: string,
+		spanEndId: string,
+		afterId?: string,
+		onBeforeCommit?: () => void,
+	) => Promise<{
+		has_more_in_span?: boolean;
+		next_after_id?: string | null;
+	} | null>;
+	/**
 	 * The older-history row's transport truth, where the caller knows it better
 	 * than `status` does.
 	 *
@@ -4299,6 +4313,9 @@ const TranscriptRow = memo(function TranscriptRow({
 				/>
 			);
 			break;
+		case "collapsed_segment":
+			body = null;
+			break;
 		default:
 			body = (
 				<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
@@ -4525,6 +4542,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	loadingOlder,
 	onLoadOlder,
 	onLoadOlderOutcome,
+	onExpandSpan,
 	olderFailed,
 	onRetryHydration,
 	olderTransportDown,
@@ -5091,8 +5109,118 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		},
 		[containerRef],
 	);
+	const SPAN_LOADING_DEBOUNCE_MS = 100;
+	const [spanStatus, setSpanStatus] = useState<
+		Record<string, "loading" | "error">
+	>({});
+	const spanLoadingTimersRef = useRef(
+		new Map<string, ReturnType<typeof setTimeout>>(),
+	);
+	const spanRequestTokenRef = useRef(new Map<string, number>());
+	const transcriptRef = useRef(transcript);
+	transcriptRef.current = transcript;
+
+	useEffect(() => {
+		void conversation;
+		void transcript.viewEpoch;
+		for (const timer of spanLoadingTimersRef.current.values()) {
+			clearTimeout(timer);
+		}
+		spanLoadingTimersRef.current.clear();
+		spanRequestTokenRef.current.clear();
+		setSpanStatus({});
+	}, [conversation, transcript.viewEpoch]);
+
+	useEffect(() => {
+		const timers = spanLoadingTimersRef.current;
+		return () => {
+			for (const timer of timers.values()) clearTimeout(timer);
+			timers.clear();
+		};
+	}, []);
+
+	const requestSpanExpand = useCallback(
+		(
+			firstId: string,
+			spanStartId: string,
+			spanEndId: string,
+			afterId?: string,
+		) => {
+			if (!onExpandSpan) return;
+			const token = (spanRequestTokenRef.current.get(spanStartId) ?? 0) + 1;
+			spanRequestTokenRef.current.set(spanStartId, token);
+			const existingTimer = spanLoadingTimersRef.current.get(spanStartId);
+			if (existingTimer !== undefined) {
+				clearTimeout(existingTimer);
+				spanLoadingTimersRef.current.delete(spanStartId);
+			}
+			// Clear prior error immediately on retry, and debounce the loading label
+			// by 100 ms so fast local expands (<10 ms) never flash a spinner/label.
+			setSpanStatus((current) => {
+				if (current[spanStartId] === undefined) return current;
+				const next = { ...current };
+				delete next[spanStartId];
+				return next;
+			});
+			const timer = setTimeout(() => {
+				spanLoadingTimersRef.current.delete(spanStartId);
+				if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+				setSpanStatus((current) =>
+					current[spanStartId] === "loading"
+						? current
+						: { ...current, [spanStartId]: "loading" },
+				);
+			}, SPAN_LOADING_DEBOUNCE_MS);
+			spanLoadingTimersRef.current.set(spanStartId, timer);
+
+			const captureBarAnchor = () => {
+				const bar = barFor(firstId);
+				if (bar) {
+					pressedBar.current = {
+						id: firstId,
+						top: bar.getBoundingClientRect().top,
+					};
+				}
+			};
+			void onExpandSpan(spanStartId, spanEndId, afterId, captureBarAnchor)
+				.then(() => {
+					const pending = spanLoadingTimersRef.current.get(spanStartId);
+					if (pending !== undefined) {
+						clearTimeout(pending);
+						spanLoadingTimersRef.current.delete(spanStartId);
+					}
+					if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+					setSpanStatus((current) => {
+						if (current[spanStartId] === undefined) return current;
+						const next = { ...current };
+						delete next[spanStartId];
+						return next;
+					});
+				})
+				.catch(() => {
+					const pending = spanLoadingTimersRef.current.get(spanStartId);
+					if (pending !== undefined) {
+						clearTimeout(pending);
+						spanLoadingTimersRef.current.delete(spanStartId);
+					}
+					if (spanRequestTokenRef.current.get(spanStartId) !== token) return;
+					setSpanStatus((current) =>
+						current[spanStartId] === "error"
+							? current
+							: { ...current, [spanStartId]: "error" },
+					);
+				});
+		},
+		[barFor, onExpandSpan],
+	);
+
 	const openBar = useCallback(
-		(runKey: string, firstId: string, open: boolean) => {
+		(
+			runKey: string,
+			firstId: string,
+			open: boolean,
+			collapsedSpan?: SegmentPlan["collapsedSpan"],
+		) => {
 			/*
 			 * RECORDED FOR A CLOSE AS WELL AS AN OPEN (QA round 2, QA-2). The open
 			 * was compensated first because that is where the defect was measured;
@@ -5110,8 +5238,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				};
 			}
 			setRunOpen(runKey, open);
+			if (
+				open &&
+				collapsedSpan &&
+				collapsedSpan.continuationAfterId === undefined
+			) {
+				requestSpanExpand(
+					firstId,
+					collapsedSpan.spanStartId,
+					collapsedSpan.spanEndId,
+				);
+			}
 		},
-		[barFor, setRunOpen],
+		[barFor, requestSpanExpand, setRunOpen],
 	);
 	const total = rows.length;
 	// What the working line says, and which phase it is timing. The derivation
@@ -6091,6 +6230,66 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const epoch = transcriptEpoch.current;
 			const release = mountAdapter.current?.acquire(id);
 			try {
+				// Auto-expand an unhydrated `collapsed_segment` when Find or a jump
+				// targets an id or journal_seq that falls inside its collapsed span.
+				const expandCoveringCollapsedSpan = async (): Promise<boolean> => {
+					if (!onExpandSpan) return false;
+					const state = transcriptRef.current;
+					const targetSeq = state.journalPositions?.get(id)?.seq;
+					const covering = state.records.find(
+						(
+							record,
+						): record is Extract<
+							TranscriptRecord,
+							{ kind: "collapsed_segment" }
+						> => {
+							if (record.kind !== "collapsed_segment") return false;
+							if (
+								record.firstId === id ||
+								record.spanStartId === id ||
+								record.spanEndId === id
+							) {
+								return true;
+							}
+							return (
+								typeof targetSeq === "number" &&
+								record.firstSeq !== undefined &&
+								record.lastSeq !== undefined &&
+								targetSeq >= record.firstSeq &&
+								targetSeq <= record.lastSeq
+							);
+						},
+					);
+					if (!covering) return false;
+					setRunOpen(covering.segmentKey, true);
+					let afterId = covering.continuationAfterId;
+					for (let chunk = 0; chunk < 20; chunk += 1) {
+						if (
+							foldSession.current !== generation ||
+							transcriptEpoch.current !== epoch
+						) {
+							return false;
+						}
+						const page = await onExpandSpan(
+							covering.spanStartId,
+							covering.spanEndId,
+							afterId,
+						).catch(() => null);
+						await new Promise<void>((resolve) =>
+							requestAnimationFrame(() => resolve()),
+						);
+						if (
+							rowsRef.current.some((row) => row.record.id === id) ||
+							!page?.has_more_in_span ||
+							!page.next_after_id
+						) {
+							break;
+						}
+						afterId = page.next_after_id;
+					}
+					return true;
+				};
+				await expandCoveringCollapsedSpan();
 				// Only the opt-in adapter schedules a DOM lease commit. The intrinsic
 				// path must retain its synchronous history/refusal behavior.
 				if (mountAdapter.current?.requested)
@@ -6124,7 +6323,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							current >= distance ? current : distance,
 						);
 					},
-					loadOlder: walkLoadOlder,
+					loadOlder: async () => {
+						const applied = await walkLoadOlder();
+						if (applied) await expandCoveringCollapsedSpan();
+						return applied;
+					},
 				});
 				if (
 					foldSession.current !== generation ||
@@ -6158,7 +6361,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				release?.();
 			}
 		},
-		[containerRef, walkLoadOlder],
+		[containerRef, onExpandSpan, setRunOpen, walkLoadOlder],
 	);
 	/*
 	 * The rail's ticks and the search overlay both land through this near path
@@ -7226,7 +7429,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							segment,
 							runIds: plan.recordIds,
 							children: held,
-							images: foldImages(segment.rows),
+							images:
+								segment.condensedMedia && segment.condensedMedia.length > 0
+									? [...segment.condensedMedia]
+									: foldImages(segment.rows),
 						});
 						afterBar = true;
 					}
@@ -7930,7 +8136,47 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						}
 						open={openRuns.has(entry.segment.key)}
 						onOpenChange={(next) =>
-							openBar(entry.segment.key, entry.segment.firstId, next)
+							openBar(
+								entry.segment.key,
+								entry.segment.firstId,
+								next,
+								entry.segment.collapsedSpan,
+							)
+						}
+						spanExpansion={
+							entry.segment.collapsedSpan
+								? {
+										loading:
+											spanStatus[entry.segment.collapsedSpan.spanStartId] ===
+											"loading",
+										error:
+											spanStatus[entry.segment.collapsedSpan.spanStartId] ===
+											"error",
+										onRetry: () => {
+											const span = entry.segment.collapsedSpan;
+											if (!span) return;
+											requestSpanExpand(
+												entry.segment.firstId,
+												span.spanStartId,
+												span.spanEndId,
+												span.continuationAfterId,
+											);
+										},
+										remainingRows: entry.segment.collapsedSpan.remainingRows,
+										onLoadMore: entry.segment.collapsedSpan.continuationAfterId
+											? () => {
+													const span = entry.segment.collapsedSpan;
+													if (!span || !span.continuationAfterId) return;
+													requestSpanExpand(
+														entry.segment.firstId,
+														span.spanStartId,
+														span.spanEndId,
+														span.continuationAfterId,
+													);
+												}
+											: undefined,
+									}
+								: null
 						}
 						/*
 						 * The span's pictures, while the rows that draw them are
@@ -7950,7 +8196,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									)
 								: undefined
 						}
-						mediaCount={entry.images.length}
+						mediaCount={
+							entry.segment.condensedMediaCount ?? entry.images.length
+						}
 					>
 						{entry.children.map((child, index) =>
 							/*
