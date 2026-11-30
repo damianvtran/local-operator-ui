@@ -316,7 +316,75 @@ test("parseCodeRequestUrl rejects deep links, queries, fragments, non-PRs and co
 	}
 });
 
-test("parseCodeRequestUrl gates GHES, Gitea, Bitbucket, Azure and Gerrit on knownRows", () => {
+test("parseCodeRequestUrl admits public & self-hosted Gitea / Forgejo / Codeberg standalone while rejecting contradicted public hosts", () => {
+	const giteaCases = [
+		[
+			"https://codeberg.org/forgejo/forgejo/pulls/42",
+			"codeberg.org",
+			"forgejo/forgejo",
+			42,
+			"codeberg.org/forgejo/forgejo#42",
+		],
+		[
+			"https://www.codeberg.org/forgejo/forgejo/pulls/42/",
+			"www.codeberg.org",
+			"forgejo/forgejo",
+			42,
+			"www.codeberg.org/forgejo/forgejo#42",
+		],
+		[
+			"https://gitea.com/gitea/tea/pulls/123",
+			"gitea.com",
+			"gitea/tea",
+			123,
+			"gitea.com/gitea/tea#123",
+		],
+		[
+			"https://www.gitea.com/gitea/tea/pulls/123",
+			"www.gitea.com",
+			"gitea/tea",
+			123,
+			"www.gitea.com/gitea/tea#123",
+		],
+		[
+			"https://git.example.com/org/repo/pulls/12",
+			"git.example.com",
+			"org/repo",
+			12,
+			"git.example.com/org/repo#12",
+		],
+	];
+	for (const [href, host, project, number, key] of giteaCases) {
+		const parsed = parseCodeRequestUrl(href, null);
+		assert.ok(parsed, `expected standalone Gitea match for ${href}`);
+		assert.equal(parsed.forge, "gitea");
+		assert.equal(parsed.host, host);
+		assert.equal(parsed.project, project);
+		assert.equal(parsed.number, number);
+		assert.equal(parsed.key, key);
+		assert.equal(pillDisplayLabel(parsed), `#${number}`);
+	}
+
+	// Contradicted public hosts must never parse as Gitea (and gitea.com must not parse as GitHub/GitLab).
+	for (const rejected of [
+		"https://github.com/o/r/pulls/12",
+		"https://gitlab.com/o/r/pulls/12",
+		"https://bitbucket.org/o/r/pulls/12",
+		"https://dev.azure.com/o/r/pulls/12",
+		"https://gitea.com/o/r/pull/12",
+		"https://gitea.com/o/r/-/merge_requests/12",
+		"https://codeberg.org/o/r/pull/12",
+		"https://codeberg.org/o/r/pulls/12/files",
+	]) {
+		assert.equal(
+			parseCodeRequestUrl(rejected, null),
+			null,
+			`expected null for ${rejected}`,
+		);
+	}
+});
+
+test("parseCodeRequestUrl gates GHES, Bitbucket, Azure and Gerrit on knownRows and enforces matching forge", () => {
 	const rows = indexCodeRequestRows([
 		makeRow({
 			key: "ghe.corp.example/eng/app#11",
@@ -327,11 +395,11 @@ test("parseCodeRequestUrl gates GHES, Gitea, Bitbucket, Azure and Gerrit on know
 			number: 11,
 		}),
 		makeRow({
-			key: "codeberg.org/alice/tool#7",
-			url: "https://codeberg.org/alice/tool/pulls/7",
+			key: "git.corp.example/eng/app#7",
+			url: "https://git.corp.example/eng/app/pulls/7",
 			forge: "gitea",
-			host: "codeberg.org",
-			project: "alice/tool",
+			host: "git.corp.example",
+			project: "eng/app",
 			number: 7,
 		}),
 		makeRow({
@@ -367,11 +435,6 @@ test("parseCodeRequestUrl gates GHES, Gitea, Bitbucket, Azure and Gerrit on know
 			"ghe.corp.example/eng/app#11",
 		],
 		[
-			"https://codeberg.org/alice/tool/pulls/7",
-			"gitea",
-			"codeberg.org/alice/tool#7",
-		],
-		[
 			"https://bitbucket.org/acme/web/pull-requests/88",
 			"bitbucket",
 			"bitbucket.org/acme/web#88",
@@ -397,27 +460,111 @@ test("parseCodeRequestUrl gates GHES, Gitea, Bitbucket, Azure and Gerrit on know
 		assert.equal(matched?.forge, forge);
 		assert.equal(matched?.key, key);
 	}
+
+	// R1-2: ledger-gated branches must reject a matching `#` key whose row belongs to another forge.
+	assert.equal(
+		parseCodeRequestUrl("https://git.corp.example/eng/app/pull/7", rows),
+		null,
+	);
+	assert.equal(
+		parseCodeRequestUrl(
+			"https://ghe.corp.example/eng/app/pull-requests/11",
+			rows,
+		),
+		null,
+	);
+	assert.equal(
+		parseCodeRequestUrl("https://ghe.corp.example/c/eng/app/+/11", rows),
+		null,
+	);
 });
 
-test("lookupCodeRequestRow resolves www.github.com against github.com ledger rows", () => {
-	const baseRow = makeRow();
-	const map = indexCodeRequestRows([baseRow]);
-	const wwwParsed = parseCodeRequestUrl(
-		"https://www.github.com/damianvtran/local-operator-ui/pull/2176",
-	);
-	assert.ok(wwwParsed);
-	assert.equal(lookupCodeRequestRow(wwwParsed, map), baseRow);
+test("indexCodeRequestRows returns a stable singleton empty map and normalizes www. hosts symmetrically", () => {
+	// R1-1: repeated empty calls return the exact same Map reference.
+	const emptyA = indexCodeRequestRows([]);
+	const emptyB = indexCodeRequestRows([]);
+	assert.equal(emptyA, emptyB);
+	assert.equal(emptyA.size, 0);
 
-	// Explicit www.github.com key takes precedence when both exist.
-	const wwwRow = makeRow({
-		key: "www.github.com/damianvtran/local-operator-ui#2176",
-		host: "www.github.com",
-	});
-	const both = new Map([
-		[baseRow.key, baseRow],
-		[wwwRow.key, wwwRow],
-	]);
-	assert.equal(lookupCodeRequestRow(wwwParsed, both), wwwRow);
+	// R1-5 / Q2: www. <-> apex normalization holds for GitHub, GitLab, Codeberg and Gitea.
+	const hostPairs = [
+		{
+			forge: "github",
+			apexHost: "github.com",
+			wwwHost: "www.github.com",
+			project: "damianvtran/local-operator-ui",
+			number: 2176,
+			sigil: "#",
+			apexUrl: "https://github.com/damianvtran/local-operator-ui/pull/2176",
+			wwwUrl: "https://www.github.com/damianvtran/local-operator-ui/pull/2176",
+		},
+		{
+			forge: "gitlab",
+			apexHost: "gitlab.com",
+			wwwHost: "www.gitlab.com",
+			project: "minervaai/minerva-skills",
+			number: 57,
+			sigil: "!",
+			apexUrl:
+				"https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57",
+			wwwUrl:
+				"https://www.gitlab.com/minervaai/minerva-skills/-/merge_requests/57",
+		},
+		{
+			forge: "gitea",
+			apexHost: "codeberg.org",
+			wwwHost: "www.codeberg.org",
+			project: "forgejo/forgejo",
+			number: 42,
+			sigil: "#",
+			apexUrl: "https://codeberg.org/forgejo/forgejo/pulls/42",
+			wwwUrl: "https://www.codeberg.org/forgejo/forgejo/pulls/42",
+		},
+		{
+			forge: "gitea",
+			apexHost: "gitea.com",
+			wwwHost: "www.gitea.com",
+			project: "gitea/tea",
+			number: 123,
+			sigil: "#",
+			apexUrl: "https://gitea.com/gitea/tea/pulls/123",
+			wwwUrl: "https://www.gitea.com/gitea/tea/pulls/123",
+		},
+	];
+	for (const item of hostPairs) {
+		const apexRow = makeRow({
+			key: `${item.apexHost}/${item.project}${item.sigil}${item.number}`,
+			url: item.apexUrl,
+			forge: item.forge,
+			host: item.apexHost,
+			project: item.project,
+			number: item.number,
+		});
+		const apexMap = indexCodeRequestRows([apexRow]);
+		const parsedWww = parseCodeRequestUrl(item.wwwUrl);
+		assert.ok(parsedWww);
+		assert.equal(lookupCodeRequestRow(parsedWww, apexMap), apexRow);
+
+		const wwwRow = makeRow({
+			key: `${item.wwwHost}/${item.project}${item.sigil}${item.number}`,
+			url: item.wwwUrl,
+			forge: item.forge,
+			host: item.wwwHost,
+			project: item.project,
+			number: item.number,
+		});
+		const wwwMap = indexCodeRequestRows([wwwRow]);
+		const parsedApex = parseCodeRequestUrl(item.apexUrl);
+		assert.ok(parsedApex);
+		assert.equal(lookupCodeRequestRow(parsedApex, wwwMap), wwwRow);
+
+		// Explicit www. key takes precedence over apex when both exist.
+		const both = new Map([
+			[apexRow.key, apexRow],
+			[wwwRow.key, wwwRow],
+		]);
+		assert.equal(lookupCodeRequestRow(parsedWww, both), wwwRow);
+	}
 	assert.equal(
 		canonicalCodeRequestKey("GitHub.COM", "o/r", "github", 9),
 		"github.com/o/r#9",
@@ -667,13 +814,16 @@ test("CodeRequestPill hover card renders rich metadata, strips double @@, and de
 	);
 });
 
-test("TeamBridgeMarkdown and ProjectMarkdown collapse canonical links while keeping hold proofs literal", () => {
+test("TeamBridgeMarkdown and ProjectMarkdown collapse GitHub, GitLab and Gitea links while keeping hold proofs literal", () => {
 	const md =
-		"Review https://github.com/damianvtran/local-operator-ui/pull/2176";
+		"Review https://github.com/damianvtran/local-operator-ui/pull/2176, https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57, and https://codeberg.org/forgejo/forgejo/pulls/42";
 	const bridge = renderInto(React.createElement(TeamBridgeMarkdown, null, md));
-	assert.equal(
-		bridge.querySelectorAll("a[data-lo-code-request-pill]").length,
-		1,
+	assert.deepEqual(
+		Array.from(
+			bridge.querySelectorAll("a[data-lo-code-request-pill]"),
+			(el) => el.textContent,
+		),
+		["#2176", "!57", "#42"],
 	);
 
 	const proof = renderInto(
@@ -685,8 +835,288 @@ test("TeamBridgeMarkdown and ProjectMarkdown collapse canonical links while keep
 	);
 
 	const project = renderInto(React.createElement(ProjectMarkdown, null, md));
-	assert.equal(
-		project.querySelectorAll("a[data-lo-code-request-pill]").length,
-		1,
+	assert.deepEqual(
+		Array.from(
+			project.querySelectorAll("a[data-lo-code-request-pill]"),
+			(el) => el.textContent,
+		),
+		["#2176", "!57", "#42"],
 	);
+});
+
+test("Hover card splits header number span, includes self-hosted host, sets dir=ltr on metadata, renders Gitea glyph and clickable fallback link", async () => {
+	// D1 / U4 / R1-4 / Q4: rich GitHub hover card header & LTR metadata.
+	const richRow = makeRow();
+	const richParsed = parseCodeRequestUrl(richRow.url);
+	assert.ok(richParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: richRow.url,
+			parsed: richParsed,
+			row: richRow,
+			open: true,
+		}),
+	);
+	const card = document.querySelector("[data-lo-floating]");
+	assert.ok(card);
+	const headerLink = card.querySelector("a");
+	assert.ok(headerLink);
+	assert.equal(headerLink.getAttribute("dir"), "ltr");
+	assert.equal(
+		headerLink.getAttribute("title"),
+		"damianvtran/local-operator-ui#2176",
+	);
+	const headerSpans = headerLink.querySelectorAll("span");
+	assert.equal(headerSpans.length, 2);
+	assert.equal(headerSpans[0].textContent, "damianvtran/local-operator-ui");
+	assert.ok(headerSpans[0].className.includes("truncate"));
+	assert.equal(headerSpans[1].textContent, "#2176");
+	assert.ok(headerSpans[1].className.includes("shrink-0"));
+
+	const dds = card.querySelectorAll("dd");
+	assert.ok(dds.length >= 2);
+	assert.equal(dds[0].getAttribute("dir"), "ltr");
+	assert.equal(dds[1].getAttribute("dir"), "ltr");
+
+	// D5: Gitea forge glyph renders distinct teacup SVG.
+	await unmountAll();
+	const giteaUrl = "https://codeberg.org/forgejo/forgejo/pulls/42";
+	const giteaParsed = parseCodeRequestUrl(giteaUrl);
+	assert.ok(giteaParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: giteaUrl,
+			parsed: giteaParsed,
+			row: null,
+			open: true,
+		}),
+	);
+	assert.ok(
+		document.querySelector('[data-lo-floating] svg[data-forge-glyph="gitea"]'),
+		"expected distinct Gitea SVG glyph inside hover card",
+	);
+
+	// D6 / U5 / U7 / D3 / U2: self-hosted link-only fallback includes host in header & aria-label and renders clickable <a> footer.
+	await unmountAll();
+	const selfHostedUrl =
+		"https://gitlab.internal/platform/core/-/merge_requests/128";
+	const selfHostedParsed = parseCodeRequestUrl(selfHostedUrl);
+	assert.ok(selfHostedParsed);
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: selfHostedUrl,
+			parsed: selfHostedParsed,
+			row: null,
+			open: true,
+		}),
+	);
+	const trigger = document.querySelector("a[data-lo-code-request-pill]");
+	assert.ok(trigger);
+	assert.ok(
+		(trigger.getAttribute("aria-label") ?? "").includes(
+			"gitlab.internal/platform/core!128",
+		),
+	);
+	const selfHostedCard = document.querySelector("[data-lo-floating]");
+	assert.ok(selfHostedCard);
+	const anchors = selfHostedCard.querySelectorAll("a");
+	assert.equal(
+		anchors.length,
+		2,
+		"expected header link + clickable fallback footer link",
+	);
+	assert.equal(
+		anchors[0].getAttribute("title"),
+		"gitlab.internal/platform/core!128",
+	);
+	assert.equal(
+		anchors[0].querySelectorAll("span")[0].textContent,
+		"gitlab.internal/platform/core",
+	);
+	assert.equal(anchors[0].querySelectorAll("span")[1].textContent, "!128");
+	assert.equal(anchors[1].getAttribute("href"), selfHostedUrl);
+	assert.equal(anchors[1].getAttribute("target"), "_blank");
+	assert.equal(anchors[1].getAttribute("rel"), "noopener noreferrer");
+	assert.ok((anchors[1].textContent ?? "").includes("Open on gitlab.internal"));
+
+	// U7: pending & unauthenticated states announce status in aria-label.
+	await unmountAll();
+	const pendingRow = makeRow({
+		link_only: true,
+		fetch_state: "pending",
+		summary: null,
+	});
+	renderInto(
+		React.createElement(CodeRequestPill, {
+			href: richRow.url,
+			parsed: richParsed,
+			row: pendingRow,
+		}),
+	);
+	const pendingTrigger = document.querySelector("a[data-lo-code-request-pill]");
+	assert.ok(
+		(pendingTrigger?.getAttribute("aria-label") ?? "").includes(
+			"fetching its current state",
+		),
+	);
+});
+
+test("Keyboard copy shortcut, live-region announcement, ArrowDown/Escape focus, scroll dismissal, and single-card coordination", async () => {
+	const copiedUrls = [];
+	const origNavigator = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"navigator",
+	);
+	const origWindowNavigator = Object.getOwnPropertyDescriptor(
+		window,
+		"navigator",
+	);
+	const fakeClipboard = {
+		writeText: async (text) => {
+			copiedUrls.push(text);
+		},
+	};
+	Object.defineProperty(window, "navigator", {
+		configurable: true,
+		value: { clipboard: fakeClipboard },
+	});
+	Object.defineProperty(globalThis, "navigator", {
+		configurable: true,
+		value: { clipboard: fakeClipboard },
+	});
+
+	try {
+		const url1 = "https://github.com/damianvtran/local-operator-ui/pull/2176";
+		const url2 =
+			"https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57";
+		const parsed1 = parseCodeRequestUrl(url1);
+		const parsed2 = parseCodeRequestUrl(url2);
+		assert.ok(parsed1 && parsed2);
+
+		const openEvents1 = [];
+		const openEvents2 = [];
+		renderInto(
+			React.createElement(
+				"div",
+				null,
+				React.createElement(CodeRequestPill, {
+					href: url1,
+					parsed: parsed1,
+					row: makeRow(),
+					onOpenChange: (next) => openEvents1.push(next),
+				}),
+				React.createElement(CodeRequestPill, {
+					href: url2,
+					parsed: parsed2,
+					row: null,
+					onOpenChange: (next) => openEvents2.push(next),
+				}),
+			),
+		);
+
+		const pills = document.querySelectorAll("a[data-lo-code-request-pill]");
+		assert.equal(pills.length, 2);
+
+		// U3 / U7: Cmd/Ctrl+C on focused pill with empty selection copies URL and updates aria-live region.
+		const liveRegions = document.querySelectorAll('[aria-live="polite"]');
+		assert.equal(liveRegions.length, 2);
+		assert.equal(liveRegions[0].textContent, "");
+
+		await act(async () => {
+			pills[0].dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "c",
+					metaKey: true,
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		assert.deepEqual(copiedUrls, [url1]);
+		assert.equal(liveRegions[0].textContent, "Copied");
+
+		// Open pill 1 via focus + wait past 250ms openDelay.
+		await act(async () => {
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+
+		// U3: ArrowDown moves focus into Copy button; Escape closes card and returns focus to trigger.
+		await act(async () => {
+			pills[0].dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "ArrowDown",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		const copyBtn = document.querySelector("[data-lo-floating] button");
+		assert.ok(copyBtn);
+		assert.equal(document.activeElement, copyBtn);
+
+		await act(async () => {
+			copyBtn.dispatchEvent(
+				new window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(
+			document.querySelectorAll("[data-lo-floating]").length,
+			0,
+			"Escape must close card and not re-open on focus return",
+		);
+		assert.equal(document.activeElement, pills[0]);
+
+		// R1-3: scroll dismissal closes uncontrolled hover card AND notifies onOpenChange(false).
+		await act(async () => {
+			pills[0].blur();
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+		openEvents1.length = 0;
+		await act(async () => {
+			window.dispatchEvent(new window.Event("scroll"));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 0);
+		assert.deepEqual(openEvents1, [false]);
+
+		// U8: opening pill 2 immediately closes pill 1 so at most one hover card is open.
+		await act(async () => {
+			pills[0].blur();
+			pills[0].focus();
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(document.querySelectorAll("[data-lo-floating]").length, 1);
+		openEvents1.length = 0;
+		await act(async () => {
+			// Dispatch focusin on pill 2 WITHOUT blurring pill 1 (simulating pointer hover on pill 1 + keyboard focus on pill 2).
+			pills[1].dispatchEvent(
+				new window.FocusEvent("focusin", { bubbles: true }),
+			);
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		assert.equal(
+			document.querySelectorAll("[data-lo-floating]").length,
+			1,
+			"opening pill 2 must close pill 1 so only one hover card stays open",
+		);
+		assert.ok(openEvents1.includes(false));
+		assert.ok(openEvents2.includes(true));
+	} finally {
+		if (origWindowNavigator) {
+			Object.defineProperty(window, "navigator", origWindowNavigator);
+		}
+		if (origNavigator) {
+			Object.defineProperty(globalThis, "navigator", origNavigator);
+		}
+	}
 });

@@ -36,9 +36,34 @@ export type ParsedCodeRequestUrl = {
 
 const GITHUB_HOSTS = new Set(["github.com", "www.github.com"]);
 const GITLAB_PUBLIC_HOSTS = new Set(["gitlab.com", "www.gitlab.com"]);
+const GITEA_PUBLIC_HOSTS = new Set([
+	"gitea.com",
+	"www.gitea.com",
+	"codeberg.org",
+	"www.codeberg.org",
+]);
 const BITBUCKET_PUBLIC_HOSTS = new Set(["bitbucket.org", "www.bitbucket.org"]);
 const AZURE_PUBLIC_HOSTS = new Set(["dev.azure.com"]);
-const CODEBERG_PUBLIC_HOSTS = new Set(["codeberg.org", "www.codeberg.org"]);
+
+/**
+ * Symmetric `www.` <-> apex aliases for public forges whose web URLs appear in
+ * both forms while backend ledger rows are keyed on the apex host.
+ */
+const PUBLIC_HOST_ALIASES: Readonly<Record<string, string>> = {
+	"www.github.com": "github.com",
+	"github.com": "www.github.com",
+	"www.gitlab.com": "gitlab.com",
+	"gitlab.com": "www.gitlab.com",
+	"www.gitea.com": "gitea.com",
+	"gitea.com": "www.gitea.com",
+	"www.codeberg.org": "codeberg.org",
+	"codeberg.org": "www.codeberg.org",
+};
+
+/** Return the paired apex / `www.` hostname for a known public forge, or `null`. */
+export function alternatePublicHost(host: string): string | null {
+	return PUBLIC_HOST_ALIASES[host.toLowerCase()] ?? null;
+}
 
 const GITHUB_PR_PATH = /^\/([^/]+)\/([^/]+)\/pull\/([1-9]\d*)$/;
 const GITLAB_MR_PATH = /^\/([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/([1-9]\d*)$/;
@@ -96,9 +121,10 @@ export function pillDisplayLabel(parsed: {
 /**
  * Resolve a parsed URL against the session's code-requests map.
  *
- * For `www.github.com`, checks `www.github.com/...` first and falls back to
- * `github.com/...` (mirroring backend `refs.py`), and symmetrically checks
- * `www.github.com/...` if a row was keyed with `www.`.
+ * Checks `parsed.key` directly first, then falls back symmetrically across
+ * `www.` <-> apex public hosts (`github.com`, `gitlab.com`, `gitea.com`,
+ * `codeberg.org`) so a `www.` prose link resolves against an apex ledger row
+ * and vice versa.
  */
 export function lookupCodeRequestRow(
 	parsed: Pick<
@@ -110,26 +136,17 @@ export function lookupCodeRequestRow(
 	if (!rows || rows.size === 0) return null;
 	const direct = rows.get(parsed.key);
 	if (direct) return direct;
-	if (parsed.host === "www.github.com") {
+	const altHost = alternatePublicHost(parsed.host);
+	if (altHost) {
 		const normalized = rows.get(
 			canonicalCodeRequestKey(
-				"github.com",
+				altHost,
 				parsed.project,
 				parsed.forge,
 				parsed.number,
 			),
 		);
 		if (normalized) return normalized;
-	} else if (parsed.host === "github.com") {
-		const withWww = rows.get(
-			canonicalCodeRequestKey(
-				"www.github.com",
-				parsed.project,
-				parsed.forge,
-				parsed.number,
-			),
-		);
-		if (withWww) return withWww;
 	}
 	return null;
 }
@@ -166,9 +183,13 @@ function buildParsed(
  * Deep links (`/files`, `/commits`, `/checks`, `/diffs`, `?query`, `#fragment`)
  * always return `null` so they stay ordinary underlined links.
  *
- * Self-hosted / alternate forges (GHES, Gitea/Forgejo/Codeberg, Bitbucket,
- * Azure DevOps, Gerrit) are only admitted when the computed canonical key is
- * already present in `knownRows`, avoiding false positives on arbitrary URLs.
+ * Public GitHub (`/owner/repo/pull/N`), public & self-hosted GitLab
+ * (`/-/merge_requests/N`), and public & self-hosted Gitea / Forgejo / Codeberg
+ * (`/owner/repo/pulls/N`) collapse standalone without requiring `knownRows`.
+ * Remaining self-hosted / alternate forges (GHES, Bitbucket, Azure DevOps,
+ * Gerrit) are admitted when the computed canonical key is present in
+ * `knownRows` with a matching `forge`, avoiding false positives and cross-forge
+ * misidentification on `#`-sigil hosts.
  */
 export function parseCodeRequestUrl(
 	href: string,
@@ -200,14 +221,14 @@ export function parseCodeRequestUrl(
 	const normalizedPath = url.pathname.replace(TRAILING_SLASH, "");
 
 	// 1. GitHub PR (`/owner/repo/pull/N`) — public github.com always admitted,
-	//    GHES hosts admitted when present in `knownRows`.
+	//    GHES hosts admitted when present in `knownRows` with `forge === "github"`.
 	const ghMatch = GITHUB_PR_PATH.exec(normalizedPath);
 	if (ghMatch) {
 		if (
 			GITLAB_PUBLIC_HOSTS.has(host) ||
 			BITBUCKET_PUBLIC_HOSTS.has(host) ||
 			AZURE_PUBLIC_HOSTS.has(host) ||
-			CODEBERG_PUBLIC_HOSTS.has(host)
+			GITEA_PUBLIC_HOSTS.has(host)
 		) {
 			return null;
 		}
@@ -223,7 +244,8 @@ export function parseCodeRequestUrl(
 			normalizedPath,
 		);
 		if (GITHUB_HOSTS.has(host)) return parsed;
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
+		const matched = lookupCodeRequestRow(parsed, knownRows);
+		return matched?.forge === parsed.forge ? parsed : null;
 	}
 
 	// 2. GitLab MR (`/<group>(/<subgroup>)*/-/merge_requests/N`) — public and
@@ -235,7 +257,7 @@ export function parseCodeRequestUrl(
 			GITHUB_HOSTS.has(host) ||
 			BITBUCKET_PUBLIC_HOSTS.has(host) ||
 			AZURE_PUBLIC_HOSTS.has(host) ||
-			CODEBERG_PUBLIC_HOSTS.has(host)
+			GITEA_PUBLIC_HOSTS.has(host)
 		) {
 			return null;
 		}
@@ -252,10 +274,11 @@ export function parseCodeRequestUrl(
 		);
 	}
 
-	// Remaining forges require a matching row in `knownRows`.
-	if (!knownRows || knownRows.size === 0) return null;
-
-	// 3. Gitea / Forgejo / Codeberg (`/owner/repo/pulls/N`)
+	// 3. Gitea / Forgejo / Codeberg (`/owner/repo/pulls/N`) — plural `pulls/N`
+	//    is the Gitea/Forgejo/Codeberg PR grammar (distinct from GitHub's
+	//    singular `/pull/N`, GitLab's `/-/merge_requests/N`, and Bitbucket's
+	//    `/pull-requests/N`), so both public and self-hosted hosts collapse
+	//    standalone while rejecting contradicted public hosts.
 	const giteaMatch = GITEA_PR_PATH.exec(normalizedPath);
 	if (giteaMatch) {
 		if (
@@ -268,7 +291,7 @@ export function parseCodeRequestUrl(
 		}
 		const num = parsePositiveNumber(giteaMatch[3]);
 		if (num === null) return null;
-		const parsed = buildParsed(
+		return buildParsed(
 			"gitea",
 			host,
 			`${giteaMatch[1]}/${giteaMatch[2]}`,
@@ -277,8 +300,10 @@ export function parseCodeRequestUrl(
 			url.protocol,
 			normalizedPath,
 		);
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
 	}
+
+	// Remaining forges require a matching row in `knownRows` with matching forge.
+	if (!knownRows || knownRows.size === 0) return null;
 
 	// 4. Bitbucket (`/owner/repo/pull-requests/N`)
 	const bbMatch = BITBUCKET_PR_PATH.exec(normalizedPath);
@@ -286,7 +311,8 @@ export function parseCodeRequestUrl(
 		if (
 			GITHUB_HOSTS.has(host) ||
 			GITLAB_PUBLIC_HOSTS.has(host) ||
-			AZURE_PUBLIC_HOSTS.has(host)
+			AZURE_PUBLIC_HOSTS.has(host) ||
+			GITEA_PUBLIC_HOSTS.has(host)
 		) {
 			return null;
 		}
@@ -301,7 +327,8 @@ export function parseCodeRequestUrl(
 			url.protocol,
 			normalizedPath,
 		);
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
+		const matched = lookupCodeRequestRow(parsed, knownRows);
+		return matched?.forge === parsed.forge ? parsed : null;
 	}
 
 	// 5. Azure DevOps (`/<org>/<project>/_git/<repo>/pullrequest/N` or `/<project>/_git/<repo>/pullrequest/N`)
@@ -318,7 +345,8 @@ export function parseCodeRequestUrl(
 			url.protocol,
 			normalizedPath,
 		);
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
+		const matched = lookupCodeRequestRow(parsed, knownRows);
+		return matched?.forge === parsed.forge ? parsed : null;
 	}
 	const azureShortMatch = AZURE_SHORT_PR_PATH.exec(normalizedPath);
 	if (azureShortMatch) {
@@ -333,7 +361,8 @@ export function parseCodeRequestUrl(
 			url.protocol,
 			normalizedPath,
 		);
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
+		const matched = lookupCodeRequestRow(parsed, knownRows);
+		return matched?.forge === parsed.forge ? parsed : null;
 	}
 
 	// 6. Gerrit (`/c/<project>/+/N`)
@@ -358,7 +387,8 @@ export function parseCodeRequestUrl(
 			url.protocol,
 			normalizedPath,
 		);
-		return lookupCodeRequestRow(parsed, knownRows) ? parsed : null;
+		const matched = lookupCodeRequestRow(parsed, knownRows);
+		return matched?.forge === parsed.forge ? parsed : null;
 	}
 
 	return null;

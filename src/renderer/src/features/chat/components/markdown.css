@@ -305,13 +305,18 @@
 /*
  * An inline PR/MR pill (`CodeRequestPill`) is still a real `<a>` so click,
  * middle-click, copy-link and keyboard focus work natively, while its pill
- * chrome owns its colour and removes the prose link underline. Two classes
- * outrank `.lo-markdown a` (0,1,1) without `!important`.
+ * chrome owns its colour, transition, and removes the prose link underline.
+ * Two classes outrank `.lo-markdown a` (0,1,1) without `!important`, and the
+ * explicit transition overrides `.lo-markdown a`'s unlayered `transition: color`
+ * so the pill's tonal hover step animates cleanly rather than snapping.
  */
 .lo-markdown a.lo-code-request-pill,
 .lo-markdown a.lo-code-request-pill:hover {
 	color: var(--lo-ink);
 	text-decoration: none;
+	transition: background-color var(--duration-fast) var(--ease-out-quart),
+		border-color var(--duration-fast) var(--ease-out-quart), color
+		var(--duration-fast) var(--ease-out-quart);
 }
 
 /*

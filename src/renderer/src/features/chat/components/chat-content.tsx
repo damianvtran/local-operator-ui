@@ -89,6 +89,7 @@ import {
 	DRAFT_CONSOLE_OWNER,
 	isDraftConsoleOwner,
 } from "../../../../../shared/console-owner";
+import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
 import {
 	type CanonicalFrontendState,
 	type CanonicalModel,
@@ -204,6 +205,13 @@ import type { AidaWakeIdentity } from "./run-details/wake-controls-model";
 import type { SlashDispatchOutcome } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
 import { QuestionDock } from "./trace/question-dock";
+
+/**
+ * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
+ * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * across streaming deltas on drafts, older backends, and initial load.
+ */
+const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
 
 /**
  * Props for the ChatContent component
@@ -2281,7 +2289,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			visible: false,
 			sessionLive: false,
 		});
-		const codeRows = codeRequestsQuery.data?.rows ?? [];
+		const codeRows = codeRequestsQuery.data?.rows ?? EMPTY_CODE_ROWS;
 		const codeGroups = groupRows(codeRows);
 		const codeAttentionCause = attentionCause(codeRows);
 

@@ -181,9 +181,33 @@ const COOLING_ROW = makeRow({
 	summary: null,
 });
 
+const GITEA_OPEN_ROW = makeRow({
+	key: "codeberg.org/forgejo/forgejo#42",
+	url: "https://codeberg.org/forgejo/forgejo/pulls/42",
+	forge: "gitea",
+	host: "codeberg.org",
+	project: "forgejo/forgejo",
+	number: 42,
+	summary: {
+		state: "open",
+		draft: false,
+		title: "feat(api): expose pull request body excerpt in summary payload",
+		head_sha: "c0de4242",
+		head_ref: "feat/pr-summary-excerpt",
+		base_ref: "forgejo",
+		author: "codeberg-dev",
+		body_excerpt:
+			"Adds a bounded body_excerpt field to Gitea and Forgejo pull request summaries so desktop hover cards match GitHub and GitLab.",
+		ci: { status: "success", total: 6, passed: 6, failed: 0, pending: 0 },
+		updated_at: at(11),
+		comments: 4,
+	},
+});
+
 const ALL_STORY_ROWS: DesktopCodeRequestRow[] = [
 	RICH_OPEN_ROW,
 	MERGED_GITLAB_ROW,
+	GITEA_OPEN_ROW,
 	DRAFT_ROW,
 	CLOSED_ROW,
 	OLDER_BACKEND_ROW,
@@ -193,7 +217,7 @@ const ALL_STORY_ROWS: DesktopCodeRequestRow[] = [
 ];
 
 const INLINE_PROSE_MARKDOWN = [
-	"I opened https://github.com/damianvtran/local-operator-ui/pull/2176 and merged https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57.",
+	"I opened https://github.com/damianvtran/local-operator-ui/pull/2176, merged https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57, and reviewed https://codeberg.org/forgejo/forgejo/pulls/42.",
 	"",
 	"See also [PR #4112](https://github.com/damianvtran/local-operator/pull/4112), (https://github.com/damianvtran/local-operator/pull/3901), and uncached https://github.com/damianvtran/local-operator/pull/9999.",
 	"",
@@ -203,6 +227,7 @@ const INLINE_PROSE_MARKDOWN = [
 	"| --- | --- |",
 	"| https://github.com/damianvtran/local-operator-ui/pull/2176 | Inline pill inside a table cell |",
 	"| https://gitlab.com/minervaai/minerva-skills/-/merge_requests/57 | Merged GitLab MR |",
+	"| https://codeberg.org/forgejo/forgejo/pulls/42 | Open Gitea / Codeberg PR |",
 ].join("\n");
 
 const SurfaceFrame: FC<{
@@ -262,7 +287,7 @@ export const InlineProseWideAndCompact: Story = {
 
 export const InlineProseLightTheme: Story = {
 	...InlineProseWideAndCompact,
-	globals: { theme: "localOperatorLight" },
+	args: { theme: "localOperatorLight" },
 };
 
 export const AllStates: Story = {
@@ -272,7 +297,8 @@ export const AllStates: Story = {
 			url: string;
 			row: DesktopCodeRequestRow | null;
 		}> = [
-			{ label: "Open", url: RICH_OPEN_ROW.url, row: RICH_OPEN_ROW },
+			{ label: "Open (GitHub)", url: RICH_OPEN_ROW.url, row: RICH_OPEN_ROW },
+			{ label: "Open (Gitea)", url: GITEA_OPEN_ROW.url, row: GITEA_OPEN_ROW },
 			{ label: "Draft", url: DRAFT_ROW.url, row: DRAFT_ROW },
 			{ label: "Merged", url: MERGED_GITLAB_ROW.url, row: MERGED_GITLAB_ROW },
 			{ label: "Closed", url: CLOSED_ROW.url, row: CLOSED_ROW },
@@ -339,7 +365,23 @@ export const HoverCardRichMetadata: Story = {
 
 export const HoverCardRichMetadataLight: Story = {
 	...HoverCardRichMetadata,
-	globals: { theme: "localOperatorLight" },
+	args: { theme: "localOperatorLight" },
+};
+
+export const HoverCardGiteaMetadata: Story = {
+	render: () => {
+		const parsed = mustParse(GITEA_OPEN_ROW.url);
+		return (
+			<SurfaceFrame className="flex min-h-[320px] items-end pb-10 pl-8">
+				<CodeRequestPill
+					href={GITEA_OPEN_ROW.url}
+					parsed={parsed}
+					row={GITEA_OPEN_ROW}
+					open={true}
+				/>
+			</SurfaceFrame>
+		);
+	},
 };
 
 export const HoverCardOlderBackendMinimal: Story = {
@@ -365,7 +407,7 @@ export const HoverCardLoadingAndRemedyFallbacks: Story = {
 		const noRowUrl = "https://github.com/damianvtran/local-operator/pull/9999";
 		const noRowParsed = mustParse(noRowUrl);
 		return (
-			<SurfaceFrame className="flex min-h-[240px] items-end justify-between gap-6 px-8 pb-10">
+			<SurfaceFrame className="flex min-h-[460px] flex-col items-start justify-end gap-32 pt-28 pb-10 pl-8">
 				<CodeRequestPill
 					href={PENDING_ROW.url}
 					parsed={pendingParsed}

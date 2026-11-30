@@ -2594,22 +2594,28 @@ export const CONTROLS = [
 	 * INLINE CODE-REQUEST PILLS (`code-request-pill.tsx`): compact `#N` / `!N`
 	 * pills collapsed from canonical PR/MR URLs in markdown prose. Painted in
 	 * transcripts (`canvas`, `messageSurface`), panels (`surface`) and quotes /
-	 * tables (`sunken`). Rest wears `surface` + `borderControl` + `ink`, hover
-	 * steps to `elevated` + `borderControl` + `ink`.
+	 * tables (`sunken`). Rest wears a calm tonal chip (`elevated` + decorative
+	 * `hairline` + `ink`) that steps lighter than every host ground including
+	 * user bubbles; hover shifts gently to `rowHover` + `hairlineStrong` + `ink`.
+	 * `edge: false` follows the same quiet-mark convention as `code review state
+	 * pill (closed)` and `library origin badge`: the ink and semantic icon carry
+	 * the contrast floors, while `forced-colors` adds an explicit outline.
 	 */
 	{
 		name: "code request inline pill",
 		on: ["canvas", "surface", "sunken", "messageSurface"],
-		fill: "surface",
-		border: "borderControl",
+		fill: "elevated",
+		border: "hairline",
 		ink: "ink",
+		edge: false,
 	},
 	{
 		name: "code request inline pill (hover)",
 		on: ["canvas", "surface", "sunken", "messageSurface"],
-		fill: "elevated",
-		border: "borderControl",
+		fill: "rowHover",
+		border: "hairlineStrong",
 		ink: "ink",
+		edge: false,
 	},
 ];
 
@@ -2666,22 +2672,22 @@ export const ADJACENT = [
 export const GRAPHICS = [
 	/*
 	 * INLINE CODE-REQUEST PILL ICONS (`code-request-pill.tsx`): 12px semantic
-	 * glyphs painted inside the inline pill's rest (`surface`) and hover
-	 * (`elevated`) fills. Each owes the 3:1 non-text floor across all palettes.
+	 * glyphs painted inside the inline pill's rest (`elevated`) and hover
+	 * (`rowHover`) fills. Each owes the 3:1 non-text floor across all palettes.
 	 */
 	{
 		name: "code request inline pill icon (open)",
-		on: ["surface", "elevated"],
+		on: ["elevated", "rowHover"],
 		fg: "info",
 	},
 	{
 		name: "code request inline pill icon (merged)",
-		on: ["surface", "elevated"],
+		on: ["elevated", "rowHover"],
 		fg: "success",
 	},
 	{
 		name: "code request inline pill icon (neutral)",
-		on: ["surface", "elevated"],
+		on: ["elevated", "rowHover"],
 		fg: "inkDim",
 	},
 	{

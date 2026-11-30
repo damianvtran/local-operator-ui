@@ -15,7 +15,17 @@
 import type { FC, ReactNode } from "react";
 import { createContext, useContext, useMemo } from "react";
 import type { DesktopCodeRequestRow } from "../../../../shared/desktop-contract";
-import { canonicalCodeRequestKey } from "./code-request-url";
+import {
+	alternatePublicHost,
+	canonicalCodeRequestKey,
+} from "./code-request-url";
+
+/**
+ * Shared empty map singleton so `CodeRequestsContext` never changes identity
+ * when a session has zero code-request rows (drafts, older backends, loading).
+ */
+const EMPTY_CODE_REQUESTS_MAP: ReadonlyMap<string, DesktopCodeRequestRow> =
+	new Map();
 
 const CodeRequestsContext = createContext<ReadonlyMap<
 	string,
@@ -34,12 +44,13 @@ function hostFromUrl(url: string): string | null {
 
 /**
  * Build a lookup map keyed by `row.key` and by canonical
- * `${host}/${project}${sigil}${number}` (plus normalized `github.com/...` when
- * a row was recorded under `www.github.com`).
+ * `${host}/${project}${sigil}${number}` (plus normalized apex/`www.` public
+ * host aliases for GitHub, GitLab, Gitea and Codeberg).
  */
 export function indexCodeRequestRows(
 	rows: ReadonlyArray<DesktopCodeRequestRow>,
 ): ReadonlyMap<string, DesktopCodeRequestRow> {
+	if (rows.length === 0) return EMPTY_CODE_REQUESTS_MAP;
 	const map = new Map<string, DesktopCodeRequestRow>();
 	for (const row of rows) {
 		if (row.key) {
@@ -57,9 +68,10 @@ export function indexCodeRequestRows(
 			if (!map.has(canonical)) {
 				map.set(canonical, row);
 			}
-			if (host === "www.github.com") {
+			const altHost = alternatePublicHost(host);
+			if (altHost) {
 				const normalized = canonicalCodeRequestKey(
-					"github.com",
+					altHost,
 					row.project,
 					row.forge,
 					row.number,
@@ -78,11 +90,16 @@ export const CodeRequestsProvider: FC<{
 	children: ReactNode;
 }> = ({ rows, children }) => {
 	/*
-	 * Memoised on `rows` identity: the transcript re-renders per streaming delta,
-	 * and rebuilding the map on unchanged query data would re-render every pill
-	 * in every settled message row.
+	 * Memoised on `rows` identity (with an explicit empty-length short-circuit
+	 * returning `EMPTY_CODE_REQUESTS_MAP`): the transcript re-renders per
+	 * streaming delta, and rebuilding the map on unchanged or empty query data
+	 * would re-render every pill in every settled message row.
 	 */
-	const value = useMemo(() => indexCodeRequestRows(rows), [rows]);
+	const value = useMemo(
+		() =>
+			rows.length === 0 ? EMPTY_CODE_REQUESTS_MAP : indexCodeRequestRows(rows),
+		[rows],
+	);
 	return (
 		<CodeRequestsContext.Provider value={value}>
 			{children}

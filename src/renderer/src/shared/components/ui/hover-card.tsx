@@ -78,7 +78,7 @@ export const HoverCardContent = forwardRef<
 				collisionPadding={collisionPadding}
 				avoidCollisions={avoidCollisions}
 				className={cn(
-					"z-50 w-80 max-w-[min(22rem,calc(100vw-2rem))] rounded-md bg-elevated p-3",
+					"z-50 w-[23rem] max-w-[min(24rem,calc(100vw-2rem))] rounded-md bg-elevated p-3",
 					// No border and no entrance animation: floating panels separate by
 					// `elevated` ground + `shadow-overlay` (`docs/branding.md` § 2).
 					"text-body-sm text-ink shadow-overlay outline-none",

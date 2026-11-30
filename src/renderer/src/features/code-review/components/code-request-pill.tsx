@@ -17,7 +17,12 @@ import {
 	Github,
 	Gitlab,
 } from "lucide-react";
-import type { FC, ReactNode } from "react";
+import type {
+	FC,
+	FocusEvent as ReactFocusEvent,
+	KeyboardEvent as ReactKeyboardEvent,
+	ReactNode,
+} from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
 import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
@@ -45,7 +50,26 @@ const STANDARD_HOSTS = new Set([
 	"www.github.com",
 	"gitlab.com",
 	"www.gitlab.com",
+	"gitea.com",
+	"www.gitea.com",
+	"codeberg.org",
+	"www.codeberg.org",
 ]);
+
+/**
+ * Module-level coordinator for uncontrolled PR/MR pill hover cards so opening
+ * a card via pointer or keyboard focus immediately closes any sibling open
+ * card, preventing two hover cards from coexisting on screen.
+ */
+type PillOpenedListener = (openedId: number) => void;
+let nextPillId = 1;
+const activePillListeners = new Set<PillOpenedListener>();
+
+function notifyPillOpened(openedId: number): void {
+	for (const listener of activePillListeners) {
+		listener(openedId);
+	}
+}
 
 const CI_TONE_CLASS = {
 	plain: "text-ink-muted",
@@ -166,6 +190,25 @@ function ForgeGlyph({ forge }: { forge: string }) {
 					aria-hidden={true}
 				/>
 			);
+		case "gitea":
+			return (
+				<svg
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth={2}
+					strokeLinecap="round"
+					strokeLinejoin="round"
+					className={cn("size-3.5 shrink-0 text-ink-dim")}
+					aria-hidden={true}
+					data-forge-glyph="gitea"
+				>
+					<path d="M17 7h1a3 3 0 1 1 0 6h-1" />
+					<path d="M4 7h13v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4Z" />
+					<path d="M10.5 7v7" />
+					<path d="M10.5 11.5 13 13.5" />
+				</svg>
+			);
 		default:
 			return (
 				<GitPullRequest
@@ -212,23 +255,51 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 	const [internalOpen, setInternalOpen] = useState(false);
 	const [copied, setCopied] = useState(false);
 	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const mountedRef = useRef(true);
+	const triggerRef = useRef<HTMLAnchorElement | null>(null);
+	const contentRef = useRef<HTMLDivElement | null>(null);
+	const copyButtonRef = useRef<HTMLButtonElement | null>(null);
+	const suppressNextFocusOpenRef = useRef(false);
+	const pillIdRef = useRef<number | null>(null);
+	if (pillIdRef.current === null) {
+		pillIdRef.current = nextPillId++;
+	}
 
 	const isOpen = controlledOpen ?? internalOpen;
 	const handleOpenChange = useCallback(
 		(next: boolean) => {
 			if (controlledOpen === undefined) {
 				setInternalOpen(next);
+				if (next && pillIdRef.current !== null) {
+					notifyPillOpened(pillIdRef.current);
+				}
 			}
 			onOpenChange?.(next);
 		},
 		[controlledOpen, onOpenChange],
 	);
 
+	// Close this uncontrolled hover card whenever another pill opens its own
+	// card so mixed pointer + focus interactions never leave two cards open.
+	useEffect(() => {
+		if (!isOpen || controlledOpen !== undefined) return;
+		const myId = pillIdRef.current;
+		const onOtherOpened: PillOpenedListener = (openedId) => {
+			if (openedId !== myId) {
+				handleOpenChange(false);
+			}
+		};
+		activePillListeners.add(onOtherOpened);
+		return () => {
+			activePillListeners.delete(onOtherOpened);
+		};
+	}, [isOpen, controlledOpen, handleOpenChange]);
+
 	// Close an uncontrolled hover card whenever any ancestor scroller moves so
 	// no floating preview can ever be stranded mid-transcript during scrolling.
 	useEffect(() => {
 		if (!isOpen || controlledOpen !== undefined) return;
-		const dismissOnScroll = () => setInternalOpen(false);
+		const dismissOnScroll = () => handleOpenChange(false);
 		window.addEventListener("scroll", dismissOnScroll, {
 			capture: true,
 			passive: true,
@@ -236,49 +307,141 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		return () => {
 			window.removeEventListener("scroll", dismissOnScroll, { capture: true });
 		};
-	}, [isOpen, controlledOpen]);
+	}, [isOpen, controlledOpen, handleOpenChange]);
 
-	useEffect(
-		() => () => {
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
 			if (copyTimerRef.current !== null) {
 				clearTimeout(copyTimerRef.current);
+				copyTimerRef.current = null;
 			}
-		},
-		[],
-	);
+		};
+	}, []);
 
 	const handleCopy = useCallback(() => {
 		void copyTarget(href).then((ok) => {
-			if (!ok) return;
+			if (!ok || !mountedRef.current) return;
 			setCopied(true);
 			if (copyTimerRef.current !== null) {
 				clearTimeout(copyTimerRef.current);
 			}
 			copyTimerRef.current = setTimeout(() => {
+				if (!mountedRef.current) return;
 				setCopied(false);
 				copyTimerRef.current = null;
 			}, COPY_FEEDBACK_MS);
 		});
 	}, [href]);
 
+	const handleTriggerKeyDown = useCallback(
+		(event: ReactKeyboardEvent<HTMLAnchorElement>) => {
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "c" &&
+				(window.getSelection()?.toString() ?? "") === ""
+			) {
+				event.preventDefault();
+				handleCopy();
+				return;
+			}
+			if (isOpen && event.key === "ArrowDown") {
+				event.preventDefault();
+				copyButtonRef.current?.focus();
+			}
+		},
+		[handleCopy, isOpen],
+	);
+
+	const handleTriggerFocus = useCallback(
+		(event: ReactFocusEvent<HTMLAnchorElement>) => {
+			if (suppressNextFocusOpenRef.current) {
+				suppressNextFocusOpenRef.current = false;
+				event.preventDefault();
+			}
+		},
+		[],
+	);
+
+	// Keep the hover card open when keyboard focus moves intentionally from the
+	// trigger into the card (e.g. ArrowDown -> Copy button), bypassing Radix's
+	// trigger-blur close timer.
+	const handleTriggerBlur = useCallback(
+		(event: ReactFocusEvent<HTMLAnchorElement>) => {
+			const nextTarget = event.relatedTarget as Node | null;
+			if (nextTarget && contentRef.current?.contains(nextTarget)) {
+				event.preventDefault();
+			}
+		},
+		[],
+	);
+
+	const handleContentBlur = useCallback(
+		(event: ReactFocusEvent<HTMLDivElement>) => {
+			if (controlledOpen !== undefined) return;
+			const nextTarget = event.relatedTarget as Node | null;
+			if (
+				nextTarget &&
+				(contentRef.current?.contains(nextTarget) ||
+					triggerRef.current?.contains(nextTarget))
+			) {
+				return;
+			}
+			handleOpenChange(false);
+		},
+		[controlledOpen, handleOpenChange],
+	);
+
+	const handleContentKeyDown = useCallback(
+		(event: ReactKeyboardEvent<HTMLDivElement>) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				suppressNextFocusOpenRef.current = true;
+				handleOpenChange(false);
+				triggerRef.current?.focus();
+			}
+		},
+		[handleOpenChange],
+	);
+
 	const state = codeRequestPillState(row);
 	const summary = row && !row.link_only ? (row.summary ?? null) : null;
 	const pillBadge = row && !row.link_only && summary ? statePill(row) : null;
-	const identity = `${parsed.project}${forgeSigil(parsed)}${parsed.number}`;
+	const numberDisplay = `${forgeSigil(parsed)}${parsed.number}`;
+	const headerProject = STANDARD_HOSTS.has(parsed.host)
+		? parsed.project
+		: `${parsed.host}/${parsed.project}`;
+	const fullIdentity = `${headerProject}${numberDisplay}`;
 	const shortLabel = pillDisplayLabel(parsed);
+
+	const loading = row ? rowIsLoading(row) : false;
+	const notice = row ? rowNotice(row) : null;
 
 	const ariaLabel = summary?.title
 		? pillBadge
 			? t("ui.code_review.pill.aria_with_state", {
-					identity,
+					identity: fullIdentity,
 					title: summary.title,
 					state: pillBadge.label,
 				})
 			: t("ui.code_review.pill.aria_with_title", {
-					identity,
+					identity: fullIdentity,
 					title: summary.title,
 				})
-		: t("ui.code_review.pill.aria_fallback", { identity });
+		: loading
+			? t("ui.code_review.pill.aria_with_title", {
+					identity: fullIdentity,
+					title: t("ui.code_review.row.fetching"),
+				})
+			: notice
+				? t("ui.code_review.pill.aria_with_title", {
+						identity: fullIdentity,
+						title: notice,
+					})
+				: t("ui.code_review.pill.aria_fallback", { identity: fullIdentity });
 
 	const headRef = summary?.head_ref?.trim() ?? "";
 	const baseRef = summary?.base_ref?.trim() ?? "";
@@ -295,8 +458,6 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 	const hasMeta = Boolean(branchText || authorText || ci);
 
 	const excerpt = summary?.body_excerpt?.trim() || null;
-	const loading = row ? rowIsLoading(row) : false;
-	const notice = row ? rowNotice(row) : null;
 	const copyLabel = copied
 		? t("ui.common.actions.copied")
 		: t("ui.chat.canonical.link_actions.copy_link");
@@ -305,159 +466,185 @@ export const CodeRequestPill: FC<CodeRequestPillProps> = ({
 		: t("ui.code_review.pill.open_on_host", { host: parsed.host });
 
 	return (
-		<HoverCard open={isOpen} onOpenChange={handleOpenChange}>
-			<HoverCardTrigger asChild>
-				<a
-					href={href}
-					target="_blank"
-					rel="noopener noreferrer"
-					draggable={false}
-					dir="ltr"
-					data-lo-code-request-pill=""
-					data-code-request-state={state}
-					aria-label={ariaLabel}
-					className={cn(
-						"lo-code-request-pill mx-0 inline-flex items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-control bg-surface px-1.5 py-[2px] text-meta font-medium leading-none tabular-nums text-ink transition-colors duration-fast hover:bg-elevated focus-visible:outline-offset-1!",
-					)}
-				>
-					<PillStateIcon state={state} />
-					<span>{shortLabel}</span>
-				</a>
-			</HoverCardTrigger>
-			<HoverCardContent>
-				<div className={cn("flex items-center gap-1.5")}>
-					<ForgeGlyph forge={parsed.forge} />
+		<>
+			<HoverCard open={isOpen} onOpenChange={handleOpenChange}>
+				<HoverCardTrigger asChild>
 					<a
+						ref={triggerRef}
 						href={href}
 						target="_blank"
 						rel="noopener noreferrer"
+						draggable={false}
+						dir="ltr"
+						data-lo-code-request-pill=""
+						data-code-request-state={state}
+						aria-label={ariaLabel}
+						onKeyDown={handleTriggerKeyDown}
+						onFocus={handleTriggerFocus}
+						onBlur={handleTriggerBlur}
 						className={cn(
-							"min-w-0 flex-1 truncate font-mono text-meta text-ink-muted no-underline hover:text-ink",
+							"lo-code-request-pill mx-0 inline-flex items-baseline gap-1 align-baseline whitespace-nowrap rounded-full border border-hairline bg-elevated px-1.5 py-[2px] text-meta font-medium leading-none tabular-nums text-ink transition-colors duration-fast hover:border-hairline-strong hover:bg-row-hover forced-colors:outline forced-colors:outline-1 focus-visible:outline-offset-1!",
 						)}
-						title={identity}
 					>
-						{identity}
+						<PillStateIcon state={state} />
+						<span>{shortLabel}</span>
 					</a>
-					<button
-						type="button"
-						onClick={handleCopy}
-						aria-label={copyLabel}
-						title={copyLabel}
-						className={cn(
-							"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
-						)}
-					>
-						{copied ? (
-							<Check
-								className={cn("size-3.5 text-success")}
-								aria-hidden={true}
-							/>
-						) : (
-							<Copy className={cn("size-3.5")} aria-hidden={true} />
-						)}
-					</button>
-					{pillBadge && (
-						<Badge
-							variant={pillBadge.variant}
-							shape="rounded"
-							className={cn("shrink-0")}
-						>
-							{pillBadge.label}
-						</Badge>
-					)}
-				</div>
-
-				{summary?.title && (
-					<p
-						className={cn(
-							"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
-						)}
-					>
-						{summary.title}
-					</p>
-				)}
-
-				{hasMeta && (
-					<dl
-						className={cn(
-							"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
-						)}
-					>
-						{branchText && (
-							<>
-								<dt className={cn("text-ink-dim")}>
-									{t("ui.code_review.pill.branch")}
-								</dt>
-								<dd
-									className={cn(
-										"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
-									)}
-									title={branchText}
-								>
-									{branchText}
-								</dd>
-							</>
-						)}
-						{authorText && (
-							<>
-								<dt className={cn("text-ink-dim")}>
-									{t("ui.code_review.pill.author")}
-								</dt>
-								<dd
-									className={cn("min-w-0 truncate text-ink-muted")}
-									title={authorText}
-								>
-									{authorText}
-								</dd>
-							</>
-						)}
-						{ci && (
-							<>
-								<dt className={cn("text-ink-dim")}>
-									{t("ui.code_review.pill.checks")}
-								</dt>
-								<dd
-									className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
-									title={ci.text}
-								>
-									{ci.text}
-								</dd>
-							</>
-						)}
-					</dl>
-				)}
-
-				{excerpt && (
-					<>
-						<div className={cn("my-2 h-px divider-inset")} aria-hidden="true" />
-						<p className={cn("line-clamp-3 text-meta text-ink-muted")}>
-							{excerpt}
-						</p>
-					</>
-				)}
-
-				{!summary &&
-					(loading ? (
-						<p className={cn("mt-1.5 text-meta text-ink-dim")}>
-							{t("ui.code_review.code_review_row.fetching_current_state")}
-						</p>
-					) : notice ? (
-						<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
-					) : (
-						<p
+				</HoverCardTrigger>
+				<HoverCardContent
+					ref={contentRef}
+					onBlur={handleContentBlur}
+					onKeyDown={handleContentKeyDown}
+				>
+					<div className={cn("flex items-center gap-1.5")}>
+						<ForgeGlyph forge={parsed.forge} />
+						<a
+							href={href}
+							target="_blank"
+							rel="noopener noreferrer"
+							dir="ltr"
 							className={cn(
-								"mt-1.5 flex items-center gap-1.5 text-meta text-ink-dim",
+								"flex min-w-0 flex-1 items-baseline font-mono text-meta text-ink-muted no-underline hover:text-ink",
+							)}
+							title={fullIdentity}
+						>
+							<span className={cn("min-w-0 truncate")}>{headerProject}</span>
+							<span className={cn("shrink-0 tabular-nums")}>
+								{numberDisplay}
+							</span>
+						</a>
+						<button
+							ref={copyButtonRef}
+							type="button"
+							onClick={handleCopy}
+							aria-label={copyLabel}
+							title={copyLabel}
+							className={cn(
+								"inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-ink-dim transition-colors duration-fast hover:bg-surface hover:text-ink focus-visible:outline-offset-1!",
 							)}
 						>
-							<ExternalLink
-								className={cn("size-3 shrink-0")}
-								aria-hidden={true}
-							/>
-							<span className={cn("truncate")}>{fallbackOpenLabel}</span>
+							{copied ? (
+								<Check
+									className={cn("size-3.5 text-success")}
+									aria-hidden={true}
+								/>
+							) : (
+								<Copy className={cn("size-3.5")} aria-hidden={true} />
+							)}
+						</button>
+						{pillBadge && (
+							<Badge
+								variant={pillBadge.variant}
+								shape="rounded"
+								className={cn("shrink-0")}
+							>
+								{pillBadge.label}
+							</Badge>
+						)}
+					</div>
+
+					{summary?.title && (
+						<p
+							className={cn(
+								"mt-1.5 line-clamp-2 text-body-sm font-semibold text-ink",
+							)}
+						>
+							{summary.title}
 						</p>
-					))}
-			</HoverCardContent>
-		</HoverCard>
+					)}
+
+					{hasMeta && (
+						<dl
+							className={cn(
+								"mt-2 grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-meta",
+							)}
+						>
+							{branchText && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.branch")}
+									</dt>
+									<dd
+										dir="ltr"
+										className={cn(
+											"min-w-0 truncate font-mono text-mono-sm text-ink-muted",
+										)}
+										title={branchText}
+									>
+										{branchText}
+									</dd>
+								</>
+							)}
+							{authorText && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.author")}
+									</dt>
+									<dd
+										dir="ltr"
+										className={cn("min-w-0 truncate text-ink-muted")}
+										title={authorText}
+									>
+										{authorText}
+									</dd>
+								</>
+							)}
+							{ci && (
+								<>
+									<dt className={cn("text-ink-dim")}>
+										{t("ui.code_review.pill.checks")}
+									</dt>
+									<dd
+										className={cn("min-w-0 truncate", CI_TONE_CLASS[ci.tone])}
+										title={ci.text}
+									>
+										{ci.text}
+									</dd>
+								</>
+							)}
+						</dl>
+					)}
+
+					{excerpt && (
+						<>
+							<div
+								className={cn("my-2 h-px divider-inset")}
+								aria-hidden="true"
+							/>
+							<p className={cn("line-clamp-3 text-meta text-ink-muted")}>
+								{excerpt}
+							</p>
+						</>
+					)}
+
+					{!summary &&
+						(loading ? (
+							<p className={cn("mt-1.5 text-meta text-ink-dim")}>
+								{t("ui.code_review.code_review_row.fetching_current_state")}
+							</p>
+						) : notice ? (
+							<p className={cn("mt-1.5 text-meta text-ink-muted")}>{notice}</p>
+						) : (
+							<a
+								href={href}
+								target="_blank"
+								rel="noopener noreferrer"
+								className={cn(
+									"mt-2 inline-flex max-w-full items-center gap-1 text-meta text-ink-muted no-underline transition-colors duration-fast hover:text-ink focus-visible:outline-offset-2!",
+								)}
+							>
+								<ExternalLink
+									className={cn("size-3 shrink-0")}
+									aria-hidden={true}
+								/>
+								<span className={cn("truncate")}>{fallbackOpenLabel}</span>
+							</a>
+						))}
+				</HoverCardContent>
+			</HoverCard>
+			<span className={cn("sr-only")} aria-live="polite">
+				{copied ? t("ui.common.actions.copied") : ""}
+			</span>
+		</>
 	);
 };
 CodeRequestPill.displayName = "CodeRequestPill";
