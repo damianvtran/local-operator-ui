@@ -148,7 +148,30 @@ window.CSS ??= { escape: (value) => value };
 // and a confirmation test silently exercises a server-render-only component.
 const PAGE = await import(pageBundlePath.href);
 await unlink(pageBundlePath);
+// Held `notifications.get` promises let tests assert pending/loading states without
+// leaving `withDeadline` timers (25 s) ref'd after the test finishes; unmount and
+// `after()` release every held promise so the event loop drains immediately.
+const heldDetailResolvers = [];
+const activeClients = new Set();
+function holdDetailRequest() {
+	return new Promise((resolve) => {
+		heldDetailResolvers.push(resolve);
+	});
+}
+function releaseHeldDetailRequests() {
+	while (heldDetailResolvers.length > 0) {
+		heldDetailResolvers.pop()(detailOf(row(12), ""));
+	}
+}
 after(() => {
+	releaseHeldDetailRequests();
+	for (const client of activeClients) {
+		for (const mutation of client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
+		client.clear();
+	}
+	activeClients.clear();
 	for (const [key, descriptor] of originals)
 		if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 		else delete globalThis[key];
@@ -254,6 +277,7 @@ async function mount(options = {}) {
 				mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
 			},
 		});
+	activeClients.add(client);
 	const root = createRoot(container);
 	await act(async () => {
 		root.render(
@@ -308,6 +332,7 @@ async function mount(options = {}) {
 		).length;
 	const unmount = async () => {
 		await act(async () => root.unmount());
+		releaseHeldDetailRequests();
 		container.remove();
 		console.error = originalError;
 	};
@@ -442,7 +467,7 @@ test("R1-3: opening a row marks it read from the clicked row, before its detail 
 	const page = await mount({
 		path: "/notifications/n_row0012",
 		/* The detail read never answers: the read must not wait for it. */
-		detail: () => new Promise(() => {}),
+		detail: () => holdDetailRequest(),
 	});
 	try {
 		assert.ok(
@@ -513,7 +538,7 @@ test("R1-2 / D2: a newer row revision refetches the detail once, skeleton meanwh
 		path: "/notifications/n_row0012",
 		detail: async () => {
 			if (mode === "fail") throw new TypeError("fetch failed");
-			if (mode === "hold") return new Promise(() => {});
+			if (mode === "hold") return holdDetailRequest();
 			return detailOf(row(12), "the first body");
 		},
 	});

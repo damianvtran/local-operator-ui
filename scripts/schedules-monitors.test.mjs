@@ -634,7 +634,10 @@ test("a run-pane cancel invalidates the page's monitor listing, on success and o
 			},
 		};
 		const client = new QueryClient({
-			defaultOptions: { mutations: { retry: false } },
+			defaultOptions: {
+				queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+				mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			},
 		});
 		/* The page's listing, as an open Schedules page would hold it. */
 		client.setQueryData(PAGE.MONITORS_LIST_KEY, { entries: [] });
@@ -652,26 +655,33 @@ test("a run-pane cancel invalidates the page's monitor listing, on success and o
 		const container = window.document.createElement("div");
 		window.document.body.append(container);
 		const root = createRoot(container);
-		await act(async () => {
-			root.render(h(QueryClientProvider, { client }, h(Probe)));
-		});
-		let outcome;
-		await act(async () => {
-			outcome = await controls.cancel("m1");
-		});
-		assert.equal(outcome.ok, answer === cancelled);
-		assert.ok(
-			invalidated.some(
-				(key) => JSON.stringify(key) === JSON.stringify(PAGE.MONITORS_LIST_KEY),
-			),
-			`the shared listing key was invalidated (ok=${outcome.ok})`,
-		);
-		assert.equal(
-			client.getQueryState(PAGE.MONITORS_LIST_KEY).isInvalidated,
-			true,
-		);
-		await act(async () => root.unmount());
-		client.clear();
-		container.remove();
+		try {
+			await act(async () => {
+				root.render(h(QueryClientProvider, { client }, h(Probe)));
+			});
+			let outcome;
+			await act(async () => {
+				outcome = await controls.cancel("m1");
+			});
+			assert.equal(outcome.ok, answer === cancelled);
+			assert.ok(
+				invalidated.some(
+					(key) =>
+						JSON.stringify(key) === JSON.stringify(PAGE.MONITORS_LIST_KEY),
+				),
+				`the shared listing key was invalidated (ok=${outcome.ok})`,
+			);
+			assert.equal(
+				client.getQueryState(PAGE.MONITORS_LIST_KEY).isInvalidated,
+				true,
+			);
+		} finally {
+			await act(async () => root.unmount());
+			for (const mutation of client.getMutationCache().getAll()) {
+				mutation.destroy?.();
+			}
+			client.clear();
+			container.remove();
+		}
 	}
 });
