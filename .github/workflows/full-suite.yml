@@ -131,9 +131,16 @@ jobs:
             fi
             # Escalate BEFORE invoking PR-head `affected-tests.mjs` whenever the
             # diff edits workflows or the merge-gate selector/verdict scripts,
-            # so a PR cannot disarm its own scope escalation.
-            if git diff --name-only --no-renames "$base_ref" HEAD \
-              | grep -Eq '^(\.github/workflows/|scripts/affected-tests\.mjs$|scripts/merge-gate-verdict\.mjs$)'; then
+            # so a PR cannot disarm its own scope escalation. Capture the diff
+            # first (no `git diff | grep -q` pipe under `pipefail`, which can
+            # turn a match into exit 141 SIGPIPE on large diffs).
+            local changed_files=""
+            if ! changed_files="$(git diff --name-only --no-renames "$base_ref" HEAD 2>/dev/null)"; then
+              echo "::warning title=Affected selection unavailable::could not diff against ${base_ref}; falling back to mode=full."
+              echo "mode=full" >> "$GITHUB_OUTPUT"
+              return 0
+            fi
+            if grep -E '^(\.github/workflows/|scripts/affected-tests\.mjs$|scripts/merge-gate-verdict\.mjs$)' <<< "$changed_files" >/dev/null; then
               echo "mode=full" >> "$GITHUB_OUTPUT"
               echo "Workflow or merge-gate selector changed -> mode=full"
               return 0
@@ -190,8 +197,8 @@ jobs:
                 --github-output "$scope_out" --summary "$GITHUB_STEP_SUMMARY"
             fi
             cat "$scope_out" >> "$GITHUB_OUTPUT"
-            unit_flag="$(grep '^unit=' "$scope_out" | tail -1 | cut -d= -f2)"
-            bump_flag="$(grep '^release_bump=' "$scope_out" | tail -1 | cut -d= -f2)"
+            unit_flag="$(grep '^unit=' "$scope_out" | tail -1 | cut -d= -f2 || true)"
+            bump_flag="$(grep '^release_bump=' "$scope_out" | tail -1 | cut -d= -f2 || true)"
             if [ "$unit_flag" = "false" ]; then
               echo "mode=skip" >> "$GITHUB_OUTPUT"
               echo "PR classified as release_bump=${bump_flag:-false}, unit=false -> mode=skip"
@@ -734,7 +741,7 @@ jobs:
           # were just compiled plain-JS above.
           npm pack --ignore-scripts
           TARBALL=$(ls local-operator-ui-*.tgz)
-          if tar tzf "$TARBALL" | grep -q '\.jsc$'; then
+          if tar tzf "$TARBALL" | grep '\.jsc$' >/dev/null; then
             echo 'Tarball contains .jsc bytecode, which only loads under the exact Electron that built it.'
             tar tzf "$TARBALL" | grep '\.jsc$'
             exit 1

@@ -593,6 +593,34 @@ test("workflow and merge-gate selector paths are classified BROAD, and full-suit
 	);
 	assert.match(fullSuite, /select_mode_for_base "\$merge_base"/);
 	assert.doesNotMatch(fullSuite, /git fetch --no-tags --depth=1 origin main/);
+	// Base `ci-scope.mjs` before PR #2181 omits `release_bump=` from
+	// `--github-output`; under GitHub Actions' `bash -eo pipefail`, unguarded
+	// `grep` exits 1 and aborts Change Scope before `select_mode_for_base`.
+	// Also forbid `git diff ... | grep -q` / `tar ... | grep -q` pipes under
+	// `pipefail`, where `grep -q` early-exit SIGPIPE (141) turns a match false.
+	const fullSuiteCode = fullSuite.replace(/^\s*#.*$/gm, "");
+	assert.doesNotMatch(fullSuiteCode, /\|\s*grep\s+-[A-Za-z]*q/);
+	const unitLine = fullSuite.match(/^\s*unit_flag=.*$/m)?.[0];
+	const bumpLine = fullSuite.match(/^\s*bump_flag=.*$/m)?.[0];
+	assert.ok(unitLine && bumpLine, "unit_flag and bump_flag lines must exist");
+	const scopeFile = join(scratch, "scope-no-release-bump.txt");
+	writeFileSync(scopeFile, "lint=true\ntypes=true\nunit=true\npack=false\n");
+	const parsed = spawnSync(
+		"bash",
+		[
+			"--noprofile",
+			"--norc",
+			"-euo",
+			"pipefail",
+			"-c",
+			`scope_out=$1\n${unitLine}\n${bumpLine}\nprintf 'unit=%s bump=%s\\n' "$unit_flag" "\${bump_flag:-false}"`,
+			"--",
+			scopeFile,
+		],
+		{ encoding: "utf8" },
+	);
+	assert.equal(parsed.status, 0, parsed.stderr);
+	assert.equal(parsed.stdout.trim(), "unit=true bump=false");
 });
 
 test("the CLI lists a real selection without running it", () => {
