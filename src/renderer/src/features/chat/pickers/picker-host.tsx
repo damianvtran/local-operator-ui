@@ -1008,9 +1008,16 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const modelBodyRef = useRef<HTMLDivElement>(null);
 	const modelReceiptRef = useRef<HTMLDivElement>(null);
 	const [modelSearchHeight, setModelSearchHeight] = useState<number>();
+	// Latest healthy pre-receipt height of the model body envelope while showing
+	// a list, so docking an in-flow refusal receipt below `[role="listbox"]`
+	// preserves the outer shell height (0px jump) without overlaying any rows.
+	const modelRestHeightRef = useRef<number | undefined>(undefined);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: catalogue status and notice invalidate the measured envelope, regardless of their new values.
 	useLayoutEffect(() => {
-		if (isModel) setModelSearchHeight(undefined);
+		if (isModel) {
+			setModelSearchHeight(undefined);
+			modelRestHeightRef.current = undefined;
+		}
 	}, [isModel, loading, loadError, notice]);
 	const parkedEffortFocus = useRef(false);
 	const effortListFocused = useRef(false);
@@ -1163,7 +1170,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 		[bodyBoxRef],
 	);
 
-	/* The footer's Close button: the fallback focus target when no body is mounted. */
+	/* The Close button (header icon in quick pickers, footer action in dialogs): the fallback focus target when no body is mounted. */
 	const closeButtonRef = useRef<HTMLButtonElement>(null);
 
 	const hasList = options !== undefined;
@@ -1253,6 +1260,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 		dismissedOutsideRef.current = false;
 		setQuery("");
 		setModelSearchHeight(undefined);
+		modelRestHeightRef.current = undefined;
 		setSuppressOpenFocusRing(true);
 		setActive(0);
 		// The placement the fresh open owns, not the user's: the highlight goes back
@@ -1513,6 +1521,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 			parkedEffortFocus.current = false;
 			if (document.activeElement === closeButtonRef.current)
 				listRef.current?.focus({ preventScroll: true });
+			else setSuppressOpenFocusRing(false);
 		} else if (bodyKind !== "list" && effortListFocused.current) {
 			// The focused list was removed by a loading/error/empty transition.
 			effortListFocused.current = false;
@@ -1520,6 +1529,25 @@ export const PickerHost: FC<PickerHostProps> = ({
 			closeButtonRef.current?.focus({ preventScroll: true });
 		}
 	}, [isEffort, open, bodyKind]);
+
+	// Track the healthy pre-receipt height of the Model list body so rendering an
+	// in-flow refusal receipt below `[role="listbox"]` holds the exact popover
+	// height (0px jump) without overlaying or clipping the bottom rows.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: option list and notice changes can resize the resting list body even on hosts without ResizeObserver.
+	useLayoutEffect(() => {
+		if (!open || !isModel || result || bodyKind !== "list") return;
+		const node = modelBodyRef.current;
+		if (!node) return;
+		const measure = () => {
+			const height = node.getBoundingClientRect().height;
+			if (height > 0) modelRestHeightRef.current = height;
+		};
+		measure();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(measure);
+		observer.observe(node);
+		return () => observer.disconnect();
+	}, [open, isModel, result, bodyKind, ordered, notice]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: receipt text is the reset trigger; the user can scroll the same receipt without it resetting on unrelated renders.
 	useLayoutEffect(() => {
@@ -1670,7 +1698,9 @@ export const PickerHost: FC<PickerHostProps> = ({
 			    answered with (design D4). */}
 			{notice && (
 				<Tooltip content={noticeDetail}>
-					<p className="px-2 pb-2 text-body-sm text-warning">{notice}</p>
+					<p className="shrink-0 px-2 pb-2 text-body-sm text-warning">
+						{notice}
+					</p>
 				</Tooltip>
 			)}
 			{bodyKind === "loading" ? (
@@ -1735,8 +1765,10 @@ export const PickerHost: FC<PickerHostProps> = ({
 						"overflow-y-auto",
 						isQuick
 							? cn(
-									"min-h-8 overscroll-contain [overflow-anchor:none]",
-									isEffort ? "max-h-48 rounded-sm" : "max-h-64",
+									"overscroll-contain [overflow-anchor:none]",
+									isEffort
+										? "min-h-8 max-h-48 rounded-sm"
+										: "min-h-0 max-h-64 flex-1",
 								)
 							: "max-h-[min(50vh,420px)]",
 					)}
@@ -1842,6 +1874,20 @@ export const PickerHost: FC<PickerHostProps> = ({
 			/>
 		</div>
 	);
+	// Hold the Model well envelope height while filtering OR while displaying an
+	// in-flow receipt on a multi-row list (at least ~2 rows tall so the shrunken
+	// listbox always keeps >= 1 full option visible beside the receipt).
+	const modelReceiptHeight =
+		isModel &&
+		result &&
+		bodyKind === "list" &&
+		modelRestHeightRef.current !== undefined &&
+		modelRestHeightRef.current >= 104
+			? modelRestHeightRef.current
+			: undefined;
+	const modelLockedHeight = isModel
+		? ((query ? modelSearchHeight : undefined) ?? modelReceiptHeight)
+		: undefined;
 	return (
 		<Root open={open} onOpenChange={onOpenChange} modal={!isQuick}>
 			{anchor && <PopoverAnchor virtualRef={anchorRef} />}
@@ -1901,6 +1947,17 @@ export const PickerHost: FC<PickerHostProps> = ({
 								type="button"
 								className="-me-1 shrink-0"
 								aria-label={pickerPrimaryLabel({ busy, result })}
+								onBlur={
+									isEffort
+										? () => {
+												// Tabbing away while focus is parked during cold load
+												// retires open-focus suppression so returning to the
+												// Effort list later shows the crisp accent ring.
+												if (parkedEffortFocus.current)
+													setSuppressOpenFocusRing(false);
+											}
+										: undefined
+								}
 								onClick={onClose}
 							>
 								<X aria-hidden="true" />
@@ -1947,30 +2004,27 @@ export const PickerHost: FC<PickerHostProps> = ({
 							<div
 								ref={isModel ? modelBodyRef : undefined}
 								style={
-									isModel && query ? { height: modelSearchHeight } : undefined
+									modelLockedHeight !== undefined
+										? { height: modelLockedHeight }
+										: undefined
 								}
 								className="flex min-h-0 flex-col"
 							>
 								{listBodyContent}
+								{/* Render the Model receipt in-flow below `[role="listbox"]`
+								 * inside the height-locked envelope so refusals never shift the
+								 * outer popover or toolbar controls AND never overlay or clip
+								 * the bottom listbox rows. */}
+								{isModel && resultOutput && (
+									<div
+										ref={modelReceiptRef}
+										data-picker-receipt=""
+										className="mt-1 max-h-[min(5rem,45%)] shrink-0 overflow-y-auto overscroll-contain"
+									>
+										{resultOutput}
+									</div>
+								)}
 							</div>
-							{/* Dock the Model receipt over the bottom edge of a populated well
-							 * so refusals never shift the list, checkboxes or action buttons,
-							 * without reserving empty footer lines at rest. On short/non-list
-							 * states it renders in-flow so it never hides the sole row or error. */}
-							{isModel && resultOutput && (
-								<div
-									ref={modelReceiptRef}
-									data-picker-receipt=""
-									className={cn(
-										"max-h-20 overflow-y-auto overscroll-contain",
-										bodyKind === "list" && ordered.length >= 3
-											? "absolute inset-x-1 bottom-1 z-10"
-											: "mt-1 shrink-0",
-									)}
-								>
-									{resultOutput}
-								</div>
-							)}
 						</div>
 					</div>
 				) : (
@@ -2097,7 +2151,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				)}
 
 				{toolbar && isQuick && (
-					<div className="shrink-0 px-2.5 pt-2">{toolbar}</div>
+					<div className="shrink-0 px-3 pt-2">{toolbar}</div>
 				)}
 
 				{form && (
@@ -2105,11 +2159,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 						onSubmit={handleFormSubmit}
 						className={cn(
 							"flex flex-col gap-3 px-5",
-							isQuick
-								? "shrink-0 gap-2 px-2.5 pt-2"
-								: hasList
-									? "pt-3"
-									: "pt-4",
+							isQuick ? "shrink-0 gap-2 px-3 pt-2" : hasList ? "pt-3" : "pt-4",
 						)}
 					>
 						{form}
@@ -2125,7 +2175,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				)}
 
 				{resultOutput && !isModel && (
-					<div className={isQuick ? "shrink-0 px-2.5 pt-2" : "px-5 pt-3"}>
+					<div className={isQuick ? "shrink-0 px-3 pt-2" : "px-5 pt-3"}>
 						{resultOutput}
 					</div>
 				)}

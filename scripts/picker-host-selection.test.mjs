@@ -1257,6 +1257,122 @@ test("a busy host drops picks unless picksWhileBusy says the pick is a durable i
 	view.unmount();
 });
 
+test("model receipt renders in-flow below listbox inside the height-locked envelope (never absolute)", () => {
+	const base = {
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		quick: { kind: "model" },
+		options: interleaved(),
+	};
+	const view = mount(base);
+	try {
+		const list = document.querySelector('[role="listbox"]');
+		assert.ok(list, "model listbox mounted");
+		const envelope = list.parentElement;
+		assert.ok(envelope, "model body envelope mounted");
+		assert.equal(envelope.style.height, "");
+		// Provide a healthy multi-row resting measurement and trigger a re-measure
+		// before a refusal arrives (jsdom has no real layout box).
+		envelope.getBoundingClientRect = () => ({ height: 220 });
+		view.render({ ...base, options: [...interleaved()] });
+		// Now show a refusal receipt: it must sit in-flow inside `envelope` right
+		// after `[role="listbox"]` (no `absolute` overlay), holding `220px`.
+		view.render({
+			...base,
+			result: { tone: "danger", text: "The default was not saved." },
+		});
+		const receipt = document.querySelector("[data-picker-receipt]");
+		assert.ok(receipt, "receipt mounted");
+		assert.equal(
+			receipt.parentElement,
+			envelope,
+			"receipt must render inside modelBodyRef as a flex sibling below listbox",
+		);
+		assert.equal(
+			receipt.previousElementSibling,
+			list,
+			"receipt must sit directly below [role='listbox'] in flow",
+		);
+		assert.doesNotMatch(
+			receipt.className,
+			/\babsolute\b/,
+			"receipt must never use absolute positioning that overlays listbox rows",
+		);
+		assert.equal(
+			envelope.style.height,
+			"220px",
+			"envelope pins its pre-receipt height so the popover never jumps",
+		);
+		// Clearing the receipt releases the height lock when query is empty.
+		view.render({ ...base, result: null });
+		assert.equal(envelope.style.height, "");
+	} finally {
+		view.unmount();
+	}
+});
+
+test("effort cold-load retires open-focus suppression when user moves focus off Close before rows arrive", () => {
+	const options = [
+		{ value: "low", label: "Low" },
+		{ value: "medium", label: "Medium", current: true },
+		{ value: "high", label: "High" },
+	];
+	const base = {
+		open: true,
+		onClose: () => {},
+		title: "Reasoning effort",
+		quick: { kind: "effort" },
+		options,
+	};
+	// Case 1: user moves focus away from parked Close before options arrive.
+	const moved = mount({ ...base, loading: true, options: [] });
+	try {
+		const close = document.querySelector("[data-picker-close]");
+		assert.equal(document.activeElement, close);
+		const other = document.createElement("button");
+		other.type = "button";
+		document.body.append(other);
+		act(() => {
+			other.focus();
+		});
+		assert.equal(document.activeElement, other);
+		moved.render({ ...base, loading: false });
+		const list = document.querySelector('[role="listbox"]');
+		assert.ok(list, "effort listbox mounted after cold load");
+		assert.equal(
+			document.activeElement,
+			other,
+			"arrival must not steal focus back from the control the user moved to",
+		);
+		assert.equal(
+			list.getAttribute("data-picker-open-focus"),
+			null,
+			"open-focus suppression must retire so Tabbing onto the list shows its focus ring",
+		);
+	} finally {
+		moved.unmount();
+	}
+	// Case 2: normal cold-load arrival while focus stays parked on Close keeps suppression until blur.
+	const stayed = mount({ ...base, loading: true, options: [] });
+	try {
+		const close = document.querySelector("[data-picker-close]");
+		assert.equal(document.activeElement, close);
+		stayed.render({ ...base, loading: false });
+		const list = document.querySelector('[role="listbox"]');
+		assert.equal(document.activeElement, list);
+		assert.equal(
+			list.getAttribute("data-picker-open-focus"),
+			"true",
+			"normal cold-load arrival keeps open-focus suppression active",
+		);
+		key(list, "Tab");
+		assert.equal(list.getAttribute("data-picker-open-focus"), null);
+	} finally {
+		stayed.unmount();
+	}
+});
+
 test("the bundled component was built from this tree", () => {
 	const tracked = execFileSync("git", ["status", "--short", "--", "scripts/"], {
 		encoding: "utf8",

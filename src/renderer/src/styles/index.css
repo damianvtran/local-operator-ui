@@ -3550,6 +3550,50 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 	}
 }
 
+/* Quick picker toolbar action pills (`Set current model as default`, `Refresh
+ * from providers`). Override `Button variant="tonal"`'s `bg-sunken` /
+ * `hover:bg-surface` ramp because solid anchored shells paint `--lo-surface`
+ * (where `hover:bg-surface` collapses to 1.00:1) and Window glass shells need
+ * translucent ink-tinted fills rather than opaque slabs. */
+html:not([data-glass])
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action] {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 7%);
+}
+
+html:not([data-glass])
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action]:enabled:active {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 17%);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action] {
+	background-color: light-dark(
+		color-mix(in srgb, white 45%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 32%, transparent)
+	);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action]:enabled:active {
+	background-color: light-dark(
+		color-mix(in srgb, var(--lo-sunken) 38%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 55%, transparent)
+	);
+}
+
+[data-quick-picker][data-picker-placement="fallback"] [data-picker-action] {
+	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 7%);
+}
+
+[data-quick-picker][data-picker-placement="fallback"]
+	[data-picker-action]:enabled:active {
+	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 17%);
+}
+
 @media (hover: hover) {
 	[data-quick-picker][data-picker-placement="anchored"]
 		[role="option"][data-hovered="true"]:not(
@@ -3560,6 +3604,23 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 	[data-quick-picker][data-picker-placement="anchored"]
 		[data-picker-hover]:enabled:hover:not(:active) {
 		background-color: var(--picker-pointer);
+	}
+
+	html:not([data-glass])
+		[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 13%);
+	}
+
+	html[data-glass]
+		[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-ink) 8%, transparent);
+	}
+
+	[data-quick-picker][data-picker-placement="fallback"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 13%);
 	}
 }
 
@@ -3572,6 +3633,10 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 	[data-quick-picker] [data-picker-well] {
 		background-image: none;
 		box-shadow: none;
+	}
+
+	[data-quick-picker] [data-picker-action] {
+		border: 1px solid ButtonBorder;
 	}
 
 	/* System colors flatten the row fills. Indicate the keyboard target

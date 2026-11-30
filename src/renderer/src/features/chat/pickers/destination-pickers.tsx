@@ -2369,6 +2369,7 @@ export const ModelPicker: FC<PickerContext> = ({
 					<div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
 						{!draft && (
 							<Button
+								data-picker-action=""
 								variant="tonal"
 								size="sm"
 								type="button"
@@ -2388,6 +2389,7 @@ export const ModelPicker: FC<PickerContext> = ({
 							</Button>
 						)}
 						<Button
+							data-picker-action=""
 							variant="tonal"
 							size="sm"
 							type="button"

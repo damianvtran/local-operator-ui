@@ -13,13 +13,7 @@ import {
 	useIsFetching,
 	useQueryClient,
 } from "@tanstack/react-query";
-import {
-	type FC,
-	type ReactNode,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
+import { type FC, useRef, useState } from "react";
 import type { CanonicalFrontendState } from "../../../../../shared/desktop-session-contract";
 import { useSlashDispatch } from "../components/slash-dispatch";
 import { pickerStoryFixture } from "./model-picker.stories";
@@ -41,7 +35,10 @@ const meta = {
 	parameters: { layout: "fullscreen" },
 } satisfies Meta;
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<{
+	theme?: string;
+	glass?: "off" | "on";
+}>;
 
 const TEST_LEVELS = ["low", "medium", "xhigh", "high"];
 const EXACT_MODEL = "Claude Opus 5";
@@ -553,9 +550,12 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		);
 	};
 	compactCheckboxes();
+	const well = dialog.querySelector<HTMLElement>("[data-picker-well]");
+	if (!well) throw new Error("Missing [data-picker-well]");
 	const targets = [
+		dialog,
+		well,
 		input,
-		list,
 		row,
 		check,
 		label,
@@ -564,6 +564,7 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		setDefault,
 		refresh,
 	];
+	const listBefore = box(list);
 	const boxes = () =>
 		targets.map((element) => [
 			box(element).x,
@@ -572,12 +573,18 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 			box(element).height,
 		]);
 	const before = boxes();
-	const expectUnmoved = () => {
+	const expectUnmoved = (listHeightUnchanged = true) => {
 		const after = boxes();
 		for (const [i, target] of before.entries()) {
 			for (const [axis, value] of target.entries())
 				expect(after[i][axis]).toBeCloseTo(value, 0);
 		}
+		const listAfter = box(list);
+		expect(listAfter.x).toBeCloseTo(listBefore.x, 0);
+		expect(listAfter.y).toBeCloseTo(listBefore.y, 0);
+		expect(listAfter.width).toBeCloseTo(listBefore.width, 0);
+		if (listHeightUnchanged)
+			expect(listAfter.height).toBeCloseTo(listBefore.height, 0);
 		compactCheckboxes();
 	};
 	expect(check).not.toBeChecked();
@@ -605,18 +612,39 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		const receipt = within(label).getByTitle(saved);
 		expect(receipt).toHaveTextContent(saved);
 		expect(receipt).toBeVisible();
+		expectUnmoved(true);
 	} else {
 		await within(dialog).findByText(DEFAULT_REFUSED);
 		expect(check).not.toBeChecked();
+		// Outer popover, well, search input, first row, checkboxes and actions stay
+		// fixed while `[role="listbox"]` shrinks cleanly above the in-flow receipt.
+		expectUnmoved(false);
+		const receiptBox = dialog.querySelector<HTMLElement>(
+			"[data-picker-receipt]",
+		);
+		expect(receiptBox).not.toBeNull();
+		if (receiptBox) {
+			const receiptRect = box(receiptBox);
+			expect(box(list).bottom).toBeLessThanOrEqual(receiptRect.top + 1);
+			list.scrollTop = list.scrollHeight;
+			const options = within(list).getAllByRole("option");
+			const lastRow = options[options.length - 1];
+			const lastRect = box(lastRow);
+			expect(lastRect.bottom).toBeLessThanOrEqual(receiptRect.top + 1);
+			const hit = document.elementFromPoint(
+				lastRect.x + lastRect.width / 2,
+				lastRect.y + lastRect.height / 2,
+			);
+			expect(lastRow.contains(hit)).toBe(true);
+		}
 	}
-	expectUnmoved();
 	if (untick) {
 		await userEvent.click(check);
 		expect(check).not.toBeChecked();
 		expect(check).toHaveAccessibleName(
 			"Also make this the default for new sessions",
 		);
-		expectUnmoved();
+		expectUnmoved(accept);
 	}
 	for (const target of [check, scope, setDefault, refresh]) {
 		const rect = box(target);
@@ -743,43 +771,11 @@ export const ComposerSlashAndConnect: Story = {
 	},
 };
 
-/** Applies root Window glass attributes for anchored glass picker stories and cleans up on unmount. */
-const GlassSurfaceHost: FC<{ children: ReactNode }> = ({ children }) => {
-	useLayoutEffect(() => {
-		const root = document.documentElement;
-		const previousGlass = root.getAttribute("data-glass");
-		const vars = [
-			["--lo-glass-a-overlay", "0.78"],
-			["--lo-glass-a-canvas", "0.65"],
-			["--lo-glass-a-surface", "0.72"],
-			["--lo-glass-a-field", "0.25"],
-			["--lo-glass-overlay-ink-mix", "0.65"],
-		] as const;
-		const previousVars = vars.map(([name]) => [
-			name,
-			root.style.getPropertyValue(name),
-		]);
-		root.setAttribute("data-glass", "canvas pane sidebar");
-		for (const [name, value] of vars) root.style.setProperty(name, value);
-		return () => {
-			if (previousGlass === null) root.removeAttribute("data-glass");
-			else root.setAttribute("data-glass", previousGlass);
-			for (const [name, value] of previousVars) {
-				if (value) root.style.setProperty(name, value);
-				else root.style.removeProperty(name);
-			}
-		};
-	}, []);
-	return <>{children}</>;
-};
-
 export const AnchoredModelGlass: Story = {
-	render: () => (
-		<GlassSurfaceHost>
-			<AnchoredFrame />
-		</GlassSurfaceHost>
-	),
+	args: { glass: "on" },
+	render: () => <AnchoredFrame />,
 	play: async () => {
+		expect(document.documentElement.hasAttribute("data-glass")).toBe(true);
 		const { chip, dialog, input } = await openFromChip("model");
 		const list = await within(dialog).findByRole("listbox");
 		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
@@ -793,12 +789,10 @@ export const AnchoredModelGlass: Story = {
 };
 
 export const AnchoredEffortGlass: Story = {
-	render: () => (
-		<GlassSurfaceHost>
-			<AnchoredFrame />
-		</GlassSurfaceHost>
-	),
+	args: { glass: "on" },
+	render: () => <AnchoredFrame />,
 	play: async () => {
+		expect(document.documentElement.hasAttribute("data-glass")).toBe(true);
 		const { dialog, input: list } = await openFromChip("effort");
 		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
 		expectComposerPickerPaint(dialog, list);

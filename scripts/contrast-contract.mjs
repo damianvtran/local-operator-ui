@@ -616,6 +616,12 @@ const STRUCTURAL_CALL_SITES = [
 		why: "anchored hover steps from the palette well toward theme ink without desaturating to flat grey or borrowing accent/perimeter noise",
 	},
 	{
+		what: "model quick picker toolbar action pills wear data-picker-action",
+		file: "src/renderer/src/features/chat/pickers/destination-pickers.tsx",
+		must: 'data-picker-action=""\n\t\t\t\t\t\t\tvariant="tonal"',
+		why: "the quick picker action pill rules in styles/index.css key on `[data-picker-action]` to prevent `tonal`'s `hover:bg-surface` from collapsing onto solid `--lo-surface` (1.00:1) and to paint translucent pills on Window glass",
+	},
+	{
 		/*
 		 * The picker row's STRUCTURAL mark, and the other half of design D12.
 		 *
@@ -1449,6 +1455,107 @@ for (const entry of palettes) evaluatePalette(run, entry);
 				if (contrast < 4.5) {
 					fail(
 						`${id}: anchored picker active/picked ${ink} on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+					);
+				}
+			}
+			// Solid current checkmark (`--lo-accent` on `--picker-active`) must clear
+			// the WCAG 1.4.11 non-text floor (3.0:1) on every theme and contrast preset.
+			const checkContrast = ratio(palette.accent, fill);
+			run.assertions++;
+			if (checkContrast < 3.0) {
+				fail(
+					`${id}: anchored picker solid current check (accent ${palette.accent}) on active row ${fill} is ${checkContrast.toFixed(2)}:1 (min 3.0:1)`,
+				);
+			}
+		}
+	}
+	// Solid anchored & fallback `[data-picker-action]` toolbar pills: verify
+	// label legibility (`ink >= 4.5:1`) and non-vanishing separation from the
+	// shell across rest, hover, and active states (prevents `hover:bg-surface`
+	// collapsing to 1.00:1 on solid anchored shells).
+	const solidActionRest = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\] \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const solidActionHover = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const solidActionActive = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:active \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionRest = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\] \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionHover = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionActive = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\]:enabled:active \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	run.assertions++;
+	if (
+		!solidActionRest ||
+		!solidActionHover ||
+		!solidActionActive ||
+		!fallbackActionRest ||
+		!fallbackActionHover ||
+		!fallbackActionActive
+	) {
+		fail(
+			"quick picker solid/fallback `[data-picker-action]` CSS rules are unreadable in src/renderer/src/styles/index.css",
+		);
+	} else {
+		const actionConfigs = [
+			{
+				label: "solid anchored",
+				shellKey: "surface",
+				restPct: Number(solidActionRest[1]),
+				hoverPct: Number(solidActionHover[1]),
+				activePct: Number(solidActionActive[1]),
+			},
+			{
+				label: "fallback",
+				shellKey: "elevated",
+				restPct: Number(fallbackActionRest[1]),
+				hoverPct: Number(fallbackActionHover[1]),
+				activePct: Number(fallbackActionActive[1]),
+			},
+		];
+		for (const cfg of actionConfigs) {
+			for (const { id, palette } of palettes) {
+				const shell = palette[cfg.shellKey];
+				const rest = over(palette.ink, shell, cfg.restPct / 100);
+				const hover = over(palette.ink, shell, cfg.hoverPct / 100);
+				const active = over(palette.ink, shell, cfg.activePct / 100);
+				for (const [state, fill] of [
+					["rest", rest],
+					["hover", hover],
+					["active", active],
+				]) {
+					const contrast = ratio(palette.ink, fill);
+					run.assertions++;
+					if (contrast < 4.5) {
+						fail(
+							`${id}: quick picker ${cfg.label} action pill ${state} ink on ${fill} is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+						);
+					}
+				}
+				const restShellDe = deltaE(rest, shell);
+				const hoverShellDe = deltaE(hover, shell);
+				const hoverRestDe = deltaE(hover, rest);
+				run.assertions += 3;
+				if (restShellDe < 2.0) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill rest ${rest} collapses into shell ${shell} (ΔE00 ${restShellDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+				if (hoverShellDe <= restShellDe) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill hover ${hover} retreats toward shell ${shell} (hover ΔE00 ${hoverShellDe.toFixed(2)} <= rest ${restShellDe.toFixed(2)})`,
+					);
+				}
+				if (hoverRestDe < 2.0) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill hover ${hover} is imperceptible off rest ${rest} (ΔE00 ${hoverRestDe.toFixed(2)}, min 2.0)`,
 					);
 				}
 			}
@@ -2907,18 +3014,46 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 		const glassActiveMatch = pickerCss.match(
 			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \{ --picker-pointer: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); --picker-active: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); \}/,
 		);
+		const glassInputMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker="model"\]\[data-picker-placement="anchored"\] \[data-lo-input\] \{ background-color: light-dark\( color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
+		const glassActionRestMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\] \{ background-color: light-dark\( color-mix\(in srgb, white (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
+		const glassActionHoverMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); \}/,
+		);
+		const glassActionActiveMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:active \{ background-color: light-dark\( color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
 		const glassCheckWired = pickerCss.includes(
 			'html[data-glass] [data-quick-picker][data-picker-placement="anchored"] [data-picker-current-check]:not([data-disabled]) { color: color-mix( in srgb, var(--lo-ink) calc(var(--lo-glass-overlay-ink-mix, 0) * 100%), var(--lo-accent) ); }',
 		);
 		authoredRun.assertions++;
-		if (!glassWellMatch || !glassActiveMatch || !glassCheckWired) {
+		if (
+			!glassWellMatch ||
+			!glassActiveMatch ||
+			!glassInputMatch ||
+			!glassActionRestMatch ||
+			!glassActionHoverMatch ||
+			!glassActionActiveMatch ||
+			!glassCheckWired
+		) {
 			authoredRun.fail(
-				"anchored quick picker glass well, active row or current-check CSS rules are unreadable in src/renderer/src/styles/index.css",
+				"anchored quick picker glass well, active/pointer row, search input, action pill or current-check CSS rules are unreadable in src/renderer/src/styles/index.css",
 			);
 		} else {
 			const lightWellAlpha = Number(glassWellMatch[1]) / 100;
 			const darkWellAlpha = Number(glassWellMatch[2]) / 100;
+			const glassPointerAlpha = Number(glassActiveMatch[1]) / 100;
 			const glassActiveAlpha = Number(glassActiveMatch[2]) / 100;
+			const lightInputAlpha = Number(glassInputMatch[1]) / 100;
+			const darkInputAlpha = Number(glassInputMatch[2]) / 100;
+			const lightActionRestAlpha = Number(glassActionRestMatch[1]) / 100;
+			const darkActionRestAlpha = Number(glassActionRestMatch[2]) / 100;
+			const glassActionHoverAlpha = Number(glassActionHoverMatch[1]) / 100;
+			const lightActionActiveAlpha = Number(glassActionActiveMatch[1]) / 100;
+			const darkActionActiveAlpha = Number(glassActionActiveMatch[2]) / 100;
 			for (const { id, palette } of palettes) {
 				const scheme = glassSchemeOf(palette);
 				const floor = committed.overlayFloor?.[scheme];
@@ -2944,11 +3079,43 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 						scheme === "light" ? lightWellAlpha : darkWellAlpha,
 						shell,
 					);
+					const pointerRow = glassComposite(
+						palette.ink,
+						glassPointerAlpha,
+						well,
+					);
 					const activeRow = glassComposite(palette.ink, glassActiveAlpha, well);
+					const searchInput = glassComposite(
+						palette.sunken,
+						scheme === "light" ? lightInputAlpha : darkInputAlpha,
+						well,
+					);
+					const actionRest = glassComposite(
+						scheme === "light" ? "#ffffff" : palette.sunken,
+						scheme === "light" ? lightActionRestAlpha : darkActionRestAlpha,
+						shell,
+					);
+					const actionHover = glassComposite(
+						palette.ink,
+						glassActionHoverAlpha,
+						shell,
+					);
+					const actionActive = glassComposite(
+						palette.sunken,
+						scheme === "light" ? lightActionActiveAlpha : darkActionActiveAlpha,
+						shell,
+					);
 					for (const [label, ink, ground] of [
 						["glass well ink", palette.ink, well],
 						["glass well inkMuted", palette.inkMuted, well],
+						["glass pointer row ink", palette.ink, pointerRow],
+						["glass pointer row inkMuted", palette.inkMuted, pointerRow],
 						["glass active row ink", palette.ink, activeRow],
+						["glass search input ink", palette.ink, searchInput],
+						["glass search input inkMuted", palette.inkMuted, searchInput],
+						["glass action pill rest ink", palette.ink, actionRest],
+						["glass action pill hover ink", palette.ink, actionHover],
+						["glass action pill active ink", palette.ink, actionActive],
 						["glass current check on well", checkInk, well],
 						["glass current check on active", checkInk, activeRow],
 					]) {
@@ -2959,6 +3126,25 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 								`${id}: anchored picker ${label} (${scheme}) ${end.label} is ${r2(got)}:1, floor ${GLASS_INK_FLOOR}`,
 							);
 						}
+					}
+					const restShellDe = deltaE(actionRest, shell);
+					const hoverRestDe = deltaE(actionHover, actionRest);
+					const activeRestDe = deltaE(actionActive, actionRest);
+					authoredRun.assertions += 3;
+					if (restShellDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill rest (${scheme}) ${end.label} collapses into shell (ΔE00 ${r2(restShellDe)}, min 2.0)`,
+						);
+					}
+					if (hoverRestDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill hover (${scheme}) ${end.label} is imperceptible off rest (ΔE00 ${r2(hoverRestDe)}, min 2.0)`,
+						);
+					}
+					if (activeRestDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill active (${scheme}) ${end.label} is imperceptible off rest (ΔE00 ${r2(activeRestDe)}, min 2.0)`,
+						);
 					}
 				}
 			}
