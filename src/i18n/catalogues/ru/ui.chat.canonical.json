@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "Неверные аргументы",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "Повторяющийся ID",
 	"ui.chat.canonical.image_gen.error_class.denied": "Запрещено",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "Проверка не пройдена"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "Проверка не пройдена",
+	"ui.chat.canonical.tool_group.thinking": "Думает",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, =1 {Формируется вызов} one {Формируется {count, number, ::group-off} вызов} few {Формируются {count, number, ::group-off} вызова} many {Формируются {count, number, ::group-off} вызовов} other {Формируется {count, number, ::group-off} вызова}}",
+	"ui.chat.canonical.tool_group.queued": "Ждёт запуска",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} шаг} few {{count, number, ::group-off} шага} many {{count, number, ::group-off} шагов} other {{count, number, ::group-off} шага}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ шаг} few {{count, number, ::group-off}+ шага} many {{count, number, ::group-off}+ шагов} other {{count, number, ::group-off}+ шага}}",
+	"ui.chat.canonical.tool_group.more_intents": "ещё {count, number, ::group-off}",
+	"ui.chat.canonical.tool_group.message_from": "Сообщение от {name}"
 }

@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "Arguments invalides",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "ID en double",
 	"ui.chat.canonical.image_gen.error_class.denied": "Refusé",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "Échec du contrôle"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "Échec du contrôle",
+	"ui.chat.canonical.tool_group.thinking": "Réflexion en cours",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, =1 {Rédaction d’un appel} one {Rédaction de {count, number, ::group-off} appel} many {Rédaction de {count, number, ::group-off} d’appels} other {Rédaction de {count, number, ::group-off} appels}}",
+	"ui.chat.canonical.tool_group.queued": "En attente d’exécution",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} étape} many {{count, number, ::group-off} d’étapes} other {{count, number, ::group-off} étapes}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ étape} many {{count, number, ::group-off}+ d’étapes} other {{count, number, ::group-off}+ étapes}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} de plus",
+	"ui.chat.canonical.tool_group.message_from": "Message de {name}"
 }

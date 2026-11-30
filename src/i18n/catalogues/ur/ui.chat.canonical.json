@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "غلط آرگیومنٹس",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "مکرر id",
 	"ui.chat.canonical.image_gen.error_class.denied": "مسترد",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "گیٹ ناکام"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "گیٹ ناکام",
+	"ui.chat.canonical.tool_group.thinking": "سوچ رہا ہے",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, one {ایک کال لکھ رہا ہے} other {{count, number, ::group-off} کالز لکھ رہا ہے}}",
+	"ui.chat.canonical.tool_group.queued": "چلنے کا انتظار ہے",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} مرحلہ} other {{count, number, ::group-off} مراحل}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {+{count, number, ::group-off} مراحل} other {+{count, number, ::group-off} مراحل}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} مزید",
+	"ui.chat.canonical.tool_group.message_from": "{name} کی طرف سے پیغام"
 }
