@@ -99,6 +99,7 @@ import {
 	seedCallsMissingLabels,
 	seedSettledCalls,
 	seedWaitingComposes,
+	unsettledEchoIds,
 } from "@features/chat/canonical/transcript-reducer";
 import { isTemporaryDeleted } from "@features/chat/chat-temporary";
 import { tailCarriesOutcome } from "@features/chat/components/compact-receipt";
@@ -8237,6 +8238,109 @@ export function useCanonicalSessionStream(
 		},
 		[commitView, condensedNow, sessionId, streamDeclaredNow],
 	);
+
+	/*
+	 * A HELD SEND IS SETTLED BY ASKING THE OWNER ABOUT ITS OWN ID (operator
+	 * report, 2026-11-30, session `727c04e9a051`): a message sent while the
+	 * owner was busy is spooled and recorded minutes later, under rows this
+	 * pane already holds, and no read the pane otherwise makes is guaranteed to
+	 * carry that row — so the echo stayed tail-pinned, below a later message,
+	 * with its press-time label (`unsettledEchoIds` has the whole account). The
+	 * owner's record for the request id is the only authority for the row's
+	 * slot and instant: one page anchored on the id (`aroundId`) carries it, and
+	 * `applyHistoryPage` ends the hold by carriage, exactly as a tail read that
+	 * happened to reach it would.
+	 *
+	 * WHEN: once per durable round ending (`turnsCompleted`), and on mount for
+	 * echoes re-seeded from the pending-send registry. A spooled send is
+	 * recorded when the owner's drain starts its turn, so the round that answers
+	 * it ends after the record exists; a read made while it still waits finds
+	 * no anchor (`cursor_missing`, no entries) and changes nothing, and the
+	 * next ending asks again. Bounded by the held ids, one read each per round —
+	 * an idle pane with no held send reads nothing.
+	 *
+	 * Not for a peer's conversation: the owner cannot anchor a peer's window
+	 * (the backend answers an empty page by design), so the read would be paid
+	 * for an answer known in advance.
+	 */
+	const settlingEchoesRef = useRef(false);
+	const settleHeldEchoes = useCallback(async (): Promise<void> => {
+		if (!sessionId || settlingEchoesRef.current) return;
+		const held = unsettledEchoIds(viewRef.current.transcript).filter((id) =>
+			SAFE_AROUND_ID_RE.test(id),
+		);
+		if (held.length === 0) return;
+		const store = useCanonicalSessionsStore.getState();
+		if (remoteOwnedId(store.sessions, store.placementFacts, sessionId)) return;
+		const requested = sessionId;
+		const epoch = epochRef.current.epoch;
+		const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
+		settlingEchoesRef.current = true;
+		try {
+			for (const aroundId of held) {
+				let page: DesktopHistoryPage;
+				try {
+					page = await desktopResult<DesktopHistoryPage>({
+						op: "sessions.history",
+						inlineUi: inlineUiRef.current,
+						sessionId: requested,
+						aroundId,
+						limit: 12,
+						openFrame: openFrameRef.current,
+						...condensedQueryArgs(),
+					});
+				} catch {
+					// A failed read concludes nothing: the hold stands, and the next
+					// round ending asks again.
+					continue;
+				}
+				if (
+					epochRef.current.epoch !== epoch ||
+					sessionRef.current !== requested ||
+					viewRef.current.transcript.viewEpoch !== viewEpochAtDispatch
+				)
+					return;
+				// Only a page that NAMES the id is the owner's answer about it; the
+				// window around a missing anchor states nothing about the send.
+				if (!page.entries.some((entry) => entry.id === aroundId)) continue;
+				admitPageDiffBindings(
+					page,
+					requested,
+					openFrameRef.current || condensedNow(),
+				);
+				commitView((current) => {
+					if (current.transcript.viewEpoch !== viewEpochAtDispatch)
+						return current;
+					const transcript = applyHistoryPage(current.transcript, page, {
+						keepPaging: true,
+						peerSource: streamDeclaredNow(),
+					});
+					return transcript === current.transcript
+						? current
+						: { ...current, transcript };
+				});
+				forgetReplayBorn(replayBornIds.current, page.entries);
+				markPageBorn(
+					pageBornIds.current,
+					page.entries,
+					page.collapsed_segments,
+				);
+			}
+		} finally {
+			settlingEchoesRef.current = false;
+		}
+	}, [
+		commitView,
+		condensedNow,
+		condensedQueryArgs,
+		sessionId,
+		streamDeclaredNow,
+	]);
+	useEffect(() => {
+		// `turnsCompleted` is the trigger, read for its change alone.
+		void view.turnsCompleted;
+		void settleHeldEchoes();
+	}, [view.turnsCompleted, settleHeldEchoes]);
 
 	/*
 	 * MODE & CROSS-SESSION RELOAD:
