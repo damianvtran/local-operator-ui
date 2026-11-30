@@ -64,7 +64,6 @@ import {
 	isHex,
 	labToHex,
 	lum,
-	neutralizeOklch,
 	over,
 	r2,
 	ratio,
@@ -112,8 +111,6 @@ import {
 	MEDIA_SURFACE_LIGHTNESS_STEP,
 	MESSAGE_SURFACE_DELTA_E,
 	MESSAGE_SURFACE_LIGHTNESS_STEP,
-	NEUTRAL_PAPER_CHROMA,
-	NEUTRAL_PAPER_LIGHTNESS,
 	PAIR_PINS,
 	PANEL_SEAM_ALPHA,
 	PERCEPTIBLE,
@@ -560,30 +557,24 @@ const STRUCTURAL_CALL_SITES = [
 	},
 	{
 		/*
-		 * The command palette's active row: the third sibling, and the one the
-		 * operator screenshotted.
-		 *
-		 * `picker-host` fixed its keyboard row (design D1) and the slash popup gave
-		 * its active row a 2px accent bar, both because the accent wash is not
-		 * perceptible on a dialog's own ground in every palette - `obsidian` ΔE00
-		 * 0.77, `everforest` 1.42, `catppuccinMocha` 1.51 - and the command
-		 * palette's active row kept the wash alone. Measured on the operator's own
-		 * frame, the row PASSED the separation band at ΔE00 7.14 while reading
-		 * 1.003:1, so this pin is not about a threshold: it is about the row being
-		 * the panel's own colour in a step, with a non-colour mark beside it.
-		 *
-		 * `sunken` + `outline-control` is the picker's own answer for the same
-		 * gesture, so the two rows of the same family cannot drift apart again. The
-		 * ground half is asserted by this file's selection row (ΔE00 >= 3.0 and a
-		 * >= 2 L* step from `elevated`, measured 6.07-16.18 across all 59); this pin
-		 * is the half no palette assertion can reach - the composed class string at
-		 * the call site, where either token can be dropped while every palette row
-		 * stays green.
+		 * The command palette's active row and destructive row markers:
+		 * `[data-command-palette]` in `styles/index.css` paints standard active rows
+		 * with `--palette-active` (11% theme ink over `--palette-paper`, verified
+		 * ΔE00 >= 3.0 and |ΔL*| >= 2.0 across all 59 palettes x 5 presets below) and
+		 * destructive active rows with `--lo-danger-wash` plus a 2px leading
+		 * `--lo-danger` pill. These pins prove the component still wires the two
+		 * attributes those stylesheet rules key on.
 		 */
 		what: "palette active row mark",
 		file: "src/renderer/src/features/command-palette/components/command-palette.tsx",
-		must: 'isActive\n\t\t\t\t\t? "bg-sunken outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "the dialog's ground and the row's ground are the same family, so the row's mark is the whole fix; reverting it to the accent wash alone restores a 1.003:1 selection on the default palette and keeps every palette assertion in this file green",
+		must: 'data-destructive={item.destructive ? "true" : undefined}',
+		why: 'the command palette\'s active and destructive row fills in `styles/index.css` key on `[data-command-palette]` + `[role="option"][aria-selected="true"]` and `[data-destructive="true"]`; dropping the marker would paint destructive rows with the standard neutral fill',
+	},
+	{
+		what: "palette two-tier composer sibling shell marker",
+		file: "src/renderer/src/features/command-palette/components/command-palette.tsx",
+		must: 'data-command-palette=""',
+		why: "the command palette's outer shell, inset well, active row, scope chip, and footer pill rules all scope to `[data-command-palette]` in `styles/index.css`",
 	},
 	{
 		what: "non-anchored picker option row pointer tint",
@@ -1422,30 +1413,6 @@ for (const entry of palettes) evaluatePalette(run, entry);
 		);
 	} else {
 		const [, solidActivePct] = solidActiveMix;
-		/*
-		 * THE NEUTRAL PAPER (Command Palette, operator 2026-11-27). Command Palette
-		 * still wears `--lo-neutral-paper` over its modal scrim, so keep verifying
-		 * its derivation against `NEUTRAL_PAPER_CHROMA` / `NEUTRAL_PAPER_LIGHTNESS`.
-		 * Anchored Model/Effort pickers no longer use `--lo-neutral-paper`; they
-		 * inherit the theme-tinted glass overlay + inset well instead.
-		 */
-		const neutral = rules.match(
-			/\[data-lo-neutral-paper\] \{ --lo-neutral-paper: light-dark\( var\(--lo-elevated\), oklch\(from var\(--lo-elevated\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \); \}/,
-		);
-		const neutralWired = rules.includes(
-			"[data-lo-neutral-paper] { background-color: var(--lo-neutral-paper); }",
-		);
-		run.assertions++;
-		if (
-			!neutral ||
-			!neutralWired ||
-			-Number(neutral[1]) !== NEUTRAL_PAPER_LIGHTNESS ||
-			Number(neutral[2]) !== NEUTRAL_PAPER_CHROMA
-		) {
-			fail(
-				`the neutral paper rule in \`src/renderer/src/styles/index.css\` is unreadable or diverges from \`NEUTRAL_PAPER_CHROMA ${NEUTRAL_PAPER_CHROMA}\` / \`NEUTRAL_PAPER_LIGHTNESS ${NEUTRAL_PAPER_LIGHTNESS}\` (read: ${neutral ? `l - ${neutral[1]}, c * ${neutral[2]}` : "nothing"}; wired: ${neutralWired}) - the paper that ships and the one every assertion measured must be one value`,
-			);
-		}
 		for (const { id, palette } of palettes) {
 			const paper = palette.elevated;
 			const fill = over(palette.ink, paper, Number(solidActivePct) / 100);
@@ -1465,6 +1432,168 @@ for (const entry of palettes) evaluatePalette(run, entry);
 			if (checkContrast < 3.0) {
 				fail(
 					`${id}: anchored picker solid current check (accent ${palette.accent}) on active row ${fill} is ${checkContrast.toFixed(2)}:1 (min 3.0:1)`,
+				);
+			}
+		}
+	}
+	/*
+	 * Two-tier Composer Sibling Command Palette (`[data-command-palette]`):
+	 * verify every computed row, scope chip, and footer pill fill across all 59
+	 * palettes x 5 contrast presets by parsing the shipped CSS percentages.
+	 */
+	const palettePaperWired =
+		rules.includes(
+			"[data-command-palette] { --palette-paper: var(--lo-elevated);",
+		) &&
+		rules.includes(
+			"[data-command-palette] [data-palette-well] { background-color: var(--palette-paper);",
+		);
+	const paletteActiveMix = rules.match(
+		/--palette-active: color-mix\(in srgb, var\(--palette-paper\), var\(--lo-ink\) (\d+)%\);/,
+	);
+	const paletteActiveMutedMix = rules.match(
+		/--palette-active-muted: color-mix\( in srgb, var\(--lo-ink-muted\), var\(--lo-ink\) (\d+)% \);/,
+	);
+	const paletteStandardRowWired =
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"]:not([data-destructive="true"]) { background-color: var(--palette-active); }',
+		) &&
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"]:not([data-destructive="true"]) :is([class~="text-ink-dim"], [class~="text-ink-muted"]) { color: var(--palette-active-muted); }',
+		);
+	const paletteDestructiveWired =
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"][data-destructive="true"] { background-color: var(--lo-danger-wash); }',
+		) &&
+		/\[data-command-palette\] \[role="option"\]\[aria-selected="true"\]\[data-destructive="true"\]::before \{[^}]*background-color: var\(--lo-danger\);/.test(
+			rules,
+		);
+	const paletteScopeChipMix = rules.match(
+		/\[data-command-palette\] \[data-palette-scope-chip\] \{ background-color: color-mix\(in srgb, var\(--palette-paper\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const paletteScopeChipKbdWired = rules.includes(
+		"[data-command-palette] [data-palette-scope-chip] kbd { color: var(--lo-ink-muted); }",
+	);
+	const paletteScopeActiveMix = rules.match(
+		/\[data-command-palette\] \[data-palette-scope-pill\]\[aria-pressed="true"\] \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink-muted\); \}/,
+	);
+	const paletteFooterHoverMix = rules.match(
+		/\[data-command-palette\] :is\(\[data-palette-scope-pill\], \[data-palette-footer-btn\]\):hover:not\( :active \) \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink\); \}/,
+	);
+	const paletteFooterPressedMix = rules.match(
+		/\[data-command-palette\] :is\(\[data-palette-scope-pill\], \[data-palette-footer-btn\]\):active \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink\); \}/,
+	);
+	run.assertions++;
+	if (
+		!palettePaperWired ||
+		!paletteActiveMix ||
+		!paletteActiveMutedMix ||
+		!paletteStandardRowWired ||
+		!paletteDestructiveWired ||
+		!paletteScopeChipMix ||
+		!paletteScopeChipKbdWired ||
+		!paletteScopeActiveMix ||
+		!paletteFooterHoverMix ||
+		!paletteFooterPressedMix
+	) {
+		fail(
+			`command palette [data-command-palette] CSS rules in src/renderer/src/styles/index.css are unreadable or incomplete (paper=${palettePaperWired}, active=${Boolean(paletteActiveMix)}, activeMuted=${Boolean(paletteActiveMutedMix)}, standardRow=${paletteStandardRowWired}, destructive=${paletteDestructiveWired}, scopeChip=${Boolean(paletteScopeChipMix)}, scopeChipKbd=${paletteScopeChipKbdWired}, scopeActive=${Boolean(paletteScopeActiveMix)}, footerHover=${Boolean(paletteFooterHoverMix)}, footerPressed=${Boolean(paletteFooterPressedMix)})`,
+		);
+	} else {
+		const activePct = Number(paletteActiveMix[1]) / 100;
+		const activeMutedPct = Number(paletteActiveMutedMix[1]) / 100;
+		const scopeChipPct = Number(paletteScopeChipMix[1]) / 100;
+		const scopeActivePct = Number(paletteScopeActiveMix[1]) / 100;
+		const footerHoverPct = Number(paletteFooterHoverMix[1]) / 100;
+		const footerPressedPct = Number(paletteFooterPressedMix[1]) / 100;
+		for (const { id, palette } of palettes) {
+			const paper = palette.elevated;
+			const activeFill = over(palette.ink, paper, activePct);
+			const activeMuted = over(palette.ink, palette.inkMuted, activeMutedPct);
+			const activeDe = deltaE(activeFill, paper);
+			const activeDL = Math.abs(toLab(activeFill)[0] - toLab(paper)[0]);
+			run.assertions += 4;
+			if (activeDe < 3.0) {
+				fail(
+					`${id}: command palette --palette-active ${activeFill} off paper ${paper} is ΔE00 ${activeDe.toFixed(2)} (min 3.0)`,
+				);
+			}
+			if (activeDL < 2.0) {
+				fail(
+					`${id}: command palette --palette-active ${activeFill} off paper ${paper} is |ΔL*| ${activeDL.toFixed(2)} (min 2.0)`,
+				);
+			}
+			const activeInkRatio = ratio(palette.ink, activeFill);
+			if (activeInkRatio < 4.5) {
+				fail(
+					`${id}: command palette active row ink on ${activeFill} is ${activeInkRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			const activeMutedRatio = ratio(activeMuted, activeFill);
+			if (activeMutedRatio < 4.5) {
+				fail(
+					`${id}: command palette active row --palette-active-muted (${activeMuted}) on ${activeFill} is ${activeMutedRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+
+			// Destructive active row on `--lo-danger-wash`
+			for (const [label, fg] of [
+				["danger", palette.danger],
+				["ink", palette.ink],
+				["inkDim", palette.inkDim],
+			]) {
+				const c = ratio(fg, palette.dangerWash);
+				run.assertions++;
+				if (c < 4.5) {
+					fail(
+						`${id}: command palette destructive active row ${label} on dangerWash ${palette.dangerWash} is ${c.toFixed(2)}:1 (min 4.5:1)`,
+					);
+				}
+			}
+
+			// Header scope chip on `--palette-paper`
+			const scopeChipFill = over(palette.ink, paper, scopeChipPct);
+			const scopeChipRatio = ratio(palette.inkMuted, scopeChipFill);
+			run.assertions++;
+			if (scopeChipRatio < 4.5) {
+				fail(
+					`${id}: command palette scope chip inkMuted on ${scopeChipFill} is ${scopeChipRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+
+			// Footer tray clickable scope pills & close button on `--lo-surface`
+			const footerHoverFill = over(
+				palette.ink,
+				palette.surface,
+				footerHoverPct,
+			);
+			const scopeActiveFill = over(
+				palette.ink,
+				palette.surface,
+				scopeActivePct,
+			);
+			const footerPressedFill = over(
+				palette.ink,
+				palette.surface,
+				footerPressedPct,
+			);
+			const hoverRatio = ratio(palette.ink, footerHoverFill);
+			const scopeActiveRatio = ratio(palette.inkMuted, scopeActiveFill);
+			const pressedRatio = ratio(palette.ink, footerPressedFill);
+			run.assertions += 3;
+			if (hoverRatio < 4.5) {
+				fail(
+					`${id}: command palette footer pill hover ink on ${footerHoverFill} is ${hoverRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			if (scopeActiveRatio < 4.5) {
+				fail(
+					`${id}: command palette active scope pill inkMuted on ${scopeActiveFill} is ${scopeActiveRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			if (pressedRatio < 4.5) {
+				fail(
+					`${id}: command palette footer pill pressed ink on ${footerPressedFill} is ${pressedRatio.toFixed(2)}:1 (min 4.5:1)`,
 				);
 			}
 		}

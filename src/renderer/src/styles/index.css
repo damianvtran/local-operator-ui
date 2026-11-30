@@ -3396,38 +3396,154 @@ html[data-glass]
 }
 
 /*
- * THE NEUTRAL PAPER - the Command Palette's opaque modal ground.
+ * TWO-TIER COMPOSER SIBLING FOR THE COMMAND PALETTE.
  *
- * Operator, 2026-11-27: on Tokyo Night the command palette read "too bright on
- * dark mode" over its darkened modal scrim, because raw `elevated` on a cast
- * palette is a saturated plate (Tokyo Night `#2B2F49`, OKLCH C 0.047).
+ * Mirrors `.composer-dock` and `[data-quick-picker]`: an opaque theme-tinted
+ * outer shell (`--lo-surface` with the composer shelf's top specular ridge and
+ * bottom settling depth) wraps a single gleaming inset content well
+ * (`[data-palette-well]` painted with `--palette-paper` = `--lo-elevated`),
+ * while the footer legend and clickable scope pills sit directly on the outer
+ * tray below. Opaque (no `data-glass-overlay`) because the palette is a modal
+ * over the darkened scrim (`dialog.tsx`, design D1).
  *
- * The paper is `elevated` with its chroma scaled to 40% and its OKLCH lightness
- * 0.01 lower, the hue held: every theme keeps its own cast without reading
- * overly bright over the modal scrim. The two numbers are
- * `NEUTRAL_PAPER_CHROMA`/`NEUTRAL_PAPER_LIGHTNESS` in
- * `src/shared/theme-engine/contract-tables.mjs`; `evaluate.mjs` § 6a asserts
- * the inks, control edge and selection row on the computed paper for every dark
- * palette, and `contrast-contract.mjs` fails if this rule and those constants
- * diverge. Kept strictly for `[data-lo-neutral-paper]` (Command Palette) —
- * anchored Model/Effort pickers use the translucent glass / theme-tinted
- * composer sibling material above instead.
+ * Unlayered so `background-color` and `background-image` cleanly outrank
+ * `DialogContent`'s `@layer utilities` `bg-elevated` and `@layer components`
+ * `.lo-dialog-surface` gradient while keeping `.lo-dialog-surface`'s subtle
+ * inset highlight/ring and `shadow-overlay`.
  */
-[data-lo-neutral-paper] {
-	--lo-neutral-paper: light-dark(
-		var(--lo-elevated),
-		oklch(from var(--lo-elevated) calc(l - 0.01) calc(c * 0.4) h)
+[data-command-palette] {
+	--palette-paper: var(--lo-elevated);
+	--palette-pointer: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 6%);
+	--palette-active: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 11%);
+	--palette-active-muted: color-mix(
+		in srgb,
+		var(--lo-ink-muted),
+		var(--lo-ink) 35%
 	);
+	background-color: var(--lo-surface);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			rgb(255 255 255 / var(--composer-dock-shelf-gloss, 26%)) 34% 61%,
+			transparent
+		),
+		linear-gradient(
+			0deg,
+			color-mix(in srgb, var(--lo-scrim) 24%, transparent),
+			transparent 8px
+		);
+	background-position: 14% top, center bottom;
+	background-size: 55% 1px, 100% 100%;
+	background-repeat: no-repeat;
 }
 
-/* The command palette wears the paper in every coverage: it is a modal over a
- * darkened scrim, so the composer behind it is not the comparison - the scrim
- * is, and a saturated plate is what read as "too bright" there. Unlayered, so
- * it outranks the shared dialog's `bg-elevated` utility without `!important`;
- * the dialog's sheen and soft edge (`.lo-dialog-surface`) are background-image
- * and inset shadow, and still compose on top. */
-[data-lo-neutral-paper] {
-	background-color: var(--lo-neutral-paper);
+/* Single concentric inset well (`rounded-md`, 10px inside the 16px outer
+ * `rounded-frame` shell) holding the search row, inset separator, results list
+ * / empty state, and status notices. Declares `--palette-paper` on
+ * `[data-command-palette]` above so the bottom scroll fade inherits the exact
+ * same computed ground in every theme and contrast preset. */
+[data-command-palette] [data-palette-well] {
+	background-color: var(--palette-paper);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 26%)) 36% 60%,
+			transparent
+		),
+		linear-gradient(
+			180deg,
+			light-dark(
+				color-mix(in srgb, var(--lo-ink) 2.5%, transparent),
+				rgb(255 255 255 / 3.5%)
+			),
+			transparent 36px
+		);
+	background-position: 9% top, center top;
+	background-size: 61% 1px, 100% 100%;
+	background-repeat: no-repeat;
+	box-shadow: inset 0 1px 0
+		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
+}
+
+/* Compact tinted scope/sort badge inside the search row. Stepping 7% toward
+ * `--lo-ink` keeps the badge distinct from `--palette-paper` across all 59
+ * themes while lifting nested `kbd` caps to `--lo-ink-muted` clears AA (4.5:1)
+ * across all 59 palettes x 5 contrast presets. */
+[data-command-palette] [data-palette-scope-chip] {
+	background-color: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 7%);
+}
+
+[data-command-palette] [data-palette-scope-chip] kbd {
+	color: var(--lo-ink-muted);
+}
+
+/* Standard active row: 11% theme ink mixed into `--palette-paper` replaces the
+ * retired wireframe `bg-sunken outline-control` box. Clears ΔE00 >= 3.0 and
+ * |ΔL*| >= 2.0 across all 59 palettes x 5 presets while preserving theme hue.
+ * Secondary metadata (hint, age, verb, Return cap) lifts to
+ * `--palette-active-muted` (35% toward `--lo-ink`, >= 4.5:1 everywhere) so it
+ * stays legible yet subordinate to the `text-ink font-medium` title. */
+[data-command-palette]
+	[role="option"][aria-selected="true"]:not([data-destructive="true"]) {
+	background-color: var(--palette-active);
+}
+
+[data-command-palette]
+	[role="option"][aria-selected="true"]:not([data-destructive="true"])
+	:is([class~="text-ink-dim"], [class~="text-ink-muted"]) {
+	color: var(--palette-active-muted);
+}
+
+/* Destructive active row: tinted danger wash plus a 2px RTL-aware leading
+ * danger pill so selection is unmistakable across every palette. `danger`,
+ * `ink` and `ink-dim` all clear 4.5:1 on `--lo-danger-wash` across all 59 x 5
+ * combinations without extra ink overrides. */
+[data-command-palette]
+	[role="option"][aria-selected="true"][data-destructive="true"] {
+	background-color: var(--lo-danger-wash);
+}
+
+[data-command-palette]
+	[role="option"][aria-selected="true"][data-destructive="true"]::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 2px;
+	inset-block: 6px;
+	width: 2px;
+	border-radius: 9999px;
+	background-color: var(--lo-danger);
+	pointer-events: none;
+}
+
+/* Footer tray clickable scope pills and close button on `--lo-surface`.
+ * Inactive scope pills rest transparent to avoid four-box clutter; active
+ * pills take a 9% ink tint with `--lo-ink-muted` label/kbd; pressed takes 13%
+ * with `--lo-ink`. Hover (7% with `--lo-ink`) is gated on `@media (hover: hover)`
+ * below. Placed after `[aria-pressed="true"]` so `:active` wins when clicking
+ * an already-active scope pill. */
+[data-command-palette] [data-palette-scope-pill] {
+	background-color: transparent;
+}
+
+[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 9%);
+	color: var(--lo-ink-muted);
+}
+
+[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] kbd {
+	color: var(--lo-ink-muted);
+}
+
+[data-command-palette]
+	:is([data-palette-scope-pill], [data-palette-footer-btn]):active {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 13%);
+	color: var(--lo-ink);
+}
+
+[data-command-palette]
+	:is([data-palette-scope-pill], [data-palette-footer-btn]):active
+	kbd {
+	color: var(--lo-ink);
 }
 
 /* Share the finish, not the ground. The translucent panel keeps its own fill,
@@ -3651,6 +3767,24 @@ html[data-glass]
 		[data-picker-action]:enabled:hover:not(:active) {
 		background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 13%);
 	}
+
+	[data-command-palette] [data-palette-control]:enabled:hover:not(:active) {
+		background-color: var(--palette-pointer);
+	}
+
+	[data-command-palette]
+		:is([data-palette-scope-pill], [data-palette-footer-btn]):hover:not(
+			:active
+		) {
+		background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 7%);
+		color: var(--lo-ink);
+	}
+
+	[data-command-palette]
+		:is([data-palette-scope-pill], [data-palette-footer-btn]):hover:not(:active)
+		kbd {
+		color: var(--lo-ink);
+	}
 }
 
 @media (forced-colors: active) {
@@ -3659,7 +3793,9 @@ html[data-glass]
 	}
 
 	[data-quick-picker],
-	[data-quick-picker] [data-picker-well] {
+	[data-quick-picker] [data-picker-well],
+	[data-command-palette],
+	[data-command-palette] [data-palette-well] {
 		background-image: none;
 		box-shadow: none;
 	}
@@ -3671,7 +3807,9 @@ html[data-glass]
 	/* System colors flatten the row fills. Indicate the keyboard target
 	 * without restoring the leading tick in either color mode. */
 	[data-quick-picker][data-picker-placement="anchored"]
-		[role="option"][aria-selected="true"] {
+		[role="option"][aria-selected="true"],
+	[data-command-palette] [role="option"][aria-selected="true"],
+	[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] {
 		outline: 1px solid Highlight;
 		outline-offset: -1px;
 	}

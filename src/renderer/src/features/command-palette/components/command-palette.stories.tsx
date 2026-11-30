@@ -1,8 +1,10 @@
+import { useAgentSelectionStore } from "@shared/store/agent-selection-store";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
 	AGENT_ROSTER_SEED,
 	CONVERSATION_SWITCHER_SEED,
@@ -428,4 +430,34 @@ export const TeamRosterRow: Story = {
  */
 export const RosterScope: Story = {
 	render: () => <RosterFrame withAgent withTeam />,
+};
+
+/**
+ * Destructive active row (`Clear conversation`), available on the chat route
+ * with an active conversation. Used to verify the `--lo-danger-wash` fill, 2px
+ * leading `--lo-danger` pill, and danger ink contrast across themes.
+ */
+const DestructiveActionFrame = () => {
+	const navigate = useNavigate();
+	const [ready, setReady] = useState(false);
+	useEffect(() => {
+		const prevAgentId = useAgentSelectionStore.getState().lastChatAgentId;
+		useAgentSelectionStore.getState().setLastChatAgentId("story-agent");
+		navigate("/chat");
+		const store = useUiPreferencesStore.getState();
+		store.closeCommandPalette();
+		store.setCommandPaletteQuery(">clear");
+		store.openCommandPalette();
+		setReady(true);
+		return () => {
+			useUiPreferencesStore.getState().closeCommandPalette();
+			useAgentSelectionStore.getState().setLastChatAgentId(prevAgentId);
+		};
+	}, [navigate]);
+	if (!ready) return null;
+	return <CommandPalette />;
+};
+
+export const DestructiveAction: Story = {
+	render: () => <DestructiveActionFrame />,
 };
