@@ -13,7 +13,13 @@ import {
 	useIsFetching,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { type FC, useRef, useState } from "react";
+import {
+	type FC,
+	type ReactNode,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import type { CanonicalFrontendState } from "../../../../../shared/desktop-session-contract";
 import { useSlashDispatch } from "../components/slash-dispatch";
 import { pickerStoryFixture } from "./model-picker.stories";
@@ -330,23 +336,36 @@ function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	expect(getComputedStyle(active, "::before").content).toBe("none");
 	const current = list.querySelector('[data-current="true"]');
 	expect(current).not.toBeNull();
-	expect(current?.querySelector("svg[aria-label]")).not.toBeNull();
+	const currentCheck = current?.querySelector(
+		"[data-picker-current-check][aria-label]",
+	);
+	expect(currentCheck).not.toBeNull();
+	expect(dialog.querySelector("[data-picker-close]")).not.toBeNull();
+	expect(
+		dialog.querySelector("[data-picker-footer] [data-picker-close]"),
+	).toBeNull();
 
-	// Normalize the authored paper through the browser, not a hex or a palette
-	// name: this assertion must hold on whichever theme the gallery is using.
-	// The panel paints `--picker-paper`, the same value its row states mix
-	// from: `elevated` with glass off, the neutral paper over a glass composer
-	// (`styles/index.css`, "THE NEUTRAL PAPER"). The swatch sits inside the
-	// dialog so it resolves the variable in the dialog's own scope.
-	const swatch = document.createElement("span");
-	swatch.style.backgroundColor = "var(--picker-paper)";
-	dialog.append(swatch);
-	try {
-		expect(getComputedStyle(dialog).backgroundColor).toBe(
-			getComputedStyle(swatch).backgroundColor,
-		);
-	} finally {
-		swatch.remove();
+	// Two-tier composer sibling: outer shell carries `data-glass-overlay` (translucent
+	// on glass, full theme `--lo-surface` on solid) and wraps `[data-picker-well]`
+	// (`--picker-paper` = `--lo-elevated` on solid, deepened/brightened glass well on glass).
+	expect(dialog).toHaveAttribute("data-glass-overlay", "");
+	const well = dialog.querySelector<HTMLElement>("[data-picker-well]");
+	expect(well).not.toBeNull();
+	if (well && !document.documentElement.hasAttribute("data-glass")) {
+		const swatch = document.createElement("span");
+		swatch.style.backgroundColor = "var(--lo-surface)";
+		dialog.append(swatch);
+		try {
+			expect(getComputedStyle(dialog).backgroundColor).toBe(
+				getComputedStyle(swatch).backgroundColor,
+			);
+			swatch.style.backgroundColor = "var(--picker-paper)";
+			expect(getComputedStyle(well).backgroundColor).toBe(
+				getComputedStyle(swatch).backgroundColor,
+			);
+		} finally {
+			swatch.remove();
+		}
 	}
 }
 const anchorGap = (chip: Element, dialog: Element) =>
@@ -721,6 +740,73 @@ export const ComposerSlashAndConnect: Story = {
 		await userEvent.click(unconnected);
 		await screen.findByRole("dialog", { name: "Connect a model provider" });
 		await assertWrites(CATALOGUE[0].selector, "medium", []);
+	},
+};
+
+/** Applies root Window glass attributes for anchored glass picker stories and cleans up on unmount. */
+const GlassSurfaceHost: FC<{ children: ReactNode }> = ({ children }) => {
+	useLayoutEffect(() => {
+		const root = document.documentElement;
+		const previousGlass = root.getAttribute("data-glass");
+		const vars = [
+			["--lo-glass-a-overlay", "0.78"],
+			["--lo-glass-a-canvas", "0.65"],
+			["--lo-glass-a-surface", "0.72"],
+			["--lo-glass-a-field", "0.25"],
+			["--lo-glass-overlay-ink-mix", "0.65"],
+		] as const;
+		const previousVars = vars.map(([name]) => [
+			name,
+			root.style.getPropertyValue(name),
+		]);
+		root.setAttribute("data-glass", "canvas pane sidebar");
+		for (const [name, value] of vars) root.style.setProperty(name, value);
+		return () => {
+			if (previousGlass === null) root.removeAttribute("data-glass");
+			else root.setAttribute("data-glass", previousGlass);
+			for (const [name, value] of previousVars) {
+				if (value) root.style.setProperty(name, value);
+				else root.style.removeProperty(name);
+			}
+		};
+	}, []);
+	return <>{children}</>;
+};
+
+export const AnchoredModelGlass: Story = {
+	render: () => (
+		<GlassSurfaceHost>
+			<AnchoredFrame />
+		</GlassSurfaceHost>
+	),
+	play: async () => {
+		const { chip, dialog, input } = await openFromChip("model");
+		const list = await within(dialog).findByRole("listbox");
+		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
+		expect(anchorGap(chip, dialog)).toBeCloseTo(6, 0);
+		expectComposerPickerPaint(dialog, list);
+		// Open auto-focus ring is suppressed while the caret stays live in search.
+		expect(input).toHaveAttribute("data-picker-open-focus", "true");
+		await userEvent.tab();
+		expect(input).not.toHaveAttribute("data-picker-open-focus");
+	},
+};
+
+export const AnchoredEffortGlass: Story = {
+	render: () => (
+		<GlassSurfaceHost>
+			<AnchoredFrame />
+		</GlassSurfaceHost>
+	),
+	play: async () => {
+		const { dialog, input: list } = await openFromChip("effort");
+		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
+		expectComposerPickerPaint(dialog, list);
+		// Effort widens to 352px so the default checkbox and footer hint stay single-line.
+		expect(box(dialog).width).toBeGreaterThanOrEqual(340);
+		expect(list).toHaveAttribute("data-picker-open-focus", "true");
+		await userEvent.tab();
+		expect(list).not.toHaveAttribute("data-picker-open-focus");
 	},
 };
 

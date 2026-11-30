@@ -610,13 +610,10 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "anchored picker option row pointer tone",
 		file: "src/renderer/src/styles/index.css",
-		/* Pin the shipped recipe: the pointer step uses the palette ground, not
-		 * a separate accent role that may be indistinguishable from the paper. */
-		must: `--picker-pointer: light-dark(
-		color-mix(in srgb, var(--picker-paper), black 10%),
-		color-mix(in srgb, var(--picker-paper), white 7%)
-	);`,
-		why: "anchored hover steps darker on light paper and brighter on dark paper, without needing accent tint or a perimeter",
+		/* Pin the shipped recipe: the pointer step mixes the theme's own paper
+		 * toward `--lo-ink`, keeping palette hue and chroma without accent/border noise. */
+		must: "--picker-pointer: color-mix(in srgb, var(--picker-paper), var(--lo-ink) 6%);",
+		why: "anchored hover steps from the palette well toward theme ink without desaturating to flat grey or borrowing accent/perimeter noise",
 	},
 	{
 		/*
@@ -1386,8 +1383,8 @@ for (const entry of palettes) evaluatePalette(run, entry);
 	}
 }
 
-/* Read the anchored Model row's actual sRGB paint, not the generic floating
- * panel pair. This runs for Standard and each composed preset. */
+/* Read the anchored Model/Effort row's actual sRGB paint, not the generic
+ * floating panel pair. This runs for Standard and each composed preset. */
 {
 	const source = readFileSync(
 		join(ROOT, "src/renderer/src/styles/index.css"),
@@ -1402,12 +1399,14 @@ for (const entry of palettes) evaluatePalette(run, entry);
 	)
 		? "ink"
 		: "inkMuted";
-	const activeMix = rules.match(
-		/--picker-active: light-dark\( color-mix\(in srgb, var\(--picker-paper\), black (\d+)%\), color-mix\(in srgb, var\(--picker-paper\), white (\d+)%\) \);/,
+	const solidActiveMix = rules.match(
+		/--picker-active: color-mix\(in srgb, var\(--picker-paper\), var\(--lo-ink\) (\d+)%\);/,
 	);
 	if (
-		!activeMix ||
-		!rules.includes(`${scope} { --picker-paper: var(--lo-elevated);`) ||
+		!solidActiveMix ||
+		!rules.includes(
+			"[data-quick-picker] { --picker-paper: var(--lo-elevated);",
+		) ||
 		!rules.includes(
 			`${scope} ${target} { background-color: var(--picker-active); }`,
 		)
@@ -1416,26 +1415,20 @@ for (const entry of palettes) evaluatePalette(run, entry);
 			"anchored picker active/picked paint is unmeasured — read its actual ground and fill",
 		);
 	} else {
-		const [, lightMix, darkMix] = activeMix;
+		const [, solidActivePct] = solidActiveMix;
 		/*
-		 * THE NEUTRAL PAPER (operator, 2026-11-27). Over a glass composer the
-		 * anchored pickers' `--picker-paper` is the derived neutral paper, not
-		 * `elevated`, so the active fill is measured on BOTH papers a dark palette
-		 * can paint. The rule is read back, not mirrored: its two numbers must be
-		 * the constants `evaluate.mjs` § 6a asserts the paper's own floors with,
-		 * and an unreadable rule FAILS CLOSED rather than measuring last week's
-		 * paper. (Light palettes resolve the paper to `elevated` via `light-dark`.)
+		 * THE NEUTRAL PAPER (Command Palette, operator 2026-11-27). Command Palette
+		 * still wears `--lo-neutral-paper` over its modal scrim, so keep verifying
+		 * its derivation against `NEUTRAL_PAPER_CHROMA` / `NEUTRAL_PAPER_LIGHTNESS`.
+		 * Anchored Model/Effort pickers no longer use `--lo-neutral-paper`; they
+		 * inherit the theme-tinted glass overlay + inset well instead.
 		 */
 		const neutral = rules.match(
-			/\[data-lo-neutral-paper\], \[data-quick-picker\]\[data-picker-placement="anchored"\] \{ --lo-neutral-paper: light-dark\( var\(--lo-elevated\), oklch\(from var\(--lo-elevated\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \); \}/,
+			/\[data-lo-neutral-paper\] \{ --lo-neutral-paper: light-dark\( var\(--lo-elevated\), oklch\(from var\(--lo-elevated\) calc\(l - ([\d.]+)\) calc\(c \* ([\d.]+)\) h\) \); \}/,
 		);
-		const neutralWired =
-			rules.includes(
-				"[data-lo-neutral-paper] { background-color: var(--lo-neutral-paper); }",
-			) &&
-			rules.includes(
-				`${scope} { --picker-paper: var(--lo-neutral-paper); background-color: var(--picker-paper); }`,
-			);
+		const neutralWired = rules.includes(
+			"[data-lo-neutral-paper] { background-color: var(--lo-neutral-paper); }",
+		);
 		run.assertions++;
 		if (
 			!neutral ||
@@ -1448,31 +1441,15 @@ for (const entry of palettes) evaluatePalette(run, entry);
 			);
 		}
 		for (const { id, palette } of palettes) {
-			const light = glassSchemeOf(palette) === "light";
-			const papers = light
-				? [palette.elevated]
-				: [
-						palette.elevated,
-						neutralizeOklch(
-							palette.elevated,
-							NEUTRAL_PAPER_CHROMA,
-							NEUTRAL_PAPER_LIGHTNESS,
-						),
-					];
-			for (const paper of papers) {
-				const fill = over(
-					light ? "#000000" : "#ffffff",
-					paper,
-					Number(light ? lightMix : darkMix) / 100,
-				);
-				for (const ink of new Set(["ink", metadata])) {
-					const contrast = ratio(palette[ink], fill);
-					run.assertions++;
-					if (contrast < 4.5) {
-						fail(
-							`${id}: anchored picker active/picked ${ink} on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
-						);
-					}
+			const paper = palette.elevated;
+			const fill = over(palette.ink, paper, Number(solidActivePct) / 100);
+			for (const ink of new Set(["ink", metadata])) {
+				const contrast = ratio(palette[ink], fill);
+				run.assertions++;
+				if (contrast < 4.5) {
+					fail(
+						`${id}: anchored picker active/picked ${ink} on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+					);
 				}
 			}
 		}
@@ -2907,6 +2884,82 @@ const SIDEBAR_CONVERSATION_ROW_FLOORS = {
 					authoredRun.fail(
 						`${id}: the floating overlay (${scheme}) ${role} on the panel ${end.label} is ${r2(r)}:1, floor ${GLASS_INK_FLOOR}`,
 					);
+				}
+			}
+		}
+	}
+	/*
+	 * Anchored quick picker well, active row and accented current checkmark on
+	 * Window glass. Read the actual CSS percentages from `styles/index.css` so
+	 * the contract measures the exact layers the browser composites over the
+	 * translucent floating overlay at both default (80) and max clarity (100).
+	 */
+	{
+		const pickerCss = readFileSync(
+			join(ROOT, "src/renderer/src/styles/index.css"),
+			"utf8",
+		)
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/\s+/g, " ");
+		const glassWellMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-well\] \{ background-color: light-dark\( color-mix\(in srgb, white (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \);/,
+		);
+		const glassActiveMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \{ --picker-pointer: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); --picker-active: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); \}/,
+		);
+		const glassCheckWired = pickerCss.includes(
+			'html[data-glass] [data-quick-picker][data-picker-placement="anchored"] [data-picker-current-check]:not([data-disabled]) { color: color-mix( in srgb, var(--lo-ink) calc(var(--lo-glass-overlay-ink-mix, 0) * 100%), var(--lo-accent) ); }',
+		);
+		authoredRun.assertions++;
+		if (!glassWellMatch || !glassActiveMatch || !glassCheckWired) {
+			authoredRun.fail(
+				"anchored quick picker glass well, active row or current-check CSS rules are unreadable in src/renderer/src/styles/index.css",
+			);
+		} else {
+			const lightWellAlpha = Number(glassWellMatch[1]) / 100;
+			const darkWellAlpha = Number(glassWellMatch[2]) / 100;
+			const glassActiveAlpha = Number(glassActiveMatch[2]) / 100;
+			for (const { id, palette } of palettes) {
+				const scheme = glassSchemeOf(palette);
+				const floor = committed.overlayFloor?.[scheme];
+				const inkMix = committed.overlayInkMix?.[scheme] ?? 0;
+				if (floor === undefined) continue;
+				let backing = 1;
+				for (const tier of Object.keys(committed.alphaFloor))
+					backing = Math.min(
+						backing,
+						committed.alphaFloor[tier][scheme]?.canvas ?? 1,
+					);
+				const backdrop = scheme === "dark" ? "#ffffff" : "#000000";
+				const beneath = glassComposite(palette.canvas, backing, backdrop);
+				const checkInk = glassComposite(palette.ink, inkMix, palette.accent);
+				for (const end of OVERLAY_ENDS) {
+					const top = Math.max(LANE_ALPHA_CEILING, floor);
+					const alpha =
+						Math.round((top - (end.intensity / 100) * (top - floor)) * 100) /
+						100;
+					const shell = glassComposite(palette.elevated, alpha, beneath);
+					const well = glassComposite(
+						scheme === "light" ? "#ffffff" : palette.sunken,
+						scheme === "light" ? lightWellAlpha : darkWellAlpha,
+						shell,
+					);
+					const activeRow = glassComposite(palette.ink, glassActiveAlpha, well);
+					for (const [label, ink, ground] of [
+						["glass well ink", palette.ink, well],
+						["glass well inkMuted", palette.inkMuted, well],
+						["glass active row ink", palette.ink, activeRow],
+						["glass current check on well", checkInk, well],
+						["glass current check on active", checkInk, activeRow],
+					]) {
+						authoredRun.assertions++;
+						const got = glassRatio(ink, ground);
+						if (got < GLASS_INK_FLOOR) {
+							authoredRun.fail(
+								`${id}: anchored picker ${label} (${scheme}) ${end.label} is ${r2(got)}:1, floor ${GLASS_INK_FLOOR}`,
+							);
+						}
+					}
 				}
 			}
 		}

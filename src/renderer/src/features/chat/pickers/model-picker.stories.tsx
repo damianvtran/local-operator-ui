@@ -1310,11 +1310,11 @@ export const Busy: Story = {
 		// dialog: DialogContent's icon-only dismiss button intentionally shares
 		// the accessible name, but it is not the footer action this play tests.
 		const busyHint = screen.getByText("Switching the model…", { exact: true });
-		const footer = busyHint.closest<HTMLElement>("[data-picker-footer]");
-		if (!footer) throw new Error("Picker footer was not rendered");
+		const dialog = busyHint.closest<HTMLElement>("[data-quick-picker]");
+		if (!dialog) throw new Error("Picker dialog was not rendered");
 		await waitFor(() =>
 			expect(
-				within(footer).getByRole("button", { name: "Close" }),
+				within(dialog).getByRole("button", { name: "Close" }),
 			).toBeTruthy(),
 		);
 		// U1's ordering: the paint is already on the band's side of the wire
