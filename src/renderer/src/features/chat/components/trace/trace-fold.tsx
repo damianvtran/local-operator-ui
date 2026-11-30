@@ -78,14 +78,7 @@
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import {
-	Fragment,
-	type ReactNode,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import type { TextDirection } from "../../../../../../i18n/direction";
 import {
 	foldMediaClause,
@@ -129,9 +122,6 @@ const unitsTitle = (units: string[], dir: TextDirection): string =>
 	units
 		.map((unit) => (dir === "rtl" ? `\u2067${unit}\u2069` : unit))
 		.join(foldUnitSeparator());
-
-const useIsomorphicLayoutEffect =
-	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /** The fold's clock ticks at 1Hz, the interval the row's own clock uses. */
 const FOLD_CLOCK_MS = 1000;
@@ -259,23 +249,28 @@ export const TraceFold = ({
 	/*
 	 * Smoothly fade newly appearing or swapping live clauses after initial mount
 	 * (e.g. tool 3 finishes and tool 4 starts while the fold stays collapsed).
-	 * Never plays on initial mount; synchronous removal when `live === null`
+	 * Derived during render with alternating twin fade classes on ONE persistent
+	 * `<span data-fold-live="">` so hover tooltips and selection survive swaps;
+	 * never plays on initial mount and synchronous removal on `live === null`
 	 * stays intact.
 	 */
 	const liveKey = live ? `${live.verb}:${live.object}` : null;
-	const mountedLiveRef = useRef(false);
-	const prevLiveKeyRef = useRef<string | null>(liveKey);
-	const [liveRevision, setLiveRevision] = useState(0);
-	useIsomorphicLayoutEffect(() => {
-		if (mountedLiveRef.current) {
-			if (liveKey !== null && prevLiveKeyRef.current !== liveKey) {
-				setLiveRevision((revision) => revision + 1);
-			}
-		} else {
-			mountedLiveRef.current = true;
-		}
-		prevLiveKeyRef.current = liveKey;
-	}, [liveKey]);
+	const [liveFade, setLiveFade] = useState<{
+		prevLiveKey: string | null;
+		rev: number;
+	}>({ prevLiveKey: liveKey, rev: 0 });
+	if (liveFade.prevLiveKey !== liveKey) {
+		setLiveFade({
+			prevLiveKey: liveKey,
+			rev: liveKey !== null ? liveFade.rev + 1 : liveFade.rev,
+		});
+	}
+	const liveFadeClass =
+		liveFade.rev === 0
+			? null
+			: liveFade.rev % 2 === 1
+				? "lo-tool-state-fade"
+				: "lo-tool-state-fade-alt";
 	/*
 	 * NO CONDENSE EVENT LIVES IN THIS COMPONENT, and that is now the whole of the
 	 * state rule (operator report, 2026-09-27): a fold is opened and closed by
@@ -389,7 +384,6 @@ export const TraceFold = ({
 								 * behaviour suite drives (`scripts/trace-fold-behaviour.test.mjs`).
 								 */}
 								<span
-									key={liveRevision > 0 ? `live-${liveRevision}` : undefined}
 									data-fold-live=""
 									/*
 									 * `shrink-[100000]`: THE NAME IS THE ELEMENT THAT YIELDS, and it yields to
@@ -405,7 +399,7 @@ export const TraceFold = ({
 									 */
 									className={cn(
 										"min-w-0 shrink-[100000] truncate",
-										liveRevision > 0 && "lo-tool-state-fade",
+										liveFadeClass,
 									)}
 									/*
 									 * The name is the only element here that truncates, so the full text

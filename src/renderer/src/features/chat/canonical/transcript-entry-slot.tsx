@@ -219,16 +219,22 @@ export function TranscriptEntrySlot({
 		let done = false;
 		const applyTargetHeight = (nextHeight: number) => {
 			if (done) return;
-			if (deadline.current === null || performance.now() >= deadline.current) {
+			const remainingNow =
+				deadline.current === null
+					? 0
+					: Math.max(0, Math.round(deadline.current - performance.now()));
+			if (remainingNow === 0) {
 				finish();
 				return;
 			}
 			// Retarget the running height transition instead of abort-snapping when
 			// payload height shifts mid-flight (e.g. a live clause wrapping) while
-			// column width stays within tolerance.
+			// column width stays within tolerance, updating the transition duration
+			// to the remaining ceiling so late retargets settle cleanly on time.
 			target = nextHeight;
 			runningTarget.current = nextHeight;
 			shell.dataset.loTargetHeight = String(nextHeight);
+			shell.style.transition = `height ${Math.min(180, Math.max(1, remainingNow))}ms var(--ease-out-quart)`;
 			shell.style.height = `${nextHeight}px`;
 		};
 		// The shell's observer already runs before paint on every interpolated

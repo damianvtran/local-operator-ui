@@ -372,10 +372,11 @@ export const Disclosure = ({
 		exiting: false,
 		entering: false,
 	});
+	const canAnimateBody = animate && !disabled && children != null;
 	if (
 		bodyMotion.prevOpen !== isOpen ||
 		bodyMotion.prevAnimate !== animate ||
-		(!animate && bodyMotion.exiting)
+		(!canAnimateBody && bodyMotion.exiting)
 	) {
 		const opening = !bodyMotion.prevOpen && isOpen;
 		const closing = bodyMotion.prevOpen && !isOpen;
@@ -383,13 +384,9 @@ export const Disclosure = ({
 			prevOpen: isOpen,
 			prevAnimate: animate,
 			exiting: Boolean(
-				animate &&
-					children != null &&
-					(closing || (!isOpen && bodyMotion.exiting)),
+				canAnimateBody && (closing || (!isOpen && bodyMotion.exiting)),
 			),
-			entering: Boolean(
-				animate && bodyMotion.prevAnimate && opening && children != null,
-			),
+			entering: Boolean(canAnimateBody && bodyMotion.prevAnimate && opening),
 		});
 	}
 	const handleExitComplete = () => {
@@ -400,16 +397,20 @@ export const Disclosure = ({
 	/*
 	 * Fade the chevron in when a static row (`disabled: true`, e.g. a composing
 	 * tool call before args/output arrive) becomes expandable after mount.
-	 * Never plays on initial mount of an already-expandable row.
+	 * Derived during render so the chevron paints its fade in the same commit
+	 * with zero extra layout-effect re-render, and never plays on initial mount.
 	 */
-	const wasDisabled = useRef(disabled);
-	const [chevronReveal, setChevronReveal] = useState(0);
-	useIsomorphicLayoutEffect(() => {
-		if (wasDisabled.current && !disabled) {
-			setChevronReveal((count) => count + 1);
-		}
-		wasDisabled.current = disabled;
-	}, [disabled]);
+	const [chevronMotion, setChevronMotion] = useState<{
+		prevDisabled: boolean;
+		revealed: boolean;
+	}>({ prevDisabled: disabled, revealed: false });
+	if (chevronMotion.prevDisabled !== disabled) {
+		setChevronMotion({
+			prevDisabled: disabled,
+			revealed: chevronMotion.prevDisabled && !disabled,
+		});
+	}
+	const chevronRevealed = chevronMotion.revealed;
 	const contentId = useId();
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	// The chevron slot, and the mark inside it, take the first line's height when
@@ -636,11 +637,10 @@ export const Disclosure = ({
 			>
 				{chevron === "leading" && (
 					<span
-						key={chevronReveal > 0 ? `chevron-${chevronReveal}` : undefined}
 						className={cn(
 							"flex text-ink-disabled",
 							mark,
-							chevronReveal > 0 && "lo-tool-state-fade",
+							chevronRevealed && "lo-tool-state-fade",
 							chevronClassName,
 						)}
 					>
@@ -650,11 +650,10 @@ export const Disclosure = ({
 				<span className="min-w-0 flex-1">{summary}</span>
 				{chevron === "trailing" && (
 					<span
-						key={chevronReveal > 0 ? `chevron-${chevronReveal}` : undefined}
 						className={cn(
 							"flex text-ink-disabled",
 							mark,
-							chevronReveal > 0 && "lo-tool-state-fade",
+							chevronRevealed && "lo-tool-state-fade",
 							chevronClassName,
 						)}
 					>
@@ -666,7 +665,12 @@ export const Disclosure = ({
 	);
 
 	return (
-		<div className={className}>
+		<div
+			className={cn(
+				"transition-colors duration-fast ease-out-quart",
+				className,
+			)}
+		>
 			{/*
 			 * ONE ROW WHEN THERE IS A TRAILING CONTROL, the trigger alone otherwise — and
 			 * the branch is on `trailing` rather than always wrapping so that every other

@@ -995,11 +995,31 @@ test("live clause fades only on post-mount swap and still removes synchronously 
 	const swapped = mounted.container.querySelector("[data-fold-live]");
 	assert.ok(swapped, "swapped live clause is present");
 	assert.equal(
+		swapped === initial,
+		true,
+		"live-clause swap keeps the exact same DOM node (no key remount)",
+	);
+	assert.equal(
 		swapped.classList.contains("lo-tool-state-fade"),
 		true,
 		"post-mount live-clause change applies lo-tool-state-fade",
 	);
 	assert.match(swapped.className, SHRINK_LIVE_RE);
+	await mounted.render({
+		span: null,
+		live: { verb: "Editing", object: "src/index.ts" },
+	});
+	const swappedAgain = mounted.container.querySelector("[data-fold-live]");
+	assert.equal(
+		swappedAgain === initial,
+		true,
+		"consecutive live-clause swap keeps the exact same DOM node",
+	);
+	assert.equal(
+		swappedAgain.classList.contains("lo-tool-state-fade-alt"),
+		true,
+		"second swap alternates to lo-tool-state-fade-alt to re-trigger CSS fade without remounting",
+	);
 	await mounted.render({ span: null, live: null });
 	assert.equal(
 		mounted.container.querySelector("[data-fold-live]"),

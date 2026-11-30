@@ -54,13 +54,7 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import {
-	type ReactNode,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-} from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
 	AwaitingAcceptanceGlyph,
 	DeliveryUnconfirmedGlyph,
@@ -559,9 +553,6 @@ const OUTCOME_LABEL_KEY = {
 	receipt: "",
 } as const;
 
-const useIsomorphicLayoutEffect =
-	typeof window === "undefined" ? useEffect : useLayoutEffect;
-
 /**
  * The row's verdict word for `outcome`, resolved when the row renders.
  *
@@ -904,6 +895,7 @@ const StatusCluster = ({
 			<span
 				className={cn(
 					"hidden w-[5ch] text-right font-mono text-ink-dim text-mono-sm tabular-nums @[19rem]/toolrow:inline",
+					settledFresh && Boolean(text) && "lo-tool-state-fade",
 				)}
 			>
 				{text}
@@ -958,31 +950,75 @@ export const ToolRow = ({
 	const running = outcome === "running";
 	/*
 	 * Live in-place state transitions (strictly post-mount, never on history or
-	 * cold open): fade newly resolved arguments/summaries when composing copy or
-	 * a pending hold clears, and fade newly appearing diff counts / verdict words
-	 * / outcome glyphs when a live running row settles.
+	 * cold open): derive summary-resolution and running->settled transitions
+	 * during render (zero extra layout-effect commit, zero `<bdi>` remounts).
+	 * `settledFresh` clears after the 120ms settle fade finishes so resizing a
+	 * settled row across container-query breakpoints never replays the fade.
 	 */
-	const prevOutcomeRef = useRef(outcome);
-	const prevSummaryIsCopyRef = useRef(summaryIsCopy);
-	const prevSummaryHoldRef = useRef(summaryHold);
-	const [summaryFadeKey, setSummaryFadeKey] = useState(0);
-	const [settledFresh, setSettledFresh] = useState(false);
-	useIsomorphicLayoutEffect(() => {
+	const [rowMotion, setRowMotion] = useState<{
+		prevOutcome: ToolRowOutcome;
+		prevSummaryIsCopy: boolean;
+		prevSummaryHold: boolean;
+		summaryFadeRev: number;
+		settledFresh: boolean;
+	}>({
+		prevOutcome: outcome,
+		prevSummaryIsCopy: summaryIsCopy,
+		prevSummaryHold: summaryHold,
+		summaryFadeRev: 0,
+		settledFresh: false,
+	});
+	if (
+		rowMotion.prevOutcome !== outcome ||
+		rowMotion.prevSummaryIsCopy !== summaryIsCopy ||
+		rowMotion.prevSummaryHold !== summaryHold
+	) {
+		const summaryResolved =
+			(rowMotion.prevSummaryIsCopy && !summaryIsCopy) ||
+			(rowMotion.prevSummaryHold && !summaryHold);
+		const justSettled =
+			rowMotion.prevOutcome === "running" && outcome !== "running";
+		const restarted =
+			rowMotion.prevOutcome !== "running" && outcome === "running";
+		setRowMotion({
+			prevOutcome: outcome,
+			prevSummaryIsCopy: summaryIsCopy,
+			prevSummaryHold: summaryHold,
+			summaryFadeRev: summaryResolved
+				? rowMotion.summaryFadeRev + 1
+				: rowMotion.summaryFadeRev,
+			settledFresh: justSettled
+				? true
+				: restarted
+					? false
+					: rowMotion.settledFresh,
+		});
+	}
+	const settledFresh = rowMotion.settledFresh;
+	const summaryFadeClass =
+		rowMotion.summaryFadeRev === 0
+			? undefined
+			: rowMotion.summaryFadeRev % 2 === 1
+				? "lo-tool-state-fade"
+				: "lo-tool-state-fade-alt";
+	useEffect(() => {
+		if (!settledFresh) return;
 		if (
-			(prevSummaryIsCopyRef.current && !summaryIsCopy) ||
-			(prevSummaryHoldRef.current && !summaryHold)
+			typeof window !== "undefined" &&
+			window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
 		) {
-			setSummaryFadeKey((count) => count + 1);
+			setRowMotion((prev) =>
+				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+			);
+			return;
 		}
-		if (prevOutcomeRef.current === "running" && outcome !== "running") {
-			setSettledFresh(true);
-		} else if (outcome === "running" && prevOutcomeRef.current !== "running") {
-			setSettledFresh(false);
-		}
-		prevOutcomeRef.current = outcome;
-		prevSummaryIsCopyRef.current = summaryIsCopy;
-		prevSummaryHoldRef.current = summaryHold;
-	}, [outcome, summaryIsCopy, summaryHold]);
+		const timer = window.setTimeout(() => {
+			setRowMotion((prev) =>
+				prev.settledFresh ? { ...prev, settledFresh: false } : prev,
+			);
+		}, 180);
+		return () => window.clearTimeout(timer);
+	}, [settledFresh]);
 	// The GROUND is gated on the `error` outcome alone, deliberately: see
 	// `neverSent` below, which states why a not-run row does not claim the wash.
 	// Its INK is not gated the same way — the name and the tool glyph take
@@ -1189,8 +1225,7 @@ export const ToolRow = ({
 					 * before; the size inside the copy is already its own FSI..PDI run.
 					 */
 					<bdi
-						key={summaryFadeKey > 0 ? summaryFadeKey : undefined}
-						className={summaryFadeKey > 0 ? "lo-tool-state-fade" : undefined}
+						className={summaryFadeClass}
 						dir={summaryIsCopy ? direction : "ltr"}
 					>
 						{summaryText}
@@ -1251,14 +1286,18 @@ export const ToolRow = ({
 			summary={row}
 			chevron="leading"
 			defaultOpen={defaultOpen}
-			className={cn("@container/toolrow", className)}
+			// Keep the symmetrical 8px outer bleed on both branches so switching
+			// `(running, no-details) -> (settled, with-details)` lets the outer
+			// wrapper fade its running ground smoothly without shifting its box.
+			className={cn("@container/toolrow -mx-2 rounded-sm px-2", className)}
 			triggerData={glassState}
 			rowClassName={ROW_HEIGHT}
 			// The whole row is the target, so it takes a row-shaped ground that
 			// bleeds 8px past the text on both sides while the text stays on the
-			// rail — the same idiom `TraceLine` uses, and the one a list row has in
-			// Warp, Zed and VS Code.
-			triggerClassName={cn("-mx-2 rounded-sm px-2", ground)}
+			// rail — `w-[calc(100%+1rem)]` matches `TurnSummary` and the disabled
+			// wrapper's `100% + 16px` box so the right edge shifts 0px when a
+			// composing row becomes expandable.
+			triggerClassName={cn("-mx-2 w-[calc(100%+1rem)] rounded-sm px-2", ground)}
 		>
 			{details}
 		</Disclosure>
@@ -1271,8 +1310,8 @@ export const ToolRow = ({
 			triggerData={glassState}
 			rowClassName={ROW_HEIGHT}
 			className={cn(
-				"@container/toolrow",
-				(running || failed) && cn("-mx-2 rounded-sm px-2", ground),
+				"@container/toolrow -mx-2 rounded-sm px-2",
+				(running || failed) && ground,
 				className,
 			)}
 		/>

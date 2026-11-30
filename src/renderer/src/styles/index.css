@@ -51,6 +51,23 @@
 	--lo-stream-ink-from: 0.3;
 	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart) backwards;
 }
+/* Alternating twin keyframe for persistent-node in-place state fades (working
+ * line activity, fold live clause, resolved tool summary): toggling between
+ * `.lo-tool-state-fade` and `.lo-tool-state-fade-alt` restarts the 120ms
+ * opacity fade on the same DOM node without remounting via React `key`. */
+@keyframes lo-stream-ink-alt {
+	from {
+		opacity: var(--lo-stream-ink-from, 0.55);
+	}
+	to {
+		opacity: 1;
+	}
+}
+.lo-tool-state-fade-alt {
+	--lo-stream-ink-from: 0.3;
+	animation: lo-stream-ink-alt var(--duration-fast) var(--ease-out-quart)
+		backwards;
+}
 
 /* A USER MESSAGE FADES INTO POSITION (operator request, 2026-11-11: "the
  * sending should be optimistic where we fade the message into position").

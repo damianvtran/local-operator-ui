@@ -7485,18 +7485,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		enabled: domWindow.enabled,
 		entryIds: new Map(descriptors.map((entry) => [entry.key, entry.recordIds])),
 	};
-	const recordKnownKeys = (record: TranscriptRecord): readonly string[] =>
-		record.kind === "tool" && record.mountKey
-			? [record.id, record.mountKey]
-			: [record.id];
-	const isKnownRow = (
-		knownIds: ReadonlySet<string>,
-		record: TranscriptRecord,
-	) =>
-		knownIds.has(record.id) ||
-		(record.kind === "tool" &&
-			record.mountKey !== undefined &&
-			knownIds.has(record.mountKey));
+	// Track each row's stable mount identity (`mountKey` when promoted from
+	// `tool_call_compose`, otherwise `record.id`) in `arrivalLedger` — never
+	// raw `tool:compose:0` alongside `mountKey` — so a fresh `compose:0` on a
+	// later step/turn with a new monotonic `mountKey` still receives its arrival
+	// fade while in-place promotion and durable history merge never replay it.
 	// Arrival is a model-tail event, never a history prepend or DOM remount.
 	if (
 		arrivalLedger.current?.session !== foldKey ||
@@ -7506,7 +7499,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			session: foldKey,
 			stated: foldIdentity.current.session,
 			epoch: transcript.viewEpoch,
-			ids: new Set(rows.flatMap((row) => recordKnownKeys(row.record))),
+			ids: new Set(rows.map((row) => mountKeyOf(row.record))),
 			feedReady: motionFeedReady,
 		};
 		slotExtents.current.clear();
@@ -7537,8 +7530,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			stated: foldIdentity.current.session,
 			ids: new Set(
 				rows
-					.flatMap((row) => recordKnownKeys(row.record))
-					.filter((id) => !painted.has(id)),
+					.map((row) => mountKeyOf(row.record))
+					.filter((key) => !painted.has(key)),
 			),
 		};
 	}
@@ -7546,7 +7539,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const known = ledger.ids;
 	let lastKnown = -1;
 	rows.forEach((row, index) => {
-		if (isKnownRow(known, row.record)) lastKnown = index;
+		if (known.has(mountKeyOf(row.record))) lastKnown = index;
 	});
 	const arriving = new Set(
 		paneIsLive
@@ -7555,7 +7548,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					.filter(
 						({ record }) =>
 							!record.sourcePrecedes &&
-							!isKnownRow(known, record) &&
+							!known.has(mountKeyOf(record)) &&
 							((motionFeedReady && ledger.feedReady) ||
 								(record.kind === "user" && record.local)),
 					)
@@ -7571,9 +7564,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			epoch: transcript.viewEpoch,
 			painted: rows.length > 0,
 		};
-		for (const row of rows) {
-			for (const knownId of recordKnownKeys(row.record)) known.add(knownId);
-		}
+		for (const row of rows) known.add(mountKeyOf(row.record));
 		viewState.current.store.prune(
 			new Set(rawRecords.current.map((record) => record.id)),
 		);

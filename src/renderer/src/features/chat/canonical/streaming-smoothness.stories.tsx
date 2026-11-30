@@ -1241,7 +1241,7 @@ function ToolLineTransitionsFrame() {
 			{
 				kind: "user",
 				id: "tls-u-1",
-				ts: TS,
+				ts: Date.now() - 5_000,
 				text: "Inspect the smoothness of tool lines across every transition.",
 				images: [],
 			},
@@ -1290,7 +1290,9 @@ function ToolLineTransitionsFrame() {
 			(el) => el.dataset.recordId ?? el.dataset.loWorkingLine ?? el.tagName,
 		);
 		const stateFades = [
-			...region.querySelectorAll<HTMLElement>(".lo-tool-state-fade"),
+			...region.querySelectorAll<HTMLElement>(
+				".lo-tool-state-fade, .lo-tool-state-fade-alt",
+			),
 		].map((el) => el.textContent?.trim().slice(0, 40) ?? el.tagName);
 		const disclosureBodies = [
 			...region.querySelectorAll<HTMLElement>("[data-disclosure-body]"),
@@ -1341,6 +1343,7 @@ function ToolLineTransitionsFrame() {
 	};
 
 	const stepComposing = () => {
+		const now = Date.now();
 		setWaiting(true);
 		setWorkingPhase("thinking");
 		setWorkingText("Drafting tool call");
@@ -1353,13 +1356,14 @@ function ToolLineTransitionsFrame() {
 					tool_name: "read",
 					argument_bytes: 42,
 				},
-				TS + 1_000,
+				now - 3_000,
 			),
 		);
 		setStepLog("1: composing (compose:0)");
 	};
 
 	const stepPromoteAndRun = () => {
+		const now = Date.now();
 		setWorkingPhase("running");
 		setWorkingText("Running 1 tool");
 		setTranscript((prev) => {
@@ -1373,7 +1377,7 @@ function ToolLineTransitionsFrame() {
 					argument_bytes: 64,
 					dictation_complete: true,
 				},
-				TS + 1_200,
+				now - 2_400,
 			);
 			return applyEvent(
 				promoted,
@@ -1382,15 +1386,16 @@ function ToolLineTransitionsFrame() {
 					tool_call_id: "call_1",
 					tool_name: "read",
 					args: { path: "src/renderer/src/styles/index.css" },
-					started_at_epoch: (TS + 1_300) / 1000,
+					started_at_epoch: (now - 1_200) / 1000,
 				},
-				TS + 1_300,
+				now - 2_200,
 			);
 		});
 		setStepLog("2: promoted & running (call_1)");
 	};
 
 	const stepSettleSuccess = () => {
+		const now = Date.now();
 		setTranscript((prev) =>
 			applyEvent(
 				prev,
@@ -1405,13 +1410,14 @@ function ToolLineTransitionsFrame() {
 					is_error: false,
 					duration_s: 0.4,
 				},
-				TS + 1_700,
+				now - 1_800,
 			),
 		);
 		setStepLog("3: settled success (+12 -3, expandable)");
 	};
 
 	const stepSecondToolError = () => {
+		const now = Date.now();
 		setWorkingText("Running 1 tool");
 		setTranscript((prev) => {
 			const started = applyEvent(
@@ -1421,9 +1427,9 @@ function ToolLineTransitionsFrame() {
 					tool_call_id: "call_2",
 					tool_name: "bash",
 					args: { command: "pnpm check-types" },
-					started_at_epoch: (TS + 2_000) / 1000,
+					started_at_epoch: (now - 1_500) / 1000,
 				},
-				TS + 2_000,
+				now - 1_500,
 			);
 			return applyEvent(
 				started,
@@ -1437,13 +1443,14 @@ function ToolLineTransitionsFrame() {
 					is_error: true,
 					duration_s: 0.8,
 				},
-				TS + 2_800,
+				now - 1_200,
 			);
 		});
 		setStepLog("4: second tool settled error (inline [T1, T2])");
 	};
 
 	const stepFoldThirdTool = () => {
+		const now = Date.now();
 		setWorkingPhase("running");
 		setWorkingText("Running 1 tool");
 		setTranscript((prev) =>
@@ -1454,15 +1461,16 @@ function ToolLineTransitionsFrame() {
 					tool_call_id: "call_3",
 					tool_name: "grep",
 					args: { pattern: "lo-transcript-arrival" },
-					started_at_epoch: (TS + 3_000) / 1000,
+					started_at_epoch: (now - 2_500) / 1000,
 				},
-				TS + 3_000,
+				now - 1_000,
 			),
 		);
 		setStepLog("5: inline [T1, T2] -> 3-row TraceFold (call_3 live)");
 	};
 
 	const stepSwapFoldLiveClause = () => {
+		const now = Date.now();
 		setWorkingText("Running 1 tool");
 		setTranscript((prev) => {
 			const ended = applyEvent(
@@ -1477,7 +1485,7 @@ function ToolLineTransitionsFrame() {
 					is_error: false,
 					duration_s: 0.3,
 				},
-				TS + 3_300,
+				now - 500,
 			);
 			return applyEvent(
 				ended,
@@ -1486,15 +1494,16 @@ function ToolLineTransitionsFrame() {
 					tool_call_id: "call_4",
 					tool_name: "read",
 					args: { path: "docs/branding.md" },
-					started_at_epoch: (TS + 3_400) / 1000,
+					started_at_epoch: (now - 1_200) / 1000,
 				},
-				TS + 3_400,
+				now - 400,
 			);
 		});
 		setStepLog("6: TraceFold live clause swapped (call_3 -> call_4)");
 	};
 
 	const stepCollapseToTurnSummary = () => {
+		const now = Date.now();
 		setWaiting(false);
 		setWorkingPhase("responding");
 		setWorkingText("Responding");
@@ -1511,12 +1520,12 @@ function ToolLineTransitionsFrame() {
 					is_error: false,
 					duration_s: 0.2,
 				},
-				TS + 3_600,
+				now - 100,
 			);
 			const answerRec: TranscriptRecord = {
 				kind: "assistant",
 				id: "tls-a-1",
-				ts: TS + 4_000,
+				ts: now,
 				text: "All four tool steps completed and collapsed cleanly into the turn summary bar.",
 				streaming: false,
 				complete: true,

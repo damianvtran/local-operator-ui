@@ -2225,6 +2225,24 @@ function supersedesRetire(
  * one that has already settled — which is half of what makes the repeat
  * announcement a no-op (the caller's equality gate is the other half).
  */
+/**
+ * Monotonic per-instance mount identity for live `tool_call_compose` rows.
+ *
+ * Placeholders repeat across turns and steps (`compose:0`, `compose:1`, ...).
+ * Minting a unique mount key per live compose row ensures promoting step 1
+ * (`compose:0 -> call_1`) and then starting/promoting step 2 (`compose:0 -> call_2`)
+ * never collides React keys, DOM-window slots, extents, or arrival ledgers.
+ *
+ * Minted ONLY for live `tool_call_compose` records when no announced row exists
+ * yet (never for durable history rows) so `condense.parity.json` stays
+ * deterministic.
+ */
+let nextToolMountSeq = 0;
+function mintToolMountKey(): string {
+	nextToolMountSeq += 1;
+	return `tool-mount:${nextToolMountSeq}`; // i18n: ignore internal React mount key; never rendered
+}
+
 function supersedesRekey(
 	state: TranscriptState,
 	placeholderCallId: string,
@@ -2241,11 +2259,12 @@ function supersedesRekey(
 	)
 		return state;
 	const records = state.records.slice();
-	// Keep the placeholder's original mount identity on the promoted record so
-	// React preserves the mounted `ToolRow` DOM instance across the id change.
+	// Keep the placeholder's original monotonic mount identity on the promoted
+	// record so React preserves the mounted `ToolRow` DOM instance across the id
+	// change without colliding with future `compose:0` rows.
 	const promoted =
 		record.kind === "tool"
-			? { ...record, mountKey: announcing.mountKey ?? announcing.id }
+			? { ...record, mountKey: announcing.mountKey ?? mintToolMountKey() }
 			: record;
 	records[at] = freezeRecordDeep(promoted);
 	return { ...state, records, index: withIndex(records) };
@@ -5070,10 +5089,15 @@ export function applyHistoryPage(
 		}
 		// Durable rows are authoritative over live projections of the same
 		// message, but a durable tool row lacks the args the live start
-		// carried, so keep those.
+		// carried — and lacks the live `mountKey` that keeps promoted rows
+		// mounted across turn settle — so preserve both.
 		if (current.kind === "tool" && record.kind === "tool") {
+			const preservedMountKey = record.mountKey ?? current.mountKey;
 			const merged: TranscriptRecord = freezeRecordDeep({
 				...record,
+				...(preservedMountKey !== undefined
+					? { mountKey: preservedMountKey }
+					: {}),
 				args: record.args ?? current.args,
 				intent: record.intent ?? current.intent,
 				// A durable row has DIGESTS, a live row has BYTES, and the bytes are
@@ -6512,6 +6536,9 @@ export function applyEvent(
 			const record: TranscriptRecord = {
 				kind: "tool",
 				id,
+				// Unique monotonic mount identity per live compose row so repeated
+				// `compose:{index}` placeholders across steps/turns never collide.
+				mountKey: announced?.mountKey ?? mintToolMountKey(),
 				// The row's own time survives: it was ANNOUNCED then, and the identity
 				// arriving now does not move it — the same reason the TUI carries the
 				// card's navigation anchor over when it moves the card's id.
@@ -6627,6 +6654,9 @@ export function applyEvent(
 			return upsert(seeded, {
 				kind: "tool",
 				id,
+				...(current?.kind === "tool" && current.mountKey !== undefined
+					? { mountKey: current.mountKey }
+					: {}),
 				ts: current?.ts ?? now,
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),

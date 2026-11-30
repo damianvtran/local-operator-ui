@@ -53,13 +53,10 @@
 import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { workingActivityText } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
 import { formatDuration } from "./tool-row-model";
-
-const useIsomorphicLayoutEffect =
-	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * The eight braille frames, the same tuple the TUI's status band, session
@@ -274,14 +271,22 @@ export const WorkingLine = ({
 
 	const entered = useRef(enter);
 	const activityText = workingActivityText(activity);
-	const prevActivityTextRef = useRef(activityText);
-	const [activityRevision, setActivityRevision] = useState(0);
-	useIsomorphicLayoutEffect(() => {
-		if (prevActivityTextRef.current !== activityText) {
-			prevActivityTextRef.current = activityText;
-			setActivityRevision((revision) => revision + 1);
-		}
-	}, [activityText]);
+	// Derive activity text transitions during render and alternate the twin fade
+	// classes on ONE persistent `<span>` (zero React `key` remount, zero
+	// childList churn inside `aria-live="polite"`).
+	const [activityFade, setActivityFade] = useState<{
+		prevText: string;
+		rev: number;
+	}>({ prevText: activityText, rev: 0 });
+	if (activityFade.prevText !== activityText) {
+		setActivityFade({ prevText: activityText, rev: activityFade.rev + 1 });
+	}
+	const activityFadeClass =
+		activityFade.rev === 0
+			? null
+			: activityFade.rev % 2 === 1
+				? "lo-tool-state-fade"
+				: "lo-tool-state-fade-alt";
 
 	return (
 		<div
@@ -316,10 +321,9 @@ export const WorkingLine = ({
 				{SPINNER_FRAMES[frame]}
 			</span>
 			<span
-				key={activityRevision > 0 ? `activity-${activityRevision}` : undefined}
 				className={cn(
 					"min-w-0 truncate font-mono text-ink-dim text-mono-sm",
-					activityRevision > 0 && "lo-tool-state-fade",
+					activityFadeClass,
 				)}
 			>
 				{activityText}

@@ -124,21 +124,29 @@ const ARRIVAL_ANIM_RE =
 const STATE_FADE_FROM_RE = /--lo-stream-ink-from:\s*0\.3;/;
 const STATE_FADE_ANIM_RE =
 	/animation:\s*lo-stream-ink var\(--duration-fast\) var\(--ease-out-quart\) backwards;/;
+const STATE_FADE_ALT_ANIM_RE =
+	/animation:\s*lo-stream-ink-alt var\(--duration-fast\) var\(--ease-out-quart\)\s+backwards;/;
 const TRANSFORM_RE = /transform/;
 const GRID_CLOSED_RE = /grid-rows-\[0fr\]/;
 const GRID_OPEN_RE = /grid-rows-\[1fr\]/;
 const TRANSITION_COLORS_RE = /transition-colors duration-fast ease-out-quart/;
+const BLEED_WIDTH_RE = /w-\[calc\(100%\+1rem\)\]/;
+const RETARGET_TRANSITION_RE = /^height \d+ms var\(--ease-out-quart\)$/;
+const TOOL_MOUNT_RE = /^tool-mount:\d+$/;
 const TWO_RE = /2/;
+const THREE_RE = /3/;
 
 const bundle = await build({
 	stdin: {
 		contents: [
+			'export { Disclosure } from "./src/renderer/src/shared/components/ui/disclosure";',
 			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
+			'export { TraceLine } from "./src/renderer/src/features/chat/components/trace/trace-line";',
 			'export { WorkingLine } from "./src/renderer/src/features/chat/components/trace/working-line";',
 			'export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";',
 			'export { TranscriptEntrySlot } from "./src/renderer/src/features/chat/canonical/transcript-entry-slot";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
-			'export { applyEvent, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -177,11 +185,14 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text, "utf8");
 const {
+	Disclosure,
 	ToolRow,
+	TraceLine,
 	WorkingLine,
 	TranscriptEntrySlot,
 	CanonicalTranscript,
 	applyEvent,
+	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 } = await import(bundlePath.href);
 
@@ -240,6 +251,11 @@ test("1. index.css defines smooth opacity-only arrival (0.25/180ms) and tool-sta
 	assert.match(stateFade, STATE_FADE_FROM_RE);
 	assert.match(stateFade, STATE_FADE_ANIM_RE);
 	assert.doesNotMatch(stateFade, TRANSFORM_RE);
+
+	const stateFadeAlt = rule(".lo-tool-state-fade-alt");
+	assert.match(stateFadeAlt, STATE_FADE_FROM_RE);
+	assert.match(stateFadeAlt, STATE_FADE_ALT_ANIM_RE);
+	assert.doesNotMatch(stateFadeAlt, TRANSFORM_RE);
 });
 
 test("2a. closed expandable ToolRow mounts lazily with zero disclosure DOM and zero matchMedia listeners", async (t) => {
@@ -339,7 +355,33 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		"initial live mount has zero state-fade classes",
 	);
 
-	// Composing copy -> real args AND disabled -> expandable (chevron appears).
+	const initialBdi = live.container.querySelector("bdi");
+	assert.ok(initialBdi, "initial bdi mounted");
+
+	// Step A: Composing copy -> real args while staying disabled: <bdi> stays the exact same DOM node (U2).
+	await live.render(
+		h(ToolRow, {
+			toolName: "edit",
+			summary: "src/app.tsx",
+			summaryIsCopy: false,
+			outcome: "running",
+			durationS: null,
+			startedAt: Date.now(),
+		}),
+	);
+	const bdi = live.container.querySelector("bdi");
+	assert.equal(
+		bdi === initialBdi,
+		true,
+		"resolved args fade on the exact same <bdi> DOM node (zero key remount)",
+	);
+	assert.ok(
+		bdi.classList.contains("lo-tool-state-fade"),
+		"resolved args fade in",
+	);
+
+	// Step B: Details arrive (disabled -> expandable): chevron fades in, outer wrapper survives,
+	// interactive button uses symmetrical w-[calc(100%+1rem)] bleed (D1).
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -351,10 +393,24 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 			details: h("pre", null, "patch"),
 		}),
 	);
-	const bdi = live.container.querySelector("bdi");
-	assert.ok(
-		bdi.classList.contains("lo-tool-state-fade"),
-		"resolved args fade in",
+	const interactiveOuter = live.container.firstElementChild;
+	assert.equal(
+		interactiveOuter === disabledOuter,
+		true,
+		"outer wrapper survives disabled -> interactive transition",
+	);
+	assert.match(
+		interactiveOuter.className,
+		TRANSITION_COLORS_RE,
+		"interactive outer wrapper keeps transition-colors for smooth disabled->settled ground fade",
+	);
+	const interactiveButton = live.container.querySelector(
+		"button[aria-expanded]",
+	);
+	assert.match(
+		interactiveButton.className,
+		BLEED_WIDTH_RE,
+		"interactive ToolRow button uses w-[calc(100%+1rem)] symmetrical bleed matching disabled wrapper",
 	);
 	const chevronWrapper = live.container.querySelector(
 		"button[aria-expanded] > span",
@@ -364,7 +420,7 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 		"newly available chevron fades in when Disclosure transitions disabled -> enabled",
 	);
 
-	// Running -> settled error with diff counters.
+	// Running -> settled error with diff counters and duration.
 	await live.render(
 		h(ToolRow, {
 			toolName: "edit",
@@ -387,6 +443,59 @@ test("2b. ToolRow applies color transitions and strictly post-mount state fades 
 	assert.ok(
 		fades.some((text) => text.toLowerCase().includes("failed")),
 		"newly appearing failure word fades in on running -> settled",
+	);
+	assert.ok(
+		fades.some((text) => text.includes("0.4s")),
+		"settled duration span joins the settle fade (D5)",
+	);
+
+	// After the 180ms settle window, settledFresh clears so container-query resizes never replay fades (U3).
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 220));
+	});
+	const fadesAfterSettle = [
+		...live.container.querySelectorAll(".lo-tool-state-fade"),
+	].map((el) => el.textContent);
+	assert.equal(
+		fadesAfterSettle.some(
+			(text) =>
+				text.includes("+10") ||
+				text.toLowerCase().includes("failed") ||
+				text.includes("0.4s"),
+		),
+		false,
+		"settledFresh clears lo-tool-state-fade from diff counters, failure word, and duration after settle window",
+	);
+
+	// Direct (running, no-details) -> (settled, with-details) keeps outer wrapper transition-colors intact (D1).
+	const directSettle = await mount(
+		t,
+		h(ToolRow, {
+			toolName: "read",
+			summary: "Preparing arguments",
+			summaryIsCopy: true,
+			outcome: "running",
+			durationS: null,
+			startedAt: null,
+		}),
+	);
+	const directOuter = directSettle.container.firstElementChild;
+	assert.match(directOuter.className, TRANSITION_COLORS_RE);
+	await directSettle.render(
+		h(ToolRow, {
+			toolName: "read",
+			summary: "README.md",
+			summaryIsCopy: false,
+			outcome: "success",
+			durationS: 0.2,
+			details: h("pre", null, "hello"),
+		}),
+	);
+	assert.equal(directSettle.container.firstElementChild === directOuter, true);
+	assert.match(directOuter.className, TRANSITION_COLORS_RE);
+	assert.match(
+		directSettle.container.querySelector("button[aria-expanded]").className,
+		BLEED_WIDTH_RE,
 	);
 
 	// summaryHold: true -> false (pending ellipsis -> resolved summary) also fades in.
@@ -562,6 +671,11 @@ test("4. TranscriptEntrySlot starts from 0.25 opacity, tolerates 0.5px width jit
 	);
 	assert.equal(swapped.shell.dataset.loTargetHeight, "40");
 	assert.equal(swapped.shell.style.height, "40px");
+	assert.match(
+		swapped.shell.style.transition,
+		RETARGET_TRANSITION_RE,
+		"mid-flight retarget updates shell transition duration to remaining deadline ceiling (R1-4)",
+	);
 
 	// Width jump > 0.5px still finishes immediately.
 	h1.setDims({ width: 604, height: 40 });
@@ -598,7 +712,7 @@ test("4. TranscriptEntrySlot starts from 0.25 opacity, tolerates 0.5px width jit
 	void origSetProperty;
 });
 
-test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM identity without arrival replay", async (t) => {
+test("5. supersedes_tool_call_id preserves unique monotonic mountKey across repeating compose:0 turns and durable history merge", async (t) => {
 	const TS = 1_760_000_000_000;
 	let state = EMPTY_TRANSCRIPT;
 	const userRecord = {
@@ -613,6 +727,16 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		records: [userRecord],
 		index: new Map([["u-1", 0]]),
 	};
+
+	const consoleErrors = [];
+	const origConsoleError = console.error;
+	console.error = (...args) => {
+		consoleErrors.push(args.map(String).join(" "));
+		origConsoleError(...args);
+	};
+	t.after(() => {
+		console.error = origConsoleError;
+	});
 
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
@@ -650,13 +774,21 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		},
 		TS + 1_000,
 	);
+	const firstComposeMountKey = state.records.find(
+		(r) => r.id === "tool:compose:0",
+	)?.mountKey;
+	assert.match(
+		firstComposeMountKey ?? "",
+		TOOL_MOUNT_RE,
+		"live compose row mints a unique monotonic mountKey",
+	);
 	await render(propsOf(state));
 	const rowBefore = container.querySelector('[data-record-kind="tool"]');
 	const slotBefore = container.querySelector(
-		'[data-lo-entry-key="tool:compose:0"]',
+		`[data-lo-entry-key="${firstComposeMountKey}"]`,
 	);
 	assert.ok(rowBefore, "composing tool row mounted");
-	assert.ok(slotBefore, "entry slot keyed by compose:0");
+	assert.ok(slotBefore, "entry slot keyed by monotonic mountKey");
 	assert.equal(rowBefore.getAttribute("data-record-id"), "tool:compose:0");
 	assert.equal(
 		rowBefore.classList.contains("lo-transcript-arrival"),
@@ -664,12 +796,12 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		"brand new composing tool row arrives once",
 	);
 
-	// Step 2: promote compose:0 -> call_xyz via supersedes_tool_call_id.
+	// Step 2: promote compose:0 -> call_1 via supersedes_tool_call_id.
 	state = applyEvent(
 		state,
 		{
 			type: "tool_call_compose",
-			tool_call_id: "call_xyz",
+			tool_call_id: "call_1",
 			supersedes_tool_call_id: "compose:0",
 			tool_name: "read",
 			argument_bytes: 52,
@@ -677,27 +809,24 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		},
 		TS + 1_100,
 	);
-	const promotedRec = state.records.find((r) => r.id === "tool:call_xyz");
-	assert.equal(promotedRec?.mountKey, "tool:compose:0");
+	const promotedRec = state.records.find((r) => r.id === "tool:call_1");
+	assert.equal(promotedRec?.mountKey, firstComposeMountKey);
 	await render(propsOf(state));
-	const rowAfterPromote = container.querySelector('[data-record-kind="tool"]');
+	const rowAfterPromote = container.querySelector(
+		'[data-record-id="tool:call_1"]',
+	);
 	const slotAfterPromote = container.querySelector(
-		'[data-lo-entry-key="tool:compose:0"]',
+		`[data-lo-entry-key="${firstComposeMountKey}"]`,
 	);
 	assert.equal(
-		rowAfterPromote,
-		rowBefore,
+		rowAfterPromote === rowBefore,
+		true,
 		"exact ToolRow DOM node survives supersedes_tool_call_id promotion",
 	);
 	assert.equal(
-		slotAfterPromote,
-		slotBefore,
+		slotAfterPromote === slotBefore,
+		true,
 		"exact TranscriptEntrySlot DOM node survives promotion",
-	);
-	assert.equal(
-		rowAfterPromote.getAttribute("data-record-id"),
-		"tool:call_xyz",
-		"data-record-id still tracks the promoted real call id",
 	);
 
 	// Step 3: tool_execution_start and tool_execution_end keep mountKey and same DOM node.
@@ -705,7 +834,7 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		state,
 		{
 			type: "tool_execution_start",
-			tool_call_id: "call_xyz",
+			tool_call_id: "call_1",
 			tool_name: "read",
 			args: { path: "README.md" },
 			started_at_epoch: (TS + 1_200) / 1000,
@@ -713,14 +842,14 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		TS + 1_200,
 	);
 	assert.equal(
-		state.records.find((r) => r.id === "tool:call_xyz")?.mountKey,
-		"tool:compose:0",
+		state.records.find((r) => r.id === "tool:call_1")?.mountKey,
+		firstComposeMountKey,
 		"mountKey persists across tool_execution_start",
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-kind="tool"]'),
-		rowBefore,
+		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		true,
 		"exact ToolRow DOM node survives tool_execution_start",
 	);
 
@@ -728,7 +857,7 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		state,
 		{
 			type: "tool_execution_end",
-			tool_call_id: "call_xyz",
+			tool_call_id: "call_1",
 			tool_name: "read",
 			result: { content: [{ type: "text", text: "ok" }] },
 			is_error: false,
@@ -737,19 +866,183 @@ test("5. supersedes_tool_call_id preserves mountKey and exact ToolRow/slot DOM i
 		TS + 1_500,
 	);
 	assert.equal(
-		state.records.find((r) => r.id === "tool:call_xyz")?.mountKey,
-		"tool:compose:0",
+		state.records.find((r) => r.id === "tool:call_1")?.mountKey,
+		firstComposeMountKey,
 		"mountKey persists across tool_execution_end",
 	);
 	await render(propsOf(state));
 	assert.equal(
-		container.querySelector('[data-record-kind="tool"]'),
-		rowBefore,
+		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		true,
 		"exact ToolRow DOM node survives tool_execution_end",
+	);
+
+	// Step 4 (R1-2): durable history page lands over promoted call_1; mountKey and DOM nodes stay identical.
+	state = applyHistoryPage(state, {
+		entries: [
+			{
+				type: "message",
+				id: "hist-tool-1",
+				ts: (TS + 1_500) / 1000,
+				message: {
+					role: "tool",
+					tool_call_id: "call_1",
+					tool_name: "read",
+					content: [{ type: "text", text: "ok" }],
+					is_error: false,
+					duration_s: 0.3,
+				},
+			},
+		],
+		has_more: false,
+		next_before: null,
+	});
+	assert.equal(
+		state.records.find((r) => r.id === "tool:call_1")?.mountKey,
+		firstComposeMountKey,
+		"durable applyHistoryPage preserves promoted live tool mountKey (R1-2)",
+	);
+	await render(propsOf(state));
+	assert.equal(
+		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		true,
+		"ToolRow DOM node survives durable history merge without remount (R1-2)",
+	);
+	assert.equal(
+		container.querySelector(`[data-lo-entry-key="${firstComposeMountKey}"]`) ===
+			slotBefore,
+		true,
+		"TranscriptEntrySlot DOM node survives durable history merge without remount (R1-2)",
+	);
+
+	// Step 5 (R1-1): same-turn step 2 reuses placeholder compose:0 -> call_2 with a distinct mountKey,
+	// zero React duplicate-key warnings, and receives .lo-transcript-arrival.
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 19,
+		},
+		TS + 2_000,
+	);
+	const secondComposeMountKey = state.records.find(
+		(r) => r.id === "tool:compose:0",
+	)?.mountKey;
+	assert.match(secondComposeMountKey ?? "", TOOL_MOUNT_RE);
+	assert.notEqual(
+		secondComposeMountKey,
+		firstComposeMountKey,
+		"repeating compose:0 mints a distinct mountKey on step 2 (R1-1)",
+	);
+	await render(propsOf(state));
+	const row2Before = container.querySelector(
+		'[data-record-id="tool:compose:0"]',
+	);
+	assert.ok(row2Before, "step 2 compose:0 mounted");
+	assert.equal(
+		row2Before.classList.contains("lo-transcript-arrival"),
+		true,
+		"step 2 fresh compose:0 receives .lo-transcript-arrival (not suppressed by step 1)",
+	);
+
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "call_2",
+			supersedes_tool_call_id: "compose:0",
+			tool_name: "bash",
+			argument_bytes: 40,
+			dictation_complete: true,
+		},
+		TS + 2_100,
+	);
+	await render(propsOf(state));
+	assert.equal(
+		container.querySelector('[data-record-id="tool:call_2"]') === row2Before,
+		true,
+		"step 2 ToolRow survives compose:0 -> call_2 promotion",
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="tool:call_1"]') === rowBefore,
+		true,
+		"step 1 ToolRow stays mounted and untouched when step 2 promotes",
+	);
+
+	// Step 6 (R1-1): turn 2 after an assistant/user boundary also starts with compose:0 -> call_3,
+	// getting its own distinct [data-lo-entry-key] slot, distinct mountKey, and .lo-transcript-arrival.
+	const turn2User = {
+		kind: "user",
+		id: "u-2",
+		ts: TS + 3_000,
+		text: "Now run a second turn",
+		images: [],
+	};
+	const turn2Records = [...state.records, turn2User];
+	state = {
+		...state,
+		records: turn2Records,
+		index: new Map(turn2Records.map((r, i) => [r.id, i])),
+	};
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "compose:0",
+			tool_name: "grep",
+			argument_bytes: 16,
+		},
+		TS + 3_100,
+	);
+	const thirdComposeMountKey = state.records.find(
+		(r) => r.id === "tool:compose:0",
+	)?.mountKey;
+	assert.match(thirdComposeMountKey ?? "", TOOL_MOUNT_RE);
+	assert.notEqual(thirdComposeMountKey, firstComposeMountKey);
+	assert.notEqual(thirdComposeMountKey, secondComposeMountKey);
+	await render(propsOf(state));
+	const row3Before = container.querySelector(
+		'[data-record-id="tool:compose:0"]',
+	);
+	const slot3Before = container.querySelector(
+		`[data-lo-entry-key="${thirdComposeMountKey}"]`,
+	);
+	assert.ok(row3Before, "turn 2 compose:0 mounted");
+	assert.ok(slot3Before, "turn 2 gets its own distinct entry slot");
+	assert.equal(slot3Before !== slotBefore, true);
+	assert.equal(
+		row3Before.classList.contains("lo-transcript-arrival"),
+		true,
+		"turn 2 fresh compose:0 receives .lo-transcript-arrival",
+	);
+	state = applyEvent(
+		state,
+		{
+			type: "tool_call_compose",
+			tool_call_id: "call_3",
+			supersedes_tool_call_id: "compose:0",
+			tool_name: "grep",
+			argument_bytes: 36,
+			dictation_complete: true,
+		},
+		TS + 3_200,
+	);
+	await render(propsOf(state));
+	assert.equal(
+		container.querySelector('[data-record-id="tool:call_3"]') === row3Before,
+		true,
+		"turn 2 ToolRow survives compose:0 -> call_3 promotion",
+	);
+	assert.equal(
+		consoleErrors.some((msg) => msg.includes("same key")),
+		false,
+		"zero React duplicate-key warnings across repeating compose:0 promotions",
 	);
 });
 
-test("6. WorkingLine animates live entrance (and skips cold open) plus fades on activity changes", async (t) => {
+test("6. WorkingLine animates live entrance (and skips cold open) plus fades in-place with zero childList churn inside aria-live", async (t) => {
 	// Live entrance (default enter=true): gets lo-transcript-arrival; initial activity has no state fade.
 	const live = await mount(
 		t,
@@ -766,8 +1059,19 @@ test("6. WorkingLine animates live entrance (and skips cold open) plus fades on 
 		live.container.querySelectorAll(".lo-tool-state-fade").length,
 		0,
 	);
+	const initialActivitySpan = rootEl.children[1];
+	assert.ok(initialActivitySpan);
 
-	// Activity text change after mount fades the activity span.
+	let childListMutations = 0;
+	const observer = new window.MutationObserver((records) => {
+		for (const record of records) {
+			if (record.type === "childList") childListMutations += 1;
+		}
+	});
+	observer.observe(rootEl, { childList: true });
+	t.after(() => observer.disconnect());
+
+	// Activity text change 1: same <span> node, zero childList mutations, applies .lo-tool-state-fade.
 	await live.render(
 		h(WorkingLine, {
 			activity: { kind: "running_tools", count: 2 },
@@ -775,9 +1079,38 @@ test("6. WorkingLine animates live entrance (and skips cold open) plus fades on 
 			clock: false,
 		}),
 	);
-	const activitySpan = live.container.querySelector(".lo-tool-state-fade");
-	assert.ok(activitySpan, "activity text change applies lo-tool-state-fade");
-	assert.match(activitySpan.textContent, TWO_RE);
+	assert.equal(
+		rootEl.children[1] === initialActivitySpan,
+		true,
+		"WorkingLine activity change keeps exact same <span> DOM node (U1)",
+	);
+	assert.equal(
+		initialActivitySpan.classList.contains("lo-tool-state-fade"),
+		true,
+		"first activity change applies lo-tool-state-fade",
+	);
+	assert.match(initialActivitySpan.textContent, TWO_RE);
+
+	// Activity text change 2: same <span> node, alternates to .lo-tool-state-fade-alt.
+	await live.render(
+		h(WorkingLine, {
+			activity: { kind: "running_tools", count: 3 },
+			phase: "running",
+			clock: false,
+		}),
+	);
+	assert.equal(rootEl.children[1] === initialActivitySpan, true);
+	assert.equal(
+		initialActivitySpan.classList.contains("lo-tool-state-fade-alt"),
+		true,
+		"second activity change alternates to lo-tool-state-fade-alt on same node",
+	);
+	assert.match(initialActivitySpan.textContent, THREE_RE);
+	assert.equal(
+		childListMutations,
+		0,
+		"zero childList add/remove inside aria-live=polite across activity changes (U1)",
+	);
 
 	// Cold open (enter=false): no lo-transcript-arrival on root.
 	const cold = await mount(
@@ -791,4 +1124,146 @@ test("6. WorkingLine animates live entrance (and skips cold open) plus fades on 
 	);
 	const coldRoot = cold.container.querySelector("[data-lo-working-line]");
 	assert.equal(coldRoot.classList.contains("lo-transcript-arrival"), false);
+});
+
+test("7. Disclosure clears bodyMotion.exiting if disabled or children become null mid-close (R1-3 / Q1)", async (t) => {
+	const { container, render } = await mount(
+		t,
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: true,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	assert.ok(container.querySelector("[data-disclosure-body]"));
+
+	// Start animated close (exiting = true, body retained pending transitionend).
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: false,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	assert.ok(
+		container.querySelector("[data-disclosure-body]"),
+		"closing retains animated body until transitionend",
+	);
+
+	// Flip disabled=true mid-close: unmounts exit immediately and clears exiting flag.
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: false,
+				disabled: true,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	assert.equal(container.querySelector("[data-disclosure-body]"), null);
+
+	// Re-enable while still closed: no phantom exiting body remounts!
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: false,
+				disabled: false,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	assert.equal(
+		container.querySelector("[data-disclosure-body]"),
+		null,
+		"re-enabling after mid-close disable never remounts a phantom exiting body",
+	);
+
+	// Same guard when children becomes null mid-close and later returns while closed.
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: true,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: false,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	await render(
+		h(Disclosure, {
+			animate: true,
+			open: false,
+			summary: h("span", null, "Row"),
+		}),
+	);
+	await render(
+		h(
+			Disclosure,
+			{
+				animate: true,
+				open: false,
+				summary: h("span", null, "Row"),
+			},
+			h("pre", { "data-testid": "disc-body" }, "payload"),
+		),
+	);
+	assert.equal(
+		container.querySelector("[data-disclosure-body]"),
+		null,
+		"restoring children after mid-close unmount never remounts a phantom exiting body",
+	);
+});
+
+test("8. TraceLine uses lazy-mounted animated Disclosure parity with ToolRow (D4)", async (t) => {
+	const { container } = await mount(
+		t,
+		h(TraceLine, {
+			action: "READ",
+			filePath: "docs/branding.md",
+			details: h("pre", { "data-testid": "trace-line-details" }, "details"),
+		}),
+	);
+	assert.equal(container.querySelector("[data-disclosure-body]"), null);
+	const trigger = container.querySelector("button[aria-expanded]");
+	assert.ok(trigger);
+	await act(async () => {
+		trigger.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+	const body = container.querySelector("[data-disclosure-body]");
+	assert.ok(body, "expandable TraceLine mounts animated disclosure body");
+	assert.match(body.className, GRID_CLOSED_RE);
+	await flushFrames();
+	assert.match(body.className, GRID_OPEN_RE);
+	await act(async () => {
+		trigger.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+	});
+	assert.equal(body.getAttribute("aria-hidden"), "true");
+	await dispatchTransitionEnd(body, "grid-template-rows");
+	assert.equal(container.querySelector("[data-disclosure-body]"), null);
 });
