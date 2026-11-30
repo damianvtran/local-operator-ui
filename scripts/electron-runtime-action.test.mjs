@@ -78,15 +78,18 @@ test("every pinned consumer job restores before install and asserts before build
 	}
 	// Each consumer must restore the cached Electron download archive before
 	// `pnpm install` and run the bounded, fail-closed runtime assertion before
-	// building. `full-suite.yml:test` (desktop unit shards) installs with
-	// `--ignore-scripts` and does not launch Electron; macOS `npx` smoke moved
-	// into `full-suite.yml:native-proofs`; release builders in `publish.yml`
-	// reuse the same cache action. Pinning the jobs by name makes a new or lost
+	// building or testing. Desktop test jobs (`full-suite.yml:affected-tests`
+	// and `full-suite.yml:test`) restore the cached binary (~4s hit) for tests
+	// that invoke `installedElectronBinary()`; macOS `npx` smoke lives in
+	// `full-suite.yml:native-proofs`; release builders in `publish.yml` reuse
+	// the same cache action. Pinning the jobs by name makes a new or lost
 	// consumer fail here naming the job. Update this list deliberately.
 	assert.deepEqual(consumers, [
 		"ci.yml:bytecode-build",
 		"ci.yml:bytecode-build-macos",
 		"ci.yml:music-acceptance",
+		"full-suite.yml:affected-tests",
+		"full-suite.yml:test",
 		"full-suite.yml:native-proofs",
 		"publish.yml:build-macos",
 		"publish.yml:build-windows",

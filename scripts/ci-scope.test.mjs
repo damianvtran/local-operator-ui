@@ -3459,8 +3459,9 @@ test("A17e: four protected workers feed one exact fail-closed Desktop Tests resu
 		worker.steps.find((step) => step.run === "pnpm test:tag-dialogs").if,
 		"${{ matrix.shard == 0 }}",
 	);
-	// Duplicate QA bundle build and Electron binary download steps were removed
-	// from `full-suite.yml`'s desktop test shards (Option 2B).
+	// Duplicate QA bundle build steps were removed from `full-suite.yml`'s
+	// desktop test shards (Option 2B), while cached `electron-runtime` stays
+	// wired for desktop-inventory tests that invoke `installedElectronBinary()`.
 	for (const name of [
 		"Build plain-JS bundle for isolated native QA",
 		"Upload isolated native QA bundle",
@@ -3471,12 +3472,15 @@ test("A17e: four protected workers feed one exact fail-closed Desktop Tests resu
 			`${name} must not duplicate work inside full-suite.yml shards`,
 		);
 	}
-	assert.equal(
-		worker.steps.find(
+	const runtimePhases = worker.steps
+		.filter(
 			(candidate) => candidate.uses === "./.github/actions/electron-runtime",
-		),
-		undefined,
-		"desktop test shards must not download Electron binaries",
+		)
+		.map((candidate) => candidate.with?.phase);
+	assert.deepEqual(
+		runtimePhases,
+		["prepare", "assert"],
+		"desktop test shards must restore and assert the cached Electron runtime",
 	);
 	/*
 	 * THE LOG-PAYLOAD GUARD: a ceiling cannot name a multi-megabyte line, so the

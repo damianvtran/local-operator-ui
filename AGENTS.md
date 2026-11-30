@@ -2243,12 +2243,12 @@ both workflows and tests fast by construction:
     with zero test execution (`mode=skip`).
   - Ordinary feature/bugfix PRs run 2-hop diff-scoped `scripts/affected-tests.mjs`
     (+ direct `literalPins` + `GUARD_TESTS`) on **1 Ubuntu runner** with **0
-    macOS jobs** and no Electron binary download (`--ignore-scripts`).
-  - `BROAD` changes (manifest, lockfile, tsconfig, vite config, desktop runner)
-    or PRs carrying the `run-full-suite` opt-in label run the full 6-shard
-    desktop suite.
+    macOS jobs** and cached `.github/actions/electron-runtime` restoration.
+  - `BROAD` changes (manifest, lockfile, tsconfig, vite config, workflows,
+    merge-gate selector/verdict, desktop runner) or PRs carrying the
+    `run-full-suite` opt-in label run the full 6-shard desktop suite.
 - **Nightly backstop (`.github/workflows/full-suite.yml`, `schedule`):**
-  - Checks whether `main`'s HEAD SHA already has a green nightly/dispatch run;
+  - Checks whether `main`'s HEAD SHA already has a green `schedule` run;
     skips in ~15s if unchanged (`mode=unchanged`).
   - Otherwise runs the full 6-shard desktop suite + Linux-built shared renderer
     + cached `Native App Proofs (macOS)` + macOS `npx` smoke test.

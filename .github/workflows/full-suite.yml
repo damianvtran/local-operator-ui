@@ -296,8 +296,9 @@ jobs:
           esac
 
   # Option 2B diff-scoped PR merge gate: 2-hop reverse imports + direct
-  # literalPins + GUARD_TESTS on 1 single Ubuntu runner (~3-4m). No Electron
-  # binary download, no duplicate QA bundle build.
+  # literalPins + GUARD_TESTS on 1 single Ubuntu runner (~3-4m), reusing the
+  # cached Electron runtime archive (~4s on cache hit) for tests that invoke
+  # `installedElectronBinary()` without duplicating QA bundle compilation.
   affected-tests:
     name: Desktop Tests (affected)
     needs: [changes]
@@ -325,10 +326,22 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
-      # Zero desktop-inventory tests boot Electron, so `--ignore-scripts`
-      # skips downloading the ~120 MB Electron binary on every PR merge gate.
+      # Several desktop-inventory tests invoke `installedElectronBinary()`
+      # (e.g. `browser-chrome-s4b-probe-rig`, `renderer-driver-api`,
+      # `browser-challenge-proof-passkey-servers`), so restore the cached
+      # Electron archive before install and assert `node_modules/electron/dist`.
+      - name: Prepare the Electron runtime cache
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert the Electron runtime is installed
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
 
       - name: Run diff-scoped desktop tests (2-hop + literalPins + guards)
         id: affected_suite
@@ -366,8 +379,9 @@ jobs:
 
   # Full sharded desktop suite: runs on nightly `schedule` (when `main` moved),
   # `BROAD` / `run-full-suite` PRs, and `workflow_dispatch` (`full_suite=true`).
-  # Uses SHARD_COUNT=6 (eliminating the 209/210 shard-3 cliff) and skips
-  # Electron binary downloads + duplicate QA bundle compilation.
+  # Uses SHARD_COUNT=6 (eliminating the 209/210 shard-3 cliff), restores the
+  # cached Electron runtime archive (~4s on cache hit), and skips duplicate QA
+  # bundle compilation.
   test:
     name: Desktop Tests shard (${{ matrix.shard }}/${{ needs.changes.outputs.shardcount }})
     needs: [changes]
@@ -404,10 +418,21 @@ jobs:
           node-version: '22'
           cache: 'pnpm'
 
-      # Zero desktop-inventory tests boot Electron, so `--ignore-scripts`
-      # avoids downloading/restoring the ~120 MB Electron binary on all shards.
+      # Desktop-inventory proof/probe tests require `node_modules/electron/dist`
+      # (`installedElectronBinary()`), so restore the versioned download archive
+      # before install and fail closed if the runtime is absent.
+      - name: Prepare the Electron runtime cache
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert the Electron runtime is installed
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
 
       - name: Record installed desktop selector engine identity
         run: node scripts/desktop-test-lane-bound.mjs --identity scripts/onboarding-tour-i18n.test.mjs
