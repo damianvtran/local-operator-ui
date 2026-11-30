@@ -1292,11 +1292,13 @@ longer than 240ms, and only something entering the screen earns that.
   reflow. No outgoing tree, duplicated media, sibling transforms or
   height-from-zero entrance. Media, offscreen updates and reduced motion swap
   atomically. Newly appended passive row ink fades from readable 0.25 opacity
-  over 180ms in place; in-place tool-line state transitions (resolved args,
-  settled verdicts/diffs, newly available disclosure chevrons, fold live-clause
-  swaps, working-line activity changes) fade from 0.3 opacity over 120ms
-  strictly post-mount; new prose in a live answer fades from 0.25 opacity in
-  place. The live Markdown parse adds inline spans only for new source-matched
+  over 180ms in place; newly appearing post-mount tool marks (settled
+  verdicts/diffs, newly available disclosure chevrons, and settled duration
+  appearing from an empty slot) fade from 0.3 opacity over 120ms strictly
+  post-mount, while already-visible in-place updates (working-line intents and
+  tool counts, fold live clauses and counts, tool-row summaries, and ticking
+  durations) stay at steady full opacity with no opacity dip; new prose in a
+  live answer fades from 0.25 opacity in place. The live Markdown parse adds inline spans only for new source-matched
   prose; it never fades the previous text, an answer's parent, history, or a
   reconnected prefix. Literal code and links keep their normal rendering, and
   the final answer uses the canonical whole-message parse immediately.

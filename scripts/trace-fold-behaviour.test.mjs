@@ -976,19 +976,26 @@ test("closed fold mounts lazily with zero animated wrapper DOM until opened", as
 	);
 });
 
-test("live clause fades only on post-mount swap and still removes synchronously on null", async (t) => {
+test("live clause swaps and count increments stay steady at full opacity on one persistent node and remove synchronously on null", async (t) => {
 	const mounted = await mount(t, {
+		summary: { units: ["3 commands"], prose: false },
 		span: null,
 		live: { verb: "Running", object: "pnpm test" },
 	});
 	const initial = mounted.container.querySelector("[data-fold-live]");
+	const summaryEl = mounted.container.querySelector("[data-fold-summary]");
 	assert.ok(initial, "live clause mounts");
+	assert.ok(summaryEl, "summary counts mount");
+	assert.equal(initial.getAttribute("title"), "Running pnpm test");
 	assert.equal(
-		initial.classList.contains("lo-tool-state-fade"),
-		false,
-		"initial mount never plays the swap fade",
+		mounted.container.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
+		0,
+		"initial mount never applies fade classes",
 	);
 	await mounted.render({
+		summary: { units: ["4 commands"], prose: false },
 		span: null,
 		live: { verb: "Reading", object: "docs/branding.md" },
 	});
@@ -997,15 +1004,25 @@ test("live clause fades only on post-mount swap and still removes synchronously 
 	assert.equal(
 		swapped === initial,
 		true,
-		"live-clause swap keeps the exact same DOM node (no key remount)",
+		"live-clause swap keeps the exact same DOM node (preserving tooltip/selection)",
 	);
+	assert.equal(swapped.getAttribute("title"), "Reading docs/branding.md");
 	assert.equal(
-		swapped.classList.contains("lo-tool-state-fade"),
+		mounted.container.querySelector("[data-fold-summary]") === summaryEl,
 		true,
-		"post-mount live-clause change applies lo-tool-state-fade",
+		"summary container stays the exact same DOM node as counts increment",
+	);
+	assert.equal(summaryEl.textContent, "4 commands");
+	assert.equal(
+		mounted.container.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
+		0,
+		"swapping live clause and incrementing count (3 -> 4) keeps zero fade classes",
 	);
 	assert.match(swapped.className, SHRINK_LIVE_RE);
 	await mounted.render({
+		summary: { units: ["5 commands"], prose: false },
 		span: null,
 		live: { verb: "Editing", object: "src/index.ts" },
 	});
@@ -1015,12 +1032,20 @@ test("live clause fades only on post-mount swap and still removes synchronously 
 		true,
 		"consecutive live-clause swap keeps the exact same DOM node",
 	);
+	assert.equal(swappedAgain.getAttribute("title"), "Editing src/index.ts");
+	assert.equal(summaryEl.textContent, "5 commands");
 	assert.equal(
-		swappedAgain.classList.contains("lo-tool-state-fade-alt"),
-		true,
-		"second swap alternates to lo-tool-state-fade-alt to re-trigger CSS fade without remounting",
+		mounted.container.querySelectorAll(
+			".lo-tool-state-fade, .lo-tool-state-fade-alt",
+		).length,
+		0,
+		"consecutive swap and count increment (4 -> 5) keeps zero fade classes",
 	);
-	await mounted.render({ span: null, live: null });
+	await mounted.render({
+		summary: { units: ["5 commands"], prose: false },
+		span: null,
+		live: null,
+	});
 	assert.equal(
 		mounted.container.querySelector("[data-fold-live]"),
 		null,

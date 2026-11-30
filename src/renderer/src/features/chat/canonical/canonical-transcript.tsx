@@ -8403,7 +8403,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * the header paints, rather than from the DOM text.
 			 */
 			<TranscriptCopyMenu
-				key={group.id}
+				// Key by the leading row's stable mount identity (matching
+				// `TranscriptEntrySlot`'s `firstId`) so promoting `tool:compose:0` ->
+				// `tool:call_xyz` mid-run never unmounts/remounts `<TraceFold>` while
+				// `recordIds` / `data-fold-ids` still reflect the real record ids.
+				key={mountKeyOf(group.rows[0].record)}
 				text={copyTextForGroup(group.summary)}
 				markdown={copyMarkdownForGroup(group.summary)}
 			>

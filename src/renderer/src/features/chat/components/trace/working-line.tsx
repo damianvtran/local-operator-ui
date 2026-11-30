@@ -271,22 +271,6 @@ export const WorkingLine = ({
 
 	const entered = useRef(enter);
 	const activityText = workingActivityText(activity);
-	// Derive activity text transitions during render and alternate the twin fade
-	// classes on ONE persistent `<span>` (zero React `key` remount, zero
-	// childList churn inside `aria-live="polite"`).
-	const [activityFade, setActivityFade] = useState<{
-		prevText: string;
-		rev: number;
-	}>({ prevText: activityText, rev: 0 });
-	if (activityFade.prevText !== activityText) {
-		setActivityFade({ prevText: activityText, rev: activityFade.rev + 1 });
-	}
-	const activityFadeClass =
-		activityFade.rev === 0
-			? null
-			: activityFade.rev % 2 === 1
-				? "lo-tool-state-fade"
-				: "lo-tool-state-fade-alt";
 
 	return (
 		<div
@@ -320,12 +304,14 @@ export const WorkingLine = ({
 			>
 				{SPINNER_FRAMES[frame]}
 			</span>
-			<span
-				className={cn(
-					"min-w-0 truncate font-mono text-ink-dim text-mono-sm",
-					activityFadeClass,
-				)}
-			>
+			{/*
+			 * One persistent `<span>` at steady full opacity (no React `key`
+			 * remount, no childList churn inside `aria-live="polite"`, and no
+			 * opacity-dip animation): dipping already-painted ink to 0.3 on every
+			 * intent swap or tool-count increment reads as flicker. Only the
+			 * row's initial live entrance fades in via `.lo-transcript-arrival`.
+			 */}
+			<span className="min-w-0 truncate font-mono text-ink-dim text-mono-sm">
 				{activityText}
 			</span>
 			<span
