@@ -1886,6 +1886,49 @@ function isPendingEcho(record: TranscriptRecord): boolean {
 }
 
 /**
+ * The request ids of every send whose row is still this pane's own echo — held
+ * in the tail block (`provisional`) or discharged from it but not yet replaced
+ * by the owner's record (`local`) — the ids an id-anchored owner read
+ * (`sessions.history` with `aroundId`) can settle by carriage.
+ *
+ * WHY THE PANE HAS TO ASK (operator report, 2026-11-30, session
+ * `727c04e9a051`): a message sent while the owner was busy is SPOOLED and
+ * recorded minutes later, when the owner's drain runs it. By then the pane
+ * holds rows newer than the press, and nothing it already reads carries the
+ * send's own durable row: a delta excludes rows it streamed, a tail read stops
+ * short of it once the reply turn has produced enough rows, and the discharge
+ * (`releasedEchoes`) needs a window whose OLDEST row is newer than the press.
+ * So the echo stayed tail-pinned with its press-time label, BELOW the user's
+ * later message that a tail read had placed. The owner's record for the id is
+ * the only authority for the row's slot and instant; this names which ids to
+ * ask it about, and carriage (`applyHistoryPage` replacing the record) does
+ * the rest.
+ *
+ * A DISCHARGED ECHO IS INCLUDED: the discharge fixes the RANKING only, by the
+ * press-time stamp, so without the owner's record the row would keep the
+ * press time as its label for good — and for a spooled send that is minutes
+ * before the instant the owner actually delivered it. A failed send's echo is
+ * included too, harmlessly: the owner has no row for it, and a read that does
+ * not name the id merges nothing.
+ *
+ * EMPTY IN THE JOURNAL LANE: there the held ids already ride every read as
+ * `orderIds` and the source position places them (`journalOrderedRecords`),
+ * so a second mechanism for the same question would be two answers.
+ */
+export function unsettledEchoIds(state: TranscriptState): string[] {
+	if (state.journalMode) return [];
+	const ids: string[] = [];
+	for (const record of state.records) {
+		if (
+			record.kind === "user" &&
+			(record.provisional === true || record.local === true)
+		)
+			ids.push(record.id);
+	}
+	return ids;
+}
+
+/**
  * The position of the earliest pending echo in `records`, or `Infinity` when
  * none is held.
  *
