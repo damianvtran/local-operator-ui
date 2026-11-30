@@ -833,7 +833,7 @@ test("the 404 arm tells a draft's bridge from a conversation, in that order", as
 	);
 	assert.notEqual(branch, -1, "the 404 branch moved; re-read this pin");
 	const tail = source.slice(branch);
-	const draftArm = tail.indexOf("if (!isSession) {");
+	const draftArm = tail.indexOf("if (!isSessionRef.current) {");
 	const missingCommit = tail.indexOf("missing: true");
 	assert.notEqual(draftArm, -1, "the draft arm is what this fix adds");
 	assert.ok(

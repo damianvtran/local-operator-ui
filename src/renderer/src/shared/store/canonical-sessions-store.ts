@@ -77,6 +77,10 @@ import type { LaunchTarget } from "../../../../shared/open-session";
  * importing it here keeps the direction above: the store captures the sidebar's
  * local horizon at the moment each page arrives (`head.frontierMs`).
  */
+import {
+	HIDE_CROSS_SESSION_KEY,
+	readDisplaySeed,
+} from "../../features/chat/canonical/display-settings";
 import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { draftModelForWire } from "../../features/chat/draft-selection";
@@ -105,6 +109,10 @@ import { desktopRefusalSentence } from "../api/local-operator/desktop-refusal-co
 // `@shared` alias and resolve only the `@shared` paths they stub, so a new
 // `@shared/...` import is unresolvable there (merge-gate run 42679243544).
 import { isServerUpdatingError } from "../api/local-operator/server-updating-error";
+import {
+	invokePrewarmSessionStream,
+	readPrewarmDisplayMode,
+} from "../api/local-operator/stream-prewarm-seam";
 
 /**
  * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
@@ -3023,6 +3031,42 @@ async function messageWithBusyResend(
 const lastAdmissionSeam = new Map<string, AdmissionSeam>();
 
 /**
+ * In-flight `sessions.draft` mint requests, keyed by draft key -> `requestId`.
+ *
+ * `onComposerInput` now fires on every non-empty edit so draft warming re-arms
+ * cleanly after a model/cwd/peer change, `restageDraft`, `retireDraftWarm`, or
+ * transient mint failure. Tracking the active mint's `requestId` keeps repeat
+ * keystrokes while a mint is in flight to an O(1) synchronous no-op, while a
+ * selection change that rotates `draftRequestId` can immediately issue a fresh
+ * mint and a transient failure clears the entry so the next keystroke retries
+ * under the same receipt key.
+ */
+const draftWarmInFlight = new Map<string, string>();
+
+/**
+ * Semantic equality for two draft model selections (`setDraftModel` guard).
+ *
+ * Mirrors `draftPreviewKey` and `desktop-contract.ts` (`null` and `undefined`
+ * both spell "no choice" for the selection, `reasoning_effort`, and
+ * `fast_mode`), so re-picking the same model/effort/fast_mode leaves
+ * `createRequestId`, `draftRequestId`, and any already-warmed `warmId` intact.
+ */
+function draftModelsEqual(
+	a: DesktopModelSelection | null | undefined,
+	b: DesktopModelSelection | null | undefined,
+): boolean {
+	if (a === b) return true;
+	if (!a && !b) return true;
+	if (!a || !b) return false;
+	return (
+		a.provider === b.provider &&
+		a.model_id === b.model_id &&
+		(a.reasoning_effort ?? null) === (b.reasoning_effort ?? null) &&
+		(a.fast_mode ?? null) === (b.fast_mode ?? null)
+	);
+}
+
+/**
  * The delivery mode each busy send was pressed with, by request id.
  *
  * THE ONE CLIENT-SIDE SOURCE THE WAITING LABEL NEEDS. The backend publishes
@@ -3452,6 +3496,44 @@ export async function admitChatDraft(
 			 * that can await.
 			 */
 			if (paintIdentity) movePendingSendIdentity(paintIdentity, id);
+			/*
+			 * PREWARM THE NEW SESSION'S `/events` STREAM IMMEDIATELY ON COLD /
+			 * UNADOPTED CREATE (Fix U4): when `id === liveDraft.warmId`, the pane's
+			 * live draft SSE stream is already open and preserved in place by
+			 * `useCanonicalSessionStream`, so opening a second stream would be pure
+			 * waste. When this send did not adopt an already-open draft stream
+			 * (cold/fast send before mint, older daemon, or backend fallback to a
+			 * fresh id), start the SSE request right here — before `await seam(id)`,
+			 * `sessions.message`, and React passive effects — so the stream opens in
+			 * parallel with message admission and `useCanonicalSessionStream` adopts
+			 * it on commit.
+			 */
+			const liveAfterCreate = useCanonicalSessionsStore.getState();
+			const liveDraft = liveAfterCreate.drafts[key];
+			// Gate on `activeDraftKey === key` so a background draft whose create
+			// resolves after the user switched to another conversation/draft does
+			// not evict the active navigation's prewarm or leak an unclaimed stream.
+			if (
+				liveAfterCreate.activeDraftKey === key &&
+				liveDraft &&
+				liveDraft.warmId !== id
+			) {
+				try {
+					invokePrewarmSessionStream(id, {
+						remoteOwned: remoteOwnedId(
+							liveAfterCreate.sessions,
+							liveAfterCreate.placementFacts,
+							id,
+						),
+						displayMode: readPrewarmDisplayMode(),
+						hideCrossSession:
+							readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
+					});
+				} catch {
+					// Best-effort optimisation: a failed or unavailable prewarm simply
+					// lets `useCanonicalSessionStream` open its own subscription.
+				}
+			}
 			/*
 			 * AND THE CATALOGUE IS RE-READ HERE (S5), on the create's OWN answer
 			 * rather than after the send resolves. The sidebar's draft row drops the
@@ -6677,6 +6759,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 */
 			setCwd: (cwd) =>
 				set((state) => {
+					// Re-selecting the identical directory must not wipe `warmId` and
+					// throw away an already-warmed runtime.
+					if (state.cwd === cwd) return {};
 					const rows = Object.entries(state.drafts);
 					if (!rows.some(([, draft]) => !draft.sessionId)) return { cwd };
 					return {
@@ -8647,6 +8732,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 */
 					const present = state.drafts[key];
 					if (!present) return {};
+					// Re-selecting the identical model/effort/fast_mode must not rotate
+					// request keys or drop an already-warmed runtime (`setDraftPeer`
+					// enforces the same invariant directly above).
+					if (draftModelsEqual(present.model, model)) return {};
 					return {
 						drafts: {
 							...state.drafts,
@@ -8715,7 +8804,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const state = get();
 				if (!state.draftWarmable) return;
 				const draft = state.drafts[key];
-				if (!draft || draft.sessionId || draft.warmId || !state.cwd) return;
+				if (
+					!draft ||
+					draft.pending ||
+					draft.sessionId ||
+					draft.warmId ||
+					!state.cwd
+				)
+					return;
 				/*
 				 * A DRAFT DESTINED FOR A PEER IS NOT WARMED HERE, and there would be nothing to
 				 * warm: `sessions.draft` registers an id on THIS daemon's registry while the
@@ -8734,6 +8830,16 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const requestId = draft.draftRequestId ?? crypto.randomUUID();
 				if (!draft.draftRequestId)
 					get().updateDraft(key, { draftRequestId: requestId });
+				// Synchronous O(1) dedup while this exact mint request is already in
+				// flight: repeat keystrokes wait for the active mint instead of firing
+				// duplicate `sessions.draft` calls, while a rotated `draftRequestId`
+				// (from a selection change) still proceeds immediately.
+				if (draftWarmInFlight.get(key) === requestId) return;
+				draftWarmInFlight.set(key, requestId);
+				const clearInFlight = () => {
+					if (draftWarmInFlight.get(key) === requestId)
+						draftWarmInFlight.delete(key);
+				};
 				/*
 				 * Omitted when nothing was picked, exactly as `sessions.create` and the
 				 * preview omit it: the configured default is the backend's to resolve.
@@ -8753,17 +8859,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					...(wireModel ? { model: wireModel } : {}),
 				})
 					.then((result) => {
+						clearInFlight();
 						/*
 						 * Adopt the id only if this row is still the draft that asked and is
-						 * still waiting for it. A discarded row is gone; a selection change
-						 * regenerated the request id, so this answer names a superseded
+						 * still waiting for it. A discarded row is gone; a row whose send is
+						 * already in flight (`row.pending`) has already issued `sessions.create`
+						 * without this id, so stamping `warmId` here would open `/events` and
+						 * fire `sessions.warm` for a throwaway ~283 MB runtime; a selection
+						 * change regenerated the request id, so this answer names a superseded
 						 * draft; a row that already has an id, or a session, is past this
-						 * question. Stamping any of those would warm the wrong thing or
-						 * leak an id nothing consumes.
+						 * question. Stamping any of those would warm the wrong thing or leak
+						 * an id nothing consumes.
 						 */
 						const row = get().drafts[key];
 						if (
 							row &&
+							!row.pending &&
 							!row.warmId &&
 							!row.sessionId &&
 							row.draftRequestId === requestId
@@ -8771,9 +8882,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							get().updateDraft(key, { warmId: result.draft_id });
 					})
 					.catch(() => {
+						clearInFlight();
 						// Silent, precisely like the session warm: this fires from TYPING, it
-						// gates nothing, and the next keystroke retries under the SAME
-						// request id — so a lost response heals instead of leaking a draft.
+						// gates nothing, and clearing in-flight tracking lets the next
+						// keystroke retry under the SAME request id — so a lost response heals
+						// instead of leaking a draft.
 					});
 			},
 			finishDraft: (key, sessionId) =>
@@ -8785,6 +8898,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * the last message's composition.
 					 */
 					lastAdmissionSeam.delete(key);
+					draftWarmInFlight.delete(key);
 					/*
 					 * The message is on the owner, so nothing about it is in flight
 					 * or waiting to be reconciled any more. Done here rather than by
@@ -8921,6 +9035,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * memory this action owns (`discardPendingSends`).
 					 */
 					lastAdmissionSeam.delete(key);
+					draftWarmInFlight.delete(key);
 					/*
 					 * A LIVE SEND HOP IS WITHHELD FROM THE ACTS, NOT REFUSED HERE (UX round 1's
 					 * U2, remediation, 2026-09-27): the sidebar disables the discard control for
@@ -9067,6 +9182,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							useConversationInputStore.getState().inputByConversation[key];
 						if (composerRow) removedComposer[key] = composerRow;
 						delete drafts[key];
+						draftWarmInFlight.delete(key);
 						useConversationInputStore.getState().clearAll(key);
 						if (state.activeDraftKey === key) activeCleared = true;
 					}

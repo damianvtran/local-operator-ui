@@ -36,6 +36,7 @@ import {
 import {
 	DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 	type TranscriptDisplayMode,
+	parseTranscriptDisplayMode,
 	registerTranscriptDisplayModeReader,
 } from "@features/chat/transcript-display-mode";
 import type { PaletteSort } from "@features/command-palette/palette-search";
@@ -76,6 +77,7 @@ import {
 	type SavedWorkspaceTab,
 	sanitizeSavedWorkspaceTabs,
 } from "../../features/chat/workspace-tabs-model";
+import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
 import {
 	MEMORY_PANES,
 	type MemoryPane,
@@ -3102,6 +3104,15 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 registerTranscriptDisplayModeReader(
 	() => useUiPreferencesStore.getState().transcriptDisplayMode,
+);
+// Register on the prewarm leaf seam here (rather than from
+// `transcript-display-mode.ts`, which is pinned in `condense.parity.json`) so
+// `admitChatDraft` negotiates the exact live `displayMode` without altering
+// the condensation parity bundle.
+registerPrewarmDisplayModeReader(() =>
+	parseTranscriptDisplayMode(
+		useUiPreferencesStore.getState().transcriptDisplayMode,
+	),
 );
 
 /**
