@@ -1184,3 +1184,49 @@ test("shared OS-independent renderer upload supports re-runs without 409 Conflic
 		assert.equal(dl.with.name, upload.with.name);
 	}
 });
+
+test("release builds cache bundled runtimes and electron-builder caches and parallelize macOS verification", () => {
+	const macRuntimeCache = step(
+		"build-macos",
+		"Restore cached bundled Python & uv (macOS)",
+	);
+	assert.ok(macRuntimeCache);
+	assert.match(
+		macRuntimeCache.with.key,
+		/bundled-runtime-layout\.json/,
+		"macOS runtime cache must key on bundled-runtime-layout.json",
+	);
+	assert.match(
+		macRuntimeCache.with.key,
+		/prune-python-seed\.mjs/,
+		"macOS runtime cache must key on prune-python-seed.mjs",
+	);
+	const macSetup = step("build-macos", "Setup python distributable");
+	assert.match(macSetup.run, /resources\/python\/bin\/python3/);
+	assert.match(macSetup.run, /resources\/python_aarch64\/bin\/python3/);
+	assert.match(macSetup.run, /resources\/uv\/uv/);
+	assert.match(macSetup.run, /resources\/uv_aarch64\/uv/);
+
+	const winUvCache = step(
+		"build-windows",
+		"Restore cached bundled uv (Windows)",
+	);
+	assert.ok(winUvCache);
+	assert.match(winUvCache.with.key, /setup-python-resource\.ps1/);
+	const linUvCache = step("build-linux", "Restore cached bundled uv (Linux)");
+	assert.ok(linUvCache);
+	assert.match(linUvCache.with.key, /setup-python-resource\.sh/);
+
+	for (const [job, label] of [
+		["build-macos", "Restore cached electron-builder cache (macOS)"],
+		["build-windows", "Restore cached electron-builder cache (Windows)"],
+		["build-linux", "Restore cached electron-builder cache (Linux)"],
+	]) {
+		const ebCache = step(job, label);
+		assert.ok(ebCache, `${job} missing electron-builder cache`);
+		assert.match(ebCache.with.key, /pnpm-lock\.yaml/);
+	}
+
+	const verifyMac = step("build-macos", "Verify macOS artifacts");
+	assert.equal(verifyMac.env?.LOCAL_OPERATOR_UI_VERIFY_JOBS, "4");
+});

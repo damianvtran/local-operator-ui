@@ -244,22 +244,35 @@ export async function notarizeArtifacts({
 	const ymlFiles = updateYmlFiles(distDir);
 	const notarized = [];
 
-	for (const dmgPath of dmgs) {
-		log(`Notarizing disk image: ${dmgPath}`);
-		// Submits the image itself (notarize skips its app-zipping path for a
-		// .dmg) and staples the returned ticket to it.
-		await notarize({
-			tool: "notarytool",
-			appPath: dmgPath,
-			...credentials.options,
-		});
+	// Submit, notarize, staple, clean transient archives, and hash all DMGs
+	// concurrently so arm64 + x64 wait on Apple notarytool in parallel rather
+	// than serially (~2x wall-clock reduction on 10x macOS runners). Keep
+	// `rewriteUpdateMetadata` sequential in canonical sorted order below so
+	// `latest-mac.yml` is never written concurrently and stays untouched if
+	// either notarization rejects.
+	const sortedDmgs = [...dmgs].sort();
+	const prepared = await Promise.all(
+		sortedDmgs.map(async (dmgPath) => {
+			log(`Notarizing disk image: ${dmgPath}`);
+			// Submits the image itself (notarize skips its app-zipping path for a
+			// .dmg) and staples the returned ticket to it.
+			await notarize({
+				tool: "notarytool",
+				appPath: dmgPath,
+				...credentials.options,
+			});
 
-		const removedZip = removeTransientZip(dmgPath);
-		if (removedZip) log(`Removed transient archive: ${removedZip}`);
+			const removedZip = removeTransientZip(dmgPath);
+			if (removedZip) log(`Removed transient archive: ${removedZip}`);
 
-		const sha512 = await sha512Base64(dmgPath);
-		const size = statSync(dmgPath).size;
-		const name = basename(dmgPath);
+			const sha512 = await sha512Base64(dmgPath);
+			const size = statSync(dmgPath).size;
+			const name = basename(dmgPath);
+			return { dmgPath, name, sha512, size };
+		}),
+	);
+
+	for (const { dmgPath, name, sha512, size } of prepared) {
 		// The staple rewrote the image, so the hash electron-builder recorded before
 		// this step no longer describes the file that ships; every metadata file that
 		// references it has to be rewritten, and the step fails if none was.
