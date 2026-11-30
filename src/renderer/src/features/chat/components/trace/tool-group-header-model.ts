@@ -1,5 +1,5 @@
 /**
- * Pure intent-first header model for the unified condensed tool-group bar.
+ * Pure header model for the unified condensed tool-group bar.
  *
  * Keeps every active/settled phrase decision, intent normalization, hover
  * tooltip, and copy/announcement string out of React so the rules are
@@ -9,14 +9,23 @@
  * - Active bars show the current in-flight tool's intent (or a single concise
  *   running/composing/queued phrase when intent is absent), transitioning to
  *   `"Thinking"` after a 400ms continuity grace during inter-tool gaps.
- * - Settled bars show one quiet dimmed line with no box, divider, or step-count
- *   clutter: 1 intent alone, 2 short intents joined by the locale unit
- *   separator, or the culminating intent for 3+ intents (with the full
- *   chronological intent list, step count, and duration in the hover tooltip).
- * - Legacy / no-intent fallback uses `Worked for <duration>` when head-loaded
- *   duration is known, else a clean 1-2 class prose sentence, else
- *   `Worked · <N> steps` (or `<N>+ steps` when head-cut) — never a multi-bucket
- *   tool-count laundry list.
+ * - Settled tool bars inside a STILL-ACTIVE turn (`active: false, turnActive: true`
+ *   — e.g., an earlier tool span separated from the live tail by a pinned failed
+ *   call or mid-turn note) render dimmed without shimmer or live elapsed time,
+ *   and may keep their latest intent while the turn is still running (falling
+ *   back to the past-tense summary when no intent was recorded).
+ * - Settled tool bars in a COMPLETED turn (`active: false, turnActive: false`)
+ *   NEVER display present-participle `-ing` intents on the collapsed row
+ *   (readers mistake `"Checking Anthropic IPO reporting >"` for still-running
+ *   work). Instead, they always use a clear past-tense summary:
+ *   - `Worked for <duration>` when complete worked duration is known (`>= 1s`
+ *     or clamped to `1s` so `"Worked for 0s"` never appears),
+ *   - else a clean past-tense 1-2 class prose sentence (`Explored 4 files`),
+ *   - else `Worked · <N> steps` (or `<N>+ steps` when head-cut).
+ *   The full chronological list of normalized intents, step count, and
+ *   duration stay in the hover tooltip and inside the expanded flat rows.
+ * - Receipt-only settled bars keep their noun-phrase labels (`Message from
+ *   <name>`, `Peer messages · 3`, `Wake`, `Job result`).
  * - No failure tally on collapsed headers (operator ruling, 2026-09-29):
  *   individual failed rows stay one click away inside the expanded group.
  */
@@ -31,11 +40,17 @@ import { displayName, formatDuration, toolRowLabel } from "./tool-row-model";
 const WHITESPACE_RUN = /\s+/g;
 const TRAILING_PUNCTUATION = /[.…:]+$/;
 
-/** Maximum combined length for joining 2 unique intents on one settled line. */
-export const TWO_INTENTS_MAX_CHARS = 56;
-
 /** Maximum unique intents shown in a hover tooltip before `+N more`. */
 export const TOOLTIP_MAX_INTENTS = 6;
+
+/**
+ * Formats worked seconds for `"Worked for <duration>"`: rounds cleanly (so
+ * IEEE 754 sums like `10 * 0.4 = 3.9999999999999996` read `"4s"`) and clamps
+ * sub-second values up to `1s` so `"Worked for 0s"` never appears.
+ */
+function formatWorkedDuration(durationS: number): string {
+	return formatDuration(Math.max(1, Math.round(durationS)));
+}
 
 export type ActiveToolFacts = {
 	toolName: string;
@@ -47,6 +62,14 @@ export type ActiveToolFacts = {
 
 export type ToolGroupHeaderInput = {
 	active: boolean;
+	/**
+	 * True while the enclosing turn/task is still in flight (even if this
+	 * specific earlier segment has already settled behind a pinned row or
+	 * mid-turn note). Earlier segments inside an active turn keep their dimmed
+	 * latest intent; once the turn completes (`false`), every tool group
+	 * switches cleanly to past tense (`Worked for <duration>`, etc.).
+	 */
+	turnActive?: boolean;
 	intents: readonly string[];
 	activeTool?: ActiveToolFacts | null;
 	inFlightComposingCount?: number;
@@ -143,8 +166,8 @@ function buildTooltip(
 		if (stepsPhrase !== null && (input.actionCount > 1 || partial)) {
 			metaParts.push(stepsPhrase);
 		}
-		if (input.durationS != null) {
-			metaParts.push(formatDuration(input.durationS));
+		if (!partial && input.durationS != null) {
+			metaParts.push(formatWorkedDuration(input.durationS));
 		}
 		if (metaParts.length > 0) {
 			lines.push(metaParts.join(sep));
@@ -184,7 +207,7 @@ function buildTooltip(
 				parts.push(stepsPhrase);
 			}
 			if (input.durationS != null) {
-				parts.push(formatDuration(input.durationS));
+				parts.push(formatWorkedDuration(input.durationS));
 			}
 		}
 		const joined = parts.join(sep);
@@ -249,16 +272,12 @@ export function buildToolGroupHeader(
 			}
 			kind = "receipt";
 		}
-	} else if (uniqueIntents.length === 1) {
-		text = uniqueIntents[0];
-		kind = "intent";
 	} else if (
-		uniqueIntents.length === 2 &&
-		uniqueIntents[0].length + uniqueIntents[1].length <= TWO_INTENTS_MAX_CHARS
+		input.turnActive === true &&
+		input.actionCount > 0 &&
+		input.group == null &&
+		uniqueIntents.length > 0
 	) {
-		text = `${uniqueIntents[0]}${sep}${uniqueIntents[1]}`;
-		kind = "intent";
-	} else if (uniqueIntents.length >= 2) {
 		text = uniqueIntents[uniqueIntents.length - 1];
 		kind = "intent";
 	} else if (input.group != null) {
@@ -279,18 +298,18 @@ export function buildToolGroupHeader(
 		} else if (input.label) {
 			text = input.label;
 			kind = "receipt";
-		} else if (input.durationS != null) {
+		} else if (!partial && input.durationS != null) {
 			text = t("ui.chat.canonical.transcript.worked_for", {
-				duration: formatDuration(input.durationS),
+				duration: formatWorkedDuration(input.durationS),
 			});
 			kind = "summary";
 		} else if (mediaClause !== null) {
 			text = mediaClause;
 			kind = "summary";
 		}
-	} else if (input.durationS != null) {
+	} else if (!partial && input.durationS != null) {
 		text = t("ui.chat.canonical.transcript.worked_for", {
-			duration: formatDuration(input.durationS),
+			duration: formatWorkedDuration(input.durationS),
 		});
 		kind = "summary";
 	} else if (!partial && input.proseSummary) {

@@ -11,7 +11,7 @@
  *      highlight sweep (`::before` via `attr(data-shimmer-text)` so DOM
  *      `textContent`, copy/selection, and Find-in-page never see doubled text).
  * - Global monotonic phase anchor (`--lo-shimmer-phase` initialized once from
- *   `performance.now() % 1800` on mount) keeps animation phase continuous across
+ *   `performance.now() % 1500` on mount) keeps animation phase continuous across
  *   tool updates and even virtual remounts.
  * - 150ms minimum dwell (`PROCESS_TITLE_MINIMUM_MS`) prevents sub-150ms tool
  *   bursts from strobing, bypassed immediately when settling (`active: true -> false`).
@@ -34,7 +34,7 @@ import {
 } from "react";
 
 /** Full sweep period matching `.lo-intent-shimmer-wave` in `styles/index.css`. */
-export const SHIMMER_PERIOD_MS = 1800;
+export const SHIMMER_PERIOD_MS = 1500;
 
 /** Minimum dwell between rapid active intent swaps so fast bursts never strobe. */
 export const PROCESS_TITLE_MINIMUM_MS = 150;

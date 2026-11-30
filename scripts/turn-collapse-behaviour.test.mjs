@@ -539,11 +539,10 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 		"the answer's foot line yields to the bar: one summary per turn",
 	);
 	/*
-	 * TWO STAMPS, per message (operator, 2026-10-20): the reader's own message
-	 * keeps its time on its action line, and the closing answer's re-homes to the
-	 * bar with the foot it replaces. The answer-side count is what this test is
-	 * about - one per turn, on the bar - and the reader's stamp is a different
-	 * carrier with a different name.
+	 * TWO STAMPS, per message (operator, 2026-10-20; revised 2026-11-30): the
+	 * reader's own message keeps its time on its action line, and the closing
+	 * final agent answer always keeps its own time beside Copy/Speak/Fork — never
+	 * moved onto the condensed tool group bar above it.
 	 */
 	const userStamps = mounted.container.querySelectorAll(
 		'time[data-stamp="turn"]',
@@ -553,9 +552,14 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 		'time[data-stamp="answer"]',
 	);
 	assert.equal(answerStamps.length, 1, "one answer stamp for the turn");
-	assert.ok(
+	assert.equal(
 		summary.contains(answerStamps[0]),
-		"and it lives on the bar rather than on the answer it closed",
+		false,
+		"the condensed tool group bar carries no wall-clock timestamp",
+	);
+	assert.ok(
+		rowBox(mounted, "answer:1")?.contains(answerStamps[0]),
+		"and the closing answer carries its own timestamp",
 	);
 });
 

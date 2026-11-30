@@ -5,29 +5,42 @@
  * Visual contract (docs/branding.md §5 & §7):
  * - No card, no box, no bottom divider rule, no leading icon, no failure tally
  *   (operator ruling 2026-09-29: individual failed rows stay one press away
- *   inside the expanded flat list).
- * - Typography is `text-body-sm font-normal` (13px sans), quieter than the
- *   assistant prose below it, with an inline trailing `ChevronRight` ⇄
- *   `ChevronDown` sitting directly beside the intent phrase (`Disclosure`
- *   `chevron="inline"`).
- * - Active state renders `<IntentShimmer>` (smooth left-to-right sweep,
- *   phase-anchored to the monotonic clock, 150ms dwell, 400ms thinking-gap
- *   grace, 200ms exit cross-fade to dimmed `text-ink-dim` on settle).
- * - Settled bars keep `TurnTimestamp` in `Disclosure`'s `trailing` slot when
- *   this bar carries the turn's one stamp, keep `<FoldMedia>` beneath collapsed
- *   media-bearing spans, and keep lazy `spanExpansion` loading/retry/more
- *   controls inside the opened left-railed body.
+ *   inside the expanded flat list), and no wall-clock timestamp (the final
+ *   agent message owns its own `<TurnTimestamp>`).
+ * - Full-width, comfortable 32px row (`min-h-8 py-1.5 -mx-2 w-[calc(100%+1rem)]
+ *   px-2 rounded-md hover:bg-row-hover`) clearing WCAG 2.5.8's 24px target size
+ *   while keeping typography at `text-body-sm font-normal` (13px sans) and the
+ *   inline `ChevronRight` ⇄ `ChevronDown` directly beside the label/elapsed
+ *   clock (`Disclosure` `chevron="inline"`).
+ * - Active state renders `<IntentShimmer>` (high-contrast `light-dark()` sweep
+ *   anchored to the monotonic clock, 150ms dwell, 400ms thinking-gap grace,
+ *   200ms exit cross-fade to dimmed `text-ink-dim` on settle). Once an active
+ *   group has worked for `>= 10s` (`ACTIVE_ELAPSED_REVEAL_S`), a live 1Hz
+ *   elapsed duration sits between the intent and the inline chevron.
+ * - Settled tool bars display a past-tense summary (`Worked for <duration>`,
+ *   past-tense 1-2 class prose, or `Worked · <N> steps`) — never a present-
+ *   participle intent — with the chronological intent list preserved in the
+ *   hover tooltip and inside the opened left-railed body.
+ * - Collapsed media-bearing spans keep `<FoldMedia>` beneath the bar, and lazy
+ *   `spanExpansion` loading/retry/more controls stay inside the opened body.
  */
 
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
-import { t } from "@shared/i18n";
+import { formatDuration, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { CircleAlert } from "lucide-react";
-import { type FC, type ReactNode, memo, useLayoutEffect, useRef } from "react";
-import { TurnTimestamp } from "../message-item/turn-timestamp";
+import {
+	type FC,
+	type ReactNode,
+	memo,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { IntentShimmer } from "./intent-shimmer";
 import {
 	type ActiveToolFacts,
@@ -35,8 +48,11 @@ import {
 } from "./tool-group-header-model";
 import type { WorkingLineProps } from "./working-line";
 
-/** Dense ledger row height shared with tool rows. */
-const ROW_HEIGHT = "min-h-5 py-0";
+/** Comfortable full-row trigger height (`32px`, clearing WCAG 2.5.8 24px). */
+const ROW_HEIGHT = "min-h-8 py-1.5";
+
+/** Active elapsed working time appears once a group has worked at least 10s. */
+export const ACTIVE_ELAPSED_REVEAL_S = 10;
 
 const EMPTY_INTENTS: readonly string[] = [];
 
@@ -57,8 +73,6 @@ export type TurnSummaryProps = {
 	partial?: boolean;
 	/** Legacy hover fallback summary when no richer tooltip is built. */
 	title: string | null;
-	/** Closing answer timestamp when this bar carries the turn's one stamp. */
-	stampTs: number | null;
 	/** Segment kind label (`Wake`, `Peer message`, `Peer messages`, `Job result`, ...). */
 	label?: string | null;
 	/** Settled follow-up completion fact (screen-reader only when settled). */
@@ -68,6 +82,17 @@ export type TurnSummaryProps = {
 	 * tail awaiting the next step). Drives `<IntentShimmer>` and `data-segment-active`.
 	 */
 	active?: boolean;
+	/**
+	 * True while the enclosing turn is still in flight (even if this earlier
+	 * segment has already settled behind a pinned row or mid-turn note).
+	 */
+	turnActive?: boolean;
+	/**
+	 * Honest epoch-ms start anchor for the active group's live elapsed working
+	 * clock (revealed once elapsed reaches `ACTIVE_ELAPSED_REVEAL_S`). Omitted or
+	 * `null` when settled, head-cut, or no timestamp is known.
+	 */
+	activeStartedAtMs?: number | null;
 	/** Ordered, deduplicated model intent phrases for the span's tool rows. */
 	intents?: readonly string[];
 	/** Newest in-flight tool inside the span, when active. */
@@ -193,10 +218,11 @@ const turnSummaryPropsEqual = (
 		prev.actionCount !== next.actionCount ||
 		prev.partial !== next.partial ||
 		prev.title !== next.title ||
-		prev.stampTs !== next.stampTs ||
 		prev.label !== next.label ||
 		prev.completed !== next.completed ||
 		prev.active !== next.active ||
+		prev.turnActive !== next.turnActive ||
+		prev.activeStartedAtMs !== next.activeStartedAtMs ||
 		prev.inFlightComposingCount !== next.inFlightComposingCount ||
 		prev.proseSummary !== next.proseSummary ||
 		prev.receiptSender !== next.receiptSender ||
@@ -227,10 +253,11 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	actionCount,
 	partial = false,
 	title,
-	stampTs,
 	label = null,
 	completed = false,
 	active,
+	turnActive = false,
+	activeStartedAtMs = null,
 	intents = EMPTY_INTENTS,
 	activeTool = null,
 	inFlightComposingCount = 0,
@@ -248,8 +275,45 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	useI18nLocale();
 
 	const isActive = active ?? episode?.active === true;
+	const [nowMs, setNowMs] = useState<number>(() => Date.now());
+	const shouldTickElapsed = isActive && activeStartedAtMs != null;
+
+	// Run a 1Hz clock strictly while the group is active and carries an honest
+	// start anchor; zero timers remain mounted once settled or unmounted.
+	useEffect(() => {
+		if (!isActive || activeStartedAtMs == null) return;
+		setNowMs(Date.now());
+		const timer = setInterval(() => {
+			setNowMs(Date.now());
+		}, 1000);
+		return () => clearInterval(timer);
+	}, [isActive, activeStartedAtMs]);
+
+	const elapsedS =
+		shouldTickElapsed && activeStartedAtMs != null
+			? Math.max(0, Math.floor((nowMs - activeStartedAtMs) / 1000))
+			: null;
+	const showActiveElapsed =
+		elapsedS !== null && elapsedS >= ACTIVE_ELAPSED_REVEAL_S;
+
+	// Apply `.lo-tool-state-fade` ONLY on the one-time `hidden -> visible`
+	// reveal crossing the 10s threshold — never on initial mount when already
+	// >=10s and never on subsequent 1Hz ticks.
+	const [elapsedMotion, setElapsedMotion] = useState<{
+		prevShown: boolean;
+		revealed: boolean;
+	}>({ prevShown: showActiveElapsed, revealed: false });
+	if (elapsedMotion.prevShown !== showActiveElapsed) {
+		setElapsedMotion({
+			prevShown: showActiveElapsed,
+			revealed: !elapsedMotion.prevShown && showActiveElapsed,
+		});
+	}
+	const elapsedRevealed = elapsedMotion.revealed;
+
 	const header = buildToolGroupHeader({
 		active: isActive,
+		turnActive,
 		intents,
 		activeTool,
 		inFlightComposingCount,
@@ -422,25 +486,17 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				triggerLabel={partialTriggerLabel}
 				rowClassName={ROW_HEIGHT}
 				triggerClassName={cn(
-					"group/toolgroup -ms-1.5 rounded-sm px-1.5",
+					"group/toolgroup -mx-2 w-[calc(100%+1rem)] rounded-md px-2",
 					"hover:bg-row-hover",
 				)}
 				chevronClassName={cn(
 					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 				)}
-				trailing={
-					stampTs !== null && !isActive ? (
-						<span
-							className={cn("ms-auto flex shrink-0 items-center leading-none")}
-						>
-							<TurnTimestamp timestamp={stampTs} scope="answer" />
-						</span>
-					) : undefined
-				}
 				summary={
 					<span
 						className={cn(
-							"flex min-w-0 items-center gap-1.5 font-normal text-body-sm",
+							"flex min-w-0 items-center font-normal text-body-sm",
+							showActiveElapsed ? "gap-2" : "gap-1.5",
 						)}
 						title={tooltip ?? undefined}
 					>
@@ -449,6 +505,17 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							active={isActive}
 							thinkingGap={header.kind === "thinking-gap"}
 						/>
+						{showActiveElapsed && elapsedS !== null && (
+							<span
+								data-segment-elapsed=""
+								className={cn(
+									"shrink-0 text-body-sm text-ink-dim tabular-nums",
+									elapsedRevealed && "lo-tool-state-fade",
+								)}
+							>
+								{formatDuration(elapsedS)}
+							</span>
+						)}
 						{!isActive &&
 							header.mediaClause !== null &&
 							header.text !== header.mediaClause && (

@@ -122,9 +122,9 @@ const bundle = await build({
 			'export { buildRows } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
 			'export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
-			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
+			'export { TurnSummary, ACTIVE_ELAPSED_REVEAL_S } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { buildToolGroupHeader, dedupeIntents, normalizeIntent } from "./src/renderer/src/features/chat/components/trace/tool-group-header-model";',
-			'export { IntentShimmer, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
+			'export { IntentShimmer, SHIMMER_PERIOD_MS, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
 			'export { setLocale } from "@shared/i18n";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			'export { __resetWatchedRuns } from "./src/renderer/src/shared/store/turn-collapse-watched";',
@@ -172,10 +172,12 @@ const {
 	collapsePlan,
 	CanonicalTranscript,
 	TurnSummary,
+	ACTIVE_ELAPSED_REVEAL_S,
 	buildToolGroupHeader,
 	dedupeIntents,
 	normalizeIntent,
 	IntentShimmer,
+	SHIMMER_PERIOD_MS,
 	PROCESS_TITLE_MINIMUM_MS,
 	THINKING_GAP_GRACE_MS,
 	EXIT_FADE_MS,
@@ -344,57 +346,64 @@ test("1. tool-group-header-model formats active, settled intent, no-intent fallb
 	assert.equal(thinkingGap.kind, "thinking-gap");
 	assert.equal(thinkingGap.text, "Thinking");
 
-	// Settled: 1 intent -> clean alone, no step count or duration noise
-	const oneIntent = buildToolGroupHeader({
+	// Earlier settled segment inside a STILL-ACTIVE turn (`active: false, turnActive: true`):
+	// keeps dimmed latest intent while the turn is running (unless receipt-only or no intents).
+	const midTurnSettled = buildToolGroupHeader({
 		active: false,
-		intents: ["Checking auth middleware"],
+		turnActive: true,
+		intents: [
+			"Verifying recovered review verdict",
+			"Checking recorded approval status",
+		],
+		actionCount: 2,
+		durationS: 12,
+	});
+	assert.equal(midTurnSettled.kind, "intent");
+	assert.equal(midTurnSettled.text, "Checking recorded approval status");
+	assert.ok(
+		midTurnSettled.tooltip?.includes("Verifying recovered review verdict"),
+	);
+
+	// Completed turn (`active: false, turnActive: false`): NEVER present-participle intent,
+	// always clear past tense (`Worked for <duration>`) while tooltip preserves intents.
+	const oneIntentSettled = buildToolGroupHeader({
+		active: false,
+		turnActive: false,
+		intents: ["Checking Anthropic IPO reporting"],
 		actionCount: 1,
 		durationS: 12,
 	});
-	assert.equal(oneIntent.text, "Checking auth middleware");
-	assert.doesNotMatch(oneIntent.text, /step|12s/);
-
-	// Settled: 2 short intents (<= 56 chars) joined by separator
-	const twoShort = buildToolGroupHeader({
-		active: false,
-		intents: ["Read schema", "Run migration tests"],
-		actionCount: 2,
-		durationS: 8,
-	});
-	assert.equal(twoShort.text, "Read schema · Run migration tests");
-
-	// Settled: 2 long intents (> 56 chars) -> culminating intent alone, full list in tooltip
-	const twoLong = buildToolGroupHeader({
-		active: false,
-		intents: [
-			"Inspecting authentication middleware configuration across services",
-			"Verifying session token refresh behavior under concurrent requests",
-		],
-		actionCount: 2,
-		durationS: 14,
-	});
-	assert.equal(
-		twoLong.text,
-		"Verifying session token refresh behavior under concurrent requests",
-	);
+	assert.equal(oneIntentSettled.kind, "summary");
+	assert.equal(oneIntentSettled.text, "Worked for 12s");
 	assert.ok(
-		twoLong.tooltip?.includes(
-			"Inspecting authentication middleware configuration across services",
-		),
+		oneIntentSettled.tooltip?.includes("Checking Anthropic IPO reporting"),
+		"tooltip preserves normalized intent on settled bar",
 	);
 
-	// Settled: 8 unique intents -> culminating intent on line, tooltip lists 6 + "+2 more"
+	// Sub-second duration never prints "Worked for 0s" (clamps cleanly to "Worked for 1s")
+	const subSecondSettled = buildToolGroupHeader({
+		active: false,
+		turnActive: false,
+		intents: ["Checking config"],
+		actionCount: 1,
+		durationS: 0.4,
+	});
+	assert.equal(subSecondSettled.text, "Worked for 1s");
+
+	// Completed turn with 8 unique intents -> "Worked for 1m30s", tooltip lists 6 + "+2 more"
 	const eightIntents = Array.from(
 		{ length: 8 },
 		(_, i) => `Step intent ${i + 1}`,
 	);
 	const manyIntents = buildToolGroupHeader({
 		active: false,
+		turnActive: false,
 		intents: eightIntents,
 		actionCount: 8,
 		durationS: 90,
 	});
-	assert.equal(manyIntents.text, "Step intent 8");
+	assert.equal(manyIntents.text, "Worked for 1m30s");
+	assert.ok(manyIntents.tooltip?.includes("Step intent 1"));
 	assert.ok(manyIntents.tooltip?.includes("+2 more"));
 	assert.ok(manyIntents.tooltip?.includes("8 steps"));
 	assert.ok(
@@ -413,30 +422,45 @@ test("1. tool-group-header-model formats active, settled intent, no-intent fallb
 	assert.equal(workedDuration.text, "Worked for 2m");
 	assert.doesNotMatch(workedDuration.text, FAILED_RE);
 
-	// Settled fallback without intents and without duration: proseSummary if complete, +steps if partial
+	// Settled without duration (e.g. legacy/sub-1s): past-tense proseSummary if complete,
+	// "Worked · N+ steps" if partial, while preserving chronological intents in tooltip.
 	const proseOnly = buildToolGroupHeader({
 		active: false,
-		intents: [],
+		intents: ["Reading auth config"],
 		actionCount: 4,
 		durationS: null,
 		partial: false,
 		proseSummary: "Explored 4 files",
 	});
 	assert.equal(proseOnly.text, "Explored 4 files");
+	assert.ok(proseOnly.tooltip?.includes("Reading auth config"));
 
 	const partialHeadCut = buildToolGroupHeader({
 		active: false,
-		intents: [],
+		intents: ["Reading auth config"],
 		actionCount: 4,
 		durationS: null,
 		partial: true,
 		proseSummary: "Explored 4 files",
 	});
 	assert.equal(partialHeadCut.text, "Worked · 4+ steps");
+	assert.ok(partialHeadCut.tooltip?.includes("Reading auth config"));
 
-	// Receipt-only single peer -> Message from <name>
+	const stepsFallback = buildToolGroupHeader({
+		active: false,
+		intents: ["Inspecting logs"],
+		actionCount: 3,
+		durationS: null,
+		partial: false,
+		proseSummary: null,
+	});
+	assert.equal(stepsFallback.text, "Worked · 3 steps");
+	assert.ok(stepsFallback.tooltip?.includes("Inspecting logs"));
+
+	// Receipt-only single peer -> Message from <name> (even inside active turn)
 	const singlePeer = buildToolGroupHeader({
 		active: false,
+		turnActive: true,
 		intents: [],
 		actionCount: 0,
 		receiptSender: "Team Bridge & Platform Scout (scout)",
@@ -695,9 +719,10 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	const liveTs = Date.now();
 	let state = {
 		...EMPTY_TRANSCRIPT,
-		records: [makeUser("u-life", "Verify schema and tests", TS)],
+		records: [makeUser("u-life", "Verify schema and tests", liveTs)],
 		index: new Map([["u-life", 0]]),
 	};
 	const renderProps = (transcript, waiting = true) =>
@@ -735,7 +760,7 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			intent: "Reading schema",
 			argument_bytes: 20,
 		},
-		TS + 100,
+		liveTs + 100,
 	);
 	await render(renderProps(state, true));
 	const bar0 = container.querySelector("[data-turn-summary]");
@@ -747,6 +772,11 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 	);
 	assert.equal(bar0.getAttribute("data-segment-active"), "true");
 	assert.equal(bar0.textContent?.trim(), "Reading schema");
+	assert.equal(
+		bar0.querySelector("[data-segment-elapsed]"),
+		null,
+		"elapsed clock stays hidden under 10s",
+	);
 	assert.equal(
 		container.querySelectorAll("[data-lo-working-line]").length,
 		0,
@@ -764,7 +794,7 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			argument_bytes: 40,
 			dictation_complete: true,
 		},
-		TS + 200,
+		liveTs + 200,
 	);
 	state = applyEvent(
 		state,
@@ -773,9 +803,9 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			tool_call_id: "call_1",
 			tool_name: "read",
 			args: { path: "schema.ts" },
-			started_at_epoch: (TS + 250) / 1000,
+			started_at_epoch: (liveTs + 250) / 1000,
 		},
-		TS + 250,
+		liveTs + 250,
 	);
 	await render(renderProps(state, true));
 	assert.equal(
@@ -794,7 +824,7 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			is_error: false,
 			duration_s: 0.4,
 		},
-		TS + 500,
+		liveTs + 500,
 	);
 	state = applyEvent(
 		state,
@@ -804,9 +834,9 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			tool_name: "bash",
 			intent: "Running tests",
 			args: { command: "pnpm test" },
-			started_at_epoch: (TS + 600) / 1000,
+			started_at_epoch: (liveTs + 600) / 1000,
 		},
-		TS + 600,
+		liveTs + 600,
 	);
 	await render(renderProps(state, true));
 	assert.equal(
@@ -826,14 +856,14 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 			is_error: false,
 			duration_s: 1.2,
 		},
-		TS + 900,
+		liveTs + 900,
 	);
 
 	// Step 3: empty message_start (text: "") keeps bar active and mounted
 	const emptyStream = makeAssistant("a-life", "", {
 		streaming: true,
 		stopReason: null,
-		ts: TS + 950,
+		ts: liveTs + 950,
 	});
 	state = {
 		...state,
@@ -849,10 +879,11 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 	assert.equal(bar0.getAttribute("data-segment-active"), "true");
 
 	// Step 4: visible streaming answer prose paints outside bar; bar settles in place
+	// while the turn is still streaming (`turnActive: true`), keeping dimmed latest intent.
 	const streamingAnswer = makeAssistant("a-life", "All checks passed.", {
 		streaming: true,
 		stopReason: null,
-		ts: TS + 1_000,
+		ts: liveTs + 1_000,
 	});
 	state = {
 		...state,
@@ -876,7 +907,7 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 		container.querySelector('[data-record-id="a-life"]'),
 		"streaming assistant prose stays visibly pinned outside collapsed bar",
 	);
-	assert.match(bar0.textContent ?? "", /Reading schema · Running tests/);
+	assert.equal(bar0.textContent?.trim(), "Running tests");
 	assert.equal(
 		container.querySelectorAll("[data-lo-working-line]").length,
 		1,
@@ -897,13 +928,15 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 		);
 	}
 
-	// Step 5: answer settles and next user turn starts -> bar0 NEVER remounts
+	// Step 5: answer settles and next user turn starts -> bar0 NEVER remounts,
+	// switches cleanly to past-tense "Worked for 1s", carries no clock timestamp,
+	// and the settled final answer carries its own `data-stamp="answer"`.
 	const settledAnswer = makeAssistant("a-life", "All checks passed.", {
 		streaming: false,
 		stopReason: "stop",
-		ts: TS + 1_200,
+		ts: liveTs + 1_200,
 	});
-	const nextUser = makeUser("u-life-2", "Next question", TS + 2_000);
+	const nextUser = makeUser("u-life-2", "Next question", liveTs + 2_000);
 	state = {
 		...state,
 		records: [...state.records.slice(0, -1), settledAnswer, nextUser],
@@ -919,6 +952,22 @@ test("4. Full live turn lifecycle preserves exact TurnSummary DOM identity, yiel
 		container.querySelector("[data-turn-summary]") === bar0,
 		true,
 		"exact TurnSummary DOM node persists into settled state and next turn",
+	);
+	assert.equal(
+		bar0.textContent?.trim(),
+		"Worked for 2s",
+		"settled completed turn switches from present-participle intent to past tense",
+	);
+	assert.equal(
+		bar0.querySelector('time[data-stamp="answer"]'),
+		null,
+		"collapsed tool group bar carries no wall-clock timestamp",
+	);
+	assert.ok(
+		container
+			.querySelector('[data-record-id="a-life"]')
+			?.querySelector('time[data-stamp="answer"]'),
+		"final settled agent answer carries its own timestamp",
 	);
 });
 
@@ -1011,6 +1060,7 @@ test("5. Head-cut multi-checkpoint session keeps settled bars stable when a new 
 
 	// New live tool starts at the tail of this head-cut run: neither settled bar
 	// above may un-condense or remount!
+	const liveTailNow = Date.now();
 	const withLiveTail = [
 		...settledRecords,
 		makeTool("hc-live", {
@@ -1019,8 +1069,9 @@ test("5. Head-cut multi-checkpoint session keeps settled bars stable when a new 
 			intent: "Checking deploy status",
 			args: { command: "kubectl get pods" },
 			durationS: null,
+			startedAt: liveTailNow - 2_000,
 			endedAt: null,
-			ts: TS + 800,
+			ts: liveTailNow - 2_000,
 		}),
 	];
 	await render(renderFor(withLiveTail, true));
@@ -1096,9 +1147,29 @@ test("6. Expanding a 10-tool bar renders 10 flat ToolRows inside the left rail w
 	const summary = container.querySelector("[data-turn-summary]");
 	assert.ok(summary, "10-tool turn condenses into one bar");
 	assert.equal(
-		summary.textContent?.trim().startsWith("Inspecting file 10"),
-		true,
-		"shows culminating intent cleanly",
+		summary.textContent?.trim(),
+		"Worked for 4s",
+		"settled 10-tool bar displays past-tense duration summary without clock timestamp",
+	);
+	assert.equal(
+		summary.querySelector('time[data-stamp="answer"]'),
+		null,
+		"tool group bar carries no wall-clock timestamp",
+	);
+	assert.ok(
+		container
+			.querySelector('[data-record-id="a-flat"]')
+			?.querySelector('time[data-stamp="answer"]'),
+		"final agent message carries the answer timestamp",
+	);
+	const tooltipHolder = summary.querySelector("[title]");
+	assert.ok(
+		tooltipHolder?.getAttribute("title")?.includes("Inspecting file 1"),
+		"hover tooltip preserves chronological intents",
+	);
+	assert.ok(
+		tooltipHolder?.getAttribute("title")?.includes("+4 more"),
+		"hover tooltip summarizes overflow intents cleanly",
 	);
 	const trigger = summary.querySelector("button[aria-expanded]");
 	await act(async () => {
@@ -1198,8 +1269,15 @@ test("7. R1-B1: active shimmer stops on answerless turn end, status=unavailable,
 	);
 	assert.equal(
 		barEl.textContent?.trim(),
-		"Checking cluster health",
-		"settled text renders intent instead of Thinking",
+		"Worked for 3s",
+		"settled answerless turn switches to past-tense summary instead of Thinking or -ing",
+	);
+	assert.ok(
+		barEl
+			.querySelector("[title]")
+			?.getAttribute("title")
+			?.includes("Checking cluster health"),
+		"hover tooltip preserves the normalized intent",
 	);
 
 	// (b) Transport becomes unavailable while a tool record is still running:
@@ -1251,8 +1329,8 @@ test("7. R1-B1: active shimmer stops on answerless turn end, status=unavailable,
 	);
 });
 
-test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DOM identity, focus, and 200ms exit cross-fade", async (t) => {
-	const makeSummary = (active, stampTs) =>
+test("8. D1 + R1-M2: TurnSummary full-row trigger preserves DOM identity, focus, and 200ms exit cross-fade on settle", async (t) => {
+	const makeSummary = (active) =>
 		h(TurnSummary, {
 			recordIds: ["u1", "t1", "a1"],
 			segmentIds: ["t1"],
@@ -1260,6 +1338,8 @@ test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DO
 			durationS: active ? null : 12,
 			actionCount: 1,
 			active,
+			turnActive: active,
+			activeStartedAtMs: active ? Date.now() - 2_000 : null,
 			intents: ["Auditing deployment config"],
 			activeTool: active
 				? {
@@ -1270,23 +1350,34 @@ test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DO
 						op: "",
 					}
 				: null,
-			stampTs,
 			open: false,
 			onOpenChange: () => {},
 		});
 
-	const { container, render } = await mountComponent(
-		t,
-		makeSummary(true, null),
-	);
+	const { container, render } = await mountComponent(t, makeSummary(true));
 	const buttonBefore = container.querySelector("button[aria-expanded]");
 	const shimmerBefore = container.querySelector(".lo-intent-shimmer");
 	assert.equal(buttonBefore !== null, true);
 	assert.equal(shimmerBefore !== null, true);
 	assert.equal(
-		buttonBefore.className.includes("min-w-0"),
+		buttonBefore.className.includes("min-h-8"),
 		true,
-		"inline Disclosure button carries min-w-0 for truncation beside TurnTimestamp",
+		"full-row trigger uses comfortable 32px height (min-h-8)",
+	);
+	assert.equal(
+		buttonBefore.className.includes("w-[calc(100%+1rem)]"),
+		true,
+		"full-row trigger spans the full row width",
+	);
+	assert.equal(
+		buttonBefore.className.includes("w-fit"),
+		false,
+		"full-row trigger never shrinks to tight w-fit pill",
+	);
+	assert.equal(
+		container.querySelector("time"),
+		null,
+		"TurnSummary never renders a wall-clock timestamp",
 	);
 	buttonBefore.focus();
 	assert.equal(
@@ -1295,24 +1386,34 @@ test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DO
 		"keyboard focus sits on the disclosure button before settle",
 	);
 
-	// Transition active -> settled AND introduce trailing TurnTimestamp in the same commit.
-	await render(makeSummary(false, TS + 12_000));
+	// Transition active -> settled in the same commit.
+	await render(makeSummary(false));
 	const buttonAfter = container.querySelector("button[aria-expanded]");
 	const shimmerAfter = container.querySelector(".lo-intent-shimmer");
 	assert.equal(
 		buttonAfter === buttonBefore,
 		true,
-		"introducing TurnTimestamp never unmounts/remounts the disclosure button",
+		"settling never unmounts/remounts the disclosure button",
 	);
 	assert.equal(
 		shimmerAfter === shimmerBefore,
 		true,
-		"introducing TurnTimestamp never unmounts/remounts IntentShimmer",
+		"settling never unmounts/remounts IntentShimmer",
 	);
 	assert.equal(
 		document.activeElement === buttonBefore,
 		true,
 		"keyboard focus stays on the disclosure button across settle",
+	);
+	assert.equal(
+		shimmerAfter.textContent,
+		"Worked for 12s",
+		"settled bar transitions immediately to past-tense summary",
+	);
+	assert.equal(
+		container.querySelector("time"),
+		null,
+		"settled TurnSummary still carries zero wall-clock timestamps",
 	);
 
 	// 40ms after settle, the 200ms exit cross-fade is still running (`data-run="true"`).
@@ -1321,7 +1422,7 @@ test("8. D1 + R1-M2: TurnSummary active->settled with TurnTimestamp preserves DO
 	assert.equal(
 		waveMidExit?.getAttribute("data-run"),
 		"true",
-		"200ms exit cross-fade survives TurnTimestamp mount",
+		"200ms exit cross-fade stays alive across settle",
 	);
 
 	// After 220ms total, exit cross-fade finishes and stops the animation cleanly.
@@ -1470,7 +1571,6 @@ test("11. R1-m1 & R1-m4: partial a11y label sits on native button preserving gro
 			active: false,
 			label: "Peer messages",
 			group: { count: 2, spanS: null },
-			stampTs: null,
 			open: false,
 			onOpenChange: () => {},
 		}),
@@ -1486,5 +1586,388 @@ test("11. R1-m1 & R1-m4: partial a11y label sits on native button preserving gro
 		button?.getAttribute("aria-label"),
 		"Peer messages At least 2 messages — earlier rows are not loaded",
 		"native button carries partial aria-label preserving group family",
+	);
+});
+
+test("12. Live elapsed working clock: hidden <10s, reveals 1m 9s at >=10s, hides on settle, never resets across tools, and leaks zero timers", async (t) => {
+	assert.equal(ACTIVE_ELAPSED_REVEAL_S, 10);
+	assert.equal(SHIMMER_PERIOD_MS, 1500);
+
+	// Track active setInterval handles to prove zero timer leak on settle/unmount.
+	const origSetInterval = globalThis.setInterval;
+	const origClearInterval = globalThis.clearInterval;
+	const liveIntervals = new Set();
+	globalThis.setInterval = (...args) => {
+		const id = origSetInterval(...args);
+		liveIntervals.add(id);
+		return id;
+	};
+	globalThis.clearInterval = (id) => {
+		liveIntervals.delete(id);
+		return origClearInterval(id);
+	};
+	t.after(() => {
+		globalThis.setInterval = origSetInterval;
+		globalThis.clearInterval = origClearInterval;
+	});
+
+	const now = Date.now();
+	const makeElapsedBar = (active, activeStartedAtMs) =>
+		h(TurnSummary, {
+			recordIds: ["u-el", "tool:e1"],
+			segmentIds: ["tool:e1"],
+			anchorRecordId: "tool:e1",
+			durationS: active ? null : 69,
+			actionCount: 2,
+			active,
+			turnActive: active,
+			activeStartedAtMs,
+			intents: ["Diagnosing shimmer contrast gap across all 59 themes"],
+			activeTool: active
+				? {
+						toolName: "bash",
+						intent: "Diagnosing shimmer contrast gap across all 59 themes",
+						phase: "running",
+						summary: "pnpm check-themes",
+						op: "",
+					}
+				: null,
+			open: false,
+			onOpenChange: () => {},
+		});
+
+	// (a) Under 10s -> elapsed span omitted, 1Hz timer running
+	const { container, render } = await mountComponent(
+		t,
+		makeElapsedBar(true, now - 4_000),
+	);
+	assert.equal(
+		container.querySelector("[data-segment-elapsed]"),
+		null,
+		"elapsed clock is hidden below 10s threshold",
+	);
+	assert.equal(liveIntervals.size, 1, "one 1Hz interval active while running");
+
+	// (b) Crosses >= 10s (69s -> "1m 9s") -> reveals with one-time lo-tool-state-fade
+	await render(makeElapsedBar(true, now - 69_000));
+	const elapsedEl = container.querySelector("[data-segment-elapsed]");
+	assert.ok(elapsedEl, "elapsed clock renders once >= 10s");
+	assert.equal(elapsedEl.textContent, "1m 9s");
+	assert.equal(
+		elapsedEl.className.includes("lo-tool-state-fade"),
+		true,
+		"one-time fade applies on hidden->visible transition",
+	);
+
+	// (c) Settling hides elapsed clock immediately and clears interval (zero timers)
+	await render(makeElapsedBar(false, null));
+	assert.equal(
+		container.querySelector("[data-segment-elapsed]"),
+		null,
+		"elapsed clock disappears on settle",
+	);
+	assert.equal(
+		liveIntervals.size,
+		0,
+		"zero intervals remain active once settled",
+	);
+	assert.equal(
+		container.querySelector(".lo-intent-shimmer")?.textContent,
+		"Worked for 1m9s",
+	);
+
+	// (d) Honest start anchor in turn-collapse-model: never resets to 0s when
+	// tool #1 finishes and tool #2 starts inside the same active group.
+	const anchorT1 = now - 69_000;
+	const anchorT2 = now - 3_000;
+	const rows = buildRows(
+		[
+			makeUser("u-multi", "Check themes", anchorT1 - 1_000),
+			makeTool("m1", {
+				phase: "done",
+				intent: "Reading theme definitions",
+				startedAt: anchorT1,
+				endedAt: anchorT1 + 5_000,
+				durationS: 5,
+				ts: anchorT1,
+			}),
+			makeTool("m2", {
+				phase: "running",
+				intent: "Measuring contrast ratios",
+				startedAt: anchorT2,
+				endedAt: null,
+				durationS: null,
+				ts: anchorT2,
+			}),
+		],
+		[],
+	);
+	const plan = collapsePlan(rows, { live: true });
+	const seg = plan.runs[0]?.segments[0];
+	assert.equal(seg?.active, true);
+	assert.equal(seg?.turnActive, true);
+	assert.equal(
+		seg?.facts.activeStartedAtMs,
+		anchorT1,
+		"activeStartedAtMs stays anchored to earliest tool #1 start rather than resetting to tool #2",
+	);
+});
+
+test("13. Active turn earlier segment keeps dimmed latest intent; completed turn switches every bar to past tense", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const liveNow = Date.now();
+	// In-flight turn split by a pinned compaction boundary:
+	// - earlier segment (tool:early) is settled (`active: false`) inside an active turn (`turnActive: true`)
+	// - tail segment (tool:tail) is actively running (`active: true, turnActive: true`)
+	const inFlightRecords = [
+		makeUser("u-split", "Verify approval and run build", liveNow - 20_000),
+		makeTool("early", {
+			phase: "done",
+			intent: "Verifying recovered review verdict",
+			durationS: 4,
+			startedAt: liveNow - 18_000,
+			endedAt: liveNow - 14_000,
+			ts: liveNow - 18_000,
+		}),
+		{
+			kind: "compaction",
+			id: "cmp-1",
+			ts: liveNow - 10_000,
+			text: "Context compacted",
+			tokensBefore: 32000,
+			tokensAfter: 12000,
+		},
+		makeTool("tail", {
+			phase: "running",
+			intent: "Checking recorded approval status",
+			durationS: null,
+			startedAt: liveNow - 2_000,
+			endedAt: null,
+			ts: liveNow - 2_000,
+		}),
+	];
+	const finishedRecords = [
+		...inFlightRecords.slice(0, 3),
+		makeTool("tail", {
+			phase: "done",
+			intent: "Checking recorded approval status",
+			durationS: 6,
+			startedAt: liveNow - 2_000,
+			endedAt: liveNow + 4_000,
+			ts: liveNow - 2_000,
+		}),
+		makeAssistant("a-split", "Approval verified and build passed.", {
+			ts: liveNow + 5_000,
+		}),
+	];
+	const renderFor = (records, waiting) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-split-tense", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		);
+
+	const { container, render } = await mountComponent(
+		t,
+		renderFor(inFlightRecords, true),
+	);
+	const barsInFlight = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(barsInFlight.length, 2);
+	assert.equal(
+		barsInFlight[0].getAttribute("data-segment-active"),
+		null,
+		"earlier segment inside active turn does not shimmer",
+	);
+	assert.equal(
+		barsInFlight[0].querySelector("[data-segment-elapsed]"),
+		null,
+		"earlier segment inside active turn shows no live elapsed clock",
+	);
+	assert.equal(
+		barsInFlight[0].textContent?.trim(),
+		"Verifying recovered review verdict",
+		"earlier segment inside still-active turn keeps dimmed latest intent",
+	);
+	assert.equal(
+		barsInFlight[1].getAttribute("data-segment-active"),
+		"true",
+		"live tail segment shimmers",
+	);
+	assert.equal(
+		barsInFlight[1].textContent?.trim(),
+		"Checking recorded approval status",
+	);
+
+	// Once the turn finishes, BOTH bars switch cleanly to past tense, neither carries
+	// a wall-clock timestamp, and the final answer carries the answer timestamp.
+	await render(renderFor(finishedRecords, false));
+	const barsDone = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(barsDone.length, 2);
+	assert.equal(barsDone[0].textContent?.trim(), "Worked for 4s");
+	assert.equal(barsDone[1].textContent?.trim(), "Worked for 6s");
+	assert.equal(
+		container.querySelectorAll('[data-turn-summary] time[data-stamp="answer"]')
+			.length,
+		0,
+		"zero wall-clock timestamps on any condensed tool group bar",
+	);
+	assert.ok(
+		container
+			.querySelector('[data-record-id="a-split"]')
+			?.querySelector('time[data-stamp="answer"]'),
+		"closing final agent message carries its own answer timestamp",
+	);
+});
+
+test("14. Failed/error/stopped/never-sent tool calls roll up inside one tool group without splitting (including after internal receipts)", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const liveNow = Date.now();
+	// Internal receipt (peer message) followed by alternating OK and failed/stopped/never-sent
+	// tool calls: every tool call MUST roll up into ONE tool group rather than popping out
+	// in red and splitting the group.
+	const records = [
+		makeUser("u-err", "Start run", liveNow - 30_000),
+		makeAssistant("a-err-0", "Handing off to review.", {
+			ts: liveNow - 28_000,
+		}),
+		{
+			kind: "peer",
+			id: "peer-err-1",
+			ts: liveNow - 25_000,
+			body: "Review started.",
+			sender: {
+				pid: "",
+				conversationName: "reviewer",
+				cwd: "",
+				sessionId: "",
+				modelLabel: "",
+			},
+		},
+		makeTool("e-ok-1", {
+			phase: "done",
+			intent: "Reading config",
+			durationS: 1,
+			startedAt: liveNow - 24_000,
+			endedAt: liveNow - 23_000,
+			ts: liveNow - 24_000,
+		}),
+		makeTool("e-fail-1", {
+			phase: "done",
+			toolName: "bash",
+			intent: "Running first check",
+			args: { command: "pnpm lint" },
+			isError: true,
+			durationS: 2,
+			startedAt: liveNow - 22_000,
+			endedAt: liveNow - 20_000,
+			ts: liveNow - 22_000,
+		}),
+		makeTool("e-stopped-1", {
+			phase: "done",
+			toolName: "bash",
+			intent: "Retrying check",
+			args: { command: "pnpm lint" },
+			stopped: true,
+			durationS: 1,
+			startedAt: liveNow - 19_000,
+			endedAt: liveNow - 18_000,
+			ts: liveNow - 19_000,
+		}),
+		makeTool("e-neversent-1", {
+			phase: "done",
+			toolName: "edit",
+			intent: "Updating patch",
+			neverSent: true,
+			notRunReason: "Invalid arguments",
+			durationS: null,
+			startedAt: null,
+			endedAt: null,
+			ts: liveNow - 17_000,
+		}),
+		makeTool("e-live-1", {
+			phase: "running",
+			toolName: "bash",
+			intent: "Tightening final checks",
+			args: { command: "pnpm test" },
+			durationS: null,
+			startedAt: liveNow - 2_000,
+			endedAt: null,
+			ts: liveNow - 2_000,
+		}),
+	];
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-err-rollup", cwd: "/tmp", epoch: 1 },
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					records,
+					index: new Map(records.map((r, i) => [r.id, i])),
+				},
+				gate: null,
+				waiting: true,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const bars = [...container.querySelectorAll("[data-turn-summary]")];
+	assert.equal(
+		bars.length,
+		1,
+		"failed/stopped/never-sent tools roll up into ONE tool group instead of splitting it",
+	);
+	assert.equal(
+		container.querySelector('[data-record-id="tool:e-fail-1"]'),
+		null,
+		"failed tool does not pop out inline while group is collapsed",
+	);
+	// Expanding the single bar reveals the failed tool row inside it
+	const trigger = bars[0].querySelector("button[aria-expanded]");
+	await act(async () => {
+		trigger.click();
+	});
+	assert.ok(
+		bars[0].querySelector('[data-record-id="tool:e-fail-1"]'),
+		"failed tool remains inspectable inside the expanded tool group",
+	);
+	assert.ok(
+		bars[0].querySelector('[data-record-id="tool:e-neversent-1"]'),
+		"never-sent tool remains inspectable inside the expanded tool group",
 	);
 });

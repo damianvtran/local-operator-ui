@@ -4631,7 +4631,7 @@ test("mixed jobs, stream completion notices and tools roll up without body-label
 	assertAllAnswersVisible(plan, ["ia-final"]);
 });
 
-test("real progress, final, steer, ask, attention, error and ambiguous assistant rows remain boundaries", () => {
+test("real progress, final, steer, ask, attention, error notice and ambiguous assistant rows remain boundaries while failed tools roll into group", () => {
 	const boundaries = [
 		answer("material-progress", {
 			text: "Real user progress",
@@ -4650,7 +4650,6 @@ test("real progress, final, steer, ask, attention, error and ambiguous assistant
 		}),
 		user("genuine-steer", { text: "A real user steer" }),
 		tool("real-ask", { toolName: "ask", phase: "running" }, "trace"),
-		tool("real-error", { isError: true, phase: "done" }, "trace"),
 		row("interrupt", "notice", {
 			complete: true,
 			level: "error",
@@ -4683,6 +4682,20 @@ test("real progress, final, steer, ask, attention, error and ambiguous assistant
 			...(boundary.record.kind === "assistant" ? [boundary.record.id] : []),
 		]);
 	}
+	// Ordinary failed tool calls roll cleanly into the tool group instead of splitting it.
+	const failedToolRows = [
+		...internalOpening(),
+		peerRow("bound-p"),
+		tool("bound-t", {}, "trace"),
+		tool("real-error", { isError: true, phase: "done" }, "trace"),
+		jobReceipt("bound-j"),
+		tool("bound-last", { phase: "running" }, "trace"),
+	];
+	assert.equal(
+		allCollapsedIds(planOf(failedToolRows, true)).has("real-error"),
+		true,
+		"ordinary failed tool rolls up into its tool group without splitting",
+	);
 });
 
 test("empty streaming placeholder protects the first actual token and never remounts the prior internal key", () => {
@@ -4787,7 +4800,10 @@ test("old unstamped hub-like users remain human; quiet failures and eval text ne
 			quiet("failed-quiet", change),
 		];
 		const p = planOf(rows, true);
-		assert.equal(allCollapsedIds(p).has("failed-quiet"), false);
+		// Failed/stopped/never-sent quiet calls roll up inside the tool group
+		// without proving a quiet close (`completed === false`).
+		assert.equal(allCollapsedIds(p).has("failed-quiet"), true);
+		assert.equal(internalSpanOf(p, "failed-quiet-p").completed, false);
 	}
 	const unanchored = row("attention-ineligible", "custom", {
 		customType: "completion_attention",

@@ -529,14 +529,12 @@ function internalEpisodeBoundary(record: TranscriptRecord): boolean {
 	if (ownsMaterialArtifact(record)) return true;
 	if (record.kind === "notice" || record.kind === "custom")
 		return !isInternalEpisodeOrigin(record);
-	if (record.kind === "tool")
-		return (
-			record.toolName === "ask" ||
-			isFailedCall(record) ||
-			record.stopped === true ||
-			record.neverSent === true ||
-			(record.notRunReason !== undefined && record.notRunReason !== null)
-		);
+	// Individual failed/stopped/never-sent tool calls roll up inside their tool
+	// group (remaining visible in red when expanded) rather than popping out and
+	// splitting one continuous tool run into alternating bars and error rows.
+	// Only interactive `ask` tools (plus `ownsMaterialArtifact` above and
+	// session-level error notices/incidents) break an internal episode.
+	if (record.kind === "tool") return record.toolName === "ask";
 	return staysVisibleWhileCollapsed(record);
 }
 
@@ -1045,6 +1043,13 @@ export type TurnSummaryFacts = {
 	 * incoming peer or hub message with a readable sender; null otherwise.
 	 */
 	receiptSender: string | null;
+	/**
+	 * Honest epoch-ms start anchor for the active tool-group elapsed clock
+	 * (`TurnSummary`): prefers earliest tool `startedAt`, else earliest
+	 * `endedAt - durationS * 1000`, else earliest row `ts` in the loaded span;
+	 * `null` when head-cut (`!headLoaded`) or no valid timestamp exists.
+	 */
+	activeStartedAtMs: number | null;
 	group: QuietGroup | null;
 };
 
@@ -1280,6 +1285,12 @@ export type SegmentPlan = {
 	 * Drives the active shimmer state and yields `<WorkingLine>` while active.
 	 */
 	active: boolean;
+	/**
+	 * True while this segment belongs to the currently in-flight tail turn (even
+	 * when an earlier segment in that turn has settled behind a pinned row or
+	 * mid-turn note). False for every completed or historical turn.
+	 */
+	turnActive: boolean;
 	/**
 	 * True when keyboard focus or text selection sits inside this segment while
 	 * its key is not explicitly in `openRuns`: keeps the bar stably mounted in
@@ -2787,6 +2798,7 @@ function factsOfCollapsedSegment(
 		inFlightComposingCount: 0,
 		proseSummary,
 		receiptSender: null,
+		activeStartedAtMs: null,
 		group: placeholder.group
 			? { ...placeholder.group, rowIds: [placeholder.firstId] }
 			: null,
@@ -2828,7 +2840,20 @@ function factsOf(
 	let collapsedWorkedSum = 0;
 	let hasCollapsedWorked = false;
 	let collapsedPartial = false;
+	let earliestToolStartedAt: number | null = null;
+	let earliestToolEndedDerived: number | null = null;
+	let earliestRowTs: number | null = null;
 	for (const row of workRows) {
+		if (
+			typeof row.record.ts === "number" &&
+			Number.isFinite(row.record.ts) &&
+			row.record.ts > 0
+		) {
+			earliestRowTs =
+				earliestRowTs === null
+					? row.record.ts
+					: Math.min(earliestRowTs, row.record.ts);
+		}
 		if (row.record.kind === "collapsed_segment") {
 			const hideCross = options.hideCrossSession === true;
 			const segFacts = factsOfCollapsedSegment(row.record, hideCross);
@@ -2864,6 +2889,31 @@ function factsOf(
 			continue;
 		}
 		if (row.record.kind !== "tool") continue;
+		if (
+			typeof row.record.startedAt === "number" &&
+			Number.isFinite(row.record.startedAt) &&
+			row.record.startedAt > 0
+		) {
+			earliestToolStartedAt =
+				earliestToolStartedAt === null
+					? row.record.startedAt
+					: Math.min(earliestToolStartedAt, row.record.startedAt);
+		} else if (
+			typeof row.record.endedAt === "number" &&
+			Number.isFinite(row.record.endedAt) &&
+			typeof row.record.durationS === "number" &&
+			Number.isFinite(row.record.durationS) &&
+			row.record.durationS >= 0
+		) {
+			const derivedStart =
+				row.record.endedAt - Math.round(row.record.durationS * 1000);
+			if (derivedStart > 0) {
+				earliestToolEndedDerived =
+					earliestToolEndedDerived === null
+						? derivedStart
+						: Math.min(earliestToolEndedDerived, derivedStart);
+			}
+		}
 		rawIntents.push(row.record.intent);
 		if (row.record.phase === "running") {
 			latestRunning = row.record;
@@ -2953,6 +3003,9 @@ function factsOf(
 			totalActions === 0 && (options.group ?? null) === null
 				? singleReceiptSenderOf(workRows)
 				: null,
+		activeStartedAtMs: options.headLoaded
+			? (earliestToolStartedAt ?? earliestToolEndedDerived ?? earliestRowTs)
+			: null,
 		group: options.group ?? null,
 	};
 }
@@ -3527,6 +3580,10 @@ function planRun(
 		live || activeTurn || watched || runStatesItsOwnLiveness(records);
 	const settledAt = anchored ? settledCloseOf(records, partition.cycles) : -1;
 	const liveFrom = anchored ? settledAt + 1 : -1;
+	const runTurnActive =
+		run.endIndex === rows.length - 1 &&
+		!activeBlocked &&
+		(activeTurn || runStatesItsOwnLiveness(records));
 
 	const partiallyExpandedRawIds = new Set<string>();
 	const segments: SegmentPlan[] = partition.segments.map(
@@ -3740,6 +3797,7 @@ function planRun(
 					completed: activeHere ? false : lastPlaceholder.completed,
 					collapsed: collapsedHere,
 					active: activeHere,
+					turnActive: runTurnActive,
 					...(focusHeldHere ? { focusHeld: true } : {}),
 					stampTs: activeHere
 						? null
@@ -3952,6 +4010,7 @@ function planRun(
 						),
 				collapsed: collapsedHere,
 				active: activeHere,
+				turnActive: runTurnActive,
 				...(focusHeldHere ? { focusHeld: true } : {}),
 				stampTs: activeHere
 					? null

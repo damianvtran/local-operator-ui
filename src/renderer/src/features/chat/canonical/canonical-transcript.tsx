@@ -527,7 +527,7 @@ const ACTIVE_BAR_CLAIMED_ACTIVITIES = new Set([
  * intents, states the honest receipt count (`at least N` when head-cut).
  */
 function condenseSentence(segment: SegmentPlan): string {
-	if (segment.facts.intents.length === 0 && segment.facts.group !== null) {
+	if (segment.facts.group !== null) {
 		const parts: string[] = [];
 		const stated = `${segment.internal?.receipts ?? segment.facts.group.count}`;
 		parts.push(
@@ -544,11 +544,7 @@ function condenseSentence(segment: SegmentPlan): string {
 			parts: formatList(parts),
 		});
 	}
-	if (
-		segment.facts.intents.length === 0 &&
-		segment.facts.partial &&
-		segment.facts.actions > 0
-	) {
+	if (segment.facts.partial && segment.facts.actions > 0) {
 		const minimum = t("ui.chat.canonical.turn_summary.actions_at_least", {
 			count: segment.facts.actions,
 		});
@@ -562,6 +558,7 @@ function condenseSentence(segment: SegmentPlan): string {
 	}
 	const header = buildToolGroupHeader({
 		active: false,
+		turnActive: segment.turnActive,
 		intents: segment.facts.intents,
 		actionCount: segment.facts.actions,
 		partial: segment.facts.partial,
@@ -2504,11 +2501,13 @@ const AssistantRow = memo(function AssistantRow({
 				 * round's to settle; this is the clean default it judges.
 				 *
 				 * THE TWO HALVES OF THIS LINE HAVE DIFFERENT CONDITIONS, which is why the
-				 * gate moved from the line to the pieces. The ACTIONS are a fact about the
-				 * answer (there is prose to copy), so they render whenever the turn closes;
-				 * the NUMBERS and the STAMP are facts about the turn's closing line, and a run
-				 * that carries a turn bar already states both (`closingLineSuppressed`, F5).
-				 * The bar keeps its own stamp and never takes the actions.
+				 * gate moved from the line to the pieces. The ACTIONS and the STAMP are
+				 * facts about the final agent answer itself (so `[actions][stamp]` always
+				 * renders at the bottom-right of every closing answer, matching non-closing
+				 * final responses); only the redundant `Worked for ... · N actions` caption
+				 * stands down when a sole collapsed tool bar above already states it
+				 * (`closingLineSuppressed`). A condensed tool group bar never carries a
+				 * wall-clock timestamp.
 				 */
 				<div className={cn("mt-1 flex items-center gap-2 text-meta")}>
 					{!closingLineSuppressed && foot && foot.actions > 0 && (
@@ -2571,11 +2570,9 @@ const AssistantRow = memo(function AssistantRow({
 							/>
 						</span>
 					)}
-					{!closingLineSuppressed && (
-						<span className={cn(!quotable && "ms-auto")}>
-							<TurnTimestamp timestamp={record.ts} scope="answer" />
-						</span>
-					)}
+					<span className={cn(!quotable && "ms-auto")}>
+						<TurnTimestamp timestamp={record.ts} scope="answer" />
+					</span>
 				</div>
 			)}
 		</MessageContainer>
@@ -8102,6 +8099,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						partial={entry.segment.facts.partial}
 						title={entry.segment.facts.title}
 						active={entry.segment.active}
+						turnActive={entry.segment.turnActive}
+						activeStartedAtMs={
+							entry.segment.active
+								? (entry.segment.facts.activeStartedAtMs ??
+									(entry.segment.facts.partial
+										? null
+										: (working?.startedAt ?? null)))
+								: null
+						}
 						intents={entry.segment.facts.intents}
 						activeTool={entry.segment.facts.activeTool}
 						inFlightComposingCount={entry.segment.facts.inFlightComposingCount}
@@ -8115,7 +8121,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										spanS: quietGroupSpanS(entry.segment.facts.group),
 									}
 						}
-						stampTs={entry.segment.stampTs}
 						label={entry.segment.label}
 						completed={entry.segment.completed}
 						episode={

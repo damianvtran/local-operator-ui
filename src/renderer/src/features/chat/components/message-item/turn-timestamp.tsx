@@ -93,12 +93,9 @@
  * same full instant the tooltip does, because "3:42 PM" alone loses the day for
  * a reader who cannot see which card it sits under (review round 1, R7). The
  * tooltip is POINTER-ONLY, though - the shared `Tooltip`'s trigger takes no
- * `tabIndex`, so the TOOLTIP cannot be reached from the keyboard (the element
- * itself may sit inside a focusable control - the turn-summary bar - where the
- * keyboard operates that control and not the tooltip). That is why the
- * `aria-label` above is the accessible path rather than a second way to the same
- * panel (design round 2, D2-4; the scope of the keyboard claim corrected for
- * the bar carrier in the cursor sweep's design review, D1). The full date and
+ * `tabIndex`, so the TOOLTIP cannot be reached from the keyboard. That is why
+ * the `aria-label` above is the accessible path rather than a second way to the
+ * same panel (design round 2, D2-4). The full date and
  * time come from `formatCalendarDateTime`, and the visible text from
  * `formatTurnTimestamp`: BOTH take the active language's own hour cycle, so the
  * two halves of one element state the instant in one convention (review round
@@ -222,11 +219,9 @@ export const TurnTimestamp: FC<TurnTimestampProps> = ({
 				 * because a stamp is not part of the turn's words: a selection drag
 				 * that sweeps it must not put a time into a quote. No cursor class,
 				 * deliberately: the stamp is tooltip-only AS AN ELEMENT, so the cursor
-				 * is the context's - the platform default at a turn's foot, and the
-				 * turn-summary bar's own `pointer` where that bar wraps it, because a
-				 * click on the bar (its trigger, `disclosure.tsx`) is what the pointer
-				 * states there. The help cursor this slot used to carry promised a
-				 * gesture the app never means by its tooltips.
+				 * stays the platform default on a message's footer. The help cursor
+				 * this slot used to carry promised a gesture the app never means by its
+				 * tooltips.
 				 */
 				className={cn(
 					"shrink-0 select-none whitespace-nowrap text-ink-dim text-meta",
