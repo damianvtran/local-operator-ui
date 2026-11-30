@@ -130415,8 +130415,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "9aa48aa5dec766eef22f2e3684ada0f9947a961c929cb7d4a8770e20f86967e9",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "0e4eaed222a00e3c193f85f792c197442d437a968ba9cce64f4c1d4803f486f3",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -130425,21 +130425,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-es-9aa48aa5",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-es-0e4eaed2",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-es-9aa48aa5.json",
-					"receipt_sha256": "c42b49f2805dd8f69826cf4720b2d75283ecb56c37d13ac6013e97d49f484c9d",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-es-0e4eaed2.json",
+					"receipt_sha256": "eb37e38fa4e68882a2c1fc067dd7632cabec6657d6b9df4eb131b160988301b3",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -130563,14 +130563,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "9aa48aa5dec766eef22f2e3684ada0f9947a961c929cb7d4a8770e20f86967e9",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-es-9aa48aa5",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-es-9aa48aa5.json",
+							"receipt_sha256": "c42b49f2805dd8f69826cf4720b2d75283ecb56c37d13ac6013e97d49f484c9d",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "b62426352c3572095f928a668a9ed8917188b5fdfd0a801a5b530d22d791262c",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "6f4c7989845588d8dfc72810bdfabf0e717a3c8a6921a35c2e5dfdc2b71187e5",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -130579,21 +130603,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-fr-b6242635",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-fr-6f4c7989",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-fr-b6242635.json",
-					"receipt_sha256": "7c1415cb9563a5aa5c426c447fd92e3b687497181ce334ca856e21e3dcc39f1d",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-fr-6f4c7989.json",
+					"receipt_sha256": "7b7cba4b15e6fe76b706085f07c8762779571f672b5ec5ce225ae3c8594b5615",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -130717,14 +130741,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "b62426352c3572095f928a668a9ed8917188b5fdfd0a801a5b530d22d791262c",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-fr-b6242635",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-fr-b6242635.json",
+							"receipt_sha256": "7c1415cb9563a5aa5c426c447fd92e3b687497181ce334ca856e21e3dcc39f1d",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "fe06a0b4ca1dc9818257e97cd39fab0d526cb78b24ccab4130ea06506b749413",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "f6a33ca8e1fafd52c9dcbe4f90177fc35d5fcf629dff0aba99806cbb6335308f",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -130733,21 +130781,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-hi-fe06a0b4",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-hi-f6a33ca8",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-hi-fe06a0b4.json",
-					"receipt_sha256": "e23698580e20e6f81a672345fa9ceb88d58df7952d48f29bdbc3f6053fd5a159",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-hi-f6a33ca8.json",
+					"receipt_sha256": "b8c51d491dfb1e5c42b11d9d418fda1fddf820e017889f45f731917747d62677",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -130871,14 +130919,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "fe06a0b4ca1dc9818257e97cd39fab0d526cb78b24ccab4130ea06506b749413",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-hi-fe06a0b4",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-hi-fe06a0b4.json",
+							"receipt_sha256": "e23698580e20e6f81a672345fa9ceb88d58df7952d48f29bdbc3f6053fd5a159",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "2c61604bd9405d191afddb604c06e5d4f584058a1eab517b84f89c495a73ce91",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "35ac925e8a4fcb9309a4a2f1bf04a0caa51172ce74832a0fd8686ee2b3a749d1",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -130887,21 +130959,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-ru-2c61604b",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-ru-35ac925e",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-ru-2c61604b.json",
-					"receipt_sha256": "921593dd9d381e0dd52637dab71de3fa75f063035f7861435cc2ec29a92f0082",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-ru-35ac925e.json",
+					"receipt_sha256": "842890e639be2eb59e0c123cf70aea4c6201f51a5dd174b723158c378f439d76",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -131025,14 +131097,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "2c61604bd9405d191afddb604c06e5d4f584058a1eab517b84f89c495a73ce91",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-ru-2c61604b",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-ru-2c61604b.json",
+							"receipt_sha256": "921593dd9d381e0dd52637dab71de3fa75f063035f7861435cc2ec29a92f0082",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "a4ff414e39aa8fbe1809f2ed8f5a22e167a4e979d2792308cc01ac287f0f9ae6",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "e1d67e719bd2deafc0a2b7cf2a25563c78177363853c13b6f797483aa2b90817",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -131041,21 +131137,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-ur-a4ff414e",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-ur-e1d67e71",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-ur-a4ff414e.json",
-					"receipt_sha256": "e3ea659aade1bbb4252aba1173890b765b9e5f81308d04394d0cd1145e1742b6",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-ur-e1d67e71.json",
+					"receipt_sha256": "7f3c74e5d26badd4b4ba6f17b8d553c2af3a0b17b9b44b360b096bc1b880507a",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -131179,14 +131275,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "a4ff414e39aa8fbe1809f2ed8f5a22e167a4e979d2792308cc01ac287f0f9ae6",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-ur-a4ff414e",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-ur-a4ff414e.json",
+							"receipt_sha256": "e3ea659aade1bbb4252aba1173890b765b9e5f81308d04394d0cd1145e1742b6",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "fe0870fa2f040382e890f9efda805696885b799dc63a499863a035eefcf17166",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "2f2809cb3dd6dad6ee8a120f1bb261d9fa8581f4b9aab15b82c33f07887b9585",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -131195,21 +131315,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-vi-fe0870fa",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-vi-2f2809cb",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-vi-fe0870fa.json",
-					"receipt_sha256": "5ff23a801220d5b7d0441f000a30d2ae76203a625dd503307cebde1833a80633",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-vi-2f2809cb.json",
+					"receipt_sha256": "f4edc4ff2c6e2b6dae1c00f6ef274096e19c83738fc9b44d90c813c8ffdf33b1",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -131333,14 +131453,38 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "fe0870fa2f040382e890f9efda805696885b799dc63a499863a035eefcf17166",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-vi-fe0870fa",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-vi-fe0870fa.json",
+							"receipt_sha256": "5ff23a801220d5b7d0441f000a30d2ae76203a625dd503307cebde1833a80633",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.holds",
-			"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
-			"target_sha256": "819cb352bb44cd2ed417822b817a7d54718f8bf8ab6203669ea1a76867dd771d",
+			"source_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+			"target_sha256": "b19f5735ededdb9c708e881fb3ee82ecc1245d6b507bf78fa4d840917fd386d1",
 			"translator": {
 				"agent": "coder-c63c590378ad",
 				"model": "openai/gpt-6.2-sol",
@@ -131349,21 +131493,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "designer",
+					"agent": "task-f8a14e6a7817",
 					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-25",
+					"date": "2026-11-30",
 					"result": "clean",
-					"instance": "pr2123-copy-8a1957aceb93-zh-cn-819cb352",
+					"instance": "bridge-held-text-copy-f8a14e6a7817-zh-cn-b19f5735",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-zh-cn-819cb352.json",
-					"receipt_sha256": "ae0a08453e02760c71f2068b8688ade02bbd8864202012ba6828a123464edefd",
-					"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
-					"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
+					"receipt": "i18n/receipts/bridge-held-text-copy-f8a14e6a7817-zh-cn-b19f5735.json",
+					"receipt_sha256": "bffa8a90d8d627eb1bbf6466474f27f89ee741ffa18028eb8fcaf23b94898ea7",
+					"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+					"note": "Two-key delta translator: bd9e9c02d8bf (job f25d5bd6e87c); prior translator metadata retained for unchanged keys. Exact reviewed bytes and verdict in the receipt."
 				}
 			],
 			"status": "audited",
@@ -131484,6 +131628,30 @@
 							"receipt_sha256": "b15fa3d340b9ff850bfba13518379f9f0395a2faee624a034f09c9b5124a949b",
 							"scope": "PR #2102 r1 delta (directory_allowed_overridden / details_unavailable_hide); unchanged messages retain prior provenance",
 							"note": "PR #2102 r1: delta keys drafted by coder (implementer) in 2c735f7dba5; independent audit copy-reviewer session bf8673555f96"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "f81697d1d2cfa0ad2089c15fef3650f9a30a8e90527e4a7d46dd496646017fe2",
+					"target_sha256": "819cb352bb44cd2ed417822b817a7d54718f8bf8ab6203669ea1a76867dd771d",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-25",
+							"result": "clean",
+							"instance": "pr2123-copy-8a1957aceb93-zh-cn-819cb352",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr2123-copy-8a1957aceb93-zh-cn-819cb352.json",
+							"receipt_sha256": "ae0a08453e02760c71f2068b8688ade02bbd8864202012ba6828a123464edefd",
+							"scope": "Three new status labels only; retain prior provenance for unchanged keys.",
+							"note": "PR #2123 round 1 remediation: status delta drafted by coder 05cf68cce306, openai/gpt-6.2-sol; independent designer audit session 8a1957aceb93. Earlier keys retain source provenance."
 						}
 					],
 					"status": "audited"

@@ -14822,6 +14822,7 @@ export type MessageParams = {
 	"ui.teamBridge.holds.confirm.discard_unread": { reference: string };
 	"ui.teamBridge.holds.deliver": undefined;
 	"ui.teamBridge.holds.deliver_label": { sender: string };
+	"ui.teamBridge.holds.deliver_text_only": undefined;
 	"ui.teamBridge.holds.deliver_until": { time: string };
 	"ui.teamBridge.holds.delivering": undefined;
 	"ui.teamBridge.holds.details_unavailable": undefined;
@@ -14831,6 +14832,7 @@ export type MessageParams = {
 	"ui.teamBridge.holds.discard_unread_label": { reference: string };
 	"ui.teamBridge.holds.discarding": undefined;
 	"ui.teamBridge.holds.empty": undefined;
+	"ui.teamBridge.holds.files_not_delivered": undefined;
 	"ui.teamBridge.holds.from_agent": { agent: string; person: string };
 	"ui.teamBridge.holds.from_agent_unnamed": { person: string };
 	"ui.teamBridge.holds.from_person": { person: string };
