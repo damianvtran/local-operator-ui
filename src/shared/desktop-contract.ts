@@ -805,6 +805,31 @@ export const teamBridgeMentionsSchema = z
 			).size === rows.length,
 		"Duplicate mention",
 	);
+/*
+ * RADIENT VAULT PILL REFS on a Team Bridge send (VAULT.md §10.1, C4 Spec §5.2):
+ * strict `{vault_id, item_id}` pairs matching `^vlt_[0-9a-f]{24}$` and
+ * `^vit_[0-9a-f]{24}$`, max 10 and distinct — never names, labels, or secret
+ * values. Omitted when empty so non-Vault sends remain byte-identical.
+ */
+const vaultId = z.string().regex(/^vlt_[0-9a-f]{24}$/);
+const vaultItemId = z.string().regex(/^vit_[0-9a-f]{24}$/);
+export const teamBridgeVaultItemsSchema = z
+	.array(
+		z
+			.object({
+				vault_id: vaultId,
+				item_id: vaultItemId,
+			})
+			.strict(),
+	)
+	.min(1)
+	.max(10)
+	.refine(
+		(rows) =>
+			new Set(rows.map((row) => `${row.vault_id}:${row.item_id}`)).size ===
+			rows.length,
+		"Duplicate vault item", // i18n: ignore request-schema diagnostic
+	);
 // Mirrors ScheduleUnit in the renderer's api/local-operator/types.ts and the
 // backend's ScheduleUnit enum. Enumerated rather than free text so the value
 // cannot become a path or query fragment on its way to the server.
@@ -5069,6 +5094,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.max(10)
 				.refine((ids) => new Set(ids).size === ids.length, "Duplicate file")
 				.optional(),
+			vault_items: teamBridgeVaultItemsSchema.optional(),
 			mentions: teamBridgeMentionsSchema.optional(),
 		})
 		.strict(),
@@ -5361,6 +5387,36 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("team_bridge.status"),
 			boundary: agentMessagesBoundarySchema.optional(),
+		})
+		.strict(),
+	/*
+	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5, §6.12).
+	 * Strictly read-only status/listing proxies; reveal and Put are NEVER exposed
+	 * to Electron renderer or main process so plaintext secrets never cross IPC.
+	 */
+	z
+		.object({
+			op: z.literal("vault.status"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.item.status"),
+			vault_id: vaultId,
+			item_id: vaultItemId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vaults.list"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vault.items"),
+			vault_id: vaultId,
 		})
 		.strict(),
 	/*
@@ -6639,7 +6695,10 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 			if (
 				request.body?.trim() === "" &&
 				(request.attachment_ids?.length ?? 0) === 0 &&
-				!(request.op === "team_bridge.messages.send" && request.files?.length)
+				!(
+					request.op === "team_bridge.messages.send" &&
+					(request.files?.length || request.vault_items?.length)
+				)
 			) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
@@ -9101,6 +9160,10 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"vault.status",
+	"vault.item.status",
+	"vault.vaults.list",
+	"vault.vault.items",
 	"community.communities.list",
 	"community.bootstrap",
 	"community.channels",
@@ -13379,6 +13442,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 						? { attachment_ids: request.attachment_ids }
 						: {}),
 					...(request.files?.length ? { files: request.files } : {}),
+					...(request.vault_items?.length
+						? { vault_items: request.vault_items }
+						: {}),
 					// Omitted (never `[]`) when empty: the pre-mention wire, byte for byte.
 					...(request.mentions?.length ? { mentions: request.mentions } : {}),
 				},
@@ -13568,6 +13634,32 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "team_bridge.directory":
 			return {
 				path: `/v1/desktop/team-bridge/directory?tenant_id=${encodeURIComponent(request.tenant_id)}`,
+				method: "GET",
+			};
+		/*
+		 * RADIENT VAULT METADATA-ONLY DESKTOP PROXIES (C4 Spec §5.2).
+		 * Path segments are pre-validated against `^vlt_[0-9a-f]{24}$` /
+		 * `^vit_[0-9a-f]{24}$` and still encoded; query values go through
+		 * URLSearchParams. Reveal/Put routes are intentionally absent.
+		 */
+		case "vault.status":
+			return {
+				path: `/v1/desktop/vault/status?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.item.status":
+			return {
+				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/status`,
+				method: "GET",
+			};
+		case "vault.vaults.list":
+			return {
+				path: `/v1/desktop/vault/vaults?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.vault.items":
+			return {
+				path: `/v1/desktop/vault/vaults/${encodeURIComponent(request.vault_id)}/items`,
 				method: "GET",
 			};
 		/*

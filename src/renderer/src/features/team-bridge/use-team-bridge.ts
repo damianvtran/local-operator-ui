@@ -58,6 +58,7 @@ import type {
 	TeamBridgeReadState,
 	TeamBridgeThreadReadState,
 	TeamBridgeUnread,
+	TeamBridgeVaultItemRef,
 } from "../../../../shared/team-bridge-contract";
 import {
 	type ChannelMessages,
@@ -816,6 +817,7 @@ export function useSendTeamBridgeMessage(
 		body: string;
 		attachmentIds?: readonly string[];
 		files?: readonly string[];
+		vaultItems?: readonly TeamBridgeVaultItemRef[];
 		mentions?: readonly TeamBridgeMentionRow[];
 	}
 > {
@@ -827,6 +829,7 @@ export function useSendTeamBridgeMessage(
 		/* A staged image set this message binds; omitted (never `[]`) for text. */
 		attachmentIds?: readonly string[];
 		files?: readonly string[];
+		vaultItems?: readonly TeamBridgeVaultItemRef[];
 		/*
 		 * The @-mentions the caller captured at the PRESS (review MINOR-1 on #1663).
 		 * A picture send reaches this request only after its upload, and while it

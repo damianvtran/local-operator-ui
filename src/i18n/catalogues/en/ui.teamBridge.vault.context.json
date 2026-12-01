@@ -1,0 +1,338 @@
+{
+	"ui.teamBridge.vault.pill.list_label": {
+		"role": "accessible label on the list of vault credential pills inside a message",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Screen-reader name for the group of Vault items referenced by one Team Bridge message."
+	},
+	"ui.teamBridge.vault.pill.loading": {
+		"role": "status label inside a vault credential pill while its status loads",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown briefly while the desktop client reads metadata status for a shared vault item."
+	},
+	"ui.teamBridge.vault.pill.fallback_name": {
+		"role": "fallback item title inside a vault credential pill",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Used only if the server returns an available status without an item name."
+	},
+	"ui.teamBridge.vault.pill.kind": {
+		"role": "item kind label inside a vault credential pill and vault picker row",
+		"tone": "plain",
+		"length": "One or two words.",
+		"placeholders": {
+			"kind": "`login`, `api_key`, `token`, `note`, or `other`; selects the arm. Never shown."
+		},
+		"note": "Closed set of Radient Vault item kinds."
+	},
+	"ui.teamBridge.vault.pill.does_not_expire": {
+		"role": "expiry text inside an available vault credential pill or picker row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown when a durable vault item has no expiration timestamp."
+	},
+	"ui.teamBridge.vault.pill.expires_under_minute": {
+		"role": "expiry text inside an available vault credential pill or picker row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown when an expiring vault item has less than one minute left."
+	},
+	"ui.teamBridge.vault.pill.expires_minutes": {
+		"role": "expiry text inside an available vault credential pill or picker row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "whole minutes remaining until the item expires"
+		},
+		"note": "Relative time remaining for an expiring vault item under one hour."
+	},
+	"ui.teamBridge.vault.pill.expires_hours": {
+		"role": "expiry text inside an available vault credential pill or picker row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "whole hours remaining until the item expires"
+		},
+		"note": "Relative time remaining for an expiring vault item under one day."
+	},
+	"ui.teamBridge.vault.pill.expires_days": {
+		"role": "expiry text inside an available vault credential pill or picker row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "whole days remaining until the item expires"
+		},
+		"note": "Relative time remaining for an expiring vault item of one day or more."
+	},
+	"ui.teamBridge.vault.pill.no_access": {
+		"role": "primary label inside a vault credential pill when the reader is not a member of the vault",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Matches VAULT.md section 10.2 no_access state."
+	},
+	"ui.teamBridge.vault.pill.no_access_hint": {
+		"role": "secondary hint inside a no_access vault credential pill",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Directs the reader to ask a vault owner to grant access (do not promise an in-Console request-access flow)."
+	},
+	"ui.teamBridge.vault.pill.expired": {
+		"role": "primary label inside an expired vault credential pill",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {
+			"name": "vault item display name"
+		},
+		"note": "Matches VAULT.md section 10.2 expired state."
+	},
+	"ui.teamBridge.vault.pill.expired_unnamed": {
+		"role": "fallback primary label inside an expired vault credential pill without a name",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Fallback when an expired status payload carries no item name."
+	},
+	"ui.teamBridge.vault.pill.frozen": {
+		"role": "primary label inside a vault credential pill when the organization's vaults are frozen",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Matches VAULT.md section 10.2 frozen state; clicking opens Console."
+	},
+	"ui.teamBridge.vault.pill.not_found": {
+		"role": "primary label inside a vault credential pill for deleted, cross-tenant, or unknown items",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Matches VAULT.md section 10.2 not_found state; non-interactive."
+	},
+	"ui.teamBridge.vault.pill.conversation_disabled": {
+		"role": "primary label inside a vault credential pill when conversation vault sharing is disabled",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Matches VAULT.md section 10.2 403 conversation_vaults_disabled refusal; distinct from plan_required and signed-out."
+	},
+	"ui.teamBridge.vault.pill.open_console": {
+		"role": "action tooltip or secondary label on clickable vault pills",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Opens the vault item page in Radient Console in the external browser."
+	},
+	"ui.teamBridge.vault.picker.trigger": {
+		"role": "composer toolbar button accessible label and tooltip",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Keep Vault as the product term where appropriate."
+	},
+	"ui.teamBridge.vault.picker.title": {
+		"role": "heading inside the composer Vault share popover",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Popover header when browsing manual vaults to attach to a Team Bridge message."
+	},
+	"ui.teamBridge.vault.picker.back": {
+		"role": "button label returning from a vault's items to the vault list inside the popover",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Header navigation button inside the Share from Vault popover."
+	},
+	"ui.teamBridge.vault.picker.loading": {
+		"role": "loading state inside the Share from Vault popover while listing vaults",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown while fetching authorized manual vaults."
+	},
+	"ui.teamBridge.vault.picker.loading_items": {
+		"role": "loading state inside the Share from Vault popover while listing items",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown while fetching item metadata for a selected manual vault."
+	},
+	"ui.teamBridge.vault.picker.empty_vaults": {
+		"role": "empty state text when no authorized manual vaults exist",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Shown in the Share from Vault popover above the Add new item in Console link."
+	},
+	"ui.teamBridge.vault.picker.empty_items": {
+		"role": "empty state text when a selected manual vault has no items",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Shown in the item step of the Share from Vault popover."
+	},
+	"ui.teamBridge.vault.picker.vault_item_count": {
+		"role": "item count metadata next to a manual vault row in the picker",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of live items in the vault"
+		},
+		"note": "Displayed beside the vault name in the vault list."
+	},
+	"ui.teamBridge.vault.picker.unnamed_vault": {
+		"role": "fallback title for a manual vault with an empty name",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Fallback label when a manual vault row carries no name."
+	},
+	"ui.teamBridge.vault.picker.item_expired": {
+		"role": "status label for an expired item row in the Vault picker",
+		"tone": "plain",
+		"length": "One word.",
+		"placeholders": {},
+		"note": "Shown on disabled expired items inside the picker."
+	},
+	"ui.teamBridge.vault.picker.item_frozen": {
+		"role": "status label for a frozen item row in the Vault picker",
+		"tone": "plain",
+		"length": "One word.",
+		"placeholders": {},
+		"note": "Shown on disabled frozen items inside the picker."
+	},
+	"ui.teamBridge.vault.picker.item_staged": {
+		"role": "status label for a vault item already staged in the composer",
+		"tone": "plain",
+		"length": "One word.",
+		"placeholders": {},
+		"note": "Indicates the item is already attached to the current draft."
+	},
+	"ui.teamBridge.vault.picker.limit_reached": {
+		"role": "notice inside the Vault picker when the per-message vault item limit is reached",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {
+			"max": "maximum number of vault items per message (10)"
+		},
+		"note": "Explains why additional items cannot be selected once 10 are staged."
+	},
+	"ui.teamBridge.vault.picker.add_in_console": {
+		"role": "external link button at the bottom of the Vault share popover",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Opens https://console.radienthq.com/dashboard/vaults in the external browser so plaintext credentials are never entered in desktop."
+	},
+	"ui.teamBridge.vault.picker.signed_out_title": {
+		"role": "heading of the signed-out notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when the user is signed out of Radient or receives 401/identity_required; keep Radient and Vault as product names."
+	},
+	"ui.teamBridge.vault.picker.signed_out_body": {
+		"role": "body of the signed-out notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Directs the user to sign in to Radient in Settings; keep `secret` as the literal local tool name."
+	},
+	"ui.teamBridge.vault.picker.no_workspace_title": {
+		"role": "heading of the missing-organization notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when signed in but composing under 'All organizations' with no workspace selected yet."
+	},
+	"ui.teamBridge.vault.picker.no_workspace_body": {
+		"role": "body of the missing-organization notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Tells the user to pick an organization or open an existing conversation before picking a Vault item; keep Vault as the product name."
+	},
+	"ui.teamBridge.vault.picker.disabled_title": {
+		"role": "heading of the Vault-disabled notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when Vault is disabled or not yet enabled/anchored for the selected organization (distinct from plan_required and signed_out)."
+	},
+	"ui.teamBridge.vault.picker.disabled_body": {
+		"role": "body of the Vault-disabled notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Explains that shared vaults are turned off or not yet enabled for this organization; keep `secret` as the literal local tool name."
+	},
+	"ui.teamBridge.vault.picker.plan_required_title": {
+		"role": "heading of the plan-ineligible notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Keep Radient Vault as the product name; clearly states paid Team plan requirement."
+	},
+	"ui.teamBridge.vault.picker.plan_required_body": {
+		"role": "body of the plan-ineligible notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "RFC-compliant pre-capture notice: paid Team plan (excluding trials), and keep `secret` as the literal local tool name."
+	},
+	"ui.teamBridge.vault.picker.frozen_body": {
+		"role": "body of the frozen-vaults notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Shown when vault status reports frozen, vault listing returns 403 vault_frozen, or an org owner only has frozen vaults."
+	},
+	"ui.teamBridge.vault.picker.error": {
+		"role": "error message when loading vaults fails transiently",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Shown with a Retry action in the Share from Vault popover."
+	},
+	"ui.teamBridge.vault.picker.items_error": {
+		"role": "error message when loading a vault's items fails transiently",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Shown with a Retry action in the Share from Vault popover."
+	},
+	"ui.teamBridge.vault.picker.open_console": {
+		"role": "link button opening Radient Vault in Console from a notice state",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Opens https://console.radienthq.com/dashboard/vaults in the external browser."
+	},
+	"ui.teamBridge.vault.staged.list_label": {
+		"role": "accessible label for the strip of staged vault item chips above the composer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Mirrors ui.teamBridge.files.staged for staged vault credentials."
+	},
+	"ui.teamBridge.vault.staged.remove": {
+		"role": "accessible label on the remove button of a staged vault chip",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Fixed action label on each staged vault chip; item name is not interpolated into the aria-label."
+	},
+	"ui.teamBridge.vault.staged.no_schedule": {
+		"role": "composer hint when vault items are staged and the Schedule control is disabled",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Mirrors ui.teamBridge.files.no_schedule."
+	}
+}

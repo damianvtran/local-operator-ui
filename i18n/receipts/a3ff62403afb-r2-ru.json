@@ -1,0 +1,19 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "google/gemini-3.1-pro",
+  "instance": "a3ff62403afb-r2-ru",
+  "locale": "ru",
+  "namespace": "ui.teamBridge.vault",
+  "status": "passed",
+  "result": "clean",
+  "date": "2026-12-01",
+  "pr": "damianvtran/local-operator-ui#2221",
+  "commit": "160c3704e74246d9367c9ada160a630d531bcbba",
+  "sha256": {
+    "en": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+    "ru": "0153a0f152752a03d0f82ba7cf7a3f4155059a5e5a5196fa04964882e05bacbd"
+  },
+  "context_sha256": "fed5a5f8196d093f01d8accc6fd1ad5b41d5d501e93c42567cfc1bdbd4d1591e",
+  "findings": [],
+  "notes": "Wave 2 independent delta audit (ru/ui.teamBridge.vault, 46 keys) at 160c3704e742: all Wave 1 findings resolved, 1 modified + 6 added keys verified clean (0 blocker/major/minor/nit)."
+}

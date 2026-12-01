@@ -35,6 +35,7 @@ import {
 	type TeamBridgeThreadPage,
 	type TeamBridgeThreadReadState,
 	type TeamBridgeUnread,
+	type TeamBridgeVaultItemRef,
 	teamBridgeAttachmentUploadSchema,
 	teamBridgeConversationListSchema,
 	teamBridgeConversationSchema,
@@ -421,6 +422,9 @@ export const TeamBridgeApi = {
 			   so a text-only send stays byte-identical for an older hub. */
 			attachmentIds?: readonly string[];
 			files?: readonly string[];
+			/* Vault credential pill refs (`{vault_id, item_id}` only, max 10). Omitted
+			   when empty so non-Vault sends remain byte-identical for older hubs. */
+			vaultItems?: readonly TeamBridgeVaultItemRef[];
 			/* Structured @-mentions (`team_bridge_send_mentions`). The caller
 			   gates on the capability; omitted when empty, like the images. */
 			mentions?: readonly TeamBridgeMentionRow[];
@@ -450,6 +454,14 @@ export const TeamBridgeApi = {
 				? { attachment_ids: [...input.attachmentIds] }
 				: {}),
 			...(input.files?.length ? { files: [...input.files] } : {}),
+			...(input.vaultItems?.length
+				? {
+						vault_items: input.vaultItems.map(({ vault_id, item_id }) => ({
+							vault_id,
+							item_id,
+						})),
+					}
+				: {}),
 			...(input.mentions?.length ? { mentions: [...input.mentions] } : {}),
 		});
 	},

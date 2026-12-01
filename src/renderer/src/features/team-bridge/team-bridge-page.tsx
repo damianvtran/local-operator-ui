@@ -81,6 +81,7 @@ import type {
 	TeamBridgeMessage,
 	TeamBridgeNotify,
 	TeamBridgeSenderKind,
+	TeamBridgeVaultItemRef,
 } from "../../../../shared/team-bridge-contract";
 import { browserDraftStorage } from "../../shared/store/team-bridge-draft-account";
 import { rowCurrent } from "../chat/components/chat-sidebar";
@@ -421,6 +422,7 @@ type SendRefusal =
 type SendAttempt = {
 	body: string;
 	clientRef: string;
+	vaultSignature?: string;
 	/**
 	 * The optimistic row this attempt drew, when it drew one. A picture send keeps
 	 * the awaited path and has no row; a text send does, and the row - not the body
@@ -1124,6 +1126,7 @@ export type TeamBridgePageViewProps = {
 			/* Ids already staged in the selected conversation. */
 			ids: readonly string[];
 			files?: readonly string[];
+			vaultItems?: readonly TeamBridgeVaultItemRef[];
 			/* Stage held images into a just-created conversation; throws on failure. */
 			stageHeld?: (
 				conversationId: string,
@@ -1387,6 +1390,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const [scheduleOpen, setScheduleOpen] = useState(false);
 	const [scheduling, setScheduling] = useState(false);
 	const [stagedFileCount, setStagedFileCount] = useState(0);
+	const [stagedVaultCount, setStagedVaultCount] = useState(0);
 	const [scheduledSuccess, setScheduledSuccess] = useState(false);
 	const [scheduleFailed, setScheduleFailed] = useState(false);
 	const writing = useRef(false);
@@ -2017,16 +2021,22 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	 * arm has always had. A message that silently loses the picture the author
 	 * staged is worse than a refusal they can act on.
 	 */
-	const stagedForSend = (paths: readonly string[], files?: FileSend) => {
+	const stagedForSend = (
+		paths: readonly string[],
+		files?: FileSend,
+		vaultItems?: readonly TeamBridgeVaultItemRef[],
+	) => {
 		const staged: {
 			ids: readonly string[];
 			files?: readonly string[];
+			vaultItems?: readonly TeamBridgeVaultItemRef[];
 			stageHeld: (
 				conversationId: string,
 				tenant: string | undefined,
 			) => Promise<string[]>;
 		} = {
 			ids: [],
+			...(vaultItems?.length ? { vaultItems } : {}),
 			stageHeld: async (conversationId, tenant) => {
 				const uploaded = await uploadStagedImages({
 					paths,
@@ -2484,6 +2494,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		content: string,
 		attachments: string[],
 		files?: FileSend,
+		vaultItems?: readonly TeamBridgeVaultItemRef[],
 	) => {
 		/*
 		 * A MESSAGE CAN BE THE PICTURE (UX round 1, U1). The shared composer enables and
@@ -2492,8 +2503,9 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		 * unchanged, so an image that cannot be read or bound still refuses.
 		 */
 		const body = content.trim();
+		const hasVaultItems = Boolean(vaultItems?.length);
 		if (
-			(!body && attachments.length === 0 && !files?.count) ||
+			(!body && attachments.length === 0 && !files?.count && !hasVaultItems) ||
 			!isDraftCurrent() ||
 			sending ||
 			scheduling ||
@@ -2559,9 +2571,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		 * or confirmed by THIS client, so the words it names are still its own: keep the
 		 * key. A row that exists must still be `failed` (round 1, B1).
 		 */
+		const vaultSignature = vaultItems?.length
+			? JSON.stringify(vaultItems)
+			: undefined;
 		const retriesFailedAttempt = Boolean(
 			attempt &&
 				attempt.body === body &&
+				attempt.vaultSignature === vaultSignature &&
 				(!attempt.localId ||
 					attemptRow === undefined ||
 					attemptRow.status === "failed"),
@@ -2592,7 +2608,8 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			: crypto.randomUUID();
 		// A new message starts with a clean slate; a retry of the same attempt keeps
 		// whatever the auto-retry below already spent on it.
-		if (attempt?.body !== body) autoRetried.current = false;
+		if (attempt?.body !== body || attempt?.vaultSignature !== vaultSignature)
+			autoRetried.current = false;
 		if (!draftState.update({ clientRef })) return false;
 		/*
 		 * THE PRESS PUTS THE MESSAGE ON SCREEN (operator ask, 2026-10-30: "make sure
@@ -2607,7 +2624,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		 * conversation that may not exist yet, and a failed upload has to hand the
 		 * FILES back to the box, which an already-cleared composer cannot do.
 		 */
-		if (attachments.length === 0 && !files?.count && selfSender && target) {
+		if (
+			attachments.length === 0 &&
+			!files?.count &&
+			!hasVaultItems &&
+			selfSender &&
+			target
+		) {
 			const held = pendingEntries.find(
 				(row) =>
 					row.status === "failed" &&
@@ -2662,7 +2685,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		// ONE attempt, named in both stores: main's optimistic-row journal and
 		// this branch's durable row must carry the same `client_ref`, or a retry
 		// after a remount could post the message twice.
-		const entry = { body, clientRef };
+		const entry: SendAttempt = { body, clientRef, vaultSignature };
 		sendAttempts.set(composerKey, entry);
 		// Fenced BEFORE the call: the upload inside it stages into a conversation
 		// this request may be creating (R1-02).
@@ -2670,7 +2693,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		// The author's own send lands in view when it arrives (F9).
 		timeline.pin();
 		try {
-			await onSend(body, clientRef, stagedForSend(attachments, files));
+			await onSend(
+				body,
+				clientRef,
+				stagedForSend(attachments, files, vaultItems),
+			);
 			/*
 			 * THE BOX CLEARS ITSELF on an accepted send (`transcriptless`): it compares the
 			 * row it sent against the row it holds now, so text typed during the request
@@ -2715,11 +2742,19 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			if (isClientRefConflict(error) && !autoRetried.current) {
 				autoRetried.current = true;
 				const freshRef = crypto.randomUUID();
-				const retryEntry = { body, clientRef: freshRef };
+				const retryEntry: SendAttempt = {
+					body,
+					clientRef: freshRef,
+					vaultSignature,
+				};
 				sendAttempts.set(composerKey, retryEntry);
 				if (draftState.update({ clientRef: freshRef })) {
 					try {
-						await onSend(body, freshRef, stagedForSend(attachments, files));
+						await onSend(
+							body,
+							freshRef,
+							stagedForSend(attachments, files, vaultItems),
+						);
 						// Same rule as the first arm: retire by identity, rotate only if current.
 						const ownRetry = sendAttempts.get(composerKey) === retryEntry;
 						if (ownRetry) sendAttempts.delete(composerKey);
@@ -2741,8 +2776,8 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	};
 	const schedule = async (sendAt: string) => {
 		// Core #3363 intentionally supports files on send, not scheduled rows.
-		// A schedule must never silently omit this separate in-memory queue.
-		if (stagedFileCount > 0) return;
+		// A schedule must never silently omit separate in-memory file or vault queues.
+		if (stagedFileCount > 0 || stagedVaultCount > 0) return;
 		if (
 			!target ||
 			!onSchedule ||
@@ -4845,6 +4880,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										   capability instead (see `submit`). */
 										canAttach={Boolean(imageCapability)}
 										onFileCountChange={setStagedFileCount}
+										onVaultCountChange={setStagedVaultCount}
 										fileContext={{
 											accountId: selfAccountId,
 											tenantId:
@@ -4854,6 +4890,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 													: draftTenant),
 											conversationId: selected?.id ?? null,
 											capability: fileCapability,
+										}}
+										vaultContext={{
+											accountId: selfAccountId,
+											tenantId:
+												selected?.tenant_id ??
+												(draftTenant === TEAM_BRIDGE_ALL_SCOPE
+													? undefined
+													: draftTenant),
 										}}
 										recordingProbe={recordingProbe}
 										disabled={
@@ -4878,9 +4922,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 										hint={
 											stagedFileCount > 0
 												? t("ui.teamBridge.files.no_schedule")
-												: sending
-													? t("ui.chat.canonical.send_failure.send_lock")
-													: undefined
+												: stagedVaultCount > 0
+													? t("ui.teamBridge.vault.staged.no_schedule")
+													: sending
+														? t("ui.chat.canonical.send_failure.send_lock")
+														: undefined
 										}
 										onSendMessage={submit}
 										typingTarget={typingTarget}
@@ -4894,12 +4940,19 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 													size="icon-sm"
 													aria-label={t("ui.teamBridge.schedule.title")}
 													/* The line in the bar already says this while a send is in
-													   flight; the control says it too, so the refusal is
-													   reachable from the control itself (UX round 1, U3). */
+													   flight or files/vault items are staged; the control says it
+													   too so the refusal is reachable directly on hover (UX round
+													   1, U3; Vault design D5). */
 													title={
-														sending
-															? t("ui.chat.canonical.send_failure.send_lock")
-															: undefined
+														stagedFileCount > 0
+															? t("ui.teamBridge.files.no_schedule")
+															: stagedVaultCount > 0
+																? t("ui.teamBridge.vault.staged.no_schedule")
+																: sending
+																	? t(
+																			"ui.chat.canonical.send_failure.send_lock",
+																		)
+																	: undefined
 													}
 													aria-describedby={
 														draftState.current?.createUncertain && !scheduling
@@ -4912,6 +4965,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 													}
 													disabled={
 														stagedFileCount > 0 ||
+														stagedVaultCount > 0 ||
 														Boolean(draftState.current?.sendAt) ||
 														Boolean(draftState.current?.createUncertain) ||
 														!hasContent ||
@@ -7037,6 +7091,7 @@ const TeamBridgeOwnedPage: FC<{
 		attachments?: {
 			ids: readonly string[];
 			files?: readonly string[];
+			vaultItems?: readonly TeamBridgeVaultItemRef[];
 			stageHeld?: (
 				conversationId: string,
 				tenantId: string | undefined,
@@ -7075,6 +7130,7 @@ const TeamBridgeOwnedPage: FC<{
 				/* Captured at the press (`PendingSend.mentions`), never re-read from
 				   the outbox here: see `TeamBridgeDelivery.mentions`. */
 				files: attachments?.files,
+				vaultItems: attachments?.vaultItems,
 				mentions: delivery.mentions,
 			});
 			/* Accepted: retire the staged entry as the mutation path does, so an
@@ -7113,6 +7169,7 @@ const TeamBridgeOwnedPage: FC<{
 					selected.tenant_id,
 				),
 				files: attachments?.files,
+				vaultItems: attachments?.vaultItems,
 			});
 		}
 		const recipients = draftRecipients();
@@ -7240,6 +7297,7 @@ const TeamBridgeOwnedPage: FC<{
 							message.tenantId,
 						),
 						files: attachments?.files,
+						vaultItems: attachments?.vaultItems,
 					});
 					return posted;
 				},

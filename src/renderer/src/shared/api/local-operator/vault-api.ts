@@ -1,0 +1,122 @@
+/**
+ * The renderer's metadata-only Radient Vault client (C4 Spec §5.2).
+ *
+ * SECURITY BOUNDARY. Every call goes through `desktopResult` and maps ONLY to
+ * the four read-only metadata/status desktop proxy endpoints:
+ *   - `GET /v1/desktop/vault/status?tenant_id={tenant_id}`
+ *   - `GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`
+ *   - `GET /v1/desktop/vault/vaults?tenant_id={tenant_id}`
+ *   - `GET /v1/desktop/vault/vaults/{vault_id}/items`
+ *
+ * Secret reveal (`POST .../reveal`) and secret creation (`POST .../items`) are
+ * deliberately absent: plaintext credential values NEVER enter the Electron
+ * renderer or main process. Every response is parsed through closed Zod schemas
+ * (without `.passthrough()`) so unexpected keys are stripped at the boundary.
+ */
+import {
+	type DesktopVaultItemList,
+	type DesktopVaultList,
+	type DesktopVaultStatus,
+	VAULT_ID_RE,
+	VAULT_ITEM_ID_RE,
+	type VaultItemStatus,
+	desktopVaultItemListSchema,
+	desktopVaultListSchema,
+	desktopVaultStatusSchema,
+	vaultItemStatusSchema,
+} from "../../../../../shared/team-bridge-contract";
+import { DesktopControlError, desktopResult } from "./desktop-api";
+
+/** Console entry point for managing or adding Radient Vault items externally. */
+export const RADIENT_VAULT_CONSOLE_URL =
+	"https://console.radienthq.com/dashboard/vaults";
+
+/**
+ * Build the Console deep link for one vault item, pinned to the Console origin
+ * and closed ID grammars so an untrusted string can never craft another URL.
+ */
+export function vaultItemConsoleUrl(vaultId: string, itemId: string): string {
+	if (!VAULT_ID_RE.test(vaultId) || !VAULT_ITEM_ID_RE.test(itemId)) {
+		return RADIENT_VAULT_CONSOLE_URL;
+	}
+	// i18n: ignore Console deep-link URL path, not user-facing prose
+	return `${RADIENT_VAULT_CONSOLE_URL}/${vaultId}/items/${itemId}`;
+}
+
+/**
+ * Extract the server's closed refusal code from a `DesktopControlError` (or
+ * duck-typed error in tests). Reads `error.code` first, then nested
+ * `detail.code` / `detail.error.code` so any hub refusal shape stays typed.
+ */
+export function vaultErrorCode(error: unknown): string | undefined {
+	if (error instanceof DesktopControlError) {
+		if (typeof error.code === "string" && error.code.length > 0) {
+			return error.code;
+		}
+		const detail = error.detail as
+			| { code?: unknown; error?: { code?: unknown } }
+			| undefined;
+		if (typeof detail?.code === "string" && detail.code.length > 0) {
+			return detail.code;
+		}
+		if (
+			typeof detail?.error?.code === "string" &&
+			detail.error.code.length > 0
+		) {
+			return detail.error.code;
+		}
+		return undefined;
+	}
+	if (error && typeof error === "object") {
+		const candidate = error as { code?: unknown };
+		if (typeof candidate.code === "string" && candidate.code.length > 0) {
+			return candidate.code;
+		}
+	}
+	return undefined;
+}
+
+/** Extract HTTP status from a `DesktopControlError` (or duck-typed error). */
+export function vaultErrorStatus(error: unknown): number | null {
+	if (error instanceof DesktopControlError) return error.status;
+	if (error && typeof error === "object") {
+		const status = (error as { status?: unknown }).status;
+		if (typeof status === "number") return status;
+	}
+	return null;
+}
+
+export const DesktopVaultApi = {
+	async status(tenantId: string): Promise<DesktopVaultStatus> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.status",
+			tenant_id: tenantId,
+		});
+		return desktopVaultStatusSchema.parse(answer);
+	},
+
+	async itemStatus(vaultId: string, itemId: string): Promise<VaultItemStatus> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.item.status",
+			vault_id: vaultId,
+			item_id: itemId,
+		});
+		return vaultItemStatusSchema.parse(answer);
+	},
+
+	async listVaults(tenantId: string): Promise<DesktopVaultList> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.vaults.list",
+			tenant_id: tenantId,
+		});
+		return desktopVaultListSchema.parse(answer);
+	},
+
+	async listItems(vaultId: string): Promise<DesktopVaultItemList> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.vault.items",
+			vault_id: vaultId,
+		});
+		return desktopVaultItemListSchema.parse(answer);
+	},
+};
