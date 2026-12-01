@@ -111,6 +111,76 @@ const series = {
 	],
 };
 const grouped = { ...series, title: "Sales by channel", mode: "grouped" };
+// Synthetic reproduction: all 26 grouped values are close together, but the
+// same axis must still show where zero is and disclose the omitted interval.
+const clustered = {
+	type: "series",
+	title: "Sample pass rates by group",
+	mode: "grouped",
+	unit: "%",
+	labels: [
+		"Alpha",
+		"Bravo",
+		"Charlie",
+		"Delta",
+		"Echo",
+		"Foxtrot",
+		"Golf",
+		"Hotel",
+		"India",
+		"Juliet",
+		"Kilo",
+		"Lima",
+		"Mike",
+	],
+	series: [
+		{
+			label: "Sample A",
+			values: [89, 87, 94, 91, 95, 86, 93, 89, 91, 87, 96, 91, 90],
+		},
+		{
+			label: "Sample B",
+			values: [92, 85, 91, 94, 96, 88, 90, 93, 89, 91, 97, 93, 92],
+		},
+	],
+};
+const clusteredLine = {
+	type: "line",
+	title: "Sample pass rates over time",
+	unit: "%",
+	data: [
+		["Mon", 87.2],
+		["Tue", 91],
+		["Wed", 89],
+		["Thu", 96.4],
+	],
+};
+const clusteredScatter = {
+	type: "scatter",
+	title: "Sample pass rates by temperature",
+	xLabel: "Temperature (°F)",
+	yLabel: "Pass rate (%)",
+	data: [
+		[71.5, 88.2],
+		[74.1, 91],
+		[72.4, 89],
+		[75.6, 96.4],
+	],
+};
+const horizontalRate = {
+	type: "bar",
+	title: "Sample changes above baseline",
+	unit: "%",
+	data: [85, 89, 91, 94, 90, 88, 97.25].map((n, i): [string, number] => [
+		`Sample group ${i + 1}`,
+		n,
+	]),
+};
+const horizontalLoss = {
+	...horizontalRate,
+	title: "Sample changes below baseline",
+	data: horizontalRate.data.map(([label, n]) => [label, -n]),
+};
 const stacked = {
 	...series,
 	title: "Monthly cash movements",
@@ -227,6 +297,9 @@ const scenarios = {
 	pies: [pieMany, pie],
 	grids: [scatter, heatmap],
 	series: [grouped, stacked],
+	clusteredAxes: [clustered, clusteredLine, clusteredScatter],
+	axisOrientations: [horizontalRate, horizontalLoss, dual],
+	zeroBaselines: [grouped, histogram, stacked, percent, line],
 	shares: [percent, dual],
 	partial: [sample, bar, followup],
 	settled: [sample, bar, followup, table],
@@ -411,6 +484,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Catalog: Story = { args: { scenario: "catalog" } };
+export const ClusteredAxes: Story = { args: { scenario: "clusteredAxes" } };
+export const ClusteredAxesNarrow: Story = {
+	args: { scenario: "clusteredAxes", width: 360 },
+};
+export const AxisOrientations: Story = {
+	args: { scenario: "axisOrientations" },
+};
+export const ZeroBaselines: Story = { args: { scenario: "zeroBaselines" } };
 export const Partial: Story = { args: { scenario: "partial" } };
 export const Settled: Story = { args: { scenario: "settled" } };
 export const Legacy: Story = { args: { scenario: "legacy" } };

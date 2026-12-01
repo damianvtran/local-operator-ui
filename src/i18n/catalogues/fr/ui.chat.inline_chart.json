@@ -1,7 +1,10 @@
 {
 	"ui.chat.inline_chart.also": "Aussi :",
+	"ui.chat.inline_chart.axis_break": "Rupture d’axe : intervalle de {from} à {to} omis.",
+	"ui.chat.inline_chart.axis_range": "Plage affichée : de {from} à {to}.",
 	"ui.chat.inline_chart.data_toggle": "Données du graphique",
 	"ui.chat.inline_chart.more": "+{count, number} autres",
+	"ui.chat.inline_chart.named_axis_range": "{axis} : affichage de {from} à {to}.",
 	"ui.chat.inline_chart.no_data": "Aucune donnée",
 	"ui.chat.inline_chart.other": "Autres ({count, number})",
 	"ui.chat.inline_chart.pair": "{label} : {value}",

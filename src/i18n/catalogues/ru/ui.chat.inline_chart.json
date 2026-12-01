@@ -1,7 +1,10 @@
 {
 	"ui.chat.inline_chart.also": "Также:",
+	"ui.chat.inline_chart.axis_break": "Разрыв оси: пропущен участок от {from} до {to}.",
+	"ui.chat.inline_chart.axis_range": "Показан диапазон от {from} до {to}.",
 	"ui.chat.inline_chart.data_toggle": "Данные диаграммы",
 	"ui.chat.inline_chart.more": "ещё {count, number}",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: показан диапазон от {from} до {to}.",
 	"ui.chat.inline_chart.no_data": "Нет данных",
 	"ui.chat.inline_chart.other": "Другое ({count, number})",
 	"ui.chat.inline_chart.pair": "{label}: {value}",

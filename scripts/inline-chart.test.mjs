@@ -273,6 +273,59 @@ test("the zero rule: bars always include 0, lines only when 0 is within a third 
 	assert.deepEqual(chart.PERCENT_TICKS.ticks, [0, 25, 50, 75, 100]);
 });
 
+test("bar breaks require one sign and at least twice the visible span after rounding", () => {
+	assert.deepEqual(
+		chart.barBreakTicks([41, 59], 180)?.ticks,
+		[40, 45, 50, 55, 60],
+	);
+	assert.deepEqual(
+		chart.barBreakTicks([-59, -41], 180)?.ticks,
+		[-60, -55, -50, -45, -40],
+	);
+	for (const values of [
+		[36, 59],
+		[0, 85, 97],
+		[-85, 97],
+		[90, 90],
+	]) {
+		assert.equal(chart.barBreakTicks(values, 180), null, String(values));
+	}
+});
+
+test("padded domains are finite and inclusive at chart number limits", () => {
+	const large = Number.MAX_SAFE_INTEGER;
+	const tiny = Number.MIN_VALUE;
+	for (const values of [
+		[large - 1, large],
+		[-large, -large + 1],
+		[large, large],
+		[-large, large],
+		[tiny, tiny],
+		[tiny, 2 * tiny],
+		[-tiny, tiny],
+		[1e-309, 1.00000000001e-309],
+	]) {
+		const [lo, hi] = [Math.min(...values), Math.max(...values)];
+		for (const ticks of [
+			chart.niceTicks(values, 180, "near"),
+			chart.fixedCountTicks(values, 6, "near"),
+		]) {
+			assert.ok(ticks.min < lo && ticks.max > hi, `${values}: ${ticks.ticks}`);
+			assert.ok(Number.isFinite(ticks.step) && ticks.step > 0);
+			assert.ok(
+				ticks.ticks.every(
+					(tick, i) =>
+						Number.isFinite(tick) && (i === 0 || tick > ticks.ticks[i - 1]),
+				),
+			);
+			const at = chart.project(ticks, 12, 192);
+			for (const n of values) assert.ok(at(n) > 12 && at(n) < 192);
+		}
+	}
+	const two = chart.fixedCountTicks([-10, 20], 2, "near");
+	assert.deepEqual(two.ticks, [-11.5, 21.5]);
+});
+
 test("a dual chart's right axis uses the left axis's tick count", () => {
 	const left = chart.niceTicks([62, 92], 240, "near");
 	const right = chart.fixedCountTicks([128, 182], left.ticks.length, "near");
@@ -303,7 +356,10 @@ test("compact tick labels are unique per axis: the fewest exact decimals, else f
 		return format ? ticks.ticks.map((tick) => format.format(tick)) : null;
 	};
 	// Code review R1's repros: one decimal printed 10.1K twice and 1M five times.
-	const tight = labelsOf([10_050, 10_300]);
+	const tightTicks = [10_050, 10_100, 10_150, 10_200, 10_250, 10_300];
+	const tight = tightTicks.map(
+		chart.compactTickFormat("en", tightTicks).format,
+	);
 	assert.deepEqual(tight, [
 		"10.05K",
 		"10.10K",
@@ -312,10 +368,13 @@ test("compact tick labels are unique per axis: the fewest exact decimals, else f
 		"10.25K",
 		"10.30K",
 	]);
-	const million = labelsOf([1_000_000, 1_004_000]);
+	const millionTicks = [1_000_000, 1_001_000, 1_002_000, 1_003_000, 1_004_000];
+	const million = millionTicks.map(
+		chart.compactTickFormat("en", millionTicks).format,
+	);
 	assert.deepEqual(million, ["1.000M", "1.001M", "1.002M", "1.003M", "1.004M"]);
-	// Whole steps stay whole; a 2.5K step keeps its one decimal.
-	assert.deepEqual(labelsOf([0, 4e12]), ["0", "1T", "2T", "3T", "4T"]);
+	// Whole steps stay whole after padding; a 2.5K step keeps one decimal.
+	assert.deepEqual(labelsOf([0, 4e12]), ["-2T", "0", "2T", "4T", "6T"]);
 	const quarters = [0, 2_500, 5_000, 7_500, 10_000];
 	const quarterFormat = chart.compactTickFormat("en", quarters);
 	assert.deepEqual(
@@ -621,6 +680,22 @@ const press = async (node, key) =>
 	});
 const liveText = (container) =>
 	container.querySelector('[aria-live="polite"]').textContent;
+const chartDescriptions = (container) =>
+	tabStops(container)[0]
+		.getAttribute("aria-describedby")
+		.split(" ")
+		.map((id) => document.getElementById(id));
+const rangeOf = (container) =>
+	chartDescriptions(container).find((node) => !node.hidden);
+const barsOf = (container) => [
+	...svgOf(container).querySelectorAll('path[fill="currentColor"]'),
+];
+const barSubpaths = (bar) =>
+	bar
+		.getAttribute("d")
+		.split("M ")
+		.slice(1)
+		.map((part) => part.trim().split(" "));
 
 test("the line chart is drawn at its measured size: 240px plot at 760, 180 at 360", async () => {
 	for (const [width, plot] of [
@@ -637,7 +712,7 @@ test("the line chart is drawn at its measured size: 240px plot at 760, 180 at 36
 	}
 });
 
-test("the operator's series: ticks 80-160, USD once, annotated label cut on the axis", async () => {
+test("the operator's series: ticks 80–160, unit in the heading and disclosed range, annotation only in the data", async () => {
 	const container = await mount(SPEND);
 	const texts = [...svgOf(container).querySelectorAll("text")].map(
 		(node) => node.textContent,
@@ -647,9 +722,345 @@ test("the operator's series: ticks 80-160, USD once, annotated label cut on the 
 	assert.ok(!texts.includes("0"));
 	assert.ok(texts.includes("Nov 24"));
 	assert.ok(!texts.some((text) => text.includes("rollout")));
-	const visible = container.cloneNode(true);
-	for (const hidden of visible.querySelectorAll("[hidden]")) hidden.remove();
-	assert.equal(visible.textContent.split("USD").length - 1, 1);
+	assert.ok(!texts.some((text) => text.includes("USD")));
+	assert.equal(container.querySelector("figcaption + div").textContent, "USD");
+	assert.equal(
+		rangeOf(container).textContent,
+		"Shown range: 80 USD to 160 USD.",
+	);
+});
+
+test("clustered grouped bars visibly omit the dead range without losing zero", async () => {
+	const box = await mount({
+		type: "series",
+		title: "Sample pass rates by group",
+		unit: "%",
+		mode: "grouped",
+		labels: [
+			"Alpha",
+			"Bravo",
+			"Charlie",
+			"Delta",
+			"Echo",
+			"Foxtrot",
+			"Golf",
+			"Hotel",
+			"India",
+			"Juliet",
+			"Kilo",
+			"Lima",
+			"Mike",
+		],
+		series: [
+			{
+				label: "Sample A",
+				values: [89, 87, 94, 91, 95, 86, 93, 89, 91, 87, 96, 91, 90],
+			},
+			{
+				label: "Sample B",
+				values: [92, 85, 91, 94, 96, 88, 90, 93, 89, 91, 97, 93, 92],
+			},
+		],
+	});
+	const svg = svgOf(box);
+	const ticks = [...svg.querySelectorAll("g > text")];
+	assert.deepEqual(
+		ticks.map((node) => node.textContent),
+		["0", "80", "85", "90", "95", "100"],
+	);
+	assert.equal(rangeOf(box).textContent, "Axis break: 0% to 80% omitted.");
+	assert.ok(svg.querySelector('path[fill="none"].stroke-ink-muted'));
+	const bars = barsOf(box);
+	assert.equal(bars.length, 26);
+	const zero = Number(ticks[0].getAttribute("y")) - 0.5;
+	for (const bar of bars) {
+		const [main, stub] = barSubpaths(bar);
+		assert.equal(
+			Number(stub[1]),
+			zero,
+			"every stub starts at the actual zero tick",
+		);
+		assert.ok(
+			Math.min(Number(stub[3]), Number(stub[6])) - Number(main[1]) >= 10,
+			"the subpaths leave a real gap",
+		);
+	}
+	const [, stub] = barSubpaths(bars[1]);
+	const x = (Number(stub[0]) + Number(stub[5])) / 2;
+	await pointer(svg, "pointermove", { x, y: zero - 2, pointerType: "mouse" });
+	assert.equal(liveText(box), "Alpha, Sample B, 92%, 1 of 13");
+	await pointer(svg, "pointermove", {
+		x,
+		y: Number(ticks[2].getAttribute("y")),
+		pointerType: "mouse",
+	});
+	assert.equal(liveText(box), "Alpha, Sample B, 92%, 1 of 13");
+	const root = tabStops(box)[0];
+	await act(async () => root.focus());
+	await press(root, "End");
+	assert.ok(liveText(box).startsWith("Mike, "));
+	assert.equal(
+		chartDescriptions(box)[1].querySelectorAll("tbody tr").length,
+		13,
+	);
+});
+
+const horizontalSample = (sign) => ({
+	type: "bar",
+	title: "Sample changes by group",
+	unit: "%",
+	data: [85, 89, 91, 94, 90, 88, 97.25].map((n, i) => [
+		`Sample group ${i + 1}`,
+		sign * n,
+	]),
+});
+
+function assertTickFit(nodes, width) {
+	const boxes = [...nodes]
+		.map((node) =>
+			chart.labelBox(
+				Number(node.getAttribute("x")),
+				Array.from(node.textContent).length * 6.6,
+				node.getAttribute("text-anchor"),
+			),
+		)
+		.sort((a, b) => a[0] - b[0]);
+	for (let i = 0; i < boxes.length; i++) {
+		const [left, right] = boxes[i];
+		assert.ok(left >= 0 && right <= width, String(boxes));
+		if (i > 0) assert.ok(left >= boxes[i - 1][1] + 4, String(boxes));
+	}
+}
+
+test("narrow horizontal bars keep a zero stub, a visible cut and the signed raw tooltip", async () => {
+	for (const sign of [1, -1]) {
+		const box = await mount(horizontalSample(sign), 172);
+		const svg = svgOf(box);
+		const valueLabels = [...svg.querySelectorAll("text.tabular-nums")];
+		assertTickFit(valueLabels, 172);
+		for (const tick of ["0", String(sign * 80), String(sign * 100)]) {
+			assert.ok(
+				valueLabels.some((node) => node.textContent === tick),
+				`missing ${tick}`,
+			);
+		}
+		const zero = Number(
+			valueLabels.find((node) => node.textContent === "0").getAttribute("x"),
+		);
+		for (const bar of barsOf(box)) {
+			const [main, stub] = barSubpaths(bar);
+			assert.equal(Number(stub[0]), zero);
+			assert.ok(Math.abs(Number(main[0]) - Number(stub[3])) >= 12);
+		}
+		assert.equal(
+			rangeOf(box).textContent,
+			sign > 0
+				? "Axis break: 0% to 80% omitted."
+				: "Axis break: -80% to 0% omitted.",
+		);
+		const root = tabStops(box)[0];
+		await act(async () => root.focus());
+		await press(root, "End");
+		assert.equal(liveText(box), `Sample group 7, ${sign * 97.25}%, 7 of 7`);
+	}
+});
+
+test("mixed, zero and flat categorical bars and histogram/stacked/percent stay whole", async () => {
+	const bar = { type: "bar", title: "Control" };
+	const series = {
+		type: "series",
+		title: "Control",
+		labels: ["a", "b"],
+		series: [
+			{ label: "A", values: [85, 97] },
+			{ label: "B", values: [90, 95] },
+		],
+	};
+	for (const value of [
+		{
+			...bar,
+			data: [
+				["a", -85],
+				["b", 97],
+			],
+		},
+		{
+			...bar,
+			data: [
+				["a", 0],
+				["b", 97],
+			],
+		},
+		{
+			...bar,
+			data: [
+				["a", 90],
+				["b", 90],
+			],
+		},
+		{
+			...bar,
+			type: "histogram",
+			data: [
+				["a", 85],
+				["b", 97],
+			],
+		},
+		{ ...series, mode: "stacked" },
+		{ ...series, mode: "percent" },
+		{
+			...series,
+			mode: "grouped",
+			series: [series.series[0], { label: "B", values: [0, 95] }],
+		},
+	]) {
+		const box = await mount(value);
+		assert.equal(rangeOf(box), undefined, `${value.type} ${value.mode ?? ""}`);
+		assert.ok(!svgOf(box).querySelector('path[fill="none"]'));
+		assert.ok(barsOf(box).every((bar) => barSubpaths(bar).length === 1));
+		const ticks = [...svgOf(box).querySelectorAll("g > text")].map(
+			(node) => node.textContent,
+		);
+		if (value.mode === "percent")
+			assert.deepEqual(ticks, ["0%", "25%", "50%", "75%", "100%"]);
+		else assert.ok(ticks.includes("0"));
+	}
+});
+
+test("dual line axes disclose their own padded bounds and share gridline positions", async () => {
+	const box = await mount(
+		{
+			type: "series",
+			title: "Rate and delay",
+			mode: "dual",
+			labels: ["Mon", "Tue"],
+			unit: "%",
+			rightUnit: "ms",
+			series: [
+				{ label: "Sample pass rate", axis: "left", values: [87.25, 96.5] },
+				{ label: "Delay", axis: "right", values: [130, 180] },
+			],
+		},
+		172,
+	);
+	assert.equal(
+		rangeOf(box).textContent,
+		"Sample pass rate (%) shown from 85 to 100. Delay (ms) shown from 125 to 200.",
+	);
+	const ticks = svgOf(box).querySelectorAll("g:has(> text)");
+	assert.equal(ticks.length, 4);
+	for (const tick of ticks) {
+		const [left, right] = tick.querySelectorAll("text");
+		assert.equal(left.getAttribute("y"), right.getAttribute("y"));
+		assert.equal(
+			left.getAttribute("y"),
+			tick.querySelector("line").getAttribute("y1"),
+		);
+	}
+	const root = tabStops(box)[0];
+	await act(async () => root.focus());
+	await press(root, "End");
+	await press(root, "ArrowDown");
+	assert.equal(liveText(box), "Tue, Delay, 180 ms, 2 of 2");
+	assert.ok(
+		box.querySelector("[data-lo-chart-tooltip]").textContent.includes("96.5%"),
+	);
+});
+
+const rateScatter = {
+	type: "scatter",
+	title: "Sample rates and temperature",
+	xLabel: "Temperature (°F)",
+	yLabel: "Pass rate (%)",
+	data: [
+		[71.5, 88.2],
+		[74.1, 91],
+		[72.4, 89],
+		[75.6, 96.4],
+	],
+};
+
+test("scatter discloses each cropped numeric axis independently without a break", async () => {
+	const box = await mount(rateScatter, 172);
+	const svg = svgOf(box);
+	assertTickFit(svg.querySelectorAll("svg > text"), 172);
+	assert.equal(
+		rangeOf(box).textContent,
+		"Temperature (°F) shown from 70 to 76. Pass rate (%) shown from 87.5 to 97.5.",
+	);
+	assert.equal(svg.querySelector("path"), null);
+	const points = [...svg.querySelectorAll("circle")];
+	const [rightmost] = points.slice(-1);
+	await pointer(svg, "pointermove", {
+		x: Number(rightmost.getAttribute("cx")),
+		y: Number(rightmost.getAttribute("cy")),
+		pointerType: "mouse",
+	});
+	assert.ok(
+		box.querySelector("[data-lo-chart-tooltip]").textContent.includes("75.6"),
+	);
+	assert.ok(
+		box.querySelector("[data-lo-chart-tooltip]").textContent.includes("96.4"),
+	);
+	const one = await mount(
+		{
+			...rateScatter,
+			data: [
+				[-2, 88.2],
+				[2, 96.4],
+			],
+		},
+		172,
+	);
+	assert.equal(
+		rangeOf(one).textContent,
+		"Pass rate (%) shown from 87.5 to 97.5.",
+	);
+	const both = await mount(
+		{
+			...rateScatter,
+			data: [
+				[-2, -3],
+				[2, 3],
+			],
+		},
+		172,
+	);
+	assert.equal(rangeOf(both), undefined);
+});
+
+test("Urdu axis descriptions isolate percent signs, minus signs and authored axis labels", async () => {
+	const html = document.documentElement;
+	const prior = html.dir;
+	await act(async () => {
+		html.dir = "rtl";
+		setLocale("ur");
+	});
+	try {
+		const positive = await mount(horizontalSample(1), 172);
+		const negative = await mount(horizontalSample(-1), 172);
+		const scatter = await mount(rateScatter, 172);
+		const minus80 = new Intl.NumberFormat("ur").format(-80);
+		assert.ok(rangeOf(positive).textContent.startsWith("محور میں وقفہ:"));
+		for (const [box, before, after] of [
+			[positive, "0%", "80%"],
+			[negative, `${minus80}%`, "0%"],
+			[scatter, "Temperature (°F)", "70"],
+		]) {
+			assert.equal(tabStops(box)[0].dir, "ltr");
+			const note = rangeOf(box).querySelector("bdi").textContent;
+			assert.ok(
+				note.includes(`\u2068${before}\u2069`) &&
+					note.includes(`\u2068${after}\u2069`),
+				JSON.stringify(note),
+			);
+		}
+	} finally {
+		await act(async () => {
+			html.dir = prior;
+			setLocale("en");
+		});
+	}
 });
 
 test("one tab stop; arrows, Home/End and Escape drive the active mark and the live region", async () => {
@@ -659,7 +1070,10 @@ test("one tab stop; arrows, Home/End and Escape drive the active mark and the li
 	const root = stops[0];
 	assert.equal(root.getAttribute("role"), "group");
 	assert.equal(root.getAttribute("aria-roledescription"), "chart");
-	assert.ok(document.getElementById(root.getAttribute("aria-describedby")));
+	const [note, rawData] = chartDescriptions(container);
+	assert.equal(note.textContent, "Shown range: 80 USD to 160 USD.");
+	assert.ok(rawData.hidden);
+	assert.equal(rawData.querySelectorAll("tbody tr").length, 9);
 	await act(async () => root.focus());
 	assert.equal(liveText(container), "Nov 16, 153.66 USD, 1 of 9");
 	await press(root, "ArrowRight");
@@ -1417,7 +1831,18 @@ test("C1: compact ticks are exact, never rounded to a neighbouring step", async 
 		],
 	});
 	const tinyTicks = tickTexts(tiny);
-	assert.ok(tinyTicks.includes("0.00000125"), String(tinyTicks));
+	assert.deepEqual(tinyTicks, [
+		"0.0000009",
+		"0.0000010",
+		"0.0000011",
+		"0.0000012",
+		"0.0000013",
+	]);
+	assert.equal(
+		chartDescriptions(tiny)[1].querySelector("tbody tr:last-child td")
+			.textContent,
+		"0.00000125",
+	);
 	assert.equal(new Set(tinyTicks).size, tinyTicks.length, String(tinyTicks));
 	// The round-1 cases stay unique.
 	for (const values of [
@@ -1431,7 +1856,7 @@ test("C1: compact ticks are exact, never rounded to a neighbouring step", async 
 	}
 });
 
-test("C3: ticks keep 15 significant digits, so 1e12+1...1e12+4 stay distinct", async () => {
+test("C3: ticks keep 1e12+1...1e12+4 distinct", async () => {
 	const values = [1e12 + 1, 1e12 + 2, 1e12 + 3, 1e12 + 4];
 	const ticks = chart.niceTicks(values, 240, "near").ticks;
 	assert.equal(new Set(ticks).size, ticks.length, String(ticks));

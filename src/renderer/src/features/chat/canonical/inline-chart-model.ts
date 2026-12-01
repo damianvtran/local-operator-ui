@@ -2,13 +2,11 @@
  * Pure geometry for inline charts: sizes, nice ticks, label thinning, pie
  * folding and label relaxation.
  *
- * WHY A SEPARATE MODULE. The same rules ship on three surfaces (this desktop
- * renderer, relay web and React Native) from one design spec ("Inline charts -
- * design spec", sections 1-3), and every rule here is a number the spec pins:
- * the plot height formula, the {1, 2, 2.5, 5} x 10^k tick steps, the zero rule,
- * the label stride, the seven-slice pie fold. Keeping them free of React and the
- * DOM lets `scripts/inline-chart.test.mjs` pin them directly, so a renderer
- * refactor cannot drift a tick or a stride without a failing test.
+ * WHY A SEPARATE MODULE. Desktop, relay web and React Native share the base
+ * design spec ("Inline charts - design spec", sections 1-3), including the plot
+ * height, nice step sizes, label stride and seven-slice pie fold. Desktop's
+ * range padding and bar break policy extend that baseline. Keeping them free
+ * of React and the DOM lets `scripts/inline-chart.test.mjs` pin them directly.
  *
  * Nothing here formats for display; callers own `Intl` and i18n.
  */
@@ -50,11 +48,10 @@ export type Ticks = {
 };
 
 /**
- * How a domain treats zero. `always`: bars, histogram, grouped, stacked and
- * horizontal bars, whose length encodes the value. `near`: line and scatter,
- * which include 0 only when it lies within a third of the data's range of the
- * data - so the operator's 84-154 spend series is not squashed against a 0
- * baseline (it fits 80-160 instead).
+ * How a continuous domain treats zero. `always`: bar-like marks measured from
+ * a zero baseline. `near`: line and scatter, which keep 0 when the data cross
+ * it or it lies within a third of the observed span. A broken bar uses a
+ * separate zero stub, not a continuous domain with a nonzero baseline.
  */
 export type ZeroRule = "always" | "near";
 
@@ -80,96 +77,138 @@ function decimalsOf(multiplier: number, exponent: number): number {
 	return Math.max(0, -exponent + (multiplier === 2.5 ? 1 : 0));
 }
 
-function extent(values: number[], zero: ZeroRule): [number, number] {
-	let min = Math.min(...values);
-	let max = Math.max(...values);
-	const range = max - min;
-	if (
-		zero === "always" ||
-		(0 >= min - range / 3 && 0 <= max + range / 3 && range > 0) ||
-		(range === 0 && min === 0)
-	) {
-		min = Math.min(0, min);
-		max = Math.max(0, max);
-	}
-	if (min === max) {
-		// Flat data: pad by 10% of the value, or 1 at zero (spec section 2).
-		const pad = min === 0 ? 1 : Math.abs(min) * 0.1;
-		return [min - pad, max + pad];
-	}
-	return [min, max];
+function paddedExtent(min: number, max: number): [number, number] {
+	// Leave room before nicening. Flat data take 10% of the value (1 at
+	// zero). At the numeric edges, take at least one representable step so a
+	// subnormal or a pair of adjacent large values still draws inside its axis.
+	const pad =
+		min === max ? (min === 0 ? 1 : Math.abs(min) * 0.1) : (max - min) * 0.05;
+	const safePad = (n: number) =>
+		Math.max(pad, Number.MIN_VALUE, Math.abs(n) * Number.EPSILON);
+	return [min - safePad(min), max + safePad(max)];
 }
 
-function ticksFor(
+function extent(values: number[], zero: ZeroRule): [number, number] {
+	const min = Math.min(...values);
+	const max = Math.max(...values);
+	if (zero === "always")
+		return min === 0 && max === 0
+			? [-1, 1]
+			: [Math.min(0, min), Math.max(0, max)];
+	const [low, high] = paddedExtent(min, max);
+	const reach = (max - min) / 3;
+	return min <= reach && max >= -reach
+		? [Math.min(0, low), Math.max(0, high)]
+		: [low, high];
+}
+
+function roundedTicks(
 	min: number,
 	max: number,
-	multiplier: number,
-	exponent: number,
-	count?: number,
+	limit: number,
+	fixed = false,
 ): Ticks {
-	const step = multiplier * 10 ** exponent;
-	const decimals = decimalsOf(multiplier, exponent);
-	const low = Math.floor(min / step + EPSILON);
-	const high =
-		count === undefined ? Math.ceil(max / step - EPSILON) : low + count - 1;
-	const ticks: number[] = [];
-	/* Round away float noise (0.1 x 3 = 0.30000000000000004) to 15 significant
-	   digits. `toFixed(decimals)` did this too, but capped at 20 decimals it
-	   collapsed every tick of a domain below ~1e-20 to 0 (duplicate ticks,
-	   duplicate React keys); significant digits keep any magnitude. */
-	for (let index = low; index <= high; index++)
-		ticks.push(Number((index * step).toPrecision(15)));
-	return { ticks, min: ticks[0], max: ticks[ticks.length - 1], step, decimals };
-}
-
-function* candidateSteps(span: number): Generator<[number, number]> {
-	// Start one decade below the span's own so the smallest qualifying step is
-	// always reached; the caller stops at the first that fits.
-	let exponent = Math.floor(Math.log10(span || 1)) - 2;
-	for (;;) {
-		for (const multiplier of MULTIPLIERS) yield [multiplier, exponent];
-		exponent++;
+	const span = max - min;
+	// Decoded chart data are finite and bounded to MAX_SAFE_INTEGER (and a
+	// stack sums at most four of them). A step at the scale of the largest
+	// bound can cover the extent in three ticks. 5e-324 is the smallest
+	// representable positive step, so no smaller decade can add a candidate.
+	const highest = Math.ceil(Math.log10(Math.max(-min, max)));
+	for (
+		let exponent = Math.max(-324, Math.floor(Math.log10(span)) - 2);
+		exponent <= highest;
+		exponent++
+	) {
+		for (const multiplier of MULTIPLIERS) {
+			const step = Number(`${multiplier}e${exponent}`);
+			if (step === 0) continue;
+			// Compute a decimal multiple in one rounding, not by multiplying a
+			// rounded step (0.1 × 3) or stripping significant digits from big ticks.
+			const at = (index: number) => Number(`${index * multiplier}e${exponent}`);
+			// Use a normal divisor when the step itself would lose precision to
+			// subnormal rounding. The tick values are still in the raw units.
+			const quotient =
+				exponent < -307
+					? (value: number) =>
+							value / 1e-300 / Number(`${multiplier}e${exponent + 300}`)
+					: (value: number) => value / step;
+			let low = Math.floor(quotient(min) + EPSILON);
+			if (at(low) > min) low--;
+			let high = fixed ? low + limit - 1 : Math.ceil(quotient(max) - EPSILON);
+			if (!fixed && at(high) < max) high++;
+			// Check the outward rounding after the epsilon, and never iterate a
+			// grid whose indices cannot be incremented exactly.
+			if (
+				!Number.isSafeInteger(low) ||
+				!Number.isSafeInteger(high) ||
+				high <= low ||
+				high - low + 1 > limit ||
+				at(low) > min ||
+				at(high) < max
+			)
+				continue;
+			const ticks = Array.from({ length: high - low + 1 }, (_, index) =>
+				at(low + index),
+			);
+			if (ticks.some((tick, index) => index > 0 && tick <= ticks[index - 1]))
+				continue;
+			return {
+				ticks,
+				min: ticks[0],
+				max: ticks[ticks.length - 1],
+				step,
+				decimals: decimalsOf(multiplier, exponent),
+			};
+		}
 	}
+	// Two ticks on a dual axis that straddles zero cannot both be multiples
+	// of a common step: they'd need a third tick for 0. Keep the extent and
+	// evenly spaced grid instead of clipping observations or looping forever.
+	const count = fixed ? limit : 2;
+	const step = span / (count - 1);
+	const ticks = Array.from({ length: count }, (_, i) =>
+		i === count - 1 ? max : min + step * i,
+	);
+	return {
+		ticks,
+		min,
+		max,
+		step,
+		decimals: Math.max(0, -Math.floor(Math.log10(step))),
+	};
 }
 
-/**
- * Nice ticks: the smallest step of `{1, 2, 2.5, 5} x 10^k` yielding at most
- * `target + 1` ticks, with the domain extended outward to whole steps.
- */
+/** Smallest nice step with at most `target + 1` ticks and inclusive bounds. */
 export function niceTicks(
 	values: number[],
 	height: number,
 	zero: ZeroRule,
 ): Ticks {
-	const [min, max] = extent(values, zero);
-	const limit = tickTarget(height) + 1;
-	for (const [multiplier, exponent] of candidateSteps(max - min)) {
-		const result = ticksFor(min, max, multiplier, exponent);
-		if (result.ticks.length <= limit) return result;
-	}
-	/* c8 ignore next */
-	throw new Error("unreachable");
+	return roundedTicks(...extent(values, zero), tickTarget(height) + 1);
 }
 
-/**
- * A second axis with a FIXED tick count, so a dual chart's right ticks land on
- * the gridlines drawn from the left axis (spec section 2, "Dual axis").
- */
+/** A second axis with the same tick count, so the two sets share gridlines. */
 export function fixedCountTicks(
 	values: number[],
 	count: number,
 	zero: ZeroRule,
 ): Ticks {
-	const [min, max] = extent(values, zero);
-	const intervals = Math.max(1, count - 1);
-	for (const [multiplier, exponent] of candidateSteps(
-		(max - min) / intervals,
-	)) {
-		const result = ticksFor(min, max, multiplier, exponent, count);
-		if (result.max >= max - EPSILON * Math.abs(max)) return result;
-	}
-	/* c8 ignore next */
-	throw new Error("unreachable");
+	return roundedTicks(...extent(values, zero), count, true);
+}
+
+/** The unbroken data portion of a bar axis, or null to keep the zero baseline. */
+export function barBreakTicks(values: number[], height: number): Ticks | null {
+	const min = Math.min(...values);
+	const max = Math.max(...values);
+	if (min === max || (min <= 0 && max >= 0)) return null;
+	const ticks = roundedTicks(...paddedExtent(min, max), tickTarget(height) + 1);
+	const near = min > 0 ? ticks.min : ticks.max;
+	// Don't insert a break for modest savings, or when at numeric precision
+	// the nearest mark would have no visible data segment past the cut.
+	return (min > 0 ? near < min : near > max) &&
+		Math.abs(near) >= 2 * (ticks.max - ticks.min)
+		? ticks
+		: null;
 }
 
 /** Percent mode: fixed 0/25/50/75/100 regardless of height. */

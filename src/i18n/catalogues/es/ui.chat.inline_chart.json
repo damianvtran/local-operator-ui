@@ -1,7 +1,10 @@
 {
 	"ui.chat.inline_chart.also": "También:",
+	"ui.chat.inline_chart.axis_break": "Corte en el eje: se omite el tramo de {from} a {to}.",
+	"ui.chat.inline_chart.axis_range": "Rango mostrado: de {from} a {to}.",
 	"ui.chat.inline_chart.data_toggle": "Datos del gráfico",
 	"ui.chat.inline_chart.more": "+{count, number} más",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: se muestra de {from} a {to}.",
 	"ui.chat.inline_chart.no_data": "Sin datos",
 	"ui.chat.inline_chart.other": "Otros ({count, number})",
 	"ui.chat.inline_chart.pair": "{label}: {value}",

@@ -6,6 +6,26 @@
 		"note": "Meta-size text under a donut chart in a chat answer.",
 		"placeholders": {}
 	},
+	"ui.chat.inline_chart.axis_break": {
+		"role": "visible caption and accessible description of a broken value axis on a bar chart",
+		"tone": "plain, neutral explanation",
+		"length": "One short sentence; can wrap on narrow charts.",
+		"note": "There is a visible gap on the axis and each bar. Both endpoints are drawn and no observations are hidden; it is the interval between the endpoints that is omitted.",
+		"placeholders": {
+			"from": "lower end of the omitted interval, already formatted with any unit, e.g. 0% or −80%",
+			"to": "upper end of the omitted interval, already formatted with any unit, e.g. 80% or 0%"
+		}
+	},
+	"ui.chat.inline_chart.axis_range": {
+		"role": "visible caption and accessible description of the displayed range on a single line-chart value axis",
+		"tone": "plain, neutral explanation",
+		"length": "One short sentence; can wrap on narrow charts.",
+		"note": "This is a continuous axis that does not extend to zero, not an internal break. The chart still shows all observations.",
+		"placeholders": {
+			"from": "lowest displayed tick, already formatted with any unit",
+			"to": "highest displayed tick, already formatted with any unit"
+		}
+	},
 	"ui.chat.inline_chart.data_toggle": {
 		"role": "button that expands the exact values behind an inline chart as a table",
 		"tone": "noun phrase, sentence case, no verb",
@@ -20,6 +40,17 @@
 		"note": "Shown in the tooltip of the 'Other' slice.",
 		"placeholders": {
 			"count": "number of further items not listed"
+		}
+	},
+	"ui.chat.inline_chart.named_axis_range": {
+		"role": "visible caption and accessible description of one continuous axis on a dual-axis line or scatter chart",
+		"tone": "plain, neutral explanation",
+		"length": "One short sentence per cropped axis; may wrap on narrow charts.",
+		"note": "A continuous axis that does not extend to zero, not a break. The axis name may already include a unit and may be in a different language. Avoid constructions that require changing its spelling or inflection.",
+		"placeholders": {
+			"axis": "axis name, e.g. 'Temperature (°F)' or the applicable dual-axis label",
+			"from": "lowest displayed tick, already formatted",
+			"to": "highest displayed tick, already formatted"
 		}
 	},
 	"ui.chat.inline_chart.no_data": {

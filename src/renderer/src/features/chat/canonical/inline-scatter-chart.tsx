@@ -11,12 +11,14 @@ import { type PointerEvent as ReactPointerEvent, useId, useMemo } from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartRangeNote,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
 	LiveRegion,
+	shownRangeNote,
 	textWidth,
 	useActiveMark,
 	useAnnounce,
@@ -27,6 +29,7 @@ import {
 import {
 	PLOT_MARGIN,
 	niceTicks,
+	planXLabels,
 	plotHeight,
 	project,
 	snap,
@@ -40,6 +43,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const id = useId();
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
+	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
 	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
@@ -91,9 +95,14 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		const y0 = PLOT_MARGIN.top;
 		const y1 = y0 + height;
 		const toY = project(yTicks, y0, y1);
-		const xSpan = xTicks.max - xTicks.min || 1;
-		const toX = (x: number) => x0 + ((x - xTicks.min) / xSpan) * (x1 - x0);
+		const toX = project(xTicks, x1, x0);
 		const points = value.data.map(([x, y]) => ({ x: toX(x), y: toY(y) }));
+		const note = [
+			shownRangeNote(xTicks, formatX, value.xLabel),
+			shownRangeNote(yTicks, formatY, value.yLabel),
+		]
+			.filter(Boolean)
+			.join(" ");
 		return {
 			x0,
 			x1,
@@ -103,12 +112,19 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			yTicks,
 			xTicks,
 			yLabels,
-			xLabels,
+			xLabels: planXLabels({
+				texts: xLabels,
+				xs: xTicks.ticks.map((n) => snap(toX(n))),
+				anchors: xTicks.ticks.map(() => "middle"),
+				bounds: [0, width],
+				measure,
+			}),
+			note,
 			toX,
 			toY,
 			points,
 		};
-	}, [width, font, value.data, numbers]);
+	}, [width, font, value.data, value.xLabel, value.yLabel, numbers]);
 
 	const locate = (event: ReactPointerEvent<Element>) => {
 		if (!layout) return null;
@@ -173,7 +189,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={dataId}
+				describedById={layout?.note ? `${rangeId} ${dataId}` : dataId}
 				keys={marks.rootProps}
 				className={cn(!layout && "h-[calc(clamp(180px,34cqw,240px)+36px)]")}
 				style={layout ? { height: layout.svgHeight } : undefined}
@@ -232,17 +248,20 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 												: "stroke-hairline"
 										}
 									/>
-									<text
-										x={x}
-										y={layout.y1 + 18}
-										textAnchor="middle"
-										className="fill-ink-muted text-meta tabular-nums"
-									>
-										{layout.xLabels[index]}
-									</text>
 								</g>
 							);
 						})}
+						{layout.xLabels.map(({ index, text, x, anchor }) => (
+							<text
+								key={`xlabel-${index}`}
+								x={x}
+								y={layout.y1 + 18}
+								textAnchor={anchor}
+								className="fill-ink-muted text-meta tabular-nums"
+							>
+								{text}
+							</text>
+						))}
 						<g className={cn(ENTER, "text-chart-1")}>
 							{layout.points.map(({ x, y }, index) => (
 								<circle
@@ -274,6 +293,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			<div className="mt-1 wrap-anywhere text-end text-ink-muted text-meta">
 				<bdi>{value.xLabel}</bdi>
 			</div>
+			{layout?.note && <ChartRangeNote id={rangeId} text={layout.note} />}
 			<ChartData describedById={dataId} columns={dataColumns} rows={dataRows} />
 		</figure>
 	);
