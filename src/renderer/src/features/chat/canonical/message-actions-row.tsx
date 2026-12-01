@@ -409,6 +409,11 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 		"text-ink-dim hover:bg-transparent hover:text-ink",
 		compact === "line" && "size-6",
 	);
+	// A deliberately opened tip below the action would obscure the time in
+	// the popover. Its Escape also belongs to that popover, not a second layer.
+	const tooltipSide = compact === "menu" ? "top" : "bottom";
+	const closeFromTooltip =
+		compact === "menu" ? () => setMenuOpen(false) : undefined;
 	const controls: Record<AnswerActionId, ReactNode> = {
 		copy: (
 			/*
@@ -424,7 +429,8 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 						? t("ui.chat.response_actions.copied")
 						: t("ui.chat.response_actions.copy")
 				}
-				side="bottom"
+				side={tooltipSide}
+				onEscapeKeyDown={closeFromTooltip}
 			>
 				<Button
 					variant="ghost"
@@ -444,7 +450,8 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 		speak: (
 			<SpeakButton
 				control={speechControl}
-				side="bottom"
+				side={tooltipSide}
+				onTooltipEscape={closeFromTooltip}
 				className={buttonClass}
 			/>
 		),
@@ -460,7 +467,8 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 				content={t(
 					"ui.chat.pickers.destination_pickers.fork_from_this_message",
 				)}
-				side="bottom"
+				side={tooltipSide}
+				onEscapeKeyDown={closeFromTooltip}
 			>
 				<Button
 					variant="ghost"
@@ -533,6 +541,14 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 					align="end"
 					className="flex w-auto max-w-[min(18rem,calc(100vw-2rem))] flex-col gap-1 p-2"
 					data-lo-response-action-menu=""
+					onOpenAutoFocus={(event) => {
+						// Focus the panel, not Copy's tooltip. Tab enters the
+						// controls; the exact time is readable immediately.
+						const panel = event.currentTarget;
+						if (!(panel instanceof HTMLElement)) return;
+						event.preventDefault();
+						panel.focus({ preventScroll: true });
+					}}
 					onCloseAutoFocus={(event) => {
 						if (!suppressMenuFocusRestore.current) return;
 						suppressMenuFocusRestore.current = false;

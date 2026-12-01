@@ -122,6 +122,9 @@ const bundle = await build({
 			'export { formatTurnTimestamp } from "./src/renderer/src/shared/utils/date-utils";',
 			'export { TurnTimestamp } from "./src/renderer/src/features/chat/components/message-item/turn-timestamp";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { visibleRecords } from "./src/renderer/src/features/chat/canonical/cross-session-visibility";',
+			'export { createResponseStampSelector } from "./src/renderer/src/features/chat/canonical/response-stamps";',
+			'export { EMPTY_TRANSCRIPT, appendPendingUser, applyEvent, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
 			'export { useStampNow, msUntilNextLocalDay, localDayStart } from "./src/renderer/src/shared/hooks/use-calendar-day";',
 			/* The i18n locale store, for the 24-hour-locale case's fixture:
@@ -177,6 +180,12 @@ const {
 	formatTurnTimestamp,
 	TurnTimestamp,
 	CanonicalTranscript,
+	visibleRecords,
+	createResponseStampSelector,
+	EMPTY_TRANSCRIPT,
+	appendPendingUser,
+	applyEvent,
+	applyHistoryPage,
 	ToolRow,
 	useStampNow,
 	msUntilNextLocalDay,
@@ -526,6 +535,11 @@ const stamps = (container, kind) => [
 	...container.querySelectorAll(`time[data-stamp="${kind}"]`),
 ];
 
+const answerStampIds = (container) =>
+	stamps(container, "answer").map((time) =>
+		time.closest("[data-record-id]").getAttribute("data-record-id"),
+	);
+
 /** Every stamp on the page, whichever carrier it names. */
 const allStamps = (container) => [...container.querySelectorAll("time")];
 
@@ -832,6 +846,11 @@ test("compact assistant footers keep short handovers, substantial summaries and 
 		receipt("peer-relay", 1.4, "hub_message"),
 		final("peer-update", 1.5),
 		final(
+			"linked-update",
+			1.55,
+			`See [report](https://example.test/(final)/${"ledger/".repeat(70)}).`,
+		),
+		final(
 			"quoted-update",
 			1.6,
 			`<reply-to>${"Older quoted prose. ".repeat(60)}</reply-to>\nStill checking.`,
@@ -848,12 +867,8 @@ test("compact assistant footers keep short handovers, substantial summaries and 
 		...first,
 		final("live", 2.1, "A partial answer", { streaming: true }),
 	]);
-	const answerIds = (container) =>
-		stamps(container, "answer").map((time) =>
-			time.closest("[data-record-id]").getAttribute("data-record-id"),
-		);
 	try {
-		assert.deepEqual(answerIds(rig.container), ["handover", "summary"]);
+		assert.deepEqual(answerStampIds(rig.container), ["handover", "summary"]);
 		assert.equal(stamps(rig.container, "turn").length, 1);
 		const later = [
 			...first,
@@ -862,20 +877,194 @@ test("compact assistant footers keep short handovers, substantial summaries and 
 			final("after-gap", 7),
 		];
 		rig.rerender(later);
-		assert.deepEqual(answerIds(rig.container), [
+		assert.deepEqual(answerStampIds(rig.container), [
 			"handover",
 			"summary",
 			"after-gap",
 		]);
 		const cold = mount(later);
 		try {
-			assert.deepEqual(answerIds(cold.container), answerIds(rig.container));
+			assert.deepEqual(
+				answerStampIds(cold.container),
+				answerStampIds(rig.container),
+			);
 		} finally {
 			cold.unmount();
 		}
 	} finally {
 		rig.unmount();
 	}
+});
+
+test("an owner-accepted short answer earns its stamp on settle, before history places the user", () => {
+	const question = "Is it done?";
+	const userId = "owner-user";
+	const answerId = "owner-answer";
+	const message = (id, role, text) => ({
+		id,
+		role,
+		content: [{ type: "text", text }],
+		tool_calls: [],
+		...(role === "assistant" ? { stop_reason: "stop" } : {}),
+	});
+	const user = message(userId, "user", question);
+	const prefix = message(answerId, "assistant", "Y");
+	const answer = message(answerId, "assistant", "Yes.");
+	const start = (state, message, ts) =>
+		applyEvent(state, { type: "message_start", message }, ts);
+	const settle = (state) =>
+		applyEvent(state, { type: "message_end", message: answer }, TS + 4_000);
+	const local = appendPendingUser(EMPTY_TRANSCRIPT, userId, question, [], TS);
+	const echoed = start(local, user, TS + 1_000);
+	assert.equal(
+		echoed.records[0].provisional,
+		true,
+		"journal position is still pinned",
+	);
+	assert.equal(
+		echoed.records[0].local,
+		undefined,
+		"the owner accepted the send",
+	);
+	const pending = start(echoed, prefix, TS + 2_000);
+	const complete = settle(pending);
+	const durable = applyHistoryPage(complete, {
+		entries: [
+			{
+				id: userId,
+				ts: (TS + 1_000) / 1_000,
+				type: "message",
+				payload: { kind: "message", ...user },
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	assert.equal(durable.records[0].provisional, undefined);
+	const rig = mount(pending.records);
+	try {
+		assert.deepEqual(
+			answerStampIds(rig.container),
+			[],
+			"a streaming prefix has no time",
+		);
+		rig.rerender(settle(start(local, prefix, TS + 2_000)).records);
+		assert.deepEqual(
+			answerStampIds(rig.container),
+			[],
+			"an unconfirmed local echo cannot claim a handover",
+		);
+		rig.rerender(complete.records);
+		assert.deepEqual(answerStampIds(rig.container), [answerId]);
+		rig.rerender(durable.records);
+		assert.deepEqual(
+			answerStampIds(rig.container),
+			[answerId],
+			"pagination does not move the clock",
+		);
+	} finally {
+		rig.unmount();
+	}
+});
+
+test("the last settled close before an ambient trigger owns the short handover, not its plan", () => {
+	const plan = answerRecord("plan", {
+		ts: TS + 1_000,
+		text: "I will check first.",
+		stopReason: "stop",
+	});
+	const answer = answerRecord("answer", {
+		ts: TS + 2_000,
+		text: "Yes. Four were late.",
+		stopReason: "stop",
+	});
+	const base = [userRecord("request"), plan];
+	const rig = mount(base);
+	try {
+		assert.deepEqual(answerStampIds(rig.container), ["plan"]);
+		for (const text of ["Y", "Yes. Four were"]) {
+			rig.rerender([...base, { ...answer, text, streaming: true }]);
+			assert.deepEqual(
+				answerStampIds(rig.container),
+				["plan"],
+				"partial tokens do not move a settled clock",
+			);
+		}
+		const trailing = [
+			{
+				kind: "wake",
+				id: "wake",
+				ts: TS + 3_000,
+				text: "(alarm) Check the ledger.",
+			},
+			answerRecord("wake-update", { ts: TS + 4_000, text: "Still checking." }),
+			{
+				kind: "custom",
+				id: "peer",
+				ts: TS + 5_000,
+				customType: "team_bridge_message",
+				level: "info",
+				text: "Relay",
+			},
+			answerRecord("peer-update", { ts: TS + 6_000, text: "No change." }),
+		];
+		rig.rerender([...base, answer, ...trailing]);
+		assert.deepEqual(answerStampIds(rig.container), ["answer"]);
+		for (const id of ["plan", "wake-update", "peer-update"]) {
+			const row = rig.container.querySelector(`[data-record-id="${id}"]`);
+			assert.ok(row, `${id} stays readable`);
+			assert.ok(!row.querySelector("[data-lo-response-footer]"));
+			assert.ok(!row.querySelector("time"));
+		}
+	} finally {
+		rig.unmount();
+	}
+});
+
+test("hidden and condensed triggers bound handovers without spending a clock", () => {
+	const user = userRecord("request");
+	const answer = answerRecord("answer", { ts: TS + 1_000, text: "Yes." });
+	const update = answerRecord("update", { ts: TS + 4_000, text: "No change." });
+	const peer = { kind: "peer", id: "peer", ts: TS + 3_000 };
+	const compactPeer = {
+		kind: "collapsed_segment",
+		id: "compact-peer",
+		ts: peer.ts,
+		labelKind: { kind: "peer" },
+		allCrossSession: true,
+	};
+	const terminal = {
+		kind: "notice",
+		id: "closed",
+		ts: peer.ts,
+		complete: true,
+	};
+	const send = toolRecord("send", { ts: TS + 2_000, toolName: "send" });
+	const quiet = toolRecord("quiet", { ts: TS + 2_000, toolName: "no_reply" });
+	const select = createResponseStampSelector();
+	const clocks = (rows) => [...select(visibleRecords(rows, true), rows)];
+	for (const boundary of [peer, compactPeer, terminal]) {
+		assert.deepEqual(
+			clocks([user, answer, boundary, update]),
+			[answer.id],
+			boundary.id,
+		);
+	}
+	assert.deepEqual(
+		clocks([user, answer, send, peer, update]),
+		[update.id],
+		"hidden work still makes the first line a lead-in",
+	);
+	assert.deepEqual(
+		clocks([user, { ...answer, ts: 0 }, peer, update]),
+		[],
+		"an undated close must not give its handover to ambient work",
+	);
+	assert.deepEqual(
+		clocks([user, quiet, update]),
+		[],
+		"a quiet close ends the direct request",
+	);
 });
 
 test("a durable answered Ask and a local-day change retain short response clocks", () => {
@@ -894,18 +1083,27 @@ test("a durable answered Ask and a local-day change retain short response clocks
 		userRecord("ask-request", { ts: lastMinute }),
 		answerRecord("initial", { ts: lastMinute + 1_000, text: "Four." }),
 		{ ...answered, status },
+		answerRecord("ask-plan", {
+			ts: lastMinute + 15_000,
+			text: "I will check.",
+		}),
 		answerRecord("follow-up", { ts: lastMinute + 20_000, text: "Done." }),
 		answerRecord("missing-clock", { ts: -1, text: "Still checking." }),
+		// The next-day note is independent of the Ask exchange; the wake,
+		// not its wording or the calendar change, ends the direct span.
+		{
+			kind: "wake",
+			id: "midnight-check",
+			ts: lastMinute + 60_000,
+			text: "(alarm) Check again.",
+		},
 		answerRecord("new-day", {
 			ts: lastMinute + 61_000,
 			text: "Nothing changed.",
 		}),
 	];
 	const rig = mount(calls("answered"));
-	const ids = () =>
-		stamps(rig.container, "answer").map((node) =>
-			node.closest("[data-record-id]").getAttribute("data-record-id"),
-		);
+	const ids = () => answerStampIds(rig.container);
 	try {
 		assert.deepEqual(ids(), ["initial", "follow-up", "new-day"]);
 		rig.rerender(calls("dismissed"));

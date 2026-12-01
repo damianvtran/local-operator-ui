@@ -386,6 +386,7 @@ export const Refused: Story = {
 
 const compactResponseState = transcriptOf([
 	user("compact-request", "Did the reconciliation finish?"),
+	answer("compact-plan", "I will check first.", { ts: TS + 5_000 }),
 	answer("compact-handover", "Yes. Four were late.", { ts: TS + 15_000 }),
 	{
 		kind: "wake",
@@ -415,7 +416,7 @@ const compactResponseState = transcriptOf([
 	),
 ]);
 
-/** A request, two quick background updates, and a substantial handover. */
+/** A settled plan yields its clock to the short answer, not to later updates. */
 export const CompactResponseFooters: Story = {
 	render: () => (
 		<Frame state={compactResponseState} width={1120} height={460} />

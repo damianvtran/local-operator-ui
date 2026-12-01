@@ -905,6 +905,65 @@ test("a compact final keeps Copy, Speak, Fork and exact time behind a zero-flow 
 	assert.equal(dom.window.document.querySelector("[data-lo-copy-menu]"), null);
 });
 
+test("the compact action popover opens without a tooltip and returns keyboard focus on one Escape", async (testContext) => {
+	const rig = await mountTranscript(FINAL_MIDTURN);
+	testContext.after(rig.unmount);
+	const { document } = rig.dom.window;
+	const trigger = rowOf(rig.dom, "f1").querySelector(
+		"[data-lo-response-actions] button",
+	);
+	const menu = () => document.querySelector("[data-lo-response-action-menu]");
+	const openFromKeyboard = async () => {
+		await act(async () => trigger.focus());
+		// Native buttons synthesize a zero-detail click on keyboard activation;
+		// jsdom does not have that default action, so send its click directly.
+		await rig.click(trigger);
+		assert.ok(menu(), "the focused trigger opens the popover");
+	};
+	const escape = async () => {
+		await rig.key(document.activeElement, { key: "Escape" });
+		// Radix restores focus on a timer after the focus scope unmounts.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	};
+	await openFromKeyboard();
+	assert.equal(
+		menu().querySelector("time").dateTime,
+		new Date(GATE_TS + 2_000).toISOString(),
+	);
+	assert.ok(
+		!document.querySelector('[role="tooltip"]'),
+		"opening does not cover the clock with a nested tooltip",
+	);
+	assert.ok(
+		document.activeElement === menu(),
+		"focus starts inside the popover before the actions in tab order",
+	);
+	await escape();
+	assert.ok(!menu(), "one Escape dismisses the popover");
+	assert.ok(document.activeElement === trigger, "Escape restores the trigger");
+
+	await openFromKeyboard();
+	const copy = menu().querySelector('button[aria-label="Copy"]');
+	assert.equal(copy.tabIndex, 0, "the action is in tab order");
+	await act(async () => copy.focus());
+	assert.ok(document.activeElement === copy);
+	assert.ok(
+		document.querySelector('[role="tooltip"]'),
+		"an intentionally focused action can still show its label",
+	);
+	await escape();
+	assert.ok(
+		!menu(),
+		"an action's tooltip cannot take the first Escape away from the popover",
+	);
+	assert.ok(
+		document.activeElement === trigger,
+		"Escape restores the trigger from a control too",
+	);
+});
+
 test("selecting a compact final suppresses its gutter trigger and restores it on clear", async (testContext) => {
 	const rig = await mountTranscript(FINAL_MIDTURN);
 	testContext.after(rig.unmount);

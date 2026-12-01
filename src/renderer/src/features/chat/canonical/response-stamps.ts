@@ -2,6 +2,7 @@ import { splitReplyPrefix } from "../utils/reply-utils";
 import type { TranscriptRecord } from "./transcript-reducer";
 import { paintsSomething } from "./transcript-rows";
 import {
+	collapsedTriggerOf,
 	cyclesOf,
 	isFinalResponse,
 	isQuietTurnClose,
@@ -33,6 +34,41 @@ function changesDay(a: number, b: number): boolean {
 type ResponseContent = { hasBody: boolean; substantial: boolean };
 const contentCache = new WeakMap<TranscriptRecord, ResponseContent>();
 
+/** Skip balanced inline-link tails without parsing or revisiting a line. */
+function withoutLinkTargets(source: string): string {
+	const pieces: string[] = [];
+	let keptFrom = 0;
+	for (let start = source.indexOf("]("); start >= 0; ) {
+		let depth = 1;
+		let end = start + 2;
+		for (; end < source.length; end++) {
+			const char = source[end];
+			if (char === "\n" || char === "\r") break;
+			if (
+				char === "\\" &&
+				(source[end + 1] === "(" ||
+					source[end + 1] === ")" ||
+					source[end + 1] === "\\")
+			) {
+				end++;
+				continue;
+			}
+			if (char === "(") depth++;
+			if (char === ")" && --depth === 0) break;
+		}
+		if (depth === 0) {
+			pieces.push(source.slice(keptFrom, start));
+			keptFrom = end + 1;
+		}
+		// At an unclosed tail keep the original text, but don't retry every
+		// nested "](" on that line: work stays linear even on malformed prose.
+		start = source.indexOf("](", end + 1);
+	}
+	if (pieces.length === 0) return source;
+	pieces.push(source.slice(keptFrom));
+	return pieces.join("");
+}
+
 function responseContent(
 	record: Extract<TranscriptRecord, { kind: "assistant" }>,
 ) {
@@ -44,9 +80,11 @@ function responseContent(
 	// but count link labels and code as part of what the reader was handed.
 	let substantial = false;
 	if (body.length >= SUMMARY_CHARACTERS) {
-		const readable = body.replace(
-			/<!--[\s\S]*?-->|<\/?[a-z][^<>]*>|\]\([^\n]*?\)|^\s*\[[^\n\]]+\]:[^\n]*/gimu,
-			"",
+		const readable = withoutLinkTargets(
+			body.replace(
+				/<!--[\s\S]*?-->|<\/?[a-z][^<>]*>|^\s*\[[^\n\]]+\]:[^\n]*/gimu,
+				"",
+			),
 		);
 		let count = 0;
 		for (const _ of readable.matchAll(/[\p{L}\p{N}]/gu)) {
@@ -62,6 +100,9 @@ function responseContent(
 
 const isAnsweredAsk = (record: TranscriptRecord) =>
 	record.kind === "ask_response" && record.status === "answered";
+
+const isUnconfirmedUser = (record: TranscriptRecord) =>
+	record.kind === "user" && record.local === true;
 
 function structuralCloseIds(records: readonly TranscriptRecord[]): Set<string> {
 	const ids = new Set<string>();
@@ -81,59 +122,98 @@ function structuralCloseIds(records: readonly TranscriptRecord[]): Set<string> {
 	return ids;
 }
 
-/**
- * Presentation only, over the chronological, filtered history BEFORE paging.
- * The caller supplies the painted record kinds: user and text-bearing assistant
- * rows pin outside collapsed spans. Tools/receipts can inform provenance but
- * cannot themselves spend a visible clock, however the folds are opened.
- *
- * A direct request remains pending through background receipts and lead-ins;
- * only a genuine final at a structural close or a terminal boundary clears
- * it. In particular, text-only narration before a step does not use up the
- * request. A new ambient cycle does not move the preceding cycle's close;
- * later replies earn their own clocks by substance or time separation, not
- * by inheriting the turn's answer mark. Body size is read once per immutable
- * settled record, never from a streaming frame.
- */
-function selectResponseStamps(
+function selectHandoverIds(
 	records: readonly TranscriptRecord[],
-	provenance: readonly TranscriptRecord[] = records,
-): ReadonlySet<string> {
-	// A hidden peer receipt may still separate cycles; it cannot itself be
-	// a painted time anchor. Use the source for evidence, the view for clocks.
-	const closeIds = structuralCloseIds(provenance);
-	const stamps = new Set<string>();
-	let anchor: number | undefined;
-	let pendingRequest = false;
-	for (const record of records) {
-		const trigger = triggerOf(record);
-		if (trigger === "user" && record.kind === "user") {
-			if (!record.local && !record.provisional) pendingRequest = true;
-			const ts = responseStampTime(record.ts);
-			if (ts !== undefined) anchor = Math.max(anchor ?? ts, ts);
-		} else if (isAnsweredAsk(record)) {
-			// The durable receipt distinguishes an answer from timeout, dismissal
-			// and late answers (which may not have reached the agent).
-			pendingRequest = true;
+	provenance: readonly TranscriptRecord[],
+): Set<string> {
+	// `local` means the owner hasn't accepted the send. An accepted user can
+	// still be `provisional` while it waits for the owner's journal position.
+	// An unconfirmed echo is neither a request nor a structural boundary.
+	const source = provenance.some(isUnconfirmedUser)
+		? provenance.filter((record) => !isUnconfirmedUser(record))
+		: provenance;
+	const closeIds = structuralCloseIds(source);
+	const visible = records === provenance ? null : new Set(records);
+	const ids = new Set<string>();
+	let pending = false;
+	let sawClose = false;
+	let datedClose: string | undefined;
+	const seal = (opensRequest = false) => {
+		if (datedClose !== undefined) ids.add(datedClose);
+		pending = opensRequest;
+		sawClose = false;
+		datedClose = undefined;
+	};
+
+	for (const record of source) {
+		if (record.kind === "user" || isAnsweredAsk(record)) {
+			// An answered Ask (not a timeout, dismissal or late answer) can
+			// start a new direct exchange without another user-message row.
+			seal(visible?.has(record) ?? true);
 		} else if (
 			isTerminalMarker(record) ||
 			isQuietTurnClose(record) ||
 			(record.kind === "collapsed_segment" && record.closesQuietly)
 		) {
-			pendingRequest = false;
+			seal();
+		} else if (
+			sawClose &&
+			(record.kind === "ask_response" ||
+				(record.kind === "collapsed_segment"
+					? collapsedTriggerOf(record)
+					: triggerOf(record)) !== null)
+		) {
+			// Work arriving before any close can still finish the request.
+			// Once it has a close, a new trigger seals it (even a filtered or
+			// condensed peer receipt); ambient updates can't take its clock.
+			seal();
+		} else if (
+			pending &&
+			record.kind === "assistant" &&
+			closeIds.has(record.id) &&
+			(visible?.has(record) ?? true) &&
+			isFinalResponse(record) &&
+			responseContent(record).hasBody
+		) {
+			sawClose = true;
+			// A settled no-tool reply can supersede an earlier plan. A close
+			// with no usable time still ends the span at the next trigger, but
+			// cannot displace a dated reply. Partials are never closes.
+			if (responseStampTime(record.ts) !== undefined) datedClose = record.id;
+		}
+	}
+	seal();
+	return ids;
+}
+
+/**
+ * Presentation only, over the filtered history BEFORE paging. Hidden rows are
+ * evidence of boundaries or work, not painted anchors. Elect handovers first
+ * so that the final clock pass measures gaps from their actual positions,
+ * rather than from a superseded reply. Size is cached only for settled rows.
+ */
+function selectResponseStamps(
+	records: readonly TranscriptRecord[],
+	provenance: readonly TranscriptRecord[],
+): ReadonlySet<string> {
+	const handovers = selectHandoverIds(records, provenance);
+	const stamps = new Set<string>();
+	let anchor: number | undefined;
+	for (const record of records) {
+		if (record.kind === "user") {
+			const ts = responseStampTime(record.ts);
+			if (ts !== undefined) anchor = Math.max(anchor ?? ts, ts);
 		} else if (record.kind === "assistant" && isFinalResponse(record)) {
-			const { hasBody, substantial } = responseContent(record);
-			if (!hasBody) continue;
-			const isHandover = pendingRequest && closeIds.has(record.id);
-			if (isHandover) pendingRequest = false;
 			const ts = responseStampTime(record.ts);
 			if (ts === undefined) continue;
+			const { hasBody, substantial } = responseContent(record);
 			if (
-				isHandover ||
-				substantial ||
-				anchor === undefined ||
-				ts - anchor >= STAMP_GAP_MS ||
-				(ts > anchor && changesDay(anchor, ts))
+				hasBody &&
+				(handovers.has(record.id) ||
+					substantial ||
+					anchor === undefined ||
+					ts - anchor >= STAMP_GAP_MS ||
+					(ts > anchor && changesDay(anchor, ts)))
 			) {
 				stamps.add(record.id);
 				anchor = Math.max(anchor ?? ts, ts);
