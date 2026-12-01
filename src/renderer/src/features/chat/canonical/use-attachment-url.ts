@@ -39,7 +39,17 @@
  *   `BrokenAttachment`, the design-approved analogue of the TUI's own
  *   `▨ image unavailable` receipt. A transient refusal - no credential yet, a
  *   daemon mid-restart, a relay error - is NOT that outcome and never paints
- *   the receipt (`isDefinitiveRefusal`).
+ *   the receipt (`isDefinitiveRefusal`). A 404 is also REMEMBERED (`misses`),
+ *   so a digest the store has said it does not hold paints its receipt on the
+ *   first render of every later mount instead of reserving a 240px box and
+ *   collapsing it when the same answer comes back.
+ * - **No scope, no request.** While the caller has no scope (the transcript's
+ *   `frontend` is null until the stream's first snapshot and through every
+ *   reconnect gap, including a daemon that is down) the hook makes NO attempt:
+ *   no fetch, no backoff, no terminal state - the row holds the reserved box
+ *   and the effect re-arms the moment a scope arrives. It does not "retry"
+ *   in that window; there is nothing to retry against (agent review round 1,
+ *   R1-2: 39 effect runs with a null scope, 0 relay calls).
  */
 
 import { desktopMedia } from "@shared/api/local-operator/desktop-api";
@@ -134,6 +144,56 @@ const OWNER_SLOW_STATUS = 504;
 const isDefinitiveRefusal = (status: number | null): boolean =>
 	status === 404 || status === 409;
 
+/**
+ * Digests the store has answered 404 for, per scope, so the receipt is the
+ * FIRST paint of a known-missing digest and not the third (design review round
+ * 1, D1-3: on every re-open the never-written digest painted a 117x78 tile,
+ * then a 384x240 box, then the receipt at +863 ms, moving everything below it
+ * up by ~200 px).
+ *
+ * ONLY A 404 IS KEPT, and the 409 that `isDefinitiveRefusal` also admits is
+ * deliberately not: a 404 is the store saying "no such digest" for a
+ * content-addressed, immutable key, while a 409 is a peer owner refusing
+ * THIS time (`attachment_on_peer`, an offline replica) - the same ruling
+ * `use-waveform.ts` reached when a kept 409 left a sound flat for the app's
+ * lifetime (QA round 1, Q1-4). A 409 still paints the receipt for the mount
+ * that received it; a remount asks again.
+ *
+ * Keyed by scope AND digest because the route is scoped to the transcript
+ * that references the bytes, so one conversation's 404 is not a fact about
+ * another's. Bounded: insertion-ordered, oldest forgotten past `MISS_CAP`. The
+ * cap is memory hygiene rather than a tuned threshold - missing digests are
+ * rare (one per seeded session in the review rigs, none in ordinary use), each
+ * key is ~60 bytes, and the cap is three orders of magnitude above the
+ * observed count. A later success for the digest (any scope) clears it, so a
+ * store that gains the bytes is believed on the next fetch.
+ */
+const MISS_CAP = 1024;
+const misses = new Map<string, true>();
+const missKey = (scope: AttachmentScope, digest: string) =>
+	`${scope.sessionId}/${scope.childId ?? ""}/${digest}`;
+
+/** Pure read, safe in a render: whether this scope's store has refused the digest. */
+const knownMissing = (scope: AttachmentScope | null, digest: string) =>
+	scope !== null && misses.has(missKey(scope, digest));
+
+function rememberMiss(scope: AttachmentScope, digest: string): void {
+	const key = missKey(scope, digest);
+	misses.delete(key);
+	misses.set(key, true);
+	if (misses.size > MISS_CAP) {
+		const oldest = misses.keys().next().value;
+		if (oldest !== undefined) misses.delete(oldest);
+	}
+}
+
+/** The bytes landed somewhere: no scope's 404 for this digest holds any more. */
+function forgetMisses(digest: string): void {
+	for (const key of misses.keys()) {
+		if (key.endsWith(`/${digest}`)) misses.delete(key);
+	}
+}
+
 /*
  * `peek`, `retain` and `release` come from `shared/lib/blob-url-cache`, keyed by
  * the attachment DIGEST: a digest is content-addressed and immutable, so two
@@ -187,9 +247,14 @@ function fetchAttachment(
 				null,
 			);
 			// A refusal is returned, never published: only bytes enter the shared
-			// cache, so no failure (a 504 above all) outlives this attempt.
-			if (result.kind !== "bytes")
-				return { url: null, status: result.status ?? null };
+			// cache, so no failure (a 504 above all) outlives this attempt. The one
+			// refusal that IS kept is the store's 404, in `misses` (see there).
+			if (result.kind !== "bytes") {
+				const status = result.status ?? null;
+				if (status === 404) rememberMiss(scope, digest);
+				return { url: null, status };
+			}
+			forgetMisses(digest);
 			const url = createBlobUrl(result.data as BlobPart, result.mimeType);
 			/*
 			 * PARKED, not merely published (blob-url-cache rule 4): a digest is
@@ -374,7 +439,13 @@ export function useAttachmentSource(
 	 * cold mount and a 404 are the same value there - the conflation this exists to
 	 * end.
 	 */
-	const [failed, setFailed] = useState<null | "missing" | "retryable">(null);
+	// Seeded from `misses` the same way `resolved` is seeded from `peek`: a pure
+	// read, so StrictMode's double invocation changes nothing, and a digest this
+	// scope's store has already refused paints its receipt on the FIRST render
+	// rather than reserving a box it will collapse (D1-3).
+	const [failed, setFailed] = useState<null | "missing" | "retryable">(() =>
+		ref.attachment && knownMissing(scope, ref.attachment) ? "missing" : null,
+	);
 	/*
 	 * Bumped by `retry` to re-arm the effect for a fresh backoff cycle. A
 	 * counter rather than a boolean because two clicks are two cycles.
@@ -419,6 +490,16 @@ export function useAttachmentSource(
 		// entry was revoked between the render-phase peek and this effect, and
 		// there it drops a URL that is already dead rather than painting it.
 		setResolved(null);
+		const scopeNow = { sessionId: scopeSessionId, childId: scopeChildId };
+		// A digest this scope's store has already said it does not hold: the
+		// receipt, with no request. This is the effect-side twin of the `failed`
+		// seed, for the mount whose scope arrived AFTER its first render (the
+		// transcript's scope is null until the stream's first snapshot).
+		if (knownMissing(scopeNow, digest)) {
+			setFailed("missing");
+			setWaitingFor(null);
+			return;
+		}
 		// THIS attempt is not the last attempt's failure: clearing the flag is what
 		// lets the box be reserved again rather than the receipt re-painted over a
 		// picture that is on its way (a retry after a dropped relay frame).
@@ -434,7 +515,6 @@ export function useAttachmentSource(
 		// throwing and leaves the row mounted on `BrokenAttachment`.
 		let joined = false;
 		let wait: ReturnType<typeof setTimeout> | undefined;
-		const scopeNow = { sessionId: scopeSessionId, childId: scopeChildId };
 		/*
 		 * One cycle: up to `ATTACHMENT_RETRY_DELAYS_MS.length + 1` attempts while
 		 * the relay answers 504, then `retryable`. The row stays `resolving`
@@ -475,7 +555,21 @@ export function useAttachmentSource(
 				// requests: a row unmounted mid-flight never retained and must not
 				// release.
 				setWaitingFor(null);
-				setResolved(retain(digest));
+				const held = retain(digest);
+				if (held === null) {
+					// The bytes landed and were published, but the entry is gone
+					// again: a budget sweep evicted it in the microtasks between the
+					// publish and this `.then` (agent review round 1, R1-3b - it takes
+					// more than the whole budget of other zero-holder publishes
+					// landing in the same burst, which held entries cannot be part
+					// of, so each pass converges). Painting `null` here would be a
+					// row stuck on its reserved box with no further attempt and no
+					// Retry; the honest answer is to ask again, on the same attempt
+					// index so the backoff schedule is not spent on a local race.
+					attempt(index);
+					return;
+				}
+				setResolved(held);
 			});
 		};
 		attempt(0);
@@ -510,6 +604,9 @@ export function useAttachmentSource(
 	 * honest paint for "unknown" is the reserved box. A caller that KNOWS a
 	 * digest cannot be served (no capability) has no scope to hand over, and the
 	 * box is still the right answer there: the reader is told nothing false.
+	 * In that window the effect above returns before any request, so the box is
+	 * a WAIT and not a retry loop: nothing is asked, nothing backs off, and the
+	 * first attempt is made in the effect run that sees a scope (R1-2).
 	 */
 	if (!ref.attachment || failed === "missing") return { state: "missing" };
 	if (failed === "retryable")

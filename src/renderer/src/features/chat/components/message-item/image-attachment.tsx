@@ -25,6 +25,7 @@ import {
 	AttachmentPlaceholderFill,
 	BrokenAttachment,
 	type ReservedBox,
+	reservedFrameStyle,
 } from "./attachment-frame";
 
 /**
@@ -451,7 +452,10 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 				 * `relative` carries the placeholder fill; the reserved box holds
 				 * the frame at the picture's extent until the decode (see
 				 * `reserve`). Both go with `isLoaded`, in the same render the
-				 * picture becomes visible, so there is exactly one reflow.
+				 * picture becomes visible, so there is exactly one reflow - and
+				 * `reservedFrameStyle` adds the frame's own edges to the picture's
+				 * box, so the reflow is the width settling and never the height
+				 * (the frame is `border-box`; a 240px picture is a 242px frame).
 				 */
 				className={cn(
 					!isLoaded && "relative",
@@ -459,7 +463,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 				)}
 				style={
 					!isLoaded && reserve && size === "full"
-						? { width: reserve.width, height: reserve.height }
+						? reservedFrameStyle(reserve)
 						: undefined
 				}
 			>

@@ -67,6 +67,13 @@ const {
 } = cache;
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/**
+ * One microtask boundary: the budget sweep is deferred by exactly this much
+ * (`park`, R1-3), the same way rule 3's revoke is, so a test that asks "was it
+ * evicted?" asks after it and a test that asks "could a retain still save it?"
+ * asks before.
+ */
+const microtask = () => Promise.resolve();
 let seq = 0;
 const key = (name) => `${name}:${seq}`;
 /** Publish `bytes` bytes under `name`, parked, and return its URL. */
@@ -123,15 +130,20 @@ test("a parked entry survives its last release and a retain resurrects it with n
 
 test("eviction is oldest-parked first, and only parked entries go", async () => {
 	setParkedByteBudgetForTests(30);
+	// Earlier tests' leftovers are parked under the default budget; the sweep
+	// that brings the set under the new one runs a microtask after the first
+	// park that exceeds it, so the books are read after that boundary.
 	const a = park("a", 10);
 	const b = park("b", 10);
 	const c = park("c", 10);
+	await microtask();
 	assert.equal(parkedByteCount(), 30, "three fit exactly");
 	// `a` is touched: a retain and release re-parks it as the NEWEST.
 	retain(key("a"));
 	release(key("a"));
 	// `d` pushes the set over budget: the oldest parked entry now is `b`.
 	const d = park("d", 10);
+	await microtask();
 	assert.equal(parkedByteCount(), 30, "the set is back under budget");
 	assert.deepEqual(
 		[a, b, c, d].map((url) => blobs.live.has(url)),
@@ -148,6 +160,7 @@ test("eviction is oldest-parked first, and only parked entries go", async () => 
 	retain(key("c"));
 	park("e", 10);
 	park("f", 10);
+	await microtask();
 	assert.ok(blobs.live.has(c), "c is held: untouchable by eviction");
 	assert.equal(parkedByteCount(), 30);
 	release(key("c"));
@@ -211,6 +224,82 @@ test("the fold swap still hands a parked entry over inside one task with nothing
 		"nothing revoked across the swap",
 	);
 	assert.equal(blobs.created, blobs.created, "and nothing created");
+});
+
+test("the budget sweep waits one microtask, so a retain in the same task wins over eviction (R1-3a)", async () => {
+	/*
+	 * The conversation switch: React runs every departing row's cleanup
+	 * (release -> park, pushing the set over budget) BEFORE any incoming row's
+	 * effect (retain). An inline sweep evicted the entry the incoming row had
+	 * just `peek`ed in its render, and the row refetched bytes that were on
+	 * screen a frame earlier. Deferred by a microtask, the retain unparks first
+	 * and the sweep falls on an entry nobody is about to take.
+	 */
+	setParkedByteBudgetForTests(20);
+	const old = park("old", 10);
+	const mid = park("mid", 10);
+	await microtask();
+	assert.equal(parkedByteCount(), 20, "two fit exactly");
+	// Two more parks in one task (the departing conversation's cleanups) put
+	// the set at double the budget: inline, `old` AND `mid` would be gone now.
+	const fresh = park("fresh", 10);
+	const extra = park("extra", 10);
+	assert.equal(parkedByteCount(), 40, "over budget inside the task");
+	assert.ok(
+		blobs.live.has(old),
+		"not yet evicted: the sweep is a microtask out",
+	);
+	// The incoming row's retain lands in the same task and saves `old`.
+	assert.equal(retain(key("old")), old, "a retain in the window is a hit");
+	assert.equal(
+		parkedByteCount(),
+		30,
+		"unparked: off the books before the sweep",
+	);
+	await microtask();
+	assert.ok(blobs.live.has(old), "the retained entry survived the sweep");
+	assert.equal(
+		blobs.live.has(mid),
+		false,
+		"the sweep took the oldest entry still parked instead",
+	);
+	assert.ok(blobs.live.has(fresh) && blobs.live.has(extra));
+	assert.equal(parkedByteCount(), 20, "books: `fresh` and `extra` are parked");
+	assert.equal(
+		blobs.revokes.get(mid),
+		1,
+		"the evicted URL is revoked exactly once",
+	);
+	assert.equal(
+		blobs.revokes.get(old),
+		undefined,
+		"the saved one was never revoked",
+	);
+	// Its holder leaves later: `old` re-parks as the newest and the sweep makes
+	// room by taking `fresh`, now the oldest parked.
+	release(key("old"));
+	assert.equal(parkedByteCount(), 30);
+	await microtask();
+	assert.equal(parkedByteCount(), 20);
+	assert.deepEqual(
+		[old, mid, fresh, extra].map((url) => blobs.live.has(url)),
+		[true, false, false, true],
+	);
+});
+
+test("one sweep per task, however many parks pushed it over", async () => {
+	setParkedByteBudgetForTests(10);
+	const urls = ["p", "q", "r", "s"].map((name) => park(name, 10));
+	assert.equal(parkedDelta(), 40, "four parks, one task, nothing swept yet");
+	await microtask();
+	assert.equal(parkedByteCount(), 10, "one sweep brought the set under budget");
+	assert.deepEqual(
+		urls.map((url) => blobs.live.has(url)),
+		[false, false, false, true],
+		"oldest first, the newest kept",
+	);
+	for (const url of urls.slice(0, 3))
+		assert.equal(blobs.revokes.get(url), 1, "each evicted URL revoked once");
 });
 
 test("a republish of a parked key keeps the incumbent and revokes the newcomer", () => {

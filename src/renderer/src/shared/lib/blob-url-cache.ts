@@ -89,9 +89,10 @@ let parkedBytes = 0;
  * never parked: it follows rule 3, because parking it would evict every
  * screenshot to keep one video.
  *
- * The invariant this guards: `parkedBytes <= PARKED_BYTE_BUDGET` after every
- * park, and a parked URL is revoked exactly once, at eviction - never while a
- * holder has it.
+ * The invariant this guards: `parkedBytes <= PARKED_BYTE_BUDGET` at every
+ * microtask boundary after a park (the sweep is deferred by one, see `park`),
+ * and a parked URL is revoked exactly once, at eviction - never while a holder
+ * has it.
  */
 export const PARKED_BYTE_BUDGET = 64 * 1024 * 1024;
 let parkedByteBudget = PARKED_BYTE_BUDGET;
@@ -112,16 +113,44 @@ export function parkedByteCount(): number {
 }
 
 /**
- * Put a zero-holder `park` entry into the parked set, evicting the oldest
- * entries until the set fits the budget. The entry itself is the newest, so it
- * is evicted last - and only if it is alone and still over budget, which the
- * size check in `publish` already rules out.
+ * Put a zero-holder `park` entry into the parked set and queue the sweep that
+ * brings the set back under budget. The entry itself is the newest, so it is
+ * evicted last - and only if it is alone and still over budget, which the size
+ * check in `publish` already rules out.
+ *
+ * WHY THE SWEEP IS A MICROTASK, NOT INLINE (agent review round 1, R1-3). The
+ * parks that push the set over budget happen in a React commit's passive
+ * cleanups: switching conversations unmounts every row of the departing one,
+ * and React runs ALL cleanups before any of the incoming rows' effects. An
+ * incoming row that `peek`ed a parked URL in its render would then find the
+ * entry evicted by the departing rows' releases before its own `retain` ran -
+ * one avoidable refetch of bytes that were on screen a frame earlier. The
+ * same window bit the resolver on the other side: a fetch's `publish` and the
+ * `retain` in its `.then` are two microtasks apart, and a sweep between them
+ * could take the entry it had just published. Deferring the sweep by one
+ * microtask is the deferral rule 3 already uses for its revoke, and for the
+ * same reason: a `retain` inside the same task unparks first, so the handover
+ * wins and the eviction falls on an entry nobody is about to take.
+ *
+ * The budget invariant moves by that one microtask and no further:
+ * `parkedBytes <= parkedByteBudget` holds at every microtask boundary, and
+ * the excess in between is at most what one task's releases parked - bytes
+ * that were already live in the renderer as held URLs a moment before.
  */
+let sweepQueued = false;
 function park(key: string, entry: Entry): void {
 	// Re-insert so the order is by most recent park, not first park.
 	if (parked.delete(key)) parkedBytes -= entry.size;
 	parked.set(key, entry);
 	parkedBytes += entry.size;
+	if (parkedBytes <= parkedByteBudget || sweepQueued) return;
+	sweepQueued = true;
+	queueMicrotask(sweepParked);
+}
+
+/** Evict oldest-parked first until the set fits the budget. */
+function sweepParked(): void {
+	sweepQueued = false;
 	for (const [oldKey, old] of parked) {
 		if (parkedBytes <= parkedByteBudget) break;
 		parked.delete(oldKey);
@@ -277,9 +306,9 @@ export function release(key: string): void {
 	entry.refs -= 1;
 	if (entry.refs > 0) return;
 	if (entry.retention === "park") {
-		// Rule 4: the last holder leaving parks rather than revokes. No
-		// microtask is needed - a `retain` in the same task simply unparks - and
-		// the budget check inside `park` is where an older entry may be revoked.
+		// Rule 4: the last holder leaving parks rather than revokes. A `retain`
+		// in the same task simply unparks, and the budget sweep `park` queues
+		// (one microtask out, see there) is where an OLDER entry may be revoked.
 		park(key, entry);
 		return;
 	}

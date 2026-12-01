@@ -538,11 +538,15 @@ test("a departed row does not starve one still waiting on the same digest (R1/r2
 	// `inflight` is keyed by DIGEST, not by fetch attempt, so a mount whose own
 	// fetch already finished and deleted its record must not decrement the NEXT
 	// record for that digest — one it never joined. The trigger is ordinary: a
-	// 404 resolves `null` without throwing (`desktop-media.ts` returns
-	// `{kind:"error", status: 404}`), leaving the row mounted on
-	// `BrokenAttachment` while a later row retries the same digest.
+	// definitive refusal resolves `null` without throwing (`desktop-media.ts`
+	// returns `{kind:"error", status}`), leaving the row mounted on
+	// `BrokenAttachment` while a later row retries the same digest. It is a 409
+	// rather than a 404 because a 404 is now REMEMBERED (D1-3: the second row
+	// would paint the receipt and ask nothing, which "a 404 is remembered" pins
+	// below); a 409 is the definitive refusal that is not kept, so the second
+	// row asks again - the shape this test needs.
 	const stale = mountImage(durable(digest));
-	requests.pop().resolve({ kind: "error", status: 404, message: "gone" });
+	requests.pop().resolve({ kind: "error", status: 409, message: "gone" });
 	await tick();
 	assert.equal(
 		stale.value.state,
@@ -962,6 +966,206 @@ test("a 404 stays `missing` too", async () => {
 	await flush();
 	assert.equal(row.value.state, "missing");
 	row.unmount();
+});
+
+/*
+ * D1-3 (design review round 1 of the image-load change): a digest the store has
+ * answered 404 for reserved a 240px box on every re-open and collapsed it to the
+ * receipt ~860 ms later, moving everything below it. The miss is remembered per
+ * scope and digest, so the receipt is the FIRST paint of every later mount.
+ */
+test("a 404 is remembered: a remount paints `missing` on its first render and asks nothing (D1-3)", async () => {
+	reset();
+	const digest = digestFor(43);
+	const first = mountImage(durable(digest));
+	assert.equal(first.value.state, "resolving", "nothing is known yet");
+	refuse(404);
+	await flush();
+	assert.equal(first.value.state, "missing");
+	first.unmount();
+	const again = mountImage(durable(digest), { strict: true });
+	assert.equal(
+		again.value.state,
+		"missing",
+		"the receipt on the first render - no reserved box to collapse",
+	);
+	await flush();
+	assert.equal(requests.length, 0, "and the store is not asked again");
+	again.unmount();
+});
+
+test("a remembered 404 is scoped: another conversation still asks (D1-3)", async () => {
+	reset();
+	const digest = digestFor(44);
+	const first = mountImage(durable(digest));
+	refuse(404);
+	await flush();
+	first.unmount();
+	const elsewhere = mountImage(durable(digest), undefined, {
+		sessionId: "0f1e2d3c4b5a",
+		childId: null,
+	});
+	assert.equal(
+		elsewhere.value.state,
+		"resolving",
+		"one conversation's 404 is not a fact about another's store",
+	);
+	assert.equal(requests.length, 1, "so it is asked");
+	refuse(404);
+	await flush();
+	elsewhere.unmount();
+});
+
+test("a remembered 404 reaches a mount whose scope arrives after its first render (D1-3)", async () => {
+	reset();
+	const digest = digestFor(45);
+	const first = mountImage(durable(digest));
+	refuse(404);
+	await flush();
+	first.unmount();
+	// The transcript's first render has no scope (null until the stream's first
+	// snapshot); the seed cannot know the miss, so the effect that sees the
+	// scope must answer it instead - still with no request.
+	const row = mountImage(durable(digest), undefined, null);
+	assert.equal(row.value.state, "resolving", "unknown without a scope");
+	row.props = {
+		...row.props,
+		scope: { sessionId: "8ca681d7aa73", childId: null },
+	};
+	row.render();
+	await flush();
+	assert.equal(
+		row.value.state,
+		"missing",
+		"the scope landing paints the receipt",
+	);
+	assert.equal(requests.length, 0, "with no request");
+	row.unmount();
+});
+
+test("a remembered 404 is forgotten when the digest's bytes land (D1-3)", async () => {
+	reset();
+	const digest = digestFor(46);
+	const first = mountImage(durable(digest));
+	refuse(404);
+	await flush();
+	first.unmount();
+	// The bytes arrive through another conversation (the same content-addressed
+	// digest, referenced from a second transcript).
+	const other = mountImage(durable(digest), undefined, {
+		sessionId: "0f1e2d3c4b5a",
+		childId: null,
+	});
+	settleLast();
+	await flush();
+	assert.ok(other.value.url?.startsWith("blob:"));
+	// Back in the first conversation the digest is a parked hit, not a receipt:
+	// the miss was cleared, and the cache already has the bytes.
+	const again = mountImage(durable(digest));
+	assert.equal(
+		again.value.state,
+		"ready",
+		"a success anywhere clears the miss",
+	);
+	assert.equal(requests.length, 0);
+	other.unmount();
+	again.unmount();
+});
+
+test("a 409 is `missing` for the mount that received it but is NOT remembered (Q1-4's ruling)", async () => {
+	/*
+	 * `isDefinitiveRefusal` admits 409 so the receipt is painted, but a 409 is a
+	 * peer owner refusing THIS time (`attachment_on_peer`, an offline replica),
+	 * not the store saying the digest does not exist. Keeping it would leave a
+	 * picture that came back on its receipt for the app's lifetime, which is the
+	 * defect `use-waveform.ts` fixed for the same status (QA round 1, Q1-4).
+	 */
+	reset();
+	const digest = digestFor(47);
+	const first = mountImage(durable(digest));
+	refuse(409);
+	await flush();
+	assert.equal(first.value.state, "missing", "the receipt for this mount");
+	first.unmount();
+	const again = mountImage(durable(digest));
+	assert.equal(again.value.state, "resolving", "not remembered");
+	assert.equal(requests.length, 1, "the remount asks again");
+	settleLast();
+	await flush();
+	assert.equal(
+		again.value.state,
+		"ready",
+		"and the bytes that came back paint",
+	);
+	again.unmount();
+});
+
+test("bytes evicted between publish and the row's retain are fetched again, never a stranded box (R1-3b)", async () => {
+	/*
+	 * `fetchAttachment` publishes the URL parked, then the row's `.then` retains
+	 * it two microtasks later. A budget sweep in that window - more than the
+	 * whole budget of other zero-holder publishes landing in the same burst -
+	 * evicts it, `retain` answers `null`, and the row used to paint that `null`:
+	 * a reserved box forever, with no further attempt and no Retry. The honest
+	 * answer is another attempt, on the same backoff index.
+	 */
+	reset();
+	// Every fixture blob is ONE byte; a two-byte budget parks two, so a burst of
+	// three zero-holder publishes landing together evicts the oldest of them.
+	setParkedByteBudgetForTests(2);
+	try {
+		const digest = digestFor(48);
+		const row = mountImage(durable(digest));
+		assert.equal(requests.length, 1);
+		// Two OTHER digests whose rows already left: their bytes land in the same
+		// burst and are published parked with nobody to retain them.
+		const goneA = mountImage(durable(digestFor(49)));
+		const goneB = mountImage(durable(digestFor(50)));
+		goneA.unmount();
+		goneB.unmount();
+		// Settle the row's fetch FIRST (oldest parked), then the two strangers,
+		// all before any microtask runs: the sweep then takes the row's entry
+		// before its `.then` can retain it.
+		const [ours, a, b] = requests.splice(0, 3);
+		ours.resolve({
+			kind: "bytes",
+			data: new Uint8Array([1]),
+			mimeType: "image/png",
+		});
+		a.resolve({
+			kind: "bytes",
+			data: new Uint8Array([1]),
+			mimeType: "image/png",
+		});
+		b.resolve({
+			kind: "bytes",
+			data: new Uint8Array([1]),
+			mimeType: "image/png",
+		});
+		await flush();
+		assert.equal(blobs.created, 3, "three publishes landed");
+		assert.equal(
+			requests.length,
+			1,
+			"the row's entry was swept before its retain: it asks again rather than painting null",
+		);
+		assert.equal(
+			row.value.state,
+			"resolving",
+			"still the reserved box, never a receipt",
+		);
+		settleLast();
+		await flush();
+		assert.equal(
+			row.value.state,
+			"ready",
+			"the second landing is retained and painted",
+		);
+		assert.ok(blobs.live.has(row.value.url), "and its URL is live");
+		row.unmount();
+	} finally {
+		setParkedByteBudgetForTests(PARKED_BYTE_BUDGET);
+	}
 });
 
 test("success after one 504 paints the picture", async (t) => {
