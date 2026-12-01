@@ -324,7 +324,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       # Several desktop-inventory tests invoke `installedElectronBinary()`
       # (e.g. `browser-chrome-s4b-probe-rig`, `renderer-driver-api`,
@@ -416,7 +418,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       # Desktop-inventory proof/probe tests require `node_modules/electron/dist`
       # (`installedElectronBinary()`), so restore the versioned download archive
@@ -670,7 +674,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -725,7 +731,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime

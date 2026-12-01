@@ -1,0 +1,40 @@
+name: Shared pnpm store cache
+description: Restore the default-branch pnpm store cache read-only on PRs/tags and save only on refs/heads/main.
+runs:
+  using: composite
+  steps:
+    # `pnpm/action-setup@v4` must run before this action so `pnpm` is on PATH.
+    # Strip CR/whitespace and write with `printf` so Windows backslash paths
+    # (`C:\Users\...`) are preserved verbatim in GITHUB_OUTPUT.
+    - name: Locate pnpm store
+      id: pnpm_store
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$(pnpm store path --silent | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        if [ -z "$dir" ]; then
+          echo "::error::pnpm store path --silent returned empty output"
+          exit 1
+        fi
+        printf 'dir=%s\n' "$dir" >> "$GITHUB_OUTPUT"
+
+    # Save only on `refs/heads/main` so every PR, feature branch, and release
+    # tag shares the same OS/arch `pnpm-store-v1-*` store without writing
+    # duplicate `node-cache-*-pnpm-*` or private 215 MB PR/tag copies.
+    - name: Restore and save shared pnpm store cache (main)
+      if: github.ref == 'refs/heads/main'
+      uses: actions/cache@v4
+      with:
+        path: ${{ steps.pnpm_store.outputs.dir }}
+        key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore shared pnpm store cache (read-only)
+      if: github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.pnpm_store.outputs.dir }}
+        key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-

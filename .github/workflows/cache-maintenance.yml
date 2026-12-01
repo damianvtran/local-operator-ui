@@ -59,7 +59,8 @@ jobs:
             --tag-max-age-hours 12 \
             --branch-max-age-hours 48 \
             --keep-main-per-family 2 \
-            --max-total-mb 6000
+            --max-total-mb 6000 \
+            --purge-prefix node-cache-
 
   # Fast Linux probe directly against the GitHub Actions Cache API (avoiding
   # `actions/cache/restore` cross-OS path-version hash mismatches) so macOS
@@ -113,18 +114,8 @@ jobs:
         with:
           node-version: "22.13.1"
 
-      - name: Locate pnpm store
-        id: pnpm_store
-        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
       - name: Cache shared pnpm store (macOS)
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm_store.outputs.dir }}
-          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
-            node-cache-${{ runner.os }}-
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Cache dual-arch Electron runtime (macOS)
         uses: ./.github/actions/electron-runtime
@@ -176,21 +167,8 @@ jobs:
         with:
           node-version: "22.13.1"
 
-      - name: Locate pnpm store
-        id: pnpm_store
-        run: |
-          $dir = (pnpm store path --silent).Trim()
-          "dir=$dir" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
       - name: Cache shared pnpm store (Windows)
-        id: pnpm_cache
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm_store.outputs.dir }}
-          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
-            node-cache-${{ runner.os }}-
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Cache Electron runtime (Windows)
         uses: ./.github/actions/electron-runtime
@@ -234,18 +212,8 @@ jobs:
         with:
           node-version: "22.13.1"
 
-      - name: Locate pnpm store
-        id: pnpm_store
-        run: echo "dir=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
-
       - name: Cache shared pnpm store (Linux)
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.pnpm_store.outputs.dir }}
-          key: pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            pnpm-store-v1-${{ runner.os }}-${{ runner.arch }}-
-            node-cache-${{ runner.os }}-
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Cache Electron runtime (Linux)
         uses: ./.github/actions/electron-runtime
