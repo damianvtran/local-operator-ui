@@ -2737,6 +2737,10 @@ const {
 	detailOverflowLabel,
 	detailText,
 	hasDetail,
+	hubFields,
+	hubIdentity,
+	hubSenderName,
+	jobResultSenderLabel,
 	linesBelowFold,
 	peerFields,
 	peerHasDetail,
@@ -3366,6 +3370,130 @@ test("a peer delivery is projected from its human fields, with the envelope as a
 	assert.equal(bare.body, "");
 	assert.equal(bare.sender.pid, "");
 	assert.equal(peerSummary(bare.sender, bare.body), "another session");
+});
+
+test("hubSenderName returns clean sender name without Reply requested / Steered tags", () => {
+	const labels = { operator: "You", parent: "Parent agent" };
+	// Subagent with expectsReply: strips trailing " · Reply requested" while hubIdentity keeps it.
+	const subagent = hubFields({
+		direction: "to_parent",
+		label: "design-reviewer",
+		job_id: "job-77",
+		expects_reply: true,
+		body: "Please inspect the header alignment.",
+		sender: { conversation_name: "fallback-conv", session_id: "sess-123" },
+	});
+	assert.equal(hubSenderName(subagent, labels), "design-reviewer");
+	assert.equal(
+		hubIdentity(subagent, labels),
+		"design-reviewer · Reply requested",
+	);
+
+	// Prefers sender.conversationName ahead of opaque jobId when label is absent.
+	const convNamed = hubFields({
+		direction: "to_parent",
+		job_id: "job-77",
+		steer: true,
+		body: "Status update.",
+		sender: { conversation_name: "platform-scout", session_id: "sess-123" },
+	});
+	assert.equal(hubSenderName(convNamed, labels), "platform-scout");
+
+	// Falls back through jobId -> sessionId -> localized direction word.
+	assert.equal(
+		hubSenderName(
+			hubFields({ direction: "to_parent", job_id: "job-77", body: "done" }),
+			labels,
+		),
+		"job-77",
+	);
+	assert.equal(
+		hubSenderName(
+			hubFields({
+				direction: "to_parent",
+				body: "done",
+				sender: { session_id: "sess-abc" },
+			}),
+			labels,
+		),
+		"sess-abc",
+	);
+	const parentSteer = hubFields({
+		direction: "to_child",
+		steer: true,
+		body: "Switch branch.",
+	});
+	assert.equal(hubSenderName(parentSteer, labels), "Parent agent");
+	assert.equal(hubSenderName(parentSteer), "Parent");
+	assert.equal(hubIdentity(parentSteer, labels), "Parent agent · Steered");
+	assert.equal(
+		hubSenderName(hubFields({ direction: "to_parent", body: "done" }), labels),
+		"Subagent",
+	);
+	assert.equal(hubSenderName(hubFields({ body: "note" }), labels), "Hub");
+});
+
+test("jobResultSenderLabel extracts background job / subagent label from header line only", () => {
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"background job 'worker-0' completed (pinned anthropic/claude-sonnet-5-5, ran on openai/gpt-6.1-sol):",
+			text: "background job 'worker-0' completed:\nReviewed the change.",
+		}),
+		"worker-0",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "background job 'worker-3' failed: Provider connection failed.",
+		}),
+		"worker-3",
+	);
+	// Apostrophe inside the quoted label survives intact without swallowing later quotes.
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"background job 'damian's build' completed: track 'Dawn' completed",
+		}),
+		"damian's build",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "subagent 'research-scout' completed:\nFound 3 references.",
+		}),
+		"research-scout",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			text: 'subagent "qa-verifier" finished\nAll checks passed.',
+		}),
+		"qa-verifier",
+	);
+	// Format/control hazards are stripped through senderField.
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "background job 'rev\u202Eiew\u001b[31m-job' completed",
+		}),
+		"review-job",
+	);
+	// Unnamed prose, empty labels, and body-only matches return null.
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"The independent reviewer finished inspecting every requested report.",
+		}),
+		null,
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "Ordinary note\nbackground job 'ignored-body' completed:",
+		}),
+		null,
+	);
+	assert.equal(
+		jobResultSenderLabel({ headline: "background job '   ' completed" }),
+		null,
+	);
+	assert.equal(jobResultSenderLabel({}), null);
 });
 
 test("a wake receipt is the headline, and its prompt is the part behind the envelope", () => {

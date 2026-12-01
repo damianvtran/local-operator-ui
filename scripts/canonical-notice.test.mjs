@@ -202,9 +202,9 @@ for (const [name, headline, detail] of [
 		}),
 	};
 
-	/* Render `records` through the real transcript and return the visible text. */
-	const visibleTextOf = (records) =>
-		renderToStaticMarkup(
+	/* Render `records` through the real transcript and return markup + text. */
+	const renderTranscriptOf = (records) => {
+		const markup = renderToStaticMarkup(
 			h(
 				QueryClientProvider,
 				{ client: queryClient },
@@ -222,25 +222,31 @@ for (const [name, headline, detail] of [
 					onReconnect: () => {},
 				}),
 			),
-		)
-			.replace(/<[^>]*>/g, "")
-			.replaceAll("&#x27;", "'");
+		);
+		const text = markup.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
+		return { markup, text };
+	};
+	const visibleTextOf = (records) => renderTranscriptOf(records).text;
 
-	for (const [name, records, sentinel] of [
+	for (const [name, records, expectedLabel, hiddenSnippet] of [
 		/*
-		 * ARM A - an episode that OPENS the run's content with ONE receipt paints it.
-		 * No answer precedes it and there is only one receipt, so there is neither
-		 * settled work to continue nor a run of exchanges to batch.
+		 * ARM A - an episode that OPENS the run's content with ONE receipt stays
+		 * standalone (not folded into `[data-turn-summary]`). Peer and non-error
+		 * `job_result` rows use calm standalone `<CalmReceiptDisclosure>` (`Message
+		 * from <name>`, no body snippet while collapsed); wakes and subagent
+		 * notices keep their inline text.
 		 */
 		[
-			"a lone peer receipt paints its request, not the bar label",
+			"a lone peer receipt renders as a calm standalone disclosure, not a group bar",
 			[noticeRows.peer("lone-peer", "UNIQUE-PEER-REQUEST-BODY")],
+			"Message from Other",
 			"UNIQUE-PEER-REQUEST-BODY",
 		],
 		[
 			"a lone wake paints its prompt, not the bar label",
 			[noticeRows.wake("lone-wake", "Wake: UNIQUE-WAKE-PROMPT-BODY")],
 			"UNIQUE-WAKE-PROMPT-BODY",
+			null,
 		],
 		[
 			"a lone subagent notice paints its verdict, not the bar label",
@@ -251,17 +257,15 @@ for (const [name, headline, detail] of [
 				),
 			],
 			"UNIQUE-SUBAGENT-VERDICT-BODY",
+			null,
 		],
 		/*
-		 * Q1 - the shape with a SIBLING but still no settled work before it. The
-		 * single receipt does not become batchable just because a tool row sits
-		 * after it, and a FAILED job must state its verdict: `job_result` failures
-		 * carry `level: "info"` (`canonical-notice.stories.tsx`), so the
-		 * error-level exemption does not cover them and the bar label does not say
-		 * which way the job went.
+		 * Q1 - the shape with a SIBLING but still no settled work before it.
+		 * Opening `job_result` rows stay standalone calm disclosures (`Message from
+		 * x`) instead of absorbing into a turn-summary bar.
 		 */
 		[
-			"a failed job result beside a tool, opening the run, paints its verdict",
+			"a failed job result beside a tool, opening the run, stays standalone calm",
 			[
 				noticeRows.jobResult(
 					"no-answer-job",
@@ -269,10 +273,11 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool"),
 			],
+			"Message from x",
 			"UNIQUE-FAIL-HEADLINE",
 		],
 		[
-			"a completed job result beside a tool, opening the run, paints its headline",
+			"a completed job result beside a tool, opening the run, stays standalone calm",
 			[
 				noticeRows.jobResult(
 					"no-answer-job-ok",
@@ -280,23 +285,40 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool-2"),
 			],
+			"Message from x",
 			"UNIQUE-JOB-HEADLINE",
 		],
 		/*
 		 * ARM B - the other side of the rule, so a future change cannot quietly
 		 * widen the exemption. Base ALREADY folded this shape (a settled answer
 		 * precedes the receipt), so it stays condensed: the episode is a
-		 * continuation of work that has finished. `assert.ok` on the ABSENCE of the
-		 * sentinel is therefore the pin, and it is stated as its own case rather
-		 * than left as an unasserted control.
+		 * continuation of work that has finished.
 		 */
 	]) {
 		test(`internal episode paints its opening content: ${name}`, () => {
-			const text = visibleTextOf(records);
+			const { markup, text } = renderTranscriptOf(records);
 			assert.ok(
-				text.includes(sentinel),
-				`${sentinel} must paint; got: ${text.slice(0, 200)}`,
+				text.includes(expectedLabel),
+				`${expectedLabel} must paint; got: ${text.slice(0, 200)}`,
 			);
+			const firstId = records[0].id;
+			assert.equal(
+				markup.includes(`data-turn-summary=""`) &&
+					markup.includes(`data-record-id="${firstId}"`) &&
+					!markup.includes(`data-record-id="${firstId}" data-record-kind=`),
+				false,
+				"opening lone receipt must stay a standalone row, not be absorbed into a TurnSummary group bar",
+			);
+			if (hiddenSnippet) {
+				assert.ok(
+					markup.includes("data-calm-receipt"),
+					"standalone peer/job_result receipt uses CalmReceiptDisclosure",
+				);
+				assert.ok(
+					!text.includes(hiddenSnippet),
+					`collapsed calm receipt omits body snippet (${hiddenSnippet})`,
+				);
+			}
 		});
 	}
 
@@ -328,56 +350,43 @@ for (const [name, headline, detail] of [
 		);
 	});
 
-	test(`job result preserves label, glyph and full message: ${name}`, () => {
-		const markup = renderToStaticMarkup(
-			h(
-				QueryClientProvider,
-				{ client: queryClient },
-				h(CanonicalTranscript, {
-					transcript: {
-						...EMPTY_TRANSCRIPT,
-						records: [
-							{
-								kind: "custom",
-								id: "job-regression",
-								ts: 1_760_000_000_000,
-								customType: "job_result",
-								level: "info",
-								category: null,
-								provider: null,
-								headline,
-								text: [headline, detail].filter(Boolean).join("\n"),
-								attribution: "system",
-								detail,
-							},
-						],
-					},
-					gate: null,
-					waiting: false,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: null },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					hydrated: true,
-					onReconnect: () => {},
-				}),
-			),
-		);
-		const text = markup.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
+	test(`standalone non-error job result renders calm disclosure without technical ledger chrome: ${name}`, () => {
+		const { markup, text } = renderTranscriptOf([
+			{
+				kind: "custom",
+				id: "job-regression",
+				ts: 1_760_000_000_000,
+				customType: "job_result",
+				level: "info",
+				category: null,
+				provider: null,
+				headline,
+				text: [headline, detail].filter(Boolean).join("\n"),
+				attribution: "system",
+				detail,
+			},
+		]);
+		const expectedCalmLabel = headline.startsWith(
+			"background job 'long-verification-job'",
+		)
+			? "Message from long-verification-job"
+			: "Job result";
 		assert.ok(
-			text.includes(headline),
-			"the full headline survives rendering, including its tail",
+			markup.includes("data-calm-receipt"),
+			"standalone non-music, non-error job_result renders CalmReceiptDisclosure",
 		);
-		assert.ok(text.includes("job result:"));
+		assert.ok(
+			text.includes(expectedCalmLabel),
+			`expected calm label "${expectedCalmLabel}", got: ${text}`,
+		);
+		assert.ok(!text.includes("job result:"));
 		assert.ok(!text.includes("Worked on the request"));
-		assert.ok(markup.includes("lucide-message-square-text"));
+		assert.ok(!markup.includes("lucide-message-square-text"));
 		assert.ok(!markup.includes("lucide-code-xml"));
 		assert.equal(
 			markup.includes('aria-expanded="false"'),
-			Boolean(detail),
-			"only a row with supporting detail has a disclosure",
+			true,
+			"standalone job_result with headline/detail opens directly on one click",
 		);
 	});
 }

@@ -2745,3 +2745,448 @@ const UnifiedToolGroupShowcaseFrame = () => {
 export const UnifiedToolGroupShowcase: Story = {
 	render: () => <UnifiedToolGroupShowcaseFrame />,
 };
+
+const CalmStandaloneReceiptsShowcaseFrame = () => {
+	const standaloneRef = useRef<HTMLDivElement>(null);
+	const groupedRef = useRef<HTMLDivElement>(null);
+	const staticRef = useRef<HTMLDivElement>(null);
+	const narrowRef = useRef<HTMLDivElement>(null);
+
+	// One realistic CanonicalTranscript where each standalone receipt opens its
+	// own turn with no preceding settled assistant answer (isLoneOpeningReceipt),
+	// so every peer/hub/bridge/job_result row renders as a standalone calm
+	// disclosure while the operator hub row keeps its user bubble.
+	const standaloneTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Finished verifying the API schema diff. Ready for final sign-off.",
+								sender: {
+									pid: "48210",
+									conversation_name: "Team Bridge & Platform Scout (scout)",
+									model_label: "claude-sonnet-4.5",
+								},
+							},
+						},
+					},
+					{
+						id: "s-hub-operator",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_child",
+								steer: true,
+								actor: "operator",
+								surface: "desktop",
+								body: "Operator message stays as a regular user bubble.",
+								text: "<operator-message>\nThe operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.\n\nOperator message stays as a regular user bubble.\n</operator-message>",
+							},
+						},
+					},
+					{
+						id: "s-subagent",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_parent",
+								label: "design-reviewer",
+								job_id: "job-712",
+								expects_reply: true,
+								body: "Spacing, hover fill, and RTL chevron orientation match TurnSummary.",
+								text: "<subagent-message label='design-reviewer' job='job-712'>\nSpacing, hover fill, and RTL chevron orientation match TurnSummary.\n</subagent-message>",
+							},
+						},
+					},
+					{
+						id: "s-u-parent",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Check parent guidance." }],
+						},
+					},
+					{
+						id: "s-parent",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_child",
+								steer: true,
+								body: "Keep technical ledger style strictly inside expanded tool groups.",
+								text: "<parent-message>\nKeep technical ledger style strictly inside expanded tool groups.\n</parent-message>",
+							},
+						},
+					},
+					{
+						id: "s-u-bridge",
+						ts: TS / 1000 + 5,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Any incoming Team Bridge note?" }],
+						},
+					},
+					{
+						id: "s-bridge",
+						ts: TS / 1000 + 6,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "team_bridge_message",
+							attribution: "user",
+							details: {
+								text: "Team Bridge DM envelope",
+								sender: { name: "Amina Patel" },
+								conversation: { kind: "dm", label: "" },
+								attachment_count: 0,
+							},
+						},
+					},
+					{
+						id: "s-u-job",
+						ts: TS / 1000 + 7,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Report nightly background job result." }],
+						},
+					},
+					{
+						id: "s-job",
+						ts: TS / 1000 + 8,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "job-nightly",
+								text: "background job 'nightly-verify' completed:\nAll 42 smoke checks passed with zero regressions.",
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const staticPeerTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer-static",
+						ts: TS / 1000 + 9,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "",
+								sender: { conversation_name: "quiet-peer" },
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const narrowPeerTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer-narrow",
+						ts: TS / 1000 + 10,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Long sender label truncates cleanly at 320px.",
+								sender: {
+									pid: "48210",
+									conversation_name: "Team Bridge & Platform Scout (scout)",
+									model_label: "claude-sonnet-4.5",
+								},
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const groupedTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "grp-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Run multi-agent verification." }],
+						},
+					},
+					{
+						id: "grp-a1",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "Dispatched checks to peer and subagents." }],
+							stop_reason: "stop",
+						},
+					},
+					{
+						id: "grp-peer",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Schema parity confirmed.",
+								sender: {
+									pid: "48210",
+									conversation_name: "platform-scout",
+									model_label: "claude-sonnet",
+								},
+							},
+						},
+					},
+					{
+						id: "grp-hub",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_parent",
+								label: "design-reviewer",
+								expects_reply: true,
+								body: "Visual check passed.",
+								text: "<subagent-message label='design-reviewer'>\nVisual check passed.\n</subagent-message>",
+							},
+						},
+					},
+					{
+						id: "grp-bridge",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "team_bridge_message",
+							attribution: "user",
+							details: {
+								text: "Team Bridge DM",
+								sender: { name: "Amina Patel" },
+								conversation: { kind: "dm", label: "" },
+							},
+						},
+					},
+					{
+						id: "grp-job",
+						ts: TS / 1000 + 5,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "job-7",
+								text: "background job 'nightly-verify' completed:\nAll 42 smoke checks passed.",
+							},
+						},
+					},
+					{
+						id: "grp-a2",
+						ts: TS / 1000 + 6,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "All grouped receipts verified; ready to merge.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	// Auto-open the grouped TurnSummary so technical in-group rows are visible side-by-side.
+	useEffect(() => {
+		const btn = groupedRef.current?.querySelector<HTMLButtonElement>(
+			'[data-turn-summary] button[aria-expanded="false"]',
+		);
+		btn?.click();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-calm-standalone-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Standalone receipts outside a group (calm dimmed sans + inline
+					chevron, no icon/mono/snippet; click expands directly in 1 click):
+				</p>
+				<div
+					ref={standaloneRef}
+					className="flex h-[840px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={standaloneTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={standaloneRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-calm-grouped-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Expanded group summary (technical ToolLedgerRow / TraceLine applies
+					ONLY inside an expanded group):
+				</p>
+				<div
+					ref={groupedRef}
+					className="flex h-[480px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={groupedTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={groupedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<div className="flex max-w-[760px] flex-wrap gap-4">
+				<section
+					className="flex w-[360px] flex-col gap-2"
+					data-calm-static-section=""
+				>
+					<p className="text-ink-dim text-meta">
+						Static empty peer receipt (no detail, non-interactive dimmed sans):
+					</p>
+					<div
+						ref={staticRef}
+						className="flex h-[160px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+					>
+						<CanonicalTranscript
+							transcript={staticPeerTranscript}
+							gate={null}
+							waiting={false}
+							starting={false}
+							loadingOlder={false}
+							onLoadOlder={async () => false}
+							containerRef={staticRef}
+							isSmallView={false}
+							status="live"
+							failure={null}
+							awaitingHydration={false}
+							onReconnect={() => {}}
+						/>
+					</div>
+				</section>
+
+				<section
+					className="flex w-[320px] flex-col gap-2"
+					data-calm-narrow-section=""
+				>
+					<p className="text-ink-dim text-meta">
+						Narrow 320px truncation (inline chevron stays pinned beside label):
+					</p>
+					<div
+						ref={narrowRef}
+						className="flex h-[160px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+					>
+						<CanonicalTranscript
+							transcript={narrowPeerTranscript}
+							gate={null}
+							waiting={false}
+							starting={false}
+							loadingOlder={false}
+							onLoadOlder={async () => false}
+							containerRef={narrowRef}
+							isSmallView={true}
+							status="live"
+							failure={null}
+							awaitingHydration={false}
+							onReconnect={() => {}}
+						/>
+					</div>
+				</section>
+			</div>
+		</div>
+	);
+};
+
+export const CalmStandaloneReceiptsShowcase: Story = {
+	render: () => <CalmStandaloneReceiptsShowcaseFrame />,
+};

@@ -284,6 +284,65 @@ export function hubIdentity(
 }
 
 /**
+ * Clean sender display name for calm standalone hub receipt disclosures
+ * (`Message from <name>`), omitting trailing `" · Reply requested"` and
+ * `" · Steered"` tags that belong only in technical in-group rows and expanded
+ * detail panes. Prefers human-chosen `label` and `sender.conversationName`
+ * ahead of opaque `jobId` / `sessionId` fallbacks.
+ */
+export function hubSenderName(
+	receipt: HubReceipt,
+	labels?: Partial<HubActorLabels>,
+): string {
+	if (receipt.actor === OPERATOR_ACTOR && labels?.operator) {
+		return labels.operator;
+	}
+	return (
+		receipt.label.trim() ||
+		receipt.sender.conversationName.trim() ||
+		receipt.jobId.trim() ||
+		receipt.sender.sessionId.trim() ||
+		(receipt.direction === "to_child"
+			? (labels?.parent ?? "Parent")
+			: receipt.direction === "to_parent"
+				? "Subagent"
+				: "Hub")
+	);
+}
+
+/*
+ * Matches Core's frozen job_result header (`background job '<label>' <status>`
+ * or `subagent '<label>' ...`) on the first line only so quoted phrases inside
+ * the result body can never impersonate a sender label. Non-greedy match +
+ * status/punctuation anchor lets apostrophes inside the label survive intact
+ * (e.g. `background job 'damian's build' completed:`).
+ */
+const JOB_RESULT_LABEL =
+	/^(?:background job|subagent)\s+(['"])([^\n]+?)\1(?:\s+(?:completed|failed|cancelled|paused|finished)\b|\s*[:.\u2014-]|$)/i;
+
+/**
+ * Extracts a sanitised background-job or subagent display label from a
+ * `job_result` record's first line, or `null` when the sentence carries no
+ * named job/subagent header.
+ */
+export function jobResultSenderLabel(record: {
+	headline?: string | null;
+	text?: string | null;
+}): string | null {
+	for (const candidate of [record.headline, record.text]) {
+		if (typeof candidate !== "string") continue;
+		const trimmed = candidate.trim();
+		if (!trimmed) continue;
+		const firstLine = trimmed.split("\n", 1)[0] ?? "";
+		const matched = JOB_RESULT_LABEL.exec(firstLine);
+		if (!matched) continue;
+		const label = senderField(matched[2]);
+		if (label) return label;
+	}
+	return null;
+}
+
+/**
  * The kinds of internal traffic the transcript may fold beside the actions that
  * caused it, as ONE classification rather than a set of type strings repeated
  * at each consumer.
