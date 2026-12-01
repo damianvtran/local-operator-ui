@@ -748,8 +748,32 @@ test("a fold summary copies its summary line", () => {
 
 /* ------------------------------------------------------------ no layout */
 
-test("an in-between status row has no in-flow action row and no reserved line", async () => {
+const INLINE_EDGE_UTILITY = /(?:^|:)-?(?:p[elsr]|start|end|left|right)-/;
+const inlineEdgeClasses = (element) =>
+	[...element.classList]
+		.filter((name) => INLINE_EDGE_UTILITY.test(name))
+		.sort();
+
+function assertLogicalGutter(row, control) {
+	// jsdom cannot resolve container queries. Check the classes on both live
+	// boxes instead: a physical edge alongside a logical one must fail too.
+	const prose = row.querySelector(".lo-markdown")?.parentElement;
+	assert.ok(prose, "the gutter has a prose box to reserve space beside");
+	assert.deepEqual(
+		inlineEdgeClasses(prose),
+		["@min-[900px]/chatcol:pe-0", "pe-10"],
+		"prose reserves inline-end room only in a narrow chat column",
+	);
+	assert.deepEqual(
+		inlineEdgeClasses(control),
+		["@min-[900px]/chatcol:-end-10", "end-0"],
+		"the gutter control stays at inline-end and moves out at the wide breakpoint",
+	);
+}
+
+test("an in-between status row has no in-flow action row and no reserved line", async (testContext) => {
 	const rig = await mountTranscript(MULTI_TURN);
+	testContext.after(rig.unmount);
 	const dom = rig.dom;
 	assert.equal(
 		dom.window.document.querySelectorAll("[data-lo-response-actions]").length,
@@ -783,6 +807,7 @@ test("an in-between status row has no in-flow action row and no reserved line", 
 	assert.ok(responseRow, "the commentary row is on screen once the bar opens");
 	const gutter = responseRow.querySelector("[data-lo-gutter-actions]");
 	assert.ok(gutter, "it keeps a copy control, in the gutter");
+	assertLogicalGutter(responseRow, gutter);
 	assert.equal(
 		gutter.getAttribute("aria-label"),
 		"Commentary actions",
@@ -835,7 +860,6 @@ test("an in-between status row has no in-flow action row and no reserved line", 
 		prose.getBoundingClientRect().height,
 		"the response row's height is its prose's height, with no reserved line",
 	);
-	await rig.unmount();
 });
 
 test("a compact final keeps Copy, Speak, Fork and exact time behind a zero-flow action trigger", async (testContext) => {
@@ -853,6 +877,7 @@ test("a compact final keeps Copy, Speak, Fork and exact time behind a zero-flow 
 	);
 	assert.equal(control.querySelectorAll("button").length, 1);
 	assert.ok(control.classList.contains("absolute"));
+	assertLogicalGutter(row, control);
 	assert.equal(row.querySelector("[data-lo-response-footer]"), null);
 	assert.ok(control.classList.contains("group-focus-within:opacity-100"));
 	assert.ok(control.classList.contains("[@media(hover:none)]:opacity-100"));
@@ -865,6 +890,11 @@ test("a compact final keeps Copy, Speak, Fork and exact time behind a zero-flow 
 		"[data-lo-response-action-menu]",
 	);
 	assert.ok(popover, "the bare trigger opens the actual action popover");
+	assert.equal(
+		popover.getAttribute("data-align"),
+		"end",
+		"the opened popover aligns with the trigger at logical inline-end",
+	);
 	assert.deepEqual(
 		[...popover.querySelectorAll("button")].map((button) =>
 			button.getAttribute("aria-label"),

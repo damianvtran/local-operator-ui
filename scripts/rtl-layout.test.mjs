@@ -147,20 +147,9 @@ test("shell tooltips and directional icons follow the inline axis", () => {
 	assert.doesNotMatch(media, /rtl:-scale-x-100/);
 });
 
-test("wide transcript, table and composer utilities stay logical", () => {
-	const transcript = source(
-		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
-	);
-	assert.match(
-		transcript,
-		/commentaryOverlay && "pe-10 @min-\[900px\]\/chatcol:pe-0"/,
-	);
-	assert.match(
-		transcript,
-		/overlayClassName="@min-\[900px\]\/chatcol:-end-10"/,
-	);
-	assert.doesNotMatch(transcript, /@min-\[900px\]\/chatcol:(?:pr-0|-right-10)/);
-
+// Transcript gutter direction is checked on the mounted rows in
+// transcript-copy-affordances.test.mjs, not pinned to JSX variable names here.
+test("table and composer utilities stay logical", () => {
 	const wysiwyg = source(
 		"src/renderer/src/features/chat/components/canvas/wysiwyg-markdown-editor.tsx",
 	);
