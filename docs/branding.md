@@ -1831,13 +1831,23 @@ equally important**, and the interface must not present them as though they are.
   assistant prose always pins visibly outside collapsed bars, and a lone opening
   receipt with no preceding user row, no closing answer, and no older rows stays
   uncondensed inline so its verdict or request remains readable while any
-  following tools condense cleanly beneath it. A finished turn's final agent
-  message always carries its own bottom-right `<TurnTimestamp>` beside Copy /
-  Speak / Fork (never moved onto the collapsed tool bar above it), while the
-  redundant `Worked for … · N actions` foot caption stands down whenever a sole
-  pre-answer bar already summarizes the turn. The bar is a VIEW: it hides rows
-  in place and never reorders them, keeping `applyLiveSeed`/`withTimeOrder`
-  intact.
+  following tools condense cleanly beneath it. The redundant `Worked for … · N
+  actions` foot caption stands down when a sole pre-answer bar already
+  summarizes the turn. The bar is a VIEW: it hides rows in place and never
+  reorders them, keeping `applyLiveSeed`/`withTimeOrder` intact.
+- **A clock is an anchor, not a footer on every update.** User stamps are
+  unchanged. Keep a final response's stamp for a user-request handover
+  (including a durable answered Ask), substantial prose (240 letters or digits
+  apart from reply and Markdown transport), or when at least five minutes or a
+  local-day boundary separate it from the last painted clock. The first eligible
+  timed response in loaded history can anchor it. A folded or filtered receipt
+  does not spend a clock. This is presentation only: it never elects a turn's
+  answer, changes the fold, or treats lengthy tool narration as a final response.
+  Keep exact, localized time in the message's context menu. Where a stamp or a
+  work caption is needed, Copy / Speak / Fork share that compact line without
+  setting its height. Otherwise a single bare actions trigger lives in the
+  trailing gutter, revealed by hover or focus and visible on touch; its popover
+  keeps the full actions and exact time, without reserving any line at rest.
 - **The answer's own mark is an opt-in setting, default off (#665; revised after
   #708).** The turn's elected answer (`closesTurn`: the last response cycle's
   close, never a post-dispose status reply) can hang a vertical rule in the

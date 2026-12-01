@@ -345,6 +345,8 @@ export type SpeakButtonProps = {
 	control: SpeakControl;
 	/** Tooltip side, for a strip placed below its subject. */
 	side?: "top" | "bottom";
+	/** When inside a popover, let that panel own Escape even with a tip open. */
+	onTooltipEscape?: () => void;
 	/**
 	 * Extra classes for the button, merged over the shared ink step.
 	 *
@@ -374,6 +376,7 @@ export type SpeakButtonProps = {
 export const SpeakButton = ({
 	control,
 	side = "top",
+	onTooltipEscape,
 	className,
 }: SpeakButtonProps) => {
 	/*
@@ -391,7 +394,11 @@ export const SpeakButton = ({
 	const reasonId = useId();
 	const described = control.disabled && control.reason !== null;
 	return (
-		<Tooltip content={control.tooltip} side={side}>
+		<Tooltip
+			content={control.tooltip}
+			side={side}
+			onEscapeKeyDown={onTooltipEscape}
+		>
 			<span
 				className={cn("flex")}
 				tabIndex={described ? 0 : undefined}

@@ -187,6 +187,24 @@ export function triggerOf(record: TranscriptRecord): TriggerKind | null {
 	}
 }
 
+/** The leading trigger retained by a journal segment that is not yet hydrated. */
+export function collapsedTriggerOf(
+	record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+): TriggerKind | null {
+	const lk = record.labelKind;
+	if (!lk) return null;
+	if (lk.kind === "wake") return "wake";
+	if (lk.kind === "peer") return "peer";
+	if (lk.kind === "job") return "job_result";
+	if (lk.kind === "group") {
+		if (lk.family === "peer") return "peer";
+		if (lk.family === "wake" || lk.family === "mixed") return "wake";
+		if (lk.family === "job") return "job_result";
+		if (lk.family === "monitor") return "monitor_prompt";
+	}
+	return null;
+}
+
 /**
  * The rows that are a BOUNDARY of a turn rather than a step of it, and which
  * kind - the ONE place the transcript decides it.
@@ -378,22 +396,6 @@ export function cyclesOf(
 	 * before the next trigger. Walking from the end keeps it linear.
 	 */
 	let stepAhead = false;
-	const collapsedTriggerOf = (
-		record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
-	): TriggerKind | null => {
-		const lk = record.labelKind;
-		if (!lk) return null;
-		if (lk.kind === "wake") return "wake";
-		if (lk.kind === "peer") return "peer";
-		if (lk.kind === "job") return "job_result";
-		if (lk.kind === "group") {
-			if (lk.family === "peer") return "peer";
-			if (lk.family === "wake" || lk.family === "mixed") return "wake";
-			if (lk.family === "job") return "job_result";
-			if (lk.family === "monitor") return "monitor_prompt";
-		}
-		return null;
-	};
 	for (let i = n - 1; i >= 0; i -= 1) {
 		const record = records[i];
 		if (triggerOf(record) !== null) stepAhead = false;

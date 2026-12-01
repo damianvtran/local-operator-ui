@@ -14,10 +14,9 @@
  *      heights for everything, so the pixel half of that claim is the committed
  *      evidence frame (`docs/evidence/transcript-action-bars/`); what the DOM
  *      can prove is that no flow child exists to reserve a line.
- *   2. A NON-CLOSING FINAL RESPONSE (settled, paints text, carries no
- *      `tool_calls` of its own) DOES reserve a row: `[data-lo-response-actions]`
- *      in the flow, under the prose - the operator's 2026-10-20 rule, which
- *      the ROLE decides rather than the position.
+ *   2. A routine final uses a zero-flow gutter trigger; its actual actions
+ *      and absolute clock are reachable on demand. Substantial responses keep
+ *      a compact clock line.
  *   3. THE USER ROW'S CONTROL is a FLOW CHILD under the bubble that reserves its
  *      place at rest, revealed by the turn's `group` - not an overlay, so the
  *      layout does not shift when the pointer arrives.
@@ -400,6 +399,7 @@ const mountTranscript = async (transcript, options = {}) => {
 		"CustomEvent",
 		"MouseEvent",
 		"KeyboardEvent",
+		"NodeFilter",
 		"FocusEvent",
 		"PointerEvent",
 		"Element",
@@ -425,7 +425,10 @@ const mountTranscript = async (transcript, options = {}) => {
 	});
 
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
 	});
 	const { createRoot } = await import("react-dom/client");
 	const root = createRoot(dom.window.document.getElementById("root"));
@@ -745,8 +748,32 @@ test("a fold summary copies its summary line", () => {
 
 /* ------------------------------------------------------------ no layout */
 
-test("an in-between status row has no in-flow action row and no reserved line", async () => {
+const INLINE_EDGE_UTILITY = /(?:^|:)-?(?:p[elsr]|start|end|left|right)-/;
+const inlineEdgeClasses = (element) =>
+	[...element.classList]
+		.filter((name) => INLINE_EDGE_UTILITY.test(name))
+		.sort();
+
+function assertLogicalGutter(row, control) {
+	// jsdom cannot resolve container queries. Check the classes on both live
+	// boxes instead: a physical edge alongside a logical one must fail too.
+	const prose = row.querySelector(".lo-markdown")?.parentElement;
+	assert.ok(prose, "the gutter has a prose box to reserve space beside");
+	assert.deepEqual(
+		inlineEdgeClasses(prose),
+		["@min-[900px]/chatcol:pe-0", "pe-10"],
+		"prose reserves inline-end room only in a narrow chat column",
+	);
+	assert.deepEqual(
+		inlineEdgeClasses(control),
+		["@min-[900px]/chatcol:-end-10", "end-0"],
+		"the gutter control stays at inline-end and moves out at the wide breakpoint",
+	);
+}
+
+test("an in-between status row has no in-flow action row and no reserved line", async (testContext) => {
 	const rig = await mountTranscript(MULTI_TURN);
+	testContext.after(rig.unmount);
 	const dom = rig.dom;
 	assert.equal(
 		dom.window.document.querySelectorAll("[data-lo-response-actions]").length,
@@ -780,6 +807,7 @@ test("an in-between status row has no in-flow action row and no reserved line", 
 	assert.ok(responseRow, "the commentary row is on screen once the bar opens");
 	const gutter = responseRow.querySelector("[data-lo-gutter-actions]");
 	assert.ok(gutter, "it keeps a copy control, in the gutter");
+	assertLogicalGutter(responseRow, gutter);
 	assert.equal(
 		gutter.getAttribute("aria-label"),
 		"Commentary actions",
@@ -832,79 +860,186 @@ test("an in-between status row has no in-flow action row and no reserved line", 
 		prose.getBoundingClientRect().height,
 		"the response row's height is its prose's height, with no reserved line",
 	);
-	await rig.unmount();
 });
 
-test("a non-closing FINAL response reserves an in-flow row with the full answer set", async () => {
+test("a compact final keeps Copy, Speak, Fork and exact time behind a zero-flow action trigger", async (testContext) => {
 	const rig = await mountTranscript(FINAL_MIDTURN);
-	const dom = rig.dom;
+	testContext.after(rig.unmount);
+	const { dom } = rig;
 	const row = rowOf(dom, "f1");
-	assert.ok(row, "the mid-turn final response is on screen");
 	const control = row.querySelector("[data-lo-response-actions]");
-	assert.ok(control, "it carries the response row");
-	assert.equal(
-		control.getAttribute("aria-label"),
-		"Response actions",
-		"its own name, distinct from the closing answer's",
-	);
-	assert.equal(
-		control.classList.contains("absolute"),
-		false,
-		"IN THE FLOW: a final response takes the row it is handed",
+	const trigger = control?.querySelector(
+		'button[aria-label="Response actions"]',
 	);
 	assert.ok(
-		control.className.includes("opacity-0") &&
-			control.className.includes("group-hover:opacity-100"),
-		"revealed on hover, opacity-only",
+		trigger,
+		"there is one named button, rather than three invisible controls",
 	);
-	const labels = [...control.querySelectorAll("button")].map((button) =>
-		button.getAttribute("aria-label"),
+	assert.equal(control.querySelectorAll("button").length, 1);
+	assert.ok(control.classList.contains("absolute"));
+	assertLogicalGutter(row, control);
+	assert.equal(row.querySelector("[data-lo-response-footer]"), null);
+	assert.ok(control.classList.contains("group-focus-within:opacity-100"));
+	assert.ok(control.classList.contains("[@media(hover:none)]:opacity-100"));
+	assert.equal(
+		dom.window.document.querySelector("[data-lo-response-action-menu]"),
+		null,
+	);
+	await rig.click(trigger);
+	const popover = dom.window.document.querySelector(
+		"[data-lo-response-action-menu]",
+	);
+	assert.ok(popover, "the bare trigger opens the actual action popover");
+	assert.equal(
+		popover.getAttribute("data-align"),
+		"end",
+		"the opened popover aligns with the trigger at logical inline-end",
 	);
 	assert.deepEqual(
-		labels,
+		[...popover.querySelectorAll("button")].map((button) =>
+			button.getAttribute("aria-label"),
+		),
 		["Copy", "Speak aloud", "Fork from this message"],
-		"the full answer set, not Copy alone",
 	);
 	assert.equal(
-		dom.window.document.querySelectorAll("[data-lo-gutter-actions]").length,
-		0,
-		"nothing here is in-between status text",
+		popover.querySelector("time").dateTime,
+		new Date(GATE_TS + 2_000).toISOString(),
 	);
+	await rig.click(popover.querySelector('button[aria-label="Copy"]'));
+	assert.deepEqual(
+		rig.written,
+		[INTERMEDIATE],
+		"timestamp is not copied with the response",
+	);
+	await act(async () => {
+		popover.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
 	assert.equal(
-		dom.window.document.querySelectorAll("[data-lo-answer-actions]").length,
-		1,
-		"and the closing answer keeps the one answer-marked row",
+		dom.window.document.querySelector("[data-lo-response-action-menu]"),
+		null,
 	);
+	await act(async () => row.focus());
+	await rig.key(row, { key: "F10", shiftKey: true });
+	const context = dom.window.document.querySelector("[data-lo-copy-menu]");
 	assert.equal(
-		dom.window.document.querySelectorAll("[data-lo-response-actions]").length,
-		1,
-		"one response row, for the one non-closing handover",
+		context?.querySelector("time")?.dateTime,
+		new Date(GATE_TS + 2_000).toISOString(),
 	);
-	/*
-	 * THE FOURTH SEAT STANDS DOWN FOR A SELECTION (review round 1, C1). The CSS
-	 * rule and the sweep in `text-selection-controls.tsx` cover this marker; this
-	 * asserts the DOM half on the SAME mount rather than paying a second one.
-	 */
-	const prose = row.querySelector(".lo-markdown");
-	assert.ok(prose, "the response's prose is on screen");
+	await rig.key(context, { key: "Escape" });
+	assert.equal(dom.window.document.querySelector("[data-lo-copy-menu]"), null);
+});
+
+test("the compact action popover opens without a tooltip and returns keyboard focus on one Escape", async (testContext) => {
+	const rig = await mountTranscript(FINAL_MIDTURN);
+	testContext.after(rig.unmount);
+	const { document } = rig.dom.window;
+	const trigger = rowOf(rig.dom, "f1").querySelector(
+		"[data-lo-response-actions] button",
+	);
+	const menu = () => document.querySelector("[data-lo-response-action-menu]");
+	const openFromKeyboard = async () => {
+		await act(async () => trigger.focus());
+		// Native buttons synthesize a zero-detail click on keyboard activation;
+		// jsdom does not have that default action, so send its click directly.
+		await rig.click(trigger);
+		assert.ok(menu(), "the focused trigger opens the popover");
+	};
+	const pressEscape = async () => {
+		await rig.key(document.activeElement, { key: "Escape" });
+		// Radix restores focus on a timer after the focus scope unmounts.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+	};
+	await openFromKeyboard();
+	assert.equal(
+		menu().querySelector("time").dateTime,
+		new Date(GATE_TS + 2_000).toISOString(),
+	);
+	assert.ok(
+		!document.querySelector('[role="tooltip"]'),
+		"opening does not cover the clock with a nested tooltip",
+	);
+	assert.ok(
+		document.activeElement === menu(),
+		"focus starts inside the popover before the actions in tab order",
+	);
+	await pressEscape();
+	assert.ok(!menu(), "one Escape dismisses the popover");
+	assert.ok(document.activeElement === trigger, "Escape restores the trigger");
+
+	await openFromKeyboard();
+	const copy = menu().querySelector('button[aria-label="Copy"]');
+	assert.equal(copy.tabIndex, 0, "the action is in tab order");
+	await act(async () => copy.focus());
+	assert.ok(document.activeElement === copy);
+	assert.ok(
+		document.querySelector('[role="tooltip"]'),
+		"an intentionally focused action can still show its label",
+	);
+	await pressEscape();
+	assert.ok(
+		!menu(),
+		"an action's tooltip cannot take the first Escape away from the popover",
+	);
+	assert.ok(
+		document.activeElement === trigger,
+		"Escape restores the trigger from a control too",
+	);
+});
+
+test("selecting a compact final suppresses its gutter trigger and restores it on clear", async (testContext) => {
+	const rig = await mountTranscript(FINAL_MIDTURN);
+	testContext.after(rig.unmount);
+	const { dom } = rig;
+	const selectedRow = rowOf(dom, "f1");
+	const control = selectedRow.querySelector("[data-lo-response-actions]");
+	await rig.click(control.querySelector("button"));
+	assert.ok(
+		dom.window.document.querySelector("[data-lo-response-action-menu]"),
+	);
+	const prose = selectedRow.querySelector(".lo-markdown p");
+	assert.ok(
+		prose?.firstChild?.nodeType === 3,
+		"the response's prose text is on screen",
+	);
 	const range = dom.window.document.createRange();
-	range.selectNodeContents(prose.firstChild ?? prose);
+	range.selectNodeContents(prose.firstChild);
 	const selection = dom.window.getSelection();
 	assert.ok(selection, "jsdom exposes a selection");
 	selection.removeAllRanges();
 	selection.addRange(range);
+	assert.ok(
+		selection.toString().trim(),
+		"the synthetic highlight has visible words",
+	);
 	await act(async () => {
-		dom.window.document.dispatchEvent(
-			new dom.window.MouseEvent("mouseup", { bubbles: true }),
-		);
-		await new Promise((resolve) => setTimeout(resolve, 30));
+		dom.window.document.dispatchEvent(new dom.window.Event("selectionchange"));
 	});
 	assert.ok(
-		control.hasAttribute("inert"),
+		selectedRow.hasAttribute("data-lo-selection-active"),
+		"the response owns the highlight",
+	);
+	assert.equal(
+		dom.window.document.querySelector("[data-lo-response-action-menu]"),
+		null,
+	);
+	assert.ok(
+		selectedRow
+			.querySelector("[data-lo-response-actions]")
+			.hasAttribute("inert"),
 		"the response row is inert while a selection is live",
 	);
 	assert.equal(
-		control.getAttribute("aria-hidden"),
+		selectedRow
+			.querySelector("[data-lo-response-actions]")
+			.getAttribute("aria-hidden"),
 		"true",
 		"and out of the accessibility tree",
 	);
@@ -918,27 +1053,25 @@ test("a non-closing FINAL response reserves an in-flow row with the full answer 
 		false,
 		"and restored to the hit test when the selection clears",
 	);
-	await rig.unmount();
 });
 
-test("a non-closing FINAL response states its own time on its meta row", async () => {
-	/*
-	 * THE OPERATOR'S "FINAL RESPONSES EVEN IN BETWEEN" (2026-10-20): "The timestamp
-	 * must appear on ALL final responses and on user messages - not only the very
-	 * last agent response. Final responses get the time, including in-between
-	 * ones."
-	 *
-	 * The stamp rides the meta row this response already reserves - AFTER the
-	 * action row, inside the same `ms-auto` span - so the arrival of the pointer
-	 * fades the icons in beside a stamp that was already painted, and the icons
-	 * never move it. No `Worked for` caption and no bar: those are facts about a
-	 * TURN that finished, and this row is a mid-turn handover.
-	 */
-	const rig = await mountTranscript(FINAL_MIDTURN);
+test("a substantial mid-turn final keeps a compact stamp outside the action reveal", async () => {
+	const rig = await mountTranscript({
+		...FINAL_MIDTURN,
+		records: FINAL_MIDTURN.records.map((record) =>
+			record.id === "f1"
+				? { ...record, text: `${INTERMEDIATE} `.repeat(12) }
+				: record,
+		),
+	});
 	const dom = rig.dom;
 	const row = rowOf(dom, "f1");
 	const control = row.querySelector("[data-lo-response-actions]");
 	assert.ok(control, "the response row is on screen");
+	assert.ok(
+		control.classList.contains("h-0"),
+		"actions do not set the clock line height",
+	);
 	const stamp = row.querySelector('time[data-stamp="answer"]');
 	assert.ok(stamp, "the mid-turn final response states its own time");
 	assert.equal(

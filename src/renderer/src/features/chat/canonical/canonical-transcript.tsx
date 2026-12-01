@@ -287,6 +287,10 @@ import {
 import { isQuotable } from "./quote-model";
 import { QuoteToolkit } from "./quote-toolkit";
 import { RadientCreditsGuidance } from "./radient-credits-guidance";
+import {
+	createResponseStampSelector,
+	responseStampTime,
+} from "./response-stamps";
 import { ensureReachable, jumpToEntry } from "./reveal-record";
 import { SETTLE_MS } from "./scroll-paging";
 import { SentFileCard } from "./sent-file-card";
@@ -2091,6 +2095,7 @@ const AssistantRow = memo(function AssistantRow({
 	animateStream,
 	closesTurn,
 	answerRail,
+	showResponseStamp,
 	foot = null,
 	closingLineSuppressed = false,
 	conversationId,
@@ -2108,13 +2113,12 @@ const AssistantRow = memo(function AssistantRow({
 	 * until the reader actually flips the switch.
 	 */
 	answerRail: boolean;
+	showResponseStamp: boolean;
 	/** §E3's foot line data, on the row that closes the turn. */
 	foot?: TurnFoot | null;
 	/**
-	 * The run above carries a turn bar, so its closing line (the numbers AND the
-	 * stamp) lives there instead: one summary and one stamp per turn (§4.3/§4.5,
-	 * and the F5 defect the bar suppresses the foot for). Expanded or not — the
-	 * bar stays the toggle and the line stays withheld.
+	 * A turn bar already summarizes the work. Omit only the duplicate caption:
+	 * a message's own clock and actions never move onto that bar.
 	 */
 	closingLineSuppressed?: boolean;
 	conversationId?: string;
@@ -2200,13 +2204,17 @@ const AssistantRow = memo(function AssistantRow({
 	 * call but a second place for the two to drift apart).
 	 */
 	const quotable = isQuotable(record, remainingContent);
-	/*
-	 * THE ONE GATE FOR THE IN-BETWEEN OVERLAY, shared by the prose's reserved
-	 * gutter band and the overlay itself so they cannot drift: commentary is the
-	 * row that carries its own calls (`isFinalResponse` false), is settled, and
-	 * has visible words.
-	 */
-	const commentaryOverlay = !closesTurn && quotable && !isFinalResponse(record);
+	const final = isFinalResponse(record);
+	const hasCaption =
+		closesTurn && !closingLineSuppressed && foot && foot.actions > 0;
+	const workCaption =
+		hasCaption && foot
+			? `${foot.durationS !== null ? t("ui.chat.canonical.transcript.worked_for", { duration: formatDuration(foot.durationS) }) : t("ui.chat.canonical.transcript.worked")} · ${t("ui.chat.canonical.fold.count.actions", { count: foot.actions })}`
+			: undefined;
+	const hasMetaLine = showResponseStamp || hasCaption;
+	const gutterActions = quotable && !hasMetaLine;
+	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
+	const entryId = forkEntryId(record) ?? undefined;
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			{/*
@@ -2220,7 +2228,7 @@ const AssistantRow = memo(function AssistantRow({
 					"relative break-words text-ink",
 					/*
 					 * THE NARROW GUTTER BAND (design round 1, D2; UX U2). Below the wide
-					 * breakpoint the commentary overlay sits INSIDE the column's trailing
+					 * breakpoint the action overlay sits INSIDE the column's trailing
 					 * edge, over the prose - the designer measured it covering text at the
 					 * app's 800px minimum. Reserving 40px here (28px bare Copy target +
 					 * 12px clearance) makes the prose wrap BEFORE the control instead of
@@ -2228,7 +2236,7 @@ const AssistantRow = memo(function AssistantRow({
 					 * and the padding returns to zero, so the wide layout is unchanged.
 					 * A horizontal band only: no reserved ROW, no pill, no smaller target.
 					 */
-					commentaryOverlay && "pe-10 @min-[900px]/chatcol:pe-0",
+					gutterActions && "pe-10 @min-[900px]/chatcol:pe-0",
 					/*
 					 * THE ANSWER'S FOCUS RING, moved off the full-width row wrapper for the
 					 * user bubble's reason: focus is drawn around the content the reader
@@ -2383,229 +2391,56 @@ const AssistantRow = memo(function AssistantRow({
 					/>
 				)}
 			</div>
-			{/*
-			 * One caption per TURN, on the answer it was working towards - not one per
-			 * settled answer. `closesTurn` is computed over the whole record list by
-			 * `closingAnswerIds` and passed in, because "is this a settled answer" is a fact
-			 * about a record while "is this the turn's answer" is a fact about the turn:
-			 * the operator's "just the final responses, not the in-progress tool
-			 * intent/response" contrasts with the prose an agent writes BETWEEN calls, and
-			 * gating on `!record.streaming` alone painted one clock per paragraph (round
-			 * 1's D1/Q-2). `stopReason` is not the test either
-			 * way: a durable entry can carry a null stop reason.
-			 */}
-			{/*
-			 * OUTSIDE the content box above, so a selection drag over the answer cannot
-			 * sweep a clock into a quote (`turnRef` is what the toolkit reads, and the
-			 * stamp must not be inside it). `mt-1` is the same 4px the user-side
-			 * caption takes from its column's `gap-1`; it is a margin here because this
-			 * row's parent is the message container rather than a flex column, and
-			 * wrapping the answer in one to borrow the gap would change how the
-			 * markdown's own block margins collapse.
-			 */}
-			{/*
-			 * ALIGNED STRUCTURALLY, NOT BY A GUTTER. This line is a sibling of the answer's
-			 * content box inside `MessageContainer`, which is `relative w-full` for an agent
-			 * row (D11: the 40px gutter and the agent glyph it existed for are both
-			 * deleted), so the two share the container's own left edge with nothing between
-			 * them. The comment this replaces named a `pl-10` gutter that no class in
-			 * `features/chat` supplies any more, and a frame cannot settle an edge claim -
-			 * so the rail is MEASURED from the rendered DOM
-			 * (`scripts/chat-alignment-geometry.mjs`), and the numbers are in
-			 * `docs/evidence/chat-canonical-message-actions/README.md`.
-			 */}
-			{/*
-			 * THE THREE PLACEMENTS, DECIDED BY THE MESSAGE'S ROLE AND NOT ITS
-			 * POSITION (operator, 2026-10-20).
-			 *
-			 * - A FINAL RESPONSE (settled, paints text, carries no `tool_calls` of its
-			 *   own - `turn-segments.ts::isFinalResponse`) gets an IN-FLOW meta row
-			 *   under its prose: the same `mt-1 flex items-center gap-2` rhythm the
-			 *   foot line uses, with the action row at the trailing edge. It reserves
-			 *   its line at rest, exactly as the foot line does, because the reader is
-			 *   being handed something and the control belongs to that handover. No
-			 *   `Worked for` caption: that is the TURN's fact, stated once, on the foot.
-			 *   The message's own time IS stated here (operator, 2026-10-20: "if it is a
-			 *   final response, it has a time" - every one of them, including the
-			 *   in-between responses this row exists for). Placements: a closing answer
-			 *   keeps the stamp on its foot, which is why this row is the NON-closing
-			 *   branch and the two cannot double-paint one message; a mid-turn final
-			 *   states the stamp after the action row inside the same right-aligned span.
-			 *
-			 *   THE STAMP CANNOT MOVE THE ICONS, and the icons cannot move it: the action
-			 *   row is `ACTION_ROW_REVEAL_CLASSES` (opacity-only, width reserved at rest),
-			 *   the stamp is its sibling AFTER the toolbar rather than inside it, and the
-			 *   span's `gap-2` is static. So the pointer arriving fades icons in beside a
-			 *   stamp that was already painted, and the stamp is never part of the reveal.
-			 *   Open PR #1236's opt-in relative-time setting is a separate product
-			 *   decision; this surface states absolute time and adds no setting.
-			 *
-			 * - AN IN-BETWEEN STATUS ROW (an assistant message that carries its own
-			 *   `tool_calls`) is the ONLY class the hover-only overlay was ever for:
-			 *   narration is not a handover, so it reserves no line, and hovering the
-			 *   paragraph raises a bare Copy control in the gutter. The measured
-			 *   reason the overlay exists is still true - the old flow child cost
-			 *   32px per settled paragraph for a control nobody could see - it was
-			 *   just applied to the wrong population.
-			 *
-			 * `quotable` is the settled-and-has-words gate for the ACTION ROW, not
-			 * for the row's time: a reply-only final response (its body is only the
-			 * `<reply-to>` transport markup) has no words to copy and so no toolbar,
-			 * but it is still a final response and still states its own time. The
-			 * meta row therefore renders on `isFinalResponse` alone; the toolbar is
-			 * the optional child (review round 1, C3: "if it is a final response, it
-			 * has a time" has no reply-only exception).
-			 *
-			 * NO `revealId` on either: the one-time arrival flash is the closing
-			 * answer's discoverability cue. Passing it here would flash a control
-			 * under every paragraph a live turn settles - the per-paragraph churn
-			 * #698 removed.
-			 */}
-			{!closesTurn && isFinalResponse(record) && (
-				<div className={cn("mt-1 flex items-center gap-2 text-meta")}>
-					<span className={cn("ms-auto flex shrink-0 items-center gap-2")}>
-						{quotable && (
-							<AnswerActionRow
-								kind="response"
-								bodyText={remainingContent}
-								agentId={conversationId}
-								speechId={record.id}
-								conversationId={conversationId}
-								entryId={forkEntryId(record) ?? undefined}
-							/>
-						)}
-						<TurnTimestamp timestamp={record.ts} scope="answer" />
-					</span>
-				</div>
-			)}
-			{commentaryOverlay && (
-				<AnswerActionRow
-					overlay
-					overlayClassName="@min-[900px]/chatcol:-end-10"
-					kind="commentary"
-					bodyText={remainingContent}
-				/>
-			)}
-			{closesTurn && (
-				/*
-				 * THE TURN-FOOT LINE (§E3), and the one line D9 leaves behind.
-				 *
-				 * `Worked for 1m 12s · 8 actions · 1 failed`, at the turn's own left edge,
-				 * with the stamp at the far end. The stamp dates the CLOSING ANSWER; it
-				 * is not an alternative to the per-message stamps, which are stated on
-				 * every user message and every non-closing final response. What D9
-				 * removed was the PER-TOOL-GROUP clock: those were about a third of a
-				 * long thread's vertical run and said nothing the foot does not say
-				 * once, so the per-call clock stays gone.
-				 *
-				 * THE FAILURE COUNT IS A CONTROL (U14, Cursor 3's `3 Files Edited -
-				 * Review`): it opens the first failed row and scrolls to it, which is the
-				 * only route from "something failed" to the thing that failed without
-				 * reading the run. It resolves its row INSIDE the transcript it is drawn in
-				 * (`closest`, not a document-wide query) so a canvas pane rendering the
-				 * same record cannot be the one that opens, and it opens that row's
-				 * disclosure BEFORE scrolling - the detail is what the reader came for, and
-				 * landing on a closed row would make the jump a second click.
-				 *
-				 * THE ANSWER'S ACTION ROW RIDES THIS LINE (issue #695, design memo (c)). It is
-				 * not a second band: a band of its own would cost a whole row per turn and
-				 * would leave the turn's LAST line being controls rather than the turn's own
-				 * fact.
-				 *
-				 * THE CAPTION KEEPS THE RAIL AND THE ACTIONS TAKE THE FAR END (operator
-				 * direction, 2026-10-01: "now that the action buttons only show up on hover,
-				 * the Worked for and action count looks a bit weird - rearrange so those are
-				 * on the leftmost extent and the action buttons are to the right"). This
-				 * SUPERSEDES the round-1 arrangement, where the actions took the line's left
-				 * edge so the reader's eye returned to one rail: the row's reveal
-				 * (`ACTION_ROW_REVEAL_CLASSES`) is opacity-only, so the buttons hold their
-				 * box at rest but paint nothing - and a caption that FOLLOWED them read as
-				 * indented by ~60px of nothing under the prose it belongs to. Now the
-				 * caption starts at the content's own left edge - the same rail as the prose
-				 * (`scripts/chat-alignment-geometry.mjs` measures it), and the right cluster
-				 * is `[actions][stamp]` with the stamp rightmost, riding the actions'
-				 * `ms-auto` spacer. The reveal stays opacity-only, so nothing moves when
-				 * the buttons appear: the idle and hovered frames of the operator's state,
-				 * and the caption/actions/stamp boxes the geometry script reads per state,
-				 * are under `docs/evidence/chat-canonical-message-actions/` and its
-				 * `-foot-before` sibling. The exact right-cluster composition is the design
-				 * round's to settle; this is the clean default it judges.
-				 *
-				 * THE TWO HALVES OF THIS LINE HAVE DIFFERENT CONDITIONS, which is why the
-				 * gate moved from the line to the pieces. The ACTIONS and the STAMP are
-				 * facts about the final agent answer itself (so `[actions][stamp]` always
-				 * renders at the bottom-right of every closing answer, matching non-closing
-				 * final responses); only the redundant `Worked for ... · N actions` caption
-				 * stands down when a sole collapsed tool bar above already states it
-				 * (`closingLineSuppressed`). A condensed tool group bar never carries a
-				 * wall-clock timestamp.
-				 */
-				<div className={cn("mt-1 flex items-center gap-2 text-meta")}>
-					{!closingLineSuppressed && foot && foot.actions > 0 && (
-						<>
-							<span className={cn("text-ink-dim")}>
-								{foot.durationS !== null
-									? t("ui.chat.canonical.transcript.worked_for", {
-											duration: formatDuration(foot.durationS),
-										})
-									: t("ui.chat.canonical.transcript.worked")}
-							</span>
-							<span aria-hidden={true} className={cn("text-ink-dim")}>
-								·
-							</span>
-							<span className={cn("text-ink-dim")}>
-								{t("ui.chat.canonical.fold.count.actions", {
-									count: foot.actions,
-								})}
-							</span>
-							{/* NO FAILURE TALLY (operator, 2026-09-29, issue #6): the
-							 * foot's `· N failed` control is retired with the bar's —
-							 * failures stay discoverable by expanding the rows, which
-							 * keep their red markers; no surface tallies them. */}
-						</>
-					)}
-					{/*
-					 * The gate the Quote control above already uses, for its reason: an answer
-					 * still receiving deltas is a prefix the next token falsifies, so there is
-					 * nothing settled to copy, and a body with no words in it (a `<reply-to>`
-					 * send's markup alone) has nothing to offer either.
-					 */}
-					{quotable && (
-						/*
-						 * `ms-auto` sits on the WRAPPER rather than the row (the row takes no
-						 * className): it is the first box of the right cluster, so it - and
-						 * the stamp that follows it - ride the line's far end while the
-						 * caption keeps the rail. `shrink-0` because the controls are the
-						 * line's fixed part: the caption is the side with slack (it can
-						 * wrap), and the buttons must never be what a narrow column squeezes.
-						 */
-						<span className={cn("ms-auto flex shrink-0")}>
-							<AnswerActionRow
-								bodyText={remainingContent}
-								agentId={conversationId}
-								speechId={record.id}
-								revealId={record.id}
-								revealAt={record.ts}
-								/*
-								 * FORK IS OFFERED FROM THE MESSAGE, not only from the sidebar
-								 * row (#739), on the same gate the actions themselves carry:
-								 * `forkEntryId` is the journal entry a cut can land at, and
-								 * `conversationId` is the picker's subject, explicit because
-								 * this transcript can be rendered for a conversation that is
-								 * not the pane's own - a request must never be answered with
-								 * a substituted conversation. A transcript mounted with no
-								 * conversation passes neither, so the row offers no Fork there.
-								 */
-								conversationId={conversationId}
-								entryId={forkEntryId(record) ?? undefined}
-							/>
+			{/* Outside turnRef so no clock or caption can enter a quoted selection.
+			 * This line only exists for actual metadata: the direct action buttons
+			 * sit beside it but have no say in its height. */}
+			{hasMetaLine ? (
+				<div
+					data-lo-response-footer=""
+					className="mt-1 flex min-w-0 items-center gap-2 text-meta"
+				>
+					{workCaption && (
+						<span className="min-w-0 truncate text-ink-dim" title={workCaption}>
+							{workCaption}
 						</span>
 					)}
-					<span className={cn(!quotable && "ms-auto")}>
-						<TurnTimestamp timestamp={record.ts} scope="answer" />
+					<span className="ms-auto flex min-w-0 items-center gap-2">
+						{quotable && (
+							<AnswerActionRow
+								compact="line"
+								kind={kind}
+								bodyText={remainingContent}
+								agentId={conversationId}
+								speechId={record.id}
+								revealId={closesTurn ? record.id : undefined}
+								revealAt={record.ts}
+								conversationId={conversationId}
+								entryId={entryId}
+							/>
+						)}
+						{showResponseStamp && (
+							<TurnTimestamp
+								timestamp={record.ts}
+								scope="answer"
+								className="min-w-0 shrink truncate"
+							/>
+						)}
 					</span>
 				</div>
-			)}
+			) : gutterActions ? (
+				<AnswerActionRow
+					overlay={kind === "commentary"}
+					compact={kind === "commentary" ? undefined : "menu"}
+					overlayClassName="@min-[900px]/chatcol:-end-10"
+					kind={kind}
+					bodyText={remainingContent}
+					agentId={conversationId}
+					speechId={record.id}
+					conversationId={conversationId}
+					entryId={entryId}
+					answerTimestamp={final ? responseStampTime(record.ts) : undefined}
+				/>
+			) : null}
 		</MessageContainer>
 	);
 });
@@ -4083,6 +3918,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * bug #490 fixed (`bash  … {"text": 200…` drawn as if it were the command).
 	 */
 	answerRail = false,
+	showResponseStamp = false,
 	foot = null,
 	closingLineSuppressed = false,
 	labelPending = false,
@@ -4122,6 +3958,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * memoised, and the value changes only when the reader flips the switch.
 	 */
 	answerRail?: boolean;
+	showResponseStamp?: boolean;
 	/** The turn's own foot line, on the row that closes it (§E3). */
 	foot?: TurnFoot | null;
 	/** The run above carries a bar; see `AssistantRow`'s copy of this prop. */
@@ -4274,6 +4111,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					animateStream={animateStream}
 					closesTurn={row.closesTurn}
 					answerRail={answerRail}
+					showResponseStamp={showResponseStamp}
 					foot={foot}
 					closingLineSuppressed={closingLineSuppressed}
 					conversationId={conversationId}
@@ -4366,7 +4204,12 @@ const TranscriptRow = memo(function TranscriptRow({
 	}
 	if (body === null) return null;
 	return (
-		<TranscriptCopyMenu getPayload={getCopyPayload}>
+		<TranscriptCopyMenu
+			getPayload={getCopyPayload}
+			answerTimestamp={
+				isFinalResponse(record) ? responseStampTime(record.ts) : undefined
+			}
+		>
 			<div
 				data-record-id={record.id}
 				// The row's SPEAKER, as a machine-readable marker beside the id. It exists because
@@ -4815,6 +4658,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
+	// Use the full loaded history, before paging or relocating a live Ask card:
+	// its durable receipt still belongs to the original exchange.
+	const selectResponseStamps = useMemo(createResponseStampSelector, []);
+	const responseStamps = selectResponseStamps(shownRecords, painted.records);
 	const askSession = inlineAskFeed?.sessionId ?? sessionId;
 	const askRoute = conversationId ?? askSession;
 	const visibleAskTail = useRef<{
@@ -7662,13 +7509,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			plan.segments.forEach((segment, index) => {
 				for (const id of segment.segmentIds) segmentOf.set(id, index);
 			});
-			/*
-			 * The turn's ONE stamp lives on the bar that carries it, and that bar
-			 * withholds the answer's own closing line (`stampTs` is set only when
-			 * that bar is the run's sole pre-answer segment, so the totals it
-			 * states are the turn's). Any other shape keeps the foot: it is where
-			 * the turn's totals and stamp go when the bars state only parts.
-			 */
+			// The fold model's historical `stampTs` marks a sole pre-answer bar
+			// that already summarizes the whole turn. Only the duplicate caption
+			// stands down; message clocks are elected separately.
 			const footWithheld = plan.segments.some(
 				(segment) => segment.collapsed && segment.stampTs !== null,
 			);
@@ -7819,8 +7662,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					key,
 					marksHead,
 					markHeight,
+					// Paging older records can alter clock eligibility without a
+					// new record object. Never reuse its old measured height then.
 					renderSignature: entryRows
-						.map((row) => entryRecordRevision(row.record))
+						.map(
+							({ record }) =>
+								`${entryRecordRevision(record)}:${responseStamps.has(record.id)}`,
+						)
 						.join(","),
 					firstId: mountKeyOf(first.record),
 					ids,
@@ -7850,6 +7698,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			hasMark,
 			turnHeads,
 			markHeight,
+			responseStamps,
 			viewStateStore,
 			viewStateVersion,
 		],
@@ -8183,6 +8032,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				closingLineSuppressed={suppressClosingLine}
 				undelivered={undelivered}
 				answerRail={answerRail}
+				showResponseStamp={responseStamps.has(group.row.record.id)}
 				stopping={stopping === true}
 				settledSound={settledSoundRowIds.has(group.row.record.id)}
 				supplementCondensed={supplementCondensed}
