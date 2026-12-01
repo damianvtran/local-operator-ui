@@ -1335,9 +1335,18 @@ export const Running: Story = {
 };
 
 const ActivityHandoffFrame = () => {
-	const [stage, setStage] = useState<"before" | "trace" | "done" | "reconnect">(
-		"before",
-	);
+	const [stage, setStage] = useState<
+		| "waiting"
+		| "before"
+		| "trace"
+		| "between"
+		| "next"
+		| "job"
+		| "job-trace"
+		| "done"
+		| "idle"
+		| "reconnect"
+	>("before");
 	const [start] = useState(() => Date.now() - 15_000);
 	const history = useMemo(
 		() =>
@@ -1358,27 +1367,112 @@ const ActivityHandoffFrame = () => {
 		() =>
 			runCalls(
 				history,
-				[{ ...CALL_A, id: "handoff-call", holding: true }],
+				[
+					{
+						...CALL_A,
+						id: "handoff-call",
+						intent: "Checking staging logs",
+						holding: true,
+					},
+				],
 				start,
 			),
 		[history, start],
 	);
-	const done = useMemo(
-		() => runCalls(history, [{ ...CALL_A, id: "handoff-call" }], start),
+	const between = useMemo(
+		() =>
+			runCalls(
+				history,
+				[{ ...CALL_A, id: "handoff-call", intent: "Checking staging logs" }],
+				start,
+			),
 		[history, start],
+	);
+	const next = useMemo(
+		() =>
+			runCalls(
+				between,
+				[
+					{
+						...CALL_B,
+						id: "handoff-next",
+						intent: "Reading the verification report",
+						holding: true,
+					},
+				],
+				start + 1000,
+			),
+		[between, start],
+	);
+	const job = useMemo(
+		() =>
+			applyHistoryPage(history, {
+				entries: [
+					{
+						id: "handoff-job",
+						type: "message",
+						ts: (start + 500) / 1000,
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "staging-fixture",
+								text: "background job 'staging-fixture' completed:\nThe smoke checks passed.",
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[history, start],
+	);
+	const jobTrace = useMemo(
+		() =>
+			runCalls(
+				job,
+				[
+					{
+						...CALL_A,
+						id: "handoff-job-followup",
+						intent: "Checking staging logs",
+					},
+				],
+				start + 1000,
+			),
+		[job, start],
 	);
 	const pane = useRef<HTMLDivElement>(null);
 	return (
 		<div className="bg-canvas p-4">
-			<div className="mb-4 flex gap-4">
+			<div className="mb-4 flex flex-wrap gap-4">
+				<button type="button" onClick={() => setStage("waiting")}>
+					Waiting for agent
+				</button>
 				<button type="button" onClick={() => setStage("before")}>
 					Before trace
 				</button>
 				<button type="button" onClick={() => setStage("trace")}>
 					First trace
 				</button>
+				<button type="button" onClick={() => setStage("between")}>
+					Between calls
+				</button>
+				<button type="button" onClick={() => setStage("next")}>
+					Next call
+				</button>
+				<button type="button" onClick={() => setStage("job")}>
+					Job result, no tools
+				</button>
+				<button type="button" onClick={() => setStage("job-trace")}>
+					Tool after job
+				</button>
 				<button type="button" onClick={() => setStage("done")}>
 					Settled
+				</button>
+				<button type="button" onClick={() => setStage("idle")}>
+					Idle
 				</button>
 				<button type="button" onClick={() => setStage("reconnect")}>
 					Reconnecting
@@ -1393,11 +1487,23 @@ const ActivityHandoffFrame = () => {
 						} as CanonicalFrontendState
 					}
 					transcript={
-						stage === "trace" ? trace : stage === "done" ? done : history
+						{
+							trace,
+							between,
+							next,
+							job,
+							"job-trace": jobTrace,
+							done: between,
+							before: history,
+							idle: history,
+							reconnect: history,
+							waiting: history,
+						}[stage]
 					}
 					gate={null}
-					waiting={stage !== "done"}
-					starting={false}
+					waiting={stage !== "done" && stage !== "idle" && stage !== "waiting"}
+					starting={stage === "waiting"}
+					startingSince={start}
 					loadingOlder={false}
 					onLoadOlder={async () => true}
 					containerRef={pane}

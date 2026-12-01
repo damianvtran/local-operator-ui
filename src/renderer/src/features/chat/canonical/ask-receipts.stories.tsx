@@ -221,6 +221,7 @@ const PendingFlow = () => {
 	const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
 	const [reveal, setReveal] = useState<InlineAskReveal | null>(null);
 	const [saved, setSaved] = useState<TranscriptRecord[]>([]);
+	const [historyOnly, setHistoryOnly] = useState(false);
 	const frontend = {
 		asks,
 		asks_open: asks.filter((ask) => ask.status === "open").length,
@@ -232,9 +233,11 @@ const PendingFlow = () => {
 			<div className="flex h-[580px] min-w-0">
 				<div ref={pane} className="min-w-0 flex-1">
 					<CanonicalTranscript
+						key={String(historyOnly)}
 						transcript={transcript}
 						inlineAskFeed={{
-							items,
+							sessionId: FIXTURE_SESSION,
+							items: historyOnly ? [] : items,
 							onAnswer: (request) => {
 								setReveal(request);
 								setDrawer(true);
@@ -292,20 +295,42 @@ const PendingFlow = () => {
 					</div>
 				)}
 			</div>
-			<button
-				type="button"
-				onClick={() => {
-					// Keep the stale queue projection on purpose: history must replace,
-					// not duplicate, each inline answer.
-					setSaved(
-						items.flatMap(({ receipt }) =>
-							receipt ? [{ ...receipt, id: `receipt:${receipt.askId}` }] : [],
-						),
-					);
-				}}
-			>
-				Publish durable receipt
-			</button>
+			<div className="flex flex-wrap gap-4">
+				<button
+					type="button"
+					onClick={() =>
+						setAsks((current) =>
+							current.map((ask) =>
+								ask.status === "answered" ? { ...ask, delivered: true } : ask,
+							),
+						)
+					}
+				>
+					Mark delivered
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						// Both feeds deliberately contain the answer during the handoff.
+						setSaved(
+							items.flatMap(({ receipt }) =>
+								receipt ? [{ ...receipt, id: `receipt:${receipt.askId}` }] : [],
+							),
+						);
+					}}
+				>
+					Publish durable receipt
+				</button>
+				<button
+					type="button"
+					onClick={() => {
+						setDrawer(false);
+						setHistoryOnly(true);
+					}}
+				>
+					Reload from history
+				</button>
+			</div>
 		</div>
 	);
 };

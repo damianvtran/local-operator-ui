@@ -920,7 +920,7 @@ test("the compact action popover opens without a tooltip and returns keyboard fo
 		await rig.click(trigger);
 		assert.ok(menu(), "the focused trigger opens the popover");
 	};
-	const escape = async () => {
+	const pressEscape = async () => {
 		await rig.key(document.activeElement, { key: "Escape" });
 		// Radix restores focus on a timer after the focus scope unmounts.
 		await act(async () => {
@@ -940,7 +940,7 @@ test("the compact action popover opens without a tooltip and returns keyboard fo
 		document.activeElement === menu(),
 		"focus starts inside the popover before the actions in tab order",
 	);
-	await escape();
+	await pressEscape();
 	assert.ok(!menu(), "one Escape dismisses the popover");
 	assert.ok(document.activeElement === trigger, "Escape restores the trigger");
 
@@ -953,7 +953,7 @@ test("the compact action popover opens without a tooltip and returns keyboard fo
 		document.querySelector('[role="tooltip"]'),
 		"an intentionally focused action can still show its label",
 	);
-	await escape();
+	await pressEscape();
 	assert.ok(
 		!menu(),
 		"an action's tooltip cannot take the first Escape away from the popover",

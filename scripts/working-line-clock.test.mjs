@@ -1121,7 +1121,14 @@ test("a reconnecting pane keeps its working line, and a terminal statement takes
 			api.line(),
 			"a reconnecting pane with a streaming last reading keeps its working line",
 		);
-		assert.equal(api.line().querySelector(".lo-intent-shimmer-wave"), null);
+		assert.equal(
+			api.line().querySelector(".lo-intent-shimmer-base")?.textContent,
+			"Thinking",
+		);
+		assert.equal(
+			api.line().querySelectorAll(".lo-intent-shimmer-wave[data-run]").length,
+			1,
+		);
 		await api.render(null, {
 			status: "unavailable",
 			failure: streamFailureNotice(null),

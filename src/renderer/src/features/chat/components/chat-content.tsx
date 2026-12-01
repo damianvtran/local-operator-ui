@@ -2193,10 +2193,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const inlineAskFeed = useMemo(
 			() => ({
+				sessionId: sessionId ?? null,
 				items: inlineAskItems,
 				onAnswer: canonical.onAnswerAsk ? handleInlineAskReveal : undefined,
 			}),
-			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems],
+			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems, sessionId],
 		);
 		const clearInlineAskReveal = useCallback((request: InlineAskReveal) => {
 			setInlineAskReveal((current) => (current === request ? null : current));

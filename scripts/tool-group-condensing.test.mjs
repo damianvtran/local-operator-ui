@@ -347,7 +347,7 @@ test("1. tool-group-header-model formats active, settled intent, no-intent fallb
 
 	const thinkingGap = buildToolGroupHeader({
 		active: true,
-		intents: ["Reading config"],
+		intents: [],
 		activeTool: null,
 		actionCount: 2,
 	});
@@ -626,6 +626,36 @@ test("2. transcript-reducer preserves intent across compose -> start -> end and 
 	});
 	const segRec = paged.records.find((r) => r.kind === "collapsed_segment");
 	assert.deepEqual(segRec?.intents, ["Read schema", "Run checks"]);
+});
+
+test("a cold inter-tool gap uses the most recent intent; repeated intents stay deduped only in the tooltip", () => {
+	const activity = {
+		active: true,
+		intents: ["Reading config", "Running checks", "Reading config"],
+		actionCount: 3,
+	};
+	const gap = buildToolGroupHeader(activity);
+	assert.equal(gap.text, "Reading config");
+	assert.equal(gap.kind, "intent");
+	assert.equal(
+		gap.tooltip.split("\n").filter((line) => line === gap.text).length,
+		1,
+	);
+	assert.equal(
+		buildToolGroupHeader({ ...activity, active: false, turnActive: true }).text,
+		"Reading config",
+	);
+	const next = buildToolGroupHeader({
+		...activity,
+		activeTool: {
+			phase: "running",
+			toolName: "bash",
+			intent: "Comparing reports",
+			summary: "",
+			op: "",
+		},
+	});
+	assert.equal(next.text, "Comparing reports");
 });
 
 test("3. IntentShimmer enforces 150ms dwell, 400ms thinking-gap grace, 200ms exit cross-fade, monotonic phase, and zero text doubling", async (t) => {
@@ -1640,6 +1670,12 @@ test("ask cards replace with one public durable answer outside the tool fold", a
 				},
 			},
 		},
+		{
+			id: "a-after-ask",
+			type: "message",
+			ts: TS / 1000 + 60,
+			payload: { role: "assistant", content: "The staging build passed." },
+		},
 	]);
 	const record = durable.records.find((r) => r.kind === "ask_response");
 	assert.deepEqual(record.answers.fixture_key, ["[FIXTURE_KEY]"]);
@@ -1651,16 +1687,19 @@ test("ask cards replace with one public durable answer outside the tool fold", a
 		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
 	t.after(() => client.clear());
-	const props = (askStatus, transcript) =>
+	const props = (askStatus, transcript, key = "live", route = sessionId) =>
 		h(
 			QueryClientProvider,
 			{ client },
 			h(CanonicalTranscript, {
+				key,
 				transcript,
 				inlineAskFeed: {
+					sessionId: route,
 					items: inlineAsks(
 						sessionId,
-						askQueueView({ asks: [{ ...ask, ...askStatus }] }).rows,
+						askQueueView({ asks: askStatus ? [{ ...ask, ...askStatus }] : [] })
+							.rows,
 					),
 					onAnswer: () => {},
 				},
@@ -1680,31 +1719,84 @@ test("ask cards replace with one public durable answer outside the tool fold", a
 		container.querySelector("[data-inline-ask] button").textContent,
 		"Answer",
 	);
+	const open = container.querySelector("[data-inline-ask]");
+	const readQuestions = (element, selector) => [
+		...element.querySelectorAll(selector),
+	];
+	const questionStyle = readQuestions(open, "p")[0].className;
+	const assertAnswer = (stage) => {
+		const receipts = [...container.querySelectorAll("[data-ask-receipt]")];
+		assert.equal(receipts.length, 1, `${stage}: one visible receipt`);
+		const [card] = receipts;
+		assert.equal(card.closest("[data-turn-summary]"), null, stage);
+		assert.equal(card.querySelector("button"), null, stage);
+		for (const token of [
+			"rounded-lg",
+			"border",
+			"border-hairline",
+			"px-3",
+			"py-3",
+		]) {
+			assert.ok(open.classList.contains(token), `pending: ${token}`);
+			assert.ok(card.classList.contains(token), `${stage}: ${token}`);
+		}
+		const questions = readQuestions(card, "dt");
+		assert.deepEqual(
+			questions.map((el) => el.textContent),
+			ask.questions.map((q) => q.question),
+			stage,
+		);
+		assert.ok(
+			questions.every((el) => el.className === questionStyle),
+			`${stage}: question treatment stays the same`,
+		);
+		assert.deepEqual(
+			[...card.querySelectorAll("dd")].map((el) => el.textContent),
+			["Smoke, Integration", "[FIXTURE_KEY]", "No answer given"],
+			stage,
+		);
+		assert.equal(
+			container.textContent.includes("raw-not-for-transcript"),
+			false,
+			stage,
+		);
+	};
 	const accepted = { status: "answered", delivered: false, answers: cells };
+	const delivered = { ...accepted, delivered: true };
 	await render(props(accepted, page([user])));
-	assert.equal(container.querySelector("[data-inline-ask]"), null);
+	await t.test("queue acknowledgement", () => assertAnswer("acknowledged"));
+	await render(props(delivered, page([user])));
+	await t.test("delivery before history is painted", () =>
+		assertAnswer("delivered"),
+	);
+	await render(props(delivered, durable));
+	await t.test("completed turn with both feeds present", () =>
+		assertAnswer("completed"),
+	);
+	await render(props(null, durable, "reloaded"));
+	await t.test("reloaded from history without the queue", () =>
+		assertAnswer("reloaded"),
+	);
+	await render(props(delivered, page([user]), "cold"));
 	assert.equal(
-		container.querySelectorAll("[data-inline-ask-tail] [data-ask-receipt]")
-			.length,
-		1,
+		container.querySelector("[data-ask-receipt]"),
+		null,
+		"cold historical deliveries are not moved to the tail",
 	);
-	await render(props(accepted, durable));
-	const receipts = [...container.querySelectorAll("[data-ask-receipt]")];
+	await render(props({ status: "open" }, page([user]), "cold"));
+	await render(props(delivered, { ...page([user]), viewEpoch: 1 }, "cold"));
 	assert.equal(
-		receipts.length,
-		1,
-		"stale queue receipt yields to the durable row",
+		container.querySelector("[data-ask-receipt]"),
+		null,
+		"an epoch reset drops prior ownership",
 	);
-	assert.equal(receipts[0].closest("[data-turn-summary]"), null);
-	assert.deepEqual(
-		[...receipts[0].querySelectorAll("dt")].map((el) => el.textContent),
-		ask.questions.map((q) => q.question),
+	await render(props({ status: "open" }, page([user]), "cold"));
+	await render(props(delivered, page([user]), "cold", "another-session"));
+	assert.equal(
+		container.querySelector("[data-ask-receipt]"),
+		null,
+		"a stale feed cannot cross a route switch",
 	);
-	assert.deepEqual(
-		[...receipts[0].querySelectorAll("dd")].map((el) => el.textContent),
-		["Smoke, Integration", "[FIXTURE_KEY]", "No answer given"],
-	);
-	assert.equal(container.textContent.includes("raw-not-for-transcript"), false);
 });
 
 test("12. Live elapsed working clock: hidden <10s, reveals 1m 9s at >=10s, hides on settle, never resets across tools, and leaks zero timers", async (t) => {

@@ -324,15 +324,23 @@ const labelsOf = (row) =>
 		button.getAttribute("aria-label"),
 	);
 
-test("the stamped handover keeps compact actions; a later closing update has no footer", async () => {
+test("the stamped handover keeps compact actions; a later wake update has no footer", async (t) => {
 	const { dom, press, written, unmount } = await mountTranscript([
 		gateUser("u1", "Is the March import finished?"),
 		gateAnswer("a1", "It finished with four invoices outstanding."),
+		// The receipt, not the wording of the update, starts ambient work.
 		{
-			...gateAnswer("a2", "Update: the fourth one cleared."),
+			kind: "wake",
+			id: "wake",
 			ts: GATE_TS + 2_000,
+			text: "Check the ledger again.",
+		},
+		{
+			...gateAnswer("a2", "The fourth one cleared."),
+			ts: GATE_TS + 3_000,
 		},
 	]);
+	t.after(unmount);
 	const rows = responseRows(dom);
 	assert.equal(
 		rows.length,
@@ -359,7 +367,7 @@ test("the stamped handover keeps compact actions; a later closing update has no 
 		"the actions do not set the line height",
 	);
 	const closing = dom.window.document.querySelector('[data-record-id="a2"]');
-	assert.equal(closing.querySelector("[data-lo-response-footer]"), null);
+	assert.ok(!closing.querySelector("[data-lo-response-footer]"));
 	assert.ok(
 		closing.querySelector(
 			'[data-lo-answer-actions] button[aria-label="Answer actions"]',
@@ -407,7 +415,6 @@ test("the stamped handover keeps compact actions; a later closing update has no 
 		["It finished with four invoices outstanding."],
 		"the press copies that response's own text",
 	);
-	await unmount();
 });
 
 test("in-between commentary keeps the bare hover-only overlay, Copy alone", async () => {

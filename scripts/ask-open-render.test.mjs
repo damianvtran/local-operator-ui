@@ -95,7 +95,7 @@ const bundle = await build({
 			export { askDismissals } from "./src/renderer/src/features/chat/ask-open-policy";
 			export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
-			export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";
+			export { projectInlineAskTail, inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";
 			export { askClaimsEscape } from "./src/renderer/src/features/chat/ask-queue";
 			export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
@@ -158,6 +158,7 @@ const {
 	useAskOpenPolicy,
 	askDismissals,
 	askQueueView,
+	projectInlineAskTail,
 	inlineAsks,
 	resolveSessionAskFrame,
 	askClaimsEscape,
@@ -407,12 +408,20 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 	const other = ask("open", { session_id: "other-session" });
 	const settled = ask("answered");
 	const frontend = withRows([first, target, other, settled]);
-	const items = inlineAsks(sessionId, askQueueView(frontend).rows);
-	assert.deepEqual(
-		new Set(items.map((item) => item.target.askId)),
-		new Set([first.ask_id, target.ask_id]),
+	const projected = inlineAsks(sessionId, askQueueView(frontend).rows);
+	assert.equal(
+		projected.find((item) => item.target.askId === settled.ask_id)?.delivered,
+		true,
 	);
-	const pending = items.find((item) => item.target.askId === target.ask_id);
+	const { cards } = projectInlineAskTail(projected, []);
+	assert.deepEqual(
+		new Set(cards.map((card) => card.target.askId)),
+		new Set([first.ask_id, target.ask_id]),
+		"a delivered historical ask cannot become a door on a cold pane",
+	);
+	const pending = cards.find(
+		(card) => card.target.askId === target.ask_id,
+	)?.ask;
 	assert.ok(pending);
 	const origin = document.createElement("button");
 	const container = document.createElement("div");

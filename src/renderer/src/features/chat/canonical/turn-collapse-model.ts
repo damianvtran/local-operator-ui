@@ -57,6 +57,7 @@ import type { HubReceipt } from "../components/trace/receipt-row-model";
 import {
 	type ActiveToolFacts,
 	dedupeIntents,
+	latestToolIntent,
 } from "../components/trace/tool-group-header-model";
 import {
 	displayName,
@@ -1044,6 +1045,8 @@ export type TurnSummaryFacts = {
 	 * span's non-quiet tool rows (or server-projected `collapsed_segment.intents`).
 	 */
 	intents: string[];
+	/** Chronological tail, not the last first-seen item in `intents`. */
+	latestIntent: string | null;
 	/**
 	 * Newest in-flight tool inside the span (`running` -> `composing` ->
 	 * `queued`), or null when no tool is currently in flight.
@@ -1617,6 +1620,10 @@ export function collapsePlan(
 		 * so a parked dock or failure notice never sits below a pulsing bar.
 		 */
 		activeBlocked?: boolean;
+		/** Desktop's presentation-only opt-in for ordinary completed job receipts. */
+		canFoldLiveJobResult?: (
+			record: Extract<TranscriptRecord, { kind: "custom" }>,
+		) => boolean;
 	},
 ): CollapsePlan {
 	dbgCollapsePlanCalls.count += 1;
@@ -1660,6 +1667,7 @@ export function collapsePlan(
 					runHoldsRowId(rows, run, watchedRunId),
 				index === runs.length - 1 && activeTurnOption,
 				activeBlocked,
+				options.canFoldLiveJobResult,
 			),
 		),
 	};
@@ -1820,12 +1828,17 @@ function recordSignature(record: TranscriptRecord): string {
 		if (PLAN_INPUT_PAYLOAD_PATHS.has(key)) continue;
 		const value = source[key];
 		/*
-		 * `text` is REDUCED, never dropped: it grows on every streamed token, and the
-		 * only thing the plan asks of it is its emptiness (`paintsSomething`). The one
-		 * text token that can move a decision is `'' -> 'x'`, and it buys a plan.
+		 * Reduce streaming prose to its emptiness: ordinary tokens can't move the
+		 * partition. A job result is a non-streamed receipt; replacing its text can
+		 * change the Desktop verdict or reveal a material output.
 		 */
 		if (key === "text") {
-			projected[key] = value ? 1 : 0;
+			projected[key] =
+				record.kind === "custom" && record.customType === "job_result"
+					? value
+					: value
+						? 1
+						: 0;
 			continue;
 		}
 		if (key === "images") {
@@ -1944,6 +1957,7 @@ export function collapsePlanOptionsKey(options: {
 	olderRowsExist?: boolean;
 	activeTurn?: boolean;
 	activeBlocked?: boolean;
+	canFoldLiveJobResult?: unknown;
 }): string {
 	const parts: string[] = [
 		options.live ? "live" : "settled",
@@ -1958,6 +1972,7 @@ export function collapsePlanOptionsKey(options: {
 	if (options.activeBlocked) {
 		parts.push("act:blocked");
 	}
+	if (options.canFoldLiveJobResult) parts.push("act:live-job");
 	if (options.watchedRunId) parts.push(`watch:${options.watchedRunId}`);
 	if (options.openRuns) {
 		for (const key of [...options.openRuns].sort()) parts.push(`open:${key}`);
@@ -2025,6 +2040,7 @@ export function collapsePlanInputKey(
 		watchedRunId?: string | null;
 		activeTurn?: boolean;
 		activeBlocked?: boolean;
+		canFoldLiveJobResult?: unknown;
 	},
 ): string {
 	return `${rowsKey}\u0001${collapsePlanOptionsKey(options)}`;
@@ -2813,6 +2829,7 @@ function factsOfCollapsedSegment(
 		title: actionsList.length > 0 ? foldSummary(actionsList) : null,
 		countUnits: actionsList.length > 0 ? foldCountSegments(actionsList) : [],
 		intents: dedupeIntents(placeholder.intents ?? []),
+		latestIntent: latestToolIntent(placeholder.intents ?? []),
 		activeTool: null,
 		inFlightComposingCount: 0,
 		proseSummary,
@@ -2875,7 +2892,7 @@ function factsOf(
 		if (row.record.kind === "collapsed_segment") {
 			const hideCross = options.hideCrossSession === true;
 			const segFacts = factsOfCollapsedSegment(row.record, hideCross);
-			for (const intent of segFacts.intents) rawIntents.push(intent);
+			for (const intent of row.record.intents ?? []) rawIntents.push(intent);
 			const buckets = hideCross
 				? row.record.actionBuckets.filter((b) => b.name !== "send")
 				: row.record.actionBuckets;
@@ -3037,6 +3054,7 @@ function factsOf(
 		title: actions.length > 0 ? foldSummary(actions) : null,
 		countUnits: actions.length > 0 ? foldCountSegments(actions) : [],
 		intents: dedupeIntents(rawIntents),
+		latestIntent: latestToolIntent(rawIntents),
 		activeTool,
 		inFlightComposingCount,
 		proseSummary,
@@ -3399,6 +3417,9 @@ function planRun(
 	watched = false,
 	activeTurn = live,
 	activeBlocked = false,
+	canFoldLiveJobResult?: (
+		record: Extract<TranscriptRecord, { kind: "custom" }>,
+	) => boolean,
 ): RunCollapsePlan {
 	const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
 	const records = runRows.map((row) => row.record);
@@ -3985,7 +4006,26 @@ function planRun(
 			const hasToolRow = segRows.some(
 				(row) => row.record.kind === "tool" && !isQuietTurnCall(row.record),
 			);
+			const isActiveTailSpan =
+				activeTurn &&
+				span.to >= liveFrom &&
+				span.to === runRows.length - 1 &&
+				run.endIndex === rows.length - 1;
+			const first = records[span.from];
+			// This result does not open the conversation: a user's still-active
+			// turn already has a working line that can disclose it. Don't extend
+			// that exception to a session-opening, settled, or material receipt.
+			const joinsLiveJobTrace =
+				isActiveTailSpan &&
+				!activeBlocked &&
+				run.opensWithUserRow &&
+				humanPendingBefore[span.from] &&
+				first.kind === "custom" &&
+				first.customType === "job_result" &&
+				!internalEpisodeBoundary(first) &&
+				canFoldLiveJobResult?.(first) === true;
 			const isLoneOpeningReceipt =
+				!joinsLiveJobTrace &&
 				!hasToolRow &&
 				!hasSettledAnswerBefore &&
 				receiptCount > 0 &&
@@ -4020,11 +4060,6 @@ function planRun(
 					isInFlightToolPhase(row.record.phase) &&
 					!isQuietTurnCall(row.record),
 			);
-			const isActiveTailSpan =
-				activeTurn &&
-				span.to >= liveFrom &&
-				span.to === runRows.length - 1 &&
-				run.endIndex === rows.length - 1;
 			const activeHere =
 				!activeBlocked &&
 				((anchored &&
