@@ -578,6 +578,100 @@ export const teamBridgeAgentSessionSchema = z
 	.optional()
 	.catch(undefined);
 
+/*
+ * RADIENT VAULT PILL ENVELOPE (VAULT.md §10.1, C4 Spec §5.2).
+ *
+ * A Team Bridge message carries ONLY `{kind: "vault_item", vault_id, item_id}`
+ * — never a name, kind, username, expiry, or secret value. The pill resolves
+ * display metadata at read time via the desktop status proxy
+ * (`GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`), enforcing live
+ * read-time membership on every view.
+ */
+export const VAULT_ID_RE = /^vlt_[0-9a-f]{24}$/;
+export const VAULT_ITEM_ID_RE = /^vit_[0-9a-f]{24}$/;
+export const TEAM_BRIDGE_MAX_VAULT_ITEMS = 10;
+
+export const teamBridgeVaultItemSchema = z.object({
+	kind: z.literal("vault_item"),
+	vault_id: z.string().regex(VAULT_ID_RE),
+	item_id: z.string().regex(VAULT_ITEM_ID_RE),
+});
+export type TeamBridgeVaultItem = z.infer<typeof teamBridgeVaultItemSchema>;
+
+/** Outbound send shape: `{vault_id, item_id}` without `kind` (VAULT.md §10.1). */
+export const teamBridgeVaultItemRefSchema = z.object({
+	vault_id: z.string().regex(VAULT_ID_RE),
+	item_id: z.string().regex(VAULT_ITEM_ID_RE),
+});
+export type TeamBridgeVaultItemRef = z.infer<
+	typeof teamBridgeVaultItemRefSchema
+>;
+
+/*
+ * DESKTOP VAULT METADATA SCHEMAS (C4 Spec §5.2, VAULT.md §6.3-6.5).
+ *
+ * Deliberately WITHOUT `.passthrough()`: Zod strips any unexpected key at the
+ * parse boundary so secret material (`value`, `username`) can never pass into
+ * renderer state even from a misbehaving proxy. `state` stays an open string so
+ * an unfamiliar future status value maps visibly to `not_found` per VAULT.md
+ * §10.2 instead of throwing a parse error.
+ */
+export const VAULT_ITEM_KINDS = [
+	"login",
+	"api_key",
+	"token",
+	"note",
+	"other",
+] as const;
+export type VaultItemKind = (typeof VAULT_ITEM_KINDS)[number];
+
+export const vaultItemStatusSchema = z.object({
+	state: z.string().min(1),
+	name: z.string().nullable().optional(),
+	kind: z.string().nullable().optional(),
+	scope: z.string().nullable().optional(),
+	expires_at: z.string().nullable().optional(),
+	last_rotated_at: z.string().nullable().optional(),
+	purge_after: z.string().nullable().optional(),
+});
+export type VaultItemStatus = z.infer<typeof vaultItemStatusSchema>;
+
+export const desktopVaultSummarySchema = z.object({
+	id: z.string().regex(VAULT_ID_RE),
+	scope: z.string(),
+	name: z.string().nullable().optional(),
+	tenant_id: z.string().min(1),
+	state: z.string(),
+	item_count: z.number().int().nonnegative().optional(),
+	my_role: z.string().optional(),
+});
+export type DesktopVaultSummary = z.infer<typeof desktopVaultSummarySchema>;
+
+export const desktopVaultListSchema = z.object({
+	vaults: z.array(desktopVaultSummarySchema),
+	next_cursor: z.string().nullable().optional(),
+});
+export type DesktopVaultList = z.infer<typeof desktopVaultListSchema>;
+
+export const desktopVaultItemSummarySchema = z.object({
+	id: z.string().regex(VAULT_ITEM_ID_RE),
+	vault_id: z.string().regex(VAULT_ID_RE),
+	name: z.string(),
+	kind: z.string(),
+	has_username: z.boolean().optional(),
+	expires_at: z.string().nullable().optional(),
+	availability: z.string().optional(),
+});
+export type DesktopVaultItemSummary = z.infer<
+	typeof desktopVaultItemSummarySchema
+>;
+
+export const desktopVaultItemListSchema = z.object({
+	items: z.array(desktopVaultItemSummarySchema),
+	next_cursor: z.string().nullable().optional(),
+});
+export type DesktopVaultItemList = z.infer<typeof desktopVaultItemListSchema>;
+
 export const teamBridgeMessageSchema = z
 	.object({
 		id,
@@ -660,6 +754,14 @@ export const teamBridgeMessageSchema = z
 		 * `file_count` (sent to every reader) still yields a count-only receipt. */
 		files: z.array(teamBridgeFileSchema).max(10).optional().catch(undefined),
 		file_count: z.number().int().nonnegative().optional().catch(undefined),
+		/* Vault credential pill refs (VAULT.md §10.1): IDs only, never secret values
+		 * or display labels. `.catch(undefined)` ensures a malformed list costs
+		 * only the pills, never the message. */
+		vault_items: z
+			.array(teamBridgeVaultItemSchema)
+			.max(TEAM_BRIDGE_MAX_VAULT_ITEMS)
+			.optional()
+			.catch(undefined),
 		/* Agent recipients' delivery states; absent for third members, agent
 		 * reads and old hubs. `.catch(undefined)`: a malformed annotation costs
 		 * the annotation, never the message. */
