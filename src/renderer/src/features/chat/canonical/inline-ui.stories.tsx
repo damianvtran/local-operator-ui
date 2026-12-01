@@ -181,6 +181,21 @@ const horizontalLoss = {
 	title: "Sample changes below baseline",
 	data: horizontalRate.data.map(([label, n]) => [label, -n]),
 };
+const tightRatio = {
+	type: "bar",
+	title: "Sample ratios by region",
+	unit: "ratio",
+	data: [
+		["North America West", 0.9821],
+		["North America East", 0.9823],
+	],
+};
+const fractionalBars = (sign: number) => ({
+	...horizontalRate,
+	title: sign > 0 ? "Sample gains" : "Sample losses",
+	unit: "ratio",
+	data: horizontalRate.data.map(([label, n]) => [label, (sign * n) / 1000]),
+});
 const stacked = {
 	...series,
 	title: "Monthly cash movements",
@@ -204,6 +219,19 @@ const dual = {
 	series: [
 		{ label: "Revenue", axis: "left", values: [62, 80, 78, 92] },
 		{ label: "Orders", axis: "right", values: [128, 170, 182, 155] },
+	],
+};
+const preciseDual = {
+	...dual,
+	title: "Sample revenue and order counts",
+	labels: ["Mon", "Tue"],
+	series: [
+		{ label: "Revenue", axis: "left", values: [85, 97] },
+		{
+			label: "Orders",
+			axis: "right",
+			values: [1125899906842622, 1125899906842623],
+		},
 	],
 };
 // The operator's report (2026-11-26): daily spend 84.04-153.66 USD with
@@ -299,6 +327,17 @@ const scenarios = {
 	series: [grouped, stacked],
 	clusteredAxes: [clustered, clusteredLine, clusteredScatter],
 	axisOrientations: [horizontalRate, horizontalLoss, dual],
+	tightRatio: [tightRatio],
+	fractionalBars: [fractionalBars(1), fractionalBars(-1)],
+	preciseDual: [
+		preciseDual,
+		{
+			...clusteredScatter,
+			title: "Comparing sample rates",
+			xLabel: "Rate (%)",
+			yLabel: "Rate (%)",
+		},
+	],
 	zeroBaselines: [grouped, histogram, stacked, percent, line],
 	shares: [percent, dual],
 	partial: [sample, bar, followup],
@@ -490,6 +529,17 @@ export const ClusteredAxesNarrow: Story = {
 };
 export const AxisOrientations: Story = {
 	args: { scenario: "axisOrientations" },
+};
+// The transcript uses 32px for its gutters. Pin the actual plot widths for
+// the fallback (172), signed fractional breaks (328), and shared grid (760).
+export const AxisEdgesTight: Story = {
+	args: { scenario: "tightRatio", width: 204 },
+};
+export const AxisEdgesFractional: Story = {
+	args: { scenario: "fractionalBars", width: 360 },
+};
+export const AxisEdgesDual: Story = {
+	args: { scenario: "preciseDual", width: 792 },
 };
 export const ZeroBaselines: Story = { args: { scenario: "zeroBaselines" } };
 export const Partial: Story = { args: { scenario: "partial" } };

@@ -97,9 +97,15 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		const toY = project(yTicks, y0, y1);
 		const toX = project(xTicks, x1, x0);
 		const points = value.data.map(([x, y]) => ({ x: toX(x), y: toY(y) }));
+		// X and Y are mathematical symbols; reuse the locale's pair format.
+		const sameLabel = value.xLabel === value.yLabel;
+		const axisName = (symbol: "X" | "Y", label: string) =>
+			sameLabel
+				? t("ui.chat.inline_chart.pair", { label: symbol, value: label })
+				: label;
 		const note = [
-			shownRangeNote(xTicks, formatX, value.xLabel),
-			shownRangeNote(yTicks, formatY, value.yLabel),
+			shownRangeNote(xTicks, formatX, axisName("X", value.xLabel)),
+			shownRangeNote(yTicks, formatY, axisName("Y", value.yLabel)),
 		]
 			.filter(Boolean)
 			.join(" ");

@@ -39,6 +39,7 @@ import {
 } from "./inline-chart-frame";
 import {
 	HORIZONTAL_ROW,
+	LABEL_MIN_GAP,
 	PERCENT_TICKS,
 	PLOT_MARGIN,
 	type PlacedLabel,
@@ -46,7 +47,8 @@ import {
 	axisText,
 	barBreakTicks,
 	barsHorizontal,
-	fixedCountTicks,
+	dualAxisTicks,
+	labelBox,
 	niceTicks,
 	planXLabels,
 	plotHeight,
@@ -96,6 +98,57 @@ const BIN_GAP = 1;
 const BREAK_RESERVE = 28;
 const BREAK_STUB = 6;
 type BarStub = { zero: number; end: number };
+
+/** Numbers cannot be ellipsized without changing what the scale means. */
+function horizontalTickLabels(
+	ticks: number[],
+	texts: string[],
+	at: (n: number) => number,
+	width: number,
+	measure: (text: string) => number,
+	broken: boolean,
+): PlacedLabel[] | null {
+	const last = ticks.length - 1;
+	const zeroAtStart = ticks[0] === 0;
+	const cutIndex = broken ? (zeroAtStart ? 1 : last - 1) : -1;
+	const labels = ticks.map((tick, index): PlacedLabel => {
+		const x = at(tick);
+		const text = texts[index];
+		// The cut's label faces into the data segment, away from the zero stub.
+		const anchor =
+			index === 0 || (index === cutIndex && zeroAtStart)
+				? "start"
+				: index === last || index === cutIndex
+					? "end"
+					: "middle";
+		const [left, right] = labelBox(x, measure(text), anchor);
+		return { index, text, x, anchor, left, right };
+	});
+	const fits = (row: PlacedLabel[], gap = LABEL_MIN_GAP) =>
+		row.every(
+			({ left, right }, i) =>
+				left >= 0 &&
+				right <= width &&
+				(i === 0 || left >= row[i - 1].right + gap),
+		);
+	const required = ({ index }: PlacedLabel) =>
+		index === 0 || index === last || index === cutIndex || ticks[index] === 0;
+	const ends = labels.filter(required);
+	if (!fits(ends)) {
+		if (broken) return null;
+		// At exceptional widths prefer a complete zero to clipped numbers.
+		return ends.filter((label) => ticks[label.index] === 0 && fits([label]));
+	}
+	for (let stride = 1; stride <= last; stride++) {
+		const row = labels.filter(
+			(label) => required(label) || label.index % stride === 0,
+		);
+		// SVG tabular digits can be wider than the default canvas metrics.
+		// Optional labels get more slack; mandatory labels keep the floor.
+		if (fits(row, 2 * LABEL_MIN_GAP)) return row;
+	}
+	return ends;
+}
 
 /** Shares of each category's positive total (percent mode), normalised by
  * the category's largest value so huge inputs cannot overflow the sum. */
@@ -222,10 +275,10 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
-		const height =
-			kind === "horizontal"
-				? labels.length * HORIZONTAL_ROW
-				: plotHeight(width);
+		const horizontal = kind === "horizontal";
+		const height = horizontal
+			? labels.length * HORIZONTAL_ROW
+			: plotHeight(width);
 		const measure = (text: string) => textWidth(text, font);
 
 		// ---- value domain(s) -------------------------------------------------
@@ -247,10 +300,10 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			value.type === "bar" || mode === "grouped"
 				? barBreakTicks(valueSamples, tickSpace)
 				: null;
-		const cut = broken ? (broken.min > 0 ? broken.min : broken.max) : null;
-		let ticks: Ticks;
-		if (broken) ticks = broken;
-		else if (percent) ticks = PERCENT_TICKS;
+		let candidateTicks: Ticks;
+		let rightTicks: Ticks | null = null;
+		if (broken) candidateTicks = broken;
+		else if (percent) candidateTicks = PERCENT_TICKS;
 		else if (stacked) {
 			const ends = labels.flatMap((_, category) => {
 				let positive = 0;
@@ -262,68 +315,48 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				}
 				return [positive, negative];
 			});
-			ticks = niceTicks(ends, height, "always");
-		} else if (kind === "line") {
-			ticks = niceTicks(
+			candidateTicks = niceTicks(ends, height, "always");
+		} else if (dual) {
+			[candidateTicks, rightTicks] = dualAxisTicks(
 				leftIndexes.flatMap((index) => plotted[index]),
+				rightIndexes.flatMap((index) => plotted[index]),
 				height,
-				"near",
 			);
-		} else ticks = niceTicks(valueSamples, tickSpace, "always");
-		const rightTicks = dual
-			? fixedCountTicks(
-					rightIndexes.flatMap((index) => plotted[index]),
-					ticks.ticks.length,
-					"near",
-				)
-			: null;
-		// Percent mode ticks carry the sign: 0%, 25% ... 100% (spec section 2).
-		const formatTick = percent ? numbers.percentTick : numbers.tick(ticks);
+		} else if (kind === "line") {
+			candidateTicks = niceTicks(valueSamples, height, "near");
+		} else candidateTicks = niceTicks(valueSamples, tickSpace, "always");
+
+		const labelAxis = (ticks: Ticks, cut: number | null) => {
+			// Percent mode ticks carry the sign: 0%, 25% ... 100% (spec section 2).
+			const format = percent ? numbers.percentTick : numbers.tick(ticks);
+			const formatTick = (n: number) =>
+				horizontal && n === 0 ? numbers.exact(0) : format(n);
+			const valueTicks =
+				cut === null
+					? ticks.ticks
+					: cut > 0
+						? [0, ...ticks.ticks]
+						: [...ticks.ticks, 0];
+			return {
+				ticks,
+				cut,
+				formatTick,
+				valueTicks,
+				tickLabels: valueTicks.map(formatTick),
+			};
+		};
+		let axis = labelAxis(
+			candidateTicks,
+			broken ? (broken.min > 0 ? broken.min : broken.max) : null,
+		);
 		const formatRight = rightTicks ? numbers.tick(rightTicks) : null;
-		const valueTicks =
-			cut === null
-				? ticks.ticks
-				: cut > 0
-					? [0, ...ticks.ticks]
-					: [...ticks.ticks, 0];
-		const tickLabels = valueTicks.map(formatTick);
 		const rightLabels =
 			rightTicks && formatRight ? rightTicks.ticks.map(formatRight) : [];
-		let note: string | null = null;
-		if (cut !== null) {
-			note = t(
-				"ui.chat.inline_chart.axis_break",
-				axisBounds(Math.min(0, cut), Math.max(0, cut), formatTick, value.unit),
-			);
-		} else if (rightTicks && formatRight) {
-			// A single series supplies a readable axis name (not just e.g. "%").
-			// Multiple series can share the authored unit as the axis name.
-			const name = (indexes: number[], unit?: string) =>
-				indexes.length === 1
-					? withUnitHeader(series[indexes[0]].label, unit)
-					: unit;
-			const leftAxis = name(leftIndexes, value.unit);
-			const rightAxis = name(rightIndexes, value.rightUnit);
-			note = [
-				shownRangeNote(ticks, formatTick, leftAxis),
-				shownRangeNote(
-					rightTicks,
-					formatRight,
-					rightAxis && rightAxis === leftAxis
-						? t("ui.chat.inline_chart.right_axis", { label: rightAxis })
-						: rightAxis,
-				),
-			]
-				.filter(Boolean)
-				.join(" ");
-		} else if (kind === "line") {
-			note = shownRangeNote(ticks, formatTick, undefined, value.unit);
-		}
 
 		// ---- margins -------------------------------------------------------
 		let left: number;
 		let categoryLabels: string[] = [];
-		if (kind === "horizontal") {
+		if (horizontal) {
 			// The category column: as wide as the widest label, at most 40%.
 			const cap = Math.max(48, Math.floor(width * 0.4));
 			const widest = Math.max(...labels.map((l) => measure(axisText(l))));
@@ -334,7 +367,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		} else {
 			left = Math.max(
 				PLOT_MARGIN.minLeft,
-				Math.ceil(Math.max(...tickLabels.map(measure))) + 8,
+				Math.ceil(Math.max(...axis.tickLabels.map(measure))) + 8,
 			);
 		}
 		const right = rightTicks
@@ -364,24 +397,45 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 					? x0 + category * slot
 					: (x0 + x1) / 2
 				: x0 + (category + 0.5) * slot;
-		const horizontal = kind === "horizontal";
 		const low = horizontal ? x0 : y1;
 		const high = horizontal ? x1 : y0;
 		const reserve = horizontal
 			? Math.min(BREAK_RESERVE, plotWidth / 3)
 			: BREAK_RESERVE;
 		const delta = Math.sign(high - low) * reserve;
-		// Squeeze only the space between zero and the cut. Everything from the
-		// cut to the far end uses one linear scale across all series.
-		const at = project(
-			ticks,
-			cut !== null && cut < 0 ? high - delta : high,
-			cut !== null && cut > 0 ? low + delta : low,
-		);
-		const zero = cut === null ? at(0) : cut > 0 ? low : high;
+		const positionAxis = ({ ticks, cut }: typeof axis) => {
+			// Squeeze only the gap from zero to the cut; the data stay linear.
+			const at = project(
+				ticks,
+				cut !== null && cut < 0 ? high - delta : high,
+				cut !== null && cut > 0 ? low + delta : low,
+			);
+			const zero = cut === null ? at(0) : cut > 0 ? low : high;
+			return { zero, valueAt: (n: number) => (n === 0 ? zero : at(n)) };
+		};
+		const labelsForAxis = (position: ReturnType<typeof positionAxis>) =>
+			horizontalTickLabels(
+				axis.valueTicks,
+				axis.tickLabels,
+				position.valueAt,
+				width,
+				measure,
+				axis.cut !== null,
+			);
+		let position = positionAxis(axis);
+		let valueLabels = horizontal ? labelsForAxis(position) : [];
+		if (valueLabels === null) {
+			// If all three break labels cannot fit, also undo the break in the
+			// ruler, marks and disclosure; a cropped but unreadable scale misleads.
+			axis = labelAxis(niceTicks(valueSamples, tickSpace, "always"), null);
+			position = positionAxis(axis);
+			valueLabels = labelsForAxis(position);
+		}
+		const { cut, ticks, valueTicks, tickLabels, formatTick } = axis;
+		const { zero, valueAt } = position;
 		const axisBreak = (() => {
 			if (cut === null) return null;
-			const edge = at(cut);
+			const edge = valueAt(cut);
 			const mid = (edge + zero) / 2;
 			return {
 				edge,
@@ -397,35 +451,40 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				),
 			};
 		})();
-		const valueAt = (n: number) => (n === 0 ? zero : at(n));
 		const rightAt = rightTicks ? project(rightTicks, y0, y1) : null;
-		// Keep both ends of the continuous part on narrow x axes. In a broken
-		// axis the zero is placed separately, on the opposite side of the gap.
-		const valueLabels: Pick<PlacedLabel, "index" | "text" | "x" | "anchor">[] =
-			horizontal
-				? planXLabels({
-						texts: ticks.ticks.map(formatTick),
-						xs: ticks.ticks.map(at),
-						anchors: ticks.ticks.map((_, index) =>
-							index === 0
-								? "start"
-								: index === ticks.ticks.length - 1
-									? "end"
-									: "middle",
-						),
-						bounds: [at(ticks.min), at(ticks.max)],
-						measure,
-					})
-				: [];
-		if (horizontal && cut !== null) {
-			const zeroLabel = {
-				index: -1,
-				text: formatTick(0),
-				x: zero,
-				anchor: cut > 0 ? "start" : "end",
-			} as const;
-			if (cut > 0) valueLabels.unshift(zeroLabel);
-			else valueLabels.push(zeroLabel);
+
+		let note: string | null = null;
+		if (cut !== null) {
+			note = t(
+				"ui.chat.inline_chart.axis_break",
+				axisBounds(Math.min(0, cut), Math.max(0, cut), formatTick, value.unit),
+			);
+		} else if (rightTicks && formatRight) {
+			// A single series supplies a readable axis name (not just e.g. "%").
+			// Keep a repeated unit out of the prose, not out of the data table.
+			const name = (indexes: number[], unit?: string) => {
+				if (indexes.length !== 1) return unit;
+				const { label } = series[indexes[0]];
+				return label.toLowerCase() === unit?.toLowerCase()
+					? label
+					: withUnitHeader(label, unit);
+			};
+			const leftAxis = name(leftIndexes, value.unit);
+			const rightAxis = name(rightIndexes, value.rightUnit);
+			note = [
+				shownRangeNote(ticks, formatTick, leftAxis),
+				shownRangeNote(
+					rightTicks,
+					formatRight,
+					rightAxis && rightAxis === leftAxis
+						? t("ui.chat.inline_chart.right_axis", { label: rightAxis })
+						: rightAxis,
+				),
+			]
+				.filter(Boolean)
+				.join(" ");
+		} else if (kind === "line") {
+			note = shownRangeNote(ticks, formatTick, undefined, value.unit);
 		}
 
 		// ---- x labels (vertical charts) ---------------------------------------
@@ -558,7 +617,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			tickLabels,
 			rightLabels,
 			valueAt,
-			valueLabels,
+			valueLabels: valueLabels ?? [],
 			axisBreak,
 			note,
 			xLabels,

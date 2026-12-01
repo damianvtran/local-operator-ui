@@ -102,12 +102,12 @@ function extent(values: number[], zero: ZeroRule): [number, number] {
 		: [low, high];
 }
 
-function roundedTicks(
+function* roundedTickCandidates(
 	min: number,
 	max: number,
 	limit: number,
 	fixed = false,
-): Ticks {
+): Generator<Ticks, void> {
 	const span = max - min;
 	// Decoded chart data are finite and bounded to MAX_SAFE_INTEGER (and a
 	// stack sums at most four of them). A step at the scale of the largest
@@ -122,9 +122,12 @@ function roundedTicks(
 		for (const multiplier of MULTIPLIERS) {
 			const step = Number(`${multiplier}e${exponent}`);
 			if (step === 0) continue;
-			// Compute a decimal multiple in one rounding, not by multiplying a
-			// rounded step (0.1 × 3) or stripping significant digits from big ticks.
-			const at = (index: number) => Number(`${index * multiplier}e${exponent}`);
+			// Round only on conversion to Number. A safe index times the decimal
+			// multiplier can have more significant digits than Number can represent.
+			const decimalPlaces = multiplier === 2.5 ? 1 : 0;
+			const mantissa = BigInt(multiplier === 2.5 ? 25 : multiplier);
+			const at = (index: number) =>
+				Number(`${BigInt(index) * mantissa}e${exponent - decimalPlaces}`);
 			// Use a normal divisor when the step itself would lose precision to
 			// subnormal rounding. The tick values are still in the raw units.
 			const quotient =
@@ -133,8 +136,10 @@ function roundedTicks(
 							value / 1e-300 / Number(`${multiplier}e${exponent + 300}`)
 					: (value: number) => value / step;
 			let low = Math.floor(quotient(min) + EPSILON);
+			if (!Number.isSafeInteger(low)) continue;
 			if (at(low) > min) low--;
 			let high = fixed ? low + limit - 1 : Math.ceil(quotient(max) - EPSILON);
+			if (!Number.isSafeInteger(high)) continue;
 			if (!fixed && at(high) < max) high++;
 			// Check the outward rounding after the epsilon, and never iterate a
 			// grid whose indices cannot be incremented exactly.
@@ -152,7 +157,7 @@ function roundedTicks(
 			);
 			if (ticks.some((tick, index) => index > 0 && tick <= ticks[index - 1]))
 				continue;
-			return {
+			yield {
 				ticks,
 				min: ticks[0],
 				max: ticks[ticks.length - 1],
@@ -161,21 +166,27 @@ function roundedTicks(
 			};
 		}
 	}
-	// Two ticks on a dual axis that straddles zero cannot both be multiples
-	// of a common step: they'd need a third tick for 0. Keep the extent and
-	// evenly spaced grid instead of clipping observations or looping forever.
-	const count = fixed ? limit : 2;
-	const step = span / (count - 1);
-	const ticks = Array.from({ length: count }, (_, i) =>
-		i === count - 1 ? max : min + step * i,
-	);
+}
+
+function extentTicks(min: number, max: number): Ticks {
+	// When no nice grid fits, only the endpoints are guaranteed to be distinct
+	// and to align. Give those labels their own precision, not that of the span.
+	const decimals = (n: number) => {
+		const [digits, exponent = "0"] = n.toString().split("e");
+		return (digits.split(".")[1]?.length ?? 0) - Number(exponent);
+	};
 	return {
-		ticks,
+		ticks: [min, max],
 		min,
 		max,
-		step,
-		decimals: Math.max(0, -Math.floor(Math.log10(step))),
+		step: max - min,
+		decimals: Math.max(0, decimals(min), decimals(max)),
 	};
+}
+
+function roundedTicks(min: number, max: number, limit: number): Ticks {
+	for (const ticks of roundedTickCandidates(min, max, limit)) return ticks;
+	return extentTicks(min, max);
 }
 
 /** Smallest nice step with at most `target + 1` ticks and inclusive bounds. */
@@ -187,13 +198,37 @@ export function niceTicks(
 	return roundedTicks(...extent(values, zero), tickTarget(height) + 1);
 }
 
-/** A second axis with the same tick count, so the two sets share gridlines. */
-export function fixedCountTicks(
-	values: number[],
-	count: number,
-	zero: ZeroRule,
-): Ticks {
-	return roundedTicks(...extent(values, zero), count, true);
+/** Select a pair whose ticks share a grid under the same linear projections as the marks. */
+export function dualAxisTicks(
+	leftValues: number[],
+	rightValues: number[],
+	height: number,
+): [Ticks, Ticks] {
+	const leftExtent = extent(leftValues, "near");
+	const rightExtent = extent(rightValues, "near");
+	const top = PLOT_MARGIN.top;
+	const grid = (domain: Ticks) => {
+		const at = project(domain, top, top + height);
+		return domain.ticks.map((tick) => snap(at(tick)));
+	};
+	for (const left of roundedTickCandidates(
+		...leftExtent,
+		tickTarget(height) + 1,
+	)) {
+		const rows = grid(left);
+		for (const right of roundedTickCandidates(
+			...rightExtent,
+			rows.length,
+			true,
+		)) {
+			// Equal counts alone do not align: rounding at the limits of Number
+			// can space adjacent decimal multiples unevenly. Try the next nice
+			// step rather than printing a value on a different pixel row.
+			if (grid(right).every((row, index) => row === rows[index]))
+				return [left, right];
+		}
+	}
+	return [extentTicks(...leftExtent), extentTicks(...rightExtent)];
 }
 
 /** The unbroken data portion of a bar axis, or null to keep the zero baseline. */

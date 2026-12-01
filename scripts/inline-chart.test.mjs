@@ -308,7 +308,7 @@ test("padded domains are finite and inclusive at chart number limits", () => {
 		const [lo, hi] = [Math.min(...values), Math.max(...values)];
 		for (const ticks of [
 			chart.niceTicks(values, 180, "near"),
-			chart.fixedCountTicks(values, 6, "near"),
+			...chart.dualAxisTicks(values, values, 180),
 		]) {
 			assert.ok(ticks.min < lo && ticks.max > hi, `${values}: ${ticks.ticks}`);
 			assert.ok(Number.isFinite(ticks.step) && ticks.step > 0);
@@ -322,15 +322,46 @@ test("padded domains are finite and inclusive at chart number limits", () => {
 			for (const n of values) assert.ok(at(n) > 12 && at(n) < 192);
 		}
 	}
-	const two = chart.fixedCountTicks([-10, 20], 2, "near");
-	assert.deepEqual(two.ticks, [-11.5, 21.5]);
 });
 
-test("a dual chart's right axis uses the left axis's tick count", () => {
-	const left = chart.niceTicks([62, 92], 240, "near");
-	const right = chart.fixedCountTicks([128, 182], left.ticks.length, "near");
-	assert.equal(right.ticks.length, left.ticks.length);
-	assert.ok(right.min <= 128 && right.max >= 182);
+function axisRows({ ticks, min, max }, height) {
+	// Independent of the selection routine: compare the projected pixel rows
+	// from each domain, not a loop index or a shared label coordinate.
+	return ticks.map(
+		(value) => Math.round(12 + height * ((max - value) / (max - min))) + 0.5,
+	);
+}
+
+test("dual grids coarsen when decimal rounding makes same-count ticks miss the grid", () => {
+	const height = 240;
+	const [normalLeft, normalRight] = chart.dualAxisTicks(
+		[62, 92],
+		[128, 182],
+		height,
+	);
+	assert.deepEqual(normalLeft.ticks, [60, 70, 80, 90, 100]);
+	assert.deepEqual(normalRight.ticks, [120, 140, 160, 180, 200]);
+	for (const sign of [1, -1]) {
+		const integer = 1125899906842621;
+		const values = [sign * (integer - 0.25), sign * integer];
+		const [left, right] = chart.dualAxisTicks([85, 97], values, height);
+		assert.ok(
+			right.min < Math.min(...values) && right.max > Math.max(...values),
+		);
+		// The finer 0.2 candidate has alternating ULP spacings. Quarters are
+		// representable here and give an actual linear grid, for either sign.
+		assert.equal(right.step, 0.25);
+		assert.ok(
+			right.ticks
+				.slice(1)
+				.every((tick, i) => tick - right.ticks[i] === right.step),
+		);
+		assert.deepEqual(axisRows(right, height), axisRows(left, height));
+	}
+	const tiny = Number.MIN_VALUE;
+	const [left, right] = chart.dualAxisTicks([85, 97], [-tiny, tiny], height);
+	assert.ok(right.min < -tiny && right.max > tiny);
+	assert.deepEqual(axisRows(right, height), axisRows(left, height));
 });
 
 test("ticks go compact from 10 000; values never do", () => {
@@ -865,6 +896,88 @@ test("narrow horizontal bars keep a zero stub, a visible cut and the signed raw 
 	}
 });
 
+test("tight ratio bars fall back to a continuous zero scale instead of ellipsizing endpoints", async () => {
+	for (const sign of [1, -1]) {
+		const sample = {
+			type: "bar",
+			title: "Sample ratios by region",
+			unit: "ratio",
+			data: [
+				["North America West", sign * 0.9821],
+				["North America East", sign * 0.9823],
+			],
+		};
+		const tight = await mount(sample, 172);
+		const labels = [
+			...svgOf(tight).querySelectorAll("svg > text.tabular-nums"),
+		];
+		assert.equal(rangeOf(tight), undefined);
+		assert.ok(barsOf(tight).every((bar) => barSubpaths(bar).length === 1));
+		assert.ok(labels.every((node) => !node.textContent.includes("…")));
+		const ticks = labels.map((node) => node.textContent);
+		assert.deepEqual(
+			[ticks[0], ticks.at(-1)],
+			sign > 0 ? ["0", "1.00"] : ["-1.00", "0"],
+		);
+		assertTickFit(labels, 172);
+		const table = chartDescriptions(tight).at(-1);
+		assert.equal(
+			table.querySelector("tr:last-child td:last-child").textContent,
+			String(sign * 0.9823),
+		);
+
+		const wide = await mount(sample, 360);
+		const wideLabels = [
+			...svgOf(wide).querySelectorAll("svg > text.tabular-nums"),
+		];
+		assertTickFit(wideLabels, 360);
+		const wideTicks = wideLabels.map((node) => node.textContent);
+		for (const tick of sign > 0
+			? ["0", "0.9820", "0.9824"]
+			: ["-0.9824", "-0.9820", "0"])
+			assert.ok(wideTicks.includes(tick), `${tick} missing from ${wideTicks}`);
+		assert.ok(wideTicks.every((tick) => !tick.includes("…")));
+		assert.ok(rangeOf(wide).textContent.startsWith("Axis break:"));
+		assert.ok(barsOf(wide).every((bar) => barSubpaths(bar).length === 2));
+	}
+});
+
+test("signed fractional bars fit zero and both intact break endpoints at 328px", async () => {
+	for (const sign of [1, -1]) {
+		const sample = horizontalSample(sign);
+		sample.unit = "ratio";
+		sample.data = sample.data.map(([label, n]) => [label, n / 1000]);
+		const box = await mount(sample, 328);
+		const svg = svgOf(box);
+		const labels = [...svg.querySelectorAll("svg > text.tabular-nums")];
+		assertTickFit(labels, 328);
+		const ticks = labels.map((node) => node.textContent);
+		for (const tick of sign > 0
+			? ["0", "0.080", "0.100"]
+			: ["-0.100", "-0.080", "0"])
+			assert.ok(ticks.includes(tick), `${tick} missing from ${ticks}`);
+		assert.ok(ticks.every((tick) => !tick.includes("…")));
+		assert.equal(
+			rangeOf(box).textContent,
+			sign > 0
+				? "Axis break: 0 ratio to 0.080 ratio omitted."
+				: "Axis break: -0.080 ratio to 0 ratio omitted.",
+		);
+		const [main, stub] = barSubpaths(barsOf(box).at(-1));
+		const y = Number(stub[1]) + 3;
+		for (const x of [
+			(Number(stub[0]) + Number(stub[3])) / 2,
+			Number(main[3]),
+		]) {
+			await pointer(svg, "pointermove", { x, y, pointerType: "mouse" });
+			assert.equal(
+				liveText(box),
+				`Sample group 7, ${sign * 0.09725} ratio, 7 of 7`,
+			);
+		}
+	}
+});
+
 test("mixed, zero and flat categorical bars and histogram/stacked/percent stay whole", async () => {
 	const bar = { type: "bar", title: "Control" };
 	const series = {
@@ -967,6 +1080,45 @@ test("dual line axes disclose their own padded bounds and share gridline positio
 	);
 });
 
+test("a right series mark lands on the gridline labelled with its precise value", async () => {
+	const values = [1125899906842622, 1125899906842623];
+	const box = await mount({
+		type: "series",
+		mode: "dual",
+		title: "Sample revenue and order counts",
+		labels: ["Mon", "Tue"],
+		unit: "USD",
+		rightUnit: "orders",
+		series: [
+			{ label: "Revenue", axis: "left", values: [85, 97] },
+			{ label: "Orders", axis: "right", values },
+		],
+	});
+	const svg = svgOf(box);
+	const rightMarks = [...svg.querySelectorAll("g.text-chart-2 > circle")];
+	assert.equal(rightMarks.length, values.length);
+	const grid = [...svg.querySelectorAll("g:has(> line)")];
+	const number = new Intl.NumberFormat("en", { minimumFractionDigits: 1 });
+	for (const [index, value] of values.entries()) {
+		const label = number.format(value);
+		const row = grid.find(
+			(group) => group.querySelector("text:last-child")?.textContent === label,
+		);
+		assert.ok(row, `missing gridline for ${label}`);
+		const gridY = Number(row.querySelector("line").getAttribute("y1"));
+		const markY = Number(rightMarks[index].getAttribute("cy"));
+		assert.equal(Math.round(markY) + 0.5, gridY, label);
+	}
+	assert.equal(
+		rangeOf(box).textContent,
+		"Revenue (USD) shown from 80 to 100. Orders shown from 1,125,899,906,842,621.5 to 1,125,899,906,842,623.5.",
+	);
+	assert.equal(
+		chartDescriptions(box).at(-1).querySelector("th:last-child").textContent,
+		"Orders (orders)",
+	);
+});
+
 const rateScatter = {
 	type: "scatter",
 	title: "Sample rates and temperature",
@@ -1027,6 +1179,14 @@ test("scatter discloses each cropped numeric axis independently without a break"
 		172,
 	);
 	assert.equal(rangeOf(both), undefined);
+	const same = await mount(
+		{ ...rateScatter, xLabel: "Rate (%)", yLabel: "Rate (%)" },
+		172,
+	);
+	assert.equal(
+		rangeOf(same).textContent,
+		"X: Rate (%) shown from 70 to 76. Y: Rate (%) shown from 87.5 to 97.5.",
+	);
 });
 
 test("Urdu axis descriptions isolate percent signs, minus signs and authored axis labels", async () => {
@@ -1037,8 +1197,10 @@ test("Urdu axis descriptions isolate percent signs, minus signs and authored axi
 		setLocale("ur");
 	});
 	try {
-		const positive = await mount(horizontalSample(1), 172);
-		const negative = await mount(horizontalSample(-1), 172);
+		// The no-canvas test measurer counts Intl's invisible bidi marks as
+		// glyphs. Give the translated break room; the 172px tests cover fit.
+		const positive = await mount(horizontalSample(1), 328);
+		const negative = await mount(horizontalSample(-1), 328);
 		const scatter = await mount(rateScatter, 172);
 		const minus80 = new Intl.NumberFormat("ur").format(-80);
 		assert.ok(rangeOf(positive).textContent.startsWith("محور میں وقفہ:"));
