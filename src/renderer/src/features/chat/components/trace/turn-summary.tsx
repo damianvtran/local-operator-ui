@@ -41,15 +41,16 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { IntentShimmer } from "./intent-shimmer";
+import {
+	ACTIVITY_ROW_HEIGHT,
+	ACTIVITY_ROW_MEASURE,
+	IntentShimmer,
+} from "./intent-shimmer";
 import {
 	type ActiveToolFacts,
 	buildToolGroupHeader,
 } from "./tool-group-header-model";
 import type { WorkingLineProps } from "./working-line";
-
-/** Comfortable full-row trigger height (`32px`, clearing WCAG 2.5.8 24px). */
-const ROW_HEIGHT = "min-h-8 py-1.5";
 
 /** Active elapsed working time appears once a group has worked at least 10s. */
 export const ACTIVE_ELAPSED_REVEAL_S = 10;
@@ -95,6 +96,8 @@ export type TurnSummaryProps = {
 	activeStartedAtMs?: number | null;
 	/** Ordered, deduplicated model intent phrases for the span's tool rows. */
 	intents?: readonly string[];
+	latestIntent?: string | null;
+	activePhaseLabel?: string;
 	/** Newest in-flight tool inside the span, when active. */
 	activeTool?: ActiveToolFacts | null;
 	/** Count of in-flight composing tools (for plural composing fallback). */
@@ -224,6 +227,8 @@ const turnSummaryPropsEqual = (
 		prev.turnActive !== next.turnActive ||
 		prev.activeStartedAtMs !== next.activeStartedAtMs ||
 		prev.inFlightComposingCount !== next.inFlightComposingCount ||
+		prev.latestIntent !== next.latestIntent ||
+		prev.activePhaseLabel !== next.activePhaseLabel ||
 		prev.proseSummary !== next.proseSummary ||
 		prev.receiptSender !== next.receiptSender ||
 		prev.onOpenChange !== next.onOpenChange ||
@@ -259,6 +264,8 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	turnActive = false,
 	activeStartedAtMs = null,
 	intents = EMPTY_INTENTS,
+	latestIntent,
+	activePhaseLabel,
 	activeTool = null,
 	inFlightComposingCount = 0,
 	proseSummary = null,
@@ -300,6 +307,8 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 		active: isActive,
 		turnActive,
 		intents,
+		latestIntent,
+		activePhaseLabel,
 		activeTool,
 		inFlightComposingCount,
 		actionCount,
@@ -470,9 +479,10 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				chevron="inline"
 				triggerLabel={partialTriggerLabel}
 				triggerTitle={tooltip ?? undefined}
-				rowClassName={ROW_HEIGHT}
+				rowClassName={ACTIVITY_ROW_HEIGHT}
 				triggerClassName={cn(
-					"group/toolgroup -mx-2 w-[calc(100%+1rem)] rounded-md px-2",
+					ACTIVITY_ROW_MEASURE,
+					"group/toolgroup rounded-md",
 					"hover:bg-row-hover-surface",
 				)}
 				chevronClassName={cn(

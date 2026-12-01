@@ -54,6 +54,8 @@ export type IntentShimmerProps = {
 	 * inside an open live segment; applies `THINKING_GAP_GRACE_MS` before swapping.
 	 */
 	thinkingGap?: boolean;
+	/** A bare phase change is current state, not a rapid replacement tool title. */
+	immediate?: boolean;
 	elapsed?: string;
 	/** The footer has a live region; its clock must not announce on every tick. */
 	inLiveRegion?: boolean;
@@ -69,10 +71,17 @@ function computePhaseDelay(): string {
 	return offset === 0 ? "0ms" : `-${offset}ms`;
 }
 
+// Both presentations align their ink to the transcript measure, with the
+// same 8px gutter and 6px block padding. Only the disclosure is interactive.
+export const ACTIVITY_ROW_MIN_HEIGHT = "min-h-8";
+export const ACTIVITY_ROW_HEIGHT = cn(ACTIVITY_ROW_MIN_HEIGHT, "py-1.5");
+export const ACTIVITY_ROW_MEASURE = "-mx-2 w-[calc(100%+1rem)] px-2";
+
 export const IntentShimmer: FC<IntentShimmerProps> = ({
 	text,
 	active,
 	thinkingGap = false,
+	immediate = false,
 	elapsed,
 	inLiveRegion,
 	chevron,
@@ -104,7 +113,7 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	if (active && !running) {
 		setRunning(true);
 	}
-	if ((!active || enteredActive) && displayedText !== text) {
+	if ((!active || enteredActive || immediate) && displayedText !== text) {
 		setDisplayedText(text);
 	}
 

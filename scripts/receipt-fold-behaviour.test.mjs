@@ -114,6 +114,9 @@ const bundle = await build({
 		contents: [
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { PendingToDurable } from "./src/renderer/src/features/chat/canonical/ask-receipts.stories";',
+			'export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";',
+			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -155,6 +158,9 @@ const {
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	PendingToDurable,
+	inlineAsks,
+	askQueueView,
 	__resetTurnCollapseOpen,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
@@ -266,34 +272,44 @@ const mount = async (t, records, over = {}) => {
 	mounted.container = document.createElement("div");
 	document.body.appendChild(mounted.container);
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
-	await act(async () => {
-		mounted.root = createRoot(mounted.container);
-		mounted.root.render(
-			h(
-				QueryClientProvider,
-				{ client },
-				h(CanonicalTranscript, {
-					frontend: null,
-					attachmentScope: undefined,
-					transcript: transcriptOf(records),
-					openFrame: undefined,
-					gate: null,
-					waiting: over.waiting ?? false,
-					workingLine: over.workingLine,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: mounted.container },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					awaitingHydration: false,
-					onReconnect: () => {},
-				}),
-			),
-		);
-	});
+	t.after(() => client.clear());
+	mounted.root = createRoot(mounted.container);
+	mounted.render = async (records, over = {}) =>
+		act(async () => {
+			mounted.root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					over.story ??
+						h(CanonicalTranscript, {
+							key: over.mountKey,
+							frontend: null,
+							conversationId: over.conversationId,
+							inlineAskFeed: over.inlineAskFeed,
+							attachmentScope: undefined,
+							transcript: {
+								...transcriptOf(records),
+								viewEpoch: over.epoch ?? 0,
+							},
+							openFrame: undefined,
+							gate: over.gate ?? null,
+							waiting: over.waiting ?? false,
+							workingLine: over.workingLine,
+							loadingOlder: false,
+							onLoadOlder: async () => true,
+							containerRef: { current: mounted.container },
+							isSmallView: false,
+							status: "live",
+							failure: null,
+							awaitingHydration: false,
+							onReconnect: () => {},
+						}),
+				),
+			);
+		});
+	await mounted.render(records, over);
 	return mounted;
 };
 
@@ -440,6 +456,410 @@ test("a run ending in two adjacent job results condenses with one call into one 
 			"expanding reveals the trailing receipts directly as flat rows",
 		);
 	}
+});
+
+test("one ordinary job result in a user's active Thinking phase belongs to that disclosure", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const job = jobEntry("live-thinking", false);
+	job.payload.details.text +=
+		"\nLog source: https://example.invalid/results/report.pdf";
+	const active = { waiting: true };
+	const { container, render } = await mount(
+		t,
+		replay([user, job]).records,
+		active,
+	);
+	const jobRow = `[data-record-kind="custom"][data-record-id="${job.id}"]`;
+	const trigger = container.querySelector(
+		'[data-segment-active="true"] button[aria-expanded="false"]',
+	);
+	assert.ok(
+		trigger,
+		"Thinking owns an expandable summary before any tool call",
+	);
+	assert.equal(
+		trigger
+			.querySelector("[data-shimmer-text]")
+			?.getAttribute("data-shimmer-text"),
+		"Thinking",
+	);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	assert.equal(container.querySelector(jobRow), null, "no standalone result");
+	await click(trigger);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.ok(
+		trigger
+			.closest("[data-turn-summary]")
+			.contains(container.querySelector(jobRow)),
+	);
+	assert.match(
+		container.querySelector(jobRow).textContent,
+		/background job 'worker-live-thinking' completed/,
+	);
+
+	const call = callEntry("after-job");
+	const result = resultEntry("after-job");
+	await render(replay([user, job, call, result]).records, active);
+	const bar = container.querySelector("[data-segment-active]");
+	assert.ok(
+		bar?.contains(container.querySelector(jobRow)),
+		"appending a real tool keeps the disclosure open",
+	);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	const answer = answerEntry();
+	await render(replay([user, job, call, result, answer]).records);
+	assert.equal(container.querySelector("[data-segment-active]"), null);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.ok(
+		container
+			.querySelector(jobRow)
+			.compareDocumentPosition(
+				container.querySelector(`[data-record-id="${answer.id}"]`),
+			) & window.Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+});
+
+test("a lone opening, settled, failed or material job verdict is not hidden by the live exception", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const job = jobEntry("verdict", false);
+	const shape = (text) => ({
+		...job,
+		payload: { ...job.payload, details: { ...job.payload.details, text } },
+	});
+	const failed = shape(
+		"background job 'worker-verdict' failed:\nMissing required report.",
+	);
+	const video = shape(
+		"background job 'worker-verdict' completed:\nVideo ready — job fixture attached: digest abcdefabcdefabcdefabcdefabcdefab",
+	);
+	const file = shape(
+		"background job 'worker-verdict' completed:\nReport: file:///workspace/staging/report.pdf",
+	);
+	const deliverable = shape(
+		"background job 'worker-verdict' completed:\nDeliverable: reports/staging-results.pdf",
+	);
+	const download = shape(
+		"background job 'worker-verdict' completed:\nDownload: https://example.invalid/results/report.pdf",
+	);
+	const active = { waiting: true };
+	const { container, render } = await mount(t, [], active);
+	for (const [label, entries, options] of [
+		["opening", [job], active],
+		["settled", [user, job], {}],
+		["failed", [user, failed], active],
+		["video", [user, video], active],
+		["file", [user, file], active],
+		["relative deliverable", [user, deliverable], active],
+		["explicit download URL", [user, download], active],
+	]) {
+		await render(replay(entries).records, options);
+		assert.ok(
+			container.querySelector(
+				`[data-record-kind="custom"][data-record-id="${job.id}"]`,
+			),
+			label,
+		);
+		assert.equal(container.querySelector("[data-segment-active]"), null, label);
+	}
+});
+
+const askId = (name) => `a-fixture-${name}`;
+const askRow = (name, createdAt, questions) => ({
+	ask_id: askId(name),
+	status: "open",
+	created_at: createdAt,
+	questions,
+});
+const askOptions = (asks, over = {}) => {
+	const sessionId = over.sessionId ?? "ask-receipt-fixture";
+	return {
+		conversationId: over.conversationId ?? sessionId,
+		inlineAskFeed: {
+			sessionId,
+			items: inlineAsks(sessionId, askQueueView({ asks }).rows),
+		},
+		...over,
+	};
+};
+const durableAsk = (ask, details = {}) => ({
+	...entry({
+		kind: "custom",
+		custom_type: "ask_response",
+		details: {
+			ask_id: ask.ask_id,
+			status: ask.status,
+			at: ask.answered_at,
+			questions: ask.questions,
+			answers: ask.answers,
+			...details,
+		},
+	}),
+	id: `ask-response-${ask.ask_id}`,
+});
+const cardFor = (container, id) =>
+	container.querySelector(`[data-record-id="${id}"]`);
+const tailCards = (container) => [
+	...container.querySelectorAll(
+		"[data-inline-ask-tail] :is([data-inline-ask], [data-ask-receipt])",
+	),
+];
+
+test("the two-card PendingToDurable story stays in place across its ACK and publish controls", async (t) => {
+	const { container } = await mount(t, [], {
+		story: h(PendingToDurable.render),
+	});
+	const button = (root, label) =>
+		[...root.querySelectorAll("button")].find(
+			(el) => el.textContent.trim() === label,
+		);
+	await click(
+		container.querySelector('[data-inline-ask="a-fixture-checks"] button'),
+	);
+	const form = container.querySelector('[data-lo-ask-row="a-fixture-checks"]');
+	await click(form.querySelector('[data-ask-option="Smoke checks"]'));
+	const secret = form.querySelector("input[data-ask-secret]");
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			window.HTMLInputElement.prototype,
+			"value",
+		).set.call(secret, "synthetic-test-value");
+		secret.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	const send = button(form, "Send answer");
+	assert.ok(send && !send.disabled);
+	await click(send);
+	await click(container.querySelector('[data-tour-tag="close-asks-button"]'));
+	await click(button(container, "Mark delivered"));
+	const before = tailCards(container);
+	assert.equal(before.length, 2);
+	assert.equal(before[0].dataset.inlineAsk, "a-fixture-note");
+	assert.ok(before[1].textContent.includes("Smoke checks"));
+	assert.ok(!container.textContent.includes("synthetic-test-value"));
+	const text = before.map((card) => card.textContent);
+	await click(button(container, "Publish durable receipt"));
+	const after = tailCards(container);
+	assert.deepEqual(
+		after.map((card) => card.textContent),
+		text,
+	);
+	assert.ok(after.every((card, index) => card === before[index]));
+	assert.equal(
+		container.querySelectorAll('[data-record-id="receipt:a-fixture-checks"]')
+			.length,
+		1,
+	);
+	await click(button(container, "Reload from history"));
+	assert.equal(tailCards(container).length, 0);
+	assert.ok(cardFor(container, "receipt:a-fixture-checks"));
+});
+
+test("a live Ask receipt takes over the same tail card, not the sibling's place", async (t) => {
+	const user = userEntry();
+	const t0 = user.ts * 1000;
+	const note = askRow("note", t0 + 1, [
+		{ id: "note", question: "Should I include release notes?" },
+	]);
+	const checks = askRow("checks", t0 + 2, [
+		{ id: "checks", question: "Which verification checks should I run?" },
+		{
+			id: "fixture_key",
+			question: "What is the test environment key?",
+			secret: true,
+		},
+	]);
+	const answered = {
+		...checks,
+		status: "answered",
+		answered_at: t0 + 10,
+		answers: { checks: ["Smoke checks"], fixture_key: ["[fixture_key]"] },
+	};
+	const delivered = { ...answered, delivered: true };
+	const answeredEntry = durableAsk(delivered, {
+		answers: { ...delivered.answers, checks: ["Smoke and integration checks"] },
+		secret_lost: true,
+	});
+	const pendingHistory = replay([user]).records;
+	const committedHistory = replay([user, answeredEntry]).records;
+	const { container, render } = await mount(
+		t,
+		pendingHistory,
+		askOptions([note, checks]),
+	);
+	assert.equal(tailCards(container).length, 2);
+	await render(pendingHistory, askOptions([note, answered]));
+	await render(pendingHistory, askOptions([note, delivered]));
+	const [sibling, receipt] = tailCards(container);
+	assert.equal(sibling.dataset.inlineAsk, note.ask_id);
+	assert.ok(receipt.textContent.includes("Smoke checks"));
+	assert.equal(cardFor(container, answeredEntry.id), null);
+
+	const assertSingleTailReceipt = () => {
+		const cards = tailCards(container);
+		assert.deepEqual(
+			cards.map((card) => card.dataset.askReceipt ?? card.dataset.inlineAsk),
+			[note.ask_id, "ask_response"],
+		);
+		assert.ok(
+			cards[0] === sibling && cards[1] === receipt,
+			"neither card remounts across the handoff",
+		);
+		assert.equal(
+			container.querySelectorAll(`[data-record-id="${answeredEntry.id}"]`)
+				.length,
+			1,
+		);
+		assert.ok(
+			cardFor(container, answeredEntry.id).closest("[data-inline-ask-tail]"),
+		);
+		assert.ok(receipt.textContent.includes("Smoke and integration checks"));
+		assert.ok(
+			receipt.querySelector(".text-warning"),
+			"the durable secretLost flag wins",
+		);
+	};
+	await render(committedHistory, askOptions([note, delivered]));
+	assertSingleTailReceipt();
+	await render(committedHistory, askOptions([note]));
+	assertSingleTailReceipt();
+
+	const later = userEntry();
+	await render(
+		replay([user, answeredEntry, later]).records,
+		askOptions([note, delivered]),
+	);
+	assert.equal(
+		tailCards(container).length,
+		1,
+		"a settled Ask cannot follow a later user turn",
+	);
+	assert.equal(
+		cardFor(container, answeredEntry.id).closest("[data-inline-ask-tail]"),
+		null,
+	);
+	assert.ok(
+		cardFor(container, answeredEntry.id).compareDocumentPosition(
+			cardFor(container, later.id),
+		) & window.Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+	await render(
+		committedHistory,
+		askOptions([delivered], { mountKey: "history" }),
+	);
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"history-only mounts keep the journal order",
+	);
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${answeredEntry.id}"]`).length,
+		1,
+	);
+});
+
+test("Ask placement does not cross a timeout, reused queue identity, route or view reset", async (t) => {
+	const user = userEntry();
+	const original = askRow("reuse", user.ts * 1000 + 1, [
+		{ id: "q", question: "Original question?" },
+	]);
+	const timeout = entry({
+		kind: "custom",
+		custom_type: "ask_timeout",
+		details: { ask_id: original.ask_id, waited_s: 1 },
+	});
+	const late = {
+		...original,
+		status: "late",
+		answered_at: timeout.ts * 1000 + 1,
+		answers: { q: ["Late decision"] },
+	};
+	const settled = durableAsk(late);
+	const timeOutHistory = replay([user, timeout]).records;
+	const history = replay([user, timeout, settled]).records;
+	const { container, render } = await mount(
+		t,
+		replay([user]).records,
+		askOptions([original]),
+	);
+	assert.equal(tailCards(container).length, 1);
+	await render(timeOutHistory, askOptions([original]));
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"the timeout retires the stale open door",
+	);
+	assert.ok(cardFor(container, timeout.id));
+	await render(timeOutHistory, askOptions([late]));
+	const [lateCard] = tailCards(container);
+	assert.ok(lateCard.textContent.includes("Late decision"));
+	await render(history, askOptions([]));
+	assert.ok(
+		tailCards(container)[0] === lateCard,
+		"the journal can take over without a queue row",
+	);
+	assert.equal(
+		cardFor(container, timeout.id).closest("[data-inline-ask-tail]"),
+		null,
+	);
+	const replacement = askRow("reuse", settled.ts * 1000 + 1, [
+		{ id: "q", question: "Replacement question?" },
+	]);
+	await render(history, askOptions([replacement]));
+	assert.ok(
+		tailCards(container)[0].textContent.includes("Replacement question"),
+	);
+	assert.equal(
+		cardFor(container, settled.id).closest("[data-inline-ask-tail]"),
+		null,
+	);
+	assert.ok(cardFor(container, timeout.id));
+
+	await render(timeOutHistory, askOptions([late]));
+	await render(history, askOptions([], { conversationId: "other-route" }));
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"another route does not inherit placement",
+	);
+	assert.ok(cardFor(container, settled.id));
+	await render(timeOutHistory, askOptions([late]));
+	await render(
+		history,
+		askOptions([], {
+			sessionId: "other-session",
+			conversationId: "ask-receipt-fixture",
+		}),
+	);
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"the same route cannot borrow another session’s placement",
+	);
+	assert.ok(cardFor(container, settled.id));
+	await render(timeOutHistory, askOptions([late]));
+	await render(history, askOptions([], { epoch: 1 }));
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"a new epoch renders the journal chronologically",
+	);
+	assert.ok(cardFor(container, settled.id));
+
+	await render(timeOutHistory, askOptions([late], { epoch: 1 }));
+	await render(history, askOptions([], { epoch: 1 }));
+	assert.ok(cardFor(container, settled.id).closest("[data-inline-ask-tail]"));
+	await render(
+		replay([user, timeout, settled, answerEntry()]).records,
+		askOptions([], { epoch: 1 }),
+	);
+	assert.equal(
+		tailCards(container).length,
+		0,
+		"a later final answer also restores journal order",
+	);
+	assert.ok(cardFor(container, settled.id));
 });
 
 test("expanding a unified bar reveals every hidden job result and receipt flat with zero nested folds", async (t) => {
