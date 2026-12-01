@@ -45,6 +45,13 @@ export type ChildModelPickerProps = {
 	kind: "model" | "effort";
 	anchor: HTMLElement | null;
 	status: DesktopChildStatus | null;
+	/**
+	 * A pick stashed for the next RESUME and not yet in force (`pendingPick`,
+	 * M3). While one is held it is the row the card marks current: the card
+	 * answers "what will the next send ask for", which on a settled child is the
+	 * stash, not the model the child last ran on.
+	 */
+	pending?: { model: ChildModelPick | null; effort: string | null };
 	busy: boolean;
 	onPick: (pick: ChildModelPick) => Promise<string | null>;
 	onClose: () => void;
@@ -78,6 +85,7 @@ export const ChildModelPicker = ({
 	kind,
 	anchor,
 	status,
+	pending,
 	busy,
 	onPick,
 	onClose,
@@ -107,14 +115,17 @@ export const ChildModelPicker = ({
 		() => childModelRows(catalogue.data, filter),
 		[catalogue.data, filter],
 	);
+	const pendingModel = pending?.model;
 	const currentSelector =
-		status?.model?.provider && status.model.model_id
-			? `${status.model.provider}/${status.model.model_id}`
-			: null;
+		pendingModel?.kind === "model"
+			? `${pendingModel.provider}/${pendingModel.modelId}`
+			: status?.model?.provider && status.model.model_id
+				? `${status.model.provider}/${status.model.model_id}`
+				: null;
 	const rungs = (status?.effort_choices ?? []).filter(
 		(rung): rung is string => typeof rung === "string" && rung !== "",
 	);
-	const currentEffort = status?.effort ?? null;
+	const currentEffort = pending?.effort ?? status?.effort ?? null;
 
 	useEffect(() => {
 		filterRef.current?.focus();
@@ -155,10 +166,18 @@ export const ChildModelPicker = ({
 	};
 
 	if (anchor === null) return null;
-	const placement = cardPlacement(anchor.getBoundingClientRect(), {
-		width: window.innerWidth,
-		height: window.innerHeight,
-	});
+	/*
+	 * START-ALIGNED to the chip (D3): the strip's model/effort chips sit at the
+	 * composer's left edge, inside the pane, so a card growing rightward from
+	 * them stays in the pane (the 320 px floor leaves room for the 288 px card);
+	 * the cancel cards' end alignment put this one 101 px over the parent's
+	 * transcript across the pane seam.
+	 */
+	const placement = cardPlacement(
+		anchor.getBoundingClientRect(),
+		{ width: window.innerWidth, height: window.innerHeight },
+		{ align: "start" },
+	);
 	const title =
 		kind === "model"
 			? t("ui.chat.run_details.composer.model_title")

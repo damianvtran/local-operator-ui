@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -27,6 +28,7 @@ const bundle = await build({
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
 			'export { resolveRightSlotWidth, rightSlotPaneWidth, RUN_PANEL_MIN_PX } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { CHAT_PANE_MIN_PX, RIGHT_SLOT_MAX_PX } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
+			'export { cardPlacement, CARD_WIDTH } from "./src/renderer/src/features/chat/components/run-details/cancel-card-placement";',
 		].join("\n"),
 		resolveDir: ROOT,
 		loader: "ts",
@@ -51,6 +53,10 @@ const {
 	childStatusFrontend,
 	childDraftKey,
 	childSpeechRegistrationId,
+	childLiveNoteKey,
+	childSteerHintKey,
+	cardPlacement,
+	CARD_WIDTH,
 	desktopEndpoint,
 	desktopRequestSchema,
 	resolveRightSlotWidth,
@@ -244,8 +250,18 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		reasoning_efforts: ["low", "medium", "high"],
 	});
 	assert.equal(frontend.selected_model, frontend.effective_model);
-	// The status read's `streaming` outranks the row's.
-	assert.equal(frontend.streaming, true);
+	// THE ROW'S `streaming` OUTRANKS THE STATUS READ'S (round 1, m1): the row
+	// rides the live roster channel, the status read is a one-shot at open.
+	assert.equal(frontend.streaming, false);
+	// A row without the field (an older runtime) falls back to the status read.
+	assert.equal(
+		childStatusFrontend({
+			sessionId,
+			status: { streaming: true },
+			row: { modelLabel: null },
+		}).streaming,
+		true,
+	);
 	// Before the status read answers, the roster row's label is the model.
 	const fallback = childStatusFrontend({
 		sessionId,
@@ -271,6 +287,96 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		`subagent:${sessionId}:${childId}`,
 	);
 	assert.equal(childSpeechRegistrationId(childId), `subagent:${childId}`);
+});
+
+test("childLiveNoteKey / childSteerHintKey: the live note and the Send hint follow the busy default (D1, D4)", () => {
+	assert.equal(
+		childLiveNoteKey("steer"),
+		"ui.chat.run_details.composer.note_live",
+	);
+	assert.equal(
+		childLiveNoteKey("queue"),
+		"ui.chat.run_details.composer.note_live_queue",
+	);
+	assert.equal(
+		childLiveNoteKey("both"),
+		"ui.chat.run_details.composer.note_live_both",
+	);
+	assert.equal(
+		childSteerHintKey("steer"),
+		"ui.chat.run_details.composer.steer_hint_steer",
+	);
+	assert.equal(
+		childSteerHintKey("queue"),
+		"ui.chat.run_details.composer.steer_hint_queue",
+	);
+	assert.equal(
+		childSteerHintKey("both"),
+		"ui.chat.run_details.composer.steer_hint_both",
+	);
+	// The English copy the keys name: no Esc clause anywhere (Esc never stops a
+	// child from this box), and the chord each sentence names is its mode's.
+	const en = JSON.parse(
+		readFileSync("src/i18n/catalogues/en/ui.chat.run_details.json", "utf8"),
+	);
+	for (const key of [
+		"ui.chat.run_details.composer.stop_hint",
+		"ui.chat.run_details.composer.steer_hint_steer",
+		"ui.chat.run_details.composer.steer_hint_queue",
+		"ui.chat.run_details.composer.steer_hint_both",
+		"ui.chat.run_details.composer.note_live",
+		"ui.chat.run_details.composer.note_live_queue",
+		"ui.chat.run_details.composer.note_live_both",
+	]) {
+		assert.ok(typeof en[key] === "string" && en[key].length > 0, key);
+		assert.doesNotMatch(en[key], /Esc/, `${key} must not promise Esc`);
+	}
+	assert.match(en["ui.chat.run_details.composer.note_live"], /steers/);
+	assert.match(en["ui.chat.run_details.composer.note_live_queue"], /queues/);
+	assert.match(
+		en["ui.chat.run_details.composer.note_live_both"],
+		/queues.*steers/,
+	);
+	assert.match(en["ui.chat.run_details.composer.stop_hint"], /Pause/);
+});
+
+test("cardPlacement: the child picker is start-aligned to its chip and stays inside the viewport (D3)", () => {
+	const viewport = { width: 1280, height: 900 };
+	// A chip at the composer's left edge inside a pane whose seam is at 816:
+	// the designer measured the end-aligned card at 715..1003, 101 px over the
+	// parent's transcript. Start-aligned it begins AT the chip.
+	const chip = { left: 828, right: 900, top: 820, bottom: 844 };
+	const start = cardPlacement(chip, viewport, { align: "start" });
+	assert.equal(start.left, 828);
+	assert.ok(start.left >= 816, "the card does not cross the pane seam");
+	// The default is unchanged for the pane's right-edge cancel cards.
+	const end = cardPlacement(chip, viewport);
+	assert.equal(end.left, 900 - CARD_WIDTH);
+	// Clamped at the viewport's right edge when the chip sits near it.
+	const nearEdge = cardPlacement(
+		{ left: 1200, right: 1240, top: 820, bottom: 844 },
+		viewport,
+		{ align: "start" },
+	);
+	assert.equal(nearEdge.left, viewport.width - CARD_WIDTH - 8);
+	// And never left of the 8 px gutter.
+	assert.equal(
+		cardPlacement({ left: 2, right: 40, top: 10, bottom: 30 }, viewport, {
+			align: "start",
+		}).left,
+		8,
+	);
+	// The vertical rule is the shared one: a chip 56 px above the viewport's
+	// bottom has no room for the card below it, so it flips above the chip.
+	assert.equal(start.top, undefined);
+	assert.equal(start.bottom, viewport.height - 820 + 6);
+	const roomy = cardPlacement(
+		{ left: 828, right: 900, top: 100, bottom: 124 },
+		viewport,
+		{ align: "start" },
+	);
+	assert.equal(roomy.top, 124 + 6);
+	assert.equal(roomy.bottom, undefined);
 });
 
 test("desktop-contract: the five child ops map onto § 3.6's routes", () => {

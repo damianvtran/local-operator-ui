@@ -30,6 +30,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import type { DeliveryMode } from "../../composer-send-key";
+import { childLiveNoteKey } from "./child-composer-model";
 import { ChildModelPicker } from "./child-model-picker";
 import type { SubagentRow } from "./run-detail-model";
 import { useChildComposer } from "./use-child-composer";
@@ -90,7 +91,8 @@ export const RunChildComposer = ({
 				? t("ui.chat.run_details.composer.note_pending")
 				: host.recallable > 0
 					? t("ui.chat.run_details.composer.note_live_recall")
-					: t("ui.chat.run_details.composer.note_live");
+					: // What Enter does is the busy-default setting's to say (D4).
+						t(childLiveNoteKey(busyDefault));
 	return (
 		<div
 			data-child-composer={host.mode}
@@ -125,6 +127,7 @@ export const RunChildComposer = ({
 					kind={host.picker.kind}
 					anchor={host.picker.anchor}
 					status={host.status}
+					pending={host.pendingPick}
 					busy={host.picking}
 					onPick={host.applyPick}
 					onClose={host.closePicker}

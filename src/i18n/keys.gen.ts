@@ -7951,6 +7951,8 @@ export type MessageParams = {
 	"ui.chat.run_details.composer.model_none": undefined;
 	"ui.chat.run_details.composer.model_title": undefined;
 	"ui.chat.run_details.composer.note_live": undefined;
+	"ui.chat.run_details.composer.note_live_both": undefined;
+	"ui.chat.run_details.composer.note_live_queue": undefined;
 	"ui.chat.run_details.composer.note_live_recall": undefined;
 	"ui.chat.run_details.composer.note_pending": undefined;
 	"ui.chat.run_details.composer.placeholder_live": undefined;
@@ -7958,6 +7960,10 @@ export type MessageParams = {
 	"ui.chat.run_details.composer.placeholder_resume": undefined;
 	"ui.chat.run_details.composer.resume_hint": undefined;
 	"ui.chat.run_details.composer.split_toggle": undefined;
+	"ui.chat.run_details.composer.steer_hint_both": undefined;
+	"ui.chat.run_details.composer.steer_hint_queue": undefined;
+	"ui.chat.run_details.composer.steer_hint_steer": undefined;
+	"ui.chat.run_details.composer.stop_hint": undefined;
 	"ui.chat.run_details.composer.unsupported": undefined;
 	"ui.chat.run_details.job_cancel.body": { label: string };
 	"ui.chat.run_details.job_cancel.cancelling": undefined;

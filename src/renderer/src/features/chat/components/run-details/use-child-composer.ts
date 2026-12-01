@@ -39,6 +39,7 @@ import {
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import type { MessageInputProps } from "@shared/components/composer";
+import { t } from "@shared/i18n";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useCallback,
@@ -48,6 +49,7 @@ import {
 	useState,
 } from "react";
 import type {
+	CanonicalModel,
 	DesktopChildInputAck,
 	DesktopChildStatus,
 } from "../../../../../../shared/desktop-session-contract";
@@ -65,6 +67,7 @@ import {
 	childSendFailure,
 	childSpeechRegistrationId,
 	childStatusFrontend,
+	childSteerHintKey,
 	resolveChildSend,
 } from "./child-composer-model";
 import type { SubagentRow } from "./run-detail-model";
@@ -114,6 +117,7 @@ export type ChildComposerHost = {
 		| "paneHasSession"
 		| "unavailable"
 		| "interruptNotice"
+		| "controlHints"
 	>;
 	/** The last `subagents.status` answer, or `null` before/without one. */
 	status: DesktopChildStatus | null;
@@ -122,15 +126,31 @@ export type ChildComposerHost = {
 	/** Which picker the strip asked for, and the chip it was asked from. */
 	picker: { kind: "model" | "effort"; anchor: HTMLElement | null } | null;
 	closePicker: () => void;
-	/** Apply one pick through `subagents.set_model`; resolves to the refusal sentence or `null`. */
+	/**
+	 * Apply one pick; resolves to the refusal sentence or `null`. On a LIVE child
+	 * it is one `subagents.set_model` call. On a settled or paused child (§ 3.1
+	 * row 3) the runtime refuses `set_model` with `child_not_live`, so the pick is
+	 * STASHED (`pendingPick`) and rides the resume instead — the model as
+	 * `child_input.model`, the effort as one `set_model` on the NEW job after the
+	 * `resumed` ack (the wire has no effort on a resume).
+	 */
 	applyPick: (pick: ChildModelPick) => Promise<string | null>;
 	/** Whether a pick is being applied. */
 	picking: boolean;
 	/**
-	 * The composer wrapper's keydown handler: `Escape` recalls the newest steer
-	 * THIS composer queued and the runtime has not yet consumed, and claims the
-	 * press (so the pane's own Escape ladder leaves the reader alone). With
-	 * nothing to recall the press is left to the ladder.
+	 * The model/effort chosen for the NEXT resume and not yet in force (agent
+	 * review round 1, M3): painted on the strip as the pending spec, sent with
+	 * the resume, cleared after `outcome: resumed`.
+	 */
+	pendingPick: { model: ChildModelPick | null; effort: string | null };
+	/**
+	 * The composer wrapper's keydown handler. EVERY `Escape` whose target is
+	 * inside this box is `preventDefault`ed: with a steer this composer queued
+	 * it recalls the newest (and stops the press); with nothing queued the
+	 * pane's own ladder still leaves the reader. Never left unclaimed — the
+	 * page's window-level listener reads an unclaimed Escape as "interrupt the
+	 * PARENT's turn", which is the one thing this composer must never do
+	 * (agent review round 1, M2).
 	 */
 	onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
 	/** How many steers this composer sent that are still queued (Esc's target). */
@@ -230,6 +250,25 @@ export function useChildComposer({
 		setQueuedIds([]);
 	}, [jobId]);
 
+	/*
+	 * THE PICK A RESUME CARRIES (M3). `set_model` needs a live child; on a
+	 * settled one the pick is held here, shown on the strip as pending, and sent
+	 * as `child_input.model` ("provider/model_id", § 3.1 row 3). Effort has no
+	 * resume field, so it is applied with one `set_model` on the new job once
+	 * the ack names it. Cleared on the ack and whenever the composer is re-keyed
+	 * to another job: a stash for job A must not ride a resume of job B.
+	 */
+	const [pendingModel, setPendingModel] = useState<Extract<
+		ChildModelPick,
+		{ kind: "model" }
+	> | null>(null);
+	const [pendingEffort, setPendingEffort] = useState<string | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `jobId` is the trigger — a stash belongs to the job it was picked on.
+	useEffect(() => {
+		setPendingModel(null);
+		setPendingEffort(null);
+	}, [jobId]);
+
 	const onSendMessage = useCallback<MessageInputProps["onSendMessage"]>(
 		async (
 			content,
@@ -267,6 +306,15 @@ export function useChildComposer({
 				busyDefault,
 			});
 			const requestId = crypto.randomUUID();
+			/*
+			 * The stashed model rides ONLY a resume: a live send has no `model`
+			 * field (a live pick went through `set_model` directly), and sending it
+			 * anywhere else would be the second authority § 8 warns against.
+			 */
+			const resumeModel =
+				resolution.resume && pendingModel
+					? `${pendingModel.provider}/${pendingModel.modelId}`
+					: null;
 			try {
 				const ack = await desktopResult<DesktopChildInputAck>({
 					op: "subagents.message",
@@ -279,12 +327,40 @@ export function useChildComposer({
 					...(inputMode ? { inputMode } : {}),
 					...(resolution.delivery ? { delivery: resolution.delivery } : {}),
 					...(resolution.resume ? { resume: true } : {}),
+					...(resumeModel ? { model: resumeModel } : {}),
 				});
-				onEchoPainted?.();
+				/*
+				 * NOT `onEchoPainted`: the shared composer's contract for that callback
+				 * is "the host has painted the user's row", and this host paints no
+				 * echo — the operator's row appears when the pulse watch refreshes the
+				 * child's transcript (as the "You" receipt). Claiming otherwise would
+				 * skip the composer's own post-send scroll for a row that is not there
+				 * (agent review round 1, n2).
+				 */
+				void onEchoPainted;
 				setSettledHint(false);
 				if (ack?.outcome === "resumed" && ack.job_id && ack.job_id !== jobId) {
-					setJobId(ack.job_id);
-					onResumed(ack.job_id);
+					const newId = ack.job_id;
+					const effortToApply = pendingEffort;
+					setPendingModel(null);
+					setPendingEffort(null);
+					setJobId(newId);
+					onResumed(newId);
+					if (effortToApply) {
+						/*
+						 * The effort half of the stash, on the job that now exists. A
+						 * refusal here is the strip's to show on its next status read (the
+						 * resumed child is running on its launch effort, which is true and
+						 * visible); the send itself has already landed.
+						 */
+						void desktopResult({
+							op: "subagents.set_model",
+							sessionId,
+							childId: newId,
+							requestId: crypto.randomUUID(),
+							effort: effortToApply,
+						}).catch(() => undefined);
+					}
 				} else if (ack?.outcome === "queued" || resolution.delivery) {
 					/*
 					 * A `queued` ack and a `queue`/`both` delivery both leave a row the
@@ -309,7 +385,16 @@ export function useChildComposer({
 				return false;
 			}
 		},
-		[busyDefault, jobId, mode, onResumed, preview, sessionId],
+		[
+			busyDefault,
+			jobId,
+			mode,
+			onResumed,
+			pendingEffort,
+			pendingModel,
+			preview,
+			sessionId,
+		],
 	);
 
 	/* STOP → PAUSE (§ 3.1): resumable, so the control promises what it does. */
@@ -364,14 +449,23 @@ export function useChildComposer({
 	const onKeyDown = useCallback(
 		(event: ReactKeyboardEvent<HTMLElement>) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
-			if (queuedIds.length === 0) return;
 			/*
-			 * Claimed on BOTH axes: `preventDefault` is what the window-level turn
-			 * interrupt reads (`interruptEscapeApplies`), and `stopPropagation` is
-			 * what keeps the press from the pane's document-level ladder, which
-			 * would otherwise leave the reader on the same key.
+			 * `preventDefault` ON EVERY PRESS, queued or not: it is what the
+			 * window-level turn interrupt reads (`interruptEscapeApplies`), and the
+			 * child's textarea matches the parent's `COMPOSER_TEXTAREA_SELECTOR`, so
+			 * an unclaimed press from this box used to reach `useInterruptOnEscape`
+			 * and STOP THE PARENT'S TURN while its child was live (agent review
+			 * round 1, M2).
+			 *
+			 * With nothing to recall the press is NOT stopped: the pane's
+			 * document-level ladder (`run-panel.tsx`) still answers a prevented press
+			 * whose target is inside the pane, and leaves the reader — the TUI's
+			 * `esc` leaves the mode — while the parent's interrupt stays untouched.
+			 * With a steer to take back, `stopPropagation` keeps the ladder off the
+			 * same key: one press, one effect.
 			 */
 			event.preventDefault();
+			if (queuedIds.length === 0) return;
 			event.stopPropagation();
 			void recall();
 		},
@@ -385,6 +479,18 @@ export function useChildComposer({
 	const applyPick = useCallback(
 		async (pick: ChildModelPick): Promise<string | null> => {
 			if (!sessionId || preview) return null;
+			if (mode === "resume") {
+				/*
+				 * No live child to switch: the runtime answers `set_model` with
+				 * `child_not_live` and a sentence the UI could not act on ("send with
+				 * resume to pick it back up"). The pick is stashed for the resume
+				 * instead — § 3.1 row 3's "model on the resume" — and the strip paints
+				 * it as pending until the ack. No request leaves here.
+				 */
+				if (pick.kind === "model") setPendingModel(pick);
+				else setPendingEffort(pick.effort);
+				return null;
+			}
 			setPicking(true);
 			try {
 				await desktopResult({
@@ -408,7 +514,7 @@ export function useChildComposer({
 				setPicking(false);
 			}
 		},
-		[jobId, preview, readStatus, sessionId],
+		[jobId, mode, preview, readStatus, sessionId],
 	);
 	const onCommand = useCallback<
 		NonNullable<NonNullable<MessageInputProps["sessionStatus"]>["onCommand"]>
@@ -450,6 +556,24 @@ export function useChildComposer({
 		() => (sessionId ? childStatusFrontend({ sessionId, status, row }) : null),
 		[row, sessionId, status],
 	);
+	/*
+	 * The stashed pick as the strip's `pendingModel` (the parent's own
+	 * "chosen, not yet confirmed" treatment), so the chip names what the NEXT
+	 * send will ask for rather than the model the settled child last ran on.
+	 */
+	const stripPendingModel = useMemo<CanonicalModel | null>(
+		() =>
+			pendingModel
+				? {
+						provider: pendingModel.provider,
+						model_id: pendingModel.modelId,
+						display_name: null,
+						reasoning_effort: pendingEffort,
+						reasoning_efforts: null,
+					}
+				: null,
+		[pendingEffort, pendingModel],
+	);
 	const effortEntities = useMemo<readonly unknown[]>(
 		() =>
 			(status?.effort_choices ?? []).map((rung) => ({
@@ -478,11 +602,32 @@ export function useChildComposer({
 						frontend,
 						onCommand,
 						effortEntities,
+						pendingModel: stripPendingModel,
+						pendingEffort,
+						/*
+						 * `child_status` carries no context tokens or window (§ 3.5), so
+						 * the strip's context ring would be permanently empty and its
+						 * click permanently dead (`/context` has no child route). Withheld
+						 * rather than painted as absence (design round 1, D2).
+						 */
+						withholdContext: true,
 					}
 				: undefined,
 			paneHasSession: Boolean(sessionId) && mode !== "unsupported",
 			unavailable: mode === "unsupported" || !sessionId,
 			interruptNotice,
+			/*
+			 * The slot-B hints in the CHILD'S terms (design round 1, D1): the shared
+			 * composer's own say "Stop this session's current work (Esc)" and "… ·
+			 * Esc stops the turn", and neither holds here — Stop PAUSES the child
+			 * (resumable), Esc never does (it recalls a queued steer or is spent),
+			 * and the Send hint names what Enter does under the busy default.
+			 */
+			controlHints: {
+				stop: t("ui.chat.run_details.composer.stop_hint"),
+				steer: t(childSteerHintKey(busyDefault)),
+				stopKeyshortcuts: null,
+			},
 		}),
 		[
 			busyDefault,
@@ -494,10 +639,12 @@ export function useChildComposer({
 			onCommand,
 			onSendMessage,
 			pause,
+			pendingEffort,
 			sendError,
 			sessionId,
 			stopping,
 			streaming,
+			stripPendingModel,
 		],
 	);
 
@@ -511,6 +658,7 @@ export function useChildComposer({
 		closePicker,
 		applyPick,
 		picking,
+		pendingPick: { model: pendingModel, effort: pendingEffort },
 		onKeyDown,
 		recallable: queuedIds.length,
 	};

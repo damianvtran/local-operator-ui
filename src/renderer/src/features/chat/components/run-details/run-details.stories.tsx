@@ -2158,7 +2158,9 @@ export const ReaderLive: Story = {
  * child's model, the mic, attach, Send and Stop — above the state note. The
  * previewed composer reads no status and sends nothing (`preview`), exactly as
  * the previewed page fetches nothing; the strip therefore paints the roster
- * row's `model_label`, which is the fallback the hook documents.
+ * row's `model_label`, which is the fallback the hook documents. The page
+ * carries one row the OPERATOR sent (`includeOperatorRow`), labelled "You" —
+ * the row that read "Parent · Steered" before round 1's M1.
  *
  * The BEFORE half is `reader-live` itself: same page, read-only foot.
  */
@@ -2172,7 +2174,10 @@ export const ReaderComposer: Story = {
 			})}
 			openPanel={true}
 			readerChildId="job-reader"
-			previewPage={fixtures.childPage({ includeTool: true })}
+			previewPage={fixtures.childPage({
+				includeTool: true,
+				includeOperatorRow: true,
+			})}
 			pulses={{ "job-reader": 4 }}
 			messagingEnabled={true}
 			split={{ on: false, onToggle: () => undefined }}
@@ -2198,7 +2203,10 @@ export const ReaderComposerSplit: Story = {
 			})}
 			openPanel={true}
 			readerChildId="job-reader"
-			previewPage={fixtures.childPage({ includeTool: true })}
+			previewPage={fixtures.childPage({
+				includeTool: true,
+				includeOperatorRow: true,
+			})}
 			pulses={{ "job-reader": 4 }}
 			messagingEnabled={true}
 			split={{ on: true, onToggle: () => undefined }}

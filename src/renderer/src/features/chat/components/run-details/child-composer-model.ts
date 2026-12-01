@@ -294,10 +294,17 @@ export function childStatusFrontend(input: {
 		active_team: "",
 		selected_model: model,
 		effective_model: model,
+		/*
+		 * The ROW's flag first: it rides the session's `frontend_update` channel
+		 * and moves with the child, while `child_status.streaming` is a one-shot
+		 * read at open (and after a pick) that goes stale the moment the child's
+		 * step ends. The status read is the fallback for a roster row an older
+		 * runtime publishes without the field (agent review round 1, m1).
+		 */
 		streaming:
-			typeof status?.streaming === "boolean"
-				? status.streaming
-				: input.row.streaming === true,
+			typeof input.row.streaming === "boolean"
+				? input.row.streaming
+				: status?.streaming === true,
 		generation: 0,
 		pending_gate: null,
 		history_cursor: null,
@@ -318,6 +325,45 @@ export function childStatusFrontend(input: {
 		cost_knowledge: "unknown",
 	};
 }
+
+/**
+ * The live state note under the box, by the `delivery.busy_default` setting
+ * (design round 1, D4): Enter on a live child resolves through
+ * `resolveBusyDelivery` with that default, so a note that always said "Enter
+ * steers" was false under `queue` and `both`. One key per mode, so each is a
+ * whole sentence a translator can shape.
+ */
+export const childLiveNoteKey = (
+	busyDefault: DeliveryMode,
+):
+	| "ui.chat.run_details.composer.note_live"
+	| "ui.chat.run_details.composer.note_live_queue"
+	| "ui.chat.run_details.composer.note_live_both" => {
+	if (busyDefault === "queue")
+		return "ui.chat.run_details.composer.note_live_queue";
+	if (busyDefault === "both")
+		return "ui.chat.run_details.composer.note_live_both";
+	return "ui.chat.run_details.composer.note_live";
+};
+
+/**
+ * The Send control's tooltip while the child is live and text is typed, in the
+ * CHILD'S terms (design round 1, D1): the parent's `steer_hint_*` keys end in
+ * "Esc stops the turn", and Esc never stops a child from this box (it recalls a
+ * queued steer, or leaves the reader). Same three modes as the note above.
+ */
+export const childSteerHintKey = (
+	busyDefault: DeliveryMode,
+):
+	| "ui.chat.run_details.composer.steer_hint_steer"
+	| "ui.chat.run_details.composer.steer_hint_queue"
+	| "ui.chat.run_details.composer.steer_hint_both" => {
+	if (busyDefault === "queue")
+		return "ui.chat.run_details.composer.steer_hint_queue";
+	if (busyDefault === "both")
+		return "ui.chat.run_details.composer.steer_hint_both";
+	return "ui.chat.run_details.composer.steer_hint_steer";
+};
 
 /** The draft-store key one child's composer holds its text under (§ 5). */
 export const childDraftKey = (sessionId: string, jobId: string): string =>

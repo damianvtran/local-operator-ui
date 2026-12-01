@@ -269,6 +269,78 @@ test("a completed run collapses over its in-between rows, bar at the first hidde
 	assert.equal(run.facts.title, "Ran 1 command");
 });
 
+test("the operator's own message to a child is pinned, never folded under the command count (M1)", () => {
+	// The row arrives in the hub shape (the core stamps `hub_receipt` on it)
+	// but with `actor: "operator"`: it is the human's instruction, so it takes
+	// a user row's place in the plan - visible between the two spans it splits -
+	// while an actor-less `to_child` steer keeps folding as the parent's relay.
+	const operatorRow = (id) =>
+		row(
+			id,
+			"custom",
+			{
+				customType: "hub_message",
+				text: "Skip Fabrikam",
+				level: "info",
+				receipt: {
+					body: "Skip Fabrikam",
+					envelope: "",
+					direction: "to_child",
+					label: "",
+					jobId: "",
+					sender: {
+						pid: "",
+						conversationName: "",
+						cwd: "",
+						sessionId: "",
+						modelLabel: "",
+					},
+					expectsReply: false,
+					steer: true,
+					actor: "operator",
+					surface: "desktop",
+				},
+			},
+			"trace",
+		);
+	const plan = planOf([
+		user("u1"),
+		tool("t1"),
+		operatorRow("op1"),
+		tool("t2"),
+		answer("a1"),
+	]);
+	const run = plan.runs[0];
+	assert.equal(run.collapses, true);
+	assert.deepEqual(
+		run.hidden.map((hidden) => hidden.record.id),
+		["t1", "t2"],
+		"both calls condense; the operator's row does not",
+	);
+	assert.equal(
+		run.segments.length,
+		2,
+		"the operator's row splits the condensed span in two",
+	);
+	// The same row WITHOUT the actor is the parent's steer and folds as before.
+	const parentSteer = (id) => {
+		const r = operatorRow(id);
+		r.record.receipt = { ...r.record.receipt, actor: "", surface: "" };
+		return r;
+	};
+	const relayed = planOf([
+		user("u1"),
+		tool("t1"),
+		parentSteer("ps1"),
+		tool("t2"),
+		answer("a1"),
+	]).runs[0];
+	assert.ok(
+		relayed.hidden.some((hidden) => hidden.record.id === "ps1"),
+		"a parent steer still folds",
+	);
+});
+
 test("narration-only in-betweens collapse and state no duration: no call measured any work", () => {
 	/*
 	 * §5 case 3: a receipt span with zero calls states no action clause and no

@@ -365,8 +365,21 @@ function quietFamilyOf(trigger: TriggerKind): QuietGroupFamily | null {
  * rows that paint); the assistant arm states that rule directly rather than
  * leaning on the pin list, which carries no assistant kinds.
  */
+/**
+ * A `custom` row that is the OPERATOR's own instruction to a child (the
+ * `hub_message` shape with `actor: "operator"`, `triggerOf` → `user`; agent
+ * review round 1, M1). It takes a user row's place in the two rules below that
+ * decide what a reader keeps seeing: it splits a quiet group and it is pinned
+ * when the turn condenses. A run still opens at a real user row only
+ * (`runsOf`), so the row sits inside the child's turn as a pinned row between
+ * two hidden spans — the shape the segment machinery already renders.
+ */
+function isOperatorInstructionRow(record: TranscriptRecord): boolean {
+	return record.kind === "custom" && triggerOf(record) === "user";
+}
+
 function groupSplitterOf(record: TranscriptRecord): boolean {
-	if (record.kind === "user") return true;
+	if (record.kind === "user" || isOperatorInstructionRow(record)) return true;
 	// Preserve compaction as a quiet-group splitter so `quietGroupsOf` and
 	// `quiet-groups.parity.json` stay aligned even though mid-turn compaction
 	// rolls up inside ordinary tool groups.
@@ -3557,6 +3570,8 @@ function planRun(
 		 */
 		pinned: (record) =>
 			staysVisibleWhileCollapsed(record) ||
+			// The operator's words to a child never hide behind `Ran N commands` (M1).
+			isOperatorInstructionRow(record) ||
 			internalContext.pins.has(record) ||
 			openingReceiptPin === record ||
 			ownsDetachedMusicJob(record) ||

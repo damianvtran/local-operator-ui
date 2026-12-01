@@ -508,6 +508,194 @@ test("a settled child: send carries resume and a resumed ack re-keys the host", 
 	assert.equal(host().input.speechRegistrationId, "subagent:9c21aabbccdd");
 });
 
+test("Esc with nothing queued is claimed (never the parent's interrupt) but left to the pane's ladder", async () => {
+	requests.length = 0;
+	answer = async () => ({});
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "running", streaming: true }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	assert.equal(host().recallable, 0);
+	let prevented = false;
+	let stopped = false;
+	await act(async () => {
+		host().onKeyDown({
+			key: "Escape",
+			defaultPrevented: false,
+			preventDefault: () => {
+				prevented = true;
+			},
+			stopPropagation: () => {
+				stopped = true;
+			},
+		});
+	});
+	await settle();
+	// `preventDefault` is what `interruptEscapeApplies` reads: a prevented press
+	// never reaches the parent's turn interrupt (round 1, M2).
+	assert.equal(prevented, true, "the press is claimed against the interrupt");
+	// Not stopped: the pane's document-level ladder still answers a prevented
+	// press from inside the pane and leaves the reader, as the TUI's esc does.
+	assert.equal(stopped, false, "the pane ladder still sees the press");
+	assert.equal(
+		requests.filter((r) => r.op === "subagents.recall").length,
+		0,
+		"nothing to recall, nothing sent",
+	);
+	// A press something else already claimed is left alone.
+	let touched = false;
+	await act(async () => {
+		host().onKeyDown({
+			key: "Escape",
+			defaultPrevented: true,
+			preventDefault: () => {
+				touched = true;
+			},
+			stopPropagation: () => {
+				touched = true;
+			},
+		});
+	});
+	assert.equal(touched, false);
+	// The slot-B hints are the child's own, and Stop carries no key (D1).
+	assert.equal(
+		host().input.controlHints.stop,
+		"Pause this subagent (resumable)",
+	);
+	assert.match(host().input.controlHints.steer, /Enter steers/);
+	assert.doesNotMatch(host().input.controlHints.steer, /Esc/);
+	assert.equal(host().input.controlHints.stopKeyshortcuts, null);
+	// The strip withholds the context ring the child cannot measure (D2).
+	assert.equal(host().input.sessionStatus.withholdContext, true);
+});
+
+test("a settled child: a model/effort pick is stashed, painted pending, and rides the resume (M3)", async () => {
+	requests.length = 0;
+	answer = async (request) =>
+		request.op === "subagents.status"
+			? {
+					job_id: request.childId,
+					model: { provider: "anthropic", model_id: "claude", label: "Claude" },
+					effort: "",
+					effort_choices: ["low", "high"],
+				}
+			: request.op === "subagents.set_model"
+				? { detail: "effort set" }
+				: {
+						detail: "resumed",
+						job_id: "9c21aabbccdd",
+						outcome: "resumed",
+						resumed_from: "0123456789ab",
+					};
+	const resumed = [];
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "done" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: (id) => resumed.push(id),
+	});
+	await settle();
+	assert.equal(host().mode, "resume");
+	assert.deepEqual(host().pendingPick, { model: null, effort: null });
+	// The pick does NOT go to set_model (the runtime would answer
+	// child_not_live); it is held for the resume and shown as pending.
+	let refusal;
+	await act(async () => {
+		refusal = await host().applyPick({
+			kind: "model",
+			provider: "openai",
+			modelId: "gpt-5",
+		});
+	});
+	assert.equal(refusal, null);
+	await act(async () => {
+		refusal = await host().applyPick({ kind: "effort", effort: "high" });
+	});
+	assert.equal(refusal, null);
+	assert.equal(
+		requests.filter((r) => r.op === "subagents.set_model").length,
+		0,
+		"no set_model on a settled child",
+	);
+	assert.equal(host().pendingPick.model.modelId, "gpt-5");
+	assert.equal(host().pendingPick.effort, "high");
+	assert.deepEqual(host().input.sessionStatus.pendingModel, {
+		provider: "openai",
+		model_id: "gpt-5",
+		display_name: null,
+		reasoning_effort: "high",
+		reasoning_efforts: null,
+	});
+	assert.equal(host().input.sessionStatus.pendingEffort, "high");
+	// The resume carries the stash as `model` ("provider/model_id", § 3.1 row 3).
+	await act(async () => {
+		await host().input.onSendMessage("continue with the new model", []);
+	});
+	await settle();
+	const send = requests.find((r) => r.op === "subagents.message");
+	assert.equal(send.resume, true);
+	assert.equal(send.model, "openai/gpt-5");
+	assert.deepEqual(resumed, ["9c21aabbccdd"]);
+	assert.equal(host().jobId, "9c21aabbccdd");
+	// The effort half lands as one set_model on the NEW job, after the ack.
+	const effort = requests.find((r) => r.op === "subagents.set_model");
+	assert.ok(effort, "effort is applied after the resume");
+	assert.equal(effort.childId, "9c21aabbccdd");
+	assert.equal(effort.effort, "high");
+	assert.equal("provider" in effort, false);
+	// Cleared after `outcome: resumed`: the next send is a plain one.
+	assert.deepEqual(host().pendingPick, { model: null, effort: null });
+	assert.equal(host().input.sessionStatus.pendingModel, null);
+	assert.equal(host().input.sessionStatus.pendingEffort, null);
+});
+
+test("a live send never carries the stash, and a re-keyed composer drops it", async () => {
+	requests.length = 0;
+	answer = async (request) =>
+		request.op === "subagents.status"
+			? {}
+			: {
+					detail: "steer injected",
+					job_id: request.childId,
+					outcome: "injected",
+				};
+	const { host, render } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "done" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	await act(async () => {
+		await host().applyPick({ kind: "model", provider: "openai", modelId: "o" });
+	});
+	assert.equal(host().pendingPick.model.modelId, "o");
+	// The pane re-keys the reader to another job: the stash was job A's.
+	await render({
+		sessionId: SESSION,
+		row: rowWith({ id: "aaaaaaaaaaaa", status: "running" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	assert.equal(host().jobId, "aaaaaaaaaaaa");
+	assert.deepEqual(host().pendingPick, { model: null, effort: null });
+	await act(async () => {
+		await host().input.onSendMessage("hello", []);
+	});
+	await settle();
+	const send = requests.find((r) => r.op === "subagents.message");
+	assert.equal("model" in send, false, "a live send has no model field");
+	assert.equal("resume" in send, false);
+});
+
 test("child_not_live (resumable) is surfaced and arms the next press to resume", async () => {
 	requests.length = 0;
 	const { DesktopControlError } = await import(

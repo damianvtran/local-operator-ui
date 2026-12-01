@@ -121,6 +121,12 @@
 	"ui.chat.run_details.composer.note_live_recall": {
 		"note": "Same note as note_live, shown while a queued message can still be taken back with the Esc key."
 	},
+	"ui.chat.run_details.composer.note_live_queue": {
+		"note": "State note under the subagent composer while the subagent is running and the busy-send default is `queue`: Enter waits for the current step to finish."
+	},
+	"ui.chat.run_details.composer.note_live_both": {
+		"note": "State note under the subagent composer while the subagent is running and the busy-send default is `both`: Enter queues the message and also steers the current turn."
+	},
 	"ui.chat.run_details.composer.note_pending": {
 		"note": "Note under the subagent composer before the subagent has started."
 	},
@@ -132,6 +138,18 @@
 	},
 	"ui.chat.run_details.composer.split_toggle": {
 		"note": "Toggle button label/tooltip in the subagent reader header: make the reader pane and the conversation equal width."
+	},
+	"ui.chat.run_details.composer.stop_hint": {
+		"note": "Tooltip on the Stop control of the subagent composer. Stop PAUSES the subagent (it can be resumed by sending again); there is no keyboard shortcut."
+	},
+	"ui.chat.run_details.composer.steer_hint_steer": {
+		"note": "Tooltip on the Send control of the subagent composer while the subagent is running, text is typed and the busy-send default is `steer`. No Esc clause: Esc never stops a subagent from this box."
+	},
+	"ui.chat.run_details.composer.steer_hint_queue": {
+		"note": "Tooltip on the Send control of the subagent composer while the subagent is running, text is typed and the busy-send default is `queue`."
+	},
+	"ui.chat.run_details.composer.steer_hint_both": {
+		"note": "Tooltip on the Send control of the subagent composer while the subagent is running, text is typed and the busy-send default is `both`."
 	},
 	"ui.chat.run_details.composer.actor_operator": {
 		"note": "Label on a transcript row the human operator sent to the subagent directly (as opposed to the parent agent)."
