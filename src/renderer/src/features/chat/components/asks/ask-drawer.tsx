@@ -136,7 +136,7 @@ import {
 } from "../../canonical/inline-asks";
 import { handCaretToComposer } from "../../composer-caret";
 import { useAskClock } from "../../use-ask-clock";
-import { useAskActionsHeight } from "./ask-bounds";
+import { revealInlineAskLanding, useAskActionsHeight } from "./ask-bounds";
 import { AskPanel, type AskPanelProps } from "./ask-panel";
 import { AsksScopeIcon } from "./asks-scope-icon";
 
@@ -914,7 +914,9 @@ export const AskDrawer = ({
 				openedByDoor.current = true;
 				wasBootstrapped.current = true;
 				disarmMenuClaim();
-				(firstLandingControl(card || null) ?? card ?? root).focus();
+				const landing = firstLandingControl(card || null) ?? card ?? root;
+				landing.focus({ preventScroll: true });
+				if (listRef.current) revealInlineAskLanding(listRef.current, landing);
 				handled(request);
 			}
 			return;

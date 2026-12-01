@@ -27,7 +27,7 @@ import type { Meta, StoryObj } from "@storybook/react";
 import { useMemo, useRef, useState } from "react";
 import "../../../styles/index.css";
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
-import { askPaintableAnswers, askQueueView } from "../ask-queue";
+import { type AskDraft, askPaintableAnswers, askQueueView } from "../ask-queue";
 import { AskDrawer } from "../components/asks/ask-drawer";
 import { CanonicalTranscript } from "./canonical-transcript";
 import { type InlineAskReveal, inlineAsks } from "./inline-asks";
@@ -216,6 +216,9 @@ const PendingFlow = () => {
 		];
 	});
 	const [drawer, setDrawer] = useState(false);
+	// Like the session host, retain per-ask option drafts across drawer mounts.
+	// The real form keeps secrets separately; only the masked receipt leaves it.
+	const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
 	const [reveal, setReveal] = useState<InlineAskReveal | null>(null);
 	const [saved, setSaved] = useState<TranscriptRecord[]>([]);
 	const frontend = {
@@ -251,11 +254,15 @@ const PendingFlow = () => {
 					/>
 				</div>
 				{drawer && (
-					<div className="w-80 shrink-0">
+					<div className="w-[400px] max-w-[45%] shrink-0">
 						<AskDrawer
 							scope="session"
 							ground="solid"
 							frontend={frontend}
+							drafts={drafts}
+							onDraftChange={(id, draft) =>
+								setDrafts((current) => ({ ...current, [id]: draft }))
+							}
 							inlineAnswer={
 								reveal
 									? {

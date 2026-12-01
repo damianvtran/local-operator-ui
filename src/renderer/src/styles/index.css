@@ -116,22 +116,16 @@
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
  * settled rows drop `data-run` so zero animations remain active at rest.
  *
- * High-contrast scheme-aware trough/peak (`light-dark()` + `color-mix(in oklab)`):
- * `ink-muted` vs `ink` carries only ~1.07x-1.09x luminance contrast on Tokyo Night,
- * One Dark, and Catppuccin, making the sweep invisible. Mixing `ink-dim` to
- * 64% (light, ~2.65:1 legible trough) / 50% (dark) alpha and pulling `ink`
- * toward black (light) / white (dark) for the peak yields ~5x-6.4x dynamic
- * range across both dark and light themes, including over translucent Window
- * Glass, without washing out into disabled grey on light themes.
+ * An opaque `ink-dim` trough remains readable on both sides of the beam.
+ * The peak pulls `ink` toward black in light themes and white in dark themes
+ * (`light-dark()` + `color-mix(in oklab)`).
  *
- * Sweep math (220% highlight layer with a ±6.5ch peak at 50%):
- *   x_peak(P) = W * (1.10 - 1.20 * P/100)
- *   P = 96% -> -0.052W (right feather enters first letter immediately at t=0)
- *   P = 50% -> +0.500W (dead center)
- *   P =  4% -> +1.052W (left feather clears final letter cleanly at t=100%)
- * Sweeps smoothly left-to-right over 1.5s with minimal off-text dead gap;
- * generated pseudo-element text (`attr(data-shimmer-text)`) avoids duplicating
- * DOM text nodes for selection, Cmd+F, and assistive tech. */
+ * For a paint width W and feather radius R=6.5ch, the beam tile is 2W+2R;
+ * its midpoint travels from -R to W+R as background-position goes 100%→0%.
+ * Both transparent tails clear the glyphs at the loop ends, even on short
+ * labels. The clipped text and chevron share that tile and its 1.5s sweep.
+ * Generated text avoids duplicating DOM nodes for selection, Cmd+F, and
+ * assistive tech. */
 @keyframes lo-intent-shimmer-sweep {
 	from {
 		background-position: 100% 0, 0 0;

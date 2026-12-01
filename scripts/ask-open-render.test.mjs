@@ -423,6 +423,53 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 		origin.remove();
 		container.remove();
 	});
+	// jsdom has no layout. Model the measured short drawer: native focus may
+	// land on the correct option without escaping the sticky action band.
+	const listSelector = "[data-lo-ask-list]";
+	const actionsSelector = "[data-lo-ask-actions]";
+	const element = window.Element.prototype;
+	const originalRect = element.getBoundingClientRect;
+	const originalHeight = Object.getOwnPropertyDescriptor(
+		element,
+		"clientHeight",
+	).get;
+	const optionInTarget = (node) =>
+		node.matches("[data-ask-option]") &&
+		node.closest("[data-lo-ask-row]")?.dataset.loAskRow === target.ask_id;
+	let listHeight = 540;
+	t.mock.getter(element, "clientHeight", function () {
+		return container.contains(this) && this.matches(listSelector)
+			? listHeight
+			: originalHeight.call(this);
+	});
+	t.mock.method(element, "getBoundingClientRect", function () {
+		if (container.contains(this)) {
+			if (this.matches(listSelector))
+				return new window.DOMRect(0, 72, 400, listHeight);
+			if (this.matches(actionsSelector))
+				return new window.DOMRect(0, 529, 400, 83);
+			if (optionInTarget(this)) {
+				const list = this.closest(listSelector);
+				return new window.DOMRect(16, 520.68 - list.scrollTop, 350, 31.5);
+			}
+		}
+		return originalRect.call(this);
+	});
+	const nativeFocus = window.HTMLElement.prototype.focus;
+	const insetsAtFocus = [];
+	t.mock.method(window.HTMLElement.prototype, "focus", function (options) {
+		if (container.contains(this) && optionInTarget(this)) {
+			assert.equal(
+				options?.preventScroll,
+				true,
+				"only the drawer moves on inline entry",
+			);
+			insetsAtFocus.push(
+				this.closest(listSelector).style.getPropertyValue("--lo-ask-actions-h"),
+			);
+		}
+		return nativeFocus.call(this, options);
+	});
 	let submits = 0;
 	let handled = 0;
 	const renderDrawer = async (reveal, frame = frontend) => {
@@ -442,6 +489,19 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 			),
 		);
 	};
+	await renderDrawer(pending.target);
+	const list = container.querySelector(listSelector);
+	assert.ok(optionInTarget(document.activeElement));
+	assert.equal(
+		insetsAtFocus[0],
+		"",
+		"the cold landing precedes the passive height publisher",
+	);
+	assert.equal(
+		list.scrollTop,
+		28,
+		"the option and 4px ring now clear the sticky band",
+	);
 	await renderDrawer(null);
 	const settledFilter = [
 		...container.querySelectorAll("[data-lo-ask-filter] button"),
@@ -452,6 +512,7 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 		container.querySelector(`[data-lo-ask-row="${target.ask_id}"]`),
 		null,
 	);
+	list.scrollTop = 0;
 	await renderDrawer(pending.target);
 	const active = document.activeElement;
 	assert.equal(
@@ -459,7 +520,20 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 		target.ask_id,
 	);
 	assert.ok(active.matches("[data-ask-option]"));
+	assert.equal(
+		list.scrollTop,
+		28,
+		"revealing Pending also clears the new sticky band",
+	);
 	assert.equal(submits, 0, "focusing a particular ask cannot submit it");
+	listHeight = 590;
+	list.scrollTop = 0;
+	await renderDrawer(pending.target);
+	assert.equal(
+		list.scrollTop,
+		0,
+		"a clear option does not reposition the list",
+	);
 	await renderDrawer({ ...pending.target, sessionId: "other-session" });
 	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
 	await renderDrawer(
@@ -471,7 +545,7 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
 	assert.equal(
 		handled,
-		4,
+		6,
 		"each targeted request is consumed, including rejected ones",
 	);
 	assert.equal(submits, 0);
