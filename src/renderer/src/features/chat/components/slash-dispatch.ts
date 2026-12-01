@@ -90,6 +90,7 @@ import { useNavigate } from "react-router-dom";
 import { v4 as uuidv4 } from "uuid";
 import type { NativeDesktopAction } from "../../../../../shared/desktop-control-contract";
 import type { DesktopCommandReceipt } from "../../../../../shared/desktop-session-contract";
+import { navigateOrOpenSettings } from "../../settings/settings-dialog-store";
 import {
 	asideAskBlockedReason,
 	askAside,
@@ -1226,7 +1227,9 @@ export function useSlashDispatch({
 				return "consumed";
 			}
 			if (entry?.kind === "navigate") {
-				navigate(entry.route(args, sessionId ?? ""));
+				// `/config`, `/providers`, `/updates`… open the settings dialog
+				// over the chat instead of navigating away from it.
+				navigateOrOpenSettings(navigate, entry.route(args, sessionId ?? ""));
 				return "consumed";
 			}
 
@@ -1711,7 +1714,13 @@ export function useSlashDispatch({
 					const action: NativeDesktopAction = result;
 					const target = DESTINATIONS[action.destination];
 					if (target?.kind === "navigate") {
-						navigate(target.route(action.args, sessionId));
+						// Same door as the local branch above: a backend-resolved
+						// `/config`-class destination opens the settings dialog over the
+						// chat rather than pushing `/settings` (review round 1, R-M2).
+						navigateOrOpenSettings(
+							navigate,
+							target.route(action.args, sessionId),
+						);
 						return "consumed";
 					}
 					if (target?.kind === "direct" && target.action === "focus-cwd-chip") {

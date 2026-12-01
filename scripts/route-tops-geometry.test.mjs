@@ -487,12 +487,13 @@ test("the geometry check rejects offset inset gutters, doubled internal padding,
 const recorded = JSON.parse(
 	readFileSync("scripts/fixtures/route-tops-strip-qa6-readings.json", "utf8"),
 ).readings;
-const SPLIT_ROUTES = [
-	"/settings",
-	"/settings?section=integrations",
-	"/agents",
-	"/agents/local-operator",
-];
+/*
+ * The two `/settings` readings in the fixture are historical: Settings is a
+ * dialog over the current view now and no longer a full-height route, so the
+ * split-route rows the predicate is held to are the Agents pair. The probe QA
+ * measured (x=1376, `bg:null`) is the same on both.
+ */
+const SPLIT_ROUTES = ["/agents", "/agents/local-operator"];
 /*
  * THE PREDICATE AS IT STOOD BEFORE THE FIX, kept as a control rather than
  * described: a row that passed then is compared probe by probe against the new
@@ -540,7 +541,7 @@ test("the recorded split readings accept the gutter probe their shell's ::before
 test("the gutter case fails for an ungenerated, hidden, unpainted or mis-roled perimeter", () => {
 	const gutter = { x: 1376, bg: null, tag: null, inOutlet: true };
 	const rejected = (label, change = () => {}, probe = gutter) => {
-		const reading = structuredClone(recorded["/settings"]);
+		const reading = structuredClone(recorded["/agents"]);
 		change(reading);
 		assert.equal(
 			accepted(probe, reading, "outlet", true),
@@ -549,7 +550,7 @@ test("the gutter case fails for an ungenerated, hidden, unpainted or mis-roled p
 		);
 	};
 	assert.equal(
-		accepted(gutter, recorded["/settings"], "outlet", true),
+		accepted(gutter, recorded["/agents"], "outlet", true),
 		true,
 		"the recorded reading itself passes",
 	);
@@ -591,7 +592,7 @@ test("the gutter case fails for an ungenerated, hidden, unpainted or mis-roled p
 	assert.equal(
 		accepted(
 			{ ...gutter, inOutlet: false },
-			recorded["/settings"],
+			recorded["/agents"],
 			"outlet",
 			true,
 		),
@@ -600,7 +601,7 @@ test("the gutter case fails for an ungenerated, hidden, unpainted or mis-roled p
 	);
 	for (const x of [100, 2000])
 		assert.equal(
-			accepted({ ...gutter, x }, recorded["/settings"], "outlet", true),
+			accepted({ ...gutter, x }, recorded["/agents"], "outlet", true),
 			false,
 			`x${x} is outside the shell's own ring`,
 		);
@@ -619,7 +620,7 @@ test("the gutter case fails for an ungenerated, hidden, unpainted or mis-roled p
 
 test("full-height split inset accepts top-gutter and corner-spandrel probes while rejecting interior holes", () => {
 	const splitReading = {
-		...structuredClone(recorded["/settings"]),
+		...structuredClone(recorded["/agents"]),
 		shell: { left: 412, top: 0, width: 968, height: 900 },
 		frame: { left: 420, top: 8, width: 952, height: 884 },
 	};
@@ -717,9 +718,9 @@ test("the recorded Chat and Browser strips read exactly as they did before the f
 		false,
 		"the sunken chrome ground is Browser's alone",
 	);
-	assert.equal(stripAboveInset(recorded["/settings"], "outlet", true), false);
+	assert.equal(stripAboveInset(recorded["/agents"], "outlet", true), false);
 	assert.equal(stripAboveInset(recorded["/chat"], "chat", false), false);
-	assert.equal(stripAboveInset(recorded["/settings"], "outlet", false), true);
+	assert.equal(stripAboveInset(recorded["/agents"], "outlet", false), true);
 });
 
 test("findLeadingColumn descends past full-width bg-surface split roots under glass-off and finds leading columns under glass-on", () => {
@@ -833,7 +834,7 @@ test("findLeadingColumn descends past full-width bg-surface split roots under gl
  * control: it accepts the clear band, the new one must not.
  */
 test("the band above an ordinary inset must carry the gutter's paint; clear glass now fails", () => {
-	const reading = recorded["/settings"];
+	const reading = recorded["/agents"];
 	const gutter = reading.perimeter.paint;
 	assert.equal(insetBandGround(reading), gutter);
 	const clear = { x: 690, bg: null, tag: null, inOutlet: true };

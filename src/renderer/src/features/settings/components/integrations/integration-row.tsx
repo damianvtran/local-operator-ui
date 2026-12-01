@@ -150,6 +150,9 @@ export const IntegrationRow: FC<IntegrationRowProps> = ({
 		<li
 			ref={rowRef}
 			data-integration={row.name}
+			/* While the row asks a question, Escape dismisses it rather than
+			   closing the settings dialog (`settings-escape.ts`). */
+			data-settings-escape-owner={confirm ? "" : undefined}
 			/*
 			 * Settings search's row: the rendered text is the label (the tool's
 			 * name and its one-line description), and the control is the row's

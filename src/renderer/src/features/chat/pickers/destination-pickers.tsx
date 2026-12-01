@@ -111,7 +111,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { v4 as uuidv4 } from "uuid";
 import { isolateClock, isolateSigilRun } from "../../../../../i18n/bidi";
 import type { DesktopModelSelection } from "../../../../../shared/desktop-contract";
@@ -128,6 +127,7 @@ import {
 	goalCapability,
 	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
+import { openSettings } from "../../settings/settings-dialog-store";
 import { messageText } from "../canonical/transcript-reducer";
 import { credentialNamesFrom } from "../components/credential-capture";
 import { formatPricePair } from "../components/slash-argument-rows";
@@ -5283,7 +5283,6 @@ export const CredentialPicker: FC<PickerContext> = ({ sessionId, onClose }) => {
 
 export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 	const locale = useI18nLocale();
-	const navigate = useNavigate();
 	const providers = useDesktopProviders(true);
 	const options = useMemo<PickerOption[]>(() => {
 		void locale;
@@ -5314,12 +5313,10 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 				provider.id === wanted || provider.search_aliases.includes(wanted),
 		);
 		if (hit) {
-			navigate(
-				`/settings?section=providers&provider=${encodeURIComponent(hit.id)}`,
-			);
+			openSettings({ panel: "models", provider: hit.id });
 			onClose();
 		}
-	}, [action.args, providers.data, navigate, onClose]);
+	}, [action.args, providers.data, onClose]);
 	return (
 		<PickerHost
 			open
@@ -5332,9 +5329,8 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 			loading={providers.isLoading}
 			loadError={providers.isError ? errorText(providers.error) : null}
 			onPick={(value) => {
-				navigate(
-					`/settings?section=providers&provider=${encodeURIComponent(value)}`,
-				);
+				// The settings dialog opens over the chat; nothing navigates.
+				openSettings({ panel: "models", provider: value });
 				onClose();
 			}}
 		/>

@@ -12,7 +12,6 @@ import {
 	Route,
 	createRoutesFromElements,
 	matchRoutes,
-	useLocation,
 	useNavigate,
 	useRoutes,
 } from "react-router-dom";
@@ -74,6 +73,7 @@ import { useDocumentDirection } from "@shared/i18n/use-document-direction";
 import { useKeymapShortcuts } from "@shared/keymap/use-keymap-shortcuts";
 import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
+import { SettingsDialog } from "./features/settings/components/settings-dialog";
 
 import { PhonePairingHost } from "@features/phone-pairing/pairing-popup";
 import { QwenVoiceController } from "@features/voice/qwen-voice-controller";
@@ -92,7 +92,7 @@ import {
 import { useCheckFirstTimeUser } from "@shared/hooks/use-check-first-time-user";
 import { useLowCreditsDialog } from "@shared/hooks/use-low-credits-dialog";
 import { useNavigationGestures } from "@shared/hooks/use-navigation-gestures";
-import { useSettingsReturnTracking } from "@shared/hooks/use-settings-route";
+import { useSettingsUrlBridge } from "@shared/hooks/use-settings-route";
 import { useWindowChrome } from "@shared/hooks/use-window-chrome";
 import {
 	panelSessionIdOfView,
@@ -181,11 +181,6 @@ const MeshPage = lazy(() =>
 		default: m.MeshPage,
 	})),
 );
-const SettingsPage = lazy(() =>
-	import("@features/settings/components/settings-page").then((m) => ({
-		default: m.SettingsPage,
-	})),
-);
 /*
  * The passkey chooser is NOT route-lazily loaded, and deliberately not a route
  * component either: a passkey request arrives while the user may be anywhere, and
@@ -215,11 +210,14 @@ const App: FC = () => {
 	 */
 	useWindowChrome();
 	/*
-	 * The route Settings remembers so Close can return to it (memory-only, one
-	 * pathname+search). Mounted beside the chrome hooks because it must run before
-	 * the lazy Settings page can: entering the page is what pins the target.
+	 * SETTINGS IS A DIALOG, NOT A ROUTE. The shell renders its routes over this
+	 * BACKGROUND location: the real one, except on a stale `/settings` URL, which
+	 * the bridge turns into `openSettings(...)` plus a replace back to the last
+	 * outside route (see `use-settings-route.ts`). Everything below that decides
+	 * the frame or renders routes reads the background, so the view underneath
+	 * the dialog never changes and never remounts.
 	 */
-	useSettingsReturnTracking();
+	const backgroundLocation = useSettingsUrlBridge();
 	/*
 	 * The i18n locale store's writer: mirrors the capabilities answer into it —
 	 * the device locale before any answer, the backend's resolved language
@@ -241,7 +239,7 @@ const App: FC = () => {
 	 * mount would be a second subscriber competing to write it.
 	 */
 	useDocumentDirection();
-	const { pathname, search } = useLocation();
+	const { pathname, search } = backgroundLocation;
 
 	// Check if this is a first-time user
 	const { isOnboardingActive } = useCheckFirstTimeUser();
@@ -395,7 +393,6 @@ const App: FC = () => {
 				handle="full-height"
 				element={<AgentsPage />}
 			/>
-			<Route path="/settings" handle="full-height" element={<SettingsPage />} />
 			<Route path="/agent-hub" element={<AgentHubPage />} />
 			<Route path="/agent-hub/:agentId" element={<AgentDetailsPage />} />
 			<Route path="/schedules" element={<SchedulesPage />} />
@@ -466,11 +463,17 @@ const App: FC = () => {
 	// outlet, mounts it. Team Bridge only takes the shell's left column.
 	const browserOwnsBody = placement === "chrome";
 	const outletFullHeight = placement === "full-height";
-	// Full-height split routes (Settings, Agents) mount `<WorkspaceFrame
+	// Full-height split routes (Agents) mount `<WorkspaceFrame
 	// variant="full-height">` around their content column so their secondary
 	// sidebar stays full-height on `surface` beside an evenly inset canvas frame.
 	const outletWrapsRoute = !routeHasOwnChromeRow && !outletFullHeight;
-	const routeContent = useRoutes(routes);
+	/*
+	 * ALWAYS with a location argument, even when the background is the real
+	 * location: React Router wraps the tree in a `LocationContext.Provider` only
+	 * when this argument is truthy, so toggling it would change the tree's shape
+	 * and remount the current view under the settings dialog.
+	 */
+	const routeContent = useRoutes(routes, backgroundLocation);
 	/*
 	 * Team Bridge banners, watched in the SHELL because the page is the one place
 	 * a banner is not needed. The capability gate is the same one the route and
@@ -1119,6 +1122,11 @@ const App: FC = () => {
 					    settings row stays the canonical editor. Mounted once, here,
 					    like the connect dialog above and for the same reason. */}
 					<LanguageDialog />
+
+					{/* Settings, as a dialog over whatever view is underneath. Every
+					    entry point opens it through `useSettingsDialogStore`; mounted
+					    once, here, like the dialogs above. */}
+					<SettingsDialog />
 
 					{/*
 					 * THE ARCHIVE CONFIRMATION, mounted here and not in the chat pane (UX round

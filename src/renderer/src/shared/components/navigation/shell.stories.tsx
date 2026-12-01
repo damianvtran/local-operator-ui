@@ -42,7 +42,6 @@ import {
 import type { CanvasDocument } from "@features/chat/types/canvas";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { PROVIDER_ROWS } from "@features/settings/components/setting-combobox.fixtures";
-import { SettingsPage } from "@features/settings/components/settings-page";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import type { ReusableProfile } from "@shared/api/local-operator/profile-hooks";
 import { ChatLayout } from "@shared/components/common/chat-layout";
@@ -62,6 +61,7 @@ import {
 	useUiPreferencesStore,
 } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
+import { expect, screen, userEvent, waitFor } from "@storybook/test";
 import {
 	type FC,
 	type ReactNode,
@@ -77,6 +77,12 @@ import {
 import type { DesktopResponse } from "../../../../../shared/desktop-contract";
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import type { SessionFailureNotice } from "../../../../../shared/desktop-stream-notice";
+import { SettingsDialog } from "../../../features/settings/components/settings-dialog";
+import {
+	closeSettingsDialog,
+	openSettings,
+} from "../../../features/settings/settings-dialog-store";
+import type { SettingsPanelId } from "../../../features/settings/settings-target";
 import { ShellStoryRail } from "./shell-story-rail";
 
 /**
@@ -644,11 +650,27 @@ export default meta;
 
 type Story = StoryObj;
 
-/** The settings surface: rail, measured content column, every section. */
+/**
+ * Settings is a dialog over the current view, opened through the store: open it
+ * on `panel` when the story mounts and close it when the story leaves, so the
+ * next story does not inherit an open dialog. The shell underneath stays as it
+ * is, which is the point of the dialog.
+ */
+const SettingsOverShell: FC<{ panel?: SettingsPanelId }> = ({
+	panel = "general",
+}) => {
+	useLayoutEffect(() => {
+		openSettings({ panel });
+		return () => closeSettingsDialog();
+	}, [panel]);
+	return <SettingsDialog />;
+};
+
+/** The settings dialog over the shell: rail, measured content column, General. */
 export const Settings: Story = {
 	render: () => (
 		<ShellFrame>
-			<SettingsPage />
+			<SettingsOverShell />
 		</ShellFrame>
 	),
 };
@@ -668,7 +690,7 @@ export const Settings: Story = {
  */
 const SettingsUnderMacChrome: FC = () => {
 	useMacChrome();
-	return <SettingsPage />;
+	return <SettingsOverShell />;
 };
 
 export const SettingsMacChrome: Story = {
@@ -682,17 +704,8 @@ export const SettingsMacChrome: Story = {
 };
 
 /**
- * Appearance, scrolled into view.
- *
- * `Settings` above is a 1280x800 clip of the top of a page about 3,600px
- * tall, so it stops inside Model settings. The Appearance section - the
- * theme picker, the largest piece of visual design on the page - sits near
- * the bottom, so it was absent from the record while appearing to be
- * covered by a captured surface.
- *
- * Scrolled rather than given a taller viewport: an 800px window is what the
- * app's own minimum produces, and a 3,600px frame would photograph a page no
- * screen ever shows.
+ * The Appearance panel (the theme picker, the largest piece of visual design
+ * in Settings), opened directly: the dialog shows one panel at a time.
  */
 const APPEARANCE = '[data-tour-tag="settings-appearance-section"]';
 
@@ -746,7 +759,7 @@ const SettingsAtAppearance: FC = () => {
 			document.documentElement.removeAttribute("data-capture-pending");
 		};
 	}, []);
-	return <SettingsPage />;
+	return <SettingsOverShell panel="appearance" />;
 };
 
 export const SettingsAppearance: Story = {
@@ -755,6 +768,130 @@ export const SettingsAppearance: Story = {
 			<SettingsAtAppearance />
 		</ShellFrame>
 	),
+};
+
+/*
+ * THE DIALOG'S INTERACTION CONTRACT, as play functions over the same fixture
+ * world as the frames above. The underlay counts its own mounts: the reason
+ * Settings became a dialog is that the view underneath is never replaced, so
+ * every story below ends by asserting the underlay mounted exactly once.
+ */
+let underlayMounts = 0;
+const UnderlayView: FC = () => {
+	useLayoutEffect(() => {
+		underlayMounts += 1;
+	}, []);
+	return (
+		<div data-story-underlay="" className="p-8 text-body text-ink-muted">
+			{/* i18n: ignore - a story fixture standing in for the operator's view */}
+			A conversation the reader was in the middle of.
+		</div>
+	);
+};
+
+const SettingsOverUnderlay: FC<{ panel?: SettingsPanelId }> = ({ panel }) => {
+	useLayoutEffect(() => {
+		underlayMounts = 0;
+	}, []);
+	return (
+		<ShellFrame>
+			<UnderlayView />
+			<SettingsOverShell panel={panel} />
+		</ShellFrame>
+	);
+};
+
+const settingsDialog = () =>
+	document.querySelector<HTMLElement>("[data-settings-dialog]");
+const shownPanel = () =>
+	[...document.querySelectorAll<HTMLElement>("[data-settings-panel]")]
+		.filter((panel) => !panel.hidden)
+		.map((panel) => panel.dataset.settingsPanel);
+
+/** Open over a view: General shows, every other panel is `hidden`. */
+export const SettingsDialogOverView: Story = {
+	render: () => <SettingsOverUnderlay />,
+	play: async () => {
+		await waitFor(() => expect(shownPanel()).toEqual(["general"]));
+		expect(document.querySelector("[data-story-underlay]")).not.toBeNull();
+		expect(underlayMounts).toBe(1);
+	},
+};
+
+/** A rail click switches the panel instantly and opens it at its top. */
+export const SettingsDialogPanelSwitch: Story = {
+	render: () => <SettingsOverUnderlay />,
+	play: async () => {
+		await waitFor(() => expect(shownPanel()).toEqual(["general"]));
+		const row = document.querySelector<HTMLElement>(
+			'[data-settings-rail-row="appearance"]',
+		);
+		expect(row).not.toBeNull();
+		await userEvent.click(row as HTMLElement);
+		expect(shownPanel()).toEqual(["appearance"]);
+		const scroller = document.querySelector<HTMLElement>(
+			"[data-settings-content]",
+		);
+		expect(scroller?.scrollTop).toBe(0);
+		expect(row?.getAttribute("aria-current")).toBe("page");
+	},
+};
+
+/**
+ * Escape: a caret in the search field keeps the first press (it clears the
+ * text); a bare press then closes the dialog, and the view underneath is the
+ * same mounted view.
+ */
+export const SettingsDialogEscape: Story = {
+	render: () => <SettingsOverUnderlay />,
+	play: async () => {
+		await waitFor(() => expect(settingsDialog()).not.toBeNull());
+		const search = await screen.findByRole("combobox");
+		await userEvent.type(search, "theme");
+		await userEvent.keyboard("{Escape}");
+		expect(settingsDialog()).not.toBeNull();
+		(settingsDialog() as HTMLElement).focus();
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(settingsDialog()).toBeNull());
+		expect(document.querySelector("[data-story-underlay]")).not.toBeNull();
+		expect(underlayMounts).toBe(1);
+	},
+};
+
+/** A click on the backdrop closes Settings. */
+export const SettingsDialogOutsideClick: Story = {
+	render: () => <SettingsOverUnderlay />,
+	play: async () => {
+		await waitFor(() => expect(settingsDialog()).not.toBeNull());
+		const scrim = document.querySelector<HTMLElement>(".lo-dialog-scrim");
+		expect(scrim).not.toBeNull();
+		await userEvent.pointer({
+			keys: "[MouseLeft]",
+			target: scrim as HTMLElement,
+			coords: { clientX: 6, clientY: window.innerHeight - 6 },
+		});
+		await waitFor(() => expect(settingsDialog()).toBeNull());
+		expect(underlayMounts).toBe(1);
+	},
+};
+
+/** A deep link: `?setting=model_effort` opens on Models. */
+export const SettingsDialogDeepLink: Story = {
+	render: () => {
+		useLayoutEffect(() => {
+			openSettings({ setting: "model_effort" });
+			return () => closeSettingsDialog();
+		}, []);
+		return (
+			<ShellFrame>
+				<UnderlayView />
+				<SettingsDialog />
+			</ShellFrame>
+		);
+	},
+	play: async () => {
+		await waitFor(() => expect(shownPanel()).toEqual(["models"]));
+	},
 };
 
 const AgentsShell: FC<{ agentId: string | null; collapsed?: boolean }> = ({
@@ -1449,7 +1586,8 @@ export const WindowsCaptionPaneOpen: Story = {
 
 /**
  * WINDOWS CAPTION CLEARANCE ON A ROUTE WITH NO RAIL, SIMULATED (#872): the fleet
- * asks drawer on settings. The rail exists only where a chat surface is mounted, so
+ * asks drawer on a full-height route (Agents; this story used Settings, which is
+ * a dialog over the current view now). The rail exists only where a chat surface is mounted, so
  * here nothing else stands at the window's edge and the drawer's toolbar is the row
  * the OS buttons sit over: it must keep the FULL 138px reservation, not the 94px the
  * rail's presence earns on a chat route. `chat-layout.tsx` publishes
@@ -1473,7 +1611,7 @@ export const WindowsCaptionFleetAsksOnSettings: Story = {
 		}, []);
 		return (
 			<ShellFrame windows>
-				<SettingsPage />
+				<AgentsPage />
 			</ShellFrame>
 		);
 	},

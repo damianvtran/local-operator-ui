@@ -119,6 +119,7 @@ const bundle = await build({
 			export { MemoryRouter, Routes, Route } from "react-router-dom";
 			export { PhoneAccessBlock, phoneCheckedAgo, phoneRemedyLink } from "./src/renderer/src/features/providers/phone-access-block";
 			export { PhoneAccessOffer, PhoneAccessOfferIcon, PHONE_OFFER_DISMISSED_KEY } from "./src/renderer/src/features/providers/phone-access-offer";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
 			export { buildRenderedEntries } from "./src/renderer/src/features/settings/search/settings-search-index";
 			export { searchSettings } from "./src/renderer/src/features/settings/search/settings-search-match";
 			export { defaultQueryOptions } from "./src/renderer/src/shared/api/query-client";
@@ -174,6 +175,7 @@ const {
 	PhoneAccessOffer,
 	PhoneAccessOfferIcon,
 	PHONE_OFFER_DISMISSED_KEY,
+	useSettingsDialogStore,
 	buildRenderedEntries,
 	searchSettings,
 	defaultQueryOptions,
@@ -900,7 +902,8 @@ const mountOffer = (
 		() => createElement(PhoneAccessOffer),
 	);
 
-test("offer: signed in with no phone access shows the card; Set up only navigates (no plan, no run)", async () => {
+test("offer: signed in with no phone access shows the card; Set up only opens Settings (no plan, no run)", async () => {
+	useSettingsDialogStore.setState({ open: false });
 	const view = await mountOffer(
 		REMEDIES,
 		answer({ configured: false, ready: false }),
@@ -913,7 +916,15 @@ test("offer: signed in with no phone access shows the card; Set up only navigate
 			.includes("Any monthly price is shown before anything is billed."),
 	);
 	await press(view.button("Set up phone access"));
-	assert.ok(view.has('[data-at="settings"]'), "navigated to Settings");
+	/*
+	 * Settings is a dialog over the current view: Set up opens it on the
+	 * Radient account panel (where phone access lives) and leaves the route -
+	 * and so this card's host - where it was.
+	 */
+	assert.equal(useSettingsDialogStore.getState().open, true, "opened Settings");
+	assert.equal(useSettingsDialogStore.getState().panel, "account");
+	assert.ok(!view.has('[data-at="settings"]'), "the route did not change");
+	useSettingsDialogStore.setState({ open: false });
 	assert.deepEqual(
 		ops("tunnel.setup").map((r) => r.op),
 		["tunnel.setup.read"],
@@ -1281,22 +1292,31 @@ test("U3a + D2/N2: Not now hands focus to the next foot control; the card keeps 
 });
 
 test("U3c: Set up phone access lands focus on the Phone access block in Settings, once", async () => {
-	const view = await mountWith(
-		REMEDIES,
-		offerScripts(),
-		() => createElement(PhoneAccessOffer),
-		() =>
-			createElement(PhoneAccessBlock, {
-				offerSignIn: true,
-				diagnostics: true,
-				searchRow: "radient.phone-access",
-			}),
+	useSettingsDialogStore.setState({ open: false, request: null });
+	const view = await mountWith(REMEDIES, offerScripts(), () =>
+		createElement(PhoneAccessOffer),
 	);
 	await press(view.button("Set up phone access"));
-	assert.ok(view.has("[data-phone-block]"), "navigated to the block");
-	const heading = view.container.querySelector("[data-phone-heading]");
-	assert.equal(document.activeElement, heading);
+	/*
+	 * Settings is a dialog now: the press opens it on the Radient account
+	 * panel, which then mounts the block. The landing intent must survive
+	 * that hand-off and be consumed by the block's first mount.
+	 */
+	assert.equal(useSettingsDialogStore.getState().open, true);
+	assert.equal(useSettingsDialogStore.getState().panel, "account");
 	await view.unmount();
+	const settings = await mountWith(REMEDIES, offerScripts(), () =>
+		createElement(PhoneAccessBlock, {
+			offerSignIn: true,
+			diagnostics: true,
+			searchRow: "radient.phone-access",
+		}),
+	);
+	assert.ok(settings.has("[data-phone-block]"), "the panel shows the block");
+	const heading = settings.container.querySelector("[data-phone-heading]");
+	assert.equal(document.activeElement, heading);
+	await settings.unmount();
+	useSettingsDialogStore.setState({ open: false, request: null });
 	// The intent was consumed: a later Settings visit lands nowhere special.
 	const later = await mountWith(REMEDIES, offerScripts(), () =>
 		createElement(PhoneAccessBlock, { offerSignIn: true }),

@@ -142,5 +142,59 @@
 		"tone": "Quiet hint, same voice as other shortcut hints; the key name is a machine token.",
 		"length": "Tooltip label on one line. English is 12 characters.",
 		"note": "Keep 'Esc' untranslated: it is the physical key name used elsewhere for this shortcut. Parentheses may use the locale's own punctuation style."
+	},
+	"ui.settings.navigation.settings_dialog.panel.general.label": {
+		"role": "Rail row and panel title in the Settings dialog for general preferences",
+		"tone": "Plain noun.",
+		"length": "One or two words; sits in a 208px rail.",
+		"note": "Settings is a dialog with a left rail of panels; clicking a row switches the panel instantly."
+	},
+	"ui.settings.navigation.settings_dialog.panel.general.description": {
+		"role": "One-line description under the General panel title in the Settings dialog",
+		"tone": "Plain, factual list of what the panel holds.",
+		"length": "One line at about 768px; English is about 50 characters.",
+		"note": "Names the three blocks in the panel: interface language, user profile and the onboarding tour."
+	},
+	"ui.settings.navigation.settings_dialog.panel.models.label": {
+		"role": "Rail row and panel title in the Settings dialog for model defaults and model providers",
+		"tone": "Plain noun.",
+		"length": "One word; sits in a 208px rail.",
+		"note": "\"Models\" means AI language models."
+	},
+	"ui.settings.navigation.settings_dialog.panel.models.description": {
+		"role": "One-line description under the Models panel title in the Settings dialog",
+		"tone": "Plain, factual.",
+		"length": "One line at about 768px; English is about 75 characters.",
+		"note": "The panel holds the default hosting/model/effort for new chats, then the grid of model providers (OpenAI, Anthropic…) the user signs in to."
+	},
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": {
+		"role": "Rail row and panel title in the Settings dialog for the full backend settings registry",
+		"tone": "Plain adjective used as a noun, like most apps' \"Advanced\" settings.",
+		"length": "One word; sits in a 208px rail.",
+		"note": "Holds every backend setting with a filter box."
+	},
+	"ui.settings.navigation.settings_dialog.panel.about.label": {
+		"role": "Rail row and panel title in the Settings dialog for updates and version information",
+		"tone": "Plain, as in \"About this app\".",
+		"length": "One word; sits in a 208px rail.",
+		"note": "Holds application updates and configuration information (version, created, last modified)."
+	},
+	"ui.settings.navigation.settings_dialog.panel.about.description": {
+		"role": "One-line description under the About panel title in the Settings dialog",
+		"tone": "Plain, factual.",
+		"length": "One line; English is about 57 characters.",
+		"note": "\"This installation\" is the user's own copy of the app and its backend configuration."
+	},
+	"ui.settings.navigation.settings_dialog.group.models_agents": {
+		"role": "Group heading in the Settings dialog rail",
+		"tone": "Short label, sentence case.",
+		"length": "Two or three words; small dim text in a 208px rail.",
+		"note": "Groups Models, System prompt, Integrations and Agent messages. Keep the ampersand or use the locale's natural \"and\"."
+	},
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": {
+		"role": "Placeholder and accessible name of the filter field at the top of the Advanced panel's settings list",
+		"tone": "Plain imperative; a field hint.",
+		"length": "One line inside a text field about 500px wide; English is 44 characters.",
+		"note": "Distinct from the rail's global \"Search settings\" box above it: this field narrows the list of backend settings in place. \"Key\" is the setting's machine identifier (for example web_search.enabled)."
 	}
 }

@@ -126,12 +126,12 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Link } from "react-router-dom";
 import type {
 	CanonicalFrontendState,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
 import type { SessionFailureNotice } from "../../../../../shared/desktop-stream-notice";
+import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
 import { splitSpokenSummary } from "../../voice/spoken-summary";
 import {
 	SpokenReplyNote,
@@ -3228,7 +3228,7 @@ const ToolRow = memo(function ToolRow({
 const ProviderAction: FC<{ action: ProviderErrorAction }> = ({ action }) => (
 	<div className="mt-1 ps-6">
 		<Button variant="secondary" size="sm" asChild>
-			<Link to={action.to}>{action.label}</Link>
+			<SettingsAwareLink to={action.to}>{action.label}</SettingsAwareLink>
 		</Button>
 	</div>
 );

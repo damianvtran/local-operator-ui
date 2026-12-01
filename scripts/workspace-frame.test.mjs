@@ -83,7 +83,6 @@ const inventory = [
 		paths: ["/agents", "/agents/:agentId"],
 		handle: "full-height",
 	},
-	{ page: "SettingsPage", paths: ["/settings"], handle: "full-height" },
 	{ page: "AgentHubPage", paths: ["/agent-hub"] },
 	{ page: "AgentDetailsPage", paths: ["/agent-hub/:agentId"] },
 	{ page: "SchedulesPage", paths: ["/schedules"] },
@@ -110,7 +109,7 @@ const inventory = [
 
 const declarationsAt = app.indexOf("const routes = createRoutesFromElements(");
 const useRoutesAt = app.indexOf(
-	"const routeContent = useRoutes(routes);",
+	"const routeContent = useRoutes(routes, backgroundLocation);",
 	declarationsAt,
 );
 assert.ok(declarationsAt >= 0 && useRoutesAt > declarationsAt);
@@ -138,7 +137,7 @@ const example = (path) => path.replace(ROUTE_PARAM, "fixture-id");
 const settledRoute = (routes, url) => matchRoutes(routes, url)?.at(-1)?.route;
 
 test("every desktop route pattern and redirect declares its actual frame placement", () => {
-	const { routes } = resolve(bindings, "/settings");
+	const { routes } = resolve(bindings, "/chat");
 	assert.deepEqual(
 		routes.map(({ path }) => path).sort(),
 		inventory
@@ -196,6 +195,10 @@ test("cold/disabled capability, aliases and unknown URLs all follow the Chat red
 		"/browser-old",
 		"/library/assets",
 		"/settings-old",
+		// Settings is a dialog, not a route: the shell never routes `/settings`
+		// (the URL bridge renders the background location instead), so the
+		// table has no row for it and a direct match takes the catch-all.
+		"/settings",
 		"/agents/id/unknown",
 	]) {
 		assertRedirect(url, bindings);
@@ -329,12 +332,11 @@ function settledFixture(mode) {
 	return body;
 }
 
-test("all 17 live patterns render exactly one effective body frame pending and settled", () => {
+test("all 16 live patterns render exactly one effective body frame pending and settled", () => {
 	const paths = inventory.flatMap(({ paths, handle }) =>
 		paths.map((path) => [example(path), handle === "full-height"]),
 	);
-	assert.equal(paths.length, 17);
-	paths.push(["/settings?section=integrations", true]);
+	assert.equal(paths.length, 16);
 	for (const [url, fullHeight] of paths) {
 		for (const pending of [true, false]) {
 			const markup = renderToStaticMarkup(
@@ -448,7 +450,7 @@ test("a split-frame error keeps Retry focused on rerender and resets on Retry or
 		shouldThrow = true;
 		await renderSameRoute();
 		assert.ok(container.querySelector("[data-workspace-route-error]"));
-		await act(() => root.render(outlet("/settings?section=integrations")));
+		await act(() => root.render(outlet("/agents")));
 		const settledFrame = container.querySelector(
 			"[data-workspace-frame-full-height] > [data-workspace-frame][data-workspace-split-inset]",
 		);
@@ -650,8 +652,16 @@ test("scrollable inset inner areas wire scroll-driven edge fades without dimming
 	);
 });
 
-test("SettingsPage early returns stay framed in WorkspaceFrame full-height without duplicate bg-canvas slabs", () => {
+test("the settings dialog's states render inside its frame, with no route frame or extra slab", () => {
+	/*
+	 * Settings left the route table: it is a dialog over the current view. Its
+	 * loading, error and empty states render in the dialog's content column
+	 * through `renderFrame` (rail + close button in every state), so none of
+	 * them may wrap itself in the route-era `WorkspaceFrame` or paint its own
+	 * `bg-canvas` (the dialog plate is the canvas).
+	 */
 	const settings = read("features/settings/components/settings-page.tsx");
+	assert.doesNotMatch(settings, /WorkspaceFrame/);
 	const guards = [
 		{
 			name: "configError",
@@ -659,11 +669,7 @@ test("SettingsPage early returns stay framed in WorkspaceFrame full-height witho
 			end: "if (isLoading) {",
 		},
 		{ name: "isLoading", start: "if (isLoading) {", end: "if (!config) {" },
-		{
-			name: "!config",
-			start: "if (!config) {",
-			end: 'data-glass-region="canvas"',
-		},
+		{ name: "!config", start: "if (!config) {", end: "data-settings-content" },
 	];
 	for (const { name, start, end } of guards) {
 		const from = settings.indexOf(start);
@@ -675,13 +681,13 @@ test("SettingsPage early returns stay framed in WorkspaceFrame full-height witho
 		const branch = settings.slice(from, to);
 		assert.match(
 			branch,
-			/<WorkspaceFrame\s+variant="full-height">\s*(?:\/\*[\s\S]*?\*\/\s*|\{\/\*[\s\S]*?\*\/\}\s*)*<div\s+data-workspace-safe-content=""/,
-			`${name} must render inside <WorkspaceFrame variant="full-height"> with data-workspace-safe-content`,
+			/return renderFrame\(/,
+			`${name} must render through renderFrame`,
 		);
 		assert.doesNotMatch(
 			branch,
 			/\bbg-canvas\b/,
-			`${name} must not paint a duplicate bg-canvas slab inside WorkspaceFrame`,
+			`${name} must not paint its own bg-canvas`,
 		);
 	}
 });

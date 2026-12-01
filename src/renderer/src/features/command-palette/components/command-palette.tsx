@@ -48,6 +48,7 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
 import { SESSION_SEARCH_MAX_CHARS } from "../../../../../shared/desktop-contract";
+import { navigateOrOpenSettings } from "../../settings/settings-dialog-store";
 import {
 	DEFAULT_PALETTE_SORT,
 	PALETTE_SECTION_TITLES,
@@ -584,7 +585,9 @@ export const CommandPalette: FC = () => {
 			switch (item.target.type) {
 				case "path":
 					closeCommandPalette();
-					navigate(item.target.path);
+					// A settings row opens the dialog over the current view; any
+					// other path navigates.
+					navigateOrOpenSettings(navigate, item.target.path);
 					return;
 				case "bridge": {
 					/*

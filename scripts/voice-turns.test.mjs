@@ -1590,10 +1590,14 @@ const CONTROLLER_STUBS = {
 	"@shared/api/local-operator/desktop-hooks":
 		"export const desktopFeatureEnabled=()=>true; export const useDesktopCapabilities=()=>({});",
 	"@shared/api/query-client": "export const queryClient={};",
+	// The route opener hands `/settings…` routes to the settings dialog; this
+	// suite never drives that path, so a pass-through to the router is enough.
+	"@features/settings/settings-dialog-store":
+		"export const navigateOrOpenSettings=(navigate,to)=>navigate(to);",
 	"@shared/hooks/use-canonical-session":
 		"export const streamRetryDelayMs=()=>1;",
 };
-const SHARED_ALIAS = /^@shared\//;
+const SHARED_ALIAS = /^@(shared|features\/settings)\//;
 const ANY_PATH = /.*/;
 const DASHED_UUID_HEAD = /^[0-9a-f]{8}-[0-9a-f]{4}-/;
 const READS_INPUT_MODE = /input_mode|inputMode/;

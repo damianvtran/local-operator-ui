@@ -22,5 +22,14 @@
 	"ui.settings.navigation.settings_sidebar.account": "账户",
 	"ui.settings.navigation.settings_page.retrying": "正在重试",
 	"ui.settings.navigation.settings_page.close_settings": "关闭设置",
-	"ui.settings.navigation.settings_page.close_settings_shortcut": "关闭（Esc）"
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "关闭（Esc）",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "通用",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "语言、个人资料和应用导览。",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "模型",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "新对话使用的默认模型，以及智能体登录的模型提供商。",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "高级",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "关于",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "应用更新以及当前安装的详细信息。",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "模型与智能体",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "按名称、说明或配置键筛选此列表"
 }

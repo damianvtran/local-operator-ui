@@ -45,7 +45,7 @@ import {
 	X,
 } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { SettingsAwareLink } from "../../../settings/components/settings-aware-link";
 import { McpAuthDialog } from "./mcp-auth-dialog";
 import { mcpServerSettingsRoute, mcpSettingsActionLabel } from "./mcp-failure";
 import {
@@ -279,9 +279,12 @@ const McpActionLine = ({
 					className="self-start"
 					data-mcp-failure-action="settings"
 				>
-					<Link to={mcpServerSettingsRoute(row.name)}>
+					{/* Opens the Integrations panel over the chat; a router `Link`
+					    pushed the settings route and left the run details behind
+					    (review round 1, R-M2). */}
+					<SettingsAwareLink to={mcpServerSettingsRoute(row.name)}>
 						{mcpSettingsActionLabel()}
-					</Link>
+					</SettingsAwareLink>
 				</Button>
 			</span>
 		);

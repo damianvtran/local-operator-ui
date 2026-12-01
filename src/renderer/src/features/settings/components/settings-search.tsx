@@ -44,6 +44,7 @@ import { Search } from "lucide-react";
 import {
 	forwardRef,
 	useCallback,
+	useEffect,
 	useId,
 	useImperativeHandle,
 	useMemo,
@@ -266,6 +267,29 @@ export const SettingsSearch = forwardRef<
 		[onDismiss],
 	);
 
+	/*
+	 * THE BLUR CLOSE IS DEFERRED BY ONE TASK.
+	 *
+	 * Closing synchronously in `onBlur` unmounted the results list in the middle
+	 * of the browser's focus move: `focusout` fires while `activeElement` is
+	 * still `<body>`, the state update flushes and removes the list, and the
+	 * dialog's Radix `FocusScope` — whose MutationObserver treats "a node was
+	 * removed while focus is on body" as "the focused element went away" —
+	 * refocused the dialog plate before the Tab could land on the rail. Every
+	 * Tab out of the search therefore bounced back to the plate, forever
+	 * (design review round 1, D1). A `setTimeout(0)` runs after the focus has
+	 * landed on its real target, so the observer sees a focused control and
+	 * leaves it alone. The timer is cancelled when focus comes back inside the
+	 * widget first (a click from the field onto the Clear button) and on unmount.
+	 */
+	const blurCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const cancelBlurClose = useCallback(() => {
+		if (blurCloseTimer.current === null) return;
+		clearTimeout(blurCloseTimer.current);
+		blurCloseTimer.current = null;
+	}, []);
+	useEffect(() => cancelBlurClose, [cancelBlurClose]);
+
 	const jump = useCallback(
 		async (entry: SettingSearchEntry) => {
 			const outcome = await onJump(entry);
@@ -380,14 +404,21 @@ export const SettingsSearch = forwardRef<
 			/* The page's Esc handler (`settings-escape.ts`) reads this widget's own
 			   text/open state: while it has either, Escape belongs to the search. */
 			data-settings-search=""
+			onFocus={cancelBlurClose}
 			onBlur={(event) => {
 				const next = event.relatedTarget as Node | null;
 				// Focus that stayed inside the widget — the Clear button, most of
 				// all — is not a reason to close what the reader is tabbing through.
 				if (next && rootRef.current?.contains(next)) return;
-				setOpen(false);
-				setActiveIndex(-1);
-				onDismiss?.();
+				cancelBlurClose();
+				blurCloseTimer.current = setTimeout(() => {
+					blurCloseTimer.current = null;
+					// Focus came back inside before the task ran: nothing to close.
+					if (rootRef.current?.contains(document.activeElement)) return;
+					setOpen(false);
+					setActiveIndex(-1);
+					onDismiss?.();
+				}, 0);
 			}}
 		>
 			<div className="relative">
@@ -453,7 +484,7 @@ export const SettingsSearch = forwardRef<
 					   material exactly as the portalled menus do. */
 					data-glass-overlay=""
 					data-lo-floating=""
-					className="absolute top-full right-0 z-40 mt-2 flex max-h-[min(24rem,60vh)] w-full min-w-80 flex-col overflow-y-auto rounded-md bg-elevated p-1 shadow-overlay"
+					className="absolute top-full start-0 z-40 mt-2 flex max-h-[min(24rem,60vh)] w-full min-w-96 flex-col overflow-y-auto rounded-md bg-elevated p-1 shadow-overlay"
 				>
 					{notice && (
 						/*

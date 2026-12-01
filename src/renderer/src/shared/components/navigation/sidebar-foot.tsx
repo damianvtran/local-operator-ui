@@ -6,15 +6,15 @@ import { SIDEBAR_INSET } from "@shared/components/navigation/sidebar-inset";
 import { UserProfileSidebar } from "@shared/components/navigation/user-profile-sidebar";
 import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { BrowserSafeTooltip } from "@shared/components/ui/browser-safe-tooltip";
-import {
-	isSettingsPath,
-	useCloseSettings,
-} from "@shared/hooks/use-settings-route";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { Settings } from "lucide-react";
 import type { FC } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import {
+	openSettings,
+	useSettingsDialogStore,
+} from "../../../features/settings/settings-dialog-store";
+import { parseSettingsHref } from "../../../features/settings/settings-target";
 
 /*
  * The docked sidebar's foot, in its own module so a route that takes over the
@@ -24,7 +24,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 /*
  * The two affordances Settings keeps, and the reason it left the destination
- * group: it is a route the user visits once and then returns from, so a
+ * group: it is a dialog the user opens over their work and then closes, so a
  * permanent row spent a destination's width on it while the account row in
  * the same foot already opens onto the same place. The gear is the one press;
  * the account menu is the one that also carries Sign out. The tour's
@@ -36,63 +36,29 @@ import { useLocation, useNavigate } from "react-router-dom";
  * "the same column showing other content" only if the account row and the gear
  * are the same controls in the same place, and a second copy would drift.
  */
-/**
- * The id the gear points at while Settings is open. One gear is on screen per
- * route, so a constant is unambiguous.
- */
-const SETTINGS_GEAR_DIRECTION_ID = "settings-gear-direction";
-
 export const SettingsGear: FC = () => {
-	const navigate = useNavigate();
-	const closeSettings = useCloseSettings();
-	const { pathname } = useLocation();
 	/*
-	 * ONE CONTROL, TWO DIRECTIONS (operator, 2026-11-23: "gear_closes: Yes, gear
-	 * toggles"). Settings is a route with no OS chrome to close it, so the gear
-	 * is the toggle the user already reaches for: while the page is open it
-	 * closes, on every other route it opens. The ACCESSIBLE NAME stays "Settings"
-	 * (`aria-current="page"` already says the page is this one), because a name
-	 * that changes under the pointer is a name a screen reader has to
-	 * rediscover. The DIRECTION is exposed beside it: the tooltip for a sighted
-	 * pointer reader, and `aria-description` for the screen reader that would
-	 * otherwise hear "Settings, current page, button" over an action that
-	 * leaves the page (round 1: D6, U5). The description reuses the existing
-	 * "Close settings" copy rather than adding a string that would stale the
-	 * translation ledger.
+	 * The gear OPENS the settings dialog over the current view; it never closes
+	 * it, because while the dialog is up the gear sits under the modal scrim and
+	 * cannot be pressed (the route era's "press again to close" and its
+	 * `aria-current` reading are gone with the route). `aria-expanded` reports
+	 * the dialog it controls.
 	 */
-	const isOpen = isSettingsPath(pathname);
-	/*
-	 * A WAITING GUARD CONSENT MARKS THE GEAR, QUIETLY (RFC §5.2.3: the desktop entry
-	 * "never takes focus"). The prompt itself lives in Settings → Radient account;
-	 * this is only the count, drawn in the corner with the shared badge. It is a
-	 * mark and not an interruption: no dialog, no toast, no focus move, and it is
-	 * `aria-hidden` with the same fact stated in words beside it for a screen reader.
-	 */
+	const isOpen = useSettingsDialogStore((state) => state.open);
 	const guardWaiting = useGuardWaitingCount();
-	/*
-	 * THE COUNT LEADS WHERE THE QUESTION IS (UX U1). The prompt lives in Settings →
-	 * Radient account, and a bare `/settings` opens on General, so a member who
-	 * follows the mark would land on a page that does not show it. While a prompt
-	 * waits the gear opens that section (`?section=radient`, the same deep-link form
-	 * provider errors use); with nothing waiting it is the plain gear.
-	 */
 	const settingsTarget = guardSettingsRoute(guardWaiting);
 	return (
 		<BrowserSafeTooltip
-			content={
-				isOpen
-					? t("ui.settings.navigation.settings_page.close_settings")
-					: t("ui.shell.sidebar_navigation.settings")
-			}
+			content={t("ui.shell.sidebar_navigation.settings")}
 			side="top"
 		>
 			<button
 				type="button"
 				data-tour-tag="nav-item-settings"
-				onClick={() => (isOpen ? closeSettings() : navigate(settingsTarget))}
-				aria-current={isOpen ? "page" : undefined}
+				onClick={() => openSettings(parseSettingsHref(settingsTarget))}
+				aria-haspopup="dialog"
+				aria-expanded={isOpen}
 				aria-label={t("ui.shell.sidebar_navigation.settings")}
-				aria-describedby={isOpen ? SETTINGS_GEAR_DIRECTION_ID : undefined}
 				className={cn(
 					"flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted",
 					"transition-colors duration-fast ease-out-quart",
@@ -117,30 +83,11 @@ export const SettingsGear: FC = () => {
 						</span>
 					</>
 				) : null}
-				{/*
-				 * The direction, for a screen reader: "Settings, current page,
-				 * button" over an action that leaves the page reads as a
-				 * destination, not a toggle (round 1: D6, U5). A DESCRIPTION, not a
-				 * name - `aria-label` keeps the name stable under the pointer - and
-				 * `sr-only`, so nothing is drawn. It sits inside the button because
-				 * the tooltip's trigger takes exactly one child element.
-				 */}
-				{isOpen && (
-					<span id={SETTINGS_GEAR_DIRECTION_ID} className="sr-only">
-						{t("ui.settings.navigation.settings_page.close_settings")}
-					</span>
-				)}
 			</button>
 		</BrowserSafeTooltip>
 	);
 };
 
-/**
- * THE DOCKED COLUMN'S FOOT: the account row, whose own menu carries Settings
- * and Sign out, and the gear that goes straight to Settings. Exported for the
- * route-owned column, which keeps it so the account and Settings stay one press
- * away on a route that hides this navigation (see `SettingsGear`).
- */
 export const SidebarFoot: FC = () => (
 	<>
 		{/*

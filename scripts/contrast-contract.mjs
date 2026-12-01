@@ -855,7 +855,13 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "settings rail continuous resting surface",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '"relative flex h-8 w-full items-center rounded-sm bg-transparent text-start text-body-sm hover:bg-row-hover hover:text-ink"',
+		/*
+		 * `h-7`, not `h-8`: the dialog rail's 13 rows must fit a 1024x720 window
+		 * with the plate centred (design review round 1, D3), so the row is the
+		 * reference's 28px. The pin follows the component; the surface it guards
+		 * (transparent resting, hover-only fill) is unchanged.
+		 */
+		must: '"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
 		why: "Current and inactive Settings destinations intentionally reveal the same surface; persistent selected fill belongs to chat, not this local navigation exception.",
 	},
 	{
@@ -879,7 +885,7 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "settings rail current-only marker",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '{isActive && (\n\t\t\t\t\t<span\n\t\t\t\t\t\taria-hidden="true"',
+		must: '{isActive && (\n\t\t\t\t\t\t<span\n\t\t\t\t\t\t\taria-hidden="true"',
 		why: "The gutter cue belongs only to the current page and is decorative, leaving the native button as the sole target and accessible name.",
 	},
 	{
@@ -889,16 +895,15 @@ const STRUCTURAL_CALL_SITES = [
 		why: "A flat resting ground must not remove the nonvisual current-page state.",
 	},
 	{
-		what: "settings rail collapsed accessible name",
+		/*
+		 * Replaces the two collapsed-rail pins (accessible name, tooltip): in the
+		 * settings dialog the rail never collapses to glyphs, so every row's
+		 * visible label IS its name and there is no collapsed state to cover.
+		 */
+		what: "settings rail always-visible label",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: "aria-label={labelled ? undefined : section.label}",
-		why: "Collapsed glyphs need the destination name even while their tooltip is closed.",
-	},
-	{
-		what: "settings rail collapsed tooltip",
-		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '<Tooltip content={section.label} side="right">',
-		why: "The collapsed rail keeps the existing visible name on pointer and keyboard focus; no interaction handler is changed.",
+		must: '<span className="truncate">{panel.label}</span>',
+		why: "The dialog rail is always labelled: the visible label is the row's accessible name, so no glyph-only state needs an aria-label or a name-bearing tooltip.",
 	},
 	{
 		/*

@@ -1813,6 +1813,27 @@ const SETTINGS_META: Record<
 	},
 };
 
+/*
+ * The settings dialog's panel ids (`settings-panels.ts`) for the destinations
+ * that were renamed when Settings became a dialog: the palette's section rows
+ * are the rail's panels now, and each keeps its route-era icon and keywords.
+ */
+SETTINGS_META.account = SETTINGS_META.radient;
+SETTINGS_META.models = {
+	icon: "providers",
+	keywords: [
+		...SETTINGS_META.providers.keywords,
+		"model",
+		"default model",
+		"effort",
+	],
+};
+SETTINGS_META.advanced = SETTINGS_META.backend;
+SETTINGS_META.about = {
+	icon: "updates",
+	keywords: [...SETTINGS_META.updates.keywords, "about", "configuration"],
+};
+
 /**
  * The destinations, in the rail's own order.
  *
@@ -1843,7 +1864,7 @@ export function buildNavigationItems(
 
 /** The settings rail's sections, as destinations. */
 export function buildSettingsSectionItems(
-	sections: { id: string; label: string }[],
+	sections: readonly { id: string; label: string }[],
 ): PaletteItem[] {
 	return sections.map((section, index) => {
 		const meta = SETTINGS_META[section.id];

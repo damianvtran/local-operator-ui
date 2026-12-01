@@ -39,8 +39,11 @@ import {
 	LONG_NO_MATCH_QUERY,
 	NO_MATCH_QUERY,
 } from "../search/settings-search.fixtures";
+import {
+	SETTINGS_PANELS,
+	settingsSearchDestinations,
+} from "../settings-panels";
 import { SettingsSearch, useSettingsSearchIndex } from "./settings-search";
-import { DEFAULT_SETTINGS_SECTIONS } from "./settings-sidebar";
 
 const payload = fixtureJson as unknown as Pick<
 	BackendSettings,
@@ -89,12 +92,12 @@ if (typeof window !== "undefined") {
  * A stub of four sections meant the frame could not render the thing this round
  * fixed: every registry row's destination is `backend`, which the stub omitted,
  * so no `[role="group"]` heading and no "In Backend settings" line ever appeared
- * in a frame (design round 2, D10). `DEFAULT_SETTINGS_SECTIONS` is the exact
- * array the page filters and hands to the index — eleven entries, in the rail's
- * documented order, with `t()`-backed labels — so the story and the page cannot
- * disagree about what a section is called.
+ * in a frame (design round 2, D10). `settingsSearchDestinations(SETTINGS_PANELS)`
+ * is the exact array the dialog filters and hands to the index — one entry per
+ * rail panel, in rail order, with `t()`-backed labels — so the story and the
+ * dialog cannot disagree about what a destination is called.
  */
-const SECTIONS = DEFAULT_SETTINGS_SECTIONS;
+const SECTIONS = settingsSearchDestinations(SETTINGS_PANELS);
 
 /**
  * The page's own content column, at the width the settings page uses.
