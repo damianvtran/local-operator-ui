@@ -49,6 +49,7 @@ import {
 	useApprovalQueue,
 } from "../model/approval-queue-model";
 import { browserBridge } from "../model/browser-projection-store";
+import { presenceFold } from "../model/presence-control";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { browserOwnStateFor } from "../model/start-page";
 import {
@@ -83,6 +84,7 @@ import {
 	BrowserPasskeyContinuedStrip,
 	BrowserPasskeyNotice,
 } from "./browser-passkey-notice";
+import { BrowserPresenceControl } from "./browser-presence-control";
 import { BrowserTabStrip } from "./browser-tab-strip";
 import {
 	type AddressDismissIntent,
@@ -546,6 +548,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	);
 	const activeTab =
 		tabs.find((tab) => tab.tabId === state?.activeTabId) ?? null;
+	// The active tab's agent presence, when an agent may drive it. Absent on the
+	// person's own tabs and from a host that predates the overlay.
+	const activePresence = activeTab?.presence
+		? { tabId: activeTab.tabId, presence: activeTab.presence }
+		: null;
 	const addressRef = useRef<HTMLInputElement>(null);
 	/**
 	 * THE PERMANENT ROW'S FOCUS DOOR (S5).
@@ -567,6 +574,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		null,
 	);
 	const [rowWidth, setRowWidth] = useState(0);
+	const presenceFolded = presenceFold(rowWidth);
 
 	/*
 	 * ONE OWN-STATE FACT, TWO CONSUMERS (convergence round). The page menu and the
@@ -1315,6 +1323,23 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					onCommitted={returnBrowserFocus}
 					menu={
 						<>
+							{/* AGENT PRESENCE, first in the slot: what the agent is doing on
+						    this tab and the one button that pauses or resumes it. Mounted
+						    in every state of an agent-drivable tab and never on the
+						    person's own, so it appears and leaves only with tab activation
+						    or a hand-over. Below 300px it folds into the page menu, at
+						    the width Approvals does. */}
+							{activePresence && presenceFolded !== "menu" && (
+								<BrowserPresenceControl
+									// Keyed by tab: an optimistic label must not carry over to
+									// the next tab's control.
+									key={activePresence.tabId}
+									presence={activePresence.presence}
+									fold={presenceFolded}
+									onTakeOver={() => chrome.takeOver(activePresence.tabId)}
+									onResume={() => chrome.resumeAgent(activePresence.tabId)}
+								/>
+							)}
 							{/* APPROVALS IS A FIXED 28px ROW CONTROL (S5 ruling 1 and 7):
 						    mounted with its space reserved, because a control that appears
 						    and disappears would reflow the field every time an agent asked
@@ -1396,6 +1421,17 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 								onDockOpened={() => setDockFocusRequest((n) => n + 1)}
 								triggerRef={pageMenuTriggerRef}
 								showApprovalsFolded={rowWidth > 0 && rowWidth < 300}
+								presenceControl={
+									activePresence && presenceFolded === "menu"
+										? {
+												control: activePresence.presence.control,
+												onTakeOver: () =>
+													void chrome.takeOver(activePresence.tabId),
+												onResume: () =>
+													void chrome.resumeAgent(activePresence.tabId),
+											}
+										: null
+								}
 								canControlPage={!browserOwnState && activeTab !== null}
 								onManageExtensions={openExtensionsPage}
 							/>

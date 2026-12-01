@@ -383,7 +383,8 @@ export interface SetvalueResult {
 export type HostCapabilityToken =
 	| "press_chord"
 	| "record_size"
-	| "record_quality";
+	| "record_quality"
+	| "agent_presence";
 
 /**
  * The methods THIS host build serves, as it advertises them.
@@ -466,6 +467,13 @@ export const HOST_CAPABILITIES: readonly (Method | HostCapabilityToken)[] = [
 	// precedent — instead of sending a method the peer answers `internal` for or,
 	// worse, never answers at all.
 	"copy",
+	// The agent presence overlay and the human/agent cooperation contract: this
+	// build reads `params.intent` and `params.turn`, may answer an acting verb
+	// with `busy` + `data.reason` `human_active` / `user_takeover`, and may add
+	// `human_activity` and `control` to a result. A TOKEN, not a method, and
+	// diagnostic only - it gates nothing: an older harness ignores the keys and
+	// reads the two refusals as the plain `busy` it already retries once.
+	"agent_presence",
 ];
 
 export interface Request {

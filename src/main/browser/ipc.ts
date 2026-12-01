@@ -242,6 +242,10 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-set-visible",
 	"browser-hand-over",
 	"browser-revoke-hand-over",
+	// Listed here, like every channel this module registers, so a second start
+	// (the retry after an exhausted startup) can remove and re-register them.
+	"browser-take-over",
+	"browser-resume-agent",
 	"browser-consent-respond",
 	"browser-revoke-approval",
 	"browser-revoke-all-approvals",
@@ -626,6 +630,23 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 	ipcMain.handle("browser-revoke-hand-over", (event, tabId: unknown) => {
 		const host = authorize(event);
 		return host.revokeHandOver(numberOrThrow(tabId, "tabId"));
+	});
+
+	/*
+	 * Take over / Resume agent: the person's pause on an agent's ACTUATION of one
+	 * tab. Sender-checked like every channel here. Neither is an authority
+	 * transfer - ownership, the hand-over and the capability are untouched - and
+	 * the host refuses both for a tab no agent may drive, so a renderer cannot
+	 * plant a pause on a tab that has nothing to pause.
+	 */
+	ipcMain.handle("browser-take-over", (event, tabId: unknown) => {
+		const host = authorize(event);
+		return host.takeOver(numberOrThrow(tabId, "tabId"));
+	});
+
+	ipcMain.handle("browser-resume-agent", (event, tabId: unknown) => {
+		const host = authorize(event);
+		return host.resumeAgent(numberOrThrow(tabId, "tabId"));
 	});
 
 	/*

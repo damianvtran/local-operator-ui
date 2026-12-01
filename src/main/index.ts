@@ -6199,6 +6199,10 @@ app
 					 */
 					userShellPath,
 					log: (message) => logger.info(message, LogFileType.BACKEND),
+					// The human/agent arbiter's observed hold durations (counts and
+					// milliseconds only), at debug level so the hold cap can be revisited
+					// with data.
+					debug: (message) => logger.debug(message, LogFileType.BACKEND),
 				});
 			} catch (error) {
 				browserHostRunning = false;

@@ -5,6 +5,47 @@ import type { OwnershipLedger } from "../ownership";
 import type { TabRecord, TabRegistry } from "../registry";
 import type { RecordingEncoderService } from "./recording-hq";
 
+/** A viewport point in top-level CSS pixels. */
+export interface ActionPoint {
+	x: number;
+	y: number;
+}
+
+/**
+ * What an action may tell the agent presence overlay (`presence/controller.ts`),
+ * and the one thing it may ask of it: whether a person is using the tab.
+ *
+ * The sequence an acting verb follows is resolve -> `point` -> `moveTo` ->
+ * `arrive` -> `recheck` -> (`burst`) -> its existing dispatch; `presence-steps.ts`
+ * wraps the first four. Everything but `recheck` and a `moveTo` interrupted by a
+ * takeover is decoration and never throws.
+ */
+export interface ActionPresence {
+	/** The centre of a resolved node, or null when it has none to show: a node
+	 * in a cross-origin frame's own session, or one with no layout. Null is not
+	 * an error — the action proceeds with the label alone. */
+	point(
+		record: TabRecord,
+		node: { objectId: string; sessionId?: string },
+	): Promise<ActionPoint | null>;
+	/** The centre of whatever holds focus, for a key press with no target. */
+	focusPoint(record: TabRecord): Promise<ActionPoint | null>;
+	/** Glide there. Waits for the glide only while someone can see it; throws
+	 * `busy` / `user_takeover` if a person takes over meanwhile. */
+	moveTo(record: TabRecord, point: ActionPoint): Promise<void>;
+	/** The pointer is at the action: wear the action's own glyph. */
+	arrive(record: TabRecord): void;
+	/** The second quiet check, immediately before dispatch. Holds while a person
+	 * is mid-gesture and throws `busy` / `human_active` when the command's budget
+	 * is spent. `params` identifies the command (its budget is shared with the
+	 * check made before the tab lane). */
+	recheck(record: TabRecord, params: Record<string, unknown>): Promise<void>;
+	/** One click is about to land. Never awaited, never delays the dispatch. */
+	burst(record: TabRecord): void;
+	/** Run a capture with the overlay hidden. */
+	withHidden<T>(record: TabRecord, fn: () => Promise<T>): Promise<T>;
+}
+
 /**
  * What every action is given, and the two identity helpers they all use.
  *
@@ -33,6 +74,10 @@ export interface BrowserActionContext {
 	 * transfer, and the approval pickup in `tabs.ts` is one too. Optional so a test
 	 * context without page controls keeps working. */
 	readonly prepareAgent?: (record: TabRecord) => void;
+	/** The agent presence overlay and the human/agent arbiter. Optional so a test
+	 * context, and any host built without it, runs every action exactly as it
+	 * did before the overlay existed. */
+	readonly presence?: ActionPresence;
 	/** Put a line in the app's log. Never model-facing. */
 	readonly log: (message: string) => void;
 	/** Ask the chrome surface to re-render (tabs changed, a prompt moved). */

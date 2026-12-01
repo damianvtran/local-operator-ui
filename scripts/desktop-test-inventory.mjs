@@ -112,6 +112,8 @@ export const EXEMPT = Object.freeze({
 		"the release-contracts step in ci.yml, its own node --test invocation: the ELF64 `.upd_info` patch/readback, the `.zsync` header checks and the `latest-linux.yml` entry check, over synthetic fixtures. The real download, `7z` and `zsyncmake` run in the linux build job itself, which no local suite can stand up.",
 	"scripts/window-guards-electron.test.mjs":
 		"`pnpm test:window-guards` - boots the REAL Electron (hidden window, own userData) against a hostile document; like the session-cookie suite it needs a display, so no CI step runs it.",
+	"scripts/browser-presence-page-electron.test.mjs":
+		"`pnpm test:browser-presence` - runs the SHIPPED agent presence page program in the REAL Electron (one never-shown window, own userData): CSP, what page script can read, geometry, colour floors. Like the window-guards suite it needs a display, so no CI step runs it; the state machine and the arbiter are in `browser-presence-state.test.mjs` and `browser-presence-arbiter.test.mjs`, which test:desktop does run.",
 	"scripts/window-glass-cdp.test.mjs":
 		"`pnpm test:window-glass` - boots the BUILT app headless and reads the glass's effective alpha back over CDP, so it needs `pnpm build` first (it skips with a stated reason when `out/` is absent) and, like the window-guards suite, a display on Linux; the pure decisions are in `window-glass.test.mjs`, which test:desktop does run.",
 	"scripts/session-cookie-electron.test.mjs":

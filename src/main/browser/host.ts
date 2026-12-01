@@ -14,7 +14,11 @@ import type {
 	HumanTabActionOutcome,
 } from "../../shared/browser-tab-action";
 import { parseInternalUrl } from "../../shared/internal-pages";
-import type { BrowserActionContext, HostFacts } from "./actions/context";
+import type {
+	ActionPresence,
+	BrowserActionContext,
+	HostFacts,
+} from "./actions/context";
 import { requesterOf, sessionIdOf } from "./actions/context";
 import * as downloadActions from "./actions/download";
 import { withOriginGate } from "./actions/gate";
@@ -22,6 +26,7 @@ import * as geometryActions from "./actions/geometry";
 import * as inputActions from "./actions/input";
 import * as networkActions from "./actions/network";
 import * as pageActions from "./actions/page";
+import { PRESENCE_PAGE_SOURCE } from "./actions/page-programs.gen";
 import * as queryActions from "./actions/query";
 import * as recordingActions from "./actions/recording";
 import * as selectActions from "./actions/select";
@@ -45,6 +50,11 @@ import {
 } from "./internal-pages";
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
+import { createActionPresence } from "./presence/action-presence";
+import { type ArbiterClock, HumanArbiter } from "./presence/arbiter";
+import { PresenceController } from "./presence/controller";
+import { presenceTexts } from "./presence/labels";
+import { PRESENCE_PAGE_CONFIG } from "./presence/page-config";
 import { COMMAND_TIMEOUTS_S, type Method, PROTO_VERSION } from "./protocol";
 import type { ContentRect, TabRecord } from "./registry";
 import { redactToken, surfaceToken } from "./registry";
@@ -53,6 +63,7 @@ import { permittedScheme } from "./settle";
 import { TabAudioTracker } from "./tab-audio";
 import type { UserAttentionEntry } from "./user-attention";
 import { ACCESS_RESULT_TTL_MS } from "./vendor/driver/access-queue";
+import { SCRIPTING_DEADLINE_MS, deadline } from "./vendor/driver/deadline";
 import { safeHttpUrl } from "./vendor/driver/origin-policy";
 
 const DUPLICATABLE_WEB_URL = /^https?:\/\//i;
@@ -244,6 +255,39 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** The methods that address one tab and therefore take that tab's command lane. */
+/**
+ * The methods whose results the session appends the host's cooperation notes to
+ * (`human_activity`, `control`): the verbs that answer about ONE tab's page.
+ * `open`, `upload`, `download`, the recording and the network verbs are rendered
+ * on their own paths, so the counters wait for the next result listed here.
+ */
+const NOTED_METHODS: ReadonlySet<string> = new Set([
+	"goto",
+	"read",
+	"snapshot",
+	"query",
+	"copy",
+	"click",
+	"type",
+	"press",
+	"select",
+	"setvalue",
+	"hover",
+	"scroll",
+	"logs",
+	"styles",
+	"hit_test",
+	"ancestors",
+	"screenshot",
+]);
+
+/** A recording starting or stopping changes whether an unwatched tab's overlay
+ * is rendered at all. */
+const RECORDING_BOUNDARY: ReadonlySet<string> = new Set([
+	"record_start",
+	"record_stop",
+]);
+
 const TAB_SCOPED: ReadonlySet<string> = new Set([
 	"goto",
 	"read",
@@ -469,6 +513,13 @@ export interface BrowserHostOptions {
 	 * (`actions/recording-encoder-host.ts`). Absent in a test or a story: `high` is
 	 * then refused `record_quality_unavailable` and `standard` is unaffected. */
 	recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	/** The clock and timer behind the agent presence overlay and the human/agent
+	 * arbiter. Defaults to the real ones; a test hands in a fake to drive holds
+	 * and idle timeouts without waiting for them. */
+	presenceClock?: ArbiterClock;
+	/** Debug-level log for the arbiter's observed hold durations (counts and
+	 * milliseconds only). Falls back to `log`. */
+	debug?: (message: string) => void;
 	log: (message: string) => void;
 	onChanged: () => void;
 	facts: () => HostFacts;
@@ -574,6 +625,12 @@ export class BrowserHost implements BrowserActionContext {
 	readonly ownership: BrowserActionContext["ownership"];
 	readonly downloads: BrowserActionContext["downloads"];
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
+	readonly presence: ActionPresence;
+	/** The overlay's state per tab and the human/agent arbiter behind it
+	 * (`presence/controller.ts`). The window's input listeners feed
+	 * `presenceController.arbiter`; the chrome reads its coarse state. */
+	readonly presenceController: PresenceController;
 	readonly log: (message: string) => void;
 	readonly onChanged: () => void;
 	readonly facts: () => HostFacts;
@@ -660,6 +717,68 @@ export class BrowserHost implements BrowserActionContext {
 			log: (message) => this.log(message),
 		});
 		this.facts = options.facts;
+		const presenceClock: ArbiterClock = options.presenceClock ?? {
+			now: () => Date.now(),
+			setTimer: (fn, ms) => {
+				const handle = setTimeout(fn, ms);
+				return () => clearTimeout(handle);
+			},
+		};
+		const evaluateInHostWorld = (
+			tab: { tabId: number },
+			code: string,
+		): Promise<unknown> => {
+			const record = this.registry.get(tab.tabId);
+			const contents = record?.view.webContents;
+			if (!contents || contents.isDestroyed())
+				return Promise.reject(new Error("the tab is gone"));
+			// The same isolated world and the same deadline `read` uses: the overlay
+			// is one more fixed program run there, with data and never page-supplied
+			// source.
+			return deadline(
+				contents.executeJavaScriptInIsolatedWorld(
+					pageActions.ISOLATED_WORLD_ID,
+					[{ code }],
+				),
+				SCRIPTING_DEADLINE_MS,
+				"presence",
+			);
+		};
+		this.presenceController = new PresenceController({
+			arbiter: new HumanArbiter(presenceClock),
+			now: presenceClock.now,
+			setTimer: presenceClock.setTimer,
+			rendering: (tab) => {
+				const record = this.registry.get(tab.tabId);
+				if (!record || record.view.webContents.isDestroyed()) return false;
+				return (
+					record.presented === true ||
+					recordingActions.recordingActive(record.view.webContents.id)
+				);
+			},
+			zoomOf: (tab) =>
+				this.registry.get(tab.tabId)?.view.webContents.getZoomFactor?.() ?? 1,
+			run: evaluateInHostWorld,
+			tab: (tabId) => this.registry.get(tabId) ?? null,
+			texts: presenceTexts,
+			program: {
+				source: PRESENCE_PAGE_SOURCE,
+				config: JSON.stringify(PRESENCE_PAGE_CONFIG),
+			},
+			onChanged: () => this.onChanged(),
+			debug: options.debug ?? options.log,
+		});
+		this.presence = createActionPresence(
+			this.presenceController,
+			this.cdp,
+			evaluateInHostWorld,
+		);
+		// A new document has no overlay. If the pointer is showing, the next push
+		// re-installs it; this asks for that push rather than waiting for the
+		// agent's next command.
+		this.registry.onEpoch((tabId) =>
+			this.presenceController.documentChanged(tabId),
+		);
 		this.forgetSiteData = options.forgetSiteData;
 		this.approvalsCard = options.approvalsCard;
 		this.passkeyNotice = options.passkeyNotice;
@@ -694,9 +813,58 @@ export class BrowserHost implements BrowserActionContext {
 			// Resolve the tab FIRST so the lane is keyed on the real tab and a bad
 			// handle is refused by the same code path as any other action.
 			const record = this.registry.requireSurface(params.tab);
-			return this.registry.lane(record.tabId, run);
+			// THE COOPERATION GATE, AND WHY IT IS OUTSIDE THE LANE. A person using
+			// this tab is never made to wait for an agent; the agent waits for them.
+			// An acting command arriving mid-gesture holds here (bounded), and one
+			// arriving after the person pressed Take over is refused here. The lane
+			// is also what the person's own find-in-page takes, so an agent command
+			// that held INSIDE it would turn "the agent is waiting for you" into
+			// "your find was refused because an agent is waiting" - the opposite of
+			// the contract. Reads pass straight through: they are never held or
+			// refused, only told (`control`).
+			// Only for the session that drives this tab: any other caller is on its
+			// way to an ownership refusal and must get THAT answer, not be held (or
+			// told whether a person is at the keyboard) first.
+			if (
+				this.registry.mayDrive(
+					record,
+					sessionIdOf(requesterOf(params, requestId)),
+				)
+			)
+				await this.presenceController.admit(record, method, params);
+			const result = await this.registry.lane(record.tabId, run);
+			if (RECORDING_BOUNDARY.has(method))
+				this.presenceController.renderingChanged();
+			return this.withCooperationNotes(record, method, result);
 		}
 		return run();
+	}
+
+	/**
+	 * Tell the agent what a person did on this tab since it was last told, and
+	 * whether they have taken control.
+	 *
+	 * ADDITIVE keys on results the session renders notes for (`NOTED_METHODS`);
+	 * an older session ignores them. `human_activity` is COUNTS ONLY - never
+	 * which keys or where - and it is drained by being reported, so the counters
+	 * of a result that cannot carry it (an `open`, a download, a recording) wait
+	 * for the next one that can.
+	 */
+	private withCooperationNotes(
+		record: TabRecord,
+		method: string,
+		result: Record<string, unknown>,
+	): Record<string, unknown> {
+		if (!NOTED_METHODS.has(method) || !this.registry.get(record.tabId))
+			return result;
+		const activity = this.presenceController.drain(record);
+		const userControl = this.presenceController.takenOver(record);
+		if (!activity && !userControl) return result;
+		return {
+			...result,
+			...(activity ? { human_activity: activity } : {}),
+			...(userControl ? { control: "user" } : {}),
+		};
 	}
 
 	private async authorizedPerform(
@@ -723,7 +891,33 @@ export class BrowserHost implements BrowserActionContext {
 		return pending.length ? { ...result, auth_pending: pending } : result;
 	}
 
+	/** One authorized command, with the presence overlay told when it starts and
+	 * when it ends. `begin` reads the model's `intent` for this action from the
+	 * params; `end` runs whether the command succeeded or threw, so the pointer
+	 * never stays in an action's glyph after the action is over. */
 	private async performOnAuthorizedDocument(
+		method: string,
+		params: Record<string, unknown>,
+		requestId: string,
+	): Promise<Record<string, unknown>> {
+		const tab =
+			typeof params.tab === "string" && TAB_SCOPED.has(method)
+				? this.registry.requireSurface(params.tab)
+				: null;
+		// Ownership is proven by here (`withOwnership` wraps this call), so this
+		// is where the command's `turn` may be recorded and may end a takeover.
+		if (tab) this.presenceController.authorized(tab, method, params);
+		const presented = tab
+			? this.presenceController.begin(tab, method, params)
+			: false;
+		try {
+			return await this.performAuthorized(method, params, requestId);
+		} finally {
+			if (tab && presented) this.presenceController.end(tab);
+		}
+	}
+
+	private async performAuthorized(
 		method: string,
 		params: Record<string, unknown>,
 		requestId: string,
@@ -1252,6 +1446,18 @@ export class BrowserHost implements BrowserActionContext {
 						return record && !record.view.webContents.isDestroyed()
 							? this.tabAudio.stateFor(record).muted
 							: false;
+					})(),
+					// WHAT THE AGENT IS DOING ON THIS TAB, coarsely, and who has control.
+					// Present only on a tab an agent may drive. Two enums and nothing
+					// else: the pointer's position and the model's intent never enter
+					// this projection, and it is re-published only when one of the two
+					// values changes - never per pointer move.
+					...(() => {
+						const record = this.registry.get(entry.tabId);
+						const presence = record
+							? this.presenceController.chromeState(record)
+							: null;
+						return presence ? { presence } : {};
 					})(),
 				})),
 			activeTabId: activeRecord?.tabId ?? null,
@@ -2438,6 +2644,33 @@ export class BrowserHost implements BrowserActionContext {
 		// rather than by every token a tab has ever had.
 		this.dropReceipt(tabId);
 		this.registry.handOver(tabId, sessionId);
+		this.onChanged();
+		return this.chromeState();
+	}
+
+	/**
+	 * A person pressed Take over on an agent-drivable tab: the agent stops ACTING
+	 * on it until they resume (or speak to the agent again), and can still read
+	 * it. This is a pause on actuation, held in memory; it changes nothing about
+	 * who owns the tab - `owner`, `sessionId`, the nonce and the ledger are not
+	 * touched, and revoking a hand-over stays the only way to remove an agent's
+	 * authority. Refused for a tab no agent may drive, where it would mean
+	 * nothing.
+	 */
+	takeOver(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
+		if (!record || !this.presenceController.takeOver(record))
+			throw new Error("Only a tab an agent is using can be taken over.");
+		this.onChanged();
+		return this.chromeState();
+	}
+
+	/** The person handed the tab back to the agent. Nothing is drawn until the
+	 * agent's next command. */
+	resumeAgent(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
+		if (!record || !this.presenceController.resume(record))
+			throw new Error("Only a tab an agent is using can be resumed.");
 		this.onChanged();
 		return this.chromeState();
 	}
