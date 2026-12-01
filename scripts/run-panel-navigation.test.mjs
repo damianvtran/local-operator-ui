@@ -801,3 +801,94 @@ test("a member the roster's cap hides lands focus on the trigger", async () => {
 		assert.notEqual(focused(api), "body", "and never on <body>");
 	});
 });
+
+test("the pane switches to canvas ground for the subagent reader and keeps elevated on the roster", async () => {
+	await mount(async (api) => {
+		await api.render(interactivePane());
+		const pane = api.pane();
+		assert.ok(pane, "the pane is mounted on the roster");
+		assert.equal(
+			pane.getAttribute("data-glass-region"),
+			"pane",
+			"roster view keeps the pane glass region",
+		);
+		assert.equal(
+			pane.classList.contains("bg-elevated"),
+			true,
+			"roster view keeps the elevated drawer rung",
+		);
+		assert.equal(
+			pane.classList.contains("bg-canvas"),
+			false,
+			"roster view does not wear bg-canvas",
+		);
+
+		await openMember(api);
+		assert.equal(
+			pane.getAttribute("data-glass-region"),
+			"canvas",
+			"subagent reader switches to the parent canvas glass region",
+		);
+		assert.equal(
+			pane.classList.contains("bg-canvas"),
+			true,
+			"subagent reader wears bg-canvas to match the parent view",
+		);
+		assert.equal(
+			pane.classList.contains("bg-elevated"),
+			false,
+			"subagent reader drops bg-elevated on the pane root",
+		);
+		assert.equal(
+			pane.querySelector('[data-glass-region="pane-leaf"]'),
+			null,
+			"subagent reader body carries no pane-leaf region",
+		);
+		const body = pane.querySelector(
+			"[data-lo-child-transcript-clip]",
+		)?.parentElement;
+		assert.ok(body, "subagent transcript body wrapper is mounted");
+		assert.equal(
+			body.classList.contains("bg-elevated"),
+			false,
+			"subagent transcript body does not paint bg-elevated over canvas",
+		);
+
+		await api.click(DESCEND);
+		assert.equal(
+			pane.getAttribute("data-glass-region"),
+			"canvas",
+			"nested grandchild reader stays on the canvas glass region",
+		);
+		assert.equal(
+			pane.classList.contains("bg-canvas"),
+			true,
+			"nested grandchild reader stays on bg-canvas",
+		);
+
+		await api.click(BACK);
+		assert.equal(
+			pane.getAttribute("data-glass-region"),
+			"canvas",
+			"stepping back to depth 1 stays on the canvas glass region",
+		);
+
+		await api.click(BACK);
+		assert.equal(api.reader(), null, "back at depth 1 returns to the roster");
+		assert.equal(
+			pane.getAttribute("data-glass-region"),
+			"pane",
+			"returning to the roster restores the pane glass region",
+		);
+		assert.equal(
+			pane.classList.contains("bg-elevated"),
+			true,
+			"returning to the roster restores bg-elevated",
+		);
+		assert.equal(
+			pane.classList.contains("bg-canvas"),
+			false,
+			"returning to the roster drops bg-canvas",
+		);
+	});
+});

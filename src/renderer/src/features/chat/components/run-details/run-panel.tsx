@@ -735,17 +735,24 @@ export const RunPanel = ({
 			aria-label={t("ui.chat.run_details.pane_label")}
 			tabIndex={-1}
 			/*
-			 * THE SLOT'S GROUND IS THE DRAWER'S RUNG, and the canvas states the rule
-			 * (`canvas/index.tsx`): the right-pane slot is a drawer over the work plane,
-			 * so it stands on `elevated` — one rung above the chrome — rather than on
-			 * the conversation's `canvas`, which made this pane's body and the
-			 * transcript one plane. The reasoning, the two refused alternatives and the
-			 * measured separations are argued once there; the lane's stop above this
-			 * slot moves with it (`chat-layout.tsx`), because a pane-only change leaves
-			 * this tone meeting the lane at y32.
+			 * GROUND FOLLOWS THE VIEW INSIDE THIS SLOT:
+			 * - The ROSTER view (`row === null`) is a drawer over the work plane, so
+			 *   it keeps the slot's `elevated` rung and `pane` glass region
+			 *   (`canvas/index.tsx`).
+			 * - The SUBAGENT READER view (`row !== null`) is a conversation surface
+			 *   (parent transcript + composer/read-only foot behind the breadcrumbs
+			 *   and subagent info header), so it switches to `bg-canvas` and
+			 *   `data-glass-region="canvas"` — matching the parent conversation plane
+			 *   in both the framed workspace (where `[data-workspace-inset]` clears
+			 *   both to transparent over `.workspace-frame`'s `var(--lo-canvas)`)
+			 *   and unframed/Storybook hosts, and keeping user message bubble
+			 *   contrast (`bg-message-surface` over `canvas`) intact.
 			 */
-			data-glass-region="pane"
-			className={cn("panel-top-pad flex h-full flex-col bg-elevated")}
+			data-glass-region={row ? "canvas" : "pane"}
+			className={cn(
+				"panel-top-pad flex h-full flex-col",
+				row ? "bg-canvas" : "bg-elevated",
+			)}
 		>
 			{/*
 			 * NO GROUND OF ITS OWN. It was `bg-sunken`, which made this pane's icon row a

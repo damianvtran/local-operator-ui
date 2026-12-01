@@ -2913,7 +2913,7 @@ html[data-glass~="canvas"] [data-glass-region="pane"] [data-glass-active],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-glass-active] {
 	background-color: var(--color-row-selected);
 }
-/* A pane's own body state (empty, error, reader, a bar of the pane): the pane
+/* A pane's own body state (empty, error, a bar of the pane): the pane
  * already paints. Also under Full app from a PAGE that mounts the pane itself. */
 html[data-glass~="pane"] [data-glass-region="pane-leaf"] {
 	background-color: transparent;
@@ -4740,6 +4740,15 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
+/*
+ * Nested `ChildSubagents` rows inside `RunChildReader` reuse `SubagentRowView`'s
+ * `hover:bg-surface` (a valid colour step over `bg-canvas` on flat mode). When
+ * `RunPanel` switches to `data-glass-region="canvas"` while showing a subagent,
+ * translate that hover utility to `--color-row-hover` under canvas glass too so
+ * hovering does not paint an opaque `surface` slab. `:where(...)` keeps this
+ * selector at (0,3,1) — strictly below the `[data-glass-block]` suppression
+ * rule at (0,4,1) immediately below, so veiled blocks still suppress hover fills.
+ */
 html[data-glass~="pane"]
 	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
@@ -4747,7 +4756,10 @@ html[data-glass~="pane"]
 		[class~="hover:bg-surface"],
 		[class~="hover:bg-sunken"],
 		[class~="hover:bg-elevated"]
-	):hover {
+	):hover,
+html[data-glass~="canvas"]
+	:where([data-run-panel-pane][data-glass-region="canvas"])
+	[class~="hover:bg-surface"]:hover {
 	background-color: var(--color-row-hover);
 }
 /*

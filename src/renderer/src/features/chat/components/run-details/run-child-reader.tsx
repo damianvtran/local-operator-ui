@@ -923,12 +923,17 @@ export const RunChildReader = ({
 			{briefOnScreen && <BriefBlock row={row} />}
 
 			{/*
-			 * The BODY, and the one scroll owner in this view. `elevated` is the PANE's
-			 * ground (`canvas/index.tsx`), so the child's conversation resolves against
-			 * the drawer it lives in. It was `canvas` — the main transcript's ground —
-			 * which left this pane's body on the conversation's tone under a drawer's
-			 * bar; § 7's "reads like the parent" is carried by the transcript's own
-			 * structure and marks, not by the plane it is mounted on.
+			 * The BODY, and the one scroll owner in this view. No ground or glass
+			 * region of its own: `RunPanel` switches its root `<section>` to
+			 * `bg-canvas` + `data-glass-region="canvas"` whenever a child reader is
+			 * open (and inside `[data-workspace-inset]` clears to transparent over
+			 * `.workspace-frame`'s `var(--lo-canvas)` ground), so the child's
+			 * breadcrumbs, info header, transcript body, and composer / read-only
+			 * footer sit continuously on the parent conversation's `canvas` plane.
+			 * Painting `bg-elevated` (and `data-glass-region="pane-leaf"`) here drew
+			 * an opaque brighter slab between the `canvas` header and footer and
+			 * inverted user message bubble contrast (`bg-message-surface`, calibrated
+			 * against `canvas`).
 			 *
 			 * KNOWN GAP, DELIBERATELY DEFERRED (review round 1, R3 / QA Q-1): a
 			 * RUNNING child whose page is still empty — `pending`, `gone`, `loading`,
@@ -942,7 +947,6 @@ export const RunChildReader = ({
 			 * cannot land unnoticed.
 			 */}
 			<div
-				data-glass-region="pane-leaf"
 				className={cn(
 					/*
 					 * `relative` because this div is the positioning context for the
@@ -951,7 +955,7 @@ export const RunChildReader = ({
 					 * absolutely positioned child of a scroller moves with the content it is
 					 * meant to lead you back to).
 					 */
-					"relative flex min-h-0 flex-1 flex-col overflow-hidden bg-elevated",
+					"relative flex min-h-0 flex-1 flex-col overflow-hidden",
 				)}
 			>
 				{/*

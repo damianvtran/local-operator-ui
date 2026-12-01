@@ -937,6 +937,33 @@ test("the reader mounts the composer with the capability and the read-only foot 
 		mounts.push({ root, client });
 		const foot = hostEl.querySelector("[data-child-composer]");
 		assert.ok(foot, "the reader's foot carries its state");
+		/*
+		 * Both composer-enabled and read-only subagent views must inherit the
+		 * parent's `canvas` ground continuously from header through footer, with
+		 * no `bg-elevated` or `pane-leaf` island around the transcript body.
+		 */
+		assert.equal(
+			hostEl.querySelector('[data-glass-region="pane-leaf"]'),
+			null,
+			`messagingEnabled=${enabled}: reader must not stamp data-glass-region="pane-leaf"`,
+		);
+		const body = hostEl.querySelector(
+			"[data-lo-child-transcript-clip]",
+		)?.parentElement;
+		assert.ok(
+			body,
+			`messagingEnabled=${enabled}: transcript body wrapper mounted`,
+		);
+		assert.equal(
+			body.classList.contains("bg-elevated"),
+			false,
+			`messagingEnabled=${enabled}: transcript body must not paint bg-elevated`,
+		);
+		assert.equal(
+			body.getAttribute("data-glass-region"),
+			null,
+			`messagingEnabled=${enabled}: transcript body must not override data-glass-region`,
+		);
 		if (enabled) {
 			assert.equal(foot.dataset.childComposer, "live");
 			const box = hostEl.querySelector("textarea");

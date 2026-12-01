@@ -3,6 +3,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -616,4 +617,64 @@ test("a running child with a conversation has a quiet foot", () => {
 	});
 	assert.equal(ANY_OUTCOME_LABEL.test(html), false);
 	assert.match(html, READ_ONLY_FOOTER);
+});
+
+test("the reader body paints no bg-elevated or pane-leaf ground of its own", () => {
+	/*
+	 * The subagent reader shares the parent conversation's `canvas` ground
+	 * (owned by `RunPanel`'s `<section>` in unframed hosts and cleared to
+	 * transparent over `.workspace-frame` inside `[data-workspace-inset]`).
+	 * Painting `bg-elevated` / `data-glass-region="pane-leaf"` on the body
+	 * wrapper drew an opaque brighter slab between the header and footer and
+	 * broke user bubble contrast (`bg-message-surface` against `canvas`).
+	 */
+	for (const [name, options] of [
+		[
+			"readable conversation",
+			{ job: SETTLED, page: fixtures.childPage({ includeTool: true }) },
+		],
+		[
+			"absence state (gone)",
+			{ job: SETTLED, page: fixtures.childPage({ state: "gone" }) },
+		],
+	]) {
+		const dom = new JSDOM(renderReader(options));
+		try {
+			const { document } = dom.window;
+			assert.equal(
+				document.querySelector('[data-glass-region="pane-leaf"]'),
+				null,
+				`${name}: no element in RunChildReader may carry data-glass-region="pane-leaf"`,
+			);
+			const clip = document.querySelector("[data-lo-child-transcript-clip]");
+			const root = document.querySelector('div[tabindex="-1"]');
+			assert.ok(root, `${name}: reader root rendered`);
+			const body = clip
+				? clip.parentElement
+				: [...root.children].find(
+						(el) =>
+							el.tagName === "DIV" &&
+							el.classList.contains("flex-1") &&
+							el.classList.contains("overflow-hidden"),
+					);
+			assert.ok(body, `${name}: reader body wrapper rendered`);
+			assert.equal(
+				body.classList.contains("bg-elevated"),
+				false,
+				`${name}: reader body must inherit canvas ground rather than painting bg-elevated`,
+			);
+			assert.equal(
+				body.getAttribute("data-glass-region"),
+				null,
+				`${name}: reader body must not declare a pane-leaf glass region`,
+			);
+			assert.equal(
+				root.classList.contains("bg-elevated"),
+				false,
+				`${name}: reader root must not paint bg-elevated`,
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
 });
