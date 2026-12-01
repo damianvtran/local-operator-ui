@@ -1,0 +1,34 @@
+{
+	"schema": 1,
+	"namespace": "ui.guard",
+	"auditor": "i18n-auditor",
+	"session": "dcd234380db4",
+	"model": "gemini-4-neon-xhigh",
+	"date": "2026-12-01",
+	"status": "passed",
+	"reviewed_head": "1466d70d5d3aae76795b517edfdb0302153a6cff",
+	"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "da974dd7cf88c524adb8c2fdedda9ce42777e2d8ec1e5f7dc5beef40b263b8b0",
+	"locale": "zh-CN",
+	"instance": "dcd234380db4-ui-guard-work-zh-CN",
+	"target_path": "src/i18n/catalogues/zh-CN/ui.guard.json",
+	"target_sha256": "944e05039c7c60d362d4a0b303f65f22b7d332b8530e832c8099523265aeddac",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"id": "m1",
+			"severity": "minor",
+			"key": "ui.guard.session_readonly_shared",
+			"note": "Uses \"使用数据\" rather than glossary \"用量数据\" (glossary.md §2 usage -> 用量); idiomatic for Guard telemetry to distinguish from token quota usage. Deferred, non-blocking."
+		},
+		{
+			"id": "m2",
+			"severity": "minor",
+			"key": "ui.guard.work_summary_selected",
+			"note": "Includes spaces around # (\"# 个团队\", also in work_needs_reselect_hint); matches pre-existing line 77 and zh-CN.md:42, though zh-CN.md:67 omits CJK/digit spaces. Deferred, non-blocking."
+		}
+	]
+}

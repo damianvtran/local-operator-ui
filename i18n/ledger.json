@@ -137077,8 +137077,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "388caa0b66699118b045b220189152d5e4b5af55d598582863b666bf7dd18a05",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "ae92e811ab08131a966d58853803981c7da4f4e1f167e988cac3dba678d24fb4",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137086,36 +137086,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-es",
+					"instance": "dcd234380db4-ui-guard-work-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-es.json",
-					"receipt_sha256": "6e459175b13d451420f588f1f6ae39d587aa32204fd2eef04c34f0f9c1c34ce7",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-es.json",
-					"receipt_sha256": "20e44a711af73ef9df51371eb11332ae9cce0dfa5f908e0903b31675a44e7c44",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-es.json",
+					"receipt_sha256": "1fa215b3ea62fe7de625a8d85ccd0adbddf6e247d718a348d298ee69b02c9b13",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137166,14 +137151,53 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "388caa0b66699118b045b220189152d5e4b5af55d598582863b666bf7dd18a05",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-es.json",
+							"receipt_sha256": "6e459175b13d451420f588f1f6ae39d587aa32204fd2eef04c34f0f9c1c34ce7",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-es.json",
+							"receipt_sha256": "20e44a711af73ef9df51371eb11332ae9cce0dfa5f908e0903b31675a44e7c44",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "d3f0d2e763ef6db064c92752bdaac5cd84a258517d4d6b268c2ffb4d6a77dfe3",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "2eb60daecbe28e959090565a145e74a4f9d77ffadcfe9b657b7fa21ec4d0195b",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137181,36 +137205,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-fr",
+					"instance": "dcd234380db4-ui-guard-work-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-fr.json",
-					"receipt_sha256": "b39c4edc3590cbfe429a212751c7f8ed9e3ccfa71ceb9f2f72f35833c748c67d",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-fr.json",
-					"receipt_sha256": "b9825350d26718a2cbcd68592afb927a55716dd7e64dbb425765180dd2249930",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-fr.json",
+					"receipt_sha256": "e9f5b6a014141b18f45197fb9c3f9378e6742fa88e7ca03f18ec7a279e5215e3",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137261,14 +137270,53 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "d3f0d2e763ef6db064c92752bdaac5cd84a258517d4d6b268c2ffb4d6a77dfe3",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-fr.json",
+							"receipt_sha256": "b39c4edc3590cbfe429a212751c7f8ed9e3ccfa71ceb9f2f72f35833c748c67d",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-fr.json",
+							"receipt_sha256": "b9825350d26718a2cbcd68592afb927a55716dd7e64dbb425765180dd2249930",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "6a4f1fa9061ca4fcfba7b8bfa836f884f4437d5f6cab44521128f394e88d5494",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "1d44f786230de6c68ad6606e450e3da82334725b2cb3c710268e5d19578d67ae",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137276,36 +137324,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-hi",
+					"instance": "dcd234380db4-ui-guard-work-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-hi.json",
-					"receipt_sha256": "39a83b650cfce29e6dea48a16353f5fc168c5021aefcb81c1075a844ce483427",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-hi.json",
-					"receipt_sha256": "b8441c6533f729791244ba5e24eeb6a1e8a2d79f9e6c881d1f30c98e483fbb17",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-hi.json",
+					"receipt_sha256": "aef65d9f5ea8298fe7d09e0d741fbbfcfe4b6072efc4a34b4e1ff996e710658a",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137356,14 +137389,53 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "6a4f1fa9061ca4fcfba7b8bfa836f884f4437d5f6cab44521128f394e88d5494",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-hi.json",
+							"receipt_sha256": "39a83b650cfce29e6dea48a16353f5fc168c5021aefcb81c1075a844ce483427",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-hi.json",
+							"receipt_sha256": "b8441c6533f729791244ba5e24eeb6a1e8a2d79f9e6c881d1f30c98e483fbb17",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "7ba13f706c4e286c3051915d6901e7fa3e36ece4d02b733a2c5cc1bd70d36b89",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "d1b524a5c1f1ddcfc5331b2d78c8cc694740c096f12577d93505006b4fe8d474",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137371,36 +137443,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
-					"result": "clean-with-findings",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 1,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-ru.json",
-					"receipt_sha256": "1f30dff58638e17f1f1700eb4918a126addd13e6243f2b5b52ef5dce1d9ac98d",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-ru",
+					"instance": "dcd234380db4-ui-guard-work-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-ru.json",
-					"receipt_sha256": "f1cefa42f8ef69d09761ca4ae1a6a50c787afb4781aa8657150000982041500c",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ru.json",
+					"receipt_sha256": "bac1951764a265db4a07499b56eff70c32972591005b62c5a1c41e3178756a25",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137457,14 +137514,53 @@
 					"target_sha256": "da4a447d78474143d9da1fbc4383f07dc72275a4d7344a6897d99e60c6cfdb94",
 					"auditors": [],
 					"status": "pending"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "7ba13f706c4e286c3051915d6901e7fa3e36ece4d02b733a2c5cc1bd70d36b89",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean-with-findings",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-ru.json",
+							"receipt_sha256": "1f30dff58638e17f1f1700eb4918a126addd13e6243f2b5b52ef5dce1d9ac98d",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-ru.json",
+							"receipt_sha256": "f1cefa42f8ef69d09761ca4ae1a6a50c787afb4781aa8657150000982041500c",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "cbbb337e26a8c4e9ff26fa9b5311d066cdb13d88c20d15d9cc43e1778e48141a",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "5807b1056c4a72ec587ab0b2f304e3483afc9a33341c1de2f89b6698a5f7403d",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137472,36 +137568,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-ur",
+					"instance": "dcd234380db4-ui-guard-work-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-ur.json",
-					"receipt_sha256": "3bfd6677e645da86f7d4bb4f9a3cf6a4a0857971a20a68b1ac2ac5cea743a286",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-ur.json",
-					"receipt_sha256": "3ebb7ed2a783410a3c6c7391ade17e60b1a89b76e467c06c7db2ae543291e040",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-ur.json",
+					"receipt_sha256": "00824d87c2260260ad4fb81b62a3db675ea17d7b6b6b489b4e67b2652370dd5c",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137552,14 +137633,53 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "cbbb337e26a8c4e9ff26fa9b5311d066cdb13d88c20d15d9cc43e1778e48141a",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-ur.json",
+							"receipt_sha256": "3bfd6677e645da86f7d4bb4f9a3cf6a4a0857971a20a68b1ac2ac5cea743a286",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-ur.json",
+							"receipt_sha256": "3ebb7ed2a783410a3c6c7391ade17e60b1a89b76e467c06c7db2ae543291e040",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "7038c787253d670f7f4e01d1ea82ace7fed7a31e0787b2554da3523a1c7a2d93",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "b78517a4e04cbd7df5471f67b3c8daf895458ed9cdfe550d94e0b59338bfea31",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137567,36 +137687,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-vi",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "dcd234380db4-ui-guard-work-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-vi.json",
-					"receipt_sha256": "02a9ba5fe98580a1bb79ae344858a37e58cfef40fe8fbcfcc2ab151ea5af2a03",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-vi.json",
-					"receipt_sha256": "8dfce13068d3a20b2eea1adef848d5b6375d30944541d1f8f9523f0a2d233c5e",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-vi.json",
+					"receipt_sha256": "7e99a61e53b739355e98f437dda380f3819404c07c13c2ede60ab693b73c1bb9",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137647,14 +137752,53 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "7038c787253d670f7f4e01d1ea82ace7fed7a31e0787b2554da3523a1c7a2d93",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-vi.json",
+							"receipt_sha256": "02a9ba5fe98580a1bb79ae344858a37e58cfef40fe8fbcfcc2ab151ea5af2a03",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-vi.json",
+							"receipt_sha256": "8dfce13068d3a20b2eea1adef848d5b6375d30944541d1f8f9523f0a2d233c5e",
+							"scope": "ui.guard.screen_unconfirmed"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.guard",
-			"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
-			"target_sha256": "fd85b6e30f9232dd87bf318a540320a0fc4826feed23596e63867dfd1ad9ee6b",
+			"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+			"target_sha256": "944e05039c7c60d362d4a0b303f65f22b7d332b8530e832c8099523265aeddac",
 			"translator": {
 				"agent": "coder",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -137662,36 +137806,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "copy-reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "11478013a6c1-ui-guard-screen-unconfirmed-zh-cn",
+					"agent": "i18n-auditor",
+					"model": "gemini-4-neon-xhigh",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "dcd234380db4-ui-guard-work-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-zh-cn.json",
-					"receipt_sha256": "a38aca8177ea7058eef26f2fb7969b85c7baa9c4c406077152fa289d7b993c7d",
-					"scope": "ui.guard.screen_unconfirmed"
-				},
-				{
-					"agent": "copy-reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-27",
-					"result": "clean",
-					"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-zh-cn.json",
-					"receipt_sha256": "beb45ece73bed374bbb695b530fcd1418ab18073f3934639473f37ff73202cfb",
-					"scope": "ui.guard.screen_unconfirmed"
+					"receipt": "i18n/receipts/dcd234380db4-ui-guard-work-zh-CN.json",
+					"receipt_sha256": "9b30440ecfcab3c936884f86c84652ba47103e99c8aba227bbf25cb4cff00d49",
+					"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+					"note": "Wave 2 independent i18n-auditor pass on 1466d70d (PR #2222 comment 7320569641)"
 				}
 			],
 			"status": "audited",
@@ -137739,6 +137868,45 @@
 							"receipt_sha256": "a66332a82d254d16f5ffa9a266cbd5bfccc303cadff2b644be3d82f5c4da3026",
 							"scope": "Second independent desktop audit, 77 keys",
 							"note": "High-visibility consent/privacy copy; second independent desktop audit at a8f7b16. ur render-layer dir=auto defect reported separately (code, not catalogue)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64aa9e024a037af25dff901f76290d0a83037d5f12ec9bdd7e7d9def051a35d4",
+					"target_sha256": "fd85b6e30f9232dd87bf318a540320a0fc4826feed23596e63867dfd1ad9ee6b",
+					"auditors": [
+						{
+							"agent": "copy-reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "11478013a6c1-ui-guard-screen-unconfirmed-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11478013a6c1-ui-guard-screen-unconfirmed-zh-cn.json",
+							"receipt_sha256": "a38aca8177ea7058eef26f2fb7969b85c7baa9c4c406077152fa289d7b993c7d",
+							"scope": "ui.guard.screen_unconfirmed"
+						},
+						{
+							"agent": "copy-reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-27",
+							"result": "clean",
+							"instance": "df0fa1f9398f-ui-guard-screen-unconfirmed-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/df0fa1f9398f-ui-guard-screen-unconfirmed-zh-cn.json",
+							"receipt_sha256": "beb45ece73bed374bbb695b530fcd1418ab18073f3934639473f37ff73202cfb",
+							"scope": "ui.guard.screen_unconfirmed"
 						}
 					],
 					"status": "audited"
