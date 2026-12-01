@@ -110,10 +110,32 @@ const bundle = await build({
 		"@tanstack/react-query",
 	],
 	jsx: "automatic",
-	loader: { ".css": "empty" },
+	/*
+	 * The callout's graph reaches the composer itself now: `composer-status-row.tsx`
+	 * imports `run-details/index.ts`, whose `RunChildReader` mounts the shared
+	 * `MessageInput` at its foot (`docs/SUBAGENT_COMPOSER.md` § 5), and with it the
+	 * brand assets, the fonts and the CJS react-error-boundary. Same recipe as the
+	 * reader bundles (`run-child-reader.test.mjs`): every asset loads as an inert
+	 * module, `@assets` resolves, and the CJS file inside the ESM bundle gets a
+	 * `require` that resolves from the bundle's own path. Nothing asserted changes.
+	 */
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
+		"@assets": `${process.cwd()}/src/renderer/src/assets`,
 	},
 	write: false,
 });

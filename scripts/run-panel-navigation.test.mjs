@@ -175,7 +175,10 @@ const bundle = await build({
 	 */
 	define: { "import.meta.env": "__viteEnv" },
 	banner: {
-		js: 'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45999" };',
+		js: [
+			'const __viteEnv = { VITE_LOCAL_OPERATOR_API_URL: "http://127.0.0.1:45999" };',
+			'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+		].join("\n"),
 	},
 	plugins: [
 		{
@@ -188,7 +191,24 @@ const bundle = await build({
 		},
 	],
 	// The stories import the app's stylesheet; none of its rules can act here.
-	loader: { ".css": "empty" },
+	/*
+	 * THE READER'S GRAPH NOW REACHES THE COMPOSER (`run-child-composer.tsx` mounts
+	 * the shared `MessageInput`, `docs/SUBAGENT_COMPOSER.md` § 5), and with it the
+	 * composer's assets and fonts and one CJS dependency (react-error-boundary).
+	 * The loaders and the `createRequire` banner are `agents-composer-mount.test.mjs`'s
+	 * recipe for exactly that graph: every asset loads as an inert module, and the
+	 * CJS file inside the ESM bundle gets a `require` that resolves from this file.
+	 */
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
 	alias: {
 		"@assets": resolve(ROOT, "src/renderer/src/assets"),
 		"@features": resolve(ROOT, "src/renderer/src/features"),

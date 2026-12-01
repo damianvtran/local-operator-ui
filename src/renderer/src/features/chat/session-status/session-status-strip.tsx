@@ -337,6 +337,23 @@ export type SessionStatusStripProps = {
 	 * fallback to legacy for a malformed or future-version object.
 	 */
 	costChannels?: boolean;
+	/**
+	 * This frontend MEASURES NO CONTEXT, so the context reading is withheld.
+	 *
+	 * The child composer shapes `child_status` as a `CanonicalFrontendState`
+	 * (`childStatusFrontend`), and that payload carries no `context_tokens` or
+	 * `context_window` by design (§ 3.5): rendered, the ring sat at `no-reading`
+	 * for ever and its click dispatched `/context`, which has no child route — a
+	 * 35 px band for one inert control (design round 1, D2). Told, never
+	 * inferred from null tokens: a parent session's frame is null too before its
+	 * first reading, and THAT ring is a promise the next frame keeps.
+	 *
+	 * In the composer dock, a strip whose band would otherwise be empty (no
+	 * access note, spend or duration) marks itself `data-lo-session-strip-bandless`
+	 * so the shelf can collapse (`index.css`); the model/effort pickers are
+	 * portaled into the control row either way.
+	 */
+	withholdContext?: boolean;
 	className?: string;
 };
 
@@ -1216,6 +1233,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	draftResolution,
 	controlsThirdBox = false,
 	costChannels = false,
+	withholdContext = false,
 	className,
 }) => {
 	useI18nLocale();
@@ -1625,6 +1643,16 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 				className,
 			)}
 			data-lo-session-strip={true}
+			// Nothing in-flow left in the band (D2): the shelf collapses on this.
+			data-lo-session-strip-bandless={
+				isComposerDock &&
+				withholdContext &&
+				!accessNote &&
+				!cost.text &&
+				!duration
+					? true
+					: undefined
+			}
 			// The QA/E2E hook for "this strip is a draft", so a frame or a probe can
 			// ask the question without reading the copy (R22). The held flag gets the
 			// same treatment for the same reason: a frame that has to grep
@@ -2051,103 +2079,105 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					/>
 				</Reading>
 			)}
-			<Reading
-				label={
-					draft
-						? draftContextLabel()
-						: reading.status === "no-reading"
-							? t("ui.chat.session_status.context_aria_no_reading", {
-									hint: contextBreakdownLine(
-										"no-reading",
-										Boolean(sessionDispatch),
-										held || contextHeld,
-									),
-								})
-							: t("ui.chat.session_status.context_aria_reading", {
-									spelling: reading.spelling,
-									estimate: reading.status === "estimate" ? "yes" : "no",
-									hint: contextBreakdownLine(
-										reading.status,
-										Boolean(sessionDispatch),
-										held || contextHeld,
-									),
-								})
-				}
-				tooltip={
-					<TooltipLines
-						/*
-						 * The no-reading tooltip leads with the word "Context", which is
-						 * prose, not a machine value - § 4 forbids monospace there
-						 * (round 1, D2). Every other context state leads with a number.
-						 */
-						mono={reading.status !== "no-reading"}
-						lines={
-							draft
-								? draftContextTooltip()
-								: [
-										...contextTooltipLines(
-											reading,
-											typeof model?.max_context_window === "number"
-												? model.max_context_window
-												: null,
+			{!withholdContext && (
+				<Reading
+					label={
+						draft
+							? draftContextLabel()
+							: reading.status === "no-reading"
+								? t("ui.chat.session_status.context_aria_no_reading", {
+										hint: contextBreakdownLine(
+											"no-reading",
+											Boolean(sessionDispatch),
+											held || contextHeld,
 										),
-										contextBreakdownLine(
+									})
+								: t("ui.chat.session_status.context_aria_reading", {
+										spelling: reading.spelling,
+										estimate: reading.status === "estimate" ? "yes" : "no",
+										hint: contextBreakdownLine(
 											reading.status,
 											Boolean(sessionDispatch),
 											held || contextHeld,
 										),
-									]
-						}
-					/>
-				}
-				onOpen={
-					sessionDispatch
-						? () => sessionDispatch({ name: "context", args: "" })
-						: undefined
-				}
-				held={held || contextHeld}
-				/*
-				 * The ladder's LAST rung (issue #918; the order and the fit points are
-				 * in `docs/evidence/composer-readings-shed/README.md`). The terminal
-				 * band keeps the
-				 * context number the longest - it predicts the operator's next
-				 * action - so it is the last reading to step out of the row: when it
-				 * goes, the row is down to the model alone.
-				 */
-				className={
-					isComposerDock
-						? "composer-dock-context"
-						: SHED_RUNGS.context[
-								rungState(controlsThirdBox, accessNote !== null)
-							]
-				}
-			>
-				<ContextWheel reading={reading} />
-				{/*
-				 * The wheel alone at `no-reading` is a track with no number, which
-				 * reads as "nothing to say" without claiming a figure. Once there is
-				 * a reading the percentage sits beside it, because a ring 14px across
-				 * can be compared but not read.
-				 */}
-				{reading.spelling && (
-					<span className="font-mono text-mono-sm">
-						{reading.spelling}
-						{/*
-						 * The estimate marker is a WORD, not a glyph or a dimmed
-						 * colour. § 8: every claim checkable, no adjective doing a
-						 * verb's job -- and a tilde or a lighter ink is a hint the user
-						 * has to have been taught. This is the one place the row spends
-						 * a word instead of a symbol, and it spends it on the
-						 * distinction between a measurement and a guess.
-						 */}
-						{reading.status === "estimate" && (
-							<span className="ms-1 text-ink-dim">
-								{t("ui.chat.session_status.estimate")}
-							</span>
-						)}
-					</span>
-				)}
-			</Reading>
+									})
+					}
+					tooltip={
+						<TooltipLines
+							/*
+							 * The no-reading tooltip leads with the word "Context", which is
+							 * prose, not a machine value - § 4 forbids monospace there
+							 * (round 1, D2). Every other context state leads with a number.
+							 */
+							mono={reading.status !== "no-reading"}
+							lines={
+								draft
+									? draftContextTooltip()
+									: [
+											...contextTooltipLines(
+												reading,
+												typeof model?.max_context_window === "number"
+													? model.max_context_window
+													: null,
+											),
+											contextBreakdownLine(
+												reading.status,
+												Boolean(sessionDispatch),
+												held || contextHeld,
+											),
+										]
+							}
+						/>
+					}
+					onOpen={
+						sessionDispatch
+							? () => sessionDispatch({ name: "context", args: "" })
+							: undefined
+					}
+					held={held || contextHeld}
+					/*
+					 * The ladder's LAST rung (issue #918; the order and the fit points are
+					 * in `docs/evidence/composer-readings-shed/README.md`). The terminal
+					 * band keeps the
+					 * context number the longest - it predicts the operator's next
+					 * action - so it is the last reading to step out of the row: when it
+					 * goes, the row is down to the model alone.
+					 */
+					className={
+						isComposerDock
+							? "composer-dock-context"
+							: SHED_RUNGS.context[
+									rungState(controlsThirdBox, accessNote !== null)
+								]
+					}
+				>
+					<ContextWheel reading={reading} />
+					{/*
+					 * The wheel alone at `no-reading` is a track with no number, which
+					 * reads as "nothing to say" without claiming a figure. Once there is
+					 * a reading the percentage sits beside it, because a ring 14px across
+					 * can be compared but not read.
+					 */}
+					{reading.spelling && (
+						<span className="font-mono text-mono-sm">
+							{reading.spelling}
+							{/*
+							 * The estimate marker is a WORD, not a glyph or a dimmed
+							 * colour. § 8: every claim checkable, no adjective doing a
+							 * verb's job -- and a tilde or a lighter ink is a hint the user
+							 * has to have been taught. This is the one place the row spends
+							 * a word instead of a symbol, and it spends it on the
+							 * distinction between a measurement and a guess.
+							 */}
+							{reading.status === "estimate" && (
+								<span className="ms-1 text-ink-dim">
+									{t("ui.chat.session_status.estimate")}
+								</span>
+							)}
+						</span>
+					)}
+				</Reading>
+			)}
 			{cost.text && (
 				<Reading
 					label={costTooltip(cost)}

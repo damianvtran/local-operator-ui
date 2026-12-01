@@ -2765,6 +2765,104 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * MESSAGING A CHILD (`docs/SUBAGENT_COMPOSER.md` § 3.6): the reader's composer
+	 * addresses one subagent of THIS session with the parent composer's own body.
+	 *
+	 * `childId` here is the child's JOB id (the `job_id` the control ops take and
+	 * the roster row carries), not its session id: the runtime resolves the job
+	 * through its own record and alias map, which is what makes the id returned
+	 * by a `resumed` outcome keep answering under the old one. It shares the
+	 * `sessionId` shape — twelve hex characters, never a path — so the URL is as
+	 * contained as `subagents.transcript`'s.
+	 *
+	 * The body is `sessions.message`'s verbatim (text, images, uploaded `files`,
+	 * `inputMode`, `delivery`) plus two child-only fields: `resume`, which the
+	 * client sets ONLY when its snapshot shows the child settled or paused (a
+	 * settled target without it answers `409 child_not_live (resumable: true)`, so a
+	 * race between paint and press never spends a relaunch the user did not see
+	 * coming), and `model`, the spec a resume relaunches under. There is no `mode`:
+	 * a live child is always mid-turn, so every send is a steer and `delivery`
+	 * says how it joins the turn.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.message"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			text: z.string().max(DESKTOP_MESSAGE_MAX_CHARS),
+			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			files: z.array(sessionFile).max(DESKTOP_MESSAGE_MAX_FILES).optional(),
+			inputMode: z.enum(["typed", "dictated", "mixed"]).optional(),
+			inputPath: z.string().max(1024).optional(),
+			delivery: z.enum(["steer", "queue", "both"]).optional(),
+			resume: z.boolean().optional(),
+			/*
+			 * `provider/model_id` or `inherit`; only read on a resume. Bounded like a
+			 * command argument rather than a message: it is a selector, not prose.
+			 */
+			model: z.string().min(1).max(256).optional(),
+			inlineUi: z.boolean().optional(),
+		})
+		.strict(),
+	/*
+	 * The child's model and effort, set by the OPERATOR (`child_set_model`): at
+	 * least one of the model pair or `effort`, exactly as the control frame
+	 * validates. The schema admits either alone and the route refuses the empty
+	 * body, so the one rule lives on the backend.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.set_model"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			provider: z.string().min(1).max(128).optional(),
+			modelId: z.string().min(1).max(256).optional(),
+			effort: z.string().min(1).max(64).optional(),
+		})
+		.strict(),
+	/*
+	 * Take back a steer this composer queued on the child (`child_recall`), by
+	 * the `requestId` that message was sent under — the composer's Esc.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.recall"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			commandId: requestId,
+		})
+		.strict(),
+	/*
+	 * Pause a LIVE child (`child_pause`) — the reader composer's Stop. A pause is
+	 * resumable (the next send with `resume: true` relaunches it), which is why
+	 * the control is not `job_cancel`.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.pause"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			reason: z.string().max(512).optional(),
+		})
+		.strict(),
+	/*
+	 * One child's live readings for the composer's strip (`child_status`, § 3.5):
+	 * model, effort and the per-model effort rungs, which are deliberately NOT on
+	 * every `JobState` row. Read on demand — when the reader opens, and after a
+	 * `subagents.set_model` ack.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.status"),
+			sessionId,
+			childId: sessionId,
+		})
+		.strict(),
+	/*
 	 * One page of a write/edit call's FULL historical diff: the redacted,
 	 * immutable artifact the core archived when the call ran, beyond the 200-row
 	 * inline preview its transcript row carries.
@@ -8413,6 +8511,9 @@ const IMPORT_OPS: ReadonlySet<string> = new Set([
 
 const MESSAGE_OPS: ReadonlySet<string> = new Set([
 	"sessions.message",
+	// A child's message carries the SAME body as the parent's (text, inline
+	// images, file refs) to the same 900 kB wall, so it sits on the same tier.
+	"subagents.message",
 	"sessions.command",
 	// `sessions.fork` declares the SAME 200,000-character text field as
 	// `sessions.message` and carries it to the same session, so it belongs in the
@@ -9083,6 +9184,9 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"sessions.variables.list",
 	"skills.list",
 	"subagents.transcript",
+	// The child's live readings for the reader's composer strip: a read of the
+	// runtime's own record, and the pane re-reads it rather than caching.
+	"subagents.status",
 	// The full-diff pages: reads of an immutable archived artifact.
 	"sessions.diff",
 	"subagents.diff",
@@ -11869,6 +11973,65 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "GET",
 			};
 		}
+		case "subagents.message":
+			/*
+			 * The parent's `messages` body, verbatim, on the child route (§ 3.6): the
+			 * same conditional spreads for the same `extra="forbid"` reason, and no
+			 * `mode` — a live child is always mid-turn, so the route always steers
+			 * and only `delivery` says how. `resume` rides only when true, so an
+			 * ordinary send to a live child is byte-identical to the parent's steer
+			 * body plus nothing; a `false` on the wire would read as a statement.
+			 */
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/messages`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					text: request.text,
+					images: request.images ?? [],
+					...(request.files?.length ? { files: request.files } : {}),
+					...(request.inlineUi === true ? { inline_ui: true } : {}),
+					...(request.inputMode ? { input_mode: request.inputMode } : {}),
+					...(request.inputPath ? { input_path: request.inputPath } : {}),
+					...(request.delivery ? { delivery: request.delivery } : {}),
+					...(request.resume === true ? { resume: true } : {}),
+					...(request.model ? { model: request.model } : {}),
+				},
+			};
+		case "subagents.set_model":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/model`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.provider ? { provider: request.provider } : {}),
+					...(request.modelId ? { model_id: request.modelId } : {}),
+					...(request.effort ? { effort: request.effort } : {}),
+				},
+			};
+		case "subagents.recall":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/recall`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					command_id: request.commandId,
+				},
+			};
+		case "subagents.pause":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/pause`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.reason ? { reason: request.reason } : {}),
+				},
+			};
+		case "subagents.status":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/status`,
+				method: "GET",
+			};
 		case "sessions.message":
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/messages`,

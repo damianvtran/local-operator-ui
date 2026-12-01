@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "kind": "independent_i18n_audit",
+  "pr": "https://github.com/damianvtran/local-operator-ui/pull/2204",
+  "branch": "feat/subagent-composer",
+  "worktree": ".worktrees/subagent-composer",
+  "head_audited": "8afc7b980fff41cc3bfd5e56b42cbea73f466b23",
+  "delta_commit": "8afc7b980fff41cc3bfd5e56b42cbea73f466b23",
+  "round": 2,
+  "scope_range": "1f1fda279e8..8afc7b980ff",
+  "date": "2026-12-01",
+  "locale": "ru",
+  "namespace": "ui.chat.run_details",
+  "instance": "64d9427eb090-ru",
+  "agent": "reviewer",
+  "model": "anthropic/claude-fable-5-1",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "reviewer (acting as independent translation auditor; the lopdev roster has no i18n-auditor role)",
+    "session": "64d9427eb090",
+    "instance": "64d9427eb090-ru",
+    "model": "anthropic/claude-fable-5-1",
+    "requested_model": "anthropic/claude-fable-5-1",
+    "fallback": false,
+    "fallback_reason": null,
+    "independence": "Independent of the translator: the 6 new keys were translated by the round-1 remediation coder lane (role coder, anthropic/claude-fable-5-1, a different session) in commit 8afc7b980ff; this reviewer session (64d9427eb090) wrote no translation in that commit and reviewed from the English source + context notes. No catalogue byte was edited by the auditor in this round."
+  },
+  "translator": {
+    "agent": "coder",
+    "model": "anthropic/claude-fable-5-1",
+    "commit": "8afc7b980fff41cc3bfd5e56b42cbea73f466b23",
+    "lane": "round-1 remediation (### Agent review remediation — round 1)"
+  },
+  "scope": "Round-2 delta audit for ru of the 6 ui.chat.run_details.composer.* keys added by 8afc7b980ff (note_live_queue, note_live_both, stop_hint, steer_hint_steer, steer_hint_queue, steer_hint_both): accuracy against en + the new context notes (Stop PAUSES and is resumable; no Esc clause; Enter semantics per busy-send default queue/both/steer), register, glossary conformance with the existing ru catalogues and the round-1 terms (субагент, родитель, Enter, направляет (steers), ставит в очередь (queues), шаг (step), Приостановить / возобновить (ui.*.action.pause = Приостановить)), consistency with the sibling ui.chat.composer.steer_hint_* hints, ICU placeholders (none expected), plurals (none), tooltip fit. The 20 round-1 keys and the pre-existing keys were not re-audited: byte-equal to the bytes audited by 1bef638485c4-ru (now superseded on the row).",
+  "keys_reviewed": 6,
+  "reviewed_keys": [
+    "ui.chat.run_details.composer.note_live_queue",
+    "ui.chat.run_details.composer.note_live_both",
+    "ui.chat.run_details.composer.stop_hint",
+    "ui.chat.run_details.composer.steer_hint_steer",
+    "ui.chat.run_details.composer.steer_hint_queue",
+    "ui.chat.run_details.composer.steer_hint_both"
+  ],
+  "checks": {
+    "icu_placeholders": "none of the 6 keys carries an ICU argument in en or target; verified by script (no { } in any value)",
+    "plurals": "none",
+    "esc_clause": "none of the 6 targets mentions Esc/Échap (context: Esc never stops a subagent from this box); Enter/Intro/Entrée occurrences match en one-for-one; verified by script",
+    "mechanical": "key set = en (203 keys), NFC, no bidi control characters, no ASCII '...', no leading/trailing whitespace, no value byte-identical to en; node scripts/i18n/{rtl-code-tokens,bidi-isolation,catalogue-locale,format}.test.mjs: 41 pass / 0 fail at this head",
+    "fit": "stop_hint and steer_hint_* are Tooltip strings on the composer's Stop/Send controls (use-child-composer.ts:626-630 controlHints -> MessageInput); note_live_queue/note_live_both are the wrapping state note under the box (child-composer-model.ts:338-347). Tooltips wrap, so length is not clipping-critical; longest target 108 chars (fr steer_hint_queue) vs 89 en. Not rendered live this round: the reader composer needs a running runtime with a live subagent under each busy-send default; judged from the render sites.",
+    "rtl": "n/a (LTR locale)"
+  },
+  "status": "passed",
+  "result": "clean-with-findings",
+  "findings": [
+    {
+      "id": "RU-R2-1",
+      "severity": "nit",
+      "key": "ui.chat.run_details.composer.steer_hint_queue",
+      "finding": "steer_hint_queue/steer_hint_both omit the object «его» («Enter ставит в очередь …») while note_live_queue/note_live_both keep it («Enter ставит его в очередь …»). Both are natural Russian and the parent composer's hints also omit it; consistency only, non-gating."
+    }
+  ],
+  "sha256": {
+    "en": "2283e6e7ab75f04268e9661b730e0fa97e32ec911e9f48ee4feb128c34acfae6",
+    "ru": "cb2b980c6fbd265f97000e2695b10fb395f0e5732b793b83a391e978aff58ffc"
+  },
+  "context_sha256": "5caabb4df4bb793e62ddd0c9afd78da5e94a8aa0d926a171f480d4e47fb50d28",
+  "notes": "Counts are OPEN findings against the hashed bytes. Minors/nits are recorded for the PR thread, not churned into a new round. No catalogue edits this round (remediated_by_auditor: none)."
+}

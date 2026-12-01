@@ -61,8 +61,10 @@ import {
 } from "../components/trace/diff-history-model";
 import {
 	type HubReceipt,
+	OPERATOR_ACTOR,
 	type PeerSender,
 	hubFields,
+	operatorEnvelopeBody,
 	peerFields,
 	sameSender,
 	wakeIsCatchup,
@@ -3218,12 +3220,53 @@ function hubReceiptMarker(
 	for (const flag of ["expects_reply", "steer"] as const) {
 		if (typeof normalized[flag] !== "boolean") normalized[flag] = null;
 	}
-	for (const advisory of ["label", "job_id"] as const) {
+	/*
+	 * `actor`/`surface` are the operator composer's additive advisories
+	 * (`docs/SUBAGENT_COMPOSER.md` § 3.2; `hub_receipts.py` validates the same
+	 * four): `actor: "operator"` is what lets the child reader label the row
+	 * "You" instead of as the parent's words (agent review round 1, M1). Same
+	 * rule as label/job_id — a non-string value is dropped, never rendered.
+	 */
+	for (const advisory of ["label", "job_id", "actor", "surface"] as const) {
 		if (advisory in normalized && typeof normalized[advisory] !== "string") {
 			delete normalized[advisory];
 		}
 	}
 	return normalized;
+}
+
+/**
+ * The synthetic marker for a user row the OPERATOR'S RESUME launched.
+ *
+ * A child resumed from a composer is relaunched with the `<operator-message>`
+ * envelope as its prompt (`comms._operator_resume`), and a launch prompt is
+ * a bare user row the launcher never stamps. Without this it paints as the
+ * operator's raw XML. The TUI folds that row as the same "You" receipt
+ * (`subagent_view.py`); this is the desktop's half. Two guards keep it
+ * positive: the payload must carry NO `hub_receipt` key at all (a stamped but
+ * invalid marker is the producer's claim on the row and is never re-guessed
+ * from the body — R3-1), and the envelope's instruction line must match the
+ * core's byte for byte (`operatorEnvelopeBody`).
+ */
+function operatorLaunchMarker(
+	providerPayload: unknown,
+	text: string,
+): Record<string, unknown> | null {
+	if (
+		typeof providerPayload === "object" &&
+		providerPayload !== null &&
+		"hub_receipt" in providerPayload
+	)
+		return null;
+	const body = operatorEnvelopeBody(text);
+	if (body === null) return null;
+	return {
+		direction: "to_child",
+		expects_reply: false,
+		steer: true,
+		body,
+		actor: OPERATOR_ACTOR,
+	};
 }
 
 function relayRow(
@@ -3922,7 +3965,9 @@ function durableRecord(
 		 * turn, never the envelope. Rows without the marker keep their
 		 * existing treatment.
 		 */
-		const hub = hubReceiptMarker(payload.provider_payload);
+		const hub =
+			hubReceiptMarker(payload.provider_payload) ??
+			operatorLaunchMarker(payload.provider_payload, messageText(payload));
 		if (hub) {
 			const receipt = hubFields({ ...hub, text: messageText(payload) });
 			if (receipt.body.trim()) {
@@ -6632,9 +6677,11 @@ export function applyEvent(
 				 * upsert merges in place, keeping the echo's position; the
 				 * timestamp discipline below is the user arm's own.
 				 */
-				const hub = hubReceiptMarker(message.provider_payload);
+				const receiptText = messageText(message);
+				const hub =
+					hubReceiptMarker(message.provider_payload) ??
+					operatorLaunchMarker(message.provider_payload, receiptText);
 				if (hub) {
-					const receiptText = messageText(message);
 					const receipt = hubFields({ ...hub, text: receiptText });
 					if (receipt.body.trim()) {
 						const keepsHold =
