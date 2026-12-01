@@ -12,10 +12,10 @@
  *
  * The DOM is asked:
  *
- *   1. a non-closing FINAL response carries an IN-FLOW `data-lo-response-actions`
- *      row - Copy, Speak and Fork - under its prose, and no glyph is boxed;
- *   2. the closing answer keeps its full `data-lo-answer-actions` row on the foot
- *      line, and only that one wears the answer marker;
+ *   1. a stamped final carries Copy, Speak and Fork beside the time, with no
+ *      toolbar height or boxed glyphs;
+ *   2. the closing answer keeps its `data-lo-answer-actions` marker, whether
+ *      its controls sit beside metadata or behind a gutter trigger;
  *   3. an in-between COMMENTARY row (`callsTools: true`) carries the bare
  *      hover-only `data-lo-gutter-actions` overlay: absolutely positioned, Copy
  *      alone, so it reserves no line;
@@ -312,9 +312,8 @@ const mountTranscript = async (records, { waiting = false } = {}) => {
 };
 
 /*
- * A non-closing FINAL response wears the IN-FLOW `data-lo-response-actions` row
- * (the operator's rule). The in-between status class is asked for separately, by
- * marker, in its own case below - the two classes must not be counted together.
+ * A non-closing final keeps its response action marker in either placement;
+ * the narration-only gutter is asked for separately.
  */
 const responseRows = (dom) => [
 	...dom.window.document.querySelectorAll("[data-lo-response-actions]"),
@@ -325,7 +324,7 @@ const labelsOf = (row) =>
 		button.getAttribute("aria-label"),
 	);
 
-test("an earlier final response carries the full in-flow row; the closing answer keeps its own", async () => {
+test("the stamped handover keeps compact actions; a later closing update has no footer", async () => {
 	const { dom, press, written, unmount } = await mountTranscript([
 		gateUser("u1", "Is the March import finished?"),
 		gateAnswer("a1", "It finished with four invoices outstanding."),
@@ -350,7 +349,22 @@ test("an earlier final response carries the full in-flow row; the closing answer
 		"Response actions",
 		'its own accessible name, not a second "Answer actions" toolbar',
 	);
-	assert.equal(rows[0].classList.contains("absolute"), false, "in the flow");
+	assert.equal(
+		rows[0].classList.contains("absolute"),
+		false,
+		"in the compact clock line",
+	);
+	assert.ok(
+		rows[0].classList.contains("h-0"),
+		"the actions do not set the line height",
+	);
+	const closing = dom.window.document.querySelector('[data-record-id="a2"]');
+	assert.equal(closing.querySelector("[data-lo-response-footer]"), null);
+	assert.ok(
+		closing.querySelector(
+			'[data-lo-answer-actions] button[aria-label="Answer actions"]',
+		),
+	);
 	assert.equal(
 		rows[0].classList.contains("rounded-md"),
 		false,

@@ -26,12 +26,10 @@ export type AnswerActionId = "copy" | "speak" | "fork";
  * reader's own message back is not an affordance the operator asked for, and
  * the speech engine synthesises agent-side text). `response` is any OTHER
  * FINAL RESPONSE in the turn - a settled assistant row that carries no
- * `tool_calls` of its own (`turn-segments.ts::isFinalResponse`) - and it now
- * offers the full answer set, because the operator's rule is that every final
- * response gets the real bar wherever it sits in the turn. `commentary` is the
- * in-between STATUS row (it carries its own `tool_calls`): the hover-only
- * overlay class, Copy alone, so the visible turn still has exactly one full
- * bar per handover and the narration does not sprout Speak/Fork on hover.
+ * `tool_calls` of its own (`turn-segments.ts::isFinalResponse`). It offers the
+ * same controls as the closing answer, inline or on demand based on its own
+ * metadata. `commentary` is the in-between status row: it keeps its existing
+ * hover-only Copy control and does not gain Speak/Fork.
  */
 export type ActionRowRole = "answer" | "user" | "response" | "commentary";
 
@@ -135,11 +133,8 @@ export function answerActionsFor({
 	 */
 	if (role === "commentary") return ["copy"];
 	/*
-	 * SPEAK AND FORK ON EVERY FINAL RESPONSE, closing or not (operator,
-	 * 2026-10-20): "all final responses to the user even in between should have
-	 * the inline action bar from before". The old Copy-only `response` arm was
-	 * #1043's economy - one full row per turn - and the operator's rule replaces
-	 * it: a final response is a handover, so it gets the handover's controls.
+	 * Every final retains the full actions, even when its timestamp is
+	 * suppressed and the controls live behind the bare gutter trigger.
 	 */
 	if (role === "response") return ["copy", "speak", ...fork];
 	/*

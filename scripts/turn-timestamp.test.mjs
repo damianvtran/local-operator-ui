@@ -521,38 +521,7 @@ const answerRecord = (id, over = {}) => ({
 	...over,
 });
 
-/*
- * THE STAMPS ARE PER MESSAGE (operator, 2026-10-20), and this file was rewritten
- * from the opposite rule.
- *
- * The rule now: EVERY user message carries its own absolute time on its action
- * line (`data-stamp="turn"`, "Sent …"), and EVERY final response carries its own
- * (`data-stamp="answer"`, "Answered …"). A final response is settled, paints
- * text and carries no `tool_calls` of its own
- * (`turn-segments.ts::isFinalResponse`), so a turn can state its time several
- * times - once per user message and once per handover - and the operator's
- * sentence is explicit that this is wanted: "The timestamp must appear on ALL
- * final responses and on user messages ... If it is a final response, it has a
- * time."
- *
- * What the superseded rule got right is kept as ABSENCE, because it is still the
- * boundary a count alone cannot see:
- *
- *   - an IN-BETWEEN STATUS ROW (narration carrying its own `tool_calls`) is
- *     in-progress rather than a handover, and paints no stamp - its control is
- *     the hover-only overlay in the gutter;
- *   - a STREAMING answer paints none until it settles;
- *   - a ledger row paints none, closed or open: the collapsed fold and the foot
- *     line carry a run of calls' facts (§E2), and a per-call clock inside an
- *     expansion was a second statement of one instant.
- *
- * `data-stamp="tool"` survives only as a component contract (`TurnTimestamp`'s
- * union) and is asserted absent from every transcript shape here.
- *
- * Counts are per carrier rather than one total, because a total cannot say WHICH
- * carrier a regression added or removed; `allStamps` is what makes "nothing else
- * on the page" checkable.
- */
+// Separate carriers so a count can distinguish user, assistant, and tool clocks.
 const stamps = (container, kind) => [
 	...container.querySelectorAll(`time[data-stamp="${kind}"]`),
 ];
@@ -625,7 +594,7 @@ const mount = (records, over = {}) => {
 	 * these placement claims are made against.
 	 */
 	const queryClient = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
 	const render = (next) => {
 		act(() => {
@@ -660,6 +629,7 @@ const mount = (records, over = {}) => {
 		rerender: render,
 		unmount: () => {
 			act(() => root.unmount());
+			queryClient.clear();
 			container.remove();
 		},
 	};
@@ -829,7 +799,123 @@ test("a tool row with nothing to disclose stays a line, stamp and all", async ()
 	unmount();
 });
 
-test("every user message and every final response paints its own stamp, and nothing else does", async () => {
+test("compact assistant footers keep short handovers, substantial summaries and five-minute anchors", () => {
+	const at = (minutes) => TS + minutes * 60_000;
+	const wake = (id, minutes) => ({
+		kind: "wake",
+		id,
+		ts: at(minutes),
+		text: "(alarm) Check the ledger.",
+	});
+	const final = (id, minutes, text = "Still checking.", over = {}) =>
+		answerRecord(id, { ts: at(minutes), text, stopReason: "stop", ...over });
+	const receipt = (id, minutes, customType) => ({
+		kind: "custom",
+		id,
+		ts: at(minutes),
+		customType,
+		level: "info",
+		text: "Background receipt",
+	});
+	const first = [
+		userRecord("request"),
+		wake("intervening-wake", 0.1),
+		receipt("intervening-job", 0.2, "job_result"),
+		final("lead-in", 0.3, "I will check the journal first.", {
+			callsTools: true,
+		}),
+		final("text-only-progress", 0.4, "Checking the journal."),
+		toolRecord("journal-check", { ts: at(0.45) }),
+		final("handover", 0.5, "Four."),
+		wake("wake-1", 1),
+		final("wake-update", 1.2),
+		receipt("peer-relay", 1.4, "hub_message"),
+		final("peer-update", 1.5),
+		final(
+			"quoted-update",
+			1.6,
+			`<reply-to>${"Older quoted prose. ".repeat(60)}</reply-to>\nStill checking.`,
+		),
+		final(
+			"summary",
+			2,
+			"Verified that every invoice in the ledger was correctly addressed and that each of the four late invoices was paid. ".repeat(
+				4,
+			),
+		),
+	];
+	const rig = mount([
+		...first,
+		final("live", 2.1, "A partial answer", { streaming: true }),
+	]);
+	const answerIds = (container) =>
+		stamps(container, "answer").map((time) =>
+			time.closest("[data-record-id]").getAttribute("data-record-id"),
+		);
+	try {
+		assert.deepEqual(answerIds(rig.container), ["handover", "summary"]);
+		assert.equal(stamps(rig.container, "turn").length, 1);
+		const later = [
+			...first,
+			wake("wake-2", 6.8),
+			final("before-gap", 6.9),
+			final("after-gap", 7),
+		];
+		rig.rerender(later);
+		assert.deepEqual(answerIds(rig.container), [
+			"handover",
+			"summary",
+			"after-gap",
+		]);
+		const cold = mount(later);
+		try {
+			assert.deepEqual(answerIds(cold.container), answerIds(rig.container));
+		} finally {
+			cold.unmount();
+		}
+	} finally {
+		rig.unmount();
+	}
+});
+
+test("a durable answered Ask and a local-day change retain short response clocks", () => {
+	const lastMinute = new Date(2026, 8, 14, 23, 59, 0).getTime();
+	const answered = {
+		kind: "ask_response",
+		id: "ask-receipt",
+		ts: lastMinute + 10_000,
+		askId: "ask-fixture",
+		status: "answered",
+		questions: [{ id: "choice", question: "Continue?" }],
+		answers: { choice: ["Yes"] },
+		secretLost: false,
+	};
+	const calls = (status) => [
+		userRecord("ask-request", { ts: lastMinute }),
+		answerRecord("initial", { ts: lastMinute + 1_000, text: "Four." }),
+		{ ...answered, status },
+		answerRecord("follow-up", { ts: lastMinute + 20_000, text: "Done." }),
+		answerRecord("missing-clock", { ts: -1, text: "Still checking." }),
+		answerRecord("new-day", {
+			ts: lastMinute + 61_000,
+			text: "Nothing changed.",
+		}),
+	];
+	const rig = mount(calls("answered"));
+	const ids = () =>
+		stamps(rig.container, "answer").map((node) =>
+			node.closest("[data-record-id]").getAttribute("data-record-id"),
+		);
+	try {
+		assert.deepEqual(ids(), ["initial", "follow-up", "new-day"]);
+		rig.rerender(calls("dismissed"));
+		assert.deepEqual(ids(), ["initial", "new-day"]);
+	} finally {
+		rig.unmount();
+	}
+});
+
+test("user messages and meaningful finals paint their own stamps, and no other row does", async () => {
 	/*
 	 * THE PER-MESSAGE MODEL, in the four shapes of last row the old test walked.
 	 * A `<time>` now belongs to a MESSAGE: the user's own (its action line) and
@@ -1018,7 +1104,7 @@ test("a collapsed turn keeps the answer's stamp on the final agent message, not 
 	/*
 	 * THE ANSWER'S STAMP STAYS ON THE FINAL AGENT MESSAGE (operator report,
 	 * 2026-11-30): a condensed tool group bar never displays a wall-clock
-	 * timestamp, while the closing final agent answer always displays its own
+	 * timestamp, while the answer to the reader displays its own
 	 * `<TurnTimestamp scope="answer">` beside Copy/Speak/Fork. Only the
 	 * redundant `Worked for … · N actions` foot caption stands down when the
 	 * collapsed bar above already summarizes the turn.
@@ -1104,103 +1190,34 @@ test("a collapsed turn keeps the answer's stamp on the final agent message, not 
 	plain.unmount();
 });
 
-test("a working turn stamps each settled final response, and paints no closing caption", async () => {
-	/*
-	 * THE OPERATOR'S "FINAL RESPONSES EVEN IN BETWEEN" CASE (2026-10-20), and the
-	 * two shapes of "the turn has not handed over its last answer yet" that the
-	 * old gate used to caption with nothing at all.
-	 *
-	 * The rule it replaces said a mid-turn handover states no time because "a
-	 * mid-turn handover has none to state". The operator's rule is the reverse:
-	 * the time is the MESSAGE's, not the turn's, so a settled final response
-	 * states it wherever it lands in the turn. What the working turn must NOT
-	 * paint is the closing caption: no foot line, and no `Worked for` caption on
-	 * a row that did not settle the turn.
-	 *
-	 * The stamp's placement is the meta row the final response already owns -
-	 * after the action row, inside the same right-aligned span - so a pointer
-	 * arriving on the row fades the icons in beside a stamp that was already
-	 * painted.
-	 */
-	for (const [name, records] of [
-		[
-			"a turn ending on a closed ledger row",
-			[
-				userRecord("user:1"),
-				answerRecord("answer:1", { text: "Checking the ledger first." }),
-				toolRecord("tool:1"),
-			],
-		],
-		[
-			"a turn whose last answer is still arriving",
-			[
-				userRecord("user:1"),
-				answerRecord("answer:1", { text: "Checking the ledger first." }),
-				toolRecord("tool:1"),
-				answerRecord("answer:2", { text: "Four were late", streaming: true }),
-			],
-		],
-	]) {
-		const { container, unmount } = mount(records);
-		const captions = stamps(container, "answer");
+test("text-only progress before a tool cannot spend the request's clock", () => {
+	const progress = [
+		userRecord("user:1"),
+		answerRecord("progress", { text: "Checking the ledger first." }),
+		toolRecord("tool:1"),
+	];
+	const awaiting = answerRecord("answer", { text: "Four.", streaming: true });
+	const rig = mount([...progress, awaiting]);
+	try {
+		assert.deepEqual(stamps(rig.container, "answer"), []);
 		assert.equal(
-			captions.length,
-			1,
-			`${name}: the settled final response states its own time once`,
-		);
-		const [caption] = captions;
-		assert.equal(
-			caption.closest("[data-record-id]")?.getAttribute("data-record-id"),
-			"answer:1",
-			`${name}: and it is the settled handover's, not the unfinished row's`,
-		);
-		assert.equal(
-			caption.closest("[data-turn-summary]"),
+			rig.container.querySelector("[data-lo-response-footer]"),
 			null,
-			`${name}: no bar covers it`,
 		);
+		assert.equal(rig.container.textContent.includes("Worked"), false);
+		rig.rerender([...progress, { ...awaiting, streaming: false }]);
+		const [stamp] = stamps(rig.container, "answer");
+		assert.equal(stamps(rig.container, "answer").length, 1);
 		assert.equal(
-			container.textContent.includes("Worked"),
-			false,
-			`${name}: no "Worked for" caption, because the turn has not settled`,
+			footPlacement(stamp).recordBox?.getAttribute("data-record-id"),
+			"answer",
 		);
-		const control = caption
-			.closest("[data-record-id]")
-			.querySelector("[data-lo-response-actions]");
-		assert.ok(control, "the row it stamps is the final response's own");
-		assert.ok(
-			(control.compareDocumentPosition(caption) & 4) === 4, // DOCUMENT_POSITION_FOLLOWING
-			"the stamp follows the action row in document order",
-		);
-		assert.equal(
-			caption.closest("[data-lo-response-actions]"),
-			null,
-			"and it is outside the toolbar, so the reveal cannot fade it",
-		);
-		assert.equal(
-			caption.closest(".opacity-0"),
-			null,
-			"outside the opacity-only reveal altogether",
-		);
-		assert.deepEqual(
-			allStamps(container).map((time) => time.getAttribute("data-stamp")),
-			["turn", "answer"],
-			"two messages on the page, two stamps: the user's and the final response's",
-		);
-		unmount();
+	} finally {
+		rig.unmount();
 	}
 });
 
-test("a reply-only final response still states its time, without a toolbar", async () => {
-	/*
-	 * REVIEW ROUND 1, C3. The row used to be gated on `quotable`, so a settled
-	 * non-closing handover whose whole body is the `<reply-to>` transport markup
-	 * had no visible text to copy and shipped no row at all - no stamp either -
-	 * while a CLOSING answer in the same shape kept its foot stamp. The operator's
-	 * rule has no such exception ("If it is a final response, it has a time"), so
-	 * the row now renders on `isFinalResponse` and only the toolbar stays behind
-	 * the copy gate.
-	 */
+test("a reply-only final response reserves neither a clock line nor an action strip", () => {
 	const { container, unmount } = mount([
 		userRecord("user:1"),
 		answerRecord("answer:1", {
@@ -1209,26 +1226,19 @@ test("a reply-only final response still states its time, without a toolbar", asy
 		toolRecord("tool:1"),
 		answerRecord("answer:2", { text: "Four were late." }),
 	]);
-	const row = container.querySelector('[data-record-id="answer:1"]');
-	assert.ok(row, "the reply-only handover is on screen");
-	assert.equal(
-		row.querySelector("[data-lo-response-actions]"),
-		null,
-		"no words to copy, so no toolbar",
-	);
-	const stamp = row.querySelector('time[data-stamp="answer"]');
-	assert.ok(stamp, "and it still states its own time");
-	assert.equal(
-		stamp.closest("[data-lo-response-actions]"),
-		null,
-		"outside the (absent) toolbar",
-	);
-	assert.equal(
-		stamps(container, "answer").length,
-		2,
-		"the reply-only handover and the closing answer each state one",
-	);
-	unmount();
+	try {
+		const row = container.querySelector('[data-record-id="answer:1"]');
+		assert.ok(row, "the reply preview remains on screen");
+		assert.equal(
+			row.querySelector(
+				"[data-lo-response-actions], [data-lo-response-footer]",
+			),
+			null,
+		);
+		assert.equal(stamps(container, "answer").length, 1);
+	} finally {
+		unmount();
+	}
 });
 
 test("a statement after the answer does not take the answer's caption away", async () => {
@@ -1358,8 +1368,8 @@ test("a statement after the answer does not take the answer's caption away", asy
 
 	/*
 	 * THE CONTROLS THE FIX MUST NOT HAVE WIDENED. A ledger row still ends the
-	 * handover: the settled final response above it states its own time, but the
-	 * turn has no closing caption and the ledger row states nothing.
+	 * handover: the text-only lead-in does not spend a clock, the working
+	 * turn has no closing caption, and the ledger row states nothing.
 	 */
 	const endsOnCall = mount([
 		userRecord("user:1"),
@@ -1370,8 +1380,8 @@ test("a statement after the answer does not take the answer's caption away", asy
 		allStamps(endsOnCall.container).map((time) =>
 			time.getAttribute("data-stamp"),
 		),
-		["turn", "answer"],
-		"the settled final response's own stamp, and the user's - nothing for the ledger row",
+		["turn"],
+		"only the user's clock: neither the lead-in nor the ledger row gets one",
 	);
 	assert.equal(
 		endsOnCall.container.textContent.includes("Worked"),

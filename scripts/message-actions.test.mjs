@@ -118,33 +118,6 @@ const ROW_SOURCE = readFileSync(
 	"src/renderer/src/features/chat/canonical/message-actions-row.tsx",
 	"utf8",
 );
-const TRANSCRIPT_SOURCE = readFileSync(
-	"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
-	"utf8",
-);
-
-/*
- * The regex literals this module uses, hoisted to the top level: the
- * `useTopLevelRegex` rule charges a literal constructed inside a function, and
- * `scripts/` is outside `pnpm lint`'s path list, so this tree's own gate
- * (`pnpm lint:scripts`) is the only thing that would have said so.
- */
-const RE_ROW_MOUNT =
-	/<AnswerActionRow\b[\s\S]{0,200}bodyText=\{remainingContent\}/;
-const RE_CLOSES_TURN_LINE = /\{closesTurn && \(/;
-const RE_ROW_MOUNT_SITES = /<AnswerActionRow\b/g;
-const RE_USER_ROW_MOUNT = /<AnswerActionRow[\s\S]{0,160}kind="user"/;
-const RE_RESPONSE_ROW_MOUNT = /<AnswerActionRow[\s\S]{0,160}kind="response"/;
-const RE_COMMENTARY_ROW_MOUNT =
-	/<AnswerActionRow[\s\S]{0,200}kind="commentary"/;
-/*
- * THE USER ARM IS A FLOW CHILD AGAIN (operator, 2026-10-20): its tag names its
- * role immediately, with no `overlay` switch in front of it. The old shape put
- * `overlay` before `overlayClassName` before `kind`, so the negative is stated
- * as "the tag starts with the role" rather than as a scan for a word.
- */
-const RE_USER_ROW_FLOW = /<AnswerActionRow\s+kind="user"/;
-
 /**
  * One in-memory build of the shipped row and its model.
  *
@@ -763,50 +736,6 @@ test("Speak is offered when there is an agent to speak with, and disabled when s
 
 /* ------------------------------------------------------- the wiring */
 
-test("the row rides the turn-closing line and the user row's column, and nothing else mounts it", () => {
-	assert.ok(
-		RE_ROW_MOUNT.test(TRANSCRIPT_SOURCE),
-		"the transcript hands the row the VISIBLE text, the same value its Quote gate reads",
-	);
-	assert.ok(
-		RE_CLOSES_TURN_LINE.test(TRANSCRIPT_SOURCE),
-		"the line's condition is closesTurn: the actions are a fact about the answer, while the numbers and the stamp are gated separately on !closingLineSuppressed",
-	);
-	assert.ok(
-		TRANSCRIPT_SOURCE.includes(
-			"!closingLineSuppressed && foot && foot.actions > 0",
-		),
-		"the caption keeps its own gate, so a bar'd turn still gets the actions and not the numbers",
-	);
-	assert.equal(
-		(TRANSCRIPT_SOURCE.match(RE_ROW_MOUNT_SITES) ?? []).length,
-		4,
-		"four mount sites: the closing answer's line, the user row's reserved line, a non-closing final response's meta row, and the in-between commentary overlay",
-	);
-	/*
-	 * And each site names itself: the answer arm hands over the visible text the
-	 * Quote gate reads, the user arm wears the role that strips Speak from the
-	 * model (`answerActionsFor`), so neither can be swapped for the other
-	 * without this file going red.
-	 */
-	assert.ok(
-		RE_USER_ROW_MOUNT.test(TRANSCRIPT_SOURCE),
-		"the user arm is mounted with its role",
-	);
-	assert.ok(
-		RE_USER_ROW_FLOW.test(TRANSCRIPT_SOURCE),
-		"and IN THE FLOW: the reserved row under the bubble is what the operator asked to restore",
-	);
-	assert.ok(
-		RE_RESPONSE_ROW_MOUNT.test(TRANSCRIPT_SOURCE),
-		"the non-closing final response arm is mounted with its role, which gives it the full answer set",
-	);
-	assert.ok(
-		RE_COMMENTARY_ROW_MOUNT.test(TRANSCRIPT_SOURCE),
-		"and the in-between status arm has a role of its own - the only class that gets the hover-only overlay",
-	);
-});
-
 test("one clipboard call site: the row uses copyTarget and adds no second implementation", () => {
 	assert.ok(
 		ROW_SOURCE.includes("copyTarget("),
@@ -983,7 +912,9 @@ test("the closing line keeps the caption at inline-start and the actions at inli
 	 */
 	const html = transcriptMarkup(compactedTurn().records);
 	const captionAt = html.indexOf("Worked for");
-	const spacerAt = html.indexOf('class="ms-auto flex shrink-0"');
+	const spacerAt = html.indexOf(
+		'class="ms-auto flex min-w-0 items-center gap-2"',
+	);
 	const actionsAt = html.indexOf("data-lo-answer-actions");
 	const stampAt = html.lastIndexOf("<time");
 	assert.ok(
