@@ -21,7 +21,12 @@
  *
  * No spinner while loading. A local file decodes in a frame or two and a
  * spinner would flash; the recessed ground already says "something belongs
- * here".
+ * here". A DURABLE picture is different: its bytes come over IPC, main, HTTP
+ * and the daemon, and the operator read the bare well that waited for them as
+ * "an empty black square". `ReservedAttachment` is the answer for that wait:
+ * the same box, at the size the picture will take, with a pulsing fill that
+ * steps UP off the well the way every other loading slot in the app steps off
+ * its ground (`AttachmentPlaceholderFill`).
  */
 
 import { Spinner } from "@shared/components/common/spinner";
@@ -128,6 +133,163 @@ export const AttachmentFrame = ({
 	>
 		{children}
 	</div>
+);
+
+/**
+ * The pixel box a `full`-size picture will occupy once it decodes.
+ *
+ * The transcript's ceiling is 240px (`PICTURE_CLASS.full` in
+ * `image-attachment.tsx`), so a picture whose dimensions are known reserves
+ * exactly its drawn size: the ceiling height, or its own when shorter, and the
+ * width its aspect gives. One whose dimensions are NOT known (a tool's
+ * screenshot carries only a digest and a mime type) reserves the ceiling at
+ * 16:10 - the aspect of the displays screenshots come from, and the shape the
+ * row ends up with for every landscape capture: a 1024x631 capture draws
+ * 389x240, a 640x400 draws 384x240. The point of the guess is the HEIGHT: a
+ * placeholder that already stands 240px tall means the picture landing moves
+ * nothing below it, and a wrong width moves only the row's own right edge.
+ * Before this the `full` placeholder was the frame's 64px floor stretched to
+ * the column, so every picture landing pushed the transcript 176px.
+ *
+ * A `ReservedBox` is the PICTURE's box - the `<img>`'s drawn pixels - and the
+ * frame around it is sized by `reservedFrameStyle`, which adds the frame's own
+ * 1px edges. The two are kept apart because the loaded frame is
+ * `border-box` and 1px wider on every side than the picture it holds: a box
+ * applied straight to the frame reserved 240px OUTER and the picture then
+ * landed in a 242px frame, so every landing still moved the transcript below
+ * it by 2px (design review round 1, D1-2; agent review R1-1: 366 -> 368 px).
+ */
+export type ReservedBox = { width: number; height: number };
+
+const FULL_CEILING_PX = 240;
+export const DEFAULT_FULL_RESERVED_BOX: ReservedBox = {
+	width: 384,
+	height: FULL_CEILING_PX,
+};
+
+/**
+ * The frame's edge on BOTH sides of the picture: `AttachmentFrame` draws a 1px
+ * `border` whatever its boundary (the `control` well's is transparent but
+ * still occupies the pixel, so the edge appearing on hover does not move a
+ * neighbour). Spelled once, because the reserved frame and the decoding frame
+ * both have to add exactly what the loaded frame adds.
+ */
+export const ATTACHMENT_FRAME_EDGE_PX = 2;
+
+export function reservedBoxFor(
+	width: number | null | undefined,
+	height: number | null | undefined,
+): ReservedBox {
+	if (!width || !height || width <= 0 || height <= 0)
+		return DEFAULT_FULL_RESERVED_BOX;
+	const drawnHeight = Math.min(FULL_CEILING_PX, height);
+	return {
+		width: Math.round((width * drawnHeight) / height),
+		height: drawnHeight,
+	};
+}
+
+/**
+ * The inline size of a `border-box` frame that will hold `box` as its picture:
+ * the picture plus the frame's edges, so the OUTER height a reserved frame
+ * stands at is the outer height the loaded frame will stand at (a 240px
+ * picture: 242 reserved, 242 loaded) and the rows below never move.
+ */
+export function reservedFrameStyle(box: ReservedBox): {
+	width: number;
+	height: number;
+} {
+	return {
+		width: box.width + ATTACHMENT_FRAME_EDGE_PX,
+		height: box.height + ATTACHMENT_FRAME_EDGE_PX,
+	};
+}
+
+/**
+ * The quiet loading fill. Shared by the reserved box (before the bytes arrive)
+ * and by `ImageAttachment` (while a painted `<img>` decodes), so the two stages
+ * are one placeholder to the eye.
+ *
+ * `elevated`, NOT the shared `Skeleton` and not the frame's own ground, and
+ * the reason is measured (design review round 1, D1-1). The fill sits INSIDE
+ * a well - `mediaSurface` in a tile, `sunken` in the flow - and the shared
+ * `Skeleton` paints `placeholder` (= `sunken`), which is the well's own step:
+ * against `mediaSurface` it is ΔE00 0.00 in `ayuMirage` and under 3.0 on all
+ * 59 palettes, and against `sunken` it is 0.00 everywhere, so the pulse moved
+ * a colour over itself and the thumbnail's placeholder was pixel-identical to
+ * the empty well it replaced. The fix the Skeleton's own doc implies - a step
+ * the reader is meant to SEE, taken 0.7 of the way at the pulse's floor - has
+ * to step away from the well, and inside a well the step goes UP: `elevated`
+ * is ΔE00 >= 6.07 off `sunken` and >= 7.60 off `mediaSurface` at rest across
+ * the fleet (`PERCEPTIBLE`, contract-tables), and at the pulse's 0.7 floor the
+ * composite is still >= 4.15 / 5.39 off the well - above the 2.81 the shared
+ * Skeleton reaches at its own floor. The brand pair: dark 6.08 / 7.12 at the
+ * floor, light 4.83 / 5.94.
+ *
+ * A plain `div` rather than `<Skeleton>` because the Skeleton's
+ * `data-glass-placeholder` marker is what lets covered glass swap any
+ * skeleton to an 8% ink wash, so an opaque bar cannot punch a hole through a
+ * translucent pane. This fill is never on the pane: it is inside an OPAQUE
+ * well (the frame keeps its solid ground on glass; it carries no
+ * `data-glass-well`), so the wash would only make the step vanish there
+ * (measured ΔE00 1.67 between pulse extremes) for no hole it was preventing.
+ * The pulse is the shared `animate-pulse-visible` - the 0.7 floor and the
+ * end-opaque keyframe the reduced-motion cap parks on - exactly as the
+ * image-generation card's progress blip and the console blip use it.
+ *
+ * `data-attachment-placeholder` is for the rigs: the fill has no text and no
+ * picture, so a measurement can only find it by a marker.
+ */
+export const AttachmentPlaceholderFill = () => (
+	<div
+		aria-hidden="true"
+		className="absolute inset-0 animate-pulse-visible bg-elevated"
+		data-attachment-placeholder=""
+	/>
+);
+
+export type ReservedAttachmentProps = {
+	/** `thumbnail` reserves the strip's fixed slot; `full` reserves `box`. */
+	size: "full" | "thumbnail";
+	/** The `full` box. Ignored for a thumbnail, whose slot is fixed. */
+	box?: ReservedBox;
+	className?: string;
+} & Omit<ComponentPropsWithoutRef<"div">, "children" | "className" | "style">;
+
+/**
+ * A reserved box for a picture whose bytes are on their way.
+ *
+ * The thumbnail reserves its EXACT slot, because the tile's box is fixed by
+ * construction (115x76 inside a 1px border: 117x78) and that is what makes the
+ * first paint free - and the three places that spell that number (`PICTURE_CLASS`,
+ * this, the compact receipt) must move together. The `full` size reserves the
+ * box the picture will draw into (`reservedBoxFor`) plus the frame's own
+ * edges (`reservedFrameStyle`: a 240px picture is a 242px frame), clamped to
+ * the column.
+ *
+ * It carries `data-attachment-reserved` for the rigs, the way `data-fold-media`
+ * is carried: the box has no picture and no text, so a test can only tell it
+ * from the receipt by a marker that states which STATE it is.
+ */
+export const ReservedAttachment = ({
+	size,
+	box = DEFAULT_FULL_RESERVED_BOX,
+	className,
+	...rest
+}: ReservedAttachmentProps) => (
+	<AttachmentFrame
+		boundary={size === "thumbnail" ? "control" : "hairline"}
+		className={cn(
+			"relative",
+			size === "thumbnail" ? "h-[78px] w-[117px]" : "max-w-full",
+			className,
+		)}
+		style={size === "full" ? reservedFrameStyle(box) : undefined}
+		data-attachment-reserved=""
+		{...rest}
+	>
+		<AttachmentPlaceholderFill />
+	</AttachmentFrame>
 );
 
 export type BrokenAttachmentProps = {

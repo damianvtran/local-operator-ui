@@ -22,25 +22,150 @@
  *    because only an effect can also run the cleanup that pays the reference
  *    back.
  * 3. **The last `release` revokes - at the end of the task, and not at all if
- *    a `retain` lands first.** Bytes are immutable and cheap to refetch, so
- *    nothing is parked: the deferral is one microtask, and it exists so a fold
- *    can hand a blob from one holder to another INSIDE one commit instead of
- *    re-reading bytes that were on screen a moment ago (see `release`).
+ *    a `retain` lands first.** The deferral is one microtask, and it exists so
+ *    a fold can hand a blob from one holder to another INSIDE one commit
+ *    instead of re-reading bytes that were on screen a moment ago (see
+ *    `release`). This is the default policy, and it is the right one for a
+ *    FILE: `path:mtime` keys are many, large (up to the viewers' read cap) and
+ *    rarely re-shown, so holding them past their last viewer is memory for
+ *    nothing.
+ * 4. **A key published with `retention: "park"` is KEPT past its last
+ *    release, inside a byte budget, and the oldest parked entry goes first.**
+ *    This is the policy for a transcript attachment digest, and the reason it
+ *    exists is measured: the transcript's DOM window is 60 rows and rows
+ *    unmount as the reader scrolls, and switching conversations unmounts every
+ *    row, so under rule 3 alone EVERY re-mount re-fetched the same bytes over
+ *    IPC -> main -> HTTP -> the daemon (the route serves `Cache-Control:
+ *    no-store` by design and delegates dedup to this client). A digest is
+ *    content-addressed and immutable, so a parked URL can never be stale; the
+ *    only cost is memory, and that is what the budget bounds (see
+ *    `PARKED_BYTE_BUDGET`). `peek`/`retain` on a parked entry are a hit with
+ *    no fetch, which is what makes scrolling back and re-opening a
+ *    conversation paint on the first frame.
  *
  * The KEY is the caller's: a content digest for a transcript attachment (which
  * recurs across rows and sessions), `path:mtime` for a file (so an edited file
  * is a different entry rather than a stale picture).
  */
 
+/** Which of rules 3 and 4 an entry follows once its last holder leaves. */
+export type BlobRetention = "revoke" | "park";
+
+type Entry = {
+	url: string;
+	refs: number;
+	/** The deferred-release flag: true while a revoke for this entry is queued
+	 *  and still cancellable (rule 3). Never set on a `park` entry. */
+	revoking: boolean;
+	retention: BlobRetention;
+	/** The Blob's byte size, for the parked budget. 0 when unknown (an entry
+	 *  whose URL this module did not build). */
+	size: number;
+};
+
 /**
- * key -> { url, refs, revoking }. Module-level because surviving an unmount is
- * the point. `revoking` is the deferred-release flag: true while a revoke for
- * this entry is queued and still cancellable (rule 3).
+ * key -> entry. Module-level because surviving an unmount is the point.
  */
-const cache = new Map<
-	string,
-	{ url: string; refs: number; revoking: boolean }
->();
+const cache = new Map<string, Entry>();
+
+/**
+ * The parked entries (rule 4), oldest first: a `Map` keeps insertion order, and
+ * re-inserting on every park is what makes the order least-recently-RELEASED.
+ * An entry is in here exactly while `refs === 0` and `retention === "park"`.
+ */
+const parked = new Map<string, Entry>();
+let parkedBytes = 0;
+
+/**
+ * How many bytes of zero-holder attachments stay alive, in Blob bytes.
+ *
+ * 64 MiB, from the store this feeds: the operator's own attachment store
+ * measured 86,941 files, median 87 KB, p90 225 KB, p99 579 KB, mean 117 KB
+ * (`ls -l` sizes only; no file was opened). At the mean that is ~550
+ * screenshots parked at once - nine DOM windows' worth, or several
+ * screenshot-heavy conversations - against a renderer process that already
+ * holds a 1380x900 transcript; at the p90 it is ~290. An entry LARGER than the
+ * whole budget (the store's single largest file is 15.9 MB, so none today) is
+ * never parked: it follows rule 3, because parking it would evict every
+ * screenshot to keep one video.
+ *
+ * The invariant this guards: `parkedBytes <= PARKED_BYTE_BUDGET` at every
+ * microtask boundary after a park (the sweep is deferred by one, see `park`),
+ * and a parked URL is revoked exactly once, at eviction - never while a holder
+ * has it.
+ */
+export const PARKED_BYTE_BUDGET = 64 * 1024 * 1024;
+let parkedByteBudget = PARKED_BYTE_BUDGET;
+
+/**
+ * Test seam: a smaller budget makes eviction reachable without allocating tens
+ * of megabytes per case. Returns the previous value so a test can restore it.
+ */
+export function setParkedByteBudgetForTests(bytes: number): number {
+	const previous = parkedByteBudget;
+	parkedByteBudget = bytes;
+	return previous;
+}
+
+/** Bytes currently parked. Read by tests; a UI never needs it. */
+export function parkedByteCount(): number {
+	return parkedBytes;
+}
+
+/**
+ * Put a zero-holder `park` entry into the parked set and queue the sweep that
+ * brings the set back under budget. The entry itself is the newest, so it is
+ * evicted last - and only if it is alone and still over budget, which the size
+ * check in `publish` already rules out.
+ *
+ * WHY THE SWEEP IS A MICROTASK, NOT INLINE (agent review round 1, R1-3). The
+ * parks that push the set over budget happen in a React commit's passive
+ * cleanups: switching conversations unmounts every row of the departing one,
+ * and React runs ALL cleanups before any of the incoming rows' effects. An
+ * incoming row that `peek`ed a parked URL in its render would then find the
+ * entry evicted by the departing rows' releases before its own `retain` ran -
+ * one avoidable refetch of bytes that were on screen a frame earlier. The
+ * same window bit the resolver on the other side: a fetch's `publish` and the
+ * `retain` in its `.then` are two microtasks apart, and a sweep between them
+ * could take the entry it had just published. Deferring the sweep by one
+ * microtask is the deferral rule 3 already uses for its revoke, and for the
+ * same reason: a `retain` inside the same task unparks first, so the handover
+ * wins and the eviction falls on an entry nobody is about to take.
+ *
+ * The budget invariant moves by that one microtask and no further:
+ * `parkedBytes <= parkedByteBudget` holds at every microtask boundary, and
+ * the excess in between is at most what one task's releases parked - bytes
+ * that were already live in the renderer as held URLs a moment before.
+ */
+let sweepQueued = false;
+function park(key: string, entry: Entry): void {
+	// Re-insert so the order is by most recent park, not first park.
+	if (parked.delete(key)) parkedBytes -= entry.size;
+	parked.set(key, entry);
+	parkedBytes += entry.size;
+	if (parkedBytes <= parkedByteBudget || sweepQueued) return;
+	sweepQueued = true;
+	queueMicrotask(sweepParked);
+}
+
+/** Evict oldest-parked first until the set fits the budget. */
+function sweepParked(): void {
+	sweepQueued = false;
+	for (const [oldKey, old] of parked) {
+		if (parkedBytes <= parkedByteBudget) break;
+		parked.delete(oldKey);
+		parkedBytes -= old.size;
+		// Eviction is the one revoke a parked URL ever gets. The map check is
+		// rule 3's: only this ENTRY's key is cleared, and only while it holds it.
+		revokeBlobUrl(old.url);
+		if (cache.get(oldKey) === old) cache.delete(oldKey);
+	}
+}
+
+/** Take an entry out of the parked set because a holder arrived. */
+function unpark(key: string, entry: Entry): void {
+	if (parked.delete(key)) parkedBytes -= entry.size;
+}
 
 /**
  * url -> the Blob it was built from, so `Copy image` can resolve a picture's
@@ -110,6 +235,9 @@ export function retain(key: string): string | null {
 	// last holder left within the same task (the fold swap), and handing it to
 	// the new holder is exactly what the deferral is for.
 	entry.revoking = false;
+	// Rule 4's hit: a parked entry has a holder again, so it leaves the budget's
+	// books. No fetch happened, which is the whole point of parking.
+	if (entry.retention === "park") unpark(key, entry);
 	return entry.url;
 }
 
@@ -123,14 +251,33 @@ export function retain(key: string): string | null {
  * from a cache whose whole point is that it cannot blank one. Keeping the
  * incumbent makes `retain` immediately after `publish` the caller's way to
  * join it, which is what `use-file-blob-url` does.
+ *
+ * `retention: "park"` publishes under rule 4. Because the entry starts at zero
+ * holders it is parked AT ONCE, so a parked-policy URL is never stranded: it is
+ * either held, or in the budgeted set, or revoked. (Under rule 3 a zero-holder
+ * publish that nobody retains is the caller's leak to avoid; under rule 4 it is
+ * the normal shape of "the bytes landed after the row scrolled away", and they
+ * wait for the row to come back.) An entry over the whole budget is published
+ * under rule 3 regardless - see `PARKED_BYTE_BUDGET`.
  */
-export function publish(key: string, url: string): void {
+export function publish(
+	key: string,
+	url: string,
+	options: { retention?: BlobRetention } = {},
+): void {
 	const entry = cache.get(key);
 	if (entry) {
 		revokeBlobUrl(url);
 		return;
 	}
-	cache.set(key, { url, refs: 0, revoking: false });
+	const size = bytesByUrl.get(url)?.size ?? 0;
+	const retention: BlobRetention =
+		options.retention === "park" && size <= parkedByteBudget
+			? "park"
+			: "revoke";
+	const fresh: Entry = { url, refs: 0, revoking: false, retention, size };
+	cache.set(key, fresh);
+	if (retention === "park") park(key, fresh);
 }
 
 /**
@@ -158,6 +305,13 @@ export function release(key: string): void {
 	if (!entry) return;
 	entry.refs -= 1;
 	if (entry.refs > 0) return;
+	if (entry.retention === "park") {
+		// Rule 4: the last holder leaving parks rather than revokes. A `retain`
+		// in the same task simply unparks, and the budget sweep `park` queues
+		// (one microtask out, see there) is where an OLDER entry may be revoked.
+		park(key, entry);
+		return;
+	}
 	if (entry.revoking) return;
 	entry.revoking = true;
 	queueMicrotask(() => {

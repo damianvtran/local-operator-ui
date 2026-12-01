@@ -1053,6 +1053,25 @@ const STRUCTURAL_CALL_SITES = [
 	},
 	{
 		/*
+		 * THE PLACEHOLDER FILL STEPS UP OFF THE WELL, and this pin keeps the class
+		 * wearing the role the `attachment placeholder fill in its well` PERCEPTIBLE
+		 * row measures. That row proves `elevated` is >= 5.0 ΔE00 off `sunken` and
+		 * `mediaSurface` on every palette; nothing there can see which class the
+		 * fill renders, so an edit back to `bg-media-surface` (ΔE00 0.00 against
+		 * the tile it sits in: design review round 1 of the image-load change,
+		 * D1-1) or to the shared `Skeleton`'s `bg-placeholder` (= `sunken`, 0.00 in
+		 * the flow's well) would leave every ratio green while the loading state
+		 * went back to a colour pulsing over itself. `animate-pulse-visible` is
+		 * pinned with it because the 0.7 floor is what the composite figures in
+		 * that row's comment were measured at.
+		 */
+		what: "attachment placeholder fill role",
+		file: "src/renderer/src/features/chat/components/message-item/attachment-frame.tsx",
+		must: 'className="absolute inset-0 animate-pulse-visible bg-elevated"',
+		why: "the fill sits inside an opaque `sunken`/`mediaSurface` well, where the Skeleton's own `placeholder` role is the well's colour (ΔE00 0.00 on the thumbnail, measured); `elevated` is the step the PERCEPTIBLE row floors, and only this pin can see the class that wears it",
+	},
+	{
+		/*
 		 * The failed receipt keeps the edge AT REST: a card in a state keeps its edge
 		 * because the state is the information, and with no picture the receipt has no
 		 * other extent (branding section 2). It also keeps the shared `sunken` well

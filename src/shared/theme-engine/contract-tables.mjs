@@ -3180,6 +3180,30 @@ export const PERCEPTIBLE = [
 	},
 	{
 		/*
+		 * THE ATTACHMENT PLACEHOLDER'S FILL INSIDE ITS WELL (design review round 1
+		 * of the image-load change, D1-1). `AttachmentPlaceholderFill`
+		 * (`attachment-frame.tsx`) is the pulsing bar a durable picture's reserved
+		 * box shows while its bytes travel IPC -> main -> HTTP -> daemon, and it
+		 * sits INSIDE the picture's well: `mediaSurface` in the fold strip's tile,
+		 * `sunken` in the flow. It used to paint the shared Skeleton's
+		 * `placeholder` (= `sunken`) there, which against `mediaSurface` is ΔE00
+		 * 0.00 in ayuMirage and under 3.0 on all 59 palettes, and against `sunken`
+		 * is 0.00 by definition: the pulse moved a colour over itself, and the
+		 * thumbnail's "loading" state was pixel-identical to the empty well. The
+		 * fill is `elevated` now - inside a well the visible step goes UP - and
+		 * this row is what keeps it a step: fleet minima at rest are 6.07 off
+		 * `sunken` (iceberg) and 7.60 off `mediaSurface` (rosewood); the floor
+		 * sits at the file's 5.0 "seen at a glance" rung, which the pulse's own
+		 * 0.7 opacity floor still clears once composited (>= 4.15 / 5.39 off the
+		 * well, against the 2.81 the shared Skeleton reaches at its floor).
+		 */
+		name: "attachment placeholder fill in its well",
+		role: "elevated",
+		on: ["sunken", "mediaSurface"],
+		minDeltaE: 5.0,
+	},
+	{
+		/*
 		 * An option ROW inside the docked question card (§F1), under the pointer or
 		 * holding the roving selection. The row draws no edge - the card's accent
 		 * border bounds the set - so its state is a GROUND STEP on the card's
