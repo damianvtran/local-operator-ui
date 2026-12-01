@@ -3350,7 +3350,21 @@ html[data-glass~="sidebar"]
 	display: none;
 }
 
-.composer-dock:not(:has(.composer-dock-shelf > *)) {
+/*
+ * A shelf whose only occupant is a status strip with nothing in-flow to show
+ * (the child composer: context withheld, no spend, no duration — the pickers
+ * are portaled into the control row) collapses exactly as an empty one does,
+ * rather than holding a 32 px band for nothing (design round 1, D2). The strip
+ * sets the marker; see `SessionStatusStripProps["withholdContext"]`.
+ */
+.composer-dock-shelf:has(> [data-lo-session-strip-bandless]:only-child) {
+	display: none;
+}
+
+.composer-dock:not(:has(.composer-dock-shelf > *)),
+.composer-dock:has(
+		.composer-dock-shelf > [data-lo-session-strip-bandless]:only-child
+	) {
 	padding-block-start: var(--composer-dock-inset);
 }
 

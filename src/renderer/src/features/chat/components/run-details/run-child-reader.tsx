@@ -113,7 +113,9 @@ import {
 	applyHistoryPage,
 } from "../../canonical/transcript-reducer";
 import type { AttachmentScope } from "../../canonical/use-attachment-url";
+import type { DeliveryMode } from "../../composer-send-key";
 import { ScrollToBottomButton } from "../scroll-to-bottom-button";
+import { RunChildComposer } from "./run-child-composer";
 import { ChildSubagents } from "./run-child-subagents";
 import type { SubagentRow } from "./run-detail-model";
 import {
@@ -236,6 +238,22 @@ export type RunChildReaderProps = {
 	 * drawn at is the caller's, not this page's to look up.
 	 */
 	paneWidth: number;
+	/**
+	 * Whether `features.subagent_messaging` negotiated
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5): with it the foot of this page is the
+	 * parent's own composer addressed at this child; without it the foot is the
+	 * read-only line plus the sentence saying the runtime predates messaging.
+	 *
+	 * Optional and defaulted to `false` so every existing caller (the story set,
+	 * the static-markup tests) keeps the read-only foot byte for byte; the pane
+	 * passes the negotiated answer.
+	 */
+	messagingEnabled?: boolean;
+	/**
+	 * The `delivery.busy_default` setting the page resolved, for the composer's
+	 * busy sentences and chord resolution. Defaults to `steer`, today's answer.
+	 */
+	busyDefault?: DeliveryMode;
 };
 
 /**
@@ -467,11 +485,21 @@ const BriefBlock = ({ row }: { row: SubagentRow }) => {
  * to read and then named the missing thing as the thing on screen. "Page" is
  * true in all of them — this pane — and it keeps § 5.6's job, which is about
  * what the surface does NOT do rather than about what it holds.
+ *
+ * SINCE THE COMPOSER LANDED this foot is the NO-CAPABILITY state only
+ * (`docs/SUBAGENT_COMPOSER.md` § 5): a backend that does not advertise
+ * `subagent_messaging` keeps the line, with one more sentence naming the
+ * reason, so the absence of a composer is still a stated fact rather than a
+ * surface that forgot to draw one.
  */
 const ReadOnlyFooter = () => (
-	<div className={cn("shrink-0 border-hairline border-t px-3 py-2")}>
+	<div
+		data-child-composer="unsupported"
+		className={cn("shrink-0 border-hairline border-t px-3 py-2")}
+	>
 		<p className={cn("text-meta text-ink-muted")}>
-			{t("ui.chat.run_details.reader.read_only_footer")}
+			{t("ui.chat.run_details.reader.read_only_footer")}{" "}
+			{t("ui.chat.run_details.composer.unsupported")}
 		</p>
 	</div>
 );
@@ -496,6 +524,8 @@ export const RunChildReader = ({
 	measuredAtRealMs,
 	onUnopenable,
 	paneWidth,
+	messagingEnabled = false,
+	busyDefault = "steer",
 }: RunChildReaderProps) => {
 	// One subscription for the reader and its children: every `t()` call in this
 	// subtree (`ReadOnlyFooter`, `QuietLine` bodies, the fold labels) is re-evaluated
@@ -1201,12 +1231,35 @@ export const RunChildReader = ({
 				)}
 			</div>
 			{/*
-			 * The read-only statement, OUTSIDE the scroll region so it holds the foot
-			 * of the reader in every state (§ 5.6). Placed after the body rather than
-			 * before it because it is about the whole surface, and a statement above
-			 * the conversation would read as a header for the child's first turn.
+			 * THE COMPOSER (§ 5.6, rewritten): the parent's own `MessageInput`,
+			 * addressed at this child, OUTSIDE the scroll region as a `shrink-0`
+			 * sibling of the `flex-1` body above — the column note at the top of this
+			 * file is why it cannot live inside it: the body is the one `flex-1` child
+			 * of an `overflow-hidden` column, and anything placed inside it would
+			 * either join the reversed scroller or add the second scrollbar § 8
+			 * forbids. It costs exactly what it draws, as the subagents band does.
+			 *
+			 * Mounted for every child state the page can show, because every state
+			 * has a press that means something (§ 3.1): live → steer, queued →
+			 * buffered, settled/paused → resume. A child with no session id is the
+			 * one row the page cannot address at all and keeps the read-only line.
+			 *
+			 * `onResumed` is the pane's own `openChild`: a resume mints a NEW job id
+			 * and the pane re-keys the reader to it, so the page, the draft key and
+			 * the pulse watch all follow the runtime's canonical id (§ 3.5).
 			 */}
-			<ReadOnlyFooter />
+			{messagingEnabled && row.childSessionId ? (
+				<RunChildComposer
+					sessionId={sessionId}
+					row={row}
+					messagingEnabled={messagingEnabled}
+					busyDefault={busyDefault}
+					preview={usingPreview}
+					onResumed={onOpenChild}
+				/>
+			) : (
+				<ReadOnlyFooter />
+			)}
 		</div>
 	);
 };

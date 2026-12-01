@@ -69,11 +69,23 @@ export { CANCELLED_BEFORE_START, deriveRunDetails } from "./src/renderer/src/fea
 		"@features": "./src/renderer/src/features",
 		"@assets": "./src/renderer/src/assets",
 	},
+	/*
+	 * THE READER'S GRAPH NOW REACHES THE COMPOSER (`run-child-composer.tsx` mounts
+	 * the shared `MessageInput`, `docs/SUBAGENT_COMPOSER.md` § 5), and with it the
+	 * composer's assets and fonts and one CJS dependency (react-error-boundary).
+	 * The loaders and the `createRequire` banner are `agents-composer-mount.test.mjs`'s
+	 * recipe for exactly that graph: every asset loads as an inert module, and the
+	 * CJS file inside the ESM bundle gets a `require` that resolves from this file.
+	 */
 	loader: {
 		".css": "empty",
 		".svg": "text",
 		".png": "dataurl",
 		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
 	},
 	/*
 	 * The renderer's `import.meta.env`, which these bundles did not need until the
@@ -85,6 +97,9 @@ export { CANCELLED_BEFORE_START, deriveRunDetails } from "./src/renderer/src/fea
 	 * bakes for the same reason: nothing here reads a VITE_ variable.
 	 */
 	define: { "import.meta.env": "{}" },
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	external: [
 		"react",
 		"react-dom",

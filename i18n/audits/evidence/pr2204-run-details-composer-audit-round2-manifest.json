@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "namespace": "ui.chat.run_details",
+  "pr": "https://github.com/damianvtran/local-operator-ui/pull/2204",
+  "round": 2,
+  "scope": "Round-2 independent delta audit of the 6 ui.chat.run_details.composer.* hint keys added by the round-1 remediation commit 8afc7b980ff (note_live_queue, note_live_both, stop_hint, steer_hint_steer, steer_hint_queue, steer_hint_both) across seven locales, ONE pass, at PR #2204 head 8afc7b980ff. Scope range 1f1fda279e8..8afc7b980ff. The 20 round-1 keys were not re-audited: byte-equal to the bytes audited in pr2204-run-details-composer-audit-manifest.json (round 1, now superseded on the ledger rows).",
+  "prior_round_manifest": "i18n/audits/evidence/pr2204-run-details-composer-audit-manifest.json",
+  "reviewed_head": "8afc7b980fff41cc3bfd5e56b42cbea73f466b23",
+  "delta_commit": "8afc7b980fff41cc3bfd5e56b42cbea73f466b23",
+  "auditor": "reviewer",
+  "auditor_role_note": "The lopdev team roster has no i18n-auditor role; the reviewer acted as the independent translation auditor. Translator: coder (anthropic/claude-fable-5-1), the round-1 remediation lane, a different session.",
+  "session": "64d9427eb090",
+  "actual_model": "anthropic/claude-fable-5-1",
+  "requested_model": "anthropic/claude-fable-5-1",
+  "fallback": false,
+  "date": "2026-12-01",
+  "catalogue_edits": 0,
+  "catalogue_edits_detail": "None. No BLOCKER/MAJOR found in any locale; the audited target hashes are the bytes 8afc7b980ff shipped. Counted findings are the OPEN minors/nits on those bytes.",
+  "canonical_evidence_root": "i18n/audits/evidence/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "rendered": "None. Text/codepoint/glossary audit plus render-site inspection (use-child-composer.ts:626-630 controlHints -> MessageInput Stop/Send tooltips; child-composer-model.ts:338-347 and :355-366 key selection by busy-send default): the subagent reader composer needs a live runtime with a running subagent under each busy-send default, which was not stood up; no fit claim beyond the inspected widget types (tooltips wrap).",
+  "checks_run": "pnpm check-i18n (catalogues incl. ledger-check, added-strings, coverage) at the audited commit; node --test scripts/i18n/{rtl-code-tokens,bidi-isolation,catalogue-locale,format}.test.mjs 41/41 at 8afc7b980ff; script check on the 6 keys per locale: key set = en (203), NFC, no bidi controls, no ASCII ellipsis, no edge whitespace, no ICU args, no Esc clause, Enter-key-name count = en. Negative control: ledger-check at 8afc7b980ff before re-assembly FAILED with 21 findings (stale source/target hashes on all 7 rows), as the contract requires.",
+  "records": [
+    {
+      "locale": "es",
+      "receipt": "i18n/receipts/64d9427eb090-es.json",
+      "sha256": "3ed488ef6eb7971853a80940037ca4f541580dd75ba0ad7ee473d2667f7f2fa4",
+      "result": "clean",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 0 }
+    },
+    {
+      "locale": "fr",
+      "receipt": "i18n/receipts/64d9427eb090-fr.json",
+      "sha256": "50c04891586e0e3069e1be8672eb4be4685062569c62158b817634e61bdb9900",
+      "result": "clean",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 0 }
+    },
+    {
+      "locale": "zh-CN",
+      "receipt": "i18n/receipts/64d9427eb090-zh-CN.json",
+      "sha256": "cc8ec2abaaf0322fd3d81e5b9dcab9b594279d829d041e47cd7ad5ad5ad480b8",
+      "result": "clean-with-findings",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 1 },
+      "finding_ids": ["ZH-R2-1 (nit): note_live_both/steer_hint_both phrase queue-then-steer as 先排队，再引导 vs the parent composer's 排队后引导; consistency only"]
+    },
+    {
+      "locale": "ru",
+      "receipt": "i18n/receipts/64d9427eb090-ru.json",
+      "sha256": "871aa362898b3984495a883b67af6ef8878ca48bbc7fbb70ae5dd46bbdbf75f0",
+      "result": "clean-with-findings",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 1 },
+      "finding_ids": ["RU-R2-1 (nit): steer_hint_queue/both omit the object его that note_live_queue/both keep; both natural, parent hints also omit it"]
+    },
+    {
+      "locale": "vi",
+      "receipt": "i18n/receipts/64d9427eb090-vi.json",
+      "sha256": "fb8fa294287a5883dd0f4a77d1c2f731394e138b0e0212863f225712cb115fa0",
+      "result": "clean",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 0 }
+    },
+    {
+      "locale": "ur",
+      "receipt": "i18n/receipts/64d9427eb090-ur.json",
+      "sha256": "7fc990bbca5c6a0f9f602c3807624acea46fec328071739dffaa3b635e252bba",
+      "result": "clean",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 0, "nit": 0 },
+      "rtl": "Latin Enter inside parentheses within RTL sentences, same shape as the existing ur ui.chat.composer.steer_hint; no bidi controls; rtl-code-tokens + bidi-isolation tests pass."
+    },
+    {
+      "locale": "hi",
+      "receipt": "i18n/receipts/64d9427eb090-hi.json",
+      "sha256": "6d53cbb8fafc23af610a269c44b20fa951cb7632c4fcf037ffa7afea220e94a0",
+      "result": "clean-with-findings",
+      "open_findings": { "blocker": 0, "major": 0, "minor": 1, "nit": 0 },
+      "finding_ids": ["HI-R2-1 (minor): stop_hint रोकें is the glossary Pause term (action.pause) but doubles as 'stop' in the sibling Esc hint; the parenthetical (फिर से शुरू किया जा सकता है) carries the resumable meaning; विराम दें is a sharper corpus alternative"]
+    }
+  ]
+}

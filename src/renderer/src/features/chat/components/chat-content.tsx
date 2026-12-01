@@ -883,6 +883,13 @@ type ChatContentProps = {
 	 */
 	childrenOpenable?: boolean;
 	/**
+	 * Whether a child can be MESSAGED from its reader: the `subagent_messaging`
+	 * capability (`docs/SUBAGENT_COMPOSER.md` § 5). Read by the page beside
+	 * `childrenOpenable` and threaded the same way; false keeps the reader's
+	 * read-only foot.
+	 */
+	childrenMessageable?: boolean;
+	/**
 	 * The composer's `@` affordance, folded by the page that owns both halves of
 	 * the question (the harness's `references` capability and whether the next send
 	 * is a steer) and forwarded verbatim to the composer. See
@@ -1100,6 +1107,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		jobControls,
 		wakeAida,
 		childrenOpenable = false,
+		childrenMessageable = false,
 		/*
 		 * The composer's `@` affordance, folded by the page that owns both halves of
 		 * the question (the harness's capability and the turn's own state) and
@@ -1754,6 +1762,35 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const [readerChildId, setReaderChildId] = useState<string | null>(null);
 		const listOnScreen = isRunPanelOpen && readerChildId === null;
+		/*
+		 * THE READER'S PRESENCE, PUBLISHED TO THE LAYOUT STORE
+		 * (`docs/SUBAGENT_COMPOSER.md` § 5): the "Split evenly" preset is a term in
+		 * `resolveRightSlotWidth`, which cannot read this component's state, and
+		 * the lane above the row resolves the same width from the store alone. One
+		 * writer (here, where `readerChildId` lives), cleared on unmount so a
+		 * conversation switch cannot leave the slot split over a roster.
+		 */
+		const setRunReaderOpen = useUiPreferencesStore(
+			(state) => state.setRunReaderOpen,
+		);
+		const readerOpen = isRunPanelOpen && readerChildId !== null;
+		useEffect(() => {
+			setRunReaderOpen(readerOpen);
+			return () => setRunReaderOpen(false);
+		}, [readerOpen, setRunReaderOpen]);
+		const rightSlotSplit = useUiPreferencesStore(
+			(state) => state.rightSlotSplit,
+		);
+		const setRightSlotSplit = useUiPreferencesStore(
+			(state) => state.setRightSlotSplit,
+		);
+		const readerSplit = useMemo(
+			() => ({
+				on: rightSlotSplit,
+				onToggle: () => setRightSlotSplit(!rightSlotSplit),
+			}),
+			[rightSlotSplit, setRightSlotSplit],
+		);
 		/*
 		 * Closing the pane drops the reader: the child belongs to one session's lineage,
 		 * and a reader left set would acknowledge its row while nothing is on screen.
@@ -4212,6 +4249,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									sessionId={sessionId ?? null}
 									pulses={pulses ?? EMPTY_PULSES}
 									childrenOpenable={childrenOpenable}
+									/*
+									 * The reader's composer (§ 5): the page's capability answer, the
+									 * SAME busy default the parent composer resolves its chords by, and
+									 * the split preset the header toggles.
+									 */
+									messagingEnabled={childrenMessageable}
+									busyDefault={canonical?.busyDefaultMode ?? "steer"}
+									split={readerSplit}
 									/*
 									 * The session's own transport truth, and the SAME predicate the
 									 * transcript above hands its own slot (`status !== "live"`). The

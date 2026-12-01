@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "kind": "independent_i18n_audit",
+  "pr": "https://github.com/damianvtran/local-operator-ui/pull/2204",
+  "branch": "feat/subagent-composer",
+  "worktree": ".worktrees/subagent-composer",
+  "head_audited": "9e5ea75fe6e20edf776b2fd66cb5ac8373c268f3",
+  "delta_commit": "a0af69a79f13ffb8568c03aaf0afc844e2b352ec",
+  "date": "2026-11-30",
+  "locale": "vi",
+  "namespace": "ui.chat.run_details",
+  "instance": "1bef638485c4-vi",
+  "agent": "reviewer",
+  "model": "anthropic/claude-fable-5-1",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "reviewer (acting as independent translation auditor; the lopdev roster has no i18n-auditor role)",
+    "session": "1bef638485c4",
+    "instance": "1bef638485c4-vi",
+    "model": "anthropic/claude-fable-5-1",
+    "requested_model": "anthropic/claude-fable-5-1",
+    "fallback": false,
+    "fallback_reason": null,
+    "independence": "Independent of the translator: the 20 composer keys were translated by the implementing coder (role coder, anthropic/claude-fable-5-1) in commit a0af69a79f1; this reviewer session (1bef638485c4) wrote no translation in that commit and reviewed from the English source + context notes. Catalogue edits by the auditor are listed under remediated_by_auditor, never counted as audited-clean authorship."
+  },
+  "translator": {
+    "agent": "coder",
+    "model": "anthropic/claude-fable-5-1",
+    "commit": "a0af69a79f13ffb8568c03aaf0afc844e2b352ec"
+  },
+  "scope": "Independent audit of the 20 new ui.chat.run_details.composer.* keys added by a0af69a79f1 (subagent reader composer) for vi: accuracy against en + context notes, idiom and register, glossary conformance with the existing vi catalogues (subagent, parent agent, reasoning effort, runtime, steer, resume, Enter/Esc key names, You), ICU placeholders (none expected), plurals (none), fit of the composer placeholders and the Split evenly toggle, and RTL for ur. Pre-existing keys of the namespace were not re-audited (byte-equal to the audited bytes of the prior row, see superseded).",
+  "keys_reviewed": 20,
+  "reviewed_keys": [
+    "ui.chat.run_details.composer.placeholder_live",
+    "ui.chat.run_details.composer.placeholder_resume",
+    "ui.chat.run_details.composer.placeholder_pending",
+    "ui.chat.run_details.composer.note_live",
+    "ui.chat.run_details.composer.note_live_recall",
+    "ui.chat.run_details.composer.note_pending",
+    "ui.chat.run_details.composer.resume_hint",
+    "ui.chat.run_details.composer.unsupported",
+    "ui.chat.run_details.composer.split_toggle",
+    "ui.chat.run_details.composer.actor_operator",
+    "ui.chat.run_details.composer.actor_parent",
+    "ui.chat.run_details.composer.error_not_live_resumable",
+    "ui.chat.run_details.composer.error_not_live",
+    "ui.chat.run_details.composer.error_unknown_job",
+    "ui.chat.run_details.composer.error_foreign_job",
+    "ui.chat.run_details.composer.error_attachment_missing",
+    "ui.chat.run_details.composer.model_title",
+    "ui.chat.run_details.composer.effort_title",
+    "ui.chat.run_details.composer.model_none",
+    "ui.chat.run_details.composer.effort_none"
+  ],
+  "checks": {
+    "icu_placeholders": "none of the 20 keys carries an ICU argument in en or target; verified by script (no { } in any value)",
+    "plurals": "none",
+    "mechanical": "key set = en (197 keys), NFC, no bidi control characters, no ASCII '...', no leading/trailing whitespace, no value byte-identical to en except where intended; node scripts/i18n/{rtl-code-tokens,bidi-isolation,catalogue-locale,format}.test.mjs: 41 pass / 0 fail at this head",
+    "fit": "split_toggle renders as an icon-sm ghost Button with Tooltip + aria-label (run-panel.tsx:931-943): no visible text, no overflow risk. placeholder_* are MessageInput placeholders (run-child-composer.tsx:75-79) that clip with the input; longest target is 46 chars vs 41 en. Not rendered live: the reader composer needs a running runtime with a live subagent; judged from the render sites.",
+    "rtl": "n/a (LTR locale)"
+  },
+  "status": "passed",
+  "result": "clean-with-findings",
+  "findings": [
+    {
+      "id": "VI-1",
+      "severity": "minor",
+      "key": "ui.chat.run_details.composer.resume_hint",
+      "finding": "\"has settled\" is rendered as “đã kết thúc” (finished). The composer's resume mode also covers a PAUSED child (child-composer-model.ts:39-40 and :72 route paused -> resume), so a paused subagent is told it has finished. The action sentence (sending resumes it) is correct, so this is wording, not meaning-breaking. Suggest a neutral 'is no longer running / has stopped' form. Non-gating; recorded, not churned."
+    },
+    {
+      "id": "VI-2",
+      "severity": "minor",
+      "key": "ui.chat.run_details.composer.unsupported",
+      "also": [
+        "ui.chat.run_details.composer.error_unknown_job"
+      ],
+      "finding": "Glossary: 'runtime' is rendered “Môi trường chạy” in both new keys; the vi corpus keeps the loan “runtime” (23 uses, e.g. ui.canvas.projects.unreachable_title “Không kết nối được runtime”) against 3 of “môi trường chạy” (two of them these keys). Suggest “Runtime của phiên này…” / “Runtime không còn nhận ra…”. Non-gating."
+    },
+    {
+      "id": "VI-3",
+      "severity": "nit",
+      "key": "ui.chat.run_details.composer.placeholder_resume",
+      "finding": "“gửi sẽ tiếp tục nó” is clipped; “gửi để tiếp tục nó” or “gửi sẽ khởi động lại nó” reads more naturally in a placeholder."
+    }
+  ],
+  "sha256": {
+    "en": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+    "vi": "0ce257f8644a59f0ac62592cb26d76ce4a6791ba2c403438f87483d2d8236f6e"
+  },
+  "context_sha256": "3f72dc1fb12e3535a1ba414133821557ab2c9658516b0ea219b797d21cda0d88",
+  "notes": "Counts are OPEN findings against the hashed bytes. Minors/nits are recorded for the PR thread, not churned into a new round."
+}

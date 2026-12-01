@@ -172,6 +172,7 @@ import {
 } from "../components/trace/bridge-row-model";
 import { ACTIVITY_ROW_MIN_HEIGHT } from "../components/trace/intent-shimmer";
 import {
+	OPERATOR_ACTOR,
 	hubIdentity,
 	isInternalReceipt,
 	peerHasDetail,
@@ -3430,21 +3431,88 @@ const HubRow = memo(function HubRow({
 		return (
 			<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
 		);
+	/*
+	 * WHO SENT IT, in the reader's words (`docs/SUBAGENT_COMPOSER.md` § 3.2;
+	 * agent review round 1, M1): a row the human sent from a composer is "You",
+	 * a `to_child` row with no actor is the parent agent's. The identity helper
+	 * is pure, so the catalogue words are handed in from here.
+	 */
+	const identity = hubIdentity(receipt, {
+		operator: t("ui.chat.run_details.composer.actor_operator"),
+		parent: t("ui.chat.run_details.composer.actor_parent"),
+	});
+	if (receipt.actor === OPERATOR_ACTOR) {
+		/*
+		 * THE OPERATOR'S OWN WORDS ARE A USER TURN, NOT A LEDGER RECEIPT. The
+		 * row arrives in the hub shape because the core stamps it with the same
+		 * marker, but the reader is looking at what THEY typed into the child's
+		 * composer a moment ago: it takes the user bubble's own fill, side and
+		 * width (`UserRow`), the body in reading weight and the "You" label as a
+		 * caption, with none of the agent receipt's disclosure or `hub` glyph.
+		 * The quote toolkit, edit and the clamp stay with `UserRow`: a message to
+		 * a child cannot be re-sent from the parent's composer.
+		 */
+		return (
+			<MessageContainer isUser isSmallView={isSmallView}>
+				<div
+					className={cn("flex w-full flex-col items-end gap-1")}
+					data-lo-operator-row=""
+				>
+					<div className="flex w-full justify-end">
+						<div
+							data-glass-block=""
+							className={cn(
+								"relative rounded-frame bg-message-surface text-ink break-words",
+								isSmallView
+									? "max-w-[92%] px-3 py-2.5"
+									: "max-w-[85%] px-3 py-2.5",
+							)}
+						>
+							<p className={cn("whitespace-pre-wrap text-body")}>
+								{receipt.body}
+							</p>
+						</div>
+					</div>
+					<p className={cn("text-meta text-ink-muted")}>
+						{identity}
+						{/*
+						 * The surface the message was sent from (`tui`, `mobile`, `remote`)
+						 * as the marker spelled it, and only when it is NOT this app: a
+						 * row the reader sent from this very composer needs no origin.
+						 */}
+						{receipt.surface && receipt.surface !== "desktop"
+							? ` · ${receipt.surface}`
+							: ""}
+					</p>
+					{(record.images ?? []).filter(isPictureRef).map((image) => (
+						<CanonicalImage
+							key={image.id}
+							image={image}
+							scope={scope}
+							label={image.name ?? t("ui.chat.canonical.image_label")}
+						/>
+					))}
+				</div>
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
 				toolName="hub"
 				verbless
 				summary={t("ui.chat.canonical.transcript.hub_from", {
-					name: hubIdentity(receipt),
+					name: identity,
 				})}
 				outcome="receipt"
 				durationS={null}
 				details={
 					<div className={cn("flex flex-col gap-2 px-3")}>
 						<p className={cn("text-body-sm text-ink-muted")}>
-							{hubIdentity(receipt)}
+							{identity}
 							{receipt.direction ? ` · ${receipt.direction}` : ""}
+							{/* The surface the operator sent from (`desktop`, `tui`, …): a wire token, shown as the marker spelled it. */}
+							{receipt.surface ? ` · ${receipt.surface}` : ""}
 							{receipt.jobId && receipt.label
 								? ` ${t("ui.chat.canonical.transcript.job_suffix", { id: receipt.jobId })}`
 								: ""}

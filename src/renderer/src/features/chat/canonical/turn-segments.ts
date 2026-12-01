@@ -68,6 +68,7 @@
  * `t()` instance `@shared/i18n` re-exports.
  */
 import { t } from "../../../../../i18n/messages";
+import { OPERATOR_ACTOR } from "../components/trace/receipt-row-model";
 import type { TranscriptDisplayMode } from "../transcript-display-mode";
 import {
 	type TranscriptRecord,
@@ -179,6 +180,22 @@ export function triggerOf(record: TranscriptRecord): TriggerKind | null {
 			// Bridge is peer traffic, not a new operator turn. Reuse the peer
 			// trigger so every segment label and quiet-cycle rule agrees.
 			if (record.customType === "team_bridge_message") return "peer";
+			/*
+			 * THE OPERATOR'S OWN MESSAGE TO A CHILD IS A USER TURN (agent review
+			 * round 1, M1). It rides the `hub_message` row shape because the core
+			 * stamps it with the same marker, but it is the human's instruction,
+			 * not the parent agent's relay: as a `hub_message` trigger it counted
+			 * as a quiet-group receipt and folded under `Ran 1 command` in the
+			 * child reader, hiding the words the reader had just typed. As a
+			 * `user` trigger it splits the group, stays visible when the turn
+			 * collapses, and opens a response cycle - exactly as the parent's own
+			 * user row does. Positive provenance only (`actor` off the marker).
+			 */
+			if (
+				record.customType === "hub_message" &&
+				record.receipt?.actor === OPERATOR_ACTOR
+			)
+				return "user";
 			return CONTINUATION_CUSTOMS.has(record.customType)
 				? (record.customType as TriggerKind)
 				: null;

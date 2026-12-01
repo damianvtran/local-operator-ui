@@ -957,6 +957,25 @@ export type MessageInputProps = {
 	 */
 	canonicalStop?: { active: boolean; stopping?: boolean; onStop: () => void };
 	/**
+	 * A host's own words for the slot-B controls, when the chat's do not hold.
+	 *
+	 * The chat's Stop says "Stop this session's current work (Esc)" and carries
+	 * `aria-keyshortcuts="Escape"`; its typed-while-busy Send hint ends "Esc
+	 * stops the turn". Both are true of the chat and false of the child
+	 * composer (`run-child-composer.tsx`), where Stop PAUSES a subagent
+	 * (resumable) and Esc never stops anything (design round 1, D1 — the
+	 * tooltips promised a key that did not do that). Absent on every chat
+	 * mount, which is what keeps chat unchanged.
+	 *
+	 * `stopKeyshortcuts`: the Stop button's `aria-keyshortcuts`; `null` removes
+	 * the attribute for a host whose Stop has no key.
+	 */
+	controlHints?: {
+		stop?: string;
+		steer?: string;
+		stopKeyshortcuts?: string | null;
+	};
+	/**
 	 * The last interrupt's own answer, or null for the common silent case.
 	 *
 	 * Deliberately NOT the `sendError` alert, which is the failure register: this
@@ -1334,6 +1353,19 @@ export type MessageInputProps = {
 		 * and the strip calls no query hooks of its own.
 		 */
 		costChannels?: boolean;
+		/**
+		 * A chosen effort the owner has not confirmed, for a host with no
+		 * settings-intents band (the child composer's stash for its next resume,
+		 * M3). When `settingsIntents` is present its own slot wins, as before.
+		 */
+		pendingEffort?: string | null;
+		/**
+		 * This frontend measures no context (a child's `child_status` carries no
+		 * tokens or window), so the strip withholds the context ring rather than
+		 * painting a permanently empty one; see
+		 * `SessionStatusStripProps["withholdContext"]`.
+		 */
+		withholdContext?: boolean;
 	};
 	/**
 	 * Run the command the composer's planner pulled out of the draft, and report
@@ -1795,8 +1827,21 @@ const firstLiveAnswerOption = (): HTMLElement | null =>
  * field rule uses, which is why the name lives in a leaf module rather than
  * here (see `composer-field.ts`).
  */
-const composerBox = (): HTMLTextAreaElement | null =>
-	document.querySelector<HTMLTextAreaElement>(COMPOSER_TEXTAREA_SELECTOR);
+const composerBox = (): HTMLTextAreaElement | null => {
+	/*
+	 * THE CHAT'S BOX, NOT THE FIRST BOX. The child reader mounts this same
+	 * component (`run-child-composer.tsx`, under `[data-child-composer]`), so
+	 * two textareas can match the selector at once and the first in DOM order
+	 * is whichever pane renders first — the callers here (`chat-page.tsx`'s
+	 * ask-gate focus hand-off) mean the CHAT's (agent review round 1, m3).
+	 */
+	for (const box of document.querySelectorAll<HTMLTextAreaElement>(
+		COMPOSER_TEXTAREA_SELECTOR,
+	)) {
+		if (box.closest("[data-child-composer]") === null) return box;
+	}
+	return null;
+};
 
 /**
  * A staged quote's own remove control, as the removal's focus hand-off finds it.
@@ -1953,6 +1998,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			hasNewActivity = false,
 			scrollToBottom = () => {},
 			canonicalStop,
+			controlHints,
 			interruptNotice,
 			sendError,
 			stopConfirmation,
@@ -10068,8 +10114,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											sessionStatus.settingsIntents
 												? intentOverride(sessionStatus.settingsIntents.slots)
 														.effort
-												: null
+												: (sessionStatus.pendingEffort ?? null)
 										}
+										withholdContext={sessionStatus.withholdContext}
 										pendingModelQueued={
 											sessionStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"
@@ -11143,7 +11190,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 */
 											<Tooltip
 												key="stop"
-												content={t("ui.chat.composer.stop_work_hint")}
+												content={
+													controlHints?.stop ??
+													t("ui.chat.composer.stop_work_hint")
+												}
 											>
 												<span>
 													<Button
@@ -11160,7 +11210,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 															canonicalStop.onStop();
 														}}
 														aria-label={t("ui.chat.composer.stop")}
-														aria-keyshortcuts="Escape"
+														aria-keyshortcuts={
+															controlHints?.stopKeyshortcuts === undefined
+																? "Escape"
+																: (controlHints.stopKeyshortcuts ?? undefined)
+														}
 														/*
 														 * THE PRESSED HOLD (design round 2, D6). While the press
 														 * window is live the square wears the `danger` variant's own
@@ -11237,8 +11291,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														? t("ui.chat.composer.ask_aside")
 														: slotB.role === "steer"
 															? /* Stop is the same slot as Send, so while text is typed the
-															     pointer has no Stop: the tooltip is where Esc is said. */
-																t(steerHintKey(busyDefaultMode))
+															     pointer has no Stop: the tooltip is where Esc is said —
+															     in the host's words when it has its own (D1). */
+																(controlHints?.steer ??
+																t(steerHintKey(busyDefaultMode)))
 															: t("ui.chat.composer.send_message")
 												}
 											>
