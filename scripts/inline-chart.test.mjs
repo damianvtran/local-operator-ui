@@ -364,6 +364,25 @@ test("dual grids coarsen when decimal rounding makes same-count ticks miss the g
 	assert.deepEqual(axisRows(right, height), axisRows(left, height));
 });
 
+test("dual grids keep tight decimal bounds when aligned rows straddle a snap boundary", () => {
+	const height = chart.plotHeight(532);
+	assert.equal(height, 181);
+	const [left, right] = chart.dualAxisTicks(
+		[1.28, 1.82],
+		[0.062, 0.092],
+		height,
+	);
+	assert.deepEqual(left.ticks, [1.2, 1.4, 1.6, 1.8, 2]);
+	assert.deepEqual(right.ticks, [0.06, 0.07, 0.08, 0.09, 0.1]);
+	const top = chart.PLOT_MARGIN.top;
+	const leftY = chart.project(left, top, top + height);
+	const rightY = chart.project(right, top, top + height);
+	for (const [index, tick] of right.ticks.entries()) {
+		const delta = Math.abs(rightY(tick) - leftY(left.ticks[index]));
+		assert.ok(delta <= 2 * Number.EPSILON * height, `${tick}: ${delta}px`);
+	}
+});
+
 test("ticks go compact from 10 000; values never do", () => {
 	assert.equal(
 		chart.compactTicks(chart.niceTicks([0, 12_500], 240, "always")),

@@ -207,9 +207,12 @@ export function dualAxisTicks(
 	const leftExtent = extent(leftValues, "near");
 	const rightExtent = extent(rightValues, "near");
 	const top = PLOT_MARGIN.top;
+	// Compare before snapping the shared rule: roundoff can put otherwise
+	// aligned projections on opposite sides of a half-pixel boundary.
+	const tolerance = 4 * Number.EPSILON * height;
 	const grid = (domain: Ticks) => {
 		const at = project(domain, top, top + height);
-		return domain.ticks.map((tick) => snap(at(tick)));
+		return domain.ticks.map(at);
 	};
 	for (const left of roundedTickCandidates(
 		...leftExtent,
@@ -224,7 +227,11 @@ export function dualAxisTicks(
 			// Equal counts alone do not align: rounding at the limits of Number
 			// can space adjacent decimal multiples unevenly. Try the next nice
 			// step rather than printing a value on a different pixel row.
-			if (grid(right).every((row, index) => row === rows[index]))
+			if (
+				grid(right).every(
+					(row, index) => Math.abs(row - rows[index]) <= tolerance,
+				)
+			)
 				return [left, right];
 		}
 	}

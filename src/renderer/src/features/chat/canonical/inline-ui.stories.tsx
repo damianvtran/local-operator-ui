@@ -234,6 +234,16 @@ const preciseDual = {
 		},
 	],
 };
+const decimalDual = {
+	...dual,
+	title: "Sample revenue and response time",
+	labels: ["Mon", "Tue"],
+	rightUnit: "s",
+	series: [
+		{ label: "Revenue", axis: "left", values: [1.28, 1.82] },
+		{ label: "Response time", axis: "right", values: [0.062, 0.092] },
+	],
+};
 // The operator's report (2026-11-26): daily spend 84.04-153.66 USD with
 // annotated labels. Spec acceptance: ticks 80-160, "USD" once, axis "Nov 24".
 const spend = {
@@ -329,6 +339,7 @@ const scenarios = {
 	axisOrientations: [horizontalRate, horizontalLoss, dual],
 	tightRatio: [tightRatio],
 	fractionalBars: [fractionalBars(1), fractionalBars(-1)],
+	decimalDual: [decimalDual],
 	preciseDual: [
 		preciseDual,
 		{
@@ -540,6 +551,10 @@ export const AxisEdgesFractional: Story = {
 };
 export const AxisEdgesDual: Story = {
 	args: { scenario: "preciseDual", width: 792 },
+};
+// 532px of content gives a 181px plot; its center tests a snap boundary.
+export const AxisEdgesDualDecimal: Story = {
+	args: { scenario: "decimalDual", width: 564 },
 };
 export const ZeroBaselines: Story = { args: { scenario: "zeroBaselines" } };
 export const Partial: Story = { args: { scenario: "partial" } };
