@@ -8126,6 +8126,17 @@ const OPERATOR_INSTRUCTION =
 	"The operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.";
 const operatorEnvelope = (body) =>
 	`<operator-message>\n${OPERATOR_INSTRUCTION}\n\n${body}\n</operator-message>`;
+/*
+ * The row the core ACTUALLY writes for a composer resume: `run_subagent`
+ * prepends `_resume_context` (`harness/subagent.py`) to the prompt, so the
+ * durable launch row is `prefix + envelope`, never the bare envelope (agent
+ * review round 2, M1b). Wording copied from the live row the reviewer pulled
+ * from `GET …/children/<id>/transcript`.
+ */
+const RESUME_PREFIX =
+	"[resume context — the previous attempt ended: the child stopped. Last completed step: bash.]\nContinue from there; do not repeat completed steps.";
+const resumedLaunchText = (body) =>
+	`${RESUME_PREFIX}\n${operatorEnvelope(body)}`;
 const operatorRow = (id, body, marker = {}) => ({
 	role: "user",
 	content: [{ type: "text", text: operatorEnvelope(body) }],
@@ -8250,6 +8261,92 @@ test("the operator-resumed launch row (no marker) folds as the operator's receip
 		applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage("q2", stamped)).records[0]
 			.kind,
 		"user",
+	);
+});
+
+test("the REAL resumed launch row (resume-context prefix + envelope) folds as the operator's receipt; mentions of the tag do not (M1b)", () => {
+	// Durable arm: the row `GET …/transcript` returns after a composer resume.
+	const durable = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		operatorPage("r1", user("r1", resumedLaunchText("resume please"))),
+	).records[0];
+	assert.equal(durable.kind, "custom", "the prefixed launch row is a receipt");
+	assert.equal(durable.customType, "hub_message");
+	assert.equal(durable.receipt.actor, "operator");
+	assert.equal(durable.receipt.direction, "to_child");
+	assert.equal(durable.receipt.steer, true);
+	assert.equal(durable.receipt.body, "resume please");
+	for (const leak of [
+		"operator-message",
+		"resume context",
+		OPERATOR_INSTRUCTION,
+	])
+		assert.equal(
+			durable.receipt.body.includes(leak),
+			false,
+			`the body carries no "${leak.slice(0, 24)}"`,
+		);
+	// Live arm: the same row arriving as `message_start`.
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "message_start",
+			message: user("r2", resumedLaunchText("carry on")),
+		},
+		22,
+	).records[0];
+	assert.equal(live.kind, "custom");
+	assert.equal(live.receipt.actor, "operator");
+	assert.equal(live.receipt.body, "carry on");
+	// Marker-stamped row with NO `body` and the prefixed text: `hubFields` reads
+	// it through the same end-anchored rule.
+	const fields = hubFields({
+		text: resumedLaunchText("from the envelope"),
+		direction: "to_child",
+		actor: "operator",
+	});
+	assert.equal(fields.body, "from the envelope");
+	// Negative controls (the core's `extract_operator_message` cases): each of
+	// these stays an ordinary user row.
+	const stillUser = (id, text) =>
+		assert.equal(
+			applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage(id, user(id, text)))
+				.records[0].kind,
+			"user",
+			`${id}: ${text.slice(0, 40)}`,
+		);
+	// 1. The prefix and an open envelope with no close tag.
+	stillUser(
+		"n1",
+		`${RESUME_PREFIX}\n<operator-message>\n${OPERATOR_INSTRUCTION}\n\ndangling`,
+	);
+	// 2. A child's own text that merely mentions the tag, even quoting the
+	// instruction, with the close tag somewhere other than the end.
+	stillUser(
+		"n2",
+		`The brief said the row is an <operator-message> with "${OPERATOR_INSTRUCTION}" inside, closed by </operator-message> and then more words.`,
+	);
+	// 3. The bare tag as a header (no instruction line) ending in the close tag.
+	stillUser(
+		"n3",
+		"Earlier I saw <operator-message>\nsomething\n\nquoted\n</operator-message>",
+	);
+	// 4. The prefix alone with a lookalike instruction.
+	stillUser(
+		"n4",
+		`${RESUME_PREFIX}\n<operator-message>\nnot the instruction\n\nquoted\n</operator-message>`,
+	);
+	// 5. A header with an EMPTY body is not an operator row (nothing to show).
+	stillUser("n5", `${RESUME_PREFIX}\n${operatorEnvelope("")}`);
+	// First header wins: a body that itself contains a second header keeps
+	// everything after the first one, as the core does.
+	assert.equal(
+		hubFields({
+			text: resumedLaunchText(`outer\n${operatorEnvelope("inner")}`),
+			direction: "to_child",
+			actor: "operator",
+		}).body,
+		`outer\n${operatorEnvelope("inner")}`,
 	);
 });
 

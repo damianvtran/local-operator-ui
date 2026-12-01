@@ -202,31 +202,39 @@ export function useChildComposer({
 	const [status, setStatus] = useState<DesktopChildStatus | null>(null);
 	const [statusLoading, setStatusLoading] = useState(false);
 	const statusReadRef = useRef<StatusRead | null>(null);
-	const readStatus = useCallback(async () => {
-		if (!sessionId || !messagingEnabled || preview) return;
-		const read: StatusRead = { sessionId, jobId };
-		statusReadRef.current = read;
-		setStatusLoading(true);
-		try {
-			const answer = await desktopResult<DesktopChildStatus>({
-				op: "subagents.status",
-				sessionId,
-				childId: jobId,
-			});
-			if (statusReadRef.current !== read) return;
-			setStatus(answer ?? null);
-		} catch {
-			/*
-			 * A failed status read is NOT a failed composer: the strip falls back
-			 * to the roster row's own `model_label`, and the next pick re-reads.
-			 * Reported nowhere because there is nothing for the user to do about
-			 * it that the next send would not also reveal.
-			 */
-			if (statusReadRef.current === read) setStatus(null);
-		} finally {
-			if (statusReadRef.current === read) setStatusLoading(false);
-		}
-	}, [jobId, messagingEnabled, preview, sessionId]);
+	/*
+	 * `targetId` exists for ONE caller: the post-resume effort apply, which runs
+	 * in the closure of the send that was keyed to the OLD job and must read the
+	 * NEW one. Every other call reads the composer's own `jobId`.
+	 */
+	const readStatus = useCallback(
+		async (targetId: string = jobId) => {
+			if (!sessionId || !messagingEnabled || preview) return;
+			const read: StatusRead = { sessionId, jobId: targetId };
+			statusReadRef.current = read;
+			setStatusLoading(true);
+			try {
+				const answer = await desktopResult<DesktopChildStatus>({
+					op: "subagents.status",
+					sessionId,
+					childId: targetId,
+				});
+				if (statusReadRef.current !== read) return;
+				setStatus(answer ?? null);
+			} catch {
+				/*
+				 * A failed status read is NOT a failed composer: the strip falls back
+				 * to the roster row's own `model_label`, and the next pick re-reads.
+				 * Reported nowhere because there is nothing for the user to do about
+				 * it that the next send would not also reveal.
+				 */
+				if (statusReadRef.current === read) setStatus(null);
+			} finally {
+				if (statusReadRef.current === read) setStatusLoading(false);
+			}
+		},
+		[jobId, messagingEnabled, preview, sessionId],
+	);
 	useEffect(() => {
 		void readStatus();
 	}, [readStatus]);
@@ -348,10 +356,16 @@ export function useChildComposer({
 					onResumed(newId);
 					if (effortToApply) {
 						/*
-						 * The effort half of the stash, on the job that now exists. A
-						 * refusal here is the strip's to show on its next status read (the
-						 * resumed child is running on its launch effort, which is true and
-						 * visible); the send itself has already landed.
+						 * The effort half of the stash, on the job that now exists. The
+						 * send itself has already landed, so this never fails the press;
+						 * but it is not fire-and-forget either (agent review round 2, m5):
+						 * the re-key's own status read races this call at ~20 ms each, so
+						 * a success re-reads the NEW job's status once the effort is on it
+						 * (the same "apply, then re-read" the live pick does), and a
+						 * refusal is painted as a polite, non-retryable notice in the
+						 * backend's own words — the register the live pick's refusal uses —
+						 * instead of dropping the pick silently. The child runs on its
+						 * launch effort either way, which is true and visible.
 						 */
 						void desktopResult({
 							op: "subagents.set_model",
@@ -359,7 +373,23 @@ export function useChildComposer({
 							childId: newId,
 							requestId: crypto.randomUUID(),
 							effort: effortToApply,
-						}).catch(() => undefined);
+						})
+							.then(() => readStatus(newId))
+							.catch((error: unknown) => {
+								const failure = childSendFailure(error);
+								const message =
+									failure.message ??
+									(error instanceof Error && error.message
+										? error.message
+										: "");
+								if (!message) return;
+								setSendError({
+									message,
+									...(failure.code ? { code: failure.code } : {}),
+									retry: false,
+									polite: true,
+								});
+							});
 					}
 				} else if (ack?.outcome === "queued" || resolution.delivery) {
 					/*
@@ -393,6 +423,7 @@ export function useChildComposer({
 			pendingEffort,
 			pendingModel,
 			preview,
+			readStatus,
 			sessionId,
 		],
 	);

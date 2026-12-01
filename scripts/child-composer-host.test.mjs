@@ -584,13 +584,20 @@ test("a settled child: a model/effort pick is stashed, painted pending, and ride
 					effort_choices: ["low", "high"],
 				}
 			: request.op === "subagents.set_model"
-				? { detail: "effort set" }
+				? // Resolve a tick late and record how many requests the wire had seen
+					// by then: the re-key's own status read is issued BEFORE this
+					// resolves, so only a read issued after it proves the m5 re-read.
+					new Promise((resolve) => setTimeout(resolve, 0)).then(() => {
+						effortResolvedAt = requests.length;
+						return { detail: "effort set" };
+					})
 				: {
 						detail: "resumed",
 						job_id: "9c21aabbccdd",
 						outcome: "resumed",
 						resumed_from: "0123456789ab",
 					};
+	let effortResolvedAt = -1;
 	const resumed = [];
 	const { host } = await mountHook({
 		sessionId: SESSION,
@@ -652,6 +659,76 @@ test("a settled child: a model/effort pick is stashed, painted pending, and ride
 	assert.deepEqual(host().pendingPick, { model: null, effort: null });
 	assert.equal(host().input.sessionStatus.pendingModel, null);
 	assert.equal(host().input.sessionStatus.pendingEffort, null);
+	// m5: the effort apply is not fire-and-forget. Once it lands, the NEW
+	// job's status is read again AFTER the set_model (not only by the re-key's
+	// own racing read), so the strip's effort chip settles on the applied rung.
+	await settle();
+	assert.ok(effortResolvedAt >= 0, "the effort apply resolved");
+	const laterReads = requests
+		.slice(effortResolvedAt)
+		.filter((r) => r.op === "subagents.status");
+	assert.ok(
+		laterReads.length >= 1,
+		"status is re-read after the effort apply RESOLVED",
+	);
+	assert.ok(
+		laterReads.every((r) => r.childId === "9c21aabbccdd"),
+		"the re-read targets the resumed job, never the old one",
+	);
+	assert.equal(host().input.sendError, undefined, "a landed apply is quiet");
+});
+
+test("a refused post-resume effort apply is surfaced as a polite notice, not dropped (m5)", async () => {
+	requests.length = 0;
+	answer = async (request) => {
+		if (request.op === "subagents.status") return {};
+		if (request.op === "subagents.set_model") {
+			// The resumed child settled before the effort reached it.
+			const error = new Error("child is not live");
+			Object.assign(error, {
+				status: 409,
+				code: "child_not_live",
+				detail: { code: "child_not_live", resumable: true },
+			});
+			throw error;
+		}
+		return {
+			detail: "resumed",
+			job_id: "9c21aabbccdd",
+			outcome: "resumed",
+			resumed_from: "0123456789ab",
+		};
+	};
+	const { host } = await mountHook({
+		sessionId: SESSION,
+		row: rowWith({ status: "done" }),
+		messagingEnabled: true,
+		busyDefault: "steer",
+		onResumed: () => {},
+	});
+	await settle();
+	await act(async () => {
+		await host().applyPick({ kind: "effort", effort: "high" });
+	});
+	let outcome;
+	await act(async () => {
+		outcome = await host().input.onSendMessage("go", []);
+	});
+	await settle();
+	// The send itself landed: the press succeeds and the box clears.
+	assert.equal(outcome, true);
+	assert.equal(host().jobId, "9c21aabbccdd");
+	const effort = requests.find((r) => r.op === "subagents.set_model");
+	assert.equal(effort?.childId, "9c21aabbccdd");
+	// The refusal is told, in the backend's words, as a non-retryable polite
+	// note — the pick is no longer silently lost.
+	assert.equal(host().input.sendError?.message, "child is not live");
+	assert.equal(host().input.sendError?.code, "child_not_live");
+	assert.equal(host().input.sendError?.retry, false);
+	assert.equal(host().input.sendError?.polite, true);
+	// The stash is still cleared: the resumed child runs on its launch effort,
+	// and a later pick on the NEW job is a live `set_model`.
+	assert.deepEqual(host().pendingPick, { model: null, effort: null });
 });
 
 test("a live send never carries the stash, and a re-keyed composer drops it", async () => {

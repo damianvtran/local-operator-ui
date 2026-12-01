@@ -88,6 +88,17 @@ export const OPERATOR_MESSAGE_INSTRUCTION =
 /** The actor value the core stamps for a human composer (`comms.OPERATOR_ACTOR`). */
 export const OPERATOR_ACTOR = "operator";
 
+const OPERATOR_MESSAGE_TAG = "<operator-message>";
+const OPERATOR_MESSAGE_CLOSE_TAG = "</operator-message>";
+/*
+ * The byte-stable HEADER `format_operator_message` writes: tag, newline, the
+ * instruction line, blank line. It is the search key below — never the bare
+ * tag — so a preamble or body that merely mentions `<operator-message>` can
+ * neither match nor shift the body (the same key `extract_operator_message`
+ * uses in the core).
+ */
+const OPERATOR_MESSAGE_HEADER = `${OPERATOR_MESSAGE_TAG}\n${OPERATOR_MESSAGE_INSTRUCTION}\n\n`;
+
 /**
  * The operator's words inside an `<operator-message>` envelope THIS code's core
  * built, or `null` for anything else — the exact inverse of
@@ -100,19 +111,29 @@ export const OPERATOR_ACTOR = "operator";
  * receipt every other operator message gets (`subagent_view.py`); this is the
  * desktop's half of that rule. It admits ONLY the exact instruction, so a row
  * that merely resembles the envelope keeps its ordinary user treatment.
+ *
+ * WHY THE ENVELOPE IS MATCHED AT THE END, NOT THE START. The core's
+ * `run_subagent` prepends the `[resume context — …]` block (and the role's
+ * preamble) to a resumed prompt, strictly before it, so the durable launch row
+ * reads `prefix + envelope`. A `startsWith` match left exactly that row — the
+ * one every composer resume produces — painting as raw XML plus the
+ * model-facing instruction in the child reader (agent review round 2, M1b).
+ * The rule is `extract_operator_message`'s, byte for byte: the row must END
+ * with the close tag, the header (tag + instruction + blank line) is searched
+ * anywhere, and the first header wins. A prefix with no close tag, a lookalike
+ * instruction, or a child's own text that mentions the tag all stay `null`.
  */
 export function operatorEnvelopeBody(text: string): string | null {
 	const stripped = text.trim();
-	if (!stripped.startsWith("<operator-message>")) return null;
-	const end = stripped.lastIndexOf("</operator-message>");
-	if (end < 0) return null;
-	let inner = stripped.slice("<operator-message>".length, end);
-	if (inner.startsWith("\n")) inner = inner.slice(1);
-	const separator = inner.indexOf("\n\n");
-	if (separator < 0) return null;
-	if (inner.slice(0, separator).trim() !== OPERATOR_MESSAGE_INSTRUCTION)
-		return null;
-	const body = inner.slice(separator + 2).trim();
+	if (!stripped.endsWith(OPERATOR_MESSAGE_CLOSE_TAG)) return null;
+	const start = stripped.indexOf(OPERATOR_MESSAGE_HEADER);
+	if (start < 0) return null;
+	const body = stripped
+		.slice(
+			start + OPERATOR_MESSAGE_HEADER.length,
+			stripped.length - OPERATOR_MESSAGE_CLOSE_TAG.length,
+		)
+		.trim();
 	return body || null;
 }
 
@@ -163,13 +184,12 @@ export function hubFields(details: Record<string, unknown>): HubReceipt {
 	if (matched?.[1] === "parent-message" && preamble)
 		parsedBody = (parsedBody ?? "").slice(separator + 2);
 	// The operator envelope's one instruction is stripped only when it is the
-	// core's own, byte for byte — the same rule the parent preambles follow.
-	const operatorEnvelope =
-		matched?.[1] === "operator-message" &&
-		separator >= 0 &&
-		(parsedBody ?? "").slice(0, separator).trim() ===
-			OPERATOR_MESSAGE_INSTRUCTION;
-	if (operatorEnvelope) parsedBody = (parsedBody ?? "").slice(separator + 2);
+	// core's own, byte for byte — the same rule the parent preambles follow —
+	// through the end-anchored reader so a `[resume context …]` prefix ahead of
+	// the envelope (the resumed launch row) is read the same way (M1b).
+	const operatorBody = operatorEnvelopeBody(envelope);
+	const operatorEnvelope = operatorBody !== null;
+	if (operatorEnvelope) parsedBody = operatorBody;
 	const direction =
 		typeof details.direction === "string"
 			? details.direction
