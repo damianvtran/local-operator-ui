@@ -195,6 +195,12 @@ export const ChildModelPicker = ({
 				bottom: placement.bottom,
 				width: CARD_WIDTH,
 			}}
+			/* The floating layer's marker: an anchored card, not a modal over a scrim, so
+			   on glass it takes the floating layer's fill and the dim-ink rebind
+			   (`html[data-glass] [data-glass-overlay]`, index.css) rather than painting
+			   an opaque `bg-elevated` plate over the translucent column — the class
+			   `glass-overlay.test.mjs` O-7 scans for. */
+			data-glass-overlay=""
 			data-lo-floating=""
 			className={cn(
 				"z-50 flex max-h-96 max-w-[calc(100vw-2rem)] flex-col gap-2 rounded-md bg-elevated p-3",
