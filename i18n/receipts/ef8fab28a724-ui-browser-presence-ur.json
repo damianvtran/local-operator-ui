@@ -1,0 +1,42 @@
+{
+	"schema": 1,
+	"namespace": "ui.browser.presence",
+	"auditor": "reviewer",
+	"role": "independent i18n auditor (not the translator; translator: coder, anthropic/claude-fable-5-2)",
+	"session": "ef8fab28a724",
+	"model": "anthropic/claude-fable-5-2",
+	"date": "2026-12-01",
+	"status": "passed",
+	"reviewed_head": "d07e85c52a8d9c1f04bd25c863c22405e95fb4fd",
+	"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification, PR #2226)",
+	"source_path": "src/i18n/catalogues/en/ui.browser.presence.json",
+	"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+	"context_path": "src/i18n/catalogues/en/ui.browser.presence.context.json",
+	"context_sha256": "ab6142545cd3ad43e2ead90140138c7b366da9c0800c5c07540b7e739a258617",
+	"locale": "ur",
+	"instance": "ef8fab28a724-ui-browser-presence-ur",
+	"target_path": "src/i18n/catalogues/ur/ui.browser.presence.json",
+	"target_sha256": "7278a11e7dec6d50a7bab56d8d93114d4959429fe5c1c33863f92252d60ea8d1",
+	"result": "clean-with-findings",
+	"checks": [
+		"key set and key order identical to en (28 keys)",
+		"ICU placeholders {duration} {intent} {key} {host} byte-identical to en; none translated or dropped",
+		"RTL: no manual bidi control characters (LRM, RLM, ALM, LRE/RLE/PDF/LRO/RLO, LRI/RLI/FSI/PDI) and no other format characters in any of the 28 strings; storage is logical order",
+		"NFC; no ASCII quotes, no three-dot ellipsis, no stray whitespace; Urdu full stop used in prose",
+		"meaning read against the en context sidecar at this head, including the changed take_over_hint note (the person, not the agent, ends the pause)",
+		"terminology read against ur ui.browser*.json and the core glossary/ur style guide (ایجنٹ, ٹیب, آپ, بحال کریں, کلید)"
+	],
+	"resolved_since_round_1": [
+		"A (take_over_hint, stale meaning against the new English): fixed - last sentence now 'جب آپ اسے بحال کریں یا اسے نیا پیغام بھیجیں تو وہ پھر سے عمل کرتا ہے۔'",
+		"U1 MINOR bar.resume_agent ('ایجنٹ دوبارہ چلائیں', reads as run again): fixed - 'ایجنٹ بحال کریں', matching the catalogue's existing Resume rendering, and the hint uses the same verb"
+	],
+	"not_verified": "Rendered fit and rendered RTL layout in the pointer pill and address row were not observed by this audit; length was judged from character counts only.",
+	"findings": [
+		{
+			"id": "U2",
+			"severity": "nit",
+			"key": "ui.browser.presence.bar.take_over_hint",
+			"note": "Mood: the tooltip opens descriptively ('…روک دیتا ہے۔') while resume_hint is a polite imperative ('…کرنے دیں'). Optional alignment only. Carried from round 1, no change by agreement; deferred, non-blocking."
+		}
+	]
+}

@@ -138325,6 +138325,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "ae7a2b27597fd8d7242038b764252bcf493325e88f6bfcce53e7f0a5632f487c",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-fr.json",
+					"receipt_sha256": "e8522a9c965ac52c4b9320ba4dd4aa5ca890e38b41eb2379b7490248735eee80",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "060a0183780b0283e25a01506c950b1c333f97ff6bb00f5b0fa3fd7e91dcbca3",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-es.json",
+					"receipt_sha256": "3175de6ed6d092b2fb84654b98b6a86704ddb5688a2f16b96affa18b9cb134d1",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "ea9ac4f50e57b39f01c69b17cd3e12380a18aa29d0962122bd5e048e33b2846e",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-zh-CN.json",
+					"receipt_sha256": "7fe71270804615eed5a525ae8cb4c6b0bf9e0b60498588d0dc5ef64cbcb4d960",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "cdc6591f5f4b8e93e19e3cdb1beca3d6269ac1805d9dcf77454625b59cf8ae63",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "ef8fab28a724-ui-browser-presence-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-ru.json",
+					"receipt_sha256": "ba2b1d58151e06a1c9a013cfdbd926a547e1e93c72cb2e858d45fea77230282a",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "a73a8419de9bff9de2b808cd496c50174aec232973f0c2fa21cf7034b3c39d47",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-vi.json",
+					"receipt_sha256": "15acfd8c9b31c8a5d4cbbe7b975d28ed5972caff9dc2f65f339e1a15247fc152",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "7278a11e7dec6d50a7bab56d8d93114d4959429fe5c1c33863f92252d60ea8d1",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "ef8fab28a724-ui-browser-presence-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-ur.json",
+					"receipt_sha256": "4b556ab423a40da20638b2c66bab9b95911c1ce3f9e6ed02d76a7df800860d1f",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "56255f82cae543991c0eb67175b3b98238b46dabce50e669eabd3cfd41de0e51",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-hi.json",
+					"receipt_sha256": "dd7ac9f16db6e52f6bc2174ac37ab97993683c244739d6958b63937039d09785",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }
