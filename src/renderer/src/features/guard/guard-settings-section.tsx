@@ -8,6 +8,7 @@ import { useMembershipsQuery } from "@features/agent-hub/hooks/use-memberships-q
 import { useRadientAuth } from "@shared/hooks";
 import { type FC, useState } from "react";
 import type { GuardRevokeResult } from "../../../../shared/guard-status";
+import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
 import {
 	useGuardNonTeamCard,
 	useGuardPrompts,
@@ -19,6 +20,7 @@ import {
 import { GuardPromptEntries } from "./guard-prompt-entries";
 import { guardWaitingViews } from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
+import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
 
 /**
  * The live section. Draws NOTHING for a host that predates `features.guard` and
@@ -87,6 +89,9 @@ export const GuardSettingsSection: FC = () => {
 			failedTenant={failed}
 			revoked={revoked}
 			prompts={<GuardPromptEntries />}
+			renderWorkSessions={(org) =>
+				isGuardOrgSharing(org) ? <GuardOrgWorkSessions org={org} /> : null
+			}
 			onRevoke={(tenant) => {
 				setFailed(null);
 				setRevoked(null);
