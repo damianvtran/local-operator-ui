@@ -1,0 +1,45 @@
+{
+	"auditor": "reviewer",
+	"model": "anthropic/claude-fable-5-1",
+	"instance": "e39350eb9bae-setdlg-vi",
+	"date": "2026-11-30",
+	"locale": "vi",
+	"independence": "Independent i18n auditor (lopdev reviewer session e39350eb9bae, anthropic/claude-fable-5-1); not the translator (lopdev coder subagent on PR #2206, commit bf6324dd1c5; its model is not disclosed in the PR thread). Read only the PR's committed bytes at bf6324dd1c5, never the coder's scratch. No catalogue bytes were changed by this audit.",
+	"references": {
+		"glossary": "damianvtran/local-operator@b42471d3935c i18n/glossary.md",
+		"style_guide": "damianvtran/local-operator@b42471d3935c i18n/style-guides/vi.md",
+		"context": "src/i18n/catalogues/en/ui.settings.navigation.context.json at bf6324dd1c5"
+	},
+	"repo": "damianvtran/local-operator-ui",
+	"pr": 2206,
+	"head": "bf6324dd1c5",
+	"namespace": "ui.settings.navigation",
+	"scope": "The 9 new ui.settings.navigation.settings_dialog.* keys (8 panel/group labels and descriptions plus registry_filter.placeholder) read in full against the en value and en .context.json, the core glossary (local-operator@b42471d3935c i18n/glossary.md) and the locale style guide; glossary/sibling consistency checked against settings_sidebar.* (general, general_settings, model_providers, application_updates), ui.shell.menubar.about, ui.settings.configuration.settings_filter_bar.show_advanced, ui.settings.search.reason.key and ui.settings.tour.title in the same locale; mechanically checked key parity with en, ICU placeholders (none in these keys; none introduced), NFC, no Cc/Cf (bidi/control) characters, no ASCII '...', no leading/trailing/double spaces; overflow judged against the rendering: rail rows are `truncate` spans in a 208px (w-52) rail, panel descriptions are a wrapping <p> in a 768px column, the filter placeholder sits in a max-w-[400px] field. The 13 pre-existing keys of the namespace were not re-read (covered by the superseded 7bd362f0190d-navclose-* audits).",
+	"keys_audited": [
+		"ui.settings.navigation.settings_dialog.panel.general.label",
+		"ui.settings.navigation.settings_dialog.panel.general.description",
+		"ui.settings.navigation.settings_dialog.panel.models.label",
+		"ui.settings.navigation.settings_dialog.panel.models.description",
+		"ui.settings.navigation.settings_dialog.panel.advanced.label",
+		"ui.settings.navigation.settings_dialog.panel.about.label",
+		"ui.settings.navigation.settings_dialog.panel.about.description",
+		"ui.settings.navigation.settings_dialog.group.models_agents",
+		"ui.settings.navigation.settings_dialog.registry_filter.placeholder"
+	],
+	"status": "passed",
+	"sha256": {
+		"en": "b4bca9f52dcc6743ddc141ddbe80258614d0d72d330096b2db630f7b064b0434",
+		"vi": "ba3c4b0340d5736217e52506758d6c56cd17a09ab095f18414fdadbeda03f9ea"
+	},
+	"context_sha256": "e68ad2f34f41e61c896dfaf9a4885d029aef42d5853d611768e28a20eb531d85",
+	"findings": [
+		{
+			"id": "VI-1",
+			"severity": "NIT",
+			"key": "ui.settings.navigation.settings_dialog.panel.models.description",
+			"note": "'các nhà cung cấp mà tác nhân của bạn đăng nhập' drops the preposition; 'đăng nhập vào' (25 shipped vi occurrences) is the complete relative clause. Meaning is clear as written.",
+			"disposition": "deferred, non-blocking; reported to the manager, no byte change made by this audit"
+		}
+	],
+	"notes": []
+}
