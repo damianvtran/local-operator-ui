@@ -145,7 +145,7 @@ jobs:
         with:
           version: '10.29.2'
 
-      - name: Setup Node.js 22 (pnpm cache)
+      - name: Restore shared pnpm store cache
         if: >-
           steps.classify.outputs.lint != 'false' ||
           steps.classify.outputs.types != 'false' ||
@@ -155,10 +155,7 @@ jobs:
           steps.classify.outputs.audit != 'false' ||
           steps.classify.outputs.parity != 'false' ||
           steps.classify.outputs.release_contracts != 'false'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
+        uses: ./.github/actions/pnpm-store-cache
 
       # `--ignore-scripts` skips Electron runtime download (`bin/postinstall.js`):
       # none of the static, lint, type, i18n, or guard checks in `CI Gate` boot
@@ -311,7 +308,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -469,12 +468,9 @@ jobs:
         with:
           version: '10.29.2'
 
-      - name: Setup Node.js 22 (pnpm cache)
+      - name: Restore shared pnpm store cache
         if: steps.classify.outputs.bytecode != 'false'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         if: steps.classify.outputs.bytecode != 'false'
@@ -541,7 +537,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -671,7 +669,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
