@@ -18,6 +18,12 @@
  * both axes. RTL is free: the offset is `end-4` and the X glyph is symmetric.
  * It is present in every state (loading, error, empty), so the way out never
  * moves when the config arrives (route era, round 1: D2).
+ *
+ * WHY THE WRAPPER CARRIES `bg-canvas`. The button floats over the content
+ * scroller, so a long panel scrolled under it put the X 8px from a chip with
+ * nothing between them (design review round 1, D7). The wrapper paints the
+ * dialog's own ground under the glyph; the button's hover wash then layers
+ * on top of that ground rather than on whatever scrolled beneath.
  */
 import { BrowserSafeTooltip } from "@shared/components/ui/browser-safe-tooltip";
 import { t } from "@shared/i18n";
@@ -27,7 +33,7 @@ import type { FC } from "react";
 export const SettingsCloseButton: FC<{ onClose: () => void }> = ({
 	onClose,
 }) => (
-	<div className="pointer-events-none absolute end-4 top-4 z-10">
+	<div className="pointer-events-none absolute end-4 top-4 z-10 rounded-sm bg-canvas">
 		<BrowserSafeTooltip
 			content={t(
 				"ui.settings.navigation.settings_page.close_settings_shortcut",

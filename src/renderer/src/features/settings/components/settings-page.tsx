@@ -761,6 +761,21 @@ export const SettingsPage: FC = () => {
 		setSearchJump(null);
 	}, [request?.nonce]);
 	/*
+	 * The re-run trigger each focusable row takes beside its `focus` flag. A
+	 * search jump's nonce when the jump named this key; otherwise the OPEN
+	 * REQUEST's nonce, so a second `openSettings({ setting })` for the same key
+	 * while the dialog is already up re-reveals the row (the store increments
+	 * the nonce for exactly that, `settings-dialog-store.ts`; review round 1,
+	 * R-m1 found only the search half was wired). `undefined` when neither
+	 * intent names the key, so an unrelated row's effect does not re-arm.
+	 */
+	const focusNonceFor = (key: string): number | undefined =>
+		searchJump?.key === key
+			? searchJump.nonce
+			: settingFocusKey === key
+				? request?.nonce
+				: undefined;
+	/*
 	 * Cmd/Ctrl+F is this dialog's, not the command palette's (that chord is
 	 * Cmd/Ctrl+K and is owned globally). A press that landed on an overlay —
 	 * a nested dialog, a menu — belongs to it, which is the rule the canvas
@@ -1069,8 +1084,16 @@ export const SettingsPage: FC = () => {
 			 * corner and is 32px wide, so a 48px inline pad keeps every panel's
 			 * header row clear of it (the Radient title carries a console link
 			 * on its end side) at every width, with no width-dependent step.
+			 *
+			 * `scrollbar-gutter: stable both-edges`: the bar lives in a reserved
+			 * gutter on both sides, so the centred column sits at the same x
+			 * whether or not a panel scrolls (AGENTS.md "Scrollbars sit outside
+			 * the content constraint"). Without it the column jumped 4px between
+			 * General and Appearance, and while typing a filter in Advanced
+			 * (design review round 1, D2). `pb-6`: General at 1024×720 was 7px
+			 * over the viewport with `pb-10`, buying a scrollbar for nothing (D9).
 			 */
-			className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-12 pt-8 pb-10"
+			className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-12 pt-8 pb-6 [scrollbar-gutter:stable_both-edges]"
 		>
 			{/*
 			 * One measured column, centred: 768px keeps a description from
@@ -1100,11 +1123,7 @@ export const SettingsPage: FC = () => {
 								settingFocusKey === LANGUAGE_SETTING_KEY ||
 								searchJump?.key === LANGUAGE_SETTING_KEY
 							}
-							focusNonce={
-								searchJump?.key === LANGUAGE_SETTING_KEY
-									? searchJump.nonce
-									: undefined
-							}
+							focusNonce={focusNonceFor(LANGUAGE_SETTING_KEY)}
 						/>
 						<SettingsSection
 							title={t("ui.settings.profile.title")}
@@ -1499,11 +1518,7 @@ export const SettingsPage: FC = () => {
 									settingFocusKey === MODEL_EFFORT_SETTING_KEY ||
 									searchJump?.key === MODEL_EFFORT_SETTING_KEY
 								}
-								focusNonce={
-									searchJump?.key === MODEL_EFFORT_SETTING_KEY
-										? searchJump.nonce
-										: undefined
-								}
+								focusNonce={focusNonceFor(MODEL_EFFORT_SETTING_KEY)}
 							/>
 							{/*
 							 * ONLY WHEN NO PROVIDER IS CONNECTED. Leading with "sign in"
@@ -1661,11 +1676,7 @@ export const SettingsPage: FC = () => {
 										settingFocusKey === TEAM_BRIDGE_ENABLED_SETTING_KEY ||
 										searchJump?.key === TEAM_BRIDGE_ENABLED_SETTING_KEY
 									}
-									focusNonce={
-										searchJump?.key === TEAM_BRIDGE_ENABLED_SETTING_KEY
-											? searchJump.nonce
-											: undefined
-									}
+									focusNonce={focusNonceFor(TEAM_BRIDGE_ENABLED_SETTING_KEY)}
 									/* The chief-of-staff hold's button goes through the
 										   one shared switch rule, so the URL moves with the
 										   store commit like every other entrance; the chat
@@ -1792,8 +1803,16 @@ export const SettingsPage: FC = () => {
 										? settingFocusKey
 										: null
 							}
-							focusNonce={searchJump?.nonce}
+							focusNonce={searchJump?.nonce ?? request?.nonce}
+							/*
+							 * Keyed on the request nonce: `initialFilter` seeds the section's
+							 * own filter state once, so a `?filter=` request arriving while
+							 * the dialog is already open (`/config web-search` twice) had no
+							 * effect (review round 1, R-m2). The nonce is the signal the
+							 * section re-seeds on.
+							 */
 							initialFilter={settingsSearchFilter}
+							filterNonce={request?.nonce}
 						/>
 					</div>
 				</SettingsPanel>

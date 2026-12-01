@@ -328,6 +328,53 @@ test("the dialog decides Escape through the predicate and closes through the sto
 	assert.doesNotMatch(page, /pressLandsOnOverlay\(/);
 });
 
+test("closing returns focus to the opener, else to the gear - never to <body> (review round 1, R-M1)", () => {
+	/*
+	 * The dialog is controlled by the store and has no `DialogTrigger`, so
+	 * Radix's own close-focus has nothing to return to and drops focus to
+	 * `<body>` (its `triggerRef` is null). The dialog must capture the opener
+	 * itself, BEFORE Radix moves focus into the plate - a layout effect keyed
+	 * on `open` runs before FocusScope's passive mount effect - and restore it
+	 * in `onCloseAutoFocus` with Radix's default prevented, falling back to the
+	 * sidebar gear when the opener has left the DOM (a menu item, a palette
+	 * row). `preventScroll`, because the gear must not scroll the rail.
+	 */
+	const dialog = read(
+		"src/renderer/src/features/settings/components/settings-dialog.tsx",
+	);
+	assert.match(
+		dialog,
+		/useLayoutEffect\(\(\) => \{\s*if \(!open\) return;\s*const active = document\.activeElement;\s*openerRef\.current =/,
+	);
+	assert.match(
+		dialog,
+		/onCloseAutoFocus=\{\(event\) => \{\s*event\.preventDefault\(\);\s*const opener = openerRef\.current;/,
+	);
+	assert.match(
+		dialog,
+		/opener\?\.isConnected\s*\?\s*opener\s*:\s*document\.querySelector<HTMLElement>\(GEAR_SELECTOR\)/,
+	);
+	assert.match(dialog, /target\?\.focus\(\{ preventScroll: true \}\)/);
+	assert.match(
+		dialog,
+		/const GEAR_SELECTOR = '\[data-tour-tag="nav-item-settings"\]'/,
+	);
+	// The gear still carries the hook the fallback names.
+	const gear = read(
+		"src/renderer/src/shared/components/navigation/sidebar-foot.tsx",
+	);
+	assert.match(gear, /data-tour-tag="nav-item-settings"/);
+	// The doc comment no longer claims Radix does this.
+	assert.doesNotMatch(dialog, /Focus returns to the opener\s*\*?\s*\(Radix\)/);
+	// The profile menu lets the menu close first, so the dialog's opener is the
+	// row the menu returns focus to, not a detached menu item (R-m3).
+	const profile = read(
+		"src/renderer/src/shared/components/navigation/user-profile-sidebar.tsx",
+	);
+	assert.match(profile, /onCloseAutoFocus=\{openRequestedSettings\}/);
+	assert.doesNotMatch(profile, /onSelect=\{\(\) => openSettings\(/);
+});
+
 test("the gear only opens Settings, and says it controls a dialog", () => {
 	const gear = read(
 		"src/renderer/src/shared/components/navigation/sidebar-foot.tsx",

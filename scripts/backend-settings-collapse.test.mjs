@@ -307,7 +307,7 @@ const button = (name) =>
 
 const search = () =>
 	document.querySelector(
-		'input[aria-label="Search settings by name, description or key"]',
+		'input[aria-label="Filter this list by name, description or key"]',
 	);
 
 const openSections = () =>
@@ -568,6 +568,41 @@ test(
 		assert.ok(
 			rowShown(DELEGATED_AGE_KEY),
 			"and the named row is still on screen",
+		);
+	},
+);
+
+/** A row whose control is gated OFF in the fixture: its input renders `disabled`. */
+const GATED_KEY = "session.cleanup.max_sessions";
+
+test(
+	"a deep link to a gated row lands focus on the row, because its disabled control cannot take it (design review round 1, D5)",
+	{ timeout: TEST_TIMEOUT_MS },
+	async (t) => {
+		const mounted = await mount(t);
+		await rerender(mounted, { focusKey: GATED_KEY });
+		assert.ok(rowShown(GATED_KEY), "the named row is rendered");
+		const row = document.querySelector(`[data-setting-key="${GATED_KEY}"]`);
+		const control = row.querySelector("[data-setting-control] input");
+		assert.ok(
+			control?.disabled,
+			"precondition: the gate is off, so the control is disabled",
+		);
+		await settleReveal(GATED_KEY);
+		/*
+		 * `focus()` on a `:disabled` input is a silent no-op, so a reveal that
+		 * asked the control alone left focus wherever the dialog had put it (the
+		 * plate) while painting the row as "arrived". The row is the landing.
+		 */
+		assert.equal(
+			document.activeElement,
+			row,
+			"focus is on the row itself, not left where it was",
+		);
+		assert.equal(
+			row.tabIndex,
+			-1,
+			"the row was made focusable without joining the tab order",
 		);
 	},
 );

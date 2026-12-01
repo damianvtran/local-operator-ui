@@ -14204,6 +14204,7 @@ export type MessageParams = {
 	"ui.settings.navigation.settings_dialog.panel.general.label": undefined;
 	"ui.settings.navigation.settings_dialog.panel.models.description": undefined;
 	"ui.settings.navigation.settings_dialog.panel.models.label": undefined;
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": undefined;
 	"ui.settings.navigation.settings_page.backend_settings": undefined;
 	"ui.settings.navigation.settings_page.close_settings": undefined;
 	"ui.settings.navigation.settings_page.close_settings_shortcut": undefined;

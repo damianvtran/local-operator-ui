@@ -30,5 +30,6 @@
 	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Advanced",
 	"ui.settings.navigation.settings_dialog.panel.about.label": "About",
 	"ui.settings.navigation.settings_dialog.panel.about.description": "Application updates and details about this installation.",
-	"ui.settings.navigation.settings_dialog.group.models_agents": "Models & agents"
+	"ui.settings.navigation.settings_dialog.group.models_agents": "Models & agents",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "Filter this list by name, description or key"
 }

@@ -125,6 +125,168 @@ test("every builder's consumer opens the dialog rather than navigating", () => {
 	}
 });
 
+/*
+ * THE CONSUMERS OF EVERY ROUTE BUILDER, FOUND RATHER THAN LISTED.
+ *
+ * The explicit assertions above pin the sites that were migrated by hand; they
+ * cannot notice a site nobody wrote down. Review round 1 found two such sites
+ * (`run-detail-mcp.tsx` rendering `<Link to={mcpServerSettingsRoute(...)}>`
+ * and the backend `native_action` branch of `slash-dispatch.ts` calling
+ * `navigate(target.route(...))`) that the hand list missed. So this test
+ * derives the set: every exported value of a builder module whose declaration
+ * carries a `/settings` literal is a ROUTE BUILDER, and every file that
+ * imports one may not hand its result (or any destination table's `.route()`)
+ * to `navigate(` or to a router `<Link to={...}>`. `navigateOrOpenSettings(`
+ * and `<SettingsAwareLink>` are the two doors.
+ */
+
+const SRC = "src/renderer/src/";
+
+/** Exported value names whose declaration mentions a `/settings` path. */
+function routeBuilderExports(file) {
+	const source = readFileSync(file, "utf8");
+	const names = [];
+	const re =
+		/^export\s+(?:const|let|function|async function)\s+([A-Za-z_$][\w$]*)/gm;
+	let match = re.exec(source);
+	while (match) {
+		const start = match.index;
+		const nextExport = source.indexOf("\nexport ", start + 1);
+		const declaration = source.slice(
+			start,
+			nextExport === -1 ? source.length : nextExport,
+		);
+		if (SETTINGS_LITERAL.test(declaration)) names.push(match[1]);
+		match = re.exec(source);
+	}
+	return names;
+}
+
+/** Resolve an import specifier from `file` to a repo-relative `.ts(x)` path, or null. */
+function resolveImport(file, specifier) {
+	let base;
+	if (specifier.startsWith("@features/"))
+		base = `${SRC}features/${specifier.slice("@features/".length)}`;
+	else if (specifier.startsWith("@shared/"))
+		base = `${SRC}shared/${specifier.slice("@shared/".length)}`;
+	else if (specifier.startsWith(".")) {
+		const dir = file.split("/").slice(0, -1);
+		for (const part of specifier.split("/")) {
+			if (part === "..") dir.pop();
+			else if (part !== ".") dir.push(part);
+		}
+		base = dir.join("/");
+	} else return null;
+	for (const candidate of [base, `${base}.ts`, `${base}.tsx`])
+		if (BUILDERS.has(candidate)) return candidate;
+	return null;
+}
+
+/** The text between the `(` at `open` and its balanced `)`. */
+function balancedArgs(source, open) {
+	let depth = 0;
+	for (let i = open; i < source.length; i += 1) {
+		const ch = source[i];
+		if (ch === "(" || ch === "{" || ch === "[") depth += 1;
+		else if (ch === ")" || ch === "}" || ch === "]") {
+			depth -= 1;
+			if (depth === 0) return source.slice(open + 1, i);
+		}
+	}
+	return source.slice(open + 1);
+}
+
+const lineOf = (source, index) => source.slice(0, index).split("\n").length;
+
+/** Offenders in one file: router pushes whose target comes from a route builder. */
+function routerPushesOfBuilders(file, builderNames) {
+	const source = readFileSync(file, "utf8");
+	const imported = new Set();
+	const importRe = /import\s*\{([^}]*)\}\s*from\s*["']([^"']+)["']/g;
+	let match = importRe.exec(source);
+	while (match) {
+		const builder = resolveImport(file, match[2]);
+		if (builder) {
+			for (const raw of match[1].split(",")) {
+				const name = raw
+					.trim()
+					.replace(/^type\s+/, "")
+					.split(/\s+as\s+/)
+					.pop();
+				if (name && (builderNames.get(builder) ?? []).includes(name))
+					imported.add(name);
+			}
+		}
+		match = importRe.exec(source);
+	}
+	if (imported.size === 0) return [];
+	// A destination table (`DESTINATIONS[...]`) is consumed through `.route(...)`.
+	const tainted = (text) =>
+		/\.route\(/.test(text) ||
+		[...imported].some((name) => new RegExp(`\\b${name}\\b`).test(text));
+	const offenders = [];
+	const navRe = /\bnavigate\(/g;
+	match = navRe.exec(source);
+	while (match) {
+		const args = balancedArgs(source, match.index + match[0].length - 1);
+		if (tainted(args))
+			offenders.push(
+				`${file}:${lineOf(source, match.index)} navigate(${args.trim().slice(0, 60)})`,
+			);
+		match = navRe.exec(source);
+	}
+	const linkRe = /<Link\b[^>]*?\bto=\{/g;
+	match = linkRe.exec(source);
+	while (match) {
+		const expr = balancedArgs(source, match.index + match[0].length - 1);
+		if (tainted(expr))
+			offenders.push(
+				`${file}:${lineOf(source, match.index)} <Link to={${expr.trim().slice(0, 60)}}>`,
+			);
+		match = linkRe.exec(source);
+	}
+	return offenders;
+}
+
+test("no importer of a route builder hands its result to navigate() or <Link>", () => {
+	const builderNames = new Map(
+		[...BUILDERS].map((file) => [file, routeBuilderExports(file)]),
+	);
+	// The derivation itself must see the builders the hand-written checks name.
+	assert.ok(
+		builderNames
+			.get(
+				"src/renderer/src/features/chat/components/run-details/mcp-failure.ts",
+			)
+			.includes("mcpServerSettingsRoute"),
+	);
+	assert.ok(
+		builderNames
+			.get("src/renderer/src/shared/utils/radient-account-copy.ts")
+			.includes("RADIENT_ACCOUNT_SETTINGS_ROUTE"),
+	);
+	assert.ok(
+		builderNames
+			.get("src/renderer/src/features/guard/guard-prompt-model.ts")
+			.includes("guardSettingsRoute"),
+	);
+	assert.ok(
+		builderNames
+			.get("src/renderer/src/features/chat/pickers/picker-registry.tsx")
+			.includes("DESTINATIONS"),
+	);
+	const offenders = [];
+	for (const file of sourceFiles()) {
+		if (BUILDERS.has(file)) continue;
+		offenders.push(...routerPushesOfBuilders(file, builderNames));
+	}
+	assert.deepEqual(
+		offenders,
+		[],
+		"route a builder's /settings path through navigateOrOpenSettings(navigate, …) or <SettingsAwareLink to={…}>",
+	);
+});
+
 test("the settings page is never a route element", () => {
 	const offenders = [];
 	for (const file of sourceFiles()) {

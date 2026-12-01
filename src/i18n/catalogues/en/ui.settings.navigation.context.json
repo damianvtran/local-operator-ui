@@ -190,5 +190,11 @@
 		"tone": "Short label, sentence case.",
 		"length": "Two or three words; small dim text in a 208px rail.",
 		"note": "Groups Models, System prompt, Integrations and Agent messages. Keep the ampersand or use the locale's natural \"and\"."
+	},
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": {
+		"role": "Placeholder and accessible name of the filter field at the top of the Advanced panel's settings list",
+		"tone": "Plain imperative; a field hint.",
+		"length": "One line inside a text field about 500px wide; English is 44 characters.",
+		"note": "Distinct from the rail's global \"Search settings\" box above it: this field narrows the list of backend settings in place. \"Key\" is the setting's machine identifier (for example web_search.enabled)."
 	}
 }

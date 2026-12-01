@@ -38,8 +38,14 @@ type SettingsSidebarProps = {
  *
  * ## Density
  *
- * 32px rows, 16px marks, 13px labels, 8px between mark and label - the same
- * numbers as the app rail.
+ * 28px rows (the reference design's), 16px marks, 13px labels, 8px between
+ * mark and label, 16px between groups. The first cut used the app rail's 32px
+ * rows and 20px group gaps, and at the 1024×720 floor the thirteen rows
+ * needed ~670px of a 608px plate, so "About" was clipped behind a rail
+ * scrollbar (design review round 1, D3). At 28/16 the rail is ~600px and the
+ * last row is fully on screen there; a fourteenth row (agent messages, when
+ * the server offers it) still scrolls at that one size, which is what
+ * `overflow-y-auto` is for.
  *
  * ## "Settings" at the top, and groups
  *
@@ -83,7 +89,7 @@ export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 					data-settings-rail-row={panel.id}
 					data-tour-tag={panel.tourTag}
 					className={cn(
-						"relative flex h-8 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink",
+						"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink",
 						"transition-colors duration-fast ease-out-quart",
 						isActive ? "font-semibold text-ink" : "text-ink-muted",
 					)}
@@ -123,12 +129,12 @@ export const SettingsSidebar: FC<SettingsSidebarProps> = ({
 				</div>
 				{search}
 			</div>
-			{/* `gap-5` between groups rather than a margin on each: a stacking
+			{/* `gap-4` between groups rather than a margin on each: a stacking
 			    margin needs a `last:` reset to stop it adding a phantom row of
 			    space under the final group. */}
 			<div
 				data-lo-pane-edge-cues=""
-				className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 pt-2 pb-4"
+				className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pt-2 pb-3"
 			>
 				{SETTINGS_PANEL_GROUPS.map((group) => {
 					const groupPanels = panels.filter((p) => p.group === group.id);

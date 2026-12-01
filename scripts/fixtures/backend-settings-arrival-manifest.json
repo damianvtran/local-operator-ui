@@ -50,7 +50,7 @@
 		"asks"
 	],
 	"filterControls": [
-		"Search settings by name, description or key",
+		"Filter this list by name, description or key",
 		"Modified",
 		"Show advanced",
 		"Expand all",

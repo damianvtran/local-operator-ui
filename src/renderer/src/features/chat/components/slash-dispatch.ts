@@ -1714,7 +1714,13 @@ export function useSlashDispatch({
 					const action: NativeDesktopAction = result;
 					const target = DESTINATIONS[action.destination];
 					if (target?.kind === "navigate") {
-						navigate(target.route(action.args, sessionId));
+						// Same door as the local branch above: a backend-resolved
+						// `/config`-class destination opens the settings dialog over the
+						// chat rather than pushing `/settings` (review round 1, R-M2).
+						navigateOrOpenSettings(
+							navigate,
+							target.route(action.args, sessionId),
+						);
 						return "consumed";
 					}
 					if (target?.kind === "direct" && target.action === "focus-cwd-chip") {

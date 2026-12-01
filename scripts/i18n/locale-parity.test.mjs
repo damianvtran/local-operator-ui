@@ -734,6 +734,10 @@ const IDENTICAL_OK = new Map([
 		"Spanish cognate: «General» has the same spelling.",
 	],
 	[
+		"ui.settings.navigation.settings_dialog.panel.general.label",
+		"Spanish cognate: «General» has the same spelling.",
+	],
+	[
 		"ui.settings.navigation.settings_sidebar.backend",
 		"Established es loanword: the audited house voice uses «backend» throughout.",
 	],

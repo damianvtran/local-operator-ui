@@ -7,7 +7,7 @@ import {
 } from "@shared/components/ui/dialog";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { type FC, Suspense, lazy, useRef } from "react";
+import { type FC, Suspense, lazy, useLayoutEffect, useRef } from "react";
 import { sectionForSettingKey } from "../promoted-setting-sections";
 import {
 	provideSettingKeySections,
@@ -61,12 +61,15 @@ function outsideIsExempt(target: EventTarget | null): boolean {
  *
  * ## Size
  *
- * `min(1240px, 100vw - 3rem)` wide and `min(880px, 100vh - strip - 3rem)`
- * tall, centred BELOW the titlebar strip: at least 24px of scrim stays visible
- * on every side to click out on (the reference leaves 24 of 1024), and the
- * traffic lights / caption buttons never overlap the rail's corner. A click on
- * the strip itself drags the window rather than closing (by design,
- * `index.css` "no-drag"), which is why the backdrop is guaranteed below it.
+ * `min(1240px, 100vw - 3rem)` wide and `min(880px, 100vh - 2·(strip + 1rem))`
+ * tall, centred in the VIEWPORT with the same margin above and below: the
+ * titlebar strip plus 16px, so the traffic lights / caption buttons never
+ * overlap the rail's corner and at least 24px of scrim stays visible on every
+ * side to click out on (the reference leaves 24 of 1024). A click on the
+ * strip itself drags the window rather than closing (by design, `index.css`
+ * "no-drag"), which is why the margin is guaranteed to exceed it. The first
+ * cut centred the plate below the strip instead (64 top / 24 bottom at
+ * 1380×900), which read as sitting low (design review round 1, D6).
  *
  * ## Grounds
  *
@@ -84,14 +87,42 @@ function outsideIsExempt(target: EventTarget | null): boolean {
  * Escape is decided by `settingsDialogEscapeIsClaimed` (shortcut recorders,
  * text fields, open lists, inline confirms and the search keep their own
  * Escape); see `settings-escape.ts` for why that cannot be a
- * `defaultPrevented` check inside a Radix dialog. Focus returns to the opener
- * (Radix), which replaces the route era's gear-focus rAF.
+ * `defaultPrevented` check inside a Radix dialog.
+ *
+ * ## Focus on close
+ *
+ * Radix returns focus to its `DialogTrigger`, and this dialog has none: it is
+ * controlled by the store, so the trigger ref is null and Radix's default
+ * would drop focus to `<body>` (measured: review round 1, R-M1). The opener is
+ * therefore captured here — `document.activeElement` on the render where
+ * `open` flips, which runs before Radix moves focus into the plate — and
+ * restored in `onCloseAutoFocus`. An opener that is gone (a palette row, a
+ * menu item that unmounted with its menu, a slash command run from a
+ * composer that has since re-rendered) falls back to the sidebar gear, the
+ * one control that is always on screen and the route era's own landing.
  */
+const GEAR_SELECTOR = '[data-tour-tag="nav-item-settings"]';
 export const SettingsDialog: FC = () => {
 	useI18nLocale();
 	const open = useSettingsDialogStore((state) => state.open);
 	const closeSettings = useSettingsDialogStore((state) => state.closeSettings);
 	const contentRef = useRef<HTMLDivElement>(null);
+	/*
+	 * The element that had focus when the dialog was asked to open. A LAYOUT
+	 * effect keyed on `open`: Radix's `FocusScope` moves focus into the plate
+	 * from a passive `useEffect` on the same commit, and React runs every layout
+	 * effect of a commit before any passive one, so `activeElement` here is
+	 * still the opener (the gear, a menu item, the composer) and never the
+	 * plate. `<body>` is recorded as "no opener" so the close falls back to the
+	 * gear rather than to nowhere.
+	 */
+	const openerRef = useRef<HTMLElement | null>(null);
+	useLayoutEffect(() => {
+		if (!open) return;
+		const active = document.activeElement;
+		openerRef.current =
+			active instanceof HTMLElement && active !== document.body ? active : null;
+	}, [open]);
 	/*
 	 * A native `WebContentsView` paints above all DOM, so on `/browser` the
 	 * dialog would be invisible unless the view is paused while it is up.
@@ -112,7 +143,7 @@ export const SettingsDialog: FC = () => {
 				 * the WHOLE dialog in accent (measured in the built app when opened
 				 * through the `/settings?filter=` shim).
 				 */
-				className="focus-visible:outline-none top-[calc(50%+var(--chrome-strip-h)/2)] h-[min(880px,calc(100vh-var(--chrome-strip-h)-3rem))] w-[min(1240px,calc(100vw-3rem))] max-w-none flex-row gap-0 overflow-visible rounded-xl bg-canvas p-0"
+				className="focus-visible:outline-none h-[min(880px,calc(100vh-(var(--chrome-strip-h)+1rem)*2))] w-[min(1240px,calc(100vw-3rem))] max-w-none flex-row gap-0 overflow-visible rounded-xl bg-canvas p-0"
 				onEscapeKeyDown={(event) => {
 					if (settingsDialogEscapeIsClaimed(event, contentRef.current)) {
 						event.preventDefault();
@@ -120,6 +151,21 @@ export const SettingsDialog: FC = () => {
 				}}
 				onInteractOutside={(event) => {
 					if (outsideIsExempt(event.target)) event.preventDefault();
+				}}
+				/*
+				 * Put focus back where it came from (see "Focus on close" above).
+				 * `preventDefault` stops Radix's own restore, which would land on
+				 * `<body>` for want of a trigger. `preventScroll`: the gear sits in
+				 * the sidebar foot and must not scroll the rail to show itself.
+				 */
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					const opener = openerRef.current;
+					openerRef.current = null;
+					const target = opener?.isConnected
+						? opener
+						: document.querySelector<HTMLElement>(GEAR_SELECTOR);
+					target?.focus({ preventScroll: true });
 				}}
 				/*
 				 * Focus the plate, not its first control: Radix would otherwise

@@ -155,6 +155,15 @@ type BackendSettingsSectionProps = {
 	hideNotifications?: boolean;
 	/** Initial search filter, e.g. "web-search" from /search. */
 	initialFilter?: string;
+	/**
+	 * Re-seed signal for `initialFilter`. The filter is this section's own
+	 * state (the reader types in it), so a prop can only SEED it - and a seed
+	 * read once at mount missed a `?filter=` request that arrived while the
+	 * settings dialog was already open (review round 1, R-m2). When this value
+	 * changes and `initialFilter` is non-empty, the filter is set to it again; an
+	 * empty request does not clear what the reader typed.
+	 */
+	filterNonce?: number;
 };
 
 /**
@@ -192,6 +201,7 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 	hideSpeechShortcuts = false,
 	hideNotifications = false,
 	initialFilter = "",
+	filterNonce,
 }) => {
 	useI18nLocale();
 	const capabilities = useDesktopCapabilities();
@@ -206,6 +216,14 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 	const pairingCause = usePairingCause();
 	const enabled = desktopFeatureEnabled(capabilities.data, "settings");
 	const [filter, setFilter] = useState(initialFilter);
+	// See `filterNonce`: the mount already seeded from `initialFilter`, so the
+	// first nonce is recorded, not acted on.
+	const seededFilterNonce = useRef(filterNonce);
+	useEffect(() => {
+		if (filterNonce === seededFilterNonce.current) return;
+		seededFilterNonce.current = filterNonce;
+		if (initialFilter) setFilter(initialFilter);
+	}, [filterNonce, initialFilter]);
 	const [showAdvanced, setShowAdvanced] = useState(false);
 	const [modifiedOnly, setModifiedOnly] = useState(false);
 	const [drafts, setDrafts] = useState<Record<string, SettingDraft>>({});
@@ -843,10 +861,19 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 			// without a `kind` filter, so it is reachable in the shipped flow (review
 			// round 2, M1). `tabIndex = -1` makes a non-interactive destination
 			// focusable without adding it to the tab order.
+			const control = row?.querySelector<HTMLElement>(
+				`[data-setting-control] :is(input, textarea, select, button[role="switch"], button)`,
+			);
+			/*
+			 * A DISABLED control is the row's fallback too: `focus()` on a
+			 * `:disabled` field is a silent no-op, so a deep link to a gated row
+			 * (`session.cleanup.max_sessions` while cleanup is off) painted the
+			 * highlight and left focus where the dialog had put it - on the plate
+			 * (design review round 1, D5). The row is what the reader arrived at,
+			 * and `tabIndex = -1` below lets it hold the caret.
+			 */
 			const el =
-				row?.querySelector<HTMLElement>(
-					`[data-setting-control] :is(input, textarea, select, button[role="switch"], button)`,
-				) ?? row;
+				control && !control.matches(":disabled") ? control : (row ?? null);
 			/*
 			 * A ROW BEHIND `[hidden]` IS NOT A CURSOR THAT ARRIVED. `focus()` and
 			 * `scrollIntoView()` are silent no-ops on an element inside a closed
