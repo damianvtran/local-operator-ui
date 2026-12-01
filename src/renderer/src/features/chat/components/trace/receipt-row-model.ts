@@ -287,26 +287,24 @@ export function hubIdentity(
  * Clean sender display name for calm standalone hub receipt disclosures
  * (`Message from <name>`), omitting trailing `" · Reply requested"` and
  * `" · Steered"` tags that belong only in technical in-group rows and expanded
- * detail panes. Prefers human-chosen `label` and `sender.conversationName`
- * ahead of opaque `jobId` / `sessionId` fallbacks.
+ * detail panes. Prefers human-chosen `label`, `sender.conversationName`, and
+ * `peerName(sender)` (`cwd` basename or 8-char session prefix) ahead of opaque
+ * `jobId`, and returns `null` rather than unlocalized English fallback words so
+ * callers fall back through `t()`.
  */
 export function hubSenderName(
 	receipt: HubReceipt,
 	labels?: Partial<HubActorLabels>,
-): string {
+): string | null {
 	if (receipt.actor === OPERATOR_ACTOR && labels?.operator) {
 		return labels.operator;
 	}
 	return (
 		receipt.label.trim() ||
 		receipt.sender.conversationName.trim() ||
+		peerName(receipt.sender).name ||
 		receipt.jobId.trim() ||
-		receipt.sender.sessionId.trim() ||
-		(receipt.direction === "to_child"
-			? (labels?.parent ?? "Parent")
-			: receipt.direction === "to_parent"
-				? "Subagent"
-				: "Hub")
+		(receipt.direction === "to_child" ? (labels?.parent ?? null) : null)
 	);
 }
 
@@ -319,6 +317,7 @@ export function hubSenderName(
  */
 const JOB_RESULT_LABEL =
 	/^(?:background job|subagent)\s+(['"])([^\n]+?)\1(?:\s+(?:completed|failed|cancelled|paused|finished)\b|\s*[:.\u2014-]|$)/i;
+const LINE_BREAK = /\r?\n/;
 
 /**
  * Extracts a sanitised background-job or subagent display label from a
@@ -333,7 +332,7 @@ export function jobResultSenderLabel(record: {
 		if (typeof candidate !== "string") continue;
 		const trimmed = candidate.trim();
 		if (!trimmed) continue;
-		const firstLine = trimmed.split("\n", 1)[0] ?? "";
+		const firstLine = trimmed.split(LINE_BREAK, 1)[0] ?? "";
 		const matched = JOB_RESULT_LABEL.exec(firstLine);
 		if (!matched) continue;
 		const label = senderField(matched[2]);

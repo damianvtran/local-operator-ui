@@ -3143,31 +3143,48 @@ const NoticeRow = memo(function NoticeRow({
 				? t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
 				: t("ui.chat.canonical.segment.label.job");
 			const headlineText = wording?.headline ?? record.headline;
+			// `relayRow(text)` writes the complete raw text into `record.detail`
+			// whenever a `job_result` spans 3+ lines or >160 chars (`record.detail
+			// === record.text`). Render `record.detail` once in prose ink so we never
+			// stack a duplicated opening line or truncated prefix above it.
+			const detailReplacesHeadline = Boolean(
+				record.detail && record.detail === record.text && !wording?.headline,
+			);
 			const hasBody = Boolean(headlineText || record.detail);
 			return (
 				<MessageContainer isUser={false} isSmallView={isSmallView}>
 					<CalmReceiptDisclosure label={disclosureLabel}>
 						{hasBody ? (
-							<>
-								{headlineText ? (
-									<p
-										className={cn(
-											"whitespace-pre-wrap break-words text-body-sm text-ink",
-										)}
-									>
-										{headlineText}
-									</p>
-								) : null}
-								{record.detail ? (
-									<p
-										className={cn(
-											"whitespace-pre-wrap break-words text-body-sm text-ink-muted",
-										)}
-									>
-										{record.detail}
-									</p>
-								) : null}
-							</>
+							detailReplacesHeadline ? (
+								<p
+									className={cn(
+										"whitespace-pre-wrap break-words text-body-sm text-ink",
+									)}
+								>
+									<bdi dir="auto">{record.detail}</bdi>
+								</p>
+							) : (
+								<>
+									{headlineText ? (
+										<p
+											className={cn(
+												"whitespace-pre-wrap break-words text-body-sm text-ink",
+											)}
+										>
+											<bdi dir="auto">{headlineText}</bdi>
+										</p>
+									) : null}
+									{record.detail ? (
+										<p
+											className={cn(
+												"whitespace-pre-wrap break-words text-body-sm text-ink-muted",
+											)}
+										>
+											<bdi dir="auto">{record.detail}</bdi>
+										</p>
+									) : null}
+								</>
+							)
 						) : undefined}
 					</CalmReceiptDisclosure>
 					{providerAction ? (
@@ -3469,7 +3486,9 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 				>
 					{detailPane}
 				</CalmReceiptDisclosure>
-				{images}
+				{images.length > 0 ? (
+					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+				) : null}
 			</MessageContainer>
 		);
 	}
@@ -3578,23 +3597,25 @@ const HubRow = memo(function HubRow({
 	const detailContent = (
 		<>
 			<p className={cn("text-body-sm text-ink-muted")}>
-				{identity}
-				{receipt.direction ? ` · ${receipt.direction}` : ""}
-				{/* The surface the operator sent from (`desktop`, `tui`, …): a wire token, shown as the marker spelled it. */}
-				{receipt.surface ? ` · ${receipt.surface}` : ""}
-				{receipt.jobId && receipt.label
-					? ` ${t("ui.chat.canonical.transcript.job_suffix", { id: receipt.jobId })}`
-					: ""}
+				<bdi dir="auto">
+					{identity}
+					{receipt.direction ? ` · ${receipt.direction}` : ""}
+					{/* The surface the operator sent from (`desktop`, `tui`, …): a wire token, shown as the marker spelled it. */}
+					{receipt.surface ? ` · ${receipt.surface}` : ""}
+					{receipt.jobId && receipt.label
+						? ` ${t("ui.chat.canonical.transcript.job_suffix", { id: receipt.jobId })}`
+						: ""}
+				</bdi>
 			</p>
 			{Object.values(receipt.sender).some(Boolean) ? (
 				<p className={cn("text-body-sm text-ink-muted")}>
-					{peerIdentityLine(receipt.sender)}
+					<bdi dir="auto">{peerIdentityLine(receipt.sender)}</bdi>
 				</p>
 			) : null}
 			<p
 				className={cn("whitespace-pre-wrap break-words text-body-sm text-ink")}
 			>
-				{receipt.body}
+				<bdi dir="auto">{receipt.body}</bdi>
 			</p>
 		</>
 	);
@@ -3612,16 +3633,19 @@ const HubRow = memo(function HubRow({
 		const senderName = hubSenderName(receipt, {
 			parent: t("ui.chat.run_details.composer.actor_parent"),
 		});
+		const label = senderName
+			? t("ui.chat.canonical.tool_group.message_from", {
+					name: senderName,
+				})
+			: t("ui.chat.canonical.segment.label.peer");
 		return (
 			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<CalmReceiptDisclosure
-					label={t("ui.chat.canonical.tool_group.message_from", {
-						name: senderName,
-					})}
-				>
+				<CalmReceiptDisclosure label={label}>
 					{detailContent}
 				</CalmReceiptDisclosure>
-				{images}
+				{images.length > 0 ? (
+					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+				) : null}
 			</MessageContainer>
 		);
 	}
@@ -3660,13 +3684,16 @@ const PeerRow = memo(function PeerRow({
 		const label = name
 			? t("ui.chat.canonical.tool_group.message_from", { name })
 			: t("ui.chat.canonical.segment.label.peer");
+		// A pid-only sender with no body paints only the generic "Peer message"
+		// label when collapsed, so keep it expandable to expose `pid <N>`.
+		const hasExpandedDetail = detail || Boolean(!name && record.sender.pid);
 		return (
 			<MessageContainer isUser={false} isSmallView={isSmallView}>
 				<CalmReceiptDisclosure label={label}>
-					{detail ? (
+					{hasExpandedDetail ? (
 						<>
 							<p className={cn("text-body-sm text-ink-muted")}>
-								{peerIdentityLine(record.sender)}
+								<bdi dir="auto">{peerIdentityLine(record.sender)}</bdi>
 							</p>
 							{record.body ? (
 								<p
@@ -3674,7 +3701,7 @@ const PeerRow = memo(function PeerRow({
 										"whitespace-pre-wrap break-words text-body-sm text-ink",
 									)}
 								>
-									{record.body}
+									<bdi dir="auto">{record.body}</bdi>
 								</p>
 							) : null}
 						</>

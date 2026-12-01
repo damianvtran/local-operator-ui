@@ -2880,7 +2880,12 @@ function factsOfCollapsedSegment(
 		activeTool: null,
 		inFlightComposingCount: 0,
 		proseSummary,
-		receiptSender: placeholder.receiptSender ?? null,
+		receiptSender:
+			actions === 0 &&
+			placeholder.group === null &&
+			(placeholder.internal?.receipts ?? 1) <= 1
+				? (placeholder.receiptSender ?? null)
+				: null,
 		activeStartedAtMs: null,
 		group: placeholder.group
 			? { ...placeholder.group, rowIds: [placeholder.firstId] }

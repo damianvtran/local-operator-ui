@@ -3914,4 +3914,294 @@ test("23. singleReceiptSenderOf handles team_bridge_message and collapsed_segmen
 		(r) => r.kind === "collapsed_segment",
 	);
 	assert.equal(legacySeg?.receiptSender, undefined);
+
+	// R-MINOR-1: factsOfCollapsedSegment only forwards receiptSender when actions === 0,
+	// group === null, and internal.receipts <= 1 (matching factsOf / singleReceiptSenderOf).
+	for (const [label, overrides] of [
+		[
+			"non-zero action_count suppresses receiptSender",
+			{
+				id: "seg-receipt-actions",
+				segment_key: "seg:seg-receipt-actions",
+				action_count: 2,
+				action_buckets: [{ name: "read", count: 2 }],
+				receipt_sender: "Should Not Leak",
+			},
+		],
+		[
+			"multi-receipt group suppresses receiptSender",
+			{
+				id: "seg-receipt-group",
+				segment_key: "seg:seg-receipt-group",
+				group: {
+					key: "qg:multi",
+					family: "peer",
+					count: 2,
+					first_ts: TS / 1000 + 2,
+					last_ts: TS / 1000 + 4,
+					senders: [{ label: "Scout", count: 2 }],
+					actions: 0,
+					failed: 0,
+					open: false,
+				},
+				internal: {
+					receipts: 2,
+					first_ts: TS / 1000 + 2,
+					live: false,
+					unsettled: false,
+				},
+				receipt_sender: "Should Not Leak",
+			},
+		],
+		[
+			"internal.receipts > 1 without group suppresses receiptSender",
+			{
+				id: "seg-receipt-multi",
+				segment_key: "seg:seg-receipt-multi",
+				internal: {
+					receipts: 3,
+					first_ts: TS / 1000 + 2,
+					live: false,
+					unsettled: false,
+				},
+				receipt_sender: "Should Not Leak",
+			},
+		],
+	]) {
+		const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: "u-gate",
+					ts: TS / 1000,
+					type: "message",
+					payload: { kind: "message", role: "user", content: [{ text: "Hi" }] },
+				},
+				{
+					id: "a-gate",
+					ts: TS / 1000 + 1,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "Ready." }],
+						stop_reason: "stop",
+					},
+				},
+			],
+			collapsed_segments: [{ ...baseSeg, ...overrides }],
+			has_more: false,
+			cursor_missing: false,
+		});
+		const plan = collapsePlan(buildRows(page.records, []), {});
+		const seg = plan.runs[0]?.segments.find((s) =>
+			s.segmentIds.includes(overrides.id),
+		);
+		assert.equal(seg?.facts.receiptSender, null, label);
+	}
+});
+
+test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expandability, bdi isolation, and image spacing", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	t.after(() => {
+		setLocale("en");
+	});
+	const mountEntries = async (entries) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries,
+			has_more: false,
+			cursor_missing: false,
+		});
+		return mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: {
+						session_id: "sess-remediation-r1",
+						cwd: "/tmp",
+						epoch: 1,
+					},
+					transcript,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+	};
+
+	// R-MAJOR-2: unnamed to_parent and directionless HubRow use localized fallback (never "Subagent"/"Hub").
+	for (const [id, direction] of [
+		["unnamed-hub-to-parent", "to_parent"],
+		["unnamed-hub-bare", ""],
+	]) {
+		setLocale("en");
+		const { container } = await mountEntries([
+			{
+				id,
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "hub_message",
+					attribution: "user",
+					details: {
+						direction,
+						body: "Anonymous hub status update.",
+						text: "Anonymous hub status update.",
+					},
+				},
+			},
+		]);
+		const button = container.querySelector(
+			`[data-record-id="${id}"] [data-calm-receipt] button[aria-expanded]`,
+		);
+		assert.equal(button?.textContent?.trim(), "Peer message", `${id} in en`);
+		assert.ok(!button?.textContent?.includes("Subagent"));
+		assert.ok(!button?.textContent?.includes("Hub"));
+
+		await act(async () => {
+			setLocale("es");
+		});
+		assert.equal(
+			button?.textContent?.trim(),
+			"Mensaje de par",
+			`${id} localized in es`,
+		);
+
+		await act(async () => {
+			setLocale("ur");
+		});
+		assert.equal(
+			button?.textContent?.trim(),
+			"ہم مرتبہ پیغام",
+			`${id} localized in ur`,
+		);
+		setLocale("en");
+	}
+
+	// R-MINOR-2 + D2: pid-only standalone PeerRow with empty body stays expandable so `pid 92064` is reachable.
+	{
+		const { container } = await mountEntries([
+			{
+				id: "pid-only-peer",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "peer_message",
+					details: {
+						body: "",
+						sender: { pid: "92064" },
+					},
+				},
+			},
+		]);
+		const row = container.querySelector('[data-record-id="pid-only-peer"]');
+		const button = row?.querySelector(
+			"[data-calm-receipt] button[aria-expanded]",
+		);
+		assert.ok(
+			button,
+			"pid-only standalone peer with empty body remains expandable",
+		);
+		assert.equal(button?.textContent?.trim(), "Peer message");
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		});
+		assert.equal(button?.getAttribute("aria-expanded"), "true");
+		assert.ok(row?.textContent?.includes("pid 92064"));
+		assert.ok(row?.querySelector('[data-calm-receipt] bdi[dir="auto"]'));
+	}
+
+	// D3: standalone HubRow with attached image wraps sibling images in spaced `mt-2` container.
+	{
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const rec = {
+			kind: "custom",
+			id: "hub-with-img",
+			ts: TS,
+			customType: "hub_message",
+			level: "info",
+			category: null,
+			provider: null,
+			headline: "Screenshot attached",
+			detail: null,
+			text: "Screenshot attached",
+			attribution: "user",
+			receipt: {
+				body: "See attached screenshot.",
+				envelope: "",
+				direction: "to_parent",
+				label: "qa-agent",
+				jobId: "",
+				sender: {
+					pid: "",
+					conversationName: "",
+					cwd: "",
+					sessionId: "",
+					modelLabel: "",
+				},
+				expectsReply: false,
+				steer: false,
+				actor: "",
+				surface: "",
+			},
+			images: [
+				{
+					id: "img-1",
+					data: "AAAA",
+					attachment: null,
+					mimeType: "image/png",
+					name: "capture.png",
+				},
+			],
+		};
+		const { container } = await mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: { session_id: "sess-hub-img", cwd: "/tmp", epoch: 1 },
+					transcript: {
+						...EMPTY_TRANSCRIPT,
+						records: [rec],
+						index: new Map([[rec.id, 0]]),
+					},
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+		const row = container.querySelector('[data-record-id="hub-with-img"]');
+		const calm = row?.querySelector("[data-calm-receipt]");
+		const imgWrapper = calm?.nextElementSibling;
+		assert.ok(
+			imgWrapper?.className?.includes("mt-2"),
+			"standalone HubRow images sit inside a spaced mt-2 wrapper below the disclosure",
+		);
+	}
 });

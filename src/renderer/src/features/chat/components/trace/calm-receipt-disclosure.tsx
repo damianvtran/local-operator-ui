@@ -56,7 +56,8 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 			<div
 				data-calm-receipt=""
 				className={cn(
-					"flex min-h-8 items-center py-1 font-normal text-body-sm text-ink-dim",
+					ACTIVITY_ROW_HEIGHT,
+					"flex items-center font-sans font-normal text-body-sm text-ink-dim",
 					className,
 				)}
 				title={tooltip}
@@ -86,7 +87,7 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 				summary={(mark) => (
 					<span
 						className={cn(
-							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-normal text-body-sm text-ink-dim transition-colors group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
+							"inline-flex min-w-0 max-w-full items-center gap-1.5 font-sans font-normal text-body-sm text-ink-dim transition-colors group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
 						)}
 					>
 						<span className="min-w-0 truncate">{label}</span>

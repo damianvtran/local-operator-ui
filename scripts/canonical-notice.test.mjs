@@ -3,7 +3,8 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
-import { createElement as h } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 /*
@@ -58,6 +59,7 @@ const bundle = await build({
 	external: [
 		"react",
 		"react-dom",
+		"react-dom/client",
 		"react-dom/server",
 		"react/jsx-runtime",
 		/* One copy with the provider below; the hook inside the bundle must find
@@ -654,4 +656,188 @@ test("canonical music job_result preserves each track's monetary provenance", ()
 	assert.equal((markup.match(/Cost \$/g) ?? []).length, 3);
 	assert.match(markup, /data-music-track="track-3"/);
 	assert.match(markup, /Fixture attribution/);
+});
+
+test("R-MAJOR-1: applyHistoryPage multi-line (3+ lines) and >160-char standalone job_result rows expand without duplicating the opening line", async () => {
+	const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+		url: "http://localhost/",
+		pretendToBeVisual: true,
+	});
+	const { window } = dom;
+	const originals = new Map();
+	const pendingRafs = new Set();
+	const shims = {
+		window,
+		document: window.document,
+		HTMLElement: window.HTMLElement,
+		HTMLButtonElement: window.HTMLButtonElement,
+		HTMLInputElement: window.HTMLInputElement,
+		Element: window.Element,
+		Node: window.Node,
+		NodeFilter: window.NodeFilter,
+		MutationObserver: window.MutationObserver,
+		SVGElement: window.SVGElement,
+		MouseEvent: window.MouseEvent,
+		KeyboardEvent: window.KeyboardEvent,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		localStorage: window.localStorage,
+		navigator: window.navigator,
+		getComputedStyle: window.getComputedStyle.bind(window),
+		requestAnimationFrame: (cb) => {
+			const id = setTimeout(() => {
+				pendingRafs.delete(id);
+				cb(Date.now());
+			}, 0);
+			pendingRafs.add(id);
+			return id;
+		},
+		cancelAnimationFrame: (id) => {
+			pendingRafs.delete(id);
+			clearTimeout(id);
+		},
+		IS_REACT_ACT_ENVIRONMENT: true,
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+		IntersectionObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+			takeRecords() {
+				return [];
+			}
+		},
+		matchMedia: (query) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addEventListener() {},
+			removeEventListener() {},
+			addListener() {},
+			removeListener() {},
+			dispatchEvent: () => false,
+		}),
+	};
+	for (const [key, value] of Object.entries(shims)) {
+		originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, {
+			configurable: true,
+			writable: true,
+			value,
+		});
+	}
+	window.matchMedia ??= shims.matchMedia;
+	window.Element.prototype.scrollIntoView = () => {};
+
+	const { createRoot } = await import("react-dom/client");
+	const multiLineText = [
+		"background job 'multi-check' completed:",
+		"First finding line stays unique.",
+		"Second detail line confirms full body.",
+		"Third summary line ends cleanly.",
+	].join("\n");
+	const longSingleLineText = `background job 'long-check' completed: ${"Detailed diagnostic token ".repeat(8)}FINAL-MARKER`;
+
+	try {
+		for (const [label, id, rawText, expectedTrigger, uniqueNeedle] of [
+			[
+				"3+ line relayRow job_result",
+				"job-multiline",
+				multiLineText,
+				"Message from multi-check",
+				"background job 'multi-check' completed:",
+			],
+			[
+				">160-char relayRow job_result",
+				"job-longline",
+				longSingleLineText,
+				"Message from long-check",
+				"background job 'long-check' completed:",
+			],
+		]) {
+			const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id,
+						ts: 1_760_000_000,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: { job_id: id, text: rawText },
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			});
+			// Confirm relayRow populated detail === text (the exact condition R-MAJOR-1 guards).
+			assert.equal(transcript.records[0].detail, rawText, label);
+			const container = window.document.createElement("div");
+			window.document.body.appendChild(container);
+			const root = createRoot(container);
+			await act(async () => {
+				root.render(
+					h(
+						QueryClientProvider,
+						{ client: queryClient },
+						h(CanonicalTranscript, {
+							transcript,
+							gate: null,
+							waiting: false,
+							loadingOlder: false,
+							onLoadOlder: async () => true,
+							containerRef: { current: null },
+							isSmallView: false,
+							status: "live",
+							failure: null,
+							hydrated: true,
+							onReconnect: () => {},
+						}),
+					),
+				);
+			});
+			const row = container.querySelector(`[data-record-id="${id}"]`);
+			const button = row?.querySelector(
+				"[data-calm-receipt] button[aria-expanded]",
+			);
+			assert.equal(button?.textContent?.trim(), expectedTrigger, label);
+			await act(async () => {
+				button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			const paragraphs = [...row.querySelectorAll("[data-calm-receipt] p")];
+			assert.equal(
+				paragraphs.length,
+				1,
+				`${label}: expanded panel renders full detail once without stacking a duplicate headline`,
+			);
+			const bodyText = paragraphs[0].textContent ?? "";
+			assert.equal(bodyText, rawText, `${label}: full unclipped text renders`);
+			assert.equal(
+				bodyText.split(uniqueNeedle).length - 1,
+				1,
+				`${label}: opening line appears exactly once`,
+			);
+			assert.ok(
+				paragraphs[0].querySelector('bdi[dir="auto"]'),
+				`${label}: expanded body isolates prose direction with <bdi dir="auto">`,
+			);
+			await act(async () => {
+				root.unmount();
+			});
+			container.remove();
+		}
+	} finally {
+		for (const id of pendingRafs) clearTimeout(id);
+		pendingRafs.clear();
+		dom.window.close();
+		for (const [key, descriptor] of originals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globalThis[key];
+		}
+	}
 });

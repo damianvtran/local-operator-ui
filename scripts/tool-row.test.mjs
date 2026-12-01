@@ -3389,7 +3389,7 @@ test("hubSenderName returns clean sender name without Reply requested / Steered 
 		"design-reviewer · Reply requested",
 	);
 
-	// Prefers sender.conversationName ahead of opaque jobId when label is absent.
+	// Prefers sender.conversationName and peerName(sender) (cwd basename, 8-char sessionId) ahead of jobId.
 	const convNamed = hubFields({
 		direction: "to_parent",
 		job_id: "job-77",
@@ -3399,7 +3399,32 @@ test("hubSenderName returns clean sender name without Reply requested / Steered 
 	});
 	assert.equal(hubSenderName(convNamed, labels), "platform-scout");
 
-	// Falls back through jobId -> sessionId -> localized direction word.
+	assert.equal(
+		hubSenderName(
+			hubFields({
+				direction: "to_parent",
+				job_id: "job-77",
+				body: "done",
+				sender: {
+					cwd: "/Users/damian/local-operator-ui",
+					session_id: "01J8ZQ4K7XABCDEF0123456789",
+				},
+			}),
+			labels,
+		),
+		"local-operator-ui/",
+	);
+	assert.equal(
+		hubSenderName(
+			hubFields({
+				direction: "to_parent",
+				body: "done",
+				sender: { session_id: "01J8ZQ4K7XABCDEF0123456789" },
+			}),
+			labels,
+		),
+		"01J8ZQ4K",
+	);
 	assert.equal(
 		hubSenderName(
 			hubFields({ direction: "to_parent", job_id: "job-77", body: "done" }),
@@ -3407,30 +3432,20 @@ test("hubSenderName returns clean sender name without Reply requested / Steered 
 		),
 		"job-77",
 	);
-	assert.equal(
-		hubSenderName(
-			hubFields({
-				direction: "to_parent",
-				body: "done",
-				sender: { session_id: "sess-abc" },
-			}),
-			labels,
-		),
-		"sess-abc",
-	);
 	const parentSteer = hubFields({
 		direction: "to_child",
 		steer: true,
 		body: "Switch branch.",
 	});
 	assert.equal(hubSenderName(parentSteer, labels), "Parent agent");
-	assert.equal(hubSenderName(parentSteer), "Parent");
+	// Without host labels or named sender, hubSenderName returns null rather than unlocalized English.
+	assert.equal(hubSenderName(parentSteer), null);
 	assert.equal(hubIdentity(parentSteer, labels), "Parent agent · Steered");
 	assert.equal(
 		hubSenderName(hubFields({ direction: "to_parent", body: "done" }), labels),
-		"Subagent",
+		null,
 	);
-	assert.equal(hubSenderName(hubFields({ body: "note" }), labels), "Hub");
+	assert.equal(hubSenderName(hubFields({ body: "note" }), labels), null);
 });
 
 test("jobResultSenderLabel extracts background job / subagent label from header line only", () => {
@@ -3447,6 +3462,19 @@ test("jobResultSenderLabel extracts background job / subagent label from header 
 			headline: "background job 'worker-3' failed: Provider connection failed.",
 		}),
 		"worker-3",
+	);
+	// CRLF bare-header and status lines match cleanly without trailing CR breaking $.
+	assert.equal(
+		jobResultSenderLabel({
+			text: "background job 'win-bare'\r\nLine two.",
+		}),
+		"win-bare",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			text: "subagent 'win-scout' completed\r\nDone.",
+		}),
+		"win-scout",
 	);
 	// Apostrophe inside the quoted label survives intact without swallowing later quotes.
 	assert.equal(
