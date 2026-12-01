@@ -722,6 +722,38 @@ export const teamBridgeMessageSchema = z
 		body_hash: z.string().optional(),
 		origin: teamBridgeMessageOriginSchema,
 		agent_label: z.string().optional(),
+		/*
+		 * Hosted-MCP attribution (agent-server RFC §3 F3). All additive and
+		 * fail-soft: older hubs omit them, and a malformed value costs only the
+		 * subtle attribution byline, never the message. `via_mcp_grant_id` is
+		 * never projected on the wire. Controls/bidi chars are stripped at the
+		 * boundary; `teamBridgeViaMcpAttribution` enforces spoof-resistance
+		 * (unverified DCR clients never render self-declared names or roles).
+		 */
+		via_mcp_client: z
+			.string()
+			.max(128)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
+		via_mcp_client_kind: z
+			.string()
+			.max(64)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
+		via_mcp_agent_label: z
+			.string()
+			.max(64)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
 		created_at: z.string(),
 		reactions: historyReactionsSchema.optional(),
 		/*

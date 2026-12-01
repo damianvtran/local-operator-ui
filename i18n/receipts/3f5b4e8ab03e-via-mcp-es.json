@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit (Wave 1, consolidated 7-locale pass) — feat/bridge-mcp-attribution",
+  "locale": "es",
+  "namespace": "ui.teamBridge",
+  "date": "2026-12-01",
+  "base_head": "01b3ebcd25e76852aea47fb275a1732f82034f73",
+  "instance": "3f5b4e8ab03e-via-mcp-es",
+  "auditor": {
+    "agent": "translation-auditor",
+    "role": "independent translation auditor; did not author or edit these translations",
+    "model": "google/gemini",
+    "independence": "Independent subagent session 3f5b4e8a-b03e-4ef2-9ccc-223611fed5c3 (translation-auditor); separate from the coder/translator. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "3f5b4e8ab03e-via-mcp-es"
+  },
+  "model": "google/gemini",
+  "status": "passed",
+  "result": "clean",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/es.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "INFO",
+      "key": "ui.teamBridge.sender.via_mcp*",
+      "note": "Neutral Spanish (tú); concise inline header bylines (vía {client}, vía MCP no verificado) avoid overflow; tooltips (Enviado mediante {client} por MCP) keep MCP verbatim and match catalogue asistente usage. ICU placeholders, NFC, and key parity verified."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "vía {client}",
+    "ui.teamBridge.sender.via_mcp_role": "vía {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "vía MCP no verificado",
+    "ui.teamBridge.sender.via_mcp_tooltip": "Enviado mediante {client} por MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "Enviado mediante {client} por MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "Enviado mediante {client} ({host}) por MCP",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "Enviado mediante {client} ({host}) por MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "Enviado mediante un asistente MCP no verificado"
+  },
+  "scope": "feat/bridge-mcp-attribution: 8 newly added ui.teamBridge.sender.via_mcp* keys; remaining 443 keys unchanged from previously audited bytes",
+  "en_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+  "context_sha256": "343a643befdc0a9406b055ccda8d49d1a694d98f46bd4ab311b2a99c6a1b7a6a",
+  "target_sha256": "5965542dfdb75c9d6d6903012a462c2686b52aa6c35dbc511e86054cc1ec5dc3",
+  "sha256": {
+    "es": "5965542dfdb75c9d6d6903012a462c2686b52aa6c35dbc511e86054cc1ec5dc3",
+    "en": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6"
+  }
+}

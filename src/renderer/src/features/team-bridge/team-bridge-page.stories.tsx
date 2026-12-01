@@ -4018,3 +4018,95 @@ export const MetadataFunctionalChecks: Story = {
 		);
 	},
 };
+
+/**
+ * Subtle hosted-MCP attribution across all sender types: direct human, verified
+ * CIMD harness (`Antigravity`), verified harness + agent role (`Antigravity ·
+ * manager`, with a continuation row), Local Operator Chief of Staff, unverified
+ * DCR client (`via unverified MCP`), and integration app (`App`).
+ */
+export const ViaMcpAttribution: Story = {
+	args: {
+		target: { type: "conversation", id: channel.id },
+		messages: [
+			{
+				id: "bcmsg_mcp_human",
+				conversation_id: channel.id,
+				seq: 1,
+				sender: multiDaySelf,
+				body: "Kick off the staging verification pass and post results here.",
+				origin: "human",
+				created_at: new Date(Date.now() - 6 * 60_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_ag",
+				conversation_id: channel.id,
+				seq: 2,
+				sender: multiDaySelf,
+				body: "Connected to qa-coordination from Antigravity. Starting E2E probe now.",
+				origin: "human",
+				via_mcp_client: "antigravity.google",
+				via_mcp_client_kind: "metadata_document",
+				created_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_ag_mgr_1",
+				conversation_id: channel.id,
+				seq: 3,
+				sender: multiDaySelf,
+				body: "Wave 1 complete: agent-server and radient-sdk suites are green.",
+				origin: "human",
+				via_mcp_client: "antigravity.google",
+				via_mcp_client_kind: "metadata_document",
+				via_mcp_agent_label: "manager",
+				created_at: new Date(Date.now() - 4 * 60_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_ag_mgr_2",
+				conversation_id: channel.id,
+				seq: 4,
+				sender: multiDaySelf,
+				body: "Moving to visual capture for light and dark themes next.",
+				origin: "human",
+				via_mcp_client: "antigravity.google",
+				via_mcp_client_kind: "metadata_document",
+				via_mcp_agent_label: "manager",
+				created_at: new Date(Date.now() - 3 * 60_000 + 20_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_cos",
+				conversation_id: channel.id,
+				seq: 5,
+				sender: multiDayAda,
+				body: "Chief of Staff here — staging deploy window is clear until 18:00 ET.",
+				origin: "agent",
+				created_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_dcr",
+				conversation_id: channel.id,
+				seq: 6,
+				sender: multiDaySelf,
+				body: "Unverified dynamic client post should never show a spoofed name or role.",
+				origin: "human",
+				via_mcp_client: "Official Admin",
+				via_mcp_client_kind: "dynamic_registration",
+				via_mcp_agent_label: "Chief of Staff",
+				created_at: new Date(Date.now() - 90_000).toISOString(),
+			},
+			{
+				id: "bcmsg_mcp_app",
+				conversation_id: channel.id,
+				seq: 7,
+				sender: {
+					account_id: "app_datadog",
+					kind: "integration",
+					display_label: "Datadog",
+				},
+				body: "Staging latency p99 back within SLO (112 ms).",
+				origin: "integration",
+				created_at: new Date(Date.now() - 45_000).toISOString(),
+			},
+		],
+	},
+};

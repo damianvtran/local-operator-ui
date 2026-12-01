@@ -814,6 +814,14 @@ const IDENTICAL_OK = new Map([
 		"French preposition « via » has the same spelling; {transport} is preserved.",
 	],
 	[
+		"ui.teamBridge.sender.via_mcp",
+		"French preposition « via » has the same spelling; {client} is preserved.",
+	],
+	[
+		"ui.teamBridge.sender.via_mcp_role",
+		"French preposition « via » has the same spelling; {client} and {role} are preserved.",
+	],
+	[
 		"ui.mesh.mesh_approvals.session_suffix",
 		"French cognate plus placeholder: « session » is unchanged.",
 	],
