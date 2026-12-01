@@ -388,5 +388,300 @@
 		"role": "Button on the passive Guard entry that opens the full consent prompt",
 		"tone": "Short label, sentence case",
 		"note": "Opens the prompt for review; it does not answer it. One word, an imperative."
+	},
+	"ui.guard.button_cancel": {
+		"role": "Cancel button in Guard work-session dialogs",
+		"tone": "plain, calm, factual",
+		"note": "Short label, sentence case."
+	},
+	"ui.guard.work_summary_none": {
+		"role": "Settings Guard work-sessions summary line when no teams are selected",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "States that work sessions are not sharing because no teams are selected."
+	},
+	"ui.guard.work_summary_selected": {
+		"role": "Settings Guard work-sessions summary line when teams are selected",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "ICU plural on {count}; {names} is the locale-separated list of selected team names."
+	},
+	"ui.guard.work_summary_unavailable": {
+		"role": "Settings Guard work-sessions summary line when the host reports work sharing is unavailable",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "{reason} is one of the localized work_unavailable_* strings."
+	},
+	"ui.guard.work_unavailable_checker": {
+		"role": "Reason substituted into work_summary_unavailable when the local work-only checker is unavailable on this device",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "No placeholders."
+	},
+	"ui.guard.work_unavailable_generic": {
+		"role": "Fallback reason substituted into work_summary_unavailable when the host reports work sharing is unavailable",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "No placeholders."
+	},
+	"ui.guard.work_choose_teams": {
+		"role": "Button in Settings Guard work sessions when zero teams are selected",
+		"tone": "Short label, sentence case",
+		"note": "Opens the Team Picker modal."
+	},
+	"ui.guard.work_edit_teams": {
+		"role": "Button in Settings Guard work sessions when one or more teams are selected",
+		"tone": "Short label, sentence case",
+		"note": "Opens the Team Picker modal to edit selected teams."
+	},
+	"ui.guard.work_needs_reselect_hint": {
+		"role": "Quiet note in Settings Guard work sessions when one or more teams require reselection",
+		"tone": "plain, calm, factual",
+		"note": "ICU plural on {count}."
+	},
+	"ui.guard.work_status_active": {
+		"role": "Settings Guard work-sessions sharing status when active (not paused)",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Shown beside the Pause sharing button."
+	},
+	"ui.guard.work_status_pausing": {
+		"role": "Settings Guard work-sessions status while Pause sharing is in flight",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Shown while confirming with the host that new sends have stopped."
+	},
+	"ui.guard.work_status_paused": {
+		"role": "Settings Guard work-sessions status when work sharing is paused",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Shown beside the Resume sharing button."
+	},
+	"ui.guard.work_status_pause_retry": {
+		"role": "Settings Guard work-sessions status when pause confirmation failed",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Shown beside the Retry button; never claims pause succeeded."
+	},
+	"ui.guard.work_button_pause": {
+		"role": "Button to pause Guard work-session sharing for this installation",
+		"tone": "Short label, sentence case",
+		"note": "Pauses work-session sharing without revoking Guard consent."
+	},
+	"ui.guard.work_button_resume": {
+		"role": "Button to resume Guard work-session sharing after a work pause",
+		"tone": "Short label, sentence case",
+		"note": "Distinct from Send a report."
+	},
+	"ui.guard.work_button_retry": {
+		"role": "Retry button when confirming a work pause failed",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_disclosure": {
+		"role": "Honest disclosure copy in Settings Guard work sessions (C4 Addendum §4)",
+		"tone": "plain, calm, factual; honest privacy disclosure",
+		"note": "Explains local check on finish, temporary/private exclusion, and that the local check can miss context."
+	},
+	"ui.guard.work_teams_saved": {
+		"role": "Polite live-region announcement after saving work-session teams",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.work_paused_announced": {
+		"role": "Polite live-region announcement after pausing work-session sharing",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.work_resumed_announced": {
+		"role": "Polite live-region announcement after resuming work-session sharing",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.work_picker_title": {
+		"role": "Team Picker dialog title in Settings Guard work sessions",
+		"tone": "plain, calm, factual",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.work_picker_description": {
+		"role": "Team Picker dialog subtitle",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_picker_group_org": {
+		"role": "Team Picker section heading for organization-managed teams",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_picker_group_local_confirmed": {
+		"role": "Team Picker section heading for local teams confirmed for this organization",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_picker_group_needs_reselect": {
+		"role": "Team Picker section heading for teams requiring reselection",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_picker_group_needs_reselect_note": {
+		"role": "Helper note under the disabled Needs reselect section in the Team Picker",
+		"tone": "plain, calm, factual",
+		"note": "Explains why teams in this section are disabled and cannot be selected until their organization assignment is confirmed again."
+	},
+	"ui.guard.work_picker_group_local_unassigned": {
+		"role": "Team Picker section heading for local teams not currently assigned to this organization",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_picker_assigned_elsewhere": {
+		"role": "Explanatory note for a disabled local team already assigned to another organization",
+		"tone": "plain, calm, factual",
+		"note": "Explains why the checkbox is disabled: must be removed from the other organization first."
+	},
+	"ui.guard.work_picker_empty": {
+		"role": "Empty state inside the Team Picker when no teams exist",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.work_picker_save": {
+		"role": "Primary save button in the Team Picker dialog",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.report_button": {
+		"role": "Separate deliberate button to open the Send a report dialog",
+		"tone": "Short label, sentence case",
+		"note": "Distinct from Resume sharing; works during Work Pause, blocked when Guard is stopped."
+	},
+	"ui.guard.report_blocked_stopped": {
+		"role": "Note shown when Send a report is disabled because Guard sharing is stopped",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.report_dialog_title": {
+		"role": "Title of the Send a report dialog",
+		"tone": "plain, calm, factual",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.report_dialog_description": {
+		"role": "Description in the Send a report dialog explaining enum-only reports",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Zero session prefills or free text."
+	},
+	"ui.guard.report_kind_credential_exposure": {
+		"role": "Closed report kind option in the Send a report dialog",
+		"tone": "Short label, sentence case",
+		"note": "Maps to enum credential_exposure."
+	},
+	"ui.guard.report_kind_excessive_guardrail": {
+		"role": "Closed report kind option in the Send a report dialog",
+		"tone": "Short label, sentence case",
+		"note": "Maps to enum excessive_guardrail."
+	},
+	"ui.guard.report_kind_other": {
+		"role": "Closed report kind option in the Send a report dialog",
+		"tone": "Short label, sentence case",
+		"note": "Maps to enum other."
+	},
+	"ui.guard.report_submit": {
+		"role": "Submit button in the Send a report dialog",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.report_sent": {
+		"role": "Confirmation message and live announcement after sending a report",
+		"tone": "plain, calm, factual",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.report_failed": {
+		"role": "Error notice if sending a report fails",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.session_unshared": {
+		"role": "Default status label on a fresh unshared session bar",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_start_work_org": {
+		"role": "Subtle button label on a fresh session to bind it as a work session for one eligible organization",
+		"tone": "Short label, sentence case",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.session_start_work_generic": {
+		"role": "Subtle button label on a fresh session when more than one organization has eligible work teams",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.session_choose_team_aria": {
+		"role": "Accessible label for the team selection menu when starting a work session",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.session_bind_failed": {
+		"role": "Inline warning when binding a session to a work team fails",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Reassures that nothing is being shared."
+	},
+	"ui.guard.session_eligible": {
+		"role": "Active bound work session bar status text",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Refers to the Finish work session control."
+	},
+	"ui.guard.session_button_keep_private": {
+		"role": "Button on an active bound work session to mark it irreversibly private",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.session_button_finish": {
+		"role": "Button on an active bound work session to seal and locally check it",
+		"tone": "Short label, sentence case",
+		"note": "Acts once without confirmation pop-up."
+	},
+	"ui.guard.session_keep_private_title": {
+		"role": "Confirmation dialog title for Keep private",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.session_keep_private_hint": {
+		"role": "Hint/confirmation body explaining Keep private is irreversible for an active work session",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_keep_private_post_finish_hint": {
+		"role": "Hint/confirmation body explaining Keep private after Finish (while checking or queued), including the honest handoff limit",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Explains that pending activity is discarded, though a send already in progress may finish."
+	},
+	"ui.guard.session_private_status": {
+		"role": "Calm status text for a session that was marked private",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_checking": {
+		"role": "Status text while the zero-egress local check runs after Finish",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_queued": {
+		"role": "Status text when the local check passed and usage data is waiting to send",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_readonly_queued": {
+		"role": "Read-only banner status when a sealed work session is checked and waiting to send",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_readonly_shared": {
+		"role": "Read-only banner status after a finished work session's usage data was shared (designer D1–D9 wording)",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "{org} is the organization's display name, verbatim. Must say 'Usage data shared', never 'Session shared'."
+	},
+	"ui.guard.session_readonly_not_shared": {
+		"role": "Read-only banner status after a finished work session was excluded by the local check",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.session_continue_new": {
+		"role": "Button on a read-only finished work session to open a fresh unshared session without history",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.session_action_failed": {
+		"role": "Inline warning when Keep private or Finish work session fails",
+		"tone": "plain, calm, factual",
+		"note": ""
 	}
 }

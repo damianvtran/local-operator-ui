@@ -225,6 +225,8 @@ export type GuardSettingsViewProps = {
 	onShareAgain: (tenant: string) => void;
 	/** Rendered above the orgs: the pending prompt entries (a slot so stories can fix them). */
 	prompts?: React.ReactNode;
+	/** Optional C4 work-sessions card rendered inside each sharing org block. */
+	renderWorkSessions?: (org: GuardOrg) => React.ReactNode;
 };
 
 const OrgBlock: FC<{
@@ -233,9 +235,19 @@ const OrgBlock: FC<{
 	busy: boolean;
 	failed: boolean;
 	revoked: GuardSettingsViewProps["revoked"];
+	workSessions?: React.ReactNode;
 	onAskRevoke: (tenant: string, opener: HTMLElement) => void;
 	onShareAgain: (tenant: string) => void;
-}> = ({ org, status, busy, failed, revoked, onAskRevoke, onShareAgain }) => {
+}> = ({
+	org,
+	status,
+	busy,
+	failed,
+	revoked,
+	workSessions,
+	onAskRevoke,
+	onShareAgain,
+}) => {
 	const sharing = org.state === "sharing" || org.state === "sharing_pending";
 	const shared = GUARD_SCOPE_ORDER.filter((s) => org.scopes_shared.includes(s));
 	return (
@@ -300,6 +312,7 @@ const OrgBlock: FC<{
 					<p className="text-meta text-ink-dim" data-testid="guard-visibility">
 						{guardVisibilityLine(new Set<GuardScope>(org.scopes_shared))}
 					</p>
+					{workSessions}
 				</>
 			) : null}
 			{/*
@@ -368,6 +381,7 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	onRevoke,
 	onShareAgain,
 	prompts,
+	renderWorkSessions,
 }) => {
 	useI18nLocale();
 	const [confirm, setConfirm] = useState<string | null>(null);
@@ -443,6 +457,7 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 						busy={busyTenant === org.tenant}
 						failed={failedTenant === org.tenant}
 						revoked={revoked}
+						workSessions={renderWorkSessions?.(org)}
 						onAskRevoke={(tenant, opener) => {
 							stopOpener.current = opener;
 							setConfirm(tenant);

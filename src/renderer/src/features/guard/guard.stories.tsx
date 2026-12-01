@@ -27,6 +27,13 @@ import {
 	type GuardStatus,
 	guardStatus,
 } from "../../../../shared/guard-status";
+import {
+	type EligibleWorkOrg,
+	type GuardSessionScope,
+	type GuardWorkScope,
+	guardSessionScope,
+	guardWorkScope,
+} from "../../../../shared/guard-work-scope";
 import { approvalRows } from "../mesh/mesh-approvals";
 import {
 	GuardConsentDialog,
@@ -36,7 +43,9 @@ import {
 import { ORG_MARK } from "./guard-org-mark";
 import { GuardPromptEntry } from "./guard-prompt-entries";
 import { type GuardPromptView, guardPromptView } from "./guard-prompt-model";
+import { GuardSessionWorkBar } from "./guard-session-work-bar";
 import { GuardSettingsView, type GuardViewerRole } from "./guard-settings-view";
+import { GuardWorkSessionsCard } from "./guard-work-sessions-card";
 
 const D = (c: string) => `sha256:${c.repeat(64)}`;
 
@@ -656,4 +665,458 @@ export const GalleryOther: Story = {
 			</div>
 		);
 	},
+};
+
+/* ---------------------------------------------- C4 work-only sharing */
+
+function workScopeFixture(over: Partial<GuardWorkScope> = {}): GuardWorkScope {
+	const parsed = guardWorkScope({
+		tenant_id: "ten_acme",
+		available: true,
+		unavailable_reason: null,
+		paused: false,
+		policy_gen: 3,
+		selected_team_ids: ["tm_platform", "local_applied"],
+		teams: [
+			{
+				id: "tm_platform",
+				name: "Platform",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+			{
+				id: "tm_security",
+				name: "Security",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+			{
+				id: "local_applied",
+				name: "Applied ML",
+				source: "local",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+			{
+				id: "local_legacy",
+				name: "Legacy Ops",
+				source: "local",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: true,
+			},
+			{
+				id: "local_personal",
+				name: "Weekend Experiments",
+				source: "local",
+				assigned_tenant_id: null,
+				needs_reselect: false,
+			},
+			{
+				id: "local_birch",
+				name: "Birch Consulting",
+				source: "local",
+				assigned_tenant_id: "ten_birch",
+				needs_reselect: false,
+			},
+		],
+		local_checker_status: "local_llm",
+		...over,
+	});
+	if (!parsed) throw new Error("fixture work scope did not parse");
+	return parsed;
+}
+
+function sessionScopeFixture(
+	over: Partial<GuardSessionScope> = {},
+): GuardSessionScope {
+	const parsed = guardSessionScope({
+		session_id: "a1b2c3d4e5f6",
+		bound: true,
+		tenant_id: "ten_acme",
+		org_name: "Acme Robotics",
+		team_id: "tm_platform",
+		team_name: "Platform",
+		private: false,
+		temporary: false,
+		sealed: false,
+		share_state: "eligible",
+		...over,
+	});
+	if (!parsed) throw new Error("fixture session scope did not parse");
+	return parsed;
+}
+
+const ELIGIBLE_ORGS: EligibleWorkOrg[] = [
+	{
+		tenantId: "ten_acme",
+		orgName: "Acme Robotics",
+		teams: [
+			{
+				id: "tm_platform",
+				name: "Platform",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+			{
+				id: "local_applied",
+				name: "Applied ML",
+				source: "local",
+				assigned_tenant_id: "ten_acme",
+				needs_reselect: false,
+			},
+		],
+	},
+];
+
+const noopTrue = () => true;
+
+const workCard = (
+	scope: GuardWorkScope,
+	over: Partial<React.ComponentProps<typeof GuardWorkSessionsCard>> = {},
+) => (
+	<Frame>
+		<GuardWorkSessionsCard
+			orgName="Acme Robotics"
+			scope={scope}
+			onSaveTeams={noopTrue}
+			onPause={noop}
+			onResume={noop}
+			onSendReport={noopTrue}
+			{...over}
+		/>
+	</Frame>
+);
+
+export const WorkSessionsEmpty: Story = {
+	render: () => workCard(workScopeFixture({ selected_team_ids: [] })),
+};
+
+export const WorkSessionsSelected: Story = {
+	render: () => workCard(workScopeFixture()),
+};
+
+export const WorkSessionsInSettings: Story = {
+	render: () =>
+		view(status([{}]), {
+			renderWorkSessions: () => (
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			),
+		}),
+};
+
+export const WorkSessionsTeamPicker: Story = {
+	render: () => workCard(workScopeFixture(), { initialPickerOpen: true }),
+};
+
+export const WorkSessionsTeamPickerNeedsReselectSelected: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				selected_team_ids: ["tm_platform", "local_legacy"],
+			}),
+			{ initialPickerOpen: true },
+		),
+};
+
+export const WorkSessionsUnavailable: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				available: false,
+				unavailable_reason: "local_checker_unavailable",
+				local_checker_status: "unavailable",
+			}),
+		),
+};
+
+export const WorkSessionsNarrow: Story = {
+	render: () => (
+		<div className="w-[340px] bg-surface p-3">
+			<GuardWorkSessionsCard
+				orgName="Acme Robotics"
+				scope={workScopeFixture()}
+				onSaveTeams={noopTrue}
+				onPause={noop}
+				onResume={noop}
+				onSendReport={noopTrue}
+			/>
+		</div>
+	),
+};
+
+export const WorkSessionsPausing: Story = {
+	render: () => workCard(workScopeFixture(), { pausePhase: "pausing" }),
+};
+
+export const WorkSessionsPaused: Story = {
+	render: () => workCard(workScopeFixture({ paused: true })),
+};
+
+export const WorkSessionsPauseRetry: Story = {
+	render: () => workCard(workScopeFixture(), { pausePhase: "retry" }),
+};
+
+export const WorkSessionsSendReport: Story = {
+	render: () =>
+		workCard(workScopeFixture({ paused: true }), { initialReportOpen: true }),
+};
+
+export const WorkSessionsReportBlockedStopped: Story = {
+	render: () => workCard(workScopeFixture(), { guardStopped: true }),
+};
+
+const sessionBarFrame = (
+	props: Partial<React.ComponentProps<typeof GuardSessionWorkBar>> = {},
+) => (
+	<div className="w-[640px] max-w-full bg-canvas p-6">
+		<GuardSessionWorkBar
+			session={null}
+			eligibleOrgs={ELIGIBLE_ORGS}
+			isFreshSession
+			onBind={noop}
+			onMarkPrivate={noop}
+			onFinish={noop}
+			onContinueInNewSession={noop}
+			{...props}
+		/>
+	</div>
+);
+
+export const SessionFreshUnshared: Story = {
+	render: () => sessionBarFrame(),
+};
+
+export const SessionActiveEligible: Story = {
+	render: () => sessionBarFrame({ session: sessionScopeFixture() }),
+};
+
+export const SessionKeepPrivateConfirm: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture(),
+			initialKeepPrivateOpen: true,
+		}),
+};
+
+export const SessionPrivate: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				private: true,
+				share_state: "private",
+			}),
+		}),
+};
+
+export const SessionChecking: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "checking",
+			}),
+		}),
+};
+
+export const SessionCheckingKeepPrivateConfirm: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "checking",
+			}),
+			initialKeepPrivateOpen: true,
+		}),
+};
+
+export const SessionQueued: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "queued",
+			}),
+		}),
+};
+
+export const SessionReadOnlyShared: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "shared",
+			}),
+		}),
+};
+
+export const SessionReadOnlyNotShared: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "not_shared",
+			}),
+		}),
+};
+
+export const GalleryWorkSessions: Story = {
+	render: () => (
+		<div className="grid w-[1240px] grid-cols-2 gap-x-8 gap-y-6 bg-canvas p-6">
+			<Labelled name="Settings: no teams selected">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture({ selected_team_ids: [] })}
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: teams selected (active)">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: pausing">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					pausePhase="pausing"
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: paused (report still available)">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture({ paused: true })}
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: pause retry">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					pausePhase="retry"
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: unavailable (local check)">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture({
+						available: false,
+						unavailable_reason: "local_checker_unavailable",
+						local_checker_status: "unavailable",
+					})}
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: Guard stopped (report blocked)">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture()}
+					guardStopped
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Session: fresh unshared">
+				<GuardSessionWorkBar
+					session={null}
+					eligibleOrgs={ELIGIBLE_ORGS}
+					isFreshSession
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+			<Labelled name="Session: active eligible">
+				<GuardSessionWorkBar
+					session={sessionScopeFixture()}
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+			<Labelled name="Session: checking on this device">
+				<GuardSessionWorkBar
+					session={sessionScopeFixture({
+						sealed: true,
+						share_state: "checking",
+					})}
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+			<Labelled name="Session: read-only usage data shared">
+				<GuardSessionWorkBar
+					session={sessionScopeFixture({
+						sealed: true,
+						share_state: "shared",
+					})}
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+			<Labelled name="Session: read-only not shared">
+				<GuardSessionWorkBar
+					session={sessionScopeFixture({
+						sealed: true,
+						share_state: "not_shared",
+					})}
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+			<Labelled name="Session: private">
+				<GuardSessionWorkBar
+					session={sessionScopeFixture({
+						private: true,
+						share_state: "private",
+					})}
+					onBind={noop}
+					onMarkPrivate={noop}
+					onFinish={noop}
+					onContinueInNewSession={noop}
+				/>
+			</Labelled>
+		</div>
+	),
 };

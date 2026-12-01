@@ -26,6 +26,7 @@ import { DESKTOP_DIFF_PAGE_MAX_ROWS } from "./desktop-diff-page";
 // The feed's frame family lives beside the session stream's, so the two cannot
 // drift into disagreeing about the envelope they deliberately share.
 import type { DesktopFeedFrame } from "./desktop-session-contract";
+import { GUARD_REPORT_KINDS } from "./guard-work-scope";
 import { appendJournalOrderIds } from "./journal-order-query";
 import {
 	LINK_PREVIEW_MAX_URL_CHARS,
@@ -401,6 +402,13 @@ const remoteRunDirectory = z.string().min(1).max(4096);
 const approvalId = z.string().regex(/^ap_[0-9a-hjkmnp-tv-z]{1,64}$/);
 /** A Guard org id: the agent-server tenant id, opaque, never a path fragment. */
 const guardTenant = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+/** A Guard work-scope team id (org team id or local team slug), never a path fragment. */
+const guardTeamId = z
+	.string()
+	.regex(/^[A-Za-z0-9_.:-]{1,160}$/)
+	.refine((value) => value !== "." && value !== ".." && !value.includes(".."));
+/** Closed report-kind enum for deliberate Guard reports (zero free text). */
+const guardReportKind = z.enum(GUARD_REPORT_KINDS);
 /** Core's pairing id/nonce grammar (`network/pairing_attest.py` `_ID`). */
 export const MESH_PAIRING_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /**
@@ -5818,6 +5826,47 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z.object({ op: z.literal("guard.nonTeamCard") }).strict(),
 	z.object({ op: z.literal("guard.revoke"), tenant: guardTenant }).strict(),
 	z.object({ op: z.literal("guard.shareAgain"), tenant: guardTenant }).strict(),
+	/*
+	 * RADIENT GUARD C4 WORK-ONLY SHARING: per-org work team selection, work
+	 * pause/resume, deliberate enum-only reports, and per-session bind/private/
+	 * finish controls. Still zero grant or scope-widening ops here, and
+	 * `guard.reports.send` accepts ONLY the closed `kind` enum (zero session
+	 * prefills or free text).
+	 */
+	z
+		.object({ op: z.literal("guard.workScope.get"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workScope.save"),
+			tenantId: guardTenant,
+			teamIds: z.array(guardTeamId).max(256),
+		})
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.pause"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.resume"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.reports.send"),
+			tenantId: guardTenant,
+			kind: guardReportKind,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.get"), sessionId }).strict(),
+	z
+		.object({
+			op: z.literal("guard.sessions.bind"),
+			sessionId,
+			tenantId: guardTenant,
+			teamId: guardTeamId,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.private"), sessionId }).strict(),
+	z.object({ op: z.literal("guard.sessions.finish"), sessionId }).strict(),
 	z.object({ op: z.literal("approvals.approve"), approvalId }).strict(),
 	z.object({ op: z.literal("approvals.deny"), approvalId }).strict(),
 	// Profile writes echo the reviewed commitments, never a model-authored command.
@@ -8808,6 +8857,10 @@ const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	...MESH_READ_OPS,
 	...PROVIDER_WRITE_OPS,
 	...MESH_WRITE_OPS,
+	// Finishing a work session seals it and runs a zero-egress local check
+	// (which may invoke a local LLM classifier), so it needs the long budget.
+	// Deliberately NOT in READ_ONLY_OPS: it mutates session state.
+	"guard.sessions.finish",
 ]);
 
 /*
@@ -9176,6 +9229,8 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"approvals.list",
 	"guard.status",
 	"guard.nonTeamCard",
+	"guard.workScope.get",
+	"guard.sessions.get",
 	"profileProposals.list",
 	"profileProposals.get",
 	"commands.entities",
@@ -11226,6 +11281,65 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "guard.shareAgain":
 			return {
 				path: `/v1/desktop/guard/orgs/${encodeURIComponent(request.tenant)}/${request.op === "guard.revoke" ? "revoke" : "share-again"}`,
+				method: "POST",
+			};
+		case "guard.workScope.get":
+			return {
+				path: `/v1/desktop/guard/work-scope?tenant_id=${encodeURIComponent(request.tenantId)}`,
+				method: "GET",
+			};
+		case "guard.workScope.save":
+			return {
+				path: "/v1/desktop/guard/work-scope",
+				method: "PUT",
+				body: {
+					tenant_id: request.tenantId,
+					team_ids: request.teamIds,
+				},
+			};
+		case "guard.workScope.pause":
+			return {
+				path: "/v1/desktop/guard/work-scope/pause",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.workScope.resume":
+			return {
+				path: "/v1/desktop/guard/work-scope/resume",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.reports.send":
+			return {
+				path: "/v1/desktop/guard/reports/send",
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					kind: request.kind,
+				},
+			};
+		case "guard.sessions.get":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}`,
+				method: "GET",
+			};
+		case "guard.sessions.bind":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/bind`,
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					team_id: request.teamId,
+				},
+			};
+		case "guard.sessions.private":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/private`,
+				method: "POST",
+			};
+		case "guard.sessions.finish":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/finish`,
 				method: "POST",
 			};
 		case "approvals.approve":

@@ -9,6 +9,7 @@ import { CodeReviewPane } from "@features/code-review/components/code-review-pan
 import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
 import {
 	DrawerAllConversations,
 	DrawerBackToTop,
@@ -299,6 +300,10 @@ type ChatContentProps = {
 	 * child reader), where there is nothing to navigate.
 	 */
 	onStartNewChat?: () => void;
+	/** Creates a canonical session from the current draft for Guard work binding. */
+	onCreateWorkSession?: () => Promise<string | null>;
+	/** Navigates to a newly created and Guard-bound work session. */
+	onOpenWorkSession?: (sessionId: string) => void;
 	isOptionsSidebarOpen: boolean;
 	onCloseOptions: () => void;
 	agentId: string;
@@ -1061,6 +1066,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		createdHere = false,
 		onOpenOptions,
 		onStartNewChat,
+		onCreateWorkSession,
+		onOpenWorkSession,
 		isOptionsSidebarOpen,
 		onCloseOptions,
 		agentId,
@@ -1585,6 +1592,33 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const requestSessionDelete = useCanonicalSessionsStore(
 			(state) => state.requestSessionDelete,
 		);
+		const hasDraftPeer = useCanonicalSessionsStore((state) =>
+			!sessionId ? Boolean(state.drafts[agentId]?.peer) : false,
+		);
+		const isTemporarySession =
+			temporaryEnabled &&
+			(temporaryInfoNow !== null || (draftTemporary === true && !draftPeer));
+		const isFreshSession =
+			!hasDraftPeer &&
+			(!sessionId ||
+				(canonical
+					? canonical.view.transcript.records.length === 0 &&
+						!canonical.view.awaitingHydration &&
+						!canonical.starting
+					: messages.length === 0));
+		const handleContinueInNewUnsharedSession = useCallback(() => {
+			// Fresh unshared session without carrying history or draft text from the sealed work session.
+			useCanonicalSessionsStore.getState().startNewChat();
+			onStartNewChat?.();
+		}, [onStartNewChat]);
+		const guardWork = useGuardSessionWorkControl({
+			sessionId,
+			isFreshSession,
+			isTemporary: isTemporarySession,
+			onCreateWorkSession,
+			onOpenWorkSession,
+			onContinueInNewSession: handleContinueInNewUnsharedSession,
+		});
 
 		useEffect(() => {
 			if (!chatContainerRef.current) {
@@ -1656,14 +1690,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * rule the rest of this pane applies to controls that would have no effect.
 		 */
 		const stoppedRetryText = useMemo(() => {
-			if (stoppedTurnAt === null || !canonical) return null;
+			if (guardWork.readOnly || stoppedTurnAt === null || !canonical) {
+				return null;
+			}
 			const records = canonical.view.transcript.records;
 			for (let at = records.length - 1; at >= 0; at -= 1) {
 				const record = records[at];
 				if (record.kind === "user") return record.text;
 			}
 			return null;
-		}, [stoppedTurnAt, canonical]);
+		}, [guardWork.readOnly, stoppedTurnAt, canonical]);
+		const showComposer =
+			!guardWork.readOnly &&
+			(Boolean(canonical) || !(isLoadingMessages && messages.length === 0));
 
 		/*
 		 * The Files panel's producer, called exactly once and here because this is
@@ -3441,6 +3480,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								/>
 							</div>
 						)}
+						{guardWork.bar ? (
+							<div
+								className={cn(
+									CHAT_COLUMN_CONTAINER,
+									CHAT_COLUMN_INSET,
+									guardWork.readOnly
+										? "w-full shrink-0 py-3"
+										: "w-full shrink-0 pt-2",
+								)}
+							>
+								<div className={CHAT_MEASURE}>{guardWork.bar}</div>
+							</div>
+						) : null}
 						{/*
 						 * THE BLOCKING DOCK, and the one rule a reader of both must know: once the
 						 * queue is on the wire, an ask-shaped `pending_gate` is the backend's
@@ -3448,7 +3500,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * same question twice (design §4, client rule N3). Approvals keep the
 						 * single slot untouched - they have no queue to appear in.
 						 */}
-						{gate !== null && (
+						{gate !== null && !guardWork.readOnly && (
 							<div
 								/*
 								 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
@@ -3572,7 +3624,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								</div>
 							)}
 						{/* Message input */}
-						{(canonical || !(isLoadingMessages && messages.length === 0)) && (
+						{showComposer && (
 							<MessageInput
 								ref={messageInputRef}
 								onSendMessage={onSendMessage}

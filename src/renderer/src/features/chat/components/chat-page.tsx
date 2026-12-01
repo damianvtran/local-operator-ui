@@ -201,6 +201,7 @@ import {
 	type DraftResolution,
 	type DraftSelectionTarget,
 	FAST_UNAVAILABLE_CODE,
+	draftModelForWire,
 	draftPreviewQuery,
 	fastUnavailableSentence,
 } from "../draft-selection";
@@ -1533,6 +1534,23 @@ function SessionPanel({
 		/* The `/chat` slash finger on the switch; the rule is in `openConversation`. */
 		void openConversation(navigate, id);
 	};
+	const createWorkSessionFromDraft = useCallback(async () => {
+		if (sessionId) return sessionId;
+		const store = useCanonicalSessionsStore.getState();
+		const activeDraft = draftKey ? store.drafts[draftKey] : undefined;
+		// Local Guard work-session binding only applies to local sessions, not remote-peer drafts.
+		if (activeDraft?.peer) return null;
+		const id = await store.createSession(
+			store.cwd || "~",
+			activeDraft?.target,
+			activeDraft?.createRequestId,
+			draftModelForWire(activeDraft?.model ?? null, store.draftFastCarries),
+			activeDraft?.warmId,
+			undefined,
+			undefined,
+		);
+		return id ?? null;
+	}, [draftKey, sessionId]);
 	/*
 	 * The effort rungs the owner will accept, shared with `EffortPicker`.
 	 *
@@ -5338,6 +5356,8 @@ function SessionPanel({
 					activeTab={tab}
 					onTabChange={setTab}
 					onStartNewChat={onStartNewChat}
+					onCreateWorkSession={createWorkSessionFromDraft}
+					onOpenWorkSession={rebind}
 					/*
 					 * THE DEVICE CONTROL'S TWO SURFACES, composed here because this is the one
 					 * place that knows both halves of the pane's identity: the live `sessionId`
