@@ -59,6 +59,7 @@ type TranscriptCopyMenuBase = {
 	/** The single element the trigger merges onto; must accept DOM props/ref. */
 	children: ReactNode;
 	className?: string;
+	disabled?: boolean;
 };
 
 /*
@@ -89,7 +90,7 @@ const write = async (value: string, announcement: string) => {
 };
 
 export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
-	const { children, className, getPayload } = props;
+	const { children, className, disabled, getPayload } = props;
 	useI18nLocale();
 	/*
 	 * Demand lasts while the menu is OPEN, not just for its opening gesture.
@@ -139,7 +140,7 @@ export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
 				setSelection(selection);
 			}}
 		>
-			<ContextMenuTrigger asChild className={cn(className)}>
+			<ContextMenuTrigger asChild className={cn(className)} disabled={disabled}>
 				{children}
 			</ContextMenuTrigger>
 			<ContextMenuContent data-lo-copy-menu="">

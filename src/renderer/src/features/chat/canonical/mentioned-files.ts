@@ -98,7 +98,7 @@ import {
 	artifactPath,
 	digestOfAttachmentBinPath,
 } from "@features/chat/utils/artifact-identity";
-import { KNOWN_EXTENSIONS } from "@features/chat/utils/file-kind";
+import { KNOWN_EXTENSIONS, extensionOf } from "@features/chat/utils/file-kind";
 import {
 	API_PATH_PREFIXES,
 	ELLIPSIS_SEGMENT,
@@ -406,9 +406,29 @@ const VIDEO_RECEIPT = new RegExp(
 	"m",
 );
 
+// A whole labeled output line is positive evidence that a relative file or
+// download URL is the deliverable, not an incidental reference from stdout.
+const JOB_OUTPUT_LINE = /^[ \t]*(Deliverable|Download):[ \t]+(\S+)[ \t]*$/gim;
+const JOB_DOWNLOAD_URL = /^https?:\/\/[^/]/i;
+
 /** Job bodies are not added to the Files inventory, but a receipt that names
  * an output must not be mistaken for an ordinary internal completion. */
 export function jobResultMentionsOutput(text: string): boolean {
+	for (const [, label, target] of text.matchAll(JOB_OUTPUT_LINE)) {
+		if (
+			label.toLowerCase() === "download" &&
+			JOB_DOWNLOAD_URL.test(target) &&
+			URL.canParse(target)
+		)
+			return true;
+		const path = normalizePathValue(target);
+		if (
+			path &&
+			!path.includes(":") &&
+			KNOWN_EXTENSIONS.has(extensionOf(path) ?? "")
+		)
+			return true;
+	}
 	return (
 		VIDEO_RECEIPT.test(text) ||
 		scanFileUrls(text).length > 0 ||

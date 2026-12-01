@@ -74,7 +74,7 @@ function computePhaseDelay(): string {
 // Both presentations align their ink to the transcript measure, with the
 // same 8px gutter and 6px block padding. Only the disclosure is interactive.
 export const ACTIVITY_ROW_MIN_HEIGHT = "min-h-8";
-export const ACTIVITY_ROW_HEIGHT = `${ACTIVITY_ROW_MIN_HEIGHT} py-1.5`;
+export const ACTIVITY_ROW_HEIGHT = cn(ACTIVITY_ROW_MIN_HEIGHT, "py-1.5");
 export const ACTIVITY_ROW_MEASURE = "-mx-2 w-[calc(100%+1rem)] px-2";
 
 export const IntentShimmer: FC<IntentShimmerProps> = ({

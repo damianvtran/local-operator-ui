@@ -249,8 +249,9 @@ import {
 import {
 	type InlineAsk,
 	type InlineAskReveal,
-	asksWithoutReceipts,
+	type InlineAskTail,
 	inlineAskKey,
+	projectInlineAskTail,
 } from "./inline-asks";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
@@ -3715,7 +3716,7 @@ const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
 
-type AskCardProps = { isSmallView: boolean } & (
+type AskCardProps = { isSmallView: boolean; inTail?: boolean } & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
 	| { record: AskResponse }
 );
@@ -3726,6 +3727,7 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	useI18nLocale();
 	const questionsId = useId();
 	const receipt = "record" in props ? props.record : props.ask.receipt;
+	const tailRecord = "record" in props && props.inTail ? props.record : null;
 	const pending = "ask" in props && !receipt ? props.ask : null;
 	const onAnswer = "ask" in props ? props.onAnswer : undefined;
 	const questions =
@@ -3742,72 +3744,92 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	const answers = receipt
 		? askPaintableAnswers(questions, receipt.answers)
 		: null;
+	const body = (
+		<div
+			className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
+			data-inline-ask={pending?.target.askId}
+			data-ask-receipt={receipt?.kind}
+			data-record-id={tailRecord?.id}
+			data-record-kind={tailRecord?.kind}
+			data-completion-anchor={tailRecord?.id}
+		>
+			{answers ? (
+				<div className={ASK_CARD_BODY}>
+					{status && (
+						<p className="wrap-anywhere text-body-sm text-ink-muted">
+							{status}
+						</p>
+					)}
+					{receipt?.secretLost && (
+						<p className="text-body-sm text-warning">
+							{t("ui.chat.canonical.transcript.credential_lost")}
+						</p>
+					)}
+					{questions.length > 0 && (
+						<dl className="flex flex-col gap-2">
+							{questions.map((question) => {
+								const cell = answers[question.id] ?? [];
+								return (
+									<div key={question.id} className="flex flex-col gap-0.5">
+										<dt dir="auto" className={ASK_QUESTION}>
+											{question.question}
+										</dt>
+										<dd
+											dir="auto"
+											className="whitespace-pre-wrap wrap-anywhere text-start text-body-sm text-ink-muted"
+										>
+											{cell.length > 0
+												? cell.join(", ")
+												: t("ui.chat.canonical.transcript.no_answer_given")}
+										</dd>
+									</div>
+								);
+							})}
+						</dl>
+					)}
+				</div>
+			) : (
+				<div className={ASK_CARD_BODY} id={questionsId}>
+					{questions.map((question) => (
+						<p key={question.id} dir="auto" className={ASK_QUESTION}>
+							{question.question}
+						</p>
+					))}
+				</div>
+			)}
+			{pending && onAnswer && (
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					className="ms-auto shrink-0 self-end"
+					aria-describedby={questionsId}
+					onClick={(event) =>
+						onAnswer({ target: pending.target, origin: event.currentTarget })
+					}
+				>
+					{t("ui.notifications.row.answer")}
+				</Button>
+			)}
+		</div>
+	);
 	return (
 		<MessageContainer isUser={false} isSmallView={props.isSmallView}>
-			<div
-				className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
-				data-inline-ask={pending?.target.askId}
-				data-ask-receipt={receipt?.kind}
-			>
-				{answers ? (
-					<div className={ASK_CARD_BODY}>
-						{status && (
-							<p className="wrap-anywhere text-body-sm text-ink-muted">
-								{status}
-							</p>
-						)}
-						{receipt?.secretLost && (
-							<p className="text-body-sm text-warning">
-								{t("ui.chat.canonical.transcript.credential_lost")}
-							</p>
-						)}
-						{questions.length > 0 && (
-							<dl className="flex flex-col gap-2">
-								{questions.map((question) => {
-									const cell = answers[question.id] ?? [];
-									return (
-										<div key={question.id} className="flex flex-col gap-0.5">
-											<dt dir="auto" className={ASK_QUESTION}>
-												{question.question}
-											</dt>
-											<dd
-												dir="auto"
-												className="whitespace-pre-wrap wrap-anywhere text-start text-body-sm text-ink-muted"
-											>
-												{cell.length > 0
-													? cell.join(", ")
-													: t("ui.chat.canonical.transcript.no_answer_given")}
-											</dd>
-										</div>
-									);
-								})}
-							</dl>
-						)}
-					</div>
-				) : (
-					<div className={ASK_CARD_BODY} id={questionsId}>
-						{questions.map((question) => (
-							<p key={question.id} dir="auto" className={ASK_QUESTION}>
-								{question.question}
-							</p>
-						))}
-					</div>
-				)}
-				{pending && onAnswer && (
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						className="ms-auto shrink-0 self-end"
-						aria-describedby={questionsId}
-						onClick={(event) =>
-							onAnswer({ target: pending.target, origin: event.currentTarget })
-						}
-					>
-						{t("ui.notifications.row.answer")}
-					</Button>
-				)}
-			</div>
+			{props.inTail ? (
+				// The ordinary row owns copy in history. In the tail, keep the
+				// trigger mounted but inactive until the journal owns this card.
+				<TranscriptCopyMenu
+					disabled={!tailRecord}
+					getPayload={() => ({
+						text: tailRecord ? copyTextForRecord(tailRecord) : "",
+						markdown: tailRecord ? copyMarkdownForRecord(tailRecord) : "",
+					})}
+				>
+					{body}
+				</TranscriptCopyMenu>
+			) : (
+				body
+			)}
 		</MessageContainer>
 	);
 });
@@ -4793,35 +4815,35 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
-	const askSession = inlineAskFeed?.sessionId ?? null;
+	const askSession = inlineAskFeed?.sessionId ?? sessionId;
+	const askRoute = conversationId ?? askSession;
 	const visibleAskTail = useRef<{
+		route: string | null;
 		session: string;
 		epoch: number;
-		keys: ReadonlySet<string>;
+		plan: InlineAskTail;
 	} | null>(null);
-	const tailAsks = useMemo(() => {
-		if (
-			!inlineAskFeed ||
-			!askSession ||
-			(sessionId && sessionId !== askSession)
-		)
-			return [];
+	const { cards: tailAsks, journalIds: relocatedAskRecords } = useMemo(() => {
+		if (!askSession || (sessionId && sessionId !== askSession))
+			return projectInlineAskTail([], []);
 		const previous = visibleAskTail.current;
-		return asksWithoutReceipts(
-			inlineAskFeed.items.filter(
+		return projectInlineAskTail(
+			inlineAskFeed?.items.filter(
 				(item) => item.target.sessionId === askSession,
-			),
-			painted.records,
-			previous?.session === askSession &&
+			) ?? [],
+			shownRecords,
+			previous?.route === askRoute &&
+				previous.session === askSession &&
 				previous.epoch === transcript.viewEpoch
-				? previous.keys
-				: EMPTY_STRING_SET,
+				? previous.plan
+				: undefined,
 		);
 	}, [
+		askRoute,
 		askSession,
 		inlineAskFeed,
-		painted.records,
 		sessionId,
+		shownRecords,
 		transcript.viewEpoch,
 	]);
 	// `loadingOlder` is deliberately NOT part of this gate any more.
@@ -5890,9 +5912,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		filterHeld: holdFiltering,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
-	// Only a card committed to this pane can bridge delivery. A route change,
-	// history reset or durable row consumes that ownership instead of letting
-	// historical queue entries repopulate the tail.
+	// Only a committed, paintable view can lend its layout to a durable receipt.
+	// An abandoned render, a different route or a history reset cannot claim it.
 	useLayoutEffect(() => {
 		visibleAskTail.current =
 			askSession &&
@@ -5901,16 +5922,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			!holdFiltering &&
 			tailAsks.length
 				? {
+						route: askRoute,
 						session: askSession,
 						epoch: transcript.viewEpoch,
-						keys: new Set(tailAsks.map(({ target }) => inlineAskKey(target))),
+						plan: { cards: tailAsks, journalIds: relocatedAskRecords },
 					}
 				: null;
 	}, [
+		askRoute,
 		askSession,
 		holdFiltering,
 		holdPlaceholder,
 		missing,
+		relocatedAskRecords,
 		tailAsks,
 		transcript.viewEpoch,
 	]);
@@ -7618,8 +7642,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const group = rowGroups[next];
 				const start = indexOf.get(group.row.record.id);
 				if (start === undefined || start > plan.run.endIndex) break;
-				groups.push(group);
 				next += 1;
+				// The tail already paints this pinned receipt under its journal id.
+				// Only placement changes: turn semantics and record lookup stay intact.
+				if (!relocatedAskRecords.has(group.row.record.id)) groups.push(group);
 			}
 			if (!plan.collapses) {
 				for (const group of groups) {
@@ -7683,7 +7709,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		return entries;
-	}, [visible, rowGroups, collapse]);
+	}, [visible, rowGroups, collapse, relocatedAskRecords]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.
@@ -9124,12 +9150,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											className="mt-3 flex shrink-0 flex-col gap-3"
 											data-inline-ask-tail=""
 										>
-											{tailAsks.map((ask) => (
+											{tailAsks.map((card) => (
 												<AskCard
-													key={inlineAskKey(ask.target)}
-													ask={ask}
+													key={inlineAskKey(card.target)}
 													isSmallView={isSmallView}
-													onAnswer={inlineAskFeed?.onAnswer}
+													inTail
+													{...("record" in card
+														? { record: card.record }
+														: {
+																ask: card.ask,
+																onAnswer: inlineAskFeed?.onAnswer,
+															})}
 												/>
 											))}
 										</div>
