@@ -1361,7 +1361,7 @@ test("6. WorkingLine animates live entrance (and skips cold open) while keeping 
 		).length,
 		0,
 	);
-	const initialActivitySpan = rootEl.children[1];
+	const initialActivitySpan = rootEl.querySelector(".lo-intent-shimmer-base");
 	assert.ok(initialActivitySpan);
 
 	let childListMutations = 0;
@@ -1370,7 +1370,7 @@ test("6. WorkingLine animates live entrance (and skips cold open) while keeping 
 			if (record.type === "childList") childListMutations += 1;
 		}
 	});
-	observer.observe(rootEl, { childList: true });
+	observer.observe(rootEl, { childList: true, subtree: true });
 	t.after(() => observer.disconnect());
 
 	const assertSteadyUpdate = async (activity, phase, expectedRe, label) => {
@@ -1382,7 +1382,7 @@ test("6. WorkingLine animates live entrance (and skips cold open) while keeping 
 			}),
 		);
 		assert.equal(
-			rootEl.children[1] === initialActivitySpan,
+			rootEl.querySelector(".lo-intent-shimmer-base") === initialActivitySpan,
 			true,
 			`${label}: keeps exact same <span> DOM node`,
 		);

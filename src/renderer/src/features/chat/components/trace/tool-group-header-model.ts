@@ -71,6 +71,10 @@ export type ToolGroupHeaderInput = {
 	 */
 	turnActive?: boolean;
 	intents: readonly string[];
+	/** The latest actual intent, independently of the tooltip's first-seen list. */
+	latestIntent?: string | null;
+	/** The producer's live phase, when an active bar holds receipts but no tools. */
+	activePhaseLabel?: string;
 	activeTool?: ActiveToolFacts | null;
 	inFlightComposingCount?: number;
 	actionCount: number;
@@ -135,6 +139,16 @@ export function dedupeIntents(
 		unique.push(normalized);
 	}
 	return unique;
+}
+
+export function latestToolIntent(
+	intents: readonly (string | null | undefined)[],
+): string | null {
+	for (let i = intents.length - 1; i >= 0; i -= 1) {
+		const intent = normalizeIntent(intents[i]);
+		if (intent !== null) return intent;
+	}
+	return null;
 }
 
 function buildStepsPhrase(actionCount: number, partial: boolean): string {
@@ -227,6 +241,7 @@ export function buildToolGroupHeader(
 	const sep = foldUnitSeparator();
 	const partial = input.partial === true;
 	const uniqueIntents = dedupeIntents(input.intents);
+	const latestIntent = input.latestIntent ?? latestToolIntent(input.intents);
 	const mediaClause = foldMediaClause(input.mediaCount ?? 0);
 
 	let text = "";
@@ -266,8 +281,14 @@ export function buildToolGroupHeader(
 				text = t("ui.chat.canonical.tool_group.queued");
 				kind = "active-tool";
 			}
+		} else if (latestIntent !== null) {
+			text = latestIntent;
+			kind = "intent";
 		} else if (input.actionCount > 0) {
 			text = t("ui.chat.canonical.tool_group.thinking");
+			kind = "thinking-gap";
+		} else if (input.activePhaseLabel) {
+			text = input.activePhaseLabel;
 			kind = "thinking-gap";
 		} else {
 			if (input.receiptSender && input.group == null) {
@@ -283,9 +304,9 @@ export function buildToolGroupHeader(
 		input.turnActive === true &&
 		input.actionCount > 0 &&
 		input.group == null &&
-		uniqueIntents.length > 0
+		latestIntent !== null
 	) {
-		text = uniqueIntents[uniqueIntents.length - 1];
+		text = latestIntent;
 		kind = "intent";
 	} else if (input.group != null) {
 		const receipts = input.receiptCount ?? input.group.count;

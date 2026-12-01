@@ -268,32 +268,34 @@ const mount = async (t, records, over = {}) => {
 	const client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
-	await act(async () => {
-		mounted.root = createRoot(mounted.container);
-		mounted.root.render(
-			h(
-				QueryClientProvider,
-				{ client },
-				h(CanonicalTranscript, {
-					frontend: null,
-					attachmentScope: undefined,
-					transcript: transcriptOf(records),
-					openFrame: undefined,
-					gate: null,
-					waiting: over.waiting ?? false,
-					workingLine: over.workingLine,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: mounted.container },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					awaitingHydration: false,
-					onReconnect: () => {},
-				}),
-			),
-		);
-	});
+	mounted.root = createRoot(mounted.container);
+	mounted.render = async (records, over = {}) =>
+		act(async () => {
+			mounted.root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(CanonicalTranscript, {
+						frontend: null,
+						attachmentScope: undefined,
+						transcript: transcriptOf(records),
+						openFrame: undefined,
+						gate: over.gate ?? null,
+						waiting: over.waiting ?? false,
+						workingLine: over.workingLine,
+						loadingOlder: false,
+						onLoadOlder: async () => true,
+						containerRef: { current: mounted.container },
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+					}),
+				),
+			);
+		});
+	await mounted.render(records, over);
 	return mounted;
 };
 
@@ -439,6 +441,104 @@ test("a run ending in two adjacent job results condenses with one call into one 
 			mounted.container.querySelector(`[data-record-id="${id}"]`),
 			"expanding reveals the trailing receipts directly as flat rows",
 		);
+	}
+});
+
+test("one ordinary job result in a user's active Thinking phase belongs to that disclosure", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const job = jobEntry("live-thinking", false);
+	const active = { waiting: true };
+	const { container, render } = await mount(
+		t,
+		replay([user, job]).records,
+		active,
+	);
+	const jobRow = `[data-record-kind="custom"][data-record-id="${job.id}"]`;
+	const trigger = container.querySelector(
+		'[data-segment-active="true"] button[aria-expanded="false"]',
+	);
+	assert.ok(
+		trigger,
+		"Thinking owns an expandable summary before any tool call",
+	);
+	assert.equal(
+		trigger
+			.querySelector("[data-shimmer-text]")
+			?.getAttribute("data-shimmer-text"),
+		"Thinking",
+	);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	assert.equal(container.querySelector(jobRow), null, "no standalone result");
+	await click(trigger);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.ok(
+		trigger
+			.closest("[data-turn-summary]")
+			.contains(container.querySelector(jobRow)),
+	);
+	assert.match(
+		container.querySelector(jobRow).textContent,
+		/background job 'worker-live-thinking' completed/,
+	);
+
+	const call = callEntry("after-job");
+	const result = resultEntry("after-job");
+	await render(replay([user, job, call, result]).records, active);
+	const bar = container.querySelector("[data-segment-active]");
+	assert.ok(
+		bar?.contains(container.querySelector(jobRow)),
+		"appending a real tool keeps the disclosure open",
+	);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.equal(container.querySelector("[data-lo-working-line]"), null);
+	const answer = answerEntry();
+	await render(replay([user, job, call, result, answer]).records);
+	assert.equal(container.querySelector("[data-segment-active]"), null);
+	assert.equal(container.querySelectorAll(jobRow).length, 1);
+	assert.ok(
+		container
+			.querySelector(jobRow)
+			.compareDocumentPosition(
+				container.querySelector(`[data-record-id="${answer.id}"]`),
+			) & window.Node.DOCUMENT_POSITION_FOLLOWING,
+	);
+});
+
+test("a lone opening, settled, failed or material job verdict is not hidden by the live exception", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const job = jobEntry("verdict", false);
+	const shape = (text) => ({
+		...job,
+		payload: { ...job.payload, details: { ...job.payload.details, text } },
+	});
+	const failed = shape(
+		"background job 'worker-verdict' failed:\nMissing required report.",
+	);
+	const video = shape(
+		"background job 'worker-verdict' completed:\nVideo ready — job fixture attached: digest abcdefabcdefabcdefabcdefabcdefab",
+	);
+	const file = shape(
+		"background job 'worker-verdict' completed:\nReport: file:///workspace/staging/report.pdf",
+	);
+	const active = { waiting: true };
+	const { container, render } = await mount(t, [], active);
+	for (const [label, entries, options] of [
+		["opening", [job], active],
+		["settled", [user, job], {}],
+		["failed", [user, failed], active],
+		["video", [user, video], active],
+		["file", [user, file], active],
+	]) {
+		await render(replay(entries).records, options);
+		assert.ok(
+			container.querySelector(
+				`[data-record-kind="custom"][data-record-id="${job.id}"]`,
+			),
+			label,
+		);
+		assert.equal(container.querySelector("[data-segment-active]"), null, label);
 	}
 });
 

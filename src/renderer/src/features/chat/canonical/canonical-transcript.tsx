@@ -170,6 +170,7 @@ import {
 	type BridgeRowView,
 	bridgeRowView as composeBridgeRowView,
 } from "../components/trace/bridge-row-model";
+import { ACTIVITY_ROW_MIN_HEIGHT } from "../components/trace/intent-shimmer";
 import {
 	hubIdentity,
 	isInternalReceipt,
@@ -255,6 +256,7 @@ import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
 import { attachedImageLabel, imageLabel, soundLabel } from "./media-label";
+import { jobResultMentionsOutput } from "./mentioned-files";
 import { forkEntryId } from "./message-actions";
 import { AnswerActionRow } from "./message-actions-row";
 import {
@@ -263,6 +265,7 @@ import {
 } from "./music-generating-card";
 import {
 	MusicJobSettlementsContext,
+	jobResultStatus,
 	musicJobSettlementsOf,
 } from "./music-generating-model";
 import { MusicResult } from "./music-result";
@@ -402,6 +405,7 @@ import {
 	observeUserTurnClamp,
 	overflowsUserTurnClamp,
 } from "./user-turn-clamp";
+import { workingActivityHeading } from "./working-line-copy";
 import {
 	type WorkingLineState,
 	deriveWorkingLine,
@@ -519,6 +523,14 @@ function quietGroupSpanS(group: {
  * only when non-zero. `formatDuration` is the bar's own formatter, so the
  * sentence and the row cannot disagree about "20m30s".
  */
+// Failed jobs are informational on the wire too. Only the producer's actual
+// completion verdict, with no useful output to surface, can replace Thinking.
+const canFoldLiveJobResult = (
+	record: Extract<TranscriptRecord, { kind: "custom" }>,
+) =>
+	jobResultStatus(record.text) === "completed" &&
+	!jobResultMentionsOutput(record.text);
+
 const ACTIVE_BAR_CLAIMED_ACTIVITIES = new Set([
 	"running_tool",
 	"running_tools",
@@ -571,6 +583,7 @@ function condenseSentence(segment: SegmentPlan): string {
 		active: false,
 		turnActive: segment.turnActive,
 		intents: segment.facts.intents,
+		latestIntent: segment.facts.latestIntent,
 		actionCount: segment.facts.actions,
 		partial: segment.facts.partial,
 		durationS: segment.facts.durationS,
@@ -607,6 +620,7 @@ export type CanonicalTranscriptProps = {
 	transcript: TranscriptState;
 	/** The active conversation's public queue projection, never the drawer's draft state. */
 	inlineAskFeed?: {
+		sessionId: string | null;
 		items: readonly InlineAsk[];
 		onAnswer?: (request: InlineAskReveal) => void;
 	};
@@ -3695,125 +3709,91 @@ const PeerRow = memo(function PeerRow({
 	);
 });
 
-/**
- * Quiet reading rail for a decision that no longer needs input. History owns
- * its placement and question order; the live queue uses the same view until
- * that receipt arrives. No tool disclosure stands between them and the reader.
- */
-const AskReceiptRow = memo(function AskReceiptRow({
-	record,
-	isSmallView,
-	undelivered = false,
-}: {
-	record: Extract<TranscriptRecord, { kind: "ask_response" | "ask_timeout" }>;
-	isSmallView: boolean;
-	undelivered?: boolean;
-}) {
-	useI18nLocale();
-	// A dismissal is not an answer, even when the backend carries its questions.
-	// Likewise a timeout is its own receipt; a later answer stays in its own slot.
-	const hasPairs =
-		record.kind === "ask_response" &&
-		record.status !== "dismissed" &&
-		record.questions.length > 0;
-	const status =
-		record.kind === "ask_timeout"
-			? askTimeoutSummary(record)
-			: undelivered && record.status === "late"
-				? t("ui.chat.ask_queue.late_undelivered")
-				: !hasPairs || record.status !== "answered"
-					? askResponseSummary(record)
-					: null;
-	const answers = hasPairs
-		? askPaintableAnswers(record.questions, record.answers)
-		: {};
-	return (
-		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<div
-				data-ask-receipt={record.kind}
-				className={cn(
-					"flex min-w-0 flex-col gap-2 border-s border-hairline ps-3",
-				)}
-			>
-				{status && (
-					<p className={cn("wrap-anywhere text-body-sm text-ink-muted")}>
-						{status}
-					</p>
-				)}
-				{record.kind === "ask_response" && record.secretLost && (
-					<p className={cn("text-body-sm text-warning")}>
-						{t("ui.chat.canonical.transcript.credential_lost")}
-					</p>
-				)}
-				{hasPairs && (
-					<dl className="flex flex-col gap-2">
-						{record.questions.map((question) => {
-							const cell = answers[question.id] ?? [];
-							return (
-								<div key={question.id} className={cn("flex flex-col gap-0.5")}>
-									<dt
-										dir="auto"
-										className="whitespace-pre-wrap wrap-anywhere text-start font-medium text-body-sm text-ink"
-									>
-										{question.question}
-									</dt>
-									<dd
-										dir="auto"
-										className="whitespace-pre-wrap wrap-anywhere text-start text-body-sm text-ink-muted"
-									>
-										{cell.length > 0
-											? cell.join(", ")
-											: t("ui.chat.canonical.transcript.no_answer_given")}
-									</dd>
-								</div>
-							);
-						})}
-					</dl>
-				)}
-			</div>
-		</MessageContainer>
-	);
-});
+const ASK_QUESTION =
+	"whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink";
+const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 
-const InlineAskCard = ({
-	ask,
-	onAnswer,
-	isSmallView,
-}: {
-	ask: InlineAsk;
-	onAnswer?: (request: InlineAskReveal) => void;
-	isSmallView: boolean;
-}) => {
+type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
+
+type AskCardProps = { isSmallView: boolean } & (
+	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
+	| { record: AskResponse }
+);
+
+/** The question keeps its surface and reading weight when its control becomes
+ * an answer. The same card paints the queue projection and journal history. */
+const AskCard = memo(function AskCard(props: AskCardProps) {
+	useI18nLocale();
 	const questionsId = useId();
-	if (ask.receipt)
-		return (
-			<AskReceiptRow
-				record={ask.receipt}
-				isSmallView={isSmallView}
-				undelivered
-			/>
-		);
+	const receipt = "record" in props ? props.record : props.ask.receipt;
+	const pending = "ask" in props && !receipt ? props.ask : null;
+	const onAnswer = "ask" in props ? props.onAnswer : undefined;
+	const questions =
+		receipt?.status === "dismissed"
+			? []
+			: (receipt?.questions ?? pending?.questions ?? []);
+	const status = !receipt
+		? null
+		: receipt.status === "late" && "ask" in props && !props.ask.delivered
+			? t("ui.chat.ask_queue.late_undelivered")
+			: questions.length === 0 || receipt.status !== "answered"
+				? askResponseSummary(receipt)
+				: null;
+	const answers = receipt
+		? askPaintableAnswers(questions, receipt.answers)
+		: null;
 	return (
-		<MessageContainer isUser={false} isSmallView={isSmallView}>
+		<MessageContainer isUser={false} isSmallView={props.isSmallView}>
 			<div
 				className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
-				data-inline-ask={ask.target.askId}
+				data-inline-ask={pending?.target.askId}
+				data-ask-receipt={receipt?.kind}
 			>
-				<div
-					className="flex min-w-0 flex-[1_1_16rem] flex-col gap-2"
-					id={questionsId}
-				>
-					{ask.questions.map((question) => (
-						<p
-							key={question.id}
-							dir="auto"
-							className="whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink"
-						>
-							{question.question}
-						</p>
-					))}
-				</div>
-				{onAnswer && (
+				{answers ? (
+					<div className={ASK_CARD_BODY}>
+						{status && (
+							<p className="wrap-anywhere text-body-sm text-ink-muted">
+								{status}
+							</p>
+						)}
+						{receipt?.secretLost && (
+							<p className="text-body-sm text-warning">
+								{t("ui.chat.canonical.transcript.credential_lost")}
+							</p>
+						)}
+						{questions.length > 0 && (
+							<dl className="flex flex-col gap-2">
+								{questions.map((question) => {
+									const cell = answers[question.id] ?? [];
+									return (
+										<div key={question.id} className="flex flex-col gap-0.5">
+											<dt dir="auto" className={ASK_QUESTION}>
+												{question.question}
+											</dt>
+											<dd
+												dir="auto"
+												className="whitespace-pre-wrap wrap-anywhere text-start text-body-sm text-ink-muted"
+											>
+												{cell.length > 0
+													? cell.join(", ")
+													: t("ui.chat.canonical.transcript.no_answer_given")}
+											</dd>
+										</div>
+									);
+								})}
+							</dl>
+						)}
+					</div>
+				) : (
+					<div className={ASK_CARD_BODY} id={questionsId}>
+						{questions.map((question) => (
+							<p key={question.id} dir="auto" className={ASK_QUESTION}>
+								{question.question}
+							</p>
+						))}
+					</div>
+				)}
+				{pending && onAnswer && (
 					<Button
 						type="button"
 						variant="outline"
@@ -3821,7 +3801,7 @@ const InlineAskCard = ({
 						className="ms-auto shrink-0 self-end"
 						aria-describedby={questionsId}
 						onClick={(event) =>
-							onAnswer({ target: ask.target, origin: event.currentTarget })
+							onAnswer({ target: pending.target, origin: event.currentTarget })
 						}
 					>
 						{t("ui.notifications.row.answer")}
@@ -3830,7 +3810,28 @@ const InlineAskCard = ({
 			</div>
 		</MessageContainer>
 	);
-};
+});
+
+// A deadline is its own chronological fact, not another copy of the question.
+const AskTimeoutRow = memo(function AskTimeoutRow({
+	record,
+	isSmallView,
+}: {
+	record: Extract<TranscriptRecord, { kind: "ask_timeout" }>;
+	isSmallView: boolean;
+}) {
+	useI18nLocale();
+	return (
+		<MessageContainer isUser={false} isSmallView={isSmallView}>
+			<p
+				data-ask-receipt={record.kind}
+				className="wrap-anywhere border-s border-hairline ps-3 text-body-sm text-ink-muted"
+			>
+				{askTimeoutSummary(record)}
+			</p>
+		</MessageContainer>
+	);
+});
 
 /**
  * A scheduled-wake delivery receipt.
@@ -4309,15 +4310,11 @@ const TranscriptRow = memo(function TranscriptRow({
 		case "peer":
 			body = <PeerRow record={record} isSmallView={isSmallView} />;
 			break;
-		/*
-		 * The two queued-ask receipts. One arm for both because they are one
-		 * feature's pair and share a row component — the two-row shape the design
-		 * calls for (`ask_timeout-` then `ask-response-` for a late answer), with
-		 * the component deciding which of the two it is holding.
-		 */
 		case "ask_response":
+			body = <AskCard record={record} isSmallView={isSmallView} />;
+			break;
 		case "ask_timeout":
-			body = <AskReceiptRow record={record} isSmallView={isSmallView} />;
+			body = <AskTimeoutRow record={record} isSmallView={isSmallView} />;
 			break;
 		case "wake":
 			body = <WakeRow record={record} isSmallView={isSmallView} />;
@@ -4796,13 +4793,37 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
 	);
-	const tailAsks = useMemo(
-		() =>
-			inlineAskFeed
-				? asksWithoutReceipts(inlineAskFeed.items, painted.records)
-				: [],
-		[inlineAskFeed, painted.records],
-	);
+	const askSession = inlineAskFeed?.sessionId ?? null;
+	const visibleAskTail = useRef<{
+		session: string;
+		epoch: number;
+		keys: ReadonlySet<string>;
+	} | null>(null);
+	const tailAsks = useMemo(() => {
+		if (
+			!inlineAskFeed ||
+			!askSession ||
+			(sessionId && sessionId !== askSession)
+		)
+			return [];
+		const previous = visibleAskTail.current;
+		return asksWithoutReceipts(
+			inlineAskFeed.items.filter(
+				(item) => item.target.sessionId === askSession,
+			),
+			painted.records,
+			previous?.session === askSession &&
+				previous.epoch === transcript.viewEpoch
+				? previous.keys
+				: EMPTY_STRING_SET,
+		);
+	}, [
+		askSession,
+		inlineAskFeed,
+		painted.records,
+		sessionId,
+		transcript.viewEpoch,
+	]);
 	// `loadingOlder` is deliberately NOT part of this gate any more.
 	//
 	// The acknowledgement asks one question: can the reader actually see the
@@ -5869,6 +5890,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		filterHeld: holdFiltering,
 	};
 	const holdPlaceholder = transcriptPaneHoldsPlaceholder(paneView);
+	// Only a card committed to this pane can bridge delivery. A route change,
+	// history reset or durable row consumes that ownership instead of letting
+	// historical queue entries repopulate the tail.
+	useLayoutEffect(() => {
+		visibleAskTail.current =
+			askSession &&
+			!missing &&
+			!holdPlaceholder &&
+			!holdFiltering &&
+			tailAsks.length
+				? {
+						session: askSession,
+						epoch: transcript.viewEpoch,
+						keys: new Set(tailAsks.map(({ target }) => inlineAskKey(target))),
+					}
+				: null;
+	}, [
+		askSession,
+		holdFiltering,
+		holdPlaceholder,
+		missing,
+		tailAsks,
+		transcript.viewEpoch,
+	]);
 	const collapsed = transcriptPaneCollapses(paneView);
 	/*
 	 * The column's top anchor, for THIS pane: the ordinary layout unless the rows
@@ -6788,6 +6833,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			live: paneIsLive,
 			activeTurn: paneActiveTurn,
 			activeBlocked: paneActiveBlocked,
+			canFoldLiveJobResult,
 			focusHold: focusedRecordId ?? selectedRecordId,
 			openRuns,
 			/*
@@ -7089,18 +7135,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 	}, [collapse.runs, onExpandSpan, openRuns, requestSpanExpand]);
-	// Single liveness element on screen (docs/branding.md §5): while an active
-	// collapsed tool-group bar is shimmering for tool execution / composing /
-	// queued / inter-tool thinking, `<WorkingLine>` yields inside its reserved
-	// `min-h-[1lh]` slot. `<WorkingLine>` remains visible for `starting_session`,
-	// `waiting_for_agent`, pre-tool `thinking`, `responding`, `compacting`, and
-	// `stopping`. `workingLineClaimed` for the composer is unaffected.
-	const activeBarOwnsLiveness =
-		working !== null &&
-		ACTIVE_BAR_CLAIMED_ACTIVITIES.has(working.activity.kind) &&
-		collapse.runs.some((run) =>
-			run.segments.some((segment) => segment.collapsed && segment.active),
-		);
 	/*
 	 * THE SETTLE LATCH'S WRITE (operator report, 2026-10-16; the model's
 	 * `watchedRunId` option). While the pane reads live, the newest run on screen
@@ -7651,11 +7685,35 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		return entries;
 	}, [visible, rowGroups, collapse]);
 
-	/*
-	 * THE ROWS A SLOT RENDERS, for the one rule that decides the mark. A bar
-	 * stands for the flat rows it hides, and a single-row group for that row.
-	 */
 	type ChatEntryOf = (typeof chatEntries)[number];
+	// Only a bar the renderer paints can take over, and the newest one wins.
+	let activityBar: ChatEntryOf | undefined;
+	if (!working || ACTIVE_BAR_CLAIMED_ACTIVITIES.has(working.activity.kind)) {
+		for (let i = chatEntries.length - 1; i >= 0; i -= 1) {
+			const entry = chatEntries[i];
+			if (entry.kind === "bar" && entry.segment.active) {
+				activityBar = entry;
+				break;
+			}
+		}
+	}
+	const tailEntry = chatEntries.at(-1);
+	const footWorking = activityBar ? null : working;
+	const showFootCaption = !working && stale && showStaleCaption;
+	const tailBarUsesFoot =
+		tailEntry?.kind === "bar" &&
+		!footWorking &&
+		!stale &&
+		tailAsks.length === 0;
+	// A new trace after a user row uses the same turn gap as the reserved foot.
+	const footGap =
+		tailAsks.length === 0 &&
+		tailEntry?.kind === "group" &&
+		tailEntry.group.row.record.kind === "user"
+			? "turn"
+			: "item";
+
+	// A bar stands for all its hidden rows, including the one that owns a mark.
 	const entrySlotRows = (entry: ChatEntryOf): Row[] =>
 		entry.kind === "bar"
 			? entry.children.map((child) => child.row)
@@ -8128,17 +8186,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						actionCount={entry.segment.facts.actions}
 						partial={entry.segment.facts.partial}
 						title={entry.segment.facts.title}
-						active={entry.segment.active}
+						active={entry === activityBar}
 						turnActive={entry.segment.turnActive}
 						activeStartedAtMs={
-							entry.segment.active
-								? (entry.segment.facts.activeStartedAtMs ??
-									(entry.segment.facts.partial
-										? null
-										: (working?.startedAt ?? null)))
+							entry === activityBar &&
+							working?.clock !== false &&
+							!entry.segment.facts.partial
+								? ((entry.segment.facts.actions > 0
+										? entry.segment.facts.activeStartedAtMs
+										: null) ??
+									working?.startedAt ??
+									null)
 								: null
 						}
+						activePhaseLabel={
+							entry === activityBar && working
+								? workingActivityHeading(working.activity)
+								: undefined
+						}
 						intents={entry.segment.facts.intents}
+						latestIntent={entry.segment.facts.latestIntent}
 						activeTool={entry.segment.facts.activeTool}
 						inFlightComposingCount={entry.segment.facts.inFlightComposingCount}
 						proseSummary={entry.segment.facts.proseSummary}
@@ -9058,7 +9125,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											data-inline-ask-tail=""
 										>
 											{tailAsks.map((ask) => (
-												<InlineAskCard
+												<AskCard
 													key={inlineAskKey(ask.target)}
 													ask={ask}
 													isSmallView={isSmallView}
@@ -9085,12 +9152,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * conversation; the fix is that nothing appears: the line mounts into a
 						 * row that was already there.
 						 *
-						 * The reserve is `GAP.item` plus one `text-body-sm` line (19.5px
-						 * at default scale). The no-trace shimmer uses the same body step as
-						 * the bar, so its first frame fits the reserve. The reserved row is
-						 * otherwise empty - it paints no text when no turn is running and holds
-						 * no live region - so the idle pane is the same picture it was, one row
-						 * taller.
+						 * Reserve the same gap and height that the first activity bar uses.
+						 * When a bar takes that place at the very tail, it consumes the reserve:
+						 * keeping an empty slot after it would add a second row and move the
+						 * bottom-anchored conversation. Idle and revalidation still share a slot.
 						 *
 						 * This is the older-history slot's rule, one element down ("One
 						 * fixed-height slot for every state of both, so a state change above the
@@ -9105,16 +9170,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							<div
 								data-lo-transcript-foot={true}
 								className={cn(
-									// On the `item` tier, not a tier of its own: the working line is
-									// the foot of the run above it and shares that run's rhythm. It
-									// takes slightly more than `trace` because it is the one row that
-									// is not a completed action, and slightly less than a turn
-									// boundary because the turn has not ended.
-									GAP.item[isSmallView ? 1 : 0],
-									"min-h-[1lh] font-mono text-body-sm",
+									!tailBarUsesFoot && [
+										GAP[footGap][isSmallView ? 1 : 0],
+										ACTIVITY_ROW_MIN_HEIGHT,
+									],
+									"flex shrink-0 flex-col justify-center text-body-sm",
 								)}
 							>
-								{working && !activeBarOwnsLiveness ? (
+								{footWorking ? (
 									/*
 									 * THE WORKING LINE WINS THE SLOT (UX review, 2026-11-12, U4).
 									 * Both claims are true while a cached paint of a running turn
@@ -9124,19 +9187,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									 * slot is the same box either way, so the order costs no layout.
 									 */
 									<WorkingLine
-										activity={working.activity}
-										phase={working.phase}
-										startedAt={working.startedAt}
-										clock={working.clock}
-										shimmer={
-											motionFeedReady &&
-											gate === null &&
-											workingLine === undefined &&
-											(ACTIVE_BAR_CLAIMED_ACTIVITIES.has(
-												working.activity.kind,
-											) ||
-												working.activity.kind === "responding")
-										}
+										activity={footWorking.activity}
+										phase={footWorking.phase}
+										startedAt={footWorking.startedAt}
+										clock={footWorking.clock}
 										enter={
 											paneIsLive &&
 											motionFeedReady &&
@@ -9147,7 +9201,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											workingLinePainted.current.painted
 										}
 									/>
-								) : stale && showStaleCaption ? (
+								) : showFootCaption ? (
 									/*
 									 * The cached paint's revalidation, as the shared loading
 									 * indicator (operator 2026-11-11: the faint `ink-dim`

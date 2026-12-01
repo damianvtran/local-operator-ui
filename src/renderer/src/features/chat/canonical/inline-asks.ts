@@ -24,6 +24,8 @@ export type InlineAsk = {
 	target: InlineAskTarget;
 	questions: AskQuestions;
 	receipt?: Extract<TranscriptRecord, { kind: "ask_response" }>;
+	/** Appended in the journal, not necessarily painted by Desktop yet. */
+	delivered?: boolean;
 };
 
 const inSession = (sessionId: string, ask: PendingAsk): boolean =>
@@ -56,14 +58,12 @@ export const inlineAsks = (
 			secret,
 		}));
 		if (canAnswer) return [{ target, questions }];
-		// A queue may still carry past delivered answers unrelated to this slice of
-		// history. Only bridge the live interval before a response is written.
-		if (ask.delivered === true || (status !== "answered" && status !== "late"))
-			return [];
+		if (status !== "answered" && status !== "late") return [];
 		return [
 			{
 				target,
 				questions,
+				delivered: ask.delivered === true,
 				receipt: {
 					kind: "ask_response",
 					id: inlineAskKey(target),
@@ -81,11 +81,14 @@ export const inlineAsks = (
 };
 
 /** The queue and history belong to the same explicit session. The durable row
- * owns placement as soon as it is paintable. A timeout retires an old open
- * frame, but must not hide a subsequently accepted late answer. */
+ * owns placement as soon as it is paintable. A delivered queue row can only
+ * bridge a card already visible on this pane; don't pull old decisions from
+ * a settled queue to the tail. A timeout retires an old open frame, but must
+ * not hide a subsequently accepted late answer. */
 export const asksWithoutReceipts = (
 	items: readonly InlineAsk[],
 	records: readonly TranscriptRecord[],
+	visibleKeys: ReadonlySet<string>,
 ): InlineAsk[] => {
 	if (!items.length) return [];
 	const responseIds = new Set<string>();
@@ -95,7 +98,8 @@ export const asksWithoutReceipts = (
 		if (record.kind === "ask_timeout") timeoutIds.add(record.askId);
 	}
 	return items.filter(
-		({ target, receipt }) =>
+		({ target, receipt, delivered }) =>
+			(!delivered || visibleKeys.has(inlineAskKey(target))) &&
 			!responseIds.has(target.askId) &&
 			(!timeoutIds.has(target.askId) || receipt?.status === "late"),
 	);

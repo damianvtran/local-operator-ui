@@ -219,15 +219,16 @@ const mount = (records, over = {}) => {
 				{ client: queryClient },
 				h(CanonicalTranscript, {
 					transcript: transcriptOf(records),
-					gate: null,
+					gate: over.gate ?? null,
 					waiting: over.waiting ?? false,
+					workingLine: over.workingLine,
 					loadingOlder: false,
 					onLoadOlder: async () => true,
 					containerRef: { current: container },
 					isSmallView: false,
-					status: "live",
+					status: over.status ?? "live",
 					failure: null,
-					awaitingHydration: false,
+					awaitingHydration: over.awaitingHydration ?? false,
 					onReconnect: () => {},
 					stale: over.stale ?? false,
 					// The indicator's hold, so the caption cases render the
@@ -264,23 +265,20 @@ test("the idle pane reserves the working line's row", () => {
 	);
 	assert.equal(slot.textContent, "", "the reserve paints no text of its own");
 	/*
-	 * The reserve's BOX, in the only terms a layout-less environment has: one
-	 * line of the line's own type, `min-h-[1lh]` against `text-body-sm`, in the
-	 * `item` gap tier - 12px + one 12px/1.45 line = the 29.4px the harness
-	 * measured the line's arrival displacing the conversation by. Asserting the
-	 * class list is asserting the arithmetic; the frames carry the pixels.
+	 * With the same settled rows above it, idle, revalidation and renewed work
+	 * use one reserved box; the browser story checks the actual pixels at handoff.
 	 */
 	const tokens = new Set(slot.className.split(WHITESPACE));
-	for (const token of ["mt-3", "min-h-[1lh]", "font-mono", "text-body-sm"])
+	for (const token of ["mt-3", "min-h-8", "text-body-sm"])
 		assert.ok(
 			tokens.has(token),
-			`the reserve is one mono-sm line on the item tier: expected \`${token}\` on the slot, got \`${slot.className}\``,
+			`the reserve fits a summary row on the item tier: expected \`${token}\` on the slot, got \`${slot.className}\``,
 		);
 	unmount();
 });
 
 test("the line mounts INTO the reserved row, and stays the last thing painted", () => {
-	const idle = mount(SETTLED);
+	const idle = mount(WORKING);
 	const idleSlot = footSlot(idle.container);
 	const working = mount(WORKING, { waiting: true });
 	const workingSlot = footSlot(working.container);
@@ -307,6 +305,83 @@ test("the line mounts INTO the reserved row, and stays the last thing painted", 
 	);
 	idle.unmount();
 	working.unmount();
+});
+
+test("admitted waiting and reconnect/authority Thinking use a static shimmer row, not the legacy spinner", async (t) => {
+	const cases = [
+		{
+			name: "waiting for agent",
+			workingLine: {
+				activity: { kind: "waiting_for_agent" },
+				phase: "admitted",
+				clock: false,
+			},
+			label: "waiting for the agent",
+		},
+		{
+			name: "reconnect",
+			workingLine: {
+				activity: { kind: "thinking" },
+				phase: "thought",
+				clock: false,
+			},
+			status: "reconnecting",
+			awaitingHydration: true,
+			label: "Thinking",
+		},
+	];
+	for (const { name, label, ...over } of cases) {
+		await t.test(name, () => {
+			const view = mount(WORKING, over);
+			try {
+				const slot = footSlot(view.container);
+				const row = slot?.querySelector("[data-lo-working-line]");
+				assert.ok(row);
+				assert.equal(
+					row.querySelector(".lo-intent-shimmer-base")?.textContent,
+					label,
+				);
+				assert.equal(row.querySelectorAll("[data-shimmer-text]").length, 1);
+				assert.equal(row.querySelector("svg, button, [tabindex]"), null);
+				assert.equal(row.getAttribute("aria-live"), "polite");
+				assert.equal(row.querySelector("[data-working-elapsed]"), null);
+			} finally {
+				view.unmount();
+			}
+		});
+	}
+});
+
+test("the first expandable trace takes up the foot reserve, not a second row", (t) => {
+	const before = mount(WORKING, { waiting: true });
+	const after = mount([...WORKING, runningToolRecord("first:trace")], {
+		waiting: true,
+	});
+	t.after(before.unmount);
+	t.after(after.unmount);
+	const line = footSlot(before.container).querySelector(
+		"[data-lo-working-line]",
+	);
+	const trigger = after.container.querySelector(
+		"[data-segment-active] button[aria-expanded]",
+	);
+	assert.ok(line && trigger);
+	assert.ok(footSlot(before.container).classList.contains("mt-8"));
+	assert.ok(
+		trigger
+			.closest("[data-turn-summary]")
+			.parentElement.classList.contains("mt-8"),
+	);
+	for (const token of ["min-h-8", "py-1.5", "px-2"]) {
+		assert.ok(line.classList.contains(token));
+		assert.ok(trigger.classList.contains(token));
+	}
+	const reserve = footSlot(after.container);
+	assert.equal(reserve.textContent, "");
+	assert.ok(
+		!reserve.classList.contains("min-h-8") &&
+			!reserve.classList.contains("mt-3"),
+	);
 });
 
 test("no conversation rows, no foot slot", () => {
@@ -341,7 +416,7 @@ test("the foot slot is the same box empty, revalidating and working", () => {
 		stale: true,
 		staleIndicatorDelayMs: 0,
 	});
-	const working = mount(WORKING, { waiting: true });
+	const working = mount(SETTLED, { stale: true, paintRunning: true });
 	const boxes = [idle, revalidating, working].map(
 		(entry) => footSlot(entry.container)?.className,
 	);

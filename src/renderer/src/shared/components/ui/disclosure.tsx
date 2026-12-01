@@ -599,7 +599,9 @@ export const Disclosure = ({
 					{chevron === "leading" && (
 						<span className={cn("size-3.5", mark)} aria-hidden={true} />
 					)}
-					<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
+					<span
+						className={cn("min-w-0", chevron === "inline" ? "flex" : "flex-1")}
+					>
 						{typeof summary === "function" ? summary(null) : summary}
 					</span>
 				</div>
@@ -673,7 +675,9 @@ export const Disclosure = ({
 						{glyph}
 					</span>
 				)}
-				<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
+				<span
+					className={cn("min-w-0", chevron === "inline" ? "flex" : "flex-1")}
+				>
 					{typeof summary === "function"
 						? summary(composeInline ? trailingMark : null)
 						: summary}

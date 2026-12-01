@@ -1809,9 +1809,11 @@ equally important**, and the interface must not present them as though they are.
   with an inline trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside
   the label/elapsed time, never pinned to the far edge) and no bottom hairline
   rule, leading icon, or wall-clock timestamp. While active, the bar displays the
-  current tool's intent (or a single concise running / composing / waiting
-  phrase, transitioning to `Thinking` after a 400ms grace during inter-tool
-  pauses) with the high-contrast left-to-right `<IntentShimmer>` sweep, plus a
+  current tool's intent or a concise running / composing / waiting phrase.
+  Between tools it keeps the latest real intent from that span; `Thinking`
+  is the fallback when there is no intent to keep. Both the pre-trace line
+  and the disclosure use the same `<IntentShimmer>` sweep and row spacing;
+  only the disclosure has a chevron. The bar adds a
   live 1Hz elapsed working duration between the intent and the inline chevron
   once the active group has worked for at least 10 seconds (`ACTIVE_ELAPSED_REVEAL_S`).
   Once a segment settles inside a still-active turn (e.g. behind a pinned row or
@@ -1873,8 +1875,10 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   in flight but has produced nothing yet says so once, on the aggregate line at
   the foot of the transcript — never additionally as a row in the answer's own
   register. The line's ladder (`thinking`, `composing N calls`, `running …`,
-  `responding`) already names every such state, and a record with no content in
-  it paints nothing. This mirrors the TUI, which has one `WorkingBlock` and no
+  `responding`) already names every such state. Desktop's admitted wait and
+  held reconnect work use the same presentation, but transport loading and
+  a blocking reader gate are not agent work. A record with no content in it
+  paints nothing. This mirrors the TUI, which has one `WorkingBlock` and no
   per-message equivalent.
 - **A row may only claim a position it can justify, and a finished conversation
   ends at its own last row.** Rows are placed by the time they carry, never by
@@ -1949,7 +1953,9 @@ the run's content with a single receipt PAINTS, whatever its type: the bar would
 replace the reader's only content (a failed job's verdict, a peer's request, a
 wake's prompt), and a failed `job_result` is `level: "info"`, so the bar label
 would not say which way it went. The check reads settled answers and counted
-receipts, never a row's text.
+receipts, never a row's text. The Desktop working line can disclose one
+ordinary completed job in the user's still-active turn, not an opening or
+settled receipt, a failed verdict, or a file or media outcome.
 
 **One bar.** While the turn thinks, a live episode condenses into ONE compact
 bar and yields to an ordinary (non-episode) bar already standing in the run, so

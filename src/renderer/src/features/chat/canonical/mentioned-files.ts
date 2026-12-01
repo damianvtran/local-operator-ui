@@ -406,6 +406,16 @@ const VIDEO_RECEIPT = new RegExp(
 	"m",
 );
 
+/** Job bodies are not added to the Files inventory, but a receipt that names
+ * an output must not be mistaken for an ordinary internal completion. */
+export function jobResultMentionsOutput(text: string): boolean {
+	return (
+		VIDEO_RECEIPT.test(text) ||
+		scanFileUrls(text).length > 0 ||
+		scanProse(text).length > 0
+	);
+}
+
 /**
  * `digest <hex>` and `attached: digest <hex>, <hex>` (`image_tool.py` caption,
  * `video/jobs.py` receipt). The list form is what a multi-asset result prints,
