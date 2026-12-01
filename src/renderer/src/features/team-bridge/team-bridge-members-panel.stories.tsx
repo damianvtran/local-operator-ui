@@ -1,11 +1,16 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, userEvent, within } from "@storybook/test";
+import { expect, userEvent, waitFor, within } from "@storybook/test";
+import { useState } from "react";
 import type {
 	TeamBridgeConversation,
 	TeamBridgeDirectoryMember,
 	TeamBridgeParticipant,
 } from "../../../../shared/team-bridge-contract";
-import { TeamBridgeMembersPanel } from "./team-bridge-members-panel";
+import { memberRowKey } from "./team-bridge-members-model";
+import {
+	TeamBridgeMembersPanel,
+	type TeamBridgeMembersPanelProps,
+} from "./team-bridge-members-panel";
 
 /**
  * The members panel (header count -> right drawer), transport-free.
@@ -161,7 +166,7 @@ export const Populated: Story = {
 		await expect(
 			panel.getByRole("button", { name: "Leave this conversation" }),
 		).toBeInTheDocument();
-		// Someone else's agent has no route yet, so no control.
+		// Paired legacy cores can only remove human members.
 		await expect(
 			panel.queryByRole("button", {
 				name: "Remove Juno (Ben Tran) from conversation",
@@ -202,6 +207,114 @@ export const NonOwnerViewer: Story = {
 						: member,
 			),
 		},
+	},
+};
+
+const endpointToRemove = {
+	...agent("acct_ben", "Juno"),
+	endpoint_id: "bep_ben",
+	can_remove: true,
+};
+const endpointSibling = {
+	...agent("acct_ben", "Scout"),
+	endpoint_id: "bep_scout",
+	can_remove: false,
+};
+const endpointRoom: TeamBridgeConversation = {
+	...base,
+	can_manage_members: true,
+	members: [
+		...base.members
+			.filter(
+				(member) => member.kind !== "agent" || member.account_id !== "acct_ben",
+			)
+			.map((member) => ({
+				...member,
+				role:
+					member.account_id === "acct_self" ? ("member" as const) : member.role,
+				can_remove: member.account_id === "acct_ben",
+			})),
+		endpointToRemove,
+		endpointSibling,
+	],
+};
+
+export const EndpointAdmin: Story = {
+	args: { conversation: endpointRoom, removalMode: "endpoint" },
+};
+
+export const EndpointNonAdmin: Story = {
+	args: {
+		...EndpointAdmin.args,
+		conversation: { ...endpointRoom, can_manage_members: false },
+	},
+};
+
+export const EndpointConfirmOpen: Story = {
+	args: {
+		...EndpointAdmin.args,
+		initialConfirmKey: memberRowKey(endpointToRemove),
+	},
+};
+
+function EndpointRemovalScenario({
+	refuse = false,
+	...args
+}: TeamBridgeMembersPanelProps & { refuse?: boolean }) {
+	const [conversation, setConversation] = useState(args.conversation);
+	return (
+		<TeamBridgeMembersPanel
+			{...args}
+			conversation={conversation}
+			onAction={async (row, action) => {
+				if (
+					action !== "remove" ||
+					row.member.endpoint_id !== endpointToRemove.endpoint_id ||
+					refuse
+				)
+					throw new Error("Synthetic refusal");
+				// Story echo, not a production optimistic update. Keep the other member
+				// rows of this account so the post-state distinguishes the selector.
+				setConversation((room) => ({
+					...room,
+					members: room.members.filter(
+						(member) => member.endpoint_id !== row.member.endpoint_id,
+					),
+				}));
+			}}
+		/>
+	);
+}
+
+async function confirmEndpointRemoval(canvasElement: HTMLElement) {
+	const document = within(canvasElement.ownerDocument.body);
+	const dialog = document.getByRole("dialog");
+	await userEvent.click(
+		within(dialog).getByRole("button", { name: /^Remove$/ }),
+	);
+	await waitFor(() =>
+		expect(document.queryByRole("dialog")).not.toBeInTheDocument(),
+	);
+	return within(canvasElement);
+}
+
+export const EndpointRemoved: Story = {
+	args: EndpointConfirmOpen.args,
+	render: (args) => <EndpointRemovalScenario {...args} />,
+	play: async ({ canvasElement }) => {
+		const panel = await confirmEndpointRemoval(canvasElement);
+		await expect(panel.queryByText("Juno (Ben Tran)")).not.toBeInTheDocument();
+		await expect(panel.getByText("Scout (Ben Tran)")).toBeInTheDocument();
+	},
+};
+
+export const EndpointRefused: Story = {
+	args: EndpointConfirmOpen.args,
+	render: (args) => <EndpointRemovalScenario {...args} refuse />,
+	play: async ({ canvasElement }) => {
+		const panel = await confirmEndpointRemoval(canvasElement);
+		await expect(panel.getByRole("alert")).toBeInTheDocument();
+		await expect(panel.getByText("Juno (Ben Tran)")).toBeInTheDocument();
 	},
 };
 

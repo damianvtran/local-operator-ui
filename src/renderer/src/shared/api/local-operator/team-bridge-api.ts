@@ -22,12 +22,16 @@ import {
 	teamBridgeFileSchema,
 } from "../../../../../shared/team-bridge-contract";
 import {
+	TEAM_BRIDGE_ENDPOINT_MEMBER_REMOVAL,
+	TEAM_BRIDGE_MEMBER_ENDPOINT_ID,
 	TEAM_BRIDGE_OWNER_GUARD_UNAVAILABLE,
 	type TeamBridgeAttachment,
 	type TeamBridgeConversation,
 	type TeamBridgeConversationList,
 	type TeamBridgeDirectory,
 	type TeamBridgeMemberInput,
+	type TeamBridgeMemberRemovalMode,
+	type TeamBridgeMemberRemovalTarget,
 	type TeamBridgeMessagePage,
 	type TeamBridgeNotify,
 	type TeamBridgeReadScope,
@@ -40,6 +44,7 @@ import {
 	teamBridgeConversationSchema,
 	teamBridgeDirectorySchema,
 	teamBridgeIdentitySchema,
+	teamBridgeMemberRemovalMode,
 	teamBridgeMessagePageSchema,
 	teamBridgeReactionsSchema,
 	teamBridgeReadStateSchema,
@@ -80,10 +85,12 @@ export class TeamBridgeAttachmentError extends Error {
 export async function teamBridgeWriteOwner(
 	accountId: string | undefined,
 	tenantId: string | undefined,
+	removalMode?: TeamBridgeMemberRemovalMode,
 ) {
 	if (!accountId || !tenantId)
 		throw new Error("Team Bridge write owner and tenant required");
 	const capabilities = await desktopResult<{
+		desktop_available?: boolean;
 		features?: Record<string, number>;
 	}>({ op: "capabilities" });
 	if ((capabilities.features?.team_bridge_conversation_owner_guard ?? 0) < 1)
@@ -95,6 +102,17 @@ export async function teamBridgeWriteOwner(
 				code: TEAM_BRIDGE_OWNER_GUARD_UNAVAILABLE,
 			},
 		);
+	// Reuse the incumbent check's capabilities read: if the negotiated DELETE
+	// contract changed after the confirmation, do not retry in the other mode.
+	if (
+		removalMode !== undefined &&
+		(capabilities.desktop_available !== true ||
+			removalMode === "unsupported" ||
+			teamBridgeMemberRemovalMode(
+				capabilities.features?.[TEAM_BRIDGE_ENDPOINT_MEMBER_REMOVAL],
+			) !== removalMode)
+	)
+		throw new Error("Team Bridge member removal capability changed");
 	return { expected_account_id: accountId, tenant_id: tenantId };
 }
 
@@ -340,18 +358,34 @@ export const TeamBridgeApi = {
 		return teamBridgeConversationSchema.parse(answer);
 	},
 
-	/** Remove one member; the hub owns administrator and owner-succession rules. */
+	/** Remove one row; the hub owns authorization and owner-succession rules. */
 	async removeMember(input: {
 		conversationId: string;
 		tenantId: string;
 		expectedAccountId?: string;
-		accountId: string;
+		target: TeamBridgeMemberRemovalTarget;
+		mode: TeamBridgeMemberRemovalMode;
 	}): Promise<TeamBridgeConversation> {
+		const { target } = input;
+		if (
+			target.kind === "agent" &&
+			(input.mode !== "endpoint" ||
+				typeof target.endpointId !== "string" ||
+				!TEAM_BRIDGE_MEMBER_ENDPOINT_ID.test(target.endpointId))
+		)
+			throw new Error(
+				"Team Bridge endpoint removal requires an exact selector",
+			);
 		const answer = await desktopResult<unknown>({
 			op: "team_bridge.conversations.members.remove",
-			...(await teamBridgeWriteOwner(input.expectedAccountId, input.tenantId)),
+			...(await teamBridgeWriteOwner(
+				input.expectedAccountId,
+				input.tenantId,
+				input.mode,
+			)),
 			conversation_id: input.conversationId,
-			account_id: input.accountId,
+			account_id: target.accountId,
+			...(target.kind === "agent" ? { endpoint_id: target.endpointId } : {}),
 		});
 		return teamBridgeConversationSchema.parse(answer);
 	},

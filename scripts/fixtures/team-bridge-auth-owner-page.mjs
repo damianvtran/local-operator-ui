@@ -434,6 +434,7 @@ async function mount({
 	statusState = "ready",
 	statusError = null,
 	sendMentions = false,
+	memberRemovalVersion,
 	attachments = false,
 	hostedRail = false,
 	watcher = false,
@@ -480,6 +481,8 @@ async function mount({
 		enabled: true,
 		readOnly: false,
 		ownerGuard: 1,
+		memberRemovalVersion,
+		removeMember: null,
 		authGate: null,
 		statusGate,
 		statusState,
@@ -586,6 +589,12 @@ async function mount({
 								team_bridge_threads: 1,
 								team_bridge_reactions: 1,
 								team_bridge_conversation_owner_guard: fixture.ownerGuard,
+								...(fixture.memberRemovalVersion === undefined
+									? {}
+									: {
+											team_bridge_endpoint_member_removal:
+												fixture.memberRemovalVersion,
+										}),
 								/* Opt-in: only the mention suites type an `@`, and the other
 								   suites' request shapes predate the field. */
 								...(sendMentions ? { team_bridge_send_mentions: 1 } : {}),
@@ -684,6 +693,8 @@ async function mount({
 								),
 							],
 						});
+					case "team_bridge.conversations.members.remove":
+						return reply(fixture.removeMember?.(request) ?? {});
 					case "team_bridge.conversations.lifecycle": {
 						fixture.lifecycleCalls.push({
 							op: request.action,

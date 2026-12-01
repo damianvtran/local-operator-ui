@@ -123,7 +123,8 @@ const bundled = await build({
 		contents: `
 			export { TeamBridgeMembersPanel } from "./src/renderer/src/features/team-bridge/team-bridge-members-panel";
 			export { TeamBridgePageView } from "./src/renderer/src/features/team-bridge/team-bridge-page";
-			export { memberPanelNote, memberPanelRows, memberRowAction, otherAgentRemovable, MEMBER_PANEL_SEARCH_THRESHOLD } from "./src/renderer/src/features/team-bridge/team-bridge-members-model";
+			export { memberPanelNote, memberPanelRows, memberRowAction, otherAgentRemovable, memberRemovalAllowed, memberRemovalTarget, MEMBER_PANEL_SEARCH_THRESHOLD } from "./src/renderer/src/features/team-bridge/team-bridge-members-model";
+			export { teamBridgeMemberRemovalMode } from "./src/shared/team-bridge-contract";
 			export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 			export { setLocale } from "./src/renderer/src/shared/i18n";
 		`,
@@ -318,6 +319,107 @@ test("own agent: withdraw when active, decline when invited; nobody else's", () 
 	assert.equal(view.otherAgentRemovable(c, BEN_AGENT), false);
 });
 
+const allowedAgent = agent("acct_ben", "Juno", "active", {
+	endpoint_id: "bep_juno",
+	can_remove: true,
+});
+const siblingAgent = agent("acct_ben", "Scout", "active", {
+	endpoint_id: "bep_scout",
+	can_remove: false,
+});
+
+test("v1 uses strict hub authority, independently for each row; legacy is human-only", () => {
+	const c = conversation({ can_manage_members: true, can_administer: false });
+	const eligibleHuman = { ...BEN, can_remove: true };
+	const action = (member, room = c, mode = "endpoint") =>
+		view.memberRowAction(room, member, "acct_self", mode);
+	assert.equal(view.teamBridgeMemberRemovalMode(1), "endpoint");
+	assert.equal(view.teamBridgeMemberRemovalMode(undefined), "legacy");
+	for (const version of [true, false, "1", 0, 2, null]) {
+		const mode = view.teamBridgeMemberRemovalMode(version);
+		assert.equal(mode, "unsupported");
+		assert.equal(action(allowedAgent, c, mode), null);
+		assert.equal(action(eligibleHuman, c, mode), null);
+	}
+	assert.equal(action(allowedAgent), "remove");
+	assert.equal(action({ ...allowedAgent, state: "invited" }), "remove");
+	assert.equal(
+		action(eligibleHuman, { ...c, members: [SELF_MEMBER] }),
+		"remove",
+	);
+	assert.equal(action(allowedAgent, c, "legacy"), null);
+	assert.equal(action(BEN, c, "legacy"), "remove");
+	for (const permission of [false, undefined]) {
+		const noManagement = {
+			...c,
+			can_manage_members: permission,
+			can_administer: true,
+		};
+		assert.equal(action(allowedAgent, noManagement), null);
+		assert.equal(action(eligibleHuman, noManagement), null);
+		assert.equal(action({ ...allowedAgent, can_remove: permission }), null);
+		assert.equal(action({ ...eligibleHuman, can_remove: permission }), null);
+	}
+	for (const endpoint_id of [undefined, "", "   ", "bep_juno\n", "bep/juno"]) {
+		assert.equal(action({ ...allowedAgent, endpoint_id }), null);
+	}
+	for (const builtin of ["general", "humans", "agents"]) {
+		assert.equal(action(allowedAgent, { ...c, builtin }), null);
+		assert.equal(action(eligibleHuman, { ...c, builtin }), null);
+	}
+	assert.equal(action({ ...OWN_AGENT, can_remove: true }), "withdraw");
+	assert.equal(action({ ...OWN_AGENT_INVITED, can_remove: true }), "decline");
+	assert.equal(action({ ...SELF, can_remove: true }), "leave");
+});
+
+test("members panel keys, labels, and authorization bind the named endpoint, not its sibling", () => {
+	const c = conversation({
+		can_manage_members: true,
+		members: [SELF, BEN, allowedAgent, siblingAgent],
+	});
+	const rows = view.memberPanelRows(
+		c,
+		directory,
+		"acct_self",
+		chiefLabel,
+		"en",
+		"endpoint",
+	);
+	const juno = rows.find((row) => row.member === allowedAgent);
+	const scout = rows.find((row) => row.member === siblingAgent);
+	assert.notEqual(juno.key, scout.key);
+	assert.equal(juno.label, "Juno (Ben Tran)");
+	assert.equal(scout.label, "Scout (Ben Tran)");
+	const target = view.memberRemovalTarget(juno.member);
+	assert.deepEqual(target, {
+		kind: "agent",
+		accountId: "acct_ben",
+		endpointId: "bep_juno",
+	});
+	assert.equal(
+		view.memberRemovalAllowed(c, target, "acct_self", "endpoint"),
+		true,
+	);
+	assert.equal(
+		view.memberRemovalAllowed(
+			c,
+			{ ...target, endpointId: "bep_scout" },
+			"acct_self",
+			"endpoint",
+		),
+		false,
+	);
+	assert.equal(
+		view.memberRemovalAllowed(
+			{ ...c, members: [SELF, BEN, { ...siblingAgent, can_remove: true }] },
+			target,
+			"acct_self",
+			"endpoint",
+		),
+		false,
+	);
+});
+
 test("built-ins: #general and #humans offer nothing; #agents allows Leave only", () => {
 	for (const builtin of ["general", "humans"]) {
 		const c = conversation({ kind: "channel", builtin });
@@ -402,6 +504,42 @@ test("leave reaches core's POST .../leave with the owner receipt in the query", 
 		"/v1/desktop/team-bridge/conversations/bcv_qa/leave?tenant_id=tnt_minerva&expected_account_id=acct_self",
 	);
 	assert.equal(endpoint.body, undefined);
+});
+
+test("member DELETE maps the exact selector and requires tenant and incumbent on that arm", () => {
+	const base = {
+		op: "team_bridge.conversations.members.remove",
+		conversation_id: "bcv_qa",
+		account_id: "acct_ben",
+		tenant_id: "org_other",
+		expected_account_id: "acct_self",
+	};
+	const humanDelete = view.desktopEndpoint(
+		view.desktopRequestSchema.parse(base),
+	);
+	assert.deepEqual(humanDelete, {
+		method: "DELETE",
+		path: "/v1/desktop/team-bridge/conversations/bcv_qa/members/acct_ben?tenant_id=org_other&expected_account_id=acct_self",
+	});
+	const wire = { ...base, endpoint_id: "bep_juno" };
+	assert.deepEqual(
+		view.desktopEndpoint(view.desktopRequestSchema.parse(wire)),
+		{
+			...humanDelete,
+			path: `${humanDelete.path}&endpoint_id=bep_juno`,
+		},
+	);
+	for (const patch of [
+		{ tenant_id: undefined },
+		{ expected_account_id: undefined },
+		{ endpoint_id: "" },
+		{ endpoint_id: "bep/juno" },
+		{ extra: true },
+	])
+		assert.equal(
+			view.desktopRequestSchema.safeParse({ ...wire, ...patch }).success,
+			false,
+		);
 });
 
 test("consent withdraw carries no version and may pin an endpoint", () => {
@@ -586,6 +724,55 @@ test("remove asks first, naming the member and the conversation", async (t) => {
 	);
 	await act(async () => confirm.click());
 	assert.deepEqual(calls.at(-1), ["remove", "human:acct_ben"]);
+});
+
+test("revoking the named endpoint while confirmation holds focus closes it with no submission", async (t) => {
+	const c = conversation({
+		can_manage_members: true,
+		members: [SELF, BEN, allowedAgent, siblingAgent],
+	});
+	const { calls, container, body, render } = await mountPanel(t, {
+		conversation: c,
+		removalMode: "endpoint",
+	});
+	const button = container.querySelector(
+		'button[aria-label="Remove Juno (Ben Tran) from conversation"]',
+	);
+	assert.ok(button);
+	await act(async () => {
+		button.focus();
+		button.click();
+	});
+	const dialog = body.querySelector('[role="dialog"]');
+	assert.match(dialog.textContent, /Remove Juno \(Ben Tran\)/);
+	const confirm = [...dialog.querySelectorAll("button")].find(
+		(node) => node.textContent === "Remove",
+	);
+	await act(async () => confirm.focus());
+	assert.equal(body.activeElement, confirm);
+	await render({
+		conversation: {
+			...c,
+			members: [
+				SELF,
+				BEN,
+				{ ...allowedAgent, can_remove: false },
+				{ ...siblingAgent, can_remove: true },
+			],
+		},
+	});
+	assert.equal(body.querySelector('[role="dialog"]'), null);
+	assert.ok(
+		container.querySelector(
+			'button[aria-label="Remove Scout (Ben Tran) from conversation"]',
+		),
+	);
+	await act(async () => confirm.click());
+	assert.deepEqual(
+		calls,
+		[],
+		"a focused stale confirm cannot select its newly removable sibling",
+	);
 });
 
 test("removing an invited person says the invitation is withdrawn", async (t) => {

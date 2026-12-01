@@ -57,8 +57,8 @@ import {
  * persona sub-rows ever appear, they stay read-only and Remove remains on the
  * agent's own row only - never add a persona-keyed remove here.
  *
- * SOMEONE ELSE'S AGENT has no item: no route can address it until the hub's H4
- * endpoint-keyed DELETE ships (see `otherAgentRemovable`).
+ * SOMEONE ELSE'S AGENT has no item here: endpoint-specific administration
+ * belongs to that agent's row in the members panel (see `otherAgentRemovable`).
  */
 
 /** Why a drawn item cannot be used here; each maps to one visible reason. */

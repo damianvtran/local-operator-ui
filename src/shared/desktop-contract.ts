@@ -31,6 +31,7 @@ import {
 	LINK_PREVIEW_MAX_URL_CHARS,
 	type LinkPreviewBridge,
 } from "./link-preview";
+import { TEAM_BRIDGE_MEMBER_ENDPOINT_ID } from "./team-bridge-contract";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
@@ -4804,6 +4805,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			tenant_id: id.optional(),
 			conversation_id: id,
 			account_id: id,
+			endpoint_id: z.string().regex(TEAM_BRIDGE_MEMBER_ENDPOINT_ID).optional(),
 		})
 		.strict(),
 	/*
@@ -6413,6 +6415,19 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
  */
 export const desktopRequestSchema = desktopRequestUnion.superRefine(
 	(request, ctx) => {
+		// The selector is new but the account-only request is not. Require both
+		// guards on endpoint writes without changing the legacy human grammar.
+		if (
+			request.op === "team_bridge.conversations.members.remove" &&
+			request.endpoint_id !== undefined &&
+			(!request.tenant_id || !request.expected_account_id)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["endpoint_id"],
+				message: "endpoint removal requires a tenant and write owner", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
 		if (
 			request.op === "team_bridge.conversations.update" &&
 			request.name === undefined &&
@@ -10722,14 +10737,19 @@ function harnessImportBody(
 
 /** A query suffix that is empty when no tenant was selected, never `?tenant_id=`. */
 /** Bodyless and list-body mutations carry the same captured owner in their query. */
-function conversationOwnerQuery(request: {
-	tenant_id?: string;
-	expected_account_id?: string;
-}): string {
+function conversationOwnerQuery(
+	request: {
+		tenant_id?: string;
+		expected_account_id?: string;
+	},
+	endpointId?: string,
+): string {
 	const query = new URLSearchParams();
 	if (request.tenant_id) query.set("tenant_id", request.tenant_id);
 	if (request.expected_account_id)
 		query.set("expected_account_id", request.expected_account_id);
+	// Only the member DELETE passes a selector; the human DELETE has no such query key.
+	if (endpointId !== undefined) query.set("endpoint_id", endpointId);
 	return query.size ? `?${query.toString()}` : "";
 }
 
@@ -13071,7 +13091,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "team_bridge.conversations.members.remove":
 			return {
-				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/members/${encodeURIComponent(request.account_id)}${conversationOwnerQuery(request)}`,
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/members/${encodeURIComponent(request.account_id)}${conversationOwnerQuery(request, request.endpoint_id)}`,
 				method: "DELETE",
 			};
 		case "team_bridge.conversations.consent":

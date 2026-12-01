@@ -28,6 +28,29 @@ const id = z.string().min(1).max(128);
 export const TEAM_BRIDGE_OWNER_GUARD_UNAVAILABLE =
 	"team_bridge_owner_guard_unavailable";
 
+export const TEAM_BRIDGE_ENDPOINT_MEMBER_REMOVAL =
+	"team_bridge_endpoint_member_removal";
+
+export type TeamBridgeMemberRemovalMode = "legacy" | "endpoint" | "unsupported";
+
+/** Missing is the released human-only contract, not permission to use a new selector. */
+export function teamBridgeMemberRemovalMode(
+	version: unknown,
+): TeamBridgeMemberRemovalMode {
+	if (version === undefined) return "legacy";
+	// Unlike minimum-version features, this destructive selector has one known wire version.
+	return version === 1 ? "endpoint" : "unsupported";
+}
+
+// Keep the target discriminated from the row through the API: a missing agent
+// selector is a refusal, never permission to send an account-only DELETE.
+export type TeamBridgeMemberRemovalTarget =
+	| { kind: "human"; accountId: string }
+	| { kind: "agent"; accountId: string; endpointId: string };
+
+/** The desktop core's exact selector grammar. Do not trim or substitute IDs. */
+export const TEAM_BRIDGE_MEMBER_ENDPOINT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 export const teamBridgeParticipantSchema = z
 	.object({
 		account_id: id,
@@ -36,6 +59,9 @@ export const teamBridgeParticipantSchema = z
 		role: z.enum(["owner", "member"]),
 		state: z.enum(["invited", "active", "left", "removed"]),
 		joined_seq: z.number().int().nonnegative().optional(),
+		// Older hubs omit these. An account alone never identifies an agent row.
+		endpoint_id: z.string().optional(),
+		can_remove: z.boolean().optional(),
 	})
 	.passthrough();
 export type TeamBridgeParticipant = z.infer<typeof teamBridgeParticipantSchema>;
@@ -113,6 +139,8 @@ export const teamBridgeConversationSchema = z
 		 * `archived_by_label` is best effort and the banner degrades without it.
 		 */
 		can_administer: z.boolean().optional(),
+		// Member-write authority is separate from conversation administration.
+		can_manage_members: z.boolean().optional(),
 		/*
 		 * TEAM INTEGRATIONS (RFC §10 item 2, U3): true for an org owner/admin, so
 		 * the client never guesses who may manage apps from a role. Today the hub
