@@ -12,24 +12,25 @@
  *
  * What to look for, since these frames are the design review:
  *
- * - **Both rows are RECEIPTS, not cards.** They take the ledger's neutral
- *   register, which is what `peer` and `wake` take here and what the TUI's own
- *   response/timeout blocks take: an event row must not wear a tool's identity
- *   ink it did not earn, and a settled screen must not have one loud row in it.
+ * - An open question has a clear inline Answer control; a recorded answer is
+ *   readable without opening the tools or a second disclosure.
  * - **The late pair reads as a pair.** `ask_timeout` then `ask_response`, same
  *   `ask_id`, one above the other — the durable record of "the agent moved on,
  *   and here is what I said anyway".
- * - **The response row EXPANDS into the Q&A**, because a receipt's whole job is
- *   that the question and its answer can be found again after the ask itself is
- *   gone from the live queue.
+ * - The questions and answers stay paired once the live queue hands off to the
+ *   durable receipt, even if both feeds carry the decision in the same frame.
  * - **A secret answer shows the KEY, never a value.** The value only ever
  *   existed in the session's memory store.
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { useRef } from "react";
+import { useMemo, useRef, useState } from "react";
 import "../../../styles/index.css";
+import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
+import { type AskDraft, askPaintableAnswers, askQueueView } from "../ask-queue";
+import { AskDrawer } from "../components/asks/ask-drawer";
 import { CanonicalTranscript } from "./canonical-transcript";
+import { type InlineAskReveal, inlineAsks } from "./inline-asks";
 import type { TranscriptRecord, TranscriptState } from "./transcript-reducer";
 
 const TS = 1_760_000_000_000;
@@ -158,7 +159,7 @@ export const TimeoutThenLateAnswer: Story = {
 	render: frame([asked, timeoutRow, lateResponse]),
 };
 
-/** An answer that landed in time, expanded into two questions. */
+/** An answer that landed in time, paired with both questions by default. */
 export const AnsweredWithQuestionAndAnswer: Story = {
 	render: frame([asked, answeredResponse]),
 };
@@ -168,3 +169,145 @@ export const Declined: Story = { render: frame([asked, declinedResponse]) };
 
 /** A secret answer: the key, and the notice that the session no longer holds it. */
 export const SecretAnswer: Story = { render: frame([asked, secretResponse]) };
+
+const FIXTURE_SESSION = "ask-inline-fixture";
+
+const PendingFlow = () => {
+	const pane = useRef<HTMLDivElement>(null);
+	const [asks, setAsks] = useState<PendingAsk[]>(() => {
+		const now = Date.now();
+		return [
+			{
+				ask_id: "a-fixture-note",
+				created_at: now,
+				expires_at: now + 300_000,
+				status: "open",
+				questions: [
+					{
+						id: "note",
+						question: "Should I include release notes?",
+						options: [{ label: "Yes" }, { label: "No" }],
+					},
+				],
+			},
+			{
+				ask_id: "a-fixture-checks",
+				created_at: now - 1000,
+				expires_at: now + 300_000,
+				status: "open",
+				questions: [
+					{
+						id: "checks",
+						question:
+							"Which verification checks should I run before deploying to the staging environment?",
+						multi: true,
+						options: [
+							{ label: "Smoke checks" },
+							{ label: "Integration checks" },
+						],
+					},
+					{
+						id: "fixture_key",
+						question: "What is the test environment key?",
+						secret: true,
+					},
+				],
+			},
+		];
+	});
+	const [drawer, setDrawer] = useState(false);
+	// Like the session host, retain per-ask option drafts across drawer mounts.
+	// The real form keeps secrets separately; only the masked receipt leaves it.
+	const [drafts, setDrafts] = useState<Record<string, AskDraft>>({});
+	const [reveal, setReveal] = useState<InlineAskReveal | null>(null);
+	const [saved, setSaved] = useState<TranscriptRecord[]>([]);
+	const frontend = {
+		asks,
+		asks_open: asks.filter((ask) => ask.status === "open").length,
+	};
+	const items = inlineAsks(FIXTURE_SESSION, askQueueView(frontend).rows);
+	const transcript = useMemo(() => transcriptWith([asked, ...saved]), [saved]);
+	return (
+		<div className="bg-canvas p-4">
+			<div className="flex h-[580px] min-w-0">
+				<div ref={pane} className="min-w-0 flex-1">
+					<CanonicalTranscript
+						transcript={transcript}
+						inlineAskFeed={{
+							items,
+							onAnswer: (request) => {
+								setReveal(request);
+								setDrawer(true);
+							},
+						}}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => true}
+						containerRef={pane}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+				{drawer && (
+					<div className="w-[400px] max-w-[45%] shrink-0">
+						<AskDrawer
+							scope="session"
+							ground="solid"
+							frontend={frontend}
+							drafts={drafts}
+							onDraftChange={(id, draft) =>
+								setDrafts((current) => ({ ...current, [id]: draft }))
+							}
+							inlineAnswer={
+								reveal
+									? {
+											sessionId: FIXTURE_SESSION,
+											request: reveal,
+											handled: () => setReveal(null),
+										}
+									: undefined
+							}
+							onClose={() => setDrawer(false)}
+							onAnswer={(id, answers) =>
+								setAsks((current) =>
+									current.map((ask) =>
+										ask.ask_id === id
+											? {
+													...ask,
+													status: "answered",
+													answered_at: Date.now(),
+													delivered: false,
+													answers: askPaintableAnswers(ask.questions, answers),
+												}
+											: ask,
+									),
+								)
+							}
+						/>
+					</div>
+				)}
+			</div>
+			<button
+				type="button"
+				onClick={() => {
+					// Keep the stale queue projection on purpose: history must replace,
+					// not duplicate, each inline answer.
+					setSaved(
+						items.flatMap(({ receipt }) =>
+							receipt ? [{ ...receipt, id: `receipt:${receipt.askId}` }] : [],
+						),
+					);
+				}}
+			>
+				Publish durable receipt
+			</button>
+		</div>
+	);
+};
+
+export const PendingToDurable: Story = { render: () => <PendingFlow /> };

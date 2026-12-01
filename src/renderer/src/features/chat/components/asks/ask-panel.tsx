@@ -207,6 +207,8 @@ const UNKNOWN_APPROVAL_PLACEMENT: AskApprovalPlacementSource = {
 
 export type AskPanelProps = {
 	view: AskQueueView;
+	/** The transcript requested a specific live card; Settled must not hide it. */
+	revealPending?: boolean;
 	/** Answer one ask from a completed draft. */
 	onAnswer: (ask: PendingAsk, answers: Record<string, string[]>) => void;
 	/** "No answer — decide yourself" for one ask. */
@@ -2537,6 +2539,7 @@ const SettledRow = ({
 
 export const AskPanel = ({
 	view,
+	revealPending,
 	onAnswer,
 	onDecline,
 	onRevise,
@@ -2628,6 +2631,7 @@ export const AskPanel = ({
 	 * with a queue whose rows change under it.
 	 */
 	const [filter, setFilter] = useState<AskFilter>("all");
+	if (revealPending && filter === "settled") setFilter("all");
 	/* The settled rows print the same daemon payload as the card; same isolate. */
 	const dir = useTextDirection();
 	const showPending = filter !== "settled";

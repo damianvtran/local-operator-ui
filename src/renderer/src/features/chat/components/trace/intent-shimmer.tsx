@@ -7,9 +7,9 @@
  *   1. `.lo-intent-shimmer-base` — accessible real text node (`text-ink` while
  *      active as the reduced-motion / forced-colors fallback; `text-ink-dim`
  *      with hover/focus step to `text-ink` once settled).
- *   2. `.lo-intent-shimmer-wave` — `aria-hidden` `background-clip: text`
- *      highlight sweep (`::before` via `attr(data-shimmer-text)` so DOM
- *      `textContent`, copy/selection, and Find-in-page never see doubled text).
+ *   2. `.lo-intent-shimmer-wave` — one full-width sweep clipped to the text
+ *      and trailing mark. The generated glyphs are aria-hidden and don't
+ *      duplicate the DOM text, selection, or Find-in-page matches.
  * - Global monotonic phase anchor (`--lo-shimmer-phase` initialized once from
  *   `performance.now() % 1500` on mount) keeps animation phase continuous across
  *   tool updates and even virtual remounts.
@@ -28,6 +28,7 @@ import { cn } from "@shared/lib/utils";
 import {
 	type CSSProperties,
 	type FC,
+	type ReactNode,
 	useEffect,
 	useRef,
 	useState,
@@ -53,6 +54,12 @@ export type IntentShimmerProps = {
 	 * inside an open live segment; applies `THINKING_GAP_GRACE_MS` before swapping.
 	 */
 	thinkingGap?: boolean;
+	elapsed?: string;
+	/** The footer has a live region; its clock must not announce on every tick. */
+	inLiveRegion?: boolean;
+	chevron?: ReactNode;
+	expanded?: boolean;
+	suffix?: ReactNode;
 	className?: string;
 };
 
@@ -66,6 +73,11 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 	text,
 	active,
 	thinkingGap = false,
+	elapsed,
+	inLiveRegion,
+	chevron,
+	expanded,
+	suffix,
 	className,
 }) => {
 	// Anchored once on mount to the monotonic clock so virtual remounts join the
@@ -151,26 +163,70 @@ export const IntentShimmer: FC<IntentShimmerProps> = ({
 
 	return (
 		<span
-			className={cn("lo-intent-shimmer", className)}
+			className={cn(
+				"lo-intent-shimmer font-sans font-normal text-body-sm",
+				className,
+			)}
 			data-active={active ? "true" : undefined}
+			data-clock={elapsed ? "true" : undefined}
 			style={style}
 		>
-			<span
-				className={cn(
-					"lo-intent-shimmer-base",
-					active
-						? "text-ink"
-						: "text-ink-dim group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
+			<span className="lo-intent-shimmer-layout">
+				<span className="lo-intent-shimmer-labels">
+					<span
+						className={cn(
+							"lo-intent-shimmer-base min-w-0 truncate",
+							active
+								? "text-ink"
+								: "text-ink-dim group-hover/toolgroup:text-ink group-focus-visible/toolgroup:text-ink",
+						)}
+					>
+						{displayedText}
+					</span>
+					{elapsed && (
+						<>
+							{" "}
+							<span
+								className="lo-intent-shimmer-base shrink-0 text-ink-dim tabular-nums"
+								aria-hidden={inLiveRegion || undefined}
+								data-working-elapsed={inLiveRegion ? "" : undefined}
+								data-segment-elapsed={inLiveRegion ? undefined : ""}
+							>
+								{elapsed}
+							</span>
+						</>
+					)}
+					{suffix}
+				</span>
+				{chevron && (
+					<span className="lo-intent-shimmer-base shrink-0">{chevron}</span>
 				)}
-			>
-				{displayedText}
 			</span>
 			<span
 				aria-hidden={true}
-				className="lo-intent-shimmer-wave"
+				className="lo-intent-shimmer-wave lo-intent-shimmer-layout"
 				data-run={running ? "true" : undefined}
 				data-shimmer-text={running ? displayedText : undefined}
-			/>
+				data-chevron={chevron ? (expanded ? "down" : "forward") : undefined}
+			>
+				{running && (
+					<>
+						<span className="lo-intent-shimmer-labels">
+							<span
+								className="lo-intent-shimmer-text min-w-0 truncate"
+								data-text={displayedText}
+							/>
+							{elapsed && (
+								<span
+									className="lo-intent-shimmer-text shrink-0 tabular-nums"
+									data-text={elapsed}
+								/>
+							)}
+						</span>
+						{chevron && <span className="size-3.5 shrink-0" />}
+					</>
+				)}
+			</span>
 		</span>
 	);
 };

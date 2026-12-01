@@ -116,28 +116,22 @@
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
  * settled rows drop `data-run` so zero animations remain active at rest.
  *
- * High-contrast scheme-aware trough/peak (`light-dark()` + `color-mix(in oklab)`):
- * `ink-muted` vs `ink` carries only ~1.07x-1.09x luminance contrast on Tokyo Night,
- * One Dark, and Catppuccin, making the sweep invisible. Mixing `ink-dim` to
- * 64% (light, ~2.65:1 legible trough) / 50% (dark) alpha and pulling `ink`
- * toward black (light) / white (dark) for the peak yields ~5x-6.4x dynamic
- * range across both dark and light themes, including over translucent Window
- * Glass, without washing out into disabled grey on light themes.
+ * An opaque `ink-dim` trough remains readable on both sides of the beam.
+ * The peak pulls `ink` toward black in light themes and white in dark themes
+ * (`light-dark()` + `color-mix(in oklab)`).
  *
- * Sweep math (220% highlight layer with a ±6.5ch peak at 50%):
- *   x_peak(P) = W * (1.10 - 1.20 * P/100)
- *   P = 96% -> -0.052W (right feather enters first letter immediately at t=0)
- *   P = 50% -> +0.500W (dead center)
- *   P =  4% -> +1.052W (left feather clears final letter cleanly at t=100%)
- * Sweeps smoothly left-to-right over 1.5s with minimal off-text dead gap;
- * generated pseudo-element text (`attr(data-shimmer-text)`) avoids duplicating
- * DOM text nodes for selection, Cmd+F, and assistive tech. */
+ * For a paint width W and feather radius R=6.5ch, the beam tile is 2W+2R;
+ * its midpoint travels from -R to W+R as background-position goes 100%→0%.
+ * Both transparent tails clear the glyphs at the loop ends, even on short
+ * labels. The clipped text and chevron share that tile and its 1.5s sweep.
+ * Generated text avoids duplicating DOM nodes for selection, Cmd+F, and
+ * assistive tech. */
 @keyframes lo-intent-shimmer-sweep {
 	from {
-		background-position: 96% 0, 0 0;
+		background-position: 100% 0, 0 0;
 	}
 	to {
-		background-position: 4% 0, 0 0;
+		background-position: 0% 0, 0 0;
 	}
 }
 .lo-intent-shimmer {
@@ -145,13 +139,21 @@
 	min-width: 0;
 	max-width: 100%;
 }
+.lo-intent-shimmer-layout,
+.lo-intent-shimmer-labels {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: calc(var(--spacing) * 1.5);
+}
+.lo-intent-shimmer-layout {
+	grid-area: 1 / 1;
+}
+.lo-intent-shimmer[data-clock="true"] .lo-intent-shimmer-labels {
+	gap: calc(var(--spacing) * 2);
+}
 .lo-intent-shimmer-base,
 .lo-intent-shimmer-wave {
-	grid-area: 1 / 1;
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 	transition: opacity 200ms var(--ease-out-quart), color 200ms
 		var(--ease-out-quart);
 }
@@ -162,32 +164,61 @@
 	opacity: 0;
 }
 .lo-intent-shimmer-wave {
-	--lo-shimmer-base: light-dark(
-		color-mix(in oklab, var(--color-ink-dim) 64%, transparent),
-		color-mix(in oklab, var(--color-ink-dim) 50%, transparent)
-	);
+	/* With box width W and feather R, a 2W + 2R tile puts its midpoint
+	 * at -R and W + R at the two ends. Neither tail is still on a glyph
+	 * at wrap, even when the intent is just a word. */
+	--lo-shimmer-feather: 6.5ch;
+	--lo-shimmer-base: var(--color-ink-dim);
 	--lo-shimmer-peak: light-dark(
 		color-mix(in oklab, var(--color-ink) 55%, black),
 		color-mix(in oklab, var(--color-ink) 50%, white)
 	);
+	position: relative;
 	opacity: 0;
 	pointer-events: none;
+	user-select: none;
 	-webkit-background-clip: text;
 	background-clip: text;
 	color: transparent;
 	-webkit-text-fill-color: transparent;
 	background-image: linear-gradient(
 			90deg,
-			transparent calc(50% - 6.5ch),
+			transparent calc(50% - var(--lo-shimmer-feather)),
 			var(--lo-shimmer-peak) 50%,
-			transparent calc(50% + 6.5ch)
+			transparent calc(50% + var(--lo-shimmer-feather))
 		), linear-gradient(var(--lo-shimmer-base), var(--lo-shimmer-base));
-	background-size: 220% 100%, 100% 100%;
+	background-size: calc(200% + 2 * var(--lo-shimmer-feather)) 100%, 100% 100%;
 	background-repeat: no-repeat;
-	background-position: 96% 0, 0 0;
+	background-position: 100% 0, 0 0;
 }
-.lo-intent-shimmer-wave::before {
-	content: attr(data-shimmer-text);
+.lo-intent-shimmer-text::before {
+	content: attr(data-text);
+}
+/* The trailing mask uses the same 24-unit round-stroke glyph as Disclosure.
+ * It samples the wave's entire paint box and animated offset, not a new sweep
+ * fitted to a 14px icon. The real SVG below it owns hover/focus/static ink. */
+.lo-intent-shimmer-wave[data-chevron]::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-image: inherit;
+	background-size: inherit;
+	background-repeat: inherit;
+	background-position: inherit;
+	mask: var(--lo-shimmer-chevron) no-repeat right center /
+		calc(var(--spacing) * 3.5);
+}
+.lo-intent-shimmer-wave[data-chevron="forward"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 18 6-6-6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-chevron]::after {
+	mask-position: left center;
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-chevron="forward"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m15 18-6-6 6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.lo-intent-shimmer-wave[data-chevron="down"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .lo-intent-shimmer-wave:not([data-run="true"]) {
 	display: none;

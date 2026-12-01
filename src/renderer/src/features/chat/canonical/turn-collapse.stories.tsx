@@ -25,6 +25,7 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
+import { expect, waitFor } from "@storybook/test";
 import {
 	type ComponentProps,
 	type ReactNode,
@@ -34,10 +35,13 @@ import {
 	useState,
 } from "react";
 import "../../../styles/index.css";
+import { Disclosure } from "@shared/components/ui/disclosure";
 import type {
+	CanonicalFrontendState,
 	DesktopHistoryPage,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { IntentShimmer } from "../components/trace/intent-shimmer";
 import { TurnSummary } from "../components/trace/turn-summary";
 import { CanonicalTranscript } from "./canonical-transcript";
 import type { CanonicalTranscriptStatus } from "./transcript-pane";
@@ -1328,6 +1332,205 @@ export const Running: Story = {
 			waiting={true}
 		/>
 	),
+};
+
+const ActivityHandoffFrame = () => {
+	const [stage, setStage] = useState<"before" | "trace" | "done" | "reconnect">(
+		"before",
+	);
+	const [start] = useState(() => Date.now() - 15_000);
+	const history = useMemo(
+		() =>
+			applyEvent(
+				restoredTurn(),
+				{
+					type: "message_start",
+					message: userMessage(
+						"handoff-user",
+						"Check the staging results next.",
+					),
+				},
+				start,
+			),
+		[start],
+	);
+	const trace = useMemo(
+		() =>
+			runCalls(
+				history,
+				[{ ...CALL_A, id: "handoff-call", holding: true }],
+				start,
+			),
+		[history, start],
+	);
+	const done = useMemo(
+		() => runCalls(history, [{ ...CALL_A, id: "handoff-call" }], start),
+		[history, start],
+	);
+	const pane = useRef<HTMLDivElement>(null);
+	return (
+		<div className="bg-canvas p-4">
+			<div className="mb-4 flex gap-4">
+				<button type="button" onClick={() => setStage("before")}>
+					Before trace
+				</button>
+				<button type="button" onClick={() => setStage("trace")}>
+					First trace
+				</button>
+				<button type="button" onClick={() => setStage("done")}>
+					Settled
+				</button>
+				<button type="button" onClick={() => setStage("reconnect")}>
+					Reconnecting
+				</button>
+			</div>
+			<div ref={pane} className="h-[600px]">
+				<CanonicalTranscript
+					frontend={
+						{
+							activity_phase: "thinking",
+							activity_phase_started_at: start / 1000,
+						} as CanonicalFrontendState
+					}
+					transcript={
+						stage === "trace" ? trace : stage === "done" ? done : history
+					}
+					gate={null}
+					waiting={stage !== "done"}
+					starting={false}
+					loadingOlder={false}
+					onLoadOlder={async () => true}
+					containerRef={pane}
+					isSmallView={false}
+					status={stage === "reconnect" ? "reconnecting" : "live"}
+					failure={null}
+					awaitingHydration={false}
+					onReconnect={() => {}}
+				/>
+			</div>
+		</div>
+	);
+};
+
+export const ActivityHandoff: Story = {
+	render: () => <ActivityHandoffFrame />,
+};
+
+const SEAM_FRAMES = [
+	{ offset: -1, label: "1 ms before wrap" },
+	{ offset: 1, label: "1 ms after wrap" },
+	{ offset: 1220, label: "Trailing beam" },
+];
+
+const ShimmerSeamFrame = () => {
+	const fixture = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const frame = requestAnimationFrame(() => {
+			for (const wave of fixture.current?.querySelectorAll(
+				"[data-seam-offset] .lo-intent-shimmer-wave",
+			) ?? []) {
+				const animation = wave.getAnimations()[0];
+				const timing = animation?.effect?.getTiming();
+				if (!animation || !timing || typeof timing.duration !== "number")
+					continue;
+				// Seek the shipped CSS timeline instead of hoping a screenshot catches
+				// one of two one-millisecond windows on a live loop.
+				animation.pause();
+				const offset = Number(
+					wave.closest<HTMLElement>("[data-seam-offset]")?.dataset.seamOffset,
+				);
+				// Active time is currentTime minus delay. Use a later wrap so even a
+				// negative phase delay cannot leave the seek before the active interval.
+				animation.currentTime =
+					2 * timing.duration + (timing.delay ?? 0) + offset;
+			}
+		});
+		return () => cancelAnimationFrame(frame);
+	}, []);
+	return (
+		<div
+			ref={fixture}
+			className="grid max-w-6xl grid-cols-3 gap-4 bg-canvas p-4"
+		>
+			{SEAM_FRAMES.map(({ offset, label }) => (
+				<div key={offset} className="min-w-0" data-seam-offset={offset}>
+					<p className="mb-3 text-body-sm text-ink-muted">{label}</p>
+					{(
+						[
+							["ltr", "Run"],
+							["ltr", "Inspecting the latest staging verification results"],
+							["rtl", "فحص"],
+							["rtl", "التحقق من أحدث نتائج الفحوص في بيئة الاختبار"],
+						] as const
+					).map(([dir, text]) => (
+						<div key={text} dir={dir} className="mb-2 min-w-0">
+							<Disclosure
+								chevron="inline"
+								rowClassName="min-h-8"
+								summary={(chevron) => (
+									<IntentShimmer
+										text={text}
+										elapsed="15s"
+										active
+										chevron={chevron}
+									/>
+								)}
+							>
+								<p>Trace details</p>
+							</Disclosure>
+						</div>
+					))}
+				</div>
+			))}
+		</div>
+	);
+};
+
+export const ShimmerSeam: Story = {
+	render: () => <ShimmerSeamFrame />,
+	play: async ({ canvasElement }) => {
+		const staticInk = matchMedia(
+			"(prefers-reduced-motion: reduce), (forced-colors: active)",
+		).matches;
+		await waitFor(() => {
+			const waveRows = [
+				...canvasElement.querySelectorAll<HTMLElement>(
+					"[data-seam-offset] .lo-intent-shimmer-wave",
+				),
+			];
+			expect(waveRows).toHaveLength(12);
+			for (const wave of waveRows) {
+				const styles = getComputedStyle(wave);
+				const base = wave.parentElement?.querySelector(
+					".lo-intent-shimmer-base",
+				);
+				if (!base) throw new Error("A sweep must have a readable static layer");
+				if (staticInk) {
+					expect(styles.display).toBe("none");
+					expect(wave.getAnimations()).toHaveLength(0);
+					expect(getComputedStyle(base).opacity).toBe("1");
+					continue;
+				}
+				expect(styles.backgroundClip).toBe("text, text");
+				const [animation] = wave.getAnimations();
+				expect(animation?.playState).toBe("paused");
+				const offset = Number(
+					wave.closest<HTMLElement>("[data-seam-offset]")?.dataset.seamOffset,
+				);
+				const rtl = styles.direction === "rtl";
+				const duration = Number(animation.effect?.getTiming().duration);
+				const progress = ((duration + offset) % duration) / duration;
+				expect(Number.parseFloat(styles.backgroundPositionX)).toBeCloseTo(
+					(rtl ? progress : 1 - progress) * 100,
+					2,
+				);
+				const glyph = getComputedStyle(wave, "::after");
+				expect(glyph.maskImage).not.toBe("none");
+				expect(glyph.backgroundPosition).toBe(styles.backgroundPosition);
+				expect(glyph.backgroundSize).toBe(styles.backgroundSize);
+			}
+		});
+	},
 };
 
 /**
