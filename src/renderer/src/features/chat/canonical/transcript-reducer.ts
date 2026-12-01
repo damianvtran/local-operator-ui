@@ -46,6 +46,7 @@ import {
 	type DesktopStreamCursor,
 	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
+import { askPaintableAnswers } from "../ask-public-answers";
 import {
 	type BridgeResultFacts,
 	preferBridgeFacts,
@@ -3844,7 +3845,9 @@ function durableRecord(
 						: null,
 				reason: typeof details.reason === "string" ? details.reason : null,
 				questions,
-				answers,
+				// The durable contract is public-only. Do not retain unexpected raw
+				// secret cells in the transcript model, even on a skewed writer.
+				answers: askPaintableAnswers(questions, answers),
 				secretLost: details.secret_lost === true,
 			};
 		}

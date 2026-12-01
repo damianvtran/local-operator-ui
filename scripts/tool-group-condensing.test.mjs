@@ -123,6 +123,9 @@ const bundle = await build({
 			'export { foldImages } from "./src/renderer/src/features/chat/canonical/trace-fold-model";',
 			'export { collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";',
+			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
+			'export { copyTextForRecord } from "./src/renderer/src/features/chat/canonical/transcript-copy";',
 			'export { TurnSummary, ACTIVE_ELAPSED_REVEAL_S } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { buildToolGroupHeader, dedupeIntents, normalizeIntent } from "./src/renderer/src/features/chat/components/trace/tool-group-header-model";',
 			'export { IntentShimmer, SHIMMER_PERIOD_MS, PROCESS_TITLE_MINIMUM_MS, THINKING_GAP_GRACE_MS, EXIT_FADE_MS } from "./src/renderer/src/features/chat/components/trace/intent-shimmer";',
@@ -173,6 +176,9 @@ const {
 	foldImages,
 	collapsePlan,
 	CanonicalTranscript,
+	inlineAsks,
+	askQueueView,
+	copyTextForRecord,
 	TurnSummary,
 	ACTIVE_ELAPSED_REVEAL_S,
 	buildToolGroupHeader,
@@ -1591,6 +1597,116 @@ test("11. R1-m1 & R1-m4: partial a11y label sits on native button preserving gro
 	);
 });
 
+test("ask cards replace with one public durable answer outside the tool fold", async (t) => {
+	const sessionId = "inline-fixture";
+	const ask = {
+		ask_id: "ask-multi",
+		questions: [
+			{ id: "checks", question: "Which checks?" },
+			{ id: "fixture_key", question: "What test key?", secret: true },
+			{ id: "optional", question: "Any other requests?" },
+		],
+	};
+	const cells = {
+		checks: ["Smoke", "Integration"],
+		fixture_key: ["raw-not-for-transcript"],
+	};
+	const user = {
+		id: "u-ask",
+		type: "message",
+		ts: TS / 1000,
+		payload: { role: "user", content: "Check the staging build" },
+	};
+	const page = (entries) =>
+		applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries,
+			has_more: false,
+			cursor_missing: false,
+		});
+	const durable = page([
+		user,
+		{
+			id: "receipt-ask-multi",
+			type: "message",
+			ts: TS / 1000 + 30,
+			payload: {
+				kind: "custom",
+				custom_type: "ask_response",
+				details: {
+					ask_id: ask.ask_id,
+					status: "answered",
+					questions: ask.questions,
+					answers: cells,
+				},
+			},
+		},
+	]);
+	const record = durable.records.find((r) => r.kind === "ask_response");
+	assert.deepEqual(record.answers.fixture_key, ["[FIXTURE_KEY]"]);
+	assert.equal(
+		copyTextForRecord(record).includes("raw-not-for-transcript"),
+		false,
+	);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	const props = (askStatus, transcript) =>
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				transcript,
+				inlineAskFeed: {
+					items: inlineAsks(
+						sessionId,
+						askQueueView({ asks: [{ ...ask, ...askStatus }] }).rows,
+					),
+					onAnswer: () => {},
+				},
+				gate: null,
+				status: "live",
+				containerRef: { current: null },
+				isSmallView: false,
+				onLoadOlder: async () => true,
+				onReconnect: () => {},
+			}),
+		);
+	const { container, render } = await mountComponent(
+		t,
+		props({ status: "open" }, page([user])),
+	);
+	assert.equal(
+		container.querySelector("[data-inline-ask] button").textContent,
+		"Answer",
+	);
+	const accepted = { status: "answered", delivered: false, answers: cells };
+	await render(props(accepted, page([user])));
+	assert.equal(container.querySelector("[data-inline-ask]"), null);
+	assert.equal(
+		container.querySelectorAll("[data-inline-ask-tail] [data-ask-receipt]")
+			.length,
+		1,
+	);
+	await render(props(accepted, durable));
+	const receipts = [...container.querySelectorAll("[data-ask-receipt]")];
+	assert.equal(
+		receipts.length,
+		1,
+		"stale queue receipt yields to the durable row",
+	);
+	assert.equal(receipts[0].closest("[data-turn-summary]"), null);
+	assert.deepEqual(
+		[...receipts[0].querySelectorAll("dt")].map((el) => el.textContent),
+		ask.questions.map((q) => q.question),
+	);
+	assert.deepEqual(
+		[...receipts[0].querySelectorAll("dd")].map((el) => el.textContent),
+		["Smoke, Integration", "[FIXTURE_KEY]", "No answer given"],
+	);
+	assert.equal(container.textContent.includes("raw-not-for-transcript"), false);
+});
+
 test("12. Live elapsed working clock: hidden <10s, reveals 1m 9s at >=10s, hides on settle, never resets across tools, and leaks zero timers", async (t) => {
 	assert.equal(ACTIVE_ELAPSED_REVEAL_S, 10);
 	assert.equal(SHIMMER_PERIOD_MS, 1500);
@@ -1650,16 +1766,35 @@ test("12. Live elapsed working clock: hidden <10s, reveals 1m 9s at >=10s, hides
 	);
 	assert.equal(liveIntervals.size, 1, "one 1Hz interval active while running");
 
-	// (b) Crosses >= 10s (69s -> "1m 9s") -> reveals with one-time lo-tool-state-fade
-	await render(makeElapsedBar(true, now - 69_000));
-	const elapsedEl = container.querySelector("[data-segment-elapsed]");
-	assert.ok(elapsedEl, "elapsed clock renders once >= 10s");
-	assert.equal(elapsedEl.textContent, "1m 9s");
-	assert.equal(
-		elapsedEl.className.includes("lo-tool-state-fade"),
-		true,
-		"one-time fade applies on hidden->visible transition",
-	);
+	// The 10s reveal and later ticks extend the existing wave, not a new animation.
+	const header = container.querySelector(".lo-intent-shimmer");
+	const wave = header.querySelector(".lo-intent-shimmer-wave");
+	const phase = header.style.getPropertyValue("--lo-shimmer-phase");
+	for (const [seconds, label] of [
+		[69, "1m 9s"],
+		[70, "1m 10s"],
+	]) {
+		await render(makeElapsedBar(true, now - seconds * 1000));
+		const elapsedEl = header.querySelector("[data-segment-elapsed]");
+		assert.equal(elapsedEl.textContent, label);
+		assert.equal(
+			wave.querySelector("[data-text].tabular-nums").dataset.text,
+			label,
+		);
+		assert.equal(wave.dataset.chevron, "forward");
+		assert.equal(header.querySelector(".lo-intent-shimmer-wave"), wave);
+		assert.equal(header.style.getPropertyValue("--lo-shimmer-phase"), phase);
+		assert.equal(
+			header.textContent.split(label).length,
+			2,
+			"clock appears only once in readable text",
+		);
+		assert.equal(
+			header.querySelectorAll("svg").length,
+			1,
+			"one actual disclosure glyph",
+		);
+	}
 
 	// (c) Settling hides elapsed clock immediately and clears interval (zero timers)
 	await render(makeElapsedBar(false, null));

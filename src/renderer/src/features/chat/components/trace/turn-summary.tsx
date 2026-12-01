@@ -296,21 +296,6 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	const showActiveElapsed =
 		elapsedS !== null && elapsedS >= ACTIVE_ELAPSED_REVEAL_S;
 
-	// Apply `.lo-tool-state-fade` ONLY on the one-time `hidden -> visible`
-	// reveal crossing the 10s threshold — never on initial mount when already
-	// >=10s and never on subsequent 1Hz ticks.
-	const [elapsedMotion, setElapsedMotion] = useState<{
-		prevShown: boolean;
-		revealed: boolean;
-	}>({ prevShown: showActiveElapsed, revealed: false });
-	if (elapsedMotion.prevShown !== showActiveElapsed) {
-		setElapsedMotion({
-			prevShown: showActiveElapsed,
-			revealed: !elapsedMotion.prevShown && showActiveElapsed,
-		});
-	}
-	const elapsedRevealed = elapsedMotion.revealed;
-
 	const header = buildToolGroupHeader({
 		active: isActive,
 		turnActive,
@@ -493,53 +478,42 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 				chevronClassName={cn(
 					"text-ink-dim group-hover/toolgroup:text-ink-muted group-focus-visible/toolgroup:text-ink-muted",
 				)}
-				summary={
-					<span
-						className={cn(
-							"flex min-w-0 items-center font-normal text-body-sm",
-							showActiveElapsed ? "gap-2" : "gap-1.5",
-						)}
-					>
-						<IntentShimmer
-							text={header.text}
-							active={isActive}
-							thinkingGap={header.kind === "thinking-gap"}
-						/>
-						{showActiveElapsed && elapsedS !== null && (
-							<span
-								data-segment-elapsed=""
-								className={cn(
-									"shrink-0 text-body-sm text-ink-dim tabular-nums",
-									elapsedRevealed && "lo-tool-state-fade",
-								)}
-							>
-								{formatDuration(elapsedS)}
-							</span>
-						)}
-						{!isActive &&
-							header.mediaClause !== null &&
-							header.text !== header.mediaClause && (
-								<>
-									<Dot />
-									<span
-										className={cn(
-											"shrink-0 text-body-sm text-ink-dim group-hover/toolgroup:text-ink-muted",
-										)}
-									>
-										{header.mediaClause}
-									</span>
-								</>
-							)}
-						{completed && !isActive && (
+				summary={(mark) => (
+					<IntentShimmer
+						text={header.text}
+						active={isActive}
+						thinkingGap={header.kind === "thinking-gap"}
+						elapsed={
+							showActiveElapsed && elapsedS !== null
+								? formatDuration(elapsedS)
+								: undefined
+						}
+						chevron={mark}
+						expanded={open}
+						suffix={
 							<>
-								{" "}
-								<span className={cn("sr-only")}>
-									{t("ui.chat.canonical.turn_summary.completed")}
-								</span>
+								{!isActive &&
+									header.mediaClause !== null &&
+									header.text !== header.mediaClause && (
+										<>
+											<Dot />
+											<span className="shrink-0 text-ink-dim group-hover/toolgroup:text-ink-muted">
+												{header.mediaClause}
+											</span>
+										</>
+									)}
+								{completed && !isActive && (
+									<>
+										{" "}
+										<span className="sr-only">
+											{t("ui.chat.canonical.turn_summary.completed")}
+										</span>
+									</>
+								)}
 							</>
-						)}
-					</span>
-				}
+						}
+					/>
+				)}
 			>
 				{/*
 				 * Single flex column wrapped in a quiet logical start rail (`border-s

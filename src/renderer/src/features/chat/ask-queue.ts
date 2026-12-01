@@ -79,7 +79,10 @@ import type {
  * module's only imports are types, so this adds no runtime weight to a bundle
  * that exists precisely to be DOM-free (see `scripts/ask-queue.test.mjs`).
  */
+import { askPaintableAnswers } from "./ask-public-answers";
 import { COMPOSER_TEXTAREA_SELECTOR } from "./composer-field";
+
+export { askPaintableAnswers } from "./ask-public-answers";
 import { pressLandsOnOverlay } from "./keyboard-scopes";
 
 /**
@@ -1329,39 +1332,6 @@ export type AskOutcome = {
 	 * sentence.
 	 */
 	retry?: () => void;
-};
-
-/**
- * The answer map a surface may PAINT for an ask it just answered.
- *
- * A secret question's cell in the map a surface SENDS is the value the user typed;
- * the owner replaces it with the credential store's key name before it is ever
- * recorded (`asks/queue.py::_guard_secret_cells` accepts nothing else). So a local
- * record of the answer has to take the same shape the wire will: the key name, in
- * the `[KEY]` form the settled card already draws for a wire row, spelled the way
- * core's `_credential_key_shape` spells it (letters and digits kept, every other
- * run folded to `_`, upper-cased). An empty cell (a skipped secret) stays empty.
- */
-/** Core's key-shape separator run (`_credential_key_shape`): any non-alphanumeric. */
-const KEY_SEPARATOR = /[^A-Za-z0-9]+/;
-
-export const askPaintableAnswers = (
-	questions: readonly { id: string; secret?: boolean }[],
-	answers: Record<string, string[]>,
-): Record<string, string[]> => {
-	const secret = new Set(
-		questions.filter((question) => question.secret === true).map((q) => q.id),
-	);
-	const out: Record<string, string[]> = {};
-	for (const [id, cell] of Object.entries(answers)) {
-		if (!secret.has(id)) {
-			out[id] = [...cell];
-			continue;
-		}
-		const key = id.split(KEY_SEPARATOR).filter(Boolean).join("_").toUpperCase();
-		out[id] = cell.length === 0 ? [] : [`[${key}]`];
-	}
-	return out;
 };
 
 /** Public-only evidence captured at dispatch, never a client-clock freshness guess. */

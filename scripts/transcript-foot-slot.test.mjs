@@ -265,13 +265,13 @@ test("the idle pane reserves the working line's row", () => {
 	assert.equal(slot.textContent, "", "the reserve paints no text of its own");
 	/*
 	 * The reserve's BOX, in the only terms a layout-less environment has: one
-	 * line of the line's own type, `min-h-[1lh]` against `text-mono-sm`, in the
+	 * line of the line's own type, `min-h-[1lh]` against `text-body-sm`, in the
 	 * `item` gap tier - 12px + one 12px/1.45 line = the 29.4px the harness
 	 * measured the line's arrival displacing the conversation by. Asserting the
 	 * class list is asserting the arithmetic; the frames carry the pixels.
 	 */
 	const tokens = new Set(slot.className.split(WHITESPACE));
-	for (const token of ["mt-3", "min-h-[1lh]", "font-mono", "text-mono-sm"])
+	for (const token of ["mt-3", "min-h-[1lh]", "font-mono", "text-body-sm"])
 		assert.ok(
 			tokens.has(token),
 			`the reserve is one mono-sm line on the item tier: expected \`${token}\` on the slot, got \`${slot.className}\``,

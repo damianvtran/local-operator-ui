@@ -50,9 +50,11 @@ import { Tooltip } from "./tooltip";
 export type DisclosureProps = {
 	/**
 	 * The always-visible trigger content. For a trace line this is the line
-	 * itself; for a quiet disclosure it is a short text label.
+	 * itself; for a quiet disclosure it is a short text label. An inline
+	 * summary can compose the mark into its paint box without taking over
+	 * the trigger's behavior. A static row passes no mark.
 	 */
-	summary: ReactNode;
+	summary: ReactNode | ((inlineMark: ReactNode) => ReactNode);
 	/**
 	 * Content revealed when open (retained briefly during an opted-in exit),
 	 * and optional only because the `disabled` branch cannot render it — a caller
@@ -598,13 +600,14 @@ export const Disclosure = ({
 						<span className={cn("size-3.5", mark)} aria-hidden={true} />
 					)}
 					<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
-						{summary}
+						{typeof summary === "function" ? summary(null) : summary}
 					</span>
 				</div>
 			</div>
 		);
 	}
 
+	const composeInline = chevron === "inline" && typeof summary === "function";
 	const glyph = isOpen ? (
 		<ChevronDown className="size-3.5" aria-hidden={true} />
 	) : (
@@ -614,6 +617,18 @@ export const Disclosure = ({
 		 * the text in both directions (design round 1, D3).
 		 */
 		<ChevronRight className="size-3.5 rtl:-scale-x-100" aria-hidden={true} />
+	);
+	const trailingMark = (
+		<span
+			className={cn(
+				"flex text-ink-disabled",
+				mark,
+				chevronRevealed && "lo-tool-state-fade",
+				chevronClassName,
+			)}
+		>
+			{glyph}
+		</span>
 	);
 
 	/*
@@ -659,20 +674,13 @@ export const Disclosure = ({
 					</span>
 				)}
 				<span className={cn("min-w-0", chevron !== "inline" && "flex-1")}>
-					{summary}
+					{typeof summary === "function"
+						? summary(composeInline ? trailingMark : null)
+						: summary}
 				</span>
-				{(chevron === "trailing" || chevron === "inline") && (
-					<span
-						className={cn(
-							"flex text-ink-disabled",
-							mark,
-							chevronRevealed && "lo-tool-state-fade",
-							chevronClassName,
-						)}
-					>
-						{glyph}
-					</span>
-				)}
+				{!composeInline &&
+					(chevron === "trailing" || chevron === "inline") &&
+					trailingMark}
 			</button>
 		</Tooltip>
 	);

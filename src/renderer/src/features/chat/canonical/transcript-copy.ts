@@ -37,6 +37,7 @@ import { t } from "@shared/i18n";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { askPaintableAnswers } from "../ask-public-answers";
 import { askResponseSummary, askTimeoutSummary } from "../ask-queue";
 import { summaryFromArgs } from "../components/trace/tool-row-model";
 import { parseReplies } from "../utils/reply-utils";
@@ -283,8 +284,12 @@ export function copyTextForRecord(record: TranscriptRecord): string {
 			 * dismissed ask through the answer report).
 			 */
 			if (record.status === "dismissed") return askResponseSummary(record);
+			const publicAnswers = askPaintableAnswers(
+				record.questions,
+				record.answers,
+			);
 			const answered = record.questions.flatMap((question) => {
-				const answers = record.answers[question.id] ?? [];
+				const answers = publicAnswers[question.id] ?? [];
 				return [
 					question.question,
 					answers.length > 0

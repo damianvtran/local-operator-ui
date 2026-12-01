@@ -127,6 +127,11 @@ import {
 } from "../ask-queue";
 import { CanonicalTranscript } from "../canonical/canonical-transcript";
 import type { UndeliveredTurn } from "../canonical/canonical-transcript";
+import {
+	type InlineAskReveal,
+	inlineAsks,
+	matchesInlineAsk,
+} from "../canonical/inline-asks";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
 	type MusicJobsLive,
@@ -2157,6 +2162,54 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const drawerTab = useNotificationDrawerTab((state) => state.tab);
 		const setDrawerTab = useNotificationDrawerTab((state) => state.setTab);
+		const [inlineAskReveal, setInlineAskReveal] =
+			useState<InlineAskReveal | null>(null);
+		const handleInlineAskReveal = useCallback(
+			(request: InlineAskReveal) => {
+				// The question may have closed or the route changed between paint and press.
+				// Never turn a stale press into the ordinary drawer's head-card intent.
+				if (
+					!canonical.onAnswerAsk ||
+					!sessionAsksViewRef.current.rows.some(
+						(row) =>
+							row.canAnswer &&
+							matchesInlineAsk(request.target, sessionId, row.ask),
+					)
+				)
+					return;
+				setDrawerTab("asks");
+				setInlineAskReveal(request);
+				setAskDrawerOpen(true, "session");
+			},
+			[canonical.onAnswerAsk, sessionId, setAskDrawerOpen, setDrawerTab],
+		);
+		const inlineAskItems = useMemo(
+			() =>
+				inlineAsks(
+					sessionId,
+					askQueueView(askFrame, canonical.askOutcomes, sessionId).rows,
+				),
+			[askFrame, canonical.askOutcomes, sessionId],
+		);
+		const inlineAskFeed = useMemo(
+			() => ({
+				items: inlineAskItems,
+				onAnswer: canonical.onAnswerAsk ? handleInlineAskReveal : undefined,
+			}),
+			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems],
+		);
+		const clearInlineAskReveal = useCallback((request: InlineAskReveal) => {
+			setInlineAskReveal((current) => (current === request ? null : current));
+		}, []);
+		// An unconsumed landing belongs to this open, not a later visit to the route.
+		useEffect(() => {
+			if (
+				inlineAskReveal &&
+				(!sessionAsksOpen || inlineAskReveal.target.sessionId !== sessionId)
+			) {
+				clearInlineAskReveal(inlineAskReveal);
+			}
+		}, [clearInlineAskReveal, inlineAskReveal, sessionAsksOpen, sessionId]);
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
 			: fleetAsks.outstanding;
@@ -3120,6 +3173,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										<CanonicalTranscript
 											frontend={canonical.view.frontend}
 											transcript={canonical.view.transcript}
+											inlineAskFeed={inlineAskFeed}
 											openFrame={openFrameForPane}
 											agentMark={agentAvatar}
 											agentName={agentSpeakerName}
@@ -3993,6 +4047,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * which is why this block is gated on it above.
 								 */
 								scope="session"
+								inlineAnswer={
+									sessionId && inlineAskReveal?.target.sessionId === sessionId
+										? {
+												sessionId,
+												request: inlineAskReveal,
+												handled: clearInlineAskReveal,
+											}
+										: undefined
+								}
 								tabs={
 									notificationsEnabled && sessionId
 										? (() => {

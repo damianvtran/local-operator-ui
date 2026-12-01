@@ -120,6 +120,7 @@ import {
 	useCallback,
 	useContext,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -138,7 +139,11 @@ import {
 } from "../../voice/spoken-summary-block";
 import { useVoiceStore } from "../../voice/voice-store";
 import { parseAgentAvatarSize, turnMarkHeight } from "../agent-avatar-size";
-import { askResponseSummary, askTimeoutSummary } from "../ask-queue";
+import {
+	askPaintableAnswers,
+	askResponseSummary,
+	askTimeoutSummary,
+} from "../ask-queue";
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
 import {
@@ -240,6 +245,12 @@ import {
 	isImageGenTool,
 	isSoundGenTool,
 } from "./image-gen-card-model";
+import {
+	type InlineAsk,
+	type InlineAskReveal,
+	asksWithoutReceipts,
+	inlineAskKey,
+} from "./inline-asks";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
@@ -594,6 +605,11 @@ function planRowIds(runs: readonly RunCollapsePlan[]): Set<string> {
 export type CanonicalTranscriptProps = {
 	frontend?: CanonicalFrontendState | null;
 	transcript: TranscriptState;
+	/** The active conversation's public queue projection, never the drawer's draft state. */
+	inlineAskFeed?: {
+		items: readonly InlineAsk[];
+		onAnswer?: (request: InlineAskReveal) => void;
+	};
 	gate: PendingDesktopGate | null;
 	/** The owner is generating and nothing has painted yet for this turn. */
 	waiting: boolean;
@@ -3680,135 +3696,141 @@ const PeerRow = memo(function PeerRow({
 });
 
 /**
- * A queued ask's receipt: the response that landed, or the notice that the
- * deadline passed.
- *
- * ## Why a receipt and not a card
- *
- * Both rows report an EVENT rather than a call, which is the register `peer` and
- * `wake` already take here and the TUI takes for the same two facts
- * (`transcript.py`'s response/timeout blocks). The design note calls this "one
- * transcript receipt block per surface's own idiom": the data is the same
- * `ask_response`/`ask_timeout` pair the phone fold paints, and what differs per
- * surface is only how a receipt is drawn.
- *
- * ## What the expansion is FOR
- *
- * A response row exists so a question and its answer can be found again later —
- * the ask itself may be long gone from the live queue, which is the durability
- * the whole feature is built on. So the expansion lists the QUESTIONS and what
- * was answered for each, in the ask's own order, and a question with no answer
- * says so rather than leaving a gap (a decline, or a partially-answered ask from
- * the legacy incremental path). A SECRET answer is `[<key>]` on the wire and is
- * painted verbatim: the value only ever existed in the session's memory store.
- *
- * The timeout row has NO expansion. It states a fact in one sentence and the
- * expansion would repeat it — the rule `PeerRow` states and `WakeRow` applies
- * (an expansion that delivers nothing is worse than no expansion), with the
- * timeout's extra half (the agent went ahead without the answer) already in the words.
- *
- * ## INK, and one honest gap
- *
- * Both rows take the neutral receipt register, because neither is a call and the
- * ledger's rule is that a receipt takes the name column's own ink — see
- * `rowInk`'s `receipt` branch. The BACKEND marks a timeout and a late answer
- * `warning` (`harness/rows.py`), and matching that here would need a warning arm
- * on the shared `ToolRowOutcome`, which is a change to the ledger every other
- * row reads. Until it exists, the warning is carried in WORDS - the timeout's
- * summary is the backend's own sentence and says the agent moved on - and the
- * ink parity is a named follow-up rather than a silent difference.
+ * Quiet reading rail for a decision that no longer needs input. History owns
+ * its placement and question order; the live queue uses the same view until
+ * that receipt arrives. No tool disclosure stands between them and the reader.
  */
 const AskReceiptRow = memo(function AskReceiptRow({
 	record,
 	isSmallView,
+	undelivered = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "ask_response" | "ask_timeout" }>;
 	isSmallView: boolean;
+	undelivered?: boolean;
 }) {
 	useI18nLocale();
-	if (record.kind === "ask_timeout")
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<ToolLedgerRow
-					toolName="ask"
-					/*
-					 * VERBLESS: the backend's own sentence is the whole label. With the
-					 * verb column this row read "Asked Timed out after 15m - ...", and its
-					 * sibling read "Asked Answered late - ..." (design round 2, D13).
-					 */
-					verbless
-					summary={askTimeoutSummary(record)}
-					outcome="receipt"
-					durationS={null}
-				/>
-			</MessageContainer>
-		);
-	const summary = askResponseSummary(record);
-	/*
-	 * A DISMISSAL HAS NO ANSWER FRAME, and the harness says so in its own words
-	 * (`asks/render.py::response_text`: a dismissed ask "NEVER" goes through the
-	 * report, because the report renders the absence as an empty answer). The row
-	 * still carries the ask's questions, so without this arm an expanded dismissal
-	 * would print each question beside `No answer given` — a receipt that reads as
-	 * a partial answer. The sentence IS the receipt.
-	 */
-	if (record.questions.length === 0 || record.status === "dismissed")
-		return (
-			<MessageContainer isUser={false} isSmallView={isSmallView}>
-				<ToolLedgerRow
-					toolName="ask"
-					verbless
-					summary={summary}
-					/*
-					 * THE DISMISSED SENTENCE WRAPS (UX round 1, U1): it ends in the ask id, and a
-					 * truncated receipt at 1024px read `… no longer needed — …`, losing the one
-					 * token that tells two dismissals in one turn apart.
-					 */
-					summaryWrap={record.status === "dismissed"}
-					outcome="receipt"
-					durationS={null}
-				/>
-			</MessageContainer>
-		);
+	// A dismissal is not an answer, even when the backend carries its questions.
+	// Likewise a timeout is its own receipt; a later answer stays in its own slot.
+	const hasPairs =
+		record.kind === "ask_response" &&
+		record.status !== "dismissed" &&
+		record.questions.length > 0;
+	const status =
+		record.kind === "ask_timeout"
+			? askTimeoutSummary(record)
+			: undelivered && record.status === "late"
+				? t("ui.chat.ask_queue.late_undelivered")
+				: !hasPairs || record.status !== "answered"
+					? askResponseSummary(record)
+					: null;
+	const answers = hasPairs
+		? askPaintableAnswers(record.questions, record.answers)
+		: {};
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<ToolLedgerRow
-				toolName="ask"
-				verbless
-				summary={summary}
-				outcome="receipt"
-				durationS={null}
-				details={
-					// `px-3` for the reason `PeerRow` states: an expanded receipt body has
-					// to sit on the same text rail as every other expansion in the ledger.
-					<div className={cn("flex flex-col gap-2 px-3")}>
-						{record.secretLost ? (
-							<p className={cn("text-body-sm text-warning")}>
-								{t("ui.chat.canonical.transcript.credential_lost")}
-							</p>
-						) : null}
-						{record.questions.map((question) => (
-							<div key={question.id} className={cn("flex flex-col gap-0.5")}>
-								<p className={cn("text-body-sm text-ink-muted")}>
-									{question.question}
-								</p>
-								<p
-									className={cn(
-										"whitespace-pre-wrap break-words text-body-sm text-ink",
-									)}
-								>
-									{(record.answers[question.id] ?? []).length > 0
-										? (record.answers[question.id] ?? []).join(", ")
-										: t("ui.chat.canonical.transcript.no_answer_given")}
-								</p>
-							</div>
-						))}
-					</div>
-				}
-			/>
+			<div
+				data-ask-receipt={record.kind}
+				className={cn(
+					"flex min-w-0 flex-col gap-2 border-s border-hairline ps-3",
+				)}
+			>
+				{status && (
+					<p className={cn("wrap-anywhere text-body-sm text-ink-muted")}>
+						{status}
+					</p>
+				)}
+				{record.kind === "ask_response" && record.secretLost && (
+					<p className={cn("text-body-sm text-warning")}>
+						{t("ui.chat.canonical.transcript.credential_lost")}
+					</p>
+				)}
+				{hasPairs && (
+					<dl className="flex flex-col gap-2">
+						{record.questions.map((question) => {
+							const cell = answers[question.id] ?? [];
+							return (
+								<div key={question.id} className={cn("flex flex-col gap-0.5")}>
+									<dt
+										dir="auto"
+										className="whitespace-pre-wrap wrap-anywhere text-start font-medium text-body-sm text-ink"
+									>
+										{question.question}
+									</dt>
+									<dd
+										dir="auto"
+										className="whitespace-pre-wrap wrap-anywhere text-start text-body-sm text-ink-muted"
+									>
+										{cell.length > 0
+											? cell.join(", ")
+											: t("ui.chat.canonical.transcript.no_answer_given")}
+									</dd>
+								</div>
+							);
+						})}
+					</dl>
+				)}
+			</div>
 		</MessageContainer>
 	);
 });
+
+const InlineAskCard = ({
+	ask,
+	onAnswer,
+	isSmallView,
+}: {
+	ask: InlineAsk;
+	onAnswer?: (request: InlineAskReveal) => void;
+	isSmallView: boolean;
+}) => {
+	const questionsId = useId();
+	if (ask.receipt)
+		return (
+			<AskReceiptRow
+				record={ask.receipt}
+				isSmallView={isSmallView}
+				undelivered
+			/>
+		);
+	return (
+		<MessageContainer isUser={false} isSmallView={isSmallView}>
+			<div
+				className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
+				data-inline-ask={ask.target.askId}
+			>
+				<div
+					className="flex min-w-0 flex-[1_1_16rem] flex-col gap-2"
+					id={questionsId}
+				>
+					{ask.questions.map((question) => (
+						<p
+							key={question.id}
+							dir="auto"
+							className="whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink"
+						>
+							{question.question}
+						</p>
+					))}
+				</div>
+				{onAnswer && (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						className="ms-auto shrink-0 self-end"
+						aria-describedby={questionsId}
+						onClick={(event) =>
+							onAnswer({ target: ask.target, origin: event.currentTarget })
+						}
+					>
+						{t("ui.notifications.row.answer")}
+					</Button>
+				)}
+			</div>
+		</MessageContainer>
+	);
+};
 
 /**
  * A scheduled-wake delivery receipt.
@@ -4522,6 +4544,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = (props) => {
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	frontend,
 	transcript,
+	inlineAskFeed,
 	gate,
 	waiting,
 	starting,
@@ -4772,6 +4795,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const shownRecords = useMemo(
 		() => visibleRecords(painted.records, hide),
 		[painted.records, hide],
+	);
+	const tailAsks = useMemo(
+		() =>
+			inlineAskFeed
+				? asksWithoutReceipts(inlineAskFeed.items, painted.records)
+				: [],
+		[inlineAskFeed, painted.records],
 	);
 	// `loadingOlder` is deliberately NOT part of this gate any more.
 	//
@@ -9022,6 +9052,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											);
 										})}
 									</div>
+									{tailAsks.length > 0 && (
+										<div
+											className="mt-3 flex shrink-0 flex-col gap-3"
+											data-inline-ask-tail=""
+										>
+											{tailAsks.map((ask) => (
+												<InlineAskCard
+													key={inlineAskKey(ask.target)}
+													ask={ask}
+													isSmallView={isSmallView}
+													onAnswer={inlineAskFeed?.onAnswer}
+												/>
+											))}
+										</div>
+									)}
 								</CanvasPaneProvider>
 							</TranscriptViewStateContext.Provider>
 						)}
@@ -9040,11 +9085,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						 * conversation; the fix is that nothing appears: the line mounts into a
 						 * row that was already there.
 						 *
-						 * 29.4px is this row's own footprint - `GAP.item`'s 12px plus one
-						 * `text-mono-sm` line at 1.45 line-height (17.4px) - and `min-h-[1lh]`
-						 * rather than a number is what keeps the reserve glued to the thing it
-						 * reserves: the reserve is exactly one line of the line's own type, so a
-						 * change to that token moves both together. The reserved row is
+						 * The reserve is `GAP.item` plus one `text-body-sm` line (19.5px
+						 * at default scale). The no-trace shimmer uses the same body step as
+						 * the bar, so its first frame fits the reserve. The reserved row is
 						 * otherwise empty - it paints no text when no turn is running and holds
 						 * no live region - so the idle pane is the same picture it was, one row
 						 * taller.
@@ -9068,7 +9111,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									// is not a completed action, and slightly less than a turn
 									// boundary because the turn has not ended.
 									GAP.item[isSmallView ? 1 : 0],
-									"min-h-[1lh] font-mono text-mono-sm",
+									"min-h-[1lh] font-mono text-body-sm",
 								)}
 							>
 								{working && !activeBarOwnsLiveness ? (
@@ -9085,6 +9128,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										phase={working.phase}
 										startedAt={working.startedAt}
 										clock={working.clock}
+										shimmer={
+											motionFeedReady &&
+											gate === null &&
+											workingLine === undefined &&
+											(ACTIVE_BAR_CLAIMED_ACTIVITIES.has(
+												working.activity.kind,
+											) ||
+												working.activity.kind === "responding")
+										}
 										enter={
 											paneIsLive &&
 											motionFeedReady &&
@@ -9101,9 +9153,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									 * indicator (operator 2026-11-11: the faint `ink-dim`
 									 * sentence that stood here was easy to miss and did not read
 									 * as loading). Its line box is one `text-meta` line, 12px x
-									 * 1.45 = 17.4px, which is exactly this row's `1lh` reserve
-									 * (`text-mono-sm`, also 12px x 1.45), so it fills the slot
-									 * without growing it. `data-lo-stale-caption` stays as the
+									 * 1.45 = 17.4px, which fits the reserved line without growing it.
+									 * `data-lo-stale-caption` stays as the
 									 * probe name the switch-latency rig and the tests read.
 									 * "Remote" behind the same proof gate as the cold slot and
 									 * the older slot, so the three never disagree.

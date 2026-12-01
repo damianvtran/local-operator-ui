@@ -130,6 +130,10 @@ import {
 	askScopeSubject,
 	noopDraftChange,
 } from "../../ask-queue";
+import {
+	type InlineAskReveal,
+	matchesInlineAsk,
+} from "../../canonical/inline-asks";
 import { handCaretToComposer } from "../../composer-caret";
 import { useAskClock } from "../../use-ask-clock";
 import { useAskActionsHeight } from "./ask-bounds";
@@ -384,6 +388,12 @@ export type AskDrawerProps = {
 	 * back-to-top chip lives there so it costs the list none of its height.
 	 */
 	tabs?: { strip: ReactNode; body: ReactNode | null; action?: ReactNode };
+	/** An explicit transcript press, independent of the ordinary queue door. */
+	inlineAnswer?: {
+		sessionId: string;
+		request: InlineAskReveal;
+		handled: (request: InlineAskReveal) => void;
+	};
 };
 
 /**
@@ -414,6 +424,7 @@ export const AskDrawer = ({
 	approvalPlacement,
 	nowMs,
 	tabs,
+	inlineAnswer,
 }: AskDrawerProps) => {
 	useI18nLocale();
 	/*
@@ -426,6 +437,18 @@ export const AskDrawer = ({
 	 * (`AskOutcome.refusedByOwner`).
 	 */
 	const view = askQueueView(frontend, outcomes);
+	const inlineRow =
+		scope === "session" && inlineAnswer
+			? view.rows.find(
+					(row) =>
+						row.canAnswer &&
+						matchesInlineAsk(
+							inlineAnswer.request.target,
+							inlineAnswer.sessionId,
+							row.ask,
+						),
+				)
+			: undefined;
 	const now = useAskClock(view.open > 0, nowMs);
 	const rootRef = useRef<HTMLElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
@@ -859,6 +882,7 @@ export const AskDrawer = ({
 
 	const wasBootstrapped = useRef(false);
 	const doorRef = useRef<Element | null>(null);
+	const inlineDoorRef = useRef<InlineAskReveal | null>(null);
 	/* The press itself, latched before the unread wait (see the entry effect). */
 	const pressedDoorRef = useRef<Element | null>(null);
 	useLayoutEffect(() => {
@@ -868,6 +892,33 @@ export const AskDrawer = ({
 		 * this check sits ABOVE the bootstrap guard rather than inside the
 		 * consumption branch.
 		 */
+		if (scope === "session" && inlineAnswer) {
+			const root = rootRef.current;
+			if (!root) return;
+			const { request, handled } = inlineAnswer;
+			// This also runs on an already-open drawer (e.g. from the Updates tab).
+			// The panel reveals Pending before this layout pass. No exact match means
+			// no answer landing: it must never fall through to the generic first row.
+			const card =
+				inlineRow &&
+				Array.from(
+					root.querySelectorAll<HTMLElement>("[data-lo-ask-row]"),
+				).find(
+					(node) =>
+						node.dataset.loAskRow === inlineRow.ask.ask_id &&
+						node.dataset.loAskStatus === "open",
+				);
+			if (inlineDoorRef.current !== request) {
+				inlineDoorRef.current = request;
+				doorRef.current = request.origin;
+				openedByDoor.current = true;
+				wasBootstrapped.current = true;
+				disarmMenuClaim();
+				(firstLandingControl(card || null) ?? card ?? root).focus();
+				handled(request);
+			}
+			return;
+		}
 		if (requestedOpen.current && viaMenu.current) armMenuClaim();
 		if (wasBootstrapped.current) return;
 		const active = document.activeElement;
@@ -1138,8 +1189,12 @@ export const AskDrawer = ({
 				if (active !== null && active !== document.body) return;
 				const door = doorRef.current as HTMLButtonElement | null;
 				if (door !== null) {
-					if (door.isConnected) door.focus();
-					return;
+					if (door.isConnected) {
+						door.focus();
+						return;
+					}
+					// Settlement removes the inline CTA; use the existing composer fallback.
+					if (inlineDoorRef.current === null) return;
 				}
 				/*
 				 * NO DOOR WAS RECORDED, so there is none to go back to: this drawer was
@@ -1435,6 +1490,7 @@ export const AskDrawer = ({
 					{view.published ? (
 						<AskPanel
 							view={view}
+							revealPending={inlineRow !== undefined}
 							nowMs={now}
 							answering={answering}
 							outcomes={outcomes}

@@ -135,16 +135,20 @@ import {
  * space/distract visually" — and they are IN-TURN evidence of the work rather
  * than a message between turns; the reader who wants them is one press away on
  * the bar's own expansion. The pin list now keeps only the rows a collapsed
- * turn cannot be read without: the memory statement, the death markers and the
- * incident reason.
+ * turn cannot be read without: the memory statement, the terminal/incident
+ * markers and the user's questions and recorded answers.
  *
  * Everything else inside the span hides: tool rows, in-between assistant
  * prose, peer and wake receipts, info-level `custom` receipts (including
  * `job_result`), info notices, subagent-end lines.
  */
 export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
+	// Questions and recorded decisions belong to the conversation, not its tool log.
+	// Pin both halves so a late answer remains in order with its preceding timeout.
+	if (record.kind === "ask_response" || record.kind === "ask_timeout")
+		return true;
 	/*
-	 * Pin only TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
+	 * Apart from asks, pin TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
 	 * completion/stopped notices and error-level session incidents). Mid-turn
 	 * `compaction` rows roll up cleanly inside their tool group instead of
 	 * splitting `[tool 1, compaction, tool 2]` into separate bars (they stay

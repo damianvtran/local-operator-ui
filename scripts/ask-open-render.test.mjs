@@ -95,6 +95,7 @@ const bundle = await build({
 			export { askDismissals } from "./src/renderer/src/features/chat/ask-open-policy";
 			export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
+			export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";
 			export { askClaimsEscape } from "./src/renderer/src/features/chat/ask-queue";
 			export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
@@ -157,6 +158,7 @@ const {
 	useAskOpenPolicy,
 	askDismissals,
 	askQueueView,
+	inlineAsks,
 	resolveSessionAskFrame,
 	askClaimsEscape,
 	registerComposerFocus,
@@ -395,6 +397,84 @@ test("state 1 - no asks on open: the drawer stays closed, and an arriving ask do
 		"an ask ARRIVING never forces the surface open",
 	);
 	assert.equal(view.drawer(), null);
+});
+
+test("the inline press reveals and focuses the exact pending form, not the head or a reused id", async (t) => {
+	reset();
+	const sessionId = "fixture-session";
+	const first = ask();
+	const target = ask();
+	const other = ask("open", { session_id: "other-session" });
+	const settled = ask("answered");
+	const frontend = withRows([first, target, other, settled]);
+	const items = inlineAsks(sessionId, askQueueView(frontend).rows);
+	assert.deepEqual(
+		new Set(items.map((item) => item.target.askId)),
+		new Set([first.ask_id, target.ask_id]),
+	);
+	const pending = items.find((item) => item.target.askId === target.ask_id);
+	assert.ok(pending);
+	const origin = document.createElement("button");
+	const container = document.createElement("div");
+	document.body.append(origin, container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		origin.remove();
+		container.remove();
+	});
+	let submits = 0;
+	let handled = 0;
+	const renderDrawer = async (reveal, frame = frontend) => {
+		await act(async () =>
+			root.render(
+				h(AskDrawer, {
+					frontend: frame,
+					scope: "session",
+					onAnswer: () => submits++,
+					onClose: () => {},
+					inlineAnswer: reveal && {
+						sessionId,
+						request: { target: reveal, origin },
+						handled: () => handled++,
+					},
+				}),
+			),
+		);
+	};
+	await renderDrawer(null);
+	const settledFilter = [
+		...container.querySelectorAll("[data-lo-ask-filter] button"),
+	].find((el) => el.textContent.includes("Settled"));
+	assert.ok(settledFilter);
+	await act(async () => settledFilter.click());
+	assert.equal(
+		container.querySelector(`[data-lo-ask-row="${target.ask_id}"]`),
+		null,
+	);
+	await renderDrawer(pending.target);
+	const active = document.activeElement;
+	assert.equal(
+		active.closest("[data-lo-ask-row]")?.dataset.loAskRow,
+		target.ask_id,
+	);
+	assert.ok(active.matches("[data-ask-option]"));
+	assert.equal(submits, 0, "focusing a particular ask cannot submit it");
+	await renderDrawer({ ...pending.target, sessionId: "other-session" });
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	await renderDrawer(
+		pending.target,
+		withRows([first, { ...target, created_at: target.created_at + 1_000 }]),
+	);
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	await renderDrawer(pending.target, withRows([first, answered(target)]));
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	assert.equal(
+		handled,
+		4,
+		"each targeted request is consumed, including rejected ones",
+	);
+	assert.equal(submits, 0);
 });
 
 test("state 2 - pending on open: the drawer opens by itself, once", async (t) => {

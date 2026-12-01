@@ -2,8 +2,9 @@
  * The one aggregate working line, at the foot of the transcript.
  *
  * The TUI's `WorkingBlock` (`tui/widgets/transcript.py:2410-2686`) is a single
- * row pinned under the last tool card: a braille spinner, the current ACTIVITY,
- * two spaces, then a clock in a reserved slot. This is that row.
+ * row under the transcript: the current activity and an elapsed clock. Live
+ * pre-trace work uses the same sweep as the tool bar; transitional rungs
+ * retain their existing quiet spinner.
  *
  * Three properties are load-bearing and each was got wrong by an earlier
  * design somewhere:
@@ -28,15 +29,9 @@
  * and the age of the phase. Two different facts, deliberately not the same
  * words.
  *
- * It is the QUIETEST thing on screen, not the loudest. The TUI reference the
- * operator sent is explicit that the working line sits below the rows in the
- * hierarchy, and it shipped inverted: the label was `ink-muted` (8.48:1)
- * against the tool summaries' `ink-dim` (5.46:1), and proportional against
- * their monospace, so it broke the machine-voice column the rows establish and
- * took first attention on every frame. It now matches the summaries in both ink
- * and typeface. Liveness is carried by the two things that MOVE — the spinner
- * and the clock — which is the correct channel for it: motion draws the eye
- * without a static word having to shout.
+ * The footer and the first trace use the same reading weight and sweep phase;
+ * the disclosure affordance starts only when there is something to expand.
+ * Startup, stop, and transport fallback still use their quieter existing cue.
  *
  * Reduced motion: the spinner holds frame 0 and only the clock moves, which is
  * the TUI's own static behaviour (`_STATIC_FRAME_MS`). It is why the clock
@@ -51,11 +46,13 @@
  */
 
 import { useMediaQuery } from "@shared/hooks/use-media-query";
+import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { workingActivityText } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
+import { IntentShimmer } from "./intent-shimmer";
 import { formatDuration } from "./tool-row-model";
 
 /**
@@ -121,6 +118,8 @@ export type WorkingLineProps = {
 	 * already-running sessions never replay an arrival animation on restore.
 	 */
 	enter?: boolean;
+	/** Live pre-trace work, not a reconnect, startup, compaction or stop cue. */
+	shimmer?: boolean;
 	className?: string;
 };
 
@@ -130,6 +129,7 @@ export const WorkingLine = ({
 	startedAt,
 	clock,
 	enter = true,
+	shimmer = false,
 	className,
 }: WorkingLineProps) => {
 	// Subscribes this line to the active language; `workingActivityText` reads it
@@ -251,7 +251,7 @@ export const WorkingLine = ({
 					CLOCK_MS,
 				)
 			: null;
-		if (reduceMotion) {
+		if (shimmer || reduceMotion) {
 			// Hold frame 0 rather than wherever the cycle happened to be when the
 			// preference changed, so the static state is the same glyph every time.
 			setFrame(0);
@@ -267,10 +267,13 @@ export const WorkingLine = ({
 			window.clearInterval(spin);
 			if (clock !== null) window.clearInterval(clock);
 		};
-	}, [reduceMotion, showsClock]);
+	}, [reduceMotion, shimmer, showsClock]);
 
 	const entered = useRef(enter);
-	const activityText = workingActivityText(activity);
+	const activityText =
+		shimmer && activity.kind === "thinking"
+			? t("ui.chat.canonical.tool_group.thinking")
+			: workingActivityText(activity);
 
 	return (
 		<div
@@ -291,42 +294,54 @@ export const WorkingLine = ({
 			// attribute is the one that says what it does.
 			aria-live="polite"
 		>
-			<span
-				aria-hidden={true}
-				className={cn(
-					// `ink-muted` rather than `ink-dim`: at 12px the animated portion of
-					// a braille cell measures 4x10px, which read as a speck beside the
-					// label rather than as motion. Motion is the channel that should
-					// draw the eye here — the label is deliberately quiet — so the one
-					// moving element is the one that gets the weight.
-					"w-[1ch] shrink-0 select-none font-mono text-ink-muted text-mono-sm",
-				)}
-			>
-				{SPINNER_FRAMES[frame]}
-			</span>
-			{/*
-			 * One persistent `<span>` at steady full opacity (no React `key`
-			 * remount, no childList churn inside `aria-live="polite"`, and no
-			 * opacity-dip animation): dipping already-painted ink to 0.3 on every
-			 * intent swap or tool-count increment reads as flicker. Only the
-			 * row's initial live entrance fades in via `.lo-transcript-arrival`.
-			 */}
-			<span className="min-w-0 truncate font-mono text-ink-dim text-mono-sm">
-				{activityText}
-			</span>
-			<span
-				aria-hidden={true}
-				className={cn(
-					// Reserved slot, so the label beside it does not shift as the
-					// clock grows from `9s` to `1m57s` — the TUI reserves eight cells
-					// for exactly this and the widest string it can hold is six — AND
-					// so a phase that withholds its number keeps the same geometry as
-					// one that shows it.
-					"w-[6ch] shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums",
-				)}
-			>
-				{showsClock ? formatDuration(elapsed) : ""}
-			</span>
+			{shimmer ? (
+				<IntentShimmer
+					text={activityText}
+					active
+					elapsed={showsClock ? formatDuration(elapsed) : undefined}
+					inLiveRegion
+				/>
+			) : (
+				<>
+					<span
+						aria-hidden={true}
+						className={cn(
+							// `ink-muted` rather than `ink-dim`: at 12px the animated portion of
+							// a braille cell measures 4x10px, which read as a speck beside the
+							// label rather than as motion. Motion is the channel that should
+							// draw the eye here — the label is deliberately quiet — so the one
+							// moving element is the one that gets the weight.
+							"w-[1ch] shrink-0 select-none font-mono text-ink-muted text-mono-sm",
+						)}
+					>
+						{SPINNER_FRAMES[frame]}
+					</span>
+					{/*
+					 * One persistent `<span>` at steady full opacity (no React `key`
+					 * remount, no childList churn inside `aria-live="polite"`, and no
+					 * opacity-dip animation): dipping already-painted ink to 0.3 on every
+					 * intent swap or tool-count increment reads as flicker. Only the
+					 * row's initial live entrance fades in via `.lo-transcript-arrival`.
+					 */}
+					<span className="min-w-0 truncate font-mono text-ink-dim text-mono-sm">
+						{activityText}
+					</span>
+					<span
+						aria-hidden={true}
+						data-working-elapsed=""
+						className={cn(
+							// Reserved slot, so the label beside it does not shift as the
+							// clock grows from `9s` to `1m57s` — the TUI reserves eight cells
+							// for exactly this and the widest string it can hold is six — AND
+							// so a phase that withholds its number keeps the same geometry as
+							// one that shows it.
+							"w-[6ch] shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums",
+						)}
+					>
+						{showsClock ? formatDuration(elapsed) : ""}
+					</span>
+				</>
+			)}
 		</div>
 	);
 };
