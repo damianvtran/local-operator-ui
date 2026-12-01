@@ -5870,29 +5870,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "e2c0bf01838bbebd86dfc06cc4af9a88a4dd0f4cf2151a5f78801e5244e8e329",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "856f0fbe4562a3695e5acb8737607cb7dda5b3b4fcbc168729ed4520ac47e3a4",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job b193a292f9e5 / anthropic/claude-opus-5-5; independent audit by i18n-auditor a9ee8572dff0 / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-es.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "a9ee8572dff0",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "1bef638485c4-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 2,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/a9ee8572dff0.json",
-					"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
+					"receipt": "i18n/receipts/1bef638485c4-es.json",
+					"receipt_sha256": "136f0c3790bf298b21c64a789356a16fa8a235904760c4cb52ceaed12a45cc0d",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-es.json"
 				}
 			],
 			"status": "audited",
@@ -6137,6 +6139,28 @@
 							"receipt_sha256": "d50ef51f7f2c11a890e439f253d8dfe390e0b1e44f38819036b1b91051a9f4d9",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "e2c0bf01838bbebd86dfc06cc4af9a88a4dd0f4cf2151a5f78801e5244e8e329",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "a9ee8572dff0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a9ee8572dff0.json",
+							"receipt_sha256": "2bb531c815a70207eb7171ef5135dc5e18231ef4b1e3ccda11afc9d39fa93b55"
 						}
 					],
 					"status": "audited"
@@ -20648,29 +20672,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "18aa5e7095b7795bcb849837b5f79cc9cac1f337fcc822f2cd6c9f56ff4792ad",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "7ba9da8b7848fb4e3baf354017c67e5554503946d67663c47e1a0aab8b175735",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job d470fdaf8bde + remediation 8568e64c560b / anthropic/claude-opus-5-5; independent audit by i18n-auditor 16655c1d1913 / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-fr.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "16655c1d1913",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "1bef638485c4-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/16655c1d1913.json",
-					"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
+					"receipt": "i18n/receipts/1bef638485c4-fr.json",
+					"receipt_sha256": "d07efc682c766456920aac0e2c0a5f9dc4398393cb4b917f7e51e27a6fab4065",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-fr.json"
 				}
 			],
 			"status": "audited",
@@ -20915,6 +20941,28 @@
 							"receipt_sha256": "1ffd28cdc90bed8ee9af6ef90f32f06d5f9661c9f43aa3936e2763533741c7dc",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "18aa5e7095b7795bcb849837b5f79cc9cac1f337fcc822f2cd6c9f56ff4792ad",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "16655c1d1913",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/16655c1d1913.json",
+							"receipt_sha256": "47b3c235b305f0bb0bf5b82d801f6b4cf307e156953204aca2566b9d3fbe8cec"
 						}
 					],
 					"status": "audited"
@@ -35656,29 +35704,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "6d88718f44cb5846d2a2531065fda9729513f175a4dd203e63ab80e7fac8b31c",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "13b882d9180cdb7797a4597355c1b8dc3b4b595a813dff4ee27243882b92980a",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job 1b710d2567d8 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 6c6609d4af4d / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-hi.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
 					"result": "clean-with-findings",
-					"instance": "6c6609d4af4d",
+					"instance": "1bef638485c4-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 1
 					},
-					"receipt": "i18n/receipts/6c6609d4af4d.json",
-					"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
+					"receipt": "i18n/receipts/1bef638485c4-hi.json",
+					"receipt_sha256": "d2904fb8f0ec20dead7c330d7a8da75036afdde212b764eaa9379b62a2e44fc2",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-hi.json"
 				}
 			],
 			"status": "audited",
@@ -35923,6 +35973,28 @@
 							"receipt_sha256": "6408a9b858b76488f65db41d77ef23df6f0135d7d54aedc6cf7a2d329e1f330b",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "6d88718f44cb5846d2a2531065fda9729513f175a4dd203e63ab80e7fac8b31c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean-with-findings",
+							"instance": "6c6609d4af4d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/6c6609d4af4d.json",
+							"receipt_sha256": "219f87187c5f8a52db31224576b6be75f1deabbf73a8c6fe74b50cfd943c5980"
 						}
 					],
 					"status": "audited"
@@ -50266,29 +50338,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "8371135ded58ca5b970bb4ca393758b4db2c18974ecd8458bf8749ab34b74b2d",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "201a67ffc68993fb9c0441b045878d0419fb2e622a5d8f5e41005fe639587625",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job b74c566beb3f / anthropic/claude-opus-5-5; independent audit by i18n-auditor 2c6807f03acd / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-ru.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "2c6807f03acd",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "1bef638485c4-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/2c6807f03acd.json",
-					"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
+					"receipt": "i18n/receipts/1bef638485c4-ru.json",
+					"receipt_sha256": "d90b830368eaed504e8bb10c4a9b6ea21c5fb2084af932e7788bb62cb88cb76d",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-ru.json"
 				}
 			],
 			"status": "audited",
@@ -50533,6 +50607,28 @@
 							"receipt_sha256": "227ba8a9786faeba89e6c0b947772c378c6f62bfb3edd9a55a47c279cd2c157b",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "8371135ded58ca5b970bb4ca393758b4db2c18974ecd8458bf8749ab34b74b2d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "2c6807f03acd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/2c6807f03acd.json",
+							"receipt_sha256": "b2a1899991742448c12c771284ecc8da983db23fc3f771758c65d35dcdcd3b4c"
 						}
 					],
 					"status": "audited"
@@ -64987,29 +65083,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "656bf5333144e10ee7ab414b2b66c68df05c1dadc2193ed371fba3f9a98d2b09",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "2eb450cfcba9be9db005e7e78733966213b2292ccb620a57bccecafd27dd6576",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job f4c12b16ee51 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 13b8374041bd / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-ur.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
 					"result": "clean-with-findings",
-					"instance": "13b8374041bd",
+					"instance": "1bef638485c4-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 1,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/13b8374041bd.json",
-					"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
+					"receipt": "i18n/receipts/1bef638485c4-ur.json",
+					"receipt_sha256": "09aad70eec7ffc67f2ad090aa190a7e7cd017c71c51c74d72506861b59d48fb9",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-ur.json"
 				}
 			],
 			"status": "audited",
@@ -65254,6 +65352,28 @@
 							"receipt_sha256": "f1acb67e72dadb4081aa63b39fbcd0acea81f90235f92e04c1bbc84abb2e7478",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "656bf5333144e10ee7ab414b2b66c68df05c1dadc2193ed371fba3f9a98d2b09",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean-with-findings",
+							"instance": "13b8374041bd",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/13b8374041bd.json",
+							"receipt_sha256": "f2d55f00de942552da98fb7a53d4989330f4bca9f287c1c4333450d1b1824312"
 						}
 					],
 					"status": "audited"
@@ -79591,29 +79711,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "0d0db4cacbe47be99aad445f5f2f83a53a3f74b4c5ac5a2468c7aab27dbcc327",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "0ce257f8644a59f0ac62592cb26d76ce4a6791ba2c403438f87483d2d8236f6e",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job e33cd1ae2a52 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 38831ad85d10 / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-vi.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "38831ad85d10",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "1bef638485c4-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 2,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/38831ad85d10.json",
-					"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
+					"receipt": "i18n/receipts/1bef638485c4-vi.json",
+					"receipt_sha256": "b41a79fa9152260bed018e074a442ac18f93de164c73c1e250099caf2d497ded",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-vi.json"
 				}
 			],
 			"status": "audited",
@@ -79858,6 +79980,28 @@
 							"receipt_sha256": "102a820c432e5bd30c71c01c767cae9ec1805d8c5f31000f06c00d246296be95",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "0d0db4cacbe47be99aad445f5f2f83a53a3f74b4c5ac5a2468c7aab27dbcc327",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "38831ad85d10",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/38831ad85d10.json",
+							"receipt_sha256": "bd41a374c34fd4020103f7e3def3698906b83cb0c4bb781cd28cfa7edcfa8c31"
 						}
 					],
 					"status": "audited"
@@ -94895,29 +95039,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.run_details",
-			"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
-			"target_sha256": "c27ee35ee9a42442322a34dd7f6c1722e68132d9d1b2fcfe3b20b04292bccb5e",
+			"source_sha256": "4dd3e2e990beb15bf62112b45433a404c72053f61f2c446ec8efae7901068429",
+			"target_sha256": "9a234c1a82190e6d6a24cf4e6fb7103f3464c12cfeb7a7d02ebdae7ef1035d1e",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-19",
-				"note": "W2 C3 translation lane: i18n-translator job 8cbd200f5083 + kind sync a9fcf17fe662 / anthropic/claude-opus-5-5; independent audit by i18n-auditor 70198a03162c / anthropic/claude-opus-5-5"
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-1",
+				"date": "2026-11-30",
+				"note": "PR #2204 lane: 20 ui.chat.run_details.composer.* keys translated by the implementing coder (anthropic/claude-fable-5-1) in a0af69a79f1; independent audit by reviewer 1bef638485c4 / anthropic/claude-fable-5-1 (i18n/receipts/1bef638485c4-zh-CN.json)"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-19",
-					"result": "clean",
-					"instance": "70198a03162c",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-1",
+					"date": "2026-11-30",
+					"result": "clean-with-findings",
+					"instance": "1bef638485c4-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/70198a03162c.json",
-					"receipt_sha256": "53fc733c7f68f10284ab0015cfe85214959d9a129a41ce310e8175e59b359e6f"
+					"receipt": "i18n/receipts/1bef638485c4-zh-CN.json",
+					"receipt_sha256": "90cccd773882551ecdb45121ffb993945fa3d62b4a62b35cdfcc95f8a98a04e2",
+					"scope": "PR #2204 (feat/subagent-composer) round-1 independent audit at 9e5ea75fe6e of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1; pre-existing keys byte-equal to the prior audited bytes. Auditor role reviewer (lopdev roster has no i18n-auditor); counts are open findings.",
+					"note": "PR #2204 composer keys (20) audited by reviewer 1bef638485c4 / anthropic/claude-fable-5-1; translator coder a0af69a79f1. Detail: i18n/receipts/1bef638485c4-zh-CN.json"
 				}
 			],
 			"status": "audited",
@@ -95162,6 +95308,28 @@
 							"receipt_sha256": "2acf1866fb704700c0cc1fb82071fed2660c1f0c1718d65e820929b162ec2901",
 							"scope": "S18b approval/tool-detail paydown (9 keys)",
 							"note": "S18b translation lane: i18n-translator / anthropic/claude-sonnet-5-5; independent audit by i18n-auditor / anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "94df786b4138564c4a8d0d9fc904a541ffbf702288d5dc4e928c20fb3fd2bf0e",
+					"target_sha256": "c27ee35ee9a42442322a34dd7f6c1722e68132d9d1b2fcfe3b20b04292bccb5e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-19",
+							"result": "clean",
+							"instance": "70198a03162c",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/70198a03162c.json",
+							"receipt_sha256": "53fc733c7f68f10284ab0015cfe85214959d9a129a41ce310e8175e59b359e6f"
 						}
 					],
 					"status": "audited"

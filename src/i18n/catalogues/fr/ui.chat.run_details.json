@@ -47,7 +47,7 @@
 	"ui.chat.run_details.composer.error_not_live": "Ce sous-agent n’est pas en cours d’exécution et ne peut pas être repris.",
 	"ui.chat.run_details.composer.error_unknown_job": "Le runtime ne connaît plus ce sous-agent.",
 	"ui.chat.run_details.composer.error_foreign_job": "Ce sous-agent appartient à une autre session.",
-	"ui.chat.run_details.composer.error_attachment_missing": "Une pièce jointe n’est plus dans le magasin. Retirez-la et renvoyez.",
+	"ui.chat.run_details.composer.error_attachment_missing": "Une pièce jointe n’est plus disponible dans le stockage. Retirez-la, puis renvoyez le message.",
 	"ui.chat.run_details.composer.model_title": "Modèle du sous-agent",
 	"ui.chat.run_details.composer.effort_title": "Effort de raisonnement du sous-agent",
 	"ui.chat.run_details.composer.model_none": "Aucun modèle ne correspond.",
