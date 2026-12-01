@@ -6361,8 +6361,15 @@ export type MessageParams = {
 	"ui.chat.header_menu.open_linked_projects": undefined;
 	"ui.chat.header_menu.rename_failed": undefined;
 	"ui.chat.inline_chart.also": undefined;
+	"ui.chat.inline_chart.axis_break": { from: string; to: string };
+	"ui.chat.inline_chart.axis_range": { from: string; to: string };
 	"ui.chat.inline_chart.data_toggle": undefined;
 	"ui.chat.inline_chart.more": { count: number };
+	"ui.chat.inline_chart.named_axis_range": {
+		axis: string;
+		from: string;
+		to: string;
+	};
 	"ui.chat.inline_chart.no_data": undefined;
 	"ui.chat.inline_chart.other": { count: number };
 	"ui.chat.inline_chart.pair": { label: string; value: string };

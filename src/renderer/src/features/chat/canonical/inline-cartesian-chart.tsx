@@ -17,6 +17,7 @@ import { type PointerEvent as ReactPointerEvent, useId, useMemo } from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartRangeNote,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
@@ -27,6 +28,8 @@ import {
 	type Mark,
 	SLOT_INK,
 	type TooltipRow,
+	axisBounds,
+	shownRangeNote,
 	textWidth,
 	useActiveMark,
 	useAnnounce,
@@ -36,12 +39,16 @@ import {
 } from "./inline-chart-frame";
 import {
 	HORIZONTAL_ROW,
+	LABEL_MIN_GAP,
 	PERCENT_TICKS,
 	PLOT_MARGIN,
+	type PlacedLabel,
 	type Ticks,
 	axisText,
+	barBreakTicks,
 	barsHorizontal,
-	fixedCountTicks,
+	dualAxisTicks,
+	labelBox,
 	niceTicks,
 	planXLabels,
 	plotHeight,
@@ -86,6 +93,63 @@ const RADIUS = 3;
    (recorded under "Spec deviations" in the PR). */
 const BIN_GAP = 1;
 
+/* Reserve enough room for the zero tick and the break glyph apart from the
+   first data tick. A short stub connects every bar to its actual baseline. */
+const BREAK_RESERVE = 28;
+const BREAK_STUB = 6;
+type BarStub = { zero: number; end: number };
+
+/** Numbers cannot be ellipsized without changing what the scale means. */
+function horizontalTickLabels(
+	ticks: number[],
+	texts: string[],
+	at: (n: number) => number,
+	width: number,
+	measure: (text: string) => number,
+	broken: boolean,
+): PlacedLabel[] | null {
+	const last = ticks.length - 1;
+	const zeroAtStart = ticks[0] === 0;
+	const cutIndex = broken ? (zeroAtStart ? 1 : last - 1) : -1;
+	const labels = ticks.map((tick, index): PlacedLabel => {
+		const x = at(tick);
+		const text = texts[index];
+		// The cut's label faces into the data segment, away from the zero stub.
+		const anchor =
+			index === 0 || (index === cutIndex && zeroAtStart)
+				? "start"
+				: index === last || index === cutIndex
+					? "end"
+					: "middle";
+		const [left, right] = labelBox(x, measure(text), anchor);
+		return { index, text, x, anchor, left, right };
+	});
+	const fits = (row: PlacedLabel[], gap = LABEL_MIN_GAP) =>
+		row.every(
+			({ left, right }, i) =>
+				left >= 0 &&
+				right <= width &&
+				(i === 0 || left >= row[i - 1].right + gap),
+		);
+	const required = ({ index }: PlacedLabel) =>
+		index === 0 || index === last || index === cutIndex || ticks[index] === 0;
+	const ends = labels.filter(required);
+	if (!fits(ends)) {
+		if (broken) return null;
+		// At exceptional widths prefer a complete zero to clipped numbers.
+		return ends.filter((label) => ticks[label.index] === 0 && fits([label]));
+	}
+	for (let stride = 1; stride <= last; stride++) {
+		const row = labels.filter(
+			(label) => required(label) || label.index % stride === 0,
+		);
+		// SVG tabular digits can be wider than the default canvas metrics.
+		// Optional labels get more slack; mandatory labels keep the floor.
+		if (fits(row, 2 * LABEL_MIN_GAP)) return row;
+	}
+	return ends;
+}
+
 /** Shares of each category's positive total (percent mode), normalised by
  * the category's largest value so huge inputs cannot overflow the sum. */
 function categoryShares(amounts: number[]) {
@@ -105,34 +169,60 @@ function barPath(
 	base: number,
 	tip: number,
 	radius: number,
-	horizontal = false,
+	horizontal: boolean,
+	stub?: BarStub,
 ): string {
 	const length = Math.abs(tip - base);
-	const r = Math.max(0, Math.min(radius, width / 2, length));
+	// Both ends of the gap share a diagonal cut, even on glass (no overlay).
+	const cut = stub ? Math.min(2, width / 2, length / 2) : 0;
+	const r = Math.max(0, Math.min(radius, width / 2, length - cut));
 	if (horizontal) {
 		// x axis is the value axis: base/tip are x positions, `x` is the top y.
 		const dir = tip >= base ? 1 : -1;
 		const y0 = x;
 		const y1 = x + width;
-		return svgPath(
-			["M", base, y0],
+		const main = svgPath(
+			["M", base - cut, y0],
 			["H", tip - dir * r],
 			["Q", tip, y0, tip, y0 + r],
 			["V", y1 - r],
 			["Q", tip, y1, tip - dir * r, y1],
-			["H", base, "Z"],
+			["H", base + cut, "Z"],
 		);
+		return stub
+			? `${main} ${svgPath(["M", stub.zero, y0], ["H", stub.end - cut], ["L", stub.end + cut, y1], ["H", stub.zero, "Z"])}`
+			: main;
 	}
 	const dir = tip <= base ? -1 : 1;
 	const x1 = x + width;
-	return svgPath(
-		["M", x, base],
+	const main = svgPath(
+		["M", x, base + cut],
 		["V", tip - dir * r],
 		["Q", x, tip, x + r, tip],
 		["H", x1 - r],
 		["Q", x1, tip, x1, tip - dir * r],
-		["V", base, "Z"],
+		["V", base - cut, "Z"],
 	);
+	return stub
+		? `${main} ${svgPath(["M", x, stub.zero], ["V", stub.end + cut], ["L", x1, stub.end - cut], ["V", stub.zero, "Z"])}`
+		: main;
+}
+
+/** A matching slash pair on the value ruler, where the linear grid stops. */
+function axisBreakPath(x: number, y: number, horizontal: boolean) {
+	return horizontal
+		? svgPath(
+				["M", x - 5, y + 3],
+				["l", 4, -6],
+				["M", x + 1, y + 3],
+				["l", 4, -6],
+			)
+		: svgPath(
+				["M", x - 3, y - 1],
+				["l", 6, -4],
+				["M", x - 3, y + 5],
+				["l", 6, -4],
+			);
 }
 
 type BarRect = {
@@ -150,6 +240,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const id = useId();
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
+	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
 	const [measureRef, width, font] = useMeasuredWidth<HTMLDivElement>();
@@ -184,10 +275,10 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
-		const height =
-			kind === "horizontal"
-				? labels.length * HORIZONTAL_ROW
-				: plotHeight(width);
+		const horizontal = kind === "horizontal";
+		const height = horizontal
+			? labels.length * HORIZONTAL_ROW
+			: plotHeight(width);
 		const measure = (text: string) => textWidth(text, font);
 
 		// ---- value domain(s) -------------------------------------------------
@@ -201,8 +292,18 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 					.filter(({ entry }) => entry.axis === "right")
 					.map(({ index }) => index)
 			: [];
-		let ticks: Ticks;
-		if (percent) ticks = PERCENT_TICKS;
+		/* Horizontal ticks span the width and are wider than tall. */
+		const tickSpace =
+			kind === "horizontal" ? Math.max(0, width - 120) / 2 : height;
+		const valueSamples = plotted.flat();
+		const broken =
+			value.type === "bar" || mode === "grouped"
+				? barBreakTicks(valueSamples, tickSpace)
+				: null;
+		let candidateTicks: Ticks;
+		let rightTicks: Ticks | null = null;
+		if (broken) candidateTicks = broken;
+		else if (percent) candidateTicks = PERCENT_TICKS;
 		else if (stacked) {
 			const ends = labels.flatMap((_, category) => {
 				let positive = 0;
@@ -214,40 +315,48 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				}
 				return [positive, negative];
 			});
-			ticks = niceTicks(ends, height, "always");
-		} else if (kind === "line") {
-			ticks = niceTicks(
+			candidateTicks = niceTicks(ends, height, "always");
+		} else if (dual) {
+			[candidateTicks, rightTicks] = dualAxisTicks(
 				leftIndexes.flatMap((index) => plotted[index]),
+				rightIndexes.flatMap((index) => plotted[index]),
 				height,
-				"near",
 			);
-		} else {
-			/* Horizontal bars put the value axis across the width, where a tick
-			   label is wider than tall: aim for one tick per ~96px of plot. */
-			ticks = niceTicks(
-				plotted.flat(),
-				kind === "horizontal" ? Math.max(0, width - 120) / 2 : height,
-				"always",
-			);
-		}
-		const rightTicks = dual
-			? fixedCountTicks(
-					rightIndexes.flatMap((index) => plotted[index]),
-					ticks.ticks.length,
-					"near",
-				)
-			: null;
-		// Percent mode ticks carry the sign: 0%, 25% ... 100% (spec section 2).
-		const formatTick = percent ? numbers.percentTick : numbers.tick(ticks);
+		} else if (kind === "line") {
+			candidateTicks = niceTicks(valueSamples, height, "near");
+		} else candidateTicks = niceTicks(valueSamples, tickSpace, "always");
+
+		const labelAxis = (ticks: Ticks, cut: number | null) => {
+			// Percent mode ticks carry the sign: 0%, 25% ... 100% (spec section 2).
+			const format = percent ? numbers.percentTick : numbers.tick(ticks);
+			const formatTick = (n: number) =>
+				horizontal && n === 0 ? numbers.exact(0) : format(n);
+			const valueTicks =
+				cut === null
+					? ticks.ticks
+					: cut > 0
+						? [0, ...ticks.ticks]
+						: [...ticks.ticks, 0];
+			return {
+				ticks,
+				cut,
+				formatTick,
+				valueTicks,
+				tickLabels: valueTicks.map(formatTick),
+			};
+		};
+		let axis = labelAxis(
+			candidateTicks,
+			broken ? (broken.min > 0 ? broken.min : broken.max) : null,
+		);
 		const formatRight = rightTicks ? numbers.tick(rightTicks) : null;
-		const tickLabels = ticks.ticks.map(formatTick);
 		const rightLabels =
 			rightTicks && formatRight ? rightTicks.ticks.map(formatRight) : [];
 
 		// ---- margins -------------------------------------------------------
 		let left: number;
 		let categoryLabels: string[] = [];
-		if (kind === "horizontal") {
+		if (horizontal) {
 			// The category column: as wide as the widest label, at most 40%.
 			const cap = Math.max(48, Math.floor(width * 0.4));
 			const widest = Math.max(...labels.map((l) => measure(axisText(l))));
@@ -258,7 +367,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		} else {
 			left = Math.max(
 				PLOT_MARGIN.minLeft,
-				Math.ceil(Math.max(...tickLabels.map(measure))) + 8,
+				Math.ceil(Math.max(...axis.tickLabels.map(measure))) + 8,
 			);
 		}
 		const right = rightTicks
@@ -288,14 +397,95 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 					? x0 + category * slot
 					: (x0 + x1) / 2
 				: x0 + (category + 0.5) * slot;
-		const valueAt =
-			kind === "horizontal"
-				? (() => {
-						const span = ticks.max - ticks.min || 1;
-						return (v: number) => x0 + ((v - ticks.min) / span) * plotWidth;
-					})()
-				: project(ticks, y0, y1);
+		const low = horizontal ? x0 : y1;
+		const high = horizontal ? x1 : y0;
+		const reserve = horizontal
+			? Math.min(BREAK_RESERVE, plotWidth / 3)
+			: BREAK_RESERVE;
+		const delta = Math.sign(high - low) * reserve;
+		const positionAxis = ({ ticks, cut }: typeof axis) => {
+			// Squeeze only the gap from zero to the cut; the data stay linear.
+			const at = project(
+				ticks,
+				cut !== null && cut < 0 ? high - delta : high,
+				cut !== null && cut > 0 ? low + delta : low,
+			);
+			const zero = cut === null ? at(0) : cut > 0 ? low : high;
+			return { zero, valueAt: (n: number) => (n === 0 ? zero : at(n)) };
+		};
+		const labelsForAxis = (position: ReturnType<typeof positionAxis>) =>
+			horizontalTickLabels(
+				axis.valueTicks,
+				axis.tickLabels,
+				position.valueAt,
+				width,
+				measure,
+				axis.cut !== null,
+			);
+		let position = positionAxis(axis);
+		let valueLabels = horizontal ? labelsForAxis(position) : [];
+		if (valueLabels === null) {
+			// If all three break labels cannot fit, also undo the break in the
+			// ruler, marks and disclosure; a cropped but unreadable scale misleads.
+			axis = labelAxis(niceTicks(valueSamples, tickSpace, "always"), null);
+			position = positionAxis(axis);
+			valueLabels = labelsForAxis(position);
+		}
+		const { cut, ticks, valueTicks, tickLabels, formatTick } = axis;
+		const { zero, valueAt } = position;
+		const axisBreak = (() => {
+			if (cut === null) return null;
+			const edge = valueAt(cut);
+			const mid = (edge + zero) / 2;
+			return {
+				edge,
+				stub: {
+					zero,
+					end:
+						zero + Math.sign(edge - zero) * Math.min(BREAK_STUB, reserve / 3),
+				},
+				glyph: axisBreakPath(
+					horizontal ? mid : x0,
+					horizontal ? y1 : mid,
+					horizontal,
+				),
+			};
+		})();
 		const rightAt = rightTicks ? project(rightTicks, y0, y1) : null;
+
+		let note: string | null = null;
+		if (cut !== null) {
+			note = t(
+				"ui.chat.inline_chart.axis_break",
+				axisBounds(Math.min(0, cut), Math.max(0, cut), formatTick, value.unit),
+			);
+		} else if (rightTicks && formatRight) {
+			// A single series supplies a readable axis name (not just e.g. "%").
+			// Keep a repeated unit out of the prose, not out of the data table.
+			const name = (indexes: number[], unit?: string) => {
+				if (indexes.length !== 1) return unit;
+				const { label } = series[indexes[0]];
+				return label.toLowerCase() === unit?.toLowerCase()
+					? label
+					: withUnitHeader(label, unit);
+			};
+			const leftAxis = name(leftIndexes, value.unit);
+			const rightAxis = name(rightIndexes, value.rightUnit);
+			note = [
+				shownRangeNote(ticks, formatTick, leftAxis),
+				shownRangeNote(
+					rightTicks,
+					formatRight,
+					rightAxis && rightAxis === leftAxis
+						? t("ui.chat.inline_chart.right_axis", { label: rightAxis })
+						: rightAxis,
+				),
+			]
+				.filter(Boolean)
+				.join(" ");
+		} else if (kind === "line") {
+			note = shownRangeNote(ticks, formatTick, undefined, value.unit);
+		}
 
 		// ---- x labels (vertical charts) ---------------------------------------
 		/* Planned on each label's real box at its real anchor (line: first at
@@ -327,17 +517,19 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		// ---- bars -------------------------------------------------------------
 		const bars: BarRect[] = [];
 		if (kind !== "line") {
-			const zero = valueAt(Math.min(Math.max(0, ticks.min), ticks.max));
 			const groups = mode === "grouped" ? series.length : 1;
 			const band =
 				value.type === "histogram"
 					? Math.max(1, slot - BIN_GAP)
 					: Math.min(slot * BAND, MAX_BAR * groups + GROUP_GAP * (groups - 1));
+			// Dense groups at the minimum viewport must still have positive bar
+			// widths. Reduce the seam before the marks start drawing backwards.
+			const gap = Math.min(GROUP_GAP, band / (groups * 2));
 			const barWidth =
 				value.type === "histogram"
 					? band
-					: Math.min(MAX_BAR, (band - GROUP_GAP * (groups - 1)) / groups);
-			const groupWidth = barWidth * groups + GROUP_GAP * (groups - 1);
+					: Math.min(MAX_BAR, (band - gap * (groups - 1)) / groups);
+			const groupWidth = barWidth * groups + gap * (groups - 1);
 			for (let category = 0; category < n; category++) {
 				const start =
 					kind === "horizontal"
@@ -386,9 +578,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 							x:
 								kind === "horizontal"
 									? start
-									: start + index * (barWidth + GROUP_GAP),
+									: start + index * (barWidth + gap),
 							width: kind === "horizontal" ? 16 : barWidth,
-							base: zero,
+							base: axisBreak?.edge ?? zero,
 							tip: valueAt(values[category]),
 							round: value.type !== "histogram",
 						});
@@ -421,12 +613,13 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			y1,
 			slot,
 			centre,
-			ticks,
+			valueTicks,
 			tickLabels,
-			rightTicks,
 			rightLabels,
-			rightAt,
 			valueAt,
+			valueLabels: valueLabels ?? [],
+			axisBreak,
+			note,
 			xLabels,
 			categoryLabels,
 			bars,
@@ -445,6 +638,8 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		mode,
 		numbers,
 		value.type,
+		value.unit,
+		value.rightUnit,
 	]);
 
 	// ---- pointer → mark --------------------------------------------------------
@@ -663,6 +858,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			))
 		: null;
 
+	const horizontal = kind === "horizontal";
 	return (
 		<figure
 			className="@container/chart min-w-0"
@@ -690,7 +886,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={dataId}
+				describedById={layout?.note ? `${rangeId} ${dataId}` : dataId}
 				keys={marks.rootProps}
 				className={cn(!layout && "h-[calc(clamp(180px,34cqw,240px)+36px)]")}
 				style={layout ? { height: layout.svgHeight } : undefined}
@@ -705,85 +901,68 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 						className="block touch-pan-y select-none overflow-visible"
 						{...marks.pointerHandlers(locate, { scrub: kind === "line" })}
 					>
-						{/* Gridlines and tick labels: no spine, no tick marks. */}
-						{kind === "horizontal"
-							? layout.ticks.ticks.map((tick, index) => {
-									const x = Math.round(layout.valueAt(tick)) + 0.5;
-									return (
-										// By index: a degenerate domain can repeat a tick value (X11).
-										// biome-ignore lint/suspicious/noArrayIndexKey: ticks are positional; values may repeat.
-										<g key={`grid-${index}`}>
-											<line
-												x1={x}
-												x2={x}
-												y1={layout.y0}
-												y2={layout.y1}
-												className={
-													tick === 0 && layout.ticks.min < 0
-														? "stroke-hairline-strong"
-														: "stroke-hairline"
-												}
-											/>
-											<text
-												x={x}
-												y={layout.y1 + 16}
-												textAnchor={
-													index === 0
-														? "start"
-														: index === layout.ticks.ticks.length - 1
-															? "end"
-															: "middle"
-												}
-												className="fill-ink-muted text-meta tabular-nums"
-											>
-												{layout.tickLabels[index]}
-											</text>
-										</g>
-									);
-								})
-							: layout.ticks.ticks.map((tick, index) => {
-									const y = snap(layout.valueAt(tick));
-									return (
-										// biome-ignore lint/suspicious/noArrayIndexKey: ticks are positional; values may repeat (X11).
-										<g key={`grid-${index}`}>
-											<line
-												x1={layout.x0}
-												x2={layout.x1}
-												y1={y}
-												y2={y}
-												className={
-													tick === 0 && layout.ticks.min < 0
-														? "stroke-hairline-strong"
-														: "stroke-hairline"
-												}
-											/>
-											<text
-												x={layout.x0 - 8}
-												y={y}
-												textAnchor="end"
-												dominantBaseline="middle"
-												className="fill-ink-muted text-meta tabular-nums"
-											>
-												{layout.tickLabels[index]}
-											</text>
-											{layout.rightTicks && (
-												<text
-													x={layout.x1 + 8}
-													y={snap(
-														layout.rightAt?.(
-															layout.rightTicks.ticks[index] ?? 0,
-														) ?? y,
-													)}
-													textAnchor="start"
-													dominantBaseline="middle"
-													className="fill-ink-muted text-meta tabular-nums"
-												>
-													{layout.rightLabels[index]}
-												</text>
-											)}
-										</g>
-									);
-								})}
+						{/* Gridlines and tick labels; the only spine mark is a real break. */}
+						{layout.valueTicks.map((tick, index) => {
+							const pos = snap(layout.valueAt(tick));
+							return (
+								<g key={`grid-${tick}`}>
+									<line
+										x1={horizontal ? pos : layout.x0}
+										x2={horizontal ? pos : layout.x1}
+										y1={horizontal ? layout.y0 : pos}
+										y2={horizontal ? layout.y1 : pos}
+										className={
+											tick === 0 &&
+											(layout.axisBreak || layout.valueTicks[0] < 0)
+												? "stroke-hairline-strong"
+												: "stroke-hairline"
+										}
+									/>
+									{!horizontal && (
+										<text
+											x={layout.x0 - 8}
+											y={pos}
+											textAnchor="end"
+											dominantBaseline="middle"
+											className="fill-ink-muted text-meta tabular-nums"
+										>
+											{layout.tickLabels[index]}
+										</text>
+									)}
+									{layout.rightLabels.length > 0 && (
+										<text
+											x={layout.x1 + 8}
+											y={pos}
+											textAnchor="start"
+											dominantBaseline="middle"
+											className="fill-ink-muted text-meta tabular-nums"
+										>
+											{layout.rightLabels[index]}
+										</text>
+									)}
+								</g>
+							);
+						})}
+						{layout.valueLabels.map(({ index, text, x, anchor }) => (
+							<text
+								key={`value-${index}`}
+								x={x}
+								y={layout.y1 + 16}
+								textAnchor={anchor}
+								className="fill-ink-muted text-meta tabular-nums"
+							>
+								{text}
+							</text>
+						))}
+						{layout.axisBreak && (
+							<path
+								d={layout.axisBreak.glyph}
+								className="stroke-ink-muted"
+								fill="none"
+								strokeWidth={1.5}
+								strokeLinecap="round"
+							/>
+						)}
 						{kind === "horizontal"
 							? layout.categoryLabels.map((text, category) => (
 									<text
@@ -840,7 +1019,8 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 											bar.base,
 											bar.tip,
 											bar.round ? RADIUS : 0,
-											kind === "horizontal",
+											horizontal,
+											layout.axisBreak?.stub,
 										)}
 										fill="currentColor"
 										className={cn(
@@ -909,6 +1089,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				)}
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
+			{layout?.note && <ChartRangeNote id={rangeId} text={layout.note} />}
 			<ChartData describedById={dataId} columns={columns} rows={rows} />
 		</figure>
 	);

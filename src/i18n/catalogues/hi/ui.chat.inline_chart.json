@@ -1,7 +1,10 @@
 {
 	"ui.chat.inline_chart.also": "इसके अलावा:",
+	"ui.chat.inline_chart.axis_break": "अक्ष में अंतराल: {from} से {to} तक का हिस्सा नहीं दिखाया गया है।",
+	"ui.chat.inline_chart.axis_range": "दिखाई गई सीमा: {from} से {to} तक।",
 	"ui.chat.inline_chart.data_toggle": "चार्ट का डेटा",
 	"ui.chat.inline_chart.more": "+{count, number} और",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: {from} से {to} तक दिखाया गया है।",
 	"ui.chat.inline_chart.no_data": "कोई डेटा नहीं",
 	"ui.chat.inline_chart.other": "अन्य ({count, number})",
 	"ui.chat.inline_chart.pair": "{label}: {value}",

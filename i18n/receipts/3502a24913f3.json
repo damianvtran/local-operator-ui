@@ -1,0 +1,38 @@
+{
+  "auditor": "reviewer",
+  "instance": "3502a24913f3",
+  "model": "openai/gpt-6.2-sol",
+  "fallback": null,
+  "independent": true,
+  "date": "2026-11-30",
+  "namespace": "ui.chat.inline_chart",
+  "status": "passed",
+  "findings": [],
+  "keys": [
+    "axis_break",
+    "axis_range",
+    "named_axis_range"
+  ],
+  "ui_base": "ba61b81db3ab27636827d8b714a8db54bc032ce2",
+  "core_style_glossary_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+  "translator": {
+    "agent": "coder",
+    "job": "6ead9acc703e",
+    "session": "cd6216746373",
+    "model": "openai/gpt-6.2-sol",
+    "fallback": null
+  },
+  "catalogue_path_template": "src/i18n/catalogues/{locale}/ui.chat.inline_chart.json",
+  "en_context_path": "src/i18n/catalogues/en/ui.chat.inline_chart.context.json",
+  "sha256": {
+    "en": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+    "en_context": "967c1018398b95a65fb2567f38c16513ffee1d5d8140245d35def6f90c975ec1",
+    "fr": "493a83cdfd3d824758542416354a2ab660d845fa1a544925ba8d9a08e2be187f",
+    "es": "969d79de5143df36f7a05ded4c5c30e856ddba51e3ea23978f11f7b62dd756f0",
+    "zh-CN": "24efbd7da6cbf864088c6593e6e7086cf069d0b18803f47c3415b01d8bac2bb9",
+    "ru": "8f483b29fe862f9719493f088bb9e1e1c5c2360ad2818a915e6ad4f7dcf44d19",
+    "vi": "a3e4d5855e666328beaeffba315b2da4ab3c4ff9f06ff7669b6b753aa8ec5370",
+    "ur": "44d75714850f88d1d608aa02b71f40c3d24b553a8f3966b0ef56fee3744e6124",
+    "hi": "7d0032af6814eb669d7f1996a2ffe95daf1957f6e10caec6e103b4b2ff96163c"
+  }
+}
