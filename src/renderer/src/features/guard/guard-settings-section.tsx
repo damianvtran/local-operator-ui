@@ -90,7 +90,12 @@ export const GuardSettingsSection: FC = () => {
 			revoked={revoked}
 			prompts={<GuardPromptEntries />}
 			renderWorkSessions={(org) =>
-				isGuardOrgSharing(org) ? <GuardOrgWorkSessions org={org} /> : null
+				isGuardOrgSharing(org) ? (
+					<GuardOrgWorkSessions
+						org={org}
+						canAnswer={status.data?.can_answer === true}
+					/>
+				) : null
 			}
 			onRevoke={(tenant) => {
 				setFailed(null);

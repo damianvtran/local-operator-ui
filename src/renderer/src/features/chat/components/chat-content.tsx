@@ -1592,16 +1592,20 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const requestSessionDelete = useCanonicalSessionsStore(
 			(state) => state.requestSessionDelete,
 		);
+		const hasDraftPeer = useCanonicalSessionsStore((state) =>
+			!sessionId ? Boolean(state.drafts[agentId]?.peer) : false,
+		);
 		const isTemporarySession =
 			temporaryEnabled &&
 			(temporaryInfoNow !== null || (draftTemporary === true && !draftPeer));
 		const isFreshSession =
-			!sessionId ||
-			(canonical
-				? canonical.view.transcript.records.length === 0 &&
-					!canonical.view.awaitingHydration &&
-					!canonical.starting
-				: messages.length === 0);
+			!hasDraftPeer &&
+			(!sessionId ||
+				(canonical
+					? canonical.view.transcript.records.length === 0 &&
+						!canonical.view.awaitingHydration &&
+						!canonical.starting
+					: messages.length === 0));
 		const handleContinueInNewUnsharedSession = useCallback(() => {
 			// Fresh unshared session without carrying history or draft text from the sealed work session.
 			useCanonicalSessionsStore.getState().startNewChat();
@@ -3583,7 +3587,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										)}
 									>
 										<span>{t("ui.chat.action.stopped")}</span>
-										{stoppedRetryText !== null && (
+										{stoppedRetryText !== null && !guardWork.readOnly && (
 											<>
 												<span aria-hidden="true">·</span>
 												<button

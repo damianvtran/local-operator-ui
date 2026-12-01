@@ -10059,6 +10059,7 @@ export type MessageParams = {
 	"ui.guard.session_continue_new": undefined;
 	"ui.guard.session_eligible": undefined;
 	"ui.guard.session_keep_private_hint": undefined;
+	"ui.guard.session_keep_private_post_finish_hint": undefined;
 	"ui.guard.session_keep_private_title": undefined;
 	"ui.guard.session_private_status": undefined;
 	"ui.guard.session_queued": undefined;
@@ -10096,7 +10097,10 @@ export type MessageParams = {
 	"ui.guard.work_status_pausing": undefined;
 	"ui.guard.work_summary_none": undefined;
 	"ui.guard.work_summary_selected": { count: number; names: string };
+	"ui.guard.work_summary_unavailable": { reason: string };
 	"ui.guard.work_teams_saved": undefined;
+	"ui.guard.work_unavailable_checker": undefined;
+	"ui.guard.work_unavailable_generic": undefined;
 	"ui.hub.adoption.applied": undefined;
 	"ui.hub.adoption.cancel": undefined;
 	"ui.hub.adoption.confirm": undefined;

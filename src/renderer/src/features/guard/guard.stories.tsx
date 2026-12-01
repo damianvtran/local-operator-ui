@@ -673,6 +673,7 @@ function workScopeFixture(over: Partial<GuardWorkScope> = {}): GuardWorkScope {
 	const parsed = guardWorkScope({
 		tenant_id: "ten_acme",
 		available: true,
+		unavailable_reason: null,
 		paused: false,
 		policy_gen: 3,
 		selected_team_ids: ["tm_platform", "local_applied"],
@@ -817,6 +818,27 @@ export const WorkSessionsTeamPicker: Story = {
 	render: () => workCard(workScopeFixture(), { initialPickerOpen: true }),
 };
 
+export const WorkSessionsTeamPickerNeedsReselectSelected: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				selected_team_ids: ["tm_platform", "local_legacy"],
+			}),
+			{ initialPickerOpen: true },
+		),
+};
+
+export const WorkSessionsUnavailable: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				available: false,
+				unavailable_reason: "local_checker_unavailable",
+				local_checker_status: "unavailable",
+			}),
+		),
+};
+
 export const WorkSessionsNarrow: Story = {
 	render: () => (
 		<div className="w-[340px] bg-surface p-3">
@@ -906,6 +928,17 @@ export const SessionChecking: Story = {
 		}),
 };
 
+export const SessionCheckingKeepPrivateConfirm: Story = {
+	render: () =>
+		sessionBarFrame({
+			session: sessionScopeFixture({
+				sealed: true,
+				share_state: "checking",
+			}),
+			initialKeepPrivateOpen: true,
+		}),
+};
+
 export const SessionQueued: Story = {
 	render: () =>
 		sessionBarFrame({
@@ -985,6 +1018,20 @@ export const GalleryWorkSessions: Story = {
 					orgName="Acme Robotics"
 					scope={workScopeFixture()}
 					pausePhase="retry"
+					onSaveTeams={noopTrue}
+					onPause={noop}
+					onResume={noop}
+					onSendReport={noopTrue}
+				/>
+			</Labelled>
+			<Labelled name="Settings: unavailable (local check)">
+				<GuardWorkSessionsCard
+					orgName="Acme Robotics"
+					scope={workScopeFixture({
+						available: false,
+						unavailable_reason: "local_checker_unavailable",
+						local_checker_status: "unavailable",
+					})}
 					onSaveTeams={noopTrue}
 					onPause={noop}
 					onResume={noop}

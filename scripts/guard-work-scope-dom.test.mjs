@@ -79,6 +79,12 @@ const PAUSED_ANNOUNCED_RE = /Work session sharing paused/;
 const START_WORK_ACME_RE = /Start work for Acme Robotics/;
 const KEEP_PRIVATE_HINT_RE =
 	/Applies to this session; you can't undo it\. Pending activity is discarded\./;
+const KEEP_PRIVATE_POST_FINISH_HINT_RE =
+	/Applies to this session; you can't undo it\. Pending activity is discarded, though a send already in progress may finish\./;
+const WORK_UNAVAILABLE_CHECKER_RE =
+	/Work sessions: Not sharing · Local check unavailable on this device/;
+const WORK_UNAVAILABLE_GENERIC_RE =
+	/Work sessions: Not sharing · Unavailable on this host/;
 
 let sent = [];
 let script = {};
@@ -109,6 +115,7 @@ const bundle = await build({
 				guardReportReceipt,
 				guardSessionScope,
 				isWorkScopeUnsupportedError,
+				isWorkScopeUnavailable,
 				isTeamAssignedToOtherOrg,
 				canSelectWorkTeam,
 				partitionWorkScopeTeams,
@@ -118,6 +125,7 @@ const bundle = await build({
 				isGuardSessionReadOnly,
 				isGuardSessionInProgress,
 			} from "./src/shared/guard-work-scope";
+			export { setLocale } from "./src/i18n/locale";
 			export { GuardWorkSessionsCard, GuardOrgWorkSessions } from "./src/renderer/src/features/guard/guard-work-sessions-card";
 			export { GuardSessionWorkBar, guardSessionBarMode, useGuardSessionWorkControl } from "./src/renderer/src/features/guard/guard-session-work-bar";
 			export { useGuardWorkScope, useGuardSessionScope } from "./src/renderer/src/features/guard/guard-hooks";
@@ -170,6 +178,7 @@ const {
 	guardReportReceipt,
 	guardSessionScope,
 	isWorkScopeUnsupportedError,
+	isWorkScopeUnavailable,
 	isTeamAssignedToOtherOrg,
 	canSelectWorkTeam,
 	partitionWorkScopeTeams,
@@ -178,6 +187,7 @@ const {
 	canSendGuardReport,
 	isGuardSessionReadOnly,
 	isGuardSessionInProgress,
+	setLocale,
 	GuardWorkSessionsCard,
 	GuardOrgWorkSessions,
 	GuardSessionWorkBar,
@@ -221,6 +231,7 @@ function sampleScope(over = {}) {
 	return {
 		tenant_id: "ten_acme",
 		available: true,
+		unavailable_reason: null,
 		paused: false,
 		policy_gen: 3,
 		selected_team_ids: ["tm_platform", "local_applied"],
@@ -1247,4 +1258,496 @@ test("fresh draft binds via onCreateWorkSession -> POST /sessions/{id}/bind -> o
 		tenantId: "ten_acme",
 		teamId: "tm_platform",
 	});
+});
+
+/* ------------------------------ 6. Wave 1 remediation regressions */
+
+test("parser accepts FastAPI unavailable_reason: null, empty report committed_at, and rejects moved org-source teams", () => {
+	const parsed = guardWorkScope(
+		sampleScope({
+			available: true,
+			unavailable_reason: null,
+			teams: [
+				{
+					id: "tm_here",
+					name: "Here",
+					source: "org",
+					assigned_tenant_id: "ten_acme",
+					needs_reselect: false,
+				},
+				{
+					id: "tm_moved_org",
+					name: "Moved Org Team",
+					source: "org",
+					assigned_tenant_id: "ten_other",
+					needs_reselect: false,
+				},
+				{
+					id: "tm_reselect",
+					name: "Stale Team",
+					source: "local",
+					assigned_tenant_id: "ten_acme",
+					needs_reselect: true,
+				},
+			],
+			selected_team_ids: ["tm_here", "tm_moved_org", "tm_reselect", "tm_gone"],
+		}),
+	);
+	assert.ok(parsed);
+	assert.equal(parsed.unavailable_reason, null);
+	assert.equal(isWorkScopeUnavailable(parsed), false);
+	assert.equal(canSelectWorkTeam(parsed.teams[0], "ten_acme"), true);
+	// Org-source team assigned to another org and needs_reselect team are both non-selectable.
+	assert.equal(isTeamAssignedToOtherOrg(parsed.teams[1], "ten_acme"), true);
+	assert.equal(canSelectWorkTeam(parsed.teams[1], "ten_acme"), false);
+	assert.equal(canSelectWorkTeam(parsed.teams[2], "ten_acme"), false);
+	assert.deepEqual(
+		selectedWorkTeams(parsed).map((team) => team.id),
+		["tm_here"],
+	);
+
+	// Empty committed_at string from backend default must parse cleanly.
+	const receipt = guardReportReceipt({
+		receipt_id: "rcpt_empty_ts",
+		action_id: "act_empty_ts",
+		committed_at: "",
+	});
+	assert.ok(receipt);
+	assert.equal(receipt.committed_at, "");
+});
+
+test("Team Picker disables needs_reselect, omits stale IDs from Save, preserves unsaved edits across refetches, and satisfies D4/D7/D11", async () => {
+	const savedCalls = [];
+	const initialScope = guardWorkScope(
+		sampleScope({
+			selected_team_ids: ["tm_platform", "local_legacy", "deleted_team"],
+		}),
+	);
+	const renderCard = (scope) =>
+		render(
+			createElement(GuardWorkSessionsCard, {
+				orgName: "Acme Robotics",
+				scope,
+				onSaveTeams: (ids) => {
+					savedCalls.push(ids);
+					return true;
+				},
+				onPause: noop,
+				onResume: noop,
+				onSendReport: noopTrue,
+			}),
+		);
+
+	await renderCard(initialScope);
+	await click(q('[data-testid="guard-work-teams-trigger"]'));
+	const dialog = await until(
+		() => q('[data-testid="guard-work-team-picker-dialog"]'),
+		"team picker open",
+	);
+
+	// D4/D7/D11: viewport-clamped modal, h3 headings (no h4 skip), tabIndex=0 body, comfortable 32px checkboxes.
+	assert.ok(dialog.className.includes("max-h-[calc(100dvh-2rem)]"));
+	assert.equal(dialog.querySelectorAll("h4").length, 0);
+	assert.ok(dialog.querySelectorAll("h3").length >= 4);
+	assert.equal(
+		q('[data-testid="guard-work-picker-body"]').getAttribute("tabindex"),
+		"0",
+	);
+	const platformBox = q('[data-testid="guard-work-team-checkbox-tm_platform"]');
+	assert.ok(platformBox.className.includes("size-8"));
+
+	// D3 / MAJOR #2: needs_reselect team is disabled & unchecked even though its ID was in selected_team_ids.
+	const legacyBox = q('[data-testid="guard-work-team-checkbox-local_legacy"]');
+	assert.equal(legacyBox.disabled, true);
+	assert.equal(legacyBox.getAttribute("data-state"), "unchecked");
+
+	// Toggle Security ON, then simulate a background scope refetch -> unsaved edit must persist!
+	const securityBox = q('[data-testid="guard-work-team-checkbox-tm_security"]');
+	await click(securityBox);
+	assert.equal(securityBox.getAttribute("data-state"), "checked");
+
+	await renderCard(
+		guardWorkScope(
+			sampleScope({
+				policy_gen: 4,
+				selected_team_ids: ["tm_platform", "local_legacy", "deleted_team"],
+			}),
+		),
+	);
+	assert.equal(
+		q('[data-testid="guard-work-team-checkbox-tm_security"]').getAttribute(
+			"data-state",
+		),
+		"checked",
+	);
+
+	// Save submits ONLY valid selectable IDs (never local_legacy or deleted_team).
+	await click(q('[data-testid="guard-work-picker-save"]'));
+	await until(
+		() => !q('[data-testid="guard-work-team-picker-dialog"]'),
+		"picker saved",
+	);
+	assert.deepEqual(savedCalls, [["tm_platform", "tm_security"]]);
+});
+
+test("Pause and Resume fail closed on unconfirmed HTTP 200 replies ({ paused: null })", async () => {
+	let currentScope = sampleScope({ paused: false });
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"guard.workScope.get": () => ok(currentScope),
+		"guard.workScope.pause": () => ok({}),
+		"guard.workScope.resume": () => ok({}),
+	};
+
+	await render(createElement(GuardOrgWorkSessions, { org: sampleOrg() }));
+	await until(
+		() => q('[data-testid="guard-work-pause-btn"]'),
+		"active pause button",
+	);
+
+	// Pause receives HTTP 200 {} -> must enter retry, NEVER announce paused!
+	await click(q('[data-testid="guard-work-pause-btn"]'));
+	await until(
+		() => q('[data-testid="guard-work-pause-retry-btn"]'),
+		"fail-closed pause retry button",
+	);
+	assert.equal(
+		q('[data-testid="guard-work-pause-status"]').getAttribute(
+			"data-pause-state",
+		),
+		"retry",
+	);
+	assert.doesNotMatch(
+		q('[data-testid="guard-work-live-region"]').textContent,
+		PAUSED_ANNOUNCED_RE,
+	);
+
+	// Now start paused and receive HTTP 200 {} on Resume -> must show resumeFailed alert, NEVER announce resumed!
+	currentScope = sampleScope({ paused: true });
+	await act(async () => {
+		await client.invalidateQueries();
+	});
+	// Re-mount cleanly in paused state so pausePhase resets to idle.
+	await render(
+		createElement(GuardOrgWorkSessions, {
+			key: "paused-run",
+			org: sampleOrg(),
+		}),
+	);
+	await until(
+		() => q('[data-testid="guard-work-resume-btn"]'),
+		"resume button",
+	);
+	await click(q('[data-testid="guard-work-resume-btn"]'));
+	await until(
+		() => q('[data-testid="guard-work-resume-failed"]'),
+		"fail-closed resume alert",
+	);
+	// D9: error alert owns inline announcement and is not duplicated in polite live region.
+	assert.equal(q('[data-testid="guard-work-live-region"]').textContent, "");
+});
+
+test("D1 & D5: hides active sharing row when 0 teams selected or Guard stopped, and renders C4 unavailable state on 200 OK", async () => {
+	// D1: 0 teams selected and not paused -> no active sharing claim or Pause button.
+	await render(
+		createElement(GuardWorkSessionsCard, {
+			orgName: "Acme Robotics",
+			scope: guardWorkScope(sampleScope({ selected_team_ids: [] })),
+			onSaveTeams: noopTrue,
+			onPause: noop,
+			onResume: noop,
+			onSendReport: noopTrue,
+		}),
+	);
+	assert.equal(q('[data-testid="guard-work-pause-status"]'), null);
+	assert.equal(q('[data-testid="guard-work-pause-btn"]'), null);
+
+	// D1: guardStopped suppresses active sharing row and disables Edit & Send a report.
+	await render(
+		createElement(GuardWorkSessionsCard, {
+			orgName: "Acme Robotics",
+			scope: guardWorkScope(sampleScope()),
+			guardStopped: true,
+			onSaveTeams: noopTrue,
+			onPause: noop,
+			onResume: noop,
+			onSendReport: noopTrue,
+		}),
+	);
+	assert.equal(q('[data-testid="guard-work-pause-status"]'), null);
+	assert.equal(q('[data-testid="guard-work-teams-trigger"]').disabled, true);
+	assert.equal(q('[data-testid="guard-report-trigger"]').disabled, true);
+
+	// D5: live 200 OK with local_checker_status: "unavailable" renders unavailable card (not null!).
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"guard.workScope.get": () =>
+			ok(
+				sampleScope({
+					available: false,
+					unavailable_reason: "local_checker_unavailable",
+					local_checker_status: "unavailable",
+				}),
+			),
+	};
+	await render(createElement(GuardOrgWorkSessions, { org: sampleOrg() }));
+	await until(
+		() => q('[data-testid="guard-work-sessions-card"]'),
+		"unavailable card rendered",
+	);
+	assert.match(
+		q('[data-testid="guard-work-summary"]').textContent,
+		WORK_UNAVAILABLE_CHECKER_RE,
+	);
+	assert.equal(q('[data-testid="guard-work-teams-trigger"]').disabled, true);
+	assert.equal(q('[data-testid="guard-work-pause-status"]'), null);
+
+	// D5 generic host unavailability (available: false, checker deterministic).
+	await render(
+		createElement(GuardWorkSessionsCard, {
+			orgName: "Acme Robotics",
+			scope: guardWorkScope(
+				sampleScope({
+					available: false,
+					unavailable_reason: "org_disabled",
+					local_checker_status: "deterministic",
+				}),
+			),
+			onSaveTeams: noopTrue,
+			onPause: noop,
+			onResume: noop,
+			onSendReport: noopTrue,
+		}),
+	);
+	assert.match(
+		q('[data-testid="guard-work-summary"]').textContent,
+		WORK_UNAVAILABLE_GENERIC_RE,
+	);
+});
+
+test("D2 & D6: checking and queued expose Keep private with post-Finish handoff hint, and Start work trigger matches visible label", async () => {
+	// D6: Start work trigger has NO mismatched aria-label; visible text is accessible name.
+	await render(
+		createElement(GuardSessionWorkBar, {
+			session: null,
+			eligibleOrgs: [
+				{
+					tenantId: "ten_acme",
+					orgName: "Acme Robotics",
+					teams: [
+						{
+							id: "tm_platform",
+							name: "Platform",
+							source: "org",
+							assigned_tenant_id: "ten_acme",
+							needs_reselect: false,
+						},
+					],
+				},
+			],
+			isFreshSession: true,
+			onBind: noop,
+			onMarkPrivate: noop,
+			onFinish: noop,
+			onContinueInNewSession: noop,
+		}),
+	);
+	const startBtn = q('[data-testid="guard-session-start-work-trigger"]');
+	assert.equal(startBtn.getAttribute("aria-label"), null);
+	assert.match(startBtn.textContent, START_WORK_ACME_RE);
+
+	// D2: Checking state exposes Keep private (even while finishing=true) with post-Finish handoff hint.
+	let markedPrivate = 0;
+	await render(
+		createElement(GuardSessionWorkBar, {
+			session: guardSessionScope(
+				sampleSession({ sealed: true, share_state: "checking" }),
+			),
+			finishing: true,
+			onBind: noop,
+			onMarkPrivate: () => {
+				markedPrivate += 1;
+			},
+			onFinish: noop,
+			onContinueInNewSession: noop,
+		}),
+	);
+	const checkingPrivateBtn = q('[data-testid="guard-session-keep-private"]');
+	assert.ok(checkingPrivateBtn);
+	assert.equal(checkingPrivateBtn.disabled, false);
+	await click(checkingPrivateBtn);
+	await until(
+		() => q('[data-testid="guard-session-keep-private-dialog"]'),
+		"post-finish keep private dialog",
+	);
+	assert.match(text(), KEEP_PRIVATE_POST_FINISH_HINT_RE);
+	await click(q('[data-testid="guard-session-keep-private-confirm"]'));
+	assert.equal(markedPrivate, 1);
+
+	// D2: Queued state ALSO exposes Keep private alongside Continue in new session.
+	await render(
+		createElement(GuardSessionWorkBar, {
+			session: guardSessionScope(
+				sampleSession({ sealed: true, share_state: "queued" }),
+			),
+			onBind: noop,
+			onMarkPrivate: () => {
+				markedPrivate += 1;
+			},
+			onFinish: noop,
+			onContinueInNewSession: noop,
+		}),
+	);
+	assert.ok(q('[data-testid="guard-session-keep-private"]'));
+	assert.ok(q('[data-testid="guard-session-continue-new"]'));
+
+	// Marked private AFTER Finish (sealed: true, private: true) transitions to private + keeps Continue in new session.
+	assert.equal(
+		guardSessionBarMode(
+			guardSessionScope(
+				sampleSession({ sealed: true, private: true, share_state: "private" }),
+			),
+			[],
+			false,
+			false,
+			false,
+		),
+		"private",
+	);
+	await render(
+		createElement(GuardSessionWorkBar, {
+			session: guardSessionScope(
+				sampleSession({ sealed: true, private: true, share_state: "private" }),
+			),
+			onBind: noop,
+			onMarkPrivate: noop,
+			onFinish: noop,
+			onContinueInNewSession: noop,
+		}),
+	);
+	assert.equal(
+		q('[data-testid="guard-session-work-bar"]').getAttribute("data-work-mode"),
+		"private",
+	);
+	assert.ok(q('[data-testid="guard-session-continue-new"]'));
+});
+
+test("can_answer: false disables authority-increasing mutations while keeping safe-direction Pause and Keep private enabled", async () => {
+	// Settings card with canAnswer=false: Pause remains enabled; Edit, Resume, and Send a report are disabled.
+	await render(
+		createElement(GuardWorkSessionsCard, {
+			orgName: "Acme Robotics",
+			scope: guardWorkScope(sampleScope({ paused: false })),
+			canAnswer: false,
+			onSaveTeams: noopTrue,
+			onPause: noop,
+			onResume: noop,
+			onSendReport: noopTrue,
+		}),
+	);
+	assert.equal(q('[data-testid="guard-work-teams-trigger"]').disabled, true);
+	assert.equal(q('[data-testid="guard-report-trigger"]').disabled, true);
+	assert.equal(q('[data-testid="guard-work-pause-btn"]').disabled, false);
+
+	await render(
+		createElement(GuardWorkSessionsCard, {
+			orgName: "Acme Robotics",
+			scope: guardWorkScope(sampleScope({ paused: true })),
+			canAnswer: false,
+			onSaveTeams: noopTrue,
+			onPause: noop,
+			onResume: noop,
+			onSendReport: noopTrue,
+		}),
+	);
+	assert.equal(q('[data-testid="guard-work-resume-btn"]').disabled, true);
+
+	// Active session bar with canAnswer=false: Keep private remains enabled, Finish is disabled.
+	await render(
+		createElement(GuardSessionWorkBar, {
+			session: guardSessionScope(sampleSession()),
+			canAnswer: false,
+			onBind: noop,
+			onMarkPrivate: noop,
+			onFinish: noop,
+			onContinueInNewSession: noop,
+		}),
+	);
+	assert.equal(q('[data-testid="guard-session-keep-private"]').disabled, false);
+	assert.equal(q('[data-testid="guard-session-finish"]').disabled, true);
+
+	// Fresh session under agent-started host (can_answer: false) withholds Start work bar cleanly.
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"guard.status": ok({
+			mode: "orgs",
+			badge: "sharing",
+			orgs: [sampleOrg()],
+			insights: [],
+			backup_days: 31,
+			this_computer: "Mac",
+			can_answer: false,
+			team_url: "https://console.radienthq.com/dashboard/team",
+		}),
+		"guard.workScope.get": () => ok(sampleScope()),
+	};
+	const Probe = () => {
+		const ctrl = useGuardSessionWorkControl({
+			sessionId: undefined,
+			isFreshSession: true,
+			isTemporary: false,
+			onContinueInNewSession: noop,
+		});
+		return createElement("div", null, ctrl.bar);
+	};
+	await render(createElement(Probe));
+	await until(() => sent.some((r) => r.op === "guard.status"), "guard.status");
+	await wall(40);
+	assert.equal(q('[data-testid="guard-session-work-bar"]'), null);
+});
+
+test("SummaryWithTeamNames uses locale-aware listSeparator in Urdu and Simplified Chinese", async () => {
+	try {
+		await act(async () => {
+			setLocale("ur");
+		});
+		await render(
+			createElement(GuardWorkSessionsCard, {
+				orgName: "Acme Robotics",
+				scope: guardWorkScope(sampleScope()),
+				onSaveTeams: noopTrue,
+				onPause: noop,
+				onResume: noop,
+				onSendReport: noopTrue,
+			}),
+		);
+		const urSummary = q('[data-testid="guard-work-summary"]').textContent;
+		assert.ok(
+			urSummary.includes("Platform، Applied ML"),
+			`expected Urdu comma separator in "${urSummary}"`,
+		);
+
+		await act(async () => {
+			setLocale("zh-CN");
+		});
+		await render(
+			createElement(GuardWorkSessionsCard, {
+				orgName: "Acme Robotics",
+				scope: guardWorkScope(sampleScope()),
+				onSaveTeams: noopTrue,
+				onPause: noop,
+				onResume: noop,
+				onSendReport: noopTrue,
+			}),
+		);
+		const zhSummary = q('[data-testid="guard-work-summary"]').textContent;
+		assert.ok(
+			zhSummary.includes("Platform、Applied ML"),
+			`expected Chinese enumeration comma in "${zhSummary}"`,
+		);
+	} finally {
+		await act(async () => {
+			setLocale("en");
+		});
+	}
 });

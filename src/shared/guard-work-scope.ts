@@ -69,7 +69,7 @@ export type GuardWorkTeam = z.infer<typeof guardWorkTeamSchema>;
 export const guardWorkScopeSchema = z.object({
 	tenant_id: z.string().min(1).max(160),
 	available: z.boolean(),
-	unavailable_reason: z.string().max(256).optional(),
+	unavailable_reason: z.string().max(256).nullable().optional(),
 	paused: z.boolean().default(false),
 	policy_gen: z.number().int().nonnegative().default(0),
 	selected_team_ids: z.array(z.string().min(1).max(160)).max(256).default([]),
@@ -109,7 +109,7 @@ export function guardWorkToggleAck(value: unknown): GuardWorkToggleAck {
 export const guardReportReceiptSchema = z.object({
 	receipt_id: z.string().min(1).max(160),
 	action_id: z.string().min(1).max(160),
-	committed_at: z.union([z.string().min(1).max(128), z.number().finite()]),
+	committed_at: z.union([z.string().max(128), z.number().finite()]),
 });
 export type GuardReportReceipt = z.infer<typeof guardReportReceiptSchema>;
 
@@ -173,27 +173,37 @@ export function isGuardOrgSharing(org: Pick<GuardOrg, "state">): boolean {
 }
 
 /**
- * Whether a local team is already bound to a DIFFERENT org. A local team cannot
- * silently belong to two orgs at once: the member must remove it from the other
- * org first before assigning it here.
+ * Whether a team is already bound to a DIFFERENT org. A team assigned to
+ * another organization cannot be selected here until it is removed there first.
  */
 export function isTeamAssignedToOtherOrg(
 	team: GuardWorkTeam,
 	tenantId: string,
 ): boolean {
 	return (
-		team.source === "local" &&
-		Boolean(team.assigned_tenant_id) &&
-		team.assigned_tenant_id !== tenantId
+		Boolean(team.assigned_tenant_id) && team.assigned_tenant_id !== tenantId
 	);
 }
 
-/** Whether a team checkbox in the Team Picker can be toggled for `tenantId`. */
+/**
+ * Whether a team checkbox in the Team Picker can be selected and sent in
+ * `PUT /v1/desktop/guard/work-scope` for `tenantId`. Excludes teams requiring
+ * reselection and teams assigned to another org (preventing live HTTP 409).
+ */
 export function canSelectWorkTeam(
 	team: GuardWorkTeam,
 	tenantId: string,
 ): boolean {
-	return !isTeamAssignedToOtherOrg(team, tenantId);
+	return !team.needs_reselect && !isTeamAssignedToOtherOrg(team, tenantId);
+}
+
+/**
+ * Whether a C4 host responded 200 OK but work-session sharing is currently
+ * unavailable (either `available === false` or the local checker is
+ * unavailable on this device).
+ */
+export function isWorkScopeUnavailable(scope: GuardWorkScope): boolean {
+	return !scope.available || scope.local_checker_status === "unavailable";
 }
 
 /**
@@ -267,7 +277,7 @@ export function eligibleWorkOrgs(
 	for (const org of orgs) {
 		if (!isGuardOrgSharing(org)) continue;
 		const scope = scopesByTenant.get(org.tenant);
-		if (!scope || !scope.available || scope.paused) continue;
+		if (!scope || isWorkScopeUnavailable(scope) || scope.paused) continue;
 		const teams = selectedWorkTeams(scope);
 		if (teams.length === 0) continue;
 		result.push({

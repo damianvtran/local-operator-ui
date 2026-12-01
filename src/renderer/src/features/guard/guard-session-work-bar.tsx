@@ -81,6 +81,8 @@ export type GuardSessionWorkBarProps = {
 	isFreshSession?: boolean;
 	/** Temporary sessions never share and hide all work-session controls. */
 	isTemporary?: boolean;
+	/** Whether this host admits authority-increasing Guard mutations (`status.can_answer`). */
+	canAnswer?: boolean;
 	binding?: boolean;
 	markingPrivate?: boolean;
 	finishing?: boolean;
@@ -116,12 +118,15 @@ export function guardSessionBarMode(
 	| "readonly_shared"
 	| "readonly_not_shared" {
 	if (isTemporary || session?.temporary) return "hidden";
+	// Private takes precedence over checking/queued/sealed so marking a
+	// checking or queued session private transitions cleanly to the calm
+	// private state (even when already sealed read-only).
+	if (session?.private || session?.share_state === "private") return "private";
 	if (finishing || session?.share_state === "checking") return "checking";
 	if (session?.share_state === "queued") return "queued";
 	if (session?.share_state === "shared") return "readonly_shared";
 	if (session?.share_state === "not_shared") return "readonly_not_shared";
 	if (session?.sealed) return "readonly_not_shared";
-	if (session?.private || session?.share_state === "private") return "private";
 	if (session?.bound || session?.share_state === "eligible") {
 		return "active_eligible";
 	}
@@ -134,6 +139,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	eligibleOrgs = [],
 	isFreshSession = false,
 	isTemporary = false,
+	canAnswer = true,
 	binding = false,
 	markingPrivate = false,
 	finishing = false,
@@ -150,8 +156,11 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	const [keepPrivateOpen, setKeepPrivateOpen] = useState(
 		initialKeepPrivateOpen,
 	);
+	const barRef = useRef<HTMLDivElement | null>(null);
 	const keepPrivateOpenerRef = useRef<HTMLButtonElement | null>(null);
 	const cancelPrivateRef = useRef<HTMLButtonElement | null>(null);
+	const confirmedPrivateRef = useRef(false);
+	const modeInteractionRef = useRef(false);
 	const finishLatchRef = useRef(false);
 
 	// Reset double-click latch whenever finishing clears or session changes.
@@ -166,14 +175,33 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 		isTemporary,
 		finishing,
 	);
+
+	// Keep focus inside the bar when a user-triggered Finish or Keep private
+	// transition unmounts the clicked button so focus never drops to <body>.
+	const prevModeRef = useRef(mode);
+	useEffect(() => {
+		if (prevModeRef.current === mode) return;
+		prevModeRef.current = mode;
+		if (modeInteractionRef.current && !keepPrivateOpen) {
+			modeInteractionRef.current = false;
+			barRef.current?.focus();
+		}
+	}, [keepPrivateOpen, mode]);
+
 	if (mode === "hidden") return null;
 
 	const orgName = session?.org_name ?? session?.tenant_id ?? "";
 	const teamName = session?.team_name ?? session?.team_id ?? "";
+	const canKeepPrivate =
+		mode === "active_eligible" || mode === "checking" || mode === "queued";
+	const isPostFinishKeepPrivate = mode === "checking" || mode === "queued";
 
 	const handleFinishOnce = () => {
-		if (finishLatchRef.current || finishing || markingPrivate) return;
+		if (!canAnswer || finishLatchRef.current || finishing || markingPrivate) {
+			return;
+		}
 		finishLatchRef.current = true;
+		modeInteractionRef.current = true;
 		onFinish();
 	};
 
@@ -187,14 +215,83 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 		</output>
 	);
 
+	const keepPrivateDialog = canKeepPrivate ? (
+		<Dialog
+			open={keepPrivateOpen}
+			onOpenChange={(next) => {
+				if (!next && !markingPrivate) setKeepPrivateOpen(false);
+			}}
+		>
+			<DialogContent
+				data-testid="guard-session-keep-private-dialog"
+				className="max-h-[calc(100dvh-2rem)] max-w-[min(26rem,calc(100vw-2rem))]"
+				showClose={false}
+				onOpenAutoFocus={(event) => {
+					event.preventDefault();
+					cancelPrivateRef.current?.focus();
+				}}
+				onCloseAutoFocus={(event) => {
+					event.preventDefault();
+					if (
+						!confirmedPrivateRef.current &&
+						keepPrivateOpenerRef.current?.isConnected &&
+						!keepPrivateOpenerRef.current.disabled
+					) {
+						keepPrivateOpenerRef.current.focus();
+					} else {
+						barRef.current?.focus();
+					}
+					confirmedPrivateRef.current = false;
+				}}
+			>
+				<DialogHeader className="shrink-0">
+					<DialogTitle>{t("ui.guard.session_keep_private_title")}</DialogTitle>
+					<DialogDescription>
+						{isPostFinishKeepPrivate
+							? t("ui.guard.session_keep_private_post_finish_hint")
+							: t("ui.guard.session_keep_private_hint")}
+					</DialogDescription>
+				</DialogHeader>
+				<DialogFooter className="shrink-0">
+					<Button
+						ref={cancelPrivateRef}
+						variant="secondary"
+						disabled={markingPrivate}
+						data-testid="guard-session-keep-private-cancel"
+						onClick={() => setKeepPrivateOpen(false)}
+					>
+						{t("ui.guard.button_cancel")}
+					</Button>
+					<Button
+						variant="primary"
+						disabled={markingPrivate}
+						data-testid="guard-session-keep-private-confirm"
+						onClick={() => {
+							confirmedPrivateRef.current = true;
+							modeInteractionRef.current = true;
+							setKeepPrivateOpen(false);
+							onMarkPrivate();
+						}}
+					>
+						{markingPrivate
+							? t("ui.guard.screen_working")
+							: t("ui.guard.session_button_keep_private")}
+					</Button>
+				</DialogFooter>
+			</DialogContent>
+		</Dialog>
+	) : null;
+
 	/* ------------------------------------------ 1. Fresh unshared session */
 	if (mode === "fresh_unshared") {
 		const singleOrg = eligibleOrgs.length === 1 ? eligibleOrgs[0] : null;
 		return (
 			<div
+				ref={barRef}
+				tabIndex={-1}
 				data-testid="guard-session-work-bar"
 				data-work-mode="fresh_unshared"
-				className="flex flex-col gap-1.5"
+				className="flex flex-col gap-1.5 outline-none"
 			>
 				{liveRegion}
 				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5">
@@ -212,8 +309,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 							<Button
 								variant="ghost"
 								size="sm"
-								disabled={binding}
-								aria-label={t("ui.guard.session_choose_team_aria")}
+								disabled={binding || !canAnswer}
 								data-testid="guard-session-start-work-trigger"
 								className="h-7 gap-1 px-2 text-ink-muted text-meta"
 							>
@@ -234,6 +330,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 						</DropdownMenuTrigger>
 						<DropdownMenuContent
 							align="end"
+							aria-label={t("ui.guard.session_choose_team_aria")}
 							data-testid="guard-session-team-menu"
 						>
 							{eligibleOrgs.map((org, orgIndex) => (
@@ -275,16 +372,33 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	if (mode === "private") {
 		return (
 			<div
+				ref={barRef}
+				tabIndex={-1}
 				data-testid="guard-session-work-bar"
 				data-work-mode="private"
-				className="flex flex-col gap-1.5"
+				className="flex flex-col gap-1.5 outline-none"
 			>
 				{liveRegion}
-				<div className="flex flex-wrap items-center gap-2 rounded-sm border border-hairline bg-surface px-3 py-1.5 text-ink-dim text-meta">
-					<Lock className="size-3.5 shrink-0 text-ink-dim" aria-hidden="true" />
-					<span data-testid="guard-session-status">
-						{t("ui.guard.session_private_status")}
-					</span>
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-sm border border-hairline bg-surface px-3 py-1.5 text-ink-dim text-meta">
+					<div className="flex min-w-48 flex-1 items-start gap-2 break-words">
+						<Lock
+							className="mt-0.5 size-3.5 shrink-0 text-ink-dim"
+							aria-hidden="true"
+						/>
+						<span data-testid="guard-session-status">
+							{t("ui.guard.session_private_status")}
+						</span>
+					</div>
+					{session?.sealed ? (
+						<Button
+							variant="secondary"
+							size="sm"
+							data-testid="guard-session-continue-new"
+							onClick={onContinueInNewSession}
+						>
+							{t("ui.guard.session_continue_new")}
+						</Button>
+					) : null}
 				</div>
 			</div>
 		);
@@ -294,48 +408,54 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	if (mode === "active_eligible") {
 		return (
 			<div
+				ref={barRef}
+				tabIndex={-1}
 				data-testid="guard-session-work-bar"
 				data-work-mode="active_eligible"
-				className="flex flex-col gap-1.5"
+				className="flex flex-col gap-1.5 outline-none"
 			>
 				{liveRegion}
 				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-sm border border-hairline bg-surface px-3 py-2">
-					<div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words text-body-sm text-ink">
+					<div className="flex min-w-48 flex-1 items-start gap-2">
 						<Shield
-							className="size-3.5 shrink-0 text-ink-muted"
+							className="mt-0.5 size-3.5 shrink-0 text-ink-muted"
 							aria-hidden="true"
 						/>
-						{orgName ? (
-							<>
-								<bdi data-testid="guard-session-org">{orgName}</bdi>
-								<span aria-hidden="true" className="text-ink-dim">
-									·
-								</span>
-							</>
-						) : null}
-						{teamName ? (
-							<>
-								<bdi
-									className="text-ink-muted"
-									data-testid="guard-session-team"
-								>
-									{teamName}
-								</bdi>
-								<span aria-hidden="true" className="text-ink-dim">
-									·
-								</span>
-							</>
-						) : null}
-						<span className="text-ink-muted" data-testid="guard-session-status">
-							{t("ui.guard.session_eligible")}
-						</span>
+						<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+							{orgName || teamName ? (
+								<p className="text-body-sm text-ink">
+									{orgName ? (
+										<bdi data-testid="guard-session-org">{orgName}</bdi>
+									) : null}
+									{orgName && teamName ? (
+										<span aria-hidden="true" className="text-ink-dim">
+											{" · "}
+										</span>
+									) : null}
+									{teamName ? (
+										<bdi
+											className="text-ink-muted"
+											data-testid="guard-session-team"
+										>
+											{teamName}
+										</bdi>
+									) : null}
+								</p>
+							) : null}
+							<p
+								className="text-ink-muted text-meta"
+								data-testid="guard-session-status"
+							>
+								{t("ui.guard.session_eligible")}
+							</p>
+						</div>
 					</div>
 					<div className="flex shrink-0 flex-wrap items-center gap-2">
 						<Button
 							ref={keepPrivateOpenerRef}
 							variant="ghost"
 							size="sm"
-							disabled={markingPrivate || finishing}
+							disabled={markingPrivate}
 							data-testid="guard-session-keep-private"
 							onClick={() => setKeepPrivateOpen(true)}
 						>
@@ -344,7 +464,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 						<Button
 							variant="secondary"
 							size="sm"
-							disabled={markingPrivate || finishing}
+							disabled={markingPrivate || finishing || !canAnswer}
 							data-testid="guard-session-finish"
 							onClick={handleFinishOnce}
 						>
@@ -363,60 +483,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 					</Alert>
 				) : null}
 
-				{/* Keep private confirmation dialog (focus starts on Cancel). */}
-				<Dialog
-					open={keepPrivateOpen}
-					onOpenChange={(next) => {
-						if (!next && !markingPrivate) setKeepPrivateOpen(false);
-					}}
-				>
-					<DialogContent
-						data-testid="guard-session-keep-private-dialog"
-						className="w-full max-w-[420px]"
-						showClose={false}
-						onOpenAutoFocus={(event) => {
-							event.preventDefault();
-							cancelPrivateRef.current?.focus();
-						}}
-						onCloseAutoFocus={(event) => {
-							event.preventDefault();
-							keepPrivateOpenerRef.current?.focus();
-						}}
-					>
-						<DialogHeader>
-							<DialogTitle>
-								{t("ui.guard.session_keep_private_title")}
-							</DialogTitle>
-							<DialogDescription>
-								{t("ui.guard.session_keep_private_hint")}
-							</DialogDescription>
-						</DialogHeader>
-						<DialogFooter>
-							<Button
-								ref={cancelPrivateRef}
-								variant="secondary"
-								disabled={markingPrivate}
-								data-testid="guard-session-keep-private-cancel"
-								onClick={() => setKeepPrivateOpen(false)}
-							>
-								{t("ui.guard.button_cancel")}
-							</Button>
-							<Button
-								variant="primary"
-								disabled={markingPrivate}
-								data-testid="guard-session-keep-private-confirm"
-								onClick={() => {
-									setKeepPrivateOpen(false);
-									onMarkPrivate();
-								}}
-							>
-								{markingPrivate
-									? t("ui.guard.screen_working")
-									: t("ui.guard.session_button_keep_private")}
-							</Button>
-						</DialogFooter>
-					</DialogContent>
-				</Dialog>
+				{keepPrivateDialog}
 			</div>
 		);
 	}
@@ -426,6 +493,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 		mode === "readonly_shared" ||
 		mode === "readonly_not_shared" ||
 		(mode === "queued" && session?.sealed === true);
+	const showPostFinishKeepPrivate = mode === "checking" || mode === "queued";
 
 	let statusNode: ReactNode;
 	if (mode === "checking") {
@@ -447,9 +515,11 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 
 	return (
 		<div
+			ref={barRef}
+			tabIndex={-1}
 			data-testid="guard-session-work-bar"
 			data-work-mode={mode}
-			className="flex flex-col gap-1.5"
+			className="flex flex-col gap-1.5 outline-none"
 		>
 			{liveRegion}
 			<div
@@ -457,22 +527,38 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 					"flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-sm border border-hairline bg-surface px-3 py-2.5",
 				)}
 			>
-				<div className="flex min-w-0 flex-1 items-center gap-2 break-words text-body-sm text-ink">
+				<div className="flex min-w-48 flex-1 items-start gap-2 break-words text-body-sm text-ink">
 					<Shield
-						className="size-4 shrink-0 text-ink-muted"
+						className="mt-0.5 size-4 shrink-0 text-ink-muted"
 						aria-hidden="true"
 					/>
 					<span data-testid="guard-session-status">{statusNode}</span>
 				</div>
-				{showContinue ? (
-					<Button
-						variant="secondary"
-						size="sm"
-						data-testid="guard-session-continue-new"
-						onClick={onContinueInNewSession}
-					>
-						{t("ui.guard.session_continue_new")}
-					</Button>
+				{showPostFinishKeepPrivate || showContinue ? (
+					<div className="flex shrink-0 flex-wrap items-center gap-2">
+						{showPostFinishKeepPrivate ? (
+							<Button
+								ref={keepPrivateOpenerRef}
+								variant="ghost"
+								size="sm"
+								disabled={markingPrivate}
+								data-testid="guard-session-keep-private"
+								onClick={() => setKeepPrivateOpen(true)}
+							>
+								{t("ui.guard.session_button_keep_private")}
+							</Button>
+						) : null}
+						{showContinue ? (
+							<Button
+								variant="secondary"
+								size="sm"
+								data-testid="guard-session-continue-new"
+								onClick={onContinueInNewSession}
+							>
+								{t("ui.guard.session_continue_new")}
+							</Button>
+						) : null}
+					</div>
 				) : null}
 			</div>
 			{actionFailed ? (
@@ -484,6 +570,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 					{t("ui.guard.session_action_failed")}
 				</Alert>
 			) : null}
+			{keepPrivateDialog}
 		</div>
 	);
 };
@@ -517,10 +604,11 @@ export function useGuardSessionWorkControl({
 	const routes = useGuardRoutes();
 	const status = useGuardStatus({ poll: false });
 	const hasOrgs = routes && status.data?.mode === "orgs";
+	const canAnswer = status.data?.can_answer === true;
 	const orgs = status.data?.orgs ?? [];
 
 	const scopesByTenant = useGuardWorkScopes(orgs, {
-		enabled: hasOrgs && isFreshSession && !isTemporary,
+		enabled: hasOrgs && canAnswer && isFreshSession && !isTemporary,
 	});
 	const sessionScope = useGuardSessionScope(sessionId, {
 		enabled: hasOrgs && !isTemporary,
@@ -575,13 +663,13 @@ export function useGuardSessionWorkControl({
 	}, [sessionScope.data]);
 
 	const eligible = useMemo(
-		() => eligibleWorkOrgs(orgs, scopesByTenant),
-		[orgs, scopesByTenant],
+		() => (canAnswer ? eligibleWorkOrgs(orgs, scopesByTenant) : []),
+		[canAnswer, orgs, scopesByTenant],
 	);
 
 	const handleBind = useCallback(
 		(tenantId: string, teamId: string) => {
-			if (bindingDraft || bindMutation.isPending) return;
+			if (!canAnswer || bindingDraft || bindMutation.isPending) return;
 			setBindFailed(false);
 			setActionFailed(false);
 			void (async () => {
@@ -621,6 +709,7 @@ export function useGuardSessionWorkControl({
 		[
 			bindingDraft,
 			bindMutation,
+			canAnswer,
 			onCreateWorkSession,
 			onOpenWorkSession,
 			sessionId,
@@ -641,13 +730,13 @@ export function useGuardSessionWorkControl({
 	}, [privateMutation, sessionId]);
 
 	const handleFinish = useCallback(() => {
-		if (!sessionId || finishMutation.isPending) return;
+		if (!canAnswer || !sessionId || finishMutation.isPending) return;
 		setActionFailed(false);
 		setAnnouncement(t("ui.guard.session_checking"));
 		void finishMutation.mutateAsync(sessionId).catch(() => {
 			setActionFailed(true);
 		});
-	}, [finishMutation, sessionId]);
+	}, [canAnswer, finishMutation, sessionId]);
 
 	const readOnly =
 		hasOrgs &&
@@ -677,6 +766,7 @@ export function useGuardSessionWorkControl({
 				eligibleOrgs={eligible}
 				isFreshSession={isFreshSession}
 				isTemporary={isTemporary}
+				canAnswer={canAnswer}
 				binding={bindingDraft || bindMutation.isPending}
 				markingPrivate={privateMutation.isPending}
 				finishing={finishMutation.isPending}

@@ -402,7 +402,22 @@
 	"ui.guard.work_summary_selected": {
 		"role": "Settings Guard work-sessions summary line when teams are selected",
 		"tone": "plain, calm, factual; privacy copy",
-		"note": "ICU plural on {count}; {names} is the comma-separated list of selected team names."
+		"note": "ICU plural on {count}; {names} is the locale-separated list of selected team names."
+	},
+	"ui.guard.work_summary_unavailable": {
+		"role": "Settings Guard work-sessions summary line when the host reports work sharing is unavailable",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "{reason} is one of the localized work_unavailable_* strings."
+	},
+	"ui.guard.work_unavailable_checker": {
+		"role": "Reason substituted into work_summary_unavailable when the local work-only checker is unavailable on this device",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "No placeholders."
+	},
+	"ui.guard.work_unavailable_generic": {
+		"role": "Fallback reason substituted into work_summary_unavailable when the host reports work sharing is unavailable",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "No placeholders."
 	},
 	"ui.guard.work_choose_teams": {
 		"role": "Button in Settings Guard work sessions when zero teams are selected",
@@ -500,9 +515,9 @@
 		"note": ""
 	},
 	"ui.guard.work_picker_group_needs_reselect_note": {
-		"role": "Helper note under the Needs reselect section in the Team Picker",
+		"role": "Helper note under the disabled Needs reselect section in the Team Picker",
 		"tone": "plain, calm, factual",
-		"note": ""
+		"note": "Explains why teams in this section are disabled and cannot be selected until their organization assignment is confirmed again."
 	},
 	"ui.guard.work_picker_group_local_unassigned": {
 		"role": "Team Picker section heading for local teams not currently assigned to this organization",
@@ -620,9 +635,14 @@
 		"note": ""
 	},
 	"ui.guard.session_keep_private_hint": {
-		"role": "Hint/confirmation body explaining Keep private is irreversible for this session",
+		"role": "Hint/confirmation body explaining Keep private is irreversible for an active work session",
 		"tone": "plain, calm, factual; privacy copy",
 		"note": ""
+	},
+	"ui.guard.session_keep_private_post_finish_hint": {
+		"role": "Hint/confirmation body explaining Keep private after Finish (while checking or queued), including the honest handoff limit",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Explains that pending activity is discarded, though a send already in progress may finish."
 	},
 	"ui.guard.session_private_status": {
 		"role": "Calm status text for a session that was marked private",

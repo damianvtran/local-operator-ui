@@ -33,7 +33,7 @@ import {
 	RadioGroup,
 	RadioGroupItem,
 } from "@shared/components/ui";
-import { t } from "@shared/i18n";
+import { listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -54,6 +54,7 @@ import {
 	canSelectWorkTeam,
 	isGuardOrgSharing,
 	isTeamAssignedToOtherOrg,
+	isWorkScopeUnavailable,
 	needsReselectCount,
 	partitionWorkScopeTeams,
 	selectedWorkTeams,
@@ -75,6 +76,8 @@ export type GuardWorkSessionsCardProps = {
 	scope: GuardWorkScope;
 	/** Guard itself is stopped/revoked (not merely Work Pause). Blocks deliberate reports. */
 	guardStopped?: boolean;
+	/** Whether this host admits authority-increasing Guard mutations (`status.can_answer`). */
+	canAnswer?: boolean;
 	pausePhase?: GuardWorkPausePhase;
 	resuming?: boolean;
 	resumeFailed?: boolean;
@@ -95,11 +98,12 @@ export type GuardWorkSessionsCardProps = {
 	onSendReport: (kind: GuardReportKind) => Promise<boolean> | boolean;
 };
 
-/** Render a comma-separated list of untrusted team names inside a sentence slot, each isolated in `<bdi>`. */
+/** Render a locale-separated list of untrusted team names inside a sentence slot, each isolated in `<bdi>`. */
 const SummaryWithTeamNames: FC<{
 	text: string;
 	teams: readonly GuardWorkTeam[];
 }> = ({ text, teams }) => {
+	const sep = listSeparator();
 	const parts = text.split(ORG_MARK);
 	return (
 		<>
@@ -110,7 +114,7 @@ const SummaryWithTeamNames: FC<{
 						<span>
 							{teams.map((team, teamIndex) => (
 								<Fragment key={team.id}>
-									{teamIndex > 0 ? ", " : null}
+									{teamIndex > 0 ? sep : null}
 									<bdi>{team.name}</bdi>
 								</Fragment>
 							))}
@@ -122,6 +126,29 @@ const SummaryWithTeamNames: FC<{
 		</>
 	);
 };
+
+/** Extract only currently selectable team IDs so deleted, drifted, or other-org IDs are never submitted. */
+function selectableSelectedTeamIds(scope: GuardWorkScope): Set<string> {
+	const teamById = new Map(scope.teams.map((team) => [team.id, team]));
+	const next = new Set<string>();
+	for (const id of scope.selected_team_ids) {
+		const team = teamById.get(id);
+		if (team && canSelectWorkTeam(team, scope.tenant_id)) {
+			next.add(id);
+		}
+	}
+	return next;
+}
+
+function workUnavailableReasonText(scope: GuardWorkScope): string {
+	if (
+		scope.local_checker_status === "unavailable" ||
+		scope.unavailable_reason === "local_checker_unavailable"
+	) {
+		return t("ui.guard.work_unavailable_checker");
+	}
+	return t("ui.guard.work_unavailable_generic");
+}
 
 function reportKindLabel(kind: GuardReportKind): string {
 	switch (kind) {
@@ -161,9 +188,9 @@ const TeamPickerSection: FC<{
 			data-testid={sectionTestId}
 			className="flex flex-col gap-1.5 border-hairline border-t pt-3 first:border-t-0 first:pt-0"
 		>
-			<h4 className="font-medium text-ink text-meta">{heading}</h4>
+			<h3 className="font-medium text-ink text-meta">{heading}</h3>
 			{note ? <p className="text-ink-dim text-meta">{note}</p> : null}
-			<ul className="flex flex-col gap-1.5">
+			<ul className="flex flex-col gap-1">
 				{teams.map((team) => {
 					const assignedElsewhere = isTeamAssignedToOtherOrg(team, tenantId);
 					const selectable = canSelectWorkTeam(team, tenantId);
@@ -174,22 +201,24 @@ const TeamPickerSection: FC<{
 							key={team.id}
 							data-testid="guard-work-team-row"
 							data-team-id={team.id}
-							className="flex items-start gap-2.5 rounded-sm px-1 py-1"
+							className="flex items-start gap-1.5 rounded-sm py-0.5"
 						>
 							<Checkbox
 								id={checkboxId}
+								hitArea="comfortable"
 								checked={checked}
 								disabled={disabled || !selectable}
-								className="mt-0.5"
 								data-testid={`guard-work-team-checkbox-${team.id}`}
 								onCheckedChange={(next) => onToggle(team.id, next === true)}
 							/>
-							<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+							<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words pt-1.5">
 								<Label
 									htmlFor={checkboxId}
 									className={cn(
 										"text-body-sm",
-										selectable ? "text-ink" : "text-ink-disabled",
+										selectable && !disabled
+											? "cursor-pointer text-ink"
+											: "text-ink-disabled",
 									)}
 								>
 									<bdi>{team.name}</bdi>
@@ -215,6 +244,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	orgName,
 	scope,
 	guardStopped = false,
+	canAnswer = true,
 	pausePhase = "idle",
 	resuming = false,
 	resumeFailed = false,
@@ -235,29 +265,84 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	const idPrefix = useId();
 	const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
 	const [reportOpen, setReportOpen] = useState(initialReportOpen);
-	const [draftIds, setDraftIds] = useState<Set<string>>(
-		() => new Set(scope.selected_team_ids),
+	const [draftIds, setDraftIds] = useState<Set<string>>(() =>
+		selectableSelectedTeamIds(scope),
 	);
 	const [reportKind, setReportKind] = useState<GuardReportKind | "">("");
 
+	const cardRef = useRef<HTMLDivElement | null>(null);
 	const pickerOpenerRef = useRef<HTMLButtonElement | null>(null);
 	const reportOpenerRef = useRef<HTMLButtonElement | null>(null);
+	const pauseStatusRef = useRef<HTMLParagraphElement | null>(null);
+	const pauseBtnRef = useRef<HTMLButtonElement | null>(null);
+	const retryBtnRef = useRef<HTMLButtonElement | null>(null);
+	const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
+	const pauseInteractionRef = useRef(false);
+	const wasPickerOpenRef = useRef(initialPickerOpen);
 
-	// Sync picker draft selection whenever the picker opens from current scope.
+	// Seed picker draft selection ONLY on closed -> open transition so background
+	// refetches while the dialog is open never wipe unsaved checkbox edits.
 	useEffect(() => {
-		if (!pickerOpen) return;
-		const validSelected = scope.selected_team_ids.filter((id) => {
-			const team = scope.teams.find((item) => item.id === id);
-			return !team || canSelectWorkTeam(team, scope.tenant_id);
-		});
-		setDraftIds(new Set(validSelected));
-	}, [pickerOpen, scope.selected_team_ids, scope.teams, scope.tenant_id]);
+		const wasOpen = wasPickerOpenRef.current;
+		wasPickerOpenRef.current = pickerOpen;
+		if (pickerOpen && !wasOpen) {
+			setDraftIds(selectableSelectedTeamIds(scope));
+		}
+	}, [pickerOpen, scope]);
 
 	const selected = selectedWorkTeams(scope);
+	const unavailable = isWorkScopeUnavailable(scope);
 	const reselectCount = needsReselectCount(scope);
 	const groups = partitionWorkScopeTeams(scope);
 	const isPausing = pausePhase === "pausing";
 	const isPauseRetry = pausePhase === "retry";
+	const showPauseRow =
+		!guardStopped &&
+		(isPausing ||
+			isPauseRetry ||
+			scope.paused ||
+			(!unavailable && selected.length > 0));
+
+	// Keep focus inside the card across state-replacing Pause/Resume transitions
+	// so disabling or unmounting the clicked button never drops focus to <body>.
+	useEffect(() => {
+		if (!pauseInteractionRef.current || pickerOpen || reportOpen) return;
+		if (isPauseRetry) {
+			retryBtnRef.current?.focus();
+			pauseInteractionRef.current = false;
+		} else if (isPausing) {
+			pauseStatusRef.current?.focus();
+		} else if (scope.paused && !resuming) {
+			if (resumeBtnRef.current && !resumeBtnRef.current.disabled) {
+				resumeBtnRef.current.focus();
+			} else {
+				pauseStatusRef.current?.focus();
+			}
+			pauseInteractionRef.current = false;
+		} else if (!scope.paused && pausePhase === "idle" && !resuming) {
+			(pauseBtnRef.current ?? cardRef.current)?.focus();
+			pauseInteractionRef.current = false;
+		}
+	}, [
+		isPauseRetry,
+		isPausing,
+		pausePhase,
+		pickerOpen,
+		reportOpen,
+		resuming,
+		scope.paused,
+	]);
+
+	const focusOpenerOrFallback = (opener: HTMLButtonElement | null) => {
+		if (opener?.isConnected && !opener.disabled) {
+			opener.focus();
+			return;
+		}
+		const guardHeading = cardRef.current
+			?.closest('[data-testid="guard-section"]')
+			?.querySelector<HTMLElement>('[data-guard-heading="true"]');
+		(guardHeading ?? cardRef.current)?.focus();
+	};
 
 	const handleToggleTeam = (teamId: string, checked: boolean) => {
 		setDraftIds((prev) => {
@@ -269,6 +354,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	};
 
 	const handleSaveTeams = async () => {
+		if (guardStopped || unavailable || !canAnswer) return;
 		const ordered = scope.teams
 			.filter(
 				(team) =>
@@ -282,7 +368,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	};
 
 	const handleSubmitReport = async () => {
-		if (!reportKind || guardStopped) return;
+		if (!reportKind || guardStopped || !canAnswer) return;
 		const result = await onSendReport(reportKind);
 		if (result !== false) {
 			setReportOpen(false);
@@ -290,98 +376,139 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 		}
 	};
 
-	let pauseStatusNode: ReactNode;
-	let pauseActionNode: ReactNode;
-	if (isPausing) {
-		pauseStatusNode = (
-			<p
-				className="text-body-sm text-ink-muted"
-				data-testid="guard-work-pause-status"
-				data-pause-state="pausing"
-			>
-				{t("ui.guard.work_status_pausing")}
-			</p>
-		);
-		pauseActionNode = (
-			<Button
-				variant="secondary"
-				size="sm"
-				disabled
-				data-testid="guard-work-pause-btn"
-			>
-				{t("ui.guard.work_button_pause")}
-			</Button>
-		);
-	} else if (isPauseRetry) {
-		pauseStatusNode = (
-			<p
-				className="text-body-sm text-ink"
-				data-testid="guard-work-pause-status"
-				data-pause-state="retry"
-			>
-				{t("ui.guard.work_status_pause_retry")}
-			</p>
-		);
-		pauseActionNode = (
-			<Button
-				variant="secondary"
-				size="sm"
-				data-testid="guard-work-pause-retry-btn"
-				onClick={onPause}
-			>
-				{t("ui.guard.work_button_retry")}
-			</Button>
-		);
-	} else if (scope.paused) {
-		pauseStatusNode = (
-			<p
-				className="text-body-sm text-ink"
-				data-testid="guard-work-pause-status"
-				data-pause-state="paused"
-			>
-				{t("ui.guard.work_status_paused")}
-			</p>
-		);
-		pauseActionNode = (
-			<Button
-				variant="secondary"
-				size="sm"
-				disabled={resuming}
-				data-testid="guard-work-resume-btn"
-				onClick={onResume}
-			>
-				{resuming
-					? t("ui.guard.screen_working")
-					: t("ui.guard.work_button_resume")}
-			</Button>
-		);
-	} else {
-		pauseStatusNode = (
-			<p
-				className="text-body-sm text-ink-muted"
-				data-testid="guard-work-pause-status"
-				data-pause-state="active"
-			>
-				{t("ui.guard.work_status_active")}
-			</p>
-		);
-		pauseActionNode = (
-			<Button
-				variant="secondary"
-				size="sm"
-				data-testid="guard-work-pause-btn"
-				onClick={onPause}
-			>
-				{t("ui.guard.work_button_pause")}
-			</Button>
-		);
+	let pauseStatusNode: ReactNode = null;
+	let pauseActionNode: ReactNode = null;
+	if (showPauseRow) {
+		if (isPausing) {
+			pauseStatusNode = (
+				<p
+					ref={pauseStatusRef}
+					tabIndex={-1}
+					className="text-body-sm text-ink-muted outline-none"
+					data-testid="guard-work-pause-status"
+					data-pause-state="pausing"
+				>
+					{t("ui.guard.work_status_pausing")}
+				</p>
+			);
+			pauseActionNode = (
+				<Button
+					variant="secondary"
+					size="sm"
+					disabled
+					data-testid="guard-work-pause-btn"
+				>
+					{t("ui.guard.work_button_pause")}
+				</Button>
+			);
+		} else if (isPauseRetry) {
+			pauseStatusNode = (
+				<p
+					ref={pauseStatusRef}
+					tabIndex={-1}
+					className="text-body-sm text-ink outline-none"
+					data-testid="guard-work-pause-status"
+					data-pause-state="retry"
+				>
+					{t("ui.guard.work_status_pause_retry")}
+				</p>
+			);
+			pauseActionNode = (
+				<Button
+					ref={retryBtnRef}
+					variant="secondary"
+					size="sm"
+					data-testid="guard-work-pause-retry-btn"
+					onClick={() => {
+						pauseInteractionRef.current = true;
+						onPause();
+					}}
+				>
+					{t("ui.guard.work_button_retry")}
+				</Button>
+			);
+		} else if (scope.paused) {
+			pauseStatusNode = (
+				<p
+					ref={pauseStatusRef}
+					tabIndex={-1}
+					className="text-body-sm text-ink outline-none"
+					data-testid="guard-work-pause-status"
+					data-pause-state="paused"
+				>
+					{t("ui.guard.work_status_paused")}
+				</p>
+			);
+			pauseActionNode = (
+				<Button
+					ref={resumeBtnRef}
+					variant="secondary"
+					size="sm"
+					disabled={resuming || unavailable || !canAnswer}
+					data-testid="guard-work-resume-btn"
+					onClick={() => {
+						pauseInteractionRef.current = true;
+						onResume();
+					}}
+				>
+					{resuming
+						? t("ui.guard.screen_working")
+						: t("ui.guard.work_button_resume")}
+				</Button>
+			);
+		} else {
+			pauseStatusNode = (
+				<p
+					ref={pauseStatusRef}
+					tabIndex={-1}
+					className="text-body-sm text-ink-muted outline-none"
+					data-testid="guard-work-pause-status"
+					data-pause-state="active"
+				>
+					{t("ui.guard.work_status_active")}
+				</p>
+			);
+			pauseActionNode = (
+				<Button
+					ref={pauseBtnRef}
+					variant="secondary"
+					size="sm"
+					data-testid="guard-work-pause-btn"
+					onClick={() => {
+						pauseInteractionRef.current = true;
+						onPause();
+					}}
+				>
+					{t("ui.guard.work_button_pause")}
+				</Button>
+			);
+		}
 	}
+
+	const summaryNode = unavailable ? (
+		t("ui.guard.work_summary_unavailable", {
+			reason: workUnavailableReasonText(scope),
+		})
+	) : selected.length === 0 ? (
+		t("ui.guard.work_summary_none")
+	) : (
+		<SummaryWithTeamNames
+			text={t("ui.guard.work_summary_selected", {
+				count: selected.length,
+				names: ORG_MARK,
+			})}
+			teams={selected}
+		/>
+	);
 
 	return (
 		<div
+			ref={cardRef}
+			tabIndex={-1}
 			data-testid="guard-work-sessions-card"
 			data-tenant={scope.tenant_id}
-			className="flex flex-col gap-3 rounded-sm border border-hairline bg-surface p-3"
+			data-work-unavailable={unavailable ? "true" : undefined}
+			className="flex flex-col gap-3 rounded-sm border border-hairline bg-surface p-3 outline-none"
 		>
 			{/* Single polite live region for all status announcements in this card. */}
 			<output
@@ -396,19 +523,9 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 			<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
 				<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
 					<p className="text-body-sm text-ink" data-testid="guard-work-summary">
-						{selected.length === 0 ? (
-							t("ui.guard.work_summary_none")
-						) : (
-							<SummaryWithTeamNames
-								text={t("ui.guard.work_summary_selected", {
-									count: selected.length,
-									names: ORG_MARK,
-								})}
-								teams={selected}
-							/>
-						)}
+						{summaryNode}
 					</p>
-					{reselectCount > 0 ? (
+					{!unavailable && !guardStopped && reselectCount > 0 ? (
 						<p
 							className="text-ink-dim text-meta"
 							data-testid="guard-work-reselect-hint"
@@ -423,6 +540,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 					ref={pickerOpenerRef}
 					variant="secondary"
 					size="sm"
+					disabled={guardStopped || unavailable || !canAnswer}
 					data-testid="guard-work-teams-trigger"
 					onClick={() => setPickerOpen(true)}
 				>
@@ -432,13 +550,15 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 				</Button>
 			</div>
 
-			{/* Work Pause / Resume row */}
-			<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-hairline border-t pt-2.5">
-				<div className="min-w-0 flex-1 break-words">{pauseStatusNode}</div>
-				<div className="flex shrink-0 items-center gap-2">
-					{pauseActionNode}
+			{/* Work Pause / Resume row (omitted when 0 teams selected or Guard stopped). */}
+			{showPauseRow ? (
+				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-hairline border-t pt-2.5">
+					<div className="min-w-0 flex-1 break-words">{pauseStatusNode}</div>
+					<div className="flex shrink-0 items-center gap-2">
+						{pauseActionNode}
+					</div>
 				</div>
-			</div>
+			) : null}
 
 			{resumeFailed ? (
 				<Alert
@@ -481,7 +601,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 					ref={reportOpenerRef}
 					variant="secondary"
 					size="sm"
-					disabled={guardStopped}
+					disabled={guardStopped || !canAnswer}
 					data-testid="guard-report-trigger"
 					onClick={() => {
 						setReportKind("");
@@ -494,21 +614,21 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 
 			{/* Team Picker dialog */}
 			<Dialog
-				open={pickerOpen}
+				open={pickerOpen && !guardStopped && !unavailable && canAnswer}
 				onOpenChange={(next) => {
 					if (!next && !savingTeams) setPickerOpen(false);
 				}}
 			>
 				<DialogContent
 					data-testid="guard-work-team-picker-dialog"
-					className="w-full max-w-[480px]"
+					className="max-h-[calc(100dvh-2rem)] max-w-[min(30rem,calc(100vw-2rem))]"
 					showClose={false}
 					onCloseAutoFocus={(event) => {
 						event.preventDefault();
-						pickerOpenerRef.current?.focus();
+						focusOpenerOrFallback(pickerOpenerRef.current);
 					}}
 				>
-					<DialogHeader>
+					<DialogHeader className="shrink-0">
 						<DialogTitle>
 							<OrgText
 								text={t("ui.guard.work_picker_title", { org: ORG_MARK })}
@@ -520,7 +640,12 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 						</DialogDescription>
 					</DialogHeader>
 
-					<div className="flex max-h-[50vh] flex-col gap-3 overflow-y-auto py-1">
+					<div
+						className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+						data-testid="guard-work-picker-body"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable team list must be keyboard-reachable to read disabled items (WCAG 2.1.1).
+						tabIndex={0}
+					>
 						{scope.teams.length === 0 ? (
 							<p
 								className="text-body-sm text-ink-muted"
@@ -585,7 +710,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 						</Alert>
 					) : null}
 
-					<DialogFooter>
+					<DialogFooter className="shrink-0">
 						<Button
 							variant="secondary"
 							disabled={savingTeams}
@@ -610,7 +735,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 
 			{/* Deliberate Send a report dialog (closed enum only; zero session prefills) */}
 			<Dialog
-				open={reportOpen && !guardStopped}
+				open={reportOpen && !guardStopped && canAnswer}
 				onOpenChange={(next) => {
 					if (!next && !sendingReport) {
 						setReportOpen(false);
@@ -620,14 +745,14 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 			>
 				<DialogContent
 					data-testid="guard-report-dialog"
-					className="w-full max-w-[440px]"
+					className="max-h-[calc(100dvh-2rem)] max-w-[min(28rem,calc(100vw-2rem))]"
 					showClose={false}
 					onCloseAutoFocus={(event) => {
 						event.preventDefault();
-						reportOpenerRef.current?.focus();
+						focusOpenerOrFallback(reportOpenerRef.current);
 					}}
 				>
-					<DialogHeader>
+					<DialogHeader className="shrink-0">
 						<DialogTitle>
 							<OrgText
 								text={t("ui.guard.report_dialog_title", { org: ORG_MARK })}
@@ -642,7 +767,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 					<RadioGroup
 						value={reportKind}
 						onValueChange={(value) => setReportKind(value as GuardReportKind)}
-						className="gap-1.5 py-1"
+						className="min-h-0 flex-1 gap-1.5 overflow-y-auto py-1"
 						data-testid="guard-report-kind-group"
 					>
 						{GUARD_REPORT_KINDS.map((kind) => {
@@ -676,7 +801,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 						</Alert>
 					) : null}
 
-					<DialogFooter>
+					<DialogFooter className="shrink-0">
 						<Button
 							variant="secondary"
 							disabled={sendingReport}
@@ -707,10 +832,15 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 
 /**
  * Live C4 work-sessions controller for one active/sharing Guard org.
- * Renders nothing when the backend predates `/v1/desktop/guard/work-scope`
- * (404 degrades to `null`) or reports `available: false`.
+ * Renders nothing ONLY when Guard is not sharing or the backend predates
+ * `/v1/desktop/guard/work-scope` (404/405/501 degrades to `null`). When a C4
+ * host responds 200 OK with `available: false` or `local_checker_status:
+ * "unavailable"`, renders the C4 §4 unavailable card state.
  */
-export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
+export const GuardOrgWorkSessions: FC<{
+	org: GuardOrg;
+	canAnswer?: boolean;
+}> = ({ org, canAnswer = true }) => {
 	const sharing = isGuardOrgSharing(org);
 	const workScope = useGuardWorkScope(org.tenant, { enabled: sharing });
 	const saveTeams = useSaveGuardWorkTeams();
@@ -727,7 +857,7 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 	const pauseLatch = useRef(false);
 	const resumeLatch = useRef(false);
 
-	if (!sharing || !workScope.data || !workScope.data.available) return null;
+	if (!sharing || !workScope.data) return null;
 
 	const handlePause = () => {
 		if (pauseLatch.current) return;
@@ -737,7 +867,8 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 		void pauseWork
 			.mutateAsync(org.tenant)
 			.then((ack) => {
-				if (ack.paused === false) {
+				// Fail closed: never claim pause succeeded unless the host explicitly confirmed `paused: true`.
+				if (ack.paused !== true) {
 					setPausePhase("retry");
 					setAnnouncement(t("ui.guard.work_status_pause_retry"));
 					return;
@@ -755,18 +886,22 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 	};
 
 	const handleResume = () => {
-		if (resumeLatch.current) return;
+		if (!canAnswer || resumeLatch.current) return;
 		resumeLatch.current = true;
 		setResumeFailed(false);
 		void resumeWork
 			.mutateAsync(org.tenant)
-			.then(() => {
+			.then((ack) => {
+				// Fail closed: require explicit `paused: false` confirmation from the host.
+				if (ack.paused !== false) {
+					setResumeFailed(true);
+					return;
+				}
 				setPausePhase("idle");
 				setAnnouncement(t("ui.guard.work_resumed_announced"));
 			})
 			.catch(() => {
 				setResumeFailed(true);
-				setAnnouncement(t("ui.guard.screen_failed"));
 			})
 			.finally(() => {
 				resumeLatch.current = false;
@@ -774,6 +909,7 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 	};
 
 	const handleSaveTeams = async (teamIds: string[]): Promise<boolean> => {
+		if (!canAnswer) return false;
 		setSaveTeamsFailed(false);
 		try {
 			await saveTeams.mutateAsync({ tenantId: org.tenant, teamIds });
@@ -781,12 +917,12 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 			return true;
 		} catch {
 			setSaveTeamsFailed(true);
-			setAnnouncement(t("ui.guard.screen_failed"));
 			return false;
 		}
 	};
 
 	const handleSendReport = async (kind: GuardReportKind): Promise<boolean> => {
+		if (!canAnswer) return false;
 		setReportFailed(false);
 		setReportSent(false);
 		try {
@@ -798,7 +934,6 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 			return true;
 		} catch {
 			setReportFailed(true);
-			setAnnouncement(t("ui.guard.report_failed"));
 			return false;
 		}
 	};
@@ -808,6 +943,7 @@ export const GuardOrgWorkSessions: FC<{ org: GuardOrg }> = ({ org }) => {
 			orgName={org.org}
 			scope={workScope.data}
 			guardStopped={!sharing}
+			canAnswer={canAnswer}
 			pausePhase={pausePhase}
 			resuming={resumeWork.isPending}
 			resumeFailed={resumeFailed}

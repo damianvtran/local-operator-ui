@@ -201,6 +201,7 @@ import {
 	type DraftResolution,
 	type DraftSelectionTarget,
 	FAST_UNAVAILABLE_CODE,
+	draftModelForWire,
 	draftPreviewQuery,
 	fastUnavailableSentence,
 } from "../draft-selection";
@@ -1537,13 +1538,15 @@ function SessionPanel({
 		if (sessionId) return sessionId;
 		const store = useCanonicalSessionsStore.getState();
 		const activeDraft = draftKey ? store.drafts[draftKey] : undefined;
+		// Local Guard work-session binding only applies to local sessions, not remote-peer drafts.
+		if (activeDraft?.peer) return null;
 		const id = await store.createSession(
 			store.cwd || "~",
 			activeDraft?.target,
 			activeDraft?.createRequestId,
-			undefined,
+			draftModelForWire(activeDraft?.model ?? null, store.draftFastCarries),
 			activeDraft?.warmId,
-			activeDraft?.peer,
+			undefined,
 			undefined,
 		);
 		return id ?? null;
