@@ -855,7 +855,13 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "settings rail continuous resting surface",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '"relative flex h-8 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
+		/*
+		 * `h-7`, not `h-8`: the dialog rail's 13 rows must fit a 1024x720 window
+		 * with the plate centred (design review round 1, D3), so the row is the
+		 * reference's 28px. The pin follows the component; the surface it guards
+		 * (transparent resting, hover-only fill) is unchanged.
+		 */
+		must: '"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
 		why: "Current and inactive Settings destinations intentionally reveal the same surface; persistent selected fill belongs to chat, not this local navigation exception.",
 	},
 	{
