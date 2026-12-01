@@ -20,15 +20,24 @@
  * mounts a second live composer", `conversationId` is any draft key, and
  * `sessionStatus` takes whichever frontend the host supplies.
  *
- * `ownGutter`: the reader is the pane's own column, not the chat column with
- * its measured inset, so the composer draws its own horizontal padding the way
- * the library and agents hosts do.
+ * Horizontal gutter: omits `ownGutter` so `MessageInput` keeps the parent
+ * composer's `CHAT_COLUMN_INSET` (`px-6`, 24px on both sides — matching the
+ * parent composer's inset against `[data-workspace-inset]` and the subagent
+ * `CanonicalTranscript`'s `p-4` + 8px scrollbar gutter). The state note below
+ * uses the same `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` wrapper and
+ * `CHAT_MEASURE` track so its edges stay flush with `.composer-dock` at every
+ * pane width.
  */
 import { MessageInput } from "@shared/components/composer";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import {
+	CHAT_COLUMN_CONTAINER,
+	CHAT_COLUMN_INSET,
+	CHAT_MEASURE,
+} from "../../chat-measure";
 import type { DeliveryMode } from "../../composer-send-key";
 import { childLiveNoteKey } from "./child-composer-model";
 import { ChildModelPicker } from "./child-model-picker";
@@ -103,7 +112,6 @@ export const RunChildComposer = ({
 			<MessageInput
 				{...host.input}
 				messages={EMPTY_MESSAGES}
-				ownGutter
 				transcriptless
 				/*
 				 * The reader is opened to READ (its focus effect puts the caret on the
@@ -116,12 +124,14 @@ export const RunChildComposer = ({
 				admissionSeamHonoured={false}
 				dictatedAwayDelivery={false}
 			/>
-			<p
-				data-child-composer-note=""
-				className={cn("px-3 pb-2 text-meta text-ink-muted")}
-			>
-				{stateNote}
-			</p>
+			<div className={cn(CHAT_COLUMN_CONTAINER, CHAT_COLUMN_INSET, "pb-2")}>
+				<p
+					data-child-composer-note=""
+					className={cn(CHAT_MEASURE, "text-meta text-ink-muted")}
+				>
+					{stateNote}
+				</p>
+			</div>
 			{host.picker && (
 				<ChildModelPicker
 					kind={host.picker.kind}

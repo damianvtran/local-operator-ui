@@ -377,7 +377,9 @@ test("user-content surfaces carry USER_CONTENT_CLASS", () => {
 		"features/chat/components/message-item/log-block.tsx": 1,
 		"features/chat/components/message-item/error-block.tsx": 1,
 		"features/chat/components/raw-info-view.tsx": 1,
-		"features/chat/components/run-details/run-child-reader.tsx": 2,
+		// FailureText; BriefBlock ("Delegated with") was removed because the
+		// delegated prompt already renders as the first user turn in the transcript.
+		"features/chat/components/run-details/run-child-reader.tsx": 1,
 		"features/chat/canonical/canonical-transcript.tsx": 1,
 		"features/library/components/library-viewers.tsx": 1,
 		"features/projects/components/project-file-preview-dialog.tsx": 1,
