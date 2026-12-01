@@ -176,7 +176,7 @@
 		"tone": "plain",
 		"length": "Up to three short sentences.",
 		"placeholders": {},
-		"note": "Explains exactly what Take over does: the agent stops acting on this tab but can still read it, and it acts again when the person resumes or when the agent begins a new task."
+		"note": "Explains exactly what Take over does: the agent stops acting on this tab but can still read it, and it acts again when the person resumes or when the person sends the agent a new message; the agent cannot end the pause itself."
 	},
 	"ui.browser.presence.bar.you_have_control": {
 		"role": "status text in the browser address row",

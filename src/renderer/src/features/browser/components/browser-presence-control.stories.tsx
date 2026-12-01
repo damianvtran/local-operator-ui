@@ -1,5 +1,11 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import type { PresenceFold, TabPresenceView } from "../model/presence-control";
+import {
+	PRESENCE_FOLD_BUTTON_PX,
+	PRESENCE_FOLD_FULL_PX,
+	PRESENCE_FOLD_ICON_PX,
+	type PresenceFold,
+	type TabPresenceView,
+} from "../model/presence-control";
 import { BrowserPresenceControl } from "./browser-presence-control";
 
 /**
@@ -20,10 +26,15 @@ const STATES: { name: string; presence: TabPresenceView }[] = [
 	{ name: "user control", presence: { activity: "idle", control: "user" } },
 ];
 
+// Each fold at its own threshold (the narrowest row it is used at, where the
+// address field is tightest) and at a comfortable width inside its range.
 const WIDTHS: { fold: Exclude<PresenceFold, "menu">; rowPx: number }[] = [
-	{ fold: "full", rowPx: 900 },
-	{ fold: "button", rowPx: 560 },
-	{ fold: "icon", rowPx: 360 },
+	{ fold: "full", rowPx: 1020 },
+	{ fold: "full", rowPx: PRESENCE_FOLD_FULL_PX },
+	{ fold: "button", rowPx: 720 },
+	{ fold: "button", rowPx: PRESENCE_FOLD_BUTTON_PX },
+	{ fold: "icon", rowPx: 420 },
+	{ fold: "icon", rowPx: PRESENCE_FOLD_ICON_PX },
 ];
 
 const accept = (): Promise<boolean> => Promise.resolve(true);
@@ -66,7 +77,7 @@ export const EveryStateAtEveryWidth: Story = {
 	render: () => (
 		<div className="flex flex-col gap-6">
 			{WIDTHS.map(({ fold, rowPx }) => (
-				<div key={fold} className="flex flex-col gap-1">
+				<div key={rowPx} className="flex flex-col gap-1">
 					{STATES.map(({ name, presence }) => (
 						<Row key={name} rowPx={rowPx} fold={fold} presence={presence} />
 					))}

@@ -22,9 +22,9 @@
 	"ui.browser.presence.bar.agent_waiting": "L’agent attend que vous ayez terminé",
 	"ui.browser.presence.bar.agent_idle": "L’agent peut utiliser cet onglet",
 	"ui.browser.presence.bar.take_over": "Prendre la main",
-	"ui.browser.presence.bar.take_over_hint": "Met l’agent en pause sur cet onglet. Il peut toujours lire la page. Il agit de nouveau quand vous le relancez ou quand il commence une nouvelle tâche.",
+	"ui.browser.presence.bar.take_over_hint": "Mettre l’agent en pause sur cet onglet. Il peut toujours lire la page. Il agit de nouveau quand vous lui rendez la main ou lui envoyez un nouveau message.",
 	"ui.browser.presence.bar.you_have_control": "Vous avez la main",
-	"ui.browser.presence.bar.resume_agent": "Relancer l’agent",
+	"ui.browser.presence.bar.resume_agent": "Rendre la main",
 	"ui.browser.presence.bar.resume_hint": "Laisser l’agent agir de nouveau sur cet onglet",
 	"ui.browser.presence.bar.group_label": "Activité de l’agent sur cet onglet"
 }

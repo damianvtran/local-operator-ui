@@ -22,7 +22,7 @@
 	"ui.browser.presence.bar.agent_waiting": "Агент ждёт, пока вы закончите",
 	"ui.browser.presence.bar.agent_idle": "Агент может использовать эту вкладку",
 	"ui.browser.presence.bar.take_over": "Взять управление",
-	"ui.browser.presence.bar.take_over_hint": "Приостанавливает агента на этой вкладке. Он по-прежнему может читать страницу. Он снова начнёт действовать, когда вы возобновите его работу или когда он начнёт новую задачу.",
+	"ui.browser.presence.bar.take_over_hint": "Приостанавливает агента на этой вкладке. Он по-прежнему может читать страницу. Он снова начнёт действовать, когда вы возобновите его работу или отправите ему новое сообщение.",
 	"ui.browser.presence.bar.you_have_control": "Управление у вас",
 	"ui.browser.presence.bar.resume_agent": "Возобновить агента",
 	"ui.browser.presence.bar.resume_hint": "Разрешить агенту снова действовать на этой вкладке",

@@ -120,7 +120,11 @@ export const BrowserPresenceControl: FC<BrowserPresenceControlProps> = ({
 				    reader hears, so these are presentation only. */}
 				<span
 					className={cn(
-						"grid text-meta",
+						// `justify-items-end`: the slot is as wide as the longest status,
+						// so a shorter one would otherwise sit at its far edge and read
+						// as a caption of the address field. The words belong to the
+						// button; the slack goes beside the field.
+						"grid justify-items-end text-meta",
 						userControl ? "text-ink" : "text-ink-muted",
 						fold !== "full" && "sr-only",
 					)}
@@ -137,8 +141,15 @@ export const BrowserPresenceControl: FC<BrowserPresenceControlProps> = ({
 						</span>
 					))}
 				</span>
+				{/* ABOVE THE ROW, NEVER BELOW IT. The native page view starts under
+				    this row, stays visible while a tooltip is open (tooltips never
+				    pause the view) and paints over the DOM, so a hint opening
+				    downwards is covered by the page: 94% of it was (design review
+				    round 1, D2). `align="end"` keeps it over the control at the
+				    row's trailing edge. `tooltip-browser-view.test.mjs` pins both. */}
 				<Tooltip
-					side="bottom"
+					side="top"
+					align="end"
 					content={t(
 						userControl
 							? "ui.browser.presence.bar.resume_hint"

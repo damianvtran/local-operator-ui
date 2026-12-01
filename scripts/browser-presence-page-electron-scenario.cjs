@@ -34,9 +34,13 @@ const fail = (error) => {
 process.on("uncaughtException", fail);
 process.on("unhandledRejection", fail);
 
-const { PRESENCE_PAGE_SOURCE, PRESENCE_PAGE_CONFIG } = require(
-	process.env.PP_BUNDLE,
-);
+const {
+	PRESENCE_PAGE_SOURCE,
+	PRESENCE_PAGE_CONFIG,
+	PresenceController,
+	HumanArbiter,
+	presenceTexts,
+} = require(process.env.PP_BUNDLE);
 const INTENT = "SECRET-INTENT-9f2c open the billing page";
 
 const CSP = "default-src 'none'; style-src 'none'";
@@ -452,6 +456,95 @@ app.whenReady().then(async () => {
 			(a) => a.infinite,
 		).length;
 		await send("Emulation.setEmulatedMedia", { features: [] });
+
+		// ---- liveness stagger: the delays the browser actually applies --------
+		step("liveness stagger");
+		await load("/solid?bg=ffffff");
+		out.stagger = {};
+		for (const glyph of ["dots", "keys"]) {
+			await apply({ glyph, x: 300, y: 200 });
+			await capture();
+			await wait(80);
+			const m = await measure();
+			out.stagger[glyph] = m.delays.filter((entry) =>
+				entry.target.split(" ").includes(glyph === "dots" ? "d" : "k"),
+			);
+		}
+		// The dots -> arrow hand-off: how long each side of the cross-fade takes.
+		await apply({ glyph: "arrow", x: 300, y: 200 });
+		const arrowIn = (await measure()).glyphOpacity;
+		await apply({ glyph: "dots", x: 300, y: 200 });
+		const dotsIn = (await measure()).glyphOpacity;
+		const durationOf = (list, name) =>
+			list.find((entry) => entry.target.split(" ").includes(name))?.transition;
+		out.glyphFade = {
+			arrowIn: durationOf(arrowIn, "arrow"),
+			dotsOut: durationOf(arrowIn, "dots"),
+			dotsIn: durationOf(dotsIn, "dots"),
+			arrowOut: durationOf(dotsIn, "arrow"),
+		};
+
+		// ---- what a page can observe of the agent's READS ---------------------
+		// The real controller drives the real page here, so the count is of what
+		// the host actually sends for a read and for an action - not of a state
+		// this file made up.
+		step("reads are not observable");
+		await load("/solid?bg=ffffff");
+		await main(
+			`(() => { window.__toggles = []; for (const type of ["beforetoggle", "toggle"]) document.addEventListener(type, (event) => window.__toggles.push(type + ":" + event.newState), true); })()`,
+		);
+		const agentTab = { tabId: 1, owner: "agent", handedTo: null, nonce: "n" };
+		const realClock = {
+			now: () => Date.now(),
+			setTimer: (fn, ms) => {
+				const handle = setTimeout(fn, ms);
+				return () => clearTimeout(handle);
+			},
+		};
+		const controller = new PresenceController({
+			arbiter: new HumanArbiter(realClock),
+			now: realClock.now,
+			setTimer: realClock.setTimer,
+			rendering: () => true,
+			zoomOf: () => 1,
+			run: (_tab, code) => isolated(code),
+			tab: () => agentTab,
+			texts: presenceTexts,
+			program: {
+				source: PRESENCE_PAGE_SOURCE,
+				config: JSON.stringify(PRESENCE_PAGE_CONFIG),
+			},
+			onChanged: () => {},
+			debug: () => {},
+		});
+		const toggles = async () => {
+			await wait(120);
+			return main("window.__toggles.splice(0)");
+		};
+		const command = async (method, params) => {
+			controller.begin(agentTab, method, params);
+			if (method === "click") {
+				await controller.moveTo(agentTab, { x: 200, y: 150 });
+				controller.arrive(agentTab);
+				controller.burst(agentTab);
+			}
+			await wait(60);
+			controller.end(agentTab);
+			await wait(60);
+		};
+		out.toggles = {};
+		await command("click", { selector: "#a" });
+		out.toggles.install = await toggles();
+		out.toggles.topLayer = (await measure()).topLayer;
+		for (let i = 0; i < 3; i += 1) await command("snapshot", {});
+		out.toggles.threeSnapshots = await toggles();
+		for (const method of ["read", "query", "screenshot", "styles"])
+			await command(method, {});
+		out.toggles.otherReads = await toggles();
+		out.toggles.shownDuringReads = (await measure()).on;
+		for (let i = 0; i < 3; i += 1) await command("click", { selector: "#a" });
+		out.toggles.threeClicks = await toggles();
+		controller.forget(agentTab.tabId);
 
 		step("zoom");
 		// ---- zoom: on-screen size is constant ----------------------------------

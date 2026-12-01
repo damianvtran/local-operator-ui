@@ -182,6 +182,22 @@ test("BrowserSafeTooltip keeps ONE tree and uses the Tooltip's suppressed prop (
 	);
 });
 
+test("the presence control's hint opens above the address row, never over the page", () => {
+	// Design review round 1, D2: the native view starts directly under the
+	// address row, stays visible while a tooltip is open and paints above the
+	// DOM, so `side="bottom"` put 94% of the hint (248x58 of 256x60 px) under
+	// the page. It is the only text that says what Take over does.
+	const control = read(
+		"src/renderer/src/features/browser/components/browser-presence-control.tsx",
+	);
+	const tooltips = control.match(/<Tooltip\b[^>]*>/g) ?? [];
+	assert.equal(tooltips.length, 1, "one tooltip in the control");
+	assert.match(tooltips[0], /\bside="top"/);
+	assert.match(tooltips[0], /\balign="end"/);
+	assert.doesNotMatch(control, /side="(bottom|left|right)"/);
+	assert.doesNotMatch(control, /useSuppressBrowserView|overlayName=/);
+});
+
 test("the surface still publishes why the page is hidden", () => {
 	const surface = read(
 		"src/renderer/src/features/browser/components/browser-surface.tsx",

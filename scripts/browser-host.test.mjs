@@ -15025,7 +15025,7 @@ test("agent_presence is advertised, so a session knows the cooperation keys exis
 test("an acting command waits for a person OUTSIDE the tab lane, then proceeds by itself", async () => {
 	const { registry, record, arbiter, act, settled, clock } =
 		await presenceRig();
-	arbiter.mouse(record.tabId, "mouseDown", false);
+	arbiter.mouse(record.tabId, "primaryDown", false);
 	const pending = act("press", { key: "Tab" });
 	const press = settled(pending);
 	await clock.settle();
@@ -15038,7 +15038,7 @@ test("an acting command waits for a person OUTSIDE the tab lane, then proceeds b
 	);
 	await clock.advance(1_200);
 	assert.equal(press.done, false, "no timeout of its own inside the budget");
-	arbiter.mouse(record.tabId, "mouseUp", false);
+	arbiter.mouse(record.tabId, "primaryUp", false);
 	// Released: it carries on without being asked (the key's own settle runs on
 	// the real clock, so the command is awaited rather than polled).
 	const result = await pending;
@@ -15057,7 +15057,7 @@ test("an acting command waits for a person OUTSIDE the tab lane, then proceeds b
 
 test("a person who does not let go exhausts the hold: busy, reason human_active", async () => {
 	const { record, arbiter, act, settled, clock, cdp } = await presenceRig();
-	arbiter.mouse(record.tabId, "mouseDown", false);
+	arbiter.mouse(record.tabId, "primaryDown", false);
 	cdp.calls.length = 0;
 	const click = settled(act("press", { key: "Enter" }));
 	await clock.advance(4_999);
@@ -15152,25 +15152,95 @@ test("take over: acting verbs and close are refused, reads answer with control: 
 	assert.equal("control" in press, false);
 });
 
-test("a takeover ends when the agent's next command carries a new person-authored turn", async () => {
-	const { host, record, act, presenceOf } = await presenceRig();
-	await act("press", { key: "Tab", turn: "turn-a" });
+test("a takeover ends when the person writes to the agent again: a new turn stamped after the press", async () => {
+	const { host, record, act, presenceOf, clock } = await presenceRig();
+	await act("press", { key: "Tab", turn: "turn-a", turn_started_at: 1 });
+	await clock.advance(500);
 	host.takeOver(record.tabId);
-	await assert.rejects(act("press", { key: "Tab", turn: "turn-a" }), {
-		code: "busy",
-	});
+	const pressedAt = clock.now();
+	await clock.advance(500);
+	await assert.rejects(
+		act("press", {
+			key: "Tab",
+			turn: "turn-a",
+			turn_started_at: clock.now(),
+		}),
+		{ code: "busy" },
+		"the same turn never lifts",
+	);
 	// No turn at all is no information: an older session never ends a pause.
 	await assert.rejects(act("press", { key: "Tab" }), { code: "busy" });
+	// A new turn with NO stamp is an older harness, a restarted session or a
+	// run begun by a wake: Resume only.
+	await assert.rejects(act("press", { key: "Tab", turn: "turn-b" }), {
+		code: "busy",
+	});
+	// A new turn whose message was written BEFORE the press (the run had begun,
+	// its first browser command had not arrived yet), and one in the very
+	// millisecond of the press: both still paused.
+	for (const stamp of [pressedAt - 200, pressedAt, "soon", pressedAt + 0.5])
+		await assert.rejects(
+			act("press", { key: "Tab", turn: "turn-b", turn_started_at: stamp }),
+			(error) =>
+				error.code === "busy" && error.data?.reason === "user_takeover",
+			`turn_started_at ${stamp} does not lift`,
+		);
+	// Reads keep answering throughout, and keep saying who has control.
+	const read = await act("snapshot", {
+		turn: "turn-b",
+		turn_started_at: pressedAt,
+	});
+	assert.equal(read.control, "user");
 	assert.equal(presenceOf().control, "user");
-	const press = await act("press", { key: "Tab", turn: "turn-b" });
+	// The person writes to the agent again: the next command carries a turn
+	// stamped after the press, and the pause ends by itself.
+	const press = await act("press", {
+		key: "Tab",
+		turn: "turn-c",
+		turn_started_at: pressedAt + 1,
+	});
+	assert.equal(press.key, "Tab");
+	assert.equal(presenceOf().control, "agent");
+});
+
+test("a takeover pressed after a run began but before its first command is not lifted by that command", async () => {
+	// Review round 1, M2 / QA row K9: click turn=run-A, the person sends a
+	// request (run B begins), presses Take over to sign in first, then run B's
+	// first command arrives.
+	const { host, record, act, presenceOf, clock, cdp } = await presenceRig();
+	await act("press", { key: "Tab", turn: "run-a", turn_started_at: 1_000 });
+	const messageAt = clock.now();
+	await clock.advance(300);
+	host.takeOver(record.tabId);
+	await clock.advance(300);
+	cdp.calls.length = 0;
+	await assert.rejects(
+		act("press", { key: "Tab", turn: "run-b", turn_started_at: messageAt }),
+		(error) => error.code === "busy" && error.data?.reason === "user_takeover",
+	);
+	assert.equal(
+		cdp.calls.some((call) => call.method.startsWith("Input.")),
+		false,
+		"nothing reached the page",
+	);
+	assert.equal(presenceOf().control, "user");
+	// "I have signed in, continue", as a steer into run B.
+	await clock.advance(300);
+	const press = await act("press", {
+		key: "Tab",
+		turn: "run-b-steered",
+		turn_started_at: clock.now(),
+	});
 	assert.equal(press.key, "Tab");
 	assert.equal(presenceOf().control, "agent");
 });
 
 test("only the tab's own session can end a person's pause by naming a turn", async () => {
-	const { host, record, act, presenceOf } = await presenceRig();
-	await act("press", { key: "Tab", turn: "turn-a" });
+	const { host, record, act, presenceOf, clock } = await presenceRig();
+	await act("press", { key: "Tab", turn: "turn-a", turn_started_at: 1 });
 	host.takeOver(record.tabId);
+	await clock.advance(1_000);
+	const later = { turn: "turn-b", turn_started_at: clock.now() };
 	for (const foreign of [
 		{ requester: "session:foreign" },
 		{ requester: "session:foreign", owner_proof: "q".repeat(40) },
@@ -15178,7 +15248,7 @@ test("only the tab's own session can end a person's pause by naming a turn", asy
 		{ owner_generation: "stale" },
 	]) {
 		await assert.rejects(
-			act("press", { key: "Tab", turn: "turn-b", ...foreign }),
+			act("press", { key: "Tab", ...later, ...foreign }),
 			{ code: "owner_refused" },
 			"an unproven caller gets the ownership answer, not the gate's",
 		);
@@ -15188,6 +15258,214 @@ test("only the tab's own session can end a person's pause by naming a turn", asy
 	await assert.rejects(act("press", { key: "Tab", turn: "turn-a" }), {
 		code: "busy",
 	});
+});
+
+test("a second requester holding the handle cannot lift a takeover, act under it, or take the session's notes", async () => {
+	// Review round 1, M1 / QA row K6. A tab opened WITHOUT an owner proof: the
+	// ownership gate then lets any caller that presents the handle through, so
+	// passing it says nothing about which session is asking.
+	const clock = presenceClock();
+	const { host, registry, cdp } = makeHost({ presenceClock: clock });
+	const opened = await openPressTab(host);
+	const record = registry.requireSurface(opened.tab);
+	const arbiter = host.presenceController.arbiter;
+	const as =
+		(requester) =>
+		(method, extra = {}) =>
+			host.dispatch(method, { requester, tab: opened.tab, ...extra }, method);
+	const driver = as("session:press");
+	const foreign = as("session:someone-else");
+	const control = () =>
+		host.chromeState().tabs.find((tab) => tab.tabId === record.tabId).presence
+			.control;
+	await driver("press", { key: "Tab", turn: "turn-a", turn_started_at: 1 });
+	// Before any takeover: the other caller's turn is not what a later pause
+	// will be measured from, and it is not handed the session's counters.
+	arbiter.keyDown(record.tabId, false);
+	await clock.advance(1_000);
+	const peek = await foreign("snapshot", { turn: "t-foreign-0" });
+	assert.equal("human_activity" in peek, false, "not told what the person did");
+	assert.equal(arbiter.inspect(record.tabId).lastTurn, "turn-a");
+	host.takeOver(record.tabId);
+	await clock.advance(1_000);
+	const lift = { turn: "t-foreign", turn_started_at: clock.now() };
+	cdp.calls.length = 0;
+	const refused = (error) =>
+		error.code === "busy" && error.data?.reason === "user_takeover";
+	await assert.rejects(foreign("press", { key: "Tab" }), refused);
+	// The reviewer's sequence: a read carrying a new turn, then an action.
+	const read = await foreign("snapshot", lift);
+	assert.equal(
+		read.control,
+		"user",
+		"the read answers and says who has control",
+	);
+	assert.equal(control(), "user", "and it lifted nothing");
+	await assert.rejects(foreign("press", { key: "Tab", ...lift }), refused);
+	await assert.rejects(
+		foreign("goto", { url: "https://press.example/next", ...lift }),
+		refused,
+	);
+	await assert.rejects(
+		foreign("open", { url: "https://press.example/next", ...lift }),
+		refused,
+	);
+	assert.equal(
+		cdp.calls.some((call) => call.method.startsWith("Input.")),
+		false,
+		"none of its input reached the page",
+	);
+	assert.equal(record.view.webContents.getURL(), "https://press.example/");
+	assert.equal(control(), "user");
+	assert.deepEqual(
+		arbiter.inspect(record.tabId).takeover.turn,
+		"turn-a",
+		"the turn the pause is measured from is the driving session's",
+	);
+	// The driving session is still told what the person did, and still lifts
+	// the pause with its own stamped turn.
+	const mine = await driver("snapshot");
+	assert.equal(mine.human_activity.keys, 1);
+	assert.equal(mine.control, "user");
+	const press = await driver("press", {
+		key: "Tab",
+		turn: "turn-b",
+		turn_started_at: clock.now(),
+	});
+	assert.equal(press.key, "Tab");
+	assert.equal(control(), "agent");
+});
+
+test("open on an existing tab is gated like goto: refused under takeover, and the page is not navigated", async () => {
+	// Review round 1, B1 / QA row O1: `open {tab, url}` is what a session sends
+	// for the model's `open <url>` once it holds a tab, and it navigated a page
+	// the person had claimed.
+	const { host, record, act, presenceOf, clock } = await presenceRig();
+	const contents = record.view.webContents;
+	const before = contents.getURL();
+	const owner = [record.owner, record.sessionId, record.nonce, record.handedTo];
+	host.takeOver(record.tabId);
+	await assert.rejects(
+		act("open", { url: "https://press.example/next", turn: "turn-a" }),
+		(error) =>
+			error.code === "busy" &&
+			error.data?.reason === "user_takeover" &&
+			error.data?.tab === record.tabId,
+	);
+	assert.equal(contents.getURL(), before, "the person's page is where it was");
+	assert.equal(presenceOf().control, "user");
+	// With no url it resumes the tab where it stands - a read, which succeeds
+	// and says who has control.
+	const resumed = await act("open");
+	assert.equal(resumed.resumed, true);
+	assert.equal(resumed.url, before);
+	assert.equal(resumed.control, "user");
+	assert.equal(contents.getURL(), before);
+	assert.deepEqual(
+		[record.owner, record.sessionId, record.nonce, record.handedTo],
+		owner,
+	);
+	// A handle that does not resolve is refused by `open` itself, as before.
+	await assert.rejects(
+		host.dispatch(
+			"open",
+			{ ...PRESENCE_OWNER, tab: "ui:999:nope", url: "https://press.example/x" },
+			"open-bad",
+		),
+		(error) => error.code !== "busy",
+	);
+	// Resumed: the same command navigates, and is no longer told the person
+	// has control.
+	host.resumeAgent(record.tabId);
+	const moved = await act("open", { url: "https://press.example/next" });
+	assert.equal(moved.url, "https://press.example/next");
+	assert.equal(contents.getURL(), "https://press.example/next");
+	assert.equal("control" in moved, false);
+	// And a later stamped turn lifts a takeover for `open` exactly as for goto.
+	host.takeOver(record.tabId);
+	await clock.advance(10);
+	const lifted = await act("open", {
+		url: "https://press.example/after",
+		turn: "turn-b",
+		turn_started_at: clock.now(),
+	});
+	assert.equal(lifted.url, "https://press.example/after");
+	assert.equal(presenceOf().control, "agent");
+});
+
+test("open on an existing tab waits for a person mid-gesture, then answers busy/human_active", async () => {
+	// QA row O2: with the pointer held it ran in 271 ms where a goto holds.
+	const { registry, host, record, arbiter, act, settled, clock } =
+		await presenceRig();
+	const contents = record.view.webContents;
+	const before = contents.getURL();
+	arbiter.mouse(record.tabId, "primaryDown", false);
+	const open = settled(act("open", { url: "https://press.example/held" }));
+	await clock.advance(4_999);
+	assert.equal(open.done, false, "held while the button is down");
+	assert.equal(contents.getURL(), before);
+	await clock.advance(1);
+	assert.equal(open.done, true);
+	assert.equal(open.error?.code, "busy");
+	assert.deepEqual(open.error?.data, {
+		tab: record.tabId,
+		reason: "human_active",
+	});
+	assert.equal(contents.getURL(), before, "nothing was navigated");
+	// A url-less resume is a read: never held, even with the button still down.
+	const resumed = await act("open", {}, "open-resume");
+	assert.equal(resumed.resumed, true);
+	// Released: the retry goes through by itself, and a watched tab is shown
+	// what it is doing (the loading dots and "Opening <host>").
+	arbiter.mouse(record.tabId, "primaryUp", false);
+	contents.isolatedResult = { ok: true, reduced: false, scheme: "light" };
+	registry.activate(record.tabId);
+	host.setContentRect({ x: 0, y: 0, width: 800, height: 600 });
+	contents.worlds.length = 0;
+	const moved = await act("open", { url: "https://press.example/held" }, "o2");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(moved.url, "https://press.example/held");
+	const shown = contents.worlds
+		.filter((world) => world.code.includes("__lopPresence"))
+		.map((world) => world.code)
+		.join("\n");
+	assert.match(shown, /"labelId":"opening_host"/);
+	assert.match(shown, /Opening press\.example/);
+	assert.match(shown, /"glyph":"dots"/);
+});
+
+test("a person's scrolling is reported once as scrolled; the agent's own scroll is not a person's", async () => {
+	// Review round 1, M3 / QA row A8. The wheel reaches the arbiter through
+	// `input-event` (`presence/input-feed.ts`); `before-mouse-event` never
+	// carries it.
+	const { record, arbiter, act } = await presenceRig();
+	arbiter.mouse(record.tabId, "mouseWheel", false);
+	const first = await act("snapshot");
+	assert.deepEqual(first.human_activity, {
+		clicks: 0,
+		keys: 0,
+		scrolled: true,
+		during: false,
+	});
+	// The agent scrolls: a page expression, not input, so nothing is fed - and
+	// even an input event raised while the host's own CDP input is in flight
+	// is fenced out.
+	const scrolled = await act("scroll", { direction: "down" });
+	assert.equal("human_activity" in scrolled, false);
+	arbiter.mouse(record.tabId, "mouseWheel", true);
+	const next = await act("snapshot", {}, "snapshot-2");
+	assert.equal("human_activity" in next, false, "the agent is not a person");
+	const index = readFileSync("src/main/browser/index.ts", "utf8");
+	assert.match(
+		index,
+		/contents\.on\("input-event", \(_event, input\) => \{\s*feedInputEvent\(\s*host\.presenceController\.arbiter,\s*tabId,\s*input,\s*cdp\.isDispatchingInput\(contents\.id\),\s*\);/,
+		"the wheel is fed from input-event, fenced against the host's own input",
+	);
+	assert.match(
+		index,
+		/contents\.on\("before-mouse-event", \(_event, mouse\) => \{[^}]*?feedMouseEvent\(\s*host\.presenceController\.arbiter,\s*tabId,\s*mouse,\s*cdp\.isDispatchingInput\(contents\.id\),\s*\);/,
+		"the buttons are fed from before-mouse-event, with the same fence",
+	);
 });
 
 test("take over and resume are refused on a tab no agent may drive, and cleared when authority changes", async () => {

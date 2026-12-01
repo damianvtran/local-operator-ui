@@ -79,6 +79,28 @@ export const REDUCED_ACK_MS = 240;
 export const MORPH_THINKING_MS = 650;
 export const MORPH_TOOL_MS = 320;
 export const MORPH_EASE = "cubic-bezier(.6,0,.2,1)";
+/**
+ * The glyph cross-fade's opacity times. Shape (scale) follows `MORPH_*_MS`;
+ * these are how long a glyph takes to become, or stop being, visible.
+ *
+ * WHY THE ARROW AND THE DOTS HAVE THEIR OWN (design review round 1, D6): the
+ * usual hand-off is dots -> arrow at the START of a glide, and the click lands
+ * when the glide ends, as little as `MOVE_MS_MIN` later. With the general
+ * times the arrow was at opacity .54 on arrival and the dots were still
+ * showing under the first third of the burst. So the arrow is opaque within
+ * the shortest glide, and the dots leave on the tool glyphs' out time instead
+ * of their own slow one (which is kept for ENTERING the thinking state).
+ */
+export const GLYPH_FADE = {
+	/** Any glyph leaving, the dots included. */
+	outMs: Math.round(MORPH_TOOL_MS * 0.6),
+	/** The keyboard and the scroll glyph entering. */
+	toolInMs: Math.round(MORPH_TOOL_MS * 0.7),
+	/** The arrow entering: opaque by the earliest possible click. */
+	arrowInMs: MOVE_MS_MIN,
+	/** The dots entering. */
+	dotsInMs: Math.round(MORPH_THINKING_MS * 0.7),
+} as const;
 
 // ---- liveness: exactly one of these runs at a time --------------------------
 

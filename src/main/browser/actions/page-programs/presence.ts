@@ -40,9 +40,17 @@
  * document (`dead`), so the host never fights a page's own DOM policing.
  *
  * BOUNDARY: the caller supplies DATA only — numbers, colours and already
- * localized strings — never source. It dispatches no event, moves no focus,
- * issues no request and has `pointer-events: none`, so it can neither receive a
- * person's input nor be hit by `elementsFromPoint`.
+ * localized strings — never source. It dispatches no event of its own, moves no
+ * focus, issues no request and has `pointer-events: none`, so it can neither
+ * receive a person's input nor be hit by `elementsFromPoint`.
+ *
+ * THE ONE THING A PAGE CAN OBSERVE AFTER THE INSTALL: entering the top layer
+ * makes the browser fire `beforetoggle` / `toggle` at the node, and a capturing
+ * listener on the document sees them. They carry no position and no text, but
+ * they do say "the agent did something", so the node is re-raised only when
+ * `raiseSeq` moves - which the host does for a command that ACTS on the page
+ * and never for a read (agent review round 1, m2). A read stays as invisible
+ * to the page as it was before the overlay existed.
  */
 
 /** Everything constant for one install: `presence/constants.ts`, as data. */
@@ -65,6 +73,12 @@ export interface PresencePageConfig {
 	morphThinkingMs: number;
 	morphToolMs: number;
 	morphEase: string;
+	glyphFade: {
+		outMs: number;
+		toolInMs: number;
+		arrowInMs: number;
+		dotsInMs: number;
+	};
 	disc: {
 		ms: number;
 		ease: string;
@@ -178,12 +192,26 @@ export function presencePage(config: PresencePageConfig): PresencePageApi {
 	const paint = `fill ${c.schemeMs}ms linear, stroke ${c.schemeMs}ms linear`;
 	// Liveness delays. Keys light one at a time in the order a hand would not
 	// (k1,k6,k3,k5,k8,k2,k7,k4), so the loop reads as typing, not a sweep.
+	//
+	// EACH DELAY IS WRITTEN AT THE STATE RULE'S OWN SPECIFICITY, AFTER IT. The
+	// state rule turns the loop on with the `animation` shorthand, and a
+	// shorthand resets every longhand it covers, `animation-delay` included.
+	// A bare `.d2{animation-delay}` loses to it (0,1,0 against 0,3,0), which is
+	// how every dot and every key came to pulse in unison (design review round
+	// 1, D1; `browser-presence-page-electron.test.mjs` reads the computed
+	// delays).
 	const keyOrder = [1, 6, 3, 5, 8, 2, 7, 4];
 	const keyDelays = keyOrder
-		.map((k, i) => `.k${k}{animation-delay:${i * c.keys.staggerMs}ms}`)
+		.map(
+			(k, i) =>
+				`.w[data-state="keys"] .k${k}{animation-delay:${i * c.keys.staggerMs}ms}`,
+		)
 		.join("");
 	const dotDelays = [1, 2, 3, 4]
-		.map((d, i) => `.d${d}{animation-delay:${i * c.dots.staggerMs}ms}`)
+		.map(
+			(d, i) =>
+				`.w[data-state="dots"] .d${d}{animation-delay:${i * c.dots.staggerMs}ms}`,
+		)
 		.join("");
 	const css = `
 .w{all:initial;position:absolute;inset:0;display:block;overflow:hidden;direction:ltr;pointer-events:none;
@@ -203,12 +231,13 @@ export function presencePage(config: PresencePageConfig): PresencePageApi {
 .w[data-state="dots"] .box{transition-duration:${c.morphThinkingMs}ms}
 svg{position:absolute;left:0;top:0;width:64px;height:64px;overflow:visible}
 .g{opacity:0;transform:scale(.6);transform-origin:12px 12px;
-  transition:opacity ${Math.round(c.morphToolMs * 0.6)}ms linear,transform ${c.morphToolMs}ms ${c.morphEase}}
+  transition:opacity ${c.glyphFade.outMs}ms linear,transform ${c.morphToolMs}ms ${c.morphEase}}
 .g.arrow,.press{transform-origin:3.4px 3.4px}
-.g.dots{transform:none;transition:opacity ${Math.round(c.morphThinkingMs * 0.7)}ms linear}
+.g.dots{transform:none;transition:opacity ${c.glyphFade.outMs}ms linear}
 .w[data-state="arrow"] .g.arrow,.w[data-state="keys"] .g.keys,.w[data-state="scroll"] .g.scroll{
-  opacity:1;transform:none;transition:opacity ${Math.round(c.morphToolMs * 0.7)}ms linear,transform ${c.morphToolMs}ms ${c.morphEase}}
-.w[data-state="dots"] .g.dots{opacity:1}
+  opacity:1;transform:none;transition:opacity ${c.glyphFade.toolInMs}ms linear,transform ${c.morphToolMs}ms ${c.morphEase}}
+.w[data-state="arrow"] .g.arrow{transition:opacity ${c.glyphFade.arrowInMs}ms linear,transform ${c.morphToolMs}ms ${c.morphEase}}
+.w[data-state="dots"] .g.dots{opacity:1;transition:opacity ${c.glyphFade.dotsInMs}ms linear}
 .f{fill:var(--fill);stroke:var(--key);stroke-linejoin:round;transition:${paint}}
 .s{fill:none;stroke:var(--key);stroke-linecap:round;stroke-linejoin:round;transition:${paint}}
 .s2{fill:none;stroke:var(--fill);stroke-linecap:round;stroke-linejoin:round;transition:${paint}}
@@ -866,6 +895,19 @@ ${keyDelays}
 			viewport: { width: window.innerWidth, height: window.innerHeight },
 			reduced: reducedQuery.matches,
 			running,
+			// The liveness stagger as the browser computed it, in class order
+			// (d1-d4, k1-k8): a stylesheet can state a delay and still lose it
+			// to a shorthand, so the test reads what applies.
+			delays: Array.from(root.querySelectorAll(".d,.k"), (node) => ({
+				target: node.getAttribute("class") ?? "",
+				delay: getComputedStyle(node).animationDelay,
+				name: getComputedStyle(node).animationName,
+			})),
+			glyphOpacity: Array.from(root.querySelectorAll(".g"), (node) => ({
+				target: node.getAttribute("class") ?? "",
+				opacity: Number(getComputedStyle(node).opacity),
+				transition: getComputedStyle(node).transitionDuration,
+			})),
 		};
 	};
 

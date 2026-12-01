@@ -1345,10 +1345,14 @@ glyph with the action and marks a click where it lands.
   `opacity` only, finished within 930 ms, never looping. A new click replaces
   the previous burst.
 - **Mode change.** The arrow, thinking, keyboard and scroll glyphs cross-fade
-  and scale into each other in at most 650 ms.
+  and scale into each other in at most 650 ms. The arrow is fully opaque within
+  120 ms, the shortest travel, so it never lands half-formed; a glyph that is
+  leaving, the thinking dots included, is gone in 192 ms.
 - **Liveness.** One indeterminate loop at a time, inside the glyph: the thinking
   dots or the keyboard keys (`opacity` only), or the scroll wheel (`opacity`
-  plus at most 3px of translate). The intent label never shimmers.
+  plus at most 3px of translate). The loop is a chase, never a unison pulse: the
+  four dots run 350 ms apart and the keys light one at a time, so some part of
+  the glyph is always at full strength. The intent label never shimmers.
 - **Arriving and leaving.** `opacity` over 240 ms; 120 ms when a person takes
   over. No flourish on leaving: the pointer goes quiet the way a finished action
   does (§ 7).

@@ -468,9 +468,9 @@ export const HOST_CAPABILITIES: readonly (Method | HostCapabilityToken)[] = [
 	// worse, never answers at all.
 	"copy",
 	// The agent presence overlay and the human/agent cooperation contract: this
-	// build reads `params.intent` and `params.turn`, may answer an acting verb
-	// with `busy` + `data.reason` `human_active` / `user_takeover`, and may add
-	// `human_activity` and `control` to a result. A TOKEN, not a method, and
+	// build reads `params.intent`, `params.turn` and `params.turn_started_at`,
+	// may answer an acting verb with `busy` + `data.reason` `human_active` /
+	// `user_takeover`, and may add `human_activity` and `control` to a result. A TOKEN, not a method, and
 	// diagnostic only - it gates nothing: an older harness ignores the keys and
 	// reads the two refusals as the plain `busy` it already retries once.
 	"agent_presence",

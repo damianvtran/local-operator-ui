@@ -4,13 +4,14 @@ import type {
 } from "../actions/page-programs/presence";
 import { BrowserHostError } from "../errors";
 import {
-	ACTUATING_METHODS,
 	type HoldBudget,
 	type HoldRefusal,
 	HoldRefused,
 	type HumanActivity,
 	type HumanArbiter,
-	TAKEOVER_REFUSED_METHODS,
+	type TurnMark,
+	actuates,
+	refusedUnderTakeover,
 } from "./arbiter";
 import { MOVE_AWAIT_MAX_MS } from "./constants";
 import type { PresenceTexts } from "./labels";
@@ -97,6 +98,16 @@ interface Entry {
 	dead: boolean;
 	wasRendering: boolean;
 	published: string;
+	/** How many captures are in progress on this tab. While it is above zero
+	 * EVERY push says `hidden`, whatever caused the push (`withHidden`). */
+	hides: number;
+	/** A push has told the page to hide and none has told it to show since. */
+	hiddenSent: boolean;
+}
+
+/** What a command says about its run, as the arbiter reads it. */
+function turnMarkOf(params: Record<string, unknown>): TurnMark {
+	return { turn: params.turn, startedAt: params.turn_started_at };
 }
 
 /** An agent may drive this tab: it owns it, or a person handed it over. */
@@ -136,9 +147,21 @@ export class PresenceController {
 		return this.options.arbiter;
 	}
 
-	private entry(tabId: number): Entry {
-		let entry = this.entries.get(tabId);
+	/**
+	 * The tab's record, created on first use - and ONLY for a tab that still
+	 * exists. Null once the tab is gone.
+	 *
+	 * A command can outlive its tab: it was waiting for a person, or gliding,
+	 * when the tab closed, and it carries on with the record it resolved
+	 * earlier. Creating an entry for it then would leave one behind for a tab
+	 * nothing will ever `forget` again (agent review round 1, m5). So the three
+	 * places that may START a tab's presence (`begin`, `hold`, `takeOver`) ask
+	 * here, and everything else uses `entries.get` and does nothing without one.
+	 */
+	private ensure(tab: PresenceTab): Entry | null {
+		let entry = this.entries.get(tab.tabId);
 		if (!entry) {
+			if (!this.options.tab(tab.tabId)) return null;
 			entry = {
 				model: new TabPresence(this.options.now()),
 				takeoverNonce: null,
@@ -148,8 +171,10 @@ export class PresenceController {
 				dead: false,
 				wasRendering: false,
 				published: "",
+				hides: 0,
+				hiddenSent: false,
 			};
-			this.entries.set(tabId, entry);
+			this.entries.set(tab.tabId, entry);
 		}
 		return entry;
 	}
@@ -200,9 +225,10 @@ export class PresenceController {
 	 */
 	private push(
 		tab: PresenceTab,
-		options: { jump?: boolean; hidden?: boolean } = {},
+		options: { jump?: boolean } = {},
 	): Promise<void> {
-		const entry = this.entry(tab.tabId);
+		const entry = this.entries.get(tab.tabId);
+		if (!entry) return Promise.resolve();
 		const rendering = this.options.rendering(tab);
 		const wasRendering = entry.wasRendering;
 		entry.wasRendering = rendering;
@@ -211,7 +237,11 @@ export class PresenceController {
 		// itself), this is the push that takes it off; otherwise nothing is sent.
 		if (!rendering && !wasRendering) return entry.chain;
 		const snapshot = entry.model.snapshot();
-		const state = this.pageState(tab, snapshot, options.hidden === true);
+		// Hidden for as long as ANY capture is in progress, not just in the push
+		// that began it: a hold starting, a takeover or a new document during
+		// the capture pushes too, and must not put the pointer back in the shot.
+		const state = this.pageState(tab, snapshot, entry.hides > 0);
+		entry.hiddenSent = state.hidden;
 		if (options.jump) state.moveMs = 0;
 		if (!rendering) {
 			// Not a change to what the agent is doing - the model is untouched -
@@ -273,8 +303,9 @@ export class PresenceController {
 	/** After any change: re-arm the timer and tell the chrome if the coarse
 	 * state moved. Never per pointer move — the published value is two enums. */
 	private settle(tab: PresenceTab): void {
+		const entry = this.entries.get(tab.tabId);
+		if (!entry) return;
 		this.arm(tab.tabId);
-		const entry = this.entry(tab.tabId);
 		const published = `${entry.model.activity()}/${this.control(tab)}`;
 		if (published === entry.published) return;
 		entry.published = published;
@@ -316,8 +347,9 @@ export class PresenceController {
 	}
 
 	private release(tab: PresenceTab): void {
-		const entry = this.entry(tab.tabId);
 		this.options.arbiter.resume(tab.tabId);
+		const entry = this.entries.get(tab.tabId);
+		if (!entry) return;
 		entry.takeoverNonce = null;
 		entry.model.setFrozen(false, this.options.now());
 	}
@@ -327,7 +359,8 @@ export class PresenceController {
 	 * result; one still gliding or holding is refused at once. */
 	takeOver(tab: PresenceTab): boolean {
 		if (!agentDrivable(tab)) return false;
-		const entry = this.entry(tab.tabId);
+		const entry = this.ensure(tab);
+		if (!entry) return false;
 		entry.takeoverNonce = tab.nonce;
 		this.options.arbiter.takeOver(tab.tabId);
 		entry.model.setFrozen(true, this.options.now());
@@ -347,15 +380,16 @@ export class PresenceController {
 	// ---- the gate (host.dispatch, OUTSIDE the tab lane) ------------------------
 
 	/**
-	 * Admit one agent command, or refuse it.
+	 * Admit one agent command, or refuse it. The host calls this ONLY for the
+	 * tab's driving session.
 	 *
 	 * Called before the tab lane on purpose: a command that is waiting for a
 	 * person holds nothing, so the person's own find-in-page (which takes the same
 	 * lane) is never refused because an agent is queued behind their typing.
 	 *
 	 * Reads pass straight through — they are never held and never refused, under
-	 * takeover included. Returns whether the tab is under takeover, which is what
-	 * a read's result reports as `control: "user"`.
+	 * takeover included. What acts is decided by `actuates`, which reads the
+	 * params: `open` navigates an existing tab only when it names one AND a URL.
 	 */
 	async admit(
 		tab: PresenceTab,
@@ -367,10 +401,10 @@ export class PresenceController {
 		// PREDICTED, not applied: this runs before the caller's ownership is
 		// proven, so nothing here may record its turn or end a person's pause.
 		// `authorized` does both, inside the lane, once the proof has passed.
-		const lifting = arbiter.turnEndsTakeover(tab.tabId, params.turn);
-		if (this.takenOver(tab) && !lifting && TAKEOVER_REFUSED_METHODS.has(method))
+		const lifting = arbiter.turnEndsTakeover(tab.tabId, turnMarkOf(params));
+		if (this.takenOver(tab) && !lifting && refusedUnderTakeover(method, params))
 			throw refusal("user_takeover", tab.tabId);
-		if (!ACTUATING_METHODS.has(method)) return;
+		if (!actuates(method, params)) return;
 		const budget = arbiter.newBudget();
 		this.budgets.set(params, budget);
 		await this.hold(tab, budget, lifting);
@@ -378,7 +412,16 @@ export class PresenceController {
 
 	/**
 	 * The command's ownership has been proven: record its turn, and end the
-	 * takeover if that turn is a new person-authored one.
+	 * takeover if a person has written to the agent since they pressed it (the
+	 * rule is `HumanArbiter.lifts`).
+	 *
+	 * `driving` is whether the caller is the session this tab is driven by
+	 * (`registry.mayDrive`). ONLY THAT SESSION'S TURN COUNTS. Passing the
+	 * ownership gate proves less than it sounds like: a caller without an owner
+	 * proof falls through it on the handle alone, so "authorized" would let any
+	 * holder of the handle end a person's pause by naming a turn and a time
+	 * (agent review round 1, M1). Any other caller is told the state, changes
+	 * none of it, and is refused like a command that carried no turn.
 	 *
 	 * Refuses again afterwards, because the prediction `admit` made can be stale
 	 * by now (the person pressed Take over while the command waited for the
@@ -388,17 +431,21 @@ export class PresenceController {
 		tab: PresenceTab,
 		method: string,
 		params: Record<string, unknown>,
+		driving: boolean,
 	): void {
 		if (!agentDrivable(tab)) return;
 		const before = this.takenOver(tab);
-		const taken = this.options.arbiter.observeTurn(tab.tabId, params.turn);
+		const taken = this.options.arbiter.observeTurn(
+			tab.tabId,
+			driving ? turnMarkOf(params) : null,
+		);
 		if (before && !taken) {
 			// The person spoke to the agent again: the pause ends by itself, and
 			// the control in the address row says so (the only notice they get).
 			this.release(tab);
 			this.settle(tab);
 		}
-		if (taken && TAKEOVER_REFUSED_METHODS.has(method))
+		if (taken && refusedUnderTakeover(method, params))
 			throw refusal("user_takeover", tab.tabId);
 	}
 
@@ -418,7 +465,10 @@ export class PresenceController {
 		budget: HoldBudget,
 		lifting = false,
 	): Promise<void> {
-		const entry = this.entry(tab.tabId);
+		const entry = this.ensure(tab);
+		// The tab closed while this command was on its way here: there is no
+		// person to wait for. The command fails on the missing tab by itself.
+		if (!entry) return;
 		let showed = false;
 		try {
 			const heldMs = await this.options.arbiter.untilQuiet(
@@ -468,12 +518,15 @@ export class PresenceController {
 		params: Record<string, unknown>,
 	): boolean {
 		if (!agentDrivable(tab) || this.takenOver(tab)) return false;
-		const entry = this.entry(tab.tabId);
+		const entry = this.ensure(tab);
+		if (!entry) return false;
 		const began = entry.model.begin(
 			method,
 			sanitizeIntent(params.intent),
 			params,
 			this.options.now(),
+			// Only a command that acts re-raises the node; see `raiseSeq`.
+			actuates(method, params),
 		);
 		if (!began) return false;
 		this.options.arbiter.commandStarted(tab.tabId);
@@ -488,7 +541,8 @@ export class PresenceController {
 			this.forget(tab.tabId);
 			return;
 		}
-		const entry = this.entry(tab.tabId);
+		const entry = this.entries.get(tab.tabId);
+		if (!entry) return;
 		this.options.arbiter.commandEnded(tab.tabId);
 		entry.model.end(this.options.now());
 		void this.push(tab);
@@ -503,7 +557,8 @@ export class PresenceController {
 	 * `MOVE_AWAIT_MAX_MS`, and a person taking over ends it at once.
 	 */
 	async moveTo(tab: PresenceTab, point: PresencePoint): Promise<void> {
-		const entry = this.entry(tab.tabId);
+		const entry = this.entries.get(tab.tabId);
+		if (!entry) return;
 		const ms = entry.model.moveTo(point.x, point.y);
 		const rendering = this.options.rendering(tab);
 		void this.push(tab);
@@ -520,14 +575,14 @@ export class PresenceController {
 
 	/** The pointer is where the action happens: take the action's glyph. */
 	arrive(tab: PresenceTab): void {
-		this.entry(tab.tabId).model.arrive();
+		this.entries.get(tab.tabId)?.model.arrive();
 		void this.push(tab);
 	}
 
 	/** One click is about to be dispatched. Not awaited: the ring starts with
 	 * the dispatch and never delays it. */
 	burst(tab: PresenceTab): void {
-		this.entry(tab.tabId).model.burst();
+		this.entries.get(tab.tabId)?.model.burst();
 		void this.push(tab);
 	}
 
@@ -538,22 +593,37 @@ export class PresenceController {
 	 * The hide is awaited — the page answers once it has painted — and undone in
 	 * `finally`. A recording does NOT go through here: showing the pointer is
 	 * what a recording of an agent's work is for.
+	 *
+	 * THE HIDE IS A LATCH, NOT A PUSH (agent review round 1, m4). `hides` counts
+	 * the captures in progress and every push reads it, so a push caused by
+	 * anything else while the capture runs (a hold starting, a Take over, a new
+	 * document re-installing the overlay) still says `hidden`. As one flag in
+	 * one push, any of those un-hid the pointer in the middle of the shot.
+	 * Counted rather than boolean so two overlapping captures cannot have the
+	 * first one's `finally` un-hide the second's.
 	 */
 	async withHidden<T>(tab: PresenceTab, fn: () => Promise<T>): Promise<T> {
 		const entry = this.entries.get(tab.tabId);
 		if (!entry) return fn();
-		if (!this.options.rendering(tab)) {
-			// Unwatched: there should be nothing to hide. If a stale overlay is
-			// still in the page, this push removes it before the capture.
-			if (entry.wasRendering) await this.push(tab);
-			return fn();
-		}
-		if (!entry.model.snapshot().active) return fn();
-		await this.push(tab, { hidden: true, jump: true });
+		entry.hides += 1;
 		try {
+			// Nothing on the page and nobody rendering it: no push, so a capture
+			// of a tab with no pointer costs exactly what it always did. (An
+			// unwatched tab that still carries a stale overlay does get the push
+			// that removes it.) The latch above is set either way, for whatever
+			// may start showing while `fn` runs.
+			if (
+				entry.model.snapshot().active ||
+				(!this.options.rendering(tab) && entry.wasRendering)
+			)
+				await this.push(tab, { jump: true });
 			return await fn();
 		} finally {
-			void this.push(tab, { jump: true });
+			entry.hides -= 1;
+			// Shown again only if a push actually hid it, and only by the last
+			// capture to finish.
+			if (entry.hides === 0 && entry.hiddenSent)
+				void this.push(tab, { jump: true });
 		}
 	}
 
@@ -593,6 +663,15 @@ export class PresenceController {
 	 * always sent. */
 	rendering(tab: PresenceTab): boolean {
 		return agentDrivable(tab) && this.options.rendering(tab);
+	}
+
+	/** Test seam: whether a tab has a record here, and its capture latch. Null
+	 * for a tab this controller holds nothing for. */
+	inspect(tabId: number): { hides: number; active: boolean } | null {
+		const entry = this.entries.get(tabId);
+		return entry
+			? { hides: entry.hides, active: entry.model.snapshot().active }
+			: null;
 	}
 
 	/** The tab is gone. */

@@ -72,6 +72,9 @@ before(async () => {
 			contents: [
 				'export { PRESENCE_PAGE_SOURCE } from "./src/main/browser/actions/page-programs.gen";',
 				'export { PRESENCE_PAGE_CONFIG } from "./src/main/browser/presence/page-config";',
+				'export { PresenceController } from "./src/main/browser/presence/controller";',
+				'export { HumanArbiter } from "./src/main/browser/presence/arbiter";',
+				'export { presenceTexts } from "./src/main/browser/presence/labels";',
 			].join("\n"),
 			resolveDir: repoRoot,
 			loader: "ts",
@@ -381,5 +384,74 @@ test(
 	() => {
 		assert.ok(Math.abs(result.frame.centre[0] - result.frame.expected[0]) <= 2);
 		assert.ok(Math.abs(result.frame.centre[1] - result.frame.expected[1]) <= 2);
+	},
+);
+
+test(
+	"the thinking dots and the keyboard keys are staggered, not pulsing in unison",
+	{ skip },
+	() => {
+		// Design review round 1, D1: the state rule's `animation` shorthand reset
+		// every per-dot delay to 0s, so the whole glyph sank to opacity 0.2
+		// together. These are the delays the browser COMPUTED, in class order.
+		const ms = (entries) =>
+			entries.map((entry) => Math.round(Number.parseFloat(entry.delay) * 1000));
+		assert.deepEqual(
+			result.stagger.dots.map((entry) => entry.target),
+			["f d d1", "f d d2", "f d d3", "f d d4"],
+		);
+		assert.deepEqual(ms(result.stagger.dots), [0, 350, 700, 1050]);
+		assert.ok(
+			result.stagger.dots.every((entry) => entry.name === "lop-dot"),
+			"measured while the loop is running",
+		);
+		// Keys light one at a time in the order k1,k6,k3,k5,k8,k2,k7,k4.
+		const order = [1, 6, 3, 5, 8, 2, 7, 4];
+		const expected = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => order.indexOf(k) * 90);
+		assert.deepEqual(expected, [0, 450, 180, 630, 270, 90, 540, 360]);
+		assert.deepEqual(
+			result.stagger.keys.map((entry) => entry.target),
+			[1, 2, 3, 4, 5, 6, 7, 8].map((k) => `s k k${k}`),
+		);
+		assert.deepEqual(ms(result.stagger.keys), expected);
+		assert.ok(result.stagger.keys.every((entry) => entry.name === "lop-key"));
+	},
+);
+
+test(
+	"the arrow is opaque within the shortest glide, and the dots leave on the tool glyphs' out time",
+	{ skip },
+	() => {
+		// Design review round 1, D6: 224 ms in and 455 ms out left the arrow at
+		// opacity .54 on arrival with the dots still showing under the burst.
+		assert.equal(result.glyphFade.arrowIn.split(",")[0].trim(), "0.12s");
+		assert.equal(result.glyphFade.dotsOut.split(",")[0].trim(), "0.192s");
+		assert.equal(result.glyphFade.dotsIn.split(",")[0].trim(), "0.455s");
+		assert.equal(result.glyphFade.arrowOut.split(",")[0].trim(), "0.192s");
+	},
+);
+
+test(
+	"an agent's reads fire no event a page can observe; only a command that acts re-raises the node",
+	{ skip },
+	() => {
+		// Agent review round 1, m2: every command re-raised the top-layer node,
+		// so a capturing `toggle` listener counted 9 events across 3 snapshots.
+		assert.equal(result.toggles.topLayer, true, "the node is in the top layer");
+		assert.ok(
+			result.toggles.install.length > 0,
+			"the listener sees the install (so a zero below means something)",
+		);
+		assert.deepEqual(result.toggles.threeSnapshots, []);
+		assert.deepEqual(result.toggles.otherReads, []);
+		assert.equal(
+			result.toggles.shownDuringReads,
+			"1",
+			"and the reads were being shown the whole time",
+		);
+		assert.ok(
+			result.toggles.threeClicks.length >= 3,
+			`three clicks re-raise three times: ${result.toggles.threeClicks.length} events`,
+		);
 	},
 );

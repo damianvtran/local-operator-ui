@@ -51,7 +51,7 @@ import {
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
 import { createActionPresence } from "./presence/action-presence";
-import { type ArbiterClock, HumanArbiter } from "./presence/arbiter";
+import { type ArbiterClock, HumanArbiter, actuates } from "./presence/arbiter";
 import { PresenceController } from "./presence/controller";
 import { presenceTexts } from "./presence/labels";
 import { PRESENCE_PAGE_CONFIG } from "./presence/page-config";
@@ -254,7 +254,6 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 	"press",
 ]);
 
-/** The methods that address one tab and therefore take that tab's command lane. */
 /**
  * The methods whose results the session appends the host's cooperation notes to
  * (`human_activity`, `control`): the verbs that answer about ONE tab's page.
@@ -288,6 +287,7 @@ const RECORDING_BOUNDARY: ReadonlySet<string> = new Set([
 	"record_stop",
 ]);
 
+/** The methods that address one tab and therefore take that tab's command lane. */
 const TAB_SCOPED: ReadonlySet<string> = new Set([
 	"goto",
 	"read",
@@ -825,19 +825,71 @@ export class BrowserHost implements BrowserActionContext {
 			// Only for the session that drives this tab: any other caller is on its
 			// way to an ownership refusal and must get THAT answer, not be held (or
 			// told whether a person is at the keyboard) first.
-			if (
-				this.registry.mayDrive(
-					record,
-					sessionIdOf(requesterOf(params, requestId)),
-				)
-			)
-				await this.presenceController.admit(record, method, params);
+			const driving = this.drives(record, params, requestId);
+			if (driving) await this.presenceController.admit(record, method, params);
 			const result = await this.registry.lane(record.tabId, run);
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
-			return this.withCooperationNotes(record, method, result);
+			return this.withCooperationNotes(record, method, result, driving);
 		}
-		return run();
+		// `open` IS NOT TAB-SCOPED (it usually creates the tab it answers about,
+		// and it does not take a lane), BUT WITH A HANDLE AND A URL IT NAVIGATES
+		// AN EXISTING TAB exactly as `goto` does - and that is what a session
+		// sends for the model's `open <url>` whenever it already holds a tab. So
+		// that one shape goes through the same gate: held while a person is
+		// mid-gesture, refused under Take over (agent review round 1, B1; before
+		// this it navigated a page the person had claimed). A handle that does
+		// not resolve is left to `open` itself, which refuses it after the
+		// ownership check as it always has. The lane is deliberately still not
+		// taken: that is `open`'s existing contract and not this gate's to
+		// change.
+		const opened = this.existingTabOf(method, params);
+		if (!opened || !this.drives(opened, params, requestId)) return run();
+		await this.presenceController.admit(opened, method, params);
+		const result = await run();
+		// A url-less `open` under Take over is a read and succeeds; like every
+		// read it says who has control, so the session learns the tab is paused
+		// from the resume itself instead of from its first refused action. The
+		// activity counters are NOT drained here (`NOTED_METHODS`).
+		return this.registry.get(opened.tabId) &&
+			this.presenceController.takenOver(opened)
+			? { ...result, control: "user" }
+			: result;
+	}
+
+	/** Whether this request comes from the session that drives the tab - the
+	 * only caller the cooperation gate holds, the only one whose `turn` can end
+	 * a person's pause, and the only one told what the person did. */
+	private drives(
+		record: TabRecord,
+		params: Record<string, unknown>,
+		requestId: string,
+	): boolean {
+		return this.registry.mayDrive(
+			record,
+			sessionIdOf(requesterOf(params, requestId)),
+		);
+	}
+
+	/**
+	 * The EXISTING tab a command is about, for the presence overlay and the
+	 * cooperation gate: every tab-scoped method's `tab`, and `open`'s when it
+	 * names one that resolves. Null for everything else, including an `open`
+	 * that is creating its tab and one whose handle is refused (the action
+	 * reports that itself).
+	 */
+	private existingTabOf(
+		method: string,
+		params: Record<string, unknown>,
+	): TabRecord | null {
+		if (typeof params.tab !== "string" || !params.tab) return null;
+		if (TAB_SCOPED.has(method)) return this.registry.requireSurface(params.tab);
+		if (method !== "open") return null;
+		try {
+			return this.registry.requireSurface(params.tab);
+		} catch {
+			return null;
+		}
 	}
 
 	/**
@@ -849,15 +901,21 @@ export class BrowserHost implements BrowserActionContext {
 	 * which keys or where - and it is drained by being reported, so the counters
 	 * of a result that cannot carry it (an `open`, a download, a recording) wait
 	 * for the next one that can.
+	 *
+	 * `driving`: the counters go ONLY to the session that drives the tab.
+	 * Because reporting drains them, any other caller reading them would take
+	 * them from the session they are for. Who has control is not drained by
+	 * being said, so every caller that got a result is told that.
 	 */
 	private withCooperationNotes(
 		record: TabRecord,
 		method: string,
 		result: Record<string, unknown>,
+		driving: boolean,
 	): Record<string, unknown> {
 		if (!NOTED_METHODS.has(method) || !this.registry.get(record.tabId))
 			return result;
-		const activity = this.presenceController.drain(record);
+		const activity = driving ? this.presenceController.drain(record) : null;
 		const userControl = this.presenceController.takenOver(record);
 		if (!activity && !userControl) return result;
 		return {
@@ -900,16 +958,26 @@ export class BrowserHost implements BrowserActionContext {
 		params: Record<string, unknown>,
 		requestId: string,
 	): Promise<Record<string, unknown>> {
-		const tab =
-			typeof params.tab === "string" && TAB_SCOPED.has(method)
-				? this.registry.requireSurface(params.tab)
-				: null;
-		// Ownership is proven by here (`withOwnership` wraps this call), so this
-		// is where the command's `turn` may be recorded and may end a takeover.
-		if (tab) this.presenceController.authorized(tab, method, params);
-		const presented = tab
-			? this.presenceController.begin(tab, method, params)
-			: false;
+		const tab = this.existingTabOf(method, params);
+		// The ownership gate has run by here (`withOwnership` wraps this call),
+		// so this is where the command's `turn` may be recorded and may end a
+		// takeover - for the tab's DRIVING SESSION only. The gate proves less
+		// than that for a caller with no owner proof, which passes it on the
+		// handle alone; `authorized` treats every other caller as carrying no
+		// turn, and refuses its acting commands under a takeover all the same.
+		if (tab)
+			this.presenceController.authorized(
+				tab,
+				method,
+				params,
+				this.drives(tab, params, requestId),
+			);
+		// A url-less `open` resumes a tab where it stands: nothing happens on the
+		// page, so there is nothing to present.
+		const presented =
+			tab && (method !== "open" || actuates(method, params))
+				? this.presenceController.begin(tab, method, params)
+				: false;
 		try {
 			return await this.performAuthorized(method, params, requestId);
 		} finally {

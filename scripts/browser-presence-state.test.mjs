@@ -144,6 +144,52 @@ test("the model's intent is flattened, stripped of control and bidi characters, 
 	assert.ok(long.endsWith("\u2026"));
 });
 
+test("the intent also loses the Arabic letter mark and every zero-width character", () => {
+	// Agent review round 1, nit: U+061C reorders like the marks already
+	// stripped, and U+200B-200D / U+2060 pad a sentence invisibly.
+	assert.equal(
+		sanitizeIntent("Open\u061cthe\u061c billing page"),
+		"Open the billing page",
+		"a bidi mark becomes a space, like the others",
+	);
+	const zeroWidth = ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"];
+	for (const char of zeroWidth) {
+		const name = `U+${char.codePointAt(0).toString(16)}`;
+		const out = sanitizeIntent(`Open the bil${char}ling${char} page`);
+		assert.equal(out.includes(char), false, name);
+		// Deleted, not spaced: it had no width, so the word is whole again.
+		assert.equal(out, "Open the billing page", name);
+	}
+	assert.equal(
+		sanitizeIntent(`\u061c${zeroWidth.join("")}`),
+		"",
+		"nothing but those is nothing",
+	);
+	// What must survive: ordinary text in other scripts.
+	assert.equal(
+		sanitizeIntent("Ouvrir la page \u00e9t\u00e9"),
+		"Ouvrir la page \u00e9t\u00e9",
+	);
+	assert.equal(
+		sanitizeIntent("\u6253\u5f00\u8d26\u5355"),
+		"\u6253\u5f00\u8d26\u5355",
+	);
+});
+
+test("only a command that acts moves raiseSeq; a read begins without it", () => {
+	// Agent review round 1, m2: the page re-raises its top-layer node when
+	// raiseSeq moves, and a page can observe that. A read must not cause it.
+	const presence = new TabPresence(0);
+	const start = presence.snapshot().raiseSeq;
+	assert.equal(presence.begin("snapshot", "", {}, 10), true);
+	presence.end(20);
+	assert.equal(presence.begin("read", "", {}, 30, false), true);
+	presence.end(40);
+	assert.equal(presence.snapshot().raiseSeq, start);
+	assert.equal(presence.begin("click", "", {}, 50, true), true);
+	assert.equal(presence.snapshot().raiseSeq, start + 1);
+});
+
 test("a pointed action appears as dots, travels as the arrow, then wears its own glyph", () => {
 	const presence = begun("type", {}, "Fill in the email");
 	let s = presence.snapshot();

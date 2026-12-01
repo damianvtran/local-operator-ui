@@ -45,15 +45,27 @@ export function presenceStatusKey(
 /**
  * How much of the control fits at a row width (DESIGN-RULINGS 5.4).
  *
- * 300 is the width at which Approvals already folds into the page menu. 720 and
- * 420 were the ruling's estimates from string lengths; re-measure against the
- * longest locale before moving them, and never so that the address field ends up
- * narrower than it is today at the same width.
+ * THE ADDRESS FIELD COMES FIRST: the thresholds are set so the field keeps at
+ * least 320 px whenever the status words show and at least 160 px whenever the
+ * labelled button shows, in the LONGEST shipped locale. Measured in the built
+ * app (design review round 1, D3): the row's fixed chrome is 212 px, the whole
+ * control is 331.3 px in English and up to 396.6 px (ru), and the labelled
+ * button alone is 118.3 px in English and up to 170.8 px (vi). So
+ *
+ *   full   >= 932  (932 - 212 - 396.6 = 323 px of field in ru)
+ *   button >= 544  (544 - 212 - 170.8 = 161 px of field in vi)
+ *
+ * The first values, 720 and 420, were estimates from string lengths and
+ * starved the field: at a 720 px row it had 176.7 px where one pixel narrower
+ * it had 388.7, and at 420 it had 89.7 px, less than at 300. A new locale or a
+ * longer string means re-measuring, not trusting these.
+ *
+ * 300 is the width at which Approvals already folds into the page menu.
  */
 export type PresenceFold = "full" | "button" | "icon" | "menu";
 
-export const PRESENCE_FOLD_FULL_PX = 720;
-export const PRESENCE_FOLD_BUTTON_PX = 420;
+export const PRESENCE_FOLD_FULL_PX = 932;
+export const PRESENCE_FOLD_BUTTON_PX = 544;
 export const PRESENCE_FOLD_ICON_PX = 300;
 
 export function presenceFold(rowWidth: number): PresenceFold {

@@ -22,9 +22,9 @@
 	"ui.browser.presence.bar.agent_waiting": "ایجنٹ آپ کے فارغ ہونے کا انتظار کر رہا ہے",
 	"ui.browser.presence.bar.agent_idle": "ایجنٹ یہ ٹیب استعمال کر سکتا ہے",
 	"ui.browser.presence.bar.take_over": "کنٹرول سنبھالیں",
-	"ui.browser.presence.bar.take_over_hint": "اس ٹیب پر ایجنٹ کو روک دیتا ہے۔ وہ صفحہ اب بھی پڑھ سکتا ہے۔ جب آپ اسے دوبارہ چلائیں یا وہ نیا کام شروع کرے تو وہ پھر سے عمل کرتا ہے۔",
+	"ui.browser.presence.bar.take_over_hint": "اس ٹیب پر ایجنٹ کو روک دیتا ہے۔ وہ صفحہ اب بھی پڑھ سکتا ہے۔ جب آپ اسے بحال کریں یا اسے نیا پیغام بھیجیں تو وہ پھر سے عمل کرتا ہے۔",
 	"ui.browser.presence.bar.you_have_control": "کنٹرول آپ کے پاس ہے",
-	"ui.browser.presence.bar.resume_agent": "ایجنٹ دوبارہ چلائیں",
+	"ui.browser.presence.bar.resume_agent": "ایجنٹ بحال کریں",
 	"ui.browser.presence.bar.resume_hint": "ایجنٹ کو اس ٹیب پر دوبارہ عمل کرنے دیں",
 	"ui.browser.presence.bar.group_label": "اس ٹیب پر ایجنٹ کی سرگرمی"
 }

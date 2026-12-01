@@ -54,9 +54,49 @@ export const TAKEOVER_REFUSED_METHODS: ReadonlySet<string> = new Set([
 	"close",
 ]);
 
+function named(value: unknown): boolean {
+	return typeof value === "string" && value.trim() !== "";
+}
+
+/**
+ * Whether this command ACTS on an existing tab's page.
+ *
+ * `open` IS TWO VERBS UNDER ONE NAME, which is why this takes the params and
+ * the two sets above are not consulted directly. With a `tab` AND a `url` it
+ * navigates that tab exactly as `goto` does - and it is what a session sends
+ * for the model's `open <url>` whenever it already holds a tab - so it is held
+ * and refused like `goto`. With a `tab` and no `url` it resumes the tab where
+ * it stands (how a hand-over is taken): nothing on the page changes, so it is
+ * a read. With no `tab` it creates a new tab and there is no person's page to
+ * protect.
+ */
+export function actuates(
+	method: string,
+	params: Record<string, unknown>,
+): boolean {
+	if (method === "open") return named(params.tab) && named(params.url);
+	return ACTUATING_METHODS.has(method);
+}
+
+/** Whether a takeover refuses this command: what `actuates`, and `close`. */
+export function refusedUnderTakeover(
+	method: string,
+	params: Record<string, unknown>,
+): boolean {
+	return method === "close" || actuates(method, params);
+}
+
+/**
+ * A mouse event that reached a tab's page, reduced to what the arbiter may
+ * keep. `primaryDown`/`primaryUp` are the LEFT button's edges; `move` is any
+ * other pointer event (a move, another button's edge), which carries only
+ * whether the left button is still held.
+ */
 export type HumanMouseEvent =
-	| "mouseDown"
-	| "mouseUp"
+	| "primaryDown"
+	| "primaryUp"
+	| "otherDown"
+	| "move"
 	| "mouseLeave"
 	| "mouseWheel";
 
@@ -109,9 +149,10 @@ interface TabState {
 	inFlight: number;
 	/** The last `params.turn` an agent command on this tab carried. */
 	lastTurn: string | null;
-	/** Set while a person has taken over. `turn` is the run that was current
-	 * when they did (null = none seen yet). */
-	takeover: { turn: string | null } | null;
+	/** Set while a person has taken over. `turn` is the last one the tab's
+	 * driving session had sent when they did (null = none seen yet); `at` is the
+	 * clock reading at the press, which `turn_started_at` is compared with. */
+	takeover: { turn: string | null; at: number } | null;
 	/** Wake every wait on this tab: something it depends on changed. */
 	waiters: Set<() => void>;
 }
@@ -120,6 +161,24 @@ function boundedTurn(turn: unknown): string | null {
 	if (typeof turn !== "string") return null;
 	const trimmed = turn.trim();
 	return trimmed && trimmed.length <= TURN_MAX_CHARS ? trimmed : null;
+}
+
+/** `params.turn_started_at` as the wire defines it: an integer count of unix
+ * milliseconds. Anything else (absent, a string, a fraction, NaN, an infinity,
+ * zero or below) is "no stamp", and no stamp never lifts a takeover. */
+function turnStamp(startedAt: unknown): number | null {
+	return typeof startedAt === "number" &&
+		Number.isSafeInteger(startedAt) &&
+		startedAt > 0
+		? startedAt
+		: null;
+}
+
+/** What one agent command says about the run it belongs to (`params.turn`,
+ * `params.turn_started_at`). Both are taken as given and validated here. */
+export interface TurnMark {
+	turn: unknown;
+	startedAt: unknown;
 }
 
 export class HumanArbiter {
@@ -159,20 +218,56 @@ export class HumanArbiter {
 	 * own CDP input is in flight (`CdpPool.isDispatchingInput`): Electron reports
 	 * those through the same event, DOM `isTrusted` cannot tell them apart, and
 	 * only main knows which is which.
+	 *
+	 * ONLY THE PRIMARY BUTTON HOLDS THE AGENT. A held left button is a gesture
+	 * in progress (a drag, a selection, a press not yet released). A right or
+	 * middle press is counted as a click and nothing more: its release is
+	 * routinely swallowed by the context menu it opens, and a hold that waited
+	 * for it would never end.
+	 *
+	 * AND A HELD BUTTON IS RE-READ FROM EVERY LATER EVENT THAT CAN SAY. The
+	 * release itself can be lost (a native drag takes it), so `primaryHeld` -
+	 * whether the event's own modifiers still report the left button down -
+	 * clears the hold on the first event that shows it up, and no timeout has
+	 * to guess how long a real drag may take. The caller passes `true` for an
+	 * event that carries no such information, which never clears anything.
+	 *
+	 * HOW FAR THAT REACHES TODAY (`input-feed.ts` has the measurements): on
+	 * Electron 45.1.0 only the wheel carries the button state; mouse moves do
+	 * not. So a lost release is cleared by the person's next scroll, their next
+	 * left click, the pointer leaving the page, the window losing focus or the
+	 * tab being switched away from - and NOT by merely moving the pointer.
+	 * Until one of those the agent's acting commands answer `human_active`.
 	 */
-	mouse(tabId: number, type: HumanMouseEvent, synthetic: boolean): void {
+	mouse(
+		tabId: number,
+		type: HumanMouseEvent,
+		synthetic: boolean,
+		primaryHeld = false,
+	): void {
 		if (synthetic) return;
+		if (type === "move" || type === "primaryUp" || type === "mouseLeave") {
+			// A release, a leave, or any other event that shows the button is up.
+			// Nothing a person DID is counted here, so it creates no state and
+			// wakes waits only when it changed something.
+			const held = this.tabs.get(tabId);
+			if (!held?.pointerDown) return;
+			if (type === "move" && primaryHeld) return;
+			held.pointerDown = false;
+			if (held.inFlight > 0) held.during = true;
+			this.wake(held);
+			return;
+		}
 		const state = this.tab(tabId);
-		if (type === "mouseDown") {
+		if (type === "primaryDown") {
 			state.pointerDown = true;
 			state.clicks += 1;
-		} else if (type === "mouseUp" || type === "mouseLeave") {
-			if (!state.pointerDown) return;
-			state.pointerDown = false;
 		} else {
+			if (type === "otherDown") state.clicks += 1;
 			// The wheel is reported but never gates: it cannot redirect an action
 			// aimed at a node.
-			state.scrolled = true;
+			else state.scrolled = true;
+			if (!primaryHeld) state.pointerDown = false;
 		}
 		if (state.inFlight > 0) state.during = true;
 		this.wake(state);
@@ -357,25 +452,54 @@ export class HumanArbiter {
 	// ---- explicit takeover ---------------------------------------------------
 
 	/**
-	 * An agent command arrived carrying `turn` (absent from a harness that
-	 * predates it, and from frames that never carry one, such as `tabs` and
-	 * `close`). Returns whether the tab is under takeover AFTER accounting for it.
+	 * WHEN A TAKEOVER ENDS BY ITSELF. Three ways only: Resume, a change of the
+	 * tab's authority (both `resume` below), and this one - the person has
+	 * WRITTEN TO THE AGENT AGAIN after pressing Take over. The agent cannot end
+	 * the pause itself.
 	 *
-	 * `turn` is opaque here. The harness rotates it only when a PERSON-AUTHORED
-	 * message (a send, a steer, an answer) enters the run; wakes, peer messages
-	 * and continuations keep it. So a takeover ends by itself exactly when the
-	 * person has spoken to the agent again: the turn differs from the one
-	 * recorded when they took over.
+	 * What the wire carries (`docs/design/ui-browser-tab.md` 11.10 in the
+	 * harness repository): `turn`, an opaque token the session replaces only
+	 * when a PERSON-AUTHORED message (a send, a steer, an answer to an ask)
+	 * enters the conversation, and `turn_started_at`, the unix milliseconds at
+	 * which that message did. A command lifts the takeover only when ALL hold:
 	 *
-	 * AN ABSENT TURN IS NO INFORMATION, never a change. And when no turn had
-	 * been seen before the takeover, the first one to arrive is recorded rather
-	 * than treated as new - it may well be the turn that was already under way,
-	 * and ending a person's pause on a guess is the wrong direction to be wrong
-	 * in. A harness that sends no turn never ends a takeover this way; Resume
-	 * does.
+	 * - it comes from the tab's driving session (the host passes no mark at all
+	 *   for any other caller);
+	 * - its `turn` differs from the one recorded when Take over was pressed (or
+	 *   none had been recorded);
+	 * - its `turn_started_at` is a valid stamp STRICTLY LATER than the press.
+	 *
+	 * WHY THE STAMP, and why a changed `turn` alone is not enough: the host only
+	 * knows the last `turn` it happened to see. A person who sends a request and
+	 * then presses Take over before that run's first browser command (to sign
+	 * in first, say) is holding a pause that the run's first command would end,
+	 * because its turn is new to the host. The stamp says the message came
+	 * BEFORE the press, so the pause stands.
+	 *
+	 * EVERYTHING UNCERTAIN FAILS TOWARDS "STILL PAUSED": no turn, no stamp (a
+	 * harness older than the key, a restarted session, a run begun by a wake), a
+	 * malformed stamp, a stamp equal to the press (the same millisecond is not
+	 * "after"), a stamp from a clock stepped backwards. Resume always works.
+	 * Both processes read the same machine's wall clock (the wire is loopback),
+	 * so no skew allowance is made; `clock.now()` must therefore be wall time.
 	 */
+	private lifts(
+		takeover: { turn: string | null; at: number },
+		mark: TurnMark | null,
+	): boolean {
+		if (!mark) return false;
+		const seen = boundedTurn(mark.turn);
+		const stamp = turnStamp(mark.startedAt);
+		return (
+			seen !== null &&
+			stamp !== null &&
+			seen !== takeover.turn &&
+			stamp > takeover.at
+		);
+	}
+
 	/**
-	 * Whether a command carrying this turn WOULD end the takeover, without
+	 * Whether a command carrying this mark WOULD end the takeover, without
 	 * changing anything.
 	 *
 	 * The gate runs before the command's ownership is proven (it has to: it sits
@@ -384,29 +508,27 @@ export class HumanArbiter {
 	 * called once the caller is authorized. Otherwise any caller holding the
 	 * tab's handle could end a person's pause by naming a turn.
 	 */
-	turnEndsTakeover(tabId: number, turn: unknown): boolean {
+	turnEndsTakeover(tabId: number, mark: TurnMark | null): boolean {
 		const takeover = this.tabs.get(tabId)?.takeover;
-		const seen = boundedTurn(turn);
-		return (
-			takeover != null &&
-			seen !== null &&
-			takeover.turn !== null &&
-			takeover.turn !== seen
-		);
+		return takeover != null && this.lifts(takeover, mark);
 	}
 
-	/** Record an AUTHORIZED command's turn; returns whether the tab is (still)
-	 * under takeover. */
-	observeTurn(tabId: number, turn: unknown): boolean {
+	/**
+	 * Record an AUTHORIZED command's turn; returns whether the tab is (still)
+	 * under takeover. `mark` is null for a caller that is not the tab's driving
+	 * session: it is told the state and changes none of it.
+	 *
+	 * The turn recorded at the press is never rewritten while the pause lasts:
+	 * a steer keeps the session's token moving on its own schedule, and the
+	 * comparison is always with what was current WHEN THE PERSON PRESSED.
+	 */
+	observeTurn(tabId: number, mark: TurnMark | null): boolean {
 		const state = this.tab(tabId);
-		const seen = boundedTurn(turn);
-		if (seen !== null) {
-			if (state.takeover) {
-				if (state.takeover.turn === null) state.takeover.turn = seen;
-				else if (state.takeover.turn !== seen) state.takeover = null;
-			}
-			state.lastTurn = seen;
-		}
+		if (!mark) return state.takeover !== null;
+		if (state.takeover && this.lifts(state.takeover, mark))
+			state.takeover = null;
+		const seen = boundedTurn(mark.turn);
+		if (seen !== null) state.lastTurn = seen;
 		return state.takeover !== null;
 	}
 
@@ -418,7 +540,7 @@ export class HumanArbiter {
 	takeOver(tabId: number): void {
 		const state = this.tab(tabId);
 		if (state.takeover) return;
-		state.takeover = { turn: state.lastTurn };
+		state.takeover = { turn: state.lastTurn, at: this.clock.now() };
 		this.wake(state);
 	}
 
@@ -432,12 +554,22 @@ export class HumanArbiter {
 		return true;
 	}
 
-	/** The tab is gone. Pending waits are woken so they can end on their own
-	 * terms (the command they belong to fails on the missing tab). */
+	/**
+	 * The tab is gone. Pending waits END AT ONCE, as quiet: nobody is using a
+	 * tab that does not exist, so a wait that was holding for a button (which
+	 * will now never report its release) must not run out its budget and
+	 * answer `human_active` for it. The command it belongs to then fails on the
+	 * missing tab, which is the true answer.
+	 */
 	forget(tabId: number): void {
 		const state = this.tabs.get(tabId);
 		if (!state) return;
 		this.tabs.delete(tabId);
+		// The waits hold this object, not the map entry, so it is what they read
+		// when woken.
+		state.pointerDown = false;
+		state.lastKeyAt = Number.NEGATIVE_INFINITY;
+		state.takeover = null;
 		this.wake(state);
 	}
 

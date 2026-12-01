@@ -85,19 +85,38 @@ test("the control says who has the tab, and idle is a state worth saying", () =>
 			assert.ok(PRESENCE_STATUS_KEYS.includes(key(activity, control)));
 });
 
-test("the control folds at 720 / 420 / 300 px, and an unmeasured row is not folded", () => {
+test("the control folds at 932 / 544 / 300 px, and an unmeasured row is not folded", () => {
 	assert.deepEqual(
 		[PRESENCE_FOLD_FULL_PX, PRESENCE_FOLD_BUTTON_PX, PRESENCE_FOLD_ICON_PX],
-		[720, 420, 300],
+		[932, 544, 300],
 	);
 	assert.equal(presenceFold(0), "full", "not measured yet");
 	assert.equal(presenceFold(1200), "full");
-	assert.equal(presenceFold(720), "full");
-	assert.equal(presenceFold(719), "button");
-	assert.equal(presenceFold(420), "button");
-	assert.equal(presenceFold(419), "icon");
+	assert.equal(presenceFold(1020), "full", "the default 1280 px window");
+	assert.equal(presenceFold(932), "full");
+	assert.equal(presenceFold(931), "button");
+	assert.equal(presenceFold(544), "button");
+	assert.equal(presenceFold(543), "icon");
 	assert.equal(presenceFold(300), "icon");
 	assert.equal(presenceFold(299), "menu");
+});
+
+test("the thresholds leave the address field its room in the longest shipped locale", () => {
+	// Design review round 1, D3, measured in the built app: 212 px of fixed
+	// chrome in the row; the whole control is at most 396.6 px (ru) and the
+	// labelled button at most 170.8 px (vi). The first thresholds (720 / 420)
+	// left the field 176.7 px and 89.7 px in ENGLISH.
+	const CHROME_PX = 212;
+	const FULL_CONTROL_MAX_PX = 396.6;
+	const BUTTON_MAX_PX = 170.8;
+	assert.ok(
+		PRESENCE_FOLD_FULL_PX - CHROME_PX - FULL_CONTROL_MAX_PX >= 320,
+		"320 px of address field whenever the status words show",
+	);
+	assert.ok(
+		PRESENCE_FOLD_BUTTON_PX - CHROME_PX - BUTTON_MAX_PX >= 160,
+		"160 px of address field whenever the labelled button shows",
+	);
 });
 
 test("every label the overlay can ask for exists in every shipped locale, placeholders intact", () => {

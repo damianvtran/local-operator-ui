@@ -100,7 +100,10 @@ export interface PresenceSnapshot {
 	executing: boolean;
 	/** When the current executing/not-executing stretch began (clock ms). */
 	since: number;
-	/** Incremented at each command start: the page re-raises its top-layer node. */
+	/** Incremented when a command that ACTS on the page starts: the page then
+	 * re-raises its top-layer node, so the pointer is above a dialog the page
+	 * opened since. Never for a read - re-raising is the one thing a page can
+	 * observe (`beforetoggle` / `toggle`), and a read must stay invisible. */
 	raiseSeq: number;
 }
 
@@ -112,11 +115,22 @@ export function moveDurationFor(distancePx: number): number {
 	);
 }
 
-// Control characters and the bidi overrides/isolates: a model's sentence is shown
-// verbatim, so the characters that could reorder or hide it are removed first.
+// A model's sentence is shown verbatim, so the characters that could reorder
+// it, hide part of it or pad it invisibly are removed first.
+//
+// Control characters and the bidi marks/overrides/isolates (U+061C, U+200E/F,
+// U+202A-E, U+2066-9) become a space: several of them stand where a separator
+// was meant (a newline, a tab).
 const UNSAFE_INTENT_CHARS =
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the purpose; they are what this strips from a model's intent.
-	/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+	/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// The zero-width characters (U+200B-D, U+2060, U+FEFF) are DELETED instead: they
+// have no width, so a space in their place would split the word they sit in.
+// Deleting the joiners costs some scripts a ligature and splits an emoji
+// sequence into its parts; that is a display nicety given up so that nothing
+// invisible rides in the pill.
+// biome-ignore lint/suspicious/noMisleadingCharacterClass: these are matched one code point at a time on purpose; the class lists invisible characters, not a grapheme.
+const ZERO_WIDTH_INTENT_CHARS = /[\u200b-\u200d\u2060\ufeff]/g;
 const WHITESPACE_RUN = /\s+/g;
 
 /**
@@ -130,6 +144,7 @@ const WHITESPACE_RUN = /\s+/g;
 export function sanitizeIntent(raw: unknown): string {
 	if (typeof raw !== "string") return "";
 	const flat = raw
+		.replace(ZERO_WIDTH_INTENT_CHARS, "")
 		.replace(UNSAFE_INTENT_CHARS, " ")
 		.replace(WHITESPACE_RUN, " ")
 		.trim();
@@ -364,6 +379,9 @@ export class TabPresence {
 		intent: string,
 		params: Record<string, unknown>,
 		now: number,
+		// Whether this command acts on the page (`actuates`): only those re-raise
+		// the node. See `raiseSeq`.
+		raise = false,
 	): boolean {
 		const presentation = presentationFor(method, params);
 		if (!presentation || this.frozen) return false;
@@ -391,7 +409,7 @@ export class TabPresence {
 					: this.state.scrollDirection,
 			executing: true,
 			since: now,
-			raiseSeq: this.state.raiseSeq + 1,
+			raiseSeq: this.state.raiseSeq + (raise ? 1 : 0),
 		};
 		return true;
 	}

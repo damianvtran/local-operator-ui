@@ -140,6 +140,7 @@ import {
 	linkLoadLeftNoPage,
 	routePopup,
 } from "./popups";
+import { feedInputEvent, feedMouseEvent } from "./presence/input-feed";
 import {
 	BROWSER_PARTITION,
 	type ClearWhat,
@@ -2743,25 +2744,21 @@ async function initializeBrowserHost(
 				host.presenceController.documentChanged(tabId),
 			);
 			contents.on("before-mouse-event", (_event, mouse) => {
-				// THE HUMAN/AGENT ARBITER'S FEED, and it is first so the wheel is seen
-				// (the return below drops everything but the two button edges). A
-				// person's press, release, leave and wheel on this page are recorded
-				// as booleans and counts - never coordinates - so an agent command
-				// arriving mid-gesture waits for them instead of acting under their
-				// hand. The host's own CDP input reaches this same event, so it is
-				// fenced the way the engagement gesture below is.
-				if (
-					mouse.type === "mouseDown" ||
-					mouse.type === "mouseUp" ||
-					mouse.type === "mouseLeave" ||
-					mouse.type === "mouseWheel"
-				) {
-					host.presenceController.arbiter.mouse(
-						tabId,
-						mouse.type,
-						cdp.isDispatchingInput(contents.id),
-					);
-				}
+				// THE HUMAN/AGENT ARBITER'S FEED FOR THE BUTTONS, and it is first
+				// because the return below drops everything but the two button
+				// edges. A person's press, release, move and leave on this page are
+				// recorded as booleans and counts - never coordinates - so an agent
+				// command arriving mid-gesture waits for them instead of acting
+				// under their hand. The host's own CDP input reaches this same
+				// event, so it is fenced the way the engagement gesture below is.
+				// THE WHEEL IS NOT SEEN HERE: this event never fires for it; see
+				// the `input-event` listener below.
+				feedMouseEvent(
+					host.presenceController.arbiter,
+					tabId,
+					mouse,
+					cdp.isDispatchingInput(contents.id),
+				);
 				if (mouse.type === "mouseLeave") {
 					engagement.pagePointerLeft(tabId);
 					return;
@@ -2782,6 +2779,21 @@ async function initializeBrowserHost(
 				};
 				if (mouse.type === "mouseDown") engagement.pagePressed(tabId, gesture);
 				else engagement.pageReleased(tabId, gesture);
+			});
+			// THE ARBITER'S FEED FOR SCROLLING. `before-mouse-event` reports button
+			// edges and moves but not the wheel (measured on Electron 45.1.0: a
+			// wheel that scrolled the page by 120 px raised nothing there), so a
+			// person's scrolling is read from the event that does carry it. Only
+			// THAT it happened is kept, and the host's own CDP input is fenced
+			// out; the agent's `scroll` verb is a page expression, not input, and
+			// never arrives here at all.
+			contents.on("input-event", (_event, input) => {
+				feedInputEvent(
+					host.presenceController.arbiter,
+					tabId,
+					input,
+					cdp.isDispatchingInput(contents.id),
+				);
 			});
 			// The user's own navigation starts here; a page/agent-initiated one shares
 			// the event, which is why the design scopes "navigating dismisses" to the
