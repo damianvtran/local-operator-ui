@@ -150,6 +150,19 @@ export const BrowserPresenceControl: FC<BrowserPresenceControlProps> = ({
 				<Tooltip
 					side="top"
 					align="end"
+					/* ROOM FOR THREE LINES, IN EVERY LOCALE. `side="top"` only holds
+					   while the hint FITS above the row: there are 75.2 px up there,
+					   three lines are 60.2 px tall and four are 77.6 px, and a hint
+					   that does not fit is flipped below the row by the tooltip's
+					   collision handling - back under the page. At the shared 256 px
+					   cap (`max-w-64`) the Take over hint was four lines in es, fr
+					   and vi and six in ru (design review round 2, D2). The invariant
+					   is HEIGHT, not width: any cap from 416 to 560 px keeps all
+					   eight locales at three lines or fewer (ru needs 416), and
+					   28rem (448 px) sits inside that window. The `100vw` arm keeps
+					   the panel inside a window narrower than the cap. A longer hint
+					   string means re-measuring, not widening by eye. */
+					className="max-w-[min(28rem,calc(100vw-1rem))]"
 					content={t(
 						userControl
 							? "ui.browser.presence.bar.resume_hint"
