@@ -449,6 +449,8 @@ type TranscriptPayloadRecord =
 			ts: number;
 			toolCallId: string;
 			toolName: string;
+			/** Local queue id, null for a known non-request, absent for legacy results without a verdict. */
+			queuedAskId?: string | null;
 			/** The model's own `i` narration, when it wrote one. */
 			intent: string | null;
 			args: Record<string, unknown> | null;
@@ -817,6 +819,8 @@ type TranscriptPayloadRecord =
 			id: string;
 			ts: number;
 			askId: string;
+			/** Core's original request call id, not the call that answered it. */
+			toolCallId?: string;
 			/** `answered` | `late` | `declined` | `dismissed`. Read as a string, for the usual skew reason. */
 			status: string;
 			/**
@@ -2710,6 +2714,39 @@ const PEER_MESSAGE_CUSTOM_TYPE = "peer_message";
  */
 const ASK_RESPONSE_CUSTOM_TYPE = "ask_response";
 const ASK_TIMEOUT_CUSTOM_TYPE = "ask_timeout";
+
+// The ingest paths share the queue's structured verdict. Only an unclassified
+// legacy result can later borrow an explicit receipt call ID as proof. A relay
+// or another structured outcome must never be mistaken for such a result.
+function queuedAskIdentity(
+	toolName: unknown,
+	details: unknown,
+	previous: TranscriptRecord | undefined,
+) {
+	if (toolName !== "ask") return;
+	const fields =
+		details && typeof details === "object"
+			? (details as Record<string, unknown>)
+			: {};
+	if (
+		fields.status === "queued" &&
+		!fields.relay &&
+		typeof fields.ask_id === "string" &&
+		fields.ask_id
+	)
+		return { queuedAskId: fields.ask_id };
+	if (
+		"status" in fields ||
+		"ask_id" in fields ||
+		"answers" in fields ||
+		"relay" in fields
+	)
+		return { queuedAskId: null };
+	// A history read may lack the live verdict. Absence is not a newer
+	// verdict, but any explicit incoming classification (including null) wins.
+	if (previous?.kind === "tool" && previous.queuedAskId !== undefined)
+		return { queuedAskId: previous.queuedAskId };
+}
 /**
  * The core's neutral closure copy (v2, 2026-09-29). A `closed` completion is a
  * disposal that caught a run which spent no provider round-trip: a receipt,
@@ -3876,6 +3913,9 @@ function durableRecord(
 				id: entry.id,
 				ts,
 				askId: String(details.ask_id ?? ""),
+				...(typeof details.tool_call_id === "string" && details.tool_call_id
+					? { toolCallId: details.tool_call_id }
+					: {}),
 				status: String(details.status ?? "answered"),
 				/*
 				 * THE DISMISSAL'S ATTRIBUTION (harness PR #2833). Passed through as the
@@ -4154,6 +4194,7 @@ function durableRecord(
 			ts,
 			toolCallId,
 			toolName: String(payload.tool_name ?? ""),
+			...queuedAskIdentity(payload.tool_name, details, previous),
 			intent: null,
 			args: null,
 			phase: "done",
@@ -7877,6 +7918,11 @@ export function applyEvent(
 					: claimsFailure);
 			return upsert(seeded, {
 				...base,
+				...queuedAskIdentity(
+					event.tool_name ?? base.toolName,
+					result.details,
+					current,
+				),
 				intent: resolvedIntent,
 				args,
 				phase: "done",

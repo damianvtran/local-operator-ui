@@ -731,6 +731,8 @@ export function partitionRun(
 	options: RowPredicates & {
 		from: number;
 		pinned: (record: TranscriptRecord) => boolean;
+		/** In-flow UI after these rows ends a disclosure, but does not pin its anchor. */
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		/**
 		 * How the transcript draws this run. Omitted (or `by-turn`) is the shipped
 		 * condensation; `by-response` adds every settled text-bearing row to the
@@ -820,8 +822,12 @@ export function partitionRun(
 		if (visible.has(i)) {
 			if (open !== null) segments.push({ from: open, to: i - 1 });
 			open = null;
-		} else if (open === null) {
-			open = i;
+		} else {
+			open ??= i;
+			if (options.inlineBoundaryAfter?.has(records[i].id)) {
+				segments.push({ from: open, to: i });
+				open = null;
+			}
 		}
 	}
 	if (open !== null) segments.push({ from: open, to: records.length - 1 });
