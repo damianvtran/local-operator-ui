@@ -413,28 +413,37 @@ test("Tab out of the field leaves the list in the DOM until focus has landed (de
 	assert.ok(panel(container), "the list is open while the field is focused");
 	const next = document.createElement("button");
 	document.body.append(next);
-	let removedDuringFocusMove = false;
-	const observer = new bootstrapDOM.window.MutationObserver((mutations) => {
-		if (mutations.some((m) => m.removedNodes.length > 0))
-			removedDuringFocusMove = true;
-	});
+	/*
+	 * The observer is read SYNCHRONOUSLY, right after `focus()` returns, via
+	 * `takeRecords()`. The first version waited for the observer's callback and
+	 * read a flag after `act` resolved - but async `act` drains its queue on
+	 * `setImmediate` ticks, and the widget's own close is a `setTimeout(0)`.
+	 * On a slow runner the timer fired first, the close landed inside act's
+	 * flush, and the legitimate one-task-later removal was counted as a
+	 * removal "during the focus move" (merge gate run 46569619515, shard 5:
+	 * 3586 pass, this one fail). The focus move is synchronous, so the only
+	 * honest window to inspect is the synchronous one.
+	 */
+	const observer = new bootstrapDOM.window.MutationObserver(() => {});
 	observer.observe(container, { childList: true, subtree: true });
 	await act(async () => {
 		next.focus();
+		const removedDuringFocusMove = observer
+			.takeRecords()
+			.some((m) => m.removedNodes.length > 0);
+		observer.disconnect();
 		// Synchronously after the focus move: the listbox has not been removed.
 		assert.ok(
 			panel(container),
 			"the blur handler itself removes nothing from the DOM",
 		);
 		assert.equal(document.activeElement, next, "focus landed on the target");
+		assert.equal(
+			removedDuringFocusMove,
+			false,
+			"no node left the widget before the focus move completed",
+		);
 	});
-	// The observer's own microtask runs inside act's flush.
-	assert.equal(
-		removedDuringFocusMove,
-		false,
-		"no node left the widget before the focus move completed",
-	);
-	observer.disconnect();
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 0));
 	});
