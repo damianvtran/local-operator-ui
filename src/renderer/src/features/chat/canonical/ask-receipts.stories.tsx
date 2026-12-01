@@ -17,8 +17,8 @@
  * - **The late pair reads as a pair.** `ask_timeout` then `ask_response`, same
  *   `ask_id`, one above the other — the durable record of "the agent moved on,
  *   and here is what I said anyway".
- * - The questions and answers stay paired once the live queue hands off to the
- *   durable receipt, even if both feeds carry the decision in the same frame.
+ * - In PendingToDurable, the two asks stay beside their original calls, either
+ *   side of intervening prose, through ACK, publication, and a history reload.
  * - **A secret answer shows the KEY, never a value.** The value only ever
  *   existed in the session's memory store.
  */
@@ -171,6 +171,49 @@ export const Declined: Story = { render: frame([asked, declinedResponse]) };
 export const SecretAnswer: Story = { render: frame([asked, secretResponse]) };
 
 const FIXTURE_SESSION = "ask-inline-fixture";
+const NOTE_ASK = "a-fixture-note";
+const CHECKS_ASK = "a-fixture-checks";
+const callId = (askId: string) => `call:${askId}`; // i18n: ignore synthetic call identity
+
+const prose = (id: string, ts: number, text: string): TranscriptRecord => ({
+	kind: "assistant",
+	id,
+	ts,
+	text,
+	complete: true,
+	streaming: false,
+	stopReason: "stop",
+	callsTools: false,
+	error: false,
+});
+
+const request = (ask: PendingAsk): TranscriptRecord => ({
+	kind: "tool",
+	id: `tool:${callId(ask.ask_id)}`,
+	toolCallId: callId(ask.ask_id),
+	toolName: "ask",
+	queuedAskId: ask.ask_id,
+	ts: ask.created_at ?? 0,
+	phase: "done",
+	intent: null,
+	args: { questions: ask.questions },
+	argumentBytes: 0,
+	notRunReason: null,
+	notRunKind: null,
+	neverSent: false,
+	output: null,
+	isError: false,
+	durationS: null,
+	startedAt: null,
+	endedAt: null,
+	images: [],
+	added: 0,
+	removed: 0,
+	diff: null,
+	diffTruncatedRows: 0,
+	diffFull: null,
+	stopped: false,
+});
 
 const PendingFlow = () => {
 	const pane = useRef<HTMLDivElement>(null);
@@ -178,8 +221,8 @@ const PendingFlow = () => {
 		const now = Date.now();
 		return [
 			{
-				ask_id: "a-fixture-note",
-				created_at: now,
+				ask_id: NOTE_ASK,
+				created_at: now - 3000,
 				expires_at: now + 300_000,
 				status: "open",
 				questions: [
@@ -191,7 +234,7 @@ const PendingFlow = () => {
 				],
 			},
 			{
-				ask_id: "a-fixture-checks",
+				ask_id: CHECKS_ASK,
 				created_at: now - 1000,
 				expires_at: now + 300_000,
 				status: "open",
@@ -227,7 +270,25 @@ const PendingFlow = () => {
 		asks_open: asks.filter((ask) => ask.status === "open").length,
 	};
 	const items = inlineAsks(FIXTURE_SESSION, askQueueView(frontend).rows);
-	const transcript = useMemo(() => transcriptWith([asked, ...saved]), [saved]);
+	const transcript = useMemo(() => {
+		const [note, checks] = asks;
+		return transcriptWith([
+			asked,
+			request(note),
+			prose(
+				"between-asks",
+				(note.created_at ?? 0) + 1000,
+				"I built the staging package while the notes decision was open.",
+			),
+			request(checks),
+			prose(
+				"after-asks",
+				(checks.created_at ?? 0) + 500,
+				"The package is ready. I can review the deployment checklist in the meantime.",
+			),
+			...saved,
+		]);
+	}, [asks, saved]);
 	return (
 		<div className="bg-canvas p-4">
 			<div className="flex h-[580px] min-w-0">
@@ -314,7 +375,15 @@ const PendingFlow = () => {
 						// Both feeds deliberately contain the answer during the handoff.
 						setSaved(
 							items.flatMap(({ receipt }) =>
-								receipt ? [{ ...receipt, id: `receipt:${receipt.askId}` }] : [],
+								receipt
+									? [
+											{
+												...receipt,
+												id: `receipt:${receipt.askId}`,
+												toolCallId: callId(receipt.askId),
+											},
+										]
+									: [],
 							),
 						);
 					}}

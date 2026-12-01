@@ -1,7 +1,8 @@
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { type AskQueueView, askPaintableAnswers } from "../ask-queue";
 import type { TranscriptRecord } from "./transcript-reducer";
-import { isFinalResponse } from "./turn-segments";
+import { paintsSomething } from "./transcript-rows";
+import { isFinalResponse, isQuietTurnCall } from "./turn-segments";
 
 export type InlineAskTarget = {
 	sessionId: string;
@@ -25,6 +26,8 @@ export type InlineAsk = {
 	target: InlineAskTarget;
 	questions: AskQuestions;
 	receipt?: Extract<TranscriptRecord, { kind: "ask_response" }>;
+	/** Relays point outside the session; their creation does not date the question. */
+	relay?: boolean;
 	/** Appended in the journal, not necessarily painted by Desktop yet. */
 	delivered?: boolean;
 };
@@ -45,6 +48,9 @@ export const matchesInlineAsk = (
 export const inlineAskKey = (target: InlineAskTarget): string =>
 	JSON.stringify([target.sessionId, target.askId, target.createdAt ?? null]);
 
+const inlineSlotKey = (target: InlineAskTarget): string =>
+	`inline-ask:${inlineAskKey(target)}`; // i18n: ignore internal transcript slot key
+
 export const inlineAsks = (
 	sessionId: string | null | undefined,
 	rows: AskQueueView["rows"],
@@ -58,12 +64,14 @@ export const inlineAsks = (
 			question,
 			secret,
 		}));
-		if (canAnswer) return [{ target, questions }];
+		const relay = Boolean(ask.relay);
+		if (canAnswer) return [{ target, questions, relay }];
 		if (status !== "answered" && status !== "late") return [];
 		return [
 			{
 				target,
 				questions,
+				relay,
 				delivered: ask.delivered === true,
 				receipt: {
 					kind: "ask_response",
@@ -86,51 +94,142 @@ type AskJournalRow = Extract<
 	{ kind: "ask_response" | "ask_timeout" }
 >;
 
-type TailCard = { target: InlineAskTarget; turn: string | null } & (
+type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
+type Position = { id: string; index: number };
+
+export type InlineAskCard = { key: string } & (
 	| { ask: InlineAsk }
-	| { record: Extract<AskJournalRow, { kind: "ask_response" }> }
+	| { record: AskResponse }
 );
 
-export type InlineAskTail = {
-	cards: readonly TailCard[];
-	/** Actual journal ids, not the queue identities used to keep cards mounted. */
-	journalIds: ReadonlySet<string>;
+type QueueCard = {
+	target: InlineAskTarget;
+	turn: string | null;
+	relay?: boolean;
+	recordId?: string;
 };
 
-const EMPTY_TAIL: InlineAskTail = { cards: [], journalIds: new Set() };
+export type InlineAskLayout = {
+	after: ReadonlyMap<string, readonly InlineAskCard[]>;
+	fallback: readonly InlineAskCard[];
+	queueCards: ReadonlyMap<string, QueueCard>;
+};
 
-/** Only a committed card in this view can lend its place to the journal. The
- * journal supplies the entire receipt, even after the queue lets go of it.
- * Later conversation (a user message or final answer, not activity) returns it
- * to history, not to a new position at the tail. */
-export function projectInlineAskTail(
+const EMPTY_LAYOUT: InlineAskLayout = {
+	after: new Map(),
+	fallback: [],
+	queueCards: new Map(),
+};
+
+/** The live queue can arrive before the Ask tool result. `created_at` can date a
+ * gap between loaded rows, but cannot identify a tool. Refuse ties, conflicting
+ * journal/time order or a cut through a server-condensed span. An unbracketed
+ * queue row has only the existing fallback; an answer time is never an anchor. */
+function creationPosition(
+	records: readonly TranscriptRecord[],
+	createdAt: number | undefined,
+): Position | undefined {
+	if (createdAt === undefined || !Number.isFinite(createdAt) || createdAt <= 0)
+		return;
+	let before: Position | undefined;
+	let bracketed = false;
+	for (const [index, row] of records.entries()) {
+		if (
+			row.kind === "ask_response" ||
+			row.kind === "ask_timeout" ||
+			isQuietTurnCall(row) ||
+			!paintsSomething(row) ||
+			!Number.isFinite(row.ts) ||
+			row.ts <= 0
+		)
+			continue;
+		if (row.ts === createdAt) return;
+		if (row.ts > createdAt) bracketed = true;
+		else {
+			if (bracketed) return;
+			before =
+				row.kind === "collapsed_segment" ? undefined : { id: row.id, index };
+		}
+	}
+	return bracketed ? before : undefined;
+}
+
+/** Paint beside the request without changing the canonical journal. The commit
+ * state is only for queue identity and legacy handoff: cold history can place a
+ * receipt from its own call id or the Ask tool's exact enqueue result. */
+export function projectInlineAsks(
 	items: readonly InlineAsk[],
 	records: readonly TranscriptRecord[],
-	previous: InlineAskTail = EMPTY_TAIL,
-): InlineAskTail {
-	if (!items.length && !previous.cards.length) return EMPTY_TAIL;
-	const prior = new Map(
-		previous.cards.map((card) => [inlineAskKey(card.target), card]),
-	);
-	const queue = new Map(items.map((ask) => [inlineAskKey(ask.target), ask]));
-	const queueIds = new Set(items.map(({ target }) => target.askId));
+	prior = EMPTY_LAYOUT.queueCards,
+): InlineAskLayout {
+	if (!items.length && !records.some((row) => row.kind === "ask_response"))
+		return EMPTY_LAYOUT;
 	let latestTurnIndex = -1;
 	const journal = new Map<string, { row: AskJournalRow; index: number }[]>();
+	type Request = Position & { askId?: string };
+	const calls = new Map<string, Request>();
+	const requests = new Map<string, Request | null>();
+	const responses: { row: AskResponse; index: number }[] = [];
 	for (const [index, row] of records.entries()) {
 		if (row.kind === "user" || isFinalResponse(row)) latestTurnIndex = index;
+		if (
+			row.kind === "tool" &&
+			row.toolName === "ask" &&
+			row.phase === "done" &&
+			!row.isError &&
+			!row.neverSent
+		) {
+			const request = { id: row.id, index, askId: row.queuedAskId };
+			calls.set(row.toolCallId, request);
+			if (row.queuedAskId)
+				requests.set(
+					row.queuedAskId,
+					requests.has(row.queuedAskId) ? null : request,
+				);
+		}
 		if (row.kind !== "ask_response" && row.kind !== "ask_timeout") continue;
+		if (row.kind === "ask_response") responses.push({ row, index });
 		const facts = journal.get(row.askId) ?? [];
 		facts.push({ row, index });
 		journal.set(row.askId, facts);
 	}
 	const turn = records[latestTurnIndex]?.id ?? null;
-	// Journal ids are per-session Ask ids, not queue incarnation keys. A fact
-	// that predates this creation cannot settle (or time out) its reused id.
+	const receiptPosition = (
+		row: AskResponse,
+		index: number,
+	): Position | undefined => {
+		// A late answer follows its timeout as an outcome, not a revived request.
+		if (row.status === "late" || !row.askId) return;
+		const request = row.toolCallId
+			? calls.get(row.toolCallId)
+			: requests.get(row.askId);
+		if (
+			request &&
+			request.index < index &&
+			(!request.askId || request.askId === row.askId)
+		)
+			return request;
+	};
+	// A fact that predates this creation cannot settle a reused queue identity.
 	const factsFor = (target: InlineAskTarget) =>
 		(journal.get(target.askId) ?? []).filter(
 			({ row }) => target.createdAt === undefined || row.ts >= target.createdAt,
 		);
-	const next = new Map<string, TailCard>();
+	const queue = new Map(items.map((ask) => [inlineSlotKey(ask.target), ask]));
+	const queueIds = new Set(items.map(({ target }) => target.askId));
+	const queueCards = new Map<string, QueueCard>();
+	const journalIds = new Set<string>();
+	const after = new Map<string, InlineAskCard[]>();
+	const fallback = new Map<string, InlineAskCard>();
+	const place = (card: InlineAskCard, position?: Position) => {
+		if (position === undefined) fallback.set(card.key, card);
+		else {
+			const cards = after.get(position.id) ?? [];
+			cards.push(card);
+			after.set(position.id, cards);
+		}
+		if ("record" in card) journalIds.add(card.record.id);
+	};
 	for (const [key, ask] of queue) {
 		const committed = prior.get(key);
 		if (ask.delivered && !committed) continue;
@@ -141,56 +240,72 @@ export function projectInlineAskTail(
 			facts.some(({ row }) => row.kind === "ask_timeout")
 		)
 			continue;
-		next.set(key, {
+		const { createdAt, askId } = ask.target;
+		let position: Position | undefined;
+		if (ask.receipt?.status !== "late" && !ask.relay) {
+			const request = requests.get(askId);
+			const replaced =
+				request &&
+				createdAt !== undefined &&
+				journal
+					.get(askId)
+					?.some(
+						({ row, index }) => index > request.index && row.ts < createdAt,
+					);
+			position =
+				request && !replaced ? request : creationPosition(records, createdAt);
+		}
+		place({ key, ask }, position);
+		queueCards.set(key, {
 			target: ask.target,
-			// A still-open ask can be answered in the new turn. An already visible
-			// receipt cannot renew its tail placement simply because delivery lagged.
+			relay: ask.relay,
+			// An already visible fallback receipt cannot renew its tail placement
+			// simply because delivery lagged into a different turn.
 			turn: ask.receipt && committed ? committed.turn : turn,
-			ask,
 		});
 	}
-
-	const journalIds = new Set<string>();
 	for (const [key, card] of prior) {
-		if (
-			card.turn !== turn ||
-			(!queue.has(key) && queueIds.has(card.target.askId))
-		)
-			continue;
-		const responses = factsFor(card.target).filter(
+		if (!queue.has(key) && queueIds.has(card.target.askId)) continue;
+		const matches = factsFor(card.target).filter(
 			({ row }) => row.kind === "ask_response",
 		);
-		const match = responses.length === 1 ? responses[0] : undefined;
+		const match = matches.length === 1 ? matches[0] : undefined;
 		if (
 			!match ||
 			match.row.kind !== "ask_response" ||
-			match.index < latestTurnIndex ||
-			("record" in card && card.record.id !== match.row.id) ||
+			(card.recordId && card.recordId !== match.row.id) ||
 			journalIds.has(match.row.id)
 		)
 			continue;
-		journalIds.add(match.row.id);
-		next.set(key, { target: card.target, turn, record: match.row });
+		const position =
+			receiptPosition(match.row, match.index) ??
+			(!card.relay && !match.row.toolCallId && match.row.status !== "late"
+				? creationPosition(records, card.target.createdAt)
+				: undefined);
+		if (!position && (card.turn !== turn || match.index < latestTurnIndex))
+			continue;
+		place({ key, record: match.row }, position);
+		queueCards.set(key, { ...card, recordId: match.row.id });
 	}
-
-	if (!journalIds.size)
-		return next.size
-			? { cards: [...next.values()], journalIds: EMPTY_TAIL.journalIds }
-			: EMPTY_TAIL;
-	// A journal takeover is a data change, not an insertion above the queue.
-	// Keep both the replaced card and its siblings in their committed order.
-	const cards: TailCard[] = [];
-	for (const key of prior.keys()) {
-		const card = next.get(key);
-		if (card) cards.push(card);
-		next.delete(key);
+	for (const { row, index } of responses) {
+		if (journalIds.has(row.id)) continue;
+		const position = receiptPosition(row, index);
+		if (position)
+			place({ key: `inline-ask:record:${row.id}`, record: row }, position);
 	}
-	return {
-		cards: [...cards, ...next.values()],
-		journalIds:
-			journalIds.size === previous.journalIds.size &&
-			[...journalIds].every((id) => previous.journalIds.has(id))
-				? previous.journalIds
-				: journalIds,
-	};
+	// Same-gap asks follow creation order, even if acknowledgements arrived out
+	// of order. With no anchor, preserve the prior handoff's sibling order.
+	const createdAtOf = (card: InlineAskCard) =>
+		queueCards.get(card.key)?.target.createdAt ?? 0;
+	for (const cards of after.values())
+		cards.sort((a, b) => createdAtOf(a) - createdAtOf(b));
+	const unplaced: InlineAskCard[] = [];
+	if ([...fallback.values()].some((card) => "record" in card)) {
+		for (const key of prior.keys()) {
+			const card = fallback.get(key);
+			if (card) unplaced.push(card);
+			fallback.delete(key);
+		}
+	}
+	return { after, fallback: [...unplaced, ...fallback.values()], queueCards };
 }

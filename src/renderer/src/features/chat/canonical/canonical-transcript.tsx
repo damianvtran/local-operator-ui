@@ -248,10 +248,10 @@ import {
 } from "./image-gen-card-model";
 import {
 	type InlineAsk,
+	type InlineAskCard,
+	type InlineAskLayout,
 	type InlineAskReveal,
-	type InlineAskTail,
-	inlineAskKey,
-	projectInlineAskTail,
+	projectInlineAsks,
 } from "./inline-asks";
 import { InlineUiHost } from "./inline-ui-host";
 import { LinkToolkit } from "./link-toolkit";
@@ -3551,7 +3551,7 @@ const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
 
-type AskCardProps = { isSmallView: boolean; inTail?: boolean } & (
+type AskCardProps = { isSmallView: boolean; ownRow?: boolean } & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
 	| { record: AskResponse }
 );
@@ -3562,7 +3562,7 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	useI18nLocale();
 	const questionsId = useId();
 	const receipt = "record" in props ? props.record : props.ask.receipt;
-	const tailRecord = "record" in props && props.inTail ? props.record : null;
+	const journalRecord = "record" in props && props.ownRow ? props.record : null;
 	const pending = "ask" in props && !receipt ? props.ask : null;
 	const onAnswer = "ask" in props ? props.onAnswer : undefined;
 	const questions =
@@ -3584,9 +3584,9 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 			className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
 			data-inline-ask={pending?.target.askId}
 			data-ask-receipt={receipt?.kind}
-			data-record-id={tailRecord?.id}
-			data-record-kind={tailRecord?.kind}
-			data-completion-anchor={tailRecord?.id}
+			data-record-id={journalRecord?.id}
+			data-record-kind={journalRecord?.kind}
+			data-completion-anchor={journalRecord?.id}
 		>
 			{answers ? (
 				<div className={ASK_CARD_BODY}>
@@ -3650,14 +3650,14 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	);
 	return (
 		<MessageContainer isUser={false} isSmallView={props.isSmallView}>
-			{props.inTail ? (
-				// The ordinary row owns copy in history. In the tail, keep the
-				// trigger mounted but inactive until the journal owns this card.
+			{props.ownRow ? (
+				// A projected card owns its wrapper. Keep its menu mounted but
+				// inactive until there is an actual journal record to copy.
 				<TranscriptCopyMenu
-					disabled={!tailRecord}
+					disabled={!journalRecord}
 					getPayload={() => ({
-						text: tailRecord ? copyTextForRecord(tailRecord) : "",
-						markdown: tailRecord ? copyMarkdownForRecord(tailRecord) : "",
+						text: journalRecord ? copyTextForRecord(journalRecord) : "",
+						markdown: journalRecord ? copyMarkdownForRecord(journalRecord) : "",
 					})}
 				>
 					{body}
@@ -4664,25 +4664,27 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const responseStamps = selectResponseStamps(shownRecords, painted.records);
 	const askSession = inlineAskFeed?.sessionId ?? sessionId;
 	const askRoute = conversationId ?? askSession;
-	const visibleAskTail = useRef<{
+	const committedAsks = useRef<{
 		route: string | null;
 		session: string;
 		epoch: number;
-		plan: InlineAskTail;
+		cards: InlineAskLayout["queueCards"];
 	} | null>(null);
-	const { cards: tailAsks, journalIds: relocatedAskRecords } = useMemo(() => {
-		if (!askSession || (sessionId && sessionId !== askSession))
-			return projectInlineAskTail([], []);
-		const previous = visibleAskTail.current;
-		return projectInlineAskTail(
-			inlineAskFeed?.items.filter(
-				(item) => item.target.sessionId === askSession,
-			) ?? [],
+	const askLayout = useMemo(() => {
+		const previous = committedAsks.current;
+		const ownFeed = askSession && (!sessionId || sessionId === askSession);
+		return projectInlineAsks(
+			(ownFeed &&
+				inlineAskFeed?.items.filter(
+					(item) => item.target.sessionId === askSession,
+				)) ||
+				[],
 			shownRecords,
-			previous?.route === askRoute &&
+			ownFeed &&
+				previous?.route === askRoute &&
 				previous.session === askSession &&
 				previous.epoch === transcript.viewEpoch
-				? previous.plan
+				? previous.cards
 				: undefined,
 		);
 	}, [
@@ -5762,27 +5764,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// Only a committed, paintable view can lend its layout to a durable receipt.
 	// An abandoned render, a different route or a history reset cannot claim it.
 	useLayoutEffect(() => {
-		visibleAskTail.current =
+		committedAsks.current =
 			askSession &&
 			!missing &&
 			!holdPlaceholder &&
 			!holdFiltering &&
-			tailAsks.length
+			askLayout.queueCards.size
 				? {
 						route: askRoute,
 						session: askSession,
 						epoch: transcript.viewEpoch,
-						plan: { cards: tailAsks, journalIds: relocatedAskRecords },
+						cards: askLayout.queueCards,
 					}
 				: null;
 	}, [
+		askLayout.queueCards,
 		askRoute,
 		askSession,
 		holdFiltering,
 		holdPlaceholder,
 		missing,
-		relocatedAskRecords,
-		tailAsks,
 		transcript.viewEpoch,
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
@@ -7437,6 +7438,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		visible.forEach((row, index) => indexOf.set(row.record.id, index));
 
 		type ChatEntry =
+			| { kind: "ask"; card: InlineAskCard; fallback?: boolean }
 			| {
 					kind: "group";
 					group: SectionGroup;
@@ -7477,6 +7479,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					images: TranscriptImage[];
 			  };
 
+		// A receipt remains at its journal position until its request is in the
+		// painted window. Paging back then gives it the request's slot, not a
+		// second copy (nor a disappearing card on a tail-only read).
+		const hiddenReceipts = new Set<string>();
+		for (const card of askLayout.fallback) {
+			if ("record" in card) hiddenReceipts.add(card.record.id);
+		}
+		for (const [anchorId, cards] of askLayout.after) {
+			if (!indexOf.has(anchorId)) continue;
+			for (const card of cards) {
+				if ("record" in card) hiddenReceipts.add(card.record.id);
+			}
+		}
 		const entries: ChatEntry[] = [];
 		let next = 0;
 		for (const plan of collapse.runs) {
@@ -7490,9 +7505,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const start = indexOf.get(group.row.record.id);
 				if (start === undefined || start > plan.run.endIndex) break;
 				next += 1;
-				// The tail already paints this pinned receipt under its journal id.
-				// Only placement changes: turn semantics and record lookup stay intact.
-				if (!relocatedAskRecords.has(group.row.record.id)) groups.push(group);
+				// The projected slot owns this receipt's journal id. Leave the run
+				// and its fold inputs alone; only the painted copy moves.
+				if (!hiddenReceipts.has(group.row.record.id)) groups.push(group);
 			}
 			if (!plan.collapses) {
 				for (const group of groups) {
@@ -7551,8 +7566,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				});
 			}
 		}
-		return entries;
-	}, [visible, rowGroups, collapse, relocatedAskRecords]);
+		if (!askLayout.after.size && !askLayout.fallback.length) return entries;
+		const inline: ChatEntry[] = [];
+		for (const entry of entries) {
+			inline.push(entry);
+			// A folded slot stands for all its children. Keep a question reachable
+			// after that slot, outside the disclosure, even while it is closed.
+			const groups =
+				entry.kind === "bar"
+					? entry.children
+					: entry.kind === "group"
+						? [entry.group]
+						: [];
+			for (const { row } of groups) {
+				for (const card of askLayout.after.get(row.record.id) ?? [])
+					inline.push({ kind: "ask", card });
+			}
+		}
+		for (const [anchorId, cards] of askLayout.after) {
+			if (indexOf.has(anchorId)) continue;
+			// The open Ask still needs a door when its request is above the view.
+			for (const card of cards) {
+				if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+			}
+		}
+		for (const card of askLayout.fallback)
+			inline.push({ kind: "ask", card, fallback: true });
+		return inline;
+	}, [visible, rowGroups, collapse, askLayout]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.
@@ -7569,16 +7610,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
 	const showFootCaption = !working && stale && showStaleCaption;
-	const tailBarUsesFoot =
-		tailEntry?.kind === "bar" &&
-		!footWorking &&
-		!stale &&
-		tailAsks.length === 0;
+	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking && !stale;
 	// A new trace after a user row uses the same turn gap as the reserved foot.
 	const footGap =
-		tailAsks.length === 0 &&
-		tailEntry?.kind === "group" &&
-		tailEntry.group.row.record.kind === "user"
+		tailEntry?.kind === "group" && tailEntry.group.row.record.kind === "user"
 			? "turn"
 			: "item";
 
@@ -7586,13 +7621,45 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const entrySlotRows = (entry: ChatEntryOf): Row[] =>
 		entry.kind === "bar"
 			? entry.children.map((child) => child.row)
-			: [entry.group.row];
+			: entry.kind === "group"
+				? [entry.group.row]
+				: [];
 	const viewStateStore = viewState.current.store;
 	const viewStateVersion = viewStateStore.version;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; `mountKeyOf` and `entrySlotRows` are pure helpers over `chatEntries`.
 	const entryFacts = useMemo(
 		() =>
 			chatEntries.map((entry) => {
+				if (entry.kind === "ask") {
+					const { card } = entry;
+					const record = "record" in card ? card.record : null;
+					const content =
+						"ask" in card ? (card.ask.receipt ?? card.ask) : card.record;
+					return {
+						key: card.key,
+						firstId: card.key,
+						ids: record ? [record.id] : [],
+						gap: "item" as const,
+						type: "ask_response",
+						text:
+							record?.status === "dismissed"
+								? ""
+								: content.questions.map(({ question }) => question).join("\n"),
+						renderSignature: String(entryRecordRevision(content)),
+						marksHead: false,
+						markHeight,
+						open: false,
+						omitted: false,
+						bucket: 0,
+						userExpanded: false,
+						media: false,
+						active: false,
+						unsafe: true,
+						representation: "inline" as const,
+						candidate: false,
+						boundary: false,
+					};
+				}
 				const group = entry.kind === "group" ? entry.group : null;
 				const entryRows = entrySlotRows(entry);
 				const first = entryRows[0];
@@ -8043,8 +8110,26 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			/>
 		);
 
-	const renderEntry = (entry: (typeof chatEntries)[number]) =>
-		entry.kind === "bar" ? (
+	const renderEntry = (entry: ChatEntryOf) => {
+		if (entry.kind === "ask") {
+			const { card } = entry;
+			return (
+				<div
+					key={card.key}
+					className={GAP.item[isSmallView ? 1 : 0]}
+					data-inline-ask-tail={entry.fallback ? "" : undefined}
+				>
+					<AskCard
+						isSmallView={isSmallView}
+						ownRow
+						{...("record" in card
+							? { record: card.record }
+							: { ask: card.ask, onAnswer: inlineAskFeed?.onAnswer })}
+					/>
+				</div>
+			);
+		}
+		return entry.kind === "bar" ? (
 			<TranscriptCopyMenu
 				key={`turn-summary:${entry.segment.key}`}
 				text={condenseSentence(entry.segment)}
@@ -8199,6 +8284,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				slotCarriesTurnHead(entrySlotRows(entry), turnHeads),
 			)
 		);
+	};
 
 	/**
 	 * The transcript's copy shortcut: `Mod+Shift+C` copies the FOCUSED message
@@ -8916,9 +9002,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 												? oldPlan.entries.filter(
 														(entry) =>
 															entry.key === slot.key ||
-															entry.recordIds.every((id) =>
-																descriptor.recordIds.includes(id),
-															),
+															(entry.recordIds.length > 0 &&
+																entry.recordIds.every((id) =>
+																	descriptor.recordIds.includes(id),
+																)),
 													)
 												: [];
 											// Read only the changing span's OLD mounted boxes when a
@@ -8995,26 +9082,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											);
 										})}
 									</div>
-									{tailAsks.length > 0 && (
-										<div
-											className="mt-3 flex shrink-0 flex-col gap-3"
-											data-inline-ask-tail=""
-										>
-											{tailAsks.map((card) => (
-												<AskCard
-													key={inlineAskKey(card.target)}
-													isSmallView={isSmallView}
-													inTail
-													{...("record" in card
-														? { record: card.record }
-														: {
-																ask: card.ask,
-																onAnswer: inlineAskFeed?.onAnswer,
-															})}
-												/>
-											))}
-										</div>
-									)}
 								</CanvasPaneProvider>
 							</TranscriptViewStateContext.Provider>
 						)}
