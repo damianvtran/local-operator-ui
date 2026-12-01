@@ -2020,6 +2020,8 @@ export type DesktopCollapsedSegment = {
 	action_buckets?: DesktopCollapsedSegmentActionBucket[];
 	/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
 	intents?: string[];
+	/** Sanitised display name for a single incoming peer/hub/bridge receipt (optional on older cores). */
+	receipt_sender?: string | null;
 	group?: DesktopCollapsedSegmentQuietGroup | null;
 	internal?: {
 		receipts: number;

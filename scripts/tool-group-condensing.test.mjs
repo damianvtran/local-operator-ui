@@ -3115,3 +3115,1093 @@ test("20. Non-error hub_message rows (expectsReply, steer, or legacy absent rece
 		"error-level custom session_incident stays pinned inline",
 	);
 });
+
+test("21. Standalone peer, hub (subagent/parent), bridge, and non-music job_result rows render calm disclosures while operator/music/error rows stay untouched", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mountStandalone = async (entriesOrRecords, isEntries = false) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const transcript = isEntries
+			? applyHistoryPage(EMPTY_TRANSCRIPT, {
+					entries: entriesOrRecords,
+					has_more: false,
+					cursor_missing: false,
+				})
+			: {
+					...EMPTY_TRANSCRIPT,
+					records: entriesOrRecords,
+					index: new Map(entriesOrRecords.map((r, i) => [r.id, i])),
+				};
+		return mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: {
+						session_id: "sess-calm-standalone",
+						cwd: "/tmp",
+						epoch: 1,
+					},
+					transcript,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+	};
+
+	const clickButton = async (button) => {
+		assert.ok(button, "expected interactive disclosure button");
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		});
+	};
+
+	// 1. Standalone PeerRow (named, expandable): dimmed sans label, no snippet, 1-click expand, no dir="auto".
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-peer",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "peer_message",
+						details: {
+							body: "Standalone peer body text.",
+							sender: {
+								pid: "4242",
+								conversation_name: "Team Bridge Scout",
+								model_label: "claude-sonnet",
+							},
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector('[data-record-id="standalone-peer"]');
+		assert.ok(row, "standalone peer row mounts");
+		const calm = row.querySelector("[data-calm-receipt]");
+		assert.ok(calm, "standalone peer renders CalmReceiptDisclosure");
+		assert.equal(
+			row.querySelector("[data-tool-row]"),
+			null,
+			"standalone peer must not render technical ToolLedgerRow",
+		);
+		const button = calm.querySelector("button[aria-expanded]");
+		assert.equal(button?.getAttribute("aria-expanded"), "false");
+		assert.equal(button?.textContent?.trim(), "Message from Team Bridge Scout");
+		assert.equal(
+			button?.getAttribute("title"),
+			"Message from Team Bridge Scout",
+		);
+		assert.equal(
+			calm.querySelector('[dir="auto"]'),
+			null,
+			"localized calm receipt label must inherit UI dir (never dir='auto')",
+		);
+		assert.ok(
+			!row.textContent?.includes("Standalone peer body text."),
+			"collapsed standalone peer omits body snippet",
+		);
+		await clickButton(button);
+		assert.equal(button?.getAttribute("aria-expanded"), "true");
+		assert.ok(row.textContent?.includes("pid 4242"));
+		assert.ok(row.textContent?.includes("Standalone peer body text."));
+	}
+
+	// 2. Standalone PeerRow with !peerHasDetail: static non-interactive dimmed sans line (no button).
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-peer-empty",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "peer_message",
+						details: {
+							body: "",
+							sender: { conversation_name: "quiet-peer" },
+						},
+					},
+				},
+			],
+			true,
+		);
+		const calm = container.querySelector(
+			'[data-record-id="standalone-peer-empty"] [data-calm-receipt]',
+		);
+		assert.ok(calm, "empty standalone peer still uses CalmReceiptDisclosure");
+		assert.equal(
+			calm.querySelector("button"),
+			null,
+			"empty standalone peer renders static fallback without interactive button",
+		);
+		assert.equal(calm.textContent?.trim(), "Message from quiet-peer");
+	}
+
+	// 3. Standalone HubRow (subagent with expectsReply): clean label without "· Reply requested", expands to full metadata + body.
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-hub-subagent",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "hub_message",
+						attribution: "user",
+						details: {
+							direction: "to_parent",
+							label: "design-reviewer",
+							job_id: "job-99",
+							expects_reply: true,
+							body: "Check RTL alignment on Urdu.",
+							text: "<subagent-message label='design-reviewer' job='job-99'>\nCheck RTL alignment on Urdu.\n</subagent-message>",
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector(
+			'[data-record-id="standalone-hub-subagent"]',
+		);
+		const calm = row?.querySelector("[data-calm-receipt]");
+		assert.ok(
+			calm,
+			"standalone subagent hub row renders CalmReceiptDisclosure",
+		);
+		const button = calm.querySelector("button[aria-expanded]");
+		assert.equal(button?.textContent?.trim(), "Message from design-reviewer");
+		assert.ok(
+			!button?.textContent?.includes("Reply requested"),
+			"collapsed calm hub disclosure strips trailing Reply requested tag",
+		);
+		await clickButton(button);
+		assert.ok(row?.textContent?.includes("design-reviewer · Reply requested"));
+		assert.ok(row?.textContent?.includes("Check RTL alignment on Urdu."));
+	}
+
+	// 4. Standalone HubRow (parent steer): clean "Message from Parent agent", expands to "Parent agent · Steered · to_child".
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-hub-parent",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "hub_message",
+						attribution: "user",
+						details: {
+							direction: "to_child",
+							steer: true,
+							body: "Keep PR scope narrow.",
+							text: "<parent-message>\nKeep PR scope narrow.\n</parent-message>",
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector(
+			'[data-record-id="standalone-hub-parent"]',
+		);
+		const button = row?.querySelector(
+			"[data-calm-receipt] button[aria-expanded]",
+		);
+		assert.equal(button?.textContent?.trim(), "Message from Parent agent");
+		assert.ok(!button?.textContent?.includes("Steered"));
+		await clickButton(button);
+		assert.ok(row?.textContent?.includes("Parent agent · Steered · to_child"));
+		assert.ok(row?.textContent?.includes("Keep PR scope narrow."));
+	}
+
+	// 5. Standalone HubRow (operator actor): stays operator user bubble untouched!
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-hub-operator",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "hub_message",
+						attribution: "user",
+						details: {
+							direction: "to_child",
+							steer: true,
+							actor: "operator",
+							surface: "desktop",
+							body: "Ship this after CI turns green.",
+							text: "<operator-message>\nThe operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.\n\nShip this after CI turns green.\n</operator-message>",
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector(
+			'[data-record-id="standalone-hub-operator"]',
+		);
+		assert.ok(
+			row?.querySelector("[data-lo-operator-row]"),
+			"operator hub row keeps its user bubble untouched",
+		);
+		assert.equal(row?.querySelector("[data-calm-receipt]"), null);
+		assert.ok(row?.textContent?.includes("Ship this after CI turns green."));
+	}
+
+	// 6. Standalone BridgeIncomingRow: calm "Message from Amina Patel", expands directly to BridgeDetailPane.
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-bridge",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "team_bridge_message",
+						attribution: "user",
+						details: {
+							text: "External Team Bridge envelope",
+							sender: { name: "Amina Patel" },
+							conversation: { kind: "dm", label: "" },
+							attachment_count: 0,
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector('[data-record-id="standalone-bridge"]');
+		const button = row?.querySelector(
+			"[data-calm-receipt] button[aria-expanded]",
+		);
+		assert.equal(button?.textContent?.trim(), "Message from Amina Patel");
+		assert.equal(row?.querySelector("[data-bridge-detail]"), null);
+		await clickButton(button);
+		assert.ok(row?.querySelector("[data-bridge-detail]"));
+		assert.ok(row?.querySelector("[data-bridge-provenance]"));
+		assert.ok(row?.textContent?.includes("Received from Amina Patel"));
+	}
+
+	// 7. Standalone non-music job_result (named + unnamed) vs music job_result vs error job_result.
+	{
+		const { container } = await mountStandalone([
+			{
+				kind: "custom",
+				id: "standalone-job-named",
+				ts: TS,
+				customType: "job_result",
+				level: "info",
+				category: null,
+				provider: null,
+				headline:
+					"background job 'nightly-verify' completed: All checks green.",
+				detail: "42/42 assertions passed.",
+				text: "background job 'nightly-verify' completed: All checks green.\n42/42 assertions passed.",
+				attribution: "system",
+			},
+		]);
+		const row = container.querySelector(
+			'[data-record-id="standalone-job-named"]',
+		);
+		const button = row?.querySelector(
+			"[data-calm-receipt] button[aria-expanded]",
+		);
+		assert.equal(button?.textContent?.trim(), "Message from nightly-verify");
+		assert.ok(!row?.textContent?.includes("All checks green."));
+		await clickButton(button);
+		assert.ok(row?.textContent?.includes("All checks green."));
+		assert.ok(row?.textContent?.includes("42/42 assertions passed."));
+	}
+
+	// Music job_result keeps TraceLine + MusicResult (never CalmReceiptDisclosure).
+	{
+		const { container } = await mountStandalone(
+			[
+				{
+					id: "standalone-job-music",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "job_result",
+						details: {
+							text: "background job 'synth-track' completed",
+							material: "music",
+							attribution: "Fixture",
+							tracks: [
+								{
+									id: "track-0",
+									title: "Calm Horizon",
+									variant_index: 0,
+								},
+							],
+							artifacts: [],
+						},
+					},
+				},
+			],
+			true,
+		);
+		const row = container.querySelector(
+			'[data-record-id="standalone-job-music"]',
+		);
+		assert.equal(
+			row?.querySelector("[data-calm-receipt]"),
+			null,
+			"music job_result must keep TraceLine + MusicResult",
+		);
+		assert.ok(row?.textContent?.includes("Calm Horizon"));
+	}
+
+	// Error-level job_result keeps TraceLine (never CalmReceiptDisclosure).
+	{
+		const { container } = await mountStandalone([
+			{
+				kind: "custom",
+				id: "standalone-job-error",
+				ts: TS,
+				customType: "job_result",
+				level: "error",
+				category: null,
+				provider: null,
+				headline: "background job 'deploy' failed: exit 1",
+				detail: null,
+				text: "background job 'deploy' failed: exit 1",
+				attribution: "system",
+			},
+		]);
+		const row = container.querySelector(
+			'[data-record-id="standalone-job-error"]',
+		);
+		assert.equal(
+			row?.querySelector("[data-calm-receipt]"),
+			null,
+			"error-level job_result keeps technical TraceLine",
+		);
+		assert.ok(row?.textContent?.includes("job result:"));
+	}
+});
+
+test("22. Expanding a TurnSummary group renders peer, hub, bridge, and job_result children in technical ToolLedgerRow / TraceLine style", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "g-u1",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "user",
+					content: [{ text: "Coordinate release checks." }],
+				},
+			},
+			{
+				id: "g-a1",
+				ts: TS / 1000 + 1,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Initial pass complete." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "g-peer",
+				ts: TS / 1000 + 2,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "peer_message",
+					details: {
+						body: "Sibling verified.",
+						sender: { pid: "700", conversation_name: "sibling-session" },
+					},
+				},
+			},
+			{
+				id: "g-hub",
+				ts: TS / 1000 + 3,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "hub_message",
+					attribution: "user",
+					details: {
+						direction: "to_parent",
+						label: "qa-agent",
+						expects_reply: true,
+						body: "QA green.",
+						text: "<subagent-message label='qa-agent'>\nQA green.\n</subagent-message>",
+					},
+				},
+			},
+			{
+				id: "g-bridge",
+				ts: TS / 1000 + 4,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "team_bridge_message",
+					attribution: "user",
+					details: {
+						text: "Bridge msg",
+						sender: { name: "Amina Patel" },
+						conversation: { kind: "dm", label: "" },
+					},
+				},
+			},
+			{
+				id: "g-job",
+				ts: TS / 1000 + 5,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "job_result",
+					attribution: "user",
+					details: {
+						job_id: "job-5",
+						text: "background job 'lint-pass' completed:\nClean lint.",
+					},
+				},
+			},
+			{
+				id: "g-a2",
+				ts: TS / 1000 + 6,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "All signals confirmed." }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-in-group", cwd: "/tmp", epoch: 1 },
+				transcript: page,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+
+	const summaryBar = container.querySelector("[data-turn-summary]");
+	assert.ok(summaryBar, "multi-receipt continuation folds into TurnSummary");
+	const toggle = summaryBar.querySelector("button[aria-expanded]");
+	await act(async () => {
+		toggle.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+	});
+
+	assert.equal(
+		summaryBar.querySelectorAll("[data-calm-receipt]").length,
+		0,
+		"rows inside an expanded TurnSummary group use technical style, never CalmReceiptDisclosure",
+	);
+	const peerRow = summaryBar.querySelector('[data-record-id="g-peer"]');
+	const hubRow = summaryBar.querySelector('[data-record-id="g-hub"]');
+	const bridgeRow = summaryBar.querySelector('[data-record-id="g-bridge"]');
+	const jobRow = summaryBar.querySelector('[data-record-id="g-job"]');
+	assert.ok(
+		peerRow?.textContent?.includes('"sibling-session" · Sibling verified.'),
+	);
+	assert.ok(hubRow?.textContent?.includes("From qa-agent · Reply requested"));
+	assert.ok(bridgeRow?.textContent?.includes("Received from Amina Patel"));
+	assert.ok(jobRow?.textContent?.includes("job result:"));
+});
+
+test("23. singleReceiptSenderOf handles team_bridge_message and collapsed_segment forwards receipt_sender", async (t) => {
+	// A. Single collapsed team_bridge_message after a settled answer reports receiptSender.
+	const singleBridgePage = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "tb-u1",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "user",
+					content: [{ text: "Start" }],
+				},
+			},
+			{
+				id: "tb-a1",
+				ts: TS / 1000 + 1,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Ready." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "tb-msg-1",
+				ts: TS / 1000 + 2,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "team_bridge_message",
+					attribution: "user",
+					details: {
+						text: "Bridge payload",
+						sender: { name: "Amina Patel" },
+						conversation: { kind: "dm", label: "" },
+					},
+				},
+			},
+			{
+				id: "tb-a2",
+				ts: TS / 1000 + 3,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Noted." }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const bridgePlan = collapsePlan(buildRows(singleBridgePage.records, []), {});
+	const bridgeSeg = bridgePlan.runs[0]?.segments.find((s) =>
+		s.segmentIds.includes("tb-msg-1"),
+	);
+	assert.equal(bridgeSeg?.facts.receiptSender, "Amina Patel");
+	assert.equal(
+		buildToolGroupHeader({
+			active: false,
+			intents: bridgeSeg.facts.intents,
+			actionCount: bridgeSeg.facts.actions,
+			label: bridgeSeg.label,
+			receiptSender: bridgeSeg.facts.receiptSender,
+		}).text,
+		"Message from Amina Patel",
+	);
+
+	// Two bridge receipts collapse as a group, so receiptSender stays null.
+	const multiBridgePage = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "tb2-u1",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "user",
+					content: [{ text: "Start" }],
+				},
+			},
+			{
+				id: "tb2-a1",
+				ts: TS / 1000 + 1,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Ready." }],
+					stop_reason: "stop",
+				},
+			},
+			{
+				id: "tb2-m1",
+				ts: TS / 1000 + 2,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "team_bridge_message",
+					attribution: "user",
+					details: { text: "One", sender: { name: "Amina Patel" } },
+				},
+			},
+			{
+				id: "tb2-m2",
+				ts: TS / 1000 + 3,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "team_bridge_message",
+					attribution: "user",
+					details: { text: "Two", sender: { name: "Amina Patel" } },
+				},
+			},
+			{
+				id: "tb2-a2",
+				ts: TS / 1000 + 4,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Done." }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const multiPlan = collapsePlan(buildRows(multiBridgePage.records, []), {});
+	const multiSeg = multiPlan.runs[0]?.segments.find((s) =>
+		s.segmentIds.includes("tb2-m1"),
+	);
+	assert.equal(multiSeg?.facts.receiptSender, null);
+
+	// B. Server-projected collapsed_segment parses optional receipt_sender and forwards it to facts + TurnSummary.
+	const baseSeg = {
+		id: "seg-receipt-1",
+		run_key: "u-seg",
+		segment_key: "seg:seg-receipt-1",
+		first_id: "peer-1",
+		span_start_id: "peer-1",
+		span_end_id: "peer-1",
+		first_ts: TS / 1000 + 2,
+		last_ts: TS / 1000 + 2,
+		row_count: 1,
+		paintable_count: 1,
+		saw_work: false,
+		is_step: true,
+		closes_quietly: true,
+		quiet_close_id: "q-1",
+		after_answer: true,
+		completed: true,
+		has_narration_rows: false,
+		all_cross_session: false,
+		label_kind: { kind: "peer" },
+		action_count: 0,
+		failed_count: 0,
+		worked_seconds: null,
+		partial: false,
+		complete: true,
+		cross_session_action_count: 0,
+		cross_session_worked_seconds: null,
+		action_buckets: [],
+		intents: [],
+		group: null,
+		internal: {
+			receipts: 1,
+			first_ts: TS / 1000 + 2,
+			live: false,
+			unsettled: false,
+		},
+		media: [],
+		media_count: 0,
+		stamp_ts: null,
+		carries_turn_head: false,
+	};
+	const withSender = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "u-seg",
+				ts: TS / 1000,
+				type: "message",
+				payload: { kind: "message", role: "user", content: [{ text: "Hi" }] },
+			},
+			{
+				id: "a-seg",
+				ts: TS / 1000 + 1,
+				type: "message",
+				payload: {
+					kind: "message",
+					role: "assistant",
+					content: [{ text: "Ready." }],
+					stop_reason: "stop",
+				},
+			},
+		],
+		collapsed_segments: [
+			{ ...baseSeg, receipt_sender: "  Team Bridge\u202E Scout  " },
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const segRec = withSender.records.find((r) => r.kind === "collapsed_segment");
+	assert.equal(segRec?.receiptSender, "Team Bridge Scout");
+	const segPlan = collapsePlan(buildRows(withSender.records, []), {});
+	const collapsedSeg = segPlan.runs[0]?.segments.find((s) =>
+		s.segmentIds.includes("seg-receipt-1"),
+	);
+	assert.equal(collapsedSeg?.facts.receiptSender, "Team Bridge Scout");
+
+	// Render through CanonicalTranscript to confirm TurnSummary prints "Message from Team Bridge Scout".
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const { container } = await mountComponent(
+		t,
+		h(
+			QueryClientProvider,
+			{ client },
+			h(CanonicalTranscript, {
+				frontend: { session_id: "sess-seg-sender", cwd: "/tmp", epoch: 1 },
+				transcript: withSender,
+				gate: null,
+				waiting: false,
+				loadingOlder: false,
+				onLoadOlder: async () => true,
+				containerRef: { current: null },
+				isSmallView: false,
+				status: "live",
+				failure: null,
+				awaitingHydration: false,
+				onReconnect: () => {},
+			}),
+		),
+	);
+	const renderedBar = container.querySelector("[data-turn-summary]");
+	assert.ok(
+		renderedBar?.textContent?.includes("Message from Team Bridge Scout"),
+		`collapsed_segment with receipt_sender renders 'Message from Team Bridge Scout'; got: ${renderedBar?.textContent}`,
+	);
+
+	// Backwards-compatible with older cores omitting receipt_sender.
+	const withoutSender = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [],
+		collapsed_segments: [baseSeg],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const legacySeg = withoutSender.records.find(
+		(r) => r.kind === "collapsed_segment",
+	);
+	assert.equal(legacySeg?.receiptSender, undefined);
+
+	// R-MINOR-1: factsOfCollapsedSegment only forwards receiptSender when actions === 0,
+	// group === null, and internal.receipts <= 1 (matching factsOf / singleReceiptSenderOf).
+	for (const [label, overrides] of [
+		[
+			"non-zero action_count suppresses receiptSender",
+			{
+				id: "seg-receipt-actions",
+				segment_key: "seg:seg-receipt-actions",
+				action_count: 2,
+				action_buckets: [{ name: "read", count: 2 }],
+				receipt_sender: "Should Not Leak",
+			},
+		],
+		[
+			"multi-receipt group suppresses receiptSender",
+			{
+				id: "seg-receipt-group",
+				segment_key: "seg:seg-receipt-group",
+				group: {
+					key: "qg:multi",
+					family: "peer",
+					count: 2,
+					first_ts: TS / 1000 + 2,
+					last_ts: TS / 1000 + 4,
+					senders: [{ label: "Scout", count: 2 }],
+					actions: 0,
+					failed: 0,
+					open: false,
+				},
+				internal: {
+					receipts: 2,
+					first_ts: TS / 1000 + 2,
+					live: false,
+					unsettled: false,
+				},
+				receipt_sender: "Should Not Leak",
+			},
+		],
+		[
+			"internal.receipts > 1 without group suppresses receiptSender",
+			{
+				id: "seg-receipt-multi",
+				segment_key: "seg:seg-receipt-multi",
+				internal: {
+					receipts: 3,
+					first_ts: TS / 1000 + 2,
+					live: false,
+					unsettled: false,
+				},
+				receipt_sender: "Should Not Leak",
+			},
+		],
+	]) {
+		const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: "u-gate",
+					ts: TS / 1000,
+					type: "message",
+					payload: { kind: "message", role: "user", content: [{ text: "Hi" }] },
+				},
+				{
+					id: "a-gate",
+					ts: TS / 1000 + 1,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "Ready." }],
+						stop_reason: "stop",
+					},
+				},
+			],
+			collapsed_segments: [{ ...baseSeg, ...overrides }],
+			has_more: false,
+			cursor_missing: false,
+		});
+		const plan = collapsePlan(buildRows(page.records, []), {});
+		const seg = plan.runs[0]?.segments.find((s) =>
+			s.segmentIds.includes(overrides.id),
+		);
+		assert.equal(seg?.facts.receiptSender, null, label);
+	}
+});
+
+test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expandability, bdi isolation, and image spacing", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	t.after(() => {
+		setLocale("en");
+	});
+	const mountEntries = async (entries) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries,
+			has_more: false,
+			cursor_missing: false,
+		});
+		return mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: {
+						session_id: "sess-remediation-r1",
+						cwd: "/tmp",
+						epoch: 1,
+					},
+					transcript,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+	};
+
+	// R-MAJOR-2: unnamed to_parent and directionless HubRow use localized fallback (never "Subagent"/"Hub").
+	for (const [id, direction] of [
+		["unnamed-hub-to-parent", "to_parent"],
+		["unnamed-hub-bare", ""],
+	]) {
+		setLocale("en");
+		const { container } = await mountEntries([
+			{
+				id,
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "hub_message",
+					attribution: "user",
+					details: {
+						direction,
+						body: "Anonymous hub status update.",
+						text: "Anonymous hub status update.",
+					},
+				},
+			},
+		]);
+		const button = container.querySelector(
+			`[data-record-id="${id}"] [data-calm-receipt] button[aria-expanded]`,
+		);
+		assert.equal(button?.textContent?.trim(), "Peer message", `${id} in en`);
+		assert.ok(!button?.textContent?.includes("Subagent"));
+		assert.ok(!button?.textContent?.includes("Hub"));
+
+		await act(async () => {
+			setLocale("es");
+		});
+		assert.equal(
+			button?.textContent?.trim(),
+			"Mensaje de par",
+			`${id} localized in es`,
+		);
+
+		await act(async () => {
+			setLocale("ur");
+		});
+		assert.equal(
+			button?.textContent?.trim(),
+			"ہم مرتبہ پیغام",
+			`${id} localized in ur`,
+		);
+		setLocale("en");
+	}
+
+	// R-MINOR-2 + D2: pid-only standalone PeerRow with empty body stays expandable so `pid 92064` is reachable.
+	{
+		const { container } = await mountEntries([
+			{
+				id: "pid-only-peer",
+				ts: TS / 1000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "peer_message",
+					details: {
+						body: "",
+						sender: { pid: "92064" },
+					},
+				},
+			},
+		]);
+		const row = container.querySelector('[data-record-id="pid-only-peer"]');
+		const button = row?.querySelector(
+			"[data-calm-receipt] button[aria-expanded]",
+		);
+		assert.ok(
+			button,
+			"pid-only standalone peer with empty body remains expandable",
+		);
+		assert.equal(button?.textContent?.trim(), "Peer message");
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		});
+		assert.equal(button?.getAttribute("aria-expanded"), "true");
+		assert.ok(row?.textContent?.includes("pid 92064"));
+		assert.ok(row?.querySelector('[data-calm-receipt] bdi[dir="auto"]'));
+	}
+
+	// D3: standalone HubRow with attached image wraps sibling images in spaced `mt-2` container.
+	{
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const rec = {
+			kind: "custom",
+			id: "hub-with-img",
+			ts: TS,
+			customType: "hub_message",
+			level: "info",
+			category: null,
+			provider: null,
+			headline: "Screenshot attached",
+			detail: null,
+			text: "Screenshot attached",
+			attribution: "user",
+			receipt: {
+				body: "See attached screenshot.",
+				envelope: "",
+				direction: "to_parent",
+				label: "qa-agent",
+				jobId: "",
+				sender: {
+					pid: "",
+					conversationName: "",
+					cwd: "",
+					sessionId: "",
+					modelLabel: "",
+				},
+				expectsReply: false,
+				steer: false,
+				actor: "",
+				surface: "",
+			},
+			images: [
+				{
+					id: "img-1",
+					data: "AAAA",
+					attachment: null,
+					mimeType: "image/png",
+					name: "capture.png",
+				},
+			],
+		};
+		const { container } = await mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: { session_id: "sess-hub-img", cwd: "/tmp", epoch: 1 },
+					transcript: {
+						...EMPTY_TRANSCRIPT,
+						records: [rec],
+						index: new Map([[rec.id, 0]]),
+					},
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+		const row = container.querySelector('[data-record-id="hub-with-img"]');
+		const calm = row?.querySelector("[data-calm-receipt]");
+		const imgWrapper = calm?.nextElementSibling;
+		assert.ok(
+			imgWrapper?.className?.includes("mt-2"),
+			"standalone HubRow images sit inside a spaced mt-2 wrapper below the disclosure",
+		);
+	}
+});

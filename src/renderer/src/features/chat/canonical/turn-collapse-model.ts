@@ -2807,6 +2807,26 @@ function singleReceiptSenderOf(rows: readonly Row[]): string | null {
 				...(rec.receipt?.sender ?? {}),
 			}).name;
 			found = label || senderName || null;
+		} else if (
+			rec.kind === "custom" &&
+			rec.customType === "team_bridge_message"
+		) {
+			receiptCount += 1;
+			if (receiptCount > 1) return null;
+			found = rec.bridgeReceipt?.sender.name?.trim() || null;
+		} else if (rec.kind === "collapsed_segment") {
+			if (rec.group !== null) return null;
+			const segReceipts =
+				rec.internal !== null
+					? rec.internal.receipts
+					: rec.receiptSender || rec.hasInternalOrigin
+						? 1
+						: 0;
+			if (segReceipts > 0) {
+				receiptCount += segReceipts;
+				if (receiptCount > 1) return null;
+				found = rec.receiptSender?.trim() || null;
+			}
 		} else if (isInternalEpisodeOrigin(rec) || isQuietGroupTrigger(rec)) {
 			receiptCount += 1;
 			if (receiptCount > 1) return null;
@@ -2860,7 +2880,12 @@ function factsOfCollapsedSegment(
 		activeTool: null,
 		inFlightComposingCount: 0,
 		proseSummary,
-		receiptSender: null,
+		receiptSender:
+			actions === 0 &&
+			placeholder.group === null &&
+			(placeholder.internal?.receipts ?? 1) <= 1
+				? (placeholder.receiptSender ?? null)
+				: null,
 		activeStartedAtMs: null,
 		group: placeholder.group
 			? { ...placeholder.group, rowIds: [placeholder.firstId] }
@@ -3834,7 +3859,8 @@ function planRun(
 					facts.group === null &&
 					facts.actions === 0 &&
 					facts.durationS === null &&
-					facts.intents.length === 0;
+					facts.intents.length === 0 &&
+					facts.receiptSender === null;
 				const foldEligible =
 					collapsible ||
 					internal !== null ||

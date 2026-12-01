@@ -67,6 +67,7 @@ import {
 	operatorEnvelopeBody,
 	peerFields,
 	sameSender,
+	senderField,
 	wakeIsCatchup,
 	wakeIsHidden,
 } from "../components/trace/receipt-row-model";
@@ -1003,6 +1004,8 @@ type TranscriptPayloadRecord =
 			actionBuckets: readonly { name: string; op?: string; count: number }[];
 			/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
 			intents?: readonly string[];
+			/** Sanitised display name for a single incoming peer/hub/bridge receipt (optional on older cores). */
+			receiptSender?: string | null;
 			group: Omit<QuietGroup, "rowIds"> | null;
 			internal: InternalEpisodeFacts | null;
 			/** Preserved only when stated by Core; omitted falls back to `internal !== null`. */
@@ -5127,6 +5130,10 @@ function projectCollapsedSegment(
 				.map((item) => item.trim())
 				.filter((item) => item.length > 0)
 		: undefined;
+	const receiptSender =
+		typeof seg.receipt_sender === "string"
+			? senderField(seg.receipt_sender) || undefined
+			: undefined;
 	const record: TranscriptRecord = {
 		kind: "collapsed_segment",
 		id: seg.id || collapsedSegmentId(seg.span_start_id),
@@ -5157,6 +5164,7 @@ function projectCollapsedSegment(
 		crossSessionWorkedSeconds: seg.cross_session_worked_seconds ?? null,
 		actionBuckets,
 		...(intents && intents.length > 0 ? { intents } : {}),
+		...(receiptSender ? { receiptSender } : {}),
 		group,
 		internal,
 		...(typeof seg.has_internal_origin === "boolean"

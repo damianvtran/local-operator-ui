@@ -170,13 +170,17 @@ import {
 	type BridgeRowView,
 	bridgeRowView as composeBridgeRowView,
 } from "../components/trace/bridge-row-model";
+import { CalmReceiptDisclosure } from "../components/trace/calm-receipt-disclosure";
 import { ACTIVITY_ROW_MIN_HEIGHT } from "../components/trace/intent-shimmer";
 import {
 	OPERATOR_ACTOR,
 	hubIdentity,
+	hubSenderName,
 	isInternalReceipt,
+	jobResultSenderLabel,
 	peerHasDetail,
 	peerIdentityLine,
+	peerName,
 	peerSummary,
 	wakePromptBody,
 	wakeReceiptHeadline,
@@ -3088,6 +3092,7 @@ const NoticeRow = memo(function NoticeRow({
 	record,
 	isSmallView,
 	scope,
+	insideGroup = false,
 }: {
 	record: Extract<
 		TranscriptRecord,
@@ -3095,6 +3100,7 @@ const NoticeRow = memo(function NoticeRow({
 	>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
+	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	// A custom row and a notice are two registers, and the difference is what
@@ -3123,6 +3129,74 @@ const NoticeRow = memo(function NoticeRow({
 		// relayed label says: the row states the cause, and the guidance below it
 		// reads the account (see `provider-error-guidance.ts`).
 		const wording = radientOutOfCreditsWording(incident);
+		// Standalone non-music, non-error job results use the calm disclosure
+		// register; the technical TraceLine ledger row applies only when revealed
+		// inside an expanded group summary (or for music/error-level rows).
+		if (
+			!insideGroup &&
+			record.customType === "job_result" &&
+			!record.music &&
+			record.level !== "error"
+		) {
+			const jobLabel = jobResultSenderLabel(record);
+			const disclosureLabel = jobLabel
+				? t("ui.chat.canonical.tool_group.message_from", { name: jobLabel })
+				: t("ui.chat.canonical.segment.label.job");
+			const headlineText = wording?.headline ?? record.headline;
+			// `relayRow(text)` writes the complete raw text into `record.detail`
+			// whenever a `job_result` spans 3+ lines or >160 chars (`record.detail
+			// === record.text`). Render `record.detail` once in prose ink so we never
+			// stack a duplicated opening line or truncated prefix above it.
+			const detailReplacesHeadline = Boolean(
+				record.detail && record.detail === record.text && !wording?.headline,
+			);
+			const hasBody = Boolean(headlineText || record.detail);
+			return (
+				<MessageContainer isUser={false} isSmallView={isSmallView}>
+					<CalmReceiptDisclosure label={disclosureLabel}>
+						{hasBody ? (
+							detailReplacesHeadline ? (
+								<p
+									className={cn(
+										"whitespace-pre-wrap break-words text-body-sm text-ink",
+									)}
+								>
+									<bdi dir="auto">{record.detail}</bdi>
+								</p>
+							) : (
+								<>
+									{headlineText ? (
+										<p
+											className={cn(
+												"whitespace-pre-wrap break-words text-body-sm text-ink",
+											)}
+										>
+											<bdi dir="auto">{headlineText}</bdi>
+										</p>
+									) : null}
+									{record.detail ? (
+										<p
+											className={cn(
+												"whitespace-pre-wrap break-words text-body-sm text-ink-muted",
+											)}
+										>
+											<bdi dir="auto">{record.detail}</bdi>
+										</p>
+									) : null}
+								</>
+							)
+						) : undefined}
+					</CalmReceiptDisclosure>
+					{providerAction ? (
+						radientOutOfCredits(incident) ? (
+							<RadientCreditsGuidance action={providerAction} />
+						) : (
+							<ProviderAction action={providerAction} />
+						)
+					) : null}
+				</MessageContainer>
+			);
+		}
 		return (
 			<MessageContainer isUser={false} isSmallView={isSmallView}>
 				<TraceLine
@@ -3302,10 +3376,12 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 	record,
 	isSmallView,
 	scope,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "custom" }>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
+	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	const receipt = record.bridgeReceipt ?? bridgeReceiptOf({});
@@ -3344,6 +3420,78 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 	 * shorter summary.
 	 */
 	const thread = receipt.thread ? t("ui.chat.bridgeReceipt.thread_reply") : "";
+	const detailPane = (
+		<BridgeDetailPane
+			isError={false}
+			view={{
+				headline: [received, target, thread].filter(Boolean).join(" · "),
+				body: null,
+				/*
+				 * When the read is offered, the body section below owns the
+				 * outcome sentence. When it is not (older backend, child or
+				 * remote transcript), today's sentence stays in this slot, above
+				 * the provenance line, so that pane is unchanged (review R3).
+				 */
+				outcome: bodyEnabled ? null : t("ui.chat.bridgeReceipt.unavailable"),
+				internals: [],
+				raw: record.text,
+			}}
+		>
+			<div className="flex flex-wrap items-center justify-between gap-2 text-ink-dim text-meta">
+				<p data-bridge-provenance="">{t("ui.chat.bridgeReceipt.provenance")}</p>
+				{Number.isFinite(record.ts) ? (
+					<time dateTime={new Date(record.ts).toISOString()}>
+						{formatDateTime(record.ts, {
+							year: "numeric",
+							month: "short",
+							day: "numeric",
+							hour: "numeric",
+							minute: "2-digit",
+						})}
+					</time>
+				) : null}
+			</div>
+			{/*
+			 * Under the provenance line on purpose: the label is what frames
+			 * the text that follows as someone else's untrusted words.
+			 */}
+			{bodyEnabled ? (
+				<BridgeCardBodySection
+					sessionId={sessionId}
+					entryId={record.id}
+					enabled
+				/>
+			) : null}
+		</BridgeDetailPane>
+	);
+	const images = (record.images ?? [])
+		.filter(isPictureRef)
+		.map((image) => (
+			<CanonicalImage
+				key={image.id}
+				image={image}
+				scope={scope}
+				label={
+					image.name ?? t("ui.teamBridge.attachments.in_message", { count: 1 })
+				}
+			/>
+		));
+	if (!insideGroup) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure
+					label={t("ui.chat.canonical.tool_group.message_from", {
+						name: sender,
+					})}
+				>
+					{detailPane}
+				</CalmReceiptDisclosure>
+				{images.length > 0 ? (
+					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+				) : null}
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3352,66 +3500,9 @@ const BridgeIncomingRow = memo(function BridgeIncomingRow({
 				summary={summary}
 				outcome="receipt"
 				durationS={null}
-				details={
-					<BridgeDetailPane
-						isError={false}
-						view={{
-							headline: [received, target, thread].filter(Boolean).join(" · "),
-							body: null,
-							/*
-							 * When the read is offered, the body section below owns the
-							 * outcome sentence. When it is not (older backend, child or
-							 * remote transcript), today's sentence stays in this slot, above
-							 * the provenance line, so that pane is unchanged (review R3).
-							 */
-							outcome: bodyEnabled
-								? null
-								: t("ui.chat.bridgeReceipt.unavailable"),
-							internals: [],
-							raw: record.text,
-						}}
-					>
-						<div className="flex flex-wrap items-center justify-between gap-2 text-ink-dim text-meta">
-							<p data-bridge-provenance="">
-								{t("ui.chat.bridgeReceipt.provenance")}
-							</p>
-							{Number.isFinite(record.ts) ? (
-								<time dateTime={new Date(record.ts).toISOString()}>
-									{formatDateTime(record.ts, {
-										year: "numeric",
-										month: "short",
-										day: "numeric",
-										hour: "numeric",
-										minute: "2-digit",
-									})}
-								</time>
-							) : null}
-						</div>
-						{/*
-						 * Under the provenance line on purpose: the label is what frames
-						 * the text that follows as someone else's untrusted words.
-						 */}
-						{bodyEnabled ? (
-							<BridgeCardBodySection
-								sessionId={sessionId}
-								entryId={record.id}
-								enabled
-							/>
-						) : null}
-					</BridgeDetailPane>
-				}
+				details={detailPane}
 			/>
-			{(record.images ?? []).filter(isPictureRef).map((image) => (
-				<CanonicalImage
-					key={image.id}
-					image={image}
-					scope={scope}
-					label={
-						image.name ??
-						t("ui.teamBridge.attachments.in_message", { count: 1 })
-					}
-				/>
-			))}
+			{images}
 		</MessageContainer>
 	);
 });
@@ -3420,16 +3511,23 @@ const HubRow = memo(function HubRow({
 	record,
 	isSmallView,
 	scope,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "custom" }>;
 	isSmallView: boolean;
 	scope: AttachmentScope | null;
+	insideGroup?: boolean;
 }) {
 	useI18nLocale();
 	const receipt = record.receipt;
 	if (!receipt)
 		return (
-			<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
+			<NoticeRow
+				record={record}
+				isSmallView={isSmallView}
+				scope={scope}
+				insideGroup={insideGroup}
+			/>
 		);
 	/*
 	 * WHO SENT IT, in the reader's words (`docs/SUBAGENT_COMPOSER.md` § 3.2;
@@ -3496,6 +3594,61 @@ const HubRow = memo(function HubRow({
 			</MessageContainer>
 		);
 	}
+	const detailContent = (
+		<>
+			<p className={cn("text-body-sm text-ink-muted")}>
+				<bdi dir="auto">
+					{identity}
+					{receipt.direction ? ` · ${receipt.direction}` : ""}
+					{/* The surface the operator sent from (`desktop`, `tui`, …): a wire token, shown as the marker spelled it. */}
+					{receipt.surface ? ` · ${receipt.surface}` : ""}
+					{receipt.jobId && receipt.label
+						? ` ${t("ui.chat.canonical.transcript.job_suffix", { id: receipt.jobId })}`
+						: ""}
+				</bdi>
+			</p>
+			{Object.values(receipt.sender).some(Boolean) ? (
+				<p className={cn("text-body-sm text-ink-muted")}>
+					<bdi dir="auto">{peerIdentityLine(receipt.sender)}</bdi>
+				</p>
+			) : null}
+			<p
+				className={cn("whitespace-pre-wrap break-words text-body-sm text-ink")}
+			>
+				<bdi dir="auto">{receipt.body}</bdi>
+			</p>
+		</>
+	);
+	const images = (record.images ?? [])
+		.filter(isPictureRef)
+		.map((image) => (
+			<CanonicalImage
+				key={image.id}
+				image={image}
+				scope={scope}
+				label={image.name ?? t("ui.chat.canonical.image_label")}
+			/>
+		));
+	if (!insideGroup) {
+		const senderName = hubSenderName(receipt, {
+			parent: t("ui.chat.run_details.composer.actor_parent"),
+		});
+		const label = senderName
+			? t("ui.chat.canonical.tool_group.message_from", {
+					name: senderName,
+				})
+			: t("ui.chat.canonical.segment.label.peer");
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure label={label}>
+					{detailContent}
+				</CalmReceiptDisclosure>
+				{images.length > 0 ? (
+					<div className={cn("mt-2 flex flex-wrap gap-2")}>{images}</div>
+				) : null}
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3507,39 +3660,10 @@ const HubRow = memo(function HubRow({
 				outcome="receipt"
 				durationS={null}
 				details={
-					<div className={cn("flex flex-col gap-2 px-3")}>
-						<p className={cn("text-body-sm text-ink-muted")}>
-							{identity}
-							{receipt.direction ? ` · ${receipt.direction}` : ""}
-							{/* The surface the operator sent from (`desktop`, `tui`, …): a wire token, shown as the marker spelled it. */}
-							{receipt.surface ? ` · ${receipt.surface}` : ""}
-							{receipt.jobId && receipt.label
-								? ` ${t("ui.chat.canonical.transcript.job_suffix", { id: receipt.jobId })}`
-								: ""}
-						</p>
-						{Object.values(receipt.sender).some(Boolean) ? (
-							<p className={cn("text-body-sm text-ink-muted")}>
-								{peerIdentityLine(receipt.sender)}
-							</p>
-						) : null}
-						<p
-							className={cn(
-								"whitespace-pre-wrap break-words text-body-sm text-ink",
-							)}
-						>
-							{receipt.body}
-						</p>
-					</div>
+					<div className={cn("flex flex-col gap-2 px-3")}>{detailContent}</div>
 				}
 			/>
-			{(record.images ?? []).filter(isPictureRef).map((image) => (
-				<CanonicalImage
-					key={image.id}
-					image={image}
-					scope={scope}
-					label={image.name ?? t("ui.chat.canonical.image_label")}
-				/>
-			))}
+			{images}
 		</MessageContainer>
 	);
 });
@@ -3547,11 +3671,45 @@ const HubRow = memo(function HubRow({
 const PeerRow = memo(function PeerRow({
 	record,
 	isSmallView,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "peer" }>;
 	isSmallView: boolean;
+	insideGroup?: boolean;
 }) {
+	useI18nLocale();
 	const detail = peerHasDetail(record.sender, record.body);
+	if (!insideGroup) {
+		const { name } = peerName(record.sender);
+		const label = name
+			? t("ui.chat.canonical.tool_group.message_from", { name })
+			: t("ui.chat.canonical.segment.label.peer");
+		// A pid-only sender with no body paints only the generic "Peer message"
+		// label when collapsed, so keep it expandable to expose `pid <N>`.
+		const hasExpandedDetail = detail || Boolean(!name && record.sender.pid);
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure label={label}>
+					{hasExpandedDetail ? (
+						<>
+							<p className={cn("text-body-sm text-ink-muted")}>
+								<bdi dir="auto">{peerIdentityLine(record.sender)}</bdi>
+							</p>
+							{record.body ? (
+								<p
+									className={cn(
+										"whitespace-pre-wrap break-words text-body-sm text-ink",
+									)}
+								>
+									<bdi dir="auto">{record.body}</bdi>
+								</p>
+							) : null}
+						</>
+					) : undefined}
+				</CalmReceiptDisclosure>
+			</MessageContainer>
+		);
+	}
 	if (!detail) {
 		return (
 			<MessageContainer isUser={false} isSmallView={isSmallView}>
@@ -4001,6 +4159,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	agentName = null,
 	onInterruptTurn,
 	approvalEpoch = null,
+	insideGroup = false,
 }: {
 	row: Row;
 	animateStream?: boolean;
@@ -4085,6 +4244,13 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * for the card's Cancel. Undefined means no control, by rule.
 	 */
 	onInterruptTurn?: () => void;
+	/**
+	 * True only when this row is mounted inside an expanded `<TurnSummary>`
+	 * group. Standalone top-level peer/hub/bridge/job_result receipts use calm
+	 * `<CalmReceiptDisclosure>`; technical `<ToolLedgerRow>` / `<TraceLine>`
+	 * treatment applies only inside an expanded group summary.
+	 */
+	insideGroup?: boolean;
 }) {
 	rowRenderCount.current += 1;
 	/*
@@ -4228,15 +4394,32 @@ const TranscriptRow = memo(function TranscriptRow({
 						record={record}
 						isSmallView={isSmallView}
 						scope={scope}
+						insideGroup={insideGroup}
 					/>
 				) : record.receipt ? (
-					<HubRow record={record} isSmallView={isSmallView} scope={scope} />
+					<HubRow
+						record={record}
+						isSmallView={isSmallView}
+						scope={scope}
+						insideGroup={insideGroup}
+					/>
 				) : (
-					<NoticeRow record={record} isSmallView={isSmallView} scope={scope} />
+					<NoticeRow
+						record={record}
+						isSmallView={isSmallView}
+						scope={scope}
+						insideGroup={insideGroup}
+					/>
 				);
 			break;
 		case "peer":
-			body = <PeerRow record={record} isSmallView={isSmallView} />;
+			body = (
+				<PeerRow
+					record={record}
+					isSmallView={isSmallView}
+					insideGroup={insideGroup}
+				/>
+			);
 			break;
 		case "ask_response":
 			body = <AskCard record={record} isSmallView={isSmallView} />;
@@ -8143,6 +8326,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		suppressClosingLine: boolean,
 		supplementCondensed = false,
 		opensTurn = false,
+		insideGroup = false,
 	) =>
 		group.row.record.kind === "collapsed_segment" ? null : (
 			<TranscriptRow
@@ -8184,6 +8368,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				agentMark={agentMark}
 				agentName={agentName}
 				onInterruptTurn={onInterruptTurn}
+				insideGroup={insideGroup}
 			/>
 		);
 
@@ -8341,6 +8526,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								entry.children.map((child, index) =>
 									renderGroup(
 										index === 0 ? atTraceTierGroup(child) : child,
+										true,
+										false,
+										false,
 										true,
 									),
 								)
