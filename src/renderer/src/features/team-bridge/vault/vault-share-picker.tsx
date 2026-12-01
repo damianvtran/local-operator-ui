@@ -1,6 +1,7 @@
 import {
 	DesktopVaultApi,
 	RADIENT_VAULT_CONSOLE_URL,
+	vaultErrorStatus,
 } from "@shared/api/local-operator/vault-api";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
@@ -22,17 +23,26 @@ import {
 	KeyRound,
 	Lock,
 } from "lucide-react";
-import { type FC, useCallback, useEffect, useRef, useState } from "react";
+import {
+	type FC,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import {
 	type DesktopVaultItemList,
 	type DesktopVaultItemSummary,
 	type DesktopVaultList,
+	type DesktopVaultStatus,
 	type DesktopVaultSummary,
 	TEAM_BRIDGE_MAX_VAULT_ITEMS,
 	type VaultItemKind,
 } from "../../../../../shared/team-bridge-contract";
 import {
 	type VaultPickerErrorKind,
+	classifyVaultOrgStatus,
 	classifyVaultPickerError,
 	formatVaultExpiry,
 	normalizeVaultItemKind,
@@ -42,6 +52,7 @@ export type VaultShareContext = {
 	tenantId?: string;
 	accountId?: string;
 	/** Injectable metadata readers for tests/stories; default to `DesktopVaultApi`. */
+	getStatus?: (tenantId: string) => Promise<DesktopVaultStatus>;
 	listVaults?: (tenantId: string) => Promise<DesktopVaultList>;
 	listItems?: (vaultId: string) => Promise<DesktopVaultItemList>;
 	openExternal?: (url: string) => void;
@@ -59,42 +70,37 @@ type ItemsLoadState =
 	| { status: "ready"; items: DesktopVaultItemSummary[] }
 	| { status: "error"; kind: VaultPickerErrorKind };
 
-function RowKindIcon({ kind }: { kind: VaultItemKind }) {
+function RowKindIcon({
+	kind,
+	className,
+}: {
+	kind: VaultItemKind;
+	className?: string;
+}) {
+	const iconClass = cn("shrink-0 text-ink-muted", className);
 	if (kind === "api_key" || kind === "token") {
-		return (
-			<KeyRound
-				size={14}
-				aria-hidden="true"
-				className="shrink-0 text-ink-muted"
-			/>
-		);
+		return <KeyRound size={14} aria-hidden="true" className={iconClass} />;
 	}
 	if (kind === "note") {
-		return (
-			<FileText
-				size={14}
-				aria-hidden="true"
-				className="shrink-0 text-ink-muted"
-			/>
-		);
+		return <FileText size={14} aria-hidden="true" className={iconClass} />;
 	}
-	return (
-		<Lock size={14} aria-hidden="true" className="shrink-0 text-ink-muted" />
-	);
+	return <Lock size={14} aria-hidden="true" className={iconClass} />;
 }
 
 /**
  * Composer "Share from Vault" toolbar action and popover (C4 Spec §5.2).
  *
  * Strictly metadata-only:
- * - Lists authorized manual vaults (`GET /v1/desktop/vault/vaults?tenant_id=...`)
- *   and their items (`GET /v1/desktop/vault/vaults/{id}/items`), staging only
- *   `{vault_id, item_id, name, kind}` on selection.
- * - Provides an external "Add new item in Console" link so plaintext secrets
- *   never enter the Electron renderer or main process.
- * - For signed-out or ineligible organizations (non-paid-Team / trial), renders
- *   the RFC-compliant pre-capture notice explaining paid Team eligibility and
- *   pointing to the local `secret` tool for device-only credentials.
+ * - Reads org Vault status (`GET /v1/desktop/vault/status?tenant_id=...`,
+ *   degrading gracefully on older backends that return 404/405/501), lists
+ *   authorized manual vaults (`GET /v1/desktop/vault/vaults?tenant_id=...`),
+ *   and lists item metadata (`GET /v1/desktop/vault/vaults/{id}/items`),
+ *   staging only `{vault_id, item_id, name, kind}` on selection.
+ * - Provides an external "Add new item in Console" link only when the active
+ *   step is ready so plaintext secrets never enter Electron.
+ * - Renders distinct, honest pre-capture notices for signed-out, missing
+ *   organization selection, ineligible plan (paid Team excluding trials),
+ *   disabled/unanchored org, frozen org, and transient errors.
  */
 export const TeamBridgeVaultSharePicker: FC<{
 	context: VaultShareContext;
@@ -115,6 +121,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 	onSelectItem,
 }) => {
 	useI18nLocale();
+	const titleId = useId();
 	const {
 		tenantId,
 		accountId,
@@ -122,6 +129,12 @@ export const TeamBridgeVaultSharePicker: FC<{
 		listItems = DesktopVaultApi.listItems,
 		openExternal = openConsolePage,
 	} = context;
+	// Default to the real status endpoint whenever the caller uses the real
+	// listVaults transport; if a test injects only `listVaults` without
+	// `getStatus`, degrade cleanly without issuing a stray real IPC call.
+	const getStatus =
+		context.getStatus ??
+		(context.listVaults ? undefined : DesktopVaultApi.status);
 	const [open, setOpen] = useState(false);
 	const [selectedVault, setSelectedVault] =
 		useState<DesktopVaultSummary | null>(null);
@@ -132,14 +145,46 @@ export const TeamBridgeVaultSharePicker: FC<{
 		status: "idle",
 	});
 	const generationRef = useRef(0);
+	const popoverRef = useRef<HTMLDivElement | null>(null);
+	const backButtonRef = useRef<HTMLButtonElement | null>(null);
+	const vaultButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+	const prevSelectedVaultIdRef = useRef<string | null>(null);
+	const lastSelectedVaultIdRef = useRef<string | null>(null);
 
 	const loadVaults = useCallback(async () => {
 		const generation = ++generationRef.current;
-		if (!tenantId || !accountId) {
-			setVaultsState({ status: "error", kind: "plan_required" });
+		if (!accountId) {
+			setVaultsState({ status: "error", kind: "signed_out" });
+			return;
+		}
+		if (!tenantId) {
+			setVaultsState({ status: "error", kind: "no_workspace" });
 			return;
 		}
 		setVaultsState({ status: "loading" });
+		if (getStatus) {
+			try {
+				const statusPayload = await getStatus(tenantId);
+				if (generationRef.current !== generation) return;
+				const statusIssue = classifyVaultOrgStatus(statusPayload, tenantId);
+				if (statusIssue !== null) {
+					setVaultsState({ status: "error", kind: statusIssue });
+					return;
+				}
+			} catch (error) {
+				if (generationRef.current !== generation) return;
+				const httpStatus = vaultErrorStatus(error);
+				const isUnsupportedEndpoint =
+					httpStatus === 404 || httpStatus === 405 || httpStatus === 501;
+				if (!isUnsupportedEndpoint) {
+					const classified = classifyVaultPickerError(error);
+					if (classified !== "unavailable") {
+						setVaultsState({ status: "error", kind: classified });
+						return;
+					}
+				}
+			}
+		}
 		try {
 			const response = await listVaults(tenantId);
 			if (generationRef.current !== generation) return;
@@ -147,6 +192,17 @@ export const TeamBridgeVaultSharePicker: FC<{
 			const manualVaults = response.vaults.filter(
 				(vault) => vault.scope === "manual" && vault.state === "active",
 			);
+			// Fallback when `/status` is unavailable on an older daemon: org owners
+			// receive 200 with `state: "frozen"` vaults rather than 403 `vault_frozen`.
+			if (
+				manualVaults.length === 0 &&
+				response.vaults.some(
+					(vault) => vault.scope === "manual" && vault.state === "frozen",
+				)
+			) {
+				setVaultsState({ status: "error", kind: "frozen" });
+				return;
+			}
 			setVaultsState({ status: "ready", vaults: manualVaults });
 		} catch (error) {
 			if (generationRef.current !== generation) return;
@@ -155,11 +211,12 @@ export const TeamBridgeVaultSharePicker: FC<{
 				kind: classifyVaultPickerError(error),
 			});
 		}
-	}, [tenantId, accountId, listVaults]);
+	}, [tenantId, accountId, getStatus, listVaults]);
 
 	const loadItems = useCallback(
 		async (vault: DesktopVaultSummary) => {
 			const generation = ++generationRef.current;
+			lastSelectedVaultIdRef.current = vault.id;
 			setSelectedVault(vault);
 			setItemsState({ status: "loading" });
 			try {
@@ -181,27 +238,87 @@ export const TeamBridgeVaultSharePicker: FC<{
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `tenantId` and `accountId` are scope-change triggers that close the popover and clear stale vault/item lists across org or account switches.
 	useEffect(() => {
 		generationRef.current += 1;
+		prevSelectedVaultIdRef.current = null;
+		lastSelectedVaultIdRef.current = null;
 		setSelectedVault(null);
 		setVaultsState({ status: "idle" });
 		setItemsState({ status: "idle" });
 		setOpen(false);
 	}, [tenantId, accountId]);
 
+	// Keep keyboard focus inside the popover across vault <-> item step
+	// transitions so unmounting the clicked button never drops focus to BODY.
+	useEffect(() => {
+		const currentId = selectedVault?.id ?? null;
+		const previousId = prevSelectedVaultIdRef.current;
+		prevSelectedVaultIdRef.current = currentId;
+		if (!open || previousId === currentId) return;
+		if (currentId !== null) {
+			backButtonRef.current?.focus();
+		} else {
+			const returnId = lastSelectedVaultIdRef.current;
+			const target =
+				(returnId ? vaultButtonRefs.current.get(returnId) : undefined) ??
+				vaultButtonRefs.current.values().next().value;
+			if (target) {
+				target.focus();
+			} else {
+				popoverRef.current?.focus();
+			}
+		}
+	}, [open, selectedVault?.id]);
+
 	const handleOpenChange = (nextOpen: boolean) => {
 		setOpen(nextOpen);
 		if (nextOpen) {
+			prevSelectedVaultIdRef.current = null;
 			setSelectedVault(null);
 			setItemsState({ status: "idle" });
 			void loadVaults();
 		} else {
 			generationRef.current += 1;
+			prevSelectedVaultIdRef.current = null;
+			setSelectedVault(null);
 		}
 	};
 
 	const renderNotice = (kind: VaultPickerErrorKind) => {
+		if (kind === "signed_out") {
+			return (
+				<div
+					role="alert"
+					data-vault-picker-notice="signed_out"
+					className="flex flex-col gap-2 py-1"
+				>
+					<p className="font-medium text-body-sm text-ink">
+						{t("ui.teamBridge.vault.picker.signed_out_title")}
+					</p>
+					<p className="text-meta text-ink-muted leading-snug">
+						{t("ui.teamBridge.vault.picker.signed_out_body")}
+					</p>
+				</div>
+			);
+		}
+		if (kind === "no_workspace") {
+			return (
+				<div
+					role="alert"
+					data-vault-picker-notice="no_workspace"
+					className="flex flex-col gap-2 py-1"
+				>
+					<p className="font-medium text-body-sm text-ink">
+						{t("ui.teamBridge.vault.picker.no_workspace_title")}
+					</p>
+					<p className="text-meta text-ink-muted leading-snug">
+						{t("ui.teamBridge.vault.picker.no_workspace_body")}
+					</p>
+				</div>
+			);
+		}
 		if (kind === "plan_required") {
 			return (
 				<div
+					role="alert"
 					data-vault-picker-notice="plan_required"
 					className="flex flex-col gap-2 py-1"
 				>
@@ -213,7 +330,33 @@ export const TeamBridgeVaultSharePicker: FC<{
 					</p>
 					<Button
 						type="button"
-						variant="outline"
+						variant="tonal"
+						size="sm"
+						className="mt-1 w-full justify-between"
+						onClick={() => openExternal(RADIENT_VAULT_CONSOLE_URL)}
+					>
+						<span>{t("ui.teamBridge.vault.picker.open_console")}</span>
+						<ExternalLink size={13} aria-hidden="true" />
+					</Button>
+				</div>
+			);
+		}
+		if (kind === "disabled") {
+			return (
+				<div
+					role="alert"
+					data-vault-picker-notice="disabled"
+					className="flex flex-col gap-2 py-1"
+				>
+					<p className="font-medium text-body-sm text-ink">
+						{t("ui.teamBridge.vault.picker.disabled_title")}
+					</p>
+					<p className="text-meta text-ink-muted leading-snug">
+						{t("ui.teamBridge.vault.picker.disabled_body")}
+					</p>
+					<Button
+						type="button"
+						variant="tonal"
 						size="sm"
 						className="mt-1 w-full justify-between"
 						onClick={() => openExternal(RADIENT_VAULT_CONSOLE_URL)}
@@ -227,6 +370,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 		if (kind === "frozen") {
 			return (
 				<div
+					role="alert"
 					data-vault-picker-notice="frozen"
 					className="flex flex-col gap-2 py-1"
 				>
@@ -235,7 +379,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 					</p>
 					<Button
 						type="button"
-						variant="outline"
+						variant="tonal"
 						size="sm"
 						className="mt-1 w-full justify-between"
 						onClick={() => openExternal(RADIENT_VAULT_CONSOLE_URL)}
@@ -248,6 +392,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 		}
 		return (
 			<div
+				role="alert"
 				data-vault-picker-notice="unavailable"
 				className="flex flex-col items-start gap-2 py-1"
 			>
@@ -258,7 +403,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 				</p>
 				<Button
 					type="button"
-					variant="outline"
+					variant="tonal"
 					size="sm"
 					onClick={() => {
 						if (selectedVault) void loadItems(selectedVault);
@@ -271,6 +416,10 @@ export const TeamBridgeVaultSharePicker: FC<{
 		);
 	};
 
+	const activeStepReady =
+		selectedVault === null
+			? vaultsState.status === "ready"
+			: itemsState.status === "ready";
 	const nowMs = Date.now();
 
 	return (
@@ -289,18 +438,23 @@ export const TeamBridgeVaultSharePicker: FC<{
 				</Button>
 			</PopoverTrigger>
 			<PopoverContent
+				ref={popoverRef}
 				align="end"
 				side="top"
+				collisionPadding={8}
+				aria-labelledby={titleId}
 				data-vault-share-popover=""
-				className="w-80 p-3"
+				className="w-80 max-w-[calc(100vw-1rem)] p-3"
 			>
 				<div className="flex flex-col gap-2">
 					<div className="flex items-center gap-1.5">
 						{selectedVault && (
 							<Button
+								ref={backButtonRef}
 								type="button"
 								variant="ghost"
 								size="icon-sm"
+								data-vault-picker-back=""
 								aria-label={t("ui.teamBridge.vault.picker.back")}
 								onClick={() => {
 									generationRef.current += 1;
@@ -311,7 +465,10 @@ export const TeamBridgeVaultSharePicker: FC<{
 								<ArrowLeft size={14} aria-hidden="true" />
 							</Button>
 						)}
-						<span className="min-w-0 flex-1 truncate font-semibold text-body-sm text-ink">
+						<span
+							id={titleId}
+							className="min-w-0 flex-1 truncate font-semibold text-body-sm text-ink"
+						>
 							{selectedVault ? (
 								<bdi>
 									{selectedVault.name?.trim() ||
@@ -325,10 +482,13 @@ export const TeamBridgeVaultSharePicker: FC<{
 
 					{selectedVault ? (
 						itemsState.status === "loading" ? (
-							<div className="flex items-center gap-2 py-4 text-meta text-ink-muted">
+							<output
+								aria-live="polite"
+								className="flex items-center gap-2 py-4 text-meta text-ink-muted"
+							>
 								<Spinner size="sm" />
 								<span>{t("ui.teamBridge.vault.picker.loading_items")}</span>
-							</div>
+							</output>
 						) : itemsState.status === "error" ? (
 							renderNotice(itemsState.kind)
 						) : itemsState.status === "ready" ? (
@@ -345,7 +505,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 											})}
 										</p>
 									)}
-									<ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+									<ul className="-m-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1">
 										{itemsState.items.map((item) => {
 											const kind = normalizeVaultItemKind(item.kind);
 											const staged = isStaged(item.vault_id, item.id);
@@ -356,13 +516,22 @@ export const TeamBridgeVaultSharePicker: FC<{
 											const isExpired =
 												item.availability === "expired" || expiredByClock;
 											const isFrozen = item.availability === "frozen";
-											const rowDisabled =
-												staged || isExpired || isFrozen || atLimit;
+											const unavailableDisabled =
+												isExpired || isFrozen || (atLimit && !staged);
+											const rowDisabled = staged || unavailableDisabled;
 											const statusText = isExpired
 												? t("ui.teamBridge.vault.picker.item_expired")
 												: isFrozen
 													? t("ui.teamBridge.vault.picker.item_frozen")
 													: formatVaultExpiry(item.expires_at, nowMs);
+											const iconToneClass = unavailableDisabled
+												? "text-ink-disabled"
+												: "text-ink-muted";
+											const metaToneClass = unavailableDisabled
+												? "text-ink-disabled"
+												: staged
+													? "text-ink-dim"
+													: "text-ink-muted";
 											return (
 												<li key={item.id}>
 													<button
@@ -379,25 +548,35 @@ export const TeamBridgeVaultSharePicker: FC<{
 															setOpen(false);
 														}}
 														className={cn(
-															"flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start transition-colors duration-fast focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
-															rowDisabled
+															"flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start transition-colors duration-fast focus-visible:-outline-offset-2!",
+															unavailableDisabled
 																? "cursor-not-allowed text-ink-disabled"
-																: "cursor-pointer text-ink hover:bg-row-hover",
+																: staged
+																	? "cursor-default text-ink-muted"
+																	: "cursor-pointer text-ink hover:bg-sunken",
 														)}
 													>
-														<RowKindIcon kind={kind} />
+														<RowKindIcon
+															kind={kind}
+															className={iconToneClass}
+														/>
 														<span className="flex min-w-0 flex-1 flex-col">
-															<bdi className="truncate text-body-sm font-medium leading-tight">
+															<bdi className="truncate font-medium text-body-sm leading-snug">
 																{item.name}
 															</bdi>
-															<span className="truncate text-meta-sm text-ink-muted leading-tight">
+															<span
+																className={cn(
+																	"truncate text-meta-sm leading-snug",
+																	metaToneClass,
+																)}
+															>
 																{t("ui.teamBridge.vault.pill.kind", { kind })}
 																{" · "}
 																{statusText}
 															</span>
 														</span>
 														{staged && (
-															<span className="flex shrink-0 items-center gap-1 text-meta-sm text-accent">
+															<span className="flex shrink-0 items-center gap-1 text-meta-sm text-ink-muted">
 																<Check size={13} aria-hidden="true" />
 																{t("ui.teamBridge.vault.picker.item_staged")}
 															</span>
@@ -411,10 +590,13 @@ export const TeamBridgeVaultSharePicker: FC<{
 							)
 						) : null
 					) : vaultsState.status === "loading" ? (
-						<div className="flex items-center gap-2 py-4 text-meta text-ink-muted">
+						<output
+							aria-live="polite"
+							className="flex items-center gap-2 py-4 text-meta text-ink-muted"
+						>
 							<Spinner size="sm" />
 							<span>{t("ui.teamBridge.vault.picker.loading")}</span>
-						</div>
+						</output>
 					) : vaultsState.status === "error" ? (
 						renderNotice(vaultsState.kind)
 					) : vaultsState.status === "ready" ? (
@@ -423,14 +605,21 @@ export const TeamBridgeVaultSharePicker: FC<{
 								{t("ui.teamBridge.vault.picker.empty_vaults")}
 							</p>
 						) : (
-							<ul className="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+							<ul className="-m-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1">
 								{vaultsState.vaults.map((vault) => (
 									<li key={vault.id}>
 										<button
+											ref={(node) => {
+												if (node) {
+													vaultButtonRefs.current.set(vault.id, node);
+												} else {
+													vaultButtonRefs.current.delete(vault.id);
+												}
+											}}
 											type="button"
 											data-vault-picker-vault={vault.id}
 											onClick={() => void loadItems(vault)}
-											className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-ink transition-colors duration-fast hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1"
+											className="flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-start text-ink transition-colors duration-fast hover:bg-sunken focus-visible:-outline-offset-2!"
 										>
 											<Lock
 												size={14}
@@ -438,12 +627,12 @@ export const TeamBridgeVaultSharePicker: FC<{
 												className="shrink-0 text-ink-muted"
 											/>
 											<span className="flex min-w-0 flex-1 flex-col">
-												<bdi className="truncate text-body-sm font-medium leading-tight">
+												<bdi className="truncate font-medium text-body-sm leading-snug">
 													{vault.name?.trim() ||
 														t("ui.teamBridge.vault.picker.unnamed_vault")}
 												</bdi>
 												{typeof vault.item_count === "number" && (
-													<span className="truncate text-meta-sm text-ink-muted leading-tight">
+													<span className="truncate text-meta-sm text-ink-muted leading-snug">
 														{t("ui.teamBridge.vault.picker.vault_item_count", {
 															count: vault.item_count,
 														})}
@@ -462,13 +651,14 @@ export const TeamBridgeVaultSharePicker: FC<{
 						)
 					) : null}
 
-					{(vaultsState.status === "ready" || selectedVault !== null) && (
-						<div className="border-t border-hairline pt-2">
+					{activeStepReady && (
+						<div className="flex flex-col gap-1">
+							<div aria-hidden="true" className="my-1 h-px divider-inset" />
 							<button
 								type="button"
 								data-vault-picker-add-console=""
 								onClick={() => openExternal(RADIENT_VAULT_CONSOLE_URL)}
-								className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-body-sm text-accent transition-colors duration-fast hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1"
+								className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-body-sm text-accent transition-colors duration-fast hover:bg-sunken focus-visible:outline-offset-1!"
 							>
 								<span>{t("ui.teamBridge.vault.picker.add_in_console")}</span>
 								<ExternalLink size={13} aria-hidden="true" />

@@ -15461,6 +15461,8 @@ export type MessageParams = {
 	"ui.teamBridge.threadRow.unread_badge": { count: number; label: string };
 	"ui.teamBridge.vault.picker.add_in_console": undefined;
 	"ui.teamBridge.vault.picker.back": undefined;
+	"ui.teamBridge.vault.picker.disabled_body": undefined;
+	"ui.teamBridge.vault.picker.disabled_title": undefined;
 	"ui.teamBridge.vault.picker.empty_items": undefined;
 	"ui.teamBridge.vault.picker.empty_vaults": undefined;
 	"ui.teamBridge.vault.picker.error": undefined;
@@ -15472,9 +15474,13 @@ export type MessageParams = {
 	"ui.teamBridge.vault.picker.limit_reached": { max: number };
 	"ui.teamBridge.vault.picker.loading": undefined;
 	"ui.teamBridge.vault.picker.loading_items": undefined;
+	"ui.teamBridge.vault.picker.no_workspace_body": undefined;
+	"ui.teamBridge.vault.picker.no_workspace_title": undefined;
 	"ui.teamBridge.vault.picker.open_console": undefined;
 	"ui.teamBridge.vault.picker.plan_required_body": undefined;
 	"ui.teamBridge.vault.picker.plan_required_title": undefined;
+	"ui.teamBridge.vault.picker.signed_out_body": undefined;
+	"ui.teamBridge.vault.picker.signed_out_title": undefined;
 	"ui.teamBridge.vault.picker.title": undefined;
 	"ui.teamBridge.vault.picker.trigger": undefined;
 	"ui.teamBridge.vault.picker.unnamed_vault": undefined;

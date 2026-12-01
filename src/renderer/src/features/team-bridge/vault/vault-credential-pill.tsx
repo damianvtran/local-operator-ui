@@ -133,20 +133,24 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 
 	const baseClass =
 		"inline-flex max-w-full min-w-0 items-center gap-2 rounded-md border border-control bg-sunken px-2.5 py-1.5 text-start text-body-sm transition-colors duration-fast";
+	const interactiveClass =
+		"cursor-pointer hover:bg-surface focus-visible:outline-offset-1!";
 
 	if (view.state === "loading") {
 		return (
-			<div
+			<output
+				aria-live="polite"
+				aria-busy="true"
 				data-vault-pill="loading"
 				data-vault-id={vaultId}
 				data-vault-item-id={itemId}
 				className={cn(baseClass, "text-ink-muted")}
 			>
 				<Lock size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-				<span className="truncate text-meta text-ink-muted">
+				<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
 					{t("ui.teamBridge.vault.pill.loading")}
 				</span>
-			</div>
+			</output>
 		);
 	}
 
@@ -160,19 +164,16 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-pill="available"
 				data-vault-id={vaultId}
 				data-vault-item-id={itemId}
-				title={t("ui.teamBridge.vault.pill.open_console")}
+				title={itemName}
 				onClick={() => openExternal(view.href)}
-				className={cn(
-					baseClass,
-					"cursor-pointer text-ink hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
-				)}
+				className={cn(baseClass, interactiveClass, "text-ink")}
 			>
 				<KindIcon kind={view.kind} />
 				<span className="flex min-w-0 flex-col">
-					<bdi className="truncate font-medium text-body-sm text-ink leading-tight">
+					<bdi className="truncate font-medium text-body-sm text-ink leading-snug">
 						{itemName}
 					</bdi>
-					<span className="truncate text-meta-sm text-ink-muted leading-tight">
+					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
 						{kindLabel}
 						{" · "}
 						{expiryLabel}
@@ -196,10 +197,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-item-id={itemId}
 				title={t("ui.teamBridge.vault.pill.open_console")}
 				onClick={() => openExternal(view.href)}
-				className={cn(
-					baseClass,
-					"cursor-pointer text-ink hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
-				)}
+				className={cn(baseClass, interactiveClass, "text-ink")}
 			>
 				<ShieldAlert
 					size={15}
@@ -207,10 +205,10 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					className="shrink-0 text-ink-muted"
 				/>
 				<span className="flex min-w-0 flex-col">
-					<span className="truncate font-medium text-body-sm text-ink leading-tight">
+					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
 						{t("ui.teamBridge.vault.pill.no_access")}
 					</span>
-					<span className="truncate text-meta-sm text-ink-muted leading-tight">
+					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
 						{t("ui.teamBridge.vault.pill.no_access_hint")}
 					</span>
 				</span>
@@ -235,10 +233,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-item-id={itemId}
 				title={t("ui.teamBridge.vault.pill.open_console")}
 				onClick={() => openExternal(view.href)}
-				className={cn(
-					baseClass,
-					"cursor-pointer text-ink-muted hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
-				)}
+				className={cn(baseClass, interactiveClass, "text-ink-muted")}
 			>
 				<ClockAlert
 					size={15}
@@ -246,10 +241,10 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					className="shrink-0 text-ink-dim"
 				/>
 				<span className="flex min-w-0 flex-col">
-					<bdi className="truncate font-medium text-body-sm text-ink-muted leading-tight">
+					<bdi className="whitespace-normal break-words font-medium text-body-sm text-ink-muted leading-snug">
 						{primaryLabel}
 					</bdi>
-					<span className="truncate text-meta-sm text-ink-dim leading-tight">
+					<span className="whitespace-normal break-words text-meta-sm text-ink-dim leading-snug">
 						{t("ui.teamBridge.vault.pill.open_console")}
 					</span>
 				</span>
@@ -271,10 +266,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				data-vault-item-id={itemId}
 				title={t("ui.teamBridge.vault.pill.open_console")}
 				onClick={() => openExternal(view.href)}
-				className={cn(
-					baseClass,
-					"cursor-pointer text-ink-muted hover:bg-row-hover focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1",
-				)}
+				className={cn(baseClass, interactiveClass, "text-ink-muted")}
 			>
 				<Snowflake
 					size={15}
@@ -282,10 +274,10 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 					className="shrink-0 text-ink-muted"
 				/>
 				<span className="flex min-w-0 flex-col">
-					<span className="truncate font-medium text-body-sm text-ink leading-tight">
+					<span className="whitespace-normal break-words font-medium text-body-sm text-ink leading-snug">
 						{t("ui.teamBridge.vault.pill.frozen")}
 					</span>
-					<span className="truncate text-meta-sm text-ink-muted leading-tight">
+					<span className="whitespace-normal break-words text-meta-sm text-ink-muted leading-snug">
 						{t("ui.teamBridge.vault.pill.open_console")}
 					</span>
 				</span>
@@ -307,7 +299,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 				className={cn(baseClass, "text-ink-muted")}
 			>
 				<Ban size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-				<span className="truncate text-meta text-ink-muted">
+				<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
 					{t("ui.teamBridge.vault.pill.conversation_disabled")}
 				</span>
 			</div>
@@ -323,7 +315,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 			className={cn(baseClass, "text-ink-muted")}
 		>
 			<Lock size={15} aria-hidden="true" className="shrink-0 text-ink-dim" />
-			<span className="truncate text-meta text-ink-muted">
+			<span className="whitespace-normal break-words text-meta text-ink-muted leading-snug">
 				{t("ui.teamBridge.vault.pill.not_found")}
 			</span>
 		</div>
@@ -333,7 +325,8 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 /**
  * List of Vault credential pills rendered under a Team Bridge message row.
  * Renders nothing when a message has no `vault_items`, preserving byte-exact
- * markup for ordinary messages.
+ * markup for ordinary messages. Defensively deduplicates `(vault_id, item_id)`
+ * pairs so React keys never collide even if a caller bypasses schema parsing.
  */
 export const TeamBridgeVaultPills: FC<{
 	items: readonly TeamBridgeVaultItem[];
@@ -343,13 +336,21 @@ export const TeamBridgeVaultPills: FC<{
 }> = ({ items, accountId, fetchStatus, openExternal }) => {
 	useI18nLocale();
 	if (items.length === 0) return null;
+	const uniqueItems: TeamBridgeVaultItem[] = [];
+	const seen = new Set<string>();
+	for (const item of items) {
+		const key = `${item.vault_id}:${item.item_id}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		uniqueItems.push(item);
+	}
 	return (
 		<ul
 			aria-label={t("ui.teamBridge.vault.pill.list_label")}
 			data-vault-pills=""
 			className="mt-1.5 flex flex-wrap gap-2"
 		>
-			{items.map((item) => (
+			{uniqueItems.map((item) => (
 				<li
 					key={`${item.vault_id}:${item.item_id}`}
 					className="min-w-0 max-w-full"

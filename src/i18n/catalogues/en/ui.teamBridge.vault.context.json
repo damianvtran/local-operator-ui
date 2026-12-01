@@ -75,14 +75,14 @@
 		"tone": "plain",
 		"length": "One short sentence.",
 		"placeholders": {},
-		"note": "Matches VAULT.md section 10.2 no_access state; clicking opens Console to request access."
+		"note": "Matches VAULT.md section 10.2 no_access state."
 	},
 	"ui.teamBridge.vault.pill.no_access_hint": {
 		"role": "secondary hint inside a no_access vault credential pill",
 		"tone": "plain",
-		"length": "Short; one line.",
+		"length": "One short sentence.",
 		"placeholders": {},
-		"note": "Tells the reader that clicking opens Radient Console where access can be requested."
+		"note": "Directs the reader to ask a vault owner to grant access (do not promise an in-Console request-access flow)."
 	},
 	"ui.teamBridge.vault.pill.expired": {
 		"role": "primary label inside an expired vault credential pill",
@@ -230,15 +230,57 @@
 		"placeholders": {},
 		"note": "Opens https://console.radienthq.com/dashboard/vaults in the external browser so plaintext credentials are never entered in desktop."
 	},
+	"ui.teamBridge.vault.picker.signed_out_title": {
+		"role": "heading of the signed-out notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when the user is signed out of Radient or receives 401/identity_required; keep Radient and Vault as product names."
+	},
+	"ui.teamBridge.vault.picker.signed_out_body": {
+		"role": "body of the signed-out notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Directs the user to sign in to Radient in Settings; keep `secret` as the literal local tool name."
+	},
+	"ui.teamBridge.vault.picker.no_workspace_title": {
+		"role": "heading of the missing-organization notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when signed in but composing under 'All organizations' with no workspace selected yet."
+	},
+	"ui.teamBridge.vault.picker.no_workspace_body": {
+		"role": "body of the missing-organization notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short sentence.",
+		"placeholders": {},
+		"note": "Tells the user to pick an organization or open an existing conversation before picking a Vault item; keep Vault as the product name."
+	},
+	"ui.teamBridge.vault.picker.disabled_title": {
+		"role": "heading of the Vault-disabled notice in the Vault share popover",
+		"tone": "plain",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Shown when Vault is disabled or not yet enabled/anchored for the selected organization (distinct from plan_required and signed_out)."
+	},
+	"ui.teamBridge.vault.picker.disabled_body": {
+		"role": "body of the Vault-disabled notice in the Vault share popover",
+		"tone": "plain",
+		"length": "Two short sentences.",
+		"placeholders": {},
+		"note": "Explains that shared vaults are turned off or not yet enabled for this organization; keep `secret` as the literal local tool name."
+	},
 	"ui.teamBridge.vault.picker.plan_required_title": {
-		"role": "heading of the ineligible/signed-out notice in the Vault share popover",
+		"role": "heading of the plan-ineligible notice in the Vault share popover",
 		"tone": "plain",
 		"length": "One short phrase.",
 		"placeholders": {},
 		"note": "Keep Radient Vault as the product name; clearly states paid Team plan requirement."
 	},
 	"ui.teamBridge.vault.picker.plan_required_body": {
-		"role": "body of the ineligible/signed-out notice in the Vault share popover",
+		"role": "body of the plan-ineligible notice in the Vault share popover",
 		"tone": "plain",
 		"length": "Two short sentences.",
 		"placeholders": {},
@@ -249,7 +291,7 @@
 		"tone": "plain",
 		"length": "Two short sentences.",
 		"placeholders": {},
-		"note": "Shown when vault listing returns 403 vault_frozen."
+		"note": "Shown when vault status reports frozen, vault listing returns 403 vault_frozen, or an org owner only has frozen vaults."
 	},
 	"ui.teamBridge.vault.picker.error": {
 		"role": "error message when loading vaults fails transiently",

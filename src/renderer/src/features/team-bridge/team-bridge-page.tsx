@@ -4940,12 +4940,19 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 													size="icon-sm"
 													aria-label={t("ui.teamBridge.schedule.title")}
 													/* The line in the bar already says this while a send is in
-													   flight; the control says it too, so the refusal is
-													   reachable from the control itself (UX round 1, U3). */
+													   flight or files/vault items are staged; the control says it
+													   too so the refusal is reachable directly on hover (UX round
+													   1, U3; Vault design D5). */
 													title={
-														sending
-															? t("ui.chat.canonical.send_failure.send_lock")
-															: undefined
+														stagedFileCount > 0
+															? t("ui.teamBridge.files.no_schedule")
+															: stagedVaultCount > 0
+																? t("ui.teamBridge.vault.staged.no_schedule")
+																: sending
+																	? t(
+																			"ui.chat.canonical.send_failure.send_lock",
+																		)
+																	: undefined
 													}
 													aria-describedby={
 														draftState.current?.createUncertain && !scheduling

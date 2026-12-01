@@ -297,8 +297,7 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 		onSubmit: async (message) => {
 			if (files.busy || files.blocked) return false;
 			const keys = files.chips.map((chip) => chip.key);
-			const vaultKeys = vaultItems.items.map((item) => item.key);
-			const vaultRefs = vaultItems.toWireRefs();
+			const vaultReceipt = vaultItems.captureSend();
 			// @-mentions: stage this text's `mentions[]` for its send (mentions/).
 			stageMentionsRef.current(message);
 			// Typing stops BEFORE the message leaves, and no heartbeat may follow
@@ -316,14 +315,14 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						]?.attachments ?? NO_ATTACHMENTS
 					).map((entry) => entry.path),
 					files.receipt(),
-					vaultRefs.length > 0 ? vaultRefs : undefined,
+					vaultReceipt.refs.length > 0 ? vaultReceipt.refs : undefined,
 				);
 			} finally {
 				typingSend.onSendEnd();
 			}
 			if (accepted) {
 				for (const key of keys) files.remove(key);
-				vaultItems.removeKeys(vaultKeys);
+				vaultReceipt.retire();
 			}
 			return accepted;
 		},
@@ -828,18 +827,24 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 							{/* THE CHORD, AT THE POINT OF TYPING and inside the row, so it
 							    reserves no line of its own. It never leaves the layout:
 							    `opacity` carries its visibility so the controls cannot reflow.
-							    It shows only on an EMPTY, FOCUSED field - the moment someone is
-							    about to type - and gets out of the way once a draft exists, where
-							    a long caption beside the send control competed with it (design
-							    review round 3, D2). Focus is read by CSS through the bar's
-							    `group`, so no render follows a focus change. */}
+							    The default keyboard-chord fallback shows only on an EMPTY,
+							    FOCUSED field and gets out of the way once a draft exists (design
+							    review round 3, D2); an explicit host `hint` (e.g. why Schedule is
+							    disabled for staged files or Vault items, or send-lock) stays
+							    visible and screen-reader accessible even when content exists. */}
 							<span
+								data-composer-hint=""
+								title={hint}
 								className={cn(
-									"min-w-0 flex-1 truncate ps-1.5 text-meta-sm text-ink-dim opacity-0 transition-opacity duration-fast",
-									!hasContent && "group-has-[textarea:focus]:opacity-100",
+									"min-w-0 flex-1 truncate ps-1.5 text-meta-sm text-ink-dim transition-opacity duration-fast",
+									hint
+										? "opacity-100"
+										: cn(
+												"opacity-0",
+												!hasContent && "group-has-[textarea:focus]:opacity-100",
+											),
 								)}
-								// Read out only while it can show: on the empty field.
-								aria-hidden={hasContent}
+								aria-hidden={!hint && hasContent}
 							>
 								{hint ?? t("ui.teamBridge.composer.hint")}
 							</span>

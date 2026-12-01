@@ -335,15 +335,14 @@ function TeamBridgeThreadPaneBody({
 		// Retire the press-time keys only, like the channel composer; clearing
 		// the live queue would discard files that this request never bound.
 		const fileKeys = files.chips.map((chip) => chip.key);
-		const vaultKeys = vaultItems.items.map((item) => item.key);
-		const vaultRefs = vaultItems.toWireRefs();
+		const vaultReceipt = vaultItems.captureSend();
 		// The idempotency key is reused only for the SAME text, attachment, file,
 		// and vault_items set: the hub's replay check compares all of them, so a
 		// changed set needs a fresh client_ref.
 		const signature = JSON.stringify([
 			ids,
 			files.chips.map((chip) => chip.id ?? chip.key),
-			vaultRefs,
+			vaultReceipt.refs,
 		]);
 		const entry =
 			pending.current?.body === body && pending.current.images === signature
@@ -370,10 +369,10 @@ function TeamBridgeThreadPaneBody({
 				entry.clientRef,
 				ids,
 				fileIds,
-				vaultRefs.length > 0 ? vaultRefs : undefined,
+				vaultReceipt.refs.length > 0 ? vaultReceipt.refs : undefined,
 			);
 			for (const key of fileKeys) files.remove(key);
-			vaultItems.removeKeys(vaultKeys);
+			vaultReceipt.retire();
 			pending.current = null;
 			images.clearSent(ids);
 			setDraft((current) => (current.trim() === body ? "" : current));

@@ -2,7 +2,8 @@
  * The renderer's metadata-only Radient Vault client (C4 Spec §5.2).
  *
  * SECURITY BOUNDARY. Every call goes through `desktopResult` and maps ONLY to
- * the three read-only metadata/status desktop proxy endpoints:
+ * the four read-only metadata/status desktop proxy endpoints:
+ *   - `GET /v1/desktop/vault/status?tenant_id={tenant_id}`
  *   - `GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`
  *   - `GET /v1/desktop/vault/vaults?tenant_id={tenant_id}`
  *   - `GET /v1/desktop/vault/vaults/{vault_id}/items`
@@ -15,11 +16,13 @@
 import {
 	type DesktopVaultItemList,
 	type DesktopVaultList,
+	type DesktopVaultStatus,
 	VAULT_ID_RE,
 	VAULT_ITEM_ID_RE,
 	type VaultItemStatus,
 	desktopVaultItemListSchema,
 	desktopVaultListSchema,
+	desktopVaultStatusSchema,
 	vaultItemStatusSchema,
 } from "../../../../../shared/team-bridge-contract";
 import { DesktopControlError, desktopResult } from "./desktop-api";
@@ -84,6 +87,14 @@ export function vaultErrorStatus(error: unknown): number | null {
 }
 
 export const DesktopVaultApi = {
+	async status(tenantId: string): Promise<DesktopVaultStatus> {
+		const answer = await desktopResult<unknown>({
+			op: "vault.status",
+			tenant_id: tenantId,
+		});
+		return desktopVaultStatusSchema.parse(answer);
+	},
+
 	async itemStatus(vaultId: string, itemId: string): Promise<VaultItemStatus> {
 		const answer = await desktopResult<unknown>({
 			op: "vault.item.status",

@@ -79,6 +79,7 @@ export {
 	teamBridgeVaultItemRefSchema,
 	teamBridgeMessageSchema,
 	vaultItemStatusSchema,
+	desktopVaultStatusSchema,
 	desktopVaultListSchema,
 	desktopVaultItemListSchema,
 } from './src/shared/team-bridge-contract';
@@ -98,6 +99,9 @@ export {
 	TeamBridgeVaultPills,
 	TeamBridgeVaultSharePicker,
 	TeamBridgeVaultStrip,
+	useTeamBridgeVaultItems,
+	classifyVaultOrgStatus,
+	classifyVaultPickerError,
 	resolveVaultPillStatus,
 	resolveVaultPillError,
 	formatVaultExpiry,
@@ -149,6 +153,13 @@ const FIXED_NOW = Date.parse("2026-12-01T12:00:00Z");
 const PAID_TEAM_RE = /paid Team plan/i;
 const TRIALS_EXCLUDED_RE = /trials excluded/i;
 const LOCAL_SECRET_RE = /local secret tool/i;
+const SIGN_IN_RE = /Sign in to Radient/i;
+const SELECT_ORG_RE = /Select an organization/i;
+const DISABLED_ORG_RE = /isn't enabled for this organization/i;
+const FROZEN_NOTICE_RE = /vaults are frozen/i;
+const EMPTY_VAULTS_RE = /No manual vaults available yet/i;
+const VAULT_OWNER_ACCESS_RE = /Ask a vault owner to add you to this vault/i;
+const REQUEST_ACCESS_RE = /request access/i;
 
 const baseMessage = (extra = {}) => ({
 	id: "bcmsg_1",
@@ -289,9 +300,32 @@ test("teamBridgeMessageSchema parses vault_items and catches malformed values wi
 	);
 	assert.equal(capped.body, "Still intact");
 	assert.equal(capped.vault_items, undefined);
+
+	// Inbound duplicate (vault_id, item_id) pairs are rejected symmetrically with
+	// outbound send validation, catching to undefined without dropping the message.
+	const duplicateInbound = m.teamBridgeMessageSchema.parse(
+		baseMessage({
+			body: "Keep body despite dupes",
+			vault_items: [
+				{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 },
+				{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 },
+			],
+		}),
+	);
+	assert.equal(duplicateInbound.body, "Keep body despite dupes");
+	assert.equal(duplicateInbound.vault_items, undefined);
 });
 
-test("desktopRequestSchema and desktopEndpoint wire the three metadata-only vault routes and empty-body vault_items send", () => {
+test("desktopRequestSchema and desktopEndpoint wire the four metadata-only vault routes and empty-body vault_items send", () => {
+	const orgStatusReq = m.desktopRequestSchema.parse({
+		op: "vault.status",
+		tenant_id: TENANT_ID,
+	});
+	assert.deepEqual(m.desktopEndpoint(orgStatusReq), {
+		path: `/v1/desktop/vault/status?tenant_id=${encodeURIComponent(TENANT_ID)}`,
+		method: "GET",
+	});
+
 	const statusReq = m.desktopRequestSchema.parse({
 		op: "vault.item.status",
 		vault_id: VAULT_A,
@@ -377,6 +411,26 @@ test("desktopRequestSchema and desktopEndpoint wire the three metadata-only vaul
 test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send forwards vault_items", async () => {
 	dom.window.api.desktop.request = async (req) => {
 		desktopCalls.push(req);
+		if (req.op === "vault.status") {
+			return {
+				status: 200,
+				body: {
+					result: {
+						api_version: "radient-vault-api-v1",
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "owner",
+								eligible: true,
+								tenant_state: "enabled",
+								secret_leak: "STRIP_ME",
+							},
+						],
+						value: "STRIP_TOP_LEVEL",
+					},
+				},
+			};
+		}
 		if (req.op === "vault.item.status") {
 			return {
 				status: 200,
@@ -407,6 +461,11 @@ test("DesktopVaultApi strips unexpected secret fields and TeamBridgeApi.send for
 		}
 		return { status: 200, body: { result: { id: "bcmsg_sent" } } };
 	};
+
+	const orgStatus = await m.DesktopVaultApi.status(TENANT_ID);
+	assert.equal(orgStatus.organizations?.[0]?.tenant_state, "enabled");
+	assert.equal("value" in orgStatus, false);
+	assert.equal("secret_leak" in (orgStatus.organizations?.[0] ?? {}), false);
 
 	const status = await m.DesktopVaultApi.itemStatus(VAULT_A, ITEM_1);
 	assert.equal(status.state, "available");
@@ -454,6 +513,16 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		);
 		const btn = view.host.querySelector("button[data-vault-pill='available']");
 		assert.ok(btn, "available pill should render as clickable button");
+		assert.equal(
+			btn.getAttribute("title"),
+			"Prod Deploy Token",
+			"available pill exposes full item name via title",
+		);
+		assert.ok(
+			btn.className.includes("hover:bg-surface"),
+			"sunken pill hovers to bg-surface across all themes",
+		);
+		assert.equal(btn.className.includes("hover:bg-row-hover"), false);
 		const text = btn.textContent ?? "";
 		assert.ok(text.includes("Prod Deploy Token"));
 		assert.ok(text.includes("Token"));
@@ -491,7 +560,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 2. no_access -> opens Console item deep link (for VaultAccessRequestCard)
+	// 2. no_access -> directs user to vault owner (never promises Console request-access flow)
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -506,6 +575,15 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(
 			(btn.textContent ?? "").includes("You don't have access to this item"),
 		);
+		assert.match(btn.textContent ?? "", VAULT_OWNER_ACCESS_RE);
+		assert.doesNotMatch(btn.textContent ?? "", REQUEST_ACCESS_RE);
+		for (const span of btn.querySelectorAll("span")) {
+			assert.equal(
+				span.className.includes("truncate"),
+				false,
+				"no_access status sentences must wrap, never truncate",
+			);
+		}
 		await act(async () => {
 			btn.click();
 		});
@@ -513,7 +591,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 3. expired -> "<name> has expired", opens Console item deep link
+	// 3. expired -> "<name> has expired", opens Console item deep link, wraps without truncating
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -531,6 +609,11 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(
 			(btn.textContent ?? "").includes("Staging DB password has expired"),
 		);
+		assert.equal(
+			btn.querySelector("bdi").className.includes("truncate"),
+			false,
+		);
+		assert.ok(btn.querySelector("bdi").className.includes("whitespace-normal"));
 		await act(async () => {
 			btn.click();
 		});
@@ -538,7 +621,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 4. frozen -> opens Console
+	// 4. frozen -> opens Console, wraps without truncating
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -553,6 +636,9 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(
 			(btn.textContent ?? "").includes("Your organization's vaults are frozen"),
 		);
+		for (const span of btn.querySelectorAll("span")) {
+			assert.equal(span.className.includes("truncate"), false);
+		}
 		await act(async () => {
 			btn.click();
 		});
@@ -560,7 +646,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 5. not_found & unknown fallback -> non-interactive
+	// 5. not_found & unknown fallback -> non-interactive, wraps without truncating
 	for (const state of ["not_found", "some_unrecognized_future_state"]) {
 		openedUrls = [];
 		const view = await mount(
@@ -576,11 +662,15 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(
 			(div.textContent ?? "").includes("This item is no longer available"),
 		);
+		assert.equal(
+			div.querySelector("span").className.includes("truncate"),
+			false,
+		);
 		assert.deepEqual(openedUrls, []);
 		await view.unmount();
 	}
 
-	// 6. 403 conversation_vaults_disabled -> distinct non-interactive message
+	// 6. 403 conversation_vaults_disabled -> distinct non-interactive message, wraps
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -606,6 +696,35 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 			(div.textContent ?? "").includes(
 				"Credential sharing in conversations isn't available yet",
 			),
+		);
+		assert.equal(
+			div.querySelector("span").className.includes("truncate"),
+			false,
+		);
+		await view.unmount();
+	}
+
+	// 7. TeamBridgeVaultPills defensively deduplicates duplicate (vault_id, item_id) props
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultPills, {
+				items: [
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 },
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 },
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_2 },
+				],
+				fetchStatus: async (_v, itemId) => ({
+					state: "available",
+					name: itemId === ITEM_1 ? "First Key" : "Second Key",
+					kind: "api_key",
+					expires_at: null,
+				}),
+			}),
+		);
+		assert.equal(
+			view.host.querySelectorAll("[data-vault-pill='available']").length,
+			2,
+			"duplicate vault_items must render only once",
 		);
 		await view.unmount();
 	}
@@ -909,8 +1028,8 @@ test("TeamBridgeComposer Vault share picker stages removable chips and allows em
 	await view.unmount();
 });
 
-test("Vault share picker shows RFC-compliant paid-Team + local secret notice when signed out or ineligible", async () => {
-	// Case 1: signed out (missing accountId/tenantId)
+test("Vault share picker renders distinct honest notices for signed-out, missing-workspace, plan-ineligible, disabled, frozen-owner, and active-empty orgs", async () => {
+	// Case 1: signed out (!accountId) -> distinct signed_out notice (never claims paid Team plan)
 	{
 		const view = await mount(
 			React.createElement(m.TeamBridgeVaultSharePicker, {
@@ -927,29 +1046,69 @@ test("Vault share picker shows RFC-compliant paid-Team + local secret notice whe
 		await flushMicrotasks();
 
 		const notice = document.body.querySelector(
-			"[data-vault-picker-notice='plan_required']",
+			"[data-vault-picker-notice='signed_out']",
 		);
 		assert.ok(notice);
-		assert.match(notice.textContent ?? "", PAID_TEAM_RE);
-		assert.match(notice.textContent ?? "", TRIALS_EXCLUDED_RE);
+		assert.equal(notice.getAttribute("role"), "alert");
+		assert.match(notice.textContent ?? "", SIGN_IN_RE);
 		assert.match(notice.textContent ?? "", LOCAL_SECRET_RE);
+		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		assert.equal(
+			document.body.querySelector("[data-vault-picker-add-console]"),
+			null,
+		);
 		await view.unmount();
 	}
 
-	// Case 2: backend returns 403 plan_required (e.g. trial or free org)
+	// Case 2: signed in under "All organizations" (!tenantId) -> distinct no_workspace notice
 	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					accountId: ACCOUNT_ID,
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		const notice = document.body.querySelector(
+			"[data-vault-picker-notice='no_workspace']",
+		);
+		assert.ok(notice);
+		assert.match(notice.textContent ?? "", SELECT_ORG_RE);
+		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		await view.unmount();
+	}
+
+	// Case 3: /status reports free/trial ineligible org even if /vaults would return 200 []
+	{
+		let vaultsListed = false;
 		const view = await mount(
 			React.createElement(m.TeamBridgeVaultSharePicker, {
 				context: {
 					tenantId: TENANT_ID,
 					accountId: ACCOUNT_ID,
+					getStatus: async () => ({
+						api_version: "radient-vault-api-v1",
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "owner",
+								eligible: false,
+								tenant_state: "not_available",
+								conversation_scope: "plan_required",
+							},
+						],
+					}),
 					listVaults: async () => {
-						throw new m.DesktopControlError(
-							403,
-							"Plan required",
-							undefined,
-							"plan_required",
-						);
+						vaultsListed = true;
+						return { vaults: [] };
 					},
 					openExternal: (url) => openedUrls.push(url),
 				},
@@ -966,10 +1125,607 @@ test("Vault share picker shows RFC-compliant paid-Team + local secret notice whe
 			"[data-vault-picker-notice='plan_required']",
 		);
 		assert.ok(notice);
+		assert.equal(vaultsListed, false);
 		assert.match(notice.textContent ?? "", PAID_TEAM_RE);
+		assert.match(notice.textContent ?? "", TRIALS_EXCLUDED_RE);
 		assert.match(notice.textContent ?? "", LOCAL_SECRET_RE);
+		// Notice CTA inside floating Popover uses borderless tonal variant, never outline
+		const cta = notice.querySelector("button");
+		assert.ok(cta);
+		assert.ok(cta.className.includes("bg-sunken"));
+		assert.equal(cta.className.includes("border-control"), false);
 		await view.unmount();
 	}
+
+	// Case 4: frozen org owner via /status (even when /vaults returns 200 { vaults: [] })
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					getStatus: async () => ({
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "owner",
+								eligible: false,
+								tenant_state: "frozen",
+							},
+						],
+					}),
+					listVaults: async () => ({ vaults: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		const notice = document.body.querySelector(
+			"[data-vault-picker-notice='frozen']",
+		);
+		assert.ok(notice, "frozen org owner must see frozen notice");
+		assert.match(notice.textContent ?? "", FROZEN_NOTICE_RE);
+		assert.doesNotMatch(document.body.textContent ?? "", EMPTY_VAULTS_RE);
+		assert.equal(
+			document.body.querySelector("[data-vault-picker-add-console]"),
+			null,
+		);
+		await view.unmount();
+	}
+
+	// Case 5: frozen org owner fallback when /status 404s on an older daemon and /vaults returns 200 frozen vaults
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					getStatus: async () => {
+						throw new m.DesktopControlError(404, "Not found");
+					},
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: VAULT_A,
+								scope: "manual",
+								name: "Production",
+								tenant_id: TENANT_ID,
+								state: "frozen",
+								item_count: 3,
+								my_role: "owner",
+							},
+						],
+					}),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		const notice = document.body.querySelector(
+			"[data-vault-picker-notice='frozen']",
+		);
+		assert.ok(
+			notice,
+			"frozen org owner with 404 /status must still see frozen notice",
+		);
+		assert.doesNotMatch(document.body.textContent ?? "", EMPTY_VAULTS_RE);
+		assert.equal(
+			document.body.querySelector("[data-vault-picker-add-console]"),
+			null,
+		);
+		await view.unmount();
+	}
+
+	// Case 6: Vault disabled (vault_disabled / vault_not_available) -> distinct disabled notice
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					getStatus: async () => ({
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "member",
+								eligible: false,
+								tenant_state: "disabled",
+							},
+						],
+					}),
+					listVaults: async () => ({ vaults: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		const notice = document.body.querySelector(
+			"[data-vault-picker-notice='disabled']",
+		);
+		assert.ok(notice);
+		assert.match(notice.textContent ?? "", DISABLED_ORG_RE);
+		assert.doesNotMatch(notice.textContent ?? "", PAID_TEAM_RE);
+		await view.unmount();
+	}
+
+	// Case 7: Active eligible org with 0 manual vaults (even if conversation_scope is disabled_not_available_yet)
+	// renders true empty_vaults state + "Add new item in Console" footer
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					getStatus: async () => ({
+						organizations: [
+							{
+								tenant_id: TENANT_ID,
+								my_role: "owner",
+								eligible: true,
+								tenant_state: "enabled",
+								conversation_scope: "disabled_not_available_yet",
+							},
+						],
+					}),
+					listVaults: async () => ({ vaults: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		assert.match(document.body.textContent ?? "", EMPTY_VAULTS_RE);
+		assert.ok(
+			document.body.querySelector("[data-vault-picker-add-console]"),
+			"active eligible org empty state shows Add new item in Console footer",
+		);
+		await view.unmount();
+	}
+
+	// Case 8: Footer gated when selectedVault !== null and listItems fails with vault_frozen
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: VAULT_A,
+								scope: "manual",
+								name: "Production",
+								tenant_id: TENANT_ID,
+								state: "active",
+								item_count: 1,
+							},
+						],
+					}),
+					listItems: async () => {
+						throw new m.DesktopControlError(
+							403,
+							"Frozen",
+							undefined,
+							"vault_frozen",
+						);
+					},
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+				.click();
+		});
+		await flushMicrotasks();
+
+		assert.ok(
+			document.body.querySelector("[data-vault-picker-notice='frozen']"),
+		);
+		assert.equal(
+			document.body.querySelector("[data-vault-picker-add-console]"),
+			null,
+			"footer must not render beneath an items-step error notice",
+		);
+		await view.unmount();
+	}
+});
+
+test("Vault share picker manages keyboard focus across step transitions, avoids focus-ring clipping, and aligns disabled hierarchy", async () => {
+	const view = await mount(
+		React.createElement(m.TeamBridgeVaultSharePicker, {
+			context: {
+				tenantId: TENANT_ID,
+				accountId: ACCOUNT_ID,
+				listVaults: async () => ({
+					vaults: [
+						{
+							id: VAULT_A,
+							scope: "manual",
+							name: "Production",
+							tenant_id: TENANT_ID,
+							state: "active",
+							item_count: 3,
+						},
+					],
+				}),
+				listItems: async () => ({
+					items: [
+						{
+							id: ITEM_1,
+							vault_id: VAULT_A,
+							name: "Already Staged Key",
+							kind: "api_key",
+							expires_at: null,
+							availability: "available",
+						},
+						{
+							id: ITEM_2,
+							vault_id: VAULT_A,
+							name: "Expired Key",
+							kind: "token",
+							expires_at: "2020-01-01T00:00:00Z",
+							availability: "expired",
+						},
+					],
+				}),
+			},
+			isStaged: (vaultId, itemId) => vaultId === VAULT_A && itemId === ITEM_1,
+			onSelectItem: () => {},
+		}),
+	);
+
+	await act(async () => {
+		view.host.querySelector("button[data-vault-share-trigger]").click();
+	});
+	await flushMicrotasks();
+
+	const popover = document.body.querySelector("[data-vault-share-popover]");
+	assert.ok(popover);
+	assert.ok(popover.getAttribute("aria-labelledby"));
+
+	const vaultList = popover.querySelector("ul");
+	assert.ok(vaultList.className.includes("p-1"));
+	assert.ok(vaultList.className.includes("-m-1"));
+
+	const vaultBtn = popover.querySelector(
+		`button[data-vault-picker-vault='${VAULT_A}']`,
+	);
+	assert.ok(vaultBtn);
+	assert.ok(vaultBtn.className.includes("hover:bg-sunken"));
+	assert.equal(vaultBtn.className.includes("hover:bg-row-hover"), false);
+	assert.ok(vaultBtn.className.includes("focus-visible:-outline-offset-2!"));
+
+	// Enter vault step -> focus moves deterministically to Back button inside popover (never BODY)
+	await act(async () => {
+		vaultBtn.focus();
+		vaultBtn.click();
+	});
+	await flushMicrotasks();
+
+	const backBtn = popover.querySelector("button[data-vault-picker-back]");
+	assert.ok(backBtn);
+	assert.equal(
+		document.activeElement,
+		backBtn,
+		"entering items step must focus Back button inside popover",
+	);
+	assert.ok(popover.contains(document.activeElement));
+
+	// Disabled hierarchy check: staged row stays readable (ink-muted / ink-dim),
+	// expired row aligns title, subtitle, and icon onto text-ink-disabled.
+	const stagedBtn = popover.querySelector(
+		`button[data-vault-picker-item='${ITEM_1}']`,
+	);
+	assert.ok(stagedBtn);
+	assert.equal(stagedBtn.disabled, true);
+	assert.ok(stagedBtn.className.includes("text-ink-muted"));
+	assert.equal(stagedBtn.className.includes("text-ink-disabled"), false);
+	const stagedMeta = stagedBtn.querySelector("span > span");
+	assert.ok(stagedMeta.className.includes("text-ink-dim"));
+
+	const expiredBtn = popover.querySelector(
+		`button[data-vault-picker-item='${ITEM_2}']`,
+	);
+	assert.ok(expiredBtn);
+	assert.equal(expiredBtn.disabled, true);
+	assert.ok(expiredBtn.className.includes("text-ink-disabled"));
+	const expiredMeta = expiredBtn.querySelector("span > span");
+	assert.ok(expiredMeta.className.includes("text-ink-disabled"));
+	const expiredIcon = expiredBtn.querySelector("svg");
+	assert.ok(
+		(expiredIcon.getAttribute("class") ?? "").includes("text-ink-disabled"),
+	);
+
+	// Return to vaults -> focus restores to originating vault button (never BODY)
+	await act(async () => {
+		backBtn.click();
+	});
+	await flushMicrotasks();
+
+	const restoredVaultBtn = popover.querySelector(
+		`button[data-vault-picker-vault='${VAULT_A}']`,
+	);
+	assert.ok(restoredVaultBtn);
+	assert.equal(
+		document.activeElement,
+		restoredVaultBtn,
+		"returning to vaults must restore focus to originating vault button",
+	);
+
+	await view.unmount();
+});
+
+test("Stale removeKeys across conversation switch (and A -> B -> A) cannot wipe the new conversation's staged vault chip", async () => {
+	let resolveConvASend;
+	const vaultContext = {
+		tenantId: TENANT_ID,
+		accountId: ACCOUNT_ID,
+		listVaults: async () => ({
+			vaults: [
+				{
+					id: VAULT_A,
+					scope: "manual",
+					name: "Production",
+					tenant_id: TENANT_ID,
+					state: "active",
+					item_count: 1,
+				},
+			],
+		}),
+		listItems: async () => ({
+			items: [
+				{
+					id: ITEM_1,
+					vault_id: VAULT_A,
+					name: "Shared Deploy Token",
+					kind: "token",
+					expires_at: null,
+					availability: "available",
+				},
+			],
+		}),
+	};
+
+	const renderComposer = (convId, onSendMessage) =>
+		React.createElement(m.TeamBridgeComposer, {
+			conversationId: convId,
+			placeholder: "Message",
+			vaultContext,
+			onSendMessage,
+		});
+
+	const view = await mount(
+		renderComposer(
+			"conv-A",
+			() =>
+				new Promise((resolve) => {
+					resolveConvASend = resolve;
+				}),
+		),
+	);
+
+	const stageItem = async () => {
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+				.click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-item='${ITEM_1}']`)
+				.click();
+		});
+		await flushMicrotasks();
+	};
+
+	// 1. Stage ITEM_1 in conv-A and start an in-flight send
+	await stageItem();
+	assert.ok(view.host.querySelector(`[data-vault-staged-chip='${ITEM_1}']`));
+	await act(async () => {
+		view.host.querySelector("button[aria-label='Send']").click();
+	});
+	await flushMicrotasks();
+	assert.equal(typeof resolveConvASend, "function");
+
+	// 2. Switch to conv-B while conv-A's send is still in flight, and stage the SAME item in conv-B
+	await view.rerender(renderComposer("conv-B", async () => true));
+	assert.equal(view.host.querySelector("[data-vault-staged-strip]"), null);
+	await stageItem();
+	assert.ok(
+		view.host.querySelector(`[data-vault-staged-chip='${ITEM_1}']`),
+		"conv-B has its own staged chip",
+	);
+
+	// 3. Settle conv-A's in-flight send -> MUST NOT remove conv-B's staged chip
+	await act(async () => {
+		resolveConvASend(true);
+	});
+	await flushMicrotasks();
+	assert.ok(
+		view.host.querySelector(`[data-vault-staged-chip='${ITEM_1}']`),
+		"conv-A's settled send must not wipe conv-B's staged vault chip",
+	);
+
+	// 4. Switch back A -> B -> A and verify stale conv-A mutators from first visit cannot touch second visit
+	let latestHook = null;
+	function HookHarness({ convId }) {
+		latestHook = m.useTeamBridgeVaultItems({
+			scopeKey: convId,
+			accountId: ACCOUNT_ID,
+			tenantId: TENANT_ID,
+			conversationId: convId,
+		});
+		return null;
+	}
+	const hookView = await mount(
+		React.createElement(HookHarness, { convId: "conv-A" }),
+	);
+	await act(async () => {
+		latestHook.add({ vault_id: VAULT_A, item_id: ITEM_1, name: "Key" });
+	});
+	const staleConvAReceipt = latestHook.captureSend();
+	const staleConvARemoveKeys = latestHook.removeKeys;
+	const staleConvAClear = latestHook.clear;
+
+	await hookView.rerender(
+		React.createElement(HookHarness, { convId: "conv-B" }),
+	);
+	await hookView.rerender(
+		React.createElement(HookHarness, { convId: "conv-A" }),
+	);
+	await act(async () => {
+		latestHook.add({ vault_id: VAULT_A, item_id: ITEM_1, name: "Key" });
+	});
+	assert.equal(latestHook.count, 1);
+
+	await act(async () => {
+		staleConvAReceipt.retire();
+		staleConvARemoveKeys([`${VAULT_A}:${ITEM_1}`]);
+		staleConvAClear();
+	});
+	assert.equal(
+		latestHook.count,
+		1,
+		"stale mutators from earlier visit to conv-A must be no-ops after A -> B -> A switch",
+	);
+
+	await hookView.unmount();
+	await view.unmount();
+});
+
+test("TeamBridgeComposer keeps explicit no_schedule hint visible with staged vault item and TeamBridgeVaultStrip bounds 10 items with inspectable names", async () => {
+	// 1. Explicit hint stays visible and accessible even when hasContent === true
+	const hintText = "Messages with vault credentials cannot be scheduled yet.";
+	const view = await mount(
+		React.createElement(m.TeamBridgeComposer, {
+			conversationId: `vault-hint-test-${Date.now()}`,
+			placeholder: "Message #general",
+			hint: hintText,
+			vaultContext: {
+				tenantId: TENANT_ID,
+				accountId: ACCOUNT_ID,
+				listVaults: async () => ({
+					vaults: [
+						{
+							id: VAULT_A,
+							scope: "manual",
+							name: "Ops",
+							tenant_id: TENANT_ID,
+							state: "active",
+							item_count: 1,
+						},
+					],
+				}),
+				listItems: async () => ({
+					items: [
+						{
+							id: ITEM_1,
+							vault_id: VAULT_A,
+							name: "Deploy Token",
+							kind: "token",
+							expires_at: null,
+							availability: "available",
+						},
+					],
+				}),
+			},
+			onSendMessage: async () => true,
+		}),
+	);
+
+	await act(async () => {
+		view.host.querySelector("button[data-vault-share-trigger]").click();
+	});
+	await flushMicrotasks();
+	await act(async () => {
+		document.body
+			.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+			.click();
+	});
+	await flushMicrotasks();
+	await act(async () => {
+		document.body
+			.querySelector(`button[data-vault-picker-item='${ITEM_1}']`)
+			.click();
+	});
+	await flushMicrotasks();
+
+	const hintEl = view.host.querySelector("[data-composer-hint]");
+	assert.ok(hintEl);
+	assert.equal(hintEl.textContent, hintText);
+	assert.equal(hintEl.getAttribute("aria-hidden"), "false");
+	assert.ok(hintEl.className.includes("opacity-100"));
+	assert.equal(hintEl.className.includes("opacity-0"), false);
+	assert.equal(hintEl.getAttribute("title"), hintText);
+	await view.unmount();
+
+	// 2. TeamBridgeVaultStrip bounds height for 10 items and exposes title + <details> disclosure
+	const tenItems = Array.from({ length: 10 }, (_, idx) => {
+		const itemId = `vit_${String(idx).padStart(24, "0")}`;
+		return {
+			key: `${VAULT_A}:${itemId}`,
+			vault_id: VAULT_A,
+			item_id: itemId,
+			name: `Staging Postgres credential replica-${idx + 1}`,
+			kind: "login",
+		};
+	});
+	const stripView = await mount(
+		React.createElement(m.TeamBridgeVaultStrip, {
+			items: tenItems,
+			onRemove: () => {},
+		}),
+	);
+	const list = stripView.host.querySelector("ul[data-vault-staged-strip]");
+	assert.ok(list);
+	assert.ok(list.className.includes("max-h-36"));
+	assert.ok(list.className.includes("overflow-y-auto"));
+	const chips = stripView.host.querySelectorAll("[data-vault-staged-chip]");
+	assert.equal(chips.length, 10);
+	for (let i = 0; i < chips.length; i += 1) {
+		const chip = chips[i];
+		const expectedName = `Staging Postgres credential replica-${i + 1}`;
+		const bdi = chip.querySelector("details > summary > bdi");
+		assert.ok(bdi, "each staged chip uses native <details> disclosure");
+		assert.equal(bdi.getAttribute("title"), expectedName);
+	}
+	await stripView.unmount();
 });
 
 test("TeamBridgeComposer retains staged vault chips when send is refused and TeamBridgeThreadPaneView supports empty-body vault reply", async () => {

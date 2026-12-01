@@ -5390,10 +5390,16 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
-	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5).
+	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5, §6.12).
 	 * Strictly read-only status/listing proxies; reveal and Put are NEVER exposed
 	 * to Electron renderer or main process so plaintext secrets never cross IPC.
 	 */
+	z
+		.object({
+			op: z.literal("vault.status"),
+			tenant_id: id,
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("vault.item.status"),
@@ -9154,6 +9160,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"vault.status",
 	"vault.item.status",
 	"vault.vaults.list",
 	"vault.vault.items",
@@ -13635,6 +13642,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * `^vit_[0-9a-f]{24}$` and still encoded; query values go through
 		 * URLSearchParams. Reveal/Put routes are intentionally absent.
 		 */
+		case "vault.status":
+			return {
+				path: `/v1/desktop/vault/status?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
 		case "vault.item.status":
 			return {
 				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/status`,

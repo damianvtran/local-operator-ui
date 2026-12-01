@@ -1,7 +1,7 @@
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { FileText, KeyRound, Lock, X } from "lucide-react";
+import { ChevronRight, FileText, KeyRound, Lock, X } from "lucide-react";
 import type { FC } from "react";
 import type { VaultItemKind } from "../../../../../shared/team-bridge-contract";
 import type { StagedVaultItem } from "./use-team-bridge-vault-items";
@@ -22,9 +22,11 @@ function StagedKindIcon({ kind }: { kind?: VaultItemKind }) {
 
 /**
  * Removable staged Vault item chips above the Team Bridge composer, mirroring
- * `TeamBridgeFilesStrip`. Displays metadata only (label + kind), never secret
- * material, and keeps a fixed action aria-label so untrusted names never leak
- * into accessible action names.
+ * `TeamBridgeFilesStrip`. Bounded vertically (`max-h-36 overflow-y-auto`) so up
+ * to 10 staged items never crush the transcript/thread pane, displays metadata
+ * only (label + kind), exposes full truncated names via both `title` and native
+ * `<details>` disclosure, and keeps a fixed action aria-label so untrusted
+ * names never leak into accessible action names.
  */
 export const TeamBridgeVaultStrip: FC<{
 	items: readonly StagedVaultItem[];
@@ -38,7 +40,7 @@ export const TeamBridgeVaultStrip: FC<{
 			<ul
 				aria-label={t("ui.teamBridge.vault.staged.list_label")}
 				data-vault-staged-strip=""
-				className="flex flex-wrap gap-2"
+				className="flex max-h-36 flex-wrap gap-2 overflow-y-auto p-0.5 -m-0.5"
 			>
 				{items.map((item) => {
 					const displayName =
@@ -51,11 +53,25 @@ export const TeamBridgeVaultStrip: FC<{
 						>
 							<StagedKindIcon kind={item.kind} />
 							<div className="min-w-0 flex-1">
-								<bdi className="block truncate text-body-sm font-medium text-ink leading-tight">
-									{displayName}
-								</bdi>
+								{/* Native disclosure + title so both pointer and keyboard readers
+								    can inspect long shared-prefix names before sending. */}
+								<details className="group/vault-name">
+									<summary className="flex min-h-5 cursor-pointer list-none items-start gap-1 rounded-sm focus-visible:-outline-offset-2! [&::-webkit-details-marker]:hidden">
+										<ChevronRight
+											size={12}
+											aria-hidden="true"
+											className="mt-1 shrink-0 text-ink-muted group-open/vault-name:rotate-90"
+										/>
+										<bdi
+											title={displayName}
+											className="block min-w-0 truncate text-body-sm font-medium text-ink leading-snug group-open/vault-name:whitespace-normal group-open/vault-name:break-words"
+										>
+											{displayName}
+										</bdi>
+									</summary>
+								</details>
 								{item.kind && (
-									<span className="block truncate text-meta-sm text-ink-muted leading-tight">
+									<span className="block truncate ps-4 text-meta-sm text-ink-muted leading-snug">
 										{t("ui.teamBridge.vault.pill.kind", { kind: item.kind })}
 									</span>
 								)}

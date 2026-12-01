@@ -654,6 +654,44 @@ export const CONTROLS = [
 		edge: false,
 	},
 	/*
+	 * TEAM BRIDGE VAULT CREDENTIAL PILL & SHARE PICKER (C4 Spec §5.2, design
+	 * round 1 D4). The pill sits on a message row (`surface` in the timeline,
+	 * `canvas` in the thread pane) with `sunken` rest fill, `borderControl`
+	 * edge, and steps to `surface` on hover (ΔE00 >= 3.96 across all 59
+	 * themes). Picker rows sit inside a floating `elevated` popover and step to
+	 * `sunken` on hover (ΔE00 >= 6.07 across all 59 themes).
+	 */
+	{
+		name: "team bridge vault credential pill",
+		on: ["surface", "canvas"],
+		fill: "sunken",
+		border: "borderControl",
+		ink: "ink",
+	},
+	{
+		name: "team bridge vault credential pill (hover)",
+		on: ["surface", "canvas"],
+		fill: "surface",
+		border: "borderControl",
+		ink: "ink",
+	},
+	{
+		name: "team bridge vault picker row (hover)",
+		on: ["elevated"],
+		fill: "sunken",
+		border: null,
+		ink: "ink",
+		edge: false,
+	},
+	{
+		name: "team bridge vault picker footer link (hover)",
+		on: ["elevated"],
+		fill: "sunken",
+		border: null,
+		ink: "accent",
+		edge: false,
+	},
+	/*
 	 * TEAM BRIDGE ALERT CARD (Team Integrations RFC §10 items 3-4, design D1/D2,
 	 * R8; `team-bridge-alert-card.tsx`). The card is an in-flow `surface` block.
 	 *

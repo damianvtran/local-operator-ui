@@ -1,6 +1,7 @@
 export {
 	type StagedVaultItem,
 	type TeamBridgeVaultItemsState,
+	type VaultItemsSendReceipt,
 	useTeamBridgeVaultItems,
 	vaultItemKey,
 } from "./use-team-bridge-vault-items";
@@ -12,6 +13,7 @@ export {
 export {
 	type VaultPickerErrorKind,
 	type VaultPillView,
+	classifyVaultOrgStatus,
 	classifyVaultPickerError,
 	formatVaultExpiry,
 	normalizeVaultItemKind,

@@ -1,4 +1,4 @@
-import { useCallback, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef } from "react";
 import {
 	TEAM_BRIDGE_MAX_VAULT_ITEMS,
 	type TeamBridgeVaultItemRef,
@@ -19,6 +19,17 @@ export type StagedVaultItem = {
 	kind?: VaultItemKind;
 };
 
+/**
+ * Scope-bound snapshot captured before an async send. Calling `retire()` after
+ * the send settles removes only those keys and ONLY if the hook is still on the
+ * exact same conversation/account/tenant generation that initiated the send.
+ */
+export type VaultItemsSendReceipt = {
+	keys: readonly string[];
+	refs: TeamBridgeVaultItemRef[];
+	retire: () => void;
+};
+
 export function vaultItemKey(vaultId: string, itemId: string): string {
 	return `${vaultId}:${itemId}`;
 }
@@ -26,8 +37,11 @@ export function vaultItemKey(vaultId: string, itemId: string): string {
 /**
  * RAM-only staged Vault item state scoped to one conversation/account/tenant
  * (mirrors `useTeamBridgeFiles`). Switching conversations, accounts, or
- * tenants clears staged chips synchronously during render so a credential
- * picked for one org can never ride into another org's send.
+ * tenants allocates a fresh `owner` generation synchronously during render,
+ * and every mutator checks `live.current === owner && owner.active` so an
+ * async send completion or stale callback from a previous conversation (even
+ * across an A -> B -> A round-trip) can never mutate another conversation's
+ * staged chips.
  */
 export function useTeamBridgeVaultItems(args: {
 	scopeKey: string;
@@ -44,15 +58,24 @@ export function useTeamBridgeVaultItems(args: {
 	]);
 	const live = useRef({
 		scope,
+		active: true,
 		items: [] as StagedVaultItem[],
 	});
 	if (live.current.scope !== scope) {
+		live.current.active = false;
 		live.current = {
 			scope,
+			active: true,
 			items: [],
 		};
 	}
 	const owner = live.current;
+	useEffect(() => {
+		owner.active = true;
+		return () => {
+			owner.active = false;
+		};
+	}, [owner]);
 
 	const add = useCallback(
 		(entry: {
@@ -61,6 +84,7 @@ export function useTeamBridgeVaultItems(args: {
 			name?: string;
 			kind?: VaultItemKind;
 		}): boolean => {
+			if (live.current !== owner || !owner.active) return false;
 			if (
 				!VAULT_ID_RE.test(entry.vault_id) ||
 				!VAULT_ITEM_ID_RE.test(entry.item_id)
@@ -68,14 +92,14 @@ export function useTeamBridgeVaultItems(args: {
 				return false;
 			}
 			const key = vaultItemKey(entry.vault_id, entry.item_id);
-			if (live.current.items.some((existing) => existing.key === key)) {
+			if (owner.items.some((existing) => existing.key === key)) {
 				return false;
 			}
-			if (live.current.items.length >= TEAM_BRIDGE_MAX_VAULT_ITEMS) {
+			if (owner.items.length >= TEAM_BRIDGE_MAX_VAULT_ITEMS) {
 				return false;
 			}
-			live.current.items = [
-				...live.current.items,
+			owner.items = [
+				...owner.items,
 				{
 					key,
 					vault_id: entry.vault_id,
@@ -87,40 +111,65 @@ export function useTeamBridgeVaultItems(args: {
 			render();
 			return true;
 		},
-		[],
+		[owner],
 	);
 
-	const remove = useCallback((key: string) => {
-		const next = live.current.items.filter((item) => item.key !== key);
-		if (next.length !== live.current.items.length) {
-			live.current.items = next;
-			render();
-		}
-	}, []);
+	const remove = useCallback(
+		(key: string) => {
+			if (live.current !== owner || !owner.active) return;
+			const next = owner.items.filter((item) => item.key !== key);
+			if (next.length !== owner.items.length) {
+				owner.items = next;
+				render();
+			}
+		},
+		[owner],
+	);
 
-	const removeKeys = useCallback((keys: readonly string[]) => {
-		if (keys.length === 0) return;
-		const drop = new Set(keys);
-		const next = live.current.items.filter((item) => !drop.has(item.key));
-		if (next.length !== live.current.items.length) {
-			live.current.items = next;
-			render();
-		}
-	}, []);
+	const removeKeys = useCallback(
+		(keys: readonly string[]) => {
+			if (live.current !== owner || !owner.active || keys.length === 0) return;
+			const drop = new Set(keys);
+			const next = owner.items.filter((item) => !drop.has(item.key));
+			if (next.length !== owner.items.length) {
+				owner.items = next;
+				render();
+			}
+		},
+		[owner],
+	);
 
 	const clear = useCallback(() => {
-		if (live.current.items.length > 0) {
-			live.current.items = [];
+		if (live.current !== owner || !owner.active) return;
+		if (owner.items.length > 0) {
+			owner.items = [];
 			render();
 		}
-	}, []);
+	}, [owner]);
 
 	const toWireRefs = useCallback((): TeamBridgeVaultItemRef[] => {
-		return live.current.items.map(({ vault_id, item_id }) => ({
+		if (live.current !== owner || !owner.active) return [];
+		return owner.items.map(({ vault_id, item_id }) => ({
 			vault_id,
 			item_id,
 		}));
-	}, []);
+	}, [owner]);
+
+	const captureSend = useCallback((): VaultItemsSendReceipt => {
+		if (live.current !== owner || !owner.active) {
+			return { keys: [], refs: [], retire: () => {} };
+		}
+		const keys = owner.items.map((item) => item.key);
+		const refs = owner.items.map(({ vault_id, item_id }) => ({
+			vault_id,
+			item_id,
+		}));
+		return {
+			keys,
+			refs,
+			retire: () => removeKeys(keys),
+		};
+	}, [owner, removeKeys]);
 
 	return {
 		items: owner.items,
@@ -133,6 +182,7 @@ export function useTeamBridgeVaultItems(args: {
 		removeKeys,
 		clear,
 		toWireRefs,
+		captureSend,
 	};
 }
 

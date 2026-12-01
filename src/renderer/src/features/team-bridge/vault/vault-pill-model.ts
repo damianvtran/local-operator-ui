@@ -12,6 +12,7 @@ import {
 } from "@shared/api/local-operator/vault-api";
 import { t } from "@shared/i18n";
 import {
+	type DesktopVaultStatus,
 	VAULT_ITEM_KINDS,
 	type VaultItemKind,
 	type VaultItemStatus,
@@ -58,7 +59,13 @@ export type VaultPillView =
 			href: null;
 	  };
 
-export type VaultPickerErrorKind = "plan_required" | "frozen" | "unavailable";
+export type VaultPickerErrorKind =
+	| "signed_out"
+	| "no_workspace"
+	| "plan_required"
+	| "disabled"
+	| "frozen"
+	| "unavailable";
 
 const KNOWN_KINDS: ReadonlySet<string> = new Set(VAULT_ITEM_KINDS);
 
@@ -208,27 +215,88 @@ export function formatVaultExpiry(
 	});
 }
 
-const PLAN_OR_AUTH_REFUSAL_CODES: ReadonlySet<string> = new Set([
+const SIGNED_OUT_REFUSAL_CODES: ReadonlySet<string> = new Set([
+	"signin_required",
+	"bridge_signin_required",
+	"not_signed_in",
 	"identity_required",
+	"not_oauth",
+]);
+
+const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"plan_required",
 	"team_trial_ended",
-	"vault_not_available",
+]);
+
+const DISABLED_REFUSAL_CODES: ReadonlySet<string> = new Set([
 	"vault_disabled",
+	"vault_not_available",
+	"conversation_vaults_disabled",
+	"vault_not_anchored",
 ]);
 
 /**
- * Classify a Vault listing error in the composer share picker so signed-out
- * and ineligible orgs see the RFC-compliant paid-Team + local-`secret` notice
- * before any capture attempt, frozen orgs see the frozen notice, and transient
- * failures offer Retry.
+ * Inspect a `GET /v1/desktop/vault/status?tenant_id=...` payload for `tenantId`
+ * and return a distinct refusal notice kind if the organization is frozen,
+ * disabled/unanchored, or ineligible for Radient Vault. Returns `null` when
+ * manual vault listing should proceed (or when the status array omits the org,
+ * letting `listVaults` return the server's authoritative coded refusal).
+ */
+export function classifyVaultOrgStatus(
+	status: DesktopVaultStatus,
+	tenantId: string,
+): VaultPickerErrorKind | null {
+	const org = Array.isArray(status.organizations)
+		? (status.organizations.find((row) => row.tenant_id === tenantId) ??
+			(status.organizations.length === 1 ? status.organizations[0] : undefined))
+		: undefined;
+	if (Array.isArray(status.organizations) && !org) {
+		return null;
+	}
+	const tenantState = org?.tenant_state ?? status.tenant_state ?? status.state;
+	const eligible = org?.eligible ?? status.eligible;
+	const conversationScope =
+		org?.conversation_scope ?? status.conversation_scope;
+	if (tenantState === "frozen" || status.frozen === true) {
+		return "frozen";
+	}
+	if (tenantState === "disabled" || tenantState === "not_anchored") {
+		return "disabled";
+	}
+	if (tenantState === "not_available" || status.plan_required === true) {
+		return "plan_required";
+	}
+	if (tenantState === "enabled" || eligible === true) {
+		return null;
+	}
+	if (eligible === false) {
+		return conversationScope === "disabled_not_available_yet"
+			? "disabled"
+			: "plan_required";
+	}
+	return null;
+}
+
+/**
+ * Classify a Vault listing/status error in the composer share picker into
+ * distinct, honest refusal reasons (signed-out, plan-ineligible, feature
+ * disabled, frozen, or transient error) without collapsing distinct causes.
  */
 export function classifyVaultPickerError(error: unknown): VaultPickerErrorKind {
 	const code = vaultErrorCode(error);
 	const status = vaultErrorStatus(error);
 	if (code === "vault_frozen") return "frozen";
-	if (code !== undefined && PLAN_OR_AUTH_REFUSAL_CODES.has(code)) {
+	if (
+		status === 401 ||
+		(code !== undefined && SIGNED_OUT_REFUSAL_CODES.has(code))
+	) {
+		return "signed_out";
+	}
+	if (code !== undefined && PLAN_REFUSAL_CODES.has(code)) {
 		return "plan_required";
 	}
-	if (status === 401) return "plan_required";
+	if (code !== undefined && DISABLED_REFUSAL_CODES.has(code)) {
+		return "disabled";
+	}
 	return "unavailable";
 }

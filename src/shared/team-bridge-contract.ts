@@ -672,6 +672,39 @@ export const desktopVaultItemListSchema = z.object({
 });
 export type DesktopVaultItemList = z.infer<typeof desktopVaultItemListSchema>;
 
+/**
+ * Closed metadata-only schema for `GET /v1/desktop/vault/status?tenant_id=...`
+ * (proxying `agent-server`'s `GET /v1/vaults/status`, VAULT.md §6.12). Accepts
+ * both the canonical per-organization `organizations[]` payload and flat status
+ * fields; omits `.passthrough()` so unexpected fields never cross the boundary.
+ */
+export const desktopVaultOrgStatusSchema = z.object({
+	tenant_id: id,
+	name: z.string().optional(),
+	my_role: z.string().optional(),
+	eligible: z.boolean().optional(),
+	tenant_state: z.string().optional(),
+	conversation_scope: z.string().optional(),
+	frozen_at: z.string().nullable().optional(),
+	purge_after: z.string().nullable().optional(),
+});
+export type DesktopVaultOrgStatus = z.infer<typeof desktopVaultOrgStatusSchema>;
+
+export const desktopVaultStatusSchema = z.object({
+	api_version: z.string().optional(),
+	organizations: z.array(desktopVaultOrgStatusSchema).optional(),
+	tenant_id: id.optional(),
+	eligible: z.boolean().optional(),
+	tenant_state: z.string().optional(),
+	state: z.string().optional(),
+	plan_required: z.boolean().optional(),
+	frozen: z.boolean().optional(),
+	role: z.string().optional(),
+	my_role: z.string().optional(),
+	conversation_scope: z.string().optional(),
+});
+export type DesktopVaultStatus = z.infer<typeof desktopVaultStatusSchema>;
+
 export const teamBridgeMessageSchema = z
 	.object({
 		id,
@@ -755,11 +788,17 @@ export const teamBridgeMessageSchema = z
 		files: z.array(teamBridgeFileSchema).max(10).optional().catch(undefined),
 		file_count: z.number().int().nonnegative().optional().catch(undefined),
 		/* Vault credential pill refs (VAULT.md §10.1): IDs only, never secret values
-		 * or display labels. `.catch(undefined)` ensures a malformed list costs
-		 * only the pills, never the message. */
+		 * or display labels. Distinct `(vault_id, item_id)` pairs match outbound
+		 * `teamBridgeVaultItemsSchema`; `.catch(undefined)` ensures a malformed or
+		 * duplicate list costs only the pills, never the message. */
 		vault_items: z
 			.array(teamBridgeVaultItemSchema)
 			.max(TEAM_BRIDGE_MAX_VAULT_ITEMS)
+			.refine(
+				(rows) =>
+					new Set(rows.map((row) => `${row.vault_id}:${row.item_id}`)).size ===
+					rows.length,
+			)
 			.optional()
 			.catch(undefined),
 		/* Agent recipients' delivery states; absent for third members, agent
