@@ -19,6 +19,8 @@
  *   and here is what I said anyway".
  * - In PendingToDurable, the two asks stay beside their original calls, either
  *   side of intervening prose, through ACK, publication, and a history reload.
+ * - TwoAsksAroundFoldedWork replaces the prose with a command. Expand the bar
+ *   between the cards to show that the command stays between the requests.
  * - **A secret answer shows the KEY, never a value.** The value only ever
  *   existed in the session's memory store.
  */
@@ -187,7 +189,9 @@ const prose = (id: string, ts: number, text: string): TranscriptRecord => ({
 	error: false,
 });
 
-const request = (ask: PendingAsk): TranscriptRecord => ({
+const request = (
+	ask: PendingAsk,
+): Extract<TranscriptRecord, { kind: "tool" }> => ({
 	kind: "tool",
 	id: `tool:${callId(ask.ask_id)}`,
 	toolCallId: callId(ask.ask_id),
@@ -215,7 +219,7 @@ const request = (ask: PendingAsk): TranscriptRecord => ({
 	stopped: false,
 });
 
-const PendingFlow = () => {
+const PendingFlow = ({ foldedWork = false }: { foldedWork?: boolean }) => {
 	const pane = useRef<HTMLDivElement>(null);
 	const [asks, setAsks] = useState<PendingAsk[]>(() => {
 		const now = Date.now();
@@ -272,14 +276,27 @@ const PendingFlow = () => {
 	const items = inlineAsks(FIXTURE_SESSION, askQueueView(frontend).rows);
 	const transcript = useMemo(() => {
 		const [note, checks] = asks;
+		const between = (note.created_at ?? 0) + 1000;
+		const work: TranscriptRecord = {
+			...request(note),
+			id: "tool:build-staging",
+			toolCallId: "build-staging",
+			toolName: "bash",
+			queuedAskId: undefined,
+			ts: between,
+			intent: "Building the staging package",
+			args: { command: "pnpm build:staging" },
+		};
 		return transcriptWith([
 			asked,
 			request(note),
-			prose(
-				"between-asks",
-				(note.created_at ?? 0) + 1000,
-				"I built the staging package while the notes decision was open.",
-			),
+			foldedWork
+				? work
+				: prose(
+						"between-asks",
+						between,
+						"I built the staging package while the notes decision was open.",
+					),
 			request(checks),
 			prose(
 				"after-asks",
@@ -288,13 +305,14 @@ const PendingFlow = () => {
 			),
 			...saved,
 		]);
-	}, [asks, saved]);
+	}, [asks, foldedWork, saved]);
 	return (
 		<div className="bg-canvas p-4">
 			<div className="flex h-[580px] min-w-0">
 				<div ref={pane} className="min-w-0 flex-1">
 					<CanonicalTranscript
 						key={String(historyOnly)}
+						conversationId={foldedWork ? "ask-fold-fixture" : FIXTURE_SESSION}
 						transcript={transcript}
 						inlineAskFeed={{
 							sessionId: FIXTURE_SESSION,
@@ -405,3 +423,8 @@ const PendingFlow = () => {
 };
 
 export const PendingToDurable: Story = { render: () => <PendingFlow /> };
+
+/** Expand the work between the two cards, then answer and reload as usual. */
+export const TwoAsksAroundFoldedWork: Story = {
+	render: () => <PendingFlow foldedWork />,
+};

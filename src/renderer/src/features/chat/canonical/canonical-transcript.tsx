@@ -4763,6 +4763,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		shownRecords,
 		transcript.viewEpoch,
 	]);
+	const inlineBoundaryAfter = useMemo(
+		() => new Set(askLayout.after.keys()),
+		[askLayout.after],
+	);
 	// `loadingOlder` is deliberately NOT part of this gate any more.
 	//
 	// The acknowledgement asks one question: can the reader actually see the
@@ -4972,6 +4976,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const widenInputs = useRef<{
 		live: boolean;
 		openRuns: ReadonlySet<string> | undefined;
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		/** The reader's mode, for the widen's paint count (see this ref's note). */
 		mode: TranscriptDisplayMode;
 		/** The paging state's `hasMore`, for the widen's paint count (R2-3). */
@@ -6008,6 +6013,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					step: WINDOW_STEP,
 					live: widenInputs.current.live,
 					openRuns: widenInputs.current.openRuns,
+					inlineBoundaryAfter: widenInputs.current.inlineBoundaryAfter,
 					/*
 					 * The reader's OWN mode (M1/Q1): a `by-response` transcript keeps rows the
 					 * `by-turn` plan calls hidden, so a step measured without it stops late and
@@ -6055,6 +6061,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				step: WINDOW_STEP,
 				live: widenInputs.current.live,
 				openRuns: widenInputs.current.openRuns,
+				inlineBoundaryAfter: widenInputs.current.inlineBoundaryAfter,
 				mode: widenInputs.current.mode,
 				watchedRunId: widenInputs.current.watchedRunId,
 				hasMore: widenInputs.current.hasMore,
@@ -6558,6 +6565,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	widenInputs.current = {
 		live: paneIsLive,
 		openRuns,
+		inlineBoundaryAfter,
 		mode: parseTranscriptDisplayMode(transcriptDisplayMode),
 		watchedRunId: watchedRun,
 		hasMore: Boolean(transcript.hasMore),
@@ -6776,6 +6784,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			canFoldLiveJobResult,
 			focusHold: focusedRecordId ?? selectedRecordId,
 			openRuns,
+			inlineBoundaryAfter,
 			/*
 			 * THE SETTLE LATCH (operator report, 2026-10-16; the model's
 			 * `watchedRunId` option carries the full account): the run this pane has
@@ -6835,6 +6844,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			hidden,
 			openFrame,
 			openRuns,
+			inlineBoundaryAfter,
 			paneActiveBlocked,
 			paneActiveTurn,
 			paneIsLive,
@@ -7638,18 +7648,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
 			inline.push(entry);
-			// A folded slot stands for all its children. Keep a question reachable
-			// after that slot, outside the disclosure, even while it is closed.
-			const groups =
+			// The projected card terminates its anchor's span. Mount it once as a
+			// sibling, so opening the next bar cannot put its work above this card.
+			const anchor =
 				entry.kind === "bar"
-					? entry.children
+					? entry.children.at(-1)
 					: entry.kind === "group"
-						? [entry.group]
-						: [];
-			for (const { row } of groups) {
-				for (const card of askLayout.after.get(row.record.id) ?? [])
-					inline.push({ kind: "ask", card });
-			}
+						? entry.group
+						: undefined;
+			if (!anchor) continue;
+			for (const card of askLayout.after.get(anchor.row.record.id) ?? [])
+				inline.push({ kind: "ask", card });
 		}
 		for (const [anchorId, cards] of askLayout.after) {
 			if (indexOf.has(anchorId)) continue;

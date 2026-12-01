@@ -34,6 +34,7 @@ const {
 	hubIdentity,
 	applyEvent,
 	applyHistoryPage,
+	applyHistorySpan,
 	loadOlderStep,
 	reanchorAfterCursorMiss,
 	reanchorCandidate,
@@ -8733,6 +8734,60 @@ const askPage = (details) => ({
 	entries: [askAssistantEntry, askResultEntry(details)],
 	has_more: false,
 	cursor_missing: false,
+});
+
+test("Ask result evidence distinguishes local enqueue, non-request, and legacy on both ingest paths", () => {
+	const local = { status: "queued", ask_id: "a-local" };
+	const relay = {
+		...local,
+		relay: { session_id: "foreign", ask_id: "origin" },
+	};
+	for (const [details, expected] of [
+		[local, "a-local"],
+		[relay, null],
+		[{ answers: { q: ["yes"] } }, null],
+		[{ status: "blocking" }, null],
+		[{ status: "queued" }, null],
+		[{}, undefined],
+	]) {
+		const live = applyEvent(
+			EMPTY_TRANSCRIPT,
+			askEnd({ result: { details } }),
+			3,
+			ENGINE_LIVE,
+		);
+		const verdict = (state) => {
+			const rows = toolRows(state);
+			assert.equal(rows.length, 1, "the result still paints as one tool");
+			return rows[0].queuedAskId;
+		};
+		assert.equal(verdict(live), expected, "live settle");
+		assert.equal(
+			verdict(applyHistoryPage(EMPTY_TRANSCRIPT, askPage(details))),
+			expected,
+			"cold history",
+		);
+		assert.equal(
+			verdict(applyHistoryPage(live, askPage({}))),
+			expected,
+			"unclassified page cannot erase evidence",
+		);
+		assert.equal(
+			verdict(
+				applyHistorySpan(live, "r-ask", {
+					entries: [askResultEntry({})],
+					has_more_in_span: false,
+				}),
+			),
+			expected,
+			"unclassified span cannot erase evidence",
+		);
+		assert.equal(
+			verdict(applyHistoryPage(live, askPage(relay))),
+			null,
+			"durable non-request supersedes live evidence",
+		);
+	}
 });
 
 test("the durable fold drops a diverted ask's result row (child trajectories ride this)", () => {

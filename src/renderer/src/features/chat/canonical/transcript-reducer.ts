@@ -449,8 +449,8 @@ type TranscriptPayloadRecord =
 			ts: number;
 			toolCallId: string;
 			toolName: string;
-			/** The queue id from a successful `ask` tool result, not from its output text. */
-			queuedAskId?: string;
+			/** Local queue id, null for a known non-request, absent for legacy results without a verdict. */
+			queuedAskId?: string | null;
 			/** The model's own `i` narration, when it wrote one. */
 			intent: string | null;
 			args: Record<string, unknown> | null;
@@ -2715,11 +2715,19 @@ const PEER_MESSAGE_CUSTOM_TYPE = "peer_message";
 const ASK_RESPONSE_CUSTOM_TYPE = "ask_response";
 const ASK_TIMEOUT_CUSTOM_TYPE = "ask_timeout";
 
-// The ingest paths share the queue's structured enqueue verdict. A blocking,
-// relayed, or diverted Ask does not prove that this call asked the question.
-function queuedAskIdentity(toolName: unknown, details: unknown) {
-	if (toolName !== "ask" || !details || typeof details !== "object") return;
-	const fields = details as Record<string, unknown>;
+// The ingest paths share the queue's structured verdict. Only an unclassified
+// legacy result can later borrow an explicit receipt call ID as proof. A relay
+// or another structured outcome must never be mistaken for such a result.
+function queuedAskIdentity(
+	toolName: unknown,
+	details: unknown,
+	previous: TranscriptRecord | undefined,
+) {
+	if (toolName !== "ask") return;
+	const fields =
+		details && typeof details === "object"
+			? (details as Record<string, unknown>)
+			: {};
 	if (
 		fields.status === "queued" &&
 		!fields.relay &&
@@ -2727,6 +2735,17 @@ function queuedAskIdentity(toolName: unknown, details: unknown) {
 		fields.ask_id
 	)
 		return { queuedAskId: fields.ask_id };
+	if (
+		"status" in fields ||
+		"ask_id" in fields ||
+		"answers" in fields ||
+		"relay" in fields
+	)
+		return { queuedAskId: null };
+	// A history read may lack the live verdict. Absence is not a newer
+	// verdict, but any explicit incoming classification (including null) wins.
+	if (previous?.kind === "tool" && previous.queuedAskId !== undefined)
+		return { queuedAskId: previous.queuedAskId };
 }
 /**
  * The core's neutral closure copy (v2, 2026-09-29). A `closed` completion is a
@@ -4175,7 +4194,7 @@ function durableRecord(
 			ts,
 			toolCallId,
 			toolName: String(payload.tool_name ?? ""),
-			...queuedAskIdentity(payload.tool_name, details),
+			...queuedAskIdentity(payload.tool_name, details, previous),
 			intent: null,
 			args: null,
 			phase: "done",
@@ -7899,7 +7918,11 @@ export function applyEvent(
 					: claimsFailure);
 			return upsert(seeded, {
 				...base,
-				...queuedAskIdentity(event.tool_name ?? base.toolName, result.details),
+				...queuedAskIdentity(
+					event.tool_name ?? base.toolName,
+					result.details,
+					current,
+				),
 				intent: resolvedIntent,
 				args,
 				phase: "done",

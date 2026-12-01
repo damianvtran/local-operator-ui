@@ -112,9 +112,9 @@ after(() => {
 const bundle = await build({
 	stdin: {
 		contents: [
-			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { applyHistoryPage, applyHistorySpan, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
-			'export { PendingToDurable } from "./src/renderer/src/features/chat/canonical/ask-receipts.stories";',
+			'export { PendingToDurable, TwoAsksAroundFoldedWork } from "./src/renderer/src/features/chat/canonical/ask-receipts.stories";',
 			'export { inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";',
 			'export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { __resetTurnCollapseOpen } from "./src/renderer/src/shared/store/turn-collapse-open";',
@@ -156,9 +156,12 @@ const bundlePath = new URL(
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	applyHistoryPage,
+	applyHistorySpan,
+	collapsedSegmentId,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
 	PendingToDurable,
+	TwoAsksAroundFoldedWork,
 	inlineAsks,
 	askQueueView,
 	__resetTurnCollapseOpen,
@@ -862,6 +865,105 @@ test("a paged-in request seats its receipt after the fold without duplicating it
 	);
 });
 
+test("an Ask waits for complete history-span hydration without splitting the load-more bar", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const questions = [{ id: "q", question: "Continue the paged work?" }];
+	const call = requestEntry("paged-ask", questions);
+	const ask = askRow("paged-ask", call.ts * 1000 + 1, questions);
+	const result = requestResult("paged-ask", ask.ask_id);
+	const work = resultEntry("paged-work");
+	const answer = answerEntry();
+	const receipt = durableAsk(
+		{ ...ask, status: "answered", answers: { q: ["Yes"] } },
+		{ tool_call_id: "paged-ask" },
+	);
+	const indexed = (entries, first = 0) =>
+		entries.map((e, i) => ({ ...e, journal_seq: first + i }));
+	const generation = {
+		journal_generation: "ask-span",
+		journal_order_state: "ready",
+	};
+	const placeholder = collapsedSegmentId(call.id);
+	let state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			...generation,
+			condensed: true,
+			entries: [...indexed([user]), ...indexed([answer, receipt], 4)],
+			collapsed_segments: [
+				{
+					id: placeholder,
+					run_key: answer.id,
+					segment_key: `seg:${answer.id}`,
+					first_id: "tool:paged-ask",
+					span_start_id: call.id,
+					span_end_id: work.id,
+					first_seq: 1,
+					last_seq: 3,
+					first_ts: call.ts,
+					last_ts: work.ts,
+					row_count: 3,
+					paintable_count: 2,
+					saw_work: true,
+					is_step: true,
+					action_count: 2,
+					failed_count: 0,
+					worked_seconds: 2,
+					complete: true,
+				},
+			],
+			has_more: false,
+		},
+		{ authoritative: true },
+	);
+	const { container, render } = await mount(t, state.records);
+	const bar = container.querySelector(`[data-segment-ids~="${placeholder}"]`);
+	assert.ok(
+		bar &&
+			before(cardFor(container, answer.id), cardFor(container, receipt.id)),
+	);
+	await click(bar.querySelector("button[aria-expanded]"));
+	state = applyHistorySpan(state, call.id, {
+		...generation,
+		entries: indexed([call, result], 1),
+		has_more_in_span: true,
+		next_after_id: result.id,
+		remaining_rows: 1,
+	});
+	await render(state.records);
+	assert.ok(
+		container.querySelector(`[data-segment-ids~="${placeholder}"]`) === bar,
+	);
+	assert.equal(
+		bar.querySelector("button[aria-expanded]").getAttribute("aria-expanded"),
+		"true",
+	);
+	assert.ok(
+		before(cardFor(container, answer.id), cardFor(container, receipt.id)),
+	);
+	state = applyHistorySpan(state, call.id, {
+		...generation,
+		entries: indexed([work], 3),
+		has_more_in_span: false,
+	});
+	await render(state.records);
+	assert.equal(
+		container.querySelector(`[data-segment-ids~="${placeholder}"]`),
+		null,
+	);
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${receipt.id}"]`).length,
+		1,
+	);
+	assert.ok(
+		before(
+			cardFor(container, receipt.id),
+			cardFor(container, "tool:paged-work"),
+		),
+	);
+});
+
 test("the two-card PendingToDurable story stays in place across its ACK and publish controls", async (t) => {
 	const { container } = await mount(t, [], {
 		story: h(PendingToDurable.render),
@@ -920,6 +1022,170 @@ test("the two-card PendingToDurable story stays in place across its ACK and publ
 			cardFor(container, "after-asks"),
 		),
 	);
+});
+
+test("two Ask cards stay outside disclosures while their intervening work expands", async (t) => {
+	__resetTurnCollapseOpen();
+	const { container } = await mount(t, [], {
+		story: h(TwoAsksAroundFoldedWork.render),
+	});
+	const bar = (id) => container.querySelector(`[data-segment-ids~="${id}"]`);
+	const button = (name, root = container) =>
+		[...root.querySelectorAll("button")].find(
+			(node) => node.textContent.trim() === name,
+		);
+	const tool = bar("tool:build-staging");
+	const note = openCard(container, askId("note"));
+	const checks = openCard(container, askId("checks"));
+	const workRow = () =>
+		container.querySelector(
+			'[data-record-kind="tool"][data-record-id="tool:build-staging"]',
+		);
+	assert.ok(tool && note && checks && !workRow());
+	assert.ok(
+		before(note, tool) && before(tool, checks),
+		"collapsed work is between the cards",
+	);
+	assert.ok(tool !== bar(`tool:call:${askId("note")}`));
+	const toggle = tool.querySelector("button[aria-expanded]");
+	await click(toggle);
+	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
+	assert.equal(toggle.getAttribute("aria-expanded"), "true");
+	assert.ok(openCard(container, askId("note")) === note);
+	assert.ok(openCard(container, askId("checks")) === checks);
+	assert.equal(
+		container.querySelectorAll("[data-segment-ids] [data-inline-ask]").length,
+		0,
+	);
+
+	// Both Answer controls are outside the folds and reveal the card's own form.
+	await click(note.querySelector("button"));
+	assert.ok(
+		container.querySelector(
+			`[data-lo-ask-row="${askId("note")}"] [data-ask-option="Yes"]`,
+		),
+	);
+	await click(container.querySelector('[data-tour-tag="close-asks-button"]'));
+	await click(checks.querySelector("button"));
+	const form = container.querySelector(
+		`[data-lo-ask-row="${askId("checks")}"]`,
+	);
+	await click(form.querySelector('[data-ask-option="Smoke checks"]'));
+	const secret = form.querySelector("input[data-ask-secret]");
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(
+			window.HTMLInputElement.prototype,
+			"value",
+		).set.call(secret, "synthetic-fold-value");
+		secret.dispatchEvent(new window.Event("input", { bubbles: true }));
+	});
+	const send = button("Send answer", form);
+	assert.ok(send && !send.disabled, "the selected Ask can be submitted");
+	await click(send);
+	assert.equal(
+		checks.dataset.askReceipt,
+		"ask_response",
+		"ACK reuses the pending card",
+	);
+	assert.ok(!checks.textContent.includes("synthetic-fold-value"));
+	await click(container.querySelector('[data-tour-tag="close-asks-button"]'));
+	await click(button("Mark delivered"));
+	assert.ok(
+		container.querySelector('[data-ask-receipt="ask_response"]') === checks,
+		"delivery keeps the card mounted",
+	);
+	await click(button("Publish durable receipt"));
+	const receiptId = `receipt:${askId("checks")}`;
+	const receipt = cardFor(container, receiptId);
+	assert.ok(receipt === checks, "publication keeps the same card node");
+	assert.ok(receipt.textContent.includes("Smoke checks"));
+	assert.ok(!container.textContent.includes("synthetic-fold-value"));
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${receiptId}"]`).length,
+		1,
+	);
+	await click(toggle);
+	assert.equal(toggle.getAttribute("aria-expanded"), "false");
+	const exiting = tool.querySelector("[data-disclosure-body]");
+	assert.ok(exiting.hasAttribute("inert"));
+	const exit = new window.Event("transitionend", { bubbles: true });
+	Object.defineProperty(exit, "propertyName", { value: "grid-template-rows" });
+	await act(async () => exiting.dispatchEvent(exit));
+	assert.ok(!workRow());
+	assert.ok(before(note, tool) && before(tool, receipt));
+	await click(button("Reload from history"));
+	assert.equal(
+		container.querySelectorAll(`[data-record-id="${receiptId}"]`).length,
+		1,
+	);
+	assert.ok(
+		before(bar(`tool:call:${askId("checks")}`), cardFor(container, receiptId)),
+	);
+	assert.ok(!container.textContent.includes("synthetic-fold-value"));
+});
+
+test("only local or explicitly identified legacy Ask results can move a durable receipt", async (t) => {
+	const { container, render } = await mount(t, []);
+	for (const [name, details, pullsReceipt] of [
+		["local", { status: "queued", ask_id: askId("local") }, true],
+		["legacy", {}, true],
+		[
+			"relay",
+			{
+				status: "queued",
+				ask_id: askId("relay"),
+				relay: { session_id: "other", ask_id: "origin" },
+			},
+			false,
+		],
+		["blocking", { answers: { q: ["yes"] } }, false],
+		["different", { status: "queued", ask_id: askId("another") }, false],
+		["no-call", {}, false],
+	]) {
+		const user = userEntry();
+		const question = [{ id: "q", question: "Continue?" }];
+		const call = requestEntry(name, question);
+		const ask = askRow(name, call.ts * 1000 + 1, question);
+		const result = requestResult(name, ask.ask_id, details);
+		const opening = [user, call, result];
+		const progress = (text) =>
+			entry({
+				kind: "message",
+				role: "assistant",
+				content: [{ text }],
+				stop_reason: "toolUse",
+			});
+		const intervening = progress("Work between the call and its receipt.");
+		const receipt = durableAsk(
+			{ ...ask, status: "answered", answers: { q: ["Yes"] } },
+			name === "no-call" ? {} : { tool_call_id: name },
+		);
+		const later = progress("Work after the receipt's journal slot.");
+		const history = [...opening, intervening];
+		const durable = [...history, receipt, later];
+		const queue = askOptions([ask], { mountKey: name });
+		await render(replay([...history, later]).records, queue);
+		await render(replay(durable).records, queue);
+		for (const mode of ["queue handoff", "cold history"]) {
+			if (mode === "cold history") {
+				await render(replay(durable).records, {
+					mountKey: `${name}:cold`,
+				});
+			}
+			assert.equal(
+				container.querySelectorAll(`[data-record-id="${receipt.id}"]`).length,
+				1,
+			);
+			const card = cardFor(container, receipt.id);
+			assert.ok(
+				pullsReceipt
+					? before(card, cardFor(container, intervening.id))
+					: before(cardFor(container, intervening.id), card) &&
+							before(card, cardFor(container, later.id)),
+				`${name}: ${mode}`,
+			);
+		}
+	}
 });
 
 test("a live Ask receipt takes over the same tail card, not the sibling's place", async (t) => {

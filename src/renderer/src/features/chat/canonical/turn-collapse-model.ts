@@ -1272,6 +1272,8 @@ export type SegmentPlan = {
 	 *   reason, even though its group key (the cross-client identity in
 	 *   `QuietGroup.key`) names its first row.
 	 *
+	 * An inline card closes its span at the anchor itself (`seg:inline-after:<id>`),
+	 * not at the next tool, which may arrive later or already own another bar.
 	 * A row is in exactly one span, so two spans can never share a key. A key of an
 	 * older shape (the run key, or `<run key>#<row>`) never starts `seg:`, so it
 	 * names nothing: the bar renders collapsed, which is the safe failure for a
@@ -1633,6 +1635,8 @@ export function collapsePlan(
 		 * so a parked dock or failure notice never sits below a pulsing bar.
 		 */
 		activeBlocked?: boolean;
+		/** Renderer-only boundaries for projected cards; never part of the journal. */
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		/** Desktop's presentation-only opt-in for ordinary completed job receipts. */
 		canFoldLiveJobResult?: (
 			record: Extract<TranscriptRecord, { kind: "custom" }>,
@@ -1681,6 +1685,7 @@ export function collapsePlan(
 				index === runs.length - 1 && activeTurnOption,
 				activeBlocked,
 				options.canFoldLiveJobResult,
+				options.inlineBoundaryAfter,
 			),
 		),
 	};
@@ -1971,6 +1976,7 @@ export function collapsePlanOptionsKey(options: {
 	activeTurn?: boolean;
 	activeBlocked?: boolean;
 	canFoldLiveJobResult?: unknown;
+	inlineBoundaryAfter?: ReadonlySet<string>;
 }): string {
 	const parts: string[] = [
 		options.live ? "live" : "settled",
@@ -1986,6 +1992,10 @@ export function collapsePlanOptionsKey(options: {
 		parts.push("act:blocked");
 	}
 	if (options.canFoldLiveJobResult) parts.push("act:live-job");
+	if (options.inlineBoundaryAfter?.size)
+		parts.push(
+			`inline-after:${JSON.stringify([...options.inlineBoundaryAfter].sort())}`,
+		);
 	if (options.watchedRunId) parts.push(`watch:${options.watchedRunId}`);
 	if (options.openRuns) {
 		for (const key of [...options.openRuns].sort()) parts.push(`open:${key}`);
@@ -2054,6 +2064,7 @@ export function collapsePlanInputKey(
 		activeTurn?: boolean;
 		activeBlocked?: boolean;
 		canFoldLiveJobResult?: unknown;
+		inlineBoundaryAfter?: ReadonlySet<string>;
 	},
 ): string {
 	return `${rowsKey}\u0001${collapsePlanOptionsKey(options)}`;
@@ -2447,6 +2458,7 @@ export function paintedRows(
 		 * candidate size. Omitted is false, the shipped behaviour.
 		 */
 		hasMore?: boolean;
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -2480,6 +2492,7 @@ export function paintedRows(
 		 * its own about what a mode means (see the option's doc).
 		 */
 		mode: options.mode,
+		inlineBoundaryAfter: options.inlineBoundaryAfter,
 		olderRowsExist: olderRowsThanWindow(
 			options.hasMore,
 			total - visible.length,
@@ -2572,6 +2585,7 @@ export function widenTarget(
 		watchedRunId?: string | null;
 		/** See `paintedRows`'s `hasMore`; passed straight through to it. */
 		hasMore?: boolean;
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -3433,6 +3447,7 @@ function planRun(
 	canFoldLiveJobResult?: (
 		record: Extract<TranscriptRecord, { kind: "custom" }>,
 	) => boolean,
+	inlineBoundaryAfter?: ReadonlySet<string>,
 ): RunCollapsePlan {
 	const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
 	const records = runRows.map((row) => row.record);
@@ -3579,6 +3594,7 @@ function planRun(
 				isMusicGenTool(record.toolName) &&
 				record.phase !== "done"),
 		mode,
+		inlineBoundaryAfter,
 	});
 	// Reuse authoritative RESPONSE closes for old-core rows without a V4 stop
 	// marker. Explicit toolUse/refusal/error endings are not a completed human
@@ -3666,6 +3682,10 @@ function planRun(
 	const segments: SegmentPlan[] = partition.segments.map(
 		(span: SegmentSpan, i): SegmentPlan => {
 			const segRows = runRows.slice(span.from, span.to + 1);
+			const inlineEnd = inlineBoundaryAfter?.has(records[span.to].id);
+			const inlineKey = inlineEnd
+				? `seg:inline-after:${records[span.to].id}`
+				: null;
 			const placeholders = segRows
 				.map((row) => row.record)
 				.filter(
@@ -3741,17 +3761,19 @@ function planRun(
 				// on the visible row following the span (`seg:<nextVisible>`), while
 				// after-answer and appendable tail spans anchor on `firstId`.
 				const lastSegRecord = segRows[segRows.length - 1].record;
-				const key = isSinglePlaceholderOnly
-					? firstPlaceholder.segmentKey
-					: appendableHere
-						? `qg:${firstId}`
-						: afterAnswerHere
-							? `seg:${firstId}`
-							: runRows[span.to + 1]
-								? `seg:${runRows[span.to + 1].record.id}`
-								: lastSegRecord.kind === "collapsed_segment"
-									? lastSegRecord.segmentKey
-									: `seg:${lastSegRecord.id}`;
+				const key =
+					inlineKey ??
+					(isSinglePlaceholderOnly
+						? firstPlaceholder.segmentKey
+						: appendableHere
+							? `qg:${firstId}`
+							: afterAnswerHere
+								? `seg:${firstId}`
+								: runRows[span.to + 1]
+									? `seg:${runRows[span.to + 1].record.id}`
+									: lastSegRecord.kind === "collapsed_segment"
+										? lastSegRecord.segmentKey
+										: `seg:${lastSegRecord.id}`);
 				const labelKind: SegmentLabelKind | null = isSinglePlaceholderOnly
 					? firstPlaceholder.labelKind
 					: (placeholders.find((p) => p.labelKind?.kind === "steered")
@@ -3964,17 +3986,22 @@ function planRun(
 			 * the visible-anchor rule: its first row is exactly what moves.
 			 */
 			const appendable =
-				span.to === runRows.length - 1 && run.endIndex === rows.length - 1;
+				!inlineEnd &&
+				span.to === runRows.length - 1 &&
+				run.endIndex === rows.length - 1;
 			// Initially bounded spans keep the visible anchor contract. A live episode
 			// already opened by the reader keeps its old qg key through the transcript's
 			// bounded overlap transfer; don't rename every settled span to solve that.
-			const key = appendable
-				? `qg:${segRows[0].record.id}`
-				: `seg:${
-						afterAnswer
-							? segRows[0].record.id
-							: (runRows[span.to + 1] ?? segRows[segRows.length - 1]).record.id
-					}`;
+			const key =
+				inlineKey ??
+				(appendable
+					? `qg:${segRows[0].record.id}`
+					: `seg:${
+							afterAnswer
+								? segRows[0].record.id
+								: (runRows[span.to + 1] ?? segRows[segRows.length - 1]).record
+										.id
+						}`);
 
 			/*
 			 * THE LABEL'S DECISION, THEN ITS WORD (`SegmentLabelKind`). A span the

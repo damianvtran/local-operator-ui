@@ -164,6 +164,14 @@ export function projectInlineAsks(
 ): InlineAskLayout {
 	if (!items.length && !records.some((row) => row.kind === "ask_response"))
 		return EMPTY_LAYOUT;
+	// Loading a prefix doesn't dissolve a server-condensed span: it still owns
+	// the whole-span summary, anchor, and load-more control. Keep cards in their
+	// fallback or journal slot until the renderer can split that span safely.
+	const hydratedPrefixIds = new Set<string>();
+	for (const row of records) {
+		if (row.kind !== "collapsed_segment") continue;
+		for (const id of row.hydratedIds ?? []) hydratedPrefixIds.add(id);
+	}
 	let latestTurnIndex = -1;
 	const journal = new Map<string, { row: AskJournalRow; index: number }[]>();
 	type Request = Position & { askId?: string };
@@ -176,8 +184,11 @@ export function projectInlineAsks(
 			row.kind === "tool" &&
 			row.toolName === "ask" &&
 			row.phase === "done" &&
+			!hydratedPrefixIds.has(row.id) &&
 			!row.isError &&
-			!row.neverSent
+			!row.neverSent &&
+			row.queuedAskId !== null &&
+			(row.queuedAskId !== undefined || !row.stopped)
 		) {
 			const request = { id: row.id, index, askId: row.queuedAskId };
 			calls.set(row.toolCallId, request);
@@ -254,6 +265,7 @@ export function projectInlineAsks(
 					);
 			position =
 				request && !replaced ? request : creationPosition(records, createdAt);
+			if (position && hydratedPrefixIds.has(position.id)) position = undefined;
 		}
 		place({ key, ask }, position);
 		queueCards.set(key, {
@@ -277,12 +289,17 @@ export function projectInlineAsks(
 			journalIds.has(match.row.id)
 		)
 			continue;
-		const position =
-			receiptPosition(match.row, match.index) ??
-			(!card.relay && !match.row.toolCallId && match.row.status !== "late"
-				? creationPosition(records, card.target.createdAt)
-				: undefined);
-		if (!position && (card.turn !== turn || match.index < latestTurnIndex))
+		const position = receiptPosition(match.row, match.index);
+		// A timestamp can provisionally place the queue card, not move a journal
+		// fact. With no call evidence, retain the live mount only when the receipt
+		// already ends the same turn; it must not cross any intervening journal row.
+		if (
+			!position &&
+			(card.relay ||
+				match.row.toolCallId ||
+				card.turn !== turn ||
+				match.index !== records.length - 1)
+		)
 			continue;
 		place({ key, record: match.row }, position);
 		queueCards.set(key, { ...card, recordId: match.row.id });
