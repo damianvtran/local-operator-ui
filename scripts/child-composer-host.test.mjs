@@ -969,11 +969,40 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			const box = hostEl.querySelector("textarea");
 			assert.ok(box, "the composer's textarea is mounted");
 			assert.equal(box.getAttribute("placeholder"), "Message subagent…");
+			/*
+			 * Horizontal gutter parity with the parent composer: `MessageInput`
+			 * omits `ownGutter` so `[data-lo-composer-band]` keeps `CHAT_COLUMN_INSET`
+			 * (`px-6`), and the helper note below uses the matching
+			 * `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` + `CHAT_MEASURE` track.
+			 */
+			const band = foot.querySelector("[data-lo-composer-band]");
+			assert.ok(band, "the shared composer band is mounted");
+			assert.equal(
+				band.classList.contains("px-6"),
+				true,
+				"subagent composer band keeps CHAT_COLUMN_INSET (px-6) on both edges",
+			);
+			const note = hostEl.querySelector("[data-child-composer-note]");
 			assert.ok(
-				hostEl
-					.querySelector("[data-child-composer-note]")
-					?.textContent.includes("not to the parent"),
+				note?.textContent.includes("not to the parent"),
 				"the state note names the child as the addressee",
+			);
+			assert.equal(
+				note.parentElement?.classList.contains("px-6"),
+				true,
+				"the composer state note wrapper carries CHAT_COLUMN_INSET (px-6)",
+			);
+			assert.equal(
+				note.parentElement?.classList.contains("@container/chatcol"),
+				true,
+				"the composer state note wrapper carries CHAT_COLUMN_CONTAINER",
+			);
+			assert.equal(
+				note.classList.contains(
+					"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+				),
+				true,
+				"the composer state note uses CHAT_MEASURE to align with the dock",
 			);
 			// The composer is a `shrink-0` sibling of the `flex-1` body, not inside it.
 			assert.ok(foot.className.includes("shrink-0"));
@@ -993,6 +1022,25 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			assert.equal(hostEl.querySelector("textarea"), null);
 			assert.ok(foot.textContent.includes("Read-only"));
 			assert.ok(foot.textContent.includes("predates subagent messaging"));
+			assert.equal(
+				foot.classList.contains("px-6"),
+				true,
+				"ReadOnlyFooter carries CHAT_COLUMN_INSET (px-6)",
+			);
+			assert.equal(
+				foot.classList.contains("@container/chatcol"),
+				true,
+				"ReadOnlyFooter carries CHAT_COLUMN_CONTAINER",
+			);
+			assert.equal(
+				foot
+					.querySelector("p")
+					?.classList.contains(
+						"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+					),
+				true,
+				"ReadOnlyFooter copy carries CHAT_MEASURE",
+			);
 		}
 	}
 });

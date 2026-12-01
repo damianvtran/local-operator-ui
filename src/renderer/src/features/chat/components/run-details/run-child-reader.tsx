@@ -97,12 +97,10 @@
  */
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 
-import { Button } from "@shared/components/ui";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "../../canonical/canonical-transcript";
@@ -113,16 +111,19 @@ import {
 	applyHistoryPage,
 } from "../../canonical/transcript-reducer";
 import type { AttachmentScope } from "../../canonical/use-attachment-url";
+import {
+	CHAT_COLUMN_CONTAINER,
+	CHAT_COLUMN_INSET,
+	CHAT_MEASURE,
+} from "../../chat-measure";
 import type { DeliveryMode } from "../../composer-send-key";
 import { ScrollToBottomButton } from "../scroll-to-bottom-button";
 import { RunChildComposer } from "./run-child-composer";
 import { ChildSubagents } from "./run-child-subagents";
 import type { SubagentRow } from "./run-detail-model";
 import {
-	briefIsInTranscript,
 	childStateLabel,
 	deriveChildWorkingLine,
-	foldBrief,
 	reconcileLaunchTurns,
 	standInLaunchRecord,
 	wantsLaunchRow,
@@ -387,83 +388,6 @@ const ResultPreview = ({ text }: { text: string }) => (
 );
 
 /**
- * The brief: the child's authored instruction, folded, with the hidden line
- * count stated (`§5.1`, the TUI's rule at `subagent_view.py:1053-1073`).
- *
- * `⟨expand⟩` alone cannot distinguish two more lines from fifty, and whether to
- * expand is exactly that question. The count is the whole affordance.
- */
-const BriefBlock = ({ row }: { row: SubagentRow }) => {
-	const [expanded, setExpanded] = useState(false);
-	const folded = useMemo(() => foldBrief(row.brief), [row.brief]);
-	if (!row.brief) return null;
-	const lines = expanded ? row.brief.split("\n") : folded.lines;
-	return (
-		<section
-			className={cn("flex flex-col gap-1 border-hairline border-b px-3 py-2")}
-		>
-			<div className={cn("flex items-baseline justify-between gap-2")}>
-				{/*
-				 * A section label in the panel's own grammar, not a heading: the pane
-				 * has no titles (§ 5.2 keeps the reader's title in the breadcrumb), and
-				 * this names a block inside the body rather than the surface.
-				 */}
-				<span className={cn("text-meta text-ink-muted")}>
-					{t("ui.chat.run_details.reader.delegated_with")}
-				</span>
-				{folded.hidden > 0 && (
-					<Button
-						variant="ghost"
-						size="sm"
-						className={cn("shrink-0 text-ink-muted")}
-						aria-expanded={expanded}
-						onClick={() => setExpanded((value) => !value)}
-						data-run-panel-brief-disclosure=""
-					>
-						{expanded ? (
-							<ChevronDown aria-hidden={true} />
-						) : (
-							<ChevronRight aria-hidden={true} />
-						)}
-						{/*
-						 * `Show N more lines` / `Show less`, in the roster's own phrasing: the
-						 * two controls that say "there is more" in this pane are this one and
-						 * the roster's `Show N more`, and a third spelling of the same job one
-						 * section apart is the drift `branding.md` § 7's one-idiom rule exists
-						 * to stop. The unit survives because it is the honest one: the count
-						 * is LINES of one authored instruction, not rows.
-						 */}
-						{expanded
-							? t("ui.chat.run_details.child.brief.show_less")
-							: t("ui.chat.run_details.child.brief.show_more", {
-									count: folded.hidden,
-								})}
-					</Button>
-				)}
-			</div>
-			{/*
-			 * PROSE, in the prose role (`branding.md` § 4). The authored
-			 * instruction is a paragraph the user wrote, not machine voice, and
-			 * `font-mono` is reserved for paths, code, counts and identifiers —
-			 * "monospace for emphasis, or for prose, is forbidden". The block's own
-			 * ground and border already do the quoting; the monospace was doing no
-			 * work the border was not, and it set the same sentence in a different
-			 * voice from the identical sentence in the launch bubble below.
-			 */}
-			<pre
-				className={cn(
-					"max-h-48 overflow-auto font-sans text-body-sm leading-5 whitespace-pre-wrap break-words text-ink-muted",
-					// A child run's own lines (review round 1, Q2).
-					USER_CONTENT_CLASS,
-				)}
-			>
-				{lines.join("\n")}
-			</pre>
-		</section>
-	);
-};
-
-/**
  * The reader's foot: what a user CANNOT do here (§ 5.6).
  *
  * Present for every child state, and that is the point. The foot slot used to
@@ -491,13 +415,22 @@ const BriefBlock = ({ row }: { row: SubagentRow }) => {
  * `subagent_messaging` keeps the line, with one more sentence naming the
  * reason, so the absence of a composer is still a stated fact rather than a
  * surface that forgot to draw one.
+ *
+ * Uses the same `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` (`px-6`) wrapper
+ * and `CHAT_MEASURE` track as `RunChildComposer` and `CanonicalTranscript`, so
+ * its horizontal inset stays flush with the conversation column at every pane
+ * width.
  */
 const ReadOnlyFooter = () => (
 	<div
 		data-child-composer="unsupported"
-		className={cn("shrink-0 border-hairline border-t px-3 py-2")}
+		className={cn(
+			CHAT_COLUMN_CONTAINER,
+			CHAT_COLUMN_INSET,
+			"shrink-0 border-hairline border-t py-2",
+		)}
 	>
-		<p className={cn("text-meta text-ink-muted")}>
+		<p className={cn(CHAT_MEASURE, "text-meta text-ink-muted")}>
 			{t("ui.chat.run_details.reader.read_only_footer")}{" "}
 			{t("ui.chat.run_details.composer.unsupported")}
 		</p>
@@ -833,14 +766,6 @@ export const RunChildReader = ({
 	 * so its state word agrees with the sub-agent noun (`RunRowKind`).
 	 */
 	const stateWord = childStateLabel(row, "subagent");
-	/*
-	 * Whether the brief block has anything left to say: `BriefBlock` renders only
-	 * when the row carries a brief AND the transcript is not already showing it.
-	 * Computed from the RECONCILED records, so the two can never disagree about
-	 * what is painted.
-	 */
-	const briefOnScreen =
-		Boolean(row.brief) && !briefIsInTranscript(painted.records, row.brief);
 	return (
 		/*
 		 * `tabIndex={-1}`: programmatic focus only. A reader opened on a state with
@@ -899,11 +824,10 @@ export const RunChildReader = ({
 			 * children at the tail end of a conversation — or add the second scrollbar
 			 * `§ 8`'s scroll-owner row forbids.
 			 *
-			 * ABOVE the brief rather than below it, because the two blocks answer the
-			 * questions a reader asks in this order: the facts row names the child,
-			 * this section says who that child delegated to, and the brief is the
-			 * longest block on the page (folded, up to its `max-h-48`) whose text
-			 * belongs beside the transcript it heads.
+			 * The delegated prompt itself renders as the first user turn inside the
+			 * transcript below (with its built-in expand affordance via
+			 * `reconcileLaunchTurns` / `withLaunchRecord`), rather than a separate
+			 * "Delegated with" header band above the conversation.
 			 */}
 			<ChildSubagents
 				ownerLabel={row.label}
@@ -912,15 +836,6 @@ export const RunChildReader = ({
 				onOpenChild={onOpenChild}
 				paneWidth={paneWidth}
 			/>
-
-			{/*
-			 * The brief, and ONLY when the transcript is not already carrying it
-			 * (`briefIsInTranscript`). In the ordinary case the reconciled launch turn
-			 * IS the brief, in its own chronological place, so this block is the
-			 * fallback for a launch the transcript does not render — not a second copy
-			 * of the sentence above it.
-			 */}
-			{briefOnScreen && <BriefBlock row={row} />}
 
 			{/*
 			 * The BODY, and the one scroll owner in this view. No ground or glass

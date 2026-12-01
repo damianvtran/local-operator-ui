@@ -43,7 +43,7 @@ const ANY_BACKGROUND_DECLARATION =
 const TRANSPARENT_BACKGROUND_DECLARATION = /background-color:\s*transparent/;
 const HOVER_PSEUDO = /:hover\b/g;
 const CANVAS_READER_HOVER_BRANCH =
-	/,\s*html\[data-glass~="canvas"\][\s\S]*?\[data-run-panel-pane\]\[data-glass-region="canvas"\][\s\S]*?\[class~="hover:bg-surface"\]:hover/;
+	/,\s*html\[data-glass~="canvas"\][\s\S]*?\[data-run-panel-pane\]\[data-glass-region="canvas"\][\s\S]*?\[data-run-panel-child-subagents\][\s\S]*?\[class~="hover:bg-surface"\]:hover/;
 
 const glass = await bundleOf("./src/shared/window-glass");
 const floorsFile = JSON.parse(
@@ -1416,9 +1416,12 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 						<div id="parent-pane" data-glass-region="canvas" class="bg-canvas"></div>
 						<div class="pane-slot">
 							<section id="subagent-pane" data-run-panel-pane="" data-glass-region="canvas" class="panel-top-pad flex h-full flex-col bg-canvas">
-								<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+								<section data-run-panel-child-subagents="">
 									<button id="nested-subagent-row" class="hover:bg-surface">nested child</button>
 									<div data-glass-block=""><button id="veiled-row" class="hover:bg-surface">veiled option</button></div>
+								</section>
+								<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+									<button id="scroll-to-bottom-pill" data-lo-floating="" class="bg-elevated hover:bg-surface">scroll</button>
 								</div>
 								<div id="buggy-elevated-body" class="bg-elevated"></div>
 							</section>
@@ -1463,8 +1466,10 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 			);
 			const nestedRow = document.getElementById("nested-subagent-row");
 			const veiledRow = document.getElementById("veiled-row");
+			const scrollPill = document.getElementById("scroll-to-bottom-pill");
 			nestedRow.classList.add(HOVER_PROBE_CLASS);
 			veiledRow.classList.add(HOVER_PROBE_CLASS);
+			scrollPill.classList.add(HOVER_PROBE_CLASS);
 			if (mode === "full-app glass") {
 				assert.equal(
 					resolveCascade(css, nestedRow)?.value,
@@ -1476,11 +1481,21 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 					"transparent",
 					`${mode}: framed veiled-block hover stays transparent`,
 				);
+				assert.equal(
+					resolveCascade(css, scrollPill)?.value,
+					"var(--color-surface)",
+					`${mode}: floating ScrollToBottomButton stays opaque var(--color-surface) on hover like parent`,
+				);
 			} else {
 				assert.equal(
 					resolveCascade(css, nestedRow)?.value,
 					"var(--color-surface)",
 					`${mode}: framed nested subagent row hover stays var(--color-surface)`,
+				);
+				assert.equal(
+					resolveCascade(css, scrollPill)?.value,
+					"var(--color-surface)",
+					`${mode}: floating ScrollToBottomButton hover stays var(--color-surface)`,
 				);
 			}
 		} finally {
@@ -1492,9 +1507,12 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 		<main data-glass-region="canvas-backing">
 			<div id="parent-pane" data-glass-region="canvas" class="bg-canvas"></div>
 			<section id="subagent-pane" data-run-panel-pane="" data-glass-region="canvas" class="panel-top-pad flex h-full flex-col bg-canvas">
-				<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+				<section data-run-panel-child-subagents="">
 					<button id="nested-subagent-row" class="hover:bg-surface">nested child</button>
 					<div data-glass-block=""><button id="veiled-row" class="hover:bg-surface">veiled option</button></div>
+				</section>
+				<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+					<button id="scroll-to-bottom-pill" data-lo-floating="" class="bg-elevated hover:bg-surface">scroll</button>
 				</div>
 			</section>
 			<section id="roster-pane" data-run-panel-pane="" data-glass-region="pane" class="panel-top-pad flex h-full flex-col bg-elevated"></section>
@@ -1549,8 +1567,10 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 			const subagentPane = document.getElementById("subagent-pane");
 			const nestedRow = document.getElementById("nested-subagent-row");
 			const veiledRow = document.getElementById("veiled-row");
+			const scrollPill = document.getElementById("scroll-to-bottom-pill");
 			nestedRow.classList.add(HOVER_PROBE_CLASS);
 			veiledRow.classList.add(HOVER_PROBE_CLASS);
+			scrollPill.classList.add(HOVER_PROBE_CLASS);
 			assert.equal(
 				resolveCascade(css, subagentPane)?.value,
 				"transparent",
@@ -1564,12 +1584,17 @@ test("G-11c subagent reader matches parent canvas ground and canvas-glass hover 
 			assert.equal(
 				resolveCascade(css, nestedRow)?.value,
 				"var(--color-row-hover)",
-				"canvas glass: hover:bg-surface inside subagent canvas pane translates to var(--color-row-hover)",
+				"canvas glass: hover:bg-surface inside ChildSubagents translates to var(--color-row-hover)",
 			);
 			assert.equal(
 				resolveCascade(css, veiledRow)?.value,
 				"transparent",
 				"canvas glass: hover:bg-surface inside [data-glass-block] stays transparent",
+			);
+			assert.equal(
+				resolveCascade(css, scrollPill)?.value,
+				"var(--color-surface)",
+				"standalone canvas glass: floating ScrollToBottomButton stays opaque var(--color-surface) on hover",
 			);
 
 			/* Negative control: stripping the subagent canvas-hover selector makes

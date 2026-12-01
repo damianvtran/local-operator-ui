@@ -673,6 +673,108 @@ test("the reader body paints no bg-elevated or pane-leaf ground of its own", () 
 				false,
 				`${name}: reader root must not paint bg-elevated`,
 			);
+			const footer = document.querySelector(
+				'[data-child-composer="unsupported"]',
+			);
+			assert.ok(footer, `${name}: ReadOnlyFooter rendered`);
+			assert.equal(
+				footer.classList.contains("px-6"),
+				true,
+				`${name}: ReadOnlyFooter carries CHAT_COLUMN_INSET (px-6)`,
+			);
+			assert.equal(
+				footer.classList.contains("@container/chatcol"),
+				true,
+				`${name}: ReadOnlyFooter carries CHAT_COLUMN_CONTAINER`,
+			);
+			assert.equal(
+				footer
+					.querySelector("p")
+					?.classList.contains(
+						"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+					),
+				true,
+				`${name}: ReadOnlyFooter copy carries CHAT_MEASURE`,
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
+});
+
+test("the reader never renders a Delegated with header block, even when the transcript lacks row.brief", () => {
+	/*
+	 * The delegated prompt already renders as the first user turn inside the
+	 * transcript (with its built-in expand control). Even on an unreconciled /
+	 * legacy transcript or an absence state where `row.brief` is set and multi-
+	 * line (the exact condition that previously triggered `BriefBlock` + its
+	 * disclosure), no "Delegated with" header band renders above the conversation.
+	 */
+	const longBrief = Array.from(
+		{ length: 8 },
+		(_, index) => `Brief instruction line ${index + 1}`,
+	).join("\n");
+	const wireJob = {
+		...fixtures.readerChild(SETTLED),
+		prompt: longBrief,
+		launch_prompts: {},
+	};
+	const details = deriveRunDetails({
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [wireJob],
+		todos: [],
+	});
+	const row = details.subagents[0];
+	assert.equal(
+		row.brief,
+		longBrief,
+		"precondition: row.brief carries the multi-line prompt that used to trigger BriefBlock",
+	);
+	for (const [name, page] of [
+		[
+			"unreconciled transcript (row.brief absent from entries)",
+			fixtures.childPage({ includeTool: true, launchTurn: false }),
+		],
+		[
+			"absence state (gone) with row.brief set",
+			fixtures.childPage({ state: "gone" }),
+		],
+	]) {
+		const html = renderToStaticMarkup(
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(RunChildReader, {
+					row,
+					childRows: [],
+					childrenOpenable: true,
+					onOpenChild: () => {},
+					paneWidth: 420,
+					sessionId: "parent-session",
+					pulse: 0,
+					live: false,
+					olderTransportDown: false,
+					previewPage: page,
+					attachmentScope: null,
+					onUnopenable: () => {},
+					measuredAtMs: fixtures.FIXTURE_NOW_MS,
+					measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+				}),
+			),
+		);
+		const dom = new JSDOM(html);
+		try {
+			const { document } = dom.window;
+			assert.equal(
+				html.includes("Delegated with"),
+				false,
+				`${name}: must not render the "Delegated with" header`,
+			);
+			assert.equal(
+				document.querySelector("[data-run-panel-brief-disclosure]"),
+				null,
+				`${name}: must not render the brief disclosure button`,
+			);
 		} finally {
 			dom.window.close();
 		}

@@ -4745,9 +4745,13 @@ html[data-glass~="pane"]
  * `hover:bg-surface` (a valid colour step over `bg-canvas` on flat mode). When
  * `RunPanel` switches to `data-glass-region="canvas"` while showing a subagent,
  * translate that hover utility to `--color-row-hover` under canvas glass too so
- * hovering does not paint an opaque `surface` slab. `:where(...)` keeps this
- * selector at (0,3,1) — strictly below the `[data-glass-block]` suppression
- * rule at (0,4,1) immediately below, so veiled blocks still suppress hover fills.
+ * hovering a child row does not paint an opaque `surface` slab. Scoped to
+ * `[data-run-panel-child-subagents]` so floating pills inside the body (such as
+ * `ScrollToBottomButton`, `Button variant="tonal" data-lo-floating=""` with
+ * `hover:bg-surface`) stay opaque on hover just like in the parent view.
+ * `:where(...)` keeps this selector at (0,3,1) — strictly below the
+ * `[data-glass-block]` suppression rule at (0,4,1) immediately below, so veiled
+ * blocks still suppress hover fills.
  */
 html[data-glass~="pane"]
 	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
@@ -4758,7 +4762,10 @@ html[data-glass~="pane"]
 		[class~="hover:bg-elevated"]
 	):hover,
 html[data-glass~="canvas"]
-	:where([data-run-panel-pane][data-glass-region="canvas"])
+	:where(
+		[data-run-panel-pane][data-glass-region="canvas"]
+			[data-run-panel-child-subagents]
+	)
 	[class~="hover:bg-surface"]:hover {
 	background-color: var(--color-row-hover);
 }
