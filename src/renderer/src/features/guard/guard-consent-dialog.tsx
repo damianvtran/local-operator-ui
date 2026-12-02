@@ -43,17 +43,39 @@
 import {
 	Alert,
 	Button,
+	Checkbox,
 	Dialog,
 	DialogContent,
 	DialogDescription,
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
+	Label,
+	RadioGroup,
+	RadioGroupItem,
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { type FC, useCallback, useEffect, useRef, useState } from "react";
+import { cn } from "@shared/lib/utils";
+import {
+	type FC,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import { GUARD_DEBOUNCE_MS } from "../../../../shared/guard-consent";
+import {
+	type GuardAgentScopeMode,
+	type GuardTeamScopeMode,
+	type GuardWorkScope,
+	type GuardWorkScopePatch,
+	canSelectWorkAgent,
+	canSelectWorkTeam,
+	isAgentAssignedToOtherOrg,
+	isTeamAssignedToOtherOrg,
+} from "../../../../shared/guard-work-scope";
 import { ORG_MARK } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
 import type { GuardPromptView } from "./guard-prompt-model";
@@ -99,7 +121,18 @@ export type GuardConsentDialogProps = {
 	phase: GuardDialogPhase;
 	/** The surface an elsewhere-answer came from, already worded ("the desktop app"). */
 	answeredOn?: string;
-	onShare: () => void;
+	/**
+	 * Optional work-scope facts (`GET /v1/desktop/guard/work-scope`) so the member
+	 * can pick teams, standalone agents, and Chief of Staff scope right inside the
+	 * consent dialog before approving. Omitted on older hosts or widening prompts.
+	 */
+	initialWorkScope?: GuardWorkScope | null;
+	/**
+	 * True when consent succeeded (`phase === "shared"`) but persisting the
+	 * approval-time scope settings failed; renders a calm inline notice.
+	 */
+	scopeSaveFailed?: boolean;
+	onShare: (scopeDraft?: GuardWorkScopePatch | null) => void;
 	onDecline: () => void;
 	/** Esc, the scrim and "Decide later": close without answering. */
 	onLater: () => void;
@@ -123,11 +156,50 @@ export type GuardConsentDialogProps = {
 	now?: () => number;
 };
 
+/**
+ * Seed approval-time scope controls safely from existing host state: defaults
+ * to `none` when no specific teams/agents are already selected so nothing
+ * widens unchosen.
+ */
+function initialApprovalScopeDraft(scope: GuardWorkScope): GuardWorkScopePatch {
+	const selectableTeams = scope.teams
+		.filter(
+			(team) =>
+				canSelectWorkTeam(team, scope.tenant_id) &&
+				scope.selected_team_ids.includes(team.id),
+		)
+		.map((team) => team.id);
+	const selectableAgents = scope.agents
+		.filter(
+			(agent) =>
+				canSelectWorkAgent(agent, scope.tenant_id) &&
+				scope.selected_agent_ids.includes(agent.id),
+		)
+		.map((agent) => agent.id);
+	const teamScopeMode: GuardTeamScopeMode =
+		scope.team_scope_mode === "selected" && selectableTeams.length === 0
+			? "none"
+			: scope.team_scope_mode;
+	const agentScopeMode: GuardAgentScopeMode =
+		scope.agent_scope_mode === "selected" && selectableAgents.length === 0
+			? "none"
+			: scope.agent_scope_mode;
+	return {
+		teamScopeMode,
+		teamIds: selectableTeams,
+		agentScopeMode,
+		agentIds: selectableAgents,
+		includeChiefOfStaff: scope.include_chief_of_staff,
+	};
+}
+
 export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 	view,
 	open,
 	phase,
 	answeredOn,
+	initialWorkScope = null,
+	scopeSaveFailed = false,
 	notice,
 	unsent,
 	onRetry,
@@ -140,8 +212,22 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 	now = Date.now,
 }) => {
 	useI18nLocale();
+	const idPrefix = useId();
 	const noRef = useRef<HTMLButtonElement>(null);
 	const openedAt = useRef(0);
+	const [scopeDraft, setScopeDraft] = useState<GuardWorkScopePatch>(() =>
+		initialWorkScope
+			? initialApprovalScopeDraft(initialWorkScope)
+			: {
+					teamScopeMode: "none",
+					teamIds: [],
+					agentScopeMode: "none",
+					agentIds: [],
+					includeChiefOfStaff: false,
+				},
+	);
+	const [scopeDirty, setScopeDirty] = useState(false);
+	const seededCardRef = useRef<string | null>(null);
 	// Re-armed when the CARD changes, not only when the dialog opens: a newer
 	// prompt for the same org replaces `view` while the dialog stays open
 	// (`guard-prompt-entries`), and a press aimed at the old text must not sign the
@@ -151,6 +237,27 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 	useEffect(() => {
 		if (open) openedAt.current = now();
 	}, [open, now, approvalId]);
+
+	// Reset approval-time scope draft when opening a different consent card or
+	// when work-scope finishes loading before the person has edited it.
+	useEffect(() => {
+		if (!open) {
+			seededCardRef.current = null;
+			setScopeDirty(false);
+			return;
+		}
+		if (seededCardRef.current !== approvalId) {
+			seededCardRef.current = approvalId;
+			setScopeDirty(false);
+			if (initialWorkScope) {
+				setScopeDraft(initialApprovalScopeDraft(initialWorkScope));
+			}
+			return;
+		}
+		if (initialWorkScope && !scopeDirty) {
+			setScopeDraft(initialApprovalScopeDraft(initialWorkScope));
+		}
+	}, [open, approvalId, initialWorkScope, scopeDirty]);
 
 	/** True while a press is still inside the typed-ahead window (RFC §5.2.3). */
 	const tooSoon = useCallback(
@@ -269,29 +376,42 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 					) : null}
 
 					{settled ? (
-						<output
-							className="block text-body-sm text-ink"
-							data-testid="guard-outcome"
-						>
-							{phase === "shared" ? (
-								<OrgText
-									text={t("ui.guard.screen_shared", { org: ORG_MARK })}
-									org={view.org}
-								/>
-							) : phase === "declined" ? (
-								<OrgText
-									text={t("ui.guard.screen_declined", { org: ORG_MARK })}
-									org={view.org}
-								/>
-							) : phase === "expired" ? (
-								<OrgText
-									text={t("ui.guard.screen_prompt_changed", { org: ORG_MARK })}
-									org={view.org}
-								/>
-							) : (
-								t("ui.guard.answered_on", { surface: answeredOn ?? "" })
-							)}
-						</output>
+						<div className="flex flex-col gap-3">
+							<output
+								className="block text-body-sm text-ink"
+								data-testid="guard-outcome"
+							>
+								{phase === "shared" ? (
+									<OrgText
+										text={t("ui.guard.screen_shared", { org: ORG_MARK })}
+										org={view.org}
+									/>
+								) : phase === "declined" ? (
+									<OrgText
+										text={t("ui.guard.screen_declined", { org: ORG_MARK })}
+										org={view.org}
+									/>
+								) : phase === "expired" ? (
+									<OrgText
+										text={t("ui.guard.screen_prompt_changed", {
+											org: ORG_MARK,
+										})}
+										org={view.org}
+									/>
+								) : (
+									t("ui.guard.answered_on", { surface: answeredOn ?? "" })
+								)}
+							</output>
+							{phase === "shared" && scopeSaveFailed ? (
+								<Alert
+									variant="warning"
+									role="alert"
+									data-testid="guard-scope-save-notice"
+								>
+									{t("ui.guard.approval_scope_save_failed")}
+								</Alert>
+							) : null}
+						</div>
 					) : unsentShown ? (
 						/*
 						 * SIGNED, NOT SENT. The host's own sentences, never "Sharing with": the
@@ -347,6 +467,294 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 							<p className="text-body-sm text-ink-muted">{view.neverSent}</p>
 							<p className="text-body-sm text-ink-muted">{view.visibility}</p>
 							<p className="text-body-sm text-ink-muted">{view.background}</p>
+							{initialWorkScope && view.shareRequest ? (
+								<section
+									data-testid="guard-approval-scope-panel"
+									className="flex flex-col gap-3 rounded-sm border border-hairline bg-surface p-3"
+								>
+									<div className="flex flex-col gap-0.5">
+										<h3 className="font-medium text-body-sm text-ink">
+											{t("ui.guard.approval_scope_heading")}
+										</h3>
+										<p className="text-ink-dim text-meta">
+											{t("ui.guard.approval_scope_description")}
+										</p>
+									</div>
+
+									{/* Teams scope radio group */}
+									<div className="flex flex-col gap-1.5">
+										<p className="font-medium text-ink text-meta">
+											{t("ui.guard.work_team_mode_label")}
+										</p>
+										<RadioGroup
+											value={scopeDraft.teamScopeMode}
+											onValueChange={(value) => {
+												setScopeDirty(true);
+												setScopeDraft((prev) => ({
+													...prev,
+													teamScopeMode: value as GuardTeamScopeMode,
+												}));
+											}}
+											className="gap-1"
+											data-testid="guard-approval-team-mode-group"
+										>
+											{(
+												[
+													["none", t("ui.guard.work_team_mode_none")],
+													[
+														"all_org_teams",
+														t("ui.guard.work_team_mode_all_org"),
+													],
+													["all_teams", t("ui.guard.work_team_mode_all")],
+													["selected", t("ui.guard.work_team_mode_selected")],
+												] as const
+											).map(([mode, label]) => (
+												<Label
+													key={mode}
+													htmlFor={`${idPrefix}-team-mode-${mode}`}
+													className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-body-sm text-ink hover:bg-row-hover"
+												>
+													<RadioGroupItem
+														id={`${idPrefix}-team-mode-${mode}`}
+														value={mode}
+														disabled={busy}
+														data-testid={`guard-approval-team-mode-${mode}`}
+													/>
+													<span>{label}</span>
+												</Label>
+											))}
+										</RadioGroup>
+										{scopeDraft.teamScopeMode === "selected" ? (
+											<div
+												className="flex flex-col gap-1 ps-6"
+												data-testid="guard-approval-team-list"
+											>
+												{initialWorkScope.teams.length === 0 ? (
+													<p className="text-ink-dim text-meta">
+														{t("ui.guard.work_picker_empty")}
+													</p>
+												) : (
+													initialWorkScope.teams.map((team) => {
+														const selectable = canSelectWorkTeam(
+															team,
+															initialWorkScope.tenant_id,
+														);
+														const assignedElsewhere = isTeamAssignedToOtherOrg(
+															team,
+															initialWorkScope.tenant_id,
+														);
+														const checked =
+															selectable &&
+															scopeDraft.teamIds.includes(team.id);
+														return (
+															<div
+																key={team.id}
+																className="flex items-start gap-2 py-0.5"
+															>
+																<Checkbox
+																	id={`${idPrefix}-approval-team-${team.id}`}
+																	checked={checked}
+																	disabled={busy || !selectable}
+																	data-testid={`guard-approval-team-${team.id}`}
+																	onCheckedChange={(next) => {
+																		setScopeDirty(true);
+																		setScopeDraft((prev) => {
+																			const set = new Set(prev.teamIds);
+																			if (next === true) set.add(team.id);
+																			else set.delete(team.id);
+																			const ordered = initialWorkScope.teams
+																				.filter(
+																					(item) =>
+																						canSelectWorkTeam(
+																							item,
+																							initialWorkScope.tenant_id,
+																						) && set.has(item.id),
+																				)
+																				.map((item) => item.id);
+																			return { ...prev, teamIds: ordered };
+																		});
+																	}}
+																/>
+																<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+																	<Label
+																		htmlFor={`${idPrefix}-approval-team-${team.id}`}
+																		className={cn(
+																			"text-body-sm",
+																			selectable && !busy
+																				? "cursor-pointer text-ink"
+																				: "text-ink-disabled",
+																		)}
+																	>
+																		<bdi>{team.name}</bdi>
+																	</Label>
+																	{assignedElsewhere ? (
+																		<p className="text-ink-dim text-meta">
+																			{t(
+																				"ui.guard.work_picker_assigned_elsewhere",
+																			)}
+																		</p>
+																	) : null}
+																</div>
+															</div>
+														);
+													})
+												)}
+											</div>
+										) : null}
+									</div>
+
+									{/* Standalone agents scope radio group */}
+									<div className="flex flex-col gap-1.5 border-hairline border-t pt-2.5">
+										<p className="font-medium text-ink text-meta">
+											{t("ui.guard.work_agent_mode_label")}
+										</p>
+										<RadioGroup
+											value={scopeDraft.agentScopeMode}
+											onValueChange={(value) => {
+												setScopeDirty(true);
+												setScopeDraft((prev) => ({
+													...prev,
+													agentScopeMode: value as GuardAgentScopeMode,
+												}));
+											}}
+											className="gap-1"
+											data-testid="guard-approval-agent-mode-group"
+										>
+											{(
+												[
+													["none", t("ui.guard.work_agent_mode_none")],
+													["all", t("ui.guard.work_agent_mode_all")],
+													["selected", t("ui.guard.work_agent_mode_selected")],
+												] as const
+											).map(([mode, label]) => (
+												<Label
+													key={mode}
+													htmlFor={`${idPrefix}-agent-mode-${mode}`}
+													className="flex cursor-pointer items-center gap-2 rounded-sm px-1.5 py-1 text-body-sm text-ink hover:bg-row-hover"
+												>
+													<RadioGroupItem
+														id={`${idPrefix}-agent-mode-${mode}`}
+														value={mode}
+														disabled={busy}
+														data-testid={`guard-approval-agent-mode-${mode}`}
+													/>
+													<span>{label}</span>
+												</Label>
+											))}
+										</RadioGroup>
+										{scopeDraft.agentScopeMode === "selected" ? (
+											<div
+												className="flex flex-col gap-1 ps-6"
+												data-testid="guard-approval-agent-list"
+											>
+												{initialWorkScope.agents.length === 0 ? (
+													<p className="text-ink-dim text-meta">
+														{t("ui.guard.work_agent_picker_empty")}
+													</p>
+												) : (
+													initialWorkScope.agents.map((agent) => {
+														const selectable = canSelectWorkAgent(
+															agent,
+															initialWorkScope.tenant_id,
+														);
+														const assignedElsewhere = isAgentAssignedToOtherOrg(
+															agent,
+															initialWorkScope.tenant_id,
+														);
+														const checked =
+															selectable &&
+															scopeDraft.agentIds.includes(agent.id);
+														return (
+															<div
+																key={agent.id}
+																className="flex items-start gap-2 py-0.5"
+															>
+																<Checkbox
+																	id={`${idPrefix}-approval-agent-${agent.id}`}
+																	checked={checked}
+																	disabled={busy || !selectable}
+																	data-testid={`guard-approval-agent-${agent.id}`}
+																	onCheckedChange={(next) => {
+																		setScopeDirty(true);
+																		setScopeDraft((prev) => {
+																			const set = new Set(prev.agentIds);
+																			if (next === true) set.add(agent.id);
+																			else set.delete(agent.id);
+																			const ordered = initialWorkScope.agents
+																				.filter(
+																					(item) =>
+																						canSelectWorkAgent(
+																							item,
+																							initialWorkScope.tenant_id,
+																						) && set.has(item.id),
+																				)
+																				.map((item) => item.id);
+																			return { ...prev, agentIds: ordered };
+																		});
+																	}}
+																/>
+																<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+																	<Label
+																		htmlFor={`${idPrefix}-approval-agent-${agent.id}`}
+																		className={cn(
+																			"text-body-sm",
+																			selectable && !busy
+																				? "cursor-pointer text-ink"
+																				: "text-ink-disabled",
+																		)}
+																	>
+																		<bdi>{agent.name}</bdi>
+																	</Label>
+																	{assignedElsewhere ? (
+																		<p className="text-ink-dim text-meta">
+																			{t(
+																				"ui.guard.work_picker_assigned_elsewhere",
+																			)}
+																		</p>
+																	) : null}
+																</div>
+															</div>
+														);
+													})
+												)}
+											</div>
+										) : null}
+									</div>
+
+									{/* Chief of Staff checkbox */}
+									<div className="flex items-start gap-2 border-hairline border-t pt-2.5">
+										<Checkbox
+											id={`${idPrefix}-approval-cos`}
+											checked={scopeDraft.includeChiefOfStaff}
+											disabled={busy}
+											data-testid="guard-approval-cos"
+											onCheckedChange={(next) => {
+												setScopeDirty(true);
+												setScopeDraft((prev) => ({
+													...prev,
+													includeChiefOfStaff: next === true,
+												}));
+											}}
+										/>
+										<div className="flex min-w-0 flex-1 flex-col gap-0.5">
+											<Label
+												htmlFor={`${idPrefix}-approval-cos`}
+												className={cn(
+													"text-body-sm",
+													busy
+														? "text-ink-disabled"
+														: "cursor-pointer text-ink",
+												)}
+											>
+												{t("ui.guard.work_cos_label")}
+											</Label>
+											<p className="text-ink-dim text-meta">
+												{t("ui.guard.work_cos_hint")}
+											</p>
+										</div>
+									</div>
+								</section>
+							) : null}
 							{phase === "failed" ? (
 								<Alert
 									variant="warning"
@@ -433,7 +841,7 @@ export const GuardConsentDialog: FC<GuardConsentDialogProps> = ({
 									data-testid="guard-yes"
 									onClick={() => {
 										if (tooSoon()) return;
-										onShare();
+										onShare(initialWorkScope && scopeDirty ? scopeDraft : null);
 									}}
 								>
 									{view.yesLabel}

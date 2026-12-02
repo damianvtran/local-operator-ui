@@ -58,9 +58,11 @@ import {
 	guardStatus,
 } from "../../../../shared/guard-status";
 import {
+	type GuardAgentScopeMode,
 	type GuardReportKind,
 	type GuardReportReceipt,
 	type GuardSessionScope,
+	type GuardTeamScopeMode,
 	type GuardWorkScope,
 	type GuardWorkToggleAck,
 	guardReportReceipt,
@@ -76,7 +78,10 @@ import {
 	meshApprovalKeys,
 	readApprovalRows,
 } from "../mesh/mesh-approvals";
-import { guardWaitingViews } from "./guard-prompt-model";
+import {
+	guardWaitingViews,
+	guardWaitingWorkScopeViews,
+} from "./guard-prompt-model";
 
 export const guardKeys = {
 	status: ["desktop", "guard", "status"] as const,
@@ -128,10 +133,13 @@ export function useGuardPrompts({ poll = true }: { poll?: boolean } = {}) {
 	});
 }
 
-/** How many consent prompts wait: the one number the rail's gear mark states. */
+/** How many Guard prompts wait (consent + agent-proposed settings): the one number the rail's gear mark states. */
 export function useGuardWaitingCount(): number {
 	const prompts = useGuardPrompts();
-	return guardWaitingViews(prompts.data ?? []).length;
+	const rows = prompts.data ?? [];
+	return (
+		guardWaitingViews(rows).length + guardWaitingWorkScopeViews(rows).length
+	);
 }
 
 export function useGuardStatus({ poll = true }: { poll?: boolean } = {}) {
@@ -207,6 +215,43 @@ export function useGuardAnswer() {
 			return { kind: "done" };
 		},
 		onSettled: () => {
+			void client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+			void client.invalidateQueries({ queryKey: guardKeys.status });
+			void client.invalidateQueries({ queryKey: guardKeys.workScopeAll });
+		},
+	});
+}
+
+/**
+ * On-demand Guard check (`POST /v1/desktop/guard/check`): runs the daemon's
+ * `consent.check_point` to pull newly enabled orgs right away. Silently ignores
+ * 404/405/501 on older daemons that predate the route.
+ */
+export function useCheckGuard() {
+	const client = useQueryClient();
+	return useMutation({
+		retry: false,
+		mutationFn: async (): Promise<{
+			supported: boolean;
+			status: GuardStatus | null;
+		}> => {
+			try {
+				const parsed = guardStatus(
+					await desktopResult<unknown>({ op: "guard.check" }),
+				);
+				return { supported: true, status: parsed };
+			} catch (error) {
+				if (isWorkScopeUnsupportedError(error)) {
+					return { supported: false, status: null };
+				}
+				throw error;
+			}
+		},
+		onSuccess: (result) => {
+			if (!result.supported) return;
+			if (result.status) {
+				client.setQueryData(guardKeys.status, result.status);
+			}
 			void client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
 			void client.invalidateQueries({ queryKey: guardKeys.status });
 		},
@@ -306,23 +351,35 @@ export function useGuardWorkScopes(
 	return map;
 }
 
-/** Save selected work-session team ids (`PUT /v1/desktop/guard/work-scope`). */
+/** Save Guard work-session sharing scope (`PUT /v1/desktop/guard/work-scope`). */
 export function useSaveGuardWorkTeams() {
 	const client = useQueryClient();
 	return useMutation({
 		retry: false,
 		mutationFn: async ({
 			tenantId,
+			teamScopeMode,
 			teamIds,
+			agentScopeMode,
+			agentIds,
+			includeChiefOfStaff,
 		}: {
 			tenantId: string;
+			teamScopeMode?: GuardTeamScopeMode;
 			teamIds: string[];
+			agentScopeMode?: GuardAgentScopeMode;
+			agentIds?: string[];
+			includeChiefOfStaff?: boolean;
 		}): Promise<GuardWorkScope | null> =>
 			guardWorkScope(
 				await desktopResult<unknown>({
 					op: "guard.workScope.save",
 					tenantId,
+					...(teamScopeMode !== undefined ? { teamScopeMode } : {}),
 					teamIds,
+					...(agentScopeMode !== undefined ? { agentScopeMode } : {}),
+					...(agentIds !== undefined ? { agentIds } : {}),
+					...(includeChiefOfStaff !== undefined ? { includeChiefOfStaff } : {}),
 				}),
 			),
 		onSuccess: (updated, { tenantId }) => {
@@ -338,6 +395,8 @@ export function useSaveGuardWorkTeams() {
 		},
 	});
 }
+
+export const useSaveGuardWorkScope = useSaveGuardWorkTeams;
 
 /** Pause work-session sharing (`POST /v1/desktop/guard/work-scope/pause`). */
 export function usePauseGuardWork() {

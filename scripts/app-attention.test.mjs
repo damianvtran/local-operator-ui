@@ -384,6 +384,11 @@ test("a pending Guard consent in the HTTP approvals list does not light the nati
 		state: "requested",
 		typed_approval: { operation: "guard_consent" },
 	};
+	const guardScope = {
+		approval_id: "ap_guard_scope",
+		state: "requested",
+		typed_approval: { operation: "guard_work_scope" },
+	};
 	const device = { approval_id: "ap_device", state: "requested" };
 	const run = async (rows) => {
 		const output = [];
@@ -408,6 +413,7 @@ test("a pending Guard consent in the HTTP approvals list does not light the nati
 		return output.at(-1);
 	};
 	assert.equal((await run([guard]))?.pending ?? false, false);
+	assert.equal((await run([guardScope]))?.pending ?? false, false);
 	assert.equal((await run([device]))?.pending, true, "control: the mark works");
 	assert.equal(
 		(await run([guard, device]))?.pending,

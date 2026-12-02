@@ -26,7 +26,11 @@ import { DESKTOP_DIFF_PAGE_MAX_ROWS } from "./desktop-diff-page";
 // The feed's frame family lives beside the session stream's, so the two cannot
 // drift into disagreeing about the envelope they deliberately share.
 import type { DesktopFeedFrame } from "./desktop-session-contract";
-import { GUARD_REPORT_KINDS } from "./guard-work-scope";
+import {
+	GUARD_AGENT_SCOPE_MODES,
+	GUARD_REPORT_KINDS,
+	GUARD_TEAM_SCOPE_MODES,
+} from "./guard-work-scope";
 import { appendJournalOrderIds } from "./journal-order-query";
 import {
 	LINK_PREVIEW_MAX_URL_CHARS,
@@ -402,11 +406,12 @@ const remoteRunDirectory = z.string().min(1).max(4096);
 const approvalId = z.string().regex(/^ap_[0-9a-hjkmnp-tv-z]{1,64}$/);
 /** A Guard org id: the agent-server tenant id, opaque, never a path fragment. */
 const guardTenant = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
-/** A Guard work-scope team id (org team id or local team slug), never a path fragment. */
+/** A Guard work-scope team or standalone agent id, never a path fragment. */
 const guardTeamId = z
 	.string()
 	.regex(/^[A-Za-z0-9_.:-]{1,160}$/)
 	.refine((value) => value !== "." && value !== ".." && !value.includes(".."));
+const guardAgentId = guardTeamId;
 /** Closed report-kind enum for deliberate Guard reports (zero free text). */
 const guardReportKind = z.enum(GUARD_REPORT_KINDS);
 /** Core's pairing id/nonce grammar (`network/pairing_attest.py` `_ID`). */
@@ -5823,15 +5828,16 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({ op: z.literal("guard.status") })
 		.strict(),
+	z.object({ op: z.literal("guard.check") }).strict(),
 	z.object({ op: z.literal("guard.nonTeamCard") }).strict(),
 	z.object({ op: z.literal("guard.revoke"), tenant: guardTenant }).strict(),
 	z.object({ op: z.literal("guard.shareAgain"), tenant: guardTenant }).strict(),
 	/*
-	 * RADIENT GUARD C4 WORK-ONLY SHARING: per-org work team selection, work
-	 * pause/resume, deliberate enum-only reports, and per-session bind/private/
-	 * finish controls. Still zero grant or scope-widening ops here, and
-	 * `guard.reports.send` accepts ONLY the closed `kind` enum (zero session
-	 * prefills or free text).
+	 * RADIENT GUARD C4 WORK-ONLY SHARING: per-org work team/agent/Chief of Staff
+	 * scope selection, work pause/resume, deliberate enum-only reports, and
+	 * per-session bind/private/finish controls. Still zero grant or scope-widening
+	 * ops here, and `guard.reports.send` accepts ONLY the closed `kind` enum (zero
+	 * session prefills or free text).
 	 */
 	z
 		.object({ op: z.literal("guard.workScope.get"), tenantId: guardTenant })
@@ -5840,7 +5846,11 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("guard.workScope.save"),
 			tenantId: guardTenant,
+			teamScopeMode: z.enum(GUARD_TEAM_SCOPE_MODES).optional(),
 			teamIds: z.array(guardTeamId).max(256),
+			agentScopeMode: z.enum(GUARD_AGENT_SCOPE_MODES).optional(),
+			agentIds: z.array(guardAgentId).max(256).optional(),
+			includeChiefOfStaff: z.boolean().optional(),
 		})
 		.strict(),
 	z
@@ -5879,7 +5889,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.object({
 					op: z.literal(op),
 					approvalId,
-					operation: z.enum(["profile_save", "pair_phone", "guard_consent"]),
+					operation: z.enum([
+						"profile_save",
+						"pair_phone",
+						"guard_consent",
+						"guard_work_scope",
+					]),
 					requestDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 					disclosureDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 				})
@@ -9085,7 +9100,8 @@ export function desktopRequestDeadlineMs(
 	if (
 		typeof request !== "string" &&
 		request.op === "approvals.approveOperation" &&
-		request.operation === "guard_consent"
+		(request.operation === "guard_consent" ||
+			request.operation === "guard_work_scope")
 	)
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "devices.remove" || op === "operator.setup.run")
@@ -11275,6 +11291,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 */
 		case "guard.status":
 			return { path: "/v1/desktop/guard", method: "GET" };
+		case "guard.check":
+			return { path: "/v1/desktop/guard/check", method: "POST" };
 		case "guard.nonTeamCard":
 			return { path: "/v1/desktop/guard/non-team-card", method: "GET" };
 		case "guard.revoke":
@@ -11294,7 +11312,19 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "PUT",
 				body: {
 					tenant_id: request.tenantId,
+					...(request.teamScopeMode !== undefined
+						? { team_scope_mode: request.teamScopeMode }
+						: {}),
 					team_ids: request.teamIds,
+					...(request.agentScopeMode !== undefined
+						? { agent_scope_mode: request.agentScopeMode }
+						: {}),
+					...(request.agentIds !== undefined
+						? { agent_ids: request.agentIds }
+						: {}),
+					...(request.includeChiefOfStaff !== undefined
+						? { include_chief_of_staff: request.includeChiefOfStaff }
+						: {}),
 				},
 			};
 		case "guard.workScope.pause":

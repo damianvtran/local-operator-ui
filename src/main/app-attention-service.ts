@@ -61,7 +61,10 @@ interface ServicePorts {
 export function isGuardConsentRow(row: unknown): boolean {
 	const typed = (row as { typed_approval?: { operation?: unknown } } | null)
 		?.typed_approval;
-	return typed?.operation === "guard_consent";
+	return (
+		typed?.operation === "guard_consent" ||
+		typed?.operation === "guard_work_scope"
+	);
 }
 
 /** One app-owned observer, not a renderer hook or a notification counter.

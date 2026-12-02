@@ -16,11 +16,28 @@
  */
 
 import { z } from "zod";
-import { sanitizeOrgName } from "./guard-consent";
+import { guardOrgNameSchema, sanitizeOrgName } from "./guard-consent";
 import type { GuardOrg } from "./guard-status";
+
+/** The typed-op name for agent-proposed Guard work-scope settings updates. */
+export const GUARD_WORK_SCOPE_OPERATION = "guard_work_scope" as const;
 
 export const GUARD_WORK_TEAM_SOURCES = ["org", "local"] as const;
 export type GuardWorkTeamSource = (typeof GUARD_WORK_TEAM_SOURCES)[number];
+
+export const GUARD_WORK_AGENT_SOURCES = ["org", "local"] as const;
+export type GuardWorkAgentSource = (typeof GUARD_WORK_AGENT_SOURCES)[number];
+
+export const GUARD_TEAM_SCOPE_MODES = [
+	"none",
+	"selected",
+	"all_org_teams",
+	"all_teams",
+] as const;
+export type GuardTeamScopeMode = (typeof GUARD_TEAM_SCOPE_MODES)[number];
+
+export const GUARD_AGENT_SCOPE_MODES = ["none", "selected", "all"] as const;
+export type GuardAgentScopeMode = (typeof GUARD_AGENT_SCOPE_MODES)[number];
 
 export const GUARD_LOCAL_CHECKER_STATUSES = [
 	"deterministic",
@@ -66,23 +83,155 @@ export const guardWorkTeamSchema = z
 	}));
 export type GuardWorkTeam = z.infer<typeof guardWorkTeamSchema>;
 
+export const guardWorkAgentSchema = z
+	.object({
+		id: z.string().min(1).max(160),
+		name: z.string().max(256).transform(sanitizeOrgName),
+		source: z.enum(GUARD_WORK_AGENT_SOURCES),
+		assigned_tenant_id: z.string().max(160).nullable().optional().default(null),
+	})
+	.transform((agent) => ({
+		...agent,
+		name: agent.name || fallbackDisplayLabel(agent.id),
+	}));
+export type GuardWorkAgent = z.infer<typeof guardWorkAgentSchema>;
+
 export const guardWorkScopeSchema = z.object({
 	tenant_id: z.string().min(1).max(160),
 	available: z.boolean(),
 	unavailable_reason: z.string().max(256).nullable().optional(),
 	paused: z.boolean().default(false),
 	policy_gen: z.number().int().nonnegative().default(0),
+	team_scope_mode: z.enum(GUARD_TEAM_SCOPE_MODES).default("selected"),
 	selected_team_ids: z.array(z.string().min(1).max(160)).max(256).default([]),
 	teams: z.array(guardWorkTeamSchema).max(512).default([]),
+	agent_scope_mode: z.enum(GUARD_AGENT_SCOPE_MODES).default("none"),
+	selected_agent_ids: z.array(z.string().min(1).max(160)).max(256).default([]),
+	agents: z.array(guardWorkAgentSchema).max(512).default([]),
+	include_chief_of_staff: z.boolean().default(false),
 	local_checker_status: z
 		.enum(GUARD_LOCAL_CHECKER_STATUSES)
 		.default("unavailable"),
 });
 export type GuardWorkScope = z.infer<typeof guardWorkScopeSchema>;
 
+export type GuardWorkScopePatch = {
+	teamScopeMode: GuardTeamScopeMode;
+	teamIds: string[];
+	agentScopeMode: GuardAgentScopeMode;
+	agentIds: string[];
+	includeChiefOfStaff: boolean;
+};
+
 export function guardWorkScope(value: unknown): GuardWorkScope | null {
 	const parsed = guardWorkScopeSchema.safeParse(value);
 	return parsed.success ? parsed.data : null;
+}
+
+/* ---------------- agent-proposed work-scope typed approval card */
+
+const workScopeDigest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+const optionalIdList = z
+	.array(z.string().min(1).max(160))
+	.max(256)
+	.nullable()
+	.optional()
+	.transform((items) => items ?? []);
+const optionalSanitizedNameList = z
+	.array(z.string().max(256).transform(sanitizeOrgName))
+	.max(256)
+	.nullable()
+	.optional()
+	.transform((items) => (items ?? []).filter(Boolean));
+
+/**
+ * What an agent-proposed `guard_work_scope` approval card asks to change.
+ * Unknown keys are stripped (never rendered) so additive host metadata does
+ * not break parsing, while every displayed string is sanitized and bounded.
+ */
+export const guardWorkScopeDisclosureSchema = z.object({
+	version: z.literal(1),
+	operation: z.literal(GUARD_WORK_SCOPE_OPERATION).optional(),
+	approval_id: z.string().min(1).max(64).optional(),
+	tenant: z.string().min(1).max(160),
+	org_display_name: guardOrgNameSchema,
+	team_scope_mode: z
+		.enum(GUARD_TEAM_SCOPE_MODES)
+		.nullable()
+		.optional()
+		.default(null),
+	team_ids: optionalIdList,
+	team_names: optionalSanitizedNameList,
+	agent_scope_mode: z
+		.enum(GUARD_AGENT_SCOPE_MODES)
+		.nullable()
+		.optional()
+		.default(null),
+	agent_ids: optionalIdList,
+	agent_names: optionalSanitizedNameList,
+	include_chief_of_staff: z.boolean().nullable().optional().default(null),
+	paused: z.boolean().nullable().optional().default(null),
+	summary: z
+		.string()
+		.max(2000)
+		.nullable()
+		.optional()
+		.transform((value) => (value ? sanitizeOrgName(value) || null : null)),
+	expires_at: z.number().finite().nullable().optional(),
+	signing_principal: z.string().max(160).nullable().optional(),
+});
+export type GuardWorkScopeDisclosure = z.infer<
+	typeof guardWorkScopeDisclosureSchema
+>;
+
+export const guardWorkScopeTypedApprovalSchema = z.object({
+	action: z.string().min(1).max(64),
+	operation: z.literal(GUARD_WORK_SCOPE_OPERATION),
+	request_digest: workScopeDigest,
+	assurance: z.string().max(64).optional(),
+	unproven_human: z.boolean().optional(),
+	disclosure: guardWorkScopeDisclosureSchema.nullable().optional(),
+	disclosure_digest: workScopeDigest.optional(),
+	/** The host's own answer to "may THIS host sign it"; absent reads false. */
+	signable_here: z.boolean(),
+	refusal: z.string().max(64).optional(),
+	refusal_message: z.string().max(2000).optional(),
+	apply_outcome: z
+		.object({
+			code: z.string().max(64),
+			retryable: z.boolean(),
+			reason: z.string().max(2000),
+			remedy: z.string().max(2000),
+		})
+		.nullable()
+		.optional(),
+	upgrade: z
+		.object({ available: z.boolean(), helper: z.string().max(64) })
+		.optional(),
+});
+export type GuardWorkScopeTypedApproval = z.infer<
+	typeof guardWorkScopeTypedApprovalSchema
+>;
+
+/**
+ * Parse a `guard_work_scope` typed approval block. When `typed_approval.disclosure`
+ * is present it is authoritative (the signed disclosure the digest binds); only
+ * when `disclosure` is absent/null does it fall back to `what.guard_work_scope`.
+ */
+export function guardWorkScopeTypedApproval(
+	typedValue: unknown,
+	whatPayload?: unknown,
+): GuardWorkScopeTypedApproval | null {
+	const parsed = guardWorkScopeTypedApprovalSchema.safeParse(typedValue);
+	if (!parsed.success) return null;
+	if (parsed.data.disclosure) return parsed.data;
+	if (whatPayload !== undefined) {
+		const fallback = guardWorkScopeDisclosureSchema.safeParse(whatPayload);
+		if (fallback.success) {
+			return { ...parsed.data, disclosure: fallback.data };
+		}
+	}
+	return parsed.data;
 }
 
 /**
@@ -197,6 +346,73 @@ export function canSelectWorkTeam(
 	return !team.needs_reselect && !isTeamAssignedToOtherOrg(team, tenantId);
 }
 
+/** Whether a standalone agent is already assigned to a different organization. */
+export function isAgentAssignedToOtherOrg(
+	agent: GuardWorkAgent,
+	tenantId: string,
+): boolean {
+	return (
+		Boolean(agent.assigned_tenant_id) && agent.assigned_tenant_id !== tenantId
+	);
+}
+
+/** Whether a standalone agent checkbox can be selected for `tenantId`. */
+export function canSelectWorkAgent(
+	agent: GuardWorkAgent,
+	tenantId: string,
+): boolean {
+	return !isAgentAssignedToOtherOrg(agent, tenantId);
+}
+
+/**
+ * Selected standalone agents eligible for sharing under this org, in agent-list
+ * order (excluding any agent assigned to another organization).
+ */
+export function selectedWorkAgents(scope: GuardWorkScope): GuardWorkAgent[] {
+	const selected = new Set(scope.selected_agent_ids);
+	return scope.agents.filter(
+		(agent) =>
+			selected.has(agent.id) && canSelectWorkAgent(agent, scope.tenant_id),
+	);
+}
+
+/**
+ * Effective teams eligible under `scope.team_scope_mode`:
+ * - `"none"`: zero teams;
+ * - `"all_org_teams"`: all selectable org teams;
+ * - `"all_teams"`: all selectable org + local teams;
+ * - `"selected"`: explicitly selected selectable teams.
+ */
+export function effectiveWorkTeams(scope: GuardWorkScope): GuardWorkTeam[] {
+	if (scope.team_scope_mode === "none") return [];
+	if (scope.team_scope_mode === "all_org_teams") {
+		return scope.teams.filter(
+			(team) =>
+				team.source === "org" && canSelectWorkTeam(team, scope.tenant_id),
+		);
+	}
+	if (scope.team_scope_mode === "all_teams") {
+		return scope.teams.filter((team) =>
+			canSelectWorkTeam(team, scope.tenant_id),
+		);
+	}
+	return selectedWorkTeams(scope);
+}
+
+/** Whether any sharing scope (teams, standalone agents, or Chief of Staff) is active. */
+export function hasAnyWorkScopeEnabled(scope: GuardWorkScope): boolean {
+	const teamsActive =
+		scope.team_scope_mode === "all_org_teams" ||
+		scope.team_scope_mode === "all_teams" ||
+		(scope.team_scope_mode === "selected" &&
+			selectedWorkTeams(scope).length > 0);
+	const agentsActive =
+		scope.agent_scope_mode === "all" ||
+		(scope.agent_scope_mode === "selected" &&
+			selectedWorkAgents(scope).length > 0);
+	return teamsActive || agentsActive || scope.include_chief_of_staff;
+}
+
 /**
  * Whether a C4 host responded 200 OK but work-session sharing is currently
  * unavailable (either `available === false` or the local checker is
@@ -278,7 +494,7 @@ export function eligibleWorkOrgs(
 		if (!isGuardOrgSharing(org)) continue;
 		const scope = scopesByTenant.get(org.tenant);
 		if (!scope || isWorkScopeUnavailable(scope) || scope.paused) continue;
-		const teams = selectedWorkTeams(scope);
+		const teams = effectiveWorkTeams(scope);
 		if (teams.length === 0) continue;
 		result.push({
 			tenantId: org.tenant,

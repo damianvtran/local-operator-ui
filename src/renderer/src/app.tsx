@@ -75,6 +75,7 @@ import { t } from "../../i18n/messages";
 import { useOwnerAuditStartupScene } from "./dev-driver/owner-audit-startup";
 import { SettingsDialog } from "./features/settings/components/settings-dialog";
 
+import { GuardRequestNotifier } from "@features/guard/guard-request-notifier";
 import { PhonePairingHost } from "@features/phone-pairing/pairing-popup";
 import { QwenVoiceController } from "@features/voice/qwen-voice-controller";
 import { useAgentAvatarLayer } from "@shared/agent-avatar/agent-avatar";
@@ -1153,6 +1154,13 @@ const App: FC = () => {
 					 * nothing, and reads nothing, without `features.phone_pairing`.
 					 */}
 					<PhonePairingHost />
+
+					{/*
+					 * Pending Radient Guard consent and agent-proposed scope requests
+					 * surface proactively without stealing focus (RFC §5.2.3), plus a
+					 * throttled on-demand Guard check on mount and window focus.
+					 */}
+					<GuardRequestNotifier blocked={isOnboardingActive} />
 
 					{/*
 					 * A `navigator.credentials.get()` matching several passkeys has to be

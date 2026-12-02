@@ -37,7 +37,7 @@
  * back to it; when it is gone, to the Guard heading (`data-guard-heading`).
  */
 
-import { Button } from "@shared/components/ui";
+import { Alert, Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQueryClient } from "@tanstack/react-query";
@@ -55,6 +55,7 @@ import {
 	type GuardAnswerOutcome,
 	guardCardExpired,
 } from "../../../../shared/guard-consent";
+import type { GuardWorkScopePatch } from "../../../../shared/guard-work-scope";
 import { meshApprovalKeys } from "../mesh/mesh-approvals";
 import {
 	GuardConsentDialog,
@@ -66,27 +67,21 @@ import {
 	useGuardAnswer,
 	useGuardPrompts,
 	useGuardStatus,
+	useGuardWorkScope,
+	useSaveGuardWorkScope,
 } from "./guard-hooks";
 import { ORG_MARK } from "./guard-org-mark";
 import { OrgText } from "./guard-org-text";
 import {
 	type GuardPromptView,
+	type GuardWorkScopeProposalView,
+	guardAnswersInFlight,
 	guardApplyRequest,
 	guardWaitingViews,
+	guardWaitingWorkScopeViews,
+	guardWorkScopeApplyRequest,
 } from "./guard-prompt-model";
-
-/**
- * S-5 / NIT-3: the approvals this window has an answer in flight for. It is
- * MODULE-level and keyed by approval id, not a ref on the component, because the
- * component can unmount mid-answer (leave Settings, come back) while the request
- * is still running on the host; a per-instance latch would let the returning
- * instance send a second Share for the same card. It is a plain Set written
- * synchronously (React state lands a render late, so two clicks in one tick would
- * both pass a `disabled` check) and is cleared from the mutation's own promise,
- * never from a `mutate()` callback: those are dropped when the observer unmounts,
- * which would leave the latch set for good and make the card un-answerable.
- */
-const answersInFlight = new Set<string>();
+import { GuardScopeProposalDetails } from "./guard-scope-proposal-details";
 
 /** Where focus goes when the control that opened a dialog is gone (UX U2). */
 export const GUARD_HEADING_SELECTOR = '[data-guard-heading="true"]';
@@ -152,10 +147,113 @@ type Session = {
 	unsent?: GuardUnsent;
 	/** A retry of the signed card is in flight. */
 	retrying?: boolean;
+	/** Approval-time scope choices to persist ONLY after consent answers `applied: true`. */
+	pendingScopeDraft?: GuardWorkScopePatch | null;
+	/** True when consent succeeded but persisting approval-time scope settings failed. */
+	scopeSaveFailed?: boolean;
 };
 
 /** A signed accept the host could not send, kept so closing the dialog does not lose it. */
-type UnsentCard = { view: GuardPromptView; unsent: GuardUnsent };
+type UnsentCard = {
+	view: GuardPromptView;
+	unsent: GuardUnsent;
+	pendingScopeDraft?: GuardWorkScopePatch | null;
+};
+
+type ScopeEntryState = {
+	busy?: boolean;
+	error?: string;
+	retryable?: boolean;
+};
+
+/** One passive row for an agent-proposed `guard_work_scope` approval card in Settings. */
+export const GuardWorkScopeEntry: FC<{
+	proposal: GuardWorkScopeProposalView;
+	busy?: boolean;
+	error?: string;
+	retryable?: boolean;
+	onApprove: () => void;
+	onDecline: () => void;
+	onRetry?: () => void;
+}> = ({
+	proposal,
+	busy = false,
+	error,
+	retryable = false,
+	onApprove,
+	onDecline,
+	onRetry,
+}) => {
+	useI18nLocale();
+	const headingId = useId();
+	return (
+		<section
+			aria-labelledby={headingId}
+			data-testid="guard-work-scope-entry"
+			data-approval-id={proposal.approvalId}
+			className="flex flex-col gap-2.5 rounded-sm border border-hairline bg-surface p-3"
+		>
+			<div className="flex items-start gap-3">
+				<Shield
+					className="mt-0.5 size-4 shrink-0 text-ink-muted"
+					aria-hidden="true"
+				/>
+				<div className="flex min-w-0 flex-1 flex-col gap-1 break-words">
+					<p id={headingId} className="text-body-sm text-ink">
+						<OrgText
+							text={t("ui.guard.popup_scope_entry_title", { org: ORG_MARK })}
+							org={proposal.org}
+						/>
+					</p>
+					<GuardScopeProposalDetails proposal={proposal} />
+				</div>
+			</div>
+			{error ? (
+				<Alert
+					variant="warning"
+					role="alert"
+					data-testid="guard-work-scope-entry-error"
+				>
+					<bdi>{error}</bdi>
+				</Alert>
+			) : null}
+			<div className="flex flex-wrap items-center justify-end gap-2">
+				<Button
+					variant="secondary"
+					size="sm"
+					disabled={busy}
+					data-testid="guard-work-scope-entry-decline"
+					onClick={onDecline}
+				>
+					{t("ui.guard.popup_button_decline")}
+				</Button>
+				{retryable && onRetry ? (
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={busy}
+						data-testid="guard-work-scope-entry-retry"
+						onClick={onRetry}
+					>
+						{t("ui.common.actions.retry_again")}
+					</Button>
+				) : proposal.approveRequest ? (
+					<Button
+						variant="secondary"
+						size="sm"
+						disabled={busy}
+						data-testid="guard-work-scope-entry-approve"
+						onClick={onApprove}
+					>
+						{busy
+							? t("ui.guard.screen_working")
+							: t("ui.guard.popup_scope_button_approve")}
+					</Button>
+				) : null}
+			</div>
+		</section>
+	);
+};
 
 /** "Answered on <surface>" wording for the surface the host named. */
 function surfaceName(via: string): string {
@@ -177,12 +275,23 @@ export const GuardPromptEntries: FC = () => {
 	const prompts = useGuardPrompts();
 	const status = useGuardStatus();
 	const answer = useGuardAnswer();
+	const saveWorkScope = useSaveGuardWorkScope();
 	const views = useMemo(
 		() => guardWaitingViews(prompts.data ?? []),
 		[prompts.data],
 	);
+	const scopeProposals = useMemo(
+		() => guardWaitingWorkScopeViews(prompts.data ?? []),
+		[prompts.data],
+	);
 	const [session, setSession] = useState<Session | null>(null);
 	const [unsentCards, setUnsentCards] = useState<UnsentCard[]>([]);
+	const [scopeStates, setScopeStates] = useState<
+		Record<string, ScopeEntryState>
+	>({});
+	const sessionWorkScope = useGuardWorkScope(session?.view.tenant, {
+		enabled: Boolean(session && !session.view.widening),
+	});
 	/** The control that opened the dialog, and whether a close is awaiting focus. */
 	const opener = useRef<HTMLElement | null>(null);
 	const restoreFocus = useRef(false);
@@ -275,7 +384,13 @@ export const GuardPromptEntries: FC = () => {
 	const unsentOnly = unsentCards.filter(
 		(card) => !views.some((v) => v.approvalId === card.view.approvalId),
 	);
-	if (views.length === 0 && unsentOnly.length === 0 && !session) return null;
+	if (
+		views.length === 0 &&
+		scopeProposals.length === 0 &&
+		unsentOnly.length === 0 &&
+		!session
+	)
+		return null;
 
 	/**
 	 * Re-read the host's record BEFORE wording a failure (S-4). A refused or timed-out
@@ -303,24 +418,24 @@ export const GuardPromptEntries: FC = () => {
 		onDone: (outcome: GuardAnswerOutcome) => void,
 		onFailed: () => void,
 	) => {
-		answersInFlight.add(approvalId);
+		guardAnswersInFlight.add(approvalId);
 		// N-3: a synchronous throw from mutateAsync (not a rejected promise) would
 		// otherwise leave the latch set for good and the card un-answerable.
 		let pending: Promise<GuardAnswerOutcome>;
 		try {
 			pending = answer.mutateAsync(request);
 		} catch {
-			answersInFlight.delete(approvalId);
+			guardAnswersInFlight.delete(approvalId);
 			onFailed();
 			return;
 		}
 		pending.then(
 			(outcome) => {
-				answersInFlight.delete(approvalId);
+				guardAnswersInFlight.delete(approvalId);
 				onDone(outcome);
 			},
 			() => {
-				answersInFlight.delete(approvalId);
+				guardAnswersInFlight.delete(approvalId);
 				onFailed();
 			},
 		);
@@ -334,26 +449,70 @@ export const GuardPromptEntries: FC = () => {
 		retryable: outcome.retryable,
 	});
 
+	const finalizeShared = async (
+		current: Session,
+		scopeDraft: GuardWorkScopePatch | null | undefined,
+		stillOpenOnly: boolean,
+	) => {
+		let scopeSaveFailed = false;
+		if (scopeDraft) {
+			try {
+				await saveWorkScope.mutateAsync({
+					tenantId: current.view.tenant,
+					...scopeDraft,
+				});
+			} catch {
+				scopeSaveFailed = true;
+			}
+		}
+		const next: Session = {
+			...current,
+			phase: "shared",
+			retrying: false,
+			pendingScopeDraft: null,
+			scopeSaveFailed,
+		};
+		if (stillOpenOnly) {
+			setSession((open) =>
+				open && open.view.approvalId === current.view.approvalId ? next : open,
+			);
+		} else {
+			setSession(next);
+		}
+	};
+
 	const settle = (
 		phase: GuardDialogPhase,
 		request: GuardPromptView["declineRequest"],
+		scopeDraft?: GuardWorkScopePatch | null,
 	) => {
-		if (!session || answersInFlight.has(session.view.approvalId)) return;
-		const current = session;
+		if (!session || guardAnswersInFlight.has(session.view.approvalId)) return;
+		const current: Session = {
+			...session,
+			pendingScopeDraft: phase === "shared" ? (scopeDraft ?? null) : null,
+		};
 		setSession({ ...current, phase: "working" });
 		send(
 			current.view.approvalId,
 			request,
 			(outcome) => {
 				if (outcome.kind === "done") {
-					setSession({ ...current, phase });
+					if (phase === "shared") {
+						void finalizeShared(current, scopeDraft, false);
+					} else {
+						setSession({ ...current, phase, scopeSaveFailed: false });
+					}
 				} else if (outcome.kind === "not_applied") {
 					const unsent = unsentOf(outcome);
 					setUnsentCards((cards) => [
 						...cards.filter(
 							(c) => c.view.approvalId !== current.view.approvalId,
 						),
-						{ view: current.view, unsent },
+						{
+							view: current.view,
+							unsent,
+							pendingScopeDraft: current.pendingScopeDraft,
+						},
 					]);
 					setSession({ ...current, phase: "not_applied", unsent });
 				} else {
@@ -370,7 +529,7 @@ export const GuardPromptEntries: FC = () => {
 		if (
 			!session ||
 			session.phase !== "not_applied" ||
-			answersInFlight.has(session.view.approvalId)
+			guardAnswersInFlight.has(session.view.approvalId)
 		)
 			return;
 		const request = guardApplyRequest(session.view);
@@ -411,7 +570,7 @@ export const GuardPromptEntries: FC = () => {
 					setUnsentCards((cards) =>
 						cards.filter((c) => c.view.approvalId !== approvalId),
 					);
-					ifStillOpen({ view: current.view, phase: "shared" });
+					void finalizeShared(current, current.pendingScopeDraft, true);
 				} else if (outcome.kind === "not_applied") {
 					setUnsent(unsentOf(outcome));
 				} else {
@@ -419,6 +578,81 @@ export const GuardPromptEntries: FC = () => {
 				}
 			},
 			unconfirmed,
+		);
+	};
+
+	const answerScopeProposal = (
+		proposal: GuardWorkScopeProposalView,
+		mode: "approve" | "decline" | "retry",
+	) => {
+		const approvalId = proposal.approvalId;
+		if (guardAnswersInFlight.has(approvalId)) return;
+		const request =
+			mode === "decline"
+				? proposal.declineRequest
+				: mode === "retry"
+					? guardWorkScopeApplyRequest(proposal)
+					: proposal.approveRequest;
+		if (!request) return;
+		if (
+			mode === "approve" &&
+			guardCardExpired(proposal.expiresAt, Date.now())
+		) {
+			setScopeStates((prev) => ({
+				...prev,
+				[approvalId]: {
+					busy: false,
+					error: t("ui.guard.screen_unconfirmed"),
+					retryable: false,
+				},
+			}));
+			void client.invalidateQueries({ queryKey: meshApprovalKeys.approvals });
+			return;
+		}
+		setScopeStates((prev) => ({
+			...prev,
+			[approvalId]: { busy: true },
+		}));
+		send(
+			approvalId,
+			request,
+			(outcome) => {
+				if (outcome.kind === "done") {
+					setScopeStates((prev) => {
+						const next = { ...prev };
+						delete next[approvalId];
+						return next;
+					});
+				} else if (outcome.kind === "not_applied") {
+					setScopeStates((prev) => ({
+						...prev,
+						[approvalId]: {
+							busy: false,
+							error: outcome.reason || t("ui.guard.screen_unconfirmed"),
+							retryable: outcome.retryable,
+						},
+					}));
+				} else {
+					setScopeStates((prev) => ({
+						...prev,
+						[approvalId]: {
+							busy: false,
+							error: t("ui.guard.screen_unconfirmed"),
+							retryable: false,
+						},
+					}));
+				}
+			},
+			() => {
+				setScopeStates((prev) => ({
+					...prev,
+					[approvalId]: {
+						busy: false,
+						error: t("ui.guard.screen_failed"),
+						retryable: false,
+					},
+				}));
+			},
 		);
 	};
 
@@ -433,9 +667,10 @@ export const GuardPromptEntries: FC = () => {
 						view,
 						phase: "not_applied",
 						unsent: unsent.unsent,
+						pendingScopeDraft: unsent.pendingScopeDraft,
 						// N-2: a retry started before this row was closed is still running;
 						// Try again must say so instead of pressing into the latch silently.
-						retrying: answersInFlight.has(view.approvalId),
+						retrying: guardAnswersInFlight.has(view.approvalId),
 					}
 				: { view, phase: "idle" },
 		);
@@ -450,6 +685,21 @@ export const GuardPromptEntries: FC = () => {
 					onReview={(from) => open(view, from)}
 				/>
 			))}
+			{scopeProposals.map((proposal) => {
+				const state = scopeStates[proposal.approvalId];
+				return (
+					<GuardWorkScopeEntry
+						key={proposal.approvalId}
+						proposal={proposal}
+						busy={state?.busy}
+						error={state?.error}
+						retryable={state?.retryable}
+						onApprove={() => answerScopeProposal(proposal, "approve")}
+						onDecline={() => answerScopeProposal(proposal, "decline")}
+						onRetry={() => answerScopeProposal(proposal, "retry")}
+					/>
+				);
+			})}
 			{unsentOnly.map((card) => (
 				<GuardPromptEntry
 					key={card.view.approvalId}
@@ -469,6 +719,10 @@ export const GuardPromptEntries: FC = () => {
 					view={session.view}
 					open
 					phase={session.phase}
+					initialWorkScope={
+						session.view.widening ? null : (sessionWorkScope.data ?? null)
+					}
+					scopeSaveFailed={session.scopeSaveFailed}
 					answeredOn={
 						session.phase === "answered_elsewhere"
 							? surfaceName(session.notice ?? "")
@@ -481,7 +735,7 @@ export const GuardPromptEntries: FC = () => {
 					retrying={session.retrying}
 					onRetry={retry}
 					onCloseFocus={moveFocusAfterClose}
-					onShare={() => {
+					onShare={(scopeDraft) => {
 						const request = session.view.shareRequest;
 						// No Share request means the host did not offer one: send nothing.
 						if (!request) return;
@@ -494,7 +748,7 @@ export const GuardPromptEntries: FC = () => {
 							});
 							return;
 						}
-						settle("shared", request);
+						settle("shared", request, scopeDraft);
 					}}
 					onDecline={() => settle("declined", session.view.declineRequest)}
 					onLater={closeSession}

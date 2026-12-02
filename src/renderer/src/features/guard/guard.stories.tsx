@@ -42,7 +42,16 @@ import {
 } from "./guard-consent-dialog";
 import { ORG_MARK } from "./guard-org-mark";
 import { GuardPromptEntry } from "./guard-prompt-entries";
-import { type GuardPromptView, guardPromptView } from "./guard-prompt-model";
+import {
+	type GuardPromptView,
+	type GuardWorkScopeProposalView,
+	guardPromptView,
+	guardWorkScopeProposalView,
+} from "./guard-prompt-model";
+import {
+	GuardConsentPopupCard,
+	GuardScopeProposalPopupCard,
+} from "./guard-request-notifier";
 import { GuardSessionWorkBar } from "./guard-session-work-bar";
 import { GuardSettingsView, type GuardViewerRole } from "./guard-settings-view";
 import { GuardWorkSessionsCard } from "./guard-work-sessions-card";
@@ -101,6 +110,65 @@ function viewOf(over: Parameters<typeof wireRow>[0] = {}): GuardPromptView {
 	const view = rows[0] ? guardPromptView(rows[0]) : null;
 	if (!view) throw new Error("fixture row did not parse");
 	return view;
+}
+
+function scopeProposalViewOf(): GuardWorkScopeProposalView {
+	const approvalId = "ap_guardscope12";
+	const rows = approvalRows([
+		{
+			approval_id: approvalId,
+			state: "requested",
+			machine: { key_id: "k", spki_fp: "f" },
+			what: {
+				guard_work_scope: {
+					version: 1,
+					tenant: "ten_acme",
+					org_display_name: "Acme Robotics",
+					team_scope_mode: "all_org_teams",
+					team_ids: [],
+					team_names: [],
+					agent_scope_mode: "selected",
+					agent_ids: ["ag_research"],
+					agent_names: ["Research Assistant"],
+					include_chief_of_staff: true,
+					paused: false,
+					summary:
+						"Share all Acme Robotics teams, Research Assistant, and Chief of Staff sessions.",
+				},
+			},
+			requested_by: { surface: "agent" },
+			expires_at: null,
+			typed_approval: {
+				action: "approve-credential",
+				operation: "guard_work_scope",
+				request_digest: D("e"),
+				assurance: "file_only",
+				unproven_human: true,
+				disclosure: {
+					version: 1,
+					operation: "guard_work_scope",
+					approval_id: approvalId,
+					tenant: "ten_acme",
+					org_display_name: "Acme Robotics",
+					team_scope_mode: "all_org_teams",
+					team_ids: [],
+					team_names: [],
+					agent_scope_mode: "selected",
+					agent_ids: ["ag_research"],
+					agent_names: ["Research Assistant"],
+					include_chief_of_staff: true,
+					paused: false,
+					summary:
+						"Share all Acme Robotics teams, Research Assistant, and Chief of Staff sessions.",
+				},
+				disclosure_digest: D("f"),
+				signable_here: true,
+			},
+		},
+	]);
+	const proposal = rows[0] ? guardWorkScopeProposalView(rows[0]) : null;
+	if (!proposal) throw new Error("fixture scope proposal did not parse");
+	return proposal;
 }
 
 const noop = () => {};
@@ -721,6 +789,30 @@ function workScopeFixture(over: Partial<GuardWorkScope> = {}): GuardWorkScope {
 				needs_reselect: false,
 			},
 		],
+		team_scope_mode: "selected",
+		agent_scope_mode: "none",
+		selected_agent_ids: [],
+		agents: [
+			{
+				id: "ag_research",
+				name: "Research Assistant",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+			},
+			{
+				id: "ag_local_helper",
+				name: "Local Triage",
+				source: "local",
+				assigned_tenant_id: null,
+			},
+			{
+				id: "ag_other_org",
+				name: "Birch Reviewer",
+				source: "local",
+				assigned_tenant_id: "ten_birch",
+			},
+		],
+		include_chief_of_staff: false,
 		local_checker_status: "local_llm",
 		...over,
 	});
@@ -1119,4 +1211,105 @@ export const GalleryWorkSessions: Story = {
 			</Labelled>
 		</div>
 	),
+};
+
+/* ---------------- Global Guard popup & configurable scope settings */
+
+export const PopupConsentRequest: Story = {
+	render: () => (
+		<div className="relative h-[260px] w-[480px] bg-canvas">
+			<GuardConsentPopupCard
+				view={viewOf()}
+				onReview={noop}
+				onDecline={noop}
+				onDismiss={noop}
+			/>
+		</div>
+	),
+};
+
+export const PopupScopeProposal: Story = {
+	render: () => (
+		<div className="relative h-[320px] w-[480px] bg-canvas">
+			<GuardScopeProposalPopupCard
+				proposal={scopeProposalViewOf()}
+				onApprove={noop}
+				onDecline={noop}
+				onDismiss={noop}
+			/>
+		</div>
+	),
+};
+
+export const PromptWithApprovalScope: Story = {
+	render: () => (
+		<GuardConsentDialog
+			view={viewOf()}
+			open
+			phase="idle"
+			initialWorkScope={workScopeFixture({
+				available: false,
+				unavailable_reason: "not_sharing",
+				team_scope_mode: "none",
+				selected_team_ids: [],
+			})}
+			onRetry={noop}
+			onShare={noop}
+			onDecline={noop}
+			onLater={noop}
+			onDone={noop}
+		/>
+	),
+};
+
+export const PromptSharedScopeSaveFailed: Story = {
+	render: () => (
+		<GuardConsentDialog
+			view={viewOf()}
+			open
+			phase="shared"
+			scopeSaveFailed
+			onRetry={noop}
+			onShare={noop}
+			onDecline={noop}
+			onLater={noop}
+			onDone={noop}
+		/>
+	),
+};
+
+export const WorkSessionsAllOrgTeamsAndAgents: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				team_scope_mode: "all_org_teams",
+				agent_scope_mode: "selected",
+				selected_agent_ids: ["ag_research", "ag_local_helper"],
+				include_chief_of_staff: true,
+			}),
+			{ onSaveScope: noopTrue },
+		),
+};
+
+export const WorkSessionsAllTeamsAndAllAgents: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				team_scope_mode: "all_teams",
+				agent_scope_mode: "all",
+				include_chief_of_staff: true,
+			}),
+			{ onSaveScope: noopTrue },
+		),
+};
+
+export const WorkSessionsAgentPickerOpen: Story = {
+	render: () =>
+		workCard(
+			workScopeFixture({
+				agent_scope_mode: "selected",
+				selected_agent_ids: ["ag_research"],
+			}),
+			{ initialAgentPickerOpen: true, onSaveScope: noopTrue },
+		),
 };
