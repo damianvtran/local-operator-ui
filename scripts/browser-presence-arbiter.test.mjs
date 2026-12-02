@@ -471,6 +471,9 @@ test("only counts, booleans and timestamps are stored - never a key or a coordin
 		"keys",
 		"lastKeyAt",
 		"lastTurn",
+		// Whether the last press was a person's (`personActedLast`): a boolean,
+		// held to the same rule as the rest by the loop below.
+		"personPressedLast",
 		"pointerDown",
 		"scrolled",
 		"takeover",

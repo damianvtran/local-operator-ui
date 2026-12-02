@@ -1424,6 +1424,8 @@ async function initializeBrowserHost(
 		// which do nothing until it exists.
 		let presenceLayoutChanged: () => void = () => {};
 		let forgetPresence: (tabId: number) => void = () => {};
+		// Same late binding, for what a tab's page opened (`opened_tabs`).
+		let forgetOpenedTabs: (tabId: number) => void = () => {};
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1758,6 +1760,10 @@ async function initializeBrowserHost(
 		// R1-4: a hand-over away from the user re-applies the subframe rule to
 		// frames that loaded while the tab was the user's, by reloading it.
 		registry.ownerChanged = (record, departedDocumentEpoch) => {
+			// What the tab's page opened was the departing driver's news; whoever
+			// holds it now did not cause it. Unconditional: there is no later
+			// transition that would make the old counts true of the new owner.
+			forgetOpenedTabs(record.tabId);
 			const isCurrent = () =>
 				registry.get(record.tabId) === record &&
 				record.documentEpoch === departedDocumentEpoch + 1;
@@ -1839,6 +1845,9 @@ async function initializeBrowserHost(
 			engagement.clear(tabId);
 			// A closed tab has no pointer, no takeover and no pending hold.
 			forgetPresence(tabId);
+			// Nor anything left to say about what its page opened: its unadopted link
+			// tabs are destroyed just below and its popup windows close with it.
+			forgetOpenedTabs(tabId);
 			// Either end of a passkey-continue link closing ends the link: a copy
 			// closed before its sign-in finished must never refresh the agent tab,
 			// and a closed agent tab has nothing to refresh.
@@ -2022,6 +2031,7 @@ async function initializeBrowserHost(
 		});
 		presenceLayoutChanged = () => host.presenceController.renderingChanged();
 		forgetPresence = (tabId) => host.presenceController.forget(tabId);
+		forgetOpenedTabs = (tabId) => host.forgetOpenedTabs(tabId);
 		forgetPasskeyContinue = (tabId) =>
 			host.passkeyContinueLinks.forgetTab(tabId);
 		// Main can resolve language after renderer renegotiation. Publish from the
@@ -2882,6 +2892,9 @@ async function initializeBrowserHost(
 					// downloads through `window.open` never reaches `will-download`, so
 					// without this the call waits out its budget and claims nothing started.
 					downloads.noteRefusedPopup(tabId, decision.reason);
+					// And an answer to the click that asked for it: nothing on the page
+					// changed, which reads to an agent as a click that missed.
+					host.notePageOpenRefused(tabId);
 					return { action: "deny" };
 				}
 				pendingOpens.push({
@@ -2999,6 +3012,9 @@ async function initializeBrowserHost(
 					popupOpener.set(childId, contents.id);
 					child.on("closed", () => popupOpener.delete(childId));
 					wirePopup(child, popupChildren, routed.presentation, tabId);
+					// A window the agent cannot list, read or drive (`held`): the probe is
+					// the window's own liveness, so one the page closed again is not news.
+					host.notePageOpened(tabId, "held", () => !child.isDestroyed());
 					return;
 				}
 				// A refused route (the per-opener bound, an opener that died between the
@@ -3013,6 +3029,7 @@ async function initializeBrowserHost(
 					tabId,
 					routed.route === "deny" ? routed.reason : "opener_gone",
 				);
+				host.notePageOpenRefused(tabId);
 				child.destroy();
 			});
 
@@ -3315,6 +3332,9 @@ async function initializeBrowserHost(
 				// the operator reported. The token is this host's own label, and the url
 				// stays out of the sentence for the reason `noteRefusedPopup` states.
 				downloads.noteRefusedPopup(tabId, "popup_from_popup");
+				// Counted against the tab the agent drives: the popup is not one it can
+				// see, and this is the only result the refusal can reach.
+				host.notePageOpenRefused(tabId);
 				return { action: "deny" };
 			});
 			const onWillNavigate = (event: Event, rawUrl: string): void => {
@@ -3423,8 +3443,19 @@ async function initializeBrowserHost(
 				log(
 					`[browser] refused a popup tab from tab ${opener.tabId}: [URL omitted] (${error instanceof BrowserHostError ? error.code : "create_failed"})`,
 				);
+				// Until now this refusal reached the log and nobody else: the link's
+				// window was already destroyed, so the click simply did nothing.
+				host.notePageOpenRefused(opener.tabId);
 				return;
 			}
+			// A real tab the opening session's `tabs` lists (`opened`). The probe is
+			// the registry's record identity: a link that turns out to be a download
+			// has its blank tab destroyed below, and that must stop being counted.
+			host.notePageOpened(
+				opener.tabId,
+				"opened",
+				() => registry.get(created.tabId) === created,
+			);
 			const contents = created.view.webContents;
 			// `createUserTab`'s order: load, then attach, then tell the chrome. The
 			// referrer is the opener's, as a browser sends it (R1-3).

@@ -147,6 +147,11 @@ interface TabState {
 	during: boolean;
 	/** How many agent commands are between `commandStarted` and `commandEnded`. */
 	inFlight: number;
+	/** Whether the last PRESS on this tab was a person's (a click or a key)
+	 * rather than an agent's acting command. False until a person presses. A
+	 * boolean and nothing more, like everything else kept here: not which key,
+	 * not where. See `personActedLast`. */
+	personPressedLast: boolean;
 	/** The last `params.turn` an agent command on this tab carried. */
 	lastTurn: string | null;
 	/** Set while a person has taken over. `turn` is the last one the tab's
@@ -198,6 +203,7 @@ export class HumanArbiter {
 				scrolled: false,
 				during: false,
 				inFlight: 0,
+				personPressedLast: false,
 				lastTurn: null,
 				takeover: null,
 				waiters: new Set(),
@@ -262,8 +268,12 @@ export class HumanArbiter {
 		if (type === "primaryDown") {
 			state.pointerDown = true;
 			state.clicks += 1;
+			state.personPressedLast = true;
 		} else {
-			if (type === "otherDown") state.clicks += 1;
+			if (type === "otherDown") {
+				state.clicks += 1;
+				state.personPressedLast = true;
+			}
 			// The wheel is reported but never gates: it cannot redirect an action
 			// aimed at a node.
 			else state.scrolled = true;
@@ -280,6 +290,7 @@ export class HumanArbiter {
 		const state = this.tab(tabId);
 		state.keys += 1;
 		state.lastKeyAt = this.clock.now();
+		state.personPressedLast = true;
 		if (state.inFlight > 0) state.during = true;
 		this.wake(state);
 	}
@@ -423,6 +434,38 @@ export class HumanArbiter {
 	commandEnded(tabId: number): void {
 		const state = this.tabs.get(tabId);
 		if (state && state.inFlight > 0) state.inFlight -= 1;
+	}
+
+	// ---- whose press it was --------------------------------------------------
+
+	/** The driving session's ACTING command is about to be dispatched on this
+	 * tab (the host calls this after the quiet gate admitted it). */
+	agentActed(tabId: number): void {
+		// Only ever CLEARS: a tab nobody pressed on has no state to make.
+		const state = this.tabs.get(tabId);
+		if (state) state.personPressedLast = false;
+	}
+
+	/**
+	 * Whether something the page does NOW is the person's doing rather than the
+	 * agent's: they have taken the tab over, or the last press on it — a click or
+	 * a key, the two inputs that can activate a link or a `window.open` handler —
+	 * was theirs and no agent command has acted since.
+	 *
+	 * WHY "WHO PRESSED LAST" AND NOT A TIME WINDOW after the agent's dispatch: a
+	 * page may open its tab from a timer or after a fetch, any time later, and a
+	 * window long enough for the slow ones would hand a person's own click to the
+	 * agent whenever it fell inside. Order needs no number. A wheel or a pointer
+	 * move is not a press and changes nothing here.
+	 *
+	 * THE BIAS IS DELIBERATE: with no press seen at all (a page that opens a tab
+	 * as it loads after the agent's `open`), or an agent command since, the answer
+	 * is "the agent's". Telling an agent about a tab a person opened costs it one
+	 * `tabs` call; NOT telling it about its own is the stall this exists to end.
+	 */
+	personActedLast(tabId: number): boolean {
+		const state = this.tabs.get(tabId);
+		return state?.takeover != null || state?.personPressedLast === true;
 	}
 
 	/**

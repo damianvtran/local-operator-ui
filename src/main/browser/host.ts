@@ -50,6 +50,7 @@ import {
 	internalPageOf,
 } from "./internal-pages";
 import { logsLevelAdmitsErrors, takeConsoleErrorCounts } from "./log-capture";
+import { type OpenedChildKind, OpenedTabsLedger } from "./opened-tabs";
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
 import { createActionPresence } from "./presence/action-presence";
@@ -277,7 +278,7 @@ const WAITS_OUT_THE_WINDOW: ReadonlySet<string> = new Set([
 
 /**
  * The methods whose results the session appends the host's cooperation notes to
- * (`human_activity`, `console_errors`, `control`): the verbs that answer about
+ * (`human_activity`, `console_errors`, `opened_tabs`, `control`): the verbs that answer about
  * ONE tab's page. `open`, `upload`, `download`, the recording and the network
  * verbs are rendered on their own paths, so the counters wait for the next
  * result listed here.
@@ -658,6 +659,10 @@ export class BrowserHost implements BrowserActionContext {
 	 * (`presence/controller.ts`). The window's input listeners feed
 	 * `presenceController.arbiter`; the chrome reads its coarse state. */
 	readonly presenceController: PresenceController;
+	/** What each driven tab's page opened (or was refused) since its driving
+	 * session was last told (`opened-tabs.ts`). Written only through
+	 * `notePageOpened` / `notePageOpenRefused`, which decide whose doing it was. */
+	private readonly openedTabs = new OpenedTabsLedger();
 	readonly log: (message: string) => void;
 	readonly onChanged: () => void;
 	readonly facts: () => HostFacts;
@@ -858,6 +863,12 @@ export class BrowserHost implements BrowserActionContext {
 			// is not refused `busy` because an agent verb is waiting its turn.
 			if (driving && WAITS_OUT_THE_WINDOW.has(method))
 				await this.registry.windows.ended(record.tabId);
+			// From here the page's next tab or popup is this session's doing until a
+			// person presses something (`opened_tabs`, `personActedLast`). Marked
+			// AFTER the quiet gate, so a command held behind a person's gesture does
+			// not claim what that gesture opens.
+			if (driving && actuates(method, params))
+				this.presenceController.arbiter.agentActed(record.tabId);
 			const result = await this.registry.lane(record.tabId, run);
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
@@ -877,6 +888,10 @@ export class BrowserHost implements BrowserActionContext {
 		const opened = this.existingTabOf(method, params);
 		if (!opened || !this.drives(opened, params, requestId)) return run();
 		await this.presenceController.admit(opened, method, params);
+		// The same mark the lane path makes: an `open` that navigates a held tab
+		// is an acting command, and what the landing page opens is the agent's.
+		if (actuates(method, params))
+			this.presenceController.arbiter.agentActed(opened.tabId);
 		const result = await run();
 		// A url-less `open` under Take over is a read and succeeds; like every
 		// read it says who has control, so the session learns the tab is paused
@@ -924,8 +939,64 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
+	 * Whether a tab or popup the page of `openerTabId` opens right now is the
+	 * DRIVING SESSION's to be told about.
+	 *
+	 * Two conditions, both the host's own facts:
+	 * - the opener is an agent's tab. A user's tab has no driving session, so
+	 *   there is nobody the count could be for; counted anyway, it would be
+	 *   handed to whichever session the tab is later given to as if that session
+	 *   had caused it.
+	 * - the person did not press last (`HumanArbiter.personActedLast`). A real
+	 *   click during cooperative use, or anything under Take over, is the
+	 *   person's: they are already told nothing by the agent's result, and the
+	 *   agent is already told a person acted (`human_activity`, `control`). The
+	 *   key says "your action opened", so it must not be said of theirs.
+	 */
+	private pageOpenIsTheAgents(openerTabId: number): boolean {
+		const record = this.registry.get(openerTabId);
+		return (
+			record?.owner === "agent" &&
+			!this.presenceController.arbiter.personActedLast(openerTabId)
+		);
+	}
+
+	/**
+	 * The page of `openerTabId` opened a child the host routed: a link TAB
+	 * (`opened`) or a popup WINDOW (`held`). `stillExists` is the host's own
+	 * liveness probe for it. NOTHING ELSE IS ACCEPTED — no URL, no title, no frame
+	 * name: this is the door page-controlled text would have to come through to
+	 * reach a result, and it has no parameter that could carry any.
+	 */
+	notePageOpened(
+		openerTabId: number,
+		kind: OpenedChildKind,
+		stillExists: () => boolean,
+	): void {
+		if (!this.pageOpenIsTheAgents(openerTabId)) return;
+		this.openedTabs.noteChild(openerTabId, kind, stillExists);
+	}
+
+	/** The host denied an open from the page of `openerTabId` (the scheme, a cap,
+	 * the link depth, a popup from a popup, the agent-tab limit). The reason
+	 * stays in the log line its caller writes; the result gets a count. */
+	notePageOpenRefused(openerTabId: number): void {
+		if (!this.pageOpenIsTheAgents(openerTabId)) return;
+		this.openedTabs.noteRefused(openerTabId);
+	}
+
+	/** The tab closed or changed hands: what its page opened is nobody's news
+	 * any more (a closed opener takes its children with it; a new driver did
+	 * not cause what the old one's click opened). NOT called on a navigation —
+	 * `opened-tabs.ts` says why a child outlives the opener's document. */
+	forgetOpenedTabs(openerTabId: number): void {
+		this.openedTabs.forget(openerTabId);
+	}
+
+	/**
 	 * Tell the agent what a person did on this tab since it was last told,
-	 * whether they have taken control, and how many errors the page logged.
+	 * whether they have taken control, how many errors the page logged, and
+	 * whether the page opened a tab or popup somewhere the agent is not looking.
 	 *
 	 * ADDITIVE keys on results the session renders notes for (`NOTED_METHODS`);
 	 * an older session ignores them. `human_activity` is COUNTS ONLY - never
@@ -939,6 +1010,16 @@ export class BrowserHost implements BrowserActionContext {
 	 * on every result would let any page write into the agent's context unasked.
 	 * The count is the nudge, `logs` is the deliberate read (`log-capture.ts`
 	 * `ConsoleErrorCounts` holds the no-strings argument).
+	 *
+	 * `opened_tabs` is the third of the kind: `{ opened, held, refused }`, three
+	 * integers capped at 9, omitted when all are 0, and NEVER the child's URL or
+	 * title — those are the page's text too. `opened` is a link tab the session's
+	 * own `tabs` listing shows (the deliberate read, as `logs` is for errors);
+	 * `held` is a popup window only the person can open; `refused` is an open
+	 * the host denied. It is NOT acknowledged by a method the way `logs`
+	 * acknowledges errors: `tabs` is not a noted method, so the count never
+	 * rides on the listing it points at, and `tabs` shows neither a held window
+	 * nor a refusal — draining there would lose two of the three.
 	 *
 	 * `driving`: the counters go ONLY to the session that drives the tab.
 	 * Because reporting drains them, any other caller reading them would take
@@ -969,12 +1050,18 @@ export class BrowserHost implements BrowserActionContext {
 			taken && !(method === "logs" && logsLevelAdmitsErrors(params.level))
 				? taken
 				: null;
+		// Read LAST of the three and after the action answered, so a child the
+		// click's own handler opened is on this click's result; one a timer opens
+		// later waits in the ledger for the next result that can carry it.
+		const openedTabs = driving ? this.openedTabs.take(record.tabId) : null;
 		const userControl = this.presenceController.takenOver(record);
-		if (!activity && !consoleErrors && !userControl) return result;
+		if (!activity && !consoleErrors && !openedTabs && !userControl)
+			return result;
 		return {
 			...result,
 			...(activity ? { human_activity: activity } : {}),
 			...(consoleErrors ? { console_errors: consoleErrors } : {}),
+			...(openedTabs ? { opened_tabs: openedTabs } : {}),
 			...(userControl ? { control: "user" } : {}),
 		};
 	}
