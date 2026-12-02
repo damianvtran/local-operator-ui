@@ -22,7 +22,7 @@ import React, { act } from "react";
  *    other-org disablement, focus return, single live region, Pause -> Pausing
  *    -> Paused / Retry -> Resume, deliberate Send a report during Work Pause
  *    vs blocked when Guard is stopped);
- *  - In-session work scope controls (fresh unshared default + Start work bind,
+ *  - In-session work scope controls (plain New Chat + live header Start work submenu,
  *    temporary hiding, active eligible bar, Keep private confirm + irreversible
  *    hint, single-click Finish without pop-up + double-click latch + checking /
  *    queued / read-only "Usage data shared with <Org>" / "Not shared" +
@@ -53,6 +53,7 @@ globalThis.ResizeObserver ??= class {
 };
 globalThis.PointerEvent ??= bootstrapDOM.window.MouseEvent;
 const { createRoot } = await import("react-dom/client");
+const { MemoryRouter } = await import("react-router-dom");
 after(() => {
 	bootstrapDOM.window.close();
 	globalThis.window = undefined;
@@ -77,6 +78,8 @@ const SUMMARY_SELECTED_RE =
 	/Work sessions: 2 teams selected · Platform, Applied ML/;
 const PAUSED_ANNOUNCED_RE = /Work session sharing paused/;
 const START_WORK_ACME_RE = /Start work for Acme Robotics/;
+const UNSHARED_RE = /Unshared session/;
+const WORKING_RE = /Working/;
 const KEEP_PRIVATE_HINT_RE =
 	/Applies to this session; you can't undo it\. Pending activity is discarded\./;
 const KEEP_PRIVATE_POST_FINISH_HINT_RE =
@@ -127,8 +130,9 @@ const bundle = await build({
 			} from "./src/shared/guard-work-scope";
 			export { setLocale } from "./src/i18n/locale";
 			export { GuardWorkSessionsCard, GuardOrgWorkSessions } from "./src/renderer/src/features/guard/guard-work-sessions-card";
+			export { ChatHeader } from "./src/renderer/src/features/chat/components/chat-header";
 			export { GuardSessionWorkBar, guardSessionBarMode, useGuardSessionWorkControl } from "./src/renderer/src/features/guard/guard-session-work-bar";
-			export { useGuardWorkScope, useGuardSessionScope } from "./src/renderer/src/features/guard/guard-hooks";
+			export { guardKeys, useGuardWorkScope, useGuardSessionScope } from "./src/renderer/src/features/guard/guard-hooks";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -143,6 +147,7 @@ const bundle = await build({
 		"@shared": "./src/renderer/src/shared",
 		"@features": "./src/renderer/src/features",
 		"@assets": "./src/renderer/src/assets",
+		"@mui/material/styles": "@mui/material/node/styles/index.js",
 	},
 	external: [
 		"react",
@@ -190,9 +195,11 @@ const {
 	setLocale,
 	GuardWorkSessionsCard,
 	GuardOrgWorkSessions,
+	ChatHeader,
 	GuardSessionWorkBar,
 	guardSessionBarMode,
 	useGuardSessionWorkControl,
+	guardKeys,
 	createElement,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
@@ -934,62 +941,25 @@ test("Send a report is blocked when Guard sharing is Stopped", async () => {
 
 /* -------------------------------- 5. In-session work scope controls */
 
-test("in-session bar defaults to Unshared session, hides on temporary sessions, and binds via Start work", async () => {
-	assert.equal(guardSessionBarMode(null, [], true, false, false), "hidden");
+test("unbound sessions and temporary sessions have no inline work bar", () => {
+	assert.equal(guardSessionBarMode(null, false, false), "hidden");
+	assert.equal(
+		guardSessionBarMode(
+			guardSessionScope(
+				sampleSession({ bound: false, share_state: "unshared" }),
+			),
+			false,
+			false,
+		),
+		"hidden",
+	);
 	assert.equal(
 		guardSessionBarMode(
 			guardSessionScope(sampleSession({ temporary: true })),
-			[],
-			false,
 			false,
 			false,
 		),
 		"hidden",
-	);
-	assert.equal(
-		guardSessionBarMode(
-			null,
-			[{ tenantId: "ten_acme", orgName: "Acme Robotics", teams: [] }],
-			true,
-			true,
-			false,
-		),
-		"hidden",
-	);
-
-	const binds = [];
-	await render(
-		createElement(GuardSessionWorkBar, {
-			session: null,
-			eligibleOrgs: [
-				{
-					tenantId: "ten_acme",
-					orgName: "Acme Robotics",
-					teams: [
-						{
-							id: "tm_platform",
-							name: "Platform",
-							source: "org",
-							assigned_tenant_id: "ten_acme",
-							needs_reselect: false,
-						},
-					],
-				},
-			],
-			isFreshSession: true,
-			onBind: (tenantId, teamId) => binds.push({ tenantId, teamId }),
-			onMarkPrivate: noop,
-			onFinish: noop,
-			onContinueInNewSession: noop,
-		}),
-	);
-	assert.equal(
-		q('[data-testid="guard-session-status"]').textContent,
-		"Unshared session",
-	);
-	assert.match(
-		q('[data-testid="guard-session-start-work-trigger"]').textContent,
-		START_WORK_ACME_RE,
 	);
 });
 
@@ -1157,7 +1127,6 @@ test("reopened read-only Not shared and Queued banners render exact copy with Co
 			session: guardSessionScope(
 				sampleSession({ sealed: true, share_state: "not_shared" }),
 			),
-			onBind: noop,
 			onMarkPrivate: noop,
 			onFinish: noop,
 			onContinueInNewSession: noop,
@@ -1174,7 +1143,6 @@ test("reopened read-only Not shared and Queued banners render exact copy with Co
 			session: guardSessionScope(
 				sampleSession({ sealed: true, share_state: "queued" }),
 			),
-			onBind: noop,
 			onMarkPrivate: noop,
 			onFinish: noop,
 			onContinueInNewSession: noop,
@@ -1187,9 +1155,14 @@ test("reopened read-only Not shared and Queued banners render exact copy with Co
 	assert.ok(q('[data-testid="guard-session-continue-new"]'));
 });
 
-test("fresh draft binds via onCreateWorkSession -> POST /sessions/{id}/bind -> onOpenWorkSession", async () => {
-	const opened = [];
-	script = {
+const START_WORK = '[data-testid="guard-session-start-work-trigger"]';
+const TEAM = '[data-testid="guard-session-bind-ten_acme-tm_platform"]';
+const ACTIONS = "[data-conversation-actions]";
+const BAR = '[data-testid="guard-session-work-bar"]';
+const BIND_FAILED = '[data-testid="guard-session-bind-failed"]';
+
+function answerableTeamHost({ canAnswer = true, scope = sampleScope() } = {}) {
+	return {
 		capabilities: caps(GUARD_PLANE),
 		"guard.status": ok({
 			mode: "orgs",
@@ -1198,67 +1171,270 @@ test("fresh draft binds via onCreateWorkSession -> POST /sessions/{id}/bind -> o
 			insights: [],
 			backup_days: 31,
 			this_computer: "Mac",
-			can_answer: true,
+			can_answer: canAnswer,
 			team_url: "https://console.radienthq.com/dashboard/team",
 		}),
-		"guard.workScope.get": () => ok(sampleScope()),
-		"guard.sessions.bind": (req) =>
-			ok(
-				sampleSession({
-					session_id: req.sessionId,
-					tenant_id: req.tenantId,
-					team_id: req.teamId,
-				}),
-			),
+		"guard.workScope.get": ok(scope),
 	};
+}
 
-	const Probe = () => {
-		const ctrl = useGuardSessionWorkControl({
-			sessionId: undefined,
+/** Mount the shipped controller and the real overflow, not a replacement menu. */
+async function renderWorkHeader(over = {}) {
+	function WorkHeader() {
+		const work = useGuardSessionWorkControl({
 			isFreshSession: true,
 			isTemporary: false,
-			onCreateWorkSession: async () => "f0e1d2c3b4a5",
-			onOpenWorkSession: (id) => opened.push(id),
 			onContinueInNewSession: noop,
+			...over,
 		});
-		return createElement("div", null, ctrl.bar);
-	};
+		return createElement(
+			MemoryRouter,
+			{
+				initialEntries: ["/chat"],
+				future: { v7_startTransition: true, v7_relativeSplatPath: true },
+			},
+			createElement(ChatHeader, {
+				agentName: "New chat",
+				onOpenOptions: noop,
+				sessionId: over.sessionId,
+				startWorkMenu: work.startWorkMenu,
+			}),
+			work.bar,
+		);
+	}
+	await render(createElement(WorkHeader));
+}
 
-	await render(createElement(Probe));
-	const trigger = await until(
-		() => q('[data-testid="guard-session-start-work-trigger"]'),
-		"draft start-work trigger",
-	);
-	assert.equal(
-		q('[data-testid="guard-session-status"]').textContent,
-		"Unshared session",
-	);
-	// Radix DropdownMenu opens on pointerdown / keydown Enter.
+async function press(el, key) {
+	assert.ok(el, `${key} target must exist`);
 	await act(async () => {
-		trigger.focus();
-		trigger.dispatchEvent(
+		el.focus();
+		el.dispatchEvent(
 			new window.KeyboardEvent("keydown", {
-				key: "Enter",
+				key,
 				bubbles: true,
 				cancelable: true,
 			}),
 		);
 	});
-	const item = await until(
-		() => q('[data-testid="guard-session-bind-ten_acme-tm_platform"]'),
-		"team menu item",
+}
+
+async function openStartWork() {
+	await press(q(ACTIONS), "Enter");
+	const start = await until(
+		() => q(START_WORK),
+		"Start work in conversation actions",
 	);
-	await click(item);
-	await until(() => opened.length === 1, "opened newly bound session");
-	assert.deepEqual(opened, ["f0e1d2c3b4a5"]);
-	const bindReq = sent.find((r) => r.op === "guard.sessions.bind");
-	assert.deepEqual(bindReq, {
-		op: "guard.sessions.bind",
-		sessionId: "f0e1d2c3b4a5",
-		tenantId: "ten_acme",
-		teamId: "tm_platform",
+	assert.equal(start.getAttribute("aria-label"), null);
+	assert.match(start.textContent, START_WORK_ACME_RE);
+	await press(start, "ArrowRight");
+	return until(() => q(TEAM), "selected work team");
+}
+
+test("New Chat has no Guard banner; only selecting a team in existing overflow creates, binds and opens work", async () => {
+	const opened = [];
+	let creates = 0;
+	let finishBind;
+	let loadScope;
+	script = {
+		...answerableTeamHost(),
+		"guard.workScope.get": () =>
+			new Promise((resolve) => {
+				loadScope = () => resolve(ok(sampleScope()));
+			}),
+		"guard.sessions.bind": (req) =>
+			new Promise((resolve) => {
+				finishBind = () =>
+					resolve(
+						ok(
+							sampleSession({
+								session_id: req.sessionId,
+								tenant_id: req.tenantId,
+								team_id: req.teamId,
+							}),
+						),
+					);
+			}),
+	};
+	await renderWorkHeader({
+		onCreateWorkSession: async () => {
+			creates += 1;
+			return "f0e1d2c3b4a5";
+		},
+		onOpenWorkSession: (id) => opened.push(id),
 	});
+	await until(() => loadScope, "eligible work scope requested");
+	const restingMarkup = container.innerHTML;
+	await act(async () => loadScope());
+	await until(
+		() => client.getQueryData(guardKeys.workScope("ten_acme")),
+		"eligible scope loaded",
+	);
+	assert.equal(
+		q(BAR),
+		null,
+		"eligibility must never mount an inline Guard bar",
+	);
+	assert.equal(
+		container.innerHTML,
+		restingMarkup,
+		"Guard eligibility does not change resting layout",
+	);
+	assert.equal(q(START_WORK), null);
+	assert.doesNotMatch(text(), UNSHARED_RE);
+	const item = await openStartWork();
+	assert.equal(
+		q(BAR),
+		null,
+		"eligibility has settled without mounting an inline bar",
+	);
+	assert.equal(
+		q('[data-testid="guard-session-bind-ten_acme-tm_security"]'),
+		null,
+	);
+	assert.equal(creates, 0);
+	assert.ok(!sent.some((r) => r.op === "guard.sessions.bind"));
+	await act(async () => {
+		item.click();
+		item.click();
+	});
+	await until(() => finishBind, "bind request held pending");
+	assert.equal(q(TEAM).getAttribute("aria-disabled"), "true");
+	assert.match(
+		q('[data-testid="guard-session-team-menu"] output').textContent,
+		WORKING_RE,
+	);
+	assert.equal(creates, 1);
+	assert.deepEqual(opened, []);
+	assert.equal(q(BAR), null);
+	await act(async () => finishBind());
+	await until(() => opened.length === 1, "opened newly bound session");
+	await until(
+		() => q(ACTIONS)?.getAttribute("aria-expanded") === "false",
+		"overflow closes on success",
+	);
+	assert.deepEqual(opened, ["f0e1d2c3b4a5"]);
+	assert.deepEqual(
+		sent.filter((r) => r.op === "guard.sessions.bind"),
+		[
+			{
+				op: "guard.sessions.bind",
+				sessionId: "f0e1d2c3b4a5",
+				tenantId: "ten_acme",
+				teamId: "tm_platform",
+			},
+		],
+	);
 });
+
+test("a rejected bind stays in the submenu; retry updates the existing session without navigating", async () => {
+	const opened = [];
+	let bound = false;
+	script = {
+		...answerableTeamHost(),
+		"guard.sessions.get": () =>
+			ok(
+				bound
+					? sampleSession()
+					: sampleSession({ bound: false, share_state: "unshared" }),
+			),
+		"guard.sessions.bind": err(403),
+	};
+	await renderWorkHeader({
+		sessionId: "a1b2c3d4e5f6",
+		onOpenWorkSession: (id) => opened.push(id),
+	});
+	const item = await openStartWork();
+	await click(item);
+	const alert = await until(
+		() => q(BIND_FAILED),
+		"bind rejection in the team menu",
+	);
+	assert.equal(alert.getAttribute("role"), "alert");
+	assert.ok(alert.closest('[data-testid="guard-session-team-menu"]'));
+	assert.equal(
+		q(TEAM).getAttribute("aria-disabled"),
+		null,
+		"retry remains available",
+	);
+	assert.equal(q(BAR), null);
+	assert.deepEqual(opened, []);
+	await press(q(TEAM), "Escape");
+	await until(
+		() => q(ACTIONS)?.getAttribute("aria-expanded") === "false",
+		"overflow dismisses",
+	);
+	assert.equal(q(BIND_FAILED), null);
+	assert.equal(q(BAR), null);
+
+	script["guard.sessions.bind"] = () => {
+		bound = true;
+		return ok(sampleSession());
+	};
+	await click(await openStartWork());
+	await until(
+		() => q(BAR)?.getAttribute("data-work-mode") === "active_eligible",
+		"existing session becomes bound",
+	);
+	await until(
+		() => q(ACTIONS)?.getAttribute("aria-expanded") === "false",
+		"overflow closes on success",
+	);
+	assert.equal(document.activeElement, q(ACTIONS));
+	assert.equal(q(BIND_FAILED), null);
+	assert.deepEqual(opened, []);
+});
+
+for (const [label, fixture, props, statusMode] of [
+	["temporary draft", answerableTeamHost(), { isTemporary: true }],
+	["no authority", answerableTeamHost({ canAnswer: false }), {}],
+	[
+		"no selected teams",
+		answerableTeamHost({ scope: sampleScope({ selected_team_ids: [] }) }),
+		{},
+	],
+	[
+		"temporary scope",
+		{
+			...answerableTeamHost(),
+			"guard.sessions.get": ok(
+				sampleSession({
+					bound: false,
+					temporary: true,
+					share_state: "unshared",
+				}),
+			),
+		},
+		{ sessionId: "a1b2c3d4e5f6" },
+	],
+	[
+		"explicitly private scope",
+		{
+			...answerableTeamHost(),
+			"guard.sessions.get": ok(
+				sampleSession({ private: true, share_state: "private" }),
+			),
+		},
+		{ sessionId: "a1b2c3d4e5f6" },
+		"private",
+	],
+]) {
+	test(`Start work is unavailable for ${label}`, async () => {
+		script = fixture;
+		await renderWorkHeader(props);
+		const key = props.sessionId
+			? guardKeys.sessionScope(props.sessionId)
+			: label === "no selected teams"
+				? guardKeys.workScope("ten_acme")
+				: guardKeys.status;
+		await until(() => client.getQueryData(key), "Guard state loaded");
+		if (statusMode) await until(() => q(BAR), "existing private status bar");
+		await press(q(ACTIONS), "Enter");
+		assert.equal(q(START_WORK), null);
+		assert.equal(q(BAR)?.getAttribute("data-work-mode"), statusMode);
+		assert.ok(!sent.some((r) => r.op === "guard.sessions.bind"));
+	});
+}
 
 /* ------------------------------ 6. Wave 1 remediation regressions */
 
@@ -1525,37 +1701,7 @@ test("D1 & D5: hides active sharing row when 0 teams selected or Guard stopped, 
 	);
 });
 
-test("D2 & D6: checking and queued expose Keep private with post-Finish handoff hint, and Start work trigger matches visible label", async () => {
-	// D6: Start work trigger has NO mismatched aria-label; visible text is accessible name.
-	await render(
-		createElement(GuardSessionWorkBar, {
-			session: null,
-			eligibleOrgs: [
-				{
-					tenantId: "ten_acme",
-					orgName: "Acme Robotics",
-					teams: [
-						{
-							id: "tm_platform",
-							name: "Platform",
-							source: "org",
-							assigned_tenant_id: "ten_acme",
-							needs_reselect: false,
-						},
-					],
-				},
-			],
-			isFreshSession: true,
-			onBind: noop,
-			onMarkPrivate: noop,
-			onFinish: noop,
-			onContinueInNewSession: noop,
-		}),
-	);
-	const startBtn = q('[data-testid="guard-session-start-work-trigger"]');
-	assert.equal(startBtn.getAttribute("aria-label"), null);
-	assert.match(startBtn.textContent, START_WORK_ACME_RE);
-
+test("D2: checking and queued expose Keep private with post-Finish handoff hint", async () => {
 	// D2: Checking state exposes Keep private (even while finishing=true) with post-Finish handoff hint.
 	let markedPrivate = 0;
 	await render(
@@ -1564,7 +1710,6 @@ test("D2 & D6: checking and queued expose Keep private with post-Finish handoff 
 				sampleSession({ sealed: true, share_state: "checking" }),
 			),
 			finishing: true,
-			onBind: noop,
 			onMarkPrivate: () => {
 				markedPrivate += 1;
 			},
@@ -1590,7 +1735,6 @@ test("D2 & D6: checking and queued expose Keep private with post-Finish handoff 
 			session: guardSessionScope(
 				sampleSession({ sealed: true, share_state: "queued" }),
 			),
-			onBind: noop,
 			onMarkPrivate: () => {
 				markedPrivate += 1;
 			},
@@ -1607,8 +1751,6 @@ test("D2 & D6: checking and queued expose Keep private with post-Finish handoff 
 			guardSessionScope(
 				sampleSession({ sealed: true, private: true, share_state: "private" }),
 			),
-			[],
-			false,
 			false,
 			false,
 		),
@@ -1619,7 +1761,6 @@ test("D2 & D6: checking and queued expose Keep private with post-Finish handoff 
 			session: guardSessionScope(
 				sampleSession({ sealed: true, private: true, share_state: "private" }),
 			),
-			onBind: noop,
 			onMarkPrivate: noop,
 			onFinish: noop,
 			onContinueInNewSession: noop,
@@ -1667,7 +1808,6 @@ test("can_answer: false disables authority-increasing mutations while keeping sa
 		createElement(GuardSessionWorkBar, {
 			session: guardSessionScope(sampleSession()),
 			canAnswer: false,
-			onBind: noop,
 			onMarkPrivate: noop,
 			onFinish: noop,
 			onContinueInNewSession: noop,

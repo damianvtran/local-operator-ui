@@ -2,16 +2,16 @@
  * In-session Radient Guard C4 work-only scope bar and live controller.
  *
  * PRESENTATIONAL + LIVE SPLIT. `GuardSessionWorkBar` renders every state purely
- * from props (fresh unshared, active eligible, keep-private confirm, private,
- * checking, queued, read-only shared, read-only not shared) so Storybook and
- * DOM tests can verify every transition without a backend.
+ * from props (active eligible, keep-private confirm, private, checking,
+ * queued, read-only shared, read-only not shared). Fresh, unbound sessions
+ * stay visually plain; the controller offers opt-in in the chat overflow.
  * `useGuardSessionWorkControl` wires the bar to the live desktop hooks and
- * degrades cleanly to `{ bar: null, readOnly: false }` when the host predates
- * work-scope routes (404), for non-Team accounts, or for temporary sessions.
+ * hides all controls when the host predates work-scope routes (404), for
+ * non-Team accounts, or for temporary sessions.
  *
  * COPY & PRIVACY INVARIANTS (C4 Addendum §4, Designer D1–D9)
- * - Default on a fresh session is "Unshared session"; binding is an explicit
- *   choice ("Start work for <Org>" -> pick one selected team).
+ * - A fresh session remains unshared unless the user explicitly binds it
+ *   (chat overflow -> "Start work for <Org>" -> pick one selected team).
  * - "Keep private" asks once with the irreversible hint ("Applies to this
  *   session; you can't undo it. Pending activity is discarded.") with initial
  *   focus on Cancel.
@@ -32,18 +32,18 @@ import {
 	DialogFooter,
 	DialogHeader,
 	DialogTitle,
-	DropdownMenu,
-	DropdownMenuContent,
 	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuSeparator,
-	DropdownMenuTrigger,
+	DropdownMenuSub,
+	DropdownMenuSubContent,
+	DropdownMenuSubTrigger,
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ChevronDown, Lock, Shield } from "lucide-react";
+import { Lock, Shield } from "lucide-react";
 import {
 	type FC,
 	Fragment,
@@ -75,24 +75,17 @@ import { OrgText } from "./guard-org-text";
 export type GuardSessionWorkBarProps = {
 	/** Current session work-scope status, or `null` for a fresh/unbound draft. */
 	session: GuardSessionScope | null;
-	/** Eligible sharing orgs + selected teams for starting a fresh work session. */
-	eligibleOrgs?: readonly EligibleWorkOrg[];
-	/** Whether the current session has no turns yet (fresh start). */
-	isFreshSession?: boolean;
 	/** Temporary sessions never share and hide all work-session controls. */
 	isTemporary?: boolean;
 	/** Whether this host admits authority-increasing Guard mutations (`status.can_answer`). */
 	canAnswer?: boolean;
-	binding?: boolean;
 	markingPrivate?: boolean;
 	finishing?: boolean;
-	bindFailed?: boolean;
 	actionFailed?: boolean;
 	/** Open the Keep private confirmation dialog initially (for Storybook / tests). */
 	initialKeepPrivateOpen?: boolean;
 	/** Single polite live-region announcement text. */
 	announcement?: string;
-	onBind: (tenantId: string, teamId: string) => void;
 	onMarkPrivate: () => void;
 	onFinish: () => void;
 	onContinueInNewSession: () => void;
@@ -104,13 +97,10 @@ export type GuardSessionWorkBarProps = {
  */
 export function guardSessionBarMode(
 	session: GuardSessionScope | null,
-	eligibleOrgs: readonly EligibleWorkOrg[],
-	isFreshSession: boolean,
 	isTemporary: boolean,
 	finishing: boolean,
 ):
 	| "hidden"
-	| "fresh_unshared"
 	| "active_eligible"
 	| "private"
 	| "checking"
@@ -130,24 +120,18 @@ export function guardSessionBarMode(
 	if (session?.bound || session?.share_state === "eligible") {
 		return "active_eligible";
 	}
-	if (isFreshSession && eligibleOrgs.length > 0) return "fresh_unshared";
 	return "hidden";
 }
 
 export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	session,
-	eligibleOrgs = [],
-	isFreshSession = false,
 	isTemporary = false,
 	canAnswer = true,
-	binding = false,
 	markingPrivate = false,
 	finishing = false,
-	bindFailed = false,
 	actionFailed = false,
 	initialKeepPrivateOpen = false,
 	announcement = "",
-	onBind,
 	onMarkPrivate,
 	onFinish,
 	onContinueInNewSession,
@@ -168,13 +152,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 		if (!finishing) finishLatchRef.current = false;
 	}, [finishing]);
 
-	const mode = guardSessionBarMode(
-		session,
-		eligibleOrgs,
-		isFreshSession,
-		isTemporary,
-		finishing,
-	);
+	const mode = guardSessionBarMode(session, isTemporary, finishing);
 
 	// Keep focus inside the bar when a user-triggered Finish or Keep private
 	// transition unmounts the clicked button so focus never drops to <body>.
@@ -282,93 +260,7 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 		</Dialog>
 	) : null;
 
-	/* ------------------------------------------ 1. Fresh unshared session */
-	if (mode === "fresh_unshared") {
-		const singleOrg = eligibleOrgs.length === 1 ? eligibleOrgs[0] : null;
-		return (
-			<div
-				ref={barRef}
-				tabIndex={-1}
-				data-testid="guard-session-work-bar"
-				data-work-mode="fresh_unshared"
-				className="flex flex-col gap-1.5 outline-none"
-			>
-				{liveRegion}
-				<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-sm border border-hairline bg-surface px-3 py-1.5">
-					<div className="flex min-w-0 items-center gap-2 text-ink-dim text-meta">
-						<Shield
-							className="size-3.5 shrink-0 text-ink-dim"
-							aria-hidden="true"
-						/>
-						<span data-testid="guard-session-status">
-							{t("ui.guard.session_unshared")}
-						</span>
-					</div>
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button
-								variant="ghost"
-								size="sm"
-								disabled={binding || !canAnswer}
-								data-testid="guard-session-start-work-trigger"
-								className="h-7 gap-1 px-2 text-ink-muted text-meta"
-							>
-								{binding ? (
-									t("ui.guard.screen_working")
-								) : singleOrg ? (
-									<OrgText
-										text={t("ui.guard.session_start_work_org", {
-											org: ORG_MARK,
-										})}
-										org={singleOrg.orgName}
-									/>
-								) : (
-									t("ui.guard.session_start_work_generic")
-								)}
-								<ChevronDown className="size-3.5 shrink-0" aria-hidden="true" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent
-							align="end"
-							aria-label={t("ui.guard.session_choose_team_aria")}
-							data-testid="guard-session-team-menu"
-						>
-							{eligibleOrgs.map((org, orgIndex) => (
-								<Fragment key={org.tenantId}>
-									{orgIndex > 0 ? <DropdownMenuSeparator /> : null}
-									<DropdownMenuGroup>
-										<DropdownMenuLabel>
-											<bdi>{org.orgName}</bdi>
-										</DropdownMenuLabel>
-										{org.teams.map((team) => (
-											<DropdownMenuItem
-												key={`${org.tenantId}:${team.id}`}
-												data-testid={`guard-session-bind-${org.tenantId}-${team.id}`}
-												onSelect={() => onBind(org.tenantId, team.id)}
-											>
-												<bdi>{team.name}</bdi>
-											</DropdownMenuItem>
-										))}
-									</DropdownMenuGroup>
-								</Fragment>
-							))}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				</div>
-				{bindFailed ? (
-					<Alert
-						variant="warning"
-						role="alert"
-						data-testid="guard-session-bind-failed"
-					>
-						{t("ui.guard.session_bind_failed")}
-					</Alert>
-				) : null}
-			</div>
-		);
-	}
-
-	/* ------------------------------------------ 2. Private session */
+	/* --------------------------------------------- Private session */
 	if (mode === "private") {
 		return (
 			<div
@@ -575,10 +467,100 @@ export const GuardSessionWorkBar: FC<GuardSessionWorkBarProps> = ({
 	);
 };
 
+/** Fresh-session opt-in lives in overflow, with no status or spacing in the chat. */
+export function GuardStartWorkMenu({
+	eligibleOrgs,
+	binding,
+	bindFailed,
+	onBind,
+	closeMenu,
+}: {
+	eligibleOrgs: readonly EligibleWorkOrg[];
+	binding: boolean;
+	bindFailed: boolean;
+	onBind: (tenantId: string, teamId: string) => Promise<boolean>;
+	closeMenu: () => void;
+}) {
+	useI18nLocale();
+	const singleOrg = eligibleOrgs.length === 1 ? eligibleOrgs[0] : null;
+	return (
+		<DropdownMenuSub>
+			<DropdownMenuSubTrigger data-testid="guard-session-start-work-trigger">
+				<Shield aria-hidden="true" />
+				<span>
+					{singleOrg ? (
+						<OrgText
+							text={t("ui.guard.session_start_work_org", { org: ORG_MARK })}
+							org={singleOrg.orgName}
+						/>
+					) : (
+						t("ui.guard.session_start_work_generic")
+					)}
+				</span>
+			</DropdownMenuSubTrigger>
+			<DropdownMenuSubContent
+				aria-label={t("ui.guard.session_choose_team_aria")}
+				data-testid="guard-session-team-menu"
+			>
+				{eligibleOrgs.map((org, orgIndex) => (
+					<Fragment key={org.tenantId}>
+						{orgIndex > 0 ? <DropdownMenuSeparator /> : null}
+						<DropdownMenuGroup>
+							<DropdownMenuLabel>
+								<bdi>{org.orgName}</bdi>
+							</DropdownMenuLabel>
+							{org.teams.map((team) => (
+								<DropdownMenuItem
+									key={team.id}
+									data-testid={`guard-session-bind-${org.tenantId}-${team.id}`}
+									disabled={binding}
+									onSelect={(event) => {
+										// Keep feedback with the user's selection, not on the chat canvas.
+										event.preventDefault();
+										const item = event.target;
+										void onBind(org.tenantId, team.id).then((bound) => {
+											if (
+												bound &&
+												item instanceof HTMLElement &&
+												item.isConnected
+											) {
+												closeMenu();
+											}
+										});
+									}}
+								>
+									<bdi>{team.name}</bdi>
+								</DropdownMenuItem>
+							))}
+						</DropdownMenuGroup>
+					</Fragment>
+				))}
+				<output
+					aria-live="polite"
+					className={cn("block px-2 text-meta", !binding && "sr-only")}
+				>
+					{binding ? t("ui.guard.screen_working") : null}
+				</output>
+				{bindFailed ? (
+					<Alert
+						variant="warning"
+						role="alert"
+						className="max-w-64"
+						data-testid="guard-session-bind-failed"
+					>
+						{t("ui.guard.session_bind_failed")}
+					</Alert>
+				) : null}
+			</DropdownMenuSubContent>
+		</DropdownMenuSub>
+	);
+}
+
 /* -------------------------------------------------- Live chat controller */
 
 export type GuardSessionWorkControlResult = {
 	bar: ReactNode;
+	startWorkMenu: ((closeMenu: () => void) => ReactNode) | null;
 	/** True when this session is sealed read-only and the composer must be withheld. */
 	readOnly: boolean;
 };
@@ -618,7 +600,8 @@ export function useGuardSessionWorkControl({
 	const privateMutation = useMarkGuardSessionPrivate();
 	const finishMutation = useFinishGuardSession();
 
-	const [bindingDraft, setBindingDraft] = useState(false);
+	const bindingRef = useRef(false);
+	const [binding, setBinding] = useState(false);
 	const [bindFailed, setBindFailed] = useState(false);
 	const [actionFailed, setActionFailed] = useState(false);
 	const [announcement, setAnnouncement] = useState("");
@@ -668,46 +651,36 @@ export function useGuardSessionWorkControl({
 	);
 
 	const handleBind = useCallback(
-		(tenantId: string, teamId: string) => {
-			if (!canAnswer || bindingDraft || bindMutation.isPending) return;
+		async (tenantId: string, teamId: string) => {
+			// Event selection can repeat before React has disabled the menu items.
+			if (!canAnswer || bindingRef.current) return false;
+			bindingRef.current = true;
+			setBinding(true);
 			setBindFailed(false);
 			setActionFailed(false);
-			void (async () => {
-				try {
-					let targetSessionId = sessionId;
-					let createdFromDraft = false;
-					if (!targetSessionId) {
-						if (!onCreateWorkSession) {
-							setBindFailed(true);
-							return;
-						}
-						setBindingDraft(true);
-						const created = await onCreateWorkSession();
-						if (!created) {
-							setBindFailed(true);
-							return;
-						}
-						targetSessionId = created;
-						createdFromDraft = true;
-					}
-					await bindMutation.mutateAsync({
-						sessionId: targetSessionId,
-						tenantId,
-						teamId,
-					});
-					setAnnouncement(t("ui.guard.session_eligible"));
-					if (createdFromDraft) {
-						onOpenWorkSession?.(targetSessionId);
-					}
-				} catch {
+			try {
+				const targetSessionId = sessionId ?? (await onCreateWorkSession?.());
+				if (!targetSessionId) {
 					setBindFailed(true);
-				} finally {
-					setBindingDraft(false);
+					return false;
 				}
-			})();
+				await bindMutation.mutateAsync({
+					sessionId: targetSessionId,
+					tenantId,
+					teamId,
+				});
+				setAnnouncement(t("ui.guard.session_eligible"));
+				if (!sessionId) onOpenWorkSession?.(targetSessionId);
+				return true;
+			} catch {
+				setBindFailed(true);
+				return false;
+			} finally {
+				bindingRef.current = false;
+				setBinding(false);
+			}
 		},
 		[
-			bindingDraft,
 			bindMutation,
 			canAnswer,
 			onCreateWorkSession,
@@ -744,36 +717,52 @@ export function useGuardSessionWorkControl({
 		(finishMutation.isPending || isGuardSessionReadOnly(sessionScope.data));
 
 	if (!hasOrgs || isTemporary) {
-		return { bar: null, readOnly: false };
+		return { bar: null, startWorkMenu: null, readOnly: false };
 	}
 
 	const mode = guardSessionBarMode(
 		sessionScope.data ?? null,
-		eligible,
-		isFreshSession,
 		isTemporary,
 		finishMutation.isPending,
 	);
 	if (mode === "hidden") {
-		return { bar: null, readOnly: false };
+		// For an existing session, wait for its scope so private/bound sessions
+		// never briefly offer opt-in while their state is still unknown.
+		const canStartWork =
+			isFreshSession &&
+			eligible.length > 0 &&
+			(!sessionId ||
+				(sessionScope.data?.share_state === "unshared" &&
+					!sessionScope.data.temporary));
+		return {
+			bar: null,
+			readOnly,
+			startWorkMenu: canStartWork
+				? (closeMenu) => (
+						<GuardStartWorkMenu
+							eligibleOrgs={eligible}
+							binding={binding}
+							bindFailed={bindFailed}
+							onBind={handleBind}
+							closeMenu={closeMenu}
+						/>
+					)
+				: null,
+		};
 	}
 
 	return {
 		readOnly,
+		startWorkMenu: null,
 		bar: (
 			<GuardSessionWorkBar
 				session={sessionScope.data ?? null}
-				eligibleOrgs={eligible}
-				isFreshSession={isFreshSession}
 				isTemporary={isTemporary}
 				canAnswer={canAnswer}
-				binding={bindingDraft || bindMutation.isPending}
 				markingPrivate={privateMutation.isPending}
 				finishing={finishMutation.isPending}
-				bindFailed={bindFailed}
 				actionFailed={actionFailed}
 				announcement={announcement}
-				onBind={handleBind}
 				onMarkPrivate={handleMarkPrivate}
 				onFinish={handleFinish}
 				onContinueInNewSession={onContinueInNewSession}

@@ -18,6 +18,13 @@
  * reason, unavailable, none, and the non-Team card as owner, admin and member.
  */
 
+import {
+	Button,
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "@shared/components/ui";
+import { t } from "@shared/i18n";
 import type { Meta, StoryObj } from "@storybook/react";
 import type { ReactNode } from "react";
 import type { GuardScope } from "../../../../shared/guard-consent";
@@ -43,7 +50,10 @@ import {
 import { ORG_MARK } from "./guard-org-mark";
 import { GuardPromptEntry } from "./guard-prompt-entries";
 import { type GuardPromptView, guardPromptView } from "./guard-prompt-model";
-import { GuardSessionWorkBar } from "./guard-session-work-bar";
+import {
+	GuardSessionWorkBar,
+	GuardStartWorkMenu,
+} from "./guard-session-work-bar";
 import { GuardSettingsView, type GuardViewerRole } from "./guard-settings-view";
 import { GuardWorkSessionsCard } from "./guard-work-sessions-card";
 
@@ -881,9 +891,6 @@ const sessionBarFrame = (
 	<div className="w-[640px] max-w-full bg-canvas p-6">
 		<GuardSessionWorkBar
 			session={null}
-			eligibleOrgs={ELIGIBLE_ORGS}
-			isFreshSession
-			onBind={noop}
 			onMarkPrivate={noop}
 			onFinish={noop}
 			onContinueInNewSession={noop}
@@ -892,8 +899,23 @@ const sessionBarFrame = (
 	</div>
 );
 
-export const SessionFreshUnshared: Story = {
-	render: () => sessionBarFrame(),
+export const SessionStartWorkOverflow: Story = {
+	render: () => (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<Button>{t("ui.chat.header.actions")}</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent>
+				<GuardStartWorkMenu
+					eligibleOrgs={ELIGIBLE_ORGS}
+					binding={false}
+					bindFailed={false}
+					onBind={async () => false}
+					closeMenu={noop}
+				/>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	),
 };
 
 export const SessionActiveEligible: Story = {
@@ -1049,21 +1071,9 @@ export const GalleryWorkSessions: Story = {
 					onSendReport={noopTrue}
 				/>
 			</Labelled>
-			<Labelled name="Session: fresh unshared">
-				<GuardSessionWorkBar
-					session={null}
-					eligibleOrgs={ELIGIBLE_ORGS}
-					isFreshSession
-					onBind={noop}
-					onMarkPrivate={noop}
-					onFinish={noop}
-					onContinueInNewSession={noop}
-				/>
-			</Labelled>
 			<Labelled name="Session: active eligible">
 				<GuardSessionWorkBar
 					session={sessionScopeFixture()}
-					onBind={noop}
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
@@ -1075,7 +1085,6 @@ export const GalleryWorkSessions: Story = {
 						sealed: true,
 						share_state: "checking",
 					})}
-					onBind={noop}
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
@@ -1087,7 +1096,6 @@ export const GalleryWorkSessions: Story = {
 						sealed: true,
 						share_state: "shared",
 					})}
-					onBind={noop}
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
@@ -1099,7 +1107,6 @@ export const GalleryWorkSessions: Story = {
 						sealed: true,
 						share_state: "not_shared",
 					})}
-					onBind={noop}
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
@@ -1111,7 +1118,6 @@ export const GalleryWorkSessions: Story = {
 						private: true,
 						share_state: "private",
 					})}
-					onBind={noop}
 					onMarkPrivate={noop}
 					onFinish={noop}
 					onContinueInNewSession={noop}
