@@ -1,6 +1,6 @@
 {
-  "ui.settings.overnight_updates.label": "خودکار اپ ڈیٹس",
-  "ui.settings.overnight_updates.description": "رات کے وقت جب یہ Mac غیر فعال ہو اور کوئی ونڈو کھلی نہ ہو تو اپ ڈیٹس انسٹال کریں، یا جب آپ ایپ بند کریں تو ایپ کی تیار اپ ڈیٹس اسے دوبارہ کھولے بغیر انسٹال کریں۔ آپ کے چلتے سیشن جاری رہتے ہیں۔",
-  "ui.settings.overnight_updates.unavailable": "اس سیٹ اپ پر خودکار اپ ڈیٹس ابھی دستیاب نہیں ہیں۔",
-  "ui.settings.overnight_updates.write_failed": "آپ کی خودکار اپ ڈیٹ کی ترجیح محفوظ نہیں ہو سکی۔"
+	"ui.settings.overnight_updates.label": "خودکار اپ ڈیٹس",
+	"ui.settings.overnight_updates.description": "رات کے وقت جب یہ Mac غیر فعال ہو اور کوئی ونڈو کھلی نہ ہو تو اپ ڈیٹس انسٹال کریں، یا جب آپ ایپ بند کریں تو ایپ کی تیار اپ ڈیٹس اسے دوبارہ کھولے بغیر انسٹال کریں۔ آپ کے چلتے سیشن جاری رہتے ہیں۔",
+	"ui.settings.overnight_updates.unavailable": "اس سیٹ اپ پر خودکار اپ ڈیٹس ابھی دستیاب نہیں ہیں۔",
+	"ui.settings.overnight_updates.write_failed": "آپ کی خودکار اپ ڈیٹ کی ترجیح محفوظ نہیں ہو سکی۔"
 }
