@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "Argumentos no válidos",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "Id duplicado",
 	"ui.chat.canonical.image_gen.error_class.denied": "Denegado",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "Bloqueo por política"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "Bloqueo por política",
+	"ui.chat.canonical.tool_group.thinking": "Pensando",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, one {Redactando una llamada} many {Redactando {count, number, ::group-off} de llamadas} other {Redactando {count, number, ::group-off} llamadas}}",
+	"ui.chat.canonical.tool_group.queued": "Esperando para ejecutar",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, one {{count, number, ::group-off} paso} many {{count, number, ::group-off} de pasos} other {{count, number, ::group-off} pasos}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, one {{count, number, ::group-off}+ pasos} many {{count, number, ::group-off}+ de pasos} other {{count, number, ::group-off}+ pasos}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} más",
+	"ui.chat.canonical.tool_group.message_from": "Mensaje de {name}"
 }

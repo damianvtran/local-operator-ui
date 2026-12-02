@@ -10,8 +10,11 @@ import { build } from "esbuild";
  * (`pnpm lint:scripts`, which compares each changed file against its baseline)
  * is the only thing that would have said so.
  */
-const RE_FOLD_SUMMARY_BINDING = /summary=\{group\.summary\}/;
+const RE_BAR_INTENTS_BINDING = /intents=\{entry\.segment\.facts\.intents\}/;
+const RE_BAR_PROSE_SUMMARY_BINDING =
+	/proseSummary=\{entry\.segment\.facts\.proseSummary\}/;
 const RE_FOLD_DEAD_ACTION_COUNT = /actionCount=\{group\.actions\.length\}/;
+const RE_LEGACY_TRACE_FOLD_RENDER = /<TraceFold\s+/;
 
 /*
  * The pane's unavailable sentence, keyed by #1761. Asserted as the BINDING here
@@ -33,13 +36,15 @@ const RE_BACKEND_UPDATE_NEEDED_COPY =
  * including receipt-only groups, so the guard now asserts the live binding and
  * the absence of the dead one.
  */
-test("the fold header is bound to the group summary, not a member count", () => {
+test("the unified bar is bound to segment facts, not a legacy fold member count", () => {
 	const source = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
-	assert.match(source, RE_FOLD_SUMMARY_BINDING);
+	assert.match(source, RE_BAR_INTENTS_BINDING);
+	assert.match(source, RE_BAR_PROSE_SUMMARY_BINDING);
 	assert.doesNotMatch(source, RE_FOLD_DEAD_ACTION_COUNT);
+	assert.doesNotMatch(source, RE_LEGACY_TRACE_FOLD_RENDER);
 });
 
 const RE_STATUSUNAVAILABLE_INCLUDES_LIVENESS =

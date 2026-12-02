@@ -15,10 +15,11 @@ import { isRadientAccountFailure } from "@shared/hooks/use-radient-user-query";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
 import { LogOut, RotateCw, Settings, Shield, User } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import React, { type FC } from "react";
-import { useNavigate } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
+import { openSettings } from "../../../features/settings/settings-dialog-store";
+import type { SettingsTarget } from "../../../features/settings/settings-target";
 
 /**
  * Props for the UserProfileSidebar component
@@ -59,7 +60,6 @@ type UserProfileSidebarProps = {
 export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 	({ expanded, useAuth = false }) => {
 		const direction = useTextDirection();
-		const navigate = useNavigate();
 
 		const { user, isAuthenticated, accountRead, signOut } = useRadientAuth();
 		/*
@@ -103,9 +103,10 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 		const secondLine = reconnect
 			? t("ui.shell.user_profile_sidebar.reconnect_radient")
 			: userEmail;
-		const settingsTarget = reconnect
-			? "/settings?section=providers&provider=radient"
-			: "/settings";
+		// Settings opens as a dialog over the current view (no navigation).
+		const settingsTarget: SettingsTarget = reconnect
+			? { panel: "models", provider: "radient" }
+			: {};
 		const collapsedLabel = reconnect
 			? t("ui.shell.user_profile_sidebar.reconnect_radient")
 			: t("ui.shell.user_profile_sidebar.account_settings");
@@ -155,11 +156,31 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 			// The plate is `size-7`: 28 CSS px, variant picked per DPR.
 			28,
 		);
+		/*
+		 * MENU -> DIALOG, IN ORDER. Opening Settings from inside `onSelect` raced
+		 * the menu's own close: the dialog mounted in the same commit the menu
+		 * left, so the menu's focus return (to this row) landed while the dialog
+		 * was already trapping focus, and the dialog recorded a detached menu
+		 * item as its opener (review round 1, R-m3). The item only records the
+		 * request; `onCloseAutoFocus` - the menu's last act, after which it puts
+		 * focus back on the row - opens the dialog a microtask later, so the
+		 * dialog finds focus on THIS ROW and returns here when it closes.
+		 */
+		const pendingSettingsRef = useRef<SettingsTarget | null>(null);
+		const requestSettings = (target: SettingsTarget) => {
+			pendingSettingsRef.current = target;
+		};
+		const openRequestedSettings = () => {
+			const target = pendingSettingsRef.current;
+			if (!target) return;
+			pendingSettingsRef.current = null;
+			queueMicrotask(() => openSettings(target));
+		};
 
 		const row = (
 			<button
 				type="button"
-				onClick={useAuth ? undefined : () => navigate(settingsTarget)}
+				onClick={useAuth ? undefined : () => openSettings(settingsTarget)}
 				/* Collapsed the row is an avatar, and its initials — or the fallback
 				   mark, when there is no name to initialise — are not a name for
 				   what the control does. The tooltip only contributes
@@ -305,14 +326,19 @@ export const UserProfileSidebar: FC<UserProfileSidebarProps> = React.memo(
 						<DropdownMenuTrigger asChild>{row}</DropdownMenuTrigger>
 					</BrowserSafeTooltip>
 				)}
-				<DropdownMenuContent align="end" side="top" className="min-w-50">
+				<DropdownMenuContent
+					align="end"
+					side="top"
+					className="min-w-50"
+					onCloseAutoFocus={openRequestedSettings}
+				>
 					{reconnect ? (
-						<DropdownMenuItem onSelect={() => navigate(settingsTarget)}>
+						<DropdownMenuItem onSelect={() => requestSettings(settingsTarget)}>
 							<RotateCw size={16} aria-hidden="true" />
 							{t("ui.shell.user_profile_sidebar.reconnect_radient")}
 						</DropdownMenuItem>
 					) : null}
-					<DropdownMenuItem onSelect={() => navigate("/settings")}>
+					<DropdownMenuItem onSelect={() => requestSettings({})}>
 						<Settings size={16} aria-hidden="true" />
 						{t("ui.shell.user_profile_sidebar.settings")}
 					</DropdownMenuItem>

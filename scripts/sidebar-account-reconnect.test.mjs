@@ -150,6 +150,7 @@ const bundle = await build({
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 			export { UserProfileSidebar } from "./src/renderer/src/shared/components/navigation/user-profile-sidebar";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -196,6 +197,7 @@ const {
 	Routes,
 	useLocation,
 	UserProfileSidebar,
+	useSettingsDialogStore,
 	createElement,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
@@ -315,11 +317,25 @@ test("a failed read names the state and offers the reconnect, which opens the pr
 				new bootstrapDOM.window.MouseEvent("click", { bubbles: true }),
 			);
 		});
+		/*
+		 * Settings is a dialog over the current view: the reconnect opens it on
+		 * the Models panel with Radient's provider row selected, and the route
+		 * underneath does not move.
+		 */
+		const settings = useSettingsDialogStore.getState();
+		assert.equal(settings.open, true, "the reconnect opens Settings");
 		assert.equal(
-			globalThis.__lastLocation,
-			"/settings?section=providers&provider=radient",
-			"the reconnect must land on the provider surface with Radient selected",
+			settings.panel,
+			"models",
+			"the reconnect must land on the provider surface",
 		);
+		assert.equal(
+			settings.request?.provider,
+			"radient",
+			"with Radient selected",
+		);
+		assert.notEqual(globalThis.__lastLocation?.startsWith("/settings"), true);
+		useSettingsDialogStore.setState({ open: false, request: null });
 	} finally {
 		await mounted.teardown();
 	}
@@ -340,7 +356,9 @@ test("a resolved account shows the account and presses through to settings", asy
 				new bootstrapDOM.window.MouseEvent("click", { bubbles: true }),
 			);
 		});
-		assert.equal(globalThis.__lastLocation, "/settings");
+		assert.equal(useSettingsDialogStore.getState().open, true);
+		assert.notEqual(globalThis.__lastLocation?.startsWith("/settings"), true);
+		useSettingsDialogStore.setState({ open: false, request: null });
 	} finally {
 		await mounted.teardown();
 	}

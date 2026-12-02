@@ -36,11 +36,13 @@ import {
 	ipcMain,
 	powerMonitor,
 } from "electron";
+import * as electron from "electron";
 import {
 	CancellationToken,
 	type UpdateInfo,
 	autoUpdater,
 } from "electron-updater";
+import type { AppUpdaterEvents } from "electron-updater/out/AppUpdater";
 import { t } from "../i18n";
 import { currentLocaleState, isLanguageTag } from "../i18n/locale";
 import type { CombinedUpdateResult } from "../shared/combined-update";
@@ -219,6 +221,12 @@ import {
 	zipListingHasEmbeddedProfile,
 	zipMainExecutableEntry,
 } from "./update-install";
+import {
+	type TransferUpdateOperation,
+	acquireUpdateOperation,
+	currentUpdateOperation,
+	runUpdateOperation,
+} from "./update-operation";
 import {
 	DITTO_PATH,
 	EXTRACTION_TIMEOUT_MS,
@@ -2336,20 +2344,26 @@ type PreparedAppInstall = {
 	handoff: InstallerHandoff | null;
 };
 
-// Electron's updater is process-wide, but UpdateService is recreated with the
-// window. An old window may still have an install awaiting disk or the daemon;
-// a new window must not start another writer or change the desktop feed under it.
-let updateOperation: "app" | "server" | "combined" | null = null;
-function acquireUpdateOperation(
-	kind: NonNullable<typeof updateOperation>,
-): (() => void) | null {
-	if (updateOperation) return null;
-	updateOperation = kind;
-	return () => {
-		updateOperation = null;
-	};
-}
+// The native handoff belongs to the updater singleton, not to the window that
+// started it. Recovering windows preserve its early marker; only a prepared,
+// live handoff can let an explicit Quit cooperate with the existing lease.
+let nativeFallback: {
+	marker: PendingInstallMarker;
+	downloaded: boolean;
+	quit: "idle" | "scheduled" | "started";
+} | null = null;
 
+function sameInstallAttempt(
+	marker: PendingInstallMarker,
+	expected: PendingInstallMarker,
+): boolean {
+	return (
+		marker.startedAt === expected.startedAt &&
+		marker.targetVersion === expected.targetVersion &&
+		marker.artifactPath === expected.artifactPath &&
+		marker.installerPid === expected.installerPid
+	);
+}
 /**
  * Service to handle application updates using electron-updater
  * and backend updates using pip
@@ -2386,6 +2400,7 @@ export class UpdateService {
 	 * available", which is how `shouldFilterUpdateError` would otherwise read it.
 	 */
 	private updateStage: "idle" | "downloading" | "installing" = "idle";
+	private readonly removeUpdateListeners: (() => void)[] = [];
 
 	/**
 	 * How long an update download may make no progress before it is cancelled, in ms.
@@ -2641,14 +2656,6 @@ export class UpdateService {
 	 * for one quit.
 	 */
 	private inFlightQuitWatchdogEnsured = false;
-
-	/**
-	 * True while `quit-and-install` is running its pre-flight.
-	 *
-	 * The pre-flight can take seconds over a large bundle and artifact, and the
-	 * whole point of it is that a second request must not run beside the first (see
-	 * the handler).
-	 */
 
 	/**
 	 * How long the rebuild install leg may hold back for the fleet, and how often
@@ -3017,6 +3024,18 @@ export class UpdateService {
 		}
 		const marker = readPendingInstallMarker(this.markerDir());
 		const liveness = this.installLiveness(marker);
+		const installInFlight = isInstallInFlight({
+			marker,
+			jobState: liveness.jobState,
+			installerRunning: liveness.installerRunning,
+		});
+		if (
+			marker &&
+			nativeFallback &&
+			!installInFlight &&
+			sameInstallAttempt(marker, nativeFallback.marker)
+		)
+			return;
 		/*
 		 * Which signal answered is logged whenever there is a marker to judge, because
 		 * it is the fact that decides which of the two panels a person gets - and
@@ -3043,11 +3062,7 @@ export class UpdateService {
 			// the one exception is the hand-off, the window in which launchd has the
 			// job but ShipIt has no pid yet, which `PENDING_INSTALL_HANDOFF_SECONDS`
 			// bounds (review R6, R11).
-			installInFlight: isInstallInFlight({
-				marker,
-				jobState: liveness.jobState,
-				installerRunning: liveness.installerRunning,
-			}),
+			installInFlight,
 		});
 
 		switch (outcome.kind) {
@@ -3611,7 +3626,13 @@ export class UpdateService {
 	public quitForInFlightInstall(context: string): boolean {
 		const marker = this.livePendingInstallMarker();
 		if (!marker) return false;
-		if (this.inFlightQuitWatchdogEnsured) return true;
+		if (
+			this.inFlightQuitWatchdogEnsured ||
+			(nativeFallback &&
+				nativeFallback.quit !== "idle" &&
+				sameInstallAttempt(marker, nativeFallback.marker))
+		)
+			return true;
 		this.inFlightQuitWatchdogEnsured = true;
 		logger.info(
 			`Quitting so the in-flight update install can finish (${context}).`,
@@ -3634,7 +3655,9 @@ export class UpdateService {
 	 * `app.relaunch` at the quit terminal) must stand down while this is true.
 	 */
 	public inFlightInstallOwnsRelaunch(): boolean {
-		return this.inFlightQuitWatchdogEnsured;
+		return (
+			this.inFlightQuitWatchdogEnsured || nativeFallback?.quit === "started"
+		);
 	}
 
 	/**
@@ -5038,13 +5061,17 @@ export class UpdateService {
 		// rest of them.
 		this.stopInstallInFlightRecheck();
 
-		// And a download's stall watchdog, for the same reason: it would otherwise
-		// survive the service and fire into a token whose download this window no
-		// longer owns.
+		// This window is about to lose its download-progress listener. Cancel the
+		// abandoned attempt through its token before disarming the watchdog, or a
+		// stalled download would keep the process-wide lease with no way to time out.
+		this.downloadCancellationToken?.cancel();
 		this.clearDownloadStallWatchdog();
 
-		// Remove all autoUpdater event listeners
-		autoUpdater.removeAllListeners();
+		// The updater singleton (including its own error listener) outlives a
+		// window. A native fallback can still send it an error with no window.
+		for (const remove of this.removeUpdateListeners.splice(0)) remove();
+		// A silent check can have temporarily swapped in its own listener.
+		autoUpdater.removeAllListeners("update-not-available");
 
 		// Remove all relevant IPC handlers
 		ipcMain.removeHandler("check-for-updates");
@@ -5103,8 +5130,9 @@ export class UpdateService {
 		 * starting another one; see `appFeedFetchInFlight`.
 		 */
 		if (this.appFeedFetchInFlight) return this.appFeedFetchInFlight;
-		if (updateOperation === "app" || updateOperation === "combined")
-			return null;
+		// A reopened window must not change the process-wide feed under a download.
+		const owner = currentUpdateOperation();
+		if (owner === "app" || owner === "combined") return null;
 		const epoch = this.appFeedFetchEpoch + 1;
 		this.appFeedFetchEpoch = epoch;
 		const sequence = this.runAppFeedAttempts(fetchFeed, epoch);
@@ -5323,8 +5351,17 @@ export class UpdateService {
 	}
 
 	private setupUpdateEvents(): void {
+		const on = <Event extends keyof AppUpdaterEvents>(
+			event: Event,
+			listener: AppUpdaterEvents[Event],
+		) => {
+			autoUpdater.on(event, listener);
+			this.removeUpdateListeners.push(() =>
+				autoUpdater.removeListener(event, listener),
+			);
+		};
 		// When an update is available
-		autoUpdater.on("update-available", (info) => {
+		on("update-available", (info) => {
 			logger.info("Update available:", LogFileType.UPDATE_SERVICE, info);
 			this.lastUpdateInfo = info;
 
@@ -5347,7 +5384,7 @@ export class UpdateService {
 		});
 
 		// When no update is available
-		autoUpdater.on("update-not-available", (info) => {
+		on("update-not-available", (info) => {
 			logger.info("No update available:", LogFileType.UPDATE_SERVICE, info);
 			this.combinedAppOfferVersion = null;
 			this.sendToRenderer("update-not-available", info);
@@ -5358,7 +5395,7 @@ export class UpdateService {
 		// Verified before it is forwarded: the renderer only offers "install now"
 		// once it has seen this event, so refusing here is what keeps an install
 		// prompt away from an artifact we cannot vouch for.
-		autoUpdater.on("update-downloaded", async (info) => {
+		on("update-downloaded", async (info) => {
 			logger.info("Update downloaded:", LogFileType.UPDATE_SERVICE, info);
 			this.lastUpdateInfo = info;
 
@@ -5373,12 +5410,12 @@ export class UpdateService {
 		});
 
 		// When there's an error with the update
-		autoUpdater.on("error", (err) => {
+		on("error", (err) => {
 			logger.error("Update error:", LogFileType.UPDATE_SERVICE, err);
 
 			// A download or an install that dies is not an availability problem:
 			// the user asked for something and it failed, so it has to be shown.
-			const actionable = this.updateStage !== "idle";
+			const actionable = this.updateStage !== "idle" || nativeFallback !== null;
 			/*
 			 * ONE OWNER PER FAILURE. This handler and the check that provoked the
 			 * error are two producers of one message, and until this gate existed
@@ -5450,7 +5487,7 @@ export class UpdateService {
 		});
 
 		// When update download progress changes
-		autoUpdater.on("download-progress", (progressObj) => {
+		on("download-progress", (progressObj) => {
 			logger.info(
 				"Download progress:",
 				LogFileType.UPDATE_SERVICE,
@@ -5473,9 +5510,7 @@ export class UpdateService {
 		});
 
 		// When the app is about to quit and install the update
-		// Using type assertion to handle the event that might not be in the type definitions
-		// biome-ignore lint/suspicious/noExplicitAny: This event is documented but not in the type definitions
-		(autoUpdater as any).on("before-quit-for-update", () => {
+		const beforeNativeQuit = () => {
 			logger.info(
 				"Application will quit and install update",
 				LogFileType.UPDATE_SERVICE,
@@ -5488,7 +5523,12 @@ export class UpdateService {
 			) {
 				this.mainWindow.webContents.send("before-quit-for-update");
 			}
-		});
+		};
+		const updaterEvents = autoUpdater as unknown as NodeJS.EventEmitter;
+		updaterEvents.on("before-quit-for-update", beforeNativeQuit);
+		this.removeUpdateListeners.push(() =>
+			updaterEvents.removeListener("before-quit-for-update", beforeNativeQuit),
+		);
 	}
 
 	/**
@@ -5637,12 +5677,14 @@ export class UpdateService {
 		const { app: appTarget, server: serverTarget } = targets;
 		const backend = this.backendService;
 		if (
+			currentUpdateOperation() !== null ||
 			this.appFeedFetchInFlight !== null ||
 			this.appChecksInFlight > 0 ||
 			this.appFeedAbandonedFetches.size > 0 ||
 			this.serverUpdateInFlight ||
 			backend?.checkIsAutoUpdating() ||
-			this.livePendingInstallMarker()
+			this.livePendingInstallMarker() ||
+			this.recordedUpdateStillRunning() !== null
 		)
 			return { status: "busy" };
 		const info = this.lastUpdateInfo;
@@ -5659,95 +5701,114 @@ export class UpdateService {
 		}
 		const release = acquireUpdateOperation("combined");
 		if (!release) return { status: "busy" };
-		let failure: Exclude<
-			CombinedUpdateResult["status"],
-			"handoff" | "busy" | "offer_changed"
-		> = "app_preparation_failed";
-		let prepared: PreparedAppInstall | null = null;
-		let handedOff = false;
-		// The same hold standalone backend updates use prevents drift repair from
-		// restarting between the proof and the app installer's normal cleanup.
-		backend.setAutoUpdating(true);
-		try {
-			// On macOS the updater resolves [] when auto-install-on-quit is off;
-			// the verified artifact read below is the authority, not that array.
-			const downloaded = await this.downloadAppUpdate();
-			if (
-				!Array.isArray(downloaded) ||
-				this.lastUpdateInfo?.version !== appTarget ||
-				this.combinedAppOfferVersion !== appTarget
-			)
-				return { status: failure };
-			prepared = await this.prepareStrictAppInstall(info);
-			if (!prepared) return { status: failure };
-			if (
-				!this.isUpdateOwner(event) ||
-				this.lastUpdateInfo?.version !== appTarget ||
-				this.combinedAppOfferVersion !== appTarget ||
-				this.failedVerificationVersions.has(appTarget) ||
-				this.combinedServerOfferVersion !== serverTarget
-			) {
-				return { status: "offer_changed" };
-			}
-
-			failure = "server_failed";
-			// The existing backend path owns authorization/routing and recovery.
-			// Its boolean also covers publish-without-restart; it is not proof.
-			if (
-				!(await this.runBackendUpdate(serverTarget, true)) ||
-				!(await this.proveCombinedBackend(serverTarget))
-			)
-				return { status: failure };
-
-			failure = "app_install_failed";
-			const stillAuthorized = () =>
-				this.isUpdateOwner(event) &&
-				this.lastUpdateInfo?.version === appTarget &&
-				this.combinedAppOfferVersion === appTarget &&
-				!this.failedVerificationVersions.has(appTarget);
-			if (!stillAuthorized()) return { status: failure };
-			// Keep the stop reversible until the installer handoff succeeds. The
-			// normal quit path marks the backend as closing only on an actual quit.
+		return runUpdateOperation(release, async (transfer) => {
+			let failure: Exclude<
+				CombinedUpdateResult["status"],
+				"handoff" | "busy" | "offer_changed"
+			> = "app_preparation_failed";
+			let prepared: PreparedAppInstall | null = null;
+			let handedOff = false;
+			let autoUpdatingHeld = false;
+			let releaseAfterQuit: (() => void) | null = null;
+			let quitFired = false;
+			const onQuit = () => {
+				quitFired = true;
+				releaseAfterQuit?.();
+			};
+			app.once("quit", onQuit);
 			try {
-				handedOff = await this.commitAppInstall(prepared, stillAuthorized);
+				// The same hold standalone backend updates use prevents drift repair from
+				// restarting between the proof and the app installer's normal cleanup.
+				backend.setAutoUpdating(true);
+				autoUpdatingHeld = true;
+				// On macOS the updater resolves [] when auto-install-on-quit is off;
+				// the verified artifact read below is the authority, not that array.
+				const downloaded = await this.downloadAppUpdate();
+				if (
+					!Array.isArray(downloaded) ||
+					this.lastUpdateInfo?.version !== appTarget ||
+					this.combinedAppOfferVersion !== appTarget
+				)
+					return { status: failure };
+				prepared = await this.prepareStrictAppInstall(info);
+				if (!prepared) return { status: failure };
+				if (
+					!this.isUpdateOwner(event) ||
+					this.lastUpdateInfo?.version !== appTarget ||
+					this.combinedAppOfferVersion !== appTarget ||
+					this.failedVerificationVersions.has(appTarget) ||
+					this.combinedServerOfferVersion !== serverTarget
+				) {
+					return { status: "offer_changed" };
+				}
+
+				failure = "server_failed";
+				// The existing backend path owns authorization/routing and recovery.
+				// Its boolean also covers publish-without-restart; it is not proof.
+				// Reuse the held combined lease directly without re-acquiring or
+				// transferring ownership away from this combined transaction.
+				if (
+					!(await this.runBackendUpdate(serverTarget, true)) ||
+					!(await this.proveCombinedBackend(serverTarget))
+				)
+					return { status: failure };
+
+				failure = "app_install_failed";
+				const stillAuthorized = () =>
+					this.isUpdateOwner(event) &&
+					this.lastUpdateInfo?.version === appTarget &&
+					this.combinedAppOfferVersion === appTarget &&
+					!this.failedVerificationVersions.has(appTarget);
+				if (!stillAuthorized()) return { status: failure };
+				// Keep the stop reversible until the installer handoff succeeds. The
+				// normal quit path marks the backend as closing only on an actual quit.
+				try {
+					handedOff = await this.commitAppInstall(prepared, {
+						stillAuthorized,
+					});
+				} finally {
+					// If the owner window closed but the app stayed alive, still restore
+					// its backend. start() itself refuses once normal quit has begun.
+					if (!handedOff) await backend.start({ quiet: true });
+				}
+				if (handedOff) {
+					// A direct child and marker now own the bounded normal quit. Keep
+					// the lease even if Electron is still closing windows, rather than
+					// admitting a different installer to an already-committed attempt.
+					releaseAfterQuit = transfer();
+					if (quitFired) releaseAfterQuit();
+				}
+				return { status: handedOff ? "handoff" : failure };
+			} catch (error) {
+				logger.error(
+					`Combined update stopped (${failure})`,
+					LogFileType.UPDATE_SERVICE,
+					error,
+				);
+				return { status: failure };
 			} finally {
-				// If the owner window closed but the app stayed alive, still restore
-				// its backend. start() itself refuses once normal quit has begun.
-				if (!handedOff) await backend.start({ quiet: true });
-			}
-			return { status: handedOff ? "handoff" : failure };
-		} catch (error) {
-			logger.error(
-				`Combined update stopped (${failure})`,
-				LogFileType.UPDATE_SERVICE,
-				error,
-			);
-			return { status: failure };
-		} finally {
-			if (!handedOff) {
-				this.updateStage = "idle";
-				backend.setAutoUpdating(false);
-				// This fully staged tree belongs to this attempt only. Keep the
-				// verified download for the independent desktop recovery path.
-				if (prepared?.handoff) {
-					try {
-						rmSync(prepared.handoff.stagingRoot, {
-							recursive: true,
-							force: true,
-						});
-					} catch (error) {
-						logger.warn(
-							`Could not remove unused staged update: ${String(error)}`,
-							LogFileType.UPDATE_SERVICE,
-						);
+				if (!handedOff) {
+					app.removeListener("quit", onQuit);
+					this.updateStage = "idle";
+					if (autoUpdatingHeld) backend.setAutoUpdating(false);
+					// This fully staged tree belongs to this attempt only. Keep the
+					// verified download for the independent desktop recovery path.
+					if (prepared?.handoff) {
+						try {
+							rmSync(prepared.handoff.stagingRoot, {
+								recursive: true,
+								force: true,
+							});
+						} catch (error) {
+							logger.warn(
+								`Could not remove unused staged update: ${String(error)}`,
+								LogFileType.UPDATE_SERVICE,
+							);
+						}
 					}
 				}
-				release();
 			}
-			// A direct child and marker now own the bounded normal quit. Keep
-			// the lease even if Electron is still closing windows, rather than
-			// admitting a different installer to an already-committed attempt.
-		}
+		});
 	}
 
 	private async downloadAppUpdate() {
@@ -5901,14 +5962,21 @@ export class UpdateService {
 			this.sendInstallBlock(block, info?.version);
 			return null;
 		}
-		if (!handoff && !allowNativeFallback) return null;
+		if (!handoff && !allowNativeFallback) {
+			this.updateStage = "idle";
+			return null;
+		}
 		return { targetVersion: info?.version ?? app.getVersion(), handoff };
 	}
 
 	private async commitAppInstall(
 		{ targetVersion, handoff }: PreparedAppInstall,
-		stillAuthorized?: () => boolean,
+		options: {
+			stillAuthorized?: () => boolean;
+			hold?: TransferUpdateOperation;
+		} = {},
 	): Promise<boolean> {
+		const { stillAuthorized, hold } = options;
 		try {
 			// The native updater does not await Electron's async quit listeners.
 			// Cleanup must precede even the watchdog/marker handoff effects.
@@ -6014,6 +6082,7 @@ export class UpdateService {
 			LogFileType.UPDATE_SERVICE,
 		);
 
+		const backendHeld = this.backendService?.checkIsAutoUpdating?.() === true;
 		this.backendService?.setAutoUpdating(true);
 		if (installerPid != null) {
 			/*
@@ -6035,13 +6104,190 @@ export class UpdateService {
 				// hold the next launch for a spawner that never got a real quit.
 				abortHandoff();
 				clearPendingInstallMarker(this.markerDir());
+				if (!backendHeld) this.backendService?.setAutoUpdating(false);
 				throw error;
 			}
 		}
-		autoUpdater.quitAndInstall(false, true);
+		if (process.platform === "darwin" && hold) {
+			this.startNativeFallback(marker, hold(), backendHeld);
+		} else {
+			autoUpdater.quitAndInstall(false, true);
+		}
 		return true;
 	}
 
+	/**
+	 * electron-updater's MacUpdater exposes two different download events. Its
+	 * JS event means the proxy can *serve* the ZIP; only Electron's native event
+	 * means Squirrel has fetched it. With autoInstallOnAppQuit off, start the
+	 * same native check MacUpdater would start, then let MacUpdater do the quit
+	 * and close its proxy once its own native listener has recorded the download.
+	 * We own the fetch callback so an error can retire it before another attempt;
+	 * MacUpdater.quitAndInstall otherwise leaves a persistent callback behind.
+	 */
+	private startNativeFallback(
+		marker: PendingInstallMarker,
+		release: () => void,
+		backendHeld: boolean,
+	): void {
+		const native = electron.autoUpdater;
+		const handoff: NonNullable<typeof nativeFallback> = {
+			marker,
+			downloaded: false,
+			quit: "idle",
+		};
+		nativeFallback = handoff;
+		let finished = false;
+		const finish = (quitting: boolean) => {
+			if (finished) return;
+			finished = true;
+			native.removeListener("update-downloaded", onDownloaded);
+			native.removeListener("update-not-available", onUnavailable);
+			native.removeListener("error", onError);
+			app.removeListener("quit", onQuit);
+			nativeFallback = null;
+			this.updateStage = "idle";
+			try {
+				if (!quitting && !backendHeld)
+					this.backendService?.setAutoUpdating(false);
+			} finally {
+				release();
+			}
+		};
+		const onError = () => {
+			// Before the ordinary quit starts, a native terminal cancels the handoff.
+			// Once teardown actually begins, only final app quit may release it.
+			if (handoff.quit !== "started") finish(false);
+		};
+		const onUnavailable = () => {
+			if (finished || handoff.downloaded) return;
+			logger.warn(
+				"Squirrel found no update in the configured local feed",
+				LogFileType.UPDATE_SERVICE,
+			);
+			try {
+				autoUpdater.emit(
+					"error",
+					new Error(
+						t("ui.common.updates.update_notification.failure_cause_refused"),
+					),
+				);
+			} finally {
+				finish(false);
+			}
+		};
+		const onQuit = () => finish(true);
+		const onDownloaded = () => {
+			if (finished || handoff.downloaded) return;
+			handoff.downloaded = true;
+			try {
+				autoUpdater.quitAndInstall(false, true);
+			} catch (error) {
+				try {
+					autoUpdater.emit(
+						"error",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				} finally {
+					finish(false);
+				}
+			}
+		};
+		try {
+			// Neither native download-complete nor before-quit-for-update means
+			// this process is gone: Electron may still be closing its windows.
+			native.on("update-downloaded", onDownloaded);
+			native.on("update-not-available", onUnavailable);
+			native.on("error", onError);
+			app.once("quit", onQuit);
+			if (!native.getFeedURL()) {
+				// With no native feed configured there is no Squirrel command to
+				// emit a terminal event. Let the existing IPC catch report it.
+				logger.warn(
+					"No local feed is configured for the Squirrel fallback",
+					LogFileType.UPDATE_SERVICE,
+				);
+				throw new Error(
+					t("ui.common.updates.update_notification.failure_cause_refused"),
+				);
+			}
+			native.checkForUpdates();
+		} catch (error) {
+			finish(false);
+			throw error;
+		}
+	}
+
+	/**
+	 * Native quit may stall while closing a window (e.g. the macOS mini view
+	 * hides instead of closing). An ordinary app.quit runs the teardown that
+	 * removes that veto. This is an exit only, not another installer handoff:
+	 * the exact native attempt must still hold the app lease and be live.
+	 */
+	private quitForPreparedNativeInstall(): boolean {
+		const handoff = nativeFallback;
+		if (!handoff?.downloaded) return false;
+		const liveMarker = () => {
+			if (nativeFallback !== handoff || currentUpdateOperation() !== "app")
+				return null;
+			const marker = readPendingInstallMarker(this.markerDir());
+			if (!marker || !sameInstallAttempt(marker, handoff.marker)) return null;
+			const liveness = this.installLiveness(marker);
+			return liveness.jobState === "running" &&
+				isInstallInFlight({ marker, ...liveness })
+				? marker
+				: null;
+		};
+		const marker = liveMarker();
+		if (!marker) return false;
+		if (handoff.quit !== "idle") return true;
+		if (!this.inFlightQuitWatchdogEnsured)
+			this.ensureWatchdogAfterInFlightQuit(marker);
+		handoff.quit = "scheduled";
+		setImmediate(() => {
+			// A native terminal event may release the token before this deferred
+			// quit runs. Do not quit on behalf of a replacement owner or marker.
+			if (!liveMarker()) {
+				handoff.quit = "idle";
+				return;
+			}
+			handoff.quit = "started";
+			logger.info(
+				"Quitting so the in-flight native update install can finish.",
+				LogFileType.UPDATE_SERVICE,
+			);
+			app.quit(); // Only the final quit event releases the native lease.
+		});
+		return true;
+	}
+
+	/** Reject busy IPCs once; the existing renderer catches own the message. */
+	private appUpdateBusy(): never {
+		throw new Error(
+			t("ui.common.updates.update_notification.failure_remedy_lock"),
+		);
+	}
+
+	private registerStandaloneAppOperation(
+		channel: "download-update" | "quit-and-install",
+		run: (transfer: TransferUpdateOperation) => Promise<unknown>,
+	): void {
+		ipcMain.handle(channel, async () => {
+			const release = acquireUpdateOperation("app");
+			if (!release) return this.appUpdateBusy();
+			return runUpdateOperation(release, async (transfer) => {
+				// A signed installer or ShipIt can outlive the process lease. A record
+				// alone is not a hold: require the installer's own live process/job.
+				if (
+					this.livePendingInstallMarker() ||
+					this.recordedUpdateStillRunning() !== null
+				) {
+					return this.appUpdateBusy();
+				}
+				return run(transfer);
+			});
+		});
+	}
 	public setupIpcHandlers(): void {
 		// Check for UI updates
 		ipcMain.handle(
@@ -6248,26 +6494,14 @@ export class UpdateService {
 			},
 		);
 
-		ipcMain.handle("download-update", async () => {
-			const release = acquireUpdateOperation("app");
-			if (!release) throw new Error("Another update operation is in progress");
-			try {
-				return await this.downloadAppUpdate();
-			} finally {
-				release();
-			}
-		});
+		this.registerStandaloneAppOperation("download-update", () =>
+			this.downloadAppUpdate(),
+		);
 
-		ipcMain.handle("quit-and-install", async () => {
-			if (this.livePendingInstallMarker()) return false;
-			const release = acquireUpdateOperation("app");
-			if (!release) return false;
-			try {
-				const prepared = await this.prepareAppInstall(this.lastUpdateInfo);
-				return prepared ? await this.commitAppInstall(prepared) : false;
-			} finally {
-				release();
-			}
+		// The lease spans pre-flight, backend cleanup and the installer handoff.
+		this.registerStandaloneAppOperation("quit-and-install", async (hold) => {
+			const prepared = await this.prepareAppInstall(this.lastUpdateInfo);
+			return prepared ? await this.commitAppInstall(prepared, { hold }) : false;
 		});
 
 		/*
@@ -6308,32 +6542,49 @@ export class UpdateService {
 		 * instance of the target app is running before it swaps.
 		 */
 		ipcMain.handle("quit-for-update-install", () => {
-			if (updateOperation === "combined") return false;
-			const marker = readPendingInstallMarker(this.markerDir());
-			logger.info(
-				"Quitting so the in-flight update install can finish.",
-				LogFileType.UPDATE_SERVICE,
-			);
-			/*
-			 * Recorded the way `quitForInFlightInstall` records it, and before the
-			 * ensure rather than after: this handler IS the decision, and this app's
-			 * quit runs the other one again on the way out (`before-quit` asks the
-			 * same question). Without the flag the second answer finds
-			 * `inFlightQuitWatchdogEnsured` false, decides again and ensures again -
-			 * two decisions and two watchdogs for one quit, where the window-close
-			 * gesture has always been one (UX U8). The flag is what makes "one
-			 * decision per quit" a property of the service rather than of which
-			 * gesture reached it.
-			 */
-			if (marker && !this.inFlightQuitWatchdogEnsured) {
-				this.inFlightQuitWatchdogEnsured = true;
-				this.ensureWatchdogAfterInFlightQuit(marker);
+			const release = acquireUpdateOperation("app");
+			if (!release) {
+				if (this.quitForPreparedNativeInstall()) return true;
+				return this.appUpdateBusy();
 			}
-			// Deferred so the reply reaches the renderer first: the button that
-			// asked for this reports a failure if the app quits mid-request, and
-			// the quit it asked for is happening either way.
-			setImmediate(() => app.quit());
-			return true;
+			// Keep the lease through the deferred quit, not just the IPC reply.
+			let quitScheduled = false;
+			try {
+				const marker = readPendingInstallMarker(this.markerDir());
+				logger.info(
+					"Quitting so the in-flight update install can finish.",
+					LogFileType.UPDATE_SERVICE,
+				);
+				/*
+				 * Recorded the way `quitForInFlightInstall` records it, and before the
+				 * ensure rather than after: this handler IS the decision, and this app's
+				 * quit runs the other one again on the way out (`before-quit` asks the
+				 * same question). Without the flag the second answer finds
+				 * `inFlightQuitWatchdogEnsured` false, decides again and ensures again -
+				 * two decisions and two watchdogs for one quit, where the window-close
+				 * gesture has always been one (UX U8). The flag is what makes "one
+				 * decision per quit" a property of the service rather than of which
+				 * gesture reached it.
+				 */
+				if (marker && !this.inFlightQuitWatchdogEnsured) {
+					this.inFlightQuitWatchdogEnsured = true;
+					this.ensureWatchdogAfterInFlightQuit(marker);
+				}
+				// Deferred so the reply reaches the renderer first: the button that
+				// asked for this reports a failure if the app quits mid-request, and
+				// the quit it asked for is happening either way.
+				setImmediate(() => {
+					try {
+						app.quit();
+					} finally {
+						release();
+					}
+				});
+				quitScheduled = true;
+				return true;
+			} finally {
+				if (!quitScheduled) release();
+			}
 		});
 	}
 
@@ -7605,7 +7856,7 @@ export class UpdateService {
 	): Promise<BackendCheckReport> {
 		// A check declined during the combined install made no observation and
 		// must not displace the attached install's last real reading.
-		if (updateOperation === "combined")
+		if (currentUpdateOperation() === "combined")
 			return { status: "unavailable", info: null };
 		const observationId = ++this.backendObservationId;
 		logger.info(
@@ -9690,6 +9941,7 @@ export class UpdateService {
 		backend: BackendServiceManager,
 		plan: { installedInstallVersion: string | null },
 		target: string | null,
+		transfer: TransferUpdateOperation,
 	): Promise<boolean> {
 		/*
 		 * THE RECORD IS CONSULTED HERE, NOT ONLY WRITTEN (review round 3, Q-3's
@@ -9801,7 +10053,18 @@ export class UpdateService {
 			const stillRunning = this.recordedUpdateStillRunning();
 			if (stillRunning !== null) {
 				handedOff = true;
-				void this.holdGlobalInstallGuardUntilGroupGone(stillRunning);
+				const release = transfer();
+				// The prompt verdict is not proof the writer stopped. Keep both
+				// guards until the existing exact-group watcher verifies exit.
+				void this.holdGlobalInstallGuardUntilGroupGone(stillRunning).then(
+					release,
+					(error) =>
+						logger.error(
+							"Could not verify updater group exit; keeping the update guard",
+							LogFileType.UPDATE_SERVICE,
+							error,
+						),
+				);
 			}
 			return landed;
 		} finally {
@@ -10725,12 +10988,24 @@ export class UpdateService {
 		});
 	}
 
-	// Both the shared operation lease and the server-specific guard answer a
-	// second standalone press through the existing actionable error channel.
-	private reportServerUpdateBusy(): false {
+	public async updateBackend(targetVersion?: string): Promise<boolean> {
+		const release = acquireUpdateOperation("backend");
+		if (!release)
+			return this.reportServerUpdateBusy(
+				currentUpdateOperation() === "backend",
+			);
+		return runUpdateOperation(release, async (transfer) => {
+			if (this.livePendingInstallMarker()) return this.reportServerUpdateBusy();
+			return this.runBackendUpdate(targetVersion, false, transfer);
+		});
+	}
+
+	private reportServerUpdateBusy(sameKind = false): false {
 		logger.warn("An update is already running", LogFileType.UPDATE_SERVICE);
 		this.sendToRenderer("backend-update-error", {
-			message: t("ui.updates.service.already_running.message"),
+			message: sameKind
+				? t("ui.updates.service.already_running.message")
+				: t("ui.common.updates.update_notification.failure_remedy_lock"),
 			phase: "update",
 			authored: "message",
 			logPath: serverUpdateLogPath(),
@@ -10738,19 +11013,10 @@ export class UpdateService {
 		return false;
 	}
 
-	public async updateBackend(targetVersion?: string): Promise<boolean> {
-		const release = acquireUpdateOperation("server");
-		if (!release) return this.reportServerUpdateBusy();
-		try {
-			return await this.runBackendUpdate(targetVersion);
-		} finally {
-			release();
-		}
-	}
-
 	private async runBackendUpdate(
-		targetVersion?: string,
-		combined = false,
+		targetVersion: string | undefined,
+		combined: boolean,
+		transfer?: TransferUpdateOperation,
 	): Promise<boolean> {
 		logger.info("Updating backend...", LogFileType.UPDATE_SERVICE);
 		/*
@@ -10771,12 +11037,9 @@ export class UpdateService {
 		 * deliberate stop is not an "exited unexpectedly" dialog, and recovery does
 		 * not race a restart that is already scheduled (`recoverFromDetachment`).
 		 *
-		 * WHAT THIS DOES NOT DO IS CLEAR A HOLD IT DID NOT TAKE: a second press
-		 * reaches here too - the surfaces that ask for an update hold per-surface
-		 * flags - and it is answered by the install group guard below, so clearing
-		 * unconditionally on its way out would drop the flag under the first press.
-		 * The same reading guards the drain ledger: only the press that opened the
-		 * window may start its ten minutes.
+		 * The process lease prevents a second press from reaching this work, but
+		 * the manager may already own its own hold. Do not clear that hold or
+		 * reset its drain ledger.
 		 */
 		const backend = this.backendService;
 		/*
@@ -10896,7 +11159,7 @@ export class UpdateService {
 					if (serving.appOwned) {
 						return await this.updateAppOwnedEnvironment(targetVersion ?? null);
 					}
-					if (plan.canManageUpdate) {
+					if (plan.canManageUpdate && transfer) {
 						/*
 						 * The app runs the install's own updater. This is the ONE branch that
 						 * may start an install without stopping the daemon first, and
@@ -10908,6 +11171,7 @@ export class UpdateService {
 							this.backendService,
 							plan,
 							target,
+							transfer,
 						);
 					}
 
@@ -11075,7 +11339,7 @@ export class UpdateService {
 	private async updateAppOwnedEnvironment(
 		targetVersion: string | null,
 	): Promise<boolean> {
-		if (this.serverUpdateInFlight) return this.reportServerUpdateBusy();
+		if (this.serverUpdateInFlight) return this.reportServerUpdateBusy(true);
 		this.serverUpdateInFlight = true;
 		try {
 			return await this.runAppOwnedUpdateAttempt(targetVersion);

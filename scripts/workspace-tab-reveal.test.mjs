@@ -92,7 +92,10 @@ const requestFrame = (run) => {
 const cancelFrame = (id) => frames.delete(id);
 window.requestAnimationFrame = globalThis.requestAnimationFrame = requestFrame;
 window.cancelAnimationFrame = globalThis.cancelAnimationFrame = cancelFrame;
-window.matchMedia = () => ({ matches: reducedMotion });
+// The reveal reads a snapshot; the title also subscribes to the media query.
+// jsdom lacks matchMedia, so supply its EventTarget surface as well as matches.
+window.matchMedia = () =>
+	Object.assign(new window.EventTarget(), { matches: reducedMotion });
 window.ResizeObserver = globalThis.ResizeObserver = class {
 	constructor(run) {
 		this.run = run;
@@ -114,10 +117,10 @@ const resize = (...changed) =>
 			if (targets.length) observer.run(targets.map((target) => ({ target })));
 		}
 	});
-const frame = () =>
+const frame = (now = 0) =>
 	act(() => {
 		for (const [id, run] of [...frames]) {
-			if (frames.delete(id)) run(0);
+			if (frames.delete(id)) run(now);
 		}
 	});
 const tab = (key, pinned = false) => ({
@@ -273,6 +276,51 @@ function expectVisible(lane, row) {
 		`tab spans ${target.left}..${target.right}, but lane only shows ${viewport.left}..${viewport.right}`,
 	);
 }
+
+test("only the lane that currently overflows owns a whole native no-drag rectangle", (t) => {
+	const { host } = fixture(t, [
+		tab("p1", true),
+		tab("p2", true),
+		tab("r1"),
+		tab("r2"),
+	]);
+	const pinBounds = [
+		[0, 42],
+		[46, 90],
+	];
+	const regularBounds = [
+		[0, 62],
+		[66, 140],
+	];
+	const pinned = laneLayout(host, "pinned", pinBounds);
+	const regular = laneLayout(host, "regular", regularBounds);
+	const menu = host.querySelector("[data-workspace-more]");
+	const assertRegions = (layout, overflow) => {
+		assert.equal(layout.lane.hasAttribute("data-titlebar-no-drag"), overflow);
+		for (const row of layout.rows) {
+			assert.equal(row.hasAttribute("data-titlebar-no-drag"), !overflow);
+		}
+	};
+	resize(pinned.lane, regular.lane);
+	assertRegions(pinned, false);
+	assertRegions(regular, true);
+	assert.equal(menu.textContent.trim(), "Show all tabs");
+	assert.ok(menu.hasAttribute("data-titlebar-no-drag"));
+
+	// A title-width change can reverse which lane clips without remounting either.
+	pinBounds[1][1] = 125;
+	regularBounds[1][1] = 95;
+	resize(pinned.rows[1], regular.rows[1]);
+	assertRegions(pinned, true);
+	assertRegions(regular, false);
+	assert.equal(menu.textContent.trim(), "Show all tabs");
+
+	pinBounds[1][1] = 90;
+	resize(pinned.rows[1]);
+	assertRegions(pinned, false);
+	assertRegions(regular, false);
+	assert.equal(menu.textContent.trim(), "All tabs");
+});
 
 test("route selection reveals the whole active row, not just the visible title", (t) => {
 	const { host, render } = fixture(t, [tab("previous"), tab("active")]);
@@ -635,6 +683,68 @@ const pointer = (node, type) => {
 	Object.defineProperty(event, "pointerId", { value: 1 });
 	act(() => node.dispatchEvent(event));
 };
+
+for (const phase of ["pending", "running", "held"]) {
+	test(`a replacement title does not inherit a ${phase} hover pan`, (t) => {
+		const { host, render } = fixture(t, [tab("active")]);
+		const {
+			rows: [row],
+		} = laneLayout(host, "regular", [[0, 100]]);
+		render("active", { activeTitle: "A long title that overflows" });
+		frame();
+
+		const clip = row.querySelector("[data-workspace-tab-title]");
+		const movingText = () =>
+			clip.querySelector("[data-workspace-tab-title-text]");
+		let width = 310;
+		Object.defineProperties(clip, {
+			clientWidth: { get: () => Math.min(120, width) },
+			scrollWidth: { get: () => width },
+		});
+		const dwell = new Map();
+		let id = 0;
+		t.mock.method(window, "setTimeout", (run) => {
+			dwell.set(++id, run);
+			return id;
+		});
+		t.mock.method(window, "clearTimeout", (id) => dwell.delete(id));
+		t.mock.method(performance, "now", () => 0);
+		const elapseDwell = () =>
+			act(() => {
+				for (const [id, run] of [...dwell]) if (dwell.delete(id)) run();
+			});
+
+		pointer(row, "pointerenter");
+		assert.equal(dwell.size, 1);
+		if (phase !== "pending") {
+			elapseDwell();
+			const moving = movingText();
+			moving.getBoundingClientRect = () => box(0, width);
+			frame(); // Measure the mounted text and start translating.
+			frame(phase === "held" ? 10_000 : 1_000);
+			const expected = phase === "held" ? -190 : -32;
+			assert.equal(moving.style.transform, `translateX(${expected}px)`);
+			assert.notEqual(clip.style.maskImage, "");
+		}
+
+		// Keep the same tab, pointer and title clip; a fresh overflowing title in
+		// the pending case also proves the old dwell cannot wake up and pan it.
+		const replacement =
+			phase === "pending" ? "A different overflowing title" : "Notes";
+		if (phase !== "pending") width = 36;
+		render("active", { activeTitle: replacement });
+		assert.equal(host.querySelector("[data-workspace-tab]"), row);
+		assert.equal(row.querySelector("[data-workspace-tab-title]"), clip);
+		assert.equal(clip.textContent, replacement);
+		assert.equal(clip.style.maskImage, "", `stale ${phase} mask`);
+		assert.equal(movingText(), null, `stale ${phase} moving text`);
+		assert.equal(dwell.size, 0, "the former title's dwell must be canceled");
+		elapseDwell();
+		frame(10_000);
+		assert.equal(movingText(), null);
+		assert.equal(clip.style.maskImage, "");
+	});
+}
 
 test("canceled pointer press defers one reveal of the latest title until release", (t) => {
 	const { host, render } = fixture(t, [tab("first"), tab("active")]);

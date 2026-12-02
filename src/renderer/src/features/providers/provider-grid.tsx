@@ -452,13 +452,25 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	 * panel was to navigate away and back, and Escape did nothing at all (UX round 4,
 	 * U15). Events that a menu, dialog or popover already handled are left alone, so
 	 * Escape inside the overflow menu or a confirm still belongs to that surface.
+	 *
+	 * INSIDE THE SETTINGS DIALOG that test inverts: every press there is inside a
+	 * `role="dialog"`, and Radix's capture-phase handler has already called
+	 * `preventDefault` on the press (it keeps the dialog open because the open
+	 * panel is marked as the Escape owner). So the settings dialog itself is not
+	 * an owner, and its `preventDefault` does not count as "handled".
 	 */
 	useEffect(() => {
 		if (selectedId === null) return undefined;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (event.key !== "Escape") return;
 			const target = event.target as HTMLElement | null;
-			if (target?.closest('[role="menu"], [role="dialog"], [role="listbox"]')) {
+			const inSettingsDialog =
+				target?.closest("[data-settings-dialog]") != null;
+			if (event.defaultPrevented && !inSettingsDialog) return;
+			const owner = target?.closest(
+				'[role="menu"], [role="dialog"], [role="listbox"]',
+			);
+			if (owner && !owner.hasAttribute("data-settings-dialog")) {
 				return;
 			}
 			collapse();
@@ -578,7 +590,14 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 		readiness?: ProviderReadiness | null,
 	) =>
 		selectedId === provider.id ? (
-			<div className="border-hairline border-t bg-surface px-4 py-4">
+			<div
+				/*
+				 * While a panel is open, Escape collapses it rather than closing the
+				 * settings dialog around it (`settings-escape.ts` reads this marker).
+				 */
+				data-settings-escape-owner=""
+				className="border-hairline border-t bg-surface px-4 py-4"
+			>
 				<ProviderDetail
 					provider={provider}
 					onConnected={onConnected}

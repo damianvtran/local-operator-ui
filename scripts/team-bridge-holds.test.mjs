@@ -1681,8 +1681,16 @@ test("only Markdown that preserves its semantic text skips the inert literal rev
 		assert.equal(needsLiteralHoldBody(body), true, body);
 });
 
+// These mounted tests exercise the renderer's real clock, unlike the pure
+// hold tests above. Keep the synthetic Deliver window open when run later.
+const mountedDeliverUntil = new Date(Date.now() + 86_400_000).toISOString();
 const approvalProofFixture = (overrides = {}) =>
-	hold({ actionable: true, discard_receipt: "1".repeat(64), ...overrides });
+	hold({
+		actionable: true,
+		discard_receipt: "1".repeat(64),
+		deliver_until: mountedDeliverUntil,
+		...overrides,
+	});
 const bodySha = (body) => createHash("sha256").update(body).digest("hex");
 const deliverButton = (host) =>
 	host.querySelector('[data-tab="waiting"] button[aria-label^="Deliver this"]');
@@ -1888,6 +1896,186 @@ const boundImage = {
 	width: 1,
 	height: 1,
 };
+const markdownFile = {
+	id: "syn-file",
+	class: "text",
+	state: "bound",
+	size: 48,
+	display_name: "revised-checklist.md",
+};
+const fileHoldBody =
+	"See the [checklist][ref].\n\n[ref]: https://example.invalid/checklist";
+const fileHoldContent = {
+	body: fileHoldBody,
+	body_hash: bodySha(fileHoldBody),
+	files: [markdownFile],
+	file_count: 1,
+};
+const fileHoldRelease = "Deliver text only";
+const filesNotSent = "Attachments won’t be sent to your agent.";
+const buttonByCopy = (host, label) =>
+	[...host.querySelectorAll("button")].find(
+		(node) => node.textContent === label,
+	);
+const holdDecisions = (calls) =>
+	calls.filter(
+		({ op }) =>
+			op === "team_bridge.holds.deliver" || op === "team_bridge.holds.discard",
+	);
+
+test("mounted generic file hold delivers exactly the shown text without requesting file bytes", () => {
+	const item = approvalProofFixture({ hold_code: "write_once_conflict" });
+	return withMountedHeldQueue(
+		{ audit: true, onDecide: () => receiptFor(item) },
+		async ({
+			act,
+			calls,
+			dom,
+			host,
+			mount,
+			setFixture,
+			setAuditContent,
+			until,
+		}) => {
+			setFixture(item);
+			setAuditContent(fileHoldContent);
+			await mount("file-text-only");
+			await until(() => discardButton(host), "verified file row Discard");
+			const deliver = buttonByCopy(host, fileHoldRelease);
+			assert.ok(
+				deliver,
+				"verified file row offers Deliver text only alongside Discard",
+			);
+			assert.equal(deliver.disabled, false);
+			assert.equal(
+				deliver.hasAttribute("aria-label"),
+				false,
+				"name follows visible text",
+			);
+			assert.equal(deliver.hasAttribute("aria-busy"), false);
+			const note = dom.window.document.getElementById(
+				deliver.getAttribute("aria-describedby"),
+			);
+			assert.equal(note.textContent, filesNotSent);
+			assert.equal(host.querySelector("pre").textContent, fileHoldBody);
+			const card = host.querySelector("[data-bridge-file-card]");
+			assert.ok(card.textContent.includes("revised-checklist.md"));
+			assert.equal(card.querySelector("img"), null);
+			assert.deepEqual(
+				[...card.querySelectorAll("button")].map((button) =>
+					button.getAttribute("aria-label"),
+				),
+				["Save file 1 of 1"],
+			);
+			const discard = discardButton(host);
+			assert.equal(deliver.nextElementSibling, discard);
+			assert.equal(discard.disabled, false);
+			assert.equal(buttonByCopy(host, "Dismiss all…").disabled, false);
+			assert.equal(
+				deliverButton(host),
+				null,
+				"no unqualified Deliver in this row",
+			);
+			assert.deepEqual(
+				holdDecisions(calls),
+				[],
+				"nothing is sent before the press",
+			);
+			await act(() => deliver.click());
+			assert.deepEqual(holdDecisions(calls), [
+				{
+					op: "team_bridge.holds.deliver",
+					expected_account_id: "account-a",
+					conversation_id: item.conversation_id,
+					message_id: item.message_id,
+					body_sha256: bodySha(fileHoldBody),
+				},
+			]);
+			await until(
+				() => host.querySelector('[data-tab="history"] [data-hold-id]'),
+				"signed release receipt in History",
+			);
+			assert.equal(buttonByCopy(host, fileHoldRelease), undefined);
+			assert.ok(
+				!calls.some(({ op }) => op === "team_bridge.owner_audit.attachment"),
+			);
+		},
+	);
+});
+
+for (const [label, content, settles, inHistory] of [
+	[
+		"mismatched proof",
+		{ ...fileHoldContent, body_hash: bodySha("another body") },
+		"couldn’t be verified",
+		true,
+	],
+	[
+		"withheld body",
+		{ ...fileHoldContent, body: null },
+		"The message text isn’t available here",
+		false,
+	],
+	["unavailable details", null, "The message text isn’t available here", false],
+	[
+		"hidden text",
+		{
+			...fileHoldContent,
+			body: "hidden\u200Btext",
+			body_hash: bodySha("hidden\u200Btext"),
+		},
+		"contains hidden characters",
+		false,
+	],
+	[
+		"blank text",
+		{ ...fileHoldContent, body: " ", body_hash: bodySha(" ") },
+		"Preview unavailable in this view",
+		false,
+	],
+	[
+		"mixed image and file",
+		{ ...fileHoldContent, attachments: [boundImage], attachment_count: 1 },
+		"Preview unavailable in this view",
+		false,
+	],
+	[
+		"mixed image count and file",
+		{ ...fileHoldContent, attachment_count: 1 },
+		"Preview unavailable in this view",
+		false,
+	],
+]) {
+	test(`mounted ${label} cannot use text-only release`, () =>
+		withMountedHeldQueue(
+			{
+				audit: true,
+				// Mixed rows may still load their normal owner-audit image card,
+				// but it must not become a route to text-only or normal Deliver.
+				onReadAttachment: content?.attachments?.length
+					? (request) => {
+							assert.equal(request.attachmentId, boundImage.id);
+							return mediaBytes;
+						}
+					: undefined,
+			},
+			async ({ calls, host, mount, setFixture, setAuditContent, until }) => {
+				setFixture(approvalProofFixture());
+				setAuditContent(content);
+				await mount(`file-negative-${label}`);
+				const row = () =>
+					host.querySelector(
+						`[data-tab="${inHistory ? "history" : "waiting"}"] [data-hold-id]`,
+					);
+				await until(() => row()?.textContent.includes(settles), label);
+				assert.equal(buttonByCopy(row(), fileHoldRelease), undefined);
+				assert.equal(deliverButton(host), null);
+				assert.ok(!row().textContent.includes(filesNotSent));
+				assert.deepEqual(holdDecisions(calls), []);
+			},
+		));
+}
+
 const pngBytes = Uint8Array.from(
 	Buffer.from(
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIW2P8z8DwHwAFBQIApFGfwQAAAABJRU5ErkJggg==",

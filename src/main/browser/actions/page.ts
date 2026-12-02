@@ -33,6 +33,7 @@ import {
 	topScope,
 } from "./frames";
 import { pageOf } from "./gate";
+import { approach } from "./presence-steps";
 
 /**
  * The page-reading actions: `read`, `snapshot`, `scroll`, `logs`, `screenshot`.
@@ -646,12 +647,14 @@ export async function scroll(
 				`selector ${selector} matched nothing`,
 			);
 		}
+		await approach(ctx, record, params, { objectId });
 		await ctx.cdp.send(contents, "Runtime.callFunctionOn", {
 			objectId,
 			functionDeclaration: SCROLL_INTO_VIEW_FN,
 			returnByValue: true,
 		});
 	} else if (dx !== undefined || dy !== undefined) {
+		await approach(ctx, record, params, null);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: deltaScrollExpression(dx ?? 0, dy ?? 0),
 			returnByValue: true,
@@ -663,11 +666,13 @@ export async function scroll(
 				`unknown scroll direction: ${direction} (top/bottom/up/down/left/right)`,
 			);
 		}
+		await approach(ctx, record, params, null);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: scrollExpressionFor(direction),
 			returnByValue: true,
 		});
 	} else {
+		await approach(ctx, record, params, null);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: defaultScrollExpression(),
 			returnByValue: true,
@@ -793,41 +798,49 @@ export async function screenshot(
 	//
 	// The per-attempt ceiling and the retry are NOT what this fix removes — see the
 	// retry's own note below — only the flag and the clip are.
-	const attempts = record.presented ? 1 : 3;
-	let lastError: unknown;
-	for (let attempt = 0; attempt < attempts; attempt += 1) {
-		try {
-			const attemptShot = await ctx.cdp.send<{ data?: string }>(
-				contents,
-				"Page.captureScreenshot",
-				{ format: "png", captureBeyondViewport: false },
-				{
-					deadlineMs: record.presented
-						? undefined
-						: BACKGROUND_CAPTURE_ATTEMPT_MS,
-				},
-			);
-			// ADMISSION DURING CAPTURE: the pre-check saw no prompt, but one may
-			// have been admitted (and composited) before Chromium took the pixels.
-			// Any admission since the pre-check, or a prompt present now, drops the
-			// image unread rather than guessing which frame it shows.
-			if (
-				ctx.registry.authPromptEpoch(contents.id) !== epoch ||
-				ctx.registry.authPromptPresent(contents.id)
-			) {
-				ctx.registry.assertNoAuthPrompt(contents.id, "capture");
-				throw authPromptRefusal("capture", null);
+	// THE AGENT'S OWN POINTER IS NOT PART OF THE PAGE IT IS PHOTOGRAPHING. The
+	// presence overlay is hidden for the capture and put back after it; the hide
+	// is awaited (the page answers once it has painted), and it runs under the
+	// tab lane this call already holds. A recording is deliberately NOT wrapped:
+	// showing the pointer is what a recording of an agent's work is for.
+	const capture = async (): Promise<Record<string, unknown>> => {
+		const attempts = record.presented ? 1 : 3;
+		let lastError: unknown;
+		for (let attempt = 0; attempt < attempts; attempt += 1) {
+			try {
+				const attemptShot = await ctx.cdp.send<{ data?: string }>(
+					contents,
+					"Page.captureScreenshot",
+					{ format: "png", captureBeyondViewport: false },
+					{
+						deadlineMs: record.presented
+							? undefined
+							: BACKGROUND_CAPTURE_ATTEMPT_MS,
+					},
+				);
+				// ADMISSION DURING CAPTURE: the pre-check saw no prompt, but one may
+				// have been admitted (and composited) before Chromium took the pixels.
+				// Any admission since the pre-check, or a prompt present now, drops the
+				// image unread rather than guessing which frame it shows.
+				if (
+					ctx.registry.authPromptEpoch(contents.id) !== epoch ||
+					ctx.registry.authPromptPresent(contents.id)
+				) {
+					ctx.registry.assertNoAuthPrompt(contents.id, "capture");
+					throw authPromptRefusal("capture", null);
+				}
+				return finishCapture(ctx, record, attemptShot);
+			} catch (error) {
+				// Only a STALL is retryable: it is the typed "no reply" arm the deadline
+				// helper produces. A teardown, a debugger conflict or a protocol error is
+				// the real answer and retrying would only delay it.
+				if (!isStall(error) || attempt === attempts - 1) throw error;
+				lastError = error;
 			}
-			return finishCapture(ctx, record, attemptShot);
-		} catch (error) {
-			// Only a STALL is retryable: it is the typed "no reply" arm the deadline
-			// helper produces. A teardown, a debugger conflict or a protocol error is
-			// the real answer and retrying would only delay it.
-			if (!isStall(error) || attempt === attempts - 1) throw error;
-			lastError = error;
 		}
-	}
-	throw lastError;
+		throw lastError;
+	};
+	return ctx.presence ? ctx.presence.withHidden(record, capture) : capture();
 }
 
 /** One attempt's ceiling for a BACKGROUND capture, and it is a retry trigger

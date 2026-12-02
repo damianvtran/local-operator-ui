@@ -415,11 +415,18 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   `--shadow-overlay`. It is a static check; a computed border is a browser
   run's evidence.
 - **Give floating panels a quiet, palette-driven finish.** Use a low-contrast
-  tone-on-tone gradient on the panel ground. Where the material calls for an
-  opaque ground, use `elevated`: the anchored Model and Effort pickers are
-  the solid-paper reference. They keep the palette's hue and share the
-  short finish of the composer's @ and / panels, without copying the
-  [Nested dock](#composer-the-nested-dock)'s in-flow treatment.
+  tone-on-tone gradient on the panel ground. Anchored Model and Effort pickers
+  mirror the composer's two-tier material — an outer shell (`surface` on solid,
+  canonical `data-glass-overlay` translucency on Window glass) wrapping an inset
+  `[data-picker-well]` (`elevated` on solid, deepened/brightened glass well on
+  Window glass) — while keeping the shared short finish and `shadow-overlay`.
+  The Command Palette (`[data-command-palette]`) adopts the same opaque two-tier
+  Composer Sibling material over its modal scrim: a `surface` outer shell with
+  the composer shelf's top specular ridge and bottom settling depth wrapping one
+  concentric gleaming `[data-palette-well]` (`elevated`), with theme-ink active
+  rows (`--palette-active`), danger-wash destructive rows with a 2px leading
+  `--lo-danger` pill, a tinted search scope chip, and a borderless outer footer
+  tray holding clickable scope pills and the clickable `esc to close` control.
   An optional shallow top gleam fades out before the corners and never traces
   the perimeter. Use the shared primitives, palette roles
   and semantic state treatments, not per-panel hex values or bespoke shadows.
@@ -431,9 +438,8 @@ bare.) The rule that follows, and it applies to every leave-flow surface:
   makes it a border drawn with a shadow.
 - **The finish does not change the panel's material.** Keep the existing
   [Window glass](#window-glass-translucency-on-by-default-where-supported)
-  coverage, contrast preferences and opacity exceptions. The anchored composer
-  pickers deliberately stay solid; do not extend that exception to other
-  pickers by default. Menus, popovers, tooltips and select lists that use glass
+  coverage, contrast preferences and opacity exceptions. Menus, popovers,
+  anchored composer pickers, tooltips and select lists that use glass
   stay translucent with a 12px backdrop blur (#1706); the finish must not add
   an opaque plate. Their contact layer is the same `scrim` contact pulled 50%
   toward black - darker and a little stronger, never stepped toward `ink`.
@@ -487,6 +493,28 @@ returns to the trigger on keyboard dismissal. Where the panel has checked
 items, capture a frame where focus or the active row differs from the checked
 value: both must read independently. The shadow must survive focus outside
 forced colors.
+
+**One recorded exception to "a shadow is for things that leave the flow": the
+credential chip** (`.lo-chip-surface`, `styles/index.css`; operator, 2026-11-27).
+The chip is in-flow, yet it carries a single low contact shadow (`0 1px 2px` in
+`--lo-shadow-contact`, the same scrim-derived colour `shadow-overlay`'s contact layer
+is built from, nothing new; in a dark scheme the same one layer in the scrim at 70%,
+because the contact colour is 1.09:1 off a dark bubble and does not read there) and a
+half-strength copy of the composer's sheen. Its fill steps the way the composer's does:
+lighter than its ground in dark (`ink` 6% over `elevated`), `sunken` in light. The rule
+exists because an in-flow card can take the next ground instead; a chip painted ON a
+run of text has neither a free ground to step to nor an edge (the operator removed
+it, and a border would also shift the box the composer measures it against), so the
+shadow is the smallest thing that lifts it off the line. The exception is this
+chip's only: it is not a precedent for cards, badges or other chips, and it never
+becomes an ambient halo. The not-stored register stays flat (no sheen, no shadow),
+which is one of the two non-colour channels that separate it from a live chip
+(the other is the triangle glyph). Forced colours drops the sheen and the shadow and
+draws an outline in their place.
+`scripts/credential-chip-surface.test.mjs` holds the ink floors on the sheen (read from
+the stylesheet) and the fill's step off each ground in all 59 palettes; the key glyph is
+an icon and is held to the 3:1 non-text floor on the raised dark fill (4 palettes fall
+under 4.5:1 there).
 
 ### The four inks
 
@@ -1244,35 +1272,54 @@ isolation.**
 **Motion** — durations 80 / 120 / 180 / 240ms. Nothing in this app animates for
 longer than 240ms, and only something entering the screen earns that.
 
-- **Text-only aggregate trace folds opt into a 180ms height/opacity transition;
-  media-bearing folds and individual tool disclosures remain immediate.** The
-  shared `Disclosure` clips an intrinsically sized grid and retains children
-  only during closing, then unmounts them. Media folds atomically swap expanded
+- **Individual tool disclosures and text-only aggregate trace folds/turn bars
+  opt into a 180ms height/opacity transition; media-bearing folds and turn bars
+  remain immediate.** The shared `Disclosure` mounts its intrinsically sized
+  grid wrapper lazily on open, retains children only during closing, and
+  unmounts wrapper and payload afterward. Media folds atomically swap expanded
   pictures for their condensed strip: retaining both would duplicate pictures
   and grow the fold before shrinking it. A closed forty-row turn therefore does
-  not pay for forty hidden payloads. Reduced motion removes the transition and
-  exit retention. The chevron still swaps (`ChevronRight` ⇄ `ChevronDown`)
-  rather than rotating; folding hides rows in place, never reorders them.
+  not pay for forty hidden payloads or closed-state media-query listeners.
+  Reduced motion removes the transition and exit retention. The chevron still
+  swaps (`ChevronRight` ⇄ `ChevronDown`) rather than rotating; folding hides
+  rows in place, never reorders them.
 - **Structural transcript replacements use one persistent slot and one payload.**
   Two inline actions becoming a three-action fold, and text-only turn segments
   becoming a bar, may interpolate their measured scalar extent for 180ms while
-  the new ink fades. The leading gap and upstream document geometry stay fixed;
-  the shared scroll-layout owner preserves the reader's anchor during genuine
-  downstream reflow. No outgoing tree, duplicated media, sibling transforms or
+  the new ink fades from 0.25 opacity rather than 0 (never flashing blank). The
+  leading gap and upstream document geometry stay fixed; the shared
+  scroll-layout owner preserves the reader's anchor during genuine downstream
+  reflow. No outgoing tree, duplicated media, sibling transforms or
   height-from-zero entrance. Media, offscreen updates and reduced motion swap
-  atomically. Newly appended passive row ink and new prose in a live answer
-  fade from readable opacity over 120ms, in place. The live Markdown parse adds
-  inline spans only for new source-matched prose; it never fades the previous
-  text, an answer's parent, history, or a reconnected prefix. Literal code and
-  links keep their normal rendering, and the final answer uses the canonical
-  whole-message parse immediately.
+  atomically. Newly appended passive row ink fades from readable 0.25 opacity
+  over 180ms in place; newly appearing post-mount tool marks (settled
+  verdicts/diffs, newly available disclosure chevrons, and settled duration
+  appearing from an empty slot) fade from 0.3 opacity over 120ms strictly
+  post-mount, while already-visible in-place updates (working-line intents and
+  tool counts, fold live clauses and counts, tool-row summaries, and ticking
+  durations) stay at steady full opacity with no opacity dip; new prose in a
+  live answer fades from 0.25 opacity in place. The live Markdown parse adds inline spans only for new source-matched
+  prose; it never fades the previous text, an answer's parent, history, or a
+  reconnected prefix. Literal code and links keep their normal rendering, and
+  the final answer uses the canonical whole-message parse immediately.
 - **Indeterminate liveness is exempt from the 240ms ceiling** — a shimmer or a
   spinner that must run until the machine stops cannot be capped at 240ms. One
   such element per surface, `opacity` or `background-position` only, never a
   layout property, and under reduced motion the app's existing `0.01ms` cap
   applies to it like everything else: the contract is that the element is
   **visible** with the animation never running, which the cap honours because the
-  keyframes carry no `opacity: 0` start.
+  keyframes carry no `opacity: 0` start. For condensed tool groups, the active
+  bar owns liveness via `<IntentShimmer>` (`lo-intent-shimmer-sweep`, 1.5s
+  linear left-to-right `background-position` sweep with scheme-aware
+  `light-dark()` + `color-mix(in oklab)` trough/peak tokens for 5x–8x peak-to-trough
+  dynamic range across all dark and light themes + Window Glass, anchored to the
+  monotonic clock so phase stays unbroken across updates, 150ms dwell on rapid
+  intent swaps, 400ms grace on inter-tool thinking gaps, and 200ms cross-fade to
+  dimmed `text-ink-dim` on settle with zero active animations once settled). Under
+  reduced motion or forced colors, the sweep layer is hidden and the accessible
+  base text renders statically at full opacity. `<WorkingLine>` yields inside its
+  reserved `min-h-[1lh]` slot whenever an active collapsed bar owns liveness so
+  only one pulsing/shimmering element paints on screen.
 - Transition `color`, `background-color`, `border-color`, `opacity`, and
   `transform` only for entrances.
 - **Nothing lifts, scales, or translates on hover.** Hover is a colour step.
@@ -1281,6 +1328,51 @@ longer than 240ms, and only something entering the screen earns that.
   strand an element on its `from` keyframe — which is how content ends up
   permanently invisible. (That exact defect shipped on the marketing site: 16
   elements with `opacity: 0` that never animated away under reduced motion.)
+
+#### Agent presence: the pointer over a page, a documented exception
+
+The agent's pointer drawn over a browser tab's page (`src/main/browser/presence/`,
+painted inside the page, never in app chrome) follows its own motion rules. It is
+a pointer, not a surface: its job is to show where the agent is acting and what
+kind of action it is, on a page this app did not author. Operator-directed
+(2026-12-01); the reference is a pointer that glides between targets, changes
+glyph with the action and marks a click where it lands.
+
+- **Travel.** `transform` translate between targets, 120-220 ms by distance
+  (`0.45 ms/px`, clamped), `cubic-bezier(.6,0,.2,1)`. Never longer, and never a
+  curve or a spring.
+- **Acknowledgement.** One click burst per action, `transform: scale` and
+  `opacity` only, finished within 930 ms, never looping. A new click replaces
+  the previous burst.
+- **Mode change.** The arrow, thinking, keyboard and scroll glyphs cross-fade
+  and scale into each other in at most 650 ms. The arrow is fully opaque within
+  120 ms, the shortest travel, so it never lands half-formed; a glyph that is
+  leaving, the thinking dots included, is gone in 192 ms.
+- **Liveness.** One indeterminate loop at a time, inside the glyph: the thinking
+  dots or the keyboard keys (`opacity` only), or the scroll wheel (`opacity`
+  plus at most 3px of translate). The loop is a chase, never a unison pulse: the
+  four dots run 350 ms apart and the keys light one at a time, so some part of
+  the glyph is always at full strength. The intent label never shimmers.
+- **Arriving and leaving.** `opacity` over 240 ms; 120 ms when a person takes
+  over. No flourish on leaving: the pointer goes quiet the way a finished action
+  does (§ 7).
+- **Strokes.** A glyph may carry a 1.5px contrasting outline (1px on the dots)
+  and the burst is a 2px ring. These are the drawing itself, made legible on a
+  background we do not control; they are not surface edges. The intent label is
+  a floating surface and keeps the ordinary rule: one shadow, never a border.
+- **Colour.** Fixed light and dark pairs taken from the two `localOperator*`
+  palettes and chosen by the luminance of the page under the pointer, not by the
+  active theme. A theme's roles are asserted against that theme's own grounds;
+  none of them is asserted against someone else's page (measured: 0 of 41 dark
+  palettes' `accent` reaches 3:1 on a white page).
+- **Reduced motion.** No travel, no morph, no loop. Every glyph is visible in
+  its rest state, and a click is still marked: a static disc and ring shown for
+  240 ms. No keyframe starts at `opacity: 0`.
+
+Why scoped: everywhere else in the app attention belongs to the work, and the
+240ms ceiling stands. Nothing outside the page overlay may cite this block, and
+the presence control in the address row follows the ordinary rules (no
+animation; text changes in place).
 
 #### First-run stage: a documented exception, not precedent
 
@@ -1754,40 +1846,53 @@ equally important**, and the interface must not present them as though they are.
 
 - A completed action is **one line**. Not a card, not a bordered panel, not a
   header with an icon tile.
-- **Above one line per action there is an aggregation tier.** A run of three or
-  more consecutive actions folds into one summary line in the user's terms —
-  the counts by class, or by kind when no sentence can phrase them (`Explored 4
-  files, 1 search`, `3 shell · 1 python`). It is **condensed by default**: it
-  opens on the reader's own press and on nothing else, so a collapsed run still
-  answers "what is it doing right now?" by naming the call in flight (`Running
-  pnpm vitest run`) beside its counts and its wall-clock span. It condenses
-  the same way — the reader's press is the only close; no state update closes
-  a fold — and ordinary human work does not condense while a call in it is still running, nor
-  while the turn waits on the reader's own gate (an approval or question parks
-  the turn; a parked turn is unsettled, so nothing condenses). A finished turn
-  also carries one turn-foot line (`Worked for 1m 12s · 8 actions`) — EXCEPT a
-  turn that has condensed to ONE summary bar: there the foot stands down and the
-  bar IS the line (its own stamp replaces the foot's, so the answer keeps one
-  stamp for the turn).
-  A turn's hidden rows condense as SEGMENTS: one bar per contiguous hidden span,
-  in place, around the rows that stay on screen (a compaction, a stop or incident
-  marker, the turn's answer). When a pinned row splits the work into several
-  bars, no single bar states the turn, so the foot keeps the totals and the
-  stamp and the bars state their parts. **Bars and foot state ONE quantity**:
-  the seconds the calls themselves reported, summed (`Took` on a bar, `Worked
-  for` on the foot), so a ladder's bars add up to the foot's figure the way
-  their action counts do; a span with no reported work states no duration. A bar
-  that is not the ordinary work-under-the-answer one is named by what it holds,
-  in the app's own nouns and one word per concept — `Wake`, `Peer message`,
-  `Job result`, or `Steered` when the reader's own message is inside — and
-  carries a `success` check when that section ran to a real end (never on a bar
-  a stop marker cut off, never on the ordinary bar the answer already vouches
-  for). The agent-output tier therefore reads as two levels — the turn's bars,
-  then the runs' folds inside them once opened. The fold is a
-  VIEW: it hides rows and never reorders them, so the placement rule a few lines
-  down and its `applyLiveSeed`/`withTimeOrder` guard are untouched. Without this
-  tier a 40-step turn is 40 lines, which is the "every internal step at equal
-  weight" failure of § 0.
+- **Above one line per action there is one unified condensed tool-group bar
+  (`TurnSummary`).** Rather than competing `<TraceFold>` and `<TurnSummary>`
+  tiers, every contiguous work span condenses immediately from row #1 into a
+  single quiet, borderless `text-body-sm` full-width `min-h-8` (32px) interactive
+  row (`-mx-2 w-[calc(100%+1rem)] px-2 py-1.5 rounded-md hover:bg-row-hover`)
+  with an inline trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside
+  the label/elapsed time, never pinned to the far edge) and no bottom hairline
+  rule, leading icon, or wall-clock timestamp. While active, the bar displays the
+  current tool's intent or a concise running / composing / waiting phrase.
+  Between tools it keeps the latest real intent from that span; `Thinking`
+  is the fallback when there is no intent to keep. Both the pre-trace line
+  and the disclosure use the same `<IntentShimmer>` sweep and row spacing;
+  only the disclosure has a chevron. The bar adds a
+  live 1Hz elapsed working duration between the intent and the inline chevron
+  once the active group has worked for at least 10 seconds (`ACTIVE_ELAPSED_REVEAL_S`).
+  Once a segment settles inside a still-active turn (e.g. behind a pinned row or
+  mid-turn note while the tail continues working), it drops shimmer and live
+  elapsed time and may keep its dimmed latest intent until the turn finishes.
+  Once the turn itself completes, every tool bar switches cleanly to a dimmed
+  past-tense summary (`Worked for <duration>`, a past-tense 1–2 class sentence,
+  or `Worked · <N> steps` — never a present-participle `-ing` intent on a
+  finished turn, never a multi-bucket tool-count laundry list, and never a
+  `· N failed` tally), while preserving the full chronological intent list, step
+  count, and duration in the hover tooltip. Receipt-only bars keep their noun
+  labels (`Message from <name>`, `Peer messages · 3`, `Wake`, `Job result`).
+  Expanding a bar reveals flat `ToolRow`s inside a quiet left-railed body
+  (`ms-1 border-s border-hairline ps-3`) with zero nested folds. Streaming
+  assistant prose always pins visibly outside collapsed bars, and a lone opening
+  receipt with no preceding user row, no closing answer, and no older rows stays
+  uncondensed inline so its verdict or request remains readable while any
+  following tools condense cleanly beneath it. The redundant `Worked for … · N
+  actions` foot caption stands down when a sole pre-answer bar already
+  summarizes the turn. The bar is a VIEW: it hides rows in place and never
+  reorders them, keeping `applyLiveSeed`/`withTimeOrder` intact.
+- **A clock is an anchor, not a footer on every update.** User stamps are
+  unchanged. Keep a final response's stamp for a user-request handover
+  (including a durable answered Ask), substantial prose (240 letters or digits
+  apart from reply and Markdown transport), or when at least five minutes or a
+  local-day boundary separate it from the last painted clock. The first eligible
+  timed response in loaded history can anchor it. A folded or filtered receipt
+  does not spend a clock. This is presentation only: it never elects a turn's
+  answer, changes the fold, or treats lengthy tool narration as a final response.
+  Keep exact, localized time in the message's context menu. Where a stamp or a
+  work caption is needed, Copy / Speak / Fork share that compact line without
+  setting its height. Otherwise a single bare actions trigger lives in the
+  trailing gutter, revealed by hover or focus and visible on touch; its popover
+  keeps the full actions and exact time, without reserving any line at rest.
 - **The answer's own mark is an opt-in setting, default off (#665; revised after
   #708).** The turn's elected answer (`closesTurn`: the last response cycle's
   close, never a post-dispose status reply) can hang a vertical rule in the
@@ -1825,8 +1930,10 @@ text in the transcript — code, stdout and diffs share the treatment — opens
   in flight but has produced nothing yet says so once, on the aggregate line at
   the foot of the transcript — never additionally as a row in the answer's own
   register. The line's ladder (`thinking`, `composing N calls`, `running …`,
-  `responding`) already names every such state, and a record with no content in
-  it paints nothing. This mirrors the TUI, which has one `WorkingBlock` and no
+  `responding`) already names every such state. Desktop's admitted wait and
+  held reconnect work use the same presentation, but transport loading and
+  a blocking reader gate are not agent work. A record with no content in it
+  paints nothing. This mirrors the TUI, which has one `WorkingBlock` and no
   per-message equivalent.
 - **A row may only claim a position it can justify, and a finished conversation
   ends at its own last row.** Rows are placed by the time they carry, never by
@@ -1901,7 +2008,9 @@ the run's content with a single receipt PAINTS, whatever its type: the bar would
 replace the reader's only content (a failed job's verdict, a peer's request, a
 wake's prompt), and a failed `job_result` is `level: "info"`, so the bar label
 would not say which way it went. The check reads settled answers and counted
-receipts, never a row's text.
+receipts, never a row's text. The Desktop working line can disclose one
+ordinary completed job in the user's still-active turn, not an opening or
+settled receipt, a failed verdict, or a file or media outcome.
 
 **One bar.** While the turn thinks, a live episode condenses into ONE compact
 bar and yields to an ordinary (non-episode) bar already standing in the run, so

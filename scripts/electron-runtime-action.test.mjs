@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import vm from "node:vm";
 import { parse } from "yaml";
+
+const LINE_ENDING_RE = /\r?\n/g;
 
 const read = (path) =>
 	readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
@@ -56,6 +60,8 @@ test("every pinned consumer job restores before install and asserts before build
 	for (const path of [
 		".github/workflows/ci.yml",
 		".github/workflows/full-suite.yml",
+		".github/workflows/publish.yml",
+		".github/workflows/cache-maintenance.yml",
 	]) {
 		const workflow = parse(read(path));
 		for (const [id, job] of Object.entries(workflow.jobs)) {
@@ -77,31 +83,57 @@ test("every pinned consumer job restores before install and asserts before build
 	}
 	// Each consumer must restore the cached Electron download archive before
 	// `pnpm install` and run the bounded, fail-closed runtime assertion before
-	// building. Pinning the jobs by name, not
-	// by count, makes a new consumer or a lost one fail here naming the job:
-	// a consumer that drops the prepare step disappears from this list, and
-	// one that gains it without the prepare -> install -> assert order fails
-	// the per-job assertions above. Update this list deliberately.
+	// building or testing. Desktop test jobs (`full-suite.yml:affected-tests`
+	// and `full-suite.yml:test`) restore the cached binary (~4s hit) for tests
+	// that invoke `installedElectronBinary()`; macOS `npx` smoke lives in
+	// `full-suite.yml:native-proofs`; release builders in `publish.yml` reuse
+	// the same cache action. Pinning the jobs by name makes a new or lost
+	// consumer fail here naming the job. Update this list deliberately.
 	assert.deepEqual(consumers, [
 		"ci.yml:bytecode-build",
 		"ci.yml:bytecode-build-macos",
-		"ci.yml:npx-sanity-check",
+		"ci.yml:music-acceptance",
+		"full-suite.yml:affected-tests",
 		"full-suite.yml:test",
 		"full-suite.yml:native-proofs",
+		"publish.yml:build-macos",
+		"publish.yml:build-windows",
+		"publish.yml:build-linux",
+		"cache-maintenance.yml:warm-macos",
+		"cache-maintenance.yml:warm-windows",
+		"cache-maintenance.yml:warm-linux",
 	]);
 });
 
-test("cache identity is exact and the resolver reads the actual lockfile", () => {
-	const cache = steps.find((step) => step.uses === "actions/cache@v4");
-	assert.equal(
-		cache.with.key,
-		"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}",
+test("cache identity is exact, non-main refs restore read-only, and the resolver reads the actual lockfile", () => {
+	const mainCache = steps.find((step) => step.uses === "actions/cache@v4");
+	const roCache = steps.find(
+		(step) => step.uses === "actions/cache/restore@v4",
+	);
+	assert.ok(mainCache, "main branch must save the shared Electron cache");
+	assert.ok(
+		roCache,
+		"non-main refs (PRs and release tags) must restore read-only to avoid duplicate copies",
 	);
 	assert.equal(
-		cache.with.path,
-		"${{ runner.temp }}/electron-runtime-downloads",
+		mainCache.if,
+		"inputs.phase == 'prepare' && github.ref == 'refs/heads/main'",
 	);
-	assert.equal(cache.with["restore-keys"], undefined);
+	assert.equal(
+		roCache.if,
+		"inputs.phase == 'prepare' && github.ref != 'refs/heads/main'",
+	);
+	for (const cache of [mainCache, roCache]) {
+		assert.equal(
+			cache.with.key,
+			"electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}",
+		);
+		assert.equal(
+			cache.with.path,
+			"${{ runner.temp }}/electron-runtime-downloads",
+		);
+		assert.equal(cache.with["restore-keys"], undefined);
+	}
 	const resolver = steps.find((step) => step.id === "electron_runtime");
 	const command = `${resolver.run.slice(0, resolver.run.indexOf('echo "version='))}printf "%s" "$version"`;
 	const result = spawnSync("bash", ["-c", command], { encoding: "utf8" });
@@ -111,6 +143,31 @@ test("cache identity is exact and the resolver reads the actual lockfile", () =>
 		result.stdout,
 		String(lock.importers["."].optionalDependencies.electron.version),
 	);
+});
+
+test("resolver reads Electron version from a CRLF pnpm-lock.yaml without trailing CR", () => {
+	const resolver = steps.find((step) => step.id === "electron_runtime");
+	const command = `${resolver.run.slice(0, resolver.run.indexOf('echo "version='))}printf "%s" "$version"`;
+	const rawLock = read("pnpm-lock.yaml");
+	const crlfLock = rawLock.replace(LINE_ENDING_RE, "\r\n");
+	assert.ok(crlfLock.includes("\r\n"), "fixture lockfile must use CRLF");
+	const dir = mkdtempSync(join(tmpdir(), "electron-runtime-crlf-"));
+	try {
+		writeFileSync(join(dir, "pnpm-lock.yaml"), crlfLock, "utf8");
+		const result = spawnSync("bash", ["-c", command], {
+			cwd: dir,
+			encoding: "utf8",
+		});
+		assert.equal(result.status, 0, result.stderr);
+		const lock = parse(rawLock);
+		const expected = String(
+			lock.importers["."].optionalDependencies.electron.version,
+		);
+		assert.equal(result.stdout, expected);
+		assert.equal(result.stdout.includes("\r"), false);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
 
 test("healthy runtime clears the clock without failing", () => {

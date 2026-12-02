@@ -530,10 +530,21 @@ test("an open Connected row can be closed where it stands: the item toggles, and
 		/open\s*\n?\s*\?\s*t\("ui\.providers\.provider_grid\.close"\)/,
 		'and say "Close" while the panel is open, as every add row does',
 	);
+	/*
+	 * A press another surface handled is still left alone - EXCEPT the
+	 * settings dialog's own `preventDefault`: Radix calls it in the capture
+	 * phase to keep the dialog open because this panel owns the press, so
+	 * inside the dialog it cannot mean "handled elsewhere".
+	 */
 	assert.match(
 		grid,
-		/if \(event\.key !== "Escape" \|\| event\.defaultPrevented\) return;/,
+		/if \(event\.defaultPrevented && !inSettingsDialog\) return;/,
 		"Escape must close the open panel, without stealing it from an open menu",
+	);
+	assert.match(
+		grid,
+		/owner && !owner\.hasAttribute\("data-settings-dialog"\)/,
+		"a menu, listbox or other dialog still keeps its own Escape",
 	);
 });
 

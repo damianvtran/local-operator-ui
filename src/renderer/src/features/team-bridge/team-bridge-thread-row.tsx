@@ -78,6 +78,7 @@ export function TeamBridgeThreadRow({
 	locale,
 	now,
 	className,
+	expanded,
 }: {
 	message: TeamBridgeMessage;
 	onOpen: () => void;
@@ -89,6 +90,7 @@ export function TeamBridgeThreadRow({
 	/** Injected for stories/tests only; production reads the clock. */
 	now?: Date;
 	className?: string;
+	expanded?: boolean;
 }) {
 	const summary = threadSummary(message);
 	if (summary.count <= 0) return null;
@@ -108,6 +110,7 @@ export function TeamBridgeThreadRow({
 			type="button"
 			onClick={onOpen}
 			aria-label={name}
+			aria-expanded={expanded}
 			data-thread-row=""
 			data-thread-row-height={THREAD_ROW_HEIGHT}
 			data-unread={unread > 0 ? String(unread) : undefined}

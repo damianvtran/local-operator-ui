@@ -58,13 +58,14 @@
  * as the reader, and a second open-state owner beside the disclosure's own is
  * exactly how the two end up disagreeing about whether the fold is open.
  *
- * Text-only aggregates opt into §B7's 180ms fold transition. The shared
- * primitive clips an intrinsically sized grid, retains children only during
- * closing, and unmounts them afterward. Media-bearing aggregates keep an atomic
- * swap: exit retention plus the condensed strip would paint each picture twice
- * and add the strip's height before shrinking. Immediate replacement preserves
- * one presentation and monotonic geometry in both directions, including a fold
- * restored already open. Individual tool details keep the same immediate path.
+ * Text-only aggregates and individual tool disclosures opt into § 5's 180ms
+ * fold transition. The shared primitive mounts its intrinsically sized grid
+ * wrapper lazily on open, retains children only during closing, and unmounts
+ * them afterward. Media-bearing aggregates keep an atomic swap: exit retention
+ * plus the condensed strip would paint each picture twice and add the strip's
+ * height before shrinking. Immediate replacement preserves one presentation
+ * and monotonic geometry in both directions, including a fold restored already
+ * open.
  *
  * ## The fold never reorders anything
  *
@@ -77,7 +78,14 @@
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { cn } from "@shared/lib/utils";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	Fragment,
+	type ReactNode,
+	memo,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import type { TextDirection } from "../../../../../../i18n/direction";
 import {
 	foldMediaClause,
@@ -231,7 +239,43 @@ function useNowMs(active: boolean): number {
 	return nowMs;
 }
 
-export const TraceFold = ({
+const spanEqual = (a: FoldSpan | null, b: FoldSpan | null): boolean =>
+	a === b ||
+	(a !== null &&
+		b !== null &&
+		a.startedAtMs === b.startedAtMs &&
+		a.endedAtMs === b.endedAtMs &&
+		a.running === b.running);
+
+const liveEqual = (a: FoldLive | null, b: FoldLive | null): boolean =>
+	a === b ||
+	(a !== null && b !== null && a.verb === b.verb && a.object === b.object);
+
+const traceFoldPropsEqual = (
+	prev: TraceFoldProps,
+	next: TraceFoldProps,
+): boolean => {
+	if (
+		prev.open !== next.open ||
+		prev.summary !== next.summary ||
+		!spanEqual(prev.span, next.span) ||
+		!liveEqual(prev.live, next.live) ||
+		prev.onOpenChange !== next.onOpenChange ||
+		prev.className !== next.className ||
+		prev.condensedMedia !== next.condensedMedia ||
+		prev.mediaCount !== next.mediaCount ||
+		prev.recordIds !== next.recordIds
+	) {
+		return false;
+	}
+	// While collapsed, `Disclosure` does not mount `children`, so fresh
+	// deferred-wrapper elements passed from parent streaming renders need not
+	// force a re-render of settled closed folds.
+	if (!prev.open && !next.open) return true;
+	return prev.children === next.children;
+};
+
+export const TraceFold = memo(function TraceFold({
 	summary,
 	span,
 	live,
@@ -242,7 +286,7 @@ export const TraceFold = ({
 	mediaCount = 0,
 	recordIds,
 	children,
-}: TraceFoldProps) => {
+}: TraceFoldProps) {
 	// The locale's direction, re-rendered on a language switch (see `unitsTitle`).
 	const direction = useTextDirection();
 	/*
@@ -371,7 +415,14 @@ export const TraceFold = ({
 									 * (Chrome, 1280px, this story), so the weight is an order of magnitude
 									 * higher rather than one step.
 									 */
-									className={cn("min-w-0 shrink-[100000] truncate")}
+									/*
+									 * Keep ONE persistent `<span data-fold-live="">` at steady
+									 * full opacity (no key remount, no opacity-dip animation):
+									 * swapping the active tool or incrementing run counts must
+									 * stay visually steady while preserving hover tooltips and
+									 * selection.
+									 */
+									className="min-w-0 shrink-[100000] truncate"
 									/*
 									 * The name is the only element here that truncates, so the full text
 									 * would otherwise be reachable only by expanding the fold; the tooltip
@@ -584,4 +635,4 @@ export const TraceFold = ({
 			{!open && condensedMedia && condensedMedia(revealFromStrip)}
 		</div>
 	);
-};
+}, traceFoldPropsEqual);

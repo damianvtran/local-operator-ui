@@ -377,7 +377,9 @@ test("user-content surfaces carry USER_CONTENT_CLASS", () => {
 		"features/chat/components/message-item/log-block.tsx": 1,
 		"features/chat/components/message-item/error-block.tsx": 1,
 		"features/chat/components/raw-info-view.tsx": 1,
-		"features/chat/components/run-details/run-child-reader.tsx": 2,
+		// FailureText; BriefBlock ("Delegated with") was removed because the
+		// delegated prompt already renders as the first user turn in the transcript.
+		"features/chat/components/run-details/run-child-reader.tsx": 1,
 		"features/chat/canonical/canonical-transcript.tsx": 1,
 		"features/library/components/library-viewers.tsx": 1,
 		"features/projects/components/project-file-preview-dialog.tsx": 1,
@@ -712,6 +714,14 @@ test("real posthog-js autocapture, through the renderer's before_send", async ()
 			"https://acme.sharepoint.com/[redacted:url]",
 		);
 
+		// Electron provides matchMedia; jsdom does not. The real tab title reads a
+		// snapshot and subscribes to changes, but media changes aren't under test.
+		dom.window.matchMedia = (media) =>
+			Object.assign(new dom.window.EventTarget(), {
+				matches: false,
+				media,
+				onchange: null,
+			});
 		const WorkspaceTabs = await loadWorkspaceTabs(require);
 		const React = require("react");
 		const { createRoot } = require("react-dom/client");
@@ -832,9 +842,13 @@ test("real posthog-js autocapture, through the renderer's before_send", async ()
 		assert.equal(close.textContent, `Close ${privateTitle}`);
 		const unmarked = body.appendChild(nav.cloneNode(true));
 		unmarked.classList.remove("ph-sensitive", "ph-mask");
-		await clickNode(
-			unmarked.querySelector("[data-workspace-tab] button .truncate"),
+		const unmarkedTitle = unmarked.querySelector(
+			"[data-workspace-tab] button .truncate",
 		);
+		// The real title now has its own boundary inside the strip's boundary.
+		// Remove both layers only on the clone to keep the leak control meaningful.
+		unmarkedTitle.classList.remove("ph-sensitive", "ph-mask");
+		await clickNode(unmarkedTitle);
 		assert.equal(
 			queued.at(-1).properties.$el_text,
 			privateTitle,

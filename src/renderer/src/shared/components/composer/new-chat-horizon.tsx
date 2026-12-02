@@ -1,6 +1,10 @@
 import { BrandMark } from "@shared/components/common/brand-mark";
 import { memo, useLayoutEffect, useRef } from "react";
-import { trackNewChatHorizon } from "./new-chat-horizon-motion";
+import {
+	HORIZON_SHEET_ABOVE,
+	HORIZON_SHEET_HEIGHT,
+	trackNewChatHorizon,
+} from "./new-chat-horizon-motion";
 import "./new-chat-horizon.css";
 
 /*
@@ -74,6 +78,12 @@ export const NewChatHorizon = memo(function NewChatHorizon({
 				className="new-chat-horizon__scene"
 				data-quiet={dimmed ? "" : undefined}
 				data-lo-horizon-motion="still"
+				// Extend the sheet around the fixed crossing, not the mark slot.
+				// The bitmap and its CSS origin share the same offset from the mark.
+				style={{
+					insetBlockStart: `calc(50% - ${HORIZON_SHEET_ABOVE}px)`,
+					blockSize: HORIZON_SHEET_HEIGHT,
+				}}
 				ref={scene}
 			/>
 			{/* Also the first-send driver's splash selector. Keep the canonical

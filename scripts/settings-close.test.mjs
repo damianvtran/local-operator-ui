@@ -5,26 +5,27 @@ import { after, test } from "node:test";
 import { build } from "esbuild";
 
 /*
- * THE RULES THAT DECIDE WHETHER ESCAPE IS THE SETTINGS PAGE'S, asserted without
- * a renderer.
+ * THE RULES THAT DECIDE WHETHER ESCAPE CLOSES THE SETTINGS DIALOG, asserted
+ * without a renderer.
  *
- * WHY THIS FILE HAS NO DOM HARNESS. Round 1's suite mounted the surface in jsdom
- * and bundled the page's whole import graph; on this host that graph (all seven
- * translation catalogues, the settings search index and the Radix barrel) made
- * the bundler and the runner the largest thing in the process, and the memory
- * guard killed the run three times. The rules these cases pin are pure: a
- * target-based predicate and a four-line tour guard. They are bundled small
- * here, and the DOM side - focus outside the column, a focused tooltip's first
- * Escape, a real dialog, the gear's focus on return - is exercised by
- * `scripts/renderer-driver.mjs --scene settings-close` against the built app and
- * by the three recorder suites, which mount their real components.
+ * Settings is a Radix dialog now. Radix hears Escape in the document CAPTURE
+ * phase and asks `onEscapeKeyDown` before any field, recorder or inline
+ * confirm has seen the press, so the route era's "stand aside when
+ * `defaultPrevented`" rule cannot work; the dialog decides from where the press
+ * landed and what is open (`settingsDialogEscapeIsClaimed`). These cases pin
+ * that predicate with a small attribute-model DOM (bundling the dialog's
+ * whole graph into jsdom is what the memory guard killed in the route era),
+ * plus source pins on the wiring: the dialog consults the predicate, the gear
+ * only opens, and the tour opens through the store.
+ *
+ * The real-DOM half - Radix's capture order, focus return, a nested menu's
+ * Escape - is exercised by the dialog's stories (`settings-dialog.stories.tsx`)
+ * and in the built app.
  */
 const bundle = await build({
 	stdin: {
 		contents: `
-			export { settingsEscapeIsClaimed, isBareEscape } from "./src/renderer/src/features/settings/settings-escape";
-			export { tourGearNeedsClick } from "./src/renderer/src/features/onboarding/tour/tour-gear-open";
-			export { nextSettingsReturn, settingsCloseTarget, isSettingsPath } from "./src/renderer/src/shared/hooks/use-settings-route";
+			export { settingsDialogEscapeIsClaimed, isBareEscape, pressLandsOnForeignOverlay } from "./src/renderer/src/features/settings/settings-escape";
 			export { KEYMAP_ACTIONS } from "./src/renderer/src/shared/keymap/keymap-registry";
 		`,
 		resolveDir: process.cwd(),
@@ -47,19 +48,18 @@ const bundlePath = new URL(
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 after(() => unlink(bundlePath).catch(() => {}));
 const {
-	settingsEscapeIsClaimed,
+	settingsDialogEscapeIsClaimed,
 	isBareEscape,
-	tourGearNeedsClick,
-	nextSettingsReturn,
-	settingsCloseTarget,
-	isSettingsPath,
+	pressLandsOnForeignOverlay,
 	KEYMAP_ACTIONS,
 } = await import(bundlePath.href);
 
+const read = (path) => readFileSync(path, "utf8");
+
 /*
- * A target with just enough of an element to answer `closest`: the selectors the
- * predicate uses, matched against a small attribute model. Real enough to catch
- * a rule that asks the wrong question, and small enough to run anywhere.
+ * A target with just enough of an element to answer `closest`, `matches` and
+ * `querySelectorAll`: the selectors the predicate uses, matched against a small
+ * attribute model.
  */
 function element({ tag = "div", parent = null, ...attributes }) {
 	const node = {
@@ -67,8 +67,20 @@ function element({ tag = "div", parent = null, ...attributes }) {
 		nodeType: 1,
 		attributes,
 		parent,
+		children: [],
 		value: attributes.value ?? "",
 		querySelector: () => null,
+		querySelectorAll(selector) {
+			const found = [];
+			const walk = (current) => {
+				for (const child of current.children) {
+					if (child.matches(selector)) found.push(child);
+					walk(child);
+				}
+			};
+			walk(node);
+			return found;
+		},
 		getAttribute: (name) => attributes[name] ?? null,
 		matches(selector) {
 			return selector.split(",").some((part) => {
@@ -98,41 +110,53 @@ function element({ tag = "div", parent = null, ...attributes }) {
 			return null;
 		},
 	};
+	if (parent) parent.children.push(node);
 	return node;
 }
 
-/** The document the tooltip rule reads, with nothing open by default. */
-function documentWith({ tooltip = false, layer = false } = {}) {
-	return {
-		querySelector(selector) {
-			if (selector === '[role="tooltip"]')
-				return tooltip ? element({ role: "tooltip" }) : null;
-			if (selector.includes('role="dialog"')) {
-				return layer ? element({ role: "dialog" }) : null;
-			}
-			return null;
-		},
-	};
+/** The settings dialog's content element, the root every press lands in. */
+const settingsDialog = () =>
+	element({ role: "dialog", "data-settings-dialog": "" });
+
+/** Run the predicate for a bare Escape (or a chord) on `target`. */
+function claimed({ target, dialog, ...modifiers }) {
+	return settingsDialogEscapeIsClaimed(
+		{ key: "Escape", target, ...modifiers },
+		dialog,
+	);
 }
 
-/** Run the predicate against a press, with `document` as the page would have it. */
-function claimed({ target, defaultPrevented = false, ...open }) {
-	const previous = globalThis.document;
-	globalThis.document = documentWith(open);
-	try {
-		return settingsEscapeIsClaimed({ target, defaultPrevented });
-	} finally {
-		globalThis.document = previous;
-	}
-}
-
-test("a bare press on the page is the page's", () => {
-	assert.equal(claimed({ target: element({ tag: "button" }) }), false);
+test("a bare press inside the dialog closes it", () => {
+	const dialog = settingsDialog();
+	assert.equal(claimed({ target: dialog }), false, "the plate itself");
+	assert.equal(
+		claimed({ target: element({ tag: "button", parent: dialog }) }),
+		false,
+		"a button on a panel",
+	);
 	assert.equal(claimed({ target: null }), false);
 });
 
+test("the settings dialog is NOT an owner layer; any other overlay is", () => {
+	// Every press in Settings lands inside a role=dialog now. If the route-era
+	// "any dialog owns the press" rule survived, Escape could never close it.
+	const dialog = settingsDialog();
+	const row = element({ tag: "button", parent: dialog });
+	assert.equal(claimed({ target: row }), false);
+	for (const role of ["dialog", "alertdialog", "menu", "listbox"]) {
+		const layer = element({ role, parent: dialog });
+		const inside = element({ tag: "button", parent: layer });
+		assert.equal(claimed({ target: inside }), true, `inside a ${role}`);
+	}
+});
+
 test("a recorder keeps the press, and so does anything inside one", () => {
-	const recorder = element({ tag: "input", "data-shortcut-recorder": "" });
+	const dialog = settingsDialog();
+	const recorder = element({
+		tag: "input",
+		"data-shortcut-recorder": "",
+		parent: dialog,
+	});
 	assert.equal(claimed({ target: recorder }), true);
 	assert.equal(
 		claimed({ target: element({ tag: "span", parent: recorder }) }),
@@ -143,38 +167,22 @@ test("a recorder keeps the press, and so does anything inside one", () => {
 test("the search field owns the press only while it has text or an open list", () => {
 	const widget = element({ "data-settings-search": "" });
 	const field = element({ tag: "input", parent: widget });
-	// The widget's own reading asks its field and its combobox (settings-search.tsx
-	// renders both); the fake answers the same questions.
 	widget.querySelector = (selector) =>
 		selector === '[role="combobox"]' ? null : field;
 
 	field.value = "";
-	assert.equal(claimed({ target: field }), false, "empty, no list: the page's");
+	assert.equal(claimed({ target: field }), false, "empty, no list: close");
 
 	field.value = "theme";
 	assert.equal(claimed({ target: field }), true, "text in the field");
 
-	// An OPEN list owns it whatever the field holds (round 1: U3 keeps this).
 	const openWidget = element({ "data-settings-search": "" });
 	const openField = element({ tag: "input", parent: openWidget, value: "" });
 	openWidget.querySelector = (selector) =>
 		selector === '[role="combobox"]'
 			? { getAttribute: () => "true" }
 			: openField;
-	assert.equal(
-		claimed({ target: openField }),
-		true,
-		"an expanded list owns the press",
-	);
-});
-
-test("a text field keeps the press", () => {
-	assert.equal(claimed({ target: element({ tag: "input" }) }), true);
-	assert.equal(claimed({ target: element({ tag: "textarea" }) }), true);
-	assert.equal(
-		claimed({ target: element({ tag: "div", contenteditable: "true" }) }),
-		true,
-	);
+	assert.equal(claimed({ target: openField }), true, "an expanded list");
 });
 
 test("a closed combobox does not own the press; an expanded one does", () => {
@@ -192,111 +200,7 @@ test("a closed combobox does not own the press; an expanded one does", () => {
 	assert.equal(claimed({ target: open }), true);
 });
 
-test("a press inside an overlay belongs to the overlay", () => {
-	const dialog = element({ role: "dialog" });
-	const inDialog = element({ tag: "button", parent: dialog });
-	assert.equal(claimed({ target: inDialog }), true);
-});
-
-test("a prevented press is its owner's - a tooltip trigger's own tooltip excepted", () => {
-	// A dialog, menu or select marks its dismissal handled in the capture phase;
-	// the page must stand aside for that.
-	assert.equal(
-		claimed({
-			target: element({ tag: "button" }),
-			defaultPrevented: true,
-			layer: true,
-		}),
-		true,
-	);
-	// Nothing open at all: a prevented press with no layer is still not ours.
-	assert.equal(
-		claimed({ target: element({ tag: "button" }), defaultPrevented: true }),
-		true,
-	);
-	// A tooltip's own trigger: the press is the page's (see the trigger-keyed
-	// case below for the full matrix).
-	assert.equal(
-		claimed({
-			target: element({ tag: "button", "data-state": "instant-open" }),
-			defaultPrevented: true,
-			tooltip: true,
-		}),
-		false,
-	);
-});
-
-test("the tour's gear click is open-only, so Back then Next keeps Settings open", () => {
-	const gear = element({ tag: "button", "data-tour-tag": "nav-item-settings" });
-	assert.equal(
-		tourGearNeedsClick(gear),
-		true,
-		"Settings closed: the step opens it",
-	);
-
-	const openGear = element({
-		tag: "button",
-		"data-tour-tag": "nav-item-settings",
-		"aria-current": "page",
-	});
-	assert.equal(tourGearNeedsClick(openGear), false, "Settings open: no toggle");
-	assert.equal(tourGearNeedsClick(null), false, "no gear, nothing to click");
-});
-
-/*
- * WIRING, because the predicate only matters if it is actually mounted where
- * focus is. Read from source: these are one-line relationships a renderer test
- * would restate at the cost of the whole import graph (see this file's header).
- */
-test("the surface mounts the document listener and no column onKeyDown", () => {
-	const surface = readFileSync(
-		"src/renderer/src/features/settings/components/settings-close-surface.tsx",
-		"utf8",
-	);
-	assert.match(surface, /useSettingsEscapeClose\(closeSettings\)/);
-	// The word appears in the file's own explanation; the JSX PROP is what must
-	// be gone, because a column handler is exactly the bug this round fixed.
-	assert.doesNotMatch(surface, /onKeyDown=\{/);
-	const escapeSource = readFileSync(
-		"src/renderer/src/features/settings/settings-escape.ts",
-		"utf8",
-	);
-	assert.match(
-		escapeSource,
-		/document\.addEventListener\("keydown", onKeyDown\)/,
-	);
-	assert.match(
-		escapeSource,
-		/document\.removeEventListener\("keydown", onKeyDown\)/,
-	);
-});
-
-test("the gear exposes its direction and shares one route reading", () => {
-	const gear = readFileSync(
-		"src/renderer/src/shared/components/navigation/sidebar-foot.tsx",
-		"utf8",
-	);
-	assert.match(gear, /isSettingsPath\(pathname\)/);
-	assert.match(gear, /aria-describedby=\{isOpen \? SETTINGS_GEAR_DIRECTION_ID/);
-	// The description reuses the audited "Close settings" string; a new key here
-	// would stale the translation ledger for a phrase that already exists.
-	assert.match(
-		gear,
-		/t\("ui\.settings\.navigation\.settings_page\.close_settings"\)/,
-	);
-});
-
-test("the tour step calls the seam rather than deciding inline", () => {
-	const steps = readFileSync(
-		"src/renderer/src/features/onboarding/tour/tour-steps.ts",
-		"utf8",
-	);
-	assert.match(steps, /if \(tourGearNeedsClick\(button\)\)/);
-});
-
 test("only a caret owns Escape; sliders, radios and checkboxes do not", () => {
-	// Round 2 M1: `input` as a blanket claim made Esc dead after a keyboard
-	// adjustment on any of Settings' sliders and its native radios.
 	for (const type of [
 		"range",
 		"radio",
@@ -335,128 +239,175 @@ test("only a caret owns Escape; sliders, radios and checkboxes do not", () => {
 	);
 });
 
-test("a bare Escape closes; every modifier makes it a chord", () => {
-	assert.equal(isBareEscape({ key: "Escape" }), true);
-	assert.equal(isBareEscape({ key: "Esc" }), true);
-	assert.equal(isBareEscape({ key: "Enter" }), false);
+test("a marked non-input owner keeps the press, on the target or anywhere visible", () => {
+	const dialog = settingsDialog();
+	// On the target: the inline confirm's own buttons.
+	const confirm = element({ "data-settings-escape-owner": "", parent: dialog });
+	const keep = element({ tag: "button", parent: confirm });
+	assert.equal(claimed({ target: keep, dialog }), true);
+
+	// Elsewhere in the dialog: the provider grid's open panel listens on the
+	// document, so focus need not be inside it.
+	const dialog2 = settingsDialog();
+	const panel = element({ "data-settings-panel": "models", parent: dialog2 });
+	element({ "data-settings-escape-owner": "", parent: panel });
+	const rail = element({ tag: "button", parent: dialog2 });
+	assert.equal(claimed({ target: rail, dialog: dialog2 }), true);
+
+	// …but not one left open in a HIDDEN panel: it cannot hold the close
+	// hostage on a panel the reader cannot see.
+	const dialog3 = settingsDialog();
+	const hiddenPanel = element({
+		"data-settings-panel": "models",
+		hidden: "",
+		parent: dialog3,
+	});
+	element({ "data-settings-escape-owner": "", parent: hiddenPanel });
+	const row = element({ tag: "button", parent: dialog3 });
+	assert.equal(claimed({ target: row, dialog: dialog3 }), false);
+});
+
+test("a chord never closes: every modifier claims the press", () => {
+	const dialog = settingsDialog();
 	for (const modifier of ["ctrlKey", "metaKey", "altKey", "shiftKey"]) {
 		assert.equal(
-			isBareEscape({ key: "Escape", [modifier]: true }),
-			false,
+			claimed({ target: dialog, [modifier]: true }),
+			true,
 			`${modifier}+Escape is a chord, not a close`,
 		);
 	}
+	assert.equal(isBareEscape({ key: "Escape" }), true);
+	assert.equal(isBareEscape({ key: "Esc" }), true);
+	assert.equal(isBareEscape({ key: "Enter" }), false);
 });
 
-test("the return target: cold fallback, no re-pin on a query change, cleared on leave", () => {
-	const cold = nextSettingsReturn(
-		{ returnTarget: null, lastOutsideRoute: null },
-		"/settings",
-		"",
-	);
-	assert.equal(settingsCloseTarget(cold), "/chat", "cold deep link falls back");
-
-	const entered = nextSettingsReturn(cold, "/agents", "?tab=teams");
-	assert.equal(entered.returnTarget, null, "still outside: no target yet");
-	const inside = nextSettingsReturn(entered, "/settings", "?section=general");
-	assert.equal(settingsCloseTarget(inside), "/agents?tab=teams");
-	const moved = nextSettingsReturn(inside, "/settings", "?section=appearance");
+test("Cmd/Ctrl+F stands aside only for an overlay that is not Settings", () => {
+	const dialog = settingsDialog();
 	assert.equal(
-		settingsCloseTarget(moved),
-		"/agents?tab=teams",
-		"an in-page query change must not re-pin",
+		pressLandsOnForeignOverlay(element({ tag: "button", parent: dialog })),
+		false,
+		"a press on a panel is Settings' own",
 	);
-	// Two close presses before the route commits read the same target (R3).
-	assert.equal(settingsCloseTarget(moved), settingsCloseTarget(moved));
-	const left = nextSettingsReturn(moved, "/agents", "?tab=teams");
-	assert.equal(left.returnTarget, null, "the visit ends when the route leaves");
-	const reentered = nextSettingsReturn(left, "/settings", "");
+	const menu = element({ role: "menu", parent: dialog });
 	assert.equal(
-		settingsCloseTarget(reentered),
-		"/agents?tab=teams",
-		"re-entry pins the route just left",
+		pressLandsOnForeignOverlay(element({ tag: "button", parent: menu })),
+		true,
 	);
-	assert.equal(isSettingsPath("/settings"), true);
-	assert.equal(isSettingsPath("/settings/advanced"), false);
+	assert.equal(pressLandsOnForeignOverlay(null), false);
 });
 
-test("a tooltip owns the press only when the press landed on its own open trigger", () => {
-	const trigger = element({ tag: "button", "data-state": "instant-open" });
-	// Tooltip open, press on the trigger: the page closes (round 1 U2; U8/Q-7's
-	// ordering included, because the trigger keeps its state after the tooltip
-	// node unmounts).
-	assert.equal(
-		claimed({ target: trigger, defaultPrevented: true, tooltip: true }),
-		false,
+test("the dialog decides Escape through the predicate and closes through the store", () => {
+	const dialog = read(
+		"src/renderer/src/features/settings/components/settings-dialog.tsx",
 	);
-	// A tooltip open elsewhere must NOT discard a real owner's claim (M3): the
-	// sound preview's radio and the disclosure's trigger claim by preventDefault.
-	const radio = element({ tag: "input", type: "radio" });
-	assert.equal(
-		claimed({ target: radio, defaultPrevented: true, tooltip: true }),
-		true,
+	assert.match(
+		dialog,
+		/onEscapeKeyDown=\{\(event\) => \{\s*if \(settingsDialogEscapeIsClaimed\(event, contentRef\.current\)\) \{\s*event\.preventDefault\(\);/,
 	);
-	const plainButton = element({ tag: "button" });
-	assert.equal(
-		claimed({ target: plainButton, defaultPrevented: true, tooltip: true }),
-		true,
+	assert.match(
+		dialog,
+		/onOpenChange=\{\(next\) => !next && closeSettings\(\)\}/,
 	);
-	// A real overlay layer outranks the tooltip rule.
-	const dialog = element({ role: "dialog" });
-	const inDialog = element({ tag: "button", parent: dialog });
-	assert.equal(
-		claimed({
-			target: inDialog,
-			defaultPrevented: true,
-			tooltip: true,
-			layer: true,
-		}),
-		true,
+	assert.match(dialog, /showClose=\{false\}/);
+	assert.match(dialog, /data-settings-dialog=""/);
+	assert.match(dialog, /useSuppressBrowserView\(open, "dialog", "settings"\)/);
+	// No route-era document listener survives anywhere.
+	const escapeSource = read(
+		"src/renderer/src/features/settings/settings-escape.ts",
 	);
+	assert.doesNotMatch(escapeSource, /addEventListener/);
+	assert.doesNotMatch(escapeSource, /useSettingsEscapeClose/);
+	// The page's Cmd/Ctrl+F binding uses the foreign-overlay rule.
+	const page = read(
+		"src/renderer/src/features/settings/components/settings-page.tsx",
+	);
+	assert.match(
+		page,
+		/if \(pressLandsOnForeignOverlay\(event\.target\)\) return;/,
+	);
+	assert.doesNotMatch(page, /pressLandsOnOverlay\(/);
 });
 
-test("a hover tooltip's press is the page's when no control owns the target", () => {
-	// Round 3 Q-8: a tooltip opened by hovering the X leaves focus wherever it
-	// was, so the press lands on body (or the gear), not on the trigger.
-	const body = { tagName: "BODY" };
-	assert.equal(
-		claimed({ target: body, defaultPrevented: true, tooltip: true }),
-		false,
-		"hover tooltip + body target: the page closes",
+test("closing returns focus to the opener, else to the gear - never to <body> (review round 1, R-M1)", () => {
+	/*
+	 * The dialog is controlled by the store and has no `DialogTrigger`, so
+	 * Radix's own close-focus has nothing to return to and drops focus to
+	 * `<body>` (its `triggerRef` is null). The dialog must capture the opener
+	 * itself, BEFORE Radix moves focus into the plate - a layout effect keyed
+	 * on `open` runs before FocusScope's passive mount effect - and restore it
+	 * in `onCloseAutoFocus` with Radix's default prevented, falling back to the
+	 * sidebar gear when the opener has left the DOM (a menu item, a palette
+	 * row). `preventScroll`, because the gear must not scroll the rail.
+	 */
+	const dialog = read(
+		"src/renderer/src/features/settings/components/settings-dialog.tsx",
 	);
-	assert.equal(
-		claimed({
-			target: element({ tag: "button", "data-tour-tag": "nav-item-settings" }),
-			defaultPrevented: true,
-			tooltip: true,
-		}),
-		false,
-		"hover tooltip + gear target: the page closes",
+	assert.match(
+		dialog,
+		/useLayoutEffect\(\(\) => \{\s*if \(!open\) return;\s*const active = document\.activeElement;\s*openerRef\.current =/,
 	);
-	assert.equal(
-		claimed({
-			target: element({ tag: "button", "data-settings-close": "" }),
-			defaultPrevented: true,
-			tooltip: true,
-		}),
-		false,
-		"hover tooltip + the X itself: the page closes",
+	assert.match(
+		dialog,
+		/onCloseAutoFocus=\{\(event\) => \{\s*event\.preventDefault\(\);\s*const opener = openerRef\.current;/,
 	);
-	// A target with its own claim keeps it (the sound-preview radio; a
-	// disclosure trigger is not in the allowlist either).
-	assert.equal(
-		claimed({
-			target: element({ tag: "input", type: "radio" }),
-			defaultPrevented: true,
-			tooltip: true,
-		}),
-		true,
+	assert.match(
+		dialog,
+		/opener\?\.isConnected\s*\?\s*opener\s*:\s*document\.querySelector<HTMLElement>\(GEAR_SELECTOR\)/,
+	);
+	assert.match(dialog, /target\?\.focus\(\{ preventScroll: true \}\)/);
+	assert.match(
+		dialog,
+		/const GEAR_SELECTOR = '\[data-tour-tag="nav-item-settings"\]'/,
+	);
+	// The gear still carries the hook the fallback names.
+	const gear = read(
+		"src/renderer/src/shared/components/navigation/sidebar-foot.tsx",
+	);
+	assert.match(gear, /data-tour-tag="nav-item-settings"/);
+	// The doc comment no longer claims Radix does this.
+	assert.doesNotMatch(dialog, /Focus returns to the opener\s*\*?\s*\(Radix\)/);
+	// The profile menu lets the menu close first, so the dialog's opener is the
+	// row the menu returns focus to, not a detached menu item (R-m3).
+	const profile = read(
+		"src/renderer/src/shared/components/navigation/user-profile-sidebar.tsx",
+	);
+	assert.match(profile, /onCloseAutoFocus=\{openRequestedSettings\}/);
+	assert.doesNotMatch(profile, /onSelect=\{\(\) => openSettings\(/);
+});
+
+test("the gear only opens Settings, and says it controls a dialog", () => {
+	const gear = read(
+		"src/renderer/src/shared/components/navigation/sidebar-foot.tsx",
+	);
+	assert.match(
+		gear,
+		/onClick=\{\(\) => openSettings\(parseSettingsHref\(settingsTarget\)\)\}/,
+	);
+	assert.match(gear, /aria-haspopup="dialog"/);
+	assert.match(gear, /aria-expanded=\{isOpen\}/);
+	assert.doesNotMatch(gear, /closeSettings|useCloseSettings|aria-current=/);
+});
+
+test("the tour opens Settings through the store and switches panels before anchoring", () => {
+	const steps = read("src/renderer/src/features/onboarding/tour/tour-steps.ts");
+	assert.match(steps, /openSettings\(\{ panel: "general" \}\)/);
+	for (const panel of ["general", "appearance", "account", "about"]) {
+		assert.match(
+			steps,
+			new RegExp(
+				`beforeShowPromise: \\(\\) => showTourSettingsPanel\\("${panel}"\\)`,
+			),
+		);
+	}
+	assert.doesNotMatch(steps, /tourGearNeedsClick/);
+	// The General anchor is the panel (a `section`), so the selector names no tag.
+	assert.match(
+		steps,
+		/element: '\[data-tour-tag="settings-general-section"\]'/,
 	);
 });
 
 test("no keymap action can reach the gear", () => {
-	// The gear is click-only (round 1 R5's check, restored without a renderer):
-	// every action is a panel toggle or a composer send, and none names Settings.
 	assert.ok(KEYMAP_ACTIONS.length > 0);
 	for (const action of KEYMAP_ACTIONS) {
 		assert.match(action.id, /^(panel|composer)\./);

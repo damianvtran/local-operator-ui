@@ -69,6 +69,7 @@ import { TeamBridgeThreadRow } from "./team-bridge-thread-row";
 import { threadSummary } from "./team-bridge-threads-model";
 import { windowEntryKey } from "./team-bridge-window";
 import { useTimelineWindow } from "./use-team-bridge-timeline-window";
+import { TeamBridgeVaultPills } from "./vault";
 
 /**
  * The thread, drawn the way Slack and Discord draw a channel, not a messenger.
@@ -1176,17 +1177,20 @@ const MessageRowView: FC<MessageRowProps> = ({
 	 * body still renders through the one prose renderer, inside the card.
 	 */
 	const alertCard = teamBridgeAlertCard(message);
+	const hasVaultItems = (message.vault_items?.length ?? 0) > 0;
 	const bodyNode: ReactNode =
 		message.body === null ||
 		(decoration?.withheldCopy !== undefined &&
 			message.body.trim() === "" &&
 			(message.attachments?.length ?? 0) === 0 &&
+			!hasVaultItems &&
 			decoration.attachments === undefined) ? (
 			<p className="text-[14px] text-ink-dim italic">
 				{decoration?.withheldCopy ?? t("ui.teamBridge.thread.withheld")}
 			</p>
 		) : message.body.trim() === "" &&
 			((message.attachments?.length ?? 0) > 0 ||
+				hasVaultItems ||
 				decoration?.attachments !== undefined) ? null : (
 			/* An image-only message has an empty body: no empty prose block. */
 			/*
@@ -1502,6 +1506,14 @@ const MessageRowView: FC<MessageRowProps> = ({
 						message={message}
 						tenantId={tenantId ?? null}
 						density={density}
+						accountId={accountId}
+					/>
+				)}
+				{/* Vault credential pills come ONLY from structured `vault_items` refs,
+				    never from the body (VAULT.md §10.1). Absent = zero extra nodes. */}
+				{message.vault_items && message.vault_items.length > 0 && (
+					<TeamBridgeVaultPills
+						items={message.vault_items}
 						accountId={accountId}
 					/>
 				)}

@@ -1,0 +1,60 @@
+{
+  "auditor": "reviewer",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "aff7b1c00a32",
+  "date": "2026-11-29",
+  "fallback": null,
+  "independence": "Independent lopdev reviewer aff7b1c00a32: authored none of the audited copy or context and performed this audit from the pinned source independently of translator architect 0e5e189143fe (anthropic/claude-opus-5-5, as briefed). No prior receipt was reused or modified.",
+  "pr": 2166,
+  "round": 2,
+  "scope": "32784a966fe049426653e5c18dca9e3a7ffe26d7..c4819ad00e6dfef0e8db078e346b2d04efbeeb13; R3 / Q1 pre-push copy delta only: ui.chat.ask_attest.action.remote_hint and its English context; no behavior or rendered claims.",
+  "audited_baseline_commit": "ca5bbdf4f94c",
+  "namespace": "ui.chat.ask_attest",
+  "key": "ui.chat.ask_attest.action.remote_hint",
+  "status": "passed",
+  "findings": [],
+  "references": {
+    "ui_policy": "docs/I18N.md; AGENTS.md:199-287",
+    "manifest": "i18n/languages.json",
+    "core_repository": "damianvtran/local-operator",
+    "core_commit": "2035edb482324233483e8d29b2ac77fdac529a8d",
+    "glossary": "i18n/glossary.md",
+    "style_guides": "i18n/style-guides/{en,fr,es,zh-CN,ru,vi,ur,hi}.md"
+  },
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+    "en_context": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+    "fr": "src/i18n/catalogues/fr/ui.chat.ask_attest.json",
+    "es": "src/i18n/catalogues/es/ui.chat.ask_attest.json",
+    "zh-CN": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+    "ru": "src/i18n/catalogues/ru/ui.chat.ask_attest.json",
+    "vi": "src/i18n/catalogues/vi/ui.chat.ask_attest.json",
+    "ur": "src/i18n/catalogues/ur/ui.chat.ask_attest.json",
+    "hi": "src/i18n/catalogues/hi/ui.chat.ask_attest.json"
+  },
+  "sha256": {
+    "en": "550c2932992b49d2c9fb43d30a8e15b9ec6b25ae960d1a43ee10800c556ac57a",
+    "en_context": "de87ff081bb5350d184fa20f0bedfed0f6c58a5d3b282b7640dc73955cdf69c6",
+    "fr": "ba9e5a2685b9eb176809075c852e7238b51d1a87d1d6d023e0a6e36ca8195c44",
+    "es": "8093282a7af54e5eb3ddae5fa74b4cb4b0ce2c4f58ca5061598ffaef48802300",
+    "zh-CN": "33936a7bb3247586e469f59eb5b015cb38aa0e975506dafed1214e453fd78775",
+    "ru": "3ee883e66755067f9b9c078cb5ba6db940fdbf1bed794a137afdd2aa2ccb44e7",
+    "vi": "ce3312261b08eda4e95774a058cb4fa8697383b8cf8905192565d26de618c3d7",
+    "ur": "4d07b910576d3af99ce8f590174fac9a2e0104fcb66bd1bcaafd5fc5e01a53dd",
+    "hi": "0f4a7dfe9a62bf072b4028ca3348e94b90f413c5dc38d74d4c86ffaebedc30da"
+  },
+  "verification": {
+    "source": "English matches the requested exact sentence. The context changes only the note: send is available, delivery is not promised, and 'from this device' modifies sending. The role remains the inline disclosure for both Send answer and Update answer.",
+    "raw_bytes": "Read the nine files from the worktree, matched each to its pinned Git blob and hashed the raw bytes. Both commits carry identical 33-key sets in all nine files; exactly one raw line changed per file, leaving the other 32 values/context entries byte-identical. The seven baseline ledger rows' English and target hashes match the corresponding baseline bytes, which also match the first-round commit.",
+    "text_shape": "No placeholders, markup or format/manual bidi controls in any revised message. Vietnamese is NFC. The context declares no fixed width budget; no rendered fit or RTL rendering was asserted."
+  },
+  "locale_notes": {
+    "fr": "Vous pouvez envoyer replaces the arrival promise; depuis cet appareil scopes sending. Elle is the reply, not approval to supprimer ou déplacer des fichiers.",
+    "es": "Puedes enviar replaces the arrival promise; desde este dispositivo scopes sending. The reply will not be tu aprobación para eliminar o mover archivos; informal singular and neutral archivos are retained.",
+    "zh-CN": "你可以…发送 replaces the assurance of arrival, with 从此设备 before the send-to-agent phrase. It keeps the adjacent approval vocabulary and both actions, 删除或移动文件.",
+    "ru": "С этого устройства можно отправить states availability from this device, not arrival, in the house impersonal form. Он refers to ответ; одобрение is distinct from confirmation and both удаление and перемещение remain.",
+    "vi": "Bạn có thể gửi…từ thiết bị này is the send-from-device construction; the explicit câu trả lời đó anchors the negation to the reply. Phê duyệt, xóa and di chuyển tệp retain the distinct approval and actions.",
+    "ur": "آپ اس ڈیوائس سے leads into the ability to send (بھیج سکتے ہیں). The singular masculine predicate resolves the second clause to the reply, not the files; approval for حذف or منتقل is denied. Logical order and native punctuation are preserved.",
+    "hi": "आप इस डिवाइस से…भेज सकते हैं states sendability from this device, with no arrival promise. The masculine singular predicate refers to जवाब, not फ़ाइलें, and denies स्वीकृति for हटाने or ले जाने."
+  }
+}

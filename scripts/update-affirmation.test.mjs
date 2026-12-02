@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { build } from "esbuild";
 
 const PRIMARY_CAUSE_CLASS_SEPARATOR = /\s+/;
@@ -95,6 +95,19 @@ function makeRuntime() {
 	 * flag.
 	 */
 	runtime.reset = () => {
+		// Run mounted effect cleanups before dropping hook cells so pending
+		// 12s slow-wait timers in UpdateNotification are cleared between tests
+		// and on suite exit instead of keeping the Node event loop open.
+		runtime.unmounted = true;
+		for (const cell of cells) {
+			if (typeof cell?.cleanup === "function") {
+				try {
+					cell.cleanup();
+				} catch {
+					// Teardown must not mask a test result.
+				}
+			}
+		}
 		cells.length = 0;
 		cursor = 0;
 		effects = [];
@@ -4410,4 +4423,8 @@ test("the retained-record banner names the version that is running, not the one 
 	} finally {
 		updater.getLastInstallAttempt = original;
 	}
+});
+
+after(() => {
+	standIn.reset();
 });

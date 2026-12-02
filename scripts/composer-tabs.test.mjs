@@ -150,6 +150,7 @@ const bundle = await build({
 	alias: {
 		"@shared": "./src/renderer/src/shared",
 		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
 	},
 	// React stays external so the bundle shares ONE copy with this file's own
 	// imports. Two copies give the component a different React than the server
@@ -171,8 +172,29 @@ const bundle = await build({
 		"react/jsx-runtime",
 		"@tanstack/react-query",
 	],
-	// Stylesheets carry no assertion here and Node cannot import them.
-	loader: { ".css": "empty" },
+	/*
+	 * Stylesheets carry no assertion here and Node cannot import them. The rest of
+	 * the loaders exist because the row's graph reaches the composer itself now:
+	 * `composer-status-row.tsx` imports `run-details/index.ts`, whose
+	 * `RunChildReader` mounts the shared `MessageInput` at its foot
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5), and with it the brand assets, the fonts and
+	 * the CJS react-error-boundary. Same recipe as the reader bundles
+	 * (`run-child-reader.test.mjs`): assets load as inert modules and the CJS file
+	 * inside the ESM bundle gets a `require` resolving from the bundle's own path.
+	 */
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	jsx: "automatic",
 	write: false,
 });
@@ -3913,8 +3935,11 @@ test("both dismisses hold their box and are revealed by hover and by keyboard fo
 			"the pointer and the keyboard reveal the same utilities, or one of the two paths is behind",
 		);
 		// The readings' own control box, so the dismiss is the same species as the
-		// chips beside it rather than a second hover ground on one line.
-		assert.match(dismiss, /hover:bg-accent-wash/);
+		// chips beside it rather than a second hover ground on one line. The step
+		// is the composer's neutral ink wash, not the accent wash (operator,
+		// 2026-11-27: a tinted hover read "coloured" on the neutral composer).
+		assert.match(dismiss, /hover:bg-ink\/6/);
+		assert.doesNotMatch(dismiss, /hover:bg-accent-wash/);
 		assert.match(dismiss, /focus-visible:outline-offset-1/);
 		/*
 		 * The disabled step, while a command is in flight (agent review round 1, MINOR 2;

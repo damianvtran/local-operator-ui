@@ -1,0 +1,22 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "Google Gemini in Antigravity (exact checkpoint suffix not exposed in subagent prompt or environment)",
+	"session": "dee245ea-7ce3-4e0e-86ef-d1a8e5b33b8d",
+	"instance": "dee245ea7ce3-es",
+	"locale": "es",
+	"namespace": "ui.teamBridge.vault",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-02",
+	"pr": "damianvtran/local-operator-ui#2245",
+	"commit": "81723e03702f98f6ab4bb141c41582472b1c8401",
+	"sha256": {
+		"en": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+		"es": "2960d17f47c539d7a3c7408572b03a8bf7e316e14311385a75a154fdce06c2d3"
+	},
+	"context_sha256": "00e97191d70d74927846f90337374fa346560065aa14c6bbb56ea86644c014fa",
+	"scope": "Wave 1 independent delta audit of 3 updated keys (pill.no_access_hint, picker.empty_vaults, picker.item_staged) in ui.teamBridge.vault (46 total keys) at 81723e03702f",
+	"findings": [],
+	"notes": "3 changed keys verified clean (no_access_hint, empty_vaults, item_staged): neutral es, tú/infinitive, matches bóvedas compartidas and Abrir en la consola."
+}

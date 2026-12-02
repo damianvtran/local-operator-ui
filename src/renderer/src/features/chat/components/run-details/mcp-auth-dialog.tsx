@@ -18,6 +18,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { navigateOrOpenSettings } from "../../../settings/settings-dialog-store";
 import {
 	type McpFailure,
 	type McpFailureAction,
@@ -235,7 +236,13 @@ export function McpAuthDialog({
 				saving={remedy.pendingName === row.name}
 				failure={remedy.failureFor(row.name)}
 				onCancel={onClose}
-				onOpenSettings={() => navigate(mcpServerSettingsRoute(state.row.name))}
+				onOpenSettings={() => {
+					onClose();
+					navigateOrOpenSettings(
+						navigate,
+						mcpServerSettingsRoute(state.row.name),
+					);
+				}}
 				onSave={(values, confirmedReplace) => {
 					void remedy
 						.pressKey(state.row, values, confirmedReplace)
@@ -275,7 +282,8 @@ export function McpAuthDialog({
 	const run = (remedyAction: McpFailureAction) => {
 		if (remedyAction.kind === "settings") {
 			onClose();
-			navigate(mcpServerSettingsRoute(row.name));
+			// The route string stays the one vocabulary; it opens the dialog.
+			navigateOrOpenSettings(navigate, mcpServerSettingsRoute(row.name));
 			return;
 		}
 		if (remedyAction.kind === "key") {

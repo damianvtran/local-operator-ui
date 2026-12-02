@@ -20,7 +20,13 @@ import {
 } from "../../utils/image-actions";
 import { isCanvasSupported } from "../../utils/is-canvas-supported";
 import { ImageActionsMenu } from "../image-actions-menu";
-import { AttachmentFrame, BrokenAttachment } from "./attachment-frame";
+import {
+	AttachmentFrame,
+	AttachmentPlaceholderFill,
+	BrokenAttachment,
+	type ReservedBox,
+	reservedFrameStyle,
+} from "./attachment-frame";
 
 /**
  * Props for the ImageAttachment component (base)
@@ -53,6 +59,22 @@ type BaseImageAttachmentProps = {
 	 * of tiles a grid when the pictures in it have different aspects.
 	 */
 	size?: ImageSize;
+	/**
+	 * The box to hold at `full` size UNTIL the picture decodes.
+	 *
+	 * The frame reserves a box so nothing moves when the picture appears, and
+	 * that only holds if the frame has the picture's extent BEFORE the decode:
+	 * an `<img>` with no bytes yet has a 0x0 box, so the frame sat at its 64px
+	 * floor until `onLoad` and then grew to the picture - a second blank
+	 * frame, between the resolver's reserved box and the picture, that the
+	 * operator read as "an empty black square". A caller that already reserved
+	 * a box for the fetch (`CanonicalImage`) hands the same box here, so the
+	 * fetch's placeholder and the decode's placeholder are one slot and the
+	 * only reflow is the picture's own. Ignored for a thumbnail, whose slot is
+	 * fixed; absent for the legacy path-backed picture, which decodes from
+	 * disk in a frame.
+	 */
+	reserve?: ReservedBox;
 };
 
 /**
@@ -234,6 +256,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 		overlay,
 		press,
 		pathActions,
+		reserve,
 	}) => {
 		useI18nLocale();
 		const [hasError, setHasError] = useState(false);
@@ -425,7 +448,26 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 				 * illustration's backing and the picture supplies its own extent.
 				 */
 				boundary={size === "thumbnail" ? "control" : "hairline"}
+				/*
+				 * `relative` carries the placeholder fill; the reserved box holds
+				 * the frame at the picture's extent until the decode (see
+				 * `reserve`). Both go with `isLoaded`, in the same render the
+				 * picture becomes visible, so there is exactly one reflow - and
+				 * `reservedFrameStyle` adds the frame's own edges to the picture's
+				 * box, so the reflow is the width settling and never the height
+				 * (the frame is `border-box`; a 240px picture is a 242px frame).
+				 */
+				className={cn(
+					!isLoaded && "relative",
+					!isLoaded && reserve && size === "full" && "max-w-full",
+				)}
+				style={
+					!isLoaded && reserve && size === "full"
+						? reservedFrameStyle(reserve)
+						: undefined
+				}
 			>
+				{!isLoaded && <AttachmentPlaceholderFill />}
 				<img
 					className={cn(
 						// A shared height ceiling is the ledger rule, and `object-contain`
@@ -461,7 +503,23 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 					 */
 					loading="lazy"
 					decoding="async"
-					onLoad={() => setIsLoaded(true)}
+					/*
+					 * Swap AFTER the decode, not at `load`. With `decoding="async"`
+					 * the load event can fire before the bitmap is ready to paint, so
+					 * flipping the opacity there drew one blank frame of the picture's
+					 * own box before the pixels arrived - the last of the three stages
+					 * the operator reported. `decode()` resolves once the bitmap is
+					 * paintable (and rejects for a broken image, which `onError`
+					 * already answers); a renderer without it keeps the load event.
+					 */
+					onLoad={(event) => {
+						const picture = event.currentTarget;
+						const decoded =
+							typeof picture.decode === "function"
+								? picture.decode().catch(() => undefined)
+								: Promise.resolve();
+						void decoded.then(() => setIsLoaded(true));
+					}}
 					onError={handleError}
 				/>
 			</AttachmentFrame>

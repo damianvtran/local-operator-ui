@@ -1,0 +1,12 @@
+{
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"instance": "audit-es-pr-mr-pills-r1",
+	"status": "passed",
+	"namespace": "ui.code_review",
+	"sha256": {
+		"en": "4788162cee48b1a4dd121c96cdfda80263648fb02940f27e5c1112530b3feb29",
+		"es": "0c1402aa1c4999b5e07c5443a1fe00f0f095d965b60b005f2fe862d1f15e5016"
+	},
+	"findings": []
+}

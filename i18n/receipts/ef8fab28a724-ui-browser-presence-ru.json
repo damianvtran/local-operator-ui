@@ -1,0 +1,46 @@
+{
+	"schema": 1,
+	"namespace": "ui.browser.presence",
+	"auditor": "reviewer",
+	"role": "independent i18n auditor (not the translator; translator: coder, anthropic/claude-fable-5-2)",
+	"session": "ef8fab28a724",
+	"model": "anthropic/claude-fable-5-2",
+	"date": "2026-12-01",
+	"status": "passed",
+	"reviewed_head": "d07e85c52a8d9c1f04bd25c863c22405e95fb4fd",
+	"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification, PR #2226)",
+	"source_path": "src/i18n/catalogues/en/ui.browser.presence.json",
+	"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+	"context_path": "src/i18n/catalogues/en/ui.browser.presence.context.json",
+	"context_sha256": "ab6142545cd3ad43e2ead90140138c7b366da9c0800c5c07540b7e739a258617",
+	"locale": "ru",
+	"instance": "ef8fab28a724-ui-browser-presence-ru",
+	"target_path": "src/i18n/catalogues/ru/ui.browser.presence.json",
+	"target_sha256": "cdc6591f5f4b8e93e19e3cdb1beca3d6269ac1805d9dcf77454625b59cf8ae63",
+	"result": "clean-with-findings",
+	"checks": [
+		"key set and key order identical to en (28 keys)",
+		"ICU placeholders {duration} {intent} {key} {host} byte-identical to en; none translated or dropped",
+		"no bidi control or other format characters; NFC; no ASCII quotes, no three-dot ellipsis, no stray whitespace",
+		"meaning read against the en context sidecar at this head, including the changed take_over_hint note (the person, not the agent, ends the pause)",
+		"terminology read against ru ui.browser*.json and the core glossary/ru style guide (агент, вкладка, вы, Возобновить, ё kept)"
+	],
+	"resolved_since_round_1": [
+		"A (take_over_hint, stale meaning against the new English): fixed - last clause now 'когда вы возобновите его работу или отправите ему новое сообщение'"
+	],
+	"not_verified": "Rendered fit in the pointer pill and address row was not observed by this audit; length was judged from character counts only (longest pill label 24 characters against the context note's ~36).",
+	"findings": [
+		{
+			"id": "R1",
+			"severity": "nit",
+			"key": "ui.browser.presence.bar.resume_agent",
+			"note": "'Возобновить агента': the verb matches the catalogue's existing Resume rendering, but with an animate object it is a calque. Acceptable as is; optional 'Возобновить работу агента'. Carried from round 1, no change by agreement; deferred, non-blocking."
+		},
+		{
+			"id": "i1",
+			"severity": "info",
+			"key": "ui.browser.presence.bar.take_over_hint",
+			"note": "Observation, no change requested: descriptive 'Приостанавливает агента…' beside the infinitive resume_hint ('Разрешить агенту…'). Recorded in round 1 alongside U2."
+		}
+	]
+}

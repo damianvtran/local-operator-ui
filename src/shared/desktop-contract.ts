@@ -26,6 +26,7 @@ import { DESKTOP_DIFF_PAGE_MAX_ROWS } from "./desktop-diff-page";
 // The feed's frame family lives beside the session stream's, so the two cannot
 // drift into disagreeing about the envelope they deliberately share.
 import type { DesktopFeedFrame } from "./desktop-session-contract";
+import { GUARD_REPORT_KINDS } from "./guard-work-scope";
 import { appendJournalOrderIds } from "./journal-order-query";
 import {
 	LINK_PREVIEW_MAX_URL_CHARS,
@@ -399,6 +400,15 @@ const remoteRunDirectory = z.string().min(1).max(4096);
  * is refused HERE, by name, rather than by the daemon's generic 422.
  */
 const approvalId = z.string().regex(/^ap_[0-9a-hjkmnp-tv-z]{1,64}$/);
+/** A Guard org id: the agent-server tenant id, opaque, never a path fragment. */
+const guardTenant = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+/** A Guard work-scope team id (org team id or local team slug), never a path fragment. */
+const guardTeamId = z
+	.string()
+	.regex(/^[A-Za-z0-9_.:-]{1,160}$/)
+	.refine((value) => value !== "." && value !== ".." && !value.includes(".."));
+/** Closed report-kind enum for deliberate Guard reports (zero free text). */
+const guardReportKind = z.enum(GUARD_REPORT_KINDS);
 /** Core's pairing id/nonce grammar (`network/pairing_attest.py` `_ID`). */
 export const MESH_PAIRING_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /**
@@ -802,6 +812,31 @@ export const teamBridgeMentionsSchema = z
 				),
 			).size === rows.length,
 		"Duplicate mention",
+	);
+/*
+ * RADIENT VAULT PILL REFS on a Team Bridge send (VAULT.md §10.1, C4 Spec §5.2):
+ * strict `{vault_id, item_id}` pairs matching `^vlt_[0-9a-f]{24}$` and
+ * `^vit_[0-9a-f]{24}$`, max 10 and distinct — never names, labels, or secret
+ * values. Omitted when empty so non-Vault sends remain byte-identical.
+ */
+const vaultId = z.string().regex(/^vlt_[0-9a-f]{24}$/);
+const vaultItemId = z.string().regex(/^vit_[0-9a-f]{24}$/);
+export const teamBridgeVaultItemsSchema = z
+	.array(
+		z
+			.object({
+				vault_id: vaultId,
+				item_id: vaultItemId,
+			})
+			.strict(),
+	)
+	.min(1)
+	.max(10)
+	.refine(
+		(rows) =>
+			new Set(rows.map((row) => `${row.vault_id}:${row.item_id}`)).size ===
+			rows.length,
+		"Duplicate vault item", // i18n: ignore request-schema diagnostic
 	);
 // Mirrors ScheduleUnit in the renderer's api/local-operator/types.ts and the
 // backend's ScheduleUnit enum. Enumerated rather than free text so the value
@@ -2515,6 +2550,14 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * gate the answer stays byte-for-byte today's.
 			 */
 			peerJournalSource: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * Sent only when negotiated for local sessions; omitted otherwise so
+			 * older cores and peer sessions keep their legacy GET shape byte-for-byte.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 		})
 		.strict(),
 	// The inventory belongs to the backend, not to a renderer filesystem walk.
@@ -2581,6 +2624,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			sessionId,
 			inlineUi: z.boolean().optional(),
 			beforeId: id.optional(),
+			aroundId: id.optional(),
 			limit: z.number().int().min(1).max(500).optional(),
 			/*
 			 * THE OPEN-FRAME NEGOTIATION (`docs/DESKTOP_API.md`, "The open frame").
@@ -2597,6 +2641,15 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * every request this app made before the capability existed - is unchanged.
 			 */
 			openFrame: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * When `condensed: true`, the backend projects visible turns +
+			 * `collapsed_segments` placeholders and interprets `limit` as a target
+			 * turn count (clamped server-side). Omitted when unnegotiated.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 			// The viewer consumes journal positions, not publication seq. These
 			// bounded raw IDs let an off-page cached send learn its exact slot.
 			journalOrder: z.boolean().optional(),
@@ -2621,6 +2674,26 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * domain - so a rebuilt source cannot silently re-rank old bodies.
 			 */
 			expectedJournalGeneration: z.string().min(1).max(128).optional(),
+		})
+		.strict(),
+	/*
+	 * LAZY SPAN EXPAND (`GET /v1/desktop/sessions/{id}/history/span`): hydrates
+	 * the raw stripped journal entries for one collapsed segment `[fromId..toId]`
+	 * on demand when the reader opens its summary bar or jumps to a buried hit.
+	 * Bounded to 1..500 rows and 64 KiB..4 MiB per chunk so mega-runs paginate
+	 * safely under the IPC frame budget.
+	 */
+	z
+		.object({
+			op: z.literal("sessions.historySpan"),
+			sessionId,
+			fromId: id,
+			toId: id,
+			afterId: id.optional(),
+			limit: z.number().int().min(1).max(500).optional(),
+			maxBytes: z.number().int().min(65_536).max(4_194_304).optional(),
+			inlineUi: z.boolean().optional(),
+			journalOrder: z.boolean().optional(),
 		})
 		.strict(),
 	/*
@@ -2722,6 +2795,104 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.regex(/^[a-zA-Z0-9_:-]+$/)
 				.optional(),
 			limit: z.number().int().min(1).max(500).optional(),
+		})
+		.strict(),
+	/*
+	 * MESSAGING A CHILD (`docs/SUBAGENT_COMPOSER.md` § 3.6): the reader's composer
+	 * addresses one subagent of THIS session with the parent composer's own body.
+	 *
+	 * `childId` here is the child's JOB id (the `job_id` the control ops take and
+	 * the roster row carries), not its session id: the runtime resolves the job
+	 * through its own record and alias map, which is what makes the id returned
+	 * by a `resumed` outcome keep answering under the old one. It shares the
+	 * `sessionId` shape — twelve hex characters, never a path — so the URL is as
+	 * contained as `subagents.transcript`'s.
+	 *
+	 * The body is `sessions.message`'s verbatim (text, images, uploaded `files`,
+	 * `inputMode`, `delivery`) plus two child-only fields: `resume`, which the
+	 * client sets ONLY when its snapshot shows the child settled or paused (a
+	 * settled target without it answers `409 child_not_live (resumable: true)`, so a
+	 * race between paint and press never spends a relaunch the user did not see
+	 * coming), and `model`, the spec a resume relaunches under. There is no `mode`:
+	 * a live child is always mid-turn, so every send is a steer and `delivery`
+	 * says how it joins the turn.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.message"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			text: z.string().max(DESKTOP_MESSAGE_MAX_CHARS),
+			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			files: z.array(sessionFile).max(DESKTOP_MESSAGE_MAX_FILES).optional(),
+			inputMode: z.enum(["typed", "dictated", "mixed"]).optional(),
+			inputPath: z.string().max(1024).optional(),
+			delivery: z.enum(["steer", "queue", "both"]).optional(),
+			resume: z.boolean().optional(),
+			/*
+			 * `provider/model_id` or `inherit`; only read on a resume. Bounded like a
+			 * command argument rather than a message: it is a selector, not prose.
+			 */
+			model: z.string().min(1).max(256).optional(),
+			inlineUi: z.boolean().optional(),
+		})
+		.strict(),
+	/*
+	 * The child's model and effort, set by the OPERATOR (`child_set_model`): at
+	 * least one of the model pair or `effort`, exactly as the control frame
+	 * validates. The schema admits either alone and the route refuses the empty
+	 * body, so the one rule lives on the backend.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.set_model"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			provider: z.string().min(1).max(128).optional(),
+			modelId: z.string().min(1).max(256).optional(),
+			effort: z.string().min(1).max(64).optional(),
+		})
+		.strict(),
+	/*
+	 * Take back a steer this composer queued on the child (`child_recall`), by
+	 * the `requestId` that message was sent under — the composer's Esc.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.recall"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			commandId: requestId,
+		})
+		.strict(),
+	/*
+	 * Pause a LIVE child (`child_pause`) — the reader composer's Stop. A pause is
+	 * resumable (the next send with `resume: true` relaunches it), which is why
+	 * the control is not `job_cancel`.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.pause"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			reason: z.string().max(512).optional(),
+		})
+		.strict(),
+	/*
+	 * One child's live readings for the composer's strip (`child_status`, § 3.5):
+	 * model, effort and the per-model effort rungs, which are deliberately NOT on
+	 * every `JobState` row. Read on demand — when the reader opens, and after a
+	 * `subagents.set_model` ack.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.status"),
+			sessionId,
+			childId: sessionId,
 		})
 		.strict(),
 	/*
@@ -4931,6 +5102,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.max(10)
 				.refine((ids) => new Set(ids).size === ids.length, "Duplicate file")
 				.optional(),
+			vault_items: teamBridgeVaultItemsSchema.optional(),
 			mentions: teamBridgeMentionsSchema.optional(),
 		})
 		.strict(),
@@ -5223,6 +5395,36 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("team_bridge.status"),
 			boundary: agentMessagesBoundarySchema.optional(),
+		})
+		.strict(),
+	/*
+	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5, §6.12).
+	 * Strictly read-only status/listing proxies; reveal and Put are NEVER exposed
+	 * to Electron renderer or main process so plaintext secrets never cross IPC.
+	 */
+	z
+		.object({
+			op: z.literal("vault.status"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.item.status"),
+			vault_id: vaultId,
+			item_id: vaultItemId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vaults.list"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vault.items"),
+			vault_id: vaultId,
 		})
 		.strict(),
 	/*
@@ -5608,6 +5810,63 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	z.object({ op: z.literal("approvals.list") }).strict(),
+	/*
+	 * RADIENT GUARD (`features.guard`, core `server/routes/desktop_guard.py`, design
+	 * `docs/design/guard-desktop-routes.md`). Reads and the two SAFE-DIRECTION writes
+	 * the terminal's /guard screen also has: stop sharing, and lift a sticky answer.
+	 * THERE IS NO GRANT OP HERE, deliberately: a grant is answered only by the typed
+	 * `guard_consent` approval card (`approvals.approveOperation`), so nothing in this
+	 * family can carry a scope, a digest or a signature. `tenant` is an org id the
+	 * backend gave this app; it is pattern-bounded and `encodeURIComponent`ed into
+	 * the path, never composed into a fragment.
+	 */
+	z
+		.object({ op: z.literal("guard.status") })
+		.strict(),
+	z.object({ op: z.literal("guard.nonTeamCard") }).strict(),
+	z.object({ op: z.literal("guard.revoke"), tenant: guardTenant }).strict(),
+	z.object({ op: z.literal("guard.shareAgain"), tenant: guardTenant }).strict(),
+	/*
+	 * RADIENT GUARD C4 WORK-ONLY SHARING: per-org work team selection, work
+	 * pause/resume, deliberate enum-only reports, and per-session bind/private/
+	 * finish controls. Still zero grant or scope-widening ops here, and
+	 * `guard.reports.send` accepts ONLY the closed `kind` enum (zero session
+	 * prefills or free text).
+	 */
+	z
+		.object({ op: z.literal("guard.workScope.get"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workScope.save"),
+			tenantId: guardTenant,
+			teamIds: z.array(guardTeamId).max(256),
+		})
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.pause"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.resume"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.reports.send"),
+			tenantId: guardTenant,
+			kind: guardReportKind,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.get"), sessionId }).strict(),
+	z
+		.object({
+			op: z.literal("guard.sessions.bind"),
+			sessionId,
+			tenantId: guardTenant,
+			teamId: guardTeamId,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.private"), sessionId }).strict(),
+	z.object({ op: z.literal("guard.sessions.finish"), sessionId }).strict(),
 	z.object({ op: z.literal("approvals.approve"), approvalId }).strict(),
 	z.object({ op: z.literal("approvals.deny"), approvalId }).strict(),
 	// Profile writes echo the reviewed commitments, never a model-authored command.
@@ -5620,7 +5879,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.object({
 					op: z.literal(op),
 					approvalId,
-					operation: z.enum(["profile_save", "pair_phone"]),
+					operation: z.enum(["profile_save", "pair_phone", "guard_consent"]),
 					requestDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 					disclosureDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 				})
@@ -6485,7 +6744,10 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 			if (
 				request.body?.trim() === "" &&
 				(request.attachment_ids?.length ?? 0) === 0 &&
-				!(request.op === "team_bridge.messages.send" && request.files?.length)
+				!(
+					request.op === "team_bridge.messages.send" &&
+					(request.files?.length || request.vault_items?.length)
+				)
 			) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
@@ -7908,6 +8170,37 @@ export type DesktopCodeRequestSummary = {
 	 * rather than omitting it (`service.py`'s summary projection).
 	 */
 	comments?: number | null;
+	/**
+	 * Source branch ref (e.g. `feat/code-request-pills`), when the forge reported
+	 * it. Optional and nullable so older backends omitting the field remain
+	 * wire-compatible and the hover preview omits the Branch row cleanly.
+	 */
+	head_ref?: string | null;
+	/**
+	 * Target branch ref (e.g. `main`), paired with `head_ref` in the hover card.
+	 * Optional and nullable for backward compatibility with older backends.
+	 */
+	base_ref?: string | null;
+	/**
+	 * Forge author handle/login (without leading `@`, though callers normalize
+	 * defensively). Optional and nullable for older backends.
+	 */
+	author?: string | null;
+	/**
+	 * Plain-text excerpt of the PR/MR description sent by the backend for inline
+	 * hover previews. Optional and nullable so older backends omit it cleanly.
+	 */
+	body_excerpt?: string | null;
+	/**
+	 * Epoch seconds when the PR/MR was created, when reported by the forge.
+	 * Optional and nullable for older backends.
+	 */
+	created_at?: number | null;
+	/**
+	 * Canonical forge URL mirrored on the summary payload, when reported.
+	 * Optional and nullable for older backends.
+	 */
+	url?: string | null;
 };
 
 /**
@@ -8326,6 +8619,9 @@ const IMPORT_OPS: ReadonlySet<string> = new Set([
 
 const MESSAGE_OPS: ReadonlySet<string> = new Set([
 	"sessions.message",
+	// A child's message carries the SAME body as the parent's (text, inline
+	// images, file refs) to the same 900 kB wall, so it sits on the same tier.
+	"subagents.message",
 	"sessions.command",
 	// `sessions.fork` declares the SAME 200,000-character text field as
 	// `sessions.message` and carries it to the same session, so it belongs in the
@@ -8561,6 +8857,10 @@ const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	...MESH_READ_OPS,
 	...PROVIDER_WRITE_OPS,
 	...MESH_WRITE_OPS,
+	// Finishing a work session seals it and runs a zero-egress local check
+	// (which may invoke a local LLM classifier), so it needs the long budget.
+	// Deliberately NOT in READ_ONLY_OPS: it mutates session state.
+	"guard.sessions.finish",
 ]);
 
 /*
@@ -8773,6 +9073,21 @@ export function desktopRequestDeadlineMs(
 		request.operation === "pair_phone"
 	)
 		return APPROVAL_APPROVE_DEADLINE_MS;
+	/*
+	 * A GUARD CONSENT'S ACCEPT SIGNS THEN SENDS (security review U1 r1, S-4). The host
+	 * signs with the same presence-gated key (`guard/consent_op.py`: "A presence key
+	 * signs as well", so an OS prompt can outlive the 20 s control budget) and then
+	 * POSTs the grant to Radient inside the same request. A client that gave up at 20 s
+	 * while the host went on to sign and send would tell the member "nothing changed"
+	 * about a grant that then landed. The retry (`applyOperation`) never signs and keeps
+	 * the control budget, exactly like every other typed op.
+	 */
+	if (
+		typeof request !== "string" &&
+		request.op === "approvals.approveOperation" &&
+		request.operation === "guard_consent"
+	)
+		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "devices.remove" || op === "operator.setup.run")
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_DEADLINE_MS;
@@ -8898,6 +9213,10 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"vault.status",
+	"vault.item.status",
+	"vault.vaults.list",
+	"vault.vault.items",
 	"community.communities.list",
 	"community.bootstrap",
 	"community.channels",
@@ -8908,6 +9227,10 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"analytics.get",
 	"analytics.models",
 	"approvals.list",
+	"guard.status",
+	"guard.nonTeamCard",
+	"guard.workScope.get",
+	"guard.sessions.get",
 	"profileProposals.list",
 	"profileProposals.get",
 	"commands.entities",
@@ -8967,6 +9290,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"sessions.find",
 	"sessions.get",
 	"sessions.history",
+	"sessions.historySpan",
 	"sessions.files",
 	"sessions.userAttachments",
 	"sessions.list",
@@ -8978,6 +9302,9 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"sessions.variables.list",
 	"skills.list",
 	"subagents.transcript",
+	// The child's live readings for the reader's composer strip: a read of the
+	// runtime's own record, and the pane re-reads it rather than caching.
+	"subagents.status",
 	// The full-diff pages: reads of an immutable archived artifact.
 	"sessions.diff",
 	"subagents.diff",
@@ -9946,8 +10273,13 @@ export type DesktopAPI = {
 				 * and absent means the backend answers today's page byte for byte.
 				 */
 				openFrame?: boolean;
+				inlineUi?: boolean;
 				journalOrder?: boolean;
 				orderIds?: string[];
+				peerJournalSource?: boolean;
+				condensed?: boolean;
+				displayMode?: "by-turn" | "by-response";
+				hideCrossSession?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;
@@ -10941,6 +11273,75 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * client's check, and a hand-built request must not be able to turn an id
 		 * into a path fragment (the same rule the mesh writes state).
 		 */
+		case "guard.status":
+			return { path: "/v1/desktop/guard", method: "GET" };
+		case "guard.nonTeamCard":
+			return { path: "/v1/desktop/guard/non-team-card", method: "GET" };
+		case "guard.revoke":
+		case "guard.shareAgain":
+			return {
+				path: `/v1/desktop/guard/orgs/${encodeURIComponent(request.tenant)}/${request.op === "guard.revoke" ? "revoke" : "share-again"}`,
+				method: "POST",
+			};
+		case "guard.workScope.get":
+			return {
+				path: `/v1/desktop/guard/work-scope?tenant_id=${encodeURIComponent(request.tenantId)}`,
+				method: "GET",
+			};
+		case "guard.workScope.save":
+			return {
+				path: "/v1/desktop/guard/work-scope",
+				method: "PUT",
+				body: {
+					tenant_id: request.tenantId,
+					team_ids: request.teamIds,
+				},
+			};
+		case "guard.workScope.pause":
+			return {
+				path: "/v1/desktop/guard/work-scope/pause",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.workScope.resume":
+			return {
+				path: "/v1/desktop/guard/work-scope/resume",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.reports.send":
+			return {
+				path: "/v1/desktop/guard/reports/send",
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					kind: request.kind,
+				},
+			};
+		case "guard.sessions.get":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}`,
+				method: "GET",
+			};
+		case "guard.sessions.bind":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/bind`,
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					team_id: request.teamId,
+				},
+			};
+		case "guard.sessions.private":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/private`,
+				method: "POST",
+			};
+		case "guard.sessions.finish":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/finish`,
+				method: "POST",
+			};
 		case "approvals.approve":
 			return {
 				path: `/v1/desktop/approvals/${encodeURIComponent(request.approvalId)}/approve`,
@@ -11513,6 +11914,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "sessions.get": {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
+			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
 				/*
@@ -11580,8 +11987,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "sessions.history": {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) query.set("inline_ui", "1");
-			query.set("limit", String(request.limit ?? 100));
+			query.set(
+				"limit",
+				String(request.limit ?? (request.condensed ? 12 : 100)),
+			);
 			if (request.beforeId) query.set("before_id", request.beforeId);
+			if (request.aroundId) query.set("around_id", request.aroundId);
 			/*
 			 * `open_frame=1` only when the caller negotiated it (see the request
 			 * schema): the unit of `limit` changes with the flag, so a page served a
@@ -11602,6 +12013,14 @@ export function desktopEndpoint(request: DesktopRequest): {
 				 * backend ignores the unknown parameter and keeps dropping the rows.
 				 */
 				query.set("diff_bindings", "1");
+			}
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				query.set("supplements", "1");
+				query.set("diff_bindings", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
 			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
@@ -11644,6 +12063,23 @@ export function desktopEndpoint(request: DesktopRequest): {
 			}
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/history?${query}`,
+				method: "GET",
+			};
+		}
+		case "sessions.historySpan": {
+			const query = new URLSearchParams();
+			query.set("from_id", request.fromId);
+			query.set("to_id", request.toId);
+			if (request.afterId) query.set("after_id", request.afterId);
+			query.set("limit", String(request.limit ?? 400));
+			query.set("max_bytes", String(request.maxBytes ?? 1_572_864));
+			query.set("entry_ts", "1");
+			if (request.journalOrder !== false) query.set("journal_order", "1");
+			query.set("supplements", "1");
+			query.set("diff_bindings", "1");
+			if (request.inlineUi === true) query.set("inline_ui", "1");
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/history/span?${query}`,
 				method: "GET",
 			};
 		}
@@ -11714,6 +12150,65 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "GET",
 			};
 		}
+		case "subagents.message":
+			/*
+			 * The parent's `messages` body, verbatim, on the child route (§ 3.6): the
+			 * same conditional spreads for the same `extra="forbid"` reason, and no
+			 * `mode` — a live child is always mid-turn, so the route always steers
+			 * and only `delivery` says how. `resume` rides only when true, so an
+			 * ordinary send to a live child is byte-identical to the parent's steer
+			 * body plus nothing; a `false` on the wire would read as a statement.
+			 */
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/messages`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					text: request.text,
+					images: request.images ?? [],
+					...(request.files?.length ? { files: request.files } : {}),
+					...(request.inlineUi === true ? { inline_ui: true } : {}),
+					...(request.inputMode ? { input_mode: request.inputMode } : {}),
+					...(request.inputPath ? { input_path: request.inputPath } : {}),
+					...(request.delivery ? { delivery: request.delivery } : {}),
+					...(request.resume === true ? { resume: true } : {}),
+					...(request.model ? { model: request.model } : {}),
+				},
+			};
+		case "subagents.set_model":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/model`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.provider ? { provider: request.provider } : {}),
+					...(request.modelId ? { model_id: request.modelId } : {}),
+					...(request.effort ? { effort: request.effort } : {}),
+				},
+			};
+		case "subagents.recall":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/recall`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					command_id: request.commandId,
+				},
+			};
+		case "subagents.pause":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/pause`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.reason ? { reason: request.reason } : {}),
+				},
+			};
+		case "subagents.status":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/status`,
+				method: "GET",
+			};
 		case "sessions.message":
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/messages`,
@@ -13061,6 +13556,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 						? { attachment_ids: request.attachment_ids }
 						: {}),
 					...(request.files?.length ? { files: request.files } : {}),
+					...(request.vault_items?.length
+						? { vault_items: request.vault_items }
+						: {}),
 					// Omitted (never `[]`) when empty: the pre-mention wire, byte for byte.
 					...(request.mentions?.length ? { mentions: request.mentions } : {}),
 				},
@@ -13250,6 +13748,32 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "team_bridge.directory":
 			return {
 				path: `/v1/desktop/team-bridge/directory?tenant_id=${encodeURIComponent(request.tenant_id)}`,
+				method: "GET",
+			};
+		/*
+		 * RADIENT VAULT METADATA-ONLY DESKTOP PROXIES (C4 Spec §5.2).
+		 * Path segments are pre-validated against `^vlt_[0-9a-f]{24}$` /
+		 * `^vit_[0-9a-f]{24}$` and still encoded; query values go through
+		 * URLSearchParams. Reveal/Put routes are intentionally absent.
+		 */
+		case "vault.status":
+			return {
+				path: `/v1/desktop/vault/status?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.item.status":
+			return {
+				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/status`,
+				method: "GET",
+			};
+		case "vault.vaults.list":
+			return {
+				path: `/v1/desktop/vault/vaults?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.vault.items":
+			return {
+				path: `/v1/desktop/vault/vaults/${encodeURIComponent(request.vault_id)}/items`,
 				method: "GET",
 			};
 		/*
@@ -13994,7 +14518,13 @@ export type ReadFileBytesFailure =
 	| "unreadable";
 
 export type ReadFileBytesResponse =
-	| { success: true; data: Uint8Array; sizeBytes: number }
+	| {
+			success: true;
+			data: Uint8Array;
+			sizeBytes: number;
+			/** Present only when an explicit preview request produced a derivative. */
+			previewMimeType?: "image/png";
+	  }
 	| {
 			success: false;
 			code: ReadFileBytesFailure;

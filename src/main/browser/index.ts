@@ -43,6 +43,7 @@ import {
 	presentPopupWindow,
 } from "../window-raise";
 import { providerFrameFocused } from "./actions/auth-prompt-input";
+import { ISOLATED_WORLD_ID } from "./actions/page";
 import { discardRecordingForAuthPrompt } from "./actions/recording";
 import {
 	createRecordingEncoderService,
@@ -124,7 +125,10 @@ import {
 import { paneNavigationDirection } from "./navigation-chord";
 import { OwnershipLedger } from "./ownership";
 import { buildPageContextMenuItems } from "./page-context-menu";
+import { keepPageOutOfWindowDragRegions } from "./page-drag-regions";
 import {
+	PASSKEY_PENDING_MS,
+	PASSKEY_PENDING_WITH_PLATFORM_MS,
 	PasskeyNotices,
 	type PasskeyOpenOutcome,
 	continuePasskeyNoticeInUserTab,
@@ -138,6 +142,7 @@ import {
 	linkLoadLeftNoPage,
 	routePopup,
 } from "./popups";
+import { feedInputEvent, feedMouseEvent } from "./presence/input-feed";
 import {
 	BROWSER_PARTITION,
 	type ClearWhat,
@@ -352,6 +357,9 @@ export interface StartBrowserHostOptions {
 		preloadPath: string;
 	};
 	log: (message: string) => void;
+	/** Debug-level log: the human/agent arbiter's observed hold durations
+	 * (counts and milliseconds only). Falls back to `log`. */
+	debug?: (message: string) => void;
 }
 
 export interface BrowserHostHandle {
@@ -1411,6 +1419,11 @@ async function initializeBrowserHost(
 		// Assigned right after the registry exists; the registry calls back into it
 		// only from layout passes, none of which run during construction.
 		let compositeBridge: CompositeBridge | null = null;
+		// The agent presence overlay lives on the host, which is built AFTER the
+		// registry it needs; the registry's own callbacks reach it through these two,
+		// which do nothing until it exists.
+		let presenceLayoutChanged: () => void = () => {};
+		let forgetPresence: (tabId: number) => void = () => {};
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1505,6 +1518,9 @@ async function initializeBrowserHost(
 				engagement.activated(snapshot.activeTabId);
 				addressOverlay?.onLayout(snapshot);
 				approvalsOverlay?.onLayout(snapshot);
+				// A tab that just became the presented one gets its agent pointer, in
+				// place; one that just stopped being presented has it taken off.
+				presenceLayoutChanged();
 				syncPasskeyNotice();
 				// addTab marks even a background tab active inside the adapter. Reassert
 				// the registry's user-selected tab after EVERY layout, including when an
@@ -1821,6 +1837,8 @@ async function initializeBrowserHost(
 			// so a stale notice cannot outlive the tab it described.
 			authRequests.forget(webContentsId);
 			engagement.clear(tabId);
+			// A closed tab has no pointer, no takeover and no pending hold.
+			forgetPresence(tabId);
 			// Either end of a passkey-continue link closing ends the link: a copy
 			// closed before its sign-in finished must never refresh the agent tab,
 			// and a closed agent tab has nothing to refresh.
@@ -1966,6 +1984,7 @@ async function initializeBrowserHost(
 					})
 				: undefined,
 			log,
+			debug: options.debug,
 			onChanged: notifyChanged,
 			facts: () => facts,
 			forgetSiteData: (origin) => {
@@ -2001,6 +2020,8 @@ async function initializeBrowserHost(
 					}
 				: undefined,
 		});
+		presenceLayoutChanged = () => host.presenceController.renderingChanged();
+		forgetPresence = (tabId) => host.presenceController.forget(tabId);
 		forgetPasskeyContinue = (tabId) =>
 			host.passkeyContinueLinks.forgetTab(tabId);
 		// Main can resolve language after renderer renegotiation. Publish from the
@@ -2111,7 +2132,12 @@ async function initializeBrowserHost(
 		// Engagement is a LIVE signal (review B3): a person who left the app is not
 		// engaging any tab, so a provider document cannot load on the strength of
 		// a selection made before they left (`tab-engagement.ts`).
-		const endEngagementOnBlur = (): void => engagement.windowBlurred();
+		const endEngagementOnBlur = (): void => {
+			engagement.windowBlurred();
+			// A button held when the window lost focus will not report its release
+			// to this page; do not leave the agent waiting on it.
+			host.presenceController.arbiter.pointerLostEverywhere();
+		};
 		options.window.on("blur", endEngagementOnBlur);
 		options.window.on("closed", resetChordFocus);
 		// A renderer that reloads (HMR, Cmd+R on a non-browser route) or crashes runs
@@ -2590,6 +2616,15 @@ async function initializeBrowserHost(
 			// default. Cookies/policy still use the same persistent partition.
 			view.webContents.setZoomMode("isolated");
 			view.webContents.setZoomFactor(1);
+			// A page's own `app-region: drag` would make that part of OUR window
+			// title bar the moment this view is presented: the person's click is
+			// swallowed as a window drag and a double-click zooms the window, while
+			// the agent's CDP input keeps working (operator report, 0.67.0). And
+			// Electron keeps that region for the life of the tab, across every
+			// later navigation, unless a document reports an empty one. Armed
+			// here, before the view can be attached, so no tab view exists without
+			// it; `page-drag-regions.ts` has the mechanism and the measurements.
+			keepPageOutOfWindowDragRegions(view.webContents, ISOLATED_WORLD_ID);
 			window.contentView.addChildView(view);
 			// SIZED BEFORE THE FIRST HIDE, and the order is load-bearing: measured on
 			// Electron 44, a WebContentsView that is hidden first and sized afterwards
@@ -2645,7 +2680,12 @@ async function initializeBrowserHost(
 								tabId,
 								`${frame.processId}:${frame.routingId}`,
 							),
-							!webauthnInstall.configured,
+							// Pending is observed in BOTH gate states: a configured
+							// Touch ID authenticator does not serve every request
+							// (usb/hybrid-only allowCredentials never reach it).
+							webauthnInstall.configured
+								? PASSKEY_PENDING_WITH_PLATFORM_MS
+								: PASSKEY_PENDING_MS,
 						),
 					)
 					.catch(() => {
@@ -2709,7 +2749,27 @@ async function initializeBrowserHost(
 			 * suggestion child's row-commit observer is a different WebContents
 			 * and is not involved.
 			 */
+			// A document that just became ready has no agent pointer in it; if one
+			// is showing on this tab, put it back in place.
+			contents.on("dom-ready", () =>
+				host.presenceController.documentChanged(tabId),
+			);
 			contents.on("before-mouse-event", (_event, mouse) => {
+				// THE HUMAN/AGENT ARBITER'S FEED FOR THE BUTTONS, and it is first
+				// because the return below drops everything but the two button
+				// edges. A person's press, release, move and leave on this page are
+				// recorded as booleans and counts - never coordinates - so an agent
+				// command arriving mid-gesture waits for them instead of acting
+				// under their hand. The host's own CDP input reaches this same
+				// event, so it is fenced the way the engagement gesture below is.
+				// THE WHEEL IS NOT SEEN HERE: this event never fires for it; see
+				// the `input-event` listener below.
+				feedMouseEvent(
+					host.presenceController.arbiter,
+					tabId,
+					mouse,
+					cdp.isDispatchingInput(contents.id),
+				);
 				if (mouse.type === "mouseLeave") {
 					engagement.pagePointerLeft(tabId);
 					return;
@@ -2730,6 +2790,21 @@ async function initializeBrowserHost(
 				};
 				if (mouse.type === "mouseDown") engagement.pagePressed(tabId, gesture);
 				else engagement.pageReleased(tabId, gesture);
+			});
+			// THE ARBITER'S FEED FOR SCROLLING. `before-mouse-event` reports button
+			// edges and moves but not the wheel (measured on Electron 45.1.0: a
+			// wheel that scrolled the page by 120 px raised nothing there), so a
+			// person's scrolling is read from the event that does carry it. Only
+			// THAT it happened is kept, and the host's own CDP input is fenced
+			// out; the agent's `scroll` verb is a page expression, not input, and
+			// never arrives here at all.
+			contents.on("input-event", (_event, input) => {
+				feedInputEvent(
+					host.presenceController.arbiter,
+					tabId,
+					input,
+					cdp.isDispatchingInput(contents.id),
+				);
 			});
 			// The user's own navigation starts here; a page/agent-initiated one shares
 			// the event, which is why the design scopes "navigating dismisses" to the
@@ -3026,6 +3101,15 @@ async function initializeBrowserHost(
 			 * renderer.
 			 */
 			contents.on("before-input-event", (event, input) => {
+				// The arbiter's key feed: THAT a key went down, never which one - the
+				// person may be typing a password. An agent's own `press` arrives here
+				// too and is fenced by the CDP key counter.
+				if (input.type === "keyDown") {
+					host.presenceController.arbiter.keyDown(
+						tabId,
+						cdp.isDispatchingKey(contents.id),
+					);
+				}
 				const record = registry.get(tabId);
 				const owns =
 					record === registry.activeTab && record?.presented === true;

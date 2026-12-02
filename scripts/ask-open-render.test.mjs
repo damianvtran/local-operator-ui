@@ -95,6 +95,7 @@ const bundle = await build({
 			export { askDismissals } from "./src/renderer/src/features/chat/ask-open-policy";
 			export { resolveSessionAskFrame } from "./src/renderer/src/features/chat/session-asks";
 			export { askQueueView } from "./src/renderer/src/features/chat/ask-queue";
+			export { projectInlineAsks, inlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";
 			export { askClaimsEscape } from "./src/renderer/src/features/chat/ask-queue";
 			export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
@@ -132,6 +133,8 @@ const bundle = await build({
 	banner: {
 		js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 	},
+	// jsdom checks the drawer's behaviour, not its Markdown and KaTeX styles.
+	loader: { ".css": "empty" },
 	// The renderer's own aliases: the stores reach `@features` for the slot arithmetic.
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
@@ -157,6 +160,8 @@ const {
 	useAskOpenPolicy,
 	askDismissals,
 	askQueueView,
+	projectInlineAsks,
+	inlineAsks,
 	resolveSessionAskFrame,
 	askClaimsEscape,
 	registerComposerFocus,
@@ -395,6 +400,180 @@ test("state 1 - no asks on open: the drawer stays closed, and an arriving ask do
 		"an ask ARRIVING never forces the surface open",
 	);
 	assert.equal(view.drawer(), null);
+});
+
+test("the inline press reveals and focuses the exact pending form, not the head or a reused id", async (t) => {
+	reset();
+	const sessionId = "fixture-session";
+	const first = ask();
+	const target = ask("open", {
+		questions: [
+			{
+				id: "target",
+				question: "See the [release guide](https://example.com/releases).",
+				options: [{ label: "staging" }],
+			},
+		],
+	});
+	const other = ask("open", { session_id: "other-session" });
+	const settled = ask("answered");
+	const frontend = withRows([first, target, other, settled]);
+	const projected = inlineAsks(sessionId, askQueueView(frontend).rows);
+	assert.equal(
+		projected.find((item) => item.target.askId === settled.ask_id)?.delivered,
+		true,
+	);
+	const cards = projectInlineAsks(projected, []).fallback.map((card) => {
+		assert.ok(
+			"ask" in card,
+			"no journal records means only Ask cards can fall back",
+		);
+		return card.ask;
+	});
+	assert.deepEqual(
+		new Set(cards.map((card) => card.target.askId)),
+		new Set([first.ask_id, target.ask_id]),
+		"a delivered historical ask cannot become a door on a cold pane",
+	);
+	const pending = cards.find((card) => card.target.askId === target.ask_id);
+	assert.ok(pending);
+	const origin = document.createElement("button");
+	const container = document.createElement("div");
+	document.body.append(origin, container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		origin.remove();
+		container.remove();
+	});
+	// jsdom has no layout. Model the measured short drawer: native focus may
+	// land on the correct option without escaping the sticky action band.
+	const listSelector = "[data-lo-ask-list]";
+	const actionsSelector = "[data-lo-ask-actions]";
+	const element = window.Element.prototype;
+	const originalRect = element.getBoundingClientRect;
+	const originalHeight = Object.getOwnPropertyDescriptor(
+		element,
+		"clientHeight",
+	).get;
+	const optionInTarget = (node) =>
+		node.matches("[data-ask-option]") &&
+		node.closest("[data-lo-ask-row]")?.dataset.loAskRow === target.ask_id;
+	let listHeight = 540;
+	t.mock.getter(element, "clientHeight", function () {
+		return container.contains(this) && this.matches(listSelector)
+			? listHeight
+			: originalHeight.call(this);
+	});
+	t.mock.method(element, "getBoundingClientRect", function () {
+		if (container.contains(this)) {
+			if (this.matches(listSelector))
+				return new window.DOMRect(0, 72, 400, listHeight);
+			if (this.matches(actionsSelector))
+				return new window.DOMRect(0, 529, 400, 83);
+			if (optionInTarget(this)) {
+				const list = this.closest(listSelector);
+				return new window.DOMRect(16, 520.68 - list.scrollTop, 350, 31.5);
+			}
+		}
+		return originalRect.call(this);
+	});
+	const nativeFocus = window.HTMLElement.prototype.focus;
+	const insetsAtFocus = [];
+	t.mock.method(window.HTMLElement.prototype, "focus", function (options) {
+		if (container.contains(this) && optionInTarget(this)) {
+			assert.equal(
+				options?.preventScroll,
+				true,
+				"only the drawer moves on inline entry",
+			);
+			insetsAtFocus.push(
+				this.closest(listSelector).style.getPropertyValue("--lo-ask-actions-h"),
+			);
+		}
+		return nativeFocus.call(this, options);
+	});
+	let submits = 0;
+	let handled = 0;
+	const renderDrawer = async (reveal, frame = frontend) => {
+		await act(async () =>
+			root.render(
+				h(AskDrawer, {
+					frontend: frame,
+					scope: "session",
+					onAnswer: () => submits++,
+					onClose: () => {},
+					inlineAnswer: reveal && {
+						sessionId,
+						request: { target: reveal, origin },
+						handled: () => handled++,
+					},
+				}),
+			),
+		);
+	};
+	await renderDrawer(pending.target);
+	const list = container.querySelector(listSelector);
+	const guide = list.querySelector('a[href="https://example.com/releases"]');
+	assert.equal(guide.tabIndex, 0, "the link stays reachable by Tab");
+	assert.ok(optionInTarget(document.activeElement));
+	assert.equal(
+		insetsAtFocus[0],
+		"",
+		"the cold landing precedes the passive height publisher",
+	);
+	assert.equal(
+		list.scrollTop,
+		28,
+		"the option and 4px ring now clear the sticky band",
+	);
+	await renderDrawer(null);
+	const settledFilter = [
+		...container.querySelectorAll("[data-lo-ask-filter] button"),
+	].find((el) => el.textContent.includes("Settled"));
+	assert.ok(settledFilter);
+	await act(async () => settledFilter.click());
+	assert.equal(
+		container.querySelector(`[data-lo-ask-row="${target.ask_id}"]`),
+		null,
+	);
+	list.scrollTop = 0;
+	await renderDrawer(pending.target);
+	const active = document.activeElement;
+	assert.equal(
+		active.closest("[data-lo-ask-row]")?.dataset.loAskRow,
+		target.ask_id,
+	);
+	assert.ok(active.matches("[data-ask-option]"));
+	assert.equal(
+		list.scrollTop,
+		28,
+		"revealing Pending also clears the new sticky band",
+	);
+	assert.equal(submits, 0, "focusing a particular ask cannot submit it");
+	listHeight = 590;
+	list.scrollTop = 0;
+	await renderDrawer(pending.target);
+	assert.equal(
+		list.scrollTop,
+		0,
+		"a clear option does not reposition the list",
+	);
+	await renderDrawer({ ...pending.target, sessionId: "other-session" });
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	await renderDrawer(
+		pending.target,
+		withRows([first, { ...target, created_at: target.created_at + 1_000 }]),
+	);
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	await renderDrawer(pending.target, withRows([first, answered(target)]));
+	assert.equal(document.activeElement.closest("[data-lo-ask-row]"), null);
+	assert.equal(
+		handled,
+		6,
+		"each targeted request is consumed, including rejected ones",
+	);
+	assert.equal(submits, 0);
 });
 
 test("state 2 - pending on open: the drawer opens by itself, once", async (t) => {

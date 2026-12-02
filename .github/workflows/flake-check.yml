@@ -26,7 +26,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: pnpm
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
       - run: pnpm install --frozen-lockfile
       - name: Repeat small lanes in rotating order
         shell: bash

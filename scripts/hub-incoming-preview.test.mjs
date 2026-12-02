@@ -225,7 +225,7 @@ async function mount() {
 					b.onResolve(
 						{
 							filter:
-								/^@features\/agent-hub\/(hooks\/use-memberships-query|org-access)$/,
+								/^@features\/(agent-hub\/(hooks\/use-memberships-query|org-access)|settings\/settings-dialog-store)$/,
 						},
 						(a) => ({
 							path: a.path,
@@ -320,18 +320,21 @@ async function mount() {
 																								"@features/agent-hub/org-access"
 																							? "export const usableOrgs = () => [];"
 																							: args.path ===
-																									"@shared/api/local-operator/hub-link-hooks"
-																								? 'export const useHubLinks = () => ({}); export const hubLinksKey = ["hub", "links"];'
-																								: args.path === "router"
-																									? "export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];"
-																									: args.path === "icons"
-																										? `import { createElement } from "react";
+																									"@features/settings/settings-dialog-store"
+																								? "export const openSettings = () => {};"
+																								: args.path ===
+																										"@shared/api/local-operator/hub-link-hooks"
+																									? 'export const useHubLinks = () => ({}); export const hubLinksKey = ["hub", "links"];'
+																									: args.path === "router"
+																										? "export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];"
+																										: args.path === "icons"
+																											? `import { createElement } from "react";
 												   export default new Proxy({}, { get: () => () => createElement("span", null) });
 												   export const Check = () => null; export const CircleAlert = () => null;
 												   export const CircleArrowDown = () => null; export const CircleHelp = () => null;
 												   export const Link2 = () => null; export const LoaderCircle = () => null;
 												   export const TriangleAlert = () => null;`
-																										: "export {};";
+																											: "export {};";
 						return { contents, loader: "js" };
 					});
 				},

@@ -41,6 +41,8 @@ export type StreamCapabilityFlags = {
 	peerJournalSource: boolean;
 	/** Unlike read-side query negotiation, a strict POST needs backend support. */
 	inlineUi?: boolean;
+	/** `features.condensed_history >= 1`: server-projected collapsed spans + lazy expand. */
+	condensedHistory?: boolean;
 };
 
 let recorded: StreamCapabilityFlags | null = null;
@@ -71,6 +73,7 @@ export function recordStreamCapabilityFlags(
 		journalOrder: flags.journalOrder === true,
 		peerJournalSource: flags.peerJournalSource === true,
 		...(flags.inlineUi === true ? { inlineUi: true } : {}),
+		...(flags.condensedHistory === true ? { condensedHistory: true } : {}),
 	};
 }
 

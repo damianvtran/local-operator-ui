@@ -96,8 +96,12 @@ export function readRouteFrame(document, main, box, roleGround) {
 						":scope > :is([data-browser-route-chrome], [data-browser-route-pending-chrome])",
 					)
 				: null;
+	const browserChrome = frameOwner === "browser" ? chrome : null;
+	const browserAddress = browserChrome?.querySelector(
+		"[data-browser-address-row]",
+	);
 	const browserPending =
-		chrome?.hasAttribute("data-browser-route-pending-chrome") ?? false;
+		browserChrome?.hasAttribute("data-browser-route-pending-chrome") ?? false;
 	const chromeTail =
 		chromeHost && frameOwner === "browser" && !browserPending
 			? Array.from(
@@ -193,6 +197,17 @@ export function readRouteFrame(document, main, box, roleGround) {
 			frameBorder: frameStyle?.borderInlineStartWidth ?? null,
 			frameClip: frameStyle?.overflow ?? null,
 			chrome: visibleBox(chrome),
+			browserTrack: visibleBox(
+				browserChrome?.querySelector("[data-browser-tab-track]"),
+			),
+			browserTab: visibleBox(browserChrome?.querySelector('[role="tab"]')),
+			browserTablist: visibleBox(
+				browserChrome?.querySelector('[role="tablist"]'),
+			),
+			browserAddress: visibleBox(browserAddress),
+			browserAddressRule: browserAddress
+				? getComputedStyle(browserAddress).borderBottomColor
+				: null,
 			chromeTail,
 			chromePad: chrome
 				? Number.parseFloat(getComputedStyle(chrome).paddingTop)
@@ -457,8 +472,8 @@ export function checkRouteFrame(
 		);
 	} else {
 		// Integrated Chat moves the tabs into the OS clearance; fullscreen/native
-		// leaves the shell pad above them. Browser's chrome starts at the main top
-		// and spends the shell pad inside its own row (or pending placeholder).
+		// leaves the shell pad above them. Browser is already flush: the tabs
+		// spend that height beside the titlebar controls, not below them.
 		const chromeTop =
 			main &&
 			main.top +
@@ -472,6 +487,26 @@ export function checkRouteFrame(
 			rowsAbut &&= chromeEnd !== null && near(row.top, chromeEnd);
 			chromeEnd = end(row);
 		}
+		const {
+			browserPending,
+			browserTrack,
+			browserTablist,
+			browserTab,
+			browserAddress,
+			browserAddressRule,
+		} = reading;
+		const browserChromeFlush =
+			!!chrome &&
+			near(reading.chromePad, 0) &&
+			(browserPending ||
+				(!!browserTrack &&
+					!!browserTablist &&
+					!!browserAddress &&
+					near(browserTrack.top, chrome.top) &&
+					(!browserTab || near(browserTab.top, chrome.top + 4)) &&
+					near(browserAddress.top, end(browserTablist)) &&
+					near(end(browserAddress), end(chrome)) &&
+					["transparent", "rgba(0, 0, 0, 0)"].includes(browserAddressRule)));
 		check(
 			`${path}: one clearance with route chrome outside and directly above its body frame`,
 			!!main &&
@@ -482,9 +517,7 @@ export function checkRouteFrame(
 				rowsAbut &&
 				near(frame.top, chromeEnd) &&
 				end(chrome) >= main.top + reading.mainPad - 0.5 &&
-				(owner !== "browser" ||
-					reading.browserPending ||
-					near(reading.chromePad, reading.mainPad)),
+				(owner !== "browser" || browserChromeFlush),
 			JSON.stringify({
 				frame,
 				main,
@@ -494,6 +527,11 @@ export function checkRouteFrame(
 				chromeTail: reading.chromeTail,
 				pad: reading.mainPad,
 				chromePad: reading.chromePad,
+				browserTrack: reading.browserTrack,
+				browserTab: reading.browserTab,
+				browserTablist: reading.browserTablist,
+				browserAddress: reading.browserAddress,
+				browserAddressRule,
 				band,
 			}),
 		);

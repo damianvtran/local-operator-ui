@@ -851,3 +851,103 @@ test("the store no longer carries a reader-less `sessionByAgent` map", () => {
 		"the chat page must not read the removed map",
 	);
 });
+
+test("the palette's list fade ramps to the inset well's own ground, not a separate token", () => {
+	/*
+	 * THE BAND NO OTHER CHECK COULD SEE. The two-tier Composer Sibling command
+	 * palette paints its outer shell with `--lo-surface` and its gleaming inset
+	 * well (`[data-palette-well]`) with `--palette-paper` (`--lo-elevated`),
+	 * declared on `[data-command-palette]` so every descendant inherits the exact
+	 * computed ground. If the fade ever drifted onto a different token than the
+	 * well's `background-color`, the last row would sit under a visible band.
+	 */
+	const palette = read(PALETTE_SOURCE);
+	const fade = palette.match(/className="([^"]*\bbg-gradient-to-t\b[^"]*)"/);
+	assert.ok(fade, "the list's bottom fade must still be a gradient");
+	assert.match(
+		fade[1],
+		/\bfrom-\[var\(--palette-paper\)\]/,
+		`the fade must ramp to the well's ground, --palette-paper: ${fade[1]}`,
+	);
+	assert.match(
+		fade[1],
+		/\bto-transparent\b/,
+		"the fade still opens upward into the list it covers",
+	);
+	assert.match(
+		palette,
+		/data-command-palette=""/,
+		"the dialog must opt into `[data-command-palette]` so descendants inherit `--palette-paper`",
+	);
+	assert.match(
+		palette,
+		/data-palette-well=""/,
+		"the search row and results list must live inside the unified `[data-palette-well]` inset well",
+	);
+
+	const css = read("src/renderer/src/styles/index.css");
+	assert.match(
+		css,
+		/\[data-command-palette\][^{]*\{[^}]*--palette-paper:/,
+		"`--palette-paper` must be declared on `[data-command-palette]` itself, so descendants inherit it",
+	);
+	assert.match(
+		css,
+		/\[data-command-palette\]\s+\[data-palette-well\]\s*\{[^}]*background-color:\s*var\(--palette-paper\)/,
+		"the inset well must PAINT the `--palette-paper` variable the fade reads, or the two grounds drift",
+	);
+});
+
+test("clickable footer scope pills and close button keep focus on the query field", () => {
+	const palette = withoutComments(read(PALETTE_SOURCE));
+	assert.match(
+		palette,
+		/data-palette-scope-pill=""/,
+		"scope legend entries must render clickable `[data-palette-scope-pill]` buttons",
+	);
+	assert.match(
+		palette,
+		/aria-pressed=\{outcome\.scope === entry\.scope\}/,
+		"scope pills must expose toggle state via `aria-pressed`",
+	);
+	assert.match(
+		palette,
+		/data-palette-scope-pill=""[\s\S]{0,160}onMouseDown=\{\(event\) => event\.preventDefault\(\)\}/,
+		"scope pills must prevent mousedown focus theft so the search field keeps focus",
+	);
+	assert.match(
+		palette,
+		/const handleToggleScopePill = useCallback\([\s\S]*?outcome\.scope === scope\s*\?\s*outcome\.terms\s*:\s*outcome\.terms\s*\?\s*`\$\{glyph\}\$\{outcome\.terms\}`\s*:\s*glyph[\s\S]*?document\.getElementById\(INPUT_ID\)[\s\S]*?setSelectionRange\(next\.length, next\.length\)/,
+		"clicking a scope pill must toggle/switch scope while preserving typed terms and seating the caret at the end of `INPUT_ID`",
+	);
+	assert.match(
+		palette,
+		/data-palette-footer-btn=""[\s\S]{0,140}onMouseDown=\{\(event\) => event\.preventDefault\(\)\}[\s\S]{0,80}onClick=\{closeCommandPalette\}/,
+		"the footer `esc to close` control must be a clickable `[data-palette-footer-btn]` calling `closeCommandPalette` without stealing focus",
+	);
+});
+
+test("destructive active rows carry the danger marker and forced-colors fallback", () => {
+	const palette = withoutComments(read(PALETTE_SOURCE));
+	assert.match(
+		palette,
+		/data-destructive=\{item\.destructive \? "true" : undefined\}/,
+		"PaletteRow must expose `data-destructive` for the danger-wash active styling",
+	);
+	const css = read("src/renderer/src/styles/index.css");
+	assert.match(
+		css,
+		/\[data-command-palette\]\s+\[role="option"\]\[aria-selected="true"\]\[data-destructive="true"\]\s*\{[^}]*background-color:\s*var\(--lo-danger-wash\);/,
+		"destructive active rows must paint `--lo-danger-wash`",
+	);
+	assert.match(
+		css,
+		/\[data-command-palette\]\s+\[role="option"\]\[aria-selected="true"\]\[data-destructive="true"\]::before\s*\{[^}]*background-color:\s*var\(--lo-danger\);/,
+		"destructive active rows must draw the 2px leading `--lo-danger` pill",
+	);
+	assert.match(
+		css,
+		/@media\s*\(forced-colors:\s*active\)\s*\{[\s\S]*?\[data-command-palette\][\s\S]*?\[role="option"\]\[aria-selected="true"\][\s\S]*?\[data-palette-scope-pill\]\[aria-pressed="true"\][\s\S]*?outline:\s*1px solid Highlight;/,
+		"forced-colors mode must keep an explicit Highlight outline on active rows and pressed scope pills",
+	);
+});

@@ -1,5 +1,6 @@
 import { BrowserPane } from "@features/browser/components/browser-pane";
 import { useConversationApprovals } from "@features/browser/hooks/use-conversation-approvals";
+import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
 import {
 	attentionCause,
 	groupRows,
@@ -8,6 +9,7 @@ import { CodeReviewPane } from "@features/code-review/components/code-review-pan
 import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
 import {
 	DrawerAllConversations,
 	DrawerBackToTop,
@@ -88,6 +90,7 @@ import {
 	DRAFT_CONSOLE_OWNER,
 	isDraftConsoleOwner,
 } from "../../../../../shared/console-owner";
+import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
 import {
 	type CanonicalFrontendState,
 	type CanonicalModel,
@@ -103,6 +106,7 @@ import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
+	askApprovalPlacement,
 	askCommandStillRunnable,
 	fileAskCommand,
 	readAskAgentPlacement,
@@ -124,6 +128,11 @@ import {
 } from "../ask-queue";
 import { CanonicalTranscript } from "../canonical/canonical-transcript";
 import type { UndeliveredTurn } from "../canonical/canonical-transcript";
+import {
+	type InlineAskReveal,
+	inlineAsks,
+	matchesInlineAsk,
+} from "../canonical/inline-asks";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
 	type MusicJobsLive,
@@ -202,6 +211,13 @@ import type { AidaWakeIdentity } from "./run-details/wake-controls-model";
 import type { SlashDispatchOutcome } from "./slash-dispatch";
 import type { SlashCommandInvocation } from "./slash-submit";
 import { QuestionDock } from "./trace/question-dock";
+
+/**
+ * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
+ * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * across streaming deltas on drafts, older backends, and initial load.
+ */
+const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
 
 /**
  * Props for the ChatContent component
@@ -284,6 +300,10 @@ type ChatContentProps = {
 	 * child reader), where there is nothing to navigate.
 	 */
 	onStartNewChat?: () => void;
+	/** Creates a canonical session from the current draft for Guard work binding. */
+	onCreateWorkSession?: () => Promise<string | null>;
+	/** Navigates to a newly created and Guard-bound work session. */
+	onOpenWorkSession?: (sessionId: string) => void;
 	isOptionsSidebarOpen: boolean;
 	onCloseOptions: () => void;
 	agentId: string;
@@ -868,6 +888,13 @@ type ChatContentProps = {
 	 */
 	childrenOpenable?: boolean;
 	/**
+	 * Whether a child can be MESSAGED from its reader: the `subagent_messaging`
+	 * capability (`docs/SUBAGENT_COMPOSER.md` § 5). Read by the page beside
+	 * `childrenOpenable` and threaded the same way; false keeps the reader's
+	 * read-only foot.
+	 */
+	childrenMessageable?: boolean;
+	/**
 	 * The composer's `@` affordance, folded by the page that owns both halves of
 	 * the question (the harness's `references` capability and whether the next send
 	 * is a steer) and forwarded verbatim to the composer. See
@@ -1039,6 +1066,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		createdHere = false,
 		onOpenOptions,
 		onStartNewChat,
+		onCreateWorkSession,
+		onOpenWorkSession,
 		isOptionsSidebarOpen,
 		onCloseOptions,
 		agentId,
@@ -1085,6 +1114,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		jobControls,
 		wakeAida,
 		childrenOpenable = false,
+		childrenMessageable = false,
 		/*
 		 * The composer's `@` affordance, folded by the page that owns both halves of
 		 * the question (the harness's capability and the turn's own state) and
@@ -1562,6 +1592,33 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const requestSessionDelete = useCanonicalSessionsStore(
 			(state) => state.requestSessionDelete,
 		);
+		const hasDraftPeer = useCanonicalSessionsStore((state) =>
+			!sessionId ? Boolean(state.drafts[agentId]?.peer) : false,
+		);
+		const isTemporarySession =
+			temporaryEnabled &&
+			(temporaryInfoNow !== null || (draftTemporary === true && !draftPeer));
+		const isFreshSession =
+			!hasDraftPeer &&
+			(!sessionId ||
+				(canonical
+					? canonical.view.transcript.records.length === 0 &&
+						!canonical.view.awaitingHydration &&
+						!canonical.starting
+					: messages.length === 0));
+		const handleContinueInNewUnsharedSession = useCallback(() => {
+			// Fresh unshared session without carrying history or draft text from the sealed work session.
+			useCanonicalSessionsStore.getState().startNewChat();
+			onStartNewChat?.();
+		}, [onStartNewChat]);
+		const guardWork = useGuardSessionWorkControl({
+			sessionId,
+			isFreshSession,
+			isTemporary: isTemporarySession,
+			onCreateWorkSession,
+			onOpenWorkSession,
+			onContinueInNewSession: handleContinueInNewUnsharedSession,
+		});
 
 		useEffect(() => {
 			if (!chatContainerRef.current) {
@@ -1633,14 +1690,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * rule the rest of this pane applies to controls that would have no effect.
 		 */
 		const stoppedRetryText = useMemo(() => {
-			if (stoppedTurnAt === null || !canonical) return null;
+			if (guardWork.readOnly || stoppedTurnAt === null || !canonical) {
+				return null;
+			}
 			const records = canonical.view.transcript.records;
 			for (let at = records.length - 1; at >= 0; at -= 1) {
 				const record = records[at];
 				if (record.kind === "user") return record.text;
 			}
 			return null;
-		}, [stoppedTurnAt, canonical]);
+		}, [guardWork.readOnly, stoppedTurnAt, canonical]);
+		const showComposer =
+			!guardWork.readOnly &&
+			(Boolean(canonical) || !(isLoadingMessages && messages.length === 0));
 
 		/*
 		 * The Files panel's producer, called exactly once and here because this is
@@ -1739,6 +1801,35 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const [readerChildId, setReaderChildId] = useState<string | null>(null);
 		const listOnScreen = isRunPanelOpen && readerChildId === null;
+		/*
+		 * THE READER'S PRESENCE, PUBLISHED TO THE LAYOUT STORE
+		 * (`docs/SUBAGENT_COMPOSER.md` § 5): the "Split evenly" preset is a term in
+		 * `resolveRightSlotWidth`, which cannot read this component's state, and
+		 * the lane above the row resolves the same width from the store alone. One
+		 * writer (here, where `readerChildId` lives), cleared on unmount so a
+		 * conversation switch cannot leave the slot split over a roster.
+		 */
+		const setRunReaderOpen = useUiPreferencesStore(
+			(state) => state.setRunReaderOpen,
+		);
+		const readerOpen = isRunPanelOpen && readerChildId !== null;
+		useEffect(() => {
+			setRunReaderOpen(readerOpen);
+			return () => setRunReaderOpen(false);
+		}, [readerOpen, setRunReaderOpen]);
+		const rightSlotSplit = useUiPreferencesStore(
+			(state) => state.rightSlotSplit,
+		);
+		const setRightSlotSplit = useUiPreferencesStore(
+			(state) => state.setRightSlotSplit,
+		);
+		const readerSplit = useMemo(
+			() => ({
+				on: rightSlotSplit,
+				onToggle: () => setRightSlotSplit(!rightSlotSplit),
+			}),
+			[rightSlotSplit, setRightSlotSplit],
+		);
 		/*
 		 * Closing the pane drops the reader: the child belongs to one session's lineage,
 		 * and a reader left set would acknowledge its row while nothing is on screen.
@@ -2147,6 +2238,55 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const drawerTab = useNotificationDrawerTab((state) => state.tab);
 		const setDrawerTab = useNotificationDrawerTab((state) => state.setTab);
+		const [inlineAskReveal, setInlineAskReveal] =
+			useState<InlineAskReveal | null>(null);
+		const handleInlineAskReveal = useCallback(
+			(request: InlineAskReveal) => {
+				// The question may have closed or the route changed between paint and press.
+				// Never turn a stale press into the ordinary drawer's head-card intent.
+				if (
+					!canonical.onAnswerAsk ||
+					!sessionAsksViewRef.current.rows.some(
+						(row) =>
+							row.canAnswer &&
+							matchesInlineAsk(request.target, sessionId, row.ask),
+					)
+				)
+					return;
+				setDrawerTab("asks");
+				setInlineAskReveal(request);
+				setAskDrawerOpen(true, "session");
+			},
+			[canonical.onAnswerAsk, sessionId, setAskDrawerOpen, setDrawerTab],
+		);
+		const inlineAskItems = useMemo(
+			() =>
+				inlineAsks(
+					sessionId,
+					askQueueView(askFrame, canonical.askOutcomes, sessionId).rows,
+				),
+			[askFrame, canonical.askOutcomes, sessionId],
+		);
+		const inlineAskFeed = useMemo(
+			() => ({
+				sessionId: sessionId ?? null,
+				items: inlineAskItems,
+				onAnswer: canonical.onAnswerAsk ? handleInlineAskReveal : undefined,
+			}),
+			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems, sessionId],
+		);
+		const clearInlineAskReveal = useCallback((request: InlineAskReveal) => {
+			setInlineAskReveal((current) => (current === request ? null : current));
+		}, []);
+		// An unconsumed landing belongs to this open, not a later visit to the route.
+		useEffect(() => {
+			if (
+				inlineAskReveal &&
+				(!sessionAsksOpen || inlineAskReveal.target.sessionId !== sessionId)
+			) {
+				clearInlineAskReveal(inlineAskReveal);
+			}
+		}, [clearInlineAskReveal, inlineAskReveal, sessionAsksOpen, sessionId]);
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
 			: fleetAsks.outstanding;
@@ -2279,7 +2419,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			visible: false,
 			sessionLive: false,
 		});
-		const codeRows = codeRequestsQuery.data?.rows ?? [];
+		const codeRows = codeRequestsQuery.data?.rows ?? EMPTY_CODE_ROWS;
 		const codeGroups = groupRows(codeRows);
 		const codeAttentionCause = attentionCause(codeRows);
 
@@ -2686,6 +2826,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 
 		const workspaceHeader = (
 			<ChatHeader
+				startWorkMenu={guardWork.startWorkMenu}
 				canvasConversationId={conversationId}
 				agentName={agentName}
 				agentAvatar={
@@ -3110,6 +3251,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										<CanonicalTranscript
 											frontend={canonical.view.frontend}
 											transcript={canonical.view.transcript}
+											inlineAskFeed={inlineAskFeed}
 											openFrame={openFrameForPane}
 											agentMark={agentAvatar}
 											agentName={agentSpeakerName}
@@ -3172,6 +3314,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											loadingOlder={canonical.view.loadingOlder}
 											onLoadOlder={canonical.view.loadOlder}
 											onLoadOlderOutcome={canonical.view.loadOlderDetailed}
+											onExpandSpan={canonical.view.expandSpan}
+											onLoadAround={canonical.view.loadAround}
 											olderFailed={canonical.view.olderFailed}
 											containerRef={messagesContainerRef}
 											isSmallView={isSmallView}
@@ -3337,6 +3481,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								/>
 							</div>
 						)}
+						{guardWork.bar ? (
+							<div
+								className={cn(
+									CHAT_COLUMN_CONTAINER,
+									CHAT_COLUMN_INSET,
+									guardWork.readOnly
+										? "w-full shrink-0 py-3"
+										: "w-full shrink-0 pt-2",
+								)}
+							>
+								<div className={CHAT_MEASURE}>{guardWork.bar}</div>
+							</div>
+						) : null}
 						{/*
 						 * THE BLOCKING DOCK, and the one rule a reader of both must know: once the
 						 * queue is on the wire, an ask-shaped `pending_gate` is the backend's
@@ -3344,7 +3501,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * same question twice (design §4, client rule N3). Approvals keep the
 						 * single slot untouched - they have no queue to appear in.
 						 */}
-						{gate !== null && (
+						{gate !== null && !guardWork.readOnly && (
 							<div
 								/*
 								 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
@@ -3468,7 +3625,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								</div>
 							)}
 						{/* Message input */}
-						{(canonical || !(isLoadingMessages && messages.length === 0)) && (
+						{showComposer && (
 							<MessageInput
 								ref={messageInputRef}
 								onSendMessage={onSendMessage}
@@ -3981,6 +4138,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * which is why this block is gated on it above.
 								 */
 								scope="session"
+								inlineAnswer={
+									sessionId && inlineAskReveal?.target.sessionId === sessionId
+										? {
+												sessionId,
+												request: inlineAskReveal,
+												handled: clearInlineAskReveal,
+											}
+										: undefined
+								}
 								tabs={
 									notificationsEnabled && sessionId
 										? (() => {
@@ -4063,6 +4229,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										: undefined
 								}
 								commandPlacementOf={() => readAskAgentPlacement(sessionId)}
+								approvalSessionIdOf={() => sessionId}
+								approvalPlacement={askApprovalPlacement}
 							/>
 						</PaneSlot>
 					</>
@@ -4134,6 +4302,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									sessionId={sessionId ?? null}
 									pulses={pulses ?? EMPTY_PULSES}
 									childrenOpenable={childrenOpenable}
+									/*
+									 * The reader's composer (§ 5): the page's capability answer, the
+									 * SAME busy default the parent composer resolves its chords by, and
+									 * the split preset the header toggles.
+									 */
+									messagingEnabled={childrenMessageable}
+									busyDefault={canonical?.busyDefaultMode ?? "steer"}
+									split={readerSplit}
 									/*
 									 * The session's own transport truth, and the SAME predicate the
 									 * transcript above hands its own slot (`status !== "live"`). The
@@ -4381,11 +4557,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			</div>
 		);
 		return (
-			<ChatWorkspace tabs={workspaceTabs}>
-				{workspaceNotice}
-				{workspaceHeader}
-				{paneRow}
-			</ChatWorkspace>
+			<CodeRequestsProvider rows={codeRows}>
+				<ChatWorkspace tabs={workspaceTabs}>
+					{workspaceNotice}
+					{workspaceHeader}
+					{paneRow}
+				</ChatWorkspace>
+			</CodeRequestsProvider>
 		);
 	},
 );

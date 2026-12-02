@@ -1,0 +1,92 @@
+{
+	"schema": 1,
+	"kind": "translation-audit",
+	"audit_kind": "Independent two-key working-tree translation delta audit; not a design review round",
+	"locale": "es",
+	"namespace": "ui.teamBridge.holds",
+	"date": "2026-11-30",
+	"reviewed_base_head": "9ad5ad19812ec1c9a6f152e0d3c3061a1ea6a0ce",
+	"instance": "bridge-held-text-copy-f8a14e6a7817-es-0e4eaed2",
+	"auditor": {
+		"agent": "task-f8a14e6a7817",
+		"role": "task (lopdev), independent i18n auditor",
+		"label": "held-release-i18n-audit",
+		"session": "f8a14e6a7817",
+		"job": "c230f15aa544",
+		"model": "openai/gpt-6.2-sol",
+		"instance": "bridge-held-text-copy-f8a14e6a7817-es-0e4eaed2",
+		"independence": "Separate auditor session f8a14e6a7817 and translator session bd9e9c02d8bf; same served model, separate agent instances. Auditor authored no catalogue, context, or renderer bytes and used no MT."
+	},
+	"translator": {
+		"agent": "task-bd9e9c02d8bf",
+		"role": "task (lopdev), translator for the two-key delta",
+		"label": "held-release-i18n",
+		"session": "bd9e9c02d8bf",
+		"job": "f25d5bd6e87c",
+		"model": "openai/gpt-6.2-sol",
+		"provenance": "Actual job/model named by the delegator; parent hub history resolves job to the translator transcript, whose final report contains the exact audited values. No fallback reported."
+	},
+	"model": "openai/gpt-6.2-sol",
+	"status": "passed",
+	"result": "clean",
+	"findings": [],
+	"source_values": {
+		"ui.teamBridge.holds.deliver_text_only": "Deliver text only",
+		"ui.teamBridge.holds.files_not_delivered": "Attachments won’t be sent to your agent."
+	},
+	"audited_values": {
+		"ui.teamBridge.holds.deliver_text_only": "Entregar solo el texto",
+		"ui.teamBridge.holds.files_not_delivered": "Los adjuntos no se enviarán a tu agente."
+	},
+	"binding": "Hashes bind the exact reviewed working-tree catalogue/context bytes, not a claimed pushed head. Retain this receipt only if all three hashes match the final tree.",
+	"scope": "Working-tree delta: deliver_text_only and files_not_delivered; existing catalogue lines and context entries byte-identical to the base. Other keys retain prior provenance.",
+	"en_sha256": "77982a5c61a99bea8ce9642b0ca4c517f0f4e69b5f131fd8686edd86410288c9",
+	"context_sha256": "d702089c0065eb4cbea90a04cf63644dfb90cc5d6e9b9ff2ba39c94851a6e44e",
+	"target_sha256": "0e4eaed222a00e3c193f85f792c197442d437a968ba9cce64f4c1d4803f486f3",
+	"source_path": "src/i18n/catalogues/en/ui.teamBridge.holds.json",
+	"target_path": "src/i18n/catalogues/es/ui.teamBridge.holds.json",
+	"context_path": "src/i18n/catalogues/en/ui.teamBridge.holds.context.json",
+	"core_reference": {
+		"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+		"glossary": {
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"source_style_guide": {
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		"style_guide": {
+			"path": "i18n/style-guides/es.md",
+			"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+		}
+	},
+	"linguistic_verdict": "Entregar continues the established infinitive. Solo el texto is explicit, and adjuntos plus tu agente follow the existing attachment and informal-address vocabulary. No se enviarán does not imply removal or block the owner’s Save action.",
+	"evidence": {
+		"scope": "Copy and width/RTL risk audit. Hydrated synthetic Storybook in the harness browser; no real messages or saves/deliveries exercised. Browser geometry at actual 1,192 px available note width, not a narrow/native acceptance claim or separate designer evidence.",
+		"story": "team-bridge-requests--held-with-markdown-file",
+		"localized_preview": {
+			"dir": "ltr",
+			"button_width_px": 139.12,
+			"discard_width_px": 74.86,
+			"action_pair_span_px": 221.98,
+			"note_line_box_height_px": 17.4,
+			"note_container_width_px": 1192
+		},
+		"english_preview": {
+			"dir": "ltr",
+			"button_width_px": 109.46,
+			"discard_width_px": 62.12,
+			"action_pair_span_px": 179.58,
+			"note_line_box_height_px": 17.4,
+			"note_container_width_px": 1192
+		},
+		"width_comparison": "The nowrap actions share a flex-wrap container. The measured action-pair span is below the historical 272 px narrow body width noted in the PR #2123 Urdu receipt; the separate white-space:normal note can wrap. This is a width-risk inference, not a new narrow layout or pseudo-locale rendering.",
+		"checks": [
+			"Every source/target namespace has exactly 74 keys. Removing the two added lines per catalogue and the two new objects from English context reproduced the nine base files byte-for-byte (72 prior keys per file).",
+			"Both additions in English and all seven targets parsed into exactly one literal ICU segment with no args/tags/select/plural; context placeholders are empty. No bidi controls or Unicode format/control characters. Vietnamese is NFC.",
+			"Core/UI language manifests match byte-for-byte. Context-parity passed with the pre-existing shrink-only allowance unchanged.",
+			"The hydrated accessibility tree rendered both localized additions. Geometry measured both decisions on one row and the note below them, with the primary action on the leading edge (right for Urdu, left for all other locales)."
+		]
+	}
+}

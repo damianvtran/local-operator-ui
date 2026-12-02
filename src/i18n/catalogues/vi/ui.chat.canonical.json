@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "Đối số không hợp lệ",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "Trùng id",
 	"ui.chat.canonical.image_gen.error_class.denied": "Bị từ chối",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "Bị cổng chặn"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "Bị cổng chặn",
+	"ui.chat.canonical.tool_group.thinking": "Đang suy nghĩ",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, other {Đang soạn {count, number, ::group-off} lượt gọi}}",
+	"ui.chat.canonical.tool_group.queued": "Đang chờ chạy",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, other {{count, number, ::group-off} bước}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, other {{count, number, ::group-off}+ bước}}",
+	"ui.chat.canonical.tool_group.more_intents": "+{count, number, ::group-off} mục khác",
+	"ui.chat.canonical.tool_group.message_from": "Tin nhắn từ {name}"
 }

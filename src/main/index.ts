@@ -52,6 +52,7 @@ import {
 } from "../shared/desktop-contract";
 import type { DesktopFeedState } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
+import { isHeifPath } from "../shared/heif-preview";
 import {
 	MINI_VIEW_DIALOG,
 	MINI_VIEW_REGISTRATION,
@@ -160,6 +161,11 @@ import {
 	probeFiles,
 	resolveUserPath as resolveUserPathWith,
 } from "./directory-listing";
+import {
+	readHeifPreview,
+	stopHeifPreviews,
+	stopHeifPreviewsNow,
+} from "./heif-preview";
 import { type MiniViewRegistrar, createRegistrar } from "./hotkey-registration";
 import { runLaunchProbeIfRequested } from "./launch-probe";
 import { isProcessAlive, startLauncherWatch } from "./launcher-watch";
@@ -3806,19 +3812,9 @@ app
 			void backendService.getDesktopFeedRelay().start();
 			void publishViewerPresence();
 		});
-		backendService.observeStream((sessionId, data) => {
-			let snapshot: true | undefined;
-			try {
-				const frame = JSON.parse(data);
-				// Reuse type knowledge even if a notification side effect throws;
-				// otherwise the diagnostic could silently label a later snapshot first.
-				if (frame?.type === "snapshot") snapshot = true;
-				desktopNotifier.observe(sessionId, frame);
-			} catch {
-				// A frame the renderer cannot parse is not a notification either.
-			}
-			return snapshot;
-		});
+		backendService.observeStream((sessionId, data) =>
+			desktopNotifier.observeRaw(sessionId, data),
+		);
 		// The ONE trusted renderer URL: the dev server while developing, the packaged
 		// document otherwise. Named rather than inlined because a second consumer
 		// (the browser IPC namespace) checks the same value, and two spellings of
@@ -5085,6 +5081,7 @@ app
 				event,
 				filePath: string,
 				maxBytes: number = MAX_FILE_READ_BYTES,
+				preview?: unknown,
 			): Promise<ReadFileBytesResponse> => {
 				if (!isAdmittedSender(event, trustedLocalFileSenders())) {
 					// Answered, not thrown: every caller of this channel is a
@@ -5103,6 +5100,15 @@ app
 						: MAX_FILE_READ_BYTES;
 				try {
 					const resolved = resolveUserPath(filePath);
+					// Same sender and input cap as raw reads; only explicitly opted-in
+					// HEIF previews ask the OS for a display derivative.
+					if (
+						process.platform === "darwin" &&
+						(preview === "thumbnail" || preview === "viewer") &&
+						isHeifPath(resolved)
+					) {
+						return await readHeifPreview(resolved, preview, cap);
+					}
 					const stat = statSync(resolved, { throwIfNoEntry: false });
 					if (!stat) {
 						return {
@@ -6193,6 +6199,10 @@ app
 					 */
 					userShellPath,
 					log: (message) => logger.info(message, LogFileType.BACKEND),
+					// The human/agent arbiter's observed hold durations (counts and
+					// milliseconds only), at debug level so the hold cap can be revisited
+					// with data.
+					debug: (message) => logger.debug(message, LogFileType.BACKEND),
 				});
 			} catch (error) {
 				browserHostRunning = false;
@@ -6795,7 +6805,11 @@ app.on("will-quit", (event) => {
 	 * helper is idempotent, `./relaunch-pending` owns why).
 	 */
 	scheduleReopenAtQuitTerminal();
-	if (backendService.isOwnedCleanupComplete()) {
+	// Wait for the exact sips children to close before unlinking their snapshots.
+	// Share the existing bounded quit hold rather than adding a second terminal.
+	const previewCleanup = stopHeifPreviews();
+	const backendClean = backendService.isOwnedCleanupComplete();
+	if (backendClean && !previewCleanup) {
 		if (headlessFirstRunSetup.failed()) {
 			event.preventDefault();
 			app.exit(1);
@@ -6817,8 +6831,10 @@ app.on("will-quit", (event) => {
 	// It must not be a reason for the process to stay alive by itself: the cleanup
 	// it is watching is what holds the loop.
 	failsafe.unref();
-	void backendService
-		.stop(false)
+	void Promise.all([
+		backendClean ? undefined : backendService.stop(false),
+		previewCleanup,
+	])
 		.then(() => {
 			clearTimeout(failsafe);
 			/*
@@ -7086,6 +7102,17 @@ app.on("before-quit", async (event) => {
 
 // The exit event is synchronous: only the current captured handle is eligible.
 process.on("exit", () => {
+	// app.exit/fatal paths bypass will-quit; do not leave the private originals
+	// for a JS timer or promise that will no longer get a turn.
+	try {
+		stopHeifPreviewsNow();
+	} catch (error) {
+		logger.error(
+			"HEIF preview emergency cleanup failed",
+			LogFileType.BACKEND,
+			error,
+		);
+	}
 	/*
 	 * The voice rig too: an exit that never reached `will-quit` (app.exit, a
 	 * fatal path) must not leave the ~5 GB s2s group behind. `stopNow` is

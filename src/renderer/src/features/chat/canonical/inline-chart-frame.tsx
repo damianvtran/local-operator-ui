@@ -10,7 +10,7 @@
  * lives once, here, and each renderer only maps a pointer position to a mark.
  */
 import { Disclosure } from "@shared/components/ui/disclosure";
-import { t } from "@shared/i18n";
+import { currentLocale, t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -26,7 +26,8 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { type Ticks, compactTicks } from "./inline-chart-model";
+import { isolateValue } from "../../../../../i18n/bidi";
+import { type Ticks, compactTicks, withUnit } from "./inline-chart-model";
 
 /* Server rendering (the transcript tests render static markup) has no layout;
    React 18 warns for a layout effect there, and nothing needs measuring. */
@@ -220,16 +221,67 @@ export function useChartNumbers(): ChartNumbers {
 						? overNinetyNine
 						: shareShort.format(fraction),
 			tick: (ticks) => {
+				if (ticks.decimals > 20) {
+					// The fixed-decimal format would label subnormal ticks as 0.
+					const scientific = new Intl.NumberFormat(locale, {
+						notation: "scientific",
+						maximumSignificantDigits: 17,
+					});
+					return (value) =>
+						value === 0 ? exact.format(0) : scientific.format(value);
+				}
 				const format =
 					(compactTicks(ticks) && compactTickFormat(locale, ticks.ticks)) ||
 					new Intl.NumberFormat(locale, {
-						minimumFractionDigits: Math.min(20, ticks.decimals),
-						maximumFractionDigits: Math.min(20, ticks.decimals),
+						minimumFractionDigits: ticks.decimals,
+						maximumFractionDigits: ticks.decimals,
 					});
-				return (value) => format.format(value);
+				return format.format;
 			},
 		};
 	}, [locale]);
+}
+
+/** Keep signs/units with their number inside right-to-left range prose. */
+export function axisBounds(
+	from: number,
+	to: number,
+	format: (n: number) => string,
+	unit?: string,
+) {
+	const direction = textDirectionFor(currentLocale());
+	return {
+		from: isolateValue(withUnit(format(from), unit), direction),
+		to: isolateValue(withUnit(format(to), unit), direction),
+	};
+}
+
+export function shownRangeNote(
+	ticks: Ticks,
+	format: (n: number) => string,
+	axis?: string,
+	unit?: string,
+): string | null {
+	if (ticks.min <= 0 && ticks.max >= 0) return null;
+	const bounds = axisBounds(ticks.min, ticks.max, format, unit);
+	return axis
+		? t("ui.chat.inline_chart.named_axis_range", {
+				axis: isolateValue(axis, textDirectionFor(currentLocale())),
+				...bounds,
+			})
+		: t("ui.chat.inline_chart.axis_range", bounds);
+}
+
+/** Visible outside the focus/pointer geometry; also read when the plot gains focus. */
+export function ChartRangeNote({ id, text }: { id: string; text: string }) {
+	return (
+		<div
+			id={id}
+			className="mt-1 wrap-anywhere text-ink-muted text-meta leading-4"
+		>
+			<bdi>{text}</bdi>
+		</div>
+	);
 }
 
 /** The screen-reader line for a mark: `Nov 18, Spend, 140.61 USD, 3 of 9`. */
@@ -688,7 +740,8 @@ function TooltipLine({ row }: { row: TooltipRow }) {
 /**
  * The chart's focus root: ONE tab stop (spec section 5), a `group` announced
  * with the "chart" role description, labelled by the title and described by
- * the data table. Arrow keys, Home/End and Escape come in through `keys`.
+ * the axis note (if present) and data table. Arrow keys, Home/End and Escape
+ * come in through `keys`.
  * LTR always: a plot's x axis does not mirror in RTL locales.
  */
 export function ChartRoot({

@@ -319,8 +319,7 @@ test("onboarding designates the durable chief of staff, never the open chat", ()
  * THE ADAPTER onto the shared list's input. The audit renders through
  * `TeamBridgeMessageList`, so these pin what crosses that seam and, as much,
  * what must NOT: attachment rows (the shared component fetches bytes),
- * reactions, and the reply rollup (whose button would open a pane the audit
- * does not have).
+ * reactions and member unread state. Thread summary metadata is read-only.
  */
 const auditWire = {
 	id: "msg_1",
@@ -336,6 +335,7 @@ const auditWire = {
 	reply_count: 3,
 	last_reply_at: "2026-10-23T11:00:00Z",
 	reply_participants: ["Ben"],
+	thread_unread_count: 3,
 	attachments: [{ id: "bcat_1", state: "available" }],
 	attachment_count: 1,
 	reactions: [{ emoji: "👍", count: 1 }],
@@ -351,8 +351,10 @@ test("the adapter keeps a null body null and carries no bytes or actions", () =>
 	assert.equal(row.body, null, "null means the hub sent no text: never ''");
 	assert.equal(row.attachments, undefined);
 	assert.equal(row.reactions, undefined);
-	assert.equal(row.reply_count, undefined);
-	assert.equal(row.reply_participants, undefined);
+	assert.equal(row.reply_count, 3);
+	assert.deepEqual(row.reply_participants, ["Ben"]);
+	assert.equal(row.last_reply_at, "2026-10-23T11:00:00Z");
+	assert.equal(row.thread_unread_count, undefined);
 	assert.equal(row.thread_root_id, undefined);
 	// S1: an unknown origin is not evidence of a person; it fails closed to
 	// `system` so the delivery annotation never discloses a refusal class.

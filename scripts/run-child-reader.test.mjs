@@ -3,6 +3,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -69,11 +70,23 @@ export { CANCELLED_BEFORE_START, deriveRunDetails } from "./src/renderer/src/fea
 		"@features": "./src/renderer/src/features",
 		"@assets": "./src/renderer/src/assets",
 	},
+	/*
+	 * THE READER'S GRAPH NOW REACHES THE COMPOSER (`run-child-composer.tsx` mounts
+	 * the shared `MessageInput`, `docs/SUBAGENT_COMPOSER.md` § 5), and with it the
+	 * composer's assets and fonts and one CJS dependency (react-error-boundary).
+	 * The loaders and the `createRequire` banner are `agents-composer-mount.test.mjs`'s
+	 * recipe for exactly that graph: every asset loads as an inert module, and the
+	 * CJS file inside the ESM bundle gets a `require` that resolves from this file.
+	 */
 	loader: {
 		".css": "empty",
 		".svg": "text",
 		".png": "dataurl",
 		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
 	},
 	/*
 	 * The renderer's `import.meta.env`, which these bundles did not need until the
@@ -85,6 +98,9 @@ export { CANCELLED_BEFORE_START, deriveRunDetails } from "./src/renderer/src/fea
 	 * bakes for the same reason: nothing here reads a VITE_ variable.
 	 */
 	define: { "import.meta.env": "{}" },
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	external: [
 		"react",
 		"react-dom",
@@ -601,4 +617,166 @@ test("a running child with a conversation has a quiet foot", () => {
 	});
 	assert.equal(ANY_OUTCOME_LABEL.test(html), false);
 	assert.match(html, READ_ONLY_FOOTER);
+});
+
+test("the reader body paints no bg-elevated or pane-leaf ground of its own", () => {
+	/*
+	 * The subagent reader shares the parent conversation's `canvas` ground
+	 * (owned by `RunPanel`'s `<section>` in unframed hosts and cleared to
+	 * transparent over `.workspace-frame` inside `[data-workspace-inset]`).
+	 * Painting `bg-elevated` / `data-glass-region="pane-leaf"` on the body
+	 * wrapper drew an opaque brighter slab between the header and footer and
+	 * broke user bubble contrast (`bg-message-surface` against `canvas`).
+	 */
+	for (const [name, options] of [
+		[
+			"readable conversation",
+			{ job: SETTLED, page: fixtures.childPage({ includeTool: true }) },
+		],
+		[
+			"absence state (gone)",
+			{ job: SETTLED, page: fixtures.childPage({ state: "gone" }) },
+		],
+	]) {
+		const dom = new JSDOM(renderReader(options));
+		try {
+			const { document } = dom.window;
+			assert.equal(
+				document.querySelector('[data-glass-region="pane-leaf"]'),
+				null,
+				`${name}: no element in RunChildReader may carry data-glass-region="pane-leaf"`,
+			);
+			const clip = document.querySelector("[data-lo-child-transcript-clip]");
+			const root = document.querySelector('div[tabindex="-1"]');
+			assert.ok(root, `${name}: reader root rendered`);
+			const body = clip
+				? clip.parentElement
+				: [...root.children].find(
+						(el) =>
+							el.tagName === "DIV" &&
+							el.classList.contains("flex-1") &&
+							el.classList.contains("overflow-hidden"),
+					);
+			assert.ok(body, `${name}: reader body wrapper rendered`);
+			assert.equal(
+				body.classList.contains("bg-elevated"),
+				false,
+				`${name}: reader body must inherit canvas ground rather than painting bg-elevated`,
+			);
+			assert.equal(
+				body.getAttribute("data-glass-region"),
+				null,
+				`${name}: reader body must not declare a pane-leaf glass region`,
+			);
+			assert.equal(
+				root.classList.contains("bg-elevated"),
+				false,
+				`${name}: reader root must not paint bg-elevated`,
+			);
+			const footer = document.querySelector(
+				'[data-child-composer="unsupported"]',
+			);
+			assert.ok(footer, `${name}: ReadOnlyFooter rendered`);
+			assert.equal(
+				footer.classList.contains("px-6"),
+				true,
+				`${name}: ReadOnlyFooter carries CHAT_COLUMN_INSET (px-6)`,
+			);
+			assert.equal(
+				footer.classList.contains("@container/chatcol"),
+				true,
+				`${name}: ReadOnlyFooter carries CHAT_COLUMN_CONTAINER`,
+			);
+			assert.equal(
+				footer
+					.querySelector("p")
+					?.classList.contains(
+						"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+					),
+				true,
+				`${name}: ReadOnlyFooter copy carries CHAT_MEASURE`,
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
+});
+
+test("the reader never renders a Delegated with header block, even when the transcript lacks row.brief", () => {
+	/*
+	 * The delegated prompt already renders as the first user turn inside the
+	 * transcript (with its built-in expand control). Even on an unreconciled /
+	 * legacy transcript or an absence state where `row.brief` is set and multi-
+	 * line (the exact condition that previously triggered `BriefBlock` + its
+	 * disclosure), no "Delegated with" header band renders above the conversation.
+	 */
+	const longBrief = Array.from(
+		{ length: 8 },
+		(_, index) => `Brief instruction line ${index + 1}`,
+	).join("\n");
+	const wireJob = {
+		...fixtures.readerChild(SETTLED),
+		prompt: longBrief,
+		launch_prompts: {},
+	};
+	const details = deriveRunDetails({
+		nowMs: fixtures.FIXTURE_NOW_MS,
+		jobs: [wireJob],
+		todos: [],
+	});
+	const row = details.subagents[0];
+	assert.equal(
+		row.brief,
+		longBrief,
+		"precondition: row.brief carries the multi-line prompt that used to trigger BriefBlock",
+	);
+	for (const [name, page] of [
+		[
+			"unreconciled transcript (row.brief absent from entries)",
+			fixtures.childPage({ includeTool: true, launchTurn: false }),
+		],
+		[
+			"absence state (gone) with row.brief set",
+			fixtures.childPage({ state: "gone" }),
+		],
+	]) {
+		const html = renderToStaticMarkup(
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(RunChildReader, {
+					row,
+					childRows: [],
+					childrenOpenable: true,
+					onOpenChild: () => {},
+					paneWidth: 420,
+					sessionId: "parent-session",
+					pulse: 0,
+					live: false,
+					olderTransportDown: false,
+					previewPage: page,
+					attachmentScope: null,
+					onUnopenable: () => {},
+					measuredAtMs: fixtures.FIXTURE_NOW_MS,
+					measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+				}),
+			),
+		);
+		const dom = new JSDOM(html);
+		try {
+			const { document } = dom.window;
+			assert.equal(
+				html.includes("Delegated with"),
+				false,
+				`${name}: must not render the "Delegated with" header`,
+			);
+			assert.equal(
+				document.querySelector("[data-run-panel-brief-disclosure]"),
+				null,
+				`${name}: must not render the brief disclosure button`,
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
 });

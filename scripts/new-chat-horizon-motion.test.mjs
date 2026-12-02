@@ -17,9 +17,10 @@ const bundle = await build({
 	bundle: true,
 	write: false,
 });
-const { projectHelix, trackNewChatHorizon } = await import(
-	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
-);
+const { HORIZON_SHEET_HEIGHT, projectHelix, trackNewChatHorizon } =
+	await import(
+		`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+	);
 
 class Preference extends EventTarget {
 	set(matches) {
@@ -120,7 +121,7 @@ function fixture({
 	});
 	Object.assign(canvas, {
 		clientWidth: 900,
-		clientHeight: 240,
+		clientHeight: HORIZON_SHEET_HEIGHT,
 		dataset: {},
 		closest: () => null,
 		getContext: () => ctx,
@@ -226,20 +227,19 @@ function exactProjection(point, pose, width) {
 	const side = feather((axis + 0.24) / 0.53);
 	const x = width * (0.5 + axis * 0.96) + depth * 9 * taper * squeeze * flank;
 	const y =
-		150 +
 		squeeze *
-			(-flank * (44 - 27 * side) +
-				Math.sin(phase) *
-					(91 - 20 * side + 10 * Math.sin(tau * u)) *
-					taper *
-					point.spread +
-				point.grain * (0.33 + 0.67 * taper) +
-				pose.lift * flank * taper);
+		(-flank * (44 - 27 * side) +
+			Math.sin(phase) *
+				(91 - 20 * side + 10 * Math.sin(tau * u)) *
+				taper *
+				point.spread +
+			point.grain * (0.33 + 0.67 * taper) +
+			pose.lift * flank * taper);
 	const recess = feather(
-		(Math.hypot((x - width / 2) / 21, (y - 150) / 23) - 0.92) / 0.36,
+		(Math.hypot((x - width / 2) / 21, y / 23) - 0.92) / 0.36,
 	);
 	const copySpace =
-		1 - feather((y - 174) / 21) * feather((0.31 - Math.abs(axis)) / 0.17);
+		1 - feather((y - 24) / 21) * feather((0.31 - Math.abs(axis)) / 0.17);
 	const breakup = 0.9 + 0.1 * Math.cos(43 * u + point.phase * 1.3) ** 2;
 	const front = (depth + 1) / 2;
 	return {
@@ -314,7 +314,7 @@ test("advance transports individual grains and roll changes projection/depth wit
 	for (const phase of [0, Math.PI]) {
 		const center = pointAt(0.5, phase, still);
 		assert.equal(center.x, 450);
-		assert.ok(Math.abs(center.y - 150) < 1e-10);
+		assert.ok(Math.abs(center.y) < 1e-10);
 		assert.equal(center.alpha, 0);
 		assert.ok(pointAt(0.48, phase, still).alpha > 0.25);
 		assert.ok(pointAt(0.52, phase, still).alpha > 0.25);
@@ -322,7 +322,7 @@ test("advance transports individual grains and roll changes projection/depth wit
 		assert.equal(pointAt(1, phase, still).alpha, 0);
 	}
 	const underHeading = pointAt(0.56, 0, still);
-	assert.ok(underHeading.y > 200);
+	assert.ok(underHeading.y > 50);
 	assert.equal(underHeading.alpha, 0);
 });
 
@@ -331,7 +331,7 @@ test("paints a complete bounded canvas on layout, plays once and seeks repeatabl
 	const first = h.dots();
 	assert.ok(first.length > 500);
 	assert.equal(h.canvas.width, 1350);
-	assert.equal(h.canvas.height, 360);
+	assert.equal(h.canvas.height, HORIZON_SHEET_HEIGHT * 1.5);
 	assert.equal(h.ctx.dpr, 1.5);
 	assert.equal(h.frames.size, 0, "no autoplay before confirmed intersection");
 	h.intersect(true);
@@ -352,8 +352,7 @@ test("paints a complete bounded canvas on layout, plays once and seeks repeatabl
 	assert.ok(h.fills().length <= 16);
 	assert.equal(h.fills().at(0), "far ink");
 	assert.equal(h.fills().at(-1), "near ink");
-	// Permit partial arcs at the sheet's edge, but don't batch off-sheet grains.
-	assert.ok(rest.every(({ x, y }) => x > 0 && x < 900 && y >= -2 && y <= 242));
+	assert.ok(rest.every(({ x }) => x > 0 && x < 900));
 	assert.ok(
 		Math.max(...rest.map(({ x }) => x)) - Math.min(...rest.map(({ x }) => x)) >
 			750,
@@ -368,6 +367,45 @@ test("paints a complete bounded canvas on layout, plays once and seeks repeatabl
 	assert.deepEqual(h.dots(), rest);
 	assert.equal(h.frames.size, 0);
 	h.stop();
+});
+
+test("the whole helix fits above and below the mark through arrival and mouse steering", (t) => {
+	const period = 1000 / 60;
+	// Full-width is the tallest projection; include squeezed and threshold widths.
+	for (const width of [390, 680, 900]) {
+		let top = Number.POSITIVE_INFINITY;
+		let bottom = Number.POSITIVE_INFINITY;
+		let frames = 0;
+		const measure = (h) => {
+			assert.ok(h.dots().length > 500);
+			frames++;
+			const bitmapHeight = h.canvas.height / h.ctx.dpr;
+			for (const { y, radius } of h.dots()) {
+				top = Math.min(top, y - radius);
+				bottom = Math.min(bottom, bitmapHeight - y - radius);
+			}
+		};
+		for (const x of [10, 330, 650, 970, 1290]) {
+			for (const y of [50, 250, 450]) {
+				const h = fixture();
+				h.resize(width);
+				h.intersect(true);
+				measure(h);
+				h.pointer("pointermove", x, y);
+				for (let i = 1; h.frames.size && i <= 300; i++) {
+					h.flush(i * period);
+					measure(h);
+				}
+				assert.equal(h.frames.size, 0, "the pose must settle");
+				h.stop();
+			}
+		}
+		t.diagnostic(
+			`${width}px, ${frames} frames: top ${top.toFixed(2)}px, bottom ${bottom.toFixed(2)}px clearance`,
+		);
+		const clearance = { top, bottom };
+		assert.ok(top >= 1 && bottom >= 1, JSON.stringify(clearance));
+	}
 });
 
 test("60, 120 and 144 Hz displays all paint about 60 times a second", () => {
@@ -887,7 +925,7 @@ test("Canvas2D loss stops motion and same-size restore repaints the bounded sett
 	assert.equal(h.paints(), before);
 	h.restoreContext();
 	assert.equal(h.canvas.width, 1350);
-	assert.equal(h.canvas.height, 360);
+	assert.equal(h.canvas.height, HORIZON_SHEET_HEIGHT * 1.5);
 	assert.equal(h.ctx.dpr, 1.5);
 	assert.deepEqual(h.dots(), still.dots());
 	assert.equal(h.paints(), before + 1);

@@ -1256,12 +1256,22 @@ export const childPage = ({
 	launchTurn = false,
 	includeTool = false,
 	includeImage = false,
+	includeOperatorRow = false,
 	finalResult,
 }: {
 	state?: "ready" | "pending" | "gone";
 	launchTurn?: boolean;
 	includeTool?: boolean;
 	includeImage?: boolean;
+	/**
+	 * A row the OPERATOR sent to the child from a composer
+	 * (`docs/SUBAGENT_COMPOSER.md` § 3.2): a user-role row whose text is the
+	 * model-facing `<operator-message>` envelope and whose
+	 * `provider_payload.hub_receipt` marker carries `actor: "operator"` and the
+	 * surface — the exact shape the core's `_stamp_operator_message` writes. The
+	 * reader labels it "You", never "Parent · Steered" (agent review round 1, M1).
+	 */
+	includeOperatorRow?: boolean;
 	/**
 	 * A closing assistant message, which is where a result actually lives.
 	 *
@@ -1337,6 +1347,28 @@ export const childPage = ({
 							},
 						],
 					}),
+				]
+			: []),
+		...(includeOperatorRow
+			? [
+					entry(
+						"c-op1",
+						310,
+						"user",
+						"<operator-message>\nThe operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.\n\nSkip Fabrikam for now; the ledger row is being corrected.\n</operator-message>",
+						{
+							provider_payload: {
+								hub_receipt: {
+									direction: "to_child",
+									expects_reply: false,
+									steer: true,
+									body: "Skip Fabrikam for now; the ledger row is being corrected.",
+									actor: "operator",
+									surface: "desktop",
+								},
+							},
+						},
+					),
 				]
 			: []),
 		entry(

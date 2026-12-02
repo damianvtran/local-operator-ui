@@ -1,7 +1,10 @@
 {
 	"ui.chat.inline_chart.also": "مزید:",
+	"ui.chat.inline_chart.axis_break": "محور میں وقفہ: {from} سے {to} تک کا حصہ نہیں دکھایا گیا۔",
+	"ui.chat.inline_chart.axis_range": "دکھائی گئی حد: {from} سے {to} تک۔",
 	"ui.chat.inline_chart.data_toggle": "چارٹ کا ڈیٹا",
 	"ui.chat.inline_chart.more": "+{count, number} مزید",
+	"ui.chat.inline_chart.named_axis_range": "{axis} پر {from} سے {to} تک دکھایا گیا ہے۔",
 	"ui.chat.inline_chart.no_data": "کوئی ڈیٹا نہیں",
 	"ui.chat.inline_chart.other": "دیگر ({count, number})",
 	"ui.chat.inline_chart.pair": "{label}: {value}",

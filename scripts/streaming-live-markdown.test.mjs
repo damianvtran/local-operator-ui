@@ -526,7 +526,9 @@ test("compaction keeps a local selected batch and its boundary, not unrelated wr
 					assert.equal(container.querySelectorAll(".lo-stream-ink").length, 6);
 					dispatch(outside, "pointerup");
 				}
-				tick += 150;
+				// Each batch lands after the fade has settled, so the
+				// previous unselected batch is compactable.
+				tick += 300;
 				source += ` batch${i}`;
 				await paint(source, props);
 				if (where === "drag" && i < 5) continue;
@@ -590,5 +592,278 @@ test("growing a direct fence updates its literal, not the Markdown lead", () =>
 			container
 				.querySelector("pre code")
 				.textContent.includes("const item29 = 29;"),
+		);
+	}));
+
+/* ---- Newly delivered ink starts immediately (streaming-ink.ts) ---- */
+
+const BURST = Array.from({ length: 60 }, (_, i) => `word${i}`).join(" ");
+
+test("single-leaf bursts are complete on receipt, regardless of size, with one immediate fade", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		t.mock.method(performance, "now", () => 1000);
+		for (const burst of [
+			BURST,
+			Array(10).fill(BURST).join(" "),
+			Array(200).fill(BURST).join(" "),
+		]) {
+			const props = { key: burst.length, revealOnMount: true };
+			await paint("Start", props);
+			const start = container.querySelector(".lo-stream-ink");
+			await paint(`Start ${burst}`, props);
+			assert.equal(container.querySelector("p").textContent, `Start ${burst}`);
+			const spans = [...container.querySelectorAll(".lo-stream-ink")];
+			assert.equal(spans[0], start);
+			assert.equal(
+				spans.length,
+				2,
+				"one new span, not a wrapper and many runs",
+			);
+			assert.equal(spans[1].textContent, ` ${burst}`);
+			assert.equal(inlineDelay(spans[1]), 0);
+			assert.equal(spans[1].parentElement.tagName, "P");
+		}
+	}));
+
+test("a token-sized delta fades as one span immediately", () =>
+	withLiveRenderer(async ({ container, paint }) => {
+		await paint("Start", { revealOnMount: true });
+		await paint("Start and then", { revealOnMount: true });
+		// The first word is its own (earlier) batch; the delta is ONE span after it.
+		const spans = [...container.querySelectorAll(".lo-stream-ink")];
+		assert.deepEqual(
+			spans.map((span) => span.textContent),
+			["Start", " and then"],
+		);
+		for (const span of spans) {
+			assert.ok(
+				!span.style.animationDelay ||
+					Number.parseFloat(span.style.animationDelay) === 0,
+			);
+			assert.equal(span.firstElementChild, null, "no run wrapper");
+		}
+	}));
+
+test("growing a word in a burst keeps its ink span and its animation clock", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		t.mock.method(performance, "now", () => 1000);
+		await paint("Start", { revealOnMount: true });
+		await paint(`Start ${BURST}`, { revealOnMount: true });
+		const [start, burst] = container.querySelectorAll(".lo-stream-ink");
+		const node = burst.firstChild;
+		const delay = inlineDelay(burst);
+		await paint(`Start ${BURST}xyz`, { revealOnMount: true });
+		const spans = [...container.querySelectorAll(".lo-stream-ink")];
+		assert.equal(spans.length, 2, "extending the word must not split it");
+		assert.equal(spans[0], start);
+		assert.equal(spans[1], burst);
+		assert.equal(burst.firstChild, node);
+		assert.equal(node.textContent, ` ${BURST}xyz`);
+		assert.equal(
+			inlineDelay(burst),
+			delay,
+			"changing the delay would restart the fade",
+		);
+	}));
+
+const inlineDelay = (span) =>
+	Number.parseFloat(span.style.animationDelay || "0");
+
+test("code delivered before new prose cannot delay either prose commit", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const seed = "```js\n";
+		const literal = "console.log(prefix);\n".repeat(16);
+		const props = { revealOnMount: true };
+		await paint(seed, props);
+		assert.equal(container.querySelector(".lo-stream-ink"), null);
+
+		const source = `${seed}${literal}\`\`\`\n\nDone.`;
+		await paint(source, props);
+		const code = container.querySelector("pre code");
+		assert.equal(code.textContent, literal);
+		assert.equal(container.querySelector("p").textContent, "Done.");
+		const ink = () => [...container.querySelectorAll(".lo-stream-ink")];
+		const [done] = ink();
+		assert.deepEqual(
+			ink().map((span) => span.textContent),
+			["Done."],
+		);
+		const firstDelay = inlineDelay(done);
+
+		tick += 8;
+		await paint(`${source} Next.`, props);
+		assert.equal(container.querySelector("pre code"), code);
+		assert.equal(code.textContent, literal);
+		assert.equal(container.querySelector("p").textContent, "Done. Next.");
+		assert.deepEqual(
+			ink().map((span) => span.textContent),
+			["Done.", " Next."],
+		);
+		assert.equal(ink()[0], done);
+		assert.deepEqual([firstDelay, inlineDelay(ink()[1])], [0, 0]);
+	}));
+
+test("a separate literal-only receipt has no ink and cannot delay the first prose", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const seed = "```js\n";
+		const literal = "console.log(prefix);\n".repeat(16);
+		const props = { revealOnMount: true };
+		await paint(seed, props);
+		const source = `${seed}${literal}\`\`\`\n\n`;
+		await paint(source, props);
+		const code = container.querySelector("pre code");
+		assert.equal(code.textContent, literal);
+		assert.equal(container.querySelector(".lo-stream-ink"), null);
+		tick += 8;
+		await paint(`${source}Done.`, props);
+		assert.equal(container.querySelector("pre code"), code);
+		const [done, ...rest] = container.querySelectorAll(".lo-stream-ink");
+		assert.equal(done.textContent, "Done.");
+		assert.equal(inlineDelay(done), 0);
+		assert.equal(rest.length, 0);
+	}));
+
+test("a burst starts together across prose and strong ink; the following paragraph starts on its own receipt", (t) =>
+	withLiveRenderer(async ({ container, document, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const burst = `${BURST} **bold tail**`;
+		const selection = document.getSelection();
+		for (const interval of [8, 16]) {
+			const props = { key: interval, revealOnMount: true };
+			await paint(burst, props);
+			const first = container.querySelector("p");
+			const [plain, strong, ...rest] = first.querySelectorAll(".lo-stream-ink");
+			assert.equal(first.textContent, `${BURST} bold tail`);
+			assert.equal(rest.length, 0);
+			assert.equal(strong.closest("strong")?.textContent, "bold tail");
+			// The same CSS curve and equal start times mean a later leaf in
+			// this delivery can't be brighter than the earlier leaf.
+			assert.deepEqual([inlineDelay(plain), inlineDelay(strong)], [0, 0]);
+			const node = plain.firstChild;
+			selection.setBaseAndExtent(node, 0, node, 5);
+
+			tick += interval;
+			const source = `${burst}\n\n**next**`;
+			await paint(source, props);
+			const paragraphs = container.querySelectorAll("p");
+			assert.deepEqual(
+				[...paragraphs].map((p) => p.textContent),
+				[`${BURST} bold tail`, "next"],
+			);
+			assert.equal(paragraphs[0], first);
+			const previous = [...first.querySelectorAll(".lo-stream-ink")];
+			assert.equal(previous.length, 2);
+			assert.equal(previous[0], plain);
+			assert.equal(previous[1], strong);
+			assert.equal(plain.firstChild, node);
+			assert.equal(selection.anchorNode, node);
+			assert.equal(selection.toString(), "word0");
+			const next = paragraphs[1].querySelector("strong .lo-stream-ink");
+			assert.deepEqual(
+				[inlineDelay(plain), inlineDelay(strong), inlineDelay(next)],
+				[0, 0, 0],
+			);
+
+			tick += 100;
+			await paint(`${source} then`, props);
+			const isolated = [
+				...paragraphs[1].querySelectorAll(".lo-stream-ink"),
+			].find((span) => span.textContent === " then");
+			assert.ok(isolated, "a following isolated token also gets its own span");
+			assert.equal(inlineDelay(isolated), 0);
+			selection.removeAllRanges();
+		}
+	}));
+
+test("consecutive burst commits never queue or retime their opacity starts", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const chunks = [];
+		const paragraphs = [];
+		const spans = [];
+		for (let i = 0; i < 20; i++) {
+			chunks.push(`Burst ${i}: ${BURST}`);
+			await paint(chunks.join("\n\n"), { revealOnMount: true });
+			const rendered = [...container.querySelectorAll("p")];
+			assert.deepEqual(
+				rendered.map((p) => p.textContent),
+				chunks,
+			);
+			paragraphs.push(rendered.at(-1));
+			const ink = [...container.querySelectorAll(".lo-stream-ink")];
+			spans.push(ink.at(-1));
+			assert.equal(ink.length, chunks.length);
+			for (const [j, span] of ink.entries()) {
+				assert.equal(rendered[j], paragraphs[j]);
+				assert.equal(span, spans[j]);
+				assert.equal(span.textContent, chunks[j]);
+				assert.equal(
+					inlineDelay(span),
+					0,
+					`delivery ${j} starts on its own commit`,
+				);
+			}
+			tick += 8;
+		}
+	}));
+
+test("reparenting resumes the original fade while active and renders settled ink plain", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		const burst = `${BURST} **bold tail**`;
+		for (const elapsed of [64, 224]) {
+			const props = { key: elapsed, revealOnMount: true };
+			await paint(burst, props);
+			const paragraphInk = container.querySelector("p .lo-stream-ink");
+			assert.equal(inlineDelay(paragraphInk), 0);
+			tick += elapsed;
+			await paint(`${burst}\n===`, props);
+			const heading = container.querySelector("h1");
+			assert.equal(heading.textContent, `${BURST} bold tail`);
+			const spans = [...heading.querySelectorAll(".lo-stream-ink")];
+			assert.equal(paragraphInk.isConnected, false);
+			// Reparse resumes both live leaves at the same phase, but never
+			// restarts already settled ink (it can drop those spans entirely).
+			assert.deepEqual(
+				spans.map(inlineDelay),
+				elapsed === 64 ? [-elapsed, -elapsed] : [],
+			);
+		}
+	}));
+
+test("an append compacts at fade end, never early and with no idle tail", (t) =>
+	withLiveRenderer(async ({ container, paint }) => {
+		let tick = 1000;
+		t.mock.method(performance, "now", () => tick);
+		await paint("Seed");
+		await paint(`Seed ${BURST}`);
+		const burst = container.querySelector(".lo-stream-ink");
+		tick += 199;
+		await paint(`Seed ${BURST} still`);
+		assert.equal(container.querySelector(".lo-stream-ink"), burst);
+		assert.equal(inlineDelay(burst), 0);
+		tick += 1;
+		await paint(`Seed ${BURST} still fading`);
+		assert.equal(
+			container.querySelector("p").textContent,
+			`Seed ${BURST} still fading`,
+		);
+		assert.equal(burst.isConnected, false);
+		assert.deepEqual(
+			[...container.querySelectorAll(".lo-stream-ink")].map((span) => [
+				span.textContent,
+				inlineDelay(span),
+			]),
+			[
+				[" still", 0],
+				[" fading", 0],
+			],
 		);
 	}));

@@ -102,6 +102,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { BookmarkCheck, RefreshCw } from "lucide-react";
 import {
 	type FC,
 	useCallback,
@@ -110,7 +111,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { v4 as uuidv4 } from "uuid";
 import { isolateClock, isolateSigilRun } from "../../../../../i18n/bidi";
 import type { DesktopModelSelection } from "../../../../../shared/desktop-contract";
@@ -127,6 +127,7 @@ import {
 	goalCapability,
 	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
+import { openSettings } from "../../settings/settings-dialog-store";
 import { messageText } from "../canonical/transcript-reducer";
 import { credentialNamesFrom } from "../components/credential-capture";
 import { formatPricePair } from "../components/slash-argument-rows";
@@ -2365,13 +2366,14 @@ export const ModelPicker: FC<PickerContext> = ({
 							{scopeControl}
 						</div>
 					)}
-					<div className="flex min-w-0 flex-wrap items-center">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
 						{!draft && (
 							<Button
-								data-picker-hover=""
-								variant="ghost"
+								data-picker-action=""
+								variant="tonal"
 								size="sm"
 								type="button"
+								className="h-7 gap-1.5 px-2.5 font-medium text-meta"
 								disabled={
 									!modelInForce ||
 									command.busy ||
@@ -2382,12 +2384,13 @@ export const ModelPicker: FC<PickerContext> = ({
 									if (modelInForce) void saveModelDefault(modelInForce);
 								}}
 							>
+								<BookmarkCheck aria-hidden="true" />
 								{t("ui.chat.pickers.models.set_as_default")}
 							</Button>
 						)}
 						<Button
-							data-picker-hover=""
-							variant="ghost"
+							data-picker-action=""
+							variant="tonal"
 							size="sm"
 							type="button"
 							/*
@@ -2415,15 +2418,20 @@ export const ModelPicker: FC<PickerContext> = ({
 							}}
 							disabled={catalogue.isFetching}
 							// Keep this slot stable when its label swaps on provider refresh.
-							className="min-w-[149px]"
+							className="h-7 min-w-[172px] gap-1.5 px-2.5 font-medium text-meta"
 						>
 							{refreshing ? (
-								<span className="flex items-center gap-2">
+								<>
 									<Spinner size="xs" />
 									{refreshingLabel}
-								</span>
+								</>
 							) : (
-								t("ui.chat.pickers.destination_pickers.refresh_from_providers")
+								<>
+									<RefreshCw aria-hidden="true" />
+									{t(
+										"ui.chat.pickers.destination_pickers.refresh_from_providers",
+									)}
+								</>
 							)}
 						</Button>
 					</div>
@@ -2635,6 +2643,9 @@ export const EffortPicker: FC<PickerContext> = ({
 	const label = model
 		? `${model.provider}/${model.model_id}`
 		: t("ui.chat.pickers.destination_pickers.the_current_model");
+	// Show the human-readable display name in the compact header while keeping
+	// the raw `provider/model` selector available on hover.
+	const headerModelLabel = model?.display_name?.trim() || label;
 	/*
 	 * An empty rung list has TWO causes and they are different facts, only one
 	 * of which is about the model.
@@ -2725,7 +2736,9 @@ export const EffortPicker: FC<PickerContext> = ({
 			quick={{
 				kind: "effort",
 				anchor: quickPickerAnchor,
-				context: noOptions ? undefined : label,
+				context: noOptions ? undefined : headerModelLabel,
+				contextTitle:
+					!noOptions && headerModelLabel !== label ? label : undefined,
 				onCloseOutside,
 			}}
 			toolbar={
@@ -5270,7 +5283,6 @@ export const CredentialPicker: FC<PickerContext> = ({ sessionId, onClose }) => {
 
 export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 	const locale = useI18nLocale();
-	const navigate = useNavigate();
 	const providers = useDesktopProviders(true);
 	const options = useMemo<PickerOption[]>(() => {
 		void locale;
@@ -5301,12 +5313,10 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 				provider.id === wanted || provider.search_aliases.includes(wanted),
 		);
 		if (hit) {
-			navigate(
-				`/settings?section=providers&provider=${encodeURIComponent(hit.id)}`,
-			);
+			openSettings({ panel: "models", provider: hit.id });
 			onClose();
 		}
-	}, [action.args, providers.data, navigate, onClose]);
+	}, [action.args, providers.data, onClose]);
 	return (
 		<PickerHost
 			open
@@ -5319,9 +5329,8 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 			loading={providers.isLoading}
 			loadError={providers.isError ? errorText(providers.error) : null}
 			onPick={(value) => {
-				navigate(
-					`/settings?section=providers&provider=${encodeURIComponent(value)}`,
-				);
+				// The settings dialog opens over the chat; nothing navigates.
+				openSettings({ panel: "models", provider: value });
 				onClose();
 			}}
 		/>

@@ -49,6 +49,7 @@ import {
 	useApprovalQueue,
 } from "../model/approval-queue-model";
 import { browserBridge } from "../model/browser-projection-store";
+import { presenceFold } from "../model/presence-control";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { browserOwnStateFor } from "../model/start-page";
 import {
@@ -83,6 +84,7 @@ import {
 	BrowserPasskeyContinuedStrip,
 	BrowserPasskeyNotice,
 } from "./browser-passkey-notice";
+import { BrowserPresenceControl } from "./browser-presence-control";
 import { BrowserTabStrip } from "./browser-tab-strip";
 import {
 	type AddressDismissIntent,
@@ -546,6 +548,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	);
 	const activeTab =
 		tabs.find((tab) => tab.tabId === state?.activeTabId) ?? null;
+	// The active tab's agent presence, when an agent may drive it. Absent on the
+	// person's own tabs and from a host that predates the overlay.
+	const activePresence = activeTab?.presence
+		? { tabId: activeTab.tabId, presence: activeTab.presence }
+		: null;
 	const addressRef = useRef<HTMLInputElement>(null);
 	/**
 	 * THE PERMANENT ROW'S FOCUS DOOR (S5).
@@ -567,6 +574,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		null,
 	);
 	const [rowWidth, setRowWidth] = useState(0);
+	const presenceFolded = presenceFold(rowWidth);
 
 	/*
 	 * ONE OWN-STATE FACT, TWO CONSUMERS (convergence round). The page menu and the
@@ -1202,9 +1210,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			/*
 			 * THE ROUTE HOST IS A FULL-HEIGHT PANEL and the pane host is not. On the
 			 * route the chrome reaches y0 (`panel-flush` cancels the shell's
-			 * ordinary-content pad). Its chrome child owns the titlebar clearance so
-			 * the reserved lane, tab track and permanent address row share one paint
-			 * owner instead of exposing the pane ground above the tab track. In the
+			 * ordinary-content pad). The tab track shares the app navigation row,
+			 * leaving horizontal room for the app and native window controls. In the
 			 * slot the enclosing `browser-pane.tsx` column already pads from y0, so
 			 * `h-full` is right and a second pad here would double it. Both hosts stay
 			 * `relative` so the surface's own absolutes never escape to an unrelated
@@ -1225,12 +1232,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
 			data-tour-tag={surfaceTag}
 		>
-			{/* ROUTE CHROME IS ONE OWNER: S5's permanent address row belongs in the
-			    same band as the strip, and the titlebar clearance must paint on that
-			    band rather than on the elevated pane. In a pane the enclosing column
-			    already owns the pad and alpha, so this wrapper adds neither. */}
+			{/* One ground for the route's tabs and permanent address row. In a
+			    conversation pane, the enclosing column already owns the alpha. */}
 			<div
-				className={isRoutePage ? "panel-top-pad bg-sunken" : undefined}
+				className={isRoutePage ? "bg-sunken" : undefined}
 				data-glass-region={isRoutePage ? "chrome" : undefined}
 				data-browser-route-chrome={isRoutePage ? "" : undefined}
 			>
@@ -1315,6 +1320,23 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					onCommitted={returnBrowserFocus}
 					menu={
 						<>
+							{/* AGENT PRESENCE, first in the slot: what the agent is doing on
+						    this tab and the one button that pauses or resumes it. Mounted
+						    in every state of an agent-drivable tab and never on the
+						    person's own, so it appears and leaves only with tab activation
+						    or a hand-over. Below 300px it folds into the page menu, at
+						    the width Approvals does. */}
+							{activePresence && presenceFolded !== "menu" && (
+								<BrowserPresenceControl
+									// Keyed by tab: an optimistic label must not carry over to
+									// the next tab's control.
+									key={activePresence.tabId}
+									presence={activePresence.presence}
+									fold={presenceFolded}
+									onTakeOver={() => chrome.takeOver(activePresence.tabId)}
+									onResume={() => chrome.resumeAgent(activePresence.tabId)}
+								/>
+							)}
 							{/* APPROVALS IS A FIXED 28px ROW CONTROL (S5 ruling 1 and 7):
 						    mounted with its space reserved, because a control that appears
 						    and disappears would reflow the field every time an agent asked
@@ -1396,6 +1418,17 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 								onDockOpened={() => setDockFocusRequest((n) => n + 1)}
 								triggerRef={pageMenuTriggerRef}
 								showApprovalsFolded={rowWidth > 0 && rowWidth < 300}
+								presenceControl={
+									activePresence && presenceFolded === "menu"
+										? {
+												control: activePresence.presence.control,
+												onTakeOver: () =>
+													void chrome.takeOver(activePresence.tabId),
+												onResume: () =>
+													void chrome.resumeAgent(activePresence.tabId),
+											}
+										: null
+								}
 								canControlPage={!browserOwnState && activeTab !== null}
 								onManageExtensions={openExtensionsPage}
 							/>
@@ -1588,6 +1621,21 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						dockFullWidth && "overflow-hidden",
 					)}
 					data-tour-tag="browser-content"
+					/* THE PAGE RECT IS NEVER A WINDOW DRAG REGION. Electron answers "is
+					   this point title bar?" from the first view that claims it, with
+					   no z-order, and the shell's view is asked before the page's - so
+					   a shell drag rect that reached under this element would swallow
+					   a person's click on the PAGE as a window drag (and a double-click
+					   would zoom the window) while an agent's CDP clicks still landed,
+					   which is what the operator reported on 0.67.0. Measured on the
+					   built app, no shell rect reaches it today (0 px² in every state,
+					   marker or no marker - `scripts/browser-drag-region-proof.mjs`),
+					   so this is the guard that keeps a future one out: the last rect
+					   laid out over a point wins, and every drag surface the shell has
+					   is laid out before this element. The value inherits, so the one
+					   marker also covers the paused note, the live picture and the
+					   empty states. `scripts/browser-page-drag-regions.test.mjs` pins it. */
+					data-titlebar-no-drag=""
 					id={tabPanelId}
 					role="tabpanel"
 					aria-labelledby={

@@ -3856,6 +3856,14 @@ export const STORIES = [
 	   (design round 1, D3), and `§ 5.8`'s recorded divergence from the parent's
 	   own foot is pictured rather than only described. */
 	["chat-run-panel--reader-live-floor", 800, 700],
+	/* The reader's COMPOSER (`docs/SUBAGENT_COMPOSER.md` § 5): `reader-live`'s page
+	   with `subagent_messaging` negotiated, so the foot is the parent's own
+	   `MessageInput` addressed at the child; `reader-live` is the before half.
+	   `-split` is the "Split evenly" preset at 1280 (a 640px pane); `-resume` is a
+	   settled child, whose box says a send resumes it and offers no Stop. */
+	["chat-run-panel--reader-composer", 1280, 900],
+	["chat-run-panel--reader-composer-split", 1280, 900],
+	["chat-run-panel--reader-composer-resume", 1280, 900],
 	["chat-run-panel--reader-settled", 1280, 900],
 	["chat-run-panel--reader-failed", 1280, 900],
 	["chat-run-panel--reader-nested", 1280, 900],

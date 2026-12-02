@@ -2004,13 +2004,15 @@ test("settings destinations share a resting ground and hover in both layouts", (
 test("settings current-page cue occupies the gutter without changing accessible names", () => {
 	const rail = sourceOf(SETTINGS_RAIL);
 	assert.match(rail, /aria-current=\{isActive \? "page" : undefined\}/);
-	assert.match(rail, /aria-label=\{labelled \? undefined : section\.label\}/);
+	// Always labelled in the settings dialog: the visible label is the name,
+	// so no row carries an `aria-label` or a name-bearing tooltip.
+	assert.doesNotMatch(rail, /aria-label=\{labelled/);
+	assert.match(rail, /<span className="truncate">\{panel\.label\}<\/span>/);
 	assert.match(
 		rail,
 		/isActive && \(\s*<span\s+aria-hidden="true"\s+className="absolute start-1 top-1\/2 size-1 -translate-y-1\/2 rounded-full bg-accent"/,
 	);
 	assert.match(rail, /isActive \? "text-accent" : "text-ink-dim"/);
-	assert.match(rail, /<Tooltip content=\{section\.label\} side="right">/);
 });
 
 test("the settings rail's group lists carry no ground of their own", () => {

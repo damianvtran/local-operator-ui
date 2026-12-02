@@ -12,18 +12,19 @@ import { Eye, RefreshCw } from "lucide-react";
 import {
 	type ReactNode,
 	type Ref,
-	createContext,
-	useContext,
+	useCallback,
+	useEffect,
+	useImperativeHandle,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
-import { Link } from "react-router-dom";
 import type { TeamBridgeDirectoryMember } from "../../../../shared/team-bridge-contract";
 import type {
 	OwnerAuditConversation,
 	OwnerAuditMessage,
 } from "../../../../shared/team-bridge-owner-audit-contract";
+import { SettingsAwareLink } from "../settings/components/settings-aware-link";
 import { toBridgeFileDescriptor } from "./attachments/attachment-model";
 import { AuditAttachmentGroup } from "./attachments/audit-attachment-group";
 import { auditMessageScope } from "./attachments/audit-attachment-scope";
@@ -42,6 +43,11 @@ import {
 	RAIL_ROW,
 	RailGroupHeader,
 } from "./team-bridge-rail";
+import {
+	TeamBridgeThreadDock,
+	TeamBridgeThreadReader,
+} from "./team-bridge-thread-reader";
+import { TeamBridgeThreadRow } from "./team-bridge-thread-row";
 import { useStickToBottom } from "./use-stick-to-bottom";
 import { useTeamBridgeDirectory } from "./use-team-bridge";
 import {
@@ -56,11 +62,6 @@ import { replyPageOutsideViewport } from "./use-thread-reply-window";
 export type ReadState = "loading" | "ready" | AuditFailureState;
 const failedState = (state: ReadState): state is AuditFailureState =>
 	state !== "loading" && state !== "ready";
-
-// The disclosure owns its non-bubbling toggle event. Pass the parent scroll
-// controller through the transcript so opening it can hold BOTH reading surfaces
-// without delegating a details-only event to an unsupported div React prop.
-const AuditTimelineHoldContext = createContext<(() => void) | null>(null);
 
 /**
  * A FAILED LATER PAGE MUST NOT ERASE WHAT IS ALREADY SHOWN.
@@ -143,9 +144,9 @@ export function AuditFailure({
 			</p>
 			{state === "auth" && (
 				<Button variant="ghost" asChild>
-					<Link to="/settings?section=radient">
+					<SettingsAwareLink to="/settings?section=radient">
 						{t("ui.ownerAudit.sign_in")}
-					</Link>
+					</SettingsAwareLink>
 				</Button>
 			)}
 			{(state === "error" || state === "unavailable") && (
@@ -342,7 +343,9 @@ function AuditTranscript({
 	conversation: OwnerAuditConversation;
 	messages: OwnerAuditMessage[];
 	people: readonly TeamBridgeDirectoryMember[];
-	renderReplies?: (message: OwnerAuditMessage) => ReactNode;
+	renderReplies?: (
+		message: ReturnType<typeof ownerAuditToBridgeMessage>,
+	) => ReactNode;
 	density?: "regular" | "compact";
 }) {
 	const wire = new Map(messages.map((message) => [message.id, message]));
@@ -416,10 +419,7 @@ function AuditTranscript({
 								fileCount={fileCount}
 							/>
 						) : undefined,
-					after:
-						renderReplies && (message.reply_count ?? 0) > 0
-							? renderReplies(message)
-							: undefined,
+					after: !row.thread_root_id ? renderReplies?.(row) : undefined,
 				};
 			}}
 		/>
@@ -531,7 +531,6 @@ export function OwnerAuditPanelView({
 	hasMore = false,
 	loadingMore = false,
 	loadMore,
-	renderReplies,
 	readerAccountId,
 	people = EMPTY_PEOPLE,
 	latestPageAvailable = true,
@@ -547,7 +546,6 @@ export function OwnerAuditPanelView({
 	hasMore?: boolean;
 	loadingMore?: boolean;
 	loadMore?: () => void;
-	renderReplies?: (message: OwnerAuditMessage) => ReactNode;
 	/**
 	 * The signed-in account reading this panel, so the viewer list can name OTHER
 	 * agent owners without listing the reader as an additional reader of their own
@@ -571,6 +569,37 @@ export function OwnerAuditPanelView({
 	people?: readonly TeamBridgeDirectoryMember[];
 }) {
 	const locale = useI18nLocale();
+	const [selectedRootId, setSelectedRootId] = useState<string | null>(null);
+	const refreshThread = useRef<(() => void) | null>(null);
+	const auditViewport = useRef<HTMLDivElement>(null);
+	const refreshButton = useRef<HTMLButtonElement>(null);
+	const readScope =
+		attachmentScope?.accountId === readerAccountId &&
+		attachmentScope.tenantId === conversation.tenant_id
+			? attachmentScope
+			: null;
+	const blocked = failedState(state) || !readScope;
+	const rootId = blocked ? null : selectedRootId;
+	useEffect(() => {
+		if (blocked) setSelectedRootId(null);
+	}, [blocked]);
+	const restoreThreadFocus = useCallback(() => {
+		// Refresh can remount the transcript or evict this old root. Prefer a
+		// current opener for that ID, then the surviving conversation control.
+		const row = [
+			...(auditViewport.current?.querySelectorAll<HTMLElement>(
+				"[data-message-id]",
+			) ?? []),
+		].find((element) => element.dataset.messageId === rootId);
+		return (
+			row?.querySelector<HTMLElement>("[data-thread-row]") ??
+			refreshButton.current
+		);
+	}, [rootId]);
+	const refresh = () => {
+		refreshThread.current?.();
+		retry();
+	};
 	/* The server already returns a bounded NEWEST page. Its chronological rows
 	 * must open at the end using the same anchor policy as member DM/channel and
 	 * thread panes, not at scrollTop zero (the oldest row of that latest page). */
@@ -583,7 +612,7 @@ export function OwnerAuditPanelView({
 		liveEdgeAvailable: latestPageAvailable,
 	});
 	const viewportRef = useMemo(
-		() => composeRefs(timeline.rootRef, scrollHostRef),
+		() => composeRefs(timeline.rootRef, scrollHostRef, auditViewport),
 		[timeline.rootRef, scrollHostRef],
 	);
 	/*
@@ -597,9 +626,13 @@ export function OwnerAuditPanelView({
 	const otherViewers = (conversation.viewers ?? []).filter(
 		(viewer) => viewer.account_id !== readerAccountId,
 	);
-	return (
+	const transcript = (
 		<section
-			className="relative flex min-h-0 flex-1 flex-col"
+			data-glass-region="canvas-content"
+			className={cn(
+				"relative flex min-h-0 min-w-0 flex-1 flex-col bg-canvas",
+				rootId && "@max-[1024px]/bridge:invisible",
+			)}
 			aria-label={t("ui.ownerAudit.title")}
 		>
 			{/*
@@ -624,7 +657,12 @@ export function OwnerAuditPanelView({
 					{/* One retry per scope: while the body shows AuditFailure, the
 					 * header's Refresh would be a second control for the same refetch. */}
 					{!failedState(state) && (
-						<Button variant="ghost" size="sm" onClick={retry}>
+						<Button
+							ref={refreshButton}
+							variant="ghost"
+							size="sm"
+							onClick={refresh}
+						>
 							<RefreshCw aria-hidden="true" />
 							{t("ui.ownerAudit.refresh")}
 						</Button>
@@ -644,7 +682,7 @@ export function OwnerAuditPanelView({
 					</p>
 					{otherViewers.length > 0 && (
 						/* A div, not a p: the names are a real list, and a list may
-						   not sit inside a paragraph. */
+					   not sit inside a paragraph. */
 						<div className="text-body-sm text-ink-muted">
 							<span className="me-1">{t("ui.ownerAudit.viewers_label")}</span>
 							<OwnerAuditViewers
@@ -682,6 +720,7 @@ export function OwnerAuditPanelView({
 			 * other child takes the same `px-5` itself. */}
 			<div
 				ref={viewportRef}
+				data-audit-timeline
 				/* Bottom-only fade: `<TeamBridgeMessageList>` renders `sticky top-2`
 				 * day pills that would otherwise dim inside the top fade band. */
 				data-lo-pane-edge-cues="bottom"
@@ -704,19 +743,27 @@ export function OwnerAuditPanelView({
 									{t("ui.ownerAudit.empty_history")}
 								</p>
 							) : (
-								<AuditTimelineHoldContext.Provider value={timeline.hold}>
-									<AuditTranscript
-										attachmentScope={
-											attachmentScope?.accountId === readerAccountId
-												? attachmentScope
-												: null
-										}
-										conversation={conversation}
-										messages={messages}
-										people={people}
-										renderReplies={renderReplies}
-									/>
-								</AuditTimelineHoldContext.Provider>
+								<AuditTranscript
+									attachmentScope={readScope}
+									conversation={conversation}
+									messages={messages}
+									people={people}
+									renderReplies={
+										readScope
+											? (message) => (
+													<TeamBridgeThreadRow
+														message={message}
+														locale={locale}
+														expanded={rootId === message.id}
+														onOpen={() => {
+															timeline.hold();
+															setSelectedRootId(message.id);
+														}}
+													/>
+												)
+											: undefined
+									}
+								/>
 							)}
 							<OwnerAuditWindowEnd conversation={conversation} />
 						</>
@@ -727,7 +774,7 @@ export function OwnerAuditPanelView({
 			 * window behind a refusal or the failure UI's single retry. */}
 			{state === "ready" &&
 				(!latestPageAvailable ? (
-					<Button className="absolute bottom-4 right-4" onClick={retry}>
+					<Button className="absolute bottom-4 right-4" onClick={refresh}>
 						{t("ui.ownerAudit.refresh")}
 					</Button>
 				) : timeline.newMessages > 0 ? (
@@ -737,6 +784,29 @@ export function OwnerAuditPanelView({
 				) : null)}
 		</section>
 	);
+	return (
+		// The host reading column already spent the macOS window clearance.
+		<div className="@container/bridge relative flex min-h-0 min-w-0 flex-1 [--panel-top-pad:0px]">
+			{transcript}
+			{readScope && rootId && (
+				<TeamBridgeThreadDock>
+					<TeamBridgeThreadReader
+						key={rootId}
+						onClose={() => setSelectedRootId(null)}
+						restoreFocusTo={restoreThreadFocus}
+					>
+						<AuditReplies
+							scope={readScope}
+							conversation={conversation}
+							rootId={rootId}
+							people={people}
+							refreshRef={refreshThread}
+						/>
+					</TeamBridgeThreadReader>
+				</TeamBridgeThreadDock>
+			)}
+		</div>
+	);
 }
 
 const EMPTY_PEOPLE: readonly TeamBridgeDirectoryMember[] = [];
@@ -744,36 +814,42 @@ const EMPTY_PEOPLE: readonly TeamBridgeDirectoryMember[] = [];
 function AuditReplies({
 	scope,
 	conversation,
-	root,
+	rootId,
 	people,
+	refreshRef,
 }: {
 	scope: OwnerAuditScope;
 	conversation: OwnerAuditConversation;
-	root: OwnerAuditMessage;
+	rootId: string;
 	people: readonly TeamBridgeDirectoryMember[];
+	refreshRef: Ref<() => void>;
 }) {
 	const viewport = useRef<HTMLDivElement>(null);
 	const pinnedGetter = useRef<() => boolean>(() => true);
 	const query = useOwnerAuditReplies(
 		scope,
 		conversation.id,
-		root.id,
+		rootId,
 		(page) => replyPageOutsideViewport(page, viewport.current),
 		() => pinnedGetter.current(),
 	);
-	const state = readState(query);
-	const viewState =
-		state === "loading"
+	const state = query.auditAuthRequired
+		? "auth"
+		: query.isPending
 			? "loading"
-			: failedState(state) && (!query.data || !query.keepWindowOnError)
-				? "error"
+			: query.isError && !query.keepWindowOnError
+				? auditFailureState(query.error)
 				: "ready";
+	// The audited reply read establishes the authority for BOTH root and replies.
+	// An error must not fall back to a member root or a retained audit snapshot.
+	const root = state === "ready" ? query.data?.pages[0]?.root : undefined;
 	const timeline = useStickToBottom({
-		resetKey: `${scope.accountId}:${scope.tenantId}:${conversation.id}:${root.id}:${query.mode}:${viewState}`,
+		resetKey: `${scope.accountId}:${scope.tenantId}:${conversation.id}:${rootId}:${query.mode}:${state}`,
 		contentKey: `${query.replies.length}:${query.replies.at(-1)?.id ?? ""}`,
 		scrollElement: "root",
 		preserveAnchor: true,
 		rowIds: query.replies.map((row) => row.id),
+		rowSelector: "[data-thread-replies] [data-message-id]",
 		liveEdgeAvailable: query.latestPageAvailable,
 	});
 	pinnedGetter.current = timeline.isPinned;
@@ -781,134 +857,119 @@ function AuditReplies({
 		() => composeRefs(timeline.rootRef, viewport),
 		[timeline.rootRef],
 	);
+	const refresh = () => void query.resetLatest();
+	useImperativeHandle(refreshRef, () => refresh);
+	const count = root?.reply_count ?? query.replies.length;
+	const more = () => {
+		timeline.hold();
+		void query.fetchNextPage();
+	};
 	return (
-		<div className="relative min-h-0">
-			{query.mode === "legacy" && (
-				<p className="py-1 text-meta text-ink-dim">
+		<>
+			{query.mode === "legacy" && state === "ready" && (
+				<p className="px-5 py-2 text-meta text-ink-dim">
 					{t("ui.teamBridge.replies.legacy_window")}
 				</p>
 			)}
 			<div
 				ref={combinedRef}
-				// Reserve the reading surface independently of reply arrivals. In
-				// particular, a short window must not grow under a held parent row.
-				className="h-80 min-h-0 w-full min-w-0 overflow-x-hidden overflow-y-auto"
+				className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto"
 				data-audit-reply-window
 			>
-				{query.mode === "desc" &&
-					viewState === "ready" &&
-					query.hasNextPage && (
-						<Button
-							variant="ghost"
-							size="sm"
-							disabled={query.isFetchingNextPage}
-							onClick={() => {
-								timeline.hold();
-								void query.fetchNextPage();
-							}}
-						>
-							{t("ui.ownerAudit.older_replies")}
-						</Button>
-					)}
-				{viewState === "loading" ? (
-					<output className="block py-1 text-meta text-ink-muted">
-						{t("ui.ownerAudit.loading")}
-					</output>
-				) : viewState === "error" ? (
-					<AuditFailure
-						state={failedState(state) ? state : "error"}
-						retry={() => void query.resetLatest()}
-					/>
-				) : query.replies.length === 0 ? (
-					<p className="py-2 text-meta text-ink-muted">
-						{t("ui.ownerAudit.empty_replies")}
-					</p>
-				) : (
-					<AuditTranscript
-						attachmentScope={scope}
-						conversation={conversation}
-						messages={query.replies}
-						people={people}
-						density="compact"
-					/>
+				{root && (
+					<>
+						<AuditTranscript
+							attachmentScope={scope}
+							conversation={conversation}
+							messages={[root]}
+							people={people}
+							density="compact"
+						/>
+						{count > 0 && (
+							<p className="px-5 py-3 text-[12px] text-ink-dim">
+								{t("ui.teamBridge.replies.count", { count })}
+							</p>
+						)}
+					</>
 				)}
-				{query.mode === "legacy" && query.hasNextPage && (
+				{query.mode === "desc" && state === "ready" && query.hasNextPage && (
 					<Button
 						variant="ghost"
 						size="sm"
 						disabled={query.isFetchingNextPage}
-						onClick={() => void query.fetchNextPage()}
+						onClick={more}
+						className="mx-5 my-2"
+					>
+						{t("ui.ownerAudit.older_replies")}
+					</Button>
+				)}
+				<div data-thread-replies>
+					{state === "loading" ? (
+						<output className="block px-5 py-6 text-meta text-ink-muted">
+							{t("ui.ownerAudit.loading")}
+						</output>
+					) : failedState(state) ? (
+						<div className="py-4">
+							<AuditFailure state={state} retry={refresh} inset="px-5" />
+						</div>
+					) : query.replies.length === 0 ? (
+						<p className="px-5 py-6 text-sm text-ink-muted">
+							{t("ui.ownerAudit.empty_replies")}
+						</p>
+					) : (
+						<AuditTranscript
+							attachmentScope={scope}
+							conversation={conversation}
+							messages={query.replies}
+							people={people}
+							density="compact"
+						/>
+					)}
+				</div>
+				{query.mode === "legacy" && state === "ready" && query.hasNextPage && (
+					<Button
+						variant="ghost"
+						size="sm"
+						disabled={query.isFetchingNextPage}
+						onClick={more}
+						className="mx-5 my-2"
 					>
 						{t("ui.ownerAudit.more")}
 					</Button>
 				)}
 			</div>
-			{/* Arrival/recovery controls belong AFTER the reserved reader. The
-			 * first held-window arrival creates Refresh; putting it above would
-			 * move the whole viewport even with both scroll anchors held. Below,
-			 * controls remain in normal flow without an overlay or empty band. */}
-			{query.mode === "desc" && !query.latestPageAvailable && (
-				<Button
-					variant="ghost"
-					size="sm"
-					onClick={() => void query.resetLatest()}
-				>
-					{t("ui.ownerAudit.refresh")}
-				</Button>
-			)}
-			{query.latestPageAvailable && timeline.newMessages > 0 && (
-				<Button variant="ghost" size="sm" onClick={timeline.pin}>
-					{t("ui.teamBridge.notify.count", { count: timeline.newMessages })}
-				</Button>
+			{/* A takeover hides conversation Refresh, so the thread has its own.
+			 * Reserve the footer while loading; never insert it above a held anchor. */}
+			{!failedState(state) && (
+				<div className="flex shrink-0 flex-wrap items-center gap-x-2 px-4 py-2">
+					<Button
+						variant="ghost"
+						size="sm"
+						aria-disabled={state === "loading"}
+						onClick={() => {
+							if (state !== "loading") refresh();
+						}}
+					>
+						<RefreshCw aria-hidden="true" />
+						{t("ui.ownerAudit.refresh")}
+					</Button>
+					{query.latestPageAvailable && timeline.newMessages > 0 && (
+						<Button variant="ghost" size="sm" onClick={timeline.pin}>
+							{t("ui.teamBridge.notify.count", { count: timeline.newMessages })}
+						</Button>
+					)}
+				</div>
 			)}
 			{query.keepWindowOnError && (
-				<AuditFailure
-					state={auditFailureState(query.error)}
-					retry={() => void query.fetchNextPage()}
-				/>
+				<div className="py-2">
+					<AuditFailure
+						state={auditFailureState(query.error)}
+						retry={more}
+						inset="px-5"
+					/>
+				</div>
 			)}
-		</div>
-	);
-}
-
-function ReplyDisclosure({
-	scope,
-	conversation,
-	root,
-	people,
-}: {
-	scope: OwnerAuditScope;
-	conversation: OwnerAuditConversation;
-	root: OwnerAuditMessage;
-	people: readonly TeamBridgeDirectoryMember[];
-}) {
-	const [open, setOpen] = useState(false);
-	const holdParentTimeline = useContext(AuditTimelineHoldContext);
-	return (
-		<details
-			className="mt-1"
-			data-audit-reply-disclosure
-			onToggle={(event) => {
-				// Stop parent live-edge following before mounting the inline reader;
-				// later arrivals must not move its box while its own anchor is held.
-				if (event.currentTarget.open) holdParentTimeline?.();
-				setOpen(event.currentTarget.open);
-			}}
-		>
-			{/* The shared row's "N replies" summary wears the accent; this is the
-			 * same door, read-only, so it wears the same ink at the same size. */}
-			<summary className="inline-flex min-h-[24px] w-fit cursor-pointer items-center text-[12px] text-accent">
-				{t("ui.ownerAudit.replies")}
-			</summary>
-			{open && (
-				<AuditReplies
-					scope={scope}
-					conversation={conversation}
-					root={root}
-					people={people}
-				/>
-			)}
-		</details>
+		</>
 	);
 }
 
@@ -956,14 +1017,6 @@ function OwnerAuditPanel({
 			hasMore={query.hasNextPage}
 			loadingMore={query.isFetchingNextPage}
 			loadMore={() => void query.fetchNextPage()}
-			renderReplies={(message) => (
-				<ReplyDisclosure
-					scope={scope}
-					conversation={conversation}
-					root={message}
-					people={people}
-				/>
-			)}
 			readerAccountId={scope.accountId}
 			people={people}
 		/>

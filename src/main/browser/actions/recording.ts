@@ -217,6 +217,13 @@ type Settled = { owner: string } & (
 );
 
 const recordings = new Map<number, Recording>();
+
+/** Whether a recording is running on this view. The presence overlay is
+ * rendered on a tab nobody is watching exactly when this is true: showing the
+ * agent's pointer is what a recording of its work is for. */
+export function recordingActive(webContentsId: number): boolean {
+	return recordings.has(webContentsId);
+}
 const settled = new Map<number, Settled>();
 /**
  * Slots taken by starts that have passed the cap check but not yet registered.

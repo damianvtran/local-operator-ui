@@ -293,12 +293,23 @@ const { createRoot } = await import("react-dom/client");
 const { act } = React;
 
 const client = new QueryClient({
-	defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	defaultOptions: {
+		queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+	},
 });
 
 let root = null;
 
+function clearClient() {
+	for (const mutation of client.getMutationCache().getAll()) {
+		mutation.destroy?.();
+	}
+	client.clear();
+}
+
 after(() => {
+	clearClient();
 	for (const id of liveTimers) realClearTimeout(id);
 	try {
 		window.close();
@@ -311,6 +322,7 @@ afterEach(async () => {
 	await act(async () => {
 		root?.unmount();
 	});
+	clearClient();
 	root = null;
 	window.__voiceSlot = null;
 	window.__voiceStatusExtra = null;

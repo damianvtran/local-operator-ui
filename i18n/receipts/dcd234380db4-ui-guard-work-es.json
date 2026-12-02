@@ -1,0 +1,21 @@
+{
+	"schema": 1,
+	"namespace": "ui.guard",
+	"auditor": "i18n-auditor",
+	"session": "dcd234380db4",
+	"model": "gemini-4-neon-xhigh",
+	"date": "2026-12-01",
+	"status": "passed",
+	"reviewed_head": "1466d70d5d3aae76795b517edfdb0302153a6cff",
+	"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "da974dd7cf88c524adb8c2fdedda9ce42777e2d8ec1e5f7dc5beef40b263b8b0",
+	"locale": "es",
+	"instance": "dcd234380db4-ui-guard-work-es",
+	"target_path": "src/i18n/catalogues/es/ui.guard.json",
+	"target_sha256": "ae92e811ab08131a966d58853803981c7da4f4e1f167e988cac3dba678d24fb4",
+	"result": "clean",
+	"findings": []
+}

@@ -41,7 +41,8 @@ export function visibleRecords(
 	for (const record of records) {
 		if (
 			record.kind === "peer" ||
-			(record.kind === "tool" && record.toolName === "send")
+			(record.kind === "tool" && record.toolName === "send") ||
+			(record.kind === "collapsed_segment" && record.allCrossSession === true)
 		) {
 			dropped = true;
 			continue;

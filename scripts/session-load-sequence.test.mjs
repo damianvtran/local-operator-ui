@@ -893,7 +893,7 @@ test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 		`the first contentful commit is the snapshot's: ${firstContentful?.step}`,
 	);
 	assert.ok(
-		firstContentful.bars.some((bar) => bar.includes("88 actions")),
+		firstContentful.bars.some((bar) => bar.includes("Worked for 2m12s")),
 		`the settled span is condensed in the first contentful commit: ${JSON.stringify(firstContentful.bars)}`,
 	);
 	/*
@@ -908,14 +908,14 @@ test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 		`content arrived in a commit of its own: ${openSample.commit} -> ${firstContentful.commit}`,
 	);
 	assert.ok(
-		firstContentful.workingLine !== null,
-		"the in-flight cycle reads as live (working line) in the same commit",
+		firstContentful.bars.some((bar) => bar.includes("Running bash")),
+		`the in-flight cycle condenses immediately as an active bar in the same commit: ${JSON.stringify(firstContentful.bars)}`,
 	);
-	/* And the cycle's own bar is NOT condensed while the cycle is being written. */
+	/* Both the settled span and the active in-flight cycle condense immediately (single-tier). */
 	assert.equal(
 		firstContentful.bars.length,
-		1,
-		`only the settled span is barred mid-cycle: ${JSON.stringify(firstContentful.bars)}`,
+		2,
+		`settled span + active tail cycle are barred mid-cycle: ${JSON.stringify(firstContentful.bars)}`,
 	);
 
 	/* The floor: the conversation is contentful by the end (the records the
@@ -1357,15 +1357,15 @@ test("the same page with the setting off: nothing waits, and the rows paint", as
 	await send(crossSnapshot());
 	await record("page (answer owed)");
 
-	const incomingSummary = [
-		...container.querySelectorAll("[data-fold-summary]"),
-	].find((node) => node.textContent?.includes("1 incoming message"));
+	const incomingBar = [
+		...container.querySelectorAll("[data-turn-summary]"),
+	].find((node) => node.getAttribute("data-segment-ids")?.includes("peer1"));
 	assert.ok(
-		incomingSummary,
-		"the receipt is counted separately before settings answer",
+		incomingBar,
+		"the unified bar owns the incoming receipt before settings answer",
 	);
-	const foldButton = incomingSummary.closest("button");
-	assert.ok(foldButton, "the existing action disclosure owns the receipt");
+	const foldButton = incomingBar.querySelector("button[aria-expanded]");
+	assert.ok(foldButton, "the unified bar disclosure owns the receipt");
 	await act(async () => foldButton.click());
 	await record("reader opens incoming work (answer owed)");
 

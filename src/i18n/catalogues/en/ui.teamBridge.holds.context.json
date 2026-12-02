@@ -259,6 +259,20 @@
 		"placeholders": {},
 		"note": "Team Bridge Approvals, Held messages section. Lets the reader's agent read the held message."
 	},
+	"ui.teamBridge.holds.deliver_text_only": {
+		"role": "button and accessible name",
+		"tone": "neutral",
+		"length": "short",
+		"placeholders": {},
+		"note": "Team Bridge Approvals, Held messages. Releases the reviewed message text to the reader’s agent, but none of its generic file attachments. Keep ‘text only’ explicit."
+	},
+	"ui.teamBridge.holds.files_not_delivered": {
+		"role": "button description and visible note",
+		"tone": "calm",
+		"length": "one sentence",
+		"placeholders": {},
+		"note": "Explains the scope of Deliver text only. The owner may still use the separate Save action, but the files are not sent to the agent."
+	},
 	"ui.teamBridge.holds.discard": {
 		"role": "button",
 		"tone": "neutral",

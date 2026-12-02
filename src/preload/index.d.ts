@@ -36,6 +36,7 @@ import type {
 	ProbedFile,
 	ReadFileBytesResponse,
 } from "../shared/desktop-contract";
+import type { HeifPreviewSize } from "../shared/heif-preview";
 import type {
 	MiniViewDialogPayload,
 	MiniViewDismissReason,
@@ -285,6 +286,10 @@ declare global {
 				) => Promise<unknown>;
 				handOver: (tabId: number, sessionId: string) => Promise<unknown>;
 				revokeHandOver: (tabId: number) => Promise<unknown>;
+				/** Pause the agent's actions on one tab (it can still read it). */
+				takeOver: (tabId: number) => Promise<unknown>;
+				/** Let the agent act on that tab again. */
+				resumeAgent: (tabId: number) => Promise<unknown>;
 				respondToConsent: (
 					entryId: string,
 					decision: "once" | "session" | "site" | "domain" | "deny",
@@ -620,6 +625,11 @@ declare global {
 			 */
 			readFileBytes: (
 				filePath: string,
+				maxBytes?: number,
+			) => Promise<ReadFileBytesResponse>;
+			readHeifPreview: (
+				filePath: string,
+				size: HeifPreviewSize,
 				maxBytes?: number,
 			) => Promise<ReadFileBytesResponse>;
 			/** Parse status of this app window's already mounted native PDF guest. */

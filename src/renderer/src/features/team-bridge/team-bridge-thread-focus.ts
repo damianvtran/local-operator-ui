@@ -6,6 +6,7 @@
 export function manageThreadFocus(
 	pane: HTMLElement,
 	close: () => void,
+	restoreTo?: () => HTMLElement | null,
 ): () => void {
 	const doc = pane.ownerDocument;
 	const origin =
@@ -24,10 +25,9 @@ export function manageThreadFocus(
 	pane.addEventListener("keydown", handleEscape);
 	return () => {
 		pane.removeEventListener("keydown", handleEscape);
-		if (
-			origin?.isConnected &&
-			(pane.contains(doc.activeElement) || doc.activeElement === doc.body)
-		)
-			origin.focus();
+		if (pane.contains(doc.activeElement) || doc.activeElement === doc.body) {
+			const target = restoreTo ? restoreTo() : origin;
+			if (target?.isConnected) target.focus();
+		}
 	};
 }

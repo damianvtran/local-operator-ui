@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -165,14 +165,29 @@ try {
 }
 
 const REACT_QUERY_OPTIONS = {
-	defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	defaultOptions: {
+		queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+	},
 };
+
+after(() => {
+	dom.window.close();
+});
+
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
 
 /**
  * Run one story's shipped `render` and `play` in a fresh root.
  *
  * The root is unmounted between stories so one frame's timers, queries and
- * installed bridge cannot answer for the next one.
+ * installed bridge cannot answer for the next one. During a story we compress
+ * only the 1.5s–5s busy-retry backoff waits (`retry_after_ms: 2000` -> 80ms)
+ * while leaving `@storybook/test`'s 50ms polls and 30s `SLOW` timeout untouched,
+ * and cancel any timers left behind by intentionally unresolved fixture
+ * requests on teardown so `withDeadline` timers cannot hold the event loop open
+ * for 25–52s after all assertions pass.
  */
 const runStory = async (name) => {
 	const story = stories[name];
@@ -182,6 +197,32 @@ const runStory = async (name) => {
 	document.body.appendChild(container);
 	const root = createRoot(container);
 	const client = new QueryClient(REACT_QUERY_OPTIONS);
+	const activeTimers = new Set();
+	const prevWinSetTimeout = dom.window.setTimeout;
+	const prevWinClearTimeout = dom.window.clearTimeout;
+	const trackedSetTimeout = (fn, delay, ...rest) => {
+		const ms = Number(delay);
+		const effective =
+			ms >= 1500 && ms <= 5000 ? Math.max(40, Math.round(ms / 25)) : delay;
+		const handle = realSetTimeout(
+			(...args) => {
+				activeTimers.delete(handle);
+				return typeof fn === "function" ? fn(...args) : undefined;
+			},
+			effective,
+			...rest,
+		);
+		activeTimers.add(handle);
+		return handle;
+	};
+	const trackedClearTimeout = (handle) => {
+		activeTimers.delete(handle);
+		return realClearTimeout(handle);
+	};
+	globalThis.setTimeout = trackedSetTimeout;
+	globalThis.clearTimeout = trackedClearTimeout;
+	dom.window.setTimeout = trackedSetTimeout;
+	dom.window.clearTimeout = trackedClearTimeout;
 	try {
 		await act(async () => {
 			root.render(
@@ -206,7 +247,18 @@ const runStory = async (name) => {
 			root.unmount();
 		});
 		container.remove();
+		for (const mutation of client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
 		client.clear();
+		for (const handle of activeTimers) {
+			realClearTimeout(handle);
+		}
+		activeTimers.clear();
+		globalThis.setTimeout = realSetTimeout;
+		globalThis.clearTimeout = realClearTimeout;
+		dom.window.setTimeout = prevWinSetTimeout;
+		dom.window.clearTimeout = prevWinClearTimeout;
 		document.body.replaceChildren();
 	}
 };

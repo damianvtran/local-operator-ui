@@ -33,6 +33,7 @@
  * reading this folder's source.
  */
 
+import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
 import {
 	desktopMedia,
 	desktopResult,
@@ -1162,7 +1163,10 @@ export const QwenVoiceController: FC = () => {
 	useEffect(() => {
 		openSession = (sessionId) =>
 			navigate(`/chat/${encodeURIComponent(sessionId)}`);
-		const offRoute = registerVoiceRouteOpener((route) => navigate(route));
+		// Settings routes open the dialog over the current view.
+		const offRoute = registerVoiceRouteOpener((route) =>
+			navigateOrOpenSettings(navigate, route),
+		);
 		return () => {
 			openSession = null;
 			offRoute();

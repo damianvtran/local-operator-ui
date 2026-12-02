@@ -144,12 +144,44 @@ export const ASK_ACTIONS_ATTR = "data-lo-ask-actions";
 export const ASK_ACTIONS_SELECTOR = `[${ASK_ACTIONS_ATTR}]`;
 
 /** Publish the tallest pinned row's height to `list`; no row left removes the value. */
-export function publishAskActionsHeight(list: HTMLElement): void {
+export function publishAskActionsHeight(list: HTMLElement): number {
 	let tallest = 0;
 	for (const row of list.querySelectorAll<HTMLElement>(ASK_ACTIONS_SELECTOR))
 		tallest = Math.max(tallest, row.getBoundingClientRect().height);
 	if (tallest > 0) list.style.setProperty("--lo-ask-actions-h", `${tallest}px`);
 	else list.style.removeProperty("--lo-ask-actions-h");
+	return tallest;
+}
+
+/**
+ * Native focus treats a control beneath a sticky action row as already in view.
+ * On an explicit inline landing, move only the queue's scrollport. Read the band
+ * on this layout pass: the height observer has not run on first open and may
+ * still describe the previous filter on an already open list.
+ */
+export function revealInlineAskLanding(
+	list: HTMLElement,
+	landing: HTMLElement,
+): void {
+	if (!list.contains(landing) || list.clientHeight <= 0) return;
+	const actionsHeight = publishAskActionsHeight(list);
+	const scrollTopEdge = list.getBoundingClientRect().top + list.clientTop;
+	// Same 4px ring clearance as the drawer's scroll padding. A landing on
+	// an action itself can use the band; a question's control cannot.
+	const top = scrollTopEdge + 4;
+	const bottom =
+		scrollTopEdge +
+		list.clientHeight -
+		4 -
+		(landing.closest(ASK_ACTIONS_SELECTOR) ? 0 : actionsHeight);
+	const target = landing.getBoundingClientRect();
+	// The scroll position can be pixel-quantized. Round away from the occluding
+	// edge so a fractional option box does not lose the outer focus ring.
+	if (target.top < top || target.height > bottom - top) {
+		list.scrollTop = Math.floor(list.scrollTop + target.top - top);
+	} else if (target.bottom > bottom) {
+		list.scrollTop = Math.ceil(list.scrollTop + target.bottom - bottom);
+	}
 }
 
 /**

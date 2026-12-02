@@ -35,7 +35,10 @@ const meta = {
 	parameters: { layout: "fullscreen" },
 } satisfies Meta;
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj<{
+	theme?: string;
+	glass?: "off" | "on";
+}>;
 
 const TEST_LEVELS = ["low", "medium", "xhigh", "high"];
 const EXACT_MODEL = "Claude Opus 5";
@@ -330,19 +333,36 @@ function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	expect(getComputedStyle(active, "::before").content).toBe("none");
 	const current = list.querySelector('[data-current="true"]');
 	expect(current).not.toBeNull();
-	expect(current?.querySelector("svg[aria-label]")).not.toBeNull();
+	const currentCheck = current?.querySelector(
+		"[data-picker-current-check][aria-label]",
+	);
+	expect(currentCheck).not.toBeNull();
+	expect(dialog.querySelector("[data-picker-close]")).not.toBeNull();
+	expect(
+		dialog.querySelector("[data-picker-footer] [data-picker-close]"),
+	).toBeNull();
 
-	// Normalize the authored role through the browser, not a hex or a palette
-	// name: this assertion must hold on whichever theme the gallery is using.
-	const swatch = document.createElement("span");
-	swatch.style.backgroundColor = "var(--lo-elevated)";
-	dialog.append(swatch);
-	try {
-		expect(getComputedStyle(dialog).backgroundColor).toBe(
-			getComputedStyle(swatch).backgroundColor,
-		);
-	} finally {
-		swatch.remove();
+	// Two-tier composer sibling: outer shell carries `data-glass-overlay` (translucent
+	// on glass, full theme `--lo-surface` on solid) and wraps `[data-picker-well]`
+	// (`--picker-paper` = `--lo-elevated` on solid, deepened/brightened glass well on glass).
+	expect(dialog).toHaveAttribute("data-glass-overlay", "");
+	const well = dialog.querySelector<HTMLElement>("[data-picker-well]");
+	expect(well).not.toBeNull();
+	if (well && !document.documentElement.hasAttribute("data-glass")) {
+		const swatch = document.createElement("span");
+		swatch.style.backgroundColor = "var(--lo-surface)";
+		dialog.append(swatch);
+		try {
+			expect(getComputedStyle(dialog).backgroundColor).toBe(
+				getComputedStyle(swatch).backgroundColor,
+			);
+			swatch.style.backgroundColor = "var(--picker-paper)";
+			expect(getComputedStyle(well).backgroundColor).toBe(
+				getComputedStyle(swatch).backgroundColor,
+			);
+		} finally {
+			swatch.remove();
+		}
 	}
 }
 const anchorGap = (chip: Element, dialog: Element) =>
@@ -530,9 +550,12 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		);
 	};
 	compactCheckboxes();
+	const well = dialog.querySelector<HTMLElement>("[data-picker-well]");
+	if (!well) throw new Error("Missing [data-picker-well]");
 	const targets = [
+		dialog,
+		well,
 		input,
-		list,
 		row,
 		check,
 		label,
@@ -541,6 +564,7 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		setDefault,
 		refresh,
 	];
+	const listBefore = box(list);
 	const boxes = () =>
 		targets.map((element) => [
 			box(element).x,
@@ -549,12 +573,18 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 			box(element).height,
 		]);
 	const before = boxes();
-	const expectUnmoved = () => {
+	const expectUnmoved = (listHeightUnchanged = true) => {
 		const after = boxes();
 		for (const [i, target] of before.entries()) {
 			for (const [axis, value] of target.entries())
 				expect(after[i][axis]).toBeCloseTo(value, 0);
 		}
+		const listAfter = box(list);
+		expect(listAfter.x).toBeCloseTo(listBefore.x, 0);
+		expect(listAfter.y).toBeCloseTo(listBefore.y, 0);
+		expect(listAfter.width).toBeCloseTo(listBefore.width, 0);
+		if (listHeightUnchanged)
+			expect(listAfter.height).toBeCloseTo(listBefore.height, 0);
 		compactCheckboxes();
 	};
 	expect(check).not.toBeChecked();
@@ -582,18 +612,39 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		const receipt = within(label).getByTitle(saved);
 		expect(receipt).toHaveTextContent(saved);
 		expect(receipt).toBeVisible();
+		expectUnmoved(true);
 	} else {
 		await within(dialog).findByText(DEFAULT_REFUSED);
 		expect(check).not.toBeChecked();
+		// Outer popover, well, search input, first row, checkboxes and actions stay
+		// fixed while `[role="listbox"]` shrinks cleanly above the in-flow receipt.
+		expectUnmoved(false);
+		const receiptBox = dialog.querySelector<HTMLElement>(
+			"[data-picker-receipt]",
+		);
+		expect(receiptBox).not.toBeNull();
+		if (receiptBox) {
+			const receiptRect = box(receiptBox);
+			expect(box(list).bottom).toBeLessThanOrEqual(receiptRect.top + 1);
+			list.scrollTop = list.scrollHeight;
+			const options = within(list).getAllByRole("option");
+			const lastRow = options[options.length - 1];
+			const lastRect = box(lastRow);
+			expect(lastRect.bottom).toBeLessThanOrEqual(receiptRect.top + 1);
+			const hit = document.elementFromPoint(
+				lastRect.x + lastRect.width / 2,
+				lastRect.y + lastRect.height / 2,
+			);
+			expect(lastRow.contains(hit)).toBe(true);
+		}
 	}
-	expectUnmoved();
 	if (untick) {
 		await userEvent.click(check);
 		expect(check).not.toBeChecked();
 		expect(check).toHaveAccessibleName(
 			"Also make this the default for new sessions",
 		);
-		expectUnmoved();
+		expectUnmoved(accept);
 	}
 	for (const target of [check, scope, setDefault, refresh]) {
 		const rect = box(target);
@@ -717,6 +768,39 @@ export const ComposerSlashAndConnect: Story = {
 		await userEvent.click(unconnected);
 		await screen.findByRole("dialog", { name: "Connect a model provider" });
 		await assertWrites(CATALOGUE[0].selector, "medium", []);
+	},
+};
+
+export const AnchoredModelGlass: Story = {
+	args: { glass: "on" },
+	render: () => <AnchoredFrame />,
+	play: async () => {
+		expect(document.documentElement.hasAttribute("data-glass")).toBe(true);
+		const { chip, dialog, input } = await openFromChip("model");
+		const list = await within(dialog).findByRole("listbox");
+		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
+		expect(anchorGap(chip, dialog)).toBeCloseTo(6, 0);
+		expectComposerPickerPaint(dialog, list);
+		// Open auto-focus ring is suppressed while the caret stays live in search.
+		expect(input).toHaveAttribute("data-picker-open-focus", "true");
+		await userEvent.tab();
+		expect(input).not.toHaveAttribute("data-picker-open-focus");
+	},
+};
+
+export const AnchoredEffortGlass: Story = {
+	args: { glass: "on" },
+	render: () => <AnchoredFrame />,
+	play: async () => {
+		expect(document.documentElement.hasAttribute("data-glass")).toBe(true);
+		const { dialog, input: list } = await openFromChip("effort");
+		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
+		expectComposerPickerPaint(dialog, list);
+		// Effort widens to 352px so the default checkbox and footer hint stay single-line.
+		expect(box(dialog).width).toBeGreaterThanOrEqual(340);
+		expect(list).toHaveAttribute("data-picker-open-focus", "true");
+		await userEvent.tab();
+		expect(list).not.toHaveAttribute("data-picker-open-focus");
 	},
 };
 

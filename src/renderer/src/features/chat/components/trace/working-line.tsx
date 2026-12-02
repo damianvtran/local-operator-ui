@@ -2,8 +2,9 @@
  * The one aggregate working line, at the foot of the transcript.
  *
  * The TUI's `WorkingBlock` (`tui/widgets/transcript.py:2410-2686`) is a single
- * row pinned under the last tool card: a braille spinner, the current ACTIVITY,
- * two spaces, then a clock in a reserved slot. This is that row.
+ * row under the transcript: the current activity and an elapsed clock. Every
+ * Desktop agent-work phase, including admitted waiting and a held reconnect
+ * claim, uses the same sweep as the tool bar.
  *
  * Three properties are load-bearing and each was got wrong by an earlier
  * design somewhere:
@@ -28,48 +29,23 @@
  * and the age of the phase. Two different facts, deliberately not the same
  * words.
  *
- * It is the QUIETEST thing on screen, not the loudest. The TUI reference the
- * operator sent is explicit that the working line sits below the rows in the
- * hierarchy, and it shipped inverted: the label was `ink-muted` (8.48:1)
- * against the tool summaries' `ink-dim` (5.46:1), and proportional against
- * their monospace, so it broke the machine-voice column the rows establish and
- * took first attention on every frame. It now matches the summaries in both ink
- * and typeface. Liveness is carried by the two things that MOVE — the spinner
- * and the clock — which is the correct channel for it: motion draws the eye
- * without a static word having to shout.
- *
- * Reduced motion: the spinner holds frame 0 and only the clock moves, which is
- * the TUI's own static behaviour (`_STATIC_FRAME_MS`). It is why the clock
- * carries liveness rather than the spinner — when the animation is gone, a
- * number that changes every second is all that is left saying the app is alive.
- *
- * That freeze is implemented HERE, in JS, and it has to be: the global cap in
- * `styles/index.css` bounds `animation-duration` and `transition-duration`, and
- * this spinner is neither. It is a `setInterval` swapping a text node, which no
- * media query can reach. The file previously claimed the CSS cap covered it,
- * and a reduced-motion user got the full 12.5fps cycle.
+ * The footer and the first trace use the same reading weight and sweep phase;
+ * the disclosure affordance starts only when there is something to expand.
+ * `IntentShimmer` falls back to steady text in reduced motion; a truthful
+ * elapsed number still advances, without being announced every second.
  */
 
-import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useEffect, useRef, useState } from "react";
-import { workingActivityText } from "../../canonical/working-line-copy";
+import { workingActivityHeading } from "../../canonical/working-line-copy";
 import type { WorkingActivity } from "../../canonical/working-line-model";
+import {
+	ACTIVITY_ROW_HEIGHT,
+	ACTIVITY_ROW_MEASURE,
+	IntentShimmer,
+} from "./intent-shimmer";
 import { formatDuration } from "./tool-row-model";
-
-/**
- * The eight braille frames, the same tuple the TUI's status band, session
- * picker and subagent view all use (`transcript.py:2469`). Braille rather than
- * a rotating ring because it is one character wide, needs no accent, and reads
- * as motion rather than as a control — the app's `Spinner` is an affordance
- * that says "a request is in flight", and this is a state that says "the agent
- * is working", which is a different thing on a different rail.
- */
-const SPINNER_FRAMES = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"] as const;
-
-/** 80ms per frame — 12.5fps, the TUI's `_SPIN_MS`. */
-const SPIN_MS = 80;
 
 /**
  * The clock ticks at 1Hz because it displays whole seconds; a faster interval
@@ -115,6 +91,12 @@ export type WorkingLineProps = {
 	 * this component already owns.
 	 */
 	clock?: boolean;
+	/**
+	 * Whether this working line is entering live (fades in via `.lo-transcript-arrival`).
+	 * Cold-opened mid-turn transcripts and reconnect catch-ups pass `false` so
+	 * already-running sessions never replay an arrival animation on restore.
+	 */
+	enter?: boolean;
 	className?: string;
 };
 
@@ -123,12 +105,10 @@ export const WorkingLine = ({
 	phase,
 	startedAt,
 	clock,
+	enter = true,
 	className,
 }: WorkingLineProps) => {
-	// Subscribes this line to the active language; `workingActivityText` reads it
-	// through `t()` at call time.
 	useI18nLocale();
-	const [frame, setFrame] = useState(0);
 	/*
 	 * Seeded from the phase's own start when the caller knows it, so the FIRST
 	 * frame shows the age the phase actually has: the clock below is an interval,
@@ -161,10 +141,6 @@ export const WorkingLine = ({
 	 * stop for it — a blank cell whose timer still runs is a number nobody sees.
 	 */
 	const showsClock = clock !== false && !anchorWithdrawn;
-	// Read in JS because the thing being suppressed is a JS timer. The Tailwind
-	// variant carrying the same query is `motion-reduce:`, and the two have to
-	// move together — but no variant can stop an interval.
-	const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
 	// Wall-clock start of the phase, held in a ref so a re-render for a label
 	// change (which happens on every tool settling in a batch) cannot reset it.
 	const started = useRef(startedAt ?? Date.now());
@@ -234,42 +210,29 @@ export const WorkingLine = ({
 			setElapsed(Math.floor((Date.now() - started.current) / 1000));
 	}, [clock, phase]);
 	useEffect(() => {
-		// The clock runs in both modes: it is the liveness channel that survives
-		// the spinner being frozen, and it changes a number rather than animating.
-		// A phase that withholds its clock has no number to move, so the interval
-		// is not started at all — the spinner below is the liveness channel left.
-		const clock = showsClock
-			? window.setInterval(
-					() => setElapsed(Math.floor((Date.now() - started.current) / 1000)),
-					CLOCK_MS,
-				)
-			: null;
-		if (reduceMotion) {
-			// Hold frame 0 rather than wherever the cycle happened to be when the
-			// preference changed, so the static state is the same glyph every time.
-			setFrame(0);
-			return () => {
-				if (clock !== null) window.clearInterval(clock);
-			};
-		}
-		const spin = window.setInterval(
-			() => setFrame((f) => (f + 1) % SPINNER_FRAMES.length),
-			SPIN_MS,
+		if (!showsClock) return;
+		const timer = window.setInterval(
+			() => setElapsed(Math.floor((Date.now() - started.current) / 1000)),
+			CLOCK_MS,
 		);
-		return () => {
-			window.clearInterval(spin);
-			if (clock !== null) window.clearInterval(clock);
-		};
-	}, [reduceMotion, showsClock]);
+		return () => window.clearInterval(timer);
+	}, [showsClock]);
+
+	const entered = useRef(enter);
 
 	return (
 		<div
-			className={cn("flex items-center gap-2", className)}
+			className={cn(
+				entered.current && "lo-transcript-arrival",
+				"flex min-w-0 items-center",
+				ACTIVITY_ROW_HEIGHT,
+				ACTIVITY_ROW_MEASURE,
+				className,
+			)}
 			data-lo-working-line={true}
 			// One live region for the whole turn, `polite` so it does not
 			// interrupt: a screen reader user gets "running 3 tools" once when the
-			// phase changes, not the clock read out every second — which is why the
-			// clock and the spinner are both `aria-hidden` inside it.
+			// phase changes, not the decorative sweep or the clock every second.
 			//
 			// `aria-live` alone rather than `role="status"`: the role is the
 			// shorthand for exactly this attribute, and on a `div` it is also what
@@ -277,37 +240,13 @@ export const WorkingLine = ({
 			// attribute is the one that says what it does.
 			aria-live="polite"
 		>
-			<span
-				aria-hidden={true}
-				className={cn(
-					// `ink-muted` rather than `ink-dim`: at 12px the animated portion of
-					// a braille cell measures 4x10px, which read as a speck beside the
-					// label rather than as motion. Motion is the channel that should
-					// draw the eye here — the label is deliberately quiet — so the one
-					// moving element is the one that gets the weight.
-					"w-[1ch] shrink-0 select-none font-mono text-ink-muted text-mono-sm",
-				)}
-			>
-				{SPINNER_FRAMES[frame]}
-			</span>
-			<span
-				className={cn("min-w-0 truncate font-mono text-ink-dim text-mono-sm")}
-			>
-				{workingActivityText(activity)}
-			</span>
-			<span
-				aria-hidden={true}
-				className={cn(
-					// Reserved slot, so the label beside it does not shift as the
-					// clock grows from `9s` to `1m57s` — the TUI reserves eight cells
-					// for exactly this and the widest string it can hold is six — AND
-					// so a phase that withholds its number keeps the same geometry as
-					// one that shows it.
-					"w-[6ch] shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums",
-				)}
-			>
-				{showsClock ? formatDuration(elapsed) : ""}
-			</span>
+			<IntentShimmer
+				text={workingActivityHeading(activity)}
+				active
+				immediate
+				elapsed={showsClock ? formatDuration(elapsed) : undefined}
+				inLiveRegion
+			/>
 		</div>
 	);
 };

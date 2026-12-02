@@ -52,6 +52,14 @@ import { NOTIFICATIONS_SECTION_KEYS } from "./notification-sound-model";
 export const GENERAL_SECTION = "general";
 
 /**
+ * The section the model defaults (hosting, model, Default effort) live in.
+ * They moved out of General into the Models panel of the settings dialog, so
+ * they sit beside the providers they depend on; the panel resolves this id
+ * through `LEGACY_SECTION_PANEL` (`settings-target.ts`).
+ */
+export const MODEL_SETTINGS_SECTION = "model-settings";
+
+/**
  * The settings-registry key the Default effort row owns.
  *
  * Exported here rather than restated at the row and the filter: promotion, the
@@ -98,7 +106,7 @@ export const TEAM_BRIDGE_SESSION_SETTING_KEY = "team_bridge.session";
  */
 export const PROMOTED_SETTING_SECTIONS: Readonly<Record<string, string>> = {
 	[LANGUAGE_SETTING_KEY]: GENERAL_SECTION,
-	[MODEL_EFFORT_SETTING_KEY]: GENERAL_SECTION,
+	[MODEL_EFFORT_SETTING_KEY]: MODEL_SETTINGS_SECTION,
 	[TEAM_BRIDGE_ENABLED_SETTING_KEY]: AGENT_MESSAGES_SECTION,
 	[TEAM_BRIDGE_SESSION_SETTING_KEY]: AGENT_MESSAGES_SECTION,
 	[START_RECORDING_SETTING_KEY]: KEYBOARD_SHORTCUTS_SECTION,

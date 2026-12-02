@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "Không tải được các bước này",
+	"ui.chat.condensed_span.loading_steps": "Đang tải các bước…",
+	"ui.chat.condensed_span.retry": "Thử lại",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, other {Hiện thêm {count, number, ::group-off} bước}}"
+}

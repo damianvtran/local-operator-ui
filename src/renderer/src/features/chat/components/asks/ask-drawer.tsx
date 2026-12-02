@@ -130,9 +130,17 @@ import {
 	askScopeSubject,
 	noopDraftChange,
 } from "../../ask-queue";
+import {
+	type InlineAskReveal,
+	matchesInlineAsk,
+} from "../../canonical/inline-asks";
 import { handCaretToComposer } from "../../composer-caret";
 import { useAskClock } from "../../use-ask-clock";
-import { useAskActionsHeight } from "./ask-bounds";
+import {
+	ASK_SCROLL_ATTR,
+	revealInlineAskLanding,
+	useAskActionsHeight,
+} from "./ask-bounds";
 import { AskPanel, type AskPanelProps } from "./ask-panel";
 import { AsksScopeIcon } from "./asks-scope-icon";
 
@@ -180,14 +188,13 @@ const ASK_PANEL_SELECTOR = "[data-lo-ask-panel]";
 const ASK_LANDING_TARGET = "[data-lo-ask-row], [data-lo-ask-settled]";
 
 /**
- * THE SUGGESTED-COMMAND ROW IS NEVER THE LANDING (UX round 1, U2). The row sits
- * under the question prose, ABOVE the answer options, so a bare "first
- * focusable in the row" walk put the entry focus on its Copy — the action the
- * card is least about, where Enter only copies — instead of the answer control
- * it landed on before the row existed. The walk skips the row's subtree; the row
- * stays in the Tab order right where it is drawn.
+ * THE QUESTION BODY AND SUGGESTED COMMAND ARE NEVER THE LANDING. Links, the
+ * body scroller and Copy sit above the answers, but none answers the ask.
+ * Skip those subtrees for automatic entry only; their ordinary Tab order stays
+ * intact so the reader can still inspect the question and suggested command.
  */
-const ASK_LANDING_SKIP = "[data-ask-command]";
+// i18n: ignore CSS attribute selectors passed to Element.closest(), not display copy
+const ASK_LANDING_SKIP = `[data-ask-command], [${ASK_SCROLL_ATTR}]`;
 
 /** The first control in `root` the entry move may land on (see above). */
 const firstLandingControl = (root: HTMLElement | null | undefined) =>
@@ -371,6 +378,8 @@ export type AskDrawerProps = {
 	 */
 	onCommand?: AskPanelProps["onCommand"];
 	commandPlacementOf?: AskPanelProps["commandPlacementOf"];
+	approvalSessionIdOf?: AskPanelProps["approvalSessionIdOf"];
+	approvalPlacement?: AskPanelProps["approvalPlacement"];
 	/** A story pins the clock so its frames are reproducible. */
 	nowMs?: number;
 	/**
@@ -382,6 +391,12 @@ export type AskDrawerProps = {
 	 * back-to-top chip lives there so it costs the list none of its height.
 	 */
 	tabs?: { strip: ReactNode; body: ReactNode | null; action?: ReactNode };
+	/** An explicit transcript press, independent of the ordinary queue door. */
+	inlineAnswer?: {
+		sessionId: string;
+		request: InlineAskReveal;
+		handled: (request: InlineAskReveal) => void;
+	};
 };
 
 /**
@@ -408,8 +423,11 @@ export const AskDrawer = ({
 	conversationOf,
 	onCommand,
 	commandPlacementOf,
+	approvalSessionIdOf,
+	approvalPlacement,
 	nowMs,
 	tabs,
+	inlineAnswer,
 }: AskDrawerProps) => {
 	useI18nLocale();
 	/*
@@ -422,6 +440,18 @@ export const AskDrawer = ({
 	 * (`AskOutcome.refusedByOwner`).
 	 */
 	const view = askQueueView(frontend, outcomes);
+	const inlineRow =
+		scope === "session" && inlineAnswer
+			? view.rows.find(
+					(row) =>
+						row.canAnswer &&
+						matchesInlineAsk(
+							inlineAnswer.request.target,
+							inlineAnswer.sessionId,
+							row.ask,
+						),
+				)
+			: undefined;
 	const now = useAskClock(view.open > 0, nowMs);
 	const rootRef = useRef<HTMLElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
@@ -855,6 +885,7 @@ export const AskDrawer = ({
 
 	const wasBootstrapped = useRef(false);
 	const doorRef = useRef<Element | null>(null);
+	const inlineDoorRef = useRef<InlineAskReveal | null>(null);
 	/* The press itself, latched before the unread wait (see the entry effect). */
 	const pressedDoorRef = useRef<Element | null>(null);
 	useLayoutEffect(() => {
@@ -864,6 +895,35 @@ export const AskDrawer = ({
 		 * this check sits ABOVE the bootstrap guard rather than inside the
 		 * consumption branch.
 		 */
+		if (scope === "session" && inlineAnswer) {
+			const root = rootRef.current;
+			if (!root) return;
+			const { request, handled } = inlineAnswer;
+			// This also runs on an already-open drawer (e.g. from the Updates tab).
+			// The panel reveals Pending before this layout pass. No exact match means
+			// no answer landing: it must never fall through to the generic first row.
+			const card =
+				inlineRow &&
+				Array.from(
+					root.querySelectorAll<HTMLElement>("[data-lo-ask-row]"),
+				).find(
+					(node) =>
+						node.dataset.loAskRow === inlineRow.ask.ask_id &&
+						node.dataset.loAskStatus === "open",
+				);
+			if (inlineDoorRef.current !== request) {
+				inlineDoorRef.current = request;
+				doorRef.current = request.origin;
+				openedByDoor.current = true;
+				wasBootstrapped.current = true;
+				disarmMenuClaim();
+				const landing = firstLandingControl(card || null) ?? card ?? root;
+				landing.focus({ preventScroll: true });
+				if (listRef.current) revealInlineAskLanding(listRef.current, landing);
+				handled(request);
+			}
+			return;
+		}
 		if (requestedOpen.current && viaMenu.current) armMenuClaim();
 		if (wasBootstrapped.current) return;
 		const active = document.activeElement;
@@ -1134,8 +1194,12 @@ export const AskDrawer = ({
 				if (active !== null && active !== document.body) return;
 				const door = doorRef.current as HTMLButtonElement | null;
 				if (door !== null) {
-					if (door.isConnected) door.focus();
-					return;
+					if (door.isConnected) {
+						door.focus();
+						return;
+					}
+					// Settlement removes the inline CTA; use the existing composer fallback.
+					if (inlineDoorRef.current === null) return;
 				}
 				/*
 				 * NO DOOR WAS RECORDED, so there is none to go back to: this drawer was
@@ -1431,6 +1495,7 @@ export const AskDrawer = ({
 					{view.published ? (
 						<AskPanel
 							view={view}
+							revealPending={inlineRow !== undefined}
 							nowMs={now}
 							answering={answering}
 							outcomes={outcomes}
@@ -1464,6 +1529,8 @@ export const AskDrawer = ({
 							conversationOf={conversationOf}
 							onCommand={onCommand}
 							commandPlacementOf={commandPlacementOf}
+							approvalSessionIdOf={approvalSessionIdOf}
+							approvalPlacement={approvalPlacement}
 						/>
 					) : (
 						/*

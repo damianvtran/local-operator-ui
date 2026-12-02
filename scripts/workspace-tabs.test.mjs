@@ -65,7 +65,9 @@ const TAB_PAINT =
 const ACTIVE_TAB_PAINT =
 	/\[data-workspace-tab\]\[data-active\]\s*\{\s*--workspace-tab-fill:/;
 const DRAG_SPACER = /\[data-workspace-tab-spacer\]\s*\{\s*align-self: stretch;/;
-const NO_DRAG_TAB = /data-workspace-tab=""[^>]*data-titlebar-no-drag=""/;
+const NO_DRAG_TAB = /data-workspace-tab=""[^>]*data-titlebar-no-drag=/;
+const NO_DRAG_INHERITANCE_RESET =
+	/\[data-chrome-mode="integrated"\]\s+:is\(\[data-workspace-pinned\],\s*\[data-workspace-regular\]\)\[data-titlebar-no-drag\]\s*>\s*\[data-workspace-tab\]\s*\{\s*-webkit-app-region:\s*initial;/;
 const TAB_TARGET = /className="flex h-8 [^"]+"\s*aria-current=/;
 const CLOSE_TARGET = /data-workspace-close=""\s*className="[^"\n]*\bsize-6\b/;
 const MORE_TARGET =
@@ -272,6 +274,7 @@ test("the 36px fallback strip leaves settled air around the larger tab target", 
 	assert.match(css, ACTIVE_TAB_PAINT);
 	assert.match(css, DRAG_SPACER);
 	assert.match(strip, NO_DRAG_TAB);
+	assert.match(css, NO_DRAG_INHERITANCE_RESET);
 	assert.match(strip, TAB_TARGET);
 	assert.match(strip, CLOSE_TARGET);
 	assert.match(strip, MORE_TARGET);
@@ -734,7 +737,7 @@ test("restored tabs draw a fixed-width loading placeholder and persist their tit
 		[strip.replace("state.head.at > 0 || state.error !== null", "false"), hook],
 		[strip.replace('className="h-2.5 w-20"', 'className="h-2.5"'), hook],
 		[strip.replace('aria-busy="true"', ""), hook],
-		[strip.replace('{titleSlot(tab, "truncate")}', "{title(tab)}"), hook],
+		[strip.replace('{titleSlot(tab, "strip")}', "{title(tab)}"), hook],
 		[strip, hook.replace("}, [tabs, sessions, seenRevision]);", "}, [tabs]);")],
 		[
 			strip.replace(

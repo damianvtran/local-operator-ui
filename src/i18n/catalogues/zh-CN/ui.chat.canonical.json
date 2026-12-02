@@ -578,5 +578,12 @@
 	"ui.chat.canonical.image_gen.error_class.invalid_arguments": "参数无效",
 	"ui.chat.canonical.image_gen.error_class.duplicate_id": "重复ID",
 	"ui.chat.canonical.image_gen.error_class.denied": "已拒绝",
-	"ui.chat.canonical.image_gen.error_class.gate_failed": "策略拦截"
+	"ui.chat.canonical.image_gen.error_class.gate_failed": "策略拦截",
+	"ui.chat.canonical.tool_group.thinking": "正在思考",
+	"ui.chat.canonical.tool_group.composing": "{count, plural, other {正在编写{count, number, ::group-off}个工具调用}}",
+	"ui.chat.canonical.tool_group.queued": "等待运行",
+	"ui.chat.canonical.tool_group.steps": "{count, plural, other {{count, number, ::group-off}个步骤}}",
+	"ui.chat.canonical.tool_group.steps_partial": "{count, plural, other {{count, number, ::group-off}+个步骤}}",
+	"ui.chat.canonical.tool_group.more_intents": "另有{count, number, ::group-off}项",
+	"ui.chat.canonical.tool_group.message_from": "来自{name}的消息"
 }

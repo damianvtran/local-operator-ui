@@ -921,13 +921,14 @@ export type MessageInputProps = {
 	onCancelJob?: (jobId: string) => void;
 	isFarFromBottom?: boolean;
 	/**
-	 * The user started composing into an empty box.
+	 * The user entered, pasted, or attached non-empty composer input.
 	 *
-	 * Called from the textarea's own onChange because that is the only place a
-	 * keystroke is observable; the composer deliberately knows nothing about
-	 * what it triggers. Its consumer warms the session's runtime so the send
-	 * that follows does not pay a cold engage, and the latch that makes it fire
-	 * once per session lives there (`useWarmSession`).
+	 * Called whenever non-empty text or an attachment enters the composer so
+	 * draft warming automatically re-arms after a model/cwd/peer change,
+	 * `restageDraft` (which carries composer text), `retireDraftWarm` (404), or
+	 * a transient mint failure; the consumer's latches (`useWarmSession` by
+	 * `sessionId` and `ensureDraftWarm` by `warmId` / in-flight mint) make
+	 * repeat calls an O(1) no-op while already warm or warming.
 	 */
 	onComposerInput?: () => void;
 	/** New messages landed while the reader was scrolled up. */
@@ -955,6 +956,25 @@ export type MessageInputProps = {
 	 * landed instead of re-teaching `Esc stops` while it is already in flight.
 	 */
 	canonicalStop?: { active: boolean; stopping?: boolean; onStop: () => void };
+	/**
+	 * A host's own words for the slot-B controls, when the chat's do not hold.
+	 *
+	 * The chat's Stop says "Stop this session's current work (Esc)" and carries
+	 * `aria-keyshortcuts="Escape"`; its typed-while-busy Send hint ends "Esc
+	 * stops the turn". Both are true of the chat and false of the child
+	 * composer (`run-child-composer.tsx`), where Stop PAUSES a subagent
+	 * (resumable) and Esc never stops anything (design round 1, D1 — the
+	 * tooltips promised a key that did not do that). Absent on every chat
+	 * mount, which is what keeps chat unchanged.
+	 *
+	 * `stopKeyshortcuts`: the Stop button's `aria-keyshortcuts`; `null` removes
+	 * the attribute for a host whose Stop has no key.
+	 */
+	controlHints?: {
+		stop?: string;
+		steer?: string;
+		stopKeyshortcuts?: string | null;
+	};
 	/**
 	 * The last interrupt's own answer, or null for the common silent case.
 	 *
@@ -1333,6 +1353,19 @@ export type MessageInputProps = {
 		 * and the strip calls no query hooks of its own.
 		 */
 		costChannels?: boolean;
+		/**
+		 * A chosen effort the owner has not confirmed, for a host with no
+		 * settings-intents band (the child composer's stash for its next resume,
+		 * M3). When `settingsIntents` is present its own slot wins, as before.
+		 */
+		pendingEffort?: string | null;
+		/**
+		 * This frontend measures no context (a child's `child_status` carries no
+		 * tokens or window), so the strip withholds the context ring rather than
+		 * painting a permanently empty one; see
+		 * `SessionStatusStripProps["withholdContext"]`.
+		 */
+		withholdContext?: boolean;
 	};
 	/**
 	 * Run the command the composer's planner pulled out of the draft, and report
@@ -1794,8 +1827,21 @@ const firstLiveAnswerOption = (): HTMLElement | null =>
  * field rule uses, which is why the name lives in a leaf module rather than
  * here (see `composer-field.ts`).
  */
-const composerBox = (): HTMLTextAreaElement | null =>
-	document.querySelector<HTMLTextAreaElement>(COMPOSER_TEXTAREA_SELECTOR);
+const composerBox = (): HTMLTextAreaElement | null => {
+	/*
+	 * THE CHAT'S BOX, NOT THE FIRST BOX. The child reader mounts this same
+	 * component (`run-child-composer.tsx`, under `[data-child-composer]`), so
+	 * two textareas can match the selector at once and the first in DOM order
+	 * is whichever pane renders first — the callers here (`chat-page.tsx`'s
+	 * ask-gate focus hand-off) mean the CHAT's (agent review round 1, m3).
+	 */
+	for (const box of document.querySelectorAll<HTMLTextAreaElement>(
+		COMPOSER_TEXTAREA_SELECTOR,
+	)) {
+		if (box.closest("[data-child-composer]") === null) return box;
+	}
+	return null;
+};
 
 /**
  * A staged quote's own remove control, as the removal's focus hand-off finds it.
@@ -1952,6 +1998,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			hasNewActivity = false,
 			scrollToBottom = () => {},
 			canonicalStop,
+			controlHints,
 			interruptNotice,
 			sendError,
 			stopConfirmation,
@@ -8408,6 +8455,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							path: normalizePath(path),
 						});
 					}
+					onComposerInput?.();
 				}
 			}
 		};
@@ -8453,6 +8501,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					// secret must not exist in the document for even one frame.
 					event.preventDefault();
 					applyCapture(captured);
+					if (captured.buffer) onComposerInput?.();
 					setDisclosure(null);
 					return;
 				}
@@ -8497,6 +8546,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										id: uuidv4(),
 										path: e.target.result as string,
 									});
+									onComposerInput?.();
 								}
 							};
 							reader.readAsDataURL(file);
@@ -8605,16 +8655,27 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			target: string,
 			files: readonly File[],
 		): Promise<void> => {
+			let notified = false;
 			for (const file of files) {
 				const path = window.api?.getPathForFile
 					? window.api.getPathForFile(file)
 					: "";
 				if (path) {
 					addAttachment(target, { id: uuidv4(), path: normalizePath(path) });
+					if (!notified) {
+						notified = true;
+						onComposerInput?.();
+					}
 					continue;
 				}
 				const dataUrl = await readFileAsDataUrl(file);
-				if (dataUrl) addAttachment(target, { id: uuidv4(), path: dataUrl });
+				if (dataUrl) {
+					addAttachment(target, { id: uuidv4(), path: dataUrl });
+					if (!notified) {
+						notified = true;
+						onComposerInput?.();
+					}
+				}
 			}
 		};
 		const [fileDragActive, setFileDragActive] = useState(false);
@@ -8655,18 +8716,18 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			 *   of the persisted per-conversation draft. So a filled label reaches the
 			 *   draft store and survives a composer remount on the same terms a
 			 *   keystroke does; `scripts/suggestion-stack-react.test.mjs` runs it.
-			 * - `onComposerInput?.()` is the empty -> non-empty edge the textarea's own
-			 *   `onChange` fires (see its comment), and a chip press into an empty box is
-			 *   that same edge - `suggestionsDisabled` guarantees the box is empty here.
-			 *   Without it the press would skip the speculative session warm, so the send
-			 *   that follows would pay the cold runtime spawn a typed sentence does not.
+			 * - `onComposerInput?.()` is the non-empty input signal the textarea's own
+			 *   `onChange` fires (see its comment), so a chip press warms the session
+			 *   or draft just like typing into the box. Without it the press would skip
+			 *   the speculative runtime warm, so the send that follows would pay the
+			 *   cold runtime spawn a typed sentence does not.
 			 * - `pendingCaret`/`setCaret` is this file's convention for a programmatic
 			 *   edit (`applyPlan` above): the value and the selection are written
 			 *   together, so the caret is not left to whatever the browser does when the
 			 *   DOM value is replaced. It lands at the END of the label, which is the
 			 *   position "now edit what you just chose" means.
 			 */
-			if (!newMessage) onComposerInput?.();
+			if (suggestion) onComposerInput?.();
 			pendingCaret.current = suggestion.length;
 			setNewMessage(suggestion);
 			setCaret(suggestion.length);
@@ -10053,8 +10114,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											sessionStatus.settingsIntents
 												? intentOverride(sessionStatus.settingsIntents.slots)
 														.effort
-												: null
+												: (sessionStatus.pendingEffort ?? null)
 										}
+										withholdContext={sessionStatus.withholdContext}
 										pendingModelQueued={
 											sessionStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"
@@ -10390,11 +10452,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											}
 											if (applied.capture !== captureRef.current)
 												setCapture(applied.capture);
-											// Only the empty -> non-empty edge: the whole point is one
-											// statement of intent per composed message, and the
-											// consumer's latch should not be asked to absorb a
-											// per-character call it can only discard.
-											if (!newMessage && applied.buffer) onComposerInput?.();
+											// Fire on every non-empty buffer edit so draft warming
+											// re-arms after selection/cwd/peer changes, `restageDraft`
+											// (which carries composer text), `retireDraftWarm` (404),
+											// or a transient mint failure. `useWarmSession` and
+											// `ensureDraftWarm` are latched in O(1), so repeat calls
+											// while already warm or minting are no-ops.
+											if (applied.buffer) onComposerInput?.();
 											/*
 											 * The capture's own write, stamped so the whole-buffer teardown can
 											 * tell it from a replacement some other writer made. A DOM change
@@ -11126,7 +11190,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											 */
 											<Tooltip
 												key="stop"
-												content={t("ui.chat.composer.stop_work_hint")}
+												content={
+													controlHints?.stop ??
+													t("ui.chat.composer.stop_work_hint")
+												}
 											>
 												<span>
 													<Button
@@ -11143,7 +11210,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 															canonicalStop.onStop();
 														}}
 														aria-label={t("ui.chat.composer.stop")}
-														aria-keyshortcuts="Escape"
+														aria-keyshortcuts={
+															controlHints?.stopKeyshortcuts === undefined
+																? "Escape"
+																: (controlHints.stopKeyshortcuts ?? undefined)
+														}
 														/*
 														 * THE PRESSED HOLD (design round 2, D6). While the press
 														 * window is live the square wears the `danger` variant's own
@@ -11220,8 +11291,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														? t("ui.chat.composer.ask_aside")
 														: slotB.role === "steer"
 															? /* Stop is the same slot as Send, so while text is typed the
-															     pointer has no Stop: the tooltip is where Esc is said. */
-																t(steerHintKey(busyDefaultMode))
+															     pointer has no Stop: the tooltip is where Esc is said —
+															     in the host's words when it has its own (D1). */
+																(controlHints?.steer ??
+																t(steerHintKey(busyDefaultMode)))
 															: t("ui.chat.composer.send_message")
 												}
 											>

@@ -5,16 +5,19 @@ export type InkBatch = {
 	start: number;
 	/** After a rewrite, only these committed source intervals can keep a span. */
 	retained?: ReadonlyMap<number, number>;
-	/** Clock starts at commit, not when React starts rendering. */
+	/** Commit time, so a reparented leaf can resume the fade without replay. */
 	paintedAt?: number;
 	/** Keep the committed boundary without fading on recovery or correction. */
 	static?: true;
 };
 
-// The shared --duration-fast motion token (styles/index.css). CSS still owns
-// playback and Reduce Motion; this horizon only compacts old DOM on a later
-// append, never schedules a render at the end of an animation.
-export const INK_DURATION_MS = 120;
+// New ink in one delivery starts together, including across Markdown leaves.
+// A source-ordered delay made nonanimated code bytes hold prose at the floor
+// and made later deliveries wait for a queue unrelated to generation. CSS
+// owns the single opacity fade; the clock only preserves existing ink and
+// lets a later append compact settled spans. Keep the horizon equal to
+// --duration-ink (verified by scripts/streaming-no-lag.test.mjs).
+export const INK_DURATION_MS = 200;
 
 const WORD_GAP = /[ \t\n\r]/;
 const GRAPHEME_TAIL = /[\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200d]/u;

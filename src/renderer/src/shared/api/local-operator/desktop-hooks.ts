@@ -648,6 +648,19 @@ export type DesktopFeature =
 	 * reader that fails silently when a row is clicked.
 	 */
 	| "subagent_transcript"
+	/**
+	 * Messaging a child from its reader (`docs/SUBAGENT_COMPOSER.md` § 3.6):
+	 * the five `…/children/{child_id}/{messages,model,recall,pause,status}`
+	 * routes behind `subagents.message` and its siblings.
+	 *
+	 * ITS OWN KEY rather than a bump of `subagent_transcript`, on this union's
+	 * standing rule: the reader is a working surface on every backend that can
+	 * serve a child's page, and it must keep working — read-only, with its foot
+	 * line saying so — against a backend that cannot take a message for one.
+	 * Absent here means the reader mounts the read-only foot with the
+	 * `unsupported` sentence instead of a composer whose every send would 404.
+	 */
+	| "subagent_messaging"
 	| "radient"
 	/*
 	 * The two diagnostics reads (`info.get`, `sessions.report`). A SEPARATE key
@@ -784,6 +797,12 @@ export type DesktopFeature =
 	 * post-paint align walk that the facts retire.
 	 */
 	| "open_frame"
+	/**
+	 * CONDENSED HISTORY PROJECTION (`features.condensed_history >= 1`):
+	 * `condensed=1` on `/events`, `GET .../{id}`, `GET .../{id}/history`, plus
+	 * lazy span expansion via `GET .../{id}/history/span`.
+	 */
+	| "condensed_history"
 	/** Verified journal-index order; absent keeps the explicit legacy lane. */
 	| "journal_order"
 	/**
@@ -1129,6 +1148,17 @@ export type DesktopFeature =
 	 */
 	| "phone_pairing"
 	/**
+	 * RADIENT GUARD (`features.guard`, core `desktop_guard.py`, desktop-only): the
+	 * status/indicator read, the non-Team card read, stop sharing and share again
+	 * under `/v1/desktop/guard`. A grant is NOT in this family - it is the
+	 * `guard_consent` approvals card.
+	 *
+	 * ITS OWN KEY because a backend without it has no such routes. Absent ⇒ the
+	 * Settings section draws the calm "unavailable" line and sends nothing, and the
+	 * pending-prompt entry (which rides `features.approvals`) still works.
+	 */
+	| "guard"
+	/**
 	 * MESH PAIRING CARDS (`features.mesh_pairing`, core PR #4259):
 	 * `GET /v1/desktop/mesh/pairings`, the attested
 	 * `POST .../mesh/pairings/{side}/{invite_id}/answer`, and the feed's
@@ -1363,6 +1393,7 @@ function streamCapabilityFlags(
 ): StreamCapabilityFlags {
 	return {
 		openFrame: desktopFeatureEnabled(capabilities, "open_frame"),
+		condensedHistory: desktopFeatureEnabled(capabilities, "condensed_history"),
 		inlineUi: desktopFeatureEnabled(capabilities, "inline_ui"),
 		journalOrder: desktopFeatureEnabled(capabilities, "journal_order"),
 		peerJournalSource: desktopFeatureEnabled(

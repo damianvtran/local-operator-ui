@@ -32,13 +32,52 @@
  * Legibility and distinguishability are different properties and need
  * different maths.
  */
-export const toLab = (hex) =>
-	linearToLab(
-		[1, 3, 5].map((i) => {
-			const v = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
-			return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-		}),
+/*
+ * Bounded memoization caches for pure hex colour conversions.
+ *
+ * WHY. `evaluatePalette()` runs ~3,254 contrast and ΔE00 checks per palette,
+ * and `repairPalette()` invokes `composedFindings()` 600–1,000 times while
+ * searching contrast presets — repeatedly recomputing the exact same hex
+ * conversions and pair distances. Caching pure lookups and avoiding per-call
+ * array/closure allocations (`ratio`, `deltaELab`, `isHex`, `over`) delivers a
+ * multi-fold speedup with bit-identical results across both production theme
+ * composition and the contrast contract gates. The cache ceilings keep memory
+ * bounded in long-lived renderer sessions (e.g. custom colour picker drags)
+ * while holding the full working set of a palette search without churn.
+ */
+const _COLOR_CACHE_MAX = 16384;
+const _PAIR_CACHE_MAX = 65536;
+const _labCache = new Map();
+const _lumCache = new Map();
+const _deltaECache = new Map();
+const _oklabCache = new Map();
+const _RAD = Math.PI / 180;
+const _DEG = 180 / Math.PI;
+const _POW25_7 = 25 ** 7;
+
+const _hp = (b, ap) => {
+	if (b === 0 && ap === 0) return 0;
+	const h = Math.atan2(b, ap) * _DEG;
+	return h < 0 ? h + 360 : h;
+};
+
+export const toLab = (hex) => {
+	const cached = _labCache.get(hex);
+	if (cached !== undefined) return cached;
+	const r0 = Number.parseInt(hex.slice(1, 3), 16) / 255;
+	const g0 = Number.parseInt(hex.slice(3, 5), 16) / 255;
+	const b0 = Number.parseInt(hex.slice(5, 7), 16) / 255;
+	const result = Object.freeze(
+		linearToLab([
+			r0 <= 0.04045 ? r0 / 12.92 : ((r0 + 0.055) / 1.055) ** 2.4,
+			g0 <= 0.04045 ? g0 / 12.92 : ((g0 + 0.055) / 1.055) ** 2.4,
+			b0 <= 0.04045 ? b0 / 12.92 : ((b0 + 0.055) / 1.055) ** 2.4,
+		]),
 	);
+	if (_labCache.size >= _COLOR_CACHE_MAX) _labCache.clear();
+	_labCache.set(hex, result);
+	return result;
+};
 
 /** CIELAB (D65) from LINEAR sRGB channels. Split out of `toLab` for the chart
  * palette, which measures colour-vision simulations in linear light and must
@@ -47,64 +86,73 @@ export const linearToLab = ([r, g, b]) => {
 	const X = (r * 0.4124564 + g * 0.3575761 + b * 0.1804375) / 0.95047;
 	const Y = r * 0.2126729 + g * 0.7151522 + b * 0.072175;
 	const Z = (r * 0.0193339 + g * 0.119192 + b * 0.9503041) / 1.08883;
-	const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (841 / 108) * t + 4 / 29);
-	const [fx, fy, fz] = [f(X), f(Y), f(Z)];
+	const fx = X > 216 / 24389 ? Math.cbrt(X) : (841 / 108) * X + 4 / 29;
+	const fy = Y > 216 / 24389 ? Math.cbrt(Y) : (841 / 108) * Y + 4 / 29;
+	const fz = Z > 216 / 24389 ? Math.cbrt(Z) : (841 / 108) * Z + 4 / 29;
 	return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
 };
 
 /** CIEDE2000 difference between two hex colours. */
-export const deltaE = (h1, h2) => deltaELab(toLab(h1), toLab(h2));
+export const deltaE = (h1, h2) => {
+	if (h1 === h2) return 0;
+	const key = `${h1}|${h2}`;
+	const cached = _deltaECache.get(key);
+	if (cached !== undefined) return cached;
+	const result = deltaELab(toLab(h1), toLab(h2));
+	if (_deltaECache.size >= _PAIR_CACHE_MAX) _deltaECache.clear();
+	_deltaECache.set(key, result);
+	return result;
+};
 
 /** CIEDE2000 difference between two CIELAB triples. */
 export const deltaELab = ([L1, a1, b1], [L2, a2, b2]) => {
-	const RAD = Math.PI / 180;
-	const DEG = 180 / Math.PI;
 	const Cb = (Math.hypot(a1, b1) + Math.hypot(a2, b2)) / 2;
-	const G = 0.5 * (1 - Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)));
-	const [ap1, ap2] = [(1 + G) * a1, (1 + G) * a2];
-	const [Cp1, Cp2] = [Math.hypot(ap1, b1), Math.hypot(ap2, b2)];
-	const hp = (b, ap) => {
-		if (b === 0 && ap === 0) return 0;
-		const h = Math.atan2(b, ap) * DEG;
-		return h < 0 ? h + 360 : h;
-	};
-	const [hp1, hp2] = [hp(b1, ap1), hp(b2, ap2)];
+	const Cb7 = Cb ** 7;
+	const G = 0.5 * (1 - Math.sqrt(Cb7 / (Cb7 + _POW25_7)));
+	const ap1 = (1 + G) * a1;
+	const ap2 = (1 + G) * a2;
+	const Cp1 = Math.hypot(ap1, b1);
+	const Cp2 = Math.hypot(ap2, b2);
+	const hp1 = _hp(b1, ap1);
+	const hp2 = _hp(b2, ap2);
 	const dL = L2 - L1;
 	const dC = Cp2 - Cp1;
 	let dhp = 0;
-	if (Cp1 * Cp2 !== 0) {
+	const Cp12 = Cp1 * Cp2;
+	if (Cp12 !== 0) {
 		dhp = hp2 - hp1;
 		if (dhp > 180) dhp -= 360;
 		else if (dhp < -180) dhp += 360;
 	}
-	const dH = 2 * Math.sqrt(Cp1 * Cp2) * Math.sin((dhp * RAD) / 2);
+	const dH = 2 * Math.sqrt(Cp12) * Math.sin((dhp * _RAD) / 2);
 	const Lb = (L1 + L2) / 2;
 	const Cpb = (Cp1 + Cp2) / 2;
 	let hpb;
-	if (Cp1 * Cp2 === 0) hpb = hp1 + hp2;
+	if (Cp12 === 0) hpb = hp1 + hp2;
 	else {
 		hpb = Math.abs(hp1 - hp2) > 180 ? (hp1 + hp2 + 360) / 2 : (hp1 + hp2) / 2;
 		if (hpb >= 360) hpb -= 360;
 	}
 	const T =
 		1 -
-		0.17 * Math.cos((hpb - 30) * RAD) +
-		0.24 * Math.cos(2 * hpb * RAD) +
-		0.32 * Math.cos((3 * hpb + 6) * RAD) -
-		0.2 * Math.cos((4 * hpb - 63) * RAD);
-	const Sl = 1 + (0.015 * (Lb - 50) ** 2) / Math.sqrt(20 + (Lb - 50) ** 2);
+		0.17 * Math.cos((hpb - 30) * _RAD) +
+		0.24 * Math.cos(2 * hpb * _RAD) +
+		0.32 * Math.cos((3 * hpb + 6) * _RAD) -
+		0.2 * Math.cos((4 * hpb - 63) * _RAD);
+	const Lb50 = Lb - 50;
+	const Lb50Sq = Lb50 * Lb50;
+	const Sl = 1 + (0.015 * Lb50Sq) / Math.sqrt(20 + Lb50Sq);
 	const Sc = 1 + 0.045 * Cpb;
 	const Sh = 1 + 0.015 * Cpb * T;
+	const Cpb7 = Cpb ** 7;
 	const Rt =
-		-Math.sin(2 * 30 * Math.exp(-(((hpb - 275) / 25) ** 2)) * RAD) *
+		-Math.sin(2 * 30 * Math.exp(-(((hpb - 275) / 25) ** 2)) * _RAD) *
 		2 *
-		Math.sqrt(Cpb ** 7 / (Cpb ** 7 + 25 ** 7));
-	return Math.sqrt(
-		(dL / Sl) ** 2 +
-			(dC / Sc) ** 2 +
-			(dH / Sh) ** 2 +
-			Rt * (dC / Sc) * (dH / Sh),
-	);
+		Math.sqrt(Cpb7 / (Cpb7 + _POW25_7));
+	const dLSl = dL / Sl;
+	const dCSc = dC / Sc;
+	const dHSh = dH / Sh;
+	return Math.sqrt(dLSl * dLSl + dCSc * dCSc + dHSh * dHSh + Rt * dCSc * dHSh);
 };
 
 /*
@@ -147,6 +195,8 @@ export const r2 = (n) => Math.round(n * 100) / 100;
 
 /** sRGB relative luminance, WCAG 2.1 formula. */
 export const lum = (hex) => {
+	const cached = _lumCache.get(hex);
+	if (cached !== undefined) return cached;
 	const h = hex.replace("#", "").trim();
 	const full =
 		h.length === 3
@@ -159,18 +209,52 @@ export const lum = (hex) => {
 		const c = Number.parseInt(full.slice(i, i + 2), 16) / 255;
 		return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 	});
-	return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	const result = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	if (_lumCache.size >= _COLOR_CACHE_MAX) _lumCache.clear();
+	_lumCache.set(hex, result);
+	return result;
 };
 
 export const ratio = (a, b) => {
-	const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m);
-	return (x + 0.05) / (y + 0.05);
+	const la = lum(a);
+	const lb = lum(b);
+	return la >= lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
 };
 
 /* A palette value that is not a flat hex — an `rgb()` scrim, a shadow — cannot
    be measured against a ground and is not a colour this contract governs. */
 export const HEX = /^#[0-9a-fA-F]{3,8}$/;
-export const isHex = (v) => typeof v === "string" && HEX.test(v);
+export const isHex = (v) => {
+	if (typeof v !== "string") return false;
+	const len = v.length;
+	if (len < 4 || len > 9 || v.charCodeAt(0) !== 35) return false;
+	for (let i = 1; i < len; i++) {
+		const c = v.charCodeAt(i);
+		if (
+			!((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102))
+		) {
+			return false;
+		}
+	}
+	return true;
+};
+
+const _parseHexRgb = (hex) => {
+	const body = hex.replace("#", "").trim();
+	if (body.length === 3) {
+		const r = Number.parseInt(body[0] + body[0], 16);
+		const g = Number.parseInt(body[1] + body[1], 16);
+		const b = Number.parseInt(body[2] + body[2], 16);
+		return [r, g, b];
+	}
+	return [
+		Number.parseInt(body.slice(0, 2), 16),
+		Number.parseInt(body.slice(2, 4), 16),
+		Number.parseInt(body.slice(4, 6), 16),
+	];
+};
+
+const _byteHex = (v) => (v < 16 ? `0${v.toString(16)}` : v.toString(16));
 
 /**
  * A translucent colour over an opaque ground, as the flat hex the eye receives.
@@ -182,23 +266,13 @@ export const isHex = (v) => typeof v === "string" && HEX.test(v);
  * lands on screen.
  */
 export const over = (fg, bg, alpha) => {
-	const channels = (hex) => {
-		const body = hex.replace("#", "").trim();
-		const full =
-			body.length === 3
-				? body
-						.split("")
-						.map((c) => c + c)
-						.join("")
-				: body;
-		return [0, 2, 4].map((i) => Number.parseInt(full.slice(i, i + 2), 16));
-	};
-	const [r, g, b] = channels(fg);
-	const [R, G, B] = channels(bg);
-	const mix = (x, y) => Math.round(x * alpha + y * (1 - alpha));
-	return `#${[mix(r, R), mix(g, G), mix(b, B)]
-		.map((v) => v.toString(16).padStart(2, "0"))
-		.join("")}`;
+	const [r, g, b] = _parseHexRgb(fg);
+	const [R, G, B] = _parseHexRgb(bg);
+	const inv = 1 - alpha;
+	const mr = Math.round(r * alpha + R * inv);
+	const mg = Math.round(g * alpha + G * inv);
+	const mb = Math.round(b * alpha + B * inv);
+	return `#${_byteHex(mr)}${_byteHex(mg)}${_byteHex(mb)}`;
 };
 
 /*
@@ -215,17 +289,22 @@ const srgbToLinear = (v) =>
 const linearToSrgb = (v) =>
 	v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
 const hexToOklab = (hex) => {
-	const [r, g, b] = [1, 3, 5].map((i) =>
-		srgbToLinear(Number.parseInt(hex.slice(i, i + 2), 16) / 255),
-	);
+	const cached = _oklabCache.get(hex);
+	if (cached !== undefined) return cached;
+	const r = srgbToLinear(Number.parseInt(hex.slice(1, 3), 16) / 255);
+	const g = srgbToLinear(Number.parseInt(hex.slice(3, 5), 16) / 255);
+	const b = srgbToLinear(Number.parseInt(hex.slice(5, 7), 16) / 255);
 	const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
 	const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
 	const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-	return [
+	const result = Object.freeze([
 		0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
 		1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
 		0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-	];
+	]);
+	if (_oklabCache.size >= _COLOR_CACHE_MAX) _oklabCache.clear();
+	_oklabCache.set(hex, result);
+	return result;
 };
 const oklabToHex = ([L, a, b]) => {
 	const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
@@ -249,4 +328,19 @@ export const mixOklab = (hexA, hexB, weightA) => {
 	const A = hexToOklab(hexA);
 	const B = hexToOklab(hexB);
 	return oklabToHex(A.map((x, i) => x * weightA + B[i] * (1 - weightA)));
+};
+
+/*
+ * CSS `oklch(from <hex> calc(l + lightnessShift) calc(c * chromaShare) h)`, for
+ * the neutral paper (`--lo-neutral-paper` in `styles/index.css`) - a ground the
+ * stylesheet DERIVES from `elevated` rather than names, so the contract can only
+ * assert it by computing the same pixel. Scaling OKLCH chroma at a held hue is
+ * scaling OKLab's `a` and `b` by the same share, which is what this does; the
+ * result is clamped into sRGB the way `oklabToHex` clamps every other mix (a
+ * chroma REDUCTION never leaves the gamut a role already sat in, so the clamp
+ * only absorbs rounding).
+ */
+export const neutralizeOklch = (hex, chromaShare, lightnessShift) => {
+	const [L, a, b] = hexToOklab(hex);
+	return oklabToHex([L + lightnessShift, a * chromaShare, b * chromaShare]);
 };

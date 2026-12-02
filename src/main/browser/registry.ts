@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { ArmedWindows } from "./actions/armed-window";
 import type { DriveableView } from "./electron-types";
 import { BrowserHostError } from "./errors";
 import type {
@@ -353,6 +354,11 @@ export class TabRegistry {
 	private contentRect: ContentRect | null = null;
 	/** Tabs with a command in flight, keyed by tabId. See `lane`. */
 	private readonly busy = new Set<number>();
+	/** The protection window an agent's click or key press opens on a tab: what
+	 * it armed (the per-hop gate) stays armed until an absolute deadline, whatever
+	 * commands arrive (`actions/armed-window.ts`). Here because the registry is
+	 * what knows a tab is gone. */
+	readonly windows = new ArmedWindows();
 	private readonly epochListeners: Array<
 		(tabId: number, epoch: number) => void
 	> = [];
@@ -1088,6 +1094,9 @@ export class TabRegistry {
 		const record = this.tabs.get(tabId);
 		if (!record) return undefined;
 		this.tabs.delete(tabId);
+		// A closed tab has no page left to protect: its window ends now (the
+		// releases tolerate a destroyed view).
+		void this.windows.end(tabId);
 		if (this.activeTabId === tabId) {
 			// The successor must be a USER tab, for the same reason `create` only ever
 			// activates one (see above): `list().at(-1)` with no owner filter handed the

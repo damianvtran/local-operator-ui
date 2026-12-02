@@ -97,12 +97,10 @@
  */
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 
-import { Button } from "@shared/components/ui";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import { CanonicalTranscript } from "../../canonical/canonical-transcript";
@@ -113,14 +111,19 @@ import {
 	applyHistoryPage,
 } from "../../canonical/transcript-reducer";
 import type { AttachmentScope } from "../../canonical/use-attachment-url";
+import {
+	CHAT_COLUMN_CONTAINER,
+	CHAT_COLUMN_INSET,
+	CHAT_MEASURE,
+} from "../../chat-measure";
+import type { DeliveryMode } from "../../composer-send-key";
 import { ScrollToBottomButton } from "../scroll-to-bottom-button";
+import { RunChildComposer } from "./run-child-composer";
 import { ChildSubagents } from "./run-child-subagents";
 import type { SubagentRow } from "./run-detail-model";
 import {
-	briefIsInTranscript,
 	childStateLabel,
 	deriveChildWorkingLine,
-	foldBrief,
 	reconcileLaunchTurns,
 	standInLaunchRecord,
 	wantsLaunchRow,
@@ -236,6 +239,22 @@ export type RunChildReaderProps = {
 	 * drawn at is the caller's, not this page's to look up.
 	 */
 	paneWidth: number;
+	/**
+	 * Whether `features.subagent_messaging` negotiated
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5): with it the foot of this page is the
+	 * parent's own composer addressed at this child; without it the foot is the
+	 * read-only line plus the sentence saying the runtime predates messaging.
+	 *
+	 * Optional and defaulted to `false` so every existing caller (the story set,
+	 * the static-markup tests) keeps the read-only foot byte for byte; the pane
+	 * passes the negotiated answer.
+	 */
+	messagingEnabled?: boolean;
+	/**
+	 * The `delivery.busy_default` setting the page resolved, for the composer's
+	 * busy sentences and chord resolution. Defaults to `steer`, today's answer.
+	 */
+	busyDefault?: DeliveryMode;
 };
 
 /**
@@ -369,83 +388,6 @@ const ResultPreview = ({ text }: { text: string }) => (
 );
 
 /**
- * The brief: the child's authored instruction, folded, with the hidden line
- * count stated (`§5.1`, the TUI's rule at `subagent_view.py:1053-1073`).
- *
- * `⟨expand⟩` alone cannot distinguish two more lines from fifty, and whether to
- * expand is exactly that question. The count is the whole affordance.
- */
-const BriefBlock = ({ row }: { row: SubagentRow }) => {
-	const [expanded, setExpanded] = useState(false);
-	const folded = useMemo(() => foldBrief(row.brief), [row.brief]);
-	if (!row.brief) return null;
-	const lines = expanded ? row.brief.split("\n") : folded.lines;
-	return (
-		<section
-			className={cn("flex flex-col gap-1 border-hairline border-b px-3 py-2")}
-		>
-			<div className={cn("flex items-baseline justify-between gap-2")}>
-				{/*
-				 * A section label in the panel's own grammar, not a heading: the pane
-				 * has no titles (§ 5.2 keeps the reader's title in the breadcrumb), and
-				 * this names a block inside the body rather than the surface.
-				 */}
-				<span className={cn("text-meta text-ink-muted")}>
-					{t("ui.chat.run_details.reader.delegated_with")}
-				</span>
-				{folded.hidden > 0 && (
-					<Button
-						variant="ghost"
-						size="sm"
-						className={cn("shrink-0 text-ink-muted")}
-						aria-expanded={expanded}
-						onClick={() => setExpanded((value) => !value)}
-						data-run-panel-brief-disclosure=""
-					>
-						{expanded ? (
-							<ChevronDown aria-hidden={true} />
-						) : (
-							<ChevronRight aria-hidden={true} />
-						)}
-						{/*
-						 * `Show N more lines` / `Show less`, in the roster's own phrasing: the
-						 * two controls that say "there is more" in this pane are this one and
-						 * the roster's `Show N more`, and a third spelling of the same job one
-						 * section apart is the drift `branding.md` § 7's one-idiom rule exists
-						 * to stop. The unit survives because it is the honest one: the count
-						 * is LINES of one authored instruction, not rows.
-						 */}
-						{expanded
-							? t("ui.chat.run_details.child.brief.show_less")
-							: t("ui.chat.run_details.child.brief.show_more", {
-									count: folded.hidden,
-								})}
-					</Button>
-				)}
-			</div>
-			{/*
-			 * PROSE, in the prose role (`branding.md` § 4). The authored
-			 * instruction is a paragraph the user wrote, not machine voice, and
-			 * `font-mono` is reserved for paths, code, counts and identifiers —
-			 * "monospace for emphasis, or for prose, is forbidden". The block's own
-			 * ground and border already do the quoting; the monospace was doing no
-			 * work the border was not, and it set the same sentence in a different
-			 * voice from the identical sentence in the launch bubble below.
-			 */}
-			<pre
-				className={cn(
-					"max-h-48 overflow-auto font-sans text-body-sm leading-5 whitespace-pre-wrap break-words text-ink-muted",
-					// A child run's own lines (review round 1, Q2).
-					USER_CONTENT_CLASS,
-				)}
-			>
-				{lines.join("\n")}
-			</pre>
-		</section>
-	);
-};
-
-/**
  * The reader's foot: what a user CANNOT do here (§ 5.6).
  *
  * Present for every child state, and that is the point. The foot slot used to
@@ -467,11 +409,30 @@ const BriefBlock = ({ row }: { row: SubagentRow }) => {
  * to read and then named the missing thing as the thing on screen. "Page" is
  * true in all of them — this pane — and it keeps § 5.6's job, which is about
  * what the surface does NOT do rather than about what it holds.
+ *
+ * SINCE THE COMPOSER LANDED this foot is the NO-CAPABILITY state only
+ * (`docs/SUBAGENT_COMPOSER.md` § 5): a backend that does not advertise
+ * `subagent_messaging` keeps the line, with one more sentence naming the
+ * reason, so the absence of a composer is still a stated fact rather than a
+ * surface that forgot to draw one.
+ *
+ * Uses the same `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` (`px-6`) wrapper
+ * and `CHAT_MEASURE` track as `RunChildComposer` and `CanonicalTranscript`, so
+ * its horizontal inset stays flush with the conversation column at every pane
+ * width.
  */
 const ReadOnlyFooter = () => (
-	<div className={cn("shrink-0 border-hairline border-t px-3 py-2")}>
-		<p className={cn("text-meta text-ink-muted")}>
-			{t("ui.chat.run_details.reader.read_only_footer")}
+	<div
+		data-child-composer="unsupported"
+		className={cn(
+			CHAT_COLUMN_CONTAINER,
+			CHAT_COLUMN_INSET,
+			"shrink-0 border-hairline border-t py-2",
+		)}
+	>
+		<p className={cn(CHAT_MEASURE, "text-meta text-ink-muted")}>
+			{t("ui.chat.run_details.reader.read_only_footer")}{" "}
+			{t("ui.chat.run_details.composer.unsupported")}
 		</p>
 	</div>
 );
@@ -496,6 +457,8 @@ export const RunChildReader = ({
 	measuredAtRealMs,
 	onUnopenable,
 	paneWidth,
+	messagingEnabled = false,
+	busyDefault = "steer",
 }: RunChildReaderProps) => {
 	// One subscription for the reader and its children: every `t()` call in this
 	// subtree (`ReadOnlyFooter`, `QuietLine` bodies, the fold labels) is re-evaluated
@@ -803,14 +766,6 @@ export const RunChildReader = ({
 	 * so its state word agrees with the sub-agent noun (`RunRowKind`).
 	 */
 	const stateWord = childStateLabel(row, "subagent");
-	/*
-	 * Whether the brief block has anything left to say: `BriefBlock` renders only
-	 * when the row carries a brief AND the transcript is not already showing it.
-	 * Computed from the RECONCILED records, so the two can never disagree about
-	 * what is painted.
-	 */
-	const briefOnScreen =
-		Boolean(row.brief) && !briefIsInTranscript(painted.records, row.brief);
 	return (
 		/*
 		 * `tabIndex={-1}`: programmatic focus only. A reader opened on a state with
@@ -869,11 +824,10 @@ export const RunChildReader = ({
 			 * children at the tail end of a conversation — or add the second scrollbar
 			 * `§ 8`'s scroll-owner row forbids.
 			 *
-			 * ABOVE the brief rather than below it, because the two blocks answer the
-			 * questions a reader asks in this order: the facts row names the child,
-			 * this section says who that child delegated to, and the brief is the
-			 * longest block on the page (folded, up to its `max-h-48`) whose text
-			 * belongs beside the transcript it heads.
+			 * The delegated prompt itself renders as the first user turn inside the
+			 * transcript below (with its built-in expand affordance via
+			 * `reconcileLaunchTurns` / `withLaunchRecord`), rather than a separate
+			 * "Delegated with" header band above the conversation.
 			 */}
 			<ChildSubagents
 				ownerLabel={row.label}
@@ -884,21 +838,17 @@ export const RunChildReader = ({
 			/>
 
 			{/*
-			 * The brief, and ONLY when the transcript is not already carrying it
-			 * (`briefIsInTranscript`). In the ordinary case the reconciled launch turn
-			 * IS the brief, in its own chronological place, so this block is the
-			 * fallback for a launch the transcript does not render — not a second copy
-			 * of the sentence above it.
-			 */}
-			{briefOnScreen && <BriefBlock row={row} />}
-
-			{/*
-			 * The BODY, and the one scroll owner in this view. `elevated` is the PANE's
-			 * ground (`canvas/index.tsx`), so the child's conversation resolves against
-			 * the drawer it lives in. It was `canvas` — the main transcript's ground —
-			 * which left this pane's body on the conversation's tone under a drawer's
-			 * bar; § 7's "reads like the parent" is carried by the transcript's own
-			 * structure and marks, not by the plane it is mounted on.
+			 * The BODY, and the one scroll owner in this view. No ground or glass
+			 * region of its own: `RunPanel` switches its root `<section>` to
+			 * `bg-canvas` + `data-glass-region="canvas"` whenever a child reader is
+			 * open (and inside `[data-workspace-inset]` clears to transparent over
+			 * `.workspace-frame`'s `var(--lo-canvas)` ground), so the child's
+			 * breadcrumbs, info header, transcript body, and composer / read-only
+			 * footer sit continuously on the parent conversation's `canvas` plane.
+			 * Painting `bg-elevated` (and `data-glass-region="pane-leaf"`) here drew
+			 * an opaque brighter slab between the `canvas` header and footer and
+			 * inverted user message bubble contrast (`bg-message-surface`, calibrated
+			 * against `canvas`).
 			 *
 			 * KNOWN GAP, DELIBERATELY DEFERRED (review round 1, R3 / QA Q-1): a
 			 * RUNNING child whose page is still empty — `pending`, `gone`, `loading`,
@@ -912,7 +862,6 @@ export const RunChildReader = ({
 			 * cannot land unnoticed.
 			 */}
 			<div
-				data-glass-region="pane-leaf"
 				className={cn(
 					/*
 					 * `relative` because this div is the positioning context for the
@@ -921,7 +870,7 @@ export const RunChildReader = ({
 					 * absolutely positioned child of a scroller moves with the content it is
 					 * meant to lead you back to).
 					 */
-					"relative flex min-h-0 flex-1 flex-col overflow-hidden bg-elevated",
+					"relative flex min-h-0 flex-1 flex-col overflow-hidden",
 				)}
 			>
 				{/*
@@ -1201,12 +1150,35 @@ export const RunChildReader = ({
 				)}
 			</div>
 			{/*
-			 * The read-only statement, OUTSIDE the scroll region so it holds the foot
-			 * of the reader in every state (§ 5.6). Placed after the body rather than
-			 * before it because it is about the whole surface, and a statement above
-			 * the conversation would read as a header for the child's first turn.
+			 * THE COMPOSER (§ 5.6, rewritten): the parent's own `MessageInput`,
+			 * addressed at this child, OUTSIDE the scroll region as a `shrink-0`
+			 * sibling of the `flex-1` body above — the column note at the top of this
+			 * file is why it cannot live inside it: the body is the one `flex-1` child
+			 * of an `overflow-hidden` column, and anything placed inside it would
+			 * either join the reversed scroller or add the second scrollbar § 8
+			 * forbids. It costs exactly what it draws, as the subagents band does.
+			 *
+			 * Mounted for every child state the page can show, because every state
+			 * has a press that means something (§ 3.1): live → steer, queued →
+			 * buffered, settled/paused → resume. A child with no session id is the
+			 * one row the page cannot address at all and keeps the read-only line.
+			 *
+			 * `onResumed` is the pane's own `openChild`: a resume mints a NEW job id
+			 * and the pane re-keys the reader to it, so the page, the draft key and
+			 * the pulse watch all follow the runtime's canonical id (§ 3.5).
 			 */}
-			<ReadOnlyFooter />
+			{messagingEnabled && row.childSessionId ? (
+				<RunChildComposer
+					sessionId={sessionId}
+					row={row}
+					messagingEnabled={messagingEnabled}
+					busyDefault={busyDefault}
+					preview={usingPreview}
+					onResumed={onOpenChild}
+				/>
+			) : (
+				<ReadOnlyFooter />
+			)}
 		</div>
 	);
 };

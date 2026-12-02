@@ -156,9 +156,11 @@ import { activityFingerprint } from "../canonical/new-activity";
 import { editDraftOf } from "../canonical/skill-row";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
 import { canonicalTranscriptTerminal } from "../canonical/transcript-pane";
+import { useCrossSessionVisibility } from "../canonical/use-cross-session-hidden";
 import { useOpenPrefetch } from "../canonical/use-open-prefetch";
 import {
 	ownerAnswered,
+	ownerInFlight,
 	stoppedAfterAdmission,
 	turnStopped,
 } from "../canonical/working-line-model";
@@ -199,6 +201,7 @@ import {
 	type DraftResolution,
 	type DraftSelectionTarget,
 	FAST_UNAVAILABLE_CODE,
+	draftModelForWire,
 	draftPreviewQuery,
 	fastUnavailableSentence,
 } from "../draft-selection";
@@ -226,6 +229,7 @@ import {
 	effortQueryModel,
 	modelAccessLocality,
 } from "../session-status/session-model";
+import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import { encodeAttachments } from "../utils/attachment-encode";
 import {
@@ -428,6 +432,10 @@ function SessionPanel({
 	 * the subscription would already have gone out.
 	 */
 	const panelCapabilities = useDesktopCapabilities();
+	const transcriptDisplayMode = useUiPreferencesStore(
+		(state) => state.transcriptDisplayMode,
+	);
+	const crossSessionVisibility = useCrossSessionVisibility();
 	/*
 	 * The third answer is the one only this pane can give: whether `streamId`
 	 * names a session a page can be owed for, or a DRAFT's bridge subscription
@@ -460,6 +468,12 @@ function SessionPanel({
 			 * answer is there.
 			 */
 			openFrame: desktopFeatureEnabled(panelCapabilities.data, "open_frame"),
+			condensedHistory: desktopFeatureEnabled(
+				panelCapabilities.data,
+				"condensed_history",
+			),
+			displayMode: parseTranscriptDisplayMode(transcriptDisplayMode),
+			hideCrossSession: crossSessionVisibility !== "visible",
 			inlineUi: desktopFeatureEnabled(panelCapabilities.data, "inline_ui"),
 			journalOrder: desktopFeatureEnabled(
 				panelCapabilities.data,
@@ -1087,6 +1101,10 @@ function SessionPanel({
 		canonical.transcript.records,
 		admitted.current?.requestId,
 	);
+	const inFlightAfterAdmission = ownerInFlight(
+		canonical.transcript.records,
+		admitted.current?.requestId,
+	);
 	const stopped =
 		turnStopped(canonical.transcript.records, admitted.current?.requestId) ||
 		stoppedAfterAdmission(
@@ -1114,10 +1132,16 @@ function SessionPanel({
 	 * a remount), so resolving the claim removes the WAIT and nothing else - the
 	 * row stays on screen, and after a reload it is re-painted from `undelivered`
 	 * (`resynthesisePendingSend`).
+	 *
+	 * HANDOFF BRIDGE: if `answered` flips true from an in-flight streaming row or
+	 * running/composing tool BEFORE `turnAlive` (`frontend.streaming`) catches up,
+	 * keep `admitted.current` alive until either `turnAlive` takes over or the
+	 * answer settles (`!inFlightAfterAdmission`). That prevents a 1-frame
+	 * `paneIsLive = false` dip from wiping `foldLatch` or condensing the active run.
 	 */
 	if (
 		admitted.current &&
-		(answered ||
+		((answered && (turnAlive || !inFlightAfterAdmission)) ||
 			stopped ||
 			Boolean(draft?.error) ||
 			/*
@@ -1292,6 +1316,16 @@ function SessionPanel({
 	const childrenOpenable = desktopFeatureEnabled(
 		capabilities.data,
 		"subagent_transcript",
+	);
+	/*
+	 * And whether a child can be MESSAGED from that reader
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5): its own key, read here beside the
+	 * transcript one for the same reason, so the reader keeps working read-only
+	 * against a backend that serves pages but predates the child routes.
+	 */
+	const childrenMessageable = desktopFeatureEnabled(
+		capabilities.data,
+		"subagent_messaging",
 	);
 	/*
 	 * Whether the composer may offer `@` at all, folded from the TWO facts that
@@ -1500,6 +1534,23 @@ function SessionPanel({
 		/* The `/chat` slash finger on the switch; the rule is in `openConversation`. */
 		void openConversation(navigate, id);
 	};
+	const createWorkSessionFromDraft = useCallback(async () => {
+		if (sessionId) return sessionId;
+		const store = useCanonicalSessionsStore.getState();
+		const activeDraft = draftKey ? store.drafts[draftKey] : undefined;
+		// Local Guard work-session binding only applies to local sessions, not remote-peer drafts.
+		if (activeDraft?.peer) return null;
+		const id = await store.createSession(
+			store.cwd || "~",
+			activeDraft?.target,
+			activeDraft?.createRequestId,
+			draftModelForWire(activeDraft?.model ?? null, store.draftFastCarries),
+			activeDraft?.warmId,
+			undefined,
+			undefined,
+		);
+		return id ?? null;
+	}, [draftKey, sessionId]);
 	/*
 	 * The effort rungs the owner will accept, shared with `EffortPicker`.
 	 *
@@ -5305,6 +5356,8 @@ function SessionPanel({
 					activeTab={tab}
 					onTabChange={setTab}
 					onStartNewChat={onStartNewChat}
+					onCreateWorkSession={createWorkSessionFromDraft}
+					onOpenWorkSession={rebind}
 					/*
 					 * THE DEVICE CONTROL'S TWO SURFACES, composed here because this is the one
 					 * place that knows both halves of the pane's identity: the live `sessionId`
@@ -5565,7 +5618,9 @@ function SessionPanel({
 					hasNewActivity={hasNewActivity}
 					messagesContainerRef={container}
 					scrollToBottom={scrollToBottom}
-					rawInfoContent={JSON.stringify(canonical.frontend, null, 2)}
+					rawInfoContent={
+						tab === "raw" ? JSON.stringify(canonical.frontend, null, 2) : ""
+					}
 					onSendMessage={stableSend}
 					/*
 					 * THIS PAGE APPLIES THE SEAM: `send` forwards it to `admitChatDraft`
@@ -5704,6 +5759,7 @@ function SessionPanel({
 					jobControls={jobControls}
 					wakeAida={wakeAida}
 					childrenOpenable={childrenOpenable}
+					childrenMessageable={childrenMessageable}
 					mentionsEnabled={mentionsEnabled}
 					mentionsUnsupported={mentionsUnsupported}
 					pulses={canonical.subagentPulses}

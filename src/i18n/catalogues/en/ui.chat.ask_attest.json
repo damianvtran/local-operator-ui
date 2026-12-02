@@ -3,6 +3,7 @@
 	"ui.chat.ask_attest.action.confirm_change": "Confirm change…",
 	"ui.chat.ask_attest.action.confirming": "Confirming…",
 	"ui.chat.ask_attest.action.hint": "Only a confirmed answer counts as your approval for deleting or moving files.",
+	"ui.chat.ask_attest.action.remote_hint": "You can send a reply to the agent from this device, but it won’t count as approval to delete or move files.",
 	"ui.chat.ask_attest.refusal.answer_unconfirmed": "Your answer was sent without confirming, so changing it can't make it count as your approval. Ask the agent to ask again, then use Confirm and send.",
 	"ui.chat.ask_attest.refusal.busy": "The agent was busy and didn't take your answer. Confirm again in a moment.",
 	"ui.chat.ask_attest.refusal.changed": "This question changed or closed while you were confirming. Check it, then try again.",

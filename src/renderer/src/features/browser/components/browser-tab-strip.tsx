@@ -1070,8 +1070,8 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 			aria-label={t("ui.browser.browser_tab_strip.browser_tabs")}
 			data-tour-tag="browser-tab-strip"
 		>
-			{/* `pt-1` and no bottom padding: the tabs sit flush on the strip's own
-			    rule, which is what lets the active tab interrupt it. */}
+			{/* No bottom padding: tabs sit on the strip's rule so the active tab
+			    can interrupt it. Only the conversation pane keeps the top padding. */}
 			{/* THE STRIP'S HEIGHT IS STABLE ACROSS THE EMPTY AND POPULATED CASES
 			    (design round 2, D9). The row's height comes from the tabs in it, so with
 			    none the container collapsed to its own `pt-1` — measured in the app as 5px
@@ -1095,6 +1095,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 				className={cn(
 					"@container/strip flex min-h-(--browser-tab-track-min) items-stretch gap-0 px-2 pt-1",
 				)}
+				data-browser-tab-track=""
 				data-tour-tag="browser-tab-strip-row"
 			>
 				{hasOverflow && (
@@ -1126,6 +1127,7 @@ export const BrowserTabStrip: FC<BrowserTabStripProps> = ({
 
 				<div
 					ref={scrollerRef}
+					data-browser-tab-scroller=""
 					style={{ width: Math.max(1, tabs.length) * 240 }}
 					// Focusable so a batch close has somewhere to leave the caret when the
 					// tab it would have returned to is one of the tabs it closed.

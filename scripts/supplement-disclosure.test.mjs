@@ -70,11 +70,27 @@ const bundle = await build({
 		"@features": "./src/renderer/src/features",
 		"@assets": "./src/renderer/src/assets",
 	},
+	/*
+	 * `ComposerStatusRow` imports `run-details/index.ts`, whose `RunChildReader` now
+	 * mounts the shared `MessageInput` at its foot (`docs/SUBAGENT_COMPOSER.md` § 5),
+	 * so this bundle reaches the composer's fonts and its one CJS dependency
+	 * (react-error-boundary). Same recipe as the reader bundles
+	 * (`run-child-reader.test.mjs`): fonts load as inert modules and the CJS file
+	 * inside the ESM bundle gets a `require` that resolves from this file. Nothing
+	 * about what the tests assert changes.
+	 */
 	loader: {
 		".css": "empty",
 		".svg": "text",
 		".png": "dataurl",
 		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
 	},
 	external: [
 		"react",

@@ -25,12 +25,24 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { useEffect, useRef, useState } from "react";
+import { expect, waitFor } from "@storybook/test";
+import {
+	type ComponentProps,
+	type ReactNode,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import "../../../styles/index.css";
+import { Disclosure } from "@shared/components/ui/disclosure";
 import type {
+	CanonicalFrontendState,
 	DesktopHistoryPage,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { IntentShimmer } from "../components/trace/intent-shimmer";
+import { TurnSummary } from "../components/trace/turn-summary";
 import { CanonicalTranscript } from "./canonical-transcript";
 import type { CanonicalTranscriptStatus } from "./transcript-pane";
 import {
@@ -77,6 +89,7 @@ type CallSpec = {
 	name: string;
 	command: string;
 	durationS: number;
+	intent?: string;
 	failed?: boolean;
 	/** Left in flight: the start's frame and nothing after it. */
 	holding?: boolean;
@@ -112,6 +125,7 @@ const runCalls = (
 				type: "tool_execution_start",
 				tool_call_id: call.id,
 				tool_name: call.name,
+				intent: call.intent,
 				args: { command: call.command },
 			},
 			at,
@@ -1309,15 +1323,320 @@ export const Restored: Story = {
 	),
 };
 
-/** The control: a turn in flight renders as it always did. */
+/** Active live turn: work condenses immediately into one shimmering bar. */
 export const Running: Story = {
 	render: () => (
 		<Frame
 			transcript={runningTurn()}
-			caption="A turn still in flight — nothing condenses while it runs."
+			caption="A turn still in flight — work condenses immediately into one active shimmering bar."
 			waiting={true}
 		/>
 	),
+};
+
+const ActivityHandoffFrame = () => {
+	const [stage, setStage] = useState<
+		| "waiting"
+		| "before"
+		| "trace"
+		| "between"
+		| "next"
+		| "job"
+		| "job-trace"
+		| "done"
+		| "idle"
+		| "reconnect"
+	>("before");
+	const [start] = useState(() => Date.now() - 15_000);
+	const history = useMemo(
+		() =>
+			applyEvent(
+				restoredTurn(),
+				{
+					type: "message_start",
+					message: userMessage(
+						"handoff-user",
+						"Check the staging results next.",
+					),
+				},
+				start,
+			),
+		[start],
+	);
+	const trace = useMemo(
+		() =>
+			runCalls(
+				history,
+				[
+					{
+						...CALL_A,
+						id: "handoff-call",
+						intent: "Checking staging logs",
+						holding: true,
+					},
+				],
+				start,
+			),
+		[history, start],
+	);
+	const between = useMemo(
+		() =>
+			runCalls(
+				history,
+				[{ ...CALL_A, id: "handoff-call", intent: "Checking staging logs" }],
+				start,
+			),
+		[history, start],
+	);
+	const next = useMemo(
+		() =>
+			runCalls(
+				between,
+				[
+					{
+						...CALL_B,
+						id: "handoff-next",
+						intent: "Reading the verification report",
+						holding: true,
+					},
+				],
+				start + 1000,
+			),
+		[between, start],
+	);
+	const job = useMemo(
+		() =>
+			applyHistoryPage(history, {
+				entries: [
+					{
+						id: "handoff-job",
+						type: "message",
+						ts: (start + 500) / 1000,
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "staging-fixture",
+								text: "background job 'staging-fixture' completed:\nThe smoke checks passed.",
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[history, start],
+	);
+	const jobTrace = useMemo(
+		() =>
+			runCalls(
+				job,
+				[
+					{
+						...CALL_A,
+						id: "handoff-job-followup",
+						intent: "Checking staging logs",
+					},
+				],
+				start + 1000,
+			),
+		[job, start],
+	);
+	const pane = useRef<HTMLDivElement>(null);
+	return (
+		<div className="bg-canvas p-4">
+			<div className="mb-4 flex flex-wrap gap-4">
+				<button type="button" onClick={() => setStage("waiting")}>
+					Waiting for agent
+				</button>
+				<button type="button" onClick={() => setStage("before")}>
+					Before trace
+				</button>
+				<button type="button" onClick={() => setStage("trace")}>
+					First trace
+				</button>
+				<button type="button" onClick={() => setStage("between")}>
+					Between calls
+				</button>
+				<button type="button" onClick={() => setStage("next")}>
+					Next call
+				</button>
+				<button type="button" onClick={() => setStage("job")}>
+					Job result, no tools
+				</button>
+				<button type="button" onClick={() => setStage("job-trace")}>
+					Tool after job
+				</button>
+				<button type="button" onClick={() => setStage("done")}>
+					Settled
+				</button>
+				<button type="button" onClick={() => setStage("idle")}>
+					Idle
+				</button>
+				<button type="button" onClick={() => setStage("reconnect")}>
+					Reconnecting
+				</button>
+			</div>
+			<div ref={pane} className="h-[600px]">
+				<CanonicalTranscript
+					frontend={
+						{
+							activity_phase: "thinking",
+							activity_phase_started_at: start / 1000,
+						} as CanonicalFrontendState
+					}
+					transcript={
+						{
+							trace,
+							between,
+							next,
+							job,
+							"job-trace": jobTrace,
+							done: between,
+							before: history,
+							idle: history,
+							reconnect: history,
+							waiting: history,
+						}[stage]
+					}
+					gate={null}
+					waiting={stage !== "done" && stage !== "idle" && stage !== "waiting"}
+					starting={stage === "waiting"}
+					startingSince={start}
+					loadingOlder={false}
+					onLoadOlder={async () => true}
+					containerRef={pane}
+					isSmallView={false}
+					status={stage === "reconnect" ? "reconnecting" : "live"}
+					failure={null}
+					awaitingHydration={false}
+					onReconnect={() => {}}
+				/>
+			</div>
+		</div>
+	);
+};
+
+export const ActivityHandoff: Story = {
+	render: () => <ActivityHandoffFrame />,
+};
+
+const SEAM_FRAMES = [
+	{ offset: -1, label: "1 ms before wrap" },
+	{ offset: 1, label: "1 ms after wrap" },
+	{ offset: 1220, label: "Trailing beam" },
+];
+
+const ShimmerSeamFrame = () => {
+	const fixture = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		const frame = requestAnimationFrame(() => {
+			for (const wave of fixture.current?.querySelectorAll(
+				"[data-seam-offset] .lo-intent-shimmer-wave",
+			) ?? []) {
+				const animation = wave.getAnimations()[0];
+				const timing = animation?.effect?.getTiming();
+				if (!animation || !timing || typeof timing.duration !== "number")
+					continue;
+				// Seek the shipped CSS timeline instead of hoping a screenshot catches
+				// one of two one-millisecond windows on a live loop.
+				animation.pause();
+				const offset = Number(
+					wave.closest<HTMLElement>("[data-seam-offset]")?.dataset.seamOffset,
+				);
+				// Active time is currentTime minus delay. Use a later wrap so even a
+				// negative phase delay cannot leave the seek before the active interval.
+				animation.currentTime =
+					2 * timing.duration + (timing.delay ?? 0) + offset;
+			}
+		});
+		return () => cancelAnimationFrame(frame);
+	}, []);
+	return (
+		<div
+			ref={fixture}
+			className="grid max-w-6xl grid-cols-3 gap-4 bg-canvas p-4"
+		>
+			{SEAM_FRAMES.map(({ offset, label }) => (
+				<div key={offset} className="min-w-0" data-seam-offset={offset}>
+					<p className="mb-3 text-body-sm text-ink-muted">{label}</p>
+					{(
+						[
+							["ltr", "Run"],
+							["ltr", "Inspecting the latest staging verification results"],
+							["rtl", "فحص"],
+							["rtl", "التحقق من أحدث نتائج الفحوص في بيئة الاختبار"],
+						] as const
+					).map(([dir, text]) => (
+						<div key={text} dir={dir} className="mb-2 min-w-0">
+							<Disclosure
+								chevron="inline"
+								rowClassName="min-h-8"
+								summary={(chevron) => (
+									<IntentShimmer
+										text={text}
+										elapsed="15s"
+										active
+										chevron={chevron}
+									/>
+								)}
+							>
+								<p>Trace details</p>
+							</Disclosure>
+						</div>
+					))}
+				</div>
+			))}
+		</div>
+	);
+};
+
+export const ShimmerSeam: Story = {
+	render: () => <ShimmerSeamFrame />,
+	play: async ({ canvasElement }) => {
+		const staticInk = matchMedia(
+			"(prefers-reduced-motion: reduce), (forced-colors: active)",
+		).matches;
+		await waitFor(() => {
+			const waveRows = [
+				...canvasElement.querySelectorAll<HTMLElement>(
+					"[data-seam-offset] .lo-intent-shimmer-wave",
+				),
+			];
+			expect(waveRows).toHaveLength(12);
+			for (const wave of waveRows) {
+				const styles = getComputedStyle(wave);
+				const base = wave.parentElement?.querySelector(
+					".lo-intent-shimmer-base",
+				);
+				if (!base) throw new Error("A sweep must have a readable static layer");
+				if (staticInk) {
+					expect(styles.display).toBe("none");
+					expect(wave.getAnimations()).toHaveLength(0);
+					expect(getComputedStyle(base).opacity).toBe("1");
+					continue;
+				}
+				expect(styles.backgroundClip).toBe("text, text");
+				const [animation] = wave.getAnimations();
+				expect(animation?.playState).toBe("paused");
+				const offset = Number(
+					wave.closest<HTMLElement>("[data-seam-offset]")?.dataset.seamOffset,
+				);
+				const rtl = styles.direction === "rtl";
+				const duration = Number(animation.effect?.getTiming().duration);
+				const progress = ((duration + offset) % duration) / duration;
+				expect(Number.parseFloat(styles.backgroundPositionX)).toBeCloseTo(
+					(rtl ? progress : 1 - progress) * 100,
+					2,
+				);
+				const glyph = getComputedStyle(wave, "::after");
+				expect(glyph.maskImage).not.toBe("none");
+				expect(glyph.backgroundPosition).toBe(styles.backgroundPosition);
+				expect(glyph.backgroundSize).toBe(styles.backgroundSize);
+			}
+		});
+	},
 };
 
 /**
@@ -1359,7 +1678,7 @@ export const PinnedCompaction: Story = {
 	render: () => (
 		<Frame
 			transcript={compactedTurn()}
-			caption="The memory statement among the call rows — the pinned row the collapsed bar keeps below its rule."
+			caption="Mid-turn context compaction among call rows — rolls cleanly into the single collapsed tool group bar and remains inspectable on expand."
 		/>
 	),
 };
@@ -1404,7 +1723,7 @@ export const Parked: Story = {
 	render: () => (
 		<Frame
 			transcript={parkedTurn()}
-			caption="A turn parked on an approval — the gate holds it, so nothing condenses."
+			caption="A turn parked on an approval — work stays condensed and dims quietly while waiting on the gate."
 			gate={PARKED_GATE}
 		/>
 	),
@@ -2032,4 +2351,1264 @@ const QuietExchangeStagesFrame = () => {
 /** Stable capture id: chat-turn-collapse--quiet-exchange-stages. */
 export const QuietExchangeStages: Story = {
 	render: () => <QuietExchangeStagesFrame />,
+};
+
+const SpanExpansionFrame = ({
+	caption,
+	spanExpansion,
+	children,
+}: {
+	caption: string;
+	spanExpansion: NonNullable<
+		ComponentProps<typeof TurnSummary>["spanExpansion"]
+	>;
+	children?: ReactNode;
+}) => {
+	const [open, setOpen] = useState(true);
+	return (
+		<div className="bg-canvas p-6 text-ink">
+			<p className="mb-3 text-ink-dim text-meta">{caption}</p>
+			<div className="max-w-[810px]">
+				<TurnSummary
+					recordIds={["u1", "tool:c1", "tool:c2", "a1"]}
+					segmentIds={["seg-span:m1", "tool:c1"]}
+					anchorRecordId="tool:c1"
+					durationS={12.9}
+					actionCount={12}
+					title="Ran 8 commands, read 4 files"
+					open={open}
+					onOpenChange={setOpen}
+					spanExpansion={spanExpansion}
+				>
+					{children}
+				</TurnSummary>
+			</div>
+		</div>
+	);
+};
+
+/** Condensed span lazy-expand loading indicator (Spinner + Loading steps…). */
+export const CondensedSpanLoading: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Condensed span lazy expand while waiting >100 ms — shared Spinner beside muted loading label."
+			spanExpansion={{
+				loading: true,
+				error: false,
+				onRetry: () => {},
+			}}
+		/>
+	),
+};
+
+/** Condensed span lazy-expand error state (CircleAlert + danger text + ghost Retry button). */
+export const CondensedSpanError: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Condensed span lazy expand failure — danger icon + sentence beside ghost Retry button."
+			spanExpansion={{
+				loading: false,
+				error: true,
+				onRetry: () => {},
+			}}
+		/>
+	),
+};
+
+/** Condensed span chunked continuation footer (hydrated prefix + Show N more steps ghost button). */
+export const CondensedSpanLoadMore: Story = {
+	render: () => (
+		<SpanExpansionFrame
+			caption="Chunked condensed span expansion — hydrated rows above the inline Show N more steps ghost button."
+			spanExpansion={{
+				loading: false,
+				error: false,
+				onRetry: () => {},
+				continuationAfterId: "m400",
+				remainingRows: 42,
+				onLoadMore: () => {},
+			}}
+		>
+			<div
+				data-record-id="tool:c1"
+				className="py-0.5 text-ink-muted text-mono-sm"
+			>
+				Read src/invoices/query.ts
+			</div>
+			<div
+				data-record-id="tool:c2"
+				className="py-0.5 text-ink-muted text-mono-sm"
+			>
+				Ran pnpm test:desktop
+			</div>
+		</SpanExpansionFrame>
+	),
+};
+
+/**
+ * Unified single-tier tool-group visual matrix:
+ * - High-contrast active left-to-right shimmer (`< 10s` without elapsed timer,
+ *   `>= 10s` with `1m 9s` elapsed timer directly before the inline chevron)
+ * - Full-row 32px hover/click target (`min-h-8`)
+ * - Past-tense settled bars (`Worked for 2m >`, no wall-clock timestamp on bar)
+ *   above a settled final answer carrying `[Copy | Speak | Fork]  <time>`
+ * - Narrow 320px truncation with elapsed clock + expanded flat 10-tool list
+ */
+const settledTwoMinuteTurn = (): TranscriptState =>
+	finishedTurn([
+		{
+			id: "s1",
+			name: "bash",
+			command: "web_search latest headlines",
+			durationS: 75,
+			intent: "Finding latest domestic headlines",
+		},
+		{
+			id: "s2",
+			name: "bash",
+			command: "web_search anthropic ipo",
+			durationS: 45,
+			intent: "Checking Anthropic IPO reporting",
+		},
+	]);
+
+const UnifiedToolGroupShowcaseFrame = () => {
+	const [openFlat, setOpenFlat] = useState(true);
+	const [liveStep, setLiveStep] = useState<
+		"active-1" | "active-2" | "thinking" | "settled"
+	>("active-1");
+	const settledRef = useRef<HTMLDivElement>(null);
+	const settledTranscript = useMemo(() => settledTwoMinuteTurn(), []);
+	const liveActive = liveStep !== "settled";
+	const liveIntents =
+		liveStep === "active-1"
+			? ["Finding latest domestic headlines"]
+			: [
+					"Finding latest domestic headlines",
+					"Diagnosing shimmer contrast gap across all 59 themes",
+				];
+	const liveActiveTool =
+		liveStep === "active-1"
+			? {
+					toolName: "read",
+					intent: "Finding latest domestic headlines",
+					summary: "headlines.ts",
+					phase: "running" as const,
+					op: "",
+				}
+			: liveStep === "active-2"
+				? {
+						toolName: "bash",
+						intent: "Diagnosing shimmer contrast gap across all 59 themes",
+						summary: "pnpm check-themes",
+						phase: "running" as const,
+						op: "",
+					}
+				: null;
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<div className="flex flex-wrap items-center gap-2">
+					<span className="text-ink-dim text-meta">
+						Active shimmer (&lt;10s hidden elapsed vs &gt;=10s live 1m 9s):
+					</span>
+					{(["active-1", "active-2", "thinking", "settled"] as const).map(
+						(step) => (
+							<button
+								key={step}
+								type="button"
+								aria-pressed={liveStep === step}
+								onClick={() => setLiveStep(step)}
+								className="rounded border border-control px-2.5 py-1 text-ink text-meta"
+							>
+								{step}
+							</button>
+						),
+					)}
+				</div>
+				<TurnSummary
+					recordIds={["u-live", "tool:l1", "tool:l2"]}
+					segmentIds={["tool:l1", "tool:l2"]}
+					anchorRecordId="tool:l1"
+					durationS={liveActive ? null : 14}
+					actionCount={liveStep === "active-1" ? 1 : 2}
+					title={null}
+					active={liveActive}
+					activeStartedAtMs={
+						liveStep === "active-1"
+							? NOW - 4_000
+							: liveActive
+								? NOW - 69_000
+								: null
+					}
+					intents={liveIntents}
+					activeTool={liveActiveTool}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<TurnSummary
+					recordIds={["u-elapsed", "tool:e1"]}
+					segmentIds={["tool:e1"]}
+					anchorRecordId="tool:e1"
+					durationS={null}
+					actionCount={2}
+					title={null}
+					active={true}
+					activeStartedAtMs={NOW - 69_000}
+					intents={["Diagnosing shimmer contrast gap across all 59 themes"]}
+					activeTool={{
+						toolName: "bash",
+						intent: "Diagnosing shimmer contrast gap across all 59 themes",
+						summary: "pnpm check-themes",
+						phase: "running",
+						op: "",
+					}}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Settled turn (past-tense Worked for 2m bar without clock + final
+					answer carrying timestamp):
+				</p>
+				<div
+					ref={settledRef}
+					data-settled-turn-showcase=""
+					className="flex h-[260px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-4"
+				>
+					<CanonicalTranscript
+						transcript={settledTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={settledRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Multi-checkpoint session (settled bars + peer receipt + active shimmer
+					tail):
+				</p>
+				<TurnSummary
+					recordIds={["u1", "tool:c1", "a1"]}
+					segmentIds={["tool:c1"]}
+					anchorRecordId="tool:c1"
+					durationS={120}
+					actionCount={6}
+					title={null}
+					intents={["Checking Anthropic IPO reporting"]}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<p className="text-body text-ink">
+					Reviewing the staging run before handing off to the verification
+					scout.
+				</p>
+				<TurnSummary
+					recordIds={["u1", "peer:scout"]}
+					segmentIds={["peer:scout"]}
+					anchorRecordId="peer:scout"
+					durationS={null}
+					actionCount={0}
+					title={null}
+					label="Peer message"
+					receiptSender="Team Bridge & Platform Scout (scout)"
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<TurnSummary
+					recordIds={["u1", "tool:c2", "a2"]}
+					segmentIds={["tool:c2"]}
+					anchorRecordId="tool:c2"
+					durationS={240}
+					actionCount={9}
+					title={null}
+					intents={[]}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+				<p className="text-body text-ink">
+					All checks are staged. Waiting on the final verification pass now.
+				</p>
+				<TurnSummary
+					recordIds={["u1", "tool:live-subagent"]}
+					segmentIds={["tool:live-subagent"]}
+					anchorRecordId="tool:live-subagent"
+					durationS={null}
+					actionCount={1}
+					title={null}
+					active={true}
+					activeStartedAtMs={NOW - 3_000}
+					intents={["Waiting for subagent"]}
+					activeTool={{
+						toolName: "task",
+						intent: "Waiting for subagent",
+						summary: "verify-build",
+						phase: "running",
+						op: "",
+					}}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex w-[320px] flex-col gap-2 border border-hairline p-3">
+				<p className="text-ink-dim text-meta">Narrow 320px truncation:</p>
+				<TurnSummary
+					recordIds={["u-narrow", "tool:n1"]}
+					segmentIds={["tool:n1"]}
+					anchorRecordId="tool:n1"
+					durationS={null}
+					actionCount={1}
+					title={null}
+					active={true}
+					activeStartedAtMs={NOW - 69_000}
+					intents={[
+						"Inspecting canonical transcript collapse plan and verifying stable animation phase",
+					]}
+					activeTool={{
+						toolName: "read",
+						intent:
+							"Inspecting canonical transcript collapse plan and verifying stable animation phase",
+						summary: "turn-collapse-model.ts",
+						phase: "running",
+						op: "",
+					}}
+					open={false}
+					onOpenChange={() => {}}
+				>
+					{null}
+				</TurnSummary>
+			</section>
+
+			<section className="flex max-w-[810px] flex-col gap-2">
+				<p className="text-ink-dim text-meta">
+					Expanded flat 10-tool list (quiet left rail, zero nested folds):
+				</p>
+				<TurnSummary
+					recordIds={[
+						"u-flat",
+						...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => `tool:f${step}`),
+					]}
+					segmentIds={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
+						(step) => `tool:f${step}`,
+					)}
+					anchorRecordId="tool:f1"
+					durationS={18}
+					actionCount={10}
+					title={null}
+					intents={[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(
+						(step) => `Checking verification step ${step}`,
+					)}
+					open={openFlat}
+					onOpenChange={setOpenFlat}
+				>
+					{[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((step) => (
+						<div
+							key={step}
+							data-record-id={`tool:f${step}`}
+							className="py-0.5 text-ink-muted text-mono-sm"
+						>
+							Read src/features/chat/canonical/step-{step}.ts
+						</div>
+					))}
+				</TurnSummary>
+			</section>
+		</div>
+	);
+};
+
+export const UnifiedToolGroupShowcase: Story = {
+	render: () => <UnifiedToolGroupShowcaseFrame />,
+};
+
+const CalmStandaloneReceiptsShowcaseFrame = () => {
+	const standaloneRef = useRef<HTMLDivElement>(null);
+	const groupedRef = useRef<HTMLDivElement>(null);
+	const staticRef = useRef<HTMLDivElement>(null);
+	const narrowRef = useRef<HTMLDivElement>(null);
+
+	// One realistic CanonicalTranscript where each standalone receipt opens its
+	// own turn with no preceding settled assistant answer (isLoneOpeningReceipt),
+	// so every peer/hub/bridge/job_result row renders as a standalone calm
+	// disclosure while the operator hub row keeps its user bubble.
+	const standaloneTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Finished verifying the API schema diff. Ready for final sign-off.",
+								sender: {
+									pid: "48210",
+									conversation_name: "Team Bridge & Platform Scout (scout)",
+									model_label: "claude-sonnet-4.5",
+								},
+							},
+						},
+					},
+					{
+						id: "s-hub-operator",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_child",
+								steer: true,
+								actor: "operator",
+								surface: "desktop",
+								body: "Operator message stays as a regular user bubble.",
+								text: "<operator-message>\nThe operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.\n\nOperator message stays as a regular user bubble.\n</operator-message>",
+							},
+						},
+					},
+					{
+						id: "s-subagent",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_parent",
+								label: "design-reviewer",
+								job_id: "job-712",
+								expects_reply: true,
+								body: "Spacing, hover fill, and RTL chevron orientation match TurnSummary.",
+								text: "<subagent-message label='design-reviewer' job='job-712'>\nSpacing, hover fill, and RTL chevron orientation match TurnSummary.\n</subagent-message>",
+							},
+						},
+					},
+					{
+						id: "s-u-parent",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Check parent guidance." }],
+						},
+					},
+					{
+						id: "s-parent",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_child",
+								steer: true,
+								body: "Keep technical ledger style strictly inside expanded tool groups.",
+								text: "<parent-message>\nKeep technical ledger style strictly inside expanded tool groups.\n</parent-message>",
+							},
+						},
+					},
+					{
+						id: "s-u-bridge",
+						ts: TS / 1000 + 5,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Any incoming Team Bridge note?" }],
+						},
+					},
+					{
+						id: "s-bridge",
+						ts: TS / 1000 + 6,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "team_bridge_message",
+							attribution: "user",
+							details: {
+								text: "Team Bridge DM envelope",
+								sender: { name: "Amina Patel" },
+								conversation: { kind: "dm", label: "" },
+								attachment_count: 0,
+							},
+						},
+					},
+					{
+						id: "s-u-job",
+						ts: TS / 1000 + 7,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Report nightly background job result." }],
+						},
+					},
+					{
+						id: "s-job",
+						ts: TS / 1000 + 8,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "job-nightly",
+								text: "background job 'nightly-verify' completed:\nAll 42 smoke checks passed with zero regressions.",
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const staticPeerTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer-static",
+						ts: TS / 1000 + 9,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "",
+								sender: { conversation_name: "quiet-peer" },
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const narrowPeerTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "s-peer-narrow",
+						ts: TS / 1000 + 10,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Long sender label truncates cleanly at 320px.",
+								sender: {
+									pid: "48210",
+									conversation_name: "Team Bridge & Platform Scout (scout)",
+									model_label: "claude-sonnet-4.5",
+								},
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const groupedTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "grp-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Run multi-agent verification." }],
+						},
+					},
+					{
+						id: "grp-a1",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "Dispatched checks to peer and subagents." }],
+							stop_reason: "stop",
+						},
+					},
+					{
+						id: "grp-peer",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "peer_message",
+							details: {
+								body: "Schema parity confirmed.",
+								sender: {
+									pid: "48210",
+									conversation_name: "platform-scout",
+									model_label: "claude-sonnet",
+								},
+							},
+						},
+					},
+					{
+						id: "grp-hub",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "hub_message",
+							attribution: "user",
+							details: {
+								direction: "to_parent",
+								label: "design-reviewer",
+								expects_reply: true,
+								body: "Visual check passed.",
+								text: "<subagent-message label='design-reviewer'>\nVisual check passed.\n</subagent-message>",
+							},
+						},
+					},
+					{
+						id: "grp-bridge",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "team_bridge_message",
+							attribution: "user",
+							details: {
+								text: "Team Bridge DM",
+								sender: { name: "Amina Patel" },
+								conversation: { kind: "dm", label: "" },
+							},
+						},
+					},
+					{
+						id: "grp-job",
+						ts: TS / 1000 + 5,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: {
+								job_id: "job-7",
+								text: "background job 'nightly-verify' completed:\nAll 42 smoke checks passed.",
+							},
+						},
+					},
+					{
+						id: "grp-a2",
+						ts: TS / 1000 + 6,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "All grouped receipts verified; ready to merge.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	// Auto-open the grouped TurnSummary so technical in-group rows are visible side-by-side.
+	useEffect(() => {
+		const btn = groupedRef.current?.querySelector<HTMLButtonElement>(
+			'[data-turn-summary] button[aria-expanded="false"]',
+		);
+		btn?.click();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-calm-standalone-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Standalone receipts outside a group (calm dimmed sans + inline
+					chevron, no icon/mono/snippet; click expands directly in 1 click):
+				</p>
+				<div
+					ref={standaloneRef}
+					className="flex h-[840px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={standaloneTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={standaloneRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-calm-grouped-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Expanded group summary (technical ToolLedgerRow / TraceLine applies
+					ONLY inside an expanded group):
+				</p>
+				<div
+					ref={groupedRef}
+					className="flex h-[480px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={groupedTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={groupedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<div className="flex max-w-[760px] flex-wrap gap-4">
+				<section
+					className="flex w-[360px] flex-col gap-2"
+					data-calm-static-section=""
+				>
+					<p className="text-ink-dim text-meta">
+						Static empty peer receipt (no detail, non-interactive dimmed sans):
+					</p>
+					<div
+						ref={staticRef}
+						className="flex h-[160px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+					>
+						<CanonicalTranscript
+							transcript={staticPeerTranscript}
+							gate={null}
+							waiting={false}
+							starting={false}
+							loadingOlder={false}
+							onLoadOlder={async () => false}
+							containerRef={staticRef}
+							isSmallView={false}
+							status="live"
+							failure={null}
+							awaitingHydration={false}
+							onReconnect={() => {}}
+						/>
+					</div>
+				</section>
+
+				<section
+					className="flex w-[320px] flex-col gap-2"
+					data-calm-narrow-section=""
+				>
+					<p className="text-ink-dim text-meta">
+						Narrow 320px truncation (inline chevron stays pinned beside label):
+					</p>
+					<div
+						ref={narrowRef}
+						className="flex h-[160px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+					>
+						<CanonicalTranscript
+							transcript={narrowPeerTranscript}
+							gate={null}
+							waiting={false}
+							starting={false}
+							loadingOlder={false}
+							onLoadOlder={async () => false}
+							containerRef={narrowRef}
+							isSmallView={true}
+							status="live"
+							failure={null}
+							awaitingHydration={false}
+							onReconnect={() => {}}
+						/>
+					</div>
+				</section>
+			</div>
+		</div>
+	);
+};
+
+export const CalmStandaloneReceiptsShowcase: Story = {
+	render: () => <CalmStandaloneReceiptsShowcaseFrame />,
+};
+
+/**
+ * Showcases timed-out `AskCard` (with questions + legacy without questions),
+ * standalone calm `Asked` between collapsed `Worked for ...` bars, standalone
+ * calm `Wake`, and expanded-in-group technical `<ToolLedgerRow>` rows for
+ * visual review across dark, light, hover, expanded, and Urdu RTL captures.
+ */
+const AskTimeoutAndCalmAskedShowcaseFrame = () => {
+	const timelineRef = useRef<HTMLDivElement>(null);
+	const legacyRef = useRef<HTMLDivElement>(null);
+	const groupedRef = useRef<HTMLDivElement>(null);
+
+	const timelineTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [
+								{
+									text: "Monitor the release pipeline and ask me before promoting to production.",
+								},
+							],
+						},
+					},
+					{
+						id: "at-a1",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "Monitoring staging checks and holding for promotion.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+					{
+						id: "at-wake",
+						ts: TS / 1000 + 10,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: '(alarm) Scheduled wake w-9 (1, every 6h) — cancel with wake({op:"cancel",id:"w-9"})\n\nCheck whether staging verification passed.',
+							},
+						},
+					},
+					{
+						id: "at-b1-call",
+						ts: TS / 1000 + 11,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-bash-1",
+									name: "bash",
+									arguments: { command: "pnpm check-types && pnpm lint" },
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-b1-res",
+						ts: TS / 1000 + 82,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-bash-1",
+							tool_name: "bash",
+							content: [{ text: "All checks passed." }],
+							provider_payload: { duration_s: 71 },
+						},
+					},
+					{
+						id: "at-ask-call",
+						ts: TS / 1000 + 83,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-ask-1",
+									name: "ask",
+									arguments: {
+										questions: [
+											{
+												id: "q-promote",
+												question:
+													"Should I promote staging build v0.68.1 to production now?",
+											},
+										],
+										timeout: "45m",
+									},
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-ask-res",
+						ts: TS / 1000 + 84,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-ask-1",
+							tool_name: "ask",
+							content: [{ text: "Ask a-85c1 queued (timeout 45m)." }],
+							provider_payload: {
+								duration_s: 0.1,
+								details: { status: "queued", ask_id: "a-85c1" },
+							},
+						},
+					},
+					{
+						id: "at-timeout-modern",
+						ts: TS / 1000 + 2784,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "ask_timeout",
+							details: {
+								ask_id: "a-85c1",
+								waited_s: 2700,
+								urgent: false,
+								questions: [
+									{
+										id: "q-promote",
+										question:
+											"Should I promote staging build v0.68.1 to production now?",
+									},
+								],
+							},
+						},
+					},
+					{
+						id: "at-b2-call",
+						ts: TS / 1000 + 2785,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-bash-2",
+									name: "bash",
+									arguments: { command: "pnpm run build:npm" },
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-b2-res",
+						ts: TS / 1000 + 3187,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-bash-2",
+							tool_name: "bash",
+							content: [{ text: "Artifact packaged." }],
+							provider_payload: { duration_s: 402 },
+						},
+					},
+					{
+						id: "at-a2",
+						ts: TS / 1000 + 3188,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "Left production untouched and finished packaging the staging artifact.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const legacyAndWakeTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-legacy-timeout",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "ask_timeout",
+							details: {
+								ask_id: "a-0042",
+								waited_s: 15 * 60,
+								urgent: false,
+							},
+						},
+					},
+					{
+						id: "at-standalone-wake",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: '(alarm) Scheduled wake w-14 (2, every 4h) — cancel with wake({op:"cancel",id:"w-14"})\n\nRe-check nightly parity suite.',
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const groupedTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-g-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Check status inside a normal turn." }],
+						},
+					},
+					{
+						id: "at-g-ask-call",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-g-call-ask",
+									name: "ask",
+									arguments: {
+										questions: [{ question: "Include changelog highlights?" }],
+										timeout: "45m",
+									},
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-g-ask-res",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-g-call-ask",
+							tool_name: "ask",
+							content: [{ text: "Ask a-9912 queued." }],
+							provider_payload: { duration_s: 0.1 },
+						},
+					},
+					{
+						id: "at-g-wake",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: "(alarm) Scheduled wake w-5 (1, every 2h)\n\nVerify canary rollout.",
+							},
+						},
+					},
+					{
+						id: "at-g-a1",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "Turn finished cleanly." }],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	useEffect(() => {
+		const btn = groupedRef.current?.querySelector<HTMLButtonElement>(
+			'[data-turn-summary] button[aria-expanded="false"]',
+		);
+		btn?.click();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-timeline-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Internal episode with collapsed work bars, calm standalone Asked row,
+					and bordered timed-out AskCard with question + indicator:
+				</p>
+				<div
+					ref={timelineRef}
+					className="flex h-[540px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={timelineTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={timelineRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-legacy-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Legacy timed-out AskCard (no questions persisted) and standalone calm
+					Wake disclosure:
+				</p>
+				<div
+					ref={legacyRef}
+					className="flex h-[240px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={legacyAndWakeTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={legacyRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-grouped-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Expanded TurnSummary group (ask shows question instead of 45m; wake
+					keeps technical ToolLedgerRow inside groups):
+				</p>
+				<div
+					ref={groupedRef}
+					className="flex h-[320px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={groupedTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={groupedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+		</div>
+	);
+};
+
+export const AskTimeoutAndCalmAskedShowcase: Story = {
+	render: () => <AskTimeoutAndCalmAskedShowcaseFrame />,
 };

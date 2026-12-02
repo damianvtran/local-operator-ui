@@ -131,6 +131,7 @@ import {
 	reviseQueuedAsk,
 } from "../../ask-answer";
 import {
+	askApprovalPlacement,
 	fileFleetAskCommand,
 	readAskAgentPlacement,
 } from "../../ask-command-actions";
@@ -494,10 +495,14 @@ export const FleetAskDrawer = ({
 		},
 		[rows],
 	);
+	const approvalSessionIdOf = useCallback(
+		(ask: { ask_id: string }) => fleetAskSessionFor(rows ?? [], ask.ask_id),
+		[rows],
+	);
 	const commandPlacementOf = useCallback(
 		(ask: { ask_id: string }) =>
-			readAskAgentPlacement(fleetAskSessionFor(rows ?? [], ask.ask_id)),
-		[rows],
+			readAskAgentPlacement(approvalSessionIdOf(ask)),
+		[approvalSessionIdOf],
 	);
 
 	return (
@@ -550,6 +555,8 @@ export const FleetAskDrawer = ({
 				conversationOf={conversationOf}
 				onCommand={inRouter ? onCommand : undefined}
 				commandPlacementOf={commandPlacementOf}
+				approvalSessionIdOf={approvalSessionIdOf}
+				approvalPlacement={askApprovalPlacement}
 			/>
 		</>
 	);

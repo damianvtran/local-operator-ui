@@ -56,7 +56,11 @@ import { isEntryPoint } from "./entry-point.mjs";
 // reads as green. At runtime the same disagreement fails loudly instead -
 // `run`/`receipt` reject an index outside `0..SHARD_COUNT-1` and `verify`
 // demands exactly SHARD_COUNT receipts.
-export const SHARD_COUNT = 5;
+// FIVE bought headroom from 786 files; at ~1,012 files shard 3/5 reached
+// 209/210 (one file from hard failure). SIX restores ~40 files/shard of
+// headroom (~169 files/shard) on the nightly and broad full-suite runs while
+// keeping the salt and memory ceiling unchanged.
+export const SHARD_COUNT = 6;
 
 /**
  * Hard ceiling on the files one shard may hold. A lane over it is refused, not
@@ -190,7 +194,10 @@ export function assertDesktopCommand(command) {
  * others in the per-shard `desktop tests: N files` line means it is time to
  * re-pick this value in its own reviewed change.
  */
-export const SHARD_SALT = "60";
+// Salt "117" for SHARD_COUNT = 6 (measured on 1,013-file inventory:
+// [175, 166, 167, 171, 174, 160], largest lane 35 files under the 210 ceiling
+// and 25 under the 200 warning threshold; within 10% balance across counts 2..6).
+export const SHARD_SALT = "117";
 
 /**
  * Shard assignment is a pure function of the file PATH — never of the file's

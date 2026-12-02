@@ -384,6 +384,51 @@ export const Refused: Story = {
 	render: () => <Frame state={transcriptOf(REFUSED_TURN)} height={380} />,
 };
 
+const compactResponseState = transcriptOf([
+	user("compact-request", "Did the reconciliation finish?"),
+	answer("compact-plan", "I will check first.", { ts: TS + 5_000 }),
+	answer("compact-handover", "Yes. Four were late.", { ts: TS + 15_000 }),
+	{
+		kind: "wake",
+		id: "compact-wake",
+		ts: TS + 28_000,
+		text: "(alarm) Check for new payments.",
+	},
+	answer("compact-wake-update", "No new payments yet.", { ts: TS + 39_000 }),
+	{
+		kind: "peer",
+		id: "compact-peer",
+		ts: TS + 48_000,
+		body: "The bank feed is up to date.",
+		sender: {
+			pid: "123",
+			conversationName: "Ledger review",
+			cwd: "",
+			sessionId: "",
+			modelLabel: "",
+		},
+	},
+	answer("compact-peer-update", "Thanks, noted.", { ts: TS + 53_000 }),
+	answer(
+		"compact-summary",
+		"I compared the ledger against the refreshed bank feed and matched all four late payments to their invoice numbers. No balances changed after the second pass. The next reconciliation can start from the archived report; it includes the bank references, the settlement dates, and the original journal entries for each corrected payment.",
+		{ ts: TS + 91_000 },
+	),
+]);
+
+/** A settled plan yields its clock to the short answer, not to later updates. */
+export const CompactResponseFooters: Story = {
+	render: () => (
+		<Frame state={compactResponseState} width={1120} height={460} />
+	),
+};
+
+export const CompactResponseFootersNarrow: Story = {
+	render: () => (
+		<Frame state={compactResponseState} width={420} height={540} isSmallView />
+	),
+};
+
 /** A partly-received answer, with the caption that says which part is missing. */
 export const Truncated: Story = {
 	render: () => <Frame state={transcriptOf(TRUNCATED_TURN)} height={400} />,
@@ -396,12 +441,12 @@ export const Streaming: Story = {
 	),
 };
 
-/** Two settled answers in one turn: exactly one row, on the closing answer. */
+/** Two settled answers in one turn with different action placements. */
 export const MultiAnswer: Story = {
 	render: () => <Frame state={transcriptOf(MULTI_TURN)} height={640} />,
 };
 
-/** A turn that folds into its bar: the actions stay on the line, the bar keeps the stamp. */
+/** The bar summarizes work; the handover keeps its own compact stamped line. */
 export const BarSuppressed: Story = {
 	render: () => <Frame state={finishedTurn([CALL_A, CALL_B])} height={640} />,
 };
@@ -415,11 +460,9 @@ export const BarSuppressed: Story = {
  * cannot paint that composition: `planRun` hides every non-pinned row of a
  * turn's prefix, `staysVisibleWhileCollapsed` is false for every `tool` record,
  * so a turn with ANY call gives the run something to hide and the run collapses;
- * a collapsed run withholds the caption AND the stamp from the closing line
- * (`suppressClosingLine`) because the bar states both. The reverse case - a turn
- * with no calls - has `foot.actions === 0`, so the caption is absent by its own
- * gate. One call is therefore the tightest test of the claim: the bar reads
- * `1 action` above, and the line under the answer carries the actions alone.
+ * a collapsed run withholds the duplicate caption (`suppressClosingLine`),
+ * not the handover's stamp. One call is the tightest example: the bar states
+ * the work and the line below the answer keeps its own timestamp and actions.
  * The set's README states the chain in full.
  */
 export const OneCallTurn: Story = {
@@ -429,9 +472,7 @@ export const OneCallTurn: Story = {
 /**
  * The narrow column and the small view: one line, buttons intact, and NO caption
  * - the turn's run folds into its bar, which states the numbers itself, so the
- * closing line carries the actions alone (design round 1, Q3: this description
- * used to say "caption truncating", and there is no caption in this state to
- * truncate).
+ * handover's line carries its own timestamp and actions, not the work caption.
  */
 export const Narrow: Story = {
 	render: () => (

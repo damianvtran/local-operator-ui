@@ -16,9 +16,16 @@
 		opacity: 1;
 	}
 }
-/* Inline prose starts higher than a passive row: 0.8 clears 4.5:1 for the
- * 59 generated theme ink/surface pairs on their solid-surface model. Both
- * keep final geometry and use the global Reduce Motion cap. */
+/* New streamed ink starts its opacity-only fade on the first painted frame:
+ * neither text nor the fade waits on earlier deliveries. A shallower 0.8 floor
+ * over 120ms was measured as a ramp but didn't read as one; 0.25 -> 1 with
+ * ease-out-quart over 200ms keeps the visible ramp without the old 280ms tail.
+ * The first frame already has the final layout, and settled ink has full
+ * contrast. The global Reduce Motion cap still applies. Keep `--duration-ink`
+ * equal to `INK_DURATION_MS` for compaction. Passive row arrival uses the same
+ * readable 0.25 floor over `--duration-base` (180ms) so live tool rows glide in
+ * instead of popping; newly appearing post-mount tool marks use 0.3 over
+ * `--duration-fast` (120ms). */
 @keyframes lo-stream-ink {
 	from {
 		opacity: var(--lo-stream-ink-from, 0.55);
@@ -28,11 +35,24 @@
 	}
 }
 .lo-stream-ink {
-	--lo-stream-ink-from: 0.8;
+	--lo-stream-ink-from: 0.25;
+	animation: lo-stream-ink var(--duration-ink) var(--ease-out-quart);
 }
-.lo-stream-ink,
 .lo-transcript-arrival {
-	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart);
+	--lo-stream-ink-from: 0.25;
+	animation: lo-stream-ink var(--duration-base) var(--ease-out-quart) backwards;
+}
+/* Strictly for genuinely newly-appearing post-mount tool marks (where nothing
+ * was painted before: settled diff counters, error/partial verdict words and
+ * outcome glyphs, newly available disclosure chevrons, and settled duration
+ * appearing from an empty slot). Never applied on cold open, history rows, or
+ * already-visible in-place text updates (working-line intents/counts, fold live
+ * clauses/counts, tool summaries, or ticking durations), which stay at steady
+ * full opacity to avoid flicker. Opacity-only so layout stays fixed and reduced
+ * motion's global 0.01ms cap never strands ink invisible. */
+.lo-tool-state-fade {
+	--lo-stream-ink-from: 0.3;
+	animation: lo-stream-ink var(--duration-fast) var(--ease-out-quart) backwards;
 }
 
 /* A USER MESSAGE FADES INTO POSITION (operator request, 2026-11-11: "the
@@ -87,6 +107,139 @@
 }
 @media (prefers-reduced-motion: reduce) {
 	.lo-intent-pulse {
+		animation: none;
+	}
+}
+
+/* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
+ * Two grid-stacked layers share one persistent element so active->settled
+ * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
+ * settled rows drop `data-run` so zero animations remain active at rest.
+ *
+ * An opaque `ink-dim` trough remains readable on both sides of the beam.
+ * The peak pulls `ink` toward black in light themes and white in dark themes
+ * (`light-dark()` + `color-mix(in oklab)`).
+ *
+ * For a paint width W and feather radius R=6.5ch, the beam tile is 2W+2R;
+ * its midpoint travels from -R to W+R as background-position goes 100%→0%.
+ * Both transparent tails clear the glyphs at the loop ends, even on short
+ * labels. The clipped text and chevron share that tile and its 1.5s sweep.
+ * Generated text avoids duplicating DOM nodes for selection, Cmd+F, and
+ * assistive tech. */
+@keyframes lo-intent-shimmer-sweep {
+	from {
+		background-position: 100% 0, 0 0;
+	}
+	to {
+		background-position: 0% 0, 0 0;
+	}
+}
+.lo-intent-shimmer {
+	display: inline-grid;
+	min-width: 0;
+	max-width: 100%;
+}
+.lo-intent-shimmer-layout,
+.lo-intent-shimmer-labels {
+	display: flex;
+	min-width: 0;
+	align-items: center;
+	gap: calc(var(--spacing) * 1.5);
+}
+.lo-intent-shimmer-layout {
+	grid-area: 1 / 1;
+}
+.lo-intent-shimmer[data-clock="true"] .lo-intent-shimmer-labels {
+	gap: calc(var(--spacing) * 2);
+}
+.lo-intent-shimmer-base,
+.lo-intent-shimmer-wave {
+	transition: opacity 200ms var(--ease-out-quart), color 200ms
+		var(--ease-out-quart);
+}
+.lo-intent-shimmer-base {
+	opacity: 1;
+}
+.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
+	opacity: 0;
+}
+.lo-intent-shimmer-wave {
+	/* With box width W and feather R, a 2W + 2R tile puts its midpoint
+	 * at -R and W + R at the two ends. Neither tail is still on a glyph
+	 * at wrap, even when the intent is just a word. */
+	--lo-shimmer-feather: 6.5ch;
+	--lo-shimmer-base: var(--color-ink-dim);
+	--lo-shimmer-peak: light-dark(
+		color-mix(in oklab, var(--color-ink) 55%, black),
+		color-mix(in oklab, var(--color-ink) 50%, white)
+	);
+	position: relative;
+	opacity: 0;
+	pointer-events: none;
+	user-select: none;
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	background-image: linear-gradient(
+			90deg,
+			transparent calc(50% - var(--lo-shimmer-feather)),
+			var(--lo-shimmer-peak) 50%,
+			transparent calc(50% + var(--lo-shimmer-feather))
+		), linear-gradient(var(--lo-shimmer-base), var(--lo-shimmer-base));
+	background-size: calc(200% + 2 * var(--lo-shimmer-feather)) 100%, 100% 100%;
+	background-repeat: no-repeat;
+	background-position: 100% 0, 0 0;
+}
+.lo-intent-shimmer-text::before {
+	content: attr(data-text);
+}
+/* The trailing mask uses the same 24-unit round-stroke glyph as Disclosure.
+ * It samples the wave's entire paint box and animated offset, not a new sweep
+ * fitted to a 14px icon. The real SVG below it owns hover/focus/static ink. */
+.lo-intent-shimmer-wave[data-chevron]::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background-image: inherit;
+	background-size: inherit;
+	background-repeat: inherit;
+	background-position: inherit;
+	mask: var(--lo-shimmer-chevron) no-repeat right center /
+		calc(var(--spacing) * 3.5);
+}
+.lo-intent-shimmer-wave[data-chevron="forward"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m9 18 6-6-6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-chevron]::after {
+	mask-position: left center;
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-chevron="forward"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m15 18-6-6 6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.lo-intent-shimmer-wave[data-chevron="down"] {
+	--lo-shimmer-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.lo-intent-shimmer-wave:not([data-run="true"]) {
+	display: none;
+}
+.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-wave {
+	opacity: 1;
+}
+.lo-intent-shimmer-wave[data-run="true"] {
+	animation: lo-intent-shimmer-sweep 1.5s linear infinite;
+	animation-delay: var(--lo-shimmer-phase, 0ms);
+}
+:dir(rtl) .lo-intent-shimmer-wave[data-run="true"] {
+	animation-direction: reverse;
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+	.lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
+		opacity: 1;
+	}
+	.lo-intent-shimmer-wave,
+	.lo-intent-shimmer-wave[data-run="true"] {
+		display: none;
 		animation: none;
 	}
 }
@@ -599,7 +752,7 @@
 }
 
 /* One transparent overlay: keep the columns' grounds reaching y0, with
- * Browser's own tab/address controls below this independent app history. */
+ * workspace and Browser tabs sharing the row beside this app history. */
 [data-desktop-navigation-shell] {
 	--app-navigation-row-h: max(
 		40px,
@@ -626,6 +779,14 @@
 		var(--app-navigation-width)
 	);
 	--app-navigation-exclusion-right: var(--chrome-inset-end);
+}
+/* The macOS traffic-light inset already leaves clearance after the buttons;
+ * skip the extra gutter to match Antigravity's windowed titlebar spacing. */
+[data-chrome-mode="integrated"][data-chrome-platform="mac"]:not(
+		[data-chrome-fullscreen="true"]
+	)
+	[data-desktop-navigation-shell] {
+	--app-navigation-margin: 0px;
 }
 /* Mirror the group except beside physical left-side OS controls. On the
  * right, stop before the native caption hit targets rather than mirroring them. */
@@ -657,6 +818,12 @@
 [data-desktop-navigation] > button {
 	width: var(--app-navigation-button);
 	height: var(--app-navigation-button);
+}
+/* Chromium subtracts whole rectangles, even for siblings of the drag lane.
+ * Only the buttons own clicks; the group's gaps and vertical padding belong
+ * to the native titlebar, not to the navigation wrapper. */
+[data-chrome-mode="integrated"] [data-desktop-navigation] > button {
+	-webkit-app-region: no-drag;
 }
 [data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
 	[data-desktop-navigation-shell]
@@ -833,19 +1000,89 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	padding: calc(var(--workspace-frame-radius) * 0.3);
 	background-color: var(--lo-elevated);
 }
-/* Keep the frame in place while the Browser chunk loads. The tab strip's
- * floor is one spacing-9 row plus its 1px rule; the URL band is fixed. */
+/* The route shares the titlebar row, not its vertical clearance. Use the
+ * same height above the inset for loading, error and the live chrome. */
 :root {
 	--browser-tab-track-min: calc(var(--spacing) * 9);
 	--browser-address-row-h: 37px;
 }
+:is([data-browser-route-chrome], [data-browser-route-pending-chrome]) {
+	--browser-route-tab-track-min: max(
+		var(--browser-tab-track-min),
+		var(--app-navigation-row-h, var(--chrome-strip-h)),
+		var(--chrome-inset-end-h)
+	);
+}
 [data-browser-route-pending-chrome] {
 	min-height: calc(
-		var(--panel-top-pad, 0px) +
-		var(--browser-tab-track-min) +
+		var(--browser-route-tab-track-min) +
 		1px +
 		var(--browser-address-row-h)
 	);
+}
+
+[data-browser-route-chrome] [data-browser-tab-track] {
+	/* Subtract the already occupied columns, in physical coordinates: the
+	 * traffic lights and caption buttons do not mirror with the document. */
+	--browser-route-left-column: var(--workspace-sidebar-w, 0px);
+	--browser-route-right-column: var(--panel-rail-w, 0px);
+	min-height: var(--browser-route-tab-track-min);
+	padding-block-start: var(--spacing);
+	padding-left: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-left, var(--chrome-inset-start)) +
+			8px -
+			var(--browser-route-left-column)
+		)
+	);
+	padding-right: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-right, var(--chrome-inset-end)) +
+			8px -
+			var(--browser-route-right-column)
+		)
+	);
+}
+[data-browser-route-chrome] [data-browser-tab-track]:dir(rtl) {
+	--browser-route-left-column: var(--panel-rail-w, 0px);
+	--browser-route-right-column: var(--workspace-sidebar-w, 0px);
+}
+/* The inset page owns this edge. The pane's full-width rule would overhang
+ * both rounded corners; keep its 1px in the box so no control or page shifts. */
+[data-browser-route-chrome] [data-browser-address-row] {
+	border-block-end-color: transparent;
+}
+[data-browser-route-chrome] [data-tab-id] > [role="tab"] {
+	align-self: stretch;
+	/* The tab keeps its visible top outline. Stretch the label target over
+	 * that 1px border so a press at the top of the tab still selects it. */
+	margin-block-start: -1px;
+}
+
+/* Above the shell's drag overlay, below its navigation buttons. Let the
+ * overlay receive pointer events in the gaps. Blink's separate drag region
+ * must also exclude the buttons and the bounded horizontal scroll target. */
+[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
+	[data-browser-route-chrome]
+	[data-browser-tab-track] {
+	position: relative;
+	z-index: 31;
+	pointer-events: none;
+	&::after {
+		content: "";
+		flex: 1 0 32px;
+	}
+	& > :is(button, [data-browser-tab-scroller]:not(:empty)) {
+		pointer-events: auto;
+		-webkit-app-region: no-drag;
+	}
+	/* Inheritance would emit rectangles for clipped tabs beyond the scrollport,
+	 * eating the drag gutter and potentially reaching native caption controls. */
+	& > [data-browser-tab-scroller] > * {
+		-webkit-app-region: initial;
+	}
 }
 
 /*
@@ -1760,6 +1997,12 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	--duration-fast: 120ms;
 	--duration-base: 180ms;
 	--duration-slow: 240ms;
+	/* The streamed-ink fade (`.lo-stream-ink`). Longer than every other token on
+	 * purpose: a fade has to travel for ~200ms to read as a fade. Plain `--`
+	 * name only (no `--transition-duration-ink`): nothing needs a Tailwind
+	 * utility. `INK_DURATION_MS` (utils/streaming-ink.ts) must equal it;
+	 * `scripts/streaming-no-lag.test.mjs` fails if they drift. */
+	--duration-ink: 200ms;
 
 	--ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
 	--ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
@@ -2226,6 +2469,7 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 		*::before,
 		*::after {
 			animation-duration: 0.01ms !important;
+			animation-delay: 0s !important;
 			animation-iteration-count: 1 !important;
 			transition-duration: 0.01ms !important;
 			scroll-behavior: auto !important;
@@ -2336,11 +2580,10 @@ html .Mui-focusVisible {
 	outline-offset: 2px;
 }
 /* Single-line fields keep the shared keyboard ring, but use neutral text ink
- * rather than an action accent. The effort ladder takes the place of its
- * search field as the picker's keyboard target. Native inputs, MUI and other
- * controls keep their existing focus treatment; forced colors can remap it. */
-html [data-lo-input]:focus-visible,
-html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
+ * rather than an action accent. Native inputs, MUI and other controls keep
+ * their existing focus treatment; forced colors can remap it. Quick pickers
+ * override their own focus ring below so keyboard return reads cleanly. */
+html [data-lo-input]:focus-visible {
 	outline-color: var(--color-ink-muted);
 }
 html :focus-visible:not([data-lo-floating]),
@@ -2740,7 +2983,7 @@ html[data-glass~="canvas"] [data-glass-region="pane"] [data-glass-active],
 html[data-glass~="pane"] [data-glass-region="pane"] [data-glass-active] {
 	background-color: var(--color-row-selected);
 }
-/* A pane's own body state (empty, error, reader, a bar of the pane): the pane
+/* A pane's own body state (empty, error, a bar of the pane): the pane
  * already paints. Also under Full app from a PAGE that mounts the pane itself. */
 html[data-glass~="pane"] [data-glass-region="pane-leaf"] {
 	background-color: transparent;
@@ -3177,7 +3420,21 @@ html[data-glass~="sidebar"]
 	display: none;
 }
 
-.composer-dock:not(:has(.composer-dock-shelf > *)) {
+/*
+ * A shelf whose only occupant is a status strip with nothing in-flow to show
+ * (the child composer: context withheld, no spend, no duration — the pickers
+ * are portaled into the control row) collapses exactly as an empty one does,
+ * rather than holding a 32 px band for nothing (design round 1, D2). The strip
+ * sets the marker; see `SessionStatusStripProps["withholdContext"]`.
+ */
+.composer-dock-shelf:has(> [data-lo-session-strip-bandless]:only-child) {
+	display: none;
+}
+
+.composer-dock:not(:has(.composer-dock-shelf > *)),
+.composer-dock:has(
+		.composer-dock-shelf > [data-lo-session-strip-bandless]:only-child
+	) {
 	padding-block-start: var(--composer-dock-inset);
 }
 
@@ -3231,21 +3488,273 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 
 /* Textareas can match :focus-visible on click or autofocus. Use the ink
  * caret in ordinary themes so getting ready to type never boxes the draft. */
-/* Keep the popover's elevated role, including its hue. The composer and
- * every portalled picker then respond to the same live palette. Tint the
- * row states from that ground instead of painting either with an accent. */
-[data-quick-picker][data-picker-placement="anchored"] {
+/*
+ * TWO-TIER COMPOSER SIBLING FOR QUICK PICKERS (Model & Effort).
+ *
+ * Anchored quick pickers sit directly above the composer dock and mirror its
+ * two-tier material: an outer shell (`[data-quick-picker]`) holding the title,
+ * footer tray and controls, and an inset content well (`[data-picker-well]`)
+ * holding the search field and option list. Mixing row states toward `--lo-ink`
+ * rather than untinted white/black preserves every theme's hue and chroma
+ * instead of flattening them into neutral grey.
+ */
+[data-quick-picker] {
 	--picker-paper: var(--lo-elevated);
-	/* Reverse the steps on light ground rather than drawing row outlines.
-	 * Keep the keyboard step stronger so it still owns Enter beside hover. */
-	--picker-pointer: light-dark(
-		color-mix(in srgb, var(--picker-paper), black 10%),
-		color-mix(in srgb, var(--picker-paper), white 7%)
+	/* Tint hover and keyboard-active rows from the active theme's ink so every
+	 * palette keeps its own hue while keeping the keyboard step stronger. */
+	--picker-pointer: color-mix(in srgb, var(--picker-paper), var(--lo-ink) 6%);
+	--picker-active: color-mix(in srgb, var(--picker-paper), var(--lo-ink) 11%);
+}
+
+/* Solid-mode outer shell mirrors `.composer-dock`: full theme `surface` hue
+ * with the dock's top specular ridge and bottom settling depth. Window glass
+ * mode deliberately skips this rule so `PopoverContent`'s canonical
+ * `html[data-glass] [data-glass-overlay]` fill, 12px blur and
+ * `[data-lo-floating-finish]` gleam apply directly. */
+html:not([data-glass]) [data-quick-picker][data-picker-placement="anchored"] {
+	background-color: var(--lo-surface);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			rgb(255 255 255 / var(--composer-dock-shelf-gloss, 26%)) 34% 61%,
+			transparent
+		),
+		linear-gradient(
+			0deg,
+			color-mix(in srgb, var(--lo-scrim) 28%, transparent),
+			transparent 8px
+		);
+	background-position: 14% top, center bottom;
+	background-size: 55% 1px, 100% 100%;
+	background-repeat: no-repeat;
+}
+
+/* Attenuate the shelf ridge inside the shared inset to match `.composer-dock`. */
+html:not([data-glass]):has([data-workspace-inset])
+	[data-quick-picker][data-picker-placement="anchored"] {
+	--composer-dock-shelf-gloss: 12%;
+}
+
+/* Inset content well — solid mode mirrors `.composer-dock-editor` with full
+ * theme `elevated` fill, specular top ridge, soft sheen wash and top highlight. */
+[data-quick-picker] [data-picker-well] {
+	background-color: var(--lo-elevated);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 26%)) 36% 60%,
+			transparent
+		),
+		linear-gradient(
+			180deg,
+			light-dark(
+				color-mix(in srgb, var(--lo-ink) 2.5%, transparent),
+				rgb(255 255 255 / 3.5%)
+			),
+			transparent 36px
+		);
+	background-position: 9% top, center top;
+	background-size: 61% 1px, 100% 100%;
+	background-repeat: no-repeat;
+	box-shadow: inset 0 1px 0
+		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
+}
+
+/* Centered fallback keeps `DialogContent`'s `.lo-dialog-surface` on the outer
+ * shell and steps the inset well gently toward `surface` for hierarchy. */
+[data-quick-picker][data-picker-placement="fallback"] [data-picker-well] {
+	background-color: color-mix(
+		in srgb,
+		var(--lo-surface) 55%,
+		var(--lo-elevated)
 	);
-	--picker-active: light-dark(
-		color-mix(in srgb, var(--picker-paper), black 16%),
-		color-mix(in srgb, var(--picker-paper), white 12%)
+	box-shadow: inset 0 1px 0
+		light-dark(rgb(255 255 255 / 40%), rgb(255 255 255 / 6%));
+}
+
+/* Window glass anchored overrides — scoped to `[data-quick-picker]` rather
+ * than `[data-glass-overlay]` so `glass-overlay.test.mjs` O-3 keeps exactly
+ * one canonical overlay rule. Translucent ink steps sit over the deepened/
+ * brightened glass well without painting an ink veil beneath rows. */
+html[data-glass] [data-quick-picker][data-picker-placement="anchored"] {
+	--picker-pointer: color-mix(in srgb, var(--lo-ink) 5%, transparent);
+	--picker-active: color-mix(in srgb, var(--lo-ink) 10%, transparent);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-well] {
+	background-color: light-dark(
+		color-mix(in srgb, white 40%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 30%, transparent)
 	);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 26%)) 36% 60%,
+			transparent
+		),
+		linear-gradient(
+			180deg,
+			light-dark(transparent, rgb(255 255 255 / 3%)),
+			transparent 32px
+		);
+	background-position: 9% top, center top;
+	background-size: 61% 1px, 100% 100%;
+	background-repeat: no-repeat;
+	box-shadow: inset 0 1px 0
+		light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 8%));
+}
+
+/*
+ * TWO-TIER COMPOSER SIBLING FOR THE COMMAND PALETTE.
+ *
+ * Mirrors `.composer-dock` and `[data-quick-picker]`: an opaque theme-tinted
+ * outer shell (`--lo-surface` with the composer shelf's top specular ridge and
+ * bottom settling depth) wraps a single gleaming inset content well
+ * (`[data-palette-well]` painted with `--palette-paper` = `--lo-elevated`),
+ * while the footer legend and clickable scope pills sit directly on the outer
+ * tray below. Opaque (no `data-glass-overlay`) because the palette is a modal
+ * over the darkened scrim (`dialog.tsx`, design D1).
+ *
+ * Unlayered so `background-color` and `background-image` cleanly outrank
+ * `DialogContent`'s `@layer utilities` `bg-elevated` and `@layer components`
+ * `.lo-dialog-surface` gradient while keeping `.lo-dialog-surface`'s subtle
+ * inset highlight/ring and `shadow-overlay`.
+ */
+[data-command-palette] {
+	--palette-paper: var(--lo-elevated);
+	--palette-pointer: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 6%);
+	--palette-active: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 11%);
+	--palette-active-muted: color-mix(
+		in srgb,
+		var(--lo-ink-muted),
+		var(--lo-ink) 35%
+	);
+	background-color: var(--lo-surface);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			rgb(255 255 255 / var(--composer-dock-shelf-gloss, 26%)) 34% 61%,
+			transparent
+		),
+		linear-gradient(
+			0deg,
+			color-mix(in srgb, var(--lo-scrim) 24%, transparent),
+			transparent 8px
+		);
+	background-position: 14% top, center bottom;
+	background-size: 55% 1px, 100% 100%;
+	background-repeat: no-repeat;
+}
+
+/* Single concentric inset well (`rounded-md`, 10px inside the 16px outer
+ * `rounded-frame` shell) holding the search row, inset separator, results list
+ * / empty state, and status notices. Declares `--palette-paper` on
+ * `[data-command-palette]` above so the bottom scroll fade inherits the exact
+ * same computed ground in every theme and contrast preset. */
+[data-command-palette] [data-palette-well] {
+	background-color: var(--palette-paper);
+	background-image: linear-gradient(
+			90deg,
+			transparent,
+			light-dark(rgb(255 255 255 / 60%), rgb(255 255 255 / 26%)) 36% 60%,
+			transparent
+		),
+		linear-gradient(
+			180deg,
+			light-dark(
+				color-mix(in srgb, var(--lo-ink) 2.5%, transparent),
+				rgb(255 255 255 / 3.5%)
+			),
+			transparent 36px
+		);
+	background-position: 9% top, center top;
+	background-size: 61% 1px, 100% 100%;
+	background-repeat: no-repeat;
+	box-shadow: inset 0 1px 0
+		light-dark(rgb(255 255 255 / 45%), rgb(255 255 255 / 7%));
+}
+
+/* Compact tinted scope/sort badge inside the search row. Stepping 7% toward
+ * `--lo-ink` keeps the badge distinct from `--palette-paper` across all 59
+ * themes while lifting nested `kbd` caps to `--lo-ink-muted` clears AA (4.5:1)
+ * across all 59 palettes x 5 contrast presets. */
+[data-command-palette] [data-palette-scope-chip] {
+	background-color: color-mix(in srgb, var(--palette-paper), var(--lo-ink) 7%);
+}
+
+[data-command-palette] [data-palette-scope-chip] kbd {
+	color: var(--lo-ink-muted);
+}
+
+/* Standard active row: 11% theme ink mixed into `--palette-paper` replaces the
+ * retired wireframe `bg-sunken outline-control` box. Clears ΔE00 >= 3.0 and
+ * |ΔL*| >= 2.0 across all 59 palettes x 5 presets while preserving theme hue.
+ * Secondary metadata (hint, age, verb, Return cap) lifts to
+ * `--palette-active-muted` (35% toward `--lo-ink`, >= 4.5:1 everywhere) so it
+ * stays legible yet subordinate to the `text-ink font-medium` title. */
+[data-command-palette]
+	[role="option"][aria-selected="true"]:not([data-destructive="true"]) {
+	background-color: var(--palette-active);
+}
+
+[data-command-palette]
+	[role="option"][aria-selected="true"]:not([data-destructive="true"])
+	:is([class~="text-ink-dim"], [class~="text-ink-muted"]) {
+	color: var(--palette-active-muted);
+}
+
+/* Destructive active row: tinted danger wash plus a 2px RTL-aware leading
+ * danger pill so selection is unmistakable across every palette. `danger`,
+ * `ink` and `ink-dim` all clear 4.5:1 on `--lo-danger-wash` across all 59 x 5
+ * combinations without extra ink overrides. */
+[data-command-palette]
+	[role="option"][aria-selected="true"][data-destructive="true"] {
+	background-color: var(--lo-danger-wash);
+}
+
+[data-command-palette]
+	[role="option"][aria-selected="true"][data-destructive="true"]::before {
+	content: "";
+	position: absolute;
+	inset-inline-start: 2px;
+	inset-block: 6px;
+	width: 2px;
+	border-radius: 9999px;
+	background-color: var(--lo-danger);
+	pointer-events: none;
+}
+
+/* Footer tray clickable scope pills and close button on `--lo-surface`.
+ * Inactive scope pills rest transparent to avoid four-box clutter; active
+ * pills take a 9% ink tint with `--lo-ink-muted` label/kbd; pressed takes 13%
+ * with `--lo-ink`. Hover (7% with `--lo-ink`) is gated on `@media (hover: hover)`
+ * below. Placed after `[aria-pressed="true"]` so `:active` wins when clicking
+ * an already-active scope pill. */
+[data-command-palette] [data-palette-scope-pill] {
+	background-color: transparent;
+}
+
+[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 9%);
+	color: var(--lo-ink-muted);
+}
+
+[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] kbd {
+	color: var(--lo-ink-muted);
+}
+
+[data-command-palette]
+	:is([data-palette-scope-pill], [data-palette-footer-btn]):active {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 13%);
+	color: var(--lo-ink);
+}
+
+[data-command-palette]
+	:is([data-palette-scope-pill], [data-palette-footer-btn]):active
+	kbd {
+	color: var(--lo-ink);
 }
 
 /* Share the finish, not the ground. The translucent panel keeps its own fill,
@@ -3281,7 +3790,7 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	background-repeat: no-repeat;
 }
 
-/* The stronger fill names the keyboard target; the existing check names the
+/* The stronger fill names the keyboard target; the accented check names the
  * current value, and the spinner names the pending operation. Keep actual
  * focus on the combobox or Effort list, not on the active descendant. */
 [data-quick-picker][data-picker-placement="anchored"]
@@ -3290,28 +3799,68 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 }
 
 /* Muted Model metadata clears the paper and hover floors, but can fall below
- * 4.5:1 on the brighter active/pending fill at softer contrast presets. Lift
- * just those enabled text roles; refusal copy and the Current check stay dim. */
+ * 4.5:1 on the active/pending fill at softer contrast presets. Lift just those
+ * enabled text roles; refusal copy stays dim. */
 [data-quick-picker][data-picker-placement="anchored"]
 	[role="option"]:is([aria-selected="true"], [data-picked="true"])
 	[class~="text-ink-muted"] {
 	color: var(--lo-ink);
 }
 
-[data-quick-picker="model"][data-picker-placement="anchored"] [data-lo-input] {
-	background-color: color-mix(
+/* Current checkmark uses the theme's accent rather than dim grey so the
+ * committed choice stands out cleanly. On translucent glass, step accent
+ * toward ink by `--lo-glass-overlay-ink-mix` so it clears the AA ink floor
+ * even at 100% glass while keeping the theme's accent hue. */
+[data-quick-picker] [data-picker-current-check]:not([data-disabled]) {
+	color: var(--lo-accent);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-current-check]:not([data-disabled]) {
+	color: color-mix(
 		in srgb,
-		var(--picker-paper),
-		var(--lo-sunken) 55%
+		var(--lo-ink) calc(var(--lo-glass-overlay-ink-mix, 0) * 100%),
+		var(--lo-accent)
 	);
 }
 
-[data-quick-picker="model"][data-picker-placement="anchored"]
-	[data-lo-input]:focus-visible,
-[data-quick-picker="effort"][data-picker-placement="anchored"]
-	[role="listbox"]:focus-visible {
-	outline-width: 1px;
-	outline-color: var(--lo-ink-muted);
+[data-quick-picker="model"][data-picker-placement="anchored"] [data-lo-input] {
+	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-sunken) 55%);
+}
+
+html[data-glass]
+	[data-quick-picker="model"][data-picker-placement="anchored"]
+	[data-lo-input] {
+	background-color: light-dark(
+		color-mix(in srgb, var(--lo-sunken) 35%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 45%, transparent)
+	);
+}
+
+/* Keyboard Tab-back onto the search input or Effort listbox shows a crisp
+ * inset accent ring matching the 6px control radius instead of a square
+ * perimeter box. */
+html [data-quick-picker="model"] [data-lo-input]:focus-visible,
+html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
+	outline-width: 1.5px;
+	outline-offset: -1.5px;
+	outline-color: var(--color-accent);
+}
+
+/* Suppress only the programmatic open-focus ring outside forced-colors mode:
+ * Model signals focus with its live blinking caret and Effort signals focus
+ * with its active row fill. Returning via Tab clears the attribute so
+ * keyboard navigation always shows the rounded accent ring above. */
+@media (forced-colors: none) {
+	html
+		[data-quick-picker]
+		:is(
+			[data-lo-input],
+			[role="listbox"]
+		)[data-picker-open-focus="true"]:focus-visible {
+		outline: none;
+	}
 }
 
 /* The model's two options share a column on every anchored width. Let each
@@ -3357,10 +3906,48 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	}
 }
 
-/* The Effort ring sits in the paper gutter, not over the brighter row fill. */
-[data-quick-picker="effort"][data-picker-placement="anchored"]
-	[role="listbox"]:focus-visible {
-	outline-offset: 1px;
+/* Quick picker toolbar action pills (`Set current model as default`, `Refresh
+ * from providers`). Override `Button variant="tonal"`'s `bg-sunken` /
+ * `hover:bg-surface` ramp because solid anchored shells paint `--lo-surface`
+ * (where `hover:bg-surface` collapses to 1.00:1) and Window glass shells need
+ * translucent ink-tinted fills rather than opaque slabs. */
+html:not([data-glass])
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action] {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 7%);
+}
+
+html:not([data-glass])
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action]:enabled:active {
+	background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 17%);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action] {
+	background-color: light-dark(
+		color-mix(in srgb, white 45%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 32%, transparent)
+	);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	[data-picker-action]:enabled:active {
+	background-color: light-dark(
+		color-mix(in srgb, var(--lo-sunken) 38%, transparent),
+		color-mix(in srgb, var(--lo-sunken) 55%, transparent)
+	);
+}
+
+[data-quick-picker][data-picker-placement="fallback"] [data-picker-action] {
+	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 7%);
+}
+
+[data-quick-picker][data-picker-placement="fallback"]
+	[data-picker-action]:enabled:active {
+	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 17%);
 }
 
 @media (hover: hover) {
@@ -3374,6 +3961,41 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 		[data-picker-hover]:enabled:hover:not(:active) {
 		background-color: var(--picker-pointer);
 	}
+
+	html:not([data-glass])
+		[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 13%);
+	}
+
+	html[data-glass]
+		[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-ink) 8%, transparent);
+	}
+
+	[data-quick-picker][data-picker-placement="fallback"]
+		[data-picker-action]:enabled:hover:not(:active) {
+		background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-ink) 13%);
+	}
+
+	[data-command-palette] [data-palette-control]:enabled:hover:not(:active) {
+		background-color: var(--palette-pointer);
+	}
+
+	[data-command-palette]
+		:is([data-palette-scope-pill], [data-palette-footer-btn]):hover:not(
+			:active
+		) {
+		background-color: color-mix(in srgb, var(--lo-surface), var(--lo-ink) 7%);
+		color: var(--lo-ink);
+	}
+
+	[data-command-palette]
+		:is([data-palette-scope-pill], [data-palette-footer-btn]):hover:not(:active)
+		kbd {
+		color: var(--lo-ink);
+	}
 }
 
 @media (forced-colors: active) {
@@ -3381,10 +4003,24 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 		background-image: none;
 	}
 
+	[data-quick-picker],
+	[data-quick-picker] [data-picker-well],
+	[data-command-palette],
+	[data-command-palette] [data-palette-well] {
+		background-image: none;
+		box-shadow: none;
+	}
+
+	[data-quick-picker] [data-picker-action] {
+		border: 1px solid ButtonBorder;
+	}
+
 	/* System colors flatten the row fills. Indicate the keyboard target
 	 * without restoring the leading tick in either color mode. */
 	[data-quick-picker][data-picker-placement="anchored"]
-		[role="option"][aria-selected="true"] {
+		[role="option"][aria-selected="true"],
+	[data-command-palette] [role="option"][aria-selected="true"],
+	[data-command-palette] [data-palette-scope-pill][aria-pressed="true"] {
 		outline: 1px solid Highlight;
 		outline-offset: -1px;
 	}
@@ -3418,6 +4054,33 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 
 .composer-dock [data-lo-cwd-chip] > button {
 	min-inline-size: 0;
+}
+
+/* The shelf's working-directory chip is a `ghost` Button, whose hover and press
+ * are the accent wash. On the composer every other selectable control steps with
+ * a neutral ink wash (`COMPOSER_UTILITY_BUTTON`, `READING_BUTTON`), and a tinted
+ * chip on the neutral shelf read as "coloured" (operator, 2026-11-27). Scoped to
+ * the dock because `DirectoryIndicator` also renders in the create-file dialog,
+ * where the ghost button's own vocabulary is right. Unlayered, so it outranks
+ * the variant's utilities without `!important`; disabled keeps the variant's
+ * transparent ground (`:enabled`). One alpha for hover and press (the press keeps
+ * the hover ground; the variant's accent ink is replaced), matching
+ * `READING_BUTTON`'s 6%: the label is `ink` here too, and `contrast-contract.mjs`
+ * holds the pair to one number and `ink` to its 7:1 floor on it. */
+@media (hover: hover) {
+	.composer-dock [data-lo-cwd-chip] > button:enabled:hover {
+		background-color: color-mix(in oklab, var(--lo-ink) 6%, transparent);
+	}
+}
+.composer-dock [data-lo-cwd-chip] > button:enabled:active {
+	background-color: color-mix(in oklab, var(--lo-ink) 6%, transparent);
+}
+/* The variant's pressed ink is the accent; keep the danger ink an invalid
+ * directory paints, since that colour is information, not decoration. */
+.composer-dock
+	[data-lo-cwd-chip]
+	> button:enabled:active:not([aria-invalid="true"]) {
+	color: var(--lo-ink);
 }
 
 .composer-dock .composer-dock-readings {
@@ -3497,6 +4160,182 @@ html[data-glass] [data-glass-region="mini-ground"] .composer-dock::after {
 	.composer-dock-picker-host > :not(button) {
 		overflow: hidden;
 		white-space: nowrap;
+	}
+}
+
+/*
+ * THE CREDENTIAL CHIP'S SURFACE (operator, 2026-11-27: "remove the border, maybe
+ * have it have the same subtle gradient fill with sheen that the composer has, but
+ * subtler sheen so it's not overdone, subtle drop shadow").
+ *
+ * The composer's own material, at about half strength, on a fill this class owns
+ * (the live role, `CREDENTIAL_CHIP_ROLE` in `credential-chip.tsx`, carries no
+ * `bg-*` of its own so this one is the fill):
+ *
+ *   - THE FILL STEPS THE WAY THE COMPOSER DOES, PER SCHEME (design round 1, D1).
+ *     Dark: `ink` 6% over `elevated`, so the chip is LIGHTER than the bubble or the
+ *     composer it sits on (a raised, lit object like the composer itself; 41/41
+ *     dark palettes, >= 1.118:1 off `elevated`, >= 1.147:1 off `message-surface`,
+ *     ΔE00 >= 2.58 / 3.06). The first pass used `sunken` in both schemes, which in
+ *     dark is a DARKER hole in the ground (1.18:1 below the bubble) - the opposite
+ *     of the composer's lit surface the operator asked for. Light: `sunken`, which
+ *     already steps off every ground there (the sheen reads on it as a soft tag).
+ *     Both terms are opaque, so the fill still HIDES the marker characters the
+ *     textarea paints under a composer chip. The 6% is pinned against the contrast
+ *     contract's `MIXED_FILLS` rows ("credential chip (dark fill)") by
+ *     `scripts/credential-chip-surface.test.mjs`.
+ *   - THE SHEEN is `.composer-dock-editor`'s vertical wash (dark: 4% white fading
+ *     to nothing) at 2%, and its top gleam (a 1px highlight over the middle of the
+ *     top edge) at 30% and 8.5% instead of 60% and 17%. `light-dark()` follows the
+ *     palette's colour scheme, exactly as the composer's and the dialog's finish
+ *     do. On the raised dark fill the 2% wash is a 1.06:1 top-to-bottom lift
+ *     (1.059-1.064 over the 41 dark palettes, derived from the palettes), which is
+ *     half the composer's own 1.12:1 - "about half strength" as measured, not as
+ *     asserted. LIGHT PALETTES DEPART FROM THE COMPOSER IN DIRECTION: the composer
+ *     tints its top DARKER there (a 6% ink wash), which on the chip's `sunken`
+ *     fill took the `accent` key below the 4.5:1 text floor in 9 palettes (4.30:1
+ *     at worst, `catppuccinLatte`; `scripts/credential-chip-surface.test.mjs` S-3
+ *     caught it), so the light sheen is a 20% WHITE lift instead, which can only
+ *     raise ink contrast on a dark-on-light fill. THAT LIFT IS DELIBERATELY
+ *     ~1.046:1 top to bottom - effectively just the 1px gleam (design round 1,
+ *     D3). Do not "fix" it toward the composer's strength: a stronger light wash
+ *     is exactly what trips S-3's ink floors.
+ *   - THE SHADOW is one contact layer, `0 1px 2px`, in `--lo-shadow-contact` (the
+ *     palette `scrim`, derived at 45%: alpha ~0.16-0.29), the same colour the one
+ *     `--shadow-overlay` is built from and nothing new. In dark it is the scrim at
+ *     70% instead (design round 1, D2). Re-measured AFTER the fill was raised: the
+ *     first row below the chip is 1.09:1 off the dark bubble with the contact
+ *     colour (the composer's own shadow is ~1.13:1, and a step under ~1.12:1 does
+ *     not read on a dark ground), 1.14:1 with the 70% scrim, 1.28:1 on the
+ *     composer's lighter ground. A darker colour on the SAME single layer and
+ *     geometry is what makes it read there. Still one layer, no halo. (A chip on
+ *     the LAST line of a transcript message is clipped at the collapsed-message
+ *     container's `overflow-hidden` content box, so its shadow shows only on the
+ *     lines above; that container is not this change's.)
+ *
+ * A RECORDED EXCEPTION to "the ground provides separation; a shadow is for things
+ * that leave the flow" (`docs/branding.md`, Floating panels). The rule's reason is
+ * that an in-flow card can take the next ground instead. A chip that sits ON a run
+ * of text cannot: it has no edge any more (the operator removed it) and no free
+ * ground to step to, so a contact shadow of this size is the smallest thing that
+ * lifts it off the line. It is a single low layer, never an ambient halo, and it is
+ * recorded in branding.md beside the rule it excepts.
+ *
+ * WHY BOTH ARE SAFE OVER THE COMPOSER'S TEXT. The chip is painted over a measured
+ * run, in a layer that clips to the field (`overflow-clip`). A box-shadow and a
+ * background-image are painted outside the layout box, so neither moves the box the
+ * chip must cover exactly (the reason it never had a border); the shadow reaches 3px
+ * below and 2px to each side, which is inside the line's own leading and the space
+ * beside the run, and is clipped, not scrolled, at the field's edge.
+ *
+ * In `components`, so a caller's utility wins: the composer's mirror switches the
+ * whole surface off under a run that has a chip (`bg-transparent bg-none
+ * shadow-none`). The not-stored chip does not wear this class: flat is one of the
+ * two non-colour channels that separate it from a live chip (`credential-chip.tsx`).
+ *
+ * FORCED COLOURS drops the sheen and the shadow, and gives the chip the one edge
+ * the system palette can still show, an outline (which, like the shadow, is outside
+ * the layout box).
+ */
+@layer components {
+	.lo-chip-surface {
+		background-color: light-dark(
+			var(--lo-sunken),
+			color-mix(in oklab, var(--lo-ink) 6%, var(--lo-elevated))
+		);
+		background-image: linear-gradient(
+				90deg,
+				transparent,
+				light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 8.5%)) 36% 60%,
+				transparent
+			),
+			linear-gradient(
+				180deg,
+				light-dark(rgb(255 255 255 / 20%), rgb(255 255 255 / 2%)),
+				transparent
+			);
+		background-position: 9% top, center top;
+		background-size: 61% 1px, 100% 100%;
+		background-repeat: no-repeat;
+		box-shadow: 0 1px 2px
+			light-dark(
+				var(--lo-shadow-contact),
+				color-mix(in srgb, var(--lo-scrim) 70%, transparent)
+			);
+	}
+}
+
+@media (forced-colors: active) {
+	.lo-chip-surface {
+		background-image: none;
+		box-shadow: none;
+		outline: 1px solid CanvasText;
+	}
+
+	/* The mirror's wash under a run that has a chip: the chip draws the edge. */
+	.lo-chip-surface[data-credential-chipped] {
+		outline: none;
+	}
+}
+
+/*
+ * THE COMPOSER'S CREDENTIAL CHIPS FOLLOW THE FIELD'S SCROLL ON THE COMPOSITOR
+ * (operator report 2026-11-27: the chip "is a frame behind when scrolling").
+ *
+ * WHY IT IS CSS AND NOT A LISTENER. A wheel or trackpad scroll of the `<textarea>`
+ * is performed by the compositor, so the field's glyphs move in the frame the
+ * gesture lands in and the main thread hears of it a frame later through the
+ * `scroll` event. Anything that answers that event - a `scroll` listener writing
+ * a transform included - is by construction one presented frame late, and
+ * `credential-chip-layer.tsx` measured exactly that (a wheel gesture over CDP,
+ * real screencast frames: a median 3px behind the text at 240px/s and 10px at
+ * 480px/s). A scroll-driven animation is evaluated from the same scroll offset the
+ * glyphs use, on the compositor, so the two cannot disagree.
+ *
+ * THE WIRING, three pieces:
+ *   - the textarea DECLARES a named scroll timeline (`scroll-timeline`), because
+ *     `scroll()` can only name an ancestor scroller and the chips' plane is the
+ *     field's SIBLING, not its descendant;
+ *   - `.composer-dock-field`, the wrapper both live in, takes `timeline-scope` so
+ *     the sibling may reference that name;
+ *   - the plane (`[data-credential-chips]`) animates `translate` from 0 to minus
+ *     the field's scrollable distance, which the chip layer writes into
+ *     `--lo-credential-scroll-range` (it changes with the text and the box, never
+ *     while scrolling). Linear progress times that distance is exactly `scrollTop`.
+ *
+ * LONGHANDS ONLY, as the transcript's and the sidebar's scroll-driven rules above
+ * do and for their recorded reason: the `animation` shorthand resets
+ * `animation-timeline`. No `prefers-reduced-motion` branch: this is not motion,
+ * it is the chip staying on the words it covers.
+ *
+ * WITHOUT SCROLL TIMELINES the whole block is skipped and the chip layer writes the
+ * same `translate` inline from its `scroll` listener - the one-frame trail it has
+ * always had, never worse.
+ */
+@supports (animation-timeline: scroll()) {
+	.composer-dock-field {
+		timeline-scope: --lo-composer-field-scroll;
+	}
+
+	.composer-dock-field .composer-dock-textarea {
+		scroll-timeline: --lo-composer-field-scroll block;
+	}
+
+	.composer-dock-field [data-credential-chips] {
+		animation-name: lo-credential-chips-scroll;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: --lo-composer-field-scroll;
+	}
+
+	@keyframes lo-credential-chips-scroll {
+		from {
+			translate: 0 0;
+		}
+
+		to {
+			translate: 0 calc(var(--lo-credential-scroll-range, 0px) * -1);
+		}
 	}
 }
 
@@ -3971,6 +4810,19 @@ html[data-glass~="pane"]
 		transparent
 	);
 }
+/*
+ * Nested `ChildSubagents` rows inside `RunChildReader` reuse `SubagentRowView`'s
+ * `hover:bg-surface` (a valid colour step over `bg-canvas` on flat mode). When
+ * `RunPanel` switches to `data-glass-region="canvas"` while showing a subagent,
+ * translate that hover utility to `--color-row-hover` under canvas glass too so
+ * hovering a child row does not paint an opaque `surface` slab. Scoped to
+ * `[data-run-panel-child-subagents]` so floating pills inside the body (such as
+ * `ScrollToBottomButton`, `Button variant="tonal" data-lo-floating=""` with
+ * `hover:bg-surface`) stay opaque on hover just like in the parent view.
+ * `:where(...)` keeps this selector at (0,3,1) — strictly below the
+ * `[data-glass-block]` suppression rule at (0,4,1) immediately below, so veiled
+ * blocks still suppress hover fills.
+ */
 html[data-glass~="pane"]
 	:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]
 	[data-glass-region="pane"]
@@ -3978,7 +4830,13 @@ html[data-glass~="pane"]
 		[class~="hover:bg-surface"],
 		[class~="hover:bg-sunken"],
 		[class~="hover:bg-elevated"]
-	):hover {
+	):hover,
+html[data-glass~="canvas"]
+	:where(
+		[data-run-panel-pane][data-glass-region="canvas"]
+			[data-run-panel-child-subagents]
+	)
+	[class~="hover:bg-surface"]:hover {
 	background-color: var(--color-row-hover);
 }
 /*
@@ -4748,8 +5606,9 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 	align-self: stretch;
 	flex: 1 0 32px;
 }
-/* Separate scrollports keep the regular lane from carrying pins away. Only
- * interactive lanes opt out of native dragging; the remainder is the handle. */
+/* Separate scrollports keep the regular lane from carrying pins away. Tabs
+ * opt out of native dragging individually when they fit; overflowing lanes
+ * opt out as one bounded scroll target (see WorkspaceTabs). */
 [data-workspace-pinned],
 [data-workspace-regular] {
 	display: flex;
@@ -4762,6 +5621,91 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 [data-workspace-pinned]:has(+ [data-workspace-regular]) {
 	max-width: 50%;
 }
+/* no-drag inherits, including into unmarked tabs. Reset the row so neither
+ * it nor its children emit unclipped rectangles. Use `initial`: Electron 45
+ * computes the literal `none` as `no-drag`, not as the non-participating default. */
+[data-chrome-mode="integrated"]
+	:is([data-workspace-pinned], [data-workspace-regular])[data-titlebar-no-drag]
+	> [data-workspace-tab] {
+	-webkit-app-region: initial;
+}
+
+@property --lo-workspace-tab-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --lo-workspace-tab-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@supports (animation-timeline: scroll(self inline)) {
+	/* Fade the strip's outer edges using their lane's logical inline offset;
+	 * the strip chevron is a sibling and stays clear. Mask alpha lets native
+	 * glass show through without adding a painted strip. When a lane fits, its
+	 * timeline is inactive and the
+	 * zero-length stops leave it fully opaque. The 24px ramps can extend past
+	 * the timeline, so short overflow only softens by the actual hidden distance.
+	 * Round down to whole CSS pixels: Chromium can sample a fractional remainder
+	 * even at a clamped endpoint. Cap each gradient at a quarter of its lane to
+	 * leave a legible center. Like the transcript fade, this has no timed motion. */
+	:is([data-workspace-pinned], [data-workspace-regular]) {
+		--workspace-tab-mask-direction: to right;
+		--workspace-tab-start-stop: min(
+			round(down, var(--lo-workspace-tab-fade-start), 1px),
+			25%
+		);
+		--workspace-tab-end-stop: min(
+			round(down, var(--lo-workspace-tab-fade-end), 1px),
+			25%
+		);
+		mask-image: linear-gradient(
+			var(--workspace-tab-mask-direction),
+			transparent,
+			black var(--workspace-tab-start-stop),
+			black calc(100% - var(--workspace-tab-end-stop)),
+			transparent
+		);
+		animation-name: workspace-tab-fade-start, workspace-tab-fade-end;
+		animation-timing-function: linear;
+		animation-fill-mode: both;
+		animation-timeline: scroll(self inline), scroll(self inline);
+		animation-range: 0px 24px, calc(100% - 24px) 100%;
+	}
+	/* Adjacent scrollports share a seam, not two edges of the strip. Keep
+	 * it opaque even if either offset reveals more tabs in that direction. */
+	[data-workspace-pinned]:has(+ [data-workspace-regular]) {
+		--workspace-tab-end-stop: 0px;
+	}
+	[data-workspace-pinned] + [data-workspace-regular] {
+		--workspace-tab-start-stop: 0px;
+	}
+	:is([data-workspace-pinned], [data-workspace-regular]):dir(rtl) {
+		--workspace-tab-mask-direction: to left;
+	}
+	/* Don't attenuate a keyboard focus ring at the edge of its lane. */
+	:is([data-workspace-pinned], [data-workspace-regular]):has(:focus-visible) {
+		mask-image: none;
+	}
+	@keyframes workspace-tab-fade-start {
+		from {
+			--lo-workspace-tab-fade-start: 0px;
+		}
+		to {
+			--lo-workspace-tab-fade-start: 24px;
+		}
+	}
+	@keyframes workspace-tab-fade-end {
+		from {
+			--lo-workspace-tab-fade-end: 24px;
+		}
+		to {
+			--lo-workspace-tab-fade-end: 0px;
+		}
+	}
+}
+
 /*
  * THE ACTIVE TAB READS AS ACTIVE (operator, 2026-11-24, PR #2091: "Strengthen
  * the selected-tab treatment so it clearly reads as active against its

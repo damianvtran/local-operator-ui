@@ -45,6 +45,7 @@ import { cn } from "@shared/lib/utils";
 import { showInfoToast } from "@shared/utils/toast-manager";
 import type { ReactNode } from "react";
 import { useState } from "react";
+import { AbsoluteAnswerTime } from "../components/message-item/turn-timestamp";
 import { copyTarget } from "../utils/link-open";
 
 /** A line's two clipboard payloads. */
@@ -59,6 +60,9 @@ type TranscriptCopyMenuBase = {
 	/** The single element the trigger merges onto; must accept DOM props/ref. */
 	children: ReactNode;
 	className?: string;
+	disabled?: boolean;
+	/** Presentation metadata for a final response; not in either payload. */
+	answerTimestamp?: number;
 };
 
 /*
@@ -89,7 +93,7 @@ const write = async (value: string, announcement: string) => {
 };
 
 export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
-	const { children, className, getPayload } = props;
+	const { children, className, disabled, getPayload, answerTimestamp } = props;
 	useI18nLocale();
 	/*
 	 * Demand lasts while the menu is OPEN, not just for its opening gesture.
@@ -139,10 +143,15 @@ export const TranscriptCopyMenu = (props: TranscriptCopyMenuProps) => {
 				setSelection(selection);
 			}}
 		>
-			<ContextMenuTrigger asChild className={cn(className)}>
+			<ContextMenuTrigger asChild className={cn(className)} disabled={disabled}>
 				{children}
 			</ContextMenuTrigger>
 			<ContextMenuContent data-lo-copy-menu="">
+				{isOpen && answerTimestamp !== undefined && (
+					<div className="px-2 py-1.5">
+						<AbsoluteAnswerTime timestamp={answerTimestamp} />
+					</div>
+				)}
 				<ContextMenuItem
 					disabled={!hasText}
 					onSelect={() => {

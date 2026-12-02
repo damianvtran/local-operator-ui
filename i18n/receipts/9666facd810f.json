@@ -1,0 +1,75 @@
+{
+  "date": "2026-11-29",
+  "auditor": "reviewer",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "9666facd810f",
+  "independent": true,
+  "independence": "This is one audit instance covering seven locales, not seven independent runs. Per the delegated brief, architect 0e5e189143fe (anthropic/claude-opus-5-5) translated and the coder applied the text unchanged. I did not translate, apply or edit it.",
+  "namespace": "ui.chat.ask_attest",
+  "status": "passed",
+  "findings": [],
+  "finding_counts": {"blocker": 0, "major": 0, "minor": 0, "nit": 0},
+  "worktree": "/Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure",
+  "scope": {
+    "round": 1,
+    "base": "da867588ea6f33c5fbad60112d55b45413be2560",
+    "head": "ca5bbdf4f94cae3c0a54a33388cd210fd1d24b44",
+    "approved_ui_origin_main": "13f8644be759a1e36c11afd27d7ff2989cb71eb3",
+    "core_authority_origin_main": "157e46ececbf4a729cb17654c665346b80b9d9e5",
+    "new_keys": ["ui.chat.ask_attest.action.remote_hint"],
+    "intent": "Avoid repeated approval prompts and state the exact scope: before Send/Update for an ordinary known-remote reply, say that it reaches the agent but a reply sent from this device does not count as approval to delete or move files.",
+    "limit": "Frozen, pre-push localization delta only. No review claim about executable behavior, visual fit, runtime eligibility, core/mesh/signing, actual approvals or release."
+  },
+  "references": [
+    "Core language and terminology authority, read from the verified origin/main at 157e46ececbf4a729cb17654c665346b80b9d9e5: /Users/damian/local-operator/i18n/languages.json and /Users/damian/local-operator/i18n/glossary.md, especially sections 2 and 3.",
+    "Locale authorities read at that same core ref: /Users/damian/local-operator/i18n/style-guides/fr.md, /Users/damian/local-operator/i18n/style-guides/es.md, /Users/damian/local-operator/i18n/style-guides/zh-CN.md, /Users/damian/local-operator/i18n/style-guides/ru.md, /Users/damian/local-operator/i18n/style-guides/vi.md, /Users/damian/local-operator/i18n/style-guides/ur.md and /Users/damian/local-operator/i18n/style-guides/hi.md.",
+    "Desktop authority: /Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/docs/I18N.md:108-177 and :241-286; /Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/scripts/i18n/ledger-assemble.mjs:43-57, :185-236 and /Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/scripts/i18n/ledger-rules.mjs:545-642.",
+    "Previously approved wording and labels were read as Git blobs at UI origin/main (13f8644be759a1e36c11afd27d7ff2989cb71eb3) under /Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/src/i18n/catalogues: action.hint and refusal.answer_unconfirmed in ui.chat.ask_attest.json, plus send_answer and update_answer in ui.chat.asks.json. The seven matching previous approval rows were read from /Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/i18n/ledger.json at the same ref, not from another auditor's receipts."
+  ],
+  "paths": {
+    "en": "src/i18n/catalogues/en/ui.chat.ask_attest.json",
+    "context": "src/i18n/catalogues/en/ui.chat.ask_attest.context.json",
+    "fr": "src/i18n/catalogues/fr/ui.chat.ask_attest.json",
+    "es": "src/i18n/catalogues/es/ui.chat.ask_attest.json",
+    "zh-CN": "src/i18n/catalogues/zh-CN/ui.chat.ask_attest.json",
+    "ru": "src/i18n/catalogues/ru/ui.chat.ask_attest.json",
+    "vi": "src/i18n/catalogues/vi/ui.chat.ask_attest.json",
+    "ur": "src/i18n/catalogues/ur/ui.chat.ask_attest.json",
+    "hi": "src/i18n/catalogues/hi/ui.chat.ask_attest.json"
+  },
+  "sha256": {
+    "en": "b38a6d5495e0547ac2b1cf9ee9dd0b5691240231819fed7934eb0f1725b88ae5",
+    "context": "c9483856b8a23da8ece15277877cd3ccd74064259f58589b8d00864c6038f85d",
+    "fr": "b63d509516f2eeff43cbef385fa9b525a1b50cf12c651f800273e263d9dc57e1",
+    "es": "575d8c7c7c753f72d0bfcd6eaec4a464d426f7b294921ed070a023aedbeb8ab9",
+    "zh-CN": "fe4d3017d8ffceac02aa71e64ffe251a1ab208aa25601fe29cd124129a52f5fe",
+    "ru": "de1b8c81256f228e150e7364612a7f24b9a337d2bf2f4a04fd7cfbda98a534ed",
+    "vi": "409c45a621f3314815cf4da128b60957d350f329caf2025bb0b2133dca25f06d",
+    "ur": "0424c163b03f43a811dc4025c8664491d70dde7fd24e80b5b253ef82fad46ccf",
+    "hi": "54ce11e865647295aa8ba01936f2856eaa300361296188f2e647f09f65f5a74a"
+  },
+  "retention": {
+    "method": "Parsed all nine files as strict UTF-8 JSON rejecting duplicate members. For each file, compared worktree bytes to the pinned HEAD blob; removed only the new message line or context block and required exact byte equality to the pinned base and approved UI main blobs. Verified the same seven audited namespace rows at both refs and matched each row's English and target SHA-256 fields to the approved blobs. The English catalogue, English context and every target have the identical 33-key set (32 carried, one semantic delta audited here). No earlier receipt was opened, copied, replaced or reclassified; the prior French row's one historical minor remains a historical finding, not a new finding on this delta.",
+    "unicode": "The context declares no placeholders and no maxCells/width/length. All eight new values are NFC, with no ASCII or compatibility-folded Unicode placeholder-like tokens, ICU/code markup, injected controls or manual bidi. Strong direction is Arabic RTL only for Urdu, LTR only otherwise. Urdu has no Latin token islands and uses its normal comma and full stop."
+  },
+  "locale_results": {
+    "fr": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 161, "note": "Your reply parviendra à l’agent. Envoyée depuis cet appareil qualifies réponse, not fichiers. Ne comptera pas comme votre approbation pour supprimer ou déplacer des fichiers keeps both actions and matches the sibling term, with polite vous/register and U+2019. Widest and primary narrow-drawer wrap risk."},
+    "es": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 146, "note": "Le llegará al agente positively states delivery; enviada desde este dispositivo scopes the reply. No contará como tu aprobación para eliminar o mover archivos preserves both actions and neutral tú/archivo/approval vocabulary. Watch multiline wrapping."},
+    "zh-CN": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 72, "note": "送达智能体 positively states delivery; 从此设备发送的回答 modifies the reply. 删除或移动文件 and 你的批准 match the exact sibling's permission sense rather than 审批 as a general approvals surface. This declarative line does not trigger the directive 请 rule and uses full-width prose punctuation. Normal CJK wrap is not a 72-cell unbreakable word."},
+    "ru": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 142, "note": "Ваш ответ дойдёт до агента gives delivery; отправленный с этого устройства qualifies ответ. Одобрением на удаление или перемещение файлов preserves both actions and keeps одобрение distinct from подтверждение, with professional address. Watch multiline wrapping."},
+    "vi": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 145, "note": "Sẽ được gửi đến tác nhân names the delivery destination; gửi từ thiết bị này qualifies câu trả lời. Sự phê duyệt của bạn để xóa hoặc di chuyển tệp carries both actions with the same loan-free terms as the sibling; xóa and NFC follow the guide. Watch multiline wrapping."},
+    "ur": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 135, "note": "ایجنٹ تک پہنچ جائے گا states delivery; اس ڈیوائس سے بھیجا گیا جواب attaches this device to the reply. آپ کی منظوری and فائلیں حذف کرنے یا منتقل کرنے distinguish approval from confirmation and keep both actions. Respectful آپ, native punctuation, logical-order RTL, no manual isolates. Check real Nastaliq/font and wrapping separately."},
+    "hi": {"result": "clean", "keys": 33, "reviewed_new": 1, "cells": 87, "note": "एजेंट तक पहुँच जाएगा states delivery; इस डिवाइस से भेजा गया जवाब attaches this device to the reply. स्वीकृति and फ़ाइलें हटाने या ले जाने keep both file actions and the sibling's vocabulary. Polite आपका/आपकी, nukta, danda, no added joiners. Cell counts do not prove actual conjunct shaping or width."}
+  },
+  "width_evidence_limit": "rich.cells cell_len is a source-side proxy, not desktop pixel measurement; English is 115 cells. ask-panel.tsx:2038-2050 and :2214-2236 render unconstrained wrapping text-meta paragraphs without a clamp/nowrap on the disclosure, one inside the sticky send band. styles/index.css:1704-1705 defines .75rem/1.45. Wrapping, added sticky height, font fallback/Urdu shaping and button visibility still require rendered evidence at narrow sizes. No frame or app launch in this audit.",
+  "executed": [
+    {"command": "shasum -a 256 src/i18n/catalogues/{en,fr,es,zh-CN,ru,vi,ur,hi}/ui.chat.ask_attest.json src/i18n/catalogues/en/ui.chat.ask_attest.context.json", "exit": 0, "actual": "Nine hashes as listed in sha256; matched independent hashlib SHA-256 from pinned raw Git blobs."},
+    {"command": "git diff --numstat da867588ea6f33c5fbad60112d55b45413be2560..ca5bbdf4f94cae3c0a54a33388cd210fd1d24b44 -- src/i18n/catalogues", "exit": 0, "actual": "Eight catalogue lines added (one per catalogue), six sidecar lines added, zero deletions in all nine paths."},
+    {"command": "git diff --exit-code da867588ea6f33c5fbad60112d55b45413be2560 13f8644be759a1e36c11afd27d7ff2989cb71eb3 -- 'src/i18n/catalogues/*/ui.chat.ask_attest*.json'", "exit": 0, "actual": "No diff output; scoped namespace and English sidecar match base to live UI origin/main, independently of the raw property-strip check."},
+    {"command": "git ls-remote origin refs/heads/main", "exit": 0, "actual": "From the briefed desktop worktree: 13f8644be759a1e36c11afd27d7ff2989cb71eb3 refs/heads/main. From /Users/damian/local-operator: 157e46ececbf4a729cb17654c665346b80b9d9e5 refs/heads/main. Both equal their local tracking refs."},
+    {"command": "/Users/damian/local-operator/.venv/bin/python - (inline read-only audit using git show, hashlib, json duplicate rejection, unicodedata and rich.cells; method above)", "exit": 0, "actual": "PASS: 9/9 files retained against base and live approved UI main, 7/7 ledger hash pairs, 8/8 clean keysets plus sidecar"},
+    {"command": "git diff --check da867588ea6f33c5fbad60112d55b45413be2560..ca5bbdf4f94cae3c0a54a33388cd210fd1d24b44 -- src/i18n", "exit": 0, "actual": "No whitespace findings."},
+    {"command": "node scripts/i18n/context-parity.mjs", "exit": 0, "actual": "context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json). This namespace has exact parity by the independent 33-key check."},
+    {"command": "node scripts/i18n/generate.mjs --check", "exit": 0, "actual": "/Users/damian/local-operator-ui/.worktrees/remote-ask-disclosure/src/i18n/keys.gen.ts is byte-identical to a fresh generation."}
+  ]
+}

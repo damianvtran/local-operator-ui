@@ -9,7 +9,12 @@ import {
 } from "@shared/store/canonical-sessions-store";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import type { NavigateFunction } from "react-router-dom";
+import {
+	HIDE_CROSS_SESSION_KEY,
+	readDisplaySeed,
+} from "./canonical/display-settings";
 import { type OpenEntrance, openTrace, watchSendable } from "./open-trace";
+import { readCurrentTranscriptDisplayMode } from "./transcript-display-mode";
 
 /**
  * A SWITCH'S URL IS WRITTEN HERE, WITH ITS COMMIT.
@@ -181,20 +186,22 @@ export function openConversation(
 		 * conversation they pressed away from (agent review round 1, MINOR 3).
 		 */
 		openTrace.note(sessionId, "request", traceId, { fallback: true });
+		/*
+		 * THIS conversation's placement, not the departed pane's declaration:
+		 * the complete-contract flag is per-conversation, and inheriting it asked
+		 * for a local target's stream under a peer's declaration (agent review
+		 * round 1, MINOR 1).
+		 */
 		const before = useCanonicalSessionsStore.getState();
 		try {
 			prewarmSessionStream(sessionId, {
-				/*
-				 * THIS conversation's placement, not the departed pane's declaration:
-				 * the complete-contract flag is per-conversation, and inheriting it asked
-				 * for a local target's stream under a peer's declaration (agent review
-				 * round 1, MINOR 1).
-				 */
 				remoteOwned: remoteOwnedId(
 					before.sessions,
 					before.placementFacts,
 					sessionId,
 				),
+				displayMode: readCurrentTranscriptDisplayMode(),
+				hideCrossSession: readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
 			});
 			watchPrewarmAbandonment();
 		} catch {

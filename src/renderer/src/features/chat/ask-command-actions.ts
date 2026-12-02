@@ -7,7 +7,7 @@
  * the one-shot console intent and open that conversation's terminal pane. They
  * live here so the two mounts cannot drift into two answers to either.
  *
- * READ AT CALL TIME FROM THE STORES, NOT SUBSCRIBED: the placement is read while
+ * RUN PLACEMENT IS READ AT CALL TIME, NOT SUBSCRIBED: it is read while
  * the panel renders its rows (it re-renders on the ask clock's tick and on every
  * frame) and again at the press, so a mount does not have to subscribe a large
  * component to the whole sessions catalogue for a fact that changes rarely.
@@ -26,11 +26,13 @@ import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import {
 	type AskAgentPlacement,
 	askAgentPlacement,
+	askApprovalIsRemote,
 	askCommandOf,
 	askCommandRunnable,
 } from "./ask-command";
 import { type AskDismissals, askDismissals } from "./ask-open-policy";
 import type { AskPresentation } from "./ask-queue";
+import type { AskApprovalPlacementSource } from "./components/asks/ask-panel";
 import { openConversation } from "./open-conversation";
 
 /** Where the agent of `sessionId` works, relative to this computer, now. */
@@ -45,6 +47,24 @@ export function readAskAgentPlacement(
 		placementFacts,
 	});
 }
+
+/**
+ * Unlike Run placement, disclosure must react to a peer fact arriving while
+ * Confirm is in view. Keep the store/config here at the app boundary so drawer
+ * consumers can render without initializing the desktop backend environment.
+ */
+export const askApprovalPlacement: AskApprovalPlacementSource = {
+	isRemote: (sessionId) => {
+		const { sessions, placementFacts } = useCanonicalSessionsStore.getState();
+		return askApprovalIsRemote({
+			sessionId,
+			backendUrl: apiConfig.baseUrl,
+			sessions,
+			placementFacts,
+		});
+	},
+	subscribe: (onChange) => useCanonicalSessionsStore.subscribe(onChange),
+};
 
 /**
  * File the console intent for `sessionId` and open its terminal pane.

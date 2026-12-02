@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
@@ -70,39 +71,61 @@ async function loadTransport(request) {
 // with no recovery. The contract this pins is that a desktop control which
 // never settles becomes a REJECTION within the deadline, because only a
 // rejection can reach an error state a user can act on.
-test("a desktop control that never settles rejects instead of pending forever", async () => {
+test("a desktop control that never settles rejects instead of pending forever", async (t) => {
 	const { desktopRequest, DesktopControlError } = await loadTransport(
 		// The exact issue-89 fault: accepted, never answered, never rejected.
 		() => new Promise(() => {}),
 	);
 
-	const started = Date.now();
-	const outcome = await Promise.race([
-		desktopRequest({ op: "config.get" }).then(
-			(value) => ({ settled: value }),
-			(error) => ({ error }),
-		),
-		// Longer than the transport's own 30s deadline, so a transport that
-		// never bounds the request fails this test by timing out here instead
-		// of hanging the run.
-		new Promise((resolve) =>
-			setTimeout(() => resolve({ pending: true }), 45000),
-		),
-	]);
+	// Advance the shipped 25s transport deadline through Node's fake clock so
+	// the exact `withDeadline` timeout fires without sleeping 25s (and cancel
+	// the 45s safety guard so it cannot leak onto the event loop).
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 0 });
+	let safetyTimer;
+	try {
+		const started = Date.now();
+		let settled = false;
+		const race = Promise.race([
+			desktopRequest({ op: "config.get" }).then(
+				(value) => ({ settled: value }),
+				(error) => ({ error }),
+			),
+			// Longer than the transport's own 30s deadline, so a transport that
+			// never bounds the request fails this test by timing out here instead
+			// of hanging the run.
+			new Promise((resolve) => {
+				safetyTimer = setTimeout(() => resolve({ pending: true }), 45000);
+			}),
+		]).finally(() => {
+			settled = true;
+		});
+		let advanced = 0;
+		while (!settled && advanced <= 50000) {
+			await new Promise((resolve) => setImmediate(resolve));
+			if (settled) break;
+			t.mock.timers.tick(1000);
+			advanced += 1000;
+		}
+		const outcome = await race;
+		clearTimeout(safetyTimer);
 
-	assert.ok(
-		!outcome.pending,
-		"desktopRequest never settled: the request is unbounded and Settings would spin forever",
-	);
-	assert.ok(
-		outcome.error instanceof DesktopControlError,
-		"a stalled control must reject as DesktopControlError so callers reach an error state",
-	);
-	// `null` is the transport's stated "no backend was reached" status. The
-	// compatibility banner and the providers grid both read exactly this field
-	// to say "not answering" rather than "needs an update".
-	assert.equal(outcome.error.status, null);
-	assert.ok(Date.now() - started < 45000);
+		assert.ok(
+			!outcome.pending,
+			"desktopRequest never settled: the request is unbounded and Settings would spin forever",
+		);
+		assert.ok(
+			outcome.error instanceof DesktopControlError,
+			"a stalled control must reject as DesktopControlError so callers reach an error state",
+		);
+		// `null` is the transport's stated "no backend was reached" status. The
+		// compatibility banner and the providers grid both read exactly this field
+		// to say "not answering" rather than "needs an update".
+		assert.equal(outcome.error.status, null);
+		assert.ok(Date.now() - started < 45000);
+	} finally {
+		clearTimeout(safetyTimer);
+		t.mock.timers.reset();
+	}
 });
 
 // The deadline must not truncate a slow-but-working backend into a false
@@ -373,7 +396,18 @@ async function loadDesktopContract() {
  * fixture reproduces the property the ladder exists for - most of the bytes are
  * in high-frequency detail that survives a 2.8x downscale only in proportion.
  */
+const _screenshotCache = new Map();
+const _sharpEncodeCache = new Map();
+const _sharpMetaCache = new Map();
+
+function _bytesHash(buf) {
+	return createHash("sha256").update(buf).digest("hex").slice(0, 16);
+}
+
 async function screenshotPng(width, height) {
+	const key = `${width}x${height}`;
+	const cached = _screenshotCache.get(key);
+	if (cached) return cached;
 	const pixels = Buffer.alloc(width * height * 3);
 	for (let y = 0; y < height; y += 1) {
 		for (let x = 0; x < width; x += 1) {
@@ -391,19 +425,27 @@ async function screenshotPng(width, height) {
 			pixels[index + 2] = Math.min(255, value + 3);
 		}
 	}
-	return sharp(pixels, { raw: { width, height, channels: 3 } })
+	const buf = await sharp(pixels, { raw: { width, height, channels: 3 } })
 		.png()
 		.toBuffer();
+	_screenshotCache.set(key, buf);
+	return buf;
 }
 
 async function loadImageBounding() {
 	globalThis.createImageBitmap = async (blob) => {
 		const bytes = Buffer.from(await blob.arrayBuffer());
-		const meta = await sharp(bytes).metadata();
+		const hash = _bytesHash(bytes);
+		let meta = _sharpMetaCache.get(hash);
+		if (!meta) {
+			meta = await sharp(bytes).metadata();
+			_sharpMetaCache.set(hash, meta);
+		}
 		return {
 			width: meta.width,
 			height: meta.height,
 			__bytes: bytes,
+			__hash: hash,
 			close() {},
 		};
 	};
@@ -440,12 +482,19 @@ async function loadImageBounding() {
 				},
 				drawImage: (bitmap, _x, _y, width, height) => {
 					canvas.__source = bitmap.__bytes;
+					canvas.__sourceHash = bitmap.__hash;
 					canvas.width = width;
 					canvas.height = height;
 				},
 			};
 		}
 		async convertToBlob({ type, quality }) {
+			// Deterministic sharp re-encode memoized by source bytes + transform
+			// parameters so multi-image ladder tests sharing identical screenshots
+			// produce bit-identical Blobs without running sharp 5x per rung.
+			const cacheKey = `${this.__sourceHash}|${this.width}x${this.height}|${this.__fill ?? ""}|${type}|${quality ?? ""}`;
+			const cached = _sharpEncodeCache.get(cacheKey);
+			if (cached) return new Blob([cached], { type });
 			let pipeline = sharp(this.__source).resize(this.width, this.height);
 			if (type === "image/jpeg") {
 				// Flatten onto the backing store: the fill when one was applied,
@@ -454,10 +503,12 @@ async function loadImageBounding() {
 				const bytes = await pipeline
 					.jpeg({ quality: Math.round((quality ?? 0.85) * 100) })
 					.toBuffer();
+				_sharpEncodeCache.set(cacheKey, bytes);
 				return new Blob([bytes], { type });
 			}
 			if (this.__fill) pipeline = pipeline.flatten({ background: this.__fill });
 			const bytes = await pipeline.png().toBuffer();
+			_sharpEncodeCache.set(cacheKey, bytes);
 			return new Blob([bytes], { type });
 		}
 	};
@@ -1532,9 +1583,20 @@ test("a refusal never states the overflow and the budget as the same number", as
 		assert.ok(match, `refusal did not state a size pair: ${sentence}`);
 		return match;
 	};
-	// The whole former collision window, byte by byte rather than at samples.
-	for (let over = 1; over <= 60_000; over += 7) {
-		const sentence = systemPromptBudgetRefusal(promptOfBytes(1_100_000 + over));
+	// Cover every decimal-rounding & precision-escalation boundary in the former
+	// 60 KB collision window plus a dense prime-stride sweep across the full
+	// range. Reusing the shared `atBudget` prefix avoids rebuilding and
+	// UTF-8-encoding 10 GB of 1.1 MB strings on every CI run (94s -> <1s).
+	const probeOffsets = new Set([
+		1, 2, 5, 9, 10, 49, 50, 51, 99, 100, 101, 499, 500, 501, 999, 1_000, 1_001,
+		4_999, 5_000, 5_001, 9_999, 10_000, 10_001, 49_999, 50_000, 50_001, 59_999,
+		60_000,
+	]);
+	for (let over = 1; over <= 60_000; over += 257) probeOffsets.add(over);
+	for (const over of [...probeOffsets].sort((a, b) => a - b)) {
+		const sentence = systemPromptBudgetRefusal(
+			`${atBudget}${"x".repeat(over)}`,
+		);
 		assert.ok(sentence, `${over} bytes over budget must be refused`);
 		assert.ok(
 			!sentence.includes("characters"),

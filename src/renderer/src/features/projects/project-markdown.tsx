@@ -34,8 +34,36 @@ import remarkGfm from "remark-gfm";
 import { MarkdownTable } from "../chat/components/markdown-table";
 import { remarkTableHtml } from "../chat/utils/remark-table-html";
 import "../chat/components/markdown.css";
+import { useCodeRequestsMap } from "../code-review/code-requests-context";
+import {
+	CodeRequestPill,
+	resolveCodeRequestPill,
+} from "../code-review/components/code-request-pill";
 
 const EXTERNAL_HREF = /^(https?:|mailto:)/i;
+
+const ProjectLink: NonNullable<Components["a"]> = ({ href, children }) => {
+	const codeRequests = useCodeRequestsMap();
+	if (typeof href === "string" && EXTERNAL_HREF.test(href)) {
+		const pill = resolveCodeRequestPill(href, children, codeRequests);
+		if (pill) {
+			return (
+				<CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />
+			);
+		}
+		return (
+			<a href={href} target="_blank" rel="noreferrer">
+				{children}
+			</a>
+		);
+	}
+	/*
+	 * The non-external arm deliberately keeps the label as TEXT rather than
+	 * a dead control: the monospace face is this app's marker for machine
+	 * voice, and a path is exactly that.
+	 */
+	return <span className="font-mono text-mono-sm">{children}</span>;
+};
 
 /**
  * The element map. Kept module-scope so a re-render does not hand react-markdown
@@ -44,21 +72,7 @@ const EXTERNAL_HREF = /^(https?:|mailto:)/i;
  * is the same here).
  */
 const COMPONENTS: Components = {
-	a: ({ href, children }) => {
-		if (typeof href === "string" && EXTERNAL_HREF.test(href)) {
-			return (
-				<a href={href} target="_blank" rel="noreferrer">
-					{children}
-				</a>
-			);
-		}
-		/*
-		 * The non-external arm deliberately keeps the label as TEXT rather than
-		 * a dead control: the monospace face is this app's marker for machine
-		 * voice, and a path is exactly that.
-		 */
-		return <span className="font-mono text-mono-sm">{children}</span>;
-	},
+	a: ProjectLink,
 	/*
 	 * The same scroll wrapper the transcript's maps use, from the one shared
 	 * module (`markdown-table.tsx`) rather than a copy: a wide update table

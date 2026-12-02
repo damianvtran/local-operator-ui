@@ -36,6 +36,7 @@ import {
 } from "../workspace-tabs-model";
 
 import { WORKSPACE_INACTIVE_MINUTES } from "../workspace-tab-cleanup";
+import { ChatRowTitle } from "./chat-row-title";
 import { createWorkspaceTabReveal } from "./workspace-tab-reveal";
 
 const WORKSPACE_DRAG = "application/x-lo-workspace-tab";
@@ -99,7 +100,9 @@ export function WorkspaceTabs({
 	const activeTab = ordered[activePosition];
 	// Pins survive "close all" by contract; the item disables when only pins remain.
 	const closeAllKeys = workspaceBulkCloseKeys(tabs, "", "all", false);
-	const [overflow, setOverflow] = useState(false);
+	const [pinnedOverflow, setPinnedOverflow] = useState(false);
+	const [regularOverflow, setRegularOverflow] = useState(false);
+	const overflow = pinnedOverflow || regularOverflow;
 	const savedTabs = useUiPreferencesStore((state) => state.workspaceTabs);
 	/*
 	 * The catalogue has SETTLED once a head answer landed (`head.at` is its
@@ -138,19 +141,31 @@ export function WorkspaceTabs({
 	 * FIXED width so the strip does not reflow when names arrive in a burst;
 	 * the sr-only text keeps the button's accessible name.
 	 */
-	const titleSlot = (tab: WorkspaceTab, className: string) =>
-		resolveTitle(tab).kind === "loading" ? (
-			<span
-				data-workspace-tab-title-loading=""
-				aria-busy="true"
-				className="flex items-center"
-			>
-				<Skeleton aria-hidden="true" className="h-2.5 w-20" />
-				<span className="sr-only">{title(tab)}</span>
+	const titleSlot = (tab: WorkspaceTab, placement: "strip" | "menu") => {
+		const resolved = resolveTitle(tab);
+		if (resolved.kind === "loading") {
+			return (
+				<span
+					data-workspace-tab-title-loading=""
+					aria-busy="true"
+					className="flex items-center"
+				>
+					<Skeleton aria-hidden="true" className="h-2.5 w-20" />
+					<span className="sr-only">{title(tab)}</span>
+				</span>
+			);
+		}
+		// Only the actual name on the strip needs hover reading. Keep menu
+		// labels and placeholder names static, and never pan the tab controls.
+		if (placement === "strip" && resolved.kind === "title") {
+			return <ChatRowTitle text={resolved.text} variant="workspace-tab" />;
+		}
+		return (
+			<span className={placement === "menu" ? "max-w-56 truncate" : "truncate"}>
+				{title(tab)}
 			</span>
-		) : (
-			<span className={className}>{title(tab)}</span>
 		);
+	};
 
 	/*
 	 * Remember every real name each tab has shown: the open conversation's
@@ -205,14 +220,14 @@ export function WorkspaceTabs({
 	}, [activeTab]);
 
 	useLayoutEffect(() => {
-		const lanes = [pinnedLane.current, regularLane.current].filter(
-			(lane) => lane !== null,
-		);
+		const pinned = pinnedLane.current;
+		const regular = regularLane.current;
+		const lanes = [pinned, regular].filter((lane) => lane !== null);
+		const hasOverflow = (lane: HTMLDivElement | null) =>
+			tabs.length > 0 && lane !== null && lane.scrollWidth > lane.clientWidth;
 		const measure = () => {
-			setOverflow(
-				tabs.length > 0 &&
-					lanes.some((lane) => lane.scrollWidth > lane.clientWidth),
-			);
+			setPinnedOverflow(hasOverflow(pinned));
+			setRegularOverflow(hasOverflow(regular));
 			// Siblings count: a preceding title can move the active row without
 			// changing its width. The same observation serves both jobs.
 			reveal.current?.layoutChanged();
@@ -438,7 +453,9 @@ export function WorkspaceTabs({
 			<div
 				data-workspace-tab=""
 				data-active={active ? "" : undefined}
-				data-titlebar-no-drag=""
+				data-titlebar-no-drag={
+					(tab.pinned ? pinnedOverflow : regularOverflow) ? undefined : ""
+				}
 				onDragOver={(event) => {
 					if (acceptDrop(event, tab)) event.dataTransfer.dropEffect = "move";
 				}}
@@ -486,7 +503,7 @@ export function WorkspaceTabs({
 					}}
 				>
 					{tab.pinned && <Pin aria-hidden="true" className="size-3 shrink-0" />}
-					{titleSlot(tab, "truncate")}
+					{titleSlot(tab, "strip")}
 				</button>
 				{/*
 				 * The tab's own actions live INSIDE the tab, beside its close button, so
@@ -563,15 +580,24 @@ export function WorkspaceTabs({
 			className={USER_CONTENT_CLASS}
 			aria-label={t("ui.command_palette.palette_search.chats")}
 		>
+			{/* Chromium builds the native region from unclipped border boxes, not
+			 * pointer hit tests. In a scrolling lane, a hidden tab's rectangle
+			 * could cut into navigation or blank chrome outside the scrollport.
+			 * Use only the scrollport there; its gaps also remain scroll targets.
+			 * With no overflow, only the real tab hit boxes need to opt out. */}
 			{pinned.length > 0 && (
-				<div data-workspace-pinned="" data-titlebar-no-drag="" ref={pinnedLane}>
+				<div
+					data-workspace-pinned=""
+					data-titlebar-no-drag={pinnedOverflow ? "" : undefined}
+					ref={pinnedLane}
+				>
 					{pinned.map(renderTab)}
 				</div>
 			)}
 			{regular.length > 0 && (
 				<div
 					data-workspace-regular=""
-					data-titlebar-no-drag=""
+					data-titlebar-no-drag={regularOverflow ? "" : undefined}
 					ref={regularLane}
 				>
 					{regular.map(renderTab)}
@@ -637,7 +663,7 @@ export function WorkspaceTabs({
 									{tab.pinned && (
 										<Pin aria-hidden="true" className="size-3 shrink-0" />
 									)}
-									{titleSlot(tab, "max-w-56 truncate")}
+									{titleSlot(tab, "menu")}
 								</DropdownMenuItem>
 							))}
 						{overflow && <DropdownMenuSeparator />}

@@ -22,5 +22,14 @@
 	"ui.settings.navigation.settings_sidebar.account": "اکاؤنٹ",
 	"ui.settings.navigation.settings_page.retrying": "دوبارہ کوشش جاری ہے",
 	"ui.settings.navigation.settings_page.close_settings": "ترتیبات بند کریں",
-	"ui.settings.navigation.settings_page.close_settings_shortcut": "بند کریں (Esc)"
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "بند کریں (Esc)",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "عمومی",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "زبان، آپ کا پروفائل اور ایپ کا تعارفی دورہ۔",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "ماڈلز",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "نئی چیٹس کا ڈیفالٹ ماڈل اور وہ فراہم کنندگان جن میں آپ کے ایجنٹس سائن ان کرتے ہیں۔",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "اعلیٰ ترتیبات",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "ایپ کے بارے میں",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "ایپ کی اپ ڈیٹس اور اس انسٹالیشن کی تفصیلات۔",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "ماڈلز اور ایجنٹس",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "نام، وضاحت یا کلید سے اس فہرست کو فلٹر کریں"
 }

@@ -58,13 +58,12 @@ export const useAgentRouteParam = () => {
 /**
  * Hook for determining the current view from the URL
  *
- * @returns The current view based on the URL path ('chat', 'agents', 'agent-hub', 'settings')
+ * @returns The current view based on the URL path ('chat', 'agents', 'agent-hub', …). Settings is a dialog, not a view
  */
 export const useCurrentView = ():
 	| "chat"
 	| "agents"
 	| "agent-hub"
-	| "settings"
 	| "schedules"
 	| "projects"
 	| "mesh"
@@ -80,10 +79,6 @@ export const useCurrentView = ():
 
 	if (pathIncludes(currentPath, "/agents")) {
 		return "agents";
-	}
-
-	if (pathIncludes(currentPath, "/settings")) {
-		return "settings";
 	}
 
 	if (pathIncludes(currentPath, "/agent-hub")) {

@@ -357,6 +357,26 @@ export function ownerAnswered(
 }
 
 /**
+ * Whether an in-flight owner record (a streaming assistant message or a
+ * non-done tool call) has already landed after `afterId`.
+ *
+ * Bridges the 1-frame handoff gap where the owner's first live event makes
+ * `ownerAnswered` true before `frontend.streaming` (`turnAlive`) flips true,
+ * preventing `paneIsLive` from dipping to `false` and wiping `foldLatch` or
+ * momentarily condensing an active run.
+ */
+export function ownerInFlight(
+	records: TranscriptRecord[],
+	afterId: string | null | undefined,
+): boolean {
+	return recordsAfter(records, afterId).some(
+		(record) =>
+			(record.kind === "assistant" && record.streaming) ||
+			(record.kind === "tool" && record.phase !== "done"),
+	);
+}
+
+/**
  * The records a clear has to sweep: everything after the send's own echo, or the
  * tail when that anchor is not in the list.
  *

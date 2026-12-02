@@ -201,6 +201,9 @@ export const AddIntegrationForm: FC<AddIntegrationFormProps> = ({
 	return (
 		<form
 			noValidate
+			/* Escape cancels the form rather than closing the settings dialog
+			   around it (`settings-escape.ts`). */
+			data-settings-escape-owner=""
 			aria-label={t(
 				"ui.settings.integrations.add_integration_form.add_integration",
 			)}

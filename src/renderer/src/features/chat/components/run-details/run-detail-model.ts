@@ -542,6 +542,23 @@ export type SubagentRow = {
 	 * (`CANCELLED_BEFORE_START`).
 	 */
 	stateWord: string;
+	/**
+	 * The child's LIVE input facts (`docs/SUBAGENT_COMPOSER.md` § 3.5), read off
+	 * the additive `JobState` fields a messaging-capable runtime publishes:
+	 * `streaming` (the child's model is mid-call — the composer's `isLoading`),
+	 * `paused`, `input_ready` (live and taking a message without a resume) and
+	 * `queued_steers` (how many steers wait on it).
+	 *
+	 * ALL OPTIONAL, and `undefined` means "this runtime did not say": an older
+	 * runtime publishes none of them, and the composer then falls back to the
+	 * folded `status` alone. They are not folded into `status` because a child
+	 * that is `running` and one that is `running` with its model mid-call are
+	 * the same roster row and two different composer states.
+	 */
+	streaming?: boolean;
+	paused?: boolean;
+	inputReady?: boolean;
+	queuedSteers?: number;
 };
 
 /**
@@ -1524,6 +1541,16 @@ const deriveChild = (
 		// whole roster: a row cannot count its own children.
 		childCount: 0,
 		modelLabel: wireText(job.model_label) || null,
+		// § 3.5's additive live-input fields: carried only when the wire states
+		// them, so an older runtime's row reads `undefined` and not `false`.
+		...(typeof job.streaming === "boolean" ? { streaming: job.streaming } : {}),
+		...(typeof job.paused === "boolean" ? { paused: job.paused } : {}),
+		...(typeof job.input_ready === "boolean"
+			? { inputReady: job.input_ready }
+			: {}),
+		...(typeof job.queued_steers === "number"
+			? { queuedSteers: job.queued_steers }
+			: {}),
 		// `frontend_state.py:1413`, `:1461-1486`: the authoured prompt of the
 		// CURRENT launch when the map carries it, else the row's own `prompt`.
 		// The brief is ABSENT rather than empty when the wire reported neither: an

@@ -26,6 +26,13 @@ import { build, transformSync } from "esbuild";
 const RENDERER_ARGUMENT_FUNCTION =
 	/function rendererArgumentFlags\([\s\S]*?\n\}/;
 const RAIL_WIDTH_EXPRESSION = /\bconst railWidth\s*=\s*([^;]+);/;
+const NAV_WRAPPER = /<div[^>]*data-desktop-navigation=""[^>]*>/;
+const NAV_DEFAULT_MARGIN =
+	/^\[data-desktop-navigation-shell\]\s*\{[^}]*--app-navigation-margin:\s*8px;/m;
+const NAV_WINDOWED_MAC_MARGIN =
+	/^\[data-chrome-mode="integrated"\]\[data-chrome-platform="mac"\]:not\(\s*\[data-chrome-fullscreen="true"\]\s*\)\s+\[data-desktop-navigation-shell\]\s*\{\s*--app-navigation-margin:\s*0px;/m;
+const NAV_BUTTON_NO_DRAG =
+	/\[data-chrome-mode="integrated"\]\s+\[data-desktop-navigation\]\s*>\s*button\s*\{\s*-webkit-app-region:\s*no-drag;/;
 const ROOT = process.cwd();
 const readSource = (path) => readFileSync(`${ROOT}/${path}`, "utf8");
 
@@ -616,6 +623,29 @@ test("the main window takes the frame and the ground from the closed decision", 
 	assert.throws(() => assertChromeReachesRenderer(withoutDelivery), {
 		code: "ERR_ASSERTION",
 	});
+});
+
+test("only windowed integrated macOS skips the extra navigation gutter", () => {
+	const css = readSource("src/renderer/src/styles/index.css");
+	assert.ok(NAV_DEFAULT_MARGIN.test(css), "keep the shared 8px gutter");
+	assert.ok(
+		NAV_WINDOWED_MAC_MARGIN.test(css),
+		"windowed integrated macOS should start at the traffic-light inset, with no extra gutter",
+	);
+});
+
+test("navigation spacing does not subtract from the integrated drag lane", () => {
+	const navigation = readSource(
+		"src/renderer/src/shared/components/navigation/desktop-navigation-controls.tsx",
+	);
+	const css = readSource("src/renderer/src/styles/index.css");
+	// The lane is a sibling, so the global descendant rule for buttons under a
+	// drag element cannot protect these controls. Cut out their own hit boxes,
+	// not the wrapper's rectangle (which also contains padding and gaps).
+	const wrapper = navigation.match(NAV_WRAPPER)?.[0];
+	assert.ok(wrapper, "the app navigation wrapper is present");
+	assert.ok(!wrapper.includes("data-titlebar-no-drag"), wrapper);
+	assert.match(css, NAV_BUTTON_NO_DRAG);
 });
 
 test("the shell renders the lane above the columns, and exactly one of it", () => {

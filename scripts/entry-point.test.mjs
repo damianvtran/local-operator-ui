@@ -712,6 +712,15 @@ function cases(root) {
 			stdout: /^$/,
 			stderr: /^Evidence check BLOCKED: guarded worker failed/,
 		},
+		{
+			script: "prune-actions-caches.mjs",
+			args: ["--keep-main-per-family", "0"],
+			cwd: plain,
+			env: {},
+			status: 2,
+			stdout: /^$/,
+			stderr: /^prune-actions-caches: Invalid --keep-main-per-family/,
+		},
 	];
 }
 

@@ -71,10 +71,12 @@ import {
 	type ReactNode,
 	useCallback,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { isolateValue } from "../../../../../../i18n/bidi";
 import { formatNumber } from "../../../../../../i18n/format";
@@ -116,6 +118,7 @@ import {
 	draftFor,
 } from "../../ask-queue";
 import { parseProfileProposalCard } from "../../profile-proposal-ask";
+import { markdownToText } from "../../utils/markdown-to-text";
 import { AskRecommendedBadge, recommendedIndexes } from "../ask-recommended";
 import { AskAnswerField, commitOnEnter } from "./ask-answer-field";
 import {
@@ -126,6 +129,10 @@ import {
 } from "./ask-bounds";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
 import { AskId } from "./ask-id";
+import {
+	AskQuestionMarkdown,
+	askQuestionNeedsBody,
+} from "./ask-question-markdown";
 
 /**
  * WHICH HALF OF THE LIST THE READER IS LOOKING AT (operator ask, 2026-10-05).
@@ -189,8 +196,24 @@ const dismissReceipt = (reason: AskDismissReason): string =>
 		? t("ui.chat.asks.dismiss.receipt.moot")
 		: t("ui.chat.asks.dismiss.receipt.answered_in_chat");
 
+/**
+ * The mount owns the backend and catalogue. Standalone drawers have neither;
+ * no source means unknown, not a reason to withhold the existing Confirm door.
+ */
+export type AskApprovalPlacementSource = {
+	isRemote: (sessionId: string | null | undefined) => boolean;
+	subscribe: (onChange: () => void) => () => void;
+};
+
+const UNKNOWN_APPROVAL_PLACEMENT: AskApprovalPlacementSource = {
+	isRemote: () => false,
+	subscribe: () => () => {},
+};
+
 export type AskPanelProps = {
 	view: AskQueueView;
+	/** The transcript requested a specific live card; Settled must not hide it. */
+	revealPending?: boolean;
 	/** Answer one ask from a completed draft. */
 	onAnswer: (ask: PendingAsk, answers: Record<string, string[]>) => void;
 	/** "No answer — decide yourself" for one ask. */
@@ -295,6 +318,9 @@ export type AskPanelProps = {
 	 * Insert only.
 	 */
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
+	/** The conversation this reply targets, when the mount has a placement route. */
+	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
+	approvalPlacement?: AskApprovalPlacementSource;
 	className?: string;
 };
 
@@ -564,15 +590,6 @@ const AskQuestionField = ({
 	 * unselected `Other` is not one (pinned by `scripts/ask-other.test.mjs`, N1).
 	 */
 	const labels = options.map((option) => option.label);
-	/*
-	 * THE QUESTION IS A VALUE THIS FILE DOES NOT WRITE (design round 1, D2). The
-	 * sentence comes from the daemon, so no catalogue and no `t()` call stands
-	 * between it and the DOM - in Urdu a Latin question ending in `?` painted
-	 * `?Which environment should I deploy this to`, the `?` resolving to the
-	 * paragraph's direction and leaving the run it belongs to. `isolateValue`
-	 * puts the whole sentence in one isolate, LTR locales untouched.
-	 */
-	const dir = useTextDirection();
 	const [other, setOther] = useState<AskOther>(() =>
 		askOtherSeed(selected, labels),
 	);
@@ -609,9 +626,7 @@ const AskQuestionField = ({
 			 * BOUNDED (see `ask-bounds.tsx`): the question text scrolls inside a
 			 * viewport-relative cap and the controls below are its siblings, so a
 			 * 10k-character question no longer pushes its own options - and every
-			 * card under it - out of the drawer. `whitespace-pre-wrap` because the
-			 * long questions that need this are the ones with structure (a proposal
-			 * summary, a pasted list) and a cap over one run-on paragraph helps less.
+			 * card under it - out of the drawer.
 			 */}
 			{/*
 			 * The proposal notice is INSIDE the body region, as on the dock (QA round
@@ -624,9 +639,9 @@ const AskQuestionField = ({
 				 * step above its options, at `font-medium`, so a four-question card
 				 * reads as four questions rather than one wall of text.
 				 */}
-				<p className="whitespace-pre-wrap text-body font-medium text-ink">
-					{isolateValue(proposal ? proposal.body : question.question, dir)}
-				</p>
+				<AskQuestionMarkdown
+					content={proposal ? proposal.body : question.question}
+				/>
 				{proposal ? (
 					<ProposalReviewNotice proposal={proposal} className="mt-1.5" />
 				) : null}
@@ -1008,6 +1023,9 @@ const AskRow = ({
 	conversationOf,
 	onCommand,
 	placement,
+	questionInDisclosure,
+	approvalSessionId,
+	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
 }: {
 	presentation: AskPresentation;
@@ -1024,11 +1042,32 @@ const AskRow = ({
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
+	questionInDisclosure: boolean;
+	approvalSessionId?: string | null;
+	approvalPlacement?: AskApprovalPlacementSource;
 	/** Open the panel's Run confirmation for this ask's command. */
 	onRunRequest?: (ask: PendingAsk, questionId: string, command: string) => void;
 }) => {
 	const { ask, status, waiting, canAnswer, canDecline, delivering } =
 		presentation;
+	// Observe the bit, not the catalogue. A late peer fact must update an open
+	// menu even when the ask is unchanged; the same reader also checks presses
+	// before React has committed that new snapshot.
+	const readRemoteApproval = useCallback(
+		() => approvalPlacement.isRemote(approvalSessionId),
+		[approvalPlacement, approvalSessionId],
+	);
+	const remoteApproval = useSyncExternalStore(
+		approvalPlacement.subscribe,
+		readRemoteApproval,
+		// Static cards have no live placement context. Keep it unknown without
+		// consulting the native store or Vite env; browsers still use the adapter.
+		() => false,
+	);
+	const remoteNoticeId = useId();
+	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+	const confirmOffered = onConfirm !== undefined && !remoteApproval;
+	const previouslyOfferedConfirm = useRef(confirmOffered);
 	/*
 	 * THE CARD'S CONTEXT LINE (SA-D7's manager override; harness PR #2833). Read
 	 * as a PAIR: a count without its stamp is a shape the queue does not publish,
@@ -1049,8 +1088,6 @@ const AskRow = ({
 			? ask.last_user_message_at
 			: null;
 	const locale = useI18nLocale();
-	/* The settled row echoes the same daemon payload, so it takes the same isolate. */
-	const dir = useTextDirection();
 	/*
 	 * CHANGING THE INTERFACE LANGUAGE RE-RENDERS THE FORMATTED TIME, which is why
 	 * the locale is read through the hook rather than at module scope: a stored
@@ -1405,9 +1442,16 @@ const AskRow = ({
 	 * backend advertises it. The same three gates the buttons carried.
 	 */
 	const hasMoreActions =
-		onConfirm !== undefined ||
-		canDecline ||
-		(onDismiss !== undefined && canAnswer);
+		confirmOffered || canDecline || (onDismiss !== undefined && canAnswer);
+	useLayoutEffect(() => {
+		const lostConfirm = previouslyOfferedConfirm.current && remoteApproval;
+		previouslyOfferedConfirm.current = confirmOffered;
+		if (!lostConfirm || !moreActionsOpen) return;
+		// Radix restores focus to More actions when it still exists. If Confirm
+		// was the only item, give focus to the surviving action band instead.
+		setMoreActionsOpen(false);
+		if (!hasMoreActions) actionsRef.current?.focus();
+	}, [confirmOffered, hasMoreActions, moreActionsOpen, remoteApproval]);
 	const sendAnswer = () => {
 		const answers = askAnswerMap(ask, draft, secrets);
 		// A confirm press the page handler dropped (send lock held) never made the
@@ -1427,8 +1471,9 @@ const AskRow = ({
 	 * the same `askAnswerMap` from the same draft, handed to `onConfirm` instead. Main
 	 * re-reads the ask and shows it on a native sheet; nothing here is trusted there.
 	 */
+	const stillOffersConfirm = () => confirmOffered && !readRemoteApproval();
 	const confirmAnswer = () => {
-		if (onConfirm === undefined) return;
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, draft, secrets);
 		if (answers === null) return;
 		setConfirming(true);
@@ -1443,12 +1488,39 @@ const AskRow = ({
 	 * main - which reads the row itself and enforces this - refuses with the same
 	 * sentence. UX only: the decision is main's.
 	 */
-	const confirmChangeWithheld =
-		onConfirm !== undefined && askConfirmChangeWithheld(ask);
-	const confirmChangeOffered =
-		onConfirm !== undefined && !confirmChangeWithheld;
+	const confirmChangeWithheld = confirmOffered && askConfirmChangeWithheld(ask);
+	const confirmChangeOffered = confirmOffered && !confirmChangeWithheld;
+	const changeActionsRef = useRef<HTMLDivElement>(null);
+	const confirmChangeRef = useRef<HTMLButtonElement | null>(null);
+	const lostChangeFocus = useRef(false);
+	const bindConfirmChange = useCallback((node: HTMLButtonElement | null) => {
+		// React detaches the ref before removing the button. Read focus then: it
+		// can change after render, and in a layout effect the old node is gone.
+		const previous = confirmChangeRef.current;
+		lostChangeFocus.current =
+			node === null &&
+			previous !== null &&
+			previous.ownerDocument.activeElement === previous;
+		confirmChangeRef.current = node;
+	}, []);
+	useLayoutEffect(() => {
+		// Consume only this commit's loss; a later placement change must not
+		// take focus back from an unrelated press or from the More actions menu.
+		const restore = lostChangeFocus.current;
+		lostChangeFocus.current = false;
+		const actions = changeActionsRef.current;
+		if (!restore || !remoteApproval || actions === null) return;
+		const { activeElement, body } = actions.ownerDocument;
+		if (activeElement !== null && activeElement !== body) return;
+		// Update is first when enabled, then Cancel. A busy form keeps a
+		// programmatic landing point without putting a disabled action in Tab's way.
+		const target =
+			actions.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+			actions;
+		target.focus({ preventScroll: true });
+	});
 	const confirmChange = () => {
-		if (onConfirm === undefined) return;
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
 		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
 		if (answers === null) return;
 		setConfirming(true);
@@ -1683,30 +1755,19 @@ const AskRow = ({
 						const source = ask.questions.find((q) => q.id === entry.id);
 						const offered = (source?.options ?? []).map((o) => o.label);
 						const tags = source?.secret !== true && offered.length > 0;
-						/*
-						 * THE ROW ALREADY NAMED THIS QUESTION (design review round 3, D6). The collapsed
-						 * row above the block prints `badge + question`, and the expanded body printed the
-						 * SAME sentence again 57 px lower - two lines of repeated reading for the one line
-						 * of new information (the status sentence and `No answer given`). Only the
-						 * question the trigger already carries is dropped: a second question on a
-						 * multi-question ask still gets its label here, because nothing above names it.
-						 */
+						// Only the first question is already named by the disclosure.
+						// Its plain prose need not be read twice, but links and formatting
+						// need the expanded body: the trigger is a button, not a reader.
 						const echoedByTrigger =
+							questionInDisclosure &&
 							entry.id === ask.questions[0]?.id &&
-							(status === "withdrawn" || status === "timed_out");
+							(status === "withdrawn" || status === "timed_out") &&
+							!askQuestionNeedsBody(entry.question);
 						return (
 							<div key={entry.id} className="flex flex-col gap-0.5">
 								{echoedByTrigger ? null : (
-									/*
-									 * The answer frame prints the question too, so a settled
-									 * long question takes the same bound as an open one - and
-									 * the same chaining (`containOverscroll`): this body sits
-									 * inside the host's scroller, which owns the scroll.
-									 */
 									<AskScrollBody containOverscroll={false}>
-										<span className="whitespace-pre-wrap text-ink-muted text-meta">
-											{isolateValue(entry.question, dir)}
-										</span>
+										<AskQuestionMarkdown content={entry.question} muted />
 									</AskScrollBody>
 								)}
 								{entry.answers.length > 0 ? (
@@ -1995,10 +2056,16 @@ const AskRow = ({
 				 */
 				<div
 					ref={actionsRef}
+					tabIndex={-1}
 					{...{ [ASK_ACTIONS_ATTR]: "" }}
 					data-glass-plane="band-backdrop"
 					className="sticky bottom-0 z-[1] -mx-3 -mb-3 flex flex-col gap-1.5 border-hairline border-t bg-surface px-3 pt-2 pb-3"
 				>
+					{remoteApproval ? (
+						<p id={remoteNoticeId} className="text-ink-muted text-meta">
+							{t("ui.chat.ask_attest.action.remote_hint")}
+						</p>
+					) : null}
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						{/*
 						 * ONE NEXT ACTION AFTER A TRANSPORT FAILURE (design round 1, D2). While
@@ -2011,6 +2078,7 @@ const AskRow = ({
 						<button
 							type="button"
 							disabled={disabled || !ready || retryPending}
+							aria-describedby={remoteApproval ? remoteNoticeId : undefined}
 							onClick={sendAnswer}
 							className={cn(
 								"h-8 rounded-md px-3 text-body-sm",
@@ -2049,7 +2117,10 @@ const AskRow = ({
 							 * of the two widths so the row does not shift.
 							 */
 							hasMoreActions ? (
-								<DropdownMenu>
+								<DropdownMenu
+									open={moreActionsOpen}
+									onOpenChange={setMoreActionsOpen}
+								>
 									<DropdownMenuTrigger asChild>
 										<button
 											ref={dismissTrigger}
@@ -2065,7 +2136,7 @@ const AskRow = ({
 										</button>
 									</DropdownMenuTrigger>
 									<DropdownMenuContent align="start" side="top">
-										{onConfirm !== undefined ? (
+										{confirmOffered ? (
 											<DropdownMenuItem
 												disabled={disabled || !ready || retryPending || busy}
 												onSelect={confirmAnswer}
@@ -2094,7 +2165,7 @@ const AskRow = ({
 							) : null
 						}
 					</div>
-					{onConfirm !== undefined ? (
+					{confirmOffered ? (
 						/*
 						 * THE CONSEQUENCE, BEFORE THE CLICK (design round 1, D1; UX round 1,
 						 * U2): nothing else on the card says that Send answer will not count as
@@ -2171,10 +2242,20 @@ const AskRow = ({
 							 * it.
 							 */}
 							<p className="text-ink-dim text-meta">{askChangeWindowHint()}</p>
-							<div className="flex items-center gap-2">
+							{remoteApproval ? (
+								<p id={remoteNoticeId} className="text-ink-muted text-meta">
+									{t("ui.chat.ask_attest.action.remote_hint")}
+								</p>
+							) : null}
+							<div
+								ref={changeActionsRef}
+								tabIndex={-1}
+								className="flex items-center gap-2"
+							>
 								<button
 									type="button"
 									disabled={busy || !changeReady}
+									aria-describedby={remoteApproval ? remoteNoticeId : undefined}
 									onClick={sendChange}
 									className={cn(
 										"h-8 rounded-md px-3 text-body-sm",
@@ -2193,6 +2274,7 @@ const AskRow = ({
 								</button>
 								{confirmChangeOffered ? (
 									<button
+										ref={bindConfirmChange}
 										type="button"
 										disabled={busy || !changeReady}
 										onClick={confirmChange}
@@ -2440,6 +2522,7 @@ const SettledRow = ({
 
 export const AskPanel = ({
 	view,
+	revealPending,
 	onAnswer,
 	onDecline,
 	onRevise,
@@ -2453,6 +2536,8 @@ export const AskPanel = ({
 	conversationOf,
 	onCommand,
 	commandPlacementOf,
+	approvalSessionIdOf,
+	approvalPlacement,
 	className,
 }: AskPanelProps) => {
 	/* The filter chips format their own counts, so this panel is a leaf too. */
@@ -2529,6 +2614,7 @@ export const AskPanel = ({
 	 * with a queue whose rows change under it.
 	 */
 	const [filter, setFilter] = useState<AskFilter>("all");
+	if (revealPending && filter === "settled") setFilter("all");
 	/* The settled rows print the same daemon payload as the card; same isolate. */
 	const dir = useTextDirection();
 	const showPending = filter !== "settled";
@@ -2942,10 +3028,14 @@ export const AskPanel = ({
 	 * into two ways of showing one ask. The key rides on the row because every caller
 	 * is a list.
 	 */
-	const askRow = (presentation: (typeof view.rows)[number]) => (
+	const askRow = (
+		presentation: (typeof view.rows)[number],
+		questionInDisclosure = false,
+	) => (
 		<AskRow
 			key={presentation.ask.ask_id}
 			presentation={presentation}
+			questionInDisclosure={questionInDisclosure}
 			nowMs={nowMs}
 			answering={answering}
 			outcome={outcomes?.[presentation.ask.ask_id]}
@@ -2959,6 +3049,8 @@ export const AskPanel = ({
 			conversationOf={conversationOf}
 			onCommand={onCommand}
 			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
+			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
+			approvalPlacement={approvalPlacement}
 			onRunRequest={onCommand === undefined ? undefined : requestRun}
 		/>
 	);
@@ -3014,8 +3106,10 @@ export const AskPanel = ({
 		 * accessible name as well.
 		 */
 		const word = askStatusWord(presentation.status);
+		// Only the expanded card can host links. Keep the trigger's visible text
+		// and accessible name on the same inert prose and link labels.
 		const question =
-			presentation.ask.questions[0]?.question ??
+			markdownToText(presentation.ask.questions[0]?.question ?? "") ||
 			t("ui.chat.ask_panel.no_question_text");
 		/*
 		 * THE REFUSAL TRAVELS WITH THE ROW (UX round 1, U1 = design round 1, D1).
@@ -3126,7 +3220,7 @@ export const AskPanel = ({
 					</span>
 				)}
 			>
-				<div className="pt-1.5">{askRow(presentation)}</div>
+				<div className="pt-1.5">{askRow(presentation, true)}</div>
 			</SettledRow>
 		);
 	};
