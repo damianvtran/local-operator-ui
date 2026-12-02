@@ -212,6 +212,12 @@ only.** These rules are gates, not aspirations.
   them; English-only is a missing feature, not a follow-up.
 - **Idiomatic, never literal.** Translations are produced by an LLM translator
   and reviewed by a different, independent auditor agent - never the same agent.
+  Routine PR deltas (≤ ~30 new/changed keys) batch that work: one translator
+  pass across all changed locales, then one independent consolidated auditor
+  pass across them; per-locale splits are for bulk migrations (> ~50 keys) or a
+  new language. Batching changes the shape of the work, not what is required:
+  the second audit, per-(locale, namespace) receipts and the coverage/evidence
+  gates all stay in full.
   Follow the core glossary and each locale's style guide; preserve placeholders,
   ICU syntax, plural/select arms and `<Trans>` tags exactly. RTL locales follow
   the direction rules and must never contain manual bidi control characters.
