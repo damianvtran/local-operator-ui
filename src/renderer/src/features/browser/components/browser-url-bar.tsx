@@ -1641,9 +1641,10 @@ export const BrowserUrlBar: FC<BrowserUrlBarProps> = ({
 			ref={setRowEl}
 			/* A CHROME BAND, permanent and in flow between the strip and the page:
 			   4px pad + 28px controls + 4px pad + the 1px rule = 37px. The rule is
-			   `border-control` rather than `hairline` because it is the only separator
-			   against a white page (3.30:1 dark / 3.92:1 light; hairline would be
-			   1.23:1 and fail as an edge). */
+			   `border-control` rather than `hairline` because it is the pane's only
+			   separator against a white page. The full route has a framed page edge
+			   instead and keeps the rule's space, not its paint. */
+			data-browser-address-row=""
 			data-glass-region="chrome"
 			className="flex h-(--browser-address-row-h) w-full items-center gap-1 border-control border-b bg-elevated px-2 py-1"
 			data-tour-tag="browser-url-bar"
