@@ -127,14 +127,27 @@ function fixture(
 							owner === "chat" && fullscreen ? mainPad : 0,
 							192,
 							600,
-							owner === "chat" ? 32 : 106,
+							owner === "chat" ? 32 : 78,
 						),
-						{
-							paddingTop:
-								owner === "browser" && !pending ? `${mainPad}px` : "0px",
-						},
 					),
 				);
+	if (owner === "browser" && !pending) {
+		const tablist = append(
+			chrome,
+			make({ role: "tablist" }, rect(0, 192, 600, 41)),
+		);
+		const track = append(
+			tablist,
+			make({ "data-browser-tab-track": "" }, rect(0, 192, 600, 40)),
+		);
+		append(track, make({ role: "tab" }, rect(4, 200, 180, 36)));
+		append(
+			chrome,
+			make({ "data-browser-address-row": "" }, rect(41, 192, 600, 37), {
+				borderBottomColor: transparent,
+			}),
+		);
+	}
 	const sidebarWidth = owner === "split" && !fallback && !hideSidebar ? 130 : 0;
 	const sidebar =
 		sidebarWidth > 0
@@ -362,6 +375,34 @@ test("a second clearance, detached chrome, or widened gutter fails geometry", ()
 	browser.frame.bounds.left += 1;
 	assert.deepEqual(failures("browser", browser), [
 		"/browser: the frame keeps 8px side and bottom gutters and no extra top gap",
+	]);
+});
+
+test("Browser preserves one spacing step above the tab hit area and no gap before the address row", () => {
+	for (const selector of [
+		"[data-browser-tab-track]",
+		'[role="tab"]',
+		"[data-browser-address-row]",
+	]) {
+		const f = fixture("browser");
+		f.chrome.querySelector(selector).bounds.top += 4;
+		assert.deepEqual(
+			failures("browser", f),
+			[
+				"/browser: one clearance with route chrome outside and directly above its body frame",
+			],
+			selector,
+		);
+	}
+});
+
+test("Browser rejects the pane's visible full-width separator above the rounded page", () => {
+	const f = fixture("browser");
+	f.chrome.querySelector(
+		"[data-browser-address-row]",
+	).fixtureStyle.borderBottomColor = surface;
+	assert.deepEqual(failures("browser", f), [
+		"/browser: one clearance with route chrome outside and directly above its body frame",
 	]);
 });
 

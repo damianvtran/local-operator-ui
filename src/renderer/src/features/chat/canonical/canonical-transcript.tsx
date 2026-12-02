@@ -103,6 +103,7 @@ import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	CircleAlert,
+	Clock,
 	Info,
 	MessageSquareText,
 	TriangleAlert,
@@ -2631,6 +2632,8 @@ function BridgeDetail({
 	);
 }
 
+const ASK_INTENT_WHITESPACE = /\s+/g;
+
 const ToolRow = memo(function ToolRow({
 	record,
 	isSmallView,
@@ -2642,6 +2645,7 @@ const ToolRow = memo(function ToolRow({
 	settledSound = false,
 	onInterruptTurn,
 	approvalEpoch: _approvalEpoch = null,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "tool" }>;
 	isSmallView: boolean;
@@ -2665,6 +2669,8 @@ const ToolRow = memo(function ToolRow({
 	settledSound?: boolean;
 	/** The pane's interrupt press, for the card's Cancel; absent = no control. */
 	onInterruptTurn?: () => void;
+	/** True only when rendered inside an expanded `<TurnSummary>` group. */
+	insideGroup?: boolean;
 }) {
 	// memo compares props, but a locale change arrives through the locale store.
 	// Subscribe here so unchanged tool props cannot retain old-language details.
@@ -2996,6 +3002,47 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
+	// Standalone non-error `ask` calls sit between collapsed `<TurnSummary>` bars
+	// in internal episodes (`internalEpisodeBoundary`). Render them in the same
+	// calm dimmed disclosure register as `<TurnSummary>` rather than the
+	// technical left-chevron + icon + duration ledger row (which stays inside
+	// expanded groups and for failed/interrupted calls).
+	const isStandaloneCalmAsk =
+		!insideGroup &&
+		record.toolName.trim().toLowerCase() === "ask" &&
+		!notRun &&
+		!record.isError &&
+		!record.stopped;
+	if (isStandaloneCalmAsk) {
+		const verb = running
+			? t("ui.chat.canonical.tool_row.verb.asked.running")
+			: t("ui.chat.canonical.tool_row.verb.asked.settled");
+		const questionSummary =
+			(record.args ? summaryFromArgs("ask", record.args) : "") ||
+			(record.intent?.replace(ASK_INTENT_WHITESPACE, " ").trim() ?? "");
+		const fullTitle = questionSummary ? `${verb} · ${questionSummary}` : verb;
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure
+					label={
+						questionSummary ? (
+							<>
+								{verb}
+								{" · "}
+								<bdi dir="auto">{questionSummary}</bdi>
+							</>
+						) : (
+							verb
+						)
+					}
+					title={fullTitle}
+				>
+					{details}
+				</CalmReceiptDisclosure>
+				{media}
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3776,34 +3823,52 @@ const ASK_QUESTION =
 const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
+type AskTimeout = Extract<TranscriptRecord, { kind: "ask_timeout" }>;
 
 type AskCardProps = { isSmallView: boolean; ownRow?: boolean } & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
-	| { record: AskResponse }
+	| { record: AskResponse | AskTimeout }
 );
 
 /** The question keeps its surface and reading weight when its control becomes
- * an answer. The same card paints the queue projection and journal history. */
+ * an answer or times out. The same card paints the queue projection and
+ * journal history (`ask_response` and `ask_timeout`). */
 const AskCard = memo(function AskCard(props: AskCardProps) {
 	useI18nLocale();
 	const questionsId = useId();
-	const receipt = "record" in props ? props.record : props.ask.receipt;
-	const journalRecord = "record" in props && props.ownRow ? props.record : null;
-	const pending = "ask" in props && !receipt ? props.ask : null;
-	const onAnswer = "ask" in props ? props.onAnswer : undefined;
-	const questions =
-		receipt?.status === "dismissed"
-			? []
-			: (receipt?.questions ?? pending?.questions ?? []);
-	const status = !receipt
-		? null
-		: receipt.status === "late" && "ask" in props && !props.ask.delivered
-			? t("ui.chat.ask_queue.late_undelivered")
-			: questions.length === 0 || receipt.status !== "answered"
-				? askResponseSummary(receipt)
+	const record = "record" in props ? props.record : null;
+	const timeoutReceipt = record?.kind === "ask_timeout" ? record : null;
+	const responseReceipt =
+		record?.kind === "ask_response"
+			? record
+			: "ask" in props
+				? (props.ask.receipt ?? null)
 				: null;
-	const answers = receipt
-		? askPaintableAnswers(questions, receipt.answers)
+	const receipt = timeoutReceipt ?? responseReceipt;
+	const journalRecord = record && props.ownRow ? record : null;
+	const pending = "ask" in props && !responseReceipt ? props.ask : null;
+	const onAnswer = "ask" in props ? props.onAnswer : undefined;
+	const timeoutQuestions = timeoutReceipt
+		? (timeoutReceipt.questions ?? []).filter(
+				(question) => question.question.trim().length > 0,
+			)
+		: [];
+	const questions = timeoutReceipt
+		? timeoutQuestions
+		: responseReceipt?.status === "dismissed"
+			? []
+			: (responseReceipt?.questions ?? pending?.questions ?? []);
+	const status = !responseReceipt
+		? null
+		: responseReceipt.status === "late" &&
+				"ask" in props &&
+				!props.ask.delivered
+			? t("ui.chat.ask_queue.late_undelivered")
+			: questions.length === 0 || responseReceipt.status !== "answered"
+				? askResponseSummary(responseReceipt)
+				: null;
+	const answers = responseReceipt
+		? askPaintableAnswers(questions, responseReceipt.answers)
 		: null;
 	const body = (
 		<div
@@ -3814,14 +3879,42 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 			data-record-kind={journalRecord?.kind}
 			data-completion-anchor={journalRecord?.id}
 		>
-			{answers ? (
+			{timeoutReceipt ? (
+				<div className={ASK_CARD_BODY}>
+					{timeoutQuestions.length > 0 && (
+						<div className="flex flex-col gap-2">
+							{timeoutQuestions.map((question, index) => (
+								<p
+									key={question.id || index}
+									dir="auto"
+									className={ASK_QUESTION}
+								>
+									{question.question}
+								</p>
+							))}
+						</div>
+					)}
+					<p
+						data-ask-timeout-indicator=""
+						className={cn(
+							"flex items-start gap-1.5 wrap-anywhere text-start text-body-sm text-ink-muted",
+						)}
+					>
+						<Clock
+							className="mt-[3px] size-3.5 shrink-0 text-warning"
+							aria-hidden="true"
+						/>
+						<span>{askTimeoutSummary(timeoutReceipt)}</span>
+					</p>
+				</div>
+			) : answers ? (
 				<div className={ASK_CARD_BODY}>
 					{status && (
 						<p className="wrap-anywhere text-body-sm text-ink-muted">
 							{status}
 						</p>
 					)}
-					{receipt?.secretLost && (
+					{responseReceipt?.secretLost && (
 						<p className="text-body-sm text-warning">
 							{t("ui.chat.canonical.transcript.credential_lost")}
 						</p>
@@ -3895,60 +3988,62 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	);
 });
 
-// A deadline is its own chronological fact, not another copy of the question.
-const AskTimeoutRow = memo(function AskTimeoutRow({
-	record,
-	isSmallView,
-}: {
-	record: Extract<TranscriptRecord, { kind: "ask_timeout" }>;
-	isSmallView: boolean;
-}) {
-	useI18nLocale();
-	return (
-		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<p
-				data-ask-receipt={record.kind}
-				className="wrap-anywhere border-s border-hairline ps-3 text-body-sm text-ink-muted"
-			>
-				{askTimeoutSummary(record)}
-			</p>
-		</MessageContainer>
-	);
-});
-
 /**
  * A scheduled-wake delivery receipt.
  *
  * The row exists because a wake fires with no user keystroke: before it, a
  * resumed session showed the agent answering a wake with no sign the wake ever
- * fired. `wake` is already a `meta` category (it shares the TUI's clock glyph),
- * and the headline is the TUI's `WakeBlock` headline — the delivery's envelope
- * with the `(alarm)` marker, the `Scheduled wake` prefix and the cancel how-to
- * stripped, so what the reader gets is WHICH wake fired (`w-9 (1, every 6h)`)
- * rather than instructions addressed to the model. The receipt's INK is not that
- * category's, though: this is the delivery BLOCK, whose TUI analogue paints the
- * neutral register, so it settles to `ink-muted` beside `PeerRow` — see that
- * row's doc, and `rowInk`'s `receipt` branch for the rule.
- *
- * The disclosure is offered only when a prompt came with it. The TUI's blocks
- * return `can_expand() == true` unconditionally, but it also has a stated rule
- * against an expansion that delivers nothing (see `PeerMessageBlock`'s empty-body
- * comment), and here the headline already carries every addressing fact there is
- * — a wake id and its schedule — so an empty expansion would hold nothing at all.
+ * fired. Standalone wakes outside an expanded `<TurnSummary>` group use the
+ * calm `<CalmReceiptDisclosure>` register (dimmed sans label + inline trailing
+ * chevron); technical `<ToolLedgerRow toolName="wake" outcome="receipt">`
+ * applies only when revealed inside an expanded group summary.
  */
 const WakeRow = memo(function WakeRow({
 	record,
 	isSmallView,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "wake" }>;
 	isSmallView: boolean;
+	insideGroup?: boolean;
 }) {
+	useI18nLocale();
+	const headline = wakeReceiptHeadline(record.text);
 	const prompt = wakePromptBody(record.text);
+	if (!insideGroup) {
+		const hasDetail = Boolean(headline || prompt);
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure
+					label={t("ui.chat.canonical.segment.label.wake")}
+				>
+					{hasDetail ? (
+						<>
+							{headline ? (
+								<p className={cn("text-body-sm text-ink-muted")}>
+									<bdi dir="auto">{headline}</bdi>
+								</p>
+							) : null}
+							{prompt ? (
+								<p
+									className={cn(
+										"whitespace-pre-wrap break-words text-body-sm text-ink",
+									)}
+								>
+									<bdi dir="auto">{prompt}</bdi>
+								</p>
+							) : null}
+						</>
+					) : undefined}
+				</CalmReceiptDisclosure>
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
 				toolName="wake"
-				summary={wakeReceiptHeadline(record.text)}
+				summary={headline}
 				outcome="receipt"
 				durationS={null}
 				details={
@@ -4384,6 +4479,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					stopping={stopping}
 					settledSound={settledSound}
 					onInterruptTurn={onInterruptTurn}
+					insideGroup={insideGroup}
 				/>
 			);
 			break;
@@ -4422,13 +4518,17 @@ const TranscriptRow = memo(function TranscriptRow({
 			);
 			break;
 		case "ask_response":
+		case "ask_timeout":
 			body = <AskCard record={record} isSmallView={isSmallView} />;
 			break;
-		case "ask_timeout":
-			body = <AskTimeoutRow record={record} isSmallView={isSmallView} />;
-			break;
 		case "wake":
-			body = <WakeRow record={record} isSmallView={isSmallView} />;
+			body = (
+				<WakeRow
+					record={record}
+					isSmallView={isSmallView}
+					insideGroup={insideGroup}
+				/>
+			);
 			break;
 		/*
 		 * The supplement block ("Highlights"): files and sandboxed frames under the
