@@ -43,6 +43,7 @@ import {
 	presentPopupWindow,
 } from "../window-raise";
 import { providerFrameFocused } from "./actions/auth-prompt-input";
+import { ISOLATED_WORLD_ID } from "./actions/page";
 import { discardRecordingForAuthPrompt } from "./actions/recording";
 import {
 	createRecordingEncoderService,
@@ -124,6 +125,7 @@ import {
 import { paneNavigationDirection } from "./navigation-chord";
 import { OwnershipLedger } from "./ownership";
 import { buildPageContextMenuItems } from "./page-context-menu";
+import { keepPageOutOfWindowDragRegions } from "./page-drag-regions";
 import {
 	PASSKEY_PENDING_MS,
 	PASSKEY_PENDING_WITH_PLATFORM_MS,
@@ -2614,6 +2616,13 @@ async function initializeBrowserHost(
 			// default. Cookies/policy still use the same persistent partition.
 			view.webContents.setZoomMode("isolated");
 			view.webContents.setZoomFactor(1);
+			// A page's own `app-region: drag` would make that part of OUR window
+			// title bar the moment this view is presented: the person's click is
+			// swallowed as a window drag and a double-click zooms the window, while
+			// the agent's CDP input keeps working (operator report, 0.67.0). Armed
+			// here, before the view can be attached, so no tab view exists without
+			// it; `page-drag-regions.ts` has the mechanism and the measurements.
+			keepPageOutOfWindowDragRegions(view.webContents, ISOLATED_WORLD_ID);
 			window.contentView.addChildView(view);
 			// SIZED BEFORE THE FIRST HIDE, and the order is load-bearing: measured on
 			// Electron 44, a WebContentsView that is hidden first and sized afterwards

@@ -1621,6 +1621,21 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						dockFullWidth && "overflow-hidden",
 					)}
 					data-tour-tag="browser-content"
+					/* THE PAGE RECT IS NEVER A WINDOW DRAG REGION. Electron answers "is
+					   this point title bar?" from the first view that claims it, with
+					   no z-order, and the shell's view is asked before the page's - so
+					   a shell drag rect that reached under this element would swallow
+					   a person's click on the PAGE as a window drag (and a double-click
+					   would zoom the window) while an agent's CDP clicks still landed,
+					   which is what the operator reported on 0.67.0. Measured on the
+					   built app, no shell rect reaches it today (0 px² in every state,
+					   marker or no marker - `scripts/browser-drag-region-proof.mjs`),
+					   so this is the guard that keeps a future one out: the last rect
+					   laid out over a point wins, and every drag surface the shell has
+					   is laid out before this element. The value inherits, so the one
+					   marker also covers the paused note, the live picture and the
+					   empty states. `scripts/browser-page-drag-regions.test.mjs` pins it. */
+					data-titlebar-no-drag=""
 					id={tabPanelId}
 					role="tabpanel"
 					aria-labelledby={
