@@ -605,7 +605,7 @@ const APP_SPAWN_SITES = [
 		"scripts/browser-page-drag-regions-electron.test.mjs",
 		"spawn",
 		1,
-		"boots a bare Electron scenario (one never-shown window over its own loopback pages) with the page drag-region rule alone - no app main, so neither `posthog-node` nor the renderer's provider is ever loaded; run on demand (`pnpm test:browser-drag-regions`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		"boots a bare Electron scenario twice (never-shown windows over its own loopback pages; the second run with Electron's region debug log on, whose overlay is drawn only over a visible window) with the page drag-region rule alone - no app main, so neither `posthog-node` nor the renderer's provider is ever loaded; run on demand (`pnpm test:browser-drag-regions`) because it needs a display, and no CI step runs it (test-inventory records that)",
 		/\{ env, stdio:/,
 	),
 	exempt(

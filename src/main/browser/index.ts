@@ -2619,7 +2619,9 @@ async function initializeBrowserHost(
 			// A page's own `app-region: drag` would make that part of OUR window
 			// title bar the moment this view is presented: the person's click is
 			// swallowed as a window drag and a double-click zooms the window, while
-			// the agent's CDP input keeps working (operator report, 0.67.0). Armed
+			// the agent's CDP input keeps working (operator report, 0.67.0). And
+			// Electron keeps that region for the life of the tab, across every
+			// later navigation, unless a document reports an empty one. Armed
 			// here, before the view can be attached, so no tab view exists without
 			// it; `page-drag-regions.ts` has the mechanism and the measurements.
 			keepPageOutOfWindowDragRegions(view.webContents, ISOLATED_WORLD_ID);

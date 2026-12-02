@@ -10,12 +10,18 @@
  * needed to show the hazard: the region is a pure function of layout, and this
  * computes it.
  *
- * WHY A DOM COMPUTATION AND NOT A READ OF ELECTRON'S OWN REGION. Electron keeps
- * each webContents' region in C++ (`draggable_region_`,
- * `electron_api_web_contents.cc:2720` at v45.1.0) and exposes no JS reader for
- * it; the only window onto it is `ELECTRON_DEBUG_DRAGGABLE_REGIONS`, which
- * draws an overlay widget on screen - not something a rig may do on the
- * operator's desktop. So this mirrors the two steps that build it:
+ * WHAT THIS IS, AND WHAT IT IS NOT. It computes the region a document
+ * DECLARES, by mirroring the two steps below. It does NOT read the region
+ * Electron HOLDS for the webContents (`draggable_region_`,
+ * `electron_api_web_contents.cc:2720` at v45.1.0), and the two differ in the
+ * way that matters most: Electron keeps the last region any document in the
+ * tab reported, so a page that declares nothing can sit under a region an
+ * earlier page left behind - a state this probe reads as zero (review round 1).
+ * Electron exposes no JS reader for the stored region; its debug log is the
+ * only one, and `browser-page-drag-regions-electron.test.mjs` asserts on that
+ * log for the tab-page rule. This probe is for what the log cannot say: WHICH
+ * elements hold a region, and how much of a given rect they cover - the
+ * shell's own layout, where every document is the same live one.
  *
  *   1. Blink walks the layout tree in order and reports one rect per VISIBLE
  *      BOX whose computed `app-region` is `drag` or `no-drag`

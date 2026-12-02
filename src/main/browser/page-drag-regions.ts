@@ -30,41 +30,88 @@
  * for their own header; nothing about that is hostile, and nothing in the host
  * neutralised it.
  *
- * THE RULE, AND WHY `initial` RATHER THAN `no-drag`. Measured in the pinned
- * Electron (`scripts/browser-page-drag-regions-electron.test.mjs` re-measures
- * it on every run):
+ * AND THE REGION OUTLIVES THE DOCUMENT THAT DECLARED IT (review round 1, and
+ * the state that fits the report best). Electron never clears a webContents'
+ * stored region: `DraggableRegionsChanged` is its only writer
+ * (`electron_api_web_contents.cc:2720`) and nothing resets it on navigation.
+ * Blink, for its part, reports only from a document that has computed a
+ * drag/no-drag style (`LocalFrameView::UpdateDocumentDraggableRegions` returns
+ * early on `!HasDraggableRegions()`, `local_frame_view.cc:1984-1988`) - a
+ * document with none sends nothing, not even an empty list. So the region a tab
+ * holds is the LAST one any document in it reported, for the life of the tab:
+ * one page with a large drag rect, at any point, and every page shown in that
+ * tab afterwards is title bar while computing `none` everywhere. Measured in
+ * Electron 45.1 from Electron's own region log: `/drag` stores one 800x600
+ * rect; `/plain` and `/plain2` after it produce no update at all.
  *
- *   - the property INHERITS, so one `drag` on `body` makes every box in the
- *     page a drag rect, and the reset has to reach every element rather than
- *     the root;
- *   - `initial !important` from the USER origin computes to `none` on every
- *     element — over an author `!important`, over an inline `!important`, on
- *     `::before`/`::after` boxes and inside shadow trees. `none` means the
- *     element reports nothing at all: the document has no region to send;
- *   - `no-drag` (and the keyword `none`, which this Blink maps to it) would win
- *     the same cascade, but it makes every box in every page REPORT a rect on
- *     each layout that moves one — a per-layout walk and IPC on pages that
- *     never asked for a region, to subtract from a region that is empty.
+ * THE RULE THEREFORE HAS TWO HALVES, AND EACH FAILS ALONE (the variants row of
+ * `scripts/browser-page-drag-regions-electron.test.mjs` re-measures all three
+ * against Electron's stored region on every run):
  *
- * The user origin is what makes it unconditional: user `!important` outranks
- * every author declaration by the cascade's own order, so no specificity or
- * source-order race with the page exists.
+ *   - `*` gets `initial !important`, so NOTHING THE PAGE DECLARES CLAIMS. The
+ *     property inherits (one `drag` on `body` makes every box a drag rect), so
+ *     the reset has to reach every element; from the user origin it computes
+ *     to `none` over an author `!important`, an inline `!important`, on
+ *     `::before`/`::after` boxes and inside shadow trees. Alone, it prevents a
+ *     region and never clears one: a document that computes `none` everywhere
+ *     does not report, and the tab keeps what it held.
+ *   - `:root` gets `no-drag !important`, so EVERY DOCUMENT REPORTS, and what it
+ *     reports is one subtracting rect - which Electron folds to an empty
+ *     region, overwriting whatever the tab held. `:root` outranks `*` at the
+ *     same origin and importance, and every other element is named by `*`
+ *     itself, so the root's value is not inherited by anything. Alone, it
+ *     clears a stale region and prevents nothing: an author `drag` on `body`
+ *     beats an inherited value.
  *
- * WHAT THE PAGE AND THE AGENT SEE: one computed value. A user-origin sheet is
- * not in `document.styleSheets` or `adoptedStyleSheets`, adds no node, is not
- * subject to the page's CSP (it is not page content), and changes `app-region`
- * itself (with its alias `window-drag`), which now reads `none`. The presence
- * overlay is not involved: it never sets the property, and the re-style below
- * puts `adoptedStyleSheets` back exactly as it found it.
+ * `no-drag` on EVERY element would do both jobs with one selector, and is not
+ * used because every box in every page would then report a rect on each layout
+ * that moves one. With the two rules a document reports exactly one rect (its
+ * root box), re-sent when that box changes size.
+ *
+ * WHAT THE CLEARING HALF DEPENDS ON: the root element having a visible box.
+ * Blink skips an element that is not `visibility: visible` or has no box
+ * (`LayoutObject::AddDraggableRegions`), so a document whose root is
+ * `display: none` or `visibility: hidden` does not report until it stops being
+ * so. A zero-height root still reports (measured: `/fixed-drag`, whose content
+ * is all out of flow). Forcing the root visible would change what pages draw,
+ * and is not done.
+ *
+ * NO MAIN-PROCESS RESET EXISTS. The stored region has no JS accessor, and the
+ * only switch near it (`WebContents::SetDisableDraggableRegions`) is a
+ * process-wide static that would also disable the shell's own title bar. Making
+ * the document report is the mechanism Electron leaves.
+ *
+ * The user origin is what makes both halves unconditional: user `!important`
+ * outranks every author declaration by the cascade's own order, so no
+ * specificity or source-order race with the page exists.
+ *
+ * WHAT THE PAGE AND THE AGENT SEE: one computed property. A user-origin sheet
+ * is not in `document.styleSheets` or `adoptedStyleSheets`, adds no node, is
+ * not subject to the page's CSP (it is not page content), and changes
+ * `app-region` itself (with its alias `window-drag`): `no-drag` on the root
+ * element, `none` on everything else. The presence overlay is not involved: it
+ * never sets the property, and the re-style below puts `adoptedStyleSheets`
+ * back exactly as it found it.
  *
  * PER DOCUMENT, BECAUSE THE SHEET DIES WITH THE DOCUMENT (measured: the rule
- * was gone after the next `loadURL`). It is re-inserted on `did-navigate`, the
- * main frame's cross-document commit; a same-document navigation keeps the
- * document and the sheet with it. NOT before the first navigation: a fresh
- * WebContents has no renderer to answer (the same fact `CdpPool.attach` is
- * built around), and its empty document has no author CSS. Popups are denied
- * and re-opened as ordinary navigations, so no author document reaches a tab
- * view without a commit.
+ * was gone after the next `loadURL`). It is inserted on `did-navigate`, the
+ * main frame's cross-document commit, AND on `dom-ready`: a `javascript:` URL
+ * that returns markup replaces the Document with no commit at all (measured in
+ * the built app, review round 1 - only `dom-ready` and the load events fire).
+ * Two inserts into one document are the same rule twice; nothing is tracked to
+ * avoid the second, because the only thing that identifies a Document from here
+ * is the sheet itself. A same-document navigation keeps the document and the
+ * sheet with it. A view that ALREADY shows a document when it is armed is
+ * treated at once; a fresh WebContents has no renderer to answer (the same
+ * fact `CdpPool.attach` is built around) and is left until its first commit.
+ *
+ * POPUP WINDOWS ARE NOT ARMED, AND DO NOT NEED TO BE. `window.open` from a tab
+ * produces a hidden popup `BrowserWindow` of its own (measured in the built
+ * app: unarmed, its body computing `drag`). That window is `frame: true`, and
+ * Electron drops every region reported to a framed owner
+ * (`electron_api_web_contents.cc:2709`), so it has no title-bar hit test for a
+ * page to claim. A link that opens a new TAB goes through `buildView` and is
+ * armed like any other.
  *
  * MAIN FRAME ONLY, which is all Electron reads: child frames' regions are not
  * collected in 45.1 ("works for main frames, but does not work for child
@@ -84,9 +131,11 @@
  * does for the length of one synchronous task (see it for why that property
  * and that shape, and what was measured and rejected).
  *
- * WHAT IS LEFT OF THE WINDOW: between the commit and the two messages landing,
- * a page that lays out a drag rect in its first frame holds it for that long.
- * A person cannot aim a click into it, and it closes on its own.
+ * WHAT IS LEFT OF THE WINDOW: between the commit and the messages landing, a
+ * page that lays out a drag rect in its first frame holds it for that long. It
+ * closes on its own WHETHER OR NOT THAT DOCUMENT SURVIVES: if it stays, the
+ * sheet lands in it; if it is replaced first (an interstitial that redirects),
+ * the next document's own report overwrites what it left behind.
  *
  * NO KEY IS KEPT AND NOTHING IS REMOVED. One small sheet per document needs no
  * tidying, and Electron could not tidy it anyway: `removeInsertedCSS` removes
@@ -94,17 +143,20 @@
  */
 
 /**
- * All three spellings, though any one of them resets the others: Chromium 156
+ * All three spellings, though any one of them sets the others: Chromium 156
  * has `window-drag: move` beside `app-region: drag` and the prefixed form, and
  * the three share one cascade slot (measured - `app-region: initial !important`
- * alone turned an author `window-drag: move !important` into `none`). They are
- * all named so the rule does not depend on that aliasing staying as it is. The
+ * alone turned an author `window-drag: move !important` into `none`, and
+ * `window-drag: none` reads back as `app-region: no-drag`). They are all named
+ * so the rule does not depend on that aliasing staying as it is. The
  * pseudo-elements are the ones that make boxes of their own.
  */
 export const PAGE_DRAG_REGION_RESET_CSS =
 	"*, *::before, *::after, *::marker, *::backdrop " +
 	"{ -webkit-app-region: initial !important; app-region: initial !important; " +
-	"window-drag: initial !important; }";
+	"window-drag: initial !important; } " +
+	":root { -webkit-app-region: no-drag !important; " +
+	"app-region: no-drag !important; window-drag: none !important; }";
 
 /**
  * ONE RE-STYLE, SO THE RULE ALSO REACHES WHAT WAS STYLED BEFORE IT ARRIVED.
@@ -165,14 +217,17 @@ export interface PageDragRegionTarget {
 		worldId: number,
 		scripts: Array<{ code: string }>,
 	): Promise<unknown>;
-	on(event: "did-navigate", listener: () => void): unknown;
+	on(event: "did-navigate" | "dom-ready", listener: () => void): unknown;
 	isDestroyed(): boolean;
+	/** Empty until the first navigation: a WebContents with no document. */
+	getURL(): string;
 }
 
 /**
- * Arm one tab view: from here on, every document its main frame commits gets
- * the reset, then the one re-style. Called once, where the view is built, so no
- * tab view exists without it.
+ * Arm one tab view: from here on, every document its main frame shows gets the
+ * rule, then the one re-style - so it claims nothing and its report empties
+ * whatever region the tab held. Called once, where the view is built, so no tab
+ * view exists without it.
  *
  * @param isolatedWorldId the world the host's own page reads run in
  *   (`actions/page.ts`); the re-style leaves nothing behind in it.
@@ -181,7 +236,7 @@ export function keepPageOutOfWindowDragRegions(
 	contents: PageDragRegionTarget,
 	isolatedWorldId: number,
 ): void {
-	contents.on("did-navigate", () => {
+	const apply = () => {
 		if (contents.isDestroyed()) return;
 		contents
 			.insertCSS(PAGE_DRAG_REGION_RESET_CSS, { cssOrigin: "user" })
@@ -195,9 +250,20 @@ export function keepPageOutOfWindowDragRegions(
 						]),
 			)
 			.catch(() => {
-				// The document was replaced or the view destroyed before either
-				// landed. The next commit does both again, and a destroyed view
-				// has no region to report.
+				// The document was replaced, the renderer is gone or the view was
+				// destroyed before either landed. The next document does both
+				// again, and a destroyed view has no region to report.
 			});
-	});
+	};
+	// The commit, for every ordinary navigation: the earliest point the new
+	// document can take a sheet.
+	contents.on("did-navigate", apply);
+	// And the parsed document, for the one that arrives with no commit (a
+	// `javascript:` URL returning markup). After a commit this repeats the
+	// same rule in the same document, which changes nothing.
+	contents.on("dom-ready", apply);
+	// A view armed with a document already in it (never `buildView`'s case, a
+	// fresh view has none): that document is the one a person is looking at,
+	// and the tab may already hold a region from it or from one before it.
+	if (contents.getURL() !== "") apply();
 }

@@ -33,7 +33,7 @@ import {
 } from "./drag-region-probe.mjs";
 
 // Hoisted: the repo's lint keeps regex literals at the top level.
-const CLAIMS_OR_SUBTRACTS = /no-drag|: drag|: move/;
+const CLAIMS = /: drag|: move/;
 const DOM_WRITE =
 	/setAttribute|appendChild|\.append\(|insertBefore|innerHTML|\.style\./;
 const NO_DRAG_MARKER = /\bdata-titlebar-no-drag=""/;
@@ -73,6 +73,10 @@ function fakeContents() {
 		calls,
 		destroyed: false,
 		insertFails: false,
+		url: "",
+		getURL() {
+			return this.url;
+		},
 		on(event, listener) {
 			listeners.set(event, [...(listeners.get(event) ?? []), listener]);
 		},
@@ -97,40 +101,82 @@ function fakeContents() {
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("the reset names every spelling, on every element, from a rule a page cannot outrank", () => {
-	for (const property of ["-webkit-app-region", "app-region", "window-drag"])
-		assert.match(
-			PAGE_DRAG_REGION_RESET_CSS,
-			new RegExp(`(^|[ {;])${property}: initial !important;`),
-			property,
-		);
-	// `initial`, not `no-drag`: `none` reports nothing, `no-drag` reports a rect
-	// per box on every layout. And never `drag`.
-	assert.doesNotMatch(PAGE_DRAG_REGION_RESET_CSS, CLAIMS_OR_SUBTRACTS);
-	const selectors = PAGE_DRAG_REGION_RESET_CSS.split("{")[0];
-	// The property inherits, so the root alone is not enough; pseudo-elements
-	// make boxes of their own.
+test("the rule has both halves: every element reset, the root made to report", () => {
+	const [reset, root, ...rest] = PAGE_DRAG_REGION_RESET_CSS.split("}")
+		.map((rule) => rule.trim())
+		.filter(Boolean);
+	assert.deepEqual(rest, [], "two rules and no third");
+	const [resetSelectors, resetBody] = reset.split("{");
+	const [rootSelector, rootBody] = root.split("{");
+	const declarations = (body) =>
+		body
+			.split(";")
+			.map((declaration) => declaration.trim())
+			.filter(Boolean)
+			.sort();
+
+	// PREVENTION. The property inherits, so the root alone is not enough;
+	// pseudo-elements make boxes of their own. `initial`, so those elements
+	// report nothing - `no-drag` here would be one rect per box per layout.
 	for (const selector of ["*", "*::before", "*::after"])
 		assert.ok(
-			selectors.split(",").some((part) => part.trim() === selector),
+			resetSelectors.split(",").some((part) => part.trim() === selector),
 			`selector ${selector}`,
 		);
+	assert.deepEqual(declarations(resetBody), [
+		"-webkit-app-region: initial !important",
+		"app-region: initial !important",
+		"window-drag: initial !important",
+	]);
+
+	// CLEARING. One element computes `no-drag`, so every document reports and
+	// Electron's stored region is overwritten with an empty one. `:root`, which
+	// outranks `*`; `window-drag`'s spelling of no-drag is `none`.
+	assert.equal(rootSelector.trim(), ":root");
+	assert.deepEqual(declarations(rootBody), [
+		"-webkit-app-region: no-drag !important",
+		"app-region: no-drag !important",
+		"window-drag: none !important",
+	]);
+
+	// And nothing in it can claim.
+	assert.doesNotMatch(PAGE_DRAG_REGION_RESET_CSS, CLAIMS);
 });
 
-test("each committed document gets the user-origin sheet, then the one re-style", async () => {
+test("every document gets the user-origin sheet, then the one re-style: at its commit and when it is ready", async () => {
 	const contents = fakeContents();
 	keepPageOutOfWindowDragRegions(contents, 999);
 	// Nothing before the first navigation: a fresh WebContents has no renderer
 	// to answer, and its empty document has no author CSS.
 	assert.deepEqual(contents.calls, []);
-	assert.deepEqual(contents.events(), ["did-navigate"]);
-	contents.emit("did-navigate");
-	await settle();
-	contents.emit("did-navigate");
-	await settle();
-	assert.deepEqual(contents.calls, [
+	// `dom-ready` as well as the commit: a `javascript:` URL that returns markup
+	// replaces the Document with no `did-navigate` at all.
+	assert.deepEqual(contents.events(), ["did-navigate", "dom-ready"]);
+	const once = [
 		["insertCSS", PAGE_DRAG_REGION_RESET_CSS, { cssOrigin: "user" }],
 		["isolated", 999, [{ code: PAGE_RESTYLE_SOURCE }]],
+	];
+	contents.emit("did-navigate");
+	await settle();
+	assert.deepEqual(contents.calls, once);
+	contents.emit("dom-ready");
+	await settle();
+	assert.deepEqual(contents.calls, [...once, ...once]);
+	// The document with no commit: `dom-ready` alone is enough.
+	contents.emit("dom-ready");
+	await settle();
+	assert.deepEqual(contents.calls, [...once, ...once, ...once]);
+});
+
+test("a view armed with a document already in it is treated at once", async () => {
+	// The tab may already hold a region - from this document or one before it -
+	// and Electron never clears it; waiting for the next navigation would leave
+	// the page a person is looking at unclickable until they leave it.
+	const showing = fakeContents();
+	showing.url = "https://example.test/";
+	keepPageOutOfWindowDragRegions(showing, 999);
+	await settle();
+	assert.deepEqual(showing.calls, [
 		["insertCSS", PAGE_DRAG_REGION_RESET_CSS, { cssOrigin: "user" }],
 		["isolated", 999, [{ code: PAGE_RESTYLE_SOURCE }]],
 	]);

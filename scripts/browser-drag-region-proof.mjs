@@ -685,18 +685,25 @@ async function main() {
 		// ---- P1: the page's own declaration, on the app's real tab view ------
 		const pageRegion = JSON.parse(
 			await inMain(
-				`const contents = E.webContents.getAllWebContents().find((c) => c.getURL().endsWith("/body-drag")); return contents.executeJavaScript(${JSON.stringify(`(() => { const r = ${DRAG_REGION_PROBE_SOURCE}(null, null); r.body = getComputedStyle(document.body).webkitAppRegion; r.declared = [...document.styleSheets].some((s) => [...s.cssRules].some((rule) => rule.cssText.includes("app-region"))); return JSON.stringify(r); })()`)});`,
+				`const contents = E.webContents.getAllWebContents().find((c) => c.getURL().endsWith("/body-drag")); return contents.executeJavaScript(${JSON.stringify(`(() => { const r = ${DRAG_REGION_PROBE_SOURCE}(null, null); r.body = getComputedStyle(document.body).webkitAppRegion; r.root = getComputedStyle(document.documentElement).webkitAppRegion; r.declared = [...document.styleSheets].some((s) => [...s.cssRules].some((rule) => rule.cssText.includes("app-region"))); return JSON.stringify(r); })()`)});`,
 			),
 		);
 		report.pageRegion = pageRegion;
 		check(
-			"P1: a tab page that declares `body { app-region: drag }` holds no region in the app",
+			"P1: a tab page that declares `body { app-region: drag }` claims nothing in the app, and reports",
 			pageRegion.declared === true &&
 				pageRegion.body === "none" &&
 				pageRegion.dragArea === 0 &&
 				pageRegion.dragRects === 0 &&
-				pageRegion.noDragRects === 0,
-			`declared in the page's sheet: ${pageRegion.declared}; computed on body: ${pageRegion.body}; ` +
+				// The root's one `no-drag` rect is what makes the document REPORT,
+				// so the region Electron holds for the tab is overwritten with an
+				// empty one (`browser-page-drag-regions-electron.test.mjs` reads
+				// that from Electron's own log; this app run cannot - the region
+				// debugger spins the main process when a view is detached, which
+				// is how this app presents and hides tabs).
+				pageRegion.noDragRects === 1 &&
+				pageRegion.root === "no-drag",
+			`declared in the page's sheet: ${pageRegion.declared}; computed on body: ${pageRegion.body}, on the root: ${pageRegion.root}; ` +
 				`draggable ${pageRegion.dragArea} px² of ${pageRegion.clipArea}; rects reported: ${pageRegion.dragRects} drag, ${pageRegion.noDragRects} no-drag`,
 		);
 
@@ -719,6 +726,36 @@ async function main() {
 			"an injected press reaches the page's button (delivery only - it enters below the window's hit test)",
 			clicks > 0,
 			`button click count: ${clicks}`,
+		);
+
+		// ---- a document that arrives with no commit (review round 1) ---------
+		// A `javascript:` URL returning markup replaces the Document and fires
+		// no `did-navigate`; the tab must treat it all the same.
+		const viaJavascriptUrl = JSON.parse(
+			await inMain(
+				`const contents = E.webContents.getAllWebContents().find((c) => c.getURL().endsWith("/body-drag"));
+				return (async () => {
+					const events = [];
+					for (const name of ["did-navigate", "dom-ready"]) contents.on(name, () => events.push(name));
+					await contents.executeJavaScript(${JSON.stringify(`location.href = ${JSON.stringify("javascript:'<!doctype html><html><head><title>js url</title><style>html,body{margin:0;height:100%}body{-webkit-app-region:drag}</style></head><body><p>from a javascript: URL</p></body></html>'")}; 0`)});
+					let seen = null;
+					for (let attempt = 0; attempt < 30; attempt++) {
+						await new Promise((resolve) => setTimeout(resolve, 150));
+						seen = await contents.executeJavaScript('({ text: document.body.textContent, body: getComputedStyle(document.body).webkitAppRegion, root: getComputedStyle(document.documentElement).webkitAppRegion })');
+						if (seen.text === "from a javascript: URL" && seen.body === "none") break;
+					}
+					return JSON.stringify({ events, ...seen });
+				})();`,
+			),
+		);
+		report.javascriptUrl = viaJavascriptUrl;
+		check(
+			"a `javascript:` URL document, which commits nothing, claims nothing either",
+			viaJavascriptUrl.text === "from a javascript: URL" &&
+				!viaJavascriptUrl.events.includes("did-navigate") &&
+				viaJavascriptUrl.body === "none" &&
+				viaJavascriptUrl.root === "no-drag",
+			`events: ${JSON.stringify(viaJavascriptUrl.events)}; computed on body: ${viaJavascriptUrl.body}, on the root: ${viaJavascriptUrl.root}`,
 		);
 	} finally {
 		renderer?.close();
