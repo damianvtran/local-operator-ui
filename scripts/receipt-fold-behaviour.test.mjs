@@ -640,6 +640,17 @@ const tailCards = (container) => [
 		"[data-inline-ask-tail] :is([data-inline-ask], [data-ask-receipt])",
 	),
 ];
+const groupedAskRows = (card, count) => {
+	const header = card.firstElementChild;
+	assert.equal(header.textContent, `${count} questions`, "multi-ask title");
+	assert.ok(header.matches(".border-b.border-hairline"));
+	assert.ok(header.querySelector('svg[aria-hidden="true"]'));
+	const rows = card.querySelector(".divide-y.divide-hairline");
+	assert.ok(rows, "dividers are between direct question rows");
+	assert.equal(rows.children.length, count);
+	for (const row of rows.children) assert.ok(row.matches(".px-3.py-2"));
+	return rows;
+};
 
 test("Ask cards stay at their requests through delayed receipts and a queue-free reload", async (t) => {
 	const user = userEntry();
@@ -976,9 +987,28 @@ test("the two-card PendingToDurable story stays in place across its ACK and publ
 		[...root.querySelectorAll("button")].find(
 			(el) => el.textContent.trim() === label,
 		);
-	await click(
-		container.querySelector('[data-inline-ask="a-fixture-checks"] button'),
+	const prompts = [
+		"Which verification checks should I run before deploying to the staging environment?",
+		"What is the test environment key?",
+	];
+	const pendingChecks = openCard(container, "a-fixture-checks");
+	const questionRows = groupedAskRows(pendingChecks, prompts.length);
+	assert.deepEqual(
+		[...questionRows.children].map((row) => row.textContent),
+		prompts,
 	);
+	const answer = button(pendingChecks, "Answer");
+	assert.equal(
+		document.getElementById(answer.getAttribute("aria-describedby")),
+		questionRows,
+	);
+	const single = openCard(container, "a-fixture-note");
+	assert.equal(
+		single.firstElementChild.textContent,
+		"Should I include release notes?",
+	);
+	assert.ok(button(single, "Answer").matches(".ms-auto.self-end"));
+	await click(answer);
 	const form = container.querySelector('[data-lo-ask-row="a-fixture-checks"]');
 	await click(form.querySelector('[data-ask-option="Smoke checks"]'));
 	const secret = form.querySelector("input[data-ask-secret]");
@@ -1000,7 +1030,23 @@ test("the two-card PendingToDurable story stays in place across its ACK and publ
 	assert.ok(before(note, cardFor(container, "between-asks")));
 	assert.ok(before(cardFor(container, "between-asks"), checks));
 	assert.ok(before(checks, cardFor(container, "after-asks")));
-	assert.ok(checks.textContent.includes("Smoke checks"));
+	const pairs = groupedAskRows(checks, prompts.length);
+	assert.equal(pairs.localName, "dl");
+	assert.deepEqual(
+		[...pairs.children].map((row) =>
+			[...row.children].map((cell) => [cell.localName, cell.textContent]),
+		),
+		[
+			[
+				["dt", prompts[0]],
+				["dd", "Smoke checks"],
+			],
+			[
+				["dt", prompts[1]],
+				["dd", "[FIXTURE_KEY]"],
+			],
+		],
+	);
 	assert.ok(!container.textContent.includes("synthetic-test-value"));
 	const text = checks.textContent;
 	await click(button(container, "Publish durable receipt"));
@@ -1302,11 +1348,17 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 	const user = userEntry();
 	const original = askRow("reuse", user.ts * 1000 + 1, [
 		{ id: "q", question: "Original question?" },
+		{ id: "build", question: "Where should the **build** go?" },
+		{ id: "confirm", question: "Ready to proceed?" },
 	]);
 	const timeout = entry({
 		kind: "custom",
 		custom_type: "ask_timeout",
-		details: { ask_id: original.ask_id, waited_s: 1 },
+		details: {
+			ask_id: original.ask_id,
+			waited_s: 1,
+			questions: [...original.questions, { id: "blank", question: " " }],
+		},
 	});
 	const late = {
 		...original,
@@ -1339,13 +1391,24 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 			!timeoutCard.className.includes("border-s"),
 		"timed-out ask renders bordered AskCard chrome rather than side-line",
 	);
+	const timeoutRows = groupedAskRows(timeoutCard, original.questions.length);
+	const indicator = timeoutCard.querySelector("[data-ask-timeout-indicator]");
 	assert.ok(
-		timeoutCard.querySelector("[data-ask-timeout-indicator]"),
-		"timed-out AskCard renders timed-out indicator",
+		indicator && before(timeoutRows, indicator),
+		"timed-out indicator follows the question group",
 	);
 	await render(timeOutHistory, askOptions([late]));
 	const [lateCard] = tailCards(container);
-	assert.ok(lateCard.textContent.includes("Late decision"));
+	const lateRows = groupedAskRows(lateCard, original.questions.length);
+	assert.equal(
+		lateCard.querySelector("p").textContent,
+		"Answered late — not yet delivered",
+	);
+	assert.equal(lateRows.querySelector("dt strong").textContent, "build");
+	assert.equal(
+		lateRows.querySelector('dd[dir="auto"]').textContent,
+		"Late decision",
+	);
 	await render(history, askOptions([]));
 	assert.ok(
 		tailCards(container)[0] === lateCard,
@@ -1412,6 +1475,23 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 		"a later final answer also restores journal order",
 	);
 	assert.ok(cardFor(container, settled.id));
+});
+
+test("dismissed ask receipts with questions stay status-only", async (t) => {
+	const user = userEntry();
+	const ask = askRow("dismissed", user.ts * 1000 + 1, [
+		{ id: "first", question: "First question?" },
+		{ id: "second", question: "Second question?" },
+	]);
+	const receipt = durableAsk({ ...ask, status: "dismissed", answers: {} });
+	const { container } = await mount(t, replay([user, receipt]).records);
+	const card = cardFor(container, receipt.id).querySelector(
+		"[data-ask-receipt]",
+	);
+	assert.equal(
+		card.textContent,
+		`Dismissed by you — no longer needed (ask ${ask.ask_id})`,
+	);
 });
 
 test("expanding a unified bar reveals every hidden job result and receipt flat with zero nested folds", async (t) => {
