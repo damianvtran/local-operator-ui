@@ -961,10 +961,9 @@ export type CanonicalTranscriptProps = {
 	 * for a cached FRAGMENT: when the taller page lands the column overflows, the
 	 * margin resolves to zero, and every row drops to the bottom in one frame
 	 * (measured: first visible row +200.6 px, last row +212.6 px, 26/26 and 16/16
-	 * runs at 500/700 KB tool results). So the anchor is dropped while such a
-	 * fragment is stale, and only then; the rule and its truth table live in
-	 * `paint-top-anchor.ts`. Absent or null is "no cache entry" - a live pane, or
-	 * a caller that set `stale` itself - which keeps today's layout.
+	 * runs at 500/700 KB tool results). Keep the fragment's anchor until usable
+	 * history arrives, independently of the owner's metadata. Null or absent
+	 * means no cached coverage controls the layout (`paint-top-anchor.ts`).
 	 */
 	paintComplete?: boolean | null;
 	/**
@@ -6144,14 +6143,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
 	/*
-	 * The column's top anchor, for THIS pane: the ordinary layout unless the rows
-	 * are a stale cached fragment (see `paint-top-anchor.ts`).
+	 * The column's anchor depends on the rows' coverage, even if their owner's
+	 * live metadata has already arrived (see `paint-top-anchor.ts`).
 	 */
-	const topAnchor = paintKeepsTopAnchor({
-		stale,
-		complete: paintComplete === true,
-		hasEntry: paintComplete !== null && paintComplete !== undefined,
-	});
+	const topAnchor = paintKeepsTopAnchor(paintComplete);
 
 	/*
 	 * The END of the click-to-visible trace: the first commit that paints a

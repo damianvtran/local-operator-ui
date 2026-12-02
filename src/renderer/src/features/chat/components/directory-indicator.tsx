@@ -102,6 +102,8 @@ type DirectoryIndicatorProps = {
 	 * unmounting this component. See `LABEL` below for why that matters.
 	 */
 	currentWorkingDirectory?: string;
+	/** A known remote working directory must not be shortened against this device's home. */
+	abbreviateHome?: boolean;
 	/**
 	 * Where a chosen directory goes. Omit to render read-only: the chip then shows
 	 * the directory and explains, via `readOnlyReason`, why it cannot be changed
@@ -493,6 +495,7 @@ export const DirectoryIndicator = forwardRef<
 >(function DirectoryIndicator(
 	{
 		currentWorkingDirectory,
+		abbreviateHome = true,
 		writePath,
 		readOnlyReason,
 		pending = false,
@@ -815,7 +818,10 @@ export const DirectoryIndicator = forwardRef<
 		[homeDirectory],
 	);
 
-	const shown = formatDirectory(currentWorkingDirectory || "");
+	const shown = formatDirectoryWithHome(
+		currentWorkingDirectory || "",
+		abbreviateHome ? homeDirectory : null,
+	);
 	const isInvalid =
 		invalidPath !== null && invalidPath === currentWorkingDirectory;
 	/*

@@ -5651,6 +5651,11 @@ function SessionPanel({
 					 * pane will refuse (UX U1 / design D3).
 					 */
 					paneHasSession={paneHasSession}
+					// Draft promotion keeps its mount through the first send. Reserve only
+					// for a pane opened on an established chat, not on that promotion.
+					reserveConversationChrome={
+						Boolean(sessionId) && draftKey === null && !bornFromDraft.current
+					}
 					sendError={composerSendError}
 					soundStopConfirmation={soundStopConfirmation}
 					undelivered={undeliveredTurn}

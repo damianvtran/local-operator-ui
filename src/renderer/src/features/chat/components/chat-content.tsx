@@ -553,6 +553,8 @@ type ChatContentProps = {
 	 * forwarded verbatim to the composer. See `MessageInputProps.paneHasSession`.
 	 */
 	paneHasSession?: boolean;
+	/** See `MessageInputProps.reserveConversationChrome`. */
+	reserveConversationChrome?: boolean;
 	/**
 	 * The dispatcher's own note surface, borrowed by the composer so a staged
 	 * reassembly and an unanswerable name list can say what happened. Forwarded
@@ -1103,6 +1105,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		onSlashCommand,
 		onSlashNote,
 		paneHasSession,
+		reserveConversationChrome,
 		canonical,
 		undelivered = null,
 		runDetails,
@@ -3404,15 +3407,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											 * The cached paint's own THREE facts, beside the rows it seeded: where
 											 * the reader was, whether a turn was running when this window
 											 * last showed the conversation, and whether those rows were all of it.
-											 * All are claims the snapshot corrects; all are one-shot reads of the
-											 * paint, not live state (`use-canonical-session` clears them in the
-											 * snapshot's commit).
+											 * These are not live state. The snapshot retires scroll and liveness;
+											 * only usable history can take over the cached rows' coverage.
 											 */
 											restoredScroll={canonical.view.paintScroll}
 											paintRunning={canonical.view.paintBusy}
 											/*
-											 * And the one the LAYOUT reads: a cached fragment shorter than the pane
-											 * must not top-anchor, or the page that lands moves every row.
+											 * A cached fragment keeps its anchor until usable history arrives.
 											 */
 											paintComplete={canonical.view.paintComplete}
 										/>
@@ -3883,6 +3884,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * both present on a draft pane (UX U1).
 								 */
 								paneHasSession={paneHasSession}
+								reserveConversationChrome={reserveConversationChrome}
 								/*
 								 * The SAME derived model the header trigger and the pane read, handed
 								 * to the composer so its status row states the plan's size without a

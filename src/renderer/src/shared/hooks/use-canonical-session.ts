@@ -522,11 +522,9 @@ export type CanonicalSessionView = {
 	 *
 	 * The layout's own fact (`paint-top-anchor.ts`): a cached fragment that is
 	 * shorter than the pane must be bottom-aligned, because the taller page that
-	 * replaces it would move every row by the pane's leftover height. It rides
-	 * beside `stale` rather than replacing it - a fresh mount is not stale and a
-	 * complete paint is stale without being a fragment - and the snapshot clears
-	 * it in the same commit that withdraws `stale`, because from then on the rows
-	 * are the owner's and completeness is not a claim the cache can make.
+	 * replaces it would move every row by the pane's leftover height. Unlike
+	 * `stale` and `paintBusy`, this describes row coverage, not the connection:
+	 * a metadata-only snapshot cannot retire it. An applied history page does.
 	 */
 	paintComplete: boolean | null;
 	/**
@@ -2945,8 +2943,8 @@ export function useCanonicalSessionStream(
 			// A cached paint is a real memory of a real transcript, but it is not the
 			// owner's current state — so it says so until the snapshot lands.
 			stale: seed?.stale ?? false,
-			// The reader's place and the turn's liveness travel with the paint; both are
-			// consumed once and both are corrected by the snapshot.
+			// Place and liveness travel with the paint. Coverage travels with the rows
+			// until the snapshot or its already-scheduled reconcile supplies history.
 			paintScroll: seed?.scroll ?? null,
 			paintBusy: seed?.busy ?? false,
 			paintComplete: seed ? seed.complete : null,
@@ -4211,6 +4209,10 @@ export function useCanonicalSessionStream(
 					 * releases them once their read budget is spent.
 					 */
 					const named = pageLabels(page.entries, known);
+					const provesHistory =
+						page.entries.length > 0 ||
+						(page.collapsed_segments?.length ?? 0) > 0 ||
+						!coldAtDispatch;
 					const left = new Set(state.labelPending);
 					for (const id of named) left.delete(id);
 					return {
@@ -4252,11 +4254,11 @@ export function useCanonicalSessionStream(
 						 * walk STARTED (see `walkTail`), so a warm that lands while the read
 						 * is in flight cannot re-classify the stale cold answer.
 						 */
-						hydrated:
-							state.hydrated ||
-							page.entries.length > 0 ||
-							(page.collapsed_segments?.length ?? 0) > 0 ||
-							!coldAtDispatch,
+						hydrated: state.hydrated || provesHistory,
+						paintComplete:
+							beforeId === undefined && !page.cursor_missing && provesHistory
+								? null
+								: state.paintComplete,
 						labelPending: left.size ? left : NO_LABELS_PENDING,
 						/*
 						 * A MARKED ID THIS PAGE NAMED STOPS BEING MARKED (round 4). The mark is a
@@ -5246,6 +5248,10 @@ export function useCanonicalSessionStream(
 							// proof of hydration. Everything else in this arm still applies.
 							const pageUsable =
 								!snapshot.history.cursor_missing && !pageFenced;
+							const pageProvesHistory =
+								pageUsable &&
+								(snapshot.history.entries.length > 0 ||
+									(snapshot.history.collapsed_segments?.length ?? 0) > 0);
 							// Order matters and is the contract: replayed events, then
 							// the durable page (authoritative for every id it names),
 							// then the live seed for the turn still in flight.
@@ -5356,10 +5362,8 @@ export function useCanonicalSessionStream(
 									snapshot.frontend.snapshot.live_events,
 								),
 								status: "live",
-								// The reconcile, in the same commit as the rows: the caption
-								// and the cached rows it describes go together, so the reader
-								// never sees a reconciled transcript labelled as last-saved or
-								// the reverse.
+								// The fresh owner has answered; its readings and liveness can
+								// paint immediately, even if history still owes a tail.
 								stale: false,
 								// And the paint's claim about a running turn goes with it: the
 								// snapshot's own `frontend.streaming` is the authority from this
@@ -5367,9 +5371,10 @@ export function useCanonicalSessionStream(
 								// outlive the answer.
 								paintBusy: false,
 								paintScroll: null,
-								// The snapshot is the authority for coverage too: the page defined the
-								// cursor and `hasMore`, so the cache's own guess stops here.
-								paintComplete: null,
+								// Do not move the same cached suffix to the top just because
+								// its owner answered without a usable page. Retire its anchor
+								// only when the first history that can replace it is applied.
+								paintComplete: pageProvesHistory ? null : next.paintComplete,
 								frontend: {
 									...snapshot.frontend.snapshot,
 									/*
@@ -5418,11 +5423,7 @@ export function useCanonicalSessionStream(
 								// exactly the case `/history` exists to settle, and it is
 								// already asked once per snapshot, so the greeting waits for
 								// that answer.
-								hydrated:
-									next.hydrated ||
-									(pageUsable &&
-										(snapshot.history.entries.length > 0 ||
-											(snapshot.history.collapsed_segments?.length ?? 0) > 0)),
+								hydrated: next.hydrated || pageProvesHistory,
 								/*
 								 * A SNAPSHOT IS THE FIRST PROOF THE VIEW IS CURRENT AGAIN. It is the
 								 * frame a reconnect or a fresh subscription starts from, so whatever
@@ -7091,22 +7092,11 @@ export function useCanonicalSessionStream(
 						pendingSendForView(identityRef.current) !== null,
 					),
 					/*
-					 * AND THE PAINT'S COVERAGE WHEN ITS SNAPSHOT NEVER LANDED (agent review
-					 * round 1, F1 / QA Q1). A pane still `stale` here is painting the rows
-					 * this cache seeded, and their transcript carries no paging cursor - so
-					 * re-deriving `complete` from it demotes a short conversation the last
-					 * visit had proved whole. The next return then bottom-aligns it and the
-					 * page that lands moves every row UP (measured 253.1 px on a one-turn
-					 * session, 4/4). `writePaint` takes the seed's answer instead; once the
-					 * snapshot lands it withdraws the field (`paintComplete: null`) and the
-					 * derivation is the authority again, exactly as for a live pane.
-					 *
-					 * Read from the same ref as the rows, so it is the claim the last
-					 * committed frame was painting.
+					 * Keep the seed's coverage if no usable history has replaced it.
+					 * The cached transcript has no paging cursor, so a rapid departure
+					 * before the tail lands must not demote a complete short conversation.
 					 */
-					complete: viewRef.current.stale
-						? (viewRef.current.paintComplete ?? undefined)
-						: undefined,
+					complete: viewRef.current.paintComplete ?? undefined,
 				});
 			/*
 			 * AND THIS PANE'S OUTSTANDING READS GO WITH IT (agent review round 3, M2's
@@ -8039,6 +8029,7 @@ export function useCanonicalSessionStream(
 		commitView((current) => ({
 			...current,
 			transcript: clearTranscript(current.transcript),
+			paintComplete: null,
 			// The failure described rows the reader has just cleared.
 			olderFailed: false,
 			/*

@@ -1258,6 +1258,8 @@ export type MessageInputProps = {
 	 * the pane whose next Enter is refused (UX U1).
 	 */
 	paneHasSession?: boolean;
+	/** Reserve the main conversation's metadata slots even before its readings arrive. */
+	reserveConversationChrome?: boolean;
 	/**
 	 * The session's own readings — model, effort, context, spend — and the way
 	 * to open each one's picker.
@@ -2030,6 +2032,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onSlashCommand,
 			onSlashNote,
 			paneHasSession: propPaneHasSession,
+			reserveConversationChrome = false,
 			runDetails,
 			recordingProbe = EMPTY_RECORDING_PROBE,
 			onCredentialsStored,
@@ -2042,6 +2045,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// Copy follows backend locale changes without altering composer state or handlers.
 		const locale = useI18nLocale();
 		messageInputRenderCount.current += 1;
+		const reserveMetadata =
+			reserveConversationChrome && !sessionStatus?.withholdContext;
 		/*
 		 * The canonical session's cwd is the answer where there is one; the legacy
 		 * agent record is the fallback so the old backend path keeps its chip.
@@ -9281,52 +9286,65 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * therefore sits inboard of the row as well; see its own comment for why it
 				 * is the alert's sibling rather than its child.
 				 *
-				 * KEYED ON THE CONVERSATION, and that is a requirement rather than
-				 * tidiness: the composer is not remounted on a session switch, so a goal
-				 * expanded in one conversation would arrive expanded in the next. The
-				 * goal's expansion is deliberately not persisted (spec § 3.3), and this
-				 * key is the whole reset mechanism.
+				 * Keep the disclosures and error fallback keyed to the conversation,
+				 * not to the slot: a host that reuses the composer must not pass an
+				 * expanded goal or a failed reading to the next conversation.
 				 *
-				 * It returns null when the session has neither a goal nor a plan, so a
-				 * legacy pane and a fresh draft reserve no height at all. It renders inside
-				 * an error boundary with an empty fallback for the readings' own reason: a
-				 * crash in metadata must not cost the ability to type.
+				 * In the main conversation keep one chip line (`h-6` plus the row's
+				 * `pb-2`/`pb-1`) even when there are no readings or metadata throws.
+				 * An empty slot has no label or action, and longer/wrapped status can
+				 * still grow naturally. Drafts and secondary composers keep their
+				 * existing fit-to-content layout.
 				 */}
-				<ErrorBoundary fallback={null}>
-					<ComposerStatusRow
-						key={conversationId}
-						frontend={sessionStatus?.frontend}
-						/*
-						 * THE MERGED ASK FRAME, never `undefined` on the app's path: `null` means
-						 * the read is still in flight, and the row must paint that state rather
-						 * than fall back to a claimless snapshot. `undefined` (no page supplied
-						 * one) keeps the row reading `frontend`.
-						 */
-						askFrontend={sessionStatus?.asks}
-						runDetails={runDetails}
-						isSmallView={isSmallView}
-						askExpanded={askExpanded}
-						onAskToggle={onAskToggle}
-						askOutcomes={askOutcomes}
-						/*
-						 * The judge stalling is a state the user cannot read off 0px of ink, so the
-						 * row writes one sentence about it to the transcript (design D2) — through
-						 * the composer's EXISTING note channel rather than a second one, which is
-						 * that prop's own rule (`onSlashNote`). A pane with no canonical session
-						 * falls back to the legacy chat store inside it, so the sentence always
-						 * lands somewhere the user reads.
-						 */
-						onNote={onSlashNote}
-						/*
-						 * The row's last activity chip unmounts when its work settles. If
-						 * that chip held focus the browser drops it to `<body>`, so the row
-						 * hands it back HERE rather than finding the box itself: this is
-						 * where the composer's own ref lives, and `textareaRef` is the same
-						 * node the field renders (`UX round 1, U1`).
-						 */
-						onFocusComposer={() => textareaRef.current?.focus()}
-					/>
-				</ErrorBoundary>
+				<div
+					data-lo-composer-activity-slot={reserveMetadata ? "" : undefined}
+					className={cn(
+						reserveMetadata
+							? isSmallView
+								? "min-h-7"
+								: "min-h-8"
+							: "contents",
+					)}
+				>
+					<ErrorBoundary
+						fallbackRender={() => null}
+						resetKeys={[conversationId]}
+					>
+						<ComposerStatusRow
+							key={conversationId}
+							frontend={sessionStatus?.frontend}
+							/*
+							 * THE MERGED ASK FRAME, never `undefined` on the app's path: `null` means
+							 * the read is still in flight, and the row must paint that state rather
+							 * than fall back to a claimless snapshot. `undefined` (no page supplied
+							 * one) keeps the row reading `frontend`.
+							 */
+							askFrontend={sessionStatus?.asks}
+							runDetails={runDetails}
+							isSmallView={isSmallView}
+							askExpanded={askExpanded}
+							onAskToggle={onAskToggle}
+							askOutcomes={askOutcomes}
+							/*
+							 * The judge stalling is a state the user cannot read off 0px of ink, so the
+							 * row writes one sentence about it to the transcript (design D2) — through
+							 * the composer's EXISTING note channel rather than a second one, which is
+							 * that prop's own rule (`onSlashNote`). A pane with no canonical session
+							 * falls back to the legacy chat store inside it, so the sentence always
+							 * lands somewhere the user reads.
+							 */
+							onNote={onSlashNote}
+							/*
+							 * The row's last activity chip unmounts when its work settles. If
+							 * that chip held focus the browser drops it to `<body>`, so the row
+							 * hands it back HERE rather than finding the box itself: this is
+							 * where the composer's own ref lives, and `textareaRef` is the same
+							 * node the field renders (`UX round 1, U1`).
+							 */
+							onFocusComposer={() => textareaRef.current?.focus()}
+						/>
+					</ErrorBoundary>
+				</div>
 				{/*
 				 * The session issue, between the persistent status row and the transient
 				 * send-error alert: ambient context sits outboard of the alert that points
@@ -10057,7 +10075,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						data-lo-composer-measure=""
 						data-tour-tag="chat-input-textarea"
 					>
-						<div className="composer-dock-shelf" data-lo-composer-shelf="">
+						<div
+							className="composer-dock-shelf"
+							data-lo-composer-shelf=""
+							data-lo-composer-shelf-reserved={reserveMetadata ? "" : undefined}
+						>
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
 							 * truthy, and not on the session being idle.
@@ -10086,6 +10108,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								<DirectoryIndicator
 									ref={cwdChipRef}
 									currentWorkingDirectory={cwdToShow}
+									abbreviateHome={sessionStatus?.servingLocality !== "remote"}
 									writePath={cwdWritePath}
 									pending={cwdPending}
 									pendingAccepted={cwdPendingAccepted}
@@ -10097,7 +10120,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								/>
 							)}
 							{sessionStatus && (
-								<ErrorBoundary fallback={null}>
+								<ErrorBoundary
+									fallbackRender={() => null}
+									resetKeys={[conversationId]}
+								>
 									<SessionStatusStrip
 										composerPickerHost={composerPickerHost}
 										frontend={sessionStatus.frontend}

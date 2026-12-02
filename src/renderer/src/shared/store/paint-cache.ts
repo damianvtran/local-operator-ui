@@ -213,8 +213,8 @@ export type PaintedConversation = {
 	 *
 	 * A CLAIM ABOUT COVERAGE, NOT FRESHNESS: `stale` says these rows may be
 	 * behind; this says they are not merely the tail of the conversation. The pane
-	 * reads the two separately, and the layout takes completeness into account
-	 * only while `stale` holds.
+	 * reads the two separately: a metadata-only snapshot can end `stale` without
+	 * replacing the cached rows' coverage.
 	 */
 	complete: boolean;
 };
@@ -427,9 +427,8 @@ export function writePaint(
 		 * (`oldestId` is cleared on the way in), so re-deriving would demote a
 		 * complete short conversation to incomplete and the NEXT return would
 		 * bottom-align it, then jump up when its page landed (agent review F1 / QA Q1,
-		 * measured 253.1 px on a one-turn session). Supplied only while the pane is
-		 * stale - the snapshot's page is the authority once it lands - and a trim
-		 * still decides first (see `complete` below).
+		 * measured 253.1 px on a one-turn session). Supplied until a usable history
+		 * page takes over; a trim still decides first (see `complete` below).
 		 */
 		complete?: boolean;
 	},
@@ -534,11 +533,11 @@ export function writePaint(
 		 * can only add below what this paint shows - the direction new rows are
 		 * allowed to arrive in.
 		 *
-		 * A CARRIED claim (a pane still stale at the write) is taken as-is rather
+		 * A CARRIED claim (a pane still using cached coverage) is taken as-is rather
 		 * than OR-ed with the derivation: the cache cleared that transcript's cursor
 		 * on the way in, so the derivation can only ever say "incomplete" there and
 		 * the seed's answer is the only coverage this paint ever had. The trim still
-		 * wins: rows that arrived live during the stale window can push the paint
+		 * wins: rows that arrived before usable history can push the paint
 		 * over a ceiling, and what survives is then a suffix whatever the entry said.
 		 */
 		complete:

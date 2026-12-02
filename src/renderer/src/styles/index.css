@@ -3416,7 +3416,9 @@ html[data-glass~="sidebar"]
 	gap: var(--spacing);
 }
 
-.composer-dock-shelf:empty {
+/* The main conversation keeps the same shelf box while its own readings
+ * load. Other composers still collapse when they have nothing to show. */
+.composer-dock-shelf:empty:not([data-lo-composer-shelf-reserved]) {
 	display: none;
 }
 
@@ -3431,7 +3433,9 @@ html[data-glass~="sidebar"]
 	display: none;
 }
 
-.composer-dock:not(:has(.composer-dock-shelf > *)),
+.composer-dock:not(
+		:has(.composer-dock-shelf > *, [data-lo-composer-shelf-reserved])
+	),
 .composer-dock:has(
 		.composer-dock-shelf > [data-lo-session-strip-bandless]:only-child
 	) {
