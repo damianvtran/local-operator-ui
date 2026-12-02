@@ -357,13 +357,7 @@ export class TabRegistry {
 	/** What `click`/`press` left armed after answering early: the per-hop gate
 	 * and the clipboard arm keep their full window here (`actions/armed-tail.ts`).
 	 * The lane below hands the tab over to the next command through it. */
-	readonly tails = new ArmedTails({
-		now: () => performance.now(),
-		setTimer: (fn, ms) => {
-			const timer = setTimeout(fn, ms);
-			return () => clearTimeout(timer);
-		},
-	});
+	readonly tails = new ArmedTails();
 	private readonly epochListeners: Array<
 		(tabId: number, epoch: number) => void
 	> = [];

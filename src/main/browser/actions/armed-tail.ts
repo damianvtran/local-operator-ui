@@ -57,7 +57,21 @@ export class ArmedTails {
 	/** Tabs a reading command is on right now (`enter`/`leave`). */
 	private readonly reading = new Set<number>();
 
-	constructor(private readonly options: ArmedTailsOptions) {}
+	private readonly options: ArmedTailsOptions;
+
+	/** Without options the real clock is used. The default is built HERE, in the
+	 * constructor, so the registry can hold `new ArmedTails()` as a plain field:
+	 * the bytecode build refuses an arrow anywhere inside a class-property
+	 * initialiser, a callback handed to a constructor included. */
+	constructor(options?: ArmedTailsOptions) {
+		this.options = options ?? {
+			now: () => performance.now(),
+			setTimer: (fn, ms) => {
+				const timer = setTimeout(fn, ms);
+				return () => clearTimeout(timer);
+			},
+		};
+	}
 
 	/** The action on this tab wants what is armed around it to stay armed for
 	 * `ms` more. One-shot: cleared by the next take-over, so a later command that

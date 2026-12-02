@@ -164,7 +164,12 @@ export class ActionSettle {
 	private cancelCap: (() => void) | null = null;
 	private cancelFloor: (() => void) | null = null;
 	private outcome: SettleOutcome | null = null;
-	private resolve: (outcome: SettleOutcome) => void = () => undefined;
+	// ASSIGNED IN THE CONSTRUCTOR, never initialised here with an arrow: the
+	// shipping main bundle is V8 bytecode, and its transform refuses an arrow
+	// inside a class property ("Unable to transform arrow inside class
+	// property"; `host.ts` records the release that cost). CI's bytecode build
+	// caught exactly that on this field.
+	private resolve!: (outcome: SettleOutcome) => void;
 	readonly done: Promise<SettleOutcome>;
 
 	constructor(private readonly options: ActionSettleOptions) {
