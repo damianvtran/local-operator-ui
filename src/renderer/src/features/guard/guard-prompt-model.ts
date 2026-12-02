@@ -27,8 +27,20 @@ import {
 	type GuardConsentDisclosure,
 	type GuardScope,
 } from "../../../../shared/guard-consent";
+import {
+	GUARD_WORK_SCOPE_OPERATION,
+	type GuardAgentScopeMode,
+	type GuardTeamScopeMode,
+} from "../../../../shared/guard-work-scope";
 import type { MeshApprovalRow } from "../mesh/mesh-approvals";
 import { ORG_MARK } from "./guard-org-mark";
+
+/**
+ * Synchronous in-flight answer latch keyed by `approvalId` (S-5 / NIT-3).
+ * Shared across `GuardPromptEntries` and `GuardRequestNotifier` so two mounted
+ * surfaces cannot submit concurrent answers for the same Guard card.
+ */
+export const guardAnswersInFlight = new Set<string>();
 
 /** `sha256:<64 hex>` - the exact pattern the host's closed body model accepts. */
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -253,4 +265,111 @@ export function guardWaitingViews(
  */
 export function guardSettingsRoute(waiting: number): string {
 	return waiting > 0 ? "/settings?section=radient" : "/settings";
+}
+
+/* --------------------- agent-proposed guard_work_scope approval card */
+
+export type GuardWorkScopeProposalView = {
+	approvalId: string;
+	tenant: string;
+	/** The org's display name: untrusted, sanitised on parse, drawn inside `<bdi>`. */
+	org: string;
+	teamScopeMode: GuardTeamScopeMode | null;
+	teamIds: string[];
+	teamNames: string[];
+	agentScopeMode: GuardAgentScopeMode | null;
+	agentIds: string[];
+	agentNames: string[];
+	includeChiefOfStaff: boolean | null;
+	paused: boolean | null;
+	summary: string | null;
+	expiresAt: readonly (number | null)[];
+	/** `null` unless the host says it may sign this exact card and both digests parse. */
+	approveRequest: DesktopRequest | null;
+	/** Always available: a decline is the safe direction and never signs. */
+	declineRequest: DesktopRequest;
+};
+
+/**
+ * The typed accept request for a `guard_work_scope` proposal card, or `null`
+ * when this row cannot send one (same digest-echo rules as `guardShareRequest`).
+ */
+export function guardWorkScopeApproveRequest(
+	row: MeshApprovalRow,
+): DesktopRequest | null {
+	const typed = row.guardWorkScope;
+	if (row.kind !== "guard" || row.state !== "requested" || !typed) return null;
+	const disclosure = typed.disclosure;
+	if (typed.signable_here !== true || !disclosure) return null;
+	if (
+		disclosure.operation !== undefined &&
+		disclosure.operation !== GUARD_WORK_SCOPE_OPERATION
+	)
+		return null;
+	if (
+		disclosure.approval_id !== undefined &&
+		disclosure.approval_id !== row.approvalId
+	)
+		return null;
+	const disclosureDigest = typed.disclosure_digest;
+	if (
+		!disclosureDigest ||
+		!DIGEST.test(typed.request_digest) ||
+		!DIGEST.test(disclosureDigest)
+	)
+		return null;
+	return {
+		op: "approvals.approveOperation",
+		approvalId: row.approvalId,
+		operation: GUARD_WORK_SCOPE_OPERATION,
+		requestDigest: typed.request_digest,
+		disclosureDigest,
+	};
+}
+
+/** The apply retry for a signed `guard_work_scope` card whose apply was refused. */
+export function guardWorkScopeApplyRequest(
+	view: GuardWorkScopeProposalView,
+): DesktopRequest | null {
+	const accept = view.approveRequest;
+	if (!accept || accept.op !== "approvals.approveOperation") return null;
+	return { ...accept, op: "approvals.applyOperation" };
+}
+
+/** Build the pure view model for an agent-proposed `guard_work_scope` card. */
+export function guardWorkScopeProposalView(
+	row: MeshApprovalRow,
+): GuardWorkScopeProposalView | null {
+	const disclosure = row.guardWorkScope?.disclosure;
+	if (row.kind !== "guard" || !disclosure) return null;
+	return {
+		approvalId: row.approvalId,
+		tenant: disclosure.tenant,
+		org: disclosure.org_display_name,
+		teamScopeMode: disclosure.team_scope_mode,
+		teamIds: disclosure.team_ids,
+		teamNames: disclosure.team_names,
+		agentScopeMode: disclosure.agent_scope_mode,
+		agentIds: disclosure.agent_ids,
+		agentNames: disclosure.agent_names,
+		includeChiefOfStaff: disclosure.include_chief_of_staff,
+		paused: disclosure.paused,
+		summary: disclosure.summary,
+		expiresAt: [disclosure.expires_at ?? null, row.expiresAt],
+		approveRequest: guardWorkScopeApproveRequest(row),
+		declineRequest: { op: "approvals.deny", approvalId: row.approvalId },
+	};
+}
+
+/** Waiting (`requested`) agent-proposed `guard_work_scope` cards with parseable disclosures. */
+export function guardWaitingWorkScopeViews(
+	rows: readonly MeshApprovalRow[],
+): GuardWorkScopeProposalView[] {
+	const views: GuardWorkScopeProposalView[] = [];
+	for (const row of rows) {
+		if (row.kind !== "guard" || row.state !== "requested") continue;
+		const view = guardWorkScopeProposalView(row);
+		if (view) views.push(view);
+	}
+	return views;
 }

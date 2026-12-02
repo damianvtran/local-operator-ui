@@ -683,5 +683,245 @@
 		"role": "Inline warning when Keep private or Finish work session fails",
 		"tone": "plain, calm, factual",
 		"note": ""
+	},
+	"ui.guard.popup_region_aria": {
+		"role": "Accessible region label for the floating Radient Guard desktop notification popup",
+		"tone": "plain, calm, factual",
+		"note": "Radient Guard is a product name and stays verbatim."
+	},
+	"ui.guard.popup_consent_title": {
+		"role": "Heading on the floating desktop notification card for a pending Guard consent prompt",
+		"tone": "plain, calm, factual; sentence case",
+		"note": "Radient Guard is a product name and stays verbatim."
+	},
+	"ui.guard.popup_consent_body": {
+		"role": "Body sentence on the floating desktop notification card when an org admin enables Radient Guard",
+		"tone": "plain, calm, factual; privacy copy, never alarming",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.popup_consent_widening_body": {
+		"role": "Body sentence on the floating desktop notification card when an org admin requests additional Guard scopes",
+		"tone": "plain, calm, factual; privacy copy, never alarming",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.popup_button_review_approve": {
+		"role": "Button on the floating Guard request notification card that opens the full consent review dialog",
+		"tone": "Short label, sentence case",
+		"note": "Opens the review dialog; does not immediately grant."
+	},
+	"ui.guard.popup_button_decline": {
+		"role": "Button on the floating Guard notification card to decline the request",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.popup_button_later": {
+		"role": "Button on the floating Guard notification card to dismiss the popup for this session while keeping the request pending in Settings",
+		"tone": "Short label, sentence case",
+		"note": "Does not decline; simply dismisses the popup."
+	},
+	"ui.guard.popup_dismiss_aria": {
+		"role": "Accessible label for the close icon button on the floating Guard notification card",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.popup_scope_title": {
+		"role": "Heading on the floating desktop notification card for an agent-proposed Guard scope update",
+		"tone": "plain, calm, factual; sentence case",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.popup_scope_description": {
+		"role": "Lead sentence on a Guard settings proposal card explaining that an agent proposed scope changes",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.popup_scope_button_approve": {
+		"role": "Button to approve an agent-proposed Guard settings update",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.popup_scope_entry_title": {
+		"role": "Heading on the Settings entry row for a pending agent-proposed Guard settings update",
+		"tone": "plain, calm, factual; sentence case",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.popup_scope_detail_teams": {
+		"role": "Detail line listing the proposed team sharing scope on a Guard settings proposal card",
+		"tone": "plain, calm, factual",
+		"note": "{value} is either a localized scope mode label or a comma-separated list of team names."
+	},
+	"ui.guard.popup_scope_detail_agents": {
+		"role": "Detail line listing the proposed standalone-agent sharing scope on a Guard settings proposal card",
+		"tone": "plain, calm, factual",
+		"note": "{value} is either a localized scope mode label or a comma-separated list of agent names."
+	},
+	"ui.guard.popup_scope_detail_cos": {
+		"role": "Detail line listing the proposed Chief of Staff sharing setting on a Guard settings proposal card",
+		"tone": "plain, calm, factual",
+		"note": "{value} is either popup_scope_value_included or popup_scope_value_not_included."
+	},
+	"ui.guard.popup_scope_detail_paused": {
+		"role": "Detail line listing the proposed pause/resume state on a Guard settings proposal card",
+		"tone": "plain, calm, factual",
+		"note": "{value} is either popup_scope_value_paused or popup_scope_value_active."
+	},
+	"ui.guard.popup_scope_value_included": {
+		"role": "Value indicating Chief of Staff sessions are included in sharing scope",
+		"tone": "Short label, sentence case",
+		"note": "Substituted into popup_scope_detail_cos."
+	},
+	"ui.guard.popup_scope_value_not_included": {
+		"role": "Value indicating Chief of Staff sessions are not included in sharing scope",
+		"tone": "Short label, sentence case",
+		"note": "Substituted into popup_scope_detail_cos."
+	},
+	"ui.guard.popup_scope_value_paused": {
+		"role": "Value indicating work session sharing is paused",
+		"tone": "Short label, sentence case",
+		"note": "Substituted into popup_scope_detail_paused."
+	},
+	"ui.guard.popup_scope_value_active": {
+		"role": "Value indicating work session sharing is active",
+		"tone": "Short label, sentence case",
+		"note": "Substituted into popup_scope_detail_paused."
+	},
+	"ui.guard.approval_scope_heading": {
+		"role": "Subheading for the inline scope selection section inside the Guard consent dialog",
+		"tone": "plain, calm, factual; sentence case",
+		"note": "Appears below the verbatim org scope disclosure before the user approves."
+	},
+	"ui.guard.approval_scope_description": {
+		"role": "Helper text under the inline scope selection section inside the Guard consent dialog",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "Clarifies that scope settings apply only if the user approves sharing."
+	},
+	"ui.guard.approval_scope_save_failed": {
+		"role": "Calm inline notice when Guard consent succeeded but saving the approval-time scope settings failed",
+		"tone": "plain, calm, factual; never claims scope settings saved",
+		"note": "Names the Settings path so the user knows where to adjust scope."
+	},
+	"ui.guard.work_team_mode_label": {
+		"role": "Section label for the team sharing scope radio group in Guard settings and consent dialog",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_team_mode_none": {
+		"role": "Radio option for sharing no team sessions initially",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_team_mode_all_org": {
+		"role": "Radio option for sharing sessions from all organization-managed teams",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_team_mode_all": {
+		"role": "Radio option for sharing sessions from all teams (organization and local)",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_team_mode_selected": {
+		"role": "Radio option for sharing sessions only from specific chosen teams",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_summary_all_org_teams": {
+		"role": "Settings Guard work-sessions summary line when team scope mode is all organization teams",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_summary_all_teams": {
+		"role": "Settings Guard work-sessions summary line when team scope mode is all teams",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_agent_mode_label": {
+		"role": "Section label for the standalone agents sharing scope radio group",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agent_mode_none": {
+		"role": "Radio option for sharing no standalone agent sessions",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agent_mode_all": {
+		"role": "Radio option for sharing sessions from all standalone agents",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agent_mode_selected": {
+		"role": "Radio option for sharing sessions only from specific chosen standalone agents",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agents_summary_none": {
+		"role": "Settings Guard standalone-agents summary line when no standalone agents are shared",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_agents_summary_all": {
+		"role": "Settings Guard standalone-agents summary line when all standalone agents are shared",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_agents_summary_selected": {
+		"role": "Settings Guard standalone-agents summary line when specific standalone agents are selected",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": "ICU plural on {count}; {names} is the locale-separated list of selected agent names."
+	},
+	"ui.guard.work_choose_agents": {
+		"role": "Button in Settings Guard work sessions when zero standalone agents are selected",
+		"tone": "Short label, sentence case",
+		"note": "Opens the Agent Picker modal."
+	},
+	"ui.guard.work_agent_picker_title": {
+		"role": "Agent Picker dialog title in Settings Guard work sessions",
+		"tone": "plain, calm, factual",
+		"note": "{org} is the organization's display name, verbatim."
+	},
+	"ui.guard.work_agent_picker_description": {
+		"role": "Agent Picker dialog subtitle",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_agent_picker_group_org": {
+		"role": "Agent Picker section heading for organization-managed standalone agents",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agent_picker_group_local": {
+		"role": "Agent Picker section heading for local standalone agents",
+		"tone": "Short heading, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_agent_picker_empty": {
+		"role": "Empty state inside the Agent Picker when no standalone agents exist",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.work_agent_picker_save": {
+		"role": "Primary save button in the Agent Picker dialog",
+		"tone": "Short label, sentence case",
+		"note": ""
+	},
+	"ui.guard.work_cos_label": {
+		"role": "Toggle label for including Chief of Staff sessions in Guard sharing",
+		"tone": "Short label, sentence case",
+		"note": "Chief of Staff is a product concept name."
+	},
+	"ui.guard.work_cos_hint": {
+		"role": "Helper text under the Include Chief of Staff sessions toggle",
+		"tone": "plain, calm, factual; privacy copy",
+		"note": ""
+	},
+	"ui.guard.work_scope_saved": {
+		"role": "Polite live-region announcement after updating Guard sharing scope settings",
+		"tone": "plain, calm, factual",
+		"note": ""
+	},
+	"ui.guard.button_check_updates": {
+		"role": "Subtle refresh button in Settings → Radient Guard to check for newly enabled organizations on demand",
+		"tone": "Short label, sentence case",
+		"note": ""
 	}
 }

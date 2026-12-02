@@ -10,6 +10,7 @@ import { type FC, useState } from "react";
 import type { GuardRevokeResult } from "../../../../shared/guard-status";
 import { isGuardOrgSharing } from "../../../../shared/guard-work-scope";
 import {
+	useCheckGuard,
 	useGuardNonTeamCard,
 	useGuardPrompts,
 	useGuardRevoke,
@@ -18,7 +19,10 @@ import {
 	useGuardStatus,
 } from "./guard-hooks";
 import { GuardPromptEntries } from "./guard-prompt-entries";
-import { guardWaitingViews } from "./guard-prompt-model";
+import {
+	guardWaitingViews,
+	guardWaitingWorkScopeViews,
+} from "./guard-prompt-model";
 import { GuardSettingsView, guardViewerRole } from "./guard-settings-view";
 import { GuardOrgWorkSessions } from "./guard-work-sessions-card";
 
@@ -34,10 +38,14 @@ export const GuardSettingsSection: FC = () => {
 	const routes = useGuardRoutes();
 	const prompts = useGuardPrompts({ poll: false });
 	const status = useGuardStatus({ poll: false });
+	const checkGuard = useCheckGuard();
 	const revoke = useGuardRevoke();
 	const shareAgain = useGuardShareAgain();
 	const { user } = useRadientAuth();
-	const waiting = guardWaitingViews(prompts.data ?? []).length;
+	const promptRows = prompts.data ?? [];
+	const waiting =
+		guardWaitingViews(promptRows).length +
+		guardWaitingWorkScopeViews(promptRows).length;
 	const nonTeam = routes && status.data?.mode === "non_team";
 	const memberships = useMembershipsQuery({ enabled: nonTeam === true });
 	const tenantId = user?.radientUser?.account.tenant_id;
@@ -110,6 +118,11 @@ export const GuardSettingsSection: FC = () => {
 				setRevoked(null);
 				shareAgain.mutate(tenant, { onError: () => setFailed(tenant) });
 			}}
+			onCheckUpdates={() => {
+				if (checkGuard.isPending) return;
+				checkGuard.mutate();
+			}}
+			checkingUpdates={checkGuard.isPending}
 		/>
 	);
 };

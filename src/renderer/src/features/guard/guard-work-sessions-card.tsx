@@ -32,6 +32,7 @@ import {
 	Label,
 	RadioGroup,
 	RadioGroupItem,
+	Switch,
 } from "@shared/components/ui";
 import { listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -48,22 +49,30 @@ import {
 import type { GuardOrg } from "../../../../shared/guard-status";
 import {
 	GUARD_REPORT_KINDS,
+	type GuardAgentScopeMode,
 	type GuardReportKind,
+	type GuardTeamScopeMode,
+	type GuardWorkAgent,
 	type GuardWorkScope,
+	type GuardWorkScopePatch,
 	type GuardWorkTeam,
+	canSelectWorkAgent,
 	canSelectWorkTeam,
+	hasAnyWorkScopeEnabled,
+	isAgentAssignedToOtherOrg,
 	isGuardOrgSharing,
 	isTeamAssignedToOtherOrg,
 	isWorkScopeUnavailable,
 	needsReselectCount,
 	partitionWorkScopeTeams,
+	selectedWorkAgents,
 	selectedWorkTeams,
 } from "../../../../shared/guard-work-scope";
 import {
 	useGuardWorkScope,
 	usePauseGuardWork,
 	useResumeGuardWork,
-	useSaveGuardWorkTeams,
+	useSaveGuardWorkScope,
 	useSendGuardReport,
 } from "./guard-hooks";
 import { ORG_MARK, plainOrgText } from "./guard-org-mark";
@@ -90,19 +99,23 @@ export type GuardWorkSessionsCardProps = {
 	announcement?: string;
 	/** Open Team Picker on initial render (for Storybook and deterministic tests). */
 	initialPickerOpen?: boolean;
+	/** Open Agent Picker on initial render (for Storybook and deterministic tests). */
+	initialAgentPickerOpen?: boolean;
 	/** Open Send a report dialog on initial render (for Storybook and deterministic tests). */
 	initialReportOpen?: boolean;
 	onSaveTeams: (teamIds: string[]) => Promise<boolean> | boolean;
+	/** Full scope update handler (`team_scope_mode`, `team_ids`, `agent_scope_mode`, `agent_ids`, `include_chief_of_staff`). */
+	onSaveScope?: (patch: GuardWorkScopePatch) => Promise<boolean> | boolean;
 	onPause: () => void;
 	onResume: () => void;
 	onSendReport: (kind: GuardReportKind) => Promise<boolean> | boolean;
 };
 
-/** Render a locale-separated list of untrusted team names inside a sentence slot, each isolated in `<bdi>`. */
-const SummaryWithTeamNames: FC<{
+/** Render a locale-separated list of untrusted names inside a sentence slot, each isolated in `<bdi>`. */
+const SummaryWithNamedItems: FC<{
 	text: string;
-	teams: readonly GuardWorkTeam[];
-}> = ({ text, teams }) => {
+	items: readonly { id: string; name: string }[];
+}> = ({ text, items }) => {
 	const sep = listSeparator();
 	const parts = text.split(ORG_MARK);
 	return (
@@ -112,10 +125,10 @@ const SummaryWithTeamNames: FC<{
 				<Fragment key={index}>
 					{index > 0 ? (
 						<span>
-							{teams.map((team, teamIndex) => (
-								<Fragment key={team.id}>
-									{teamIndex > 0 ? sep : null}
-									<bdi>{team.name}</bdi>
+							{items.map((item, itemIndex) => (
+								<Fragment key={item.id}>
+									{itemIndex > 0 ? sep : null}
+									<bdi>{item.name}</bdi>
 								</Fragment>
 							))}
 						</span>
@@ -134,6 +147,19 @@ function selectableSelectedTeamIds(scope: GuardWorkScope): Set<string> {
 	for (const id of scope.selected_team_ids) {
 		const team = teamById.get(id);
 		if (team && canSelectWorkTeam(team, scope.tenant_id)) {
+			next.add(id);
+		}
+	}
+	return next;
+}
+
+/** Extract only currently selectable standalone agent IDs for this org. */
+function selectableSelectedAgentIds(scope: GuardWorkScope): Set<string> {
+	const agentById = new Map(scope.agents.map((agent) => [agent.id, agent]));
+	const next = new Set<string>();
+	for (const id of scope.selected_agent_ids) {
+		const agent = agentById.get(id);
+		if (agent && canSelectWorkAgent(agent, scope.tenant_id)) {
 			next.add(id);
 		}
 	}
@@ -240,6 +266,82 @@ const TeamPickerSection: FC<{
 	);
 };
 
+const AgentPickerSection: FC<{
+	heading: string;
+	agents: readonly GuardWorkAgent[];
+	tenantId: string;
+	draftIds: ReadonlySet<string>;
+	disabled: boolean;
+	sectionTestId: string;
+	idPrefix: string;
+	onToggle: (agentId: string, checked: boolean) => void;
+}> = ({
+	heading,
+	agents,
+	tenantId,
+	draftIds,
+	disabled,
+	sectionTestId,
+	idPrefix,
+	onToggle,
+}) => {
+	if (agents.length === 0) return null;
+	return (
+		<section
+			data-testid={sectionTestId}
+			className="flex flex-col gap-1.5 border-hairline border-t pt-3 first:border-t-0 first:pt-0"
+		>
+			<h3 className="font-medium text-ink text-meta">{heading}</h3>
+			<ul className="flex flex-col gap-1">
+				{agents.map((agent) => {
+					const assignedElsewhere = isAgentAssignedToOtherOrg(agent, tenantId);
+					const selectable = canSelectWorkAgent(agent, tenantId);
+					const checked = selectable && draftIds.has(agent.id);
+					const checkboxId = `${idPrefix}-${agent.id}`;
+					return (
+						<li
+							key={agent.id}
+							data-testid="guard-work-agent-row"
+							data-agent-id={agent.id}
+							className="flex items-start gap-1.5 rounded-sm py-0.5"
+						>
+							<Checkbox
+								id={checkboxId}
+								hitArea="comfortable"
+								checked={checked}
+								disabled={disabled || !selectable}
+								data-testid={`guard-work-agent-checkbox-${agent.id}`}
+								onCheckedChange={(next) => onToggle(agent.id, next === true)}
+							/>
+							<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words pt-1.5">
+								<Label
+									htmlFor={checkboxId}
+									className={cn(
+										"text-body-sm",
+										selectable && !disabled
+											? "cursor-pointer text-ink"
+											: "text-ink-disabled",
+									)}
+								>
+									<bdi>{agent.name}</bdi>
+								</Label>
+								{assignedElsewhere ? (
+									<p
+										className="text-ink-dim text-meta"
+										data-testid={`guard-work-agent-assigned-elsewhere-${agent.id}`}
+									>
+										{t("ui.guard.work_picker_assigned_elsewhere")}
+									</p>
+								) : null}
+							</div>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+};
+
 export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	orgName,
 	scope,
@@ -255,8 +357,10 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	reportFailed = false,
 	announcement = "",
 	initialPickerOpen = false,
+	initialAgentPickerOpen = false,
 	initialReportOpen = false,
 	onSaveTeams,
+	onSaveScope,
 	onPause,
 	onResume,
 	onSendReport,
@@ -264,14 +368,21 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	useI18nLocale();
 	const idPrefix = useId();
 	const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
+	const [agentPickerOpen, setAgentPickerOpen] = useState(
+		initialAgentPickerOpen,
+	);
 	const [reportOpen, setReportOpen] = useState(initialReportOpen);
 	const [draftIds, setDraftIds] = useState<Set<string>>(() =>
 		selectableSelectedTeamIds(scope),
+	);
+	const [draftAgentIds, setDraftAgentIds] = useState<Set<string>>(() =>
+		selectableSelectedAgentIds(scope),
 	);
 	const [reportKind, setReportKind] = useState<GuardReportKind | "">("");
 
 	const cardRef = useRef<HTMLDivElement | null>(null);
 	const pickerOpenerRef = useRef<HTMLButtonElement | null>(null);
+	const agentPickerOpenerRef = useRef<HTMLButtonElement | null>(null);
 	const reportOpenerRef = useRef<HTMLButtonElement | null>(null);
 	const pauseStatusRef = useRef<HTMLParagraphElement | null>(null);
 	const pauseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -279,6 +390,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 	const resumeBtnRef = useRef<HTMLButtonElement | null>(null);
 	const pauseInteractionRef = useRef(false);
 	const wasPickerOpenRef = useRef(initialPickerOpen);
+	const wasAgentPickerOpenRef = useRef(initialAgentPickerOpen);
 
 	// Seed picker draft selection ONLY on closed -> open transition so background
 	// refetches while the dialog is open never wipe unsaved checkbox edits.
@@ -290,10 +402,22 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 		}
 	}, [pickerOpen, scope]);
 
+	useEffect(() => {
+		const wasOpen = wasAgentPickerOpenRef.current;
+		wasAgentPickerOpenRef.current = agentPickerOpen;
+		if (agentPickerOpen && !wasOpen) {
+			setDraftAgentIds(selectableSelectedAgentIds(scope));
+		}
+	}, [agentPickerOpen, scope]);
+
 	const selected = selectedWorkTeams(scope);
+	const selectedAgents = selectedWorkAgents(scope);
 	const unavailable = isWorkScopeUnavailable(scope);
 	const reselectCount = needsReselectCount(scope);
 	const groups = partitionWorkScopeTeams(scope);
+	const orgAgents = scope.agents.filter((agent) => agent.source === "org");
+	const localAgents = scope.agents.filter((agent) => agent.source === "local");
+	const anyScopeActive = hasAnyWorkScopeEnabled(scope);
 	const isPausing = pausePhase === "pausing";
 	const isPauseRetry = pausePhase === "retry";
 	const showPauseRow =
@@ -301,12 +425,18 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 		(isPausing ||
 			isPauseRetry ||
 			scope.paused ||
-			(!unavailable && selected.length > 0));
+			(!unavailable && anyScopeActive));
 
 	// Keep focus inside the card across state-replacing Pause/Resume transitions
 	// so disabling or unmounting the clicked button never drops focus to <body>.
 	useEffect(() => {
-		if (!pauseInteractionRef.current || pickerOpen || reportOpen) return;
+		if (
+			!pauseInteractionRef.current ||
+			pickerOpen ||
+			agentPickerOpen ||
+			reportOpen
+		)
+			return;
 		if (isPauseRetry) {
 			retryBtnRef.current?.focus();
 			pauseInteractionRef.current = false;
@@ -324,6 +454,7 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 			pauseInteractionRef.current = false;
 		}
 	}, [
+		agentPickerOpen,
 		isPauseRetry,
 		isPausing,
 		pausePhase,
@@ -344,11 +475,31 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 		(guardHeading ?? cardRef.current)?.focus();
 	};
 
+	const buildPatch = (
+		over: Partial<GuardWorkScopePatch> = {},
+	): GuardWorkScopePatch => ({
+		teamScopeMode: scope.team_scope_mode,
+		teamIds: selected.map((team) => team.id),
+		agentScopeMode: scope.agent_scope_mode,
+		agentIds: selectedAgents.map((agent) => agent.id),
+		includeChiefOfStaff: scope.include_chief_of_staff,
+		...over,
+	});
+
 	const handleToggleTeam = (teamId: string, checked: boolean) => {
 		setDraftIds((prev) => {
 			const next = new Set(prev);
 			if (checked) next.add(teamId);
 			else next.delete(teamId);
+			return next;
+		});
+	};
+
+	const handleToggleAgent = (agentId: string, checked: boolean) => {
+		setDraftAgentIds((prev) => {
+			const next = new Set(prev);
+			if (checked) next.add(agentId);
+			else next.delete(agentId);
 			return next;
 		});
 	};
@@ -361,10 +512,49 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 					canSelectWorkTeam(team, scope.tenant_id) && draftIds.has(team.id),
 			)
 			.map((team) => team.id);
-		const result = await onSaveTeams(ordered);
+		const result = onSaveScope
+			? await onSaveScope(
+					buildPatch({ teamScopeMode: "selected", teamIds: ordered }),
+				)
+			: await onSaveTeams(ordered);
 		if (result !== false) {
 			setPickerOpen(false);
 		}
+	};
+
+	const handleSaveAgents = async () => {
+		if (guardStopped || unavailable || !canAnswer || !onSaveScope) return;
+		const ordered = scope.agents
+			.filter(
+				(agent) =>
+					canSelectWorkAgent(agent, scope.tenant_id) &&
+					draftAgentIds.has(agent.id),
+			)
+			.map((agent) => agent.id);
+		const result = await onSaveScope(
+			buildPatch({ agentScopeMode: "selected", agentIds: ordered }),
+		);
+		if (result !== false) {
+			setAgentPickerOpen(false);
+		}
+	};
+
+	const handleTeamModeChange = (mode: GuardTeamScopeMode) => {
+		if (guardStopped || unavailable || !canAnswer || savingTeams) return;
+		if (!onSaveScope) return;
+		void onSaveScope(buildPatch({ teamScopeMode: mode }));
+	};
+
+	const handleAgentModeChange = (mode: GuardAgentScopeMode) => {
+		if (guardStopped || unavailable || !canAnswer || savingTeams) return;
+		if (!onSaveScope) return;
+		void onSaveScope(buildPatch({ agentScopeMode: mode }));
+	};
+
+	const handleChiefOfStaffChange = (checked: boolean) => {
+		if (guardStopped || unavailable || !canAnswer || savingTeams) return;
+		if (!onSaveScope) return;
+		void onSaveScope(buildPatch({ includeChiefOfStaff: checked }));
 	};
 
 	const handleSubmitReport = async () => {
@@ -489,17 +679,43 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 		t("ui.guard.work_summary_unavailable", {
 			reason: workUnavailableReasonText(scope),
 		})
-	) : selected.length === 0 ? (
+	) : scope.team_scope_mode === "all_org_teams" ? (
+		t("ui.guard.work_summary_all_org_teams")
+	) : scope.team_scope_mode === "all_teams" ? (
+		t("ui.guard.work_summary_all_teams")
+	) : scope.team_scope_mode === "none" || selected.length === 0 ? (
 		t("ui.guard.work_summary_none")
 	) : (
-		<SummaryWithTeamNames
+		<SummaryWithNamedItems
 			text={t("ui.guard.work_summary_selected", {
 				count: selected.length,
 				names: ORG_MARK,
 			})}
-			teams={selected}
+			items={selected}
 		/>
 	);
+
+	const agentsSummaryNode =
+		scope.agent_scope_mode === "all" ? (
+			t("ui.guard.work_agents_summary_all")
+		) : scope.agent_scope_mode === "selected" && selectedAgents.length > 0 ? (
+			<SummaryWithNamedItems
+				text={t("ui.guard.work_agents_summary_selected", {
+					count: selectedAgents.length,
+					names: ORG_MARK,
+				})}
+				items={selectedAgents}
+			/>
+		) : (
+			t("ui.guard.work_agents_summary_none")
+		);
+
+	const scopeDisabled =
+		guardStopped || unavailable || !canAnswer || savingTeams;
+	const showTeamsTrigger =
+		scope.team_scope_mode === "selected" || scope.team_scope_mode === "none";
+	const showAgentsTrigger =
+		scope.agent_scope_mode === "selected" || scope.agent_scope_mode === "none";
 
 	return (
 		<div
@@ -519,36 +735,177 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 				{announcement}
 			</output>
 
-			{/* Work sessions summary + Choose teams / Edit */}
-			<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
-				<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
-					<p className="text-body-sm text-ink" data-testid="guard-work-summary">
-						{summaryNode}
-					</p>
-					{!unavailable && !guardStopped && reselectCount > 0 ? (
+			{/* Work sessions teams summary + mode selector + Choose teams / Edit */}
+			<div className="flex flex-col gap-2">
+				<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+					<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
 						<p
-							className="text-ink-dim text-meta"
-							data-testid="guard-work-reselect-hint"
+							className="text-body-sm text-ink"
+							data-testid="guard-work-summary"
 						>
-							{t("ui.guard.work_needs_reselect_hint", {
-								count: reselectCount,
-							})}
+							{summaryNode}
 						</p>
+						{!unavailable && !guardStopped && reselectCount > 0 ? (
+							<p
+								className="text-ink-dim text-meta"
+								data-testid="guard-work-reselect-hint"
+							>
+								{t("ui.guard.work_needs_reselect_hint", {
+									count: reselectCount,
+								})}
+							</p>
+						) : null}
+					</div>
+					{showTeamsTrigger ? (
+						<Button
+							ref={pickerOpenerRef}
+							variant="secondary"
+							size="sm"
+							disabled={guardStopped || unavailable || !canAnswer}
+							data-testid="guard-work-teams-trigger"
+							onClick={() => setPickerOpen(true)}
+						>
+							{selected.length === 0
+								? t("ui.guard.work_choose_teams")
+								: t("ui.guard.work_edit_teams")}
+						</Button>
 					) : null}
 				</div>
-				<Button
-					ref={pickerOpenerRef}
-					variant="secondary"
-					size="sm"
-					disabled={guardStopped || unavailable || !canAnswer}
-					data-testid="guard-work-teams-trigger"
-					onClick={() => setPickerOpen(true)}
+				<RadioGroup
+					value={scope.team_scope_mode}
+					onValueChange={(value) =>
+						handleTeamModeChange(value as GuardTeamScopeMode)
+					}
+					className="flex flex-wrap gap-x-4 gap-y-1.5"
+					aria-label={t("ui.guard.work_team_mode_label")}
+					data-testid="guard-work-team-mode-group"
 				>
-					{selected.length === 0
-						? t("ui.guard.work_choose_teams")
-						: t("ui.guard.work_edit_teams")}
-				</Button>
+					{(
+						[
+							["none", t("ui.guard.work_team_mode_none")],
+							["all_org_teams", t("ui.guard.work_team_mode_all_org")],
+							["all_teams", t("ui.guard.work_team_mode_all")],
+							["selected", t("ui.guard.work_team_mode_selected")],
+						] as const
+					).map(([mode, label]) => (
+						<Label
+							key={mode}
+							htmlFor={`${idPrefix}-team-mode-${mode}`}
+							className={cn(
+								"flex items-center gap-1.5 text-meta",
+								scopeDisabled
+									? "text-ink-disabled"
+									: "cursor-pointer text-ink-muted",
+							)}
+						>
+							<RadioGroupItem
+								id={`${idPrefix}-team-mode-${mode}`}
+								value={mode}
+								disabled={scopeDisabled}
+								data-testid={`guard-work-team-mode-${mode}`}
+							/>
+							<span>{label}</span>
+						</Label>
+					))}
+				</RadioGroup>
 			</div>
+
+			{/* Standalone agents scope summary + mode selector + Choose agents / Edit */}
+			<div className="flex flex-col gap-2 border-hairline border-t pt-2.5">
+				<div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
+					<p
+						className="min-w-0 flex-1 break-words text-body-sm text-ink"
+						data-testid="guard-work-agents-summary"
+					>
+						{agentsSummaryNode}
+					</p>
+					{showAgentsTrigger ? (
+						<Button
+							ref={agentPickerOpenerRef}
+							variant="secondary"
+							size="sm"
+							disabled={guardStopped || unavailable || !canAnswer}
+							data-testid="guard-work-agents-trigger"
+							onClick={() => setAgentPickerOpen(true)}
+						>
+							{selectedAgents.length === 0
+								? t("ui.guard.work_choose_agents")
+								: t("ui.guard.work_edit_teams")}
+						</Button>
+					) : null}
+				</div>
+				<RadioGroup
+					value={scope.agent_scope_mode}
+					onValueChange={(value) =>
+						handleAgentModeChange(value as GuardAgentScopeMode)
+					}
+					className="flex flex-wrap gap-x-4 gap-y-1.5"
+					aria-label={t("ui.guard.work_agent_mode_label")}
+					data-testid="guard-work-agent-mode-group"
+				>
+					{(
+						[
+							["none", t("ui.guard.work_agent_mode_none")],
+							["all", t("ui.guard.work_agent_mode_all")],
+							["selected", t("ui.guard.work_agent_mode_selected")],
+						] as const
+					).map(([mode, label]) => (
+						<Label
+							key={mode}
+							htmlFor={`${idPrefix}-agent-mode-${mode}`}
+							className={cn(
+								"flex items-center gap-1.5 text-meta",
+								scopeDisabled
+									? "text-ink-disabled"
+									: "cursor-pointer text-ink-muted",
+							)}
+						>
+							<RadioGroupItem
+								id={`${idPrefix}-agent-mode-${mode}`}
+								value={mode}
+								disabled={scopeDisabled}
+								data-testid={`guard-work-agent-mode-${mode}`}
+							/>
+							<span>{label}</span>
+						</Label>
+					))}
+				</RadioGroup>
+			</div>
+
+			{/* Chief of Staff toggle */}
+			<div className="flex items-start justify-between gap-3 border-hairline border-t pt-2.5">
+				<div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words">
+					<Label
+						htmlFor={`${idPrefix}-cos-switch`}
+						className={cn(
+							"text-body-sm",
+							scopeDisabled ? "text-ink-disabled" : "cursor-pointer text-ink",
+						)}
+					>
+						{t("ui.guard.work_cos_label")}
+					</Label>
+					<p className="text-ink-dim text-meta">
+						{t("ui.guard.work_cos_hint")}
+					</p>
+				</div>
+				<Switch
+					id={`${idPrefix}-cos-switch`}
+					checked={scope.include_chief_of_staff}
+					disabled={scopeDisabled}
+					data-testid="guard-work-cos-switch"
+					onCheckedChange={(checked) => handleChiefOfStaffChange(checked)}
+				/>
+			</div>
+
+			{saveTeamsFailed && !pickerOpen && !agentPickerOpen ? (
+				<Alert
+					variant="warning"
+					role="alert"
+					data-testid="guard-work-save-failed"
+				>
+					{t("ui.guard.screen_failed")}
+				</Alert>
+			) : null}
 
 			{/* Work Pause / Resume row (omitted when 0 teams selected or Guard stopped). */}
 			{showPauseRow ? (
@@ -733,6 +1090,106 @@ export const GuardWorkSessionsCard: FC<GuardWorkSessionsCardProps> = ({
 				</DialogContent>
 			</Dialog>
 
+			{/* Agent Picker dialog */}
+			<Dialog
+				open={agentPickerOpen && !guardStopped && !unavailable && canAnswer}
+				onOpenChange={(next) => {
+					if (!next && !savingTeams) setAgentPickerOpen(false);
+				}}
+			>
+				<DialogContent
+					data-testid="guard-work-agent-picker-dialog"
+					className="max-h-[calc(100dvh-2rem)] max-w-[min(30rem,calc(100vw-2rem))]"
+					showClose={false}
+					onCloseAutoFocus={(event) => {
+						event.preventDefault();
+						focusOpenerOrFallback(agentPickerOpenerRef.current);
+					}}
+				>
+					<DialogHeader className="shrink-0">
+						<DialogTitle>
+							<OrgText
+								text={t("ui.guard.work_agent_picker_title", { org: ORG_MARK })}
+								org={orgName}
+							/>
+						</DialogTitle>
+						<DialogDescription>
+							{t("ui.guard.work_agent_picker_description")}
+						</DialogDescription>
+					</DialogHeader>
+
+					<div
+						className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 py-1"
+						data-testid="guard-work-agent-picker-body"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: scrollable agent list must be keyboard-reachable to read disabled items (WCAG 2.1.1).
+						tabIndex={0}
+					>
+						{scope.agents.length === 0 ? (
+							<p
+								className="text-body-sm text-ink-muted"
+								data-testid="guard-work-agent-picker-empty"
+							>
+								{t("ui.guard.work_agent_picker_empty")}
+							</p>
+						) : (
+							<>
+								<AgentPickerSection
+									heading={t("ui.guard.work_agent_picker_group_org")}
+									agents={orgAgents}
+									tenantId={scope.tenant_id}
+									draftIds={draftAgentIds}
+									disabled={savingTeams}
+									sectionTestId="guard-work-agent-group-org"
+									idPrefix={`${idPrefix}-agent-org`}
+									onToggle={handleToggleAgent}
+								/>
+								<AgentPickerSection
+									heading={t("ui.guard.work_agent_picker_group_local")}
+									agents={localAgents}
+									tenantId={scope.tenant_id}
+									draftIds={draftAgentIds}
+									disabled={savingTeams}
+									sectionTestId="guard-work-agent-group-local"
+									idPrefix={`${idPrefix}-agent-local`}
+									onToggle={handleToggleAgent}
+								/>
+							</>
+						)}
+					</div>
+
+					{saveTeamsFailed ? (
+						<Alert
+							variant="warning"
+							role="alert"
+							data-testid="guard-work-agent-save-failed"
+						>
+							{t("ui.guard.screen_failed")}
+						</Alert>
+					) : null}
+
+					<DialogFooter className="shrink-0">
+						<Button
+							variant="secondary"
+							disabled={savingTeams}
+							data-testid="guard-work-agent-picker-cancel"
+							onClick={() => setAgentPickerOpen(false)}
+						>
+							{t("ui.guard.button_cancel")}
+						</Button>
+						<Button
+							variant="primary"
+							disabled={savingTeams}
+							data-testid="guard-work-agent-picker-save"
+							onClick={() => void handleSaveAgents()}
+						>
+							{savingTeams
+								? t("ui.guard.screen_working")
+								: t("ui.guard.work_agent_picker_save")}
+						</Button>
+					</DialogFooter>
+				</DialogContent>
+			</Dialog>
+
 			{/* Deliberate Send a report dialog (closed enum only; zero session prefills) */}
 			<Dialog
 				open={reportOpen && !guardStopped && canAnswer}
@@ -843,7 +1300,7 @@ export const GuardOrgWorkSessions: FC<{
 }> = ({ org, canAnswer = true }) => {
 	const sharing = isGuardOrgSharing(org);
 	const workScope = useGuardWorkScope(org.tenant, { enabled: sharing });
-	const saveTeams = useSaveGuardWorkTeams();
+	const saveScope = useSaveGuardWorkScope();
 	const pauseWork = usePauseGuardWork();
 	const resumeWork = useResumeGuardWork();
 	const sendReport = useSendGuardReport();
@@ -912,8 +1369,23 @@ export const GuardOrgWorkSessions: FC<{
 		if (!canAnswer) return false;
 		setSaveTeamsFailed(false);
 		try {
-			await saveTeams.mutateAsync({ tenantId: org.tenant, teamIds });
+			await saveScope.mutateAsync({ tenantId: org.tenant, teamIds });
 			setAnnouncement(t("ui.guard.work_teams_saved"));
+			return true;
+		} catch {
+			setSaveTeamsFailed(true);
+			return false;
+		}
+	};
+
+	const handleSaveScope = async (
+		patch: GuardWorkScopePatch,
+	): Promise<boolean> => {
+		if (!canAnswer) return false;
+		setSaveTeamsFailed(false);
+		try {
+			await saveScope.mutateAsync({ tenantId: org.tenant, ...patch });
+			setAnnouncement(t("ui.guard.work_scope_saved"));
 			return true;
 		} catch {
 			setSaveTeamsFailed(true);
@@ -947,13 +1419,14 @@ export const GuardOrgWorkSessions: FC<{
 			pausePhase={pausePhase}
 			resuming={resumeWork.isPending}
 			resumeFailed={resumeFailed}
-			savingTeams={saveTeams.isPending}
+			savingTeams={saveScope.isPending}
 			saveTeamsFailed={saveTeamsFailed}
 			sendingReport={sendReport.isPending}
 			reportSent={reportSent}
 			reportFailed={reportFailed}
 			announcement={announcement}
 			onSaveTeams={handleSaveTeams}
+			onSaveScope={handleSaveScope}
 			onPause={handlePause}
 			onResume={handleResume}
 			onSendReport={handleSendReport}

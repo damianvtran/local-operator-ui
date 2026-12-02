@@ -118,6 +118,11 @@ const bundle = await build({
 				isWorkScopeUnavailable,
 				isTeamAssignedToOtherOrg,
 				canSelectWorkTeam,
+				isAgentAssignedToOtherOrg,
+				canSelectWorkAgent,
+				selectedWorkAgents,
+				effectiveWorkTeams,
+				hasAnyWorkScopeEnabled,
 				partitionWorkScopeTeams,
 				selectedWorkTeams,
 				eligibleWorkOrgs,
@@ -181,6 +186,11 @@ const {
 	isWorkScopeUnavailable,
 	isTeamAssignedToOtherOrg,
 	canSelectWorkTeam,
+	isAgentAssignedToOtherOrg,
+	canSelectWorkAgent,
+	selectedWorkAgents,
+	effectiveWorkTeams,
+	hasAnyWorkScopeEnabled,
 	partitionWorkScopeTeams,
 	selectedWorkTeams,
 	eligibleWorkOrgs,
@@ -1750,4 +1760,225 @@ test("SummaryWithTeamNames uses locale-aware listSeparator in Urdu and Simplifie
 			setLocale("en");
 		});
 	}
+});
+
+const SCOPE_SAVED_ANNOUNCED_RE = /Guard sharing scope updated\./;
+
+test("wire contract covers guard.check, upgraded guard.workScope.save payload, and safe additive defaults for older daemons", () => {
+	const checkEndpoint = desktopEndpoint(
+		desktopRequestSchema.parse({ op: "guard.check" }),
+	);
+	assert.deepEqual(checkEndpoint, {
+		path: "/v1/desktop/guard/check",
+		method: "POST",
+	});
+
+	const fullSaveEndpoint = desktopEndpoint(
+		desktopRequestSchema.parse({
+			op: "guard.workScope.save",
+			tenantId: "ten_acme",
+			teamScopeMode: "all_org_teams",
+			teamIds: ["tm_platform"],
+			agentScopeMode: "selected",
+			agentIds: ["ag_research"],
+			includeChiefOfStaff: true,
+		}),
+	);
+	assert.deepEqual(fullSaveEndpoint, {
+		path: "/v1/desktop/guard/work-scope",
+		method: "PUT",
+		body: {
+			tenant_id: "ten_acme",
+			team_scope_mode: "all_org_teams",
+			team_ids: ["tm_platform"],
+			agent_scope_mode: "selected",
+			agent_ids: ["ag_research"],
+			include_chief_of_staff: true,
+		},
+	});
+
+	// Older daemon omitting the new scope fields parses cleanly with safe defaults.
+	const legacy = guardWorkScope(sampleScope());
+	assert.ok(legacy);
+	assert.equal(legacy.team_scope_mode, "selected");
+	assert.equal(legacy.agent_scope_mode, "none");
+	assert.deepEqual(legacy.selected_agent_ids, []);
+	assert.deepEqual(legacy.agents, []);
+	assert.equal(legacy.include_chief_of_staff, false);
+
+	// New scope helpers sanitize agent names, enforce single-org assignment, and resolve team modes.
+	const upgraded = guardWorkScope(
+		sampleScope({
+			team_scope_mode: "all_org_teams",
+			agent_scope_mode: "selected",
+			selected_agent_ids: ["ag_org", "ag_other"],
+			agents: [
+				{
+					id: "ag_org",
+					name: "Res\u202Eearch\u200B",
+					source: "org",
+					assigned_tenant_id: "ten_acme",
+				},
+				{
+					id: "ag_local",
+					name: "Local Triage",
+					source: "local",
+					assigned_tenant_id: null,
+				},
+				{
+					id: "ag_other",
+					name: "Birch Agent",
+					source: "local",
+					assigned_tenant_id: "ten_birch",
+				},
+			],
+			include_chief_of_staff: true,
+		}),
+	);
+	assert.ok(upgraded);
+	assert.equal(upgraded.agents[0].name, "Research");
+	assert.equal(isAgentAssignedToOtherOrg(upgraded.agents[2], "ten_acme"), true);
+	assert.equal(canSelectWorkAgent(upgraded.agents[2], "ten_acme"), false);
+	assert.deepEqual(
+		selectedWorkAgents(upgraded).map((a) => a.id),
+		["ag_org"],
+	);
+	assert.deepEqual(
+		effectiveWorkTeams(upgraded).map((t) => t.id),
+		["tm_platform", "tm_security"],
+	);
+	assert.equal(hasAnyWorkScopeEnabled(upgraded), true);
+	assert.equal(
+		hasAnyWorkScopeEnabled(
+			guardWorkScope(
+				sampleScope({
+					team_scope_mode: "none",
+					selected_team_ids: [],
+					agent_scope_mode: "none",
+					include_chief_of_staff: false,
+				}),
+			),
+		),
+		false,
+	);
+});
+
+test("live GuardOrgWorkSessions edits team_scope_mode, agent_scope_mode, Agent Picker (with single-org disablement), and Chief of Staff toggle", async () => {
+	let currentScope = sampleScope({
+		team_scope_mode: "none",
+		selected_team_ids: [],
+		agent_scope_mode: "none",
+		selected_agent_ids: [],
+		agents: [
+			{
+				id: "ag_research",
+				name: "Research Assistant",
+				source: "org",
+				assigned_tenant_id: "ten_acme",
+			},
+			{
+				id: "ag_triage",
+				name: "Local Triage",
+				source: "local",
+				assigned_tenant_id: null,
+			},
+			{
+				id: "ag_birch",
+				name: "Birch Reviewer",
+				source: "local",
+				assigned_tenant_id: "ten_birch",
+			},
+		],
+		include_chief_of_staff: false,
+	});
+
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"guard.workScope.get": () => ok(currentScope),
+		"guard.workScope.save": (req) => {
+			currentScope = {
+				...currentScope,
+				team_scope_mode: req.teamScopeMode ?? currentScope.team_scope_mode,
+				selected_team_ids: req.teamIds,
+				agent_scope_mode: req.agentScopeMode ?? currentScope.agent_scope_mode,
+				selected_agent_ids: req.agentIds ?? currentScope.selected_agent_ids,
+				include_chief_of_staff:
+					req.includeChiefOfStaff ?? currentScope.include_chief_of_staff,
+			};
+			return ok(currentScope);
+		},
+	};
+
+	await render(createElement(GuardOrgWorkSessions, { org: sampleOrg() }));
+	await until(
+		() => q('[data-testid="guard-work-sessions-card"]'),
+		"live work sessions card",
+	);
+
+	// 1. Switch team scope to All organization teams -> updates summary and shows Pause row.
+	await click(q('[data-testid="guard-work-team-mode-all_org_teams"]'));
+	await until(
+		() =>
+			q('[data-testid="guard-work-summary"]')?.textContent ===
+			"Work sessions: All organization teams",
+		"all org teams summary",
+	);
+	assert.ok(q('[data-testid="guard-work-pause-btn"]'));
+	assert.match(
+		q('[data-testid="guard-work-live-region"]').textContent,
+		SCOPE_SAVED_ANNOUNCED_RE,
+	);
+
+	// 2. Open Agent Picker -> verify org/local groups, <bdi> names, and other-org disablement.
+	const agentTrigger = q('[data-testid="guard-work-agents-trigger"]');
+	await click(agentTrigger);
+	await until(
+		() => q('[data-testid="guard-work-agent-picker-dialog"]'),
+		"agent picker dialog",
+	);
+	assert.ok(q('[data-testid="guard-work-agent-group-org"]'));
+	assert.ok(q('[data-testid="guard-work-agent-group-local"]'));
+	assert.equal(
+		q('[data-testid="guard-work-agent-checkbox-ag_birch"]').disabled,
+		true,
+	);
+	assert.match(
+		q('[data-testid="guard-work-agent-assigned-elsewhere-ag_birch"]')
+			.textContent,
+		ASSIGNED_ELSEWHERE_RE,
+	);
+
+	await click(q('[data-testid="guard-work-agent-checkbox-ag_research"]'));
+	await click(q('[data-testid="guard-work-agent-checkbox-ag_triage"]'));
+	await click(q('[data-testid="guard-work-agent-picker-save"]'));
+	await until(
+		() => !q('[data-testid="guard-work-agent-picker-dialog"]'),
+		"agent picker closed",
+	);
+	assert.equal(
+		q('[data-testid="guard-work-agents-summary"]').textContent,
+		"Standalone agents: 2 agents selected · Research Assistant, Local Triage",
+	);
+	assert.equal(document.activeElement, agentTrigger);
+
+	// 3. Toggle Chief of Staff switch.
+	await click(q('[data-testid="guard-work-cos-switch"]'));
+	await until(
+		() =>
+			sent.some(
+				(r) =>
+					r.op === "guard.workScope.save" && r.includeChiefOfStaff === true,
+			),
+		"chief of staff saved",
+	);
+	const lastSave = sent.filter((r) => r.op === "guard.workScope.save").at(-1);
+	assert.deepEqual(lastSave, {
+		op: "guard.workScope.save",
+		tenantId: "ten_acme",
+		teamScopeMode: "all_org_teams",
+		teamIds: [],
+		agentScopeMode: "selected",
+		agentIds: ["ag_research", "ag_triage"],
+		includeChiefOfStaff: true,
+	});
 });

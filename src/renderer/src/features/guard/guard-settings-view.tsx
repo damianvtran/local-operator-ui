@@ -35,9 +35,10 @@ import {
 } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
 import { formatCalendarDate } from "@shared/utils/date-utils";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
-import { Shield } from "lucide-react";
+import { RefreshCw, Shield } from "lucide-react";
 import { type FC, useRef, useState } from "react";
 import {
 	GUARD_SCOPE_ORDER,
@@ -223,6 +224,9 @@ export type GuardSettingsViewProps = {
 	revoked: Pick<GuardRevokeResult, "tenant" | "status"> | null;
 	onRevoke: (tenant: string) => void;
 	onShareAgain: (tenant: string) => void;
+	/** Optional on-demand refresh (`POST /v1/desktop/guard/check`) to pull newly enabled orgs. */
+	onCheckUpdates?: () => void;
+	checkingUpdates?: boolean;
 	/** Rendered above the orgs: the pending prompt entries (a slot so stories can fix them). */
 	prompts?: React.ReactNode;
 	/** Optional C4 work-sessions card rendered inside each sharing org block. */
@@ -380,6 +384,8 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	revoked,
 	onRevoke,
 	onShareAgain,
+	onCheckUpdates,
+	checkingUpdates = false,
 	prompts,
 	renderWorkSessions,
 }) => {
@@ -407,22 +413,45 @@ export const GuardSettingsView: FC<GuardSettingsViewProps> = ({
 	const confirmOrg = status?.orgs.find((o) => o.tenant === confirm) ?? null;
 	return (
 		<div className="mt-8 flex flex-col gap-4" data-testid="guard-section">
-			<div className="flex items-center gap-2">
-				<Shield className="size-4 shrink-0 text-ink-dim" aria-hidden="true" />
-				{/*
-				 * Same weight as the sibling "Paired phones" heading (design D3), and a
-				 * focus target: when the control a person just used leaves the screen
-				 * (Stop sharing, Share again, a closed prompt) focus lands here, not on
-				 * the document root (UX U2).
-				 */}
-				<h3
-					ref={headingRef}
-					tabIndex={-1}
-					data-guard-heading="true"
-					className="font-medium text-body text-ink outline-none"
-				>
-					{t("ui.guard.screen_title")}
-				</h3>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<div className="flex items-center gap-2">
+					<Shield className="size-4 shrink-0 text-ink-dim" aria-hidden="true" />
+					{/*
+					 * Same weight as the sibling "Paired phones" heading (design D3), and a
+					 * focus target: when the control a person just used leaves the screen
+					 * (Stop sharing, Share again, a closed prompt) focus lands here, not on
+					 * the document root (UX U2).
+					 */}
+					<h3
+						ref={headingRef}
+						tabIndex={-1}
+						data-guard-heading="true"
+						className="font-medium text-body text-ink outline-none"
+					>
+						{t("ui.guard.screen_title")}
+					</h3>
+				</div>
+				{onCheckUpdates && load === "ready" && status?.mode !== "non_team" ? (
+					<Button
+						type="button"
+						variant="ghost"
+						size="sm"
+						disabled={checkingUpdates}
+						data-testid="guard-check-updates"
+						onClick={onCheckUpdates}
+					>
+						<RefreshCw
+							className={cn(
+								"size-3.5 shrink-0",
+								checkingUpdates && "animate-spin",
+							)}
+							aria-hidden="true"
+						/>
+						{checkingUpdates
+							? t("ui.guard.card_cta_loading")
+							: t("ui.guard.button_check_updates")}
+					</Button>
+				) : null}
 			</div>
 			{prompts}
 			{load === "loading" ? (

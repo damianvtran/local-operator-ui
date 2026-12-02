@@ -69,6 +69,11 @@ import {
 	guardTypedApproval,
 } from "../../../../shared/guard-consent";
 import {
+	GUARD_WORK_SCOPE_OPERATION,
+	type GuardWorkScopeTypedApproval,
+	guardWorkScopeTypedApproval,
+} from "../../../../shared/guard-work-scope";
+import {
 	PROFILE_SAVE_OPERATION,
 	type ProfileTypedApproval,
 	profileTypedApproval,
@@ -219,6 +224,12 @@ export type MeshApprovalRow = {
 	 * and `features/guard` is the sole reader.
 	 */
 	guard?: GuardTypedApproval;
+	/**
+	 * The typed GUARD-WORK-SCOPE block (`guard_work_scope`), when an agent proposed
+	 * updating Guard sharing scope settings. Kept under `kind: "guard"` so Mesh
+	 * surfaces drop it and generic approve refuses it alongside `guard_consent`.
+	 */
+	guardWorkScope?: GuardWorkScopeTypedApproval;
 };
 
 /* ------------------------------------------------------------ the states */
@@ -698,10 +709,21 @@ export function approvalRows(value: unknown): MeshApprovalRow[] {
 		 * path or the Mesh tray: it keeps the kind and loses the block.
 		 */
 		const guard = guardTypedApproval(raw.typed_approval);
+		const guardWorkScope = guardWorkScopeTypedApproval(
+			raw.typed_approval,
+			isRecord(raw.what) ? raw.what.guard_work_scope : undefined,
+		);
 		const guardOperation =
 			guard !== null ||
+			guardWorkScope !== null ||
 			(isRecord(raw.typed_approval) &&
-				raw.typed_approval.operation === GUARD_CONSENT_OPERATION);
+				(raw.typed_approval.operation === GUARD_CONSENT_OPERATION ||
+					raw.typed_approval.operation === GUARD_WORK_SCOPE_OPERATION)) ||
+			(isRecord(raw.what) &&
+				Object.prototype.hasOwnProperty.call(
+					raw.what,
+					GUARD_WORK_SCOPE_OPERATION,
+				));
 		const credential =
 			(isRecord(raw.what) &&
 				(Object.prototype.hasOwnProperty.call(
@@ -759,6 +781,7 @@ export function approvalRows(value: unknown): MeshApprovalRow[] {
 			...(typed && kind === "credential" ? { typed } : {}),
 			...(profile && kind === "profile" ? { profile } : {}),
 			...(guard && kind === "guard" ? { guard } : {}),
+			...(guardWorkScope && kind === "guard" ? { guardWorkScope } : {}),
 		});
 	}
 	return rows;

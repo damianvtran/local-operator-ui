@@ -123,9 +123,10 @@ const bundle = await build({
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { GuardPromptEntries } from "./src/renderer/src/features/guard/guard-prompt-entries";
+			export { GuardRequestNotifier } from "./src/renderer/src/features/guard/guard-request-notifier";
 			export { GuardSettingsView, GuardNonTeamCardView, guardRevokeBody, guardIndicatorText, guardViewerRole } from "./src/renderer/src/features/guard/guard-settings-view";
 			export { useGuardStatus, useGuardNonTeamCard, useGuardRevoke, useGuardWaitingCount } from "./src/renderer/src/features/guard/guard-hooks";
-			export { guardPromptView, guardShareRequest, guardWaitingViews, guardApplyRequest, guardSettingsRoute } from "./src/renderer/src/features/guard/guard-prompt-model";
+			export { guardPromptView, guardShareRequest, guardWaitingViews, guardApplyRequest, guardSettingsRoute, guardWorkScopeProposalView, guardWaitingWorkScopeViews, guardWorkScopeApproveRequest } from "./src/renderer/src/features/guard/guard-prompt-model";
 			export { plainOrgText } from "./src/renderer/src/features/guard/guard-org-mark";
 			export { sanitizeOrgName, guardAcceptOutcome, guardApplyOutcome, guardCardExpired } from "./src/shared/guard-consent";
 			export { approvalRows, approvalDecisionRequest, canApproveApproval, meshRowsWithoutProfileProposals } from "./src/renderer/src/features/mesh/mesh-approvals";
@@ -174,6 +175,7 @@ const {
 	QueryClient,
 	QueryClientProvider,
 	GuardPromptEntries,
+	GuardRequestNotifier,
 	GuardSettingsView,
 	guardRevokeBody,
 	guardIndicatorText,
@@ -187,6 +189,9 @@ const {
 	guardWaitingViews,
 	guardApplyRequest,
 	guardSettingsRoute,
+	guardWorkScopeProposalView,
+	guardWaitingWorkScopeViews,
+	guardWorkScopeApproveRequest,
 	plainOrgText,
 	sanitizeOrgName,
 	guardAcceptOutcome,
@@ -2700,4 +2705,558 @@ test("S-12: a blank org name falls back to the SANITISED tenant id, and to a neu
 		"bidi controls and the renderer's marker never reach the sentence slot",
 	);
 	assert.equal(read(org({ org: "", tenant: "\u2800\u200b" })), "\u2014");
+});
+
+/* ---------------- Global popup, approval-time scopes, and guard_work_scope */
+
+const SCOPE_ID = "ap_0123456789abcdeg";
+const workScopeRow = (over = {}, disclosure = {}, typed = {}) => ({
+	approval_id: SCOPE_ID,
+	state: "requested",
+	machine: { key_id: "k", spki_fp: "f" },
+	what: {
+		guard_work_scope: {
+			version: 1,
+			tenant: "ten_acme",
+			org_display_name: "Acme",
+			team_scope_mode: "all_org_teams",
+			team_ids: [],
+			team_names: [],
+			agent_scope_mode: "selected",
+			agent_ids: ["ag_research"],
+			agent_names: ["Research Assistant"],
+			include_chief_of_staff: true,
+			paused: false,
+			summary: "Enable all org teams, Research Assistant, and Chief of Staff.",
+			...disclosure,
+		},
+	},
+	requested_by: { surface: "agent" },
+	expires_at: null,
+	typed_approval: {
+		action: "approve-credential",
+		operation: "guard_work_scope",
+		request_digest: sha("e"),
+		assurance: "file_only",
+		unproven_human: true,
+		disclosure: {
+			version: 1,
+			operation: "guard_work_scope",
+			approval_id: SCOPE_ID,
+			tenant: "ten_acme",
+			org_display_name: "Acme",
+			team_scope_mode: "all_org_teams",
+			team_ids: [],
+			team_names: [],
+			agent_scope_mode: "selected",
+			agent_ids: ["ag_research"],
+			agent_names: ["Research Assistant"],
+			include_chief_of_staff: true,
+			paused: false,
+			summary: "Enable all org teams, Research Assistant, and Chief of Staff.",
+			...disclosure,
+		},
+		disclosure_digest: sha("f"),
+		signable_here: true,
+		...typed,
+	},
+	...over,
+});
+
+const approvalWorkScope = (over = {}) => ({
+	tenant_id: "ten_acme",
+	available: false,
+	unavailable_reason: "not_sharing",
+	paused: false,
+	policy_gen: 1,
+	team_scope_mode: "none",
+	selected_team_ids: [],
+	teams: [
+		{
+			id: "tm_platform",
+			name: "Platform",
+			source: "org",
+			assigned_tenant_id: "ten_acme",
+			needs_reselect: false,
+		},
+	],
+	agent_scope_mode: "none",
+	selected_agent_ids: [],
+	agents: [
+		{
+			id: "ag_research",
+			name: "Research Assistant",
+			source: "org",
+			assigned_tenant_id: "ten_acme",
+		},
+	],
+	include_chief_of_staff: false,
+	local_checker_status: "local_llm",
+	...over,
+});
+
+test("guard_work_scope cards are parsed, sanitized, dropped from Mesh, refused by generic approve, and counted in waiting count", async () => {
+	const [row] = approvalRows({
+		approvals: [
+			workScopeRow(
+				{},
+				{
+					org_display_name: "Ac\u202Eme",
+					agent_names: ["Res\u200Bearch"],
+				},
+			),
+		],
+	});
+	assert.equal(row.kind, "guard");
+	const view = guardWorkScopeProposalView(row);
+	assert.ok(view);
+	assert.equal(view.org, "Acme");
+	assert.deepEqual(view.agentNames, ["Research"]);
+	assert.deepEqual(guardWorkScopeApproveRequest(row), {
+		op: "approvals.approveOperation",
+		approvalId: SCOPE_ID,
+		operation: "guard_work_scope",
+		requestDigest: sha("e"),
+		disclosureDigest: sha("f"),
+	});
+	// Generic approve and Mesh surfaces never accept guard_work_scope.
+	assert.equal(
+		approvalDecisionRequest(row, "approve", {
+			credentialApprovals: true,
+			profileApprovals: true,
+		}),
+		null,
+	);
+	assert.equal(
+		canApproveApproval(row, {
+			credentialApprovals: true,
+			profileApprovals: true,
+		}),
+		false,
+	);
+	for (const flag of [true, false]) {
+		assert.deepEqual(meshRowsWithoutProfileProposals([row], flag), []);
+	}
+	assert.equal(
+		desktopRequestDeadlineMs({
+			op: "approvals.approveOperation",
+			operation: "guard_work_scope",
+			approvalId: SCOPE_ID,
+			requestDigest: sha("e"),
+			disclosureDigest: sha("f"),
+		}),
+		195_000,
+	);
+
+	// Fallback to what.guard_work_scope when disclosure is omitted.
+	const [fallbackRow] = approvalRows({
+		approvals: [workScopeRow({}, {}, { disclosure: null })],
+	});
+	assert.equal(fallbackRow.kind, "guard");
+	assert.equal(guardWaitingWorkScopeViews([fallbackRow]).length, 1);
+
+	// Waiting count includes both guard_consent and guard_work_scope.
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow(), workScopeRow()),
+	};
+	let count = -1;
+	const CountProbe = () => {
+		count = useGuardWaitingCount();
+		return null;
+	};
+	await render(createElement(CountProbe));
+	await until(() => count === 2, "waiting count of 2");
+});
+
+test("GuardRequestNotifier renders non-focus-stealing popup with <bdi> org, opens dialog on Review, and dismiss hides without declining", async () => {
+	let clock = 10_000;
+	let waitingCount = 0;
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow({}, { org_display_name: "Acme Corp" })),
+		"guard.status": ok(status({ mode: "orgs", orgs: [] })),
+		"guard.check": ok(status({ mode: "orgs", orgs: [] })),
+		"guard.workScope.get": ok(approvalWorkScope()),
+	};
+	const composer = document.createElement("textarea");
+	document.body.append(composer);
+	composer.focus();
+	assert.equal(document.activeElement, composer);
+
+	const Shell = () => {
+		waitingCount = useGuardWaitingCount();
+		return createElement(GuardRequestNotifier, { now: () => clock });
+	};
+	await render(createElement(Shell));
+	await until(
+		() => q('[data-testid="guard-request-popup"]'),
+		"global Guard popup",
+	);
+	// RFC §5.2.3: appearing never moves keyboard focus out of the composer.
+	assert.equal(document.activeElement, composer);
+	assert.equal(
+		q('[data-testid="guard-popup-body"] bdi')?.textContent,
+		"Acme Corp",
+	);
+	assert.ok(
+		q('[data-testid="guard-popup-body"]').textContent.includes(
+			"Your Radient admin in Acme Corp has requested you to enable Radient Guard for team harness optimization.",
+		),
+	);
+	// Equal button weight on popup actions: no filled primary bias.
+	for (const id of ["guard-popup-review", "guard-popup-decline"]) {
+		assert.ok(!FILL_CLASS.test(q(`[data-testid="${id}"]`).className), id);
+	}
+
+	// Review & approve opens GuardConsentDialog immediately on the non-sharing choice.
+	await click(q('[data-testid="guard-popup-review"]'));
+	await until(() => q('[data-testid="guard-consent-dialog"]'), "dialog opened");
+	assert.equal(document.activeElement, q('[data-testid="guard-no"]'));
+	assert.ok(q('[data-testid="guard-approval-scope-panel"]'));
+
+	// Decide later closes the dialog without answering; popup returns until dismissed.
+	clock += 1_000;
+	await click(q('[data-testid="guard-later"]'));
+	await until(
+		() => q('[data-testid="guard-consent-dialog"]') === null,
+		"dialog closed",
+	);
+	await until(() => q('[data-testid="guard-request-popup"]'), "popup back");
+
+	// Later / dismiss hides popup for this session WITHOUT calling approvals.deny.
+	await click(q('[data-testid="guard-popup-later"]'));
+	await until(
+		() => q('[data-testid="guard-request-popup"]') === null,
+		"popup dismissed",
+	);
+	assert.equal(
+		sent.some((r) => r.op === "approvals.deny"),
+		false,
+		"dismiss must never decline",
+	);
+	assert.equal(
+		waitingCount,
+		1,
+		"gear waiting count stays intact after dismiss",
+	);
+});
+
+test("GuardRequestNotifier throttles POST /v1/desktop/guard/check, skips non_team, and silently latches off on 404", async () => {
+	let clock = 100_000;
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(),
+		"guard.status": ok(status({ mode: "orgs", orgs: [] })),
+		"guard.check": ok(status({ mode: "orgs", orgs: [] })),
+	};
+	await render(
+		createElement(GuardRequestNotifier, {
+			now: () => clock,
+			checkThrottleMs: 60_000,
+		}),
+	);
+	await until(
+		() => sent.filter((r) => r.op === "guard.check").length === 1,
+		"initial mount guard.check",
+	);
+	// Focus within 60s throttle does not fire a second check.
+	clock += 30_000;
+	await act(async () => {
+		window.dispatchEvent(new window.Event("focus"));
+	});
+	await settle();
+	assert.equal(sent.filter((r) => r.op === "guard.check").length, 1);
+
+	// Focus after 60s throttle fires again.
+	clock += 35_000;
+	await act(async () => {
+		window.dispatchEvent(new window.Event("focus"));
+	});
+	await until(
+		() => sent.filter((r) => r.op === "guard.check").length === 2,
+		"second guard.check after throttle",
+	);
+
+	// Older daemon returning 404 silently latches off with no alert and no re-probe.
+	await act(async () => root.unmount());
+	sent = [];
+	clock = 200_000;
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(),
+		"guard.status": ok(status({ mode: "orgs", orgs: [] })),
+		"guard.check": { status: 404, body: { detail: "Not Found" } },
+	};
+	await render(
+		createElement(GuardRequestNotifier, {
+			now: () => clock,
+			checkThrottleMs: 60_000,
+		}),
+	);
+	await until(
+		() => sent.filter((r) => r.op === "guard.check").length === 1,
+		"404 probe",
+	);
+	clock += 120_000;
+	await act(async () => {
+		window.dispatchEvent(new window.Event("focus"));
+	});
+	await settle();
+	assert.equal(sent.filter((r) => r.op === "guard.check").length, 1);
+	assert.equal(q('[role="alert"]'), null);
+
+	// Non-team account never calls guard.check.
+	await act(async () => root.unmount());
+	sent = [];
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(),
+		"guard.status": ok(status({ mode: "non_team", orgs: [] })),
+		"guard.check": ok(status({ mode: "non_team", orgs: [] })),
+	};
+	await render(
+		createElement(GuardRequestNotifier, {
+			now: () => clock,
+			checkThrottleMs: 60_000,
+		}),
+	);
+	await until(() => sent.some((r) => r.op === "guard.status"), "status");
+	await settle();
+	assert.equal(sent.filter((r) => r.op === "guard.check").length, 0);
+});
+
+test("approval-time scope settings save ONLY after applied:true, show calm notice on scope save failure, and never send on Decline", async () => {
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow()),
+		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.workScope.get": ok(approvalWorkScope()),
+		"approvals.approveOperation": ok(SIGNED_AND_SENT),
+		"guard.workScope.save": (req) =>
+			ok(
+				approvalWorkScope({
+					available: true,
+					unavailable_reason: null,
+					team_scope_mode: req.teamScopeMode,
+					selected_team_ids: req.teamIds,
+					agent_scope_mode: req.agentScopeMode,
+					selected_agent_ids: req.agentIds ?? [],
+					include_chief_of_staff: req.includeChiefOfStaff ?? false,
+				}),
+			),
+	};
+	await render(createElement(GuardPromptEntries));
+	await until(() => q('[data-testid="guard-review"]'), "entry");
+	await click(q('[data-testid="guard-review"]'));
+	await until(() => q('[data-testid="guard-approval-scope-panel"]'), "panel");
+
+	// Focus starts on non-sharing Don't share even with inline scope settings present.
+	assert.equal(document.activeElement, q('[data-testid="guard-no"]'));
+
+	await click(q('[data-testid="guard-approval-team-mode-all_org_teams"]'));
+	await click(q('[data-testid="guard-approval-agent-mode-all"]'));
+	await click(q('[data-testid="guard-approval-cos"]'));
+	await wall(600);
+	script["approvals.list"] = list();
+	await click(q('[data-testid="guard-yes"]'));
+	await until(() => q('[data-testid="guard-outcome"]'), "shared outcome");
+
+	const acceptIdx = sent.findIndex(
+		(r) => r.op === "approvals.approveOperation",
+	);
+	const saveIdx = sent.findIndex((r) => r.op === "guard.workScope.save");
+	assert.ok(acceptIdx >= 0 && saveIdx > acceptIdx, "save ran AFTER consent");
+	assert.deepEqual(sent[acceptIdx], {
+		op: "approvals.approveOperation",
+		approvalId: ID,
+		operation: "guard_consent",
+		requestDigest: sha("a"),
+		disclosureDigest: sha("b"),
+	});
+	assert.deepEqual(sent[saveIdx], {
+		op: "guard.workScope.save",
+		tenantId: "ten_acme",
+		teamScopeMode: "all_org_teams",
+		teamIds: [],
+		agentScopeMode: "all",
+		agentIds: [],
+		includeChiefOfStaff: true,
+	});
+	assert.equal(q('[data-testid="guard-scope-save-notice"]'), null);
+
+	// Failure to save scope after consent succeeded shows calm inline notice (never lies).
+	await act(async () => root.unmount());
+	sent = [];
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow()),
+		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.workScope.get": ok(approvalWorkScope()),
+		"approvals.approveOperation": ok(SIGNED_AND_SENT),
+		"guard.workScope.save": { status: 500, body: { detail: "disk error" } },
+	};
+	await render(createElement(GuardPromptEntries));
+	await until(() => q('[data-testid="guard-review"]'), "entry");
+	await click(q('[data-testid="guard-review"]'));
+	await until(() => q('[data-testid="guard-approval-scope-panel"]'), "panel");
+	await click(q('[data-testid="guard-approval-cos"]'));
+	await wall(600);
+	script["approvals.list"] = list();
+	await click(q('[data-testid="guard-yes"]'));
+	await until(
+		() => q('[data-testid="guard-scope-save-notice"]'),
+		"calm scope save notice",
+	);
+	assert.ok(
+		q('[data-testid="guard-outcome"]').textContent.includes(
+			"Sharing with Acme from this computer.",
+		),
+	);
+
+	// Decline NEVER calls guard.workScope.save even if controls were touched.
+	await act(async () => root.unmount());
+	sent = [];
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(guardRow()),
+		"guard.status": ok(status({ mode: "none", orgs: [] })),
+		"guard.workScope.get": ok(approvalWorkScope()),
+		"approvals.deny": ok({ state: "denied" }),
+	};
+	await render(createElement(GuardPromptEntries));
+	await until(() => q('[data-testid="guard-review"]'), "entry");
+	await click(q('[data-testid="guard-review"]'));
+	await until(() => q('[data-testid="guard-approval-scope-panel"]'), "panel");
+	await click(q('[data-testid="guard-approval-cos"]'));
+	await wall(600);
+	script["approvals.list"] = list();
+	await click(q('[data-testid="guard-no"]'));
+	await until(() => q('[data-testid="guard-outcome"]'), "declined outcome");
+	assert.equal(
+		sent.some((r) => r.op === "guard.workScope.save"),
+		false,
+		"decline never persists scope",
+	);
+});
+
+test("GuardRequestNotifier renders agent-proposed guard_work_scope card and approves via approveOperation or denies", async () => {
+	let clock = 50_000;
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(workScopeRow()),
+		"guard.status": ok(status({ mode: "orgs", orgs: [org()] })),
+		"guard.check": ok(status({ mode: "orgs", orgs: [org()] })),
+		"approvals.approveOperation": ok({
+			approval_id: SCOPE_ID,
+			operation: "guard_work_scope",
+			signed: { ok: true, key_id: "k" },
+			applied: { ok: true, code: "" },
+			state: "connected",
+		}),
+	};
+	await render(createElement(GuardRequestNotifier, { now: () => clock }));
+	await until(
+		() =>
+			q(
+				'[data-testid="guard-request-popup"][data-popup-kind="guard_work_scope"]',
+			),
+		"guard_work_scope popup",
+	);
+	assert.ok(text().includes("All organization teams"));
+	assert.ok(text().includes("Research Assistant"));
+	assert.ok(text().includes("Chief of Staff: Included"));
+
+	clock += 1_000;
+	script["approvals.list"] = list();
+	await click(q('[data-testid="guard-scope-popup-approve"]'));
+	await until(
+		() => q('[data-testid="guard-request-popup"]') === null,
+		"scope popup cleared after approve",
+	);
+	assert.deepEqual(
+		sent.filter((r) => r.op === "approvals.approveOperation"),
+		[
+			{
+				op: "approvals.approveOperation",
+				approvalId: SCOPE_ID,
+				operation: "guard_work_scope",
+				requestDigest: sha("e"),
+				disclosureDigest: sha("f"),
+			},
+		],
+	);
+
+	// Deny path via GuardRequestNotifier.
+	await act(async () => root.unmount());
+	sent = [];
+	clock = 90_000;
+	script = {
+		capabilities: caps(GUARD_PLANE),
+		"approvals.list": list(workScopeRow()),
+		"guard.status": ok(status({ mode: "orgs", orgs: [org()] })),
+		"guard.check": ok(status({ mode: "orgs", orgs: [org()] })),
+		"approvals.deny": ok({ state: "denied" }),
+	};
+	await render(createElement(GuardRequestNotifier, { now: () => clock }));
+	await until(
+		() => q('[data-testid="guard-scope-popup-decline"]'),
+		"scope popup decline button",
+	);
+	clock += 1_000;
+	script["approvals.list"] = list();
+	await click(q('[data-testid="guard-scope-popup-decline"]'));
+	await until(
+		() => q('[data-testid="guard-request-popup"]') === null,
+		"scope popup cleared after decline",
+	);
+	assert.deepEqual(
+		sent.filter((r) => r.op === "approvals.deny"),
+		[{ op: "approvals.deny", approvalId: SCOPE_ID }],
+	);
+});
+
+test("GuardSettingsView Check for updates button calls onCheckUpdates and hides on non_team", async () => {
+	let checks = 0;
+	await render(
+		createElement(GuardSettingsView, {
+			load: "ready",
+			status: status(),
+			role: "owner",
+			nonTeamCard: null,
+			nonTeamLoading: false,
+			busyTenant: null,
+			failedTenant: null,
+			revoked: null,
+			onRevoke: () => {},
+			onShareAgain: () => {},
+			onCheckUpdates: () => {
+				checks += 1;
+			},
+		}),
+	);
+	const btn = q('[data-testid="guard-check-updates"]');
+	assert.ok(btn);
+	await click(btn);
+	assert.equal(checks, 1);
+
+	await act(async () => root.unmount());
+	await render(
+		createElement(GuardSettingsView, {
+			load: "ready",
+			status: status({ mode: "non_team", orgs: [] }),
+			role: "owner",
+			nonTeamCard: { trial_days: 14, org: null, url: "" },
+			nonTeamLoading: false,
+			busyTenant: null,
+			failedTenant: null,
+			revoked: null,
+			onRevoke: () => {},
+			onShareAgain: () => {},
+			onCheckUpdates: () => {
+				checks += 1;
+			},
+		}),
+	);
+	assert.equal(q('[data-testid="guard-check-updates"]'), null);
 });
