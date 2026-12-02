@@ -174,6 +174,7 @@ import type {
 	DraftResolution,
 } from "../draft-selection";
 import { useFleetAsks } from "../fleet-asks";
+import { useIsSmallChatView } from "../hooks/use-is-small-chat-view";
 import { codeReviewPaneNotice, runPaneNotice } from "../right-slot-notices";
 import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
@@ -1130,7 +1131,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 	}) => {
 		// Copy stays live across a backend locale change without touching tab state.
 		useI18nLocale();
-		const [isSmallView, setIsSmallView] = useState(false);
 		/*
 		 * The in-chat music generating card's live half (operator decision
 		 * a-69e7): the SAME job rows the Jobs panel paints, keyed by job id, and
@@ -1623,27 +1623,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			onContinueInNewSession: handleContinueInNewUnsharedSession,
 		});
 
-		useEffect(() => {
-			if (!chatContainerRef.current) {
-				return;
-			}
-
-			const resizeObserver = new ResizeObserver((entries) => {
-				for (const entry of entries) {
-					if (entry.contentRect.width < 550) {
-						setIsSmallView(true);
-					} else {
-						setIsSmallView(false);
-					}
-				}
-			});
-
-			resizeObserver.observe(chatContainerRef.current);
-
-			return () => {
-				resizeObserver.disconnect();
-			};
-		}, []);
+		const isSmallView = useIsSmallChatView(chatContainerRef);
 
 		/*
 		 * THE RIGHT SLOT'S ONE WIDTH (#677), declared here because this is the
