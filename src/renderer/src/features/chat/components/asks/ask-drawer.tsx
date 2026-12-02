@@ -136,7 +136,11 @@ import {
 } from "../../canonical/inline-asks";
 import { handCaretToComposer } from "../../composer-caret";
 import { useAskClock } from "../../use-ask-clock";
-import { revealInlineAskLanding, useAskActionsHeight } from "./ask-bounds";
+import {
+	ASK_SCROLL_ATTR,
+	revealInlineAskLanding,
+	useAskActionsHeight,
+} from "./ask-bounds";
 import { AskPanel, type AskPanelProps } from "./ask-panel";
 import { AsksScopeIcon } from "./asks-scope-icon";
 
@@ -184,14 +188,12 @@ const ASK_PANEL_SELECTOR = "[data-lo-ask-panel]";
 const ASK_LANDING_TARGET = "[data-lo-ask-row], [data-lo-ask-settled]";
 
 /**
- * THE SUGGESTED-COMMAND ROW IS NEVER THE LANDING (UX round 1, U2). The row sits
- * under the question prose, ABOVE the answer options, so a bare "first
- * focusable in the row" walk put the entry focus on its Copy — the action the
- * card is least about, where Enter only copies — instead of the answer control
- * it landed on before the row existed. The walk skips the row's subtree; the row
- * stays in the Tab order right where it is drawn.
+ * THE QUESTION BODY AND SUGGESTED COMMAND ARE NEVER THE LANDING. Links, the
+ * body scroller and Copy sit above the answers, but none answers the ask.
+ * Skip those subtrees for automatic entry only; their ordinary Tab order stays
+ * intact so the reader can still inspect the question and suggested command.
  */
-const ASK_LANDING_SKIP = "[data-ask-command]";
+const ASK_LANDING_SKIP = `[data-ask-command], [${ASK_SCROLL_ATTR}]`;
 
 /** The first control in `root` the entry move may land on (see above). */
 const firstLandingControl = (root: HTMLElement | null | undefined) =>

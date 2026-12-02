@@ -406,6 +406,39 @@ test("inline dock: a 10k question scrolls in a capped body; options stay outside
 	await view.unmount();
 });
 
+test("inline dock: an ask title parses as its own Markdown document beside detail", async () => {
+	const view = await mount(
+		h(M.QuestionDock, {
+			gate: gate({
+				title: [
+					"See the [release guide](https://example.com/releases).",
+					"",
+					"```text",
+					"deploy --check",
+					"```",
+				].join("\n"),
+				detail: "Run on staging only.",
+				options: [{ label: "Continue" }],
+			}),
+			onAnswer: () => {},
+		}),
+	);
+	try {
+		const body = view.host.querySelector("[data-lo-ask-scroll]");
+		assert.equal(body.querySelector("a").href, "https://example.com/releases");
+		assert.equal(
+			body.querySelector("pre code").textContent.trim(),
+			"deploy --check",
+		);
+		assert.equal(
+			body.querySelector("p:last-child").textContent,
+			"Run on staging only.",
+		);
+	} finally {
+		await view.unmount();
+	}
+});
+
 test("inline dock: a proposal approval links to its review and still answers", async () => {
 	const pressed = [];
 	const view = await mount(
