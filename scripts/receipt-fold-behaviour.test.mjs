@@ -1326,6 +1326,19 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 		"the timeout retires the stale open door",
 	);
 	assert.ok(cardFor(container, timeout.id));
+	const timeoutCard = cardFor(container, timeout.id).querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(
+		timeoutCard?.className.includes("rounded-lg") &&
+			timeoutCard.className.includes("border-hairline") &&
+			!timeoutCard.className.includes("border-s"),
+		"timed-out ask renders bordered AskCard chrome rather than side-line",
+	);
+	assert.ok(
+		timeoutCard.querySelector("[data-ask-timeout-indicator]"),
+		"timed-out AskCard renders timed-out indicator",
+	);
 	await render(timeOutHistory, askOptions([late]));
 	const [lateCard] = tailCards(container);
 	assert.ok(lateCard.textContent.includes("Late decision"));

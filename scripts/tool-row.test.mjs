@@ -158,6 +158,62 @@ test("the summary is the identity arguments, not the payload", () => {
 	assert.equal(summaryFromArgs("eval", null), "eval");
 });
 
+test("an ask row extracts the first question and never leaks scalar timeout metadata", () => {
+	assert.equal(
+		summaryFromArgs("ask", {
+			questions: [
+				{
+					id: "env",
+					question: "  Which environment should\nI deploy to?  ",
+				},
+				{ id: "when", question: "When?" },
+			],
+			timeout: "45m",
+			urgent: true,
+		}),
+		"Which environment should I deploy to?",
+	);
+	assert.equal(
+		summaryFromArgs("ASK", {
+			questions: [{ question: "   " }, { question: "Ship release notes?" }],
+			timeout: "15m",
+		}),
+		"Ship release notes?",
+	);
+	assert.equal(
+		summaryFromArgs("ask", {
+			question: "  Confirm staging rollout?  ",
+			timeout: "30m",
+		}),
+		"Confirm staging rollout?",
+	);
+	// Without question text, return empty instead of falling through to `45m`.
+	assert.equal(summaryFromArgs("ask", { timeout: "45m", urgent: true }), "");
+	assert.equal(summaryFromArgs("ask", {}), "");
+	assert.equal(summaryFromArgs("ask", null), "ask");
+	assert.deepEqual(
+		toolRowLabel(
+			"ask",
+			summaryFromArgs("ask", { timeout: "45m" }),
+			null,
+			false,
+		),
+		{ verb: "Asked", object: "" },
+	);
+	assert.deepEqual(
+		toolRowLabel(
+			"ask",
+			summaryFromArgs("ask", {
+				questions: [{ question: "Deploy staging?" }],
+				timeout: "45m",
+			}),
+			null,
+			false,
+		),
+		{ verb: "Asked", object: "Deploy staging?" },
+	);
+});
+
 test("a send row leads with the delivery mode", () => {
 	// The row truncates from the right, so with the marker after the target
 	// three calls to the same peer with three different delivery promises paint

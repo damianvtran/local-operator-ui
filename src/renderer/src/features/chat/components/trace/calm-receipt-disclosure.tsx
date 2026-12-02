@@ -25,8 +25,8 @@ import { ACTIVITY_ROW_HEIGHT, ACTIVITY_ROW_MEASURE } from "./intent-shimmer";
 
 export type CalmReceiptDisclosureProps = {
 	/** Localized dimmed single-line label (e.g. "Message from reviewer"). */
-	label: string;
-	/** Native tooltip on the full-width trigger button; defaults to `label`. */
+	label: ReactNode;
+	/** Native tooltip on the full-width trigger button; defaults to `label` when string. */
 	title?: string;
 	/** Disclosed detail body; when omitted/nullish, renders a static dimmed line. */
 	children?: ReactNode;
@@ -49,7 +49,7 @@ export const CalmReceiptDisclosure: FC<CalmReceiptDisclosureProps> = ({
 	onOpenChange,
 	className,
 }) => {
-	const tooltip = title ?? label;
+	const tooltip = title ?? (typeof label === "string" ? label : undefined);
 
 	if (children == null) {
 		return (

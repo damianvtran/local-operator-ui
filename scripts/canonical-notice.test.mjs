@@ -24,6 +24,7 @@ const bundle = await build({
 	stdin: {
 		contents: `export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
  export { EMPTY_TRANSCRIPT, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+ export { copyTextForRecord } from "./src/renderer/src/features/chat/canonical/transcript-copy";
  export { MemoryRouter } from "react-router-dom";`,
 		resolveDir: process.cwd(),
 	},
@@ -72,10 +73,16 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 let CanonicalTranscript;
 let EMPTY_TRANSCRIPT;
 let applyHistoryPage;
+let copyTextForRecord;
 let MemoryRouter;
 try {
-	({ CanonicalTranscript, EMPTY_TRANSCRIPT, applyHistoryPage, MemoryRouter } =
-		await import(bundlePath.href));
+	({
+		CanonicalTranscript,
+		EMPTY_TRANSCRIPT,
+		applyHistoryPage,
+		copyTextForRecord,
+		MemoryRouter,
+	} = await import(bundlePath.href));
 } finally {
 	await unlink(bundlePath);
 }
@@ -233,9 +240,9 @@ for (const [name, headline, detail] of [
 	for (const [name, records, expectedLabel, hiddenSnippet] of [
 		/*
 		 * ARM A - an episode that OPENS the run's content with ONE receipt stays
-		 * standalone (not folded into `[data-turn-summary]`). Peer and non-error
-		 * `job_result` rows use calm standalone `<CalmReceiptDisclosure>` (`Message
-		 * from <name>`, no body snippet while collapsed); wakes and subagent
+		 * standalone (not folded into `[data-turn-summary]`). Peer, wake, and
+		 * non-error `job_result` rows use calm standalone `<CalmReceiptDisclosure>`
+		 * (localized dimmed label, no body snippet while collapsed); subagent
 		 * notices keep their inline text.
 		 */
 		[
@@ -245,10 +252,10 @@ for (const [name, headline, detail] of [
 			"UNIQUE-PEER-REQUEST-BODY",
 		],
 		[
-			"a lone wake paints its prompt, not the bar label",
+			"a lone wake renders as a calm standalone disclosure, not a group bar",
 			[noticeRows.wake("lone-wake", "Wake: UNIQUE-WAKE-PROMPT-BODY")],
+			"Wake",
 			"UNIQUE-WAKE-PROMPT-BODY",
-			null,
 		],
 		[
 			"a lone subagent notice paints its verdict, not the bar label",
@@ -840,4 +847,134 @@ test("R-MAJOR-1: applyHistoryPage multi-line (3+ lines) and >160-char standalone
 			else delete globalThis[key];
 		}
 	}
+});
+
+test("timed-out ask renders bordered AskCard with questions and timed-out indicator (no side-line)", () => {
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "ask-timeout-a-85c1",
+				ts: 1_760_000_000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-85c1",
+						waited_s: 45 * 60,
+						urgent: false,
+						lapsed_while_stopped: true,
+						questions: [
+							{
+								id: "q1",
+								question: "Which environment should I deploy this build to?",
+							},
+						],
+					},
+				},
+			},
+			{
+				id: "ask-timeout-legacy",
+				ts: 1_760_000_100,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-0001",
+						waited_s: 15 * 60,
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const markup = renderToStaticMarkup(
+		h(
+			MemoryRouter,
+			{},
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(CanonicalTranscript, {
+					transcript: page,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					hydrated: true,
+					onReconnect: () => {},
+				}),
+			),
+		),
+	);
+	const dom = new JSDOM(`<!doctype html><body>${markup}</body>`);
+	const { document } = dom.window;
+
+	const modernRow = document.querySelector(
+		'[data-record-id="ask-timeout-a-85c1"]',
+	);
+	const modernCard = modernRow?.querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(modernCard, "modern ask_timeout mounts inside AskCard");
+	assert.equal(modernCard.tagName, "DIV", "bordered card container, not <p>");
+	assert.ok(
+		modernCard.className.includes("rounded-lg") &&
+			modernCard.className.includes("border-hairline") &&
+			!modernCard.className.includes("border-s"),
+		"timed-out ask keeps bordered AskCard chrome without side-line",
+	);
+	assert.ok(
+		modernCard.textContent?.includes(
+			"Which environment should I deploy this build to?",
+		),
+		"renders persisted question inside timed-out AskCard",
+	);
+	const indicator = modernCard.querySelector("[data-ask-timeout-indicator]");
+	assert.ok(indicator, "renders explicit timed-out indicator");
+	assert.ok(
+		indicator.querySelector("svg.lucide-clock"),
+		"timed-out indicator carries Clock icon",
+	);
+	assert.ok(
+		indicator.textContent?.includes(
+			"Timed out after 45m — the agent goes ahead without your answer (ask a-85c1)",
+		),
+		"timed-out indicator uses localized askTimeoutSummary copy",
+	);
+	assert.equal(
+		copyTextForRecord(page.records[0]),
+		"Which environment should I deploy this build to?\n\nTimed out after 45m — the agent goes ahead without your answer (ask a-85c1)",
+	);
+
+	const legacyRow = document.querySelector(
+		'[data-record-id="ask-timeout-legacy"]',
+	);
+	const legacyCard = legacyRow?.querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(legacyCard, "legacy ask_timeout also renders bordered AskCard");
+	assert.ok(
+		legacyCard.className.includes("rounded-lg") &&
+			legacyCard.className.includes("border-hairline") &&
+			!legacyCard.className.includes("border-s"),
+		"legacy ask_timeout keeps bordered AskCard chrome without side-line",
+	);
+	assert.equal(
+		legacyCard.querySelectorAll("p").length,
+		1,
+		"legacy ask_timeout with no questions renders only the timed-out indicator",
+	);
+	assert.equal(
+		copyTextForRecord(page.records[1]),
+		"Timed out after 15m — the agent goes ahead without your answer (ask a-0001)",
+	);
+	dom.window.close();
 });
