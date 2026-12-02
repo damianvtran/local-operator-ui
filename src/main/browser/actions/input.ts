@@ -35,6 +35,7 @@ import {
 import { pageOf } from "./gate";
 import { hitAt } from "./geometry";
 import { nodeIdForSelector, readAccessibilityTree } from "./page";
+import { approach } from "./presence-steps";
 import { describeRefusedKey, parsePressChord } from "./press-chord";
 
 /**
@@ -624,6 +625,10 @@ export async function click(
 	const contents = record.view.webContents;
 	const before = pageOf(record.view).url;
 	const node = await resolveNode(ctx, record, targetOf(params));
+	// Show where the click is going, then make sure no person is mid-gesture.
+	// Before the listener and the clipboard arm below, so a refusal here leaves
+	// nothing to undo.
+	await approach(ctx, record, params, node);
 
 	// Race a short grace window for a navigation the click may start. A click is
 	// page-initiated and asynchronous, so hardcoding `navigated: false` mislabels
@@ -662,6 +667,7 @@ export async function click(
 		// In a frame the click runs in the frame's own session: the function reads
 		// `getBoundingClientRect` and dispatches in-page, so its coordinates are
 		// already frame-local and need no translation (ARCH-1).
+		ctx.presence?.burst(record);
 		await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
 			objectId: node.objectId,
 			functionDeclaration: CLICK_FUNCTION,
@@ -766,6 +772,7 @@ export async function press(
 					`${target} is inside a cross-origin frame, which press cannot focus; click it, then press without a selector`,
 				);
 			}
+			await approach(ctx, record, params, node);
 			const focus = await sendIn<{ result?: { value?: unknown } }>(
 				ctx,
 				contents,
@@ -787,7 +794,16 @@ export async function press(
 		// A TARGETLESS key goes wherever focus is; if that is a password
 		// manager's prompt, the agent would be typing into vault UI (review B4).
 		// A key aimed at a page element was focused there just above.
-		if (!target) assertKeyNotIntoAuthPrompt(ctx, record);
+		if (!target) {
+			assertKeyNotIntoAuthPrompt(ctx, record);
+			// A key with no target goes wherever focus is, so that is where the
+			// pointer goes too (or it stays put when focus has no box). This is
+			// the one dispatch a person can redirect - by focusing something else
+			// in the instant after this check - which is why the check is here,
+			// immediately before the key, and why the result reports it.
+			const focused = (await ctx.presence?.focusPoint(record)) ?? null;
+			await approach(ctx, record, params, focused);
+		}
 		let keyDownFailed = true;
 		try {
 			await ctx.cdp.send(contents, "Input.dispatchKeyEvent", {
@@ -956,6 +972,7 @@ export async function hover(
 	// A point inside a password manager's prompt is not the agent's to move to
 	// (review S1); measured now, per dispatch, and only while one is present.
 	await assertPointOutsideAuthPrompt(ctx, record, x, y);
+	await approach(ctx, record, params, { x, y });
 	await ctx.cdp.send(contents, "Input.dispatchMouseEvent", {
 		type: "mouseMoved",
 		x,
@@ -1000,6 +1017,7 @@ export async function type(
 	const target = targetOf(params);
 	const node = await resolveNode(ctx, record, target);
 	const text = typeof params.text === "string" ? params.text : "";
+	await approach(ctx, record, params, node);
 
 	const typed = await typeInto(ctx, contents, node, text, target);
 	if (typed) {

@@ -1296,6 +1296,12 @@ const api = {
 			ipcRenderer.invoke("browser-hand-over", tabId, sessionId),
 		revokeHandOver: (tabId: number): Promise<unknown> =>
 			ipcRenderer.invoke("browser-revoke-hand-over", tabId),
+		// Take over / Resume agent: a pause on the agent's ACTIONS on one tab.
+		// Not an authority transfer; main refuses both for a tab no agent drives.
+		takeOver: (tabId: number): Promise<unknown> =>
+			ipcRenderer.invoke("browser-take-over", tabId),
+		resumeAgent: (tabId: number): Promise<unknown> =>
+			ipcRenderer.invoke("browser-resume-agent", tabId),
 		respondToConsent: (
 			entryId: string,
 			decision: "once" | "session" | "site" | "domain" | "deny",

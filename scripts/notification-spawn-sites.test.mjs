@@ -576,6 +576,13 @@ const APP_SPAWN_SITES = [
 		/env:\s*\{/,
 	),
 	exempt(
+		"scripts/browser-presence-page-electron.test.mjs",
+		"spawn",
+		1,
+		"boots a bare Electron scenario (one never-shown window over its own loopback pages) with the presence page program alone - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it; run on demand (`pnpm test:browser-presence`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		/\{ env, stdio:/,
+	),
+	exempt(
 		"scripts/window-guards-electron.test.mjs",
 		"spawnSync",
 		1,

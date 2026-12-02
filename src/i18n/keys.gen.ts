@@ -52,6 +52,7 @@ import enUiBrowserExtensions from "./catalogues/en/ui.browser.extensions.json";
 import enUiBrowser from "./catalogues/en/ui.browser.json";
 import enUiBrowserMediaAccess from "./catalogues/en/ui.browser.media_access.json";
 import enUiBrowserMediaPermission from "./catalogues/en/ui.browser.media_permission.json";
+import enUiBrowserPresence from "./catalogues/en/ui.browser.presence.json";
 import enUiCanvas from "./catalogues/en/ui.canvas.json";
 import enUiCanvasProjects from "./catalogues/en/ui.canvas.projects.json";
 import enUiChatAnalytics from "./catalogues/en/ui.chat.analytics.json";
@@ -245,6 +246,7 @@ import esUiBrowserExtensions from "./catalogues/es/ui.browser.extensions.json";
 import esUiBrowser from "./catalogues/es/ui.browser.json";
 import esUiBrowserMediaAccess from "./catalogues/es/ui.browser.media_access.json";
 import esUiBrowserMediaPermission from "./catalogues/es/ui.browser.media_permission.json";
+import esUiBrowserPresence from "./catalogues/es/ui.browser.presence.json";
 import esUiCanvas from "./catalogues/es/ui.canvas.json";
 import esUiCanvasProjects from "./catalogues/es/ui.canvas.projects.json";
 import esUiChatAnalytics from "./catalogues/es/ui.chat.analytics.json";
@@ -438,6 +440,7 @@ import frUiBrowserExtensions from "./catalogues/fr/ui.browser.extensions.json";
 import frUiBrowser from "./catalogues/fr/ui.browser.json";
 import frUiBrowserMediaAccess from "./catalogues/fr/ui.browser.media_access.json";
 import frUiBrowserMediaPermission from "./catalogues/fr/ui.browser.media_permission.json";
+import frUiBrowserPresence from "./catalogues/fr/ui.browser.presence.json";
 import frUiCanvas from "./catalogues/fr/ui.canvas.json";
 import frUiCanvasProjects from "./catalogues/fr/ui.canvas.projects.json";
 import frUiChatAnalytics from "./catalogues/fr/ui.chat.analytics.json";
@@ -631,6 +634,7 @@ import hiUiBrowserExtensions from "./catalogues/hi/ui.browser.extensions.json";
 import hiUiBrowser from "./catalogues/hi/ui.browser.json";
 import hiUiBrowserMediaAccess from "./catalogues/hi/ui.browser.media_access.json";
 import hiUiBrowserMediaPermission from "./catalogues/hi/ui.browser.media_permission.json";
+import hiUiBrowserPresence from "./catalogues/hi/ui.browser.presence.json";
 import hiUiCanvas from "./catalogues/hi/ui.canvas.json";
 import hiUiCanvasProjects from "./catalogues/hi/ui.canvas.projects.json";
 import hiUiChatAnalytics from "./catalogues/hi/ui.chat.analytics.json";
@@ -824,6 +828,7 @@ import ruUiBrowserExtensions from "./catalogues/ru/ui.browser.extensions.json";
 import ruUiBrowser from "./catalogues/ru/ui.browser.json";
 import ruUiBrowserMediaAccess from "./catalogues/ru/ui.browser.media_access.json";
 import ruUiBrowserMediaPermission from "./catalogues/ru/ui.browser.media_permission.json";
+import ruUiBrowserPresence from "./catalogues/ru/ui.browser.presence.json";
 import ruUiCanvas from "./catalogues/ru/ui.canvas.json";
 import ruUiCanvasProjects from "./catalogues/ru/ui.canvas.projects.json";
 import ruUiChatAnalytics from "./catalogues/ru/ui.chat.analytics.json";
@@ -1017,6 +1022,7 @@ import urUiBrowserExtensions from "./catalogues/ur/ui.browser.extensions.json";
 import urUiBrowser from "./catalogues/ur/ui.browser.json";
 import urUiBrowserMediaAccess from "./catalogues/ur/ui.browser.media_access.json";
 import urUiBrowserMediaPermission from "./catalogues/ur/ui.browser.media_permission.json";
+import urUiBrowserPresence from "./catalogues/ur/ui.browser.presence.json";
 import urUiCanvas from "./catalogues/ur/ui.canvas.json";
 import urUiCanvasProjects from "./catalogues/ur/ui.canvas.projects.json";
 import urUiChatAnalytics from "./catalogues/ur/ui.chat.analytics.json";
@@ -1210,6 +1216,7 @@ import viUiBrowserExtensions from "./catalogues/vi/ui.browser.extensions.json";
 import viUiBrowser from "./catalogues/vi/ui.browser.json";
 import viUiBrowserMediaAccess from "./catalogues/vi/ui.browser.media_access.json";
 import viUiBrowserMediaPermission from "./catalogues/vi/ui.browser.media_permission.json";
+import viUiBrowserPresence from "./catalogues/vi/ui.browser.presence.json";
 import viUiCanvas from "./catalogues/vi/ui.canvas.json";
 import viUiCanvasProjects from "./catalogues/vi/ui.canvas.projects.json";
 import viUiChatAnalytics from "./catalogues/vi/ui.chat.analytics.json";
@@ -1403,6 +1410,7 @@ import zhCNUiBrowserExtensions from "./catalogues/zh-CN/ui.browser.extensions.js
 import zhCNUiBrowser from "./catalogues/zh-CN/ui.browser.json";
 import zhCNUiBrowserMediaAccess from "./catalogues/zh-CN/ui.browser.media_access.json";
 import zhCNUiBrowserMediaPermission from "./catalogues/zh-CN/ui.browser.media_permission.json";
+import zhCNUiBrowserPresence from "./catalogues/zh-CN/ui.browser.presence.json";
 import zhCNUiCanvas from "./catalogues/zh-CN/ui.canvas.json";
 import zhCNUiCanvasProjects from "./catalogues/zh-CN/ui.canvas.projects.json";
 import zhCNUiChatAnalytics from "./catalogues/zh-CN/ui.chat.analytics.json";
@@ -1599,6 +1607,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiBrowser,
 	...enUiBrowserMediaAccess,
 	...enUiBrowserMediaPermission,
+	...enUiBrowserPresence,
 	...enUiCanvas,
 	...enUiCanvasProjects,
 	...enUiChatAnalytics,
@@ -1800,6 +1809,7 @@ export const bundledCatalogues: Readonly<
 		...esUiBrowser,
 		...esUiBrowserMediaAccess,
 		...esUiBrowserMediaPermission,
+		...esUiBrowserPresence,
 		...esUiCanvas,
 		...esUiCanvasProjects,
 		...esUiChatAnalytics,
@@ -1995,6 +2005,7 @@ export const bundledCatalogues: Readonly<
 		...frUiBrowser,
 		...frUiBrowserMediaAccess,
 		...frUiBrowserMediaPermission,
+		...frUiBrowserPresence,
 		...frUiCanvas,
 		...frUiCanvasProjects,
 		...frUiChatAnalytics,
@@ -2190,6 +2201,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiBrowser,
 		...hiUiBrowserMediaAccess,
 		...hiUiBrowserMediaPermission,
+		...hiUiBrowserPresence,
 		...hiUiCanvas,
 		...hiUiCanvasProjects,
 		...hiUiChatAnalytics,
@@ -2385,6 +2397,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiBrowser,
 		...ruUiBrowserMediaAccess,
 		...ruUiBrowserMediaPermission,
+		...ruUiBrowserPresence,
 		...ruUiCanvas,
 		...ruUiCanvasProjects,
 		...ruUiChatAnalytics,
@@ -2580,6 +2593,7 @@ export const bundledCatalogues: Readonly<
 		...urUiBrowser,
 		...urUiBrowserMediaAccess,
 		...urUiBrowserMediaPermission,
+		...urUiBrowserPresence,
 		...urUiCanvas,
 		...urUiCanvasProjects,
 		...urUiChatAnalytics,
@@ -2775,6 +2789,7 @@ export const bundledCatalogues: Readonly<
 		...viUiBrowser,
 		...viUiBrowserMediaAccess,
 		...viUiBrowserMediaPermission,
+		...viUiBrowserPresence,
 		...viUiCanvas,
 		...viUiCanvasProjects,
 		...viUiChatAnalytics,
@@ -2970,6 +2985,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiBrowser,
 		...zhCNUiBrowserMediaAccess,
 		...zhCNUiBrowserMediaPermission,
+		...zhCNUiBrowserPresence,
 		...zhCNUiCanvas,
 		...zhCNUiCanvasProjects,
 		...zhCNUiChatAnalytics,
@@ -4620,6 +4636,34 @@ export type MessageParams = {
 	"ui.browser.media_permission.message": { devices: string; site: string };
 	"ui.browser.media_permission.system_blocked": { devices: string };
 	"ui.browser.media_permission.system_blocked_hint": undefined;
+	"ui.browser.presence.bar.agent_idle": undefined;
+	"ui.browser.presence.bar.agent_waiting": undefined;
+	"ui.browser.presence.bar.agent_working": undefined;
+	"ui.browser.presence.bar.group_label": undefined;
+	"ui.browser.presence.bar.resume_agent": undefined;
+	"ui.browser.presence.bar.resume_hint": undefined;
+	"ui.browser.presence.bar.take_over": undefined;
+	"ui.browser.presence.bar.take_over_hint": undefined;
+	"ui.browser.presence.bar.you_have_control": undefined;
+	"ui.browser.presence.clicking": undefined;
+	"ui.browser.presence.hovering": undefined;
+	"ui.browser.presence.intent_elapsed": { intent: string; duration: string };
+	"ui.browser.presence.opening_host": { host: string };
+	"ui.browser.presence.opening_page": undefined;
+	"ui.browser.presence.pressing": undefined;
+	"ui.browser.presence.pressing_key": { key: string };
+	"ui.browser.presence.reading": undefined;
+	"ui.browser.presence.scrolling_down": undefined;
+	"ui.browser.presence.scrolling_left": undefined;
+	"ui.browser.presence.scrolling_right": undefined;
+	"ui.browser.presence.scrolling_up": undefined;
+	"ui.browser.presence.selecting": undefined;
+	"ui.browser.presence.thinking": undefined;
+	"ui.browser.presence.thinking_elapsed": { duration: string };
+	"ui.browser.presence.typing": undefined;
+	"ui.browser.presence.uploading": undefined;
+	"ui.browser.presence.waiting": undefined;
+	"ui.browser.presence.working_elapsed": { duration: string };
 	"ui.canvas.artifact.cue.audio": undefined;
 	"ui.canvas.artifact.cue.file": undefined;
 	"ui.canvas.artifact.cue.image": undefined;

@@ -594,6 +594,13 @@ const APP_SPAWN_SITES = [
 		/env:\s*\{/,
 	),
 	exempt(
+		"scripts/browser-presence-page-electron.test.mjs",
+		"spawn",
+		1,
+		"boots a bare Electron scenario (one never-shown window over its own loopback pages) with the presence page program alone - no app main, so neither `posthog-node` nor the renderer's provider is ever loaded; run on demand (`pnpm test:browser-presence`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		/\{ env, stdio:/,
+	),
+	exempt(
 		"scripts/window-guards-electron.test.mjs",
 		"spawnSync",
 		1,

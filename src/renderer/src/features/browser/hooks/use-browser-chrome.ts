@@ -26,6 +26,7 @@ import {
 	refreshBrowserProjection,
 	useBrowserProjectionStore,
 } from "../model/browser-projection-store";
+import type { TabPresenceView } from "../model/presence-control";
 import {
 	type CloseTabsIntent,
 	mergeChromeTabOrder,
@@ -94,6 +95,11 @@ export interface BrowserTabView {
 	 * page's media state itself. */
 	audible: boolean;
 	muted: boolean;
+	/** What an agent is doing on THIS tab, coarsely, and who has control of it.
+	 * Present only on a tab an agent may drive (agent-owned or handed over), and
+	 * absent from a host that predates the agent presence overlay. Two enums: the
+	 * pointer's position and the model's words never reach the renderer. */
+	presence?: TabPresenceView;
 }
 
 /** A pending per-origin approval request (design 9.2). */
@@ -496,6 +502,10 @@ export interface BrowserChrome {
 	) => Promise<void>;
 	handOver: (tabId: number, sessionId: string) => Promise<void>;
 	revokeHandOver: (tabId: number) => Promise<void>;
+	/** Pause the agent's actions on a tab / let it act again. Resolve false when
+	 * main refused (the band then carries the reason). */
+	takeOver: (tabId: number) => Promise<boolean>;
+	resumeAgent: (tabId: number) => Promise<boolean>;
 	revokeApproval: (origin: string) => Promise<void>;
 	revokeAllApprovals: () => Promise<void>;
 	forgetSite: (origin: string) => Promise<void>;
@@ -955,6 +965,8 @@ export function useBrowserChrome(): BrowserChrome {
 			handOver: (tabId, sessionId) =>
 				runVoid(() => api?.handOver(tabId, sessionId)),
 			revokeHandOver: (tabId) => runVoid(() => api?.revokeHandOver(tabId)),
+			takeOver: (tabId) => run(() => api?.takeOver(tabId)),
+			resumeAgent: (tabId) => run(() => api?.resumeAgent(tabId)),
 			revokeApproval: (origin) => runVoid(() => api?.revokeApproval(origin)),
 			revokeAllApprovals: () => runVoid(() => api?.revokeAllApprovals()),
 			forgetSite: (origin) => runVoid(() => api?.forgetSite(origin)),

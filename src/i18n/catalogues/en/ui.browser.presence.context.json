@@ -1,0 +1,209 @@
+{
+	"ui.browser.presence.thinking": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is working out its next step. Ends with the single ellipsis character."
+	},
+	"ui.browser.presence.thinking_elapsed": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"duration": "A pre-formatted narrow duration such as 12s; already localized, do not add a unit."
+		},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). Same as Thinking, with how long it has been."
+	},
+	"ui.browser.presence.working_elapsed": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"duration": "A pre-formatted narrow duration such as 12s; already localized, do not add a unit."
+		},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). An action has been running for a while."
+	},
+	"ui.browser.presence.intent_elapsed": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"intent": "The agent own short sentence, shown verbatim and never translated.",
+			"duration": "A pre-formatted narrow duration such as 12s; already localized, do not add a unit."
+		},
+		"note": "The agent own description of its action, followed by how long it has run. Keep both placeholders and a separator between them; the order may change for the language."
+	},
+	"ui.browser.presence.waiting": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is holding because the PERSON is in the middle of clicking or typing in this tab, and it continues by itself when they stop. It is NOT waiting for an answer."
+	},
+	"ui.browser.presence.reading": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is reading the web page."
+	},
+	"ui.browser.presence.clicking": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is clicking something on the page."
+	},
+	"ui.browser.presence.selecting": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is choosing an option in a dropdown list."
+	},
+	"ui.browser.presence.hovering": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is moving the mouse pointer over something without clicking. Avoid the jargon word hover."
+	},
+	"ui.browser.presence.typing": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is typing into a field. Never includes the typed text."
+	},
+	"ui.browser.presence.pressing_key": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"key": "The name of a keyboard key such as Enter or Tab; not translated."
+		},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is pressing one keyboard key."
+	},
+	"ui.browser.presence.pressing": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is pressing a keyboard key that is not named."
+	},
+	"ui.browser.presence.scrolling_up": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is scrolling the page up."
+	},
+	"ui.browser.presence.scrolling_down": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is scrolling the page down."
+	},
+	"ui.browser.presence.scrolling_left": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is scrolling the page to the left."
+	},
+	"ui.browser.presence.scrolling_right": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is scrolling the page to the right."
+	},
+	"ui.browser.presence.opening_host": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"host": "A website host name such as example.com; not translated."
+		},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is loading a website."
+	},
+	"ui.browser.presence.opening_page": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is loading a web page whose address is too long to show."
+	},
+	"ui.browser.presence.uploading": {
+		"role": "status label beside the agent pointer",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown in a small pill beside the agent pointer drawn over a web page. Telegraphic, the agent speaking: no subject, sentence case, no trailing full stop. Keep it short (about 36 characters at most). The agent is attaching a file to the page."
+	},
+	"ui.browser.presence.bar.agent_working": {
+		"role": "status text in the browser address row",
+		"tone": "plain",
+		"length": "Short; one line, about 38 characters.",
+		"placeholders": {},
+		"note": "Shown next to the Take over button while an agent is acting on the browser tab the person is looking at. Says what is happening and where. Existing browser copy says the agent with the article."
+	},
+	"ui.browser.presence.bar.agent_waiting": {
+		"role": "status text in the browser address row",
+		"tone": "plain",
+		"length": "Short; one line, about 38 characters.",
+		"placeholders": {},
+		"note": "The agent has paused by itself because the PERSON is clicking or typing in this tab, and continues when they stop. Not waiting for an answer. Pairs with the pointer label Waiting for you to finish."
+	},
+	"ui.browser.presence.bar.agent_idle": {
+		"role": "status text in the browser address row",
+		"tone": "plain",
+		"length": "Short; one line, about 38 characters.",
+		"placeholders": {},
+		"note": "This tab belongs to an agent, which is not doing anything on it right now but may at any time."
+	},
+	"ui.browser.presence.bar.take_over": {
+		"role": "button label in the browser address row",
+		"tone": "action",
+		"length": "Short; one or two words.",
+		"placeholders": {},
+		"note": "Verb phrase. Pauses the agent on this tab so the person can use it without the agent acting. Swaps with Resume agent in the same button."
+	},
+	"ui.browser.presence.bar.take_over_hint": {
+		"role": "tooltip on the Take over button",
+		"tone": "plain",
+		"length": "Up to three short sentences.",
+		"placeholders": {},
+		"note": "Explains exactly what Take over does: the agent stops acting on this tab but can still read it, and it acts again when the person resumes or when the person sends the agent a new message; the agent cannot end the pause itself."
+	},
+	"ui.browser.presence.bar.you_have_control": {
+		"role": "status text in the browser address row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown after the person pressed Take over: the agent will not act on this tab."
+	},
+	"ui.browser.presence.bar.resume_agent": {
+		"role": "button label in the browser address row",
+		"tone": "action",
+		"length": "Short; two words.",
+		"placeholders": {},
+		"note": "Verb phrase. Lets the agent act on this tab again. Swaps with Take over in the same button."
+	},
+	"ui.browser.presence.bar.resume_hint": {
+		"role": "tooltip on the Resume agent button",
+		"tone": "plain",
+		"length": "Short; one sentence.",
+		"placeholders": {},
+		"note": "Explains what Resume agent does."
+	},
+	"ui.browser.presence.bar.group_label": {
+		"role": "accessible name of a control group",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Screen-reader name for the group holding the agent status text and the Take over / Resume agent button in the browser address row."
+	}
+}

@@ -90,6 +90,7 @@
     "check-themes": "node scripts/generate-theme-css.mjs --check && node scripts/contrast-contract.mjs && node scripts/check-contrast-presets.mjs && node scripts/check-design-kit.mjs",
     "test:session-cookies": "node scripts/session-cookie-electron.test.mjs",
     "test:window-guards": "node scripts/window-guards-electron.test.mjs",
+    "test:browser-presence": "node --test scripts/browser-presence-page-electron.test.mjs",
     "test:window-glass": "node --test scripts/window-glass-cdp.test.mjs",
     "test:tag-dialogs": "node scripts/run-desktop-tests.mjs scripts/chat-tag-dialogs-immediate.test.mjs",
     "//test:affected": "The targeted run a pull request records as evidence now that the desktop suite runs on main and nightly (full-suite.yml) instead of on every PR: the test files a diff can reach through imports and path mentions, plus the tree-wide GUARD_TESTS. `--run` executes them through the guarded runner, `--evidence` prints the PR block. scripts/affected-tests.mjs carries the rationale.",
