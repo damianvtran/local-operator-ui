@@ -1,0 +1,6 @@
+{
+  "ui.settings.overnight_updates.label": "自动更新",
+  "ui.settings.overnight_updates.description": "在这台Mac夜间空闲且没有打开窗口时安装更新，或在退出时安装已就绪的应用更新，不会重新打开应用。正在运行的会话会继续进行。",
+  "ui.settings.overnight_updates.unavailable": "自动更新目前在此配置下不可用。",
+  "ui.settings.overnight_updates.write_failed": "无法保存你的自动更新偏好。"
+}
