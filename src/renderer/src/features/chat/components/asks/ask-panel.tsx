@@ -118,6 +118,7 @@ import {
 	draftFor,
 } from "../../ask-queue";
 import { parseProfileProposalCard } from "../../profile-proposal-ask";
+import { markdownToText } from "../../utils/markdown-to-text";
 import { AskRecommendedBadge, recommendedIndexes } from "../ask-recommended";
 import { AskAnswerField, commitOnEnter } from "./ask-answer-field";
 import {
@@ -128,6 +129,10 @@ import {
 } from "./ask-bounds";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
 import { AskId } from "./ask-id";
+import {
+	AskQuestionMarkdown,
+	askQuestionNeedsBody,
+} from "./ask-question-markdown";
 
 /**
  * WHICH HALF OF THE LIST THE READER IS LOOKING AT (operator ask, 2026-10-05).
@@ -585,15 +590,6 @@ const AskQuestionField = ({
 	 * unselected `Other` is not one (pinned by `scripts/ask-other.test.mjs`, N1).
 	 */
 	const labels = options.map((option) => option.label);
-	/*
-	 * THE QUESTION IS A VALUE THIS FILE DOES NOT WRITE (design round 1, D2). The
-	 * sentence comes from the daemon, so no catalogue and no `t()` call stands
-	 * between it and the DOM - in Urdu a Latin question ending in `?` painted
-	 * `?Which environment should I deploy this to`, the `?` resolving to the
-	 * paragraph's direction and leaving the run it belongs to. `isolateValue`
-	 * puts the whole sentence in one isolate, LTR locales untouched.
-	 */
-	const dir = useTextDirection();
 	const [other, setOther] = useState<AskOther>(() =>
 		askOtherSeed(selected, labels),
 	);
@@ -630,9 +626,7 @@ const AskQuestionField = ({
 			 * BOUNDED (see `ask-bounds.tsx`): the question text scrolls inside a
 			 * viewport-relative cap and the controls below are its siblings, so a
 			 * 10k-character question no longer pushes its own options - and every
-			 * card under it - out of the drawer. `whitespace-pre-wrap` because the
-			 * long questions that need this are the ones with structure (a proposal
-			 * summary, a pasted list) and a cap over one run-on paragraph helps less.
+			 * card under it - out of the drawer.
 			 */}
 			{/*
 			 * The proposal notice is INSIDE the body region, as on the dock (QA round
@@ -645,9 +639,9 @@ const AskQuestionField = ({
 				 * step above its options, at `font-medium`, so a four-question card
 				 * reads as four questions rather than one wall of text.
 				 */}
-				<p className="whitespace-pre-wrap text-body font-medium text-ink">
-					{isolateValue(proposal ? proposal.body : question.question, dir)}
-				</p>
+				<AskQuestionMarkdown
+					content={proposal ? proposal.body : question.question}
+				/>
 				{proposal ? (
 					<ProposalReviewNotice proposal={proposal} className="mt-1.5" />
 				) : null}
@@ -1029,6 +1023,7 @@ const AskRow = ({
 	conversationOf,
 	onCommand,
 	placement,
+	questionInDisclosure,
 	approvalSessionId,
 	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
@@ -1047,6 +1042,7 @@ const AskRow = ({
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
+	questionInDisclosure: boolean;
 	approvalSessionId?: string | null;
 	approvalPlacement?: AskApprovalPlacementSource;
 	/** Open the panel's Run confirmation for this ask's command. */
@@ -1092,8 +1088,6 @@ const AskRow = ({
 			? ask.last_user_message_at
 			: null;
 	const locale = useI18nLocale();
-	/* The settled row echoes the same daemon payload, so it takes the same isolate. */
-	const dir = useTextDirection();
 	/*
 	 * CHANGING THE INTERFACE LANGUAGE RE-RENDERS THE FORMATTED TIME, which is why
 	 * the locale is read through the hook rather than at module scope: a stored
@@ -1761,30 +1755,19 @@ const AskRow = ({
 						const source = ask.questions.find((q) => q.id === entry.id);
 						const offered = (source?.options ?? []).map((o) => o.label);
 						const tags = source?.secret !== true && offered.length > 0;
-						/*
-						 * THE ROW ALREADY NAMED THIS QUESTION (design review round 3, D6). The collapsed
-						 * row above the block prints `badge + question`, and the expanded body printed the
-						 * SAME sentence again 57 px lower - two lines of repeated reading for the one line
-						 * of new information (the status sentence and `No answer given`). Only the
-						 * question the trigger already carries is dropped: a second question on a
-						 * multi-question ask still gets its label here, because nothing above names it.
-						 */
+						// Only the first question is already named by the disclosure.
+						// Its plain prose need not be read twice, but links and formatting
+						// need the expanded body: the trigger is a button, not a reader.
 						const echoedByTrigger =
+							questionInDisclosure &&
 							entry.id === ask.questions[0]?.id &&
-							(status === "withdrawn" || status === "timed_out");
+							(status === "withdrawn" || status === "timed_out") &&
+							!askQuestionNeedsBody(entry.question);
 						return (
 							<div key={entry.id} className="flex flex-col gap-0.5">
 								{echoedByTrigger ? null : (
-									/*
-									 * The answer frame prints the question too, so a settled
-									 * long question takes the same bound as an open one - and
-									 * the same chaining (`containOverscroll`): this body sits
-									 * inside the host's scroller, which owns the scroll.
-									 */
 									<AskScrollBody containOverscroll={false}>
-										<span className="whitespace-pre-wrap text-ink-muted text-meta">
-											{isolateValue(entry.question, dir)}
-										</span>
+										<AskQuestionMarkdown content={entry.question} muted />
 									</AskScrollBody>
 								)}
 								{entry.answers.length > 0 ? (
@@ -3045,10 +3028,14 @@ export const AskPanel = ({
 	 * into two ways of showing one ask. The key rides on the row because every caller
 	 * is a list.
 	 */
-	const askRow = (presentation: (typeof view.rows)[number]) => (
+	const askRow = (
+		presentation: (typeof view.rows)[number],
+		questionInDisclosure = false,
+	) => (
 		<AskRow
 			key={presentation.ask.ask_id}
 			presentation={presentation}
+			questionInDisclosure={questionInDisclosure}
 			nowMs={nowMs}
 			answering={answering}
 			outcome={outcomes?.[presentation.ask.ask_id]}
@@ -3119,8 +3106,10 @@ export const AskPanel = ({
 		 * accessible name as well.
 		 */
 		const word = askStatusWord(presentation.status);
+		// Only the expanded card can host links. Keep the trigger's visible text
+		// and accessible name on the same inert prose and link labels.
 		const question =
-			presentation.ask.questions[0]?.question ??
+			markdownToText(presentation.ask.questions[0]?.question ?? "") ||
 			t("ui.chat.ask_panel.no_question_text");
 		/*
 		 * THE REFUSAL TRAVELS WITH THE ROW (UX round 1, U1 = design round 1, D1).
@@ -3231,7 +3220,7 @@ export const AskPanel = ({
 					</span>
 				)}
 			>
-				<div className="pt-1.5">{askRow(presentation)}</div>
+				<div className="pt-1.5">{askRow(presentation, true)}</div>
 			</SettledRow>
 		);
 	};

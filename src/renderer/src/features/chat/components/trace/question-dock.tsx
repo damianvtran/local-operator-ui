@@ -529,6 +529,10 @@ export const QuestionDock = ({
 	 * question did not carry the proposal, that question), then the
 	 * Changes/Origin notice below; for an approval, its detail.
 	 */
+	// An ask title can itself contain Markdown blocks. Keep it separate from
+	// the detail instead of wrapping the source in `**`, which breaks fences.
+	const askTitle =
+		gate.kind === "ask" && !proposal && gate.detail ? gate.title : null;
 	const content = proposal
 		? [
 				fromDetail && gate.kind === "ask" ? gate.title : "",
@@ -537,11 +541,9 @@ export const QuestionDock = ({
 			]
 				.filter(Boolean)
 				.join("\n\n")
-		: gate.kind === "approval"
+		: gate.kind === "approval" || gate.detail
 			? gate.detail
-			: gate.detail
-				? `**${gate.title}**\n\n${gate.detail}`
-				: gate.title;
+			: gate.title;
 	const hasNotice = Boolean(proposal?.changes || proposal?.origin);
 
 	if (collapsed) {
@@ -691,7 +693,7 @@ export const QuestionDock = ({
 						{headline}
 					</p>
 				) : null}
-				{content || hasNotice ? (
+				{askTitle || content || hasNotice ? (
 					<AskScrollBody
 						shrinkable={true}
 						className={cn(
@@ -699,6 +701,9 @@ export const QuestionDock = ({
 							"text-ink",
 						)}
 					>
+						{askTitle ? (
+							<MarkdownRenderer content={askTitle} className="mb-2 font-bold" />
+						) : null}
 						{content ? <MarkdownRenderer content={content} /> : null}
 						{proposal && hasNotice ? (
 							<ProposalReviewNotice

@@ -147,6 +147,7 @@ import {
 } from "../ask-queue";
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
+import { AskQuestionMarkdown } from "../components/asks/ask-question-markdown";
 import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
@@ -3818,8 +3819,6 @@ const PeerRow = memo(function PeerRow({
 	);
 });
 
-const ASK_QUESTION =
-	"whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink";
 const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
@@ -3884,13 +3883,10 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					{timeoutQuestions.length > 0 && (
 						<div className="flex flex-col gap-2">
 							{timeoutQuestions.map((question, index) => (
-								<p
+								<AskQuestionMarkdown
 									key={question.id || index}
-									dir="auto"
-									className={ASK_QUESTION}
-								>
-									{question.question}
-								</p>
+									content={question.question}
+								/>
 							))}
 						</div>
 					)}
@@ -3925,8 +3921,8 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 								const cell = answers[question.id] ?? [];
 								return (
 									<div key={question.id} className="flex flex-col gap-0.5">
-										<dt dir="auto" className={ASK_QUESTION}>
-											{question.question}
+										<dt>
+											<AskQuestionMarkdown content={question.question} />
 										</dt>
 										<dd
 											dir="auto"
@@ -3945,9 +3941,10 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 			) : (
 				<div className={ASK_CARD_BODY} id={questionsId}>
 					{questions.map((question) => (
-						<p key={question.id} dir="auto" className={ASK_QUESTION}>
-							{question.question}
-						</p>
+						<AskQuestionMarkdown
+							key={question.id}
+							content={question.question}
+						/>
 					))}
 				</div>
 			)}
