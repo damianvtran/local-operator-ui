@@ -442,6 +442,14 @@ const APP_SPAWN_SITES = [
 		/const env = withNotificationsOff\(\{/,
 	),
 	guarded(
+		"scripts/browser-drag-region-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"boots the app to measure that no window drag region reaches the browser page rect",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
 		"scripts/console-host-proof.mjs",
 		"spawn",
 		/*
@@ -574,6 +582,13 @@ const APP_SPAWN_SITES = [
 		1,
 		"boots a bare Electron scenario bundle - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it",
 		/env:\s*\{/,
+	),
+	exempt(
+		"scripts/browser-page-drag-regions-electron.test.mjs",
+		"spawn",
+		1,
+		"boots a bare Electron scenario twice (never-shown windows over its own loopback pages; the second run with Electron's region debug log on, whose overlay is drawn only over a visible window) with the page drag-region rule alone - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it; run on demand (`pnpm test:browser-drag-regions`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		/\{ env, stdio:/,
 	),
 	exempt(
 		"scripts/browser-presence-page-electron.test.mjs",
