@@ -1239,18 +1239,40 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 });
 
 test("native update handoff awaits owned cleanup before markers/watchdog/install", async () => {
-	const source = readFileSync("src/main/update-service.ts", "utf8");
+	const source = readFileSync("src/main/update-service.ts", "utf8").replace(
+		/\r\n/g,
+		"\n",
+	);
 	// The IPC lease is exercised through registered handlers in update-robustness;
 	// this slice pins the ordering of effects within the native handoff itself.
+	// `quit-and-install` now delegates to `prepareAppInstall` and `commitAppInstall`
+	// (shared with the combined updater), so all three are compiled together into a
+	// minimal class to exercise the real source end-to-end.
 	const start = source.indexOf(
 		'this.registerStandaloneAppOperation("quit-and-install",',
 	);
 	const end = source.indexOf("ipcMain.handle(", start);
 	assert.ok(start !== -1 && end > start, "app install registration not found");
-	const code = (await transform(source.slice(start, end), { loader: "ts" }))
-		.code;
+	const sliceMethod = (signature) => {
+		const methodStart = source.indexOf(signature);
+		const methodEnd = source.indexOf("\n\t}\n", methodStart);
+		assert.ok(
+			methodStart !== -1 && methodEnd > methodStart,
+			`${signature.trim()} not found`,
+		);
+		return source.slice(methodStart, methodEnd + "\n\t}\n".length);
+	};
+	const prepareMethod = sliceMethod("\tprivate async prepareAppInstall(");
+	const commitMethod = sliceMethod("\tprivate async commitAppInstall(");
+	const code = (
+		await transform(
+			`class UpdateHandoffSlice {\n${prepareMethod}\n${commitMethod}\n\tregister() {\n${source.slice(start, end)}\n\t}\n}\nUpdateHandoffSlice;`,
+			{ loader: "ts" },
+		)
+	).code;
 	for (const failed of [false, true]) {
 		const actions = [];
+		const stopArgs = [];
 		let resolve;
 		let reject;
 		const pending = new Promise((r, j) => {
@@ -1258,46 +1280,6 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			reject = j;
 		});
 		let handler;
-		const owner = {
-			registerStandaloneAppOperation: (_, run) => {
-				handler = run;
-			},
-			livePendingInstallMarker: () => null,
-			runInstallPreflight: async () => null,
-			/*
-			 * The app-owned staging is a collaborator of this handler now, and this
-			 * slice is about the ORDER of the owned cleanup against the handoff - so it
-			 * is stubbed to refuse, which is the Squirrel path this case pins
-			 * (`stageInstallerHandoff` refusing is exactly "stage it the old
-			 * way"). The direct path's own ordering is pinned in
-			 * `scripts/update-shipit.test.mjs`, against the shipped service rather than
-			 * a slice.
-			 */
-			stageInstallerHandoff: async () => ({ kind: "fallback" }),
-			startInstaller: () => null,
-			startNativeFallback: () => actions.push("install"),
-			/*
-			 * The pre-quit phases are announced on the update surface (UX U5), and this
-			 * slice has no renderer: what is asserted here is the ORDER of the owned
-			 * cleanup against the handoff, and the phases are asserted against the
-			 * shipped service in `scripts/update-shipit.test.mjs`.
-			 */
-			reportInstallProgress: () => {},
-			backendService: {
-				stop: () => {
-					actions.push("stop");
-					return pending;
-				},
-				setAutoUpdating: () => {},
-			},
-			lastUpdateInfo: { version: "9.9.9" },
-			launchWatchdog: () => {
-				actions.push("watchdog");
-				return null;
-			},
-			markerDir: () => home,
-			downloadHelper: () => null,
-		};
 		const context = {
 			logger: { info() {}, error() {} },
 			LogFileType: { UPDATE_SERVICE: "update" },
@@ -1307,7 +1289,11 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			 * this handoff only ever runs in a packaged app - so the context has to
 			 * answer it, or the handler returns before the cleanup this test is about.
 			 */
-			app: { getVersion: () => "9.9.8", isPackaged: true },
+			app: {
+				getVersion: () => "9.9.8",
+				isPackaged: true,
+				quit: () => actions.push("app-quit"),
+			},
 			/*
 			 * The handler now reads the MAIN locale store when it decides whether the
 			 * pending marker may carry a language. This slice is about the ORDER of the
@@ -1326,13 +1312,66 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 				actions.push("marker");
 				return marker;
 			},
+			clearPendingInstallMarker: () => {
+				actions.push("clear-marker");
+			},
+			autoUpdater: {
+				quitAndInstall: () => actions.push("quit-and-install"),
+			},
 			process: { platform: "darwin" },
 		};
-		const run = vm.runInNewContext(`(function(){${code}})`, context);
-		run.call(owner);
+		const Slice = vm.runInNewContext(code, context);
+		const owner = Object.assign(Object.create(Slice.prototype), {
+			updateStage: "idle",
+			registerStandaloneAppOperation: (_, run) => {
+				handler = run;
+			},
+			runInstallPreflight: async () => null,
+			/*
+			 * The app-owned staging is a collaborator of this handler now, and this
+			 * slice is about the ORDER of the owned cleanup against the handoff - so it
+			 * is stubbed to refuse, which is the Squirrel path this case pins
+			 * (`stageInstallerHandoff` refusing is exactly "stage it the old
+			 * way"). The direct path's own ordering is pinned in
+			 * `scripts/update-shipit.test.mjs`, against the shipped service rather than
+			 * a slice.
+			 */
+			stageInstallerHandoff: async () => ({ kind: "fallback" }),
+			startInstaller: () => null,
+			abortInstaller: () => actions.push("abort"),
+			startNativeFallback: () => actions.push("install"),
+			/*
+			 * The pre-quit phases are announced on the update surface (UX U5), and this
+			 * slice has no renderer: what is asserted here is the ORDER of the owned
+			 * cleanup against the handoff, and the phases are asserted against the
+			 * shipped service in `scripts/update-shipit.test.mjs`.
+			 */
+			reportInstallProgress: () => {},
+			sendInstallBlock: () => actions.push("block"),
+			backendService: {
+				stop: (preserveAutoUpdating) => {
+					stopArgs.push(preserveAutoUpdating);
+					actions.push("stop");
+					return pending;
+				},
+				checkIsAutoUpdating: () => false,
+				setAutoUpdating: () => {},
+			},
+			lastUpdateInfo: { version: "9.9.9" },
+			launchWatchdog: () => {
+				actions.push("watchdog");
+				return null;
+			},
+			markerDir: () => home,
+			downloadHelper: () => null,
+		});
+		owner.register();
+		assert.equal(typeof handler, "function", "quit-and-install handler bound");
 		const result = handler(() => () => {});
 		await new Promise((r) => setImmediate(r));
 		assert.deepEqual(actions, ["stop"]);
+		assert.deepEqual(stopArgs, [false]);
+		assert.equal(owner.updateStage, "installing");
 		if (failed) reject(Error("unconfirmed"));
 		else resolve();
 		assert.equal(await result, !failed);
@@ -1340,6 +1379,7 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			actions,
 			failed ? ["stop"] : ["stop", "watchdog", "marker", "install"],
 		);
+		assert.equal(owner.updateStage, failed ? "idle" : "installing");
 	}
 	assert.doesNotMatch(
 		source,
