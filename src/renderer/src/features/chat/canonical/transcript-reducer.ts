@@ -844,7 +844,7 @@ type TranscriptPayloadRecord =
 			 * queue would paint an empty receipt for exactly the answers a user most
 			 * wants to find again.
 			 */
-			questions: { id: string; question: string; secret?: boolean }[];
+			questions: AskResponseQuestion[];
 			/** The answers, keyed by question id. A secret answer is `[<key>]`. */
 			answers: Record<string, string[]>;
 			/**
@@ -872,6 +872,15 @@ type TranscriptPayloadRecord =
 			/** The wait that actually happened, in seconds, as the queue measured it. */
 			waitedS: number;
 			urgent: boolean;
+			/**
+			 * The ask's questions persisted by core alongside the timeout receipt
+			 * (`asks/queue.py` writes `details.questions`), so the timed-out card keeps
+			 * the prompt visible without consulting the live queue. Empty on legacy
+			 * journals written before the backend carried questions on `ask_timeout`.
+			 */
+			questions: readonly AskResponseQuestion[];
+			/** Whether the deadline elapsed while the session runtime was stopped. */
+			lapsedWhileStopped?: boolean;
 	  }
 	| {
 			kind: "compaction";
@@ -1025,6 +1034,12 @@ type TranscriptPayloadRecord =
 			 */
 			hydratedIds?: readonly string[];
 	  };
+
+export type AskResponseQuestion = {
+	id: string;
+	question: string;
+	secret?: boolean;
+};
 
 export type TranscriptRecord = TranscriptPayloadRecord & JournalPosition;
 
@@ -2718,6 +2733,26 @@ const PEER_MESSAGE_CUSTOM_TYPE = "peer_message";
 const ASK_RESPONSE_CUSTOM_TYPE = "ask_response";
 const ASK_TIMEOUT_CUSTOM_TYPE = "ask_timeout";
 
+/**
+ * Parse `details.questions` defensively for both `ask_response` and
+ * `ask_timeout` durable rows so malformed wire elements are ignored and legacy
+ * `ask_timeout` rows without `questions` default cleanly to `[]`.
+ */
+function parseAskQuestions(rawQuestions: unknown): AskResponseQuestion[] {
+	if (!Array.isArray(rawQuestions)) return [];
+	return rawQuestions.flatMap((entry) => {
+		if (!entry || typeof entry !== "object") return [];
+		const question = entry as Record<string, unknown>;
+		return [
+			{
+				id: String(question.id ?? ""),
+				question: String(question.question ?? ""),
+				secret: question.secret === true,
+			},
+		];
+	});
+}
+
 // The ingest paths share the queue's structured verdict. Only an unclassified
 // legacy result can later borrow an explicit receipt call ID as proof. A relay
 // or another structured outcome must never be mistaken for such a result.
@@ -3897,20 +3932,7 @@ function durableRecord(
 					answers[String(key)] = Array.isArray(values)
 						? values.map((value) => String(value))
 						: [];
-			const rawQuestions = details.questions;
-			const questions = Array.isArray(rawQuestions)
-				? rawQuestions.flatMap((entry) => {
-						if (!entry || typeof entry !== "object") return [];
-						const question = entry as Record<string, unknown>;
-						return [
-							{
-								id: String(question.id ?? ""),
-								question: String(question.question ?? ""),
-								secret: question.secret === true,
-							},
-						];
-					})
-				: [];
+			const questions = parseAskQuestions(details.questions);
 			return {
 				kind: "ask_response",
 				id: entry.id,
@@ -3949,6 +3971,10 @@ function durableRecord(
 				// substantiate - the whole reason that helper refuses to guess.
 				waitedS: Number.isFinite(waited) && waited > 0 ? waited : 0,
 				urgent: details.urgent === true,
+				questions: parseAskQuestions(details.questions),
+				...(typeof details.lapsed_while_stopped === "boolean"
+					? { lapsedWhileStopped: details.lapsed_while_stopped }
+					: {}),
 			};
 		}
 		// The MESSAGE-row spelling of a supplement (a `history_delta` replay folds

@@ -4205,3 +4205,561 @@ test("24. Wave 1 remediation: unnamed hub localized fallback, pid-only peer expa
 		);
 	}
 });
+
+test("26. Standalone ask tool and standalone WakeRow render calm dimmed disclosure; insideGroup keeps technical ToolLedgerRow", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mountTranscript = async (transcript) => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		});
+		t.after(() => client.clear());
+		return mountComponent(
+			t,
+			h(
+				QueryClientProvider,
+				{ client },
+				h(CanonicalTranscript, {
+					frontend: { session_id: "sess-ask-wake-calm", cwd: "/tmp", epoch: 1 },
+					transcript,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					awaitingHydration: false,
+					onReconnect: () => {},
+				}),
+			),
+		);
+	};
+
+	const clickButton = async (button) => {
+		assert.ok(button, "expected interactive disclosure button");
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		});
+	};
+
+	// A. Real internal-episode timeline: Worked bar -> standalone calm Asked -> timed-out AskCard -> Worked bar.
+	{
+		const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: "ep-u1",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "user",
+						content: [{ text: "Monitor the release and ask before cutover." }],
+					},
+				},
+				{
+					id: "ep-a1",
+					ts: TS / 1000 + 1,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "Watching the release pipeline." }],
+						stop_reason: "stop",
+					},
+				},
+				{
+					id: "ep-wake",
+					ts: TS / 1000 + 2,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: {
+							text: "(alarm) Scheduled wake w-9 (1, every 6h)\n\nCheck staging deploy health.",
+						},
+					},
+				},
+				{
+					id: "ep-tool-1-call",
+					ts: TS / 1000 + 3,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: "call-bash-1",
+								name: "bash",
+								arguments: { command: "pnpm check-types" },
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "ep-tool-1-res",
+					ts: TS / 1000 + 74,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "call-bash-1",
+						tool_name: "bash",
+						content: [{ text: "ok" }],
+						provider_payload: { duration_s: 71 },
+					},
+				},
+				{
+					id: "ep-ask-call",
+					ts: TS / 1000 + 75,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: "call-ask-1",
+								name: "ask",
+								arguments: {
+									questions: [
+										{
+											id: "q-env",
+											question: "Should we proceed with the staging deploy?",
+										},
+									],
+									timeout: "45m",
+								},
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "ep-ask-res",
+					ts: TS / 1000 + 76,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "call-ask-1",
+						tool_name: "ask",
+						content: [{ text: "Ask a-85c1 queued (timeout 45m)." }],
+						provider_payload: {
+							duration_s: 0.1,
+							details: { status: "queued", ask_id: "a-85c1" },
+						},
+					},
+				},
+				{
+					id: "ep-timeout",
+					ts: TS / 1000 + 2776,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "ask_timeout",
+						details: {
+							ask_id: "a-85c1",
+							waited_s: 2700,
+							urgent: false,
+							questions: [
+								{
+									id: "q-env",
+									question: "Should we proceed with the staging deploy?",
+								},
+							],
+						},
+					},
+				},
+				{
+					id: "ep-tool-2-call",
+					ts: TS / 1000 + 2777,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: "call-bash-2",
+								name: "bash",
+								arguments: { command: "pnpm build" },
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "ep-tool-2-res",
+					ts: TS / 1000 + 3179,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "call-bash-2",
+						tool_name: "bash",
+						content: [{ text: "built" }],
+						provider_payload: { duration_s: 402 },
+					},
+				},
+				{
+					id: "ep-a2",
+					ts: TS / 1000 + 3180,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "Completed the staging build after timeout." }],
+						stop_reason: "stop",
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		});
+
+		const { container } = await mountTranscript(page);
+		const askRow = container.querySelector(
+			'[data-record-id="tool:call-ask-1"]',
+		);
+		assert.ok(askRow, "standalone ask tool row mounts outside TurnSummary");
+		const calm = askRow.querySelector("[data-calm-receipt]");
+		assert.ok(calm, "standalone ask renders CalmReceiptDisclosure");
+		assert.equal(
+			askRow.querySelector("[data-tool-row]"),
+			null,
+			"standalone ask does not render technical ToolLedgerRow",
+		);
+		const button = calm.querySelector("button[aria-expanded]");
+		assert.equal(button?.getAttribute("aria-expanded"), "false");
+		assert.equal(
+			button?.textContent?.trim(),
+			"Asked · Should we proceed with the staging deploy?",
+		);
+		assert.equal(
+			button?.getAttribute("title"),
+			"Asked · Should we proceed with the staging deploy?",
+		);
+		assert.ok(
+			!button?.textContent?.includes("45m"),
+			"standalone calm ask never leaks scalar timeout 45m",
+		);
+		assert.ok(
+			!button?.textContent?.includes("0.1s"),
+			"standalone calm ask never renders technical duration",
+		);
+		assert.equal(
+			button?.querySelector("svg.lucide-wrench"),
+			null,
+			"standalone calm ask omits technical wrench icon",
+		);
+		assert.equal(
+			button?.querySelector('bdi[dir="auto"]')?.textContent,
+			"Should we proceed with the staging deploy?",
+			"question summary is bidi-isolated while localized verb inherits UI dir",
+		);
+		await clickButton(button);
+		assert.equal(button?.getAttribute("aria-expanded"), "true");
+		assert.ok(
+			askRow.textContent?.includes("Ask a-85c1 queued (timeout 45m)."),
+			"clicking standalone calm ask expands directly into ToolDetail in 1 click",
+		);
+
+		const timeoutRow = container.querySelector('[data-record-id="ep-timeout"]');
+		const timeoutCard = timeoutRow?.querySelector(
+			'[data-ask-receipt="ask_timeout"]',
+		);
+		assert.ok(timeoutCard, "timed-out ask renders bordered AskCard");
+		assert.ok(
+			timeoutCard.className.includes("rounded-lg") &&
+				timeoutCard.className.includes("border-hairline") &&
+				!timeoutCard.className.includes("border-s"),
+			"timed-out ask uses bordered card style, not side-line",
+		);
+		assert.ok(
+			timeoutCard.textContent?.includes(
+				"Should we proceed with the staging deploy?",
+			),
+		);
+	}
+
+	// B. Standalone ask with timeout-only args, running ask, and error ask (each pinned by an internal episode boundary).
+	{
+		const makeAsk = (id, over = {}) => ({
+			kind: "tool",
+			id,
+			toolCallId: id,
+			toolName: "ask",
+			ts: TS + 10_000,
+			phase: "done",
+			intent: null,
+			args: { timeout: "45m" },
+			argumentBytes: 18,
+			notRunReason: null,
+			notRunKind: null,
+			neverSent: false,
+			output: "Ask queued.",
+			isError: false,
+			durationS: 0.1,
+			startedAt: TS + 10_000,
+			endedAt: TS + 10_100,
+			images: [],
+			added: 0,
+			removed: 0,
+			diff: null,
+			diffTruncatedRows: 0,
+			diffFull: null,
+			stopped: false,
+			...over,
+		});
+		const episodePrefix = [
+			{
+				kind: "user",
+				id: "b-u1",
+				ts: TS,
+				text: "Watch pipeline.",
+				images: [],
+			},
+			{
+				kind: "assistant",
+				id: "b-a1",
+				ts: TS + 1000,
+				text: "Watching.",
+				complete: true,
+				streaming: false,
+				stopReason: "stop",
+				callsTools: false,
+				error: false,
+			},
+			{
+				kind: "wake",
+				id: "b-wake",
+				ts: TS + 2000,
+				text: "(alarm) Scheduled wake w-1\n\nCheck deploy.",
+			},
+		];
+		const timeoutOnly = makeAsk("ask-timeout-only");
+		const runningAsk = makeAsk("ask-running", {
+			phase: "running",
+			args: { questions: [{ question: "Approve rollback?" }] },
+			output: null,
+			durationS: null,
+		});
+		const errorAsk = makeAsk("ask-error", {
+			isError: true,
+			args: { questions: [{ question: "Bad ask?" }], timeout: "45m" },
+			output: "invalid ask",
+		});
+		for (const [rec, check] of [
+			[
+				timeoutOnly,
+				(container) => {
+					const onlyBtn = container.querySelector(
+						'[data-record-id="ask-timeout-only"] [data-calm-receipt] button[aria-expanded]',
+					);
+					assert.equal(
+						onlyBtn?.textContent?.trim(),
+						"Asked",
+						"timeout-only standalone ask renders calm 'Asked' with zero '45m' leak",
+					);
+				},
+			],
+			[
+				runningAsk,
+				(container) => {
+					const runningBtn = container.querySelector(
+						'[data-record-id="ask-running"] [data-calm-receipt] button[aria-expanded]',
+					);
+					assert.equal(
+						runningBtn?.textContent?.trim(),
+						"Asking · Approve rollback?",
+						"in-flight standalone ask uses running verb 'Asking'",
+					);
+				},
+			],
+			[
+				errorAsk,
+				(container) => {
+					const errorRow = container.querySelector(
+						'[data-record-id="ask-error"]',
+					);
+					assert.equal(
+						errorRow?.querySelector("[data-calm-receipt]"),
+						null,
+						"errored standalone ask keeps technical ToolLedgerRow",
+					);
+					assert.ok(errorRow?.textContent?.includes("Bad ask?"));
+				},
+			],
+		]) {
+			const records = [...episodePrefix, rec];
+			const { container } = await mountTranscript({
+				...EMPTY_TRANSCRIPT,
+				records,
+				index: new Map(records.map((r, i) => [r.id, i])),
+			});
+			check(container);
+		}
+	}
+
+	// C. Standalone WakeRow: expandable with prompt, expandable with headline-only, and static when empty.
+	{
+		const wakeWithPrompt = {
+			kind: "wake",
+			id: "standalone-wake-prompt",
+			ts: TS,
+			text: "(alarm) Scheduled wake w-9 (1, every 6h) — cancel with /wake cancel w-9\n\nCheck CI status on PR #412.",
+		};
+		const wakeHeadlineOnly = {
+			kind: "wake",
+			id: "standalone-wake-head",
+			ts: TS + 1000,
+			text: "(alarm) Scheduled wake w-12 (2, every 1d)",
+		};
+		const wakeEmpty = {
+			kind: "wake",
+			id: "standalone-wake-empty",
+			ts: TS + 2000,
+			text: "",
+		};
+		for (const rec of [wakeWithPrompt, wakeHeadlineOnly, wakeEmpty]) {
+			const { container } = await mountTranscript({
+				...EMPTY_TRANSCRIPT,
+				records: [rec],
+				index: new Map([[rec.id, 0]]),
+			});
+			const row = container.querySelector(`[data-record-id="${rec.id}"]`);
+			const calm = row?.querySelector("[data-calm-receipt]");
+			assert.ok(calm, `${rec.id} renders CalmReceiptDisclosure`);
+			assert.equal(
+				row?.querySelector("[data-tool-row]"),
+				null,
+				`${rec.id} must not render technical ToolLedgerRow`,
+			);
+			const btn = calm.querySelector("button[aria-expanded]");
+			if (rec.id === "standalone-wake-empty") {
+				assert.equal(btn, null, "empty wake renders static dimmed line");
+				assert.equal(calm.textContent?.trim(), "Wake");
+			} else {
+				assert.equal(btn?.textContent?.trim(), "Wake");
+				assert.equal(btn?.querySelector("svg.lucide-clock"), null);
+				await clickButton(btn);
+				assert.equal(btn?.getAttribute("aria-expanded"), "true");
+				if (rec.id === "standalone-wake-prompt") {
+					assert.ok(row.textContent?.includes("w-9 (1, every 6h)"));
+					assert.ok(row.textContent?.includes("Check CI status on PR #412."));
+				} else {
+					assert.ok(row.textContent?.includes("w-12 (2, every 1d)"));
+				}
+			}
+		}
+	}
+
+	// D. Inside an expanded TurnSummary group (`insideGroup: true`), BOTH `ask` and `wake` keep technical ToolLedgerRow.
+	{
+		const groupedPage = applyHistoryPage(EMPTY_TRANSCRIPT, {
+			entries: [
+				{
+					id: "grp-aw-u1",
+					ts: TS / 1000,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "user",
+						content: [{ text: "Check deploy and ask me if needed." }],
+					},
+				},
+				{
+					id: "grp-aw-call-1",
+					ts: TS / 1000 + 1,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [],
+						tool_calls: [
+							{
+								id: "grp-call-ask",
+								name: "ask",
+								arguments: {
+									questions: [{ question: "Confirm prod cutover?" }],
+									timeout: "45m",
+								},
+							},
+						],
+						stop_reason: "toolUse",
+					},
+				},
+				{
+					id: "grp-aw-res-1",
+					ts: TS / 1000 + 2,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "tool",
+						tool_call_id: "grp-call-ask",
+						tool_name: "ask",
+						content: [{ text: "queued" }],
+						provider_payload: { duration_s: 0.1 },
+					},
+				},
+				{
+					id: "grp-aw-wake",
+					ts: TS / 1000 + 3,
+					type: "message",
+					payload: {
+						kind: "custom",
+						custom_type: "wake_prompt",
+						details: {
+							text: "(alarm) Scheduled wake w-3 (1, every 2h)\n\nRe-check staging.",
+						},
+					},
+				},
+				{
+					id: "grp-aw-a1",
+					ts: TS / 1000 + 4,
+					type: "message",
+					payload: {
+						kind: "message",
+						role: "assistant",
+						content: [{ text: "All checks settled." }],
+						stop_reason: "stop",
+					},
+				},
+			],
+			has_more: false,
+			cursor_missing: false,
+		});
+
+		const { container } = await mountTranscript(groupedPage);
+		const summaryBar = container.querySelector("[data-turn-summary]");
+		assert.ok(summaryBar, "turn folds into TurnSummary");
+		await clickButton(summaryBar.querySelector("button[aria-expanded]"));
+		assert.equal(
+			summaryBar.querySelectorAll("[data-calm-receipt]").length,
+			0,
+			"ask and wake inside an expanded TurnSummary group keep technical ToolLedgerRow (never CalmReceiptDisclosure)",
+		);
+		const groupedAsk = summaryBar.querySelector(
+			'[data-record-id="tool:grp-call-ask"]',
+		);
+		assert.ok(
+			groupedAsk?.textContent?.includes("Confirm prod cutover?"),
+			"in-group technical ask row displays the question instead of 45m",
+		);
+		assert.ok(
+			!groupedAsk?.textContent?.includes("45m"),
+			"in-group technical ask row never leaks 45m",
+		);
+		const groupedWake = summaryBar.querySelector(
+			'[data-record-id="grp-aw-wake"]',
+		);
+		assert.ok(
+			groupedWake?.textContent?.includes("w-3 (1, every 2h)"),
+			"in-group technical wake row keeps ToolLedgerRow headline",
+		);
+	}
+});
