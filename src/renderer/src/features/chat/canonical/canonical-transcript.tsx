@@ -3825,7 +3825,11 @@ const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
 type AskTimeout = Extract<TranscriptRecord, { kind: "ask_timeout" }>;
 
-type AskCardProps = { isSmallView: boolean; ownRow?: boolean } & (
+type AskCardProps = {
+	isSmallView: boolean;
+	ownRow?: boolean;
+	requestId?: string;
+} & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
 	| { record: AskResponse | AskTimeout }
 );
@@ -3875,8 +3879,9 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 			className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
 			data-inline-ask={pending?.target.askId}
 			data-ask-receipt={receipt?.kind}
-			data-record-id={journalRecord?.id}
+			data-record-id={journalRecord?.id ?? props.requestId}
 			data-record-kind={journalRecord?.kind}
+			data-ask-request-id={props.requestId}
 			data-completion-anchor={journalRecord?.id}
 		>
 			{timeoutReceipt ? (
@@ -6419,7 +6424,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!region) return;
 		const row = [
 			...region.querySelectorAll<HTMLElement>("[data-record-id]"),
-		].find((element) => element.dataset.recordId === anchor.id);
+		].find(
+			(element) =>
+				element.dataset.recordId === anchor.id ||
+				element.dataset.askRequestId === anchor.id,
+		);
 		if (!row) {
 			const index = rowsRef.current.findIndex(
 				(entry) => entry.record.id === anchor.id,
@@ -7799,7 +7808,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		visible.forEach((row, index) => indexOf.set(row.record.id, index));
 
 		type ChatEntry =
-			| { kind: "ask"; card: InlineAskCard; fallback?: boolean }
+			| {
+					kind: "ask";
+					card: InlineAskCard;
+					fallback?: boolean;
+					requestId?: string;
+			  }
 			| {
 					kind: "group";
 					group: SectionGroup;
@@ -7930,7 +7944,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!askLayout.after.size && !askLayout.fallback.length) return entries;
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
-			inline.push(entry);
 			// The projected card terminates its anchor's span. Mount it once as a
 			// sibling, so opening the next bar cannot put its work above this card.
 			const anchor =
@@ -7939,9 +7952,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: entry.kind === "group"
 						? entry.group
 						: undefined;
-			if (!anchor) continue;
-			for (const card of askLayout.after.get(anchor.row.record.id) ?? [])
-				inline.push({ kind: "ask", card });
+			const anchorId = anchor?.row.record.id;
+			const cards =
+				anchorId === undefined ? undefined : askLayout.after.get(anchorId);
+			// A singleton Ask disclosure is also a standalone trace. Replace that
+			// slot only with the card immediately following it; preserve same-gap
+			// card order and mixed or partial folds with other work to disclose.
+			const firstCard = cards?.[0];
+			const replacement =
+				firstCard?.replacesRequestId !== undefined &&
+				firstCard.replacesRequestId === anchorId &&
+				(entry.kind === "group" ||
+					(entry.kind === "bar" &&
+						entry.children.length === 1 &&
+						!entry.segment.facts.partial))
+					? firstCard
+					: undefined;
+			if (!replacement) inline.push(entry);
+			for (const card of cards ?? []) {
+				inline.push({
+					kind: "ask",
+					card,
+					requestId: card === replacement ? anchorId : undefined,
+				});
+			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
 			if (indexOf.has(anchorId)) continue;
@@ -7998,7 +8032,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					return {
 						key: card.key,
 						firstId: card.key,
-						ids: record ? [record.id] : [],
+						ids: [entry.requestId, record?.id].filter((id) => id !== undefined),
 						gap: "item" as const,
 						type: "ask_response",
 						text:
@@ -8484,6 +8518,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					<AskCard
 						isSmallView={isSmallView}
 						ownRow
+						requestId={entry.requestId}
 						{...("record" in card
 							? { record: card.record }
 							: { ask: card.ask, onAnswer: inlineAskFeed?.onAnswer })}

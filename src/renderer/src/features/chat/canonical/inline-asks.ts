@@ -95,9 +95,9 @@ type AskJournalRow = Extract<
 >;
 
 type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
-type Position = { id: string; index: number };
+type Position = { id: string; index: number; replacesRequest?: boolean };
 
-export type InlineAskCard = { key: string } & (
+export type InlineAskCard = { key: string; replacesRequestId?: string } & (
 	| { ask: InlineAsk }
 	| { record: AskResponse }
 );
@@ -190,7 +190,15 @@ export function projectInlineAsks(
 			row.queuedAskId !== null &&
 			(row.queuedAskId !== undefined || !row.stopped)
 		) {
-			const request = { id: row.id, index, askId: row.queuedAskId };
+			const request = {
+				id: row.id,
+				index,
+				askId: row.queuedAskId,
+				// An exact enqueue can still anchor a card after interruption, but
+				// that card doesn't account for the interruption shown in the trace.
+				replacesRequest:
+					!row.stopped && row.notRunReason == null && row.notRunKind == null,
+			};
 			calls.set(row.toolCallId, request);
 			if (row.queuedAskId)
 				requests.set(
@@ -236,7 +244,13 @@ export function projectInlineAsks(
 		if (position === undefined) fallback.set(card.key, card);
 		else {
 			const cards = after.get(position.id) ?? [];
-			cards.push(card);
+			// A provisional timestamp slot can follow any row, even another Ask.
+			// Only linkage to the actual request can replace its painted trace.
+			cards.push(
+				position.replacesRequest
+					? { ...card, replacesRequestId: position.id }
+					: card,
+			);
 			after.set(position.id, cards);
 		}
 		if ("record" in card) journalIds.add(card.record.id);

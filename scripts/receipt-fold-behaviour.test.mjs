@@ -696,6 +696,14 @@ test("Ask cards stay at their requests through delayed receipts and a queue-free
 	);
 	const expectOrder = (firstCard, secondCard) => {
 		assert.ok(firstCard && secondCard, "both cards are mounted");
+		for (const id of ["tool:ask-call-first", "tool:ask-call-second"]) {
+			assert.ok(
+				!container.querySelector(
+					`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids="${id}"]`,
+				),
+				`the matching card replaces the standalone trace for ${id}`,
+			);
+		}
 		assert.equal(
 			container.querySelectorAll("[data-inline-ask], [data-ask-receipt]")
 				.length,
@@ -820,7 +828,39 @@ test("only the session's creation stamp can provisionally date an uncorrelated q
 	);
 });
 
-test("a paged-in request seats its receipt after the fold without duplicating it", async (t) => {
+test("an Ask trace stays visible unless its own successful request has a card", async (t) => {
+	const { container, render } = await mount(t, []);
+	for (const mode of ["no-card", "unrelated", "failed", "stopped"]) {
+		const user = userEntry();
+		const questions = [{ id: "q", question: "Continue?" }];
+		const call = requestEntry(mode, questions);
+		const result = requestResult(mode, askId(mode), {
+			status: "queued",
+			ask_id: askId(mode === "unrelated" ? "another-request" : mode),
+			...(mode === "stopped" ? { __fault: "aborted" } : {}),
+		});
+		if (mode === "failed") result.payload.is_error = true;
+		// The time alone can place a live card in the gap just after this trace.
+		const ask = askRow(mode, result.ts * 1000 + 1, questions);
+		const history = replay([user, call, result, answerEntry()]).records;
+		await render(
+			history,
+			askOptions(mode === "no-card" ? [] : [ask], { mountKey: mode }),
+		);
+		const id = `tool:${mode}`;
+		const trace = container.querySelector(
+			`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids~="${id}"]`,
+		);
+		assert.ok(trace, `${mode}: keep the trace or its disclosure`);
+		if (mode !== "no-card") {
+			const card = openCard(container, ask.ask_id);
+			assert.ok(card && before(trace, card), `${mode}: card follows the trace`);
+			assert.equal(card.dataset.askRequestId, undefined);
+		}
+	}
+});
+
+test("a paged-in request seats its receipt at the request without an Ask-only fold", async (t) => {
 	__resetTurnCollapseOpen();
 	const user = userEntry();
 	const questions = [{ id: "q", question: "Use the default?" }];
@@ -844,17 +884,19 @@ test("a paged-in request seats its receipt after the fold without duplicating it
 		"without the earlier page the receipt stays in the journal",
 	);
 	await render(replay([...older, ...tail]).records);
-	const bar = container.querySelector('[data-run-ids*="tool:in-history"]');
+	const bar = container.querySelector('[data-segment-ids~="tool:side-work-0"]');
 	const card = cardFor(container, receipt.id);
 	assert.ok(bar && card);
-	assert.ok(before(bar, card) && before(card, cardFor(container, answer.id)));
-	const toolRow = () =>
+	assert.equal(card.dataset.askRequestId, "tool:in-history");
+	assert.ok(!container.querySelector('[data-segment-ids~="tool:in-history"]'));
+	assert.ok(before(card, bar) && before(bar, cardFor(container, answer.id)));
+	const workRow = () =>
 		bar.querySelector(
-			'[data-record-kind="tool"][data-record-id="tool:in-history"]',
+			'[data-record-kind="tool"][data-record-id="tool:side-work-0"]',
 		);
-	assert.ok(!toolRow(), "the request is folded");
+	assert.ok(!workRow(), "the unrelated work is folded");
 	await click(bar.querySelector("button[aria-expanded]"));
-	assert.ok(toolRow() && before(toolRow(), card));
+	assert.ok(workRow() && before(card, workRow()));
 	assert.ok(
 		cardFor(container, receipt.id) === card,
 		"expanding the bar does not remount the card",
@@ -1046,10 +1088,18 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		before(note, tool) && before(tool, checks),
 		"collapsed work is between the cards",
 	);
-	assert.ok(tool !== bar(`tool:call:${askId("note")}`));
+	assert.ok(!bar(`tool:call:${askId("note")}`), "no note-only disclosure");
+	const checksRequest = `tool:call:${askId("checks")}`;
+	assert.ok(bar(checksRequest) === tool, "the mixed disclosure is preserved");
 	const toggle = tool.querySelector("button[aria-expanded]");
 	await click(toggle);
 	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
+	assert.ok(
+		tool.querySelector(
+			`[data-record-kind="tool"][data-record-id="${checksRequest}"]`,
+		),
+		"the mixed fold still exposes the original technical request",
+	);
 	assert.equal(toggle.getAttribute("aria-expanded"), "true");
 	assert.ok(openCard(container, askId("note")) === note);
 	assert.ok(openCard(container, askId("checks")) === checks);
@@ -1118,9 +1168,8 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		container.querySelectorAll(`[data-record-id="${receiptId}"]`).length,
 		1,
 	);
-	assert.ok(
-		before(bar(`tool:call:${askId("checks")}`), cardFor(container, receiptId)),
-	);
+	const reloadedBar = bar(checksRequest);
+	assert.ok(reloadedBar && before(reloadedBar, cardFor(container, receiptId)));
 	assert.ok(!container.textContent.includes("synthetic-fold-value"));
 });
 
