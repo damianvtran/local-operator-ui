@@ -49,6 +49,7 @@ import {
 	internalDocumentUrl,
 	internalPageOf,
 } from "./internal-pages";
+import { logsLevelAdmitsErrors, takeConsoleErrorCounts } from "./log-capture";
 import { PageControls, type PageZoomCommand } from "./page-controls";
 import { PasskeyContinueLinks } from "./passkey-continue-link";
 import { createActionPresence } from "./presence/action-presence";
@@ -276,9 +277,10 @@ const WAITS_OUT_THE_WINDOW: ReadonlySet<string> = new Set([
 
 /**
  * The methods whose results the session appends the host's cooperation notes to
- * (`human_activity`, `control`): the verbs that answer about ONE tab's page.
- * `open`, `upload`, `download`, the recording and the network verbs are rendered
- * on their own paths, so the counters wait for the next result listed here.
+ * (`human_activity`, `console_errors`, `control`): the verbs that answer about
+ * ONE tab's page. `open`, `upload`, `download`, the recording and the network
+ * verbs are rendered on their own paths, so the counters wait for the next
+ * result listed here.
  */
 const NOTED_METHODS: ReadonlySet<string> = new Set([
 	"goto",
@@ -859,7 +861,7 @@ export class BrowserHost implements BrowserActionContext {
 			const result = await this.registry.lane(record.tabId, run);
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
-			return this.withCooperationNotes(record, method, result, driving);
+			return this.withCooperationNotes(record, method, params, result, driving);
 		}
 		// `open` IS NOT TAB-SCOPED (it usually creates the tab it answers about,
 		// and it does not take a lane), BUT WITH A HANDLE AND A URL IT NAVIGATES
@@ -922,14 +924,21 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
-	 * Tell the agent what a person did on this tab since it was last told, and
-	 * whether they have taken control.
+	 * Tell the agent what a person did on this tab since it was last told,
+	 * whether they have taken control, and how many errors the page logged.
 	 *
 	 * ADDITIVE keys on results the session renders notes for (`NOTED_METHODS`);
 	 * an older session ignores them. `human_activity` is COUNTS ONLY - never
 	 * which keys or where - and it is drained by being reported, so the counters
 	 * of a result that cannot carry it (an `open`, a download, a recording) wait
 	 * for the next one that can.
+	 *
+	 * `console_errors` follows the same rule for the same reason, one step
+	 * stricter: `{ errors, exceptions }`, two integers capped at 99, omitted at
+	 * 0/0, and NEVER the messages. Console text is page-controlled; putting it
+	 * on every result would let any page write into the agent's context unasked.
+	 * The count is the nudge, `logs` is the deliberate read (`log-capture.ts`
+	 * `ConsoleErrorCounts` holds the no-strings argument).
 	 *
 	 * `driving`: the counters go ONLY to the session that drives the tab.
 	 * Because reporting drains them, any other caller reading them would take
@@ -939,17 +948,33 @@ export class BrowserHost implements BrowserActionContext {
 	private withCooperationNotes(
 		record: TabRecord,
 		method: string,
+		params: Record<string, unknown>,
 		result: Record<string, unknown>,
 		driving: boolean,
 	): Record<string, unknown> {
 		if (!NOTED_METHODS.has(method) || !this.registry.get(record.tabId))
 			return result;
 		const activity = driving ? this.presenceController.drain(record) : null;
+		const taken = driving
+			? takeConsoleErrorCounts(record.view.webContents.id)
+			: null;
+		// A `logs` read that could show the errors IS the agent acknowledging
+		// them: the entries are in the very result this note would ride on, so
+		// the count is cleared without being said ("2 errors - read the logs" on
+		// the logs themselves is noise, and left undrained it would repeat on the
+		// next result for errors already read). One that filtered them OUT
+		// (`level='warning'`) showed the agent none of them, so it is told like
+		// any other result.
+		const consoleErrors =
+			taken && !(method === "logs" && logsLevelAdmitsErrors(params.level))
+				? taken
+				: null;
 		const userControl = this.presenceController.takenOver(record);
-		if (!activity && !userControl) return result;
+		if (!activity && !consoleErrors && !userControl) return result;
 		return {
 			...result,
 			...(activity ? { human_activity: activity } : {}),
+			...(consoleErrors ? { console_errors: consoleErrors } : {}),
 			...(userControl ? { control: "user" } : {}),
 		};
 	}
