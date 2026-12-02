@@ -129,7 +129,10 @@ import {
 } from "./ask-bounds";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
 import { AskId } from "./ask-id";
-import { AskQuestionMarkdown } from "./ask-question-markdown";
+import {
+	AskQuestionMarkdown,
+	askQuestionNeedsBody,
+} from "./ask-question-markdown";
 
 /**
  * WHICH HALF OF THE LIST THE READER IS LOOKING AT (operator ask, 2026-10-05).
@@ -1020,6 +1023,7 @@ const AskRow = ({
 	conversationOf,
 	onCommand,
 	placement,
+	questionInDisclosure,
 	approvalSessionId,
 	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
@@ -1038,6 +1042,7 @@ const AskRow = ({
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
+	questionInDisclosure: boolean;
 	approvalSessionId?: string | null;
 	approvalPlacement?: AskApprovalPlacementSource;
 	/** Open the panel's Run confirmation for this ask's command. */
@@ -1750,17 +1755,21 @@ const AskRow = ({
 						const source = ask.questions.find((q) => q.id === entry.id);
 						const offered = (source?.options ?? []).map((o) => o.label);
 						const tags = source?.secret !== true && offered.length > 0;
+						// Only the first question is already named by the disclosure.
+						// Its plain prose need not be read twice, but links and formatting
+						// need the expanded body: the trigger is a button, not a reader.
+						const echoedByTrigger =
+							questionInDisclosure &&
+							entry.id === ask.questions[0]?.id &&
+							(status === "withdrawn" || status === "timed_out") &&
+							!askQuestionNeedsBody(entry.question);
 						return (
 							<div key={entry.id} className="flex flex-col gap-0.5">
-								{/*
-								 * The trigger names the question but cannot host links. Always
-								 * render the full question here: even plain-looking prose can
-								 * contain a path the chat renderer turns into a link. Keep the
-								 * open card's scroll bound and let the host own scroll chaining.
-								 */}
-								<AskScrollBody containOverscroll={false}>
-									<AskQuestionMarkdown content={entry.question} muted />
-								</AskScrollBody>
+								{echoedByTrigger ? null : (
+									<AskScrollBody containOverscroll={false}>
+										<AskQuestionMarkdown content={entry.question} muted />
+									</AskScrollBody>
+								)}
 								{entry.answers.length > 0 ? (
 									entry.answers.map((value, index) => (
 										<span
@@ -3019,10 +3028,14 @@ export const AskPanel = ({
 	 * into two ways of showing one ask. The key rides on the row because every caller
 	 * is a list.
 	 */
-	const askRow = (presentation: (typeof view.rows)[number]) => (
+	const askRow = (
+		presentation: (typeof view.rows)[number],
+		questionInDisclosure = false,
+	) => (
 		<AskRow
 			key={presentation.ask.ask_id}
 			presentation={presentation}
+			questionInDisclosure={questionInDisclosure}
 			nowMs={nowMs}
 			answering={answering}
 			outcome={outcomes?.[presentation.ask.ask_id]}
@@ -3207,7 +3220,7 @@ export const AskPanel = ({
 					</span>
 				)}
 			>
-				<div className="pt-1.5">{askRow(presentation)}</div>
+				<div className="pt-1.5">{askRow(presentation, true)}</div>
 			</SettledRow>
 		);
 	};

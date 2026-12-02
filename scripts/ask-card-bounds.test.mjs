@@ -552,9 +552,10 @@ test("Asks panel: long question and long options are bounded; Other stays outsid
 	await view.unmount();
 });
 
-test("Asks panel: settled disclosures expose question links only when expanded", async (t) => {
+test("Asks panel: settled disclosures expose rich questions only when expanded and do not repeat plain prose", async (t) => {
 	const path = "/var/fixture/release.md";
-	for (const { id, status, question, href, label } of [
+	const extensionless = "/var/fixture/settled-receipt";
+	for (const { id, status, question, href, label, probe, tag } of [
 		{
 			id: "a-timeout-bare-path",
 			status: "timed_out",
@@ -576,8 +577,46 @@ test("Asks panel: settled disclosures expose question links only when expanded",
 			href: "https://example.com/releases",
 			label: "release guide",
 		},
+		{
+			id: "a-timeout-extensionless-path",
+			status: "timed_out",
+			question: `Review ${extensionless} before deployment?`,
+			href: extensionless,
+			label: extensionless,
+			probe: extensionless,
+		},
+		{
+			id: "a-withdrawn-emphasis",
+			status: "withdrawn",
+			question: "Deploy **only** to staging?",
+			label: "Deploy only to staging?",
+			tag: "strong",
+		},
+		{
+			id: "a-timeout-plain",
+			status: "timed_out",
+			question: "Should I deploy to staging?",
+			label: "Should I deploy to staging?",
+		},
 	]) {
-		await t.test(id, async () => {
+		await t.test(id, async (t) => {
+			const probes = [];
+			if (probe !== undefined) {
+				const previous = Object.getOwnPropertyDescriptor(window, "api");
+				Object.defineProperty(window, "api", {
+					configurable: true,
+					value: {
+						probeFiles: async (paths) => {
+							probes.push(...paths);
+							return paths.map(() => ({ exists: true, isFile: true }));
+						},
+					},
+				});
+				t.after(() => {
+					if (previous) Object.defineProperty(window, "api", previous);
+					else Reflect.deleteProperty(window, "api");
+				});
+			}
 			const nowMs = Date.now();
 			const ask = {
 				ask_id: id,
@@ -590,6 +629,9 @@ test("Asks panel: settled disclosures expose question links only when expanded",
 				delivered: false,
 				questions: [{ id: "release", question }],
 			};
+			const followUp = "Do I notify the release team?";
+			const plain = href === undefined && tag === undefined;
+			if (plain) ask.questions.push({ id: "follow-up", question: followUp });
 			const view = await mount(
 				h(M.AskPanel, {
 					view: M.askQueueView({
@@ -609,17 +651,43 @@ test("Asks panel: settled disclosures expose question links only when expanded",
 				const trigger = view.host.querySelector(
 					"[data-lo-ask-settled] button[aria-expanded]",
 				);
-				const bodySelector = `[data-lo-ask-row="${id}"] [data-lo-ask-scroll]`;
+				const rowSelector = `[data-lo-ask-row="${id}"]`;
+				const bodySelector = `${rowSelector} [data-lo-ask-scroll]`;
 				assert.ok(trigger, "the settled question is disclosed by a button");
 				assert.equal(trigger.getAttribute("aria-expanded"), "false");
 				assert.ok(trigger.textContent.includes(label));
 				assert.equal(view.host.querySelector(bodySelector), null);
+				assert.deepEqual(probes, [], "closed disclosures do not probe");
 				await act(async () => trigger.click());
 				assert.equal(trigger.getAttribute("aria-expanded"), "true");
-				const anchor = view.host.querySelector(`${bodySelector} a`);
-				assert.equal(anchor?.getAttribute("href"), href);
-				assert.equal(anchor.textContent, label);
-				assert.equal(trigger.querySelector("a"), null);
+				if (href !== undefined) {
+					const anchor = view.host.querySelector(`${bodySelector} a`);
+					assert.equal(anchor?.getAttribute("href"), href);
+					assert.equal(anchor.textContent, label);
+					assert.equal(trigger.querySelector("a"), null);
+					if (probe !== undefined) assert.deepEqual(probes, [probe]);
+				} else if (tag !== undefined) {
+					assert.equal(
+						view.host.querySelector(bodySelector)?.textContent,
+						label,
+					);
+					assert.equal(
+						view.host.querySelector(`${bodySelector} ${tag}`)?.textContent,
+						"only",
+					);
+					assert.equal(trigger.querySelector(tag), null);
+				} else {
+					const row = view.host.querySelector(rowSelector);
+					assert.ok(row, "the settled receipt is still shown");
+					assert.equal(row.textContent.includes(label), false);
+					assert.deepEqual(
+						[...row.querySelectorAll("[data-lo-ask-scroll]")].map(
+							(body) => body.textContent,
+						),
+						[followUp],
+						"the disclosure names only the first question; the body names the second",
+					);
+				}
 				await act(async () => trigger.click());
 				assert.equal(trigger.getAttribute("aria-expanded"), "false");
 				assert.equal(view.host.querySelector(bodySelector), null);

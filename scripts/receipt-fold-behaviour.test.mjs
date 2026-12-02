@@ -129,6 +129,10 @@ const bundle = await build({
 	conditions: ["import"],
 	jsx: "automatic",
 	define: { "import.meta.env": "{}" },
+	// Storybook's bundled CommonJS dependencies still require Node builtins.
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	alias: {
 		"@renderer": "./src/renderer/src",
 		"@shared": "./src/renderer/src/shared",
