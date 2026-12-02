@@ -68,7 +68,7 @@ function rig() {
 	const pushes = [];
 	let rendering = true;
 	let changed = 0;
-	const arbiter = new HumanArbiter(clock);
+	const arbiter = new HumanArbiter(clock, (id) => tabs.get(id)?.nonce ?? null);
 	const controller = new PresenceController({
 		arbiter,
 		now: clock.now,
@@ -389,12 +389,12 @@ test("a tab closed while a command waits leaves no record behind and is not answ
 
 // ---- whose press it was, decided at the dispatch -----------------------------
 
-test("the agent's press is marked at the recheck, after the hold - so a person's press during the glide came first", async () => {
+test("only the send edge after the quiet recheck marks an agent's press", async () => {
 	const { tab, arbiter, controller } = rig();
 	const params = { selector: "#go" };
 	// Admitted, then the command resolves its target and glides.
 	await controller.admit(tab, "click", params);
-	arbiter.agentActed(tab.tabId);
+	controller.authorized(tab, "click", params, true);
 	// A person presses and releases meanwhile: at this instant theirs is the
 	// last press, and anything the page opened NOW would be theirs.
 	arbiter.mouse(tab.tabId, "primaryDown", false);
@@ -403,19 +403,30 @@ test("the agent's press is marked at the recheck, after the hold - so a person's
 	// The dispatch is about to happen: from here the press is the agent's, and
 	// what its click opens is reported (agent review round 1, F1).
 	await controller.recheck(tab, params);
+	assert.equal(
+		arbiter.personActedLast(tab.tabId),
+		true,
+		"recheck is not a dispatch",
+	);
+	controller.markActuation(tab, params);
 	assert.equal(arbiter.personActedLast(tab.tabId), false);
-	// A person pressing AFTER the dispatch is last again - the mark is an
-	// order, not a latch.
+	// The post-dispatch routing window prefers the pending agent dispatch.
 	arbiter.mouse(tab.tabId, "primaryDown", false);
 	arbiter.mouse(tab.tabId, "primaryUp", false);
-	assert.equal(arbiter.personActedLast(tab.tabId), true);
+	assert.equal(controller.personActedLast(tab), false);
+	controller.finishActuation(params);
+	assert.equal(controller.personActedLast(tab), true);
 });
 
 test("a recheck for a command that was never admitted claims nothing, and one that is refused does not mark", async () => {
 	const { clock, tab, arbiter, controller } = rig();
 	arbiter.mouse(tab.tabId, "primaryDown", false);
 	arbiter.mouse(tab.tabId, "primaryUp", false);
-	// Unknown params: not the driving session's admitted command.
+	// Admitted to the quiet gate is not yet an authorized dispatch.
+	const unproven = { selector: "#go" };
+	await controller.admit(tab, "click", unproven);
+	await controller.recheck(tab, unproven);
+	controller.markActuation(tab, unproven);
 	await controller.recheck(tab, { selector: "#go" });
 	assert.equal(arbiter.personActedLast(tab.tabId), true);
 	// Admitted, but the person is holding the button when the dispatch comes
@@ -423,6 +434,7 @@ test("a recheck for a command that was never admitted claims nothing, and one th
 	// never happens, and the last press is still theirs.
 	const params = { selector: "#go" };
 	await controller.admit(tab, "click", params);
+	controller.authorized(tab, "click", params, true);
 	arbiter.mouse(tab.tabId, "primaryDown", false);
 	const refused = controller.recheck(tab, params).then(
 		() => null,
@@ -431,4 +443,64 @@ test("a recheck for a command that was never admitted claims nothing, and one th
 	await clock.advance(60_000);
 	assert.ok(refusedWith("human_active")(await refused));
 	assert.equal(arbiter.personActedLast(tab.tabId), true);
+});
+
+test("a recheck released after handover cannot mark the same record under its new owner", async () => {
+	const { tab, arbiter, controller } = rig();
+	const old = { selector: "#go" };
+	await controller.admit(tab, "click", old);
+	controller.authorized(tab, "click", old, true);
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	const rechecking = controller.recheck(tab, old);
+	// Registry hand-over remints on the SAME object; the old hold can still
+	// finish, but only its captured generation could have leased attribution.
+	tab.nonce = "receiving-generation";
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	await rechecking;
+	assert.equal(controller.personActedLast(tab), true);
+	controller.markActuation(tab, old);
+	assert.equal(
+		controller.personActedLast(tab),
+		true,
+		"the old send edge cannot mark either",
+	);
+	const current = { selector: "#go" };
+	await controller.admit(tab, "click", current);
+	controller.authorized(tab, "click", current, true);
+	await controller.recheck(tab, current);
+	controller.markActuation(tab, current);
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	controller.finishActuation(old);
+	assert.equal(
+		controller.personActedLast(tab),
+		false,
+		"new dispatch still covers routing",
+	);
+	controller.finishActuation(current);
+	assert.equal(controller.personActedLast(tab), true);
+});
+
+test("Take over outranks a pending dispatch but cannot outlive its authority", async () => {
+	const { tab, arbiter, controller } = rig();
+	const params = { selector: "#go" };
+	await controller.admit(tab, "click", params);
+	controller.authorized(tab, "click", params, true);
+	await controller.recheck(tab, params);
+	controller.markActuation(tab, params);
+	assert.equal(controller.personActedLast(tab), false);
+	controller.takeOver(tab);
+	assert.equal(controller.personActedLast(tab), true);
+	controller.resume(tab);
+	assert.equal(controller.personActedLast(tab), false);
+	controller.takeOver(tab);
+	tab.nonce = "receiving-generation";
+	assert.equal(controller.personActedLast(tab), false);
+	assert.equal(
+		arbiter.takenOver(tab.tabId),
+		true,
+		"an attribution read does not release a hold",
+	);
+	controller.finishActuation(params);
 });

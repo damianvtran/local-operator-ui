@@ -277,8 +277,8 @@ test("every value the ledger can emit passes the consumer's validator, and nothi
 
 // ---- whose press it was (`HumanArbiter.personActedLast`) --------------------
 
-const arbiter = () =>
-	new HumanArbiter({ now: () => 0, setTimer: () => () => {} });
+const arbiter = (generationOf = () => "test-owner") =>
+	new HumanArbiter({ now: () => 0, setTimer: () => () => {} }, generationOf);
 
 test("with no press seen at all, what the page opens is the agent's", () => {
 	assert.equal(arbiter().personActedLast(1), false);
@@ -286,18 +286,18 @@ test("with no press seen at all, what the page opens is the agent's", () => {
 
 test("a person's click or key makes the next open theirs, until an agent command acts", () => {
 	const a = arbiter();
-	a.agentActed(1);
+	a.beginActuation(1)();
 	assert.equal(a.personActedLast(1), false, "the agent's own click");
 	a.mouse(1, "primaryDown", false);
 	assert.equal(a.personActedLast(1), true, "a left click");
-	a.agentActed(1);
+	a.beginActuation(1)();
 	assert.equal(a.personActedLast(1), false);
 	a.mouse(1, "otherDown", false);
 	assert.equal(a.personActedLast(1), true, "a middle click opens links too");
-	a.agentActed(1);
+	a.beginActuation(1)();
 	a.keyDown(1, false);
 	assert.equal(a.personActedLast(1), true, "Enter on a focused link");
-	a.agentActed(1);
+	a.beginActuation(1)();
 	assert.equal(a.personActedLast(1), false);
 	// Per tab.
 	a.mouse(2, "primaryDown", false);
@@ -306,7 +306,7 @@ test("a person's click or key makes the next open theirs, until an agent command
 
 test("the agent's own synthetic input, a wheel, a move and a release are not a person's press", () => {
 	const a = arbiter();
-	a.agentActed(1);
+	a.beginActuation(1)();
 	a.mouse(1, "primaryDown", true);
 	a.keyDown(1, true);
 	a.mouse(1, "mouseWheel", false);
@@ -316,60 +316,71 @@ test("the agent's own synthetic input, a wheel, a move and a release are not a p
 	assert.equal(a.personActedLast(1), false);
 });
 
-test("under Take over every open is the person's, whoever pressed last; Resume gives it back", () => {
+test("after an agent dispatch, a press before child routing is recorded but not preferred until that dispatch ends", () => {
 	const a = arbiter();
-	a.agentActed(1);
-	a.takeOver(1);
-	assert.equal(a.personActedLast(1), true);
-	a.resume(1);
-	assert.equal(a.personActedLast(1), false);
-	a.forget(1);
-	assert.equal(a.personActedLast(1), false, "a forgotten tab starts clean");
-});
-
-test("while the agent's acting command is in flight, what the page opens is the command's - a person's press meanwhile is recorded, not obeyed", () => {
-	// Agent review round 1, F1. Press order alone is a race of milliseconds
-	// while a click is under way (the glide before the dispatch, the routing
-	// after it); the command's own run is the interval the host can state.
-	const a = arbiter();
-	a.agentActed(1);
-	a.actingStarted(1);
-	// During the glide, and again between the dispatch and the tab's routing.
+	const end = a.beginActuation(1);
 	a.mouse(1, "primaryDown", false);
 	a.mouse(1, "primaryUp", false);
-	assert.equal(a.personActedLast(1), false, "in flight: the agent's");
 	a.keyDown(1, false);
-	assert.equal(a.personActedLast(1), false);
-	// The command answered. Their press was the last one, and it stands: a tab
-	// the page opens from here on is theirs (the documented under-tell).
-	a.actingEnded(1);
-	assert.equal(a.personActedLast(1), true);
-	// Balanced on every path: an extra end never goes negative, and a second
-	// command starts clean.
-	a.actingEnded(1);
-	a.agentActed(1);
-	a.actingStarted(1);
-	a.actingEnded(1);
-	assert.equal(a.personActedLast(1), false);
-	a.mouse(1, "primaryDown", false);
-	assert.equal(a.personActedLast(1), true);
+	assert.equal(a.personActedLast(1), false, "in flight: the agent's");
+	a.mouse(2, "primaryDown", false);
+	assert.equal(a.personActedLast(2), true, "no dispatch on this tab");
+	end();
+	end();
+	assert.equal(a.personActedLast(1), true, "the person's press still stands");
+	const next = a.beginActuation(1);
+	a.keyDown(1, false);
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"duplicate cleanup did not underflow",
+	);
+	a.forget(1);
+	next();
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"late cleanup doesn't recreate a forgotten tab",
+	);
 });
 
-test("Take over outranks a command in flight, and a command on one tab says nothing about another", () => {
-	const a = arbiter();
-	a.actingStarted(1);
-	a.takeOver(1);
+test("handover or revoke isolates both press history and dispatch cleanup", () => {
+	let generation = "first-driver";
+	const a = arbiter(() => generation);
+	const endOld = a.beginActuation(1);
+	a.keyDown(1, false);
+	generation = "receiving-driver";
+	assert.equal(a.personActedLast(1), false, "old press history was discarded");
+	a.keyDown(1, false);
 	assert.equal(
 		a.personActedLast(1),
 		true,
-		"everything on a claimed tab is theirs",
+		"old dispatch cannot mask the new press",
 	);
-	a.resume(1);
-	assert.equal(a.personActedLast(1), false);
-	a.mouse(2, "primaryDown", false);
-	assert.equal(a.personActedLast(2), true, "tab 2 has no command in flight");
-	// Ending a command on a tab that was forgotten meanwhile is a no-op.
-	a.forget(1);
-	a.actingEnded(1);
-	assert.equal(a.personActedLast(1), false);
+	const endNew = a.beginActuation(1);
+	a.keyDown(1, false);
+	endOld();
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"old finally cannot end the new lease",
+	);
+	endNew();
+	assert.equal(a.personActedLast(1), true);
+	const endRevoked = a.beginActuation(1);
+	generation = null;
+	a.keyDown(1, false);
+	generation = "after-revoke";
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"a press under no driver isn't inherited",
+	);
+	a.keyDown(1, false);
+	endRevoked();
+	assert.equal(
+		a.personActedLast(1),
+		true,
+		"revoked dispatch cannot mask the new press",
+	);
 });

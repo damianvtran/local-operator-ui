@@ -678,6 +678,7 @@ export async function click(
 		// `getBoundingClientRect` and dispatches in-page, so its coordinates are
 		// already frame-local and need no translation (ARCH-1).
 		ctx.presence?.burst(record);
+		ctx.presence?.markActuation(record, params);
 		await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
 			objectId: node.objectId,
 			functionDeclaration: CLICK_FUNCTION,
@@ -801,6 +802,7 @@ export async function press(
 				);
 			}
 			await approach(ctx, record, params, node);
+			ctx.presence?.markActuation(record, params);
 			const focus = await sendIn<{ result?: { value?: unknown } }>(
 				ctx,
 				contents,
@@ -834,6 +836,7 @@ export async function press(
 		}
 		let keyDownFailed = true;
 		try {
+			ctx.presence?.markActuation(record, params);
 			await ctx.cdp.send(contents, "Input.dispatchKeyEvent", {
 				...event,
 				type: "keyDown",
@@ -1008,6 +1011,7 @@ export async function hover(
 	// (review S1); measured now, per dispatch, and only while one is present.
 	await assertPointOutsideAuthPrompt(ctx, record, x, y);
 	await approach(ctx, record, params, { x, y });
+	ctx.presence?.markActuation(record, params);
 	await ctx.cdp.send(contents, "Input.dispatchMouseEvent", {
 		type: "mouseMoved",
 		x,
@@ -1054,6 +1058,8 @@ export async function type(
 	const text = typeof params.text === "string" ? params.text : "";
 	await approach(ctx, record, params, node);
 
+	// The focus/selection in typeInto can itself run page event handlers.
+	ctx.presence?.markActuation(record, params);
 	const typed = await typeInto(ctx, contents, node, text, target);
 	if (typed) {
 		ctx.registry.touch(record);

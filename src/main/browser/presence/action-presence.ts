@@ -95,6 +95,8 @@ export function createActionPresence(
 		moveTo: (record, point) => controller.moveTo(record, point),
 		arrive: (record) => controller.arrive(record),
 		recheck: (record, params) => controller.recheck(record, params),
+		markActuation: (record, params) => controller.markActuation(record, params),
+		finishActuation: (params) => controller.finishActuation(params),
 		burst: (record) => controller.burst(record),
 		withHidden: (record, fn) => controller.withHidden(record, fn),
 	};

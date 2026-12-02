@@ -147,16 +147,9 @@ interface TabState {
 	during: boolean;
 	/** How many agent commands are between `commandStarted` and `commandEnded`. */
 	inFlight: number;
-	/** Whether the last PRESS on this tab was a person's (a click or a key)
-	 * rather than an agent's acting command. False until a person presses. A
-	 * boolean and nothing more, like everything else kept here: not which key,
-	 * not where. See `personActedLast`. */
-	personPressedLast: boolean;
-	/** How many of the driving session's ACTING commands are between their
-	 * admission and their answer on this tab (`actingStarted`/`actingEnded`).
-	 * Not `inFlight`: that one counts reads too and only for a tab with a
-	 * presence overlay. See `personActedLast`. */
-	agentActing: number;
+	/** Open attribution is per owner, unlike the physical gesture and activity
+	 * counters above. See `personActedLast`. */
+	press: PressAttribution | null;
 	/** The last `params.turn` an agent command on this tab carried. */
 	lastTurn: string | null;
 	/** Set while a person has taken over. `turn` is the last one the tab's
@@ -165,6 +158,13 @@ interface TabState {
 	takeover: { turn: string | null; at: number } | null;
 	/** Wake every wait on this tab: something it depends on changed. */
 	waiters: Set<() => void>;
+}
+
+interface PressAttribution {
+	/** The registry's in-memory owner generation; never projected or logged. */
+	generation: string;
+	personPressedLast: boolean;
+	dispatches: number;
 }
 
 function boundedTurn(turn: unknown): string | null {
@@ -195,7 +195,11 @@ export class HumanArbiter {
 	private readonly tabs = new Map<number, TabState>();
 	private readonly holds: number[] = [];
 
-	constructor(private readonly clock: ArbiterClock) {}
+	constructor(
+		private readonly clock: ArbiterClock,
+		private readonly generationOf: (tabId: number) => string | null = () =>
+			null,
+	) {}
 
 	private tab(tabId: number): TabState {
 		let state = this.tabs.get(tabId);
@@ -208,8 +212,7 @@ export class HumanArbiter {
 				scrolled: false,
 				during: false,
 				inFlight: 0,
-				personPressedLast: false,
-				agentActing: 0,
+				press: null,
 				lastTurn: null,
 				takeover: null,
 				waiters: new Set(),
@@ -274,11 +277,11 @@ export class HumanArbiter {
 		if (type === "primaryDown") {
 			state.pointerDown = true;
 			state.clicks += 1;
-			state.personPressedLast = true;
+			this.personPressed(tabId, state);
 		} else {
 			if (type === "otherDown") {
 				state.clicks += 1;
-				state.personPressedLast = true;
+				this.personPressed(tabId, state);
 			}
 			// The wheel is reported but never gates: it cannot redirect an action
 			// aimed at a node.
@@ -296,7 +299,7 @@ export class HumanArbiter {
 		const state = this.tab(tabId);
 		state.keys += 1;
 		state.lastKeyAt = this.clock.now();
-		state.personPressedLast = true;
+		this.personPressed(tabId, state);
 		if (state.inFlight > 0) state.during = true;
 		this.wake(state);
 	}
@@ -444,37 +447,41 @@ export class HumanArbiter {
 
 	// ---- whose press it was --------------------------------------------------
 
-	/** The driving session's ACTING command is about to act on this tab. Called
-	 * twice for a verb that glides: by the host once the quiet gate admitted it,
-	 * and by `PresenceController.recheck` at the dispatch itself, which is the
-	 * call that decides the order against a person's press during the glide. */
-	agentActed(tabId: number): void {
-		// Only ever CLEARS: a tab nobody pressed on has no state to make.
-		const state = this.tabs.get(tabId);
-		if (state) state.personPressedLast = false;
+	private attribution(tabId: number, state: TabState): PressAttribution | null {
+		const generation = this.generationOf(tabId);
+		if (state.press?.generation !== generation) {
+			state.press = generation
+				? { generation, personPressedLast: false, dispatches: 0 }
+				: null;
+		}
+		return state.press;
 	}
 
-	/** The driving session's acting command was admitted on this tab, and (the
-	 * pair) has answered or failed. The host brackets the command's whole run
-	 * with these, so they balance on every path. */
-	actingStarted(tabId: number): void {
-		this.tab(tabId).agentActing += 1;
+	private personPressed(tabId: number, state: TabState): void {
+		const press = this.attribution(tabId, state);
+		if (press) press.personPressedLast = true;
 	}
 
-	actingEnded(tabId: number): void {
-		const state = this.tabs.get(tabId);
-		if (state && state.agentActing > 0) state.agentActing -= 1;
+	/** Lease the post-dispatch attribution to THIS generation's state. Cleanup
+	 * captures the entry, not the id: a late finally cannot touch its successor. */
+	beginActuation(tabId: number): (() => void) | undefined {
+		const press = this.attribution(tabId, this.tab(tabId));
+		if (!press) return;
+		press.personPressedLast = false;
+		press.dispatches += 1;
+		let ended = false;
+		return () => {
+			if (ended) return;
+			ended = true;
+			press.dispatches -= 1;
+		};
 	}
 
 	/**
 	 * Whether something the page does NOW is the person's doing rather than the
-	 * agent's. Three rules, in this order:
-	 *
-	 * 1. They have taken the tab over: everything on it is theirs.
-	 * 2. An acting command of the driving session is in flight (admitted, not
-	 *    yet answered): it is the agent's, whatever a person pressed meanwhile.
-	 * 3. Otherwise, whose press came last - a click or a key, the two inputs
-	 *    that can activate a link or a `window.open` handler.
+	 * agent's. The caller first checks Take over against the current owner.
+	 * Otherwise, prefer an unfinished dispatch by that owner; with no live
+	 * dispatch, the last click or key decides.
 	 *
 	 * WHY "WHO PRESSED LAST" AND NOT A TIME WINDOW after the agent's dispatch: a
 	 * page may open its tab from a timer or after a fetch, any time later, and a
@@ -482,7 +489,7 @@ export class HumanArbiter {
 	 * agent whenever it fell inside. Order needs no number. A wheel or a pointer
 	 * move is not a press and changes nothing here.
 	 *
-	 * WHY RULE 2 EXISTS (agent review round 1, F1, and what its first fix left).
+	 * WHY THE DISPATCH LEASE EXISTS (round 1, F1, and what its first fix left).
 	 * Press order alone is decided by milliseconds while the agent's click is
 	 * under way: the click glides for up to 220 ms before it is dispatched, and
 	 * the tab its handler opens is routed some 20-30 ms after that. A person who
@@ -494,17 +501,14 @@ export class HumanArbiter {
 	 * is the click's. A person's press in that interval is still RECORDED, so
 	 * it stands as the last press once the command has answered.
 	 *
-	 * THE BIAS IS DELIBERATE, in rule 2 as in rule 3's default: with no press
-	 * seen at all (a page that opens a tab as it loads after the agent's
-	 * `open`), an agent command since, or one in flight, the answer is "the
-	 * agent's". Telling an agent about a tab a person opened costs it one `tabs`
-	 * call; NOT telling it about its own is the stall this exists to end.
+	 * With no press seen (e.g. a page opens a tab as it loads), or when a
+	 * person's press overlaps an actual agent dispatch before routing has
+	 * settled, bias toward telling the agent. This is not causal attribution.
 	 */
 	personActedLast(tabId: number): boolean {
 		const state = this.tabs.get(tabId);
-		if (!state) return false;
-		if (state.takeover !== null) return true;
-		return state.agentActing === 0 && state.personPressedLast;
+		const press = state && this.attribution(tabId, state);
+		return !!press && press.dispatches === 0 && press.personPressedLast;
 	}
 
 	/**
@@ -659,7 +663,7 @@ export class HumanArbiter {
 	inspect(tabId: number): Record<string, unknown> | null {
 		const state = this.tabs.get(tabId);
 		if (!state) return null;
-		const { waiters: _waiters, ...rest } = state;
+		const { waiters: _waiters, press: _press, ...rest } = state;
 		return JSON.parse(JSON.stringify(rest));
 	}
 }

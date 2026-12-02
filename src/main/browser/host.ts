@@ -777,7 +777,10 @@ export class BrowserHost implements BrowserActionContext {
 			);
 		};
 		this.presenceController = new PresenceController({
-			arbiter: new HumanArbiter(presenceClock),
+			arbiter: new HumanArbiter(
+				presenceClock,
+				(tabId) => this.registry.get(tabId)?.nonce ?? null,
+			),
 			now: presenceClock.now,
 			setTimer: presenceClock.setTimer,
 			rendering: (tab) => {
@@ -858,38 +861,23 @@ export class BrowserHost implements BrowserActionContext {
 			// way to an ownership refusal and must get THAT answer, not be held (or
 			// told whether a person is at the keyboard) first.
 			const driving = this.drives(record, params, requestId);
+			const generation = record.nonce;
 			if (driving) await this.presenceController.admit(record, method, params);
 			// Outside the lane, like the hold above: a person's own find-in-page
 			// is not refused `busy` because an agent verb is waiting its turn.
 			if (driving && WAITS_OUT_THE_WINDOW.has(method))
 				await this.registry.windows.ended(record.tabId);
-			// From here the page's next tab or popup is this session's doing until a
-			// person presses something (`opened_tabs`, `personActedLast`). Marked
-			// AFTER the quiet gate, so a command held behind a person's gesture does
-			// not claim what that gesture opens. This is the mark for the verbs
-			// that act without a pointer (`goto`); one that glides to a target
-			// first is marked AGAIN at its dispatch (`PresenceController.recheck`),
-			// because a person can press during the glide and that press came
-			// before the agent's, not after.
-			// AND WHILE IT RUNS, what the page opens is the command's whatever a
-			// person presses meanwhile (`actingStarted`): press order alone is a
-			// race of milliseconds during a click. Bracketed here, around the
-			// lane, so it ends on every path - an answer, a refusal, a throw.
-			const acting = driving && actuates(method, params);
-			const arbiter = this.presenceController.arbiter;
-			if (acting) {
-				arbiter.agentActed(record.tabId);
-				arbiter.actingStarted(record.tabId);
-			}
-			let result: Record<string, unknown>;
-			try {
-				result = await this.registry.lane(record.tabId, run);
-			} finally {
-				if (acting) arbiter.actingEnded(record.tabId);
-			}
+			const result = await this.registry.lane(record.tabId, run);
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
-			return this.withCooperationNotes(record, method, params, result, driving);
+			return this.withCooperationNotes(
+				record,
+				method,
+				params,
+				result,
+				driving,
+				generation,
+			);
 		}
 		// `open` IS NOT TAB-SCOPED (it usually creates the tab it answers about,
 		// and it does not take a lane), BUT WITH A HANDLE AND A URL IT NAVIGATES
@@ -905,20 +893,7 @@ export class BrowserHost implements BrowserActionContext {
 		const opened = this.existingTabOf(method, params);
 		if (!opened || !this.drives(opened, params, requestId)) return run();
 		await this.presenceController.admit(opened, method, params);
-		// The same mark the lane path makes: an `open` that navigates a held tab
-		// is an acting command, and what the landing page opens is the agent's.
-		const acting = actuates(method, params);
-		const arbiter = this.presenceController.arbiter;
-		if (acting) {
-			arbiter.agentActed(opened.tabId);
-			arbiter.actingStarted(opened.tabId);
-		}
-		let result: Record<string, unknown>;
-		try {
-			result = await run();
-		} finally {
-			if (acting) arbiter.actingEnded(opened.tabId);
-		}
+		const result = await run();
 		// A url-less `open` under Take over is a read and succeeds; like every
 		// read it says who has control, so the session learns the tab is paused
 		// from the resume itself instead of from its first refused action. The
@@ -973,19 +948,16 @@ export class BrowserHost implements BrowserActionContext {
 	 *   there is nobody the count could be for; counted anyway, it would be
 	 *   handed to whichever session the tab is later given to as if that session
 	 *   had caused it.
-	 * - it is not the person's doing (`HumanArbiter.personActedLast`): they have
-	 *   not taken the tab over, and either an acting command of the driving
-	 *   session is in flight or the person did not press last. A real
-	 *   click during cooperative use, or anything under Take over, is the
-	 *   person's: they are already told nothing by the agent's result, and the
-	 *   agent is already told a person acted (`human_activity`, `control`). The
-	 *   key says "your action opened", so it must not be said of theirs.
+	 * - it is not the person's doing (`PresenceController.personActedLast`): they have
+	 *   not taken the tab over, and either the current driver has dispatched
+	 *   an action whose result is pending or the person did not press last.
+	 *   Take over always wins, even after an agent dispatch.
 	 */
 	private pageOpenIsTheAgents(openerTabId: number): boolean {
 		const record = this.registry.get(openerTabId);
 		return (
 			record?.owner === "agent" &&
-			!this.presenceController.arbiter.personActedLast(openerTabId)
+			!this.presenceController.personActedLast(record)
 		);
 	}
 
@@ -1060,6 +1032,7 @@ export class BrowserHost implements BrowserActionContext {
 		params: Record<string, unknown>,
 		result: Record<string, unknown>,
 		driving: boolean,
+		generation: string | null,
 	): Record<string, unknown> {
 		if (!NOTED_METHODS.has(method) || !this.registry.get(record.tabId))
 			return result;
@@ -1081,7 +1054,13 @@ export class BrowserHost implements BrowserActionContext {
 		// Read LAST of the three and after the action answered, so a child the
 		// click's own handler opened is on this click's result; one a timer opens
 		// later waits in the ledger for the next result that can carry it.
-		const openedTabs = driving ? this.openedTabs.take(record.tabId) : null;
+		// A late answer must not consume the next owner's opens.
+		const openedTabs =
+			driving &&
+			this.registry.get(record.tabId) === record &&
+			record.nonce === generation
+				? this.openedTabs.take(record.tabId)
+				: null;
 		const userControl = this.presenceController.takenOver(record);
 		if (!activity && !consoleErrors && !openedTabs && !userControl)
 			return result;
@@ -1150,6 +1129,7 @@ export class BrowserHost implements BrowserActionContext {
 		try {
 			return await this.performAuthorized(method, params, requestId);
 		} finally {
+			this.presenceController.finishActuation(params);
 			if (tab && presented) this.presenceController.end(tab);
 		}
 	}

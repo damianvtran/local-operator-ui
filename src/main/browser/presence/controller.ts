@@ -133,6 +133,12 @@ function rethrow(error: unknown, tabId: number): never {
 	throw error;
 }
 
+interface AuthorizedActuation {
+	tab: PresenceTab;
+	generation: string;
+	end?: () => void;
+}
+
 export class PresenceController {
 	private readonly entries = new Map<number, Entry>();
 	/** One command's hold allowance, keyed by its `params` object so the
@@ -140,6 +146,7 @@ export class PresenceController {
 	 * identity rather than by tab because a second command's pre-lane check can
 	 * be waiting while the first is still in the lane. */
 	private readonly budgets = new WeakMap<object, HoldBudget>();
+	private readonly actuations = new WeakMap<object, AuthorizedActuation>();
 
 	constructor(private readonly options: PresenceControllerOptions) {}
 
@@ -341,9 +348,30 @@ export class PresenceController {
 	takenOver(tab: PresenceTab): boolean {
 		const entry = this.entries.get(tab.tabId);
 		if (!entry || !this.options.arbiter.takenOver(tab.tabId)) return false;
-		if (agentDrivable(tab) && entry.takeoverNonce === tab.nonce) return true;
+		if (this.takeoverMatches(tab, entry)) return true;
 		this.release(tab);
 		return false;
+	}
+
+	private takeoverMatches(tab: PresenceTab, entry: Entry): boolean {
+		return agentDrivable(tab) && entry.takeoverNonce === tab.nonce;
+	}
+
+	private hasCurrentTakeover(tab: PresenceTab): boolean {
+		const entry = this.entries.get(tab.tabId);
+		return (
+			!!entry &&
+			this.takeoverMatches(tab, entry) &&
+			this.options.arbiter.takenOver(tab.tabId)
+		);
+	}
+
+	/** Popup routing observes control; it must not release any pending holds. */
+	personActedLast(tab: PresenceTab): boolean {
+		return (
+			this.hasCurrentTakeover(tab) ||
+			this.options.arbiter.personActedLast(tab.tabId)
+		);
 	}
 
 	private release(tab: PresenceTab): void {
@@ -447,29 +475,16 @@ export class PresenceController {
 		}
 		if (taken && refusedUnderTakeover(method, params))
 			throw refusal("user_takeover", tab.tabId);
+		// Snapshot only the authorized driver's generation. The registry mutates
+		// this same record in place on hand-over; keeping the object alone is not
+		// proof that the driver who sent this command still holds the tab.
+		if (driving && tab.nonce && this.budgets.has(params))
+			this.actuations.set(params, { tab, generation: tab.nonce });
 	}
 
-	/**
-	 * The second check, immediately before an action's dispatch (after its
-	 * glide). Spends what is left of the command's budget.
-	 *
-	 * AND THE MOMENT THE AGENT'S PRESS IS ITS OWN (`HumanArbiter.agentActed`).
-	 * The host marks the command once at admission, which is right for the
-	 * verbs that never come here (`goto`, an `open` that navigates) - but a
-	 * click resolves its target and glides for up to `MOVE_AWAIT_MAX_MS` on a
-	 * watched tab before anything is dispatched, and a person who presses
-	 * during that glide pressed BEFORE the agent, not after. Marked only at
-	 * admission, their press stood as the last one and the tab the agent's own
-	 * click then opened went unreported (agent review round 1, F1: told 0 of 20
-	 * with a person's click 0-120 ms after the agent's click was sent). So it
-	 * is marked again here, after the hold has let the person finish - the
-	 * last point before the press exists - and "who pressed last" is decided
-	 * by the order of the presses rather than of the commands' arrival.
-	 *
-	 * Only for a command `admit` admitted (it holds a budget): that is the
-	 * driving session's acting command and nothing else. A recheck with
-	 * unknown params claims nothing.
-	 */
+	/** Spend the remaining quiet budget after the glide. A check may finish
+	 * after a transfer, or be followed by read-only validation, so it cannot
+	 * mark a dispatch. Only the action's actual send edge can do that. */
 	async recheck(
 		tab: PresenceTab,
 		params: Record<string, unknown>,
@@ -477,7 +492,28 @@ export class PresenceController {
 		if (!agentDrivable(tab)) return;
 		const admitted = this.budgets.get(params);
 		await this.hold(tab, admitted ?? this.options.arbiter.newBudget());
-		if (admitted) this.options.arbiter.agentActed(tab.tabId);
+	}
+
+	/** Attribution only, not another permission/hold gate. Scope the residual
+	 * race between actual dispatch and event routing to the authorized driver. */
+	markActuation(tab: PresenceTab, params: Record<string, unknown>): void {
+		const action = this.actuations.get(params);
+		if (
+			!action ||
+			action.end ||
+			action.tab !== tab ||
+			this.options.tab(tab.tabId) !== tab ||
+			action.generation !== tab.nonce ||
+			this.hasCurrentTakeover(tab)
+		)
+			return;
+		action.end = this.options.arbiter.beginActuation(tab.tabId);
+	}
+
+	finishActuation(params: Record<string, unknown>): void {
+		const action = this.actuations.get(params);
+		this.actuations.delete(params);
+		action?.end?.();
 	}
 
 	private async hold(

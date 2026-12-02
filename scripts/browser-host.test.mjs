@@ -16503,6 +16503,9 @@ test("a person's press DURING the agent's click (after it was admitted, before i
 			arbiter.mouse(record.tabId, "primaryDown", false);
 			arbiter.mouse(record.tabId, "primaryUp", false);
 			pressedDuringResolve += 1;
+			// This is the person's child while the command is still resolving,
+			// not the agent's child from the later dispatch.
+			host.notePageOpened(record.tabId, "held", openedChild().probe);
 		}
 		return send(contents, method, params);
 	};
@@ -16537,6 +16540,119 @@ test("a person's press DURING the agent's click (after it was admitted, before i
 		false,
 		"a command that threw did not leave the tab marked as acting",
 	);
+});
+
+for (const mode of ["same driver", "handed over", "selector click settled"]) {
+	test(`a pending download wait does not claim a person's child: ${mode}`, async () => {
+		const { host, registry, cdp, record, arbiter, act, opened, downloads } =
+			await presenceRig();
+		const waiting = Promise.withResolvers();
+		const complete = Promise.withResolvers();
+		let clickDispatches = 0;
+		installClickFixture(cdp, () => {
+			clickDispatches += 1;
+		});
+		downloads.arm = () => ({
+			done: () => {
+				waiting.resolve();
+				return complete.promise;
+			},
+		});
+		const selected = mode === "selector click settled";
+		const pending = act("download", {
+			dir: "/synthetic-download-dir",
+			...(selected ? { selector: "#go" } : {}),
+		});
+		await Promise.race([
+			waiting.promise,
+			pending.then(() => assert.fail("download answered before it waited")),
+		]);
+		let read = () => act("snapshot");
+		try {
+			assert.equal(clickDispatches, Number(selected));
+			if (mode === "handed over") {
+				registry.ownerChanged = (tab) => host.forgetOpenedTabs(tab.tabId);
+				host.handOver(record.tabId, "receiving-driver");
+				const tab = mod.surfaceToken(record);
+				assert.ok(tab && tab !== opened.tab);
+				await assert.rejects(() => act("read"), { code: "tab_closed" });
+				read = () =>
+					host.dispatch(
+						"snapshot",
+						{ tab, requester: "session:receiving-driver" },
+						"next-driver",
+					);
+			}
+			arbiter.mouse(record.tabId, "primaryDown", false);
+			arbiter.mouse(record.tabId, "primaryUp", false);
+			host.notePageOpened(record.tabId, "opened", openedChild().probe);
+		} finally {
+			complete.resolve({ files: [], armed: true, reason: "fixture complete" });
+			await pending;
+		}
+		const answer = await read();
+		assert.equal(answer.human_activity?.clicks, 1);
+		assert.equal("opened_tabs" in answer, false);
+	});
+}
+
+test("a departing driver's pending navigation cannot claim or drain the new driver's opens", async () => {
+	const { host, registry, record, arbiter, act } = await presenceRig();
+	registry.ownerChanged = (tab) => host.forgetOpenedTabs(tab.tabId);
+	const { webContents } = record.view;
+	const load = webContents.loadURL.bind(webContents);
+	const atDispatch = Promise.withResolvers();
+	const finish = Promise.withResolvers();
+	webContents.loadURL = async (url) => {
+		atDispatch.resolve();
+		await finish.promise;
+		return load(url);
+	};
+	const going = act("goto", { url: "https://press.example/landing" });
+	await Promise.race([
+		atDispatch.promise,
+		going.then(() => assert.fail("navigation answered before it dispatched")),
+	]);
+	try {
+		// A press after the real navigation send is ambiguous until routing ends.
+		arbiter.mouse(record.tabId, "primaryDown", false);
+		arbiter.mouse(record.tabId, "primaryUp", false);
+		assert.equal(host.presenceController.personActedLast(record), false);
+		host.handOver(record.tabId, "receiving-driver");
+		// A fresh owner's page-initiated open with no press is still reported.
+		host.notePageOpened(record.tabId, "held", openedChild().probe);
+		arbiter.mouse(record.tabId, "primaryDown", false);
+		arbiter.mouse(record.tabId, "primaryUp", false);
+		host.notePageOpened(record.tabId, "opened", openedChild().probe);
+	} finally {
+		finish.resolve();
+		await going;
+	}
+	assert.equal(
+		"opened_tabs" in (await going),
+		false,
+		"late result cannot drain the next driver's ledger",
+	);
+	const next = await host.dispatch(
+		"logs",
+		{ tab: mod.surfaceToken(record), requester: "session:receiving-driver" },
+		"receiving-after-goto",
+	);
+	assert.deepEqual(next.opened_tabs, { opened: 0, held: 1, refused: 0 });
+});
+
+test("Take over wins while an agent dispatch is still pending", async () => {
+	const { host, cdp, record, arbiter, act } = await presenceRig();
+	installClickFixture(cdp, () => {
+		host.takeOver(record.tabId);
+		arbiter.mouse(record.tabId, "primaryDown", false);
+		arbiter.mouse(record.tabId, "primaryUp", false);
+		host.notePageOpened(record.tabId, "opened", openedChild().probe);
+	});
+	const clicked = await act("click", { selector: "#go" });
+	assert.equal(clicked.control, "user");
+	assert.equal(clicked.human_activity?.clicks, 1);
+	assert.equal("opened_tabs" in clicked, false);
 });
 
 test("a refusal raised inside a popup the person has on screen is not put on the agent's result", () => {
