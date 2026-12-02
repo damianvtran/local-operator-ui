@@ -118,7 +118,7 @@ import {
 	draftFor,
 } from "../../ask-queue";
 import { parseProfileProposalCard } from "../../profile-proposal-ask";
-import { isPlainMarkdown, markdownToText } from "../../utils/markdown-to-text";
+import { markdownToText } from "../../utils/markdown-to-text";
 import { AskRecommendedBadge, recommendedIndexes } from "../ask-recommended";
 import { AskAnswerField, commitOnEnter } from "./ask-answer-field";
 import {
@@ -1750,31 +1750,17 @@ const AskRow = ({
 						const source = ask.questions.find((q) => q.id === entry.id);
 						const offered = (source?.options ?? []).map((o) => o.label);
 						const tags = source?.secret !== true && offered.length > 0;
-						/*
-						 * THE ROW ALREADY NAMED THIS QUESTION (design review round 3, D6). The collapsed
-						 * row above the block prints `badge + question`, and the expanded body printed the
-						 * SAME sentence again 57 px lower - two lines of repeated reading for the one line
-						 * of new information (the status sentence and `No answer given`). Only the
-						 * plain question the trigger already carries is dropped. Links and other
-						 * formatting need the expanded body: the trigger is a button, not a reader.
-						 */
-						const echoedByTrigger =
-							entry.id === ask.questions[0]?.id &&
-							(status === "withdrawn" || status === "timed_out") &&
-							isPlainMarkdown(entry.question);
 						return (
 							<div key={entry.id} className="flex flex-col gap-0.5">
-								{echoedByTrigger ? null : (
-									/*
-									 * The answer frame prints the question too, so a settled
-									 * long question takes the same bound as an open one - and
-									 * the same chaining (`containOverscroll`): this body sits
-									 * inside the host's scroller, which owns the scroll.
-									 */
-									<AskScrollBody containOverscroll={false}>
-										<AskQuestionMarkdown content={entry.question} muted />
-									</AskScrollBody>
-								)}
+								{/*
+								 * The trigger names the question but cannot host links. Always
+								 * render the full question here: even plain-looking prose can
+								 * contain a path the chat renderer turns into a link. Keep the
+								 * open card's scroll bound and let the host own scroll chaining.
+								 */}
+								<AskScrollBody containOverscroll={false}>
+									<AskQuestionMarkdown content={entry.question} muted />
+								</AskScrollBody>
 								{entry.answers.length > 0 ? (
 									entry.answers.map((value, index) => (
 										<span

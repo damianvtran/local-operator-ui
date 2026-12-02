@@ -332,6 +332,52 @@ export const RichQuestionNarrow: Story = {
 	},
 };
 
+const RELEASE_PATH = "/var/fixture/release.md";
+const SETTLED_BARE_PATH_ASKS = [
+	{ askId: "a-timeout-bare-path", status: "timed_out" },
+	{ askId: "a-withdrawn-bare-path", status: "withdrawn" },
+] as const;
+
+/** Bare paths are links in the expanded question, not in the disclosure button. */
+export const SettledBarePath: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...ExpandedSingle.args,
+		frontend: frontend(
+			SETTLED_BARE_PATH_ASKS.map(({ askId, status }) =>
+				ask({
+					ask_id: askId,
+					status,
+					expires_at: NOW - MINUTE,
+					questions: [
+						{
+							id: "release",
+							question: `Review ${RELEASE_PATH} before deployment?`,
+						},
+					],
+				}),
+			),
+		),
+	},
+	play: async ({ canvasElement }) => {
+		const view = within(canvasElement);
+		for (const { askId } of SETTLED_BARE_PATH_ASKS) {
+			const trigger = view.getByRole("button", {
+				name: new RegExp(`${askId}$`),
+			});
+			await expect(trigger).toHaveTextContent(RELEASE_PATH);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+			await userEvent.click(trigger);
+			const link = view.getByRole("link", { name: RELEASE_PATH });
+			await expect(link).toHaveAttribute("href", RELEASE_PATH);
+			await expect(link).toBeVisible();
+			await expect(trigger.contains(link)).toBe(false);
+			await userEvent.click(trigger);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+		}
+	},
+};
+
 /**
  * The queue at its honest worst: an open ask, a timed-out one (collapsed behind its
  * `Timed out` badge, read-only), and a late answer already delivered by another surface.

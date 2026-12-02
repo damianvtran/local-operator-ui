@@ -138,17 +138,6 @@ function blocksText(nodes: MdNode[], depth: number): string {
 		.join("\n\n");
 }
 
-/** A disclosure's text can stand in for prose, but not for links or blocks. */
-export function isPlainMarkdown(source: string): boolean {
-	return markdown
-		.parse(source)
-		.children.every(
-			(node) =>
-				node.type === "paragraph" &&
-				node.children.every((child) => child.type === "text"),
-		);
-}
-
 export function markdownToText(source: string): string {
 	return blocksText(
 		(markdown.parse(source) as unknown as MdNode).children ?? [],

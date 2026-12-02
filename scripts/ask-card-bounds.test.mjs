@@ -552,6 +552,84 @@ test("Asks panel: long question and long options are bounded; Other stays outsid
 	await view.unmount();
 });
 
+test("Asks panel: settled disclosures expose question links only when expanded", async (t) => {
+	const path = "/var/fixture/release.md";
+	for (const { id, status, question, href, label } of [
+		{
+			id: "a-timeout-bare-path",
+			status: "timed_out",
+			question: `Review ${path} before deployment?`,
+			href: path,
+			label: path,
+		},
+		{
+			id: "a-withdrawn-bare-path",
+			status: "withdrawn",
+			question: `Review ${path} before deployment?`,
+			href: path,
+			label: path,
+		},
+		{
+			id: "a-timeout-explicit-link",
+			status: "timed_out",
+			question: "Review the [release guide](https://example.com/releases)?",
+			href: "https://example.com/releases",
+			label: "release guide",
+		},
+	]) {
+		await t.test(id, async () => {
+			const nowMs = Date.now();
+			const ask = {
+				ask_id: id,
+				session_id: "s-settled-link-fixture",
+				created_at: nowMs - 120_000,
+				expires_at: nowMs - 60_000,
+				timeout_s: 60,
+				urgent: false,
+				status,
+				delivered: false,
+				questions: [{ id: "release", question }],
+			};
+			const view = await mount(
+				h(M.AskPanel, {
+					view: M.askQueueView({
+						asks: [ask],
+						asks_open: 0,
+						asks_truncated: false,
+					}),
+					nowMs,
+					outcomes: {},
+					drafts: {},
+					onDraftChange: () => undefined,
+					onAnswer: () => undefined,
+					onDecline: () => undefined,
+				}),
+			);
+			try {
+				const trigger = view.host.querySelector(
+					"[data-lo-ask-settled] button[aria-expanded]",
+				);
+				const bodySelector = `[data-lo-ask-row="${id}"] [data-lo-ask-scroll]`;
+				assert.ok(trigger, "the settled question is disclosed by a button");
+				assert.equal(trigger.getAttribute("aria-expanded"), "false");
+				assert.ok(trigger.textContent.includes(label));
+				assert.equal(view.host.querySelector(bodySelector), null);
+				await act(async () => trigger.click());
+				assert.equal(trigger.getAttribute("aria-expanded"), "true");
+				const anchor = view.host.querySelector(`${bodySelector} a`);
+				assert.equal(anchor?.getAttribute("href"), href);
+				assert.equal(anchor.textContent, label);
+				assert.equal(trigger.querySelector("a"), null);
+				await act(async () => trigger.click());
+				assert.equal(trigger.getAttribute("aria-expanded"), "false");
+				assert.equal(view.host.querySelector(bodySelector), null);
+			} finally {
+				await view.unmount();
+			}
+		});
+	}
+});
+
 test("D2: a proposal approval draws line 1 at body size, then Changes and Origin as their own lines; the target is named once", async () => {
 	const view = await mount(
 		h(M.QuestionDock, {
