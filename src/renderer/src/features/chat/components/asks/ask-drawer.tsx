@@ -193,6 +193,7 @@ const ASK_LANDING_TARGET = "[data-lo-ask-row], [data-lo-ask-settled]";
  * Skip those subtrees for automatic entry only; their ordinary Tab order stays
  * intact so the reader can still inspect the question and suggested command.
  */
+// i18n: ignore CSS attribute selectors passed to Element.closest(), not display copy
 const ASK_LANDING_SKIP = `[data-ask-command], [${ASK_SCROLL_ATTR}]`;
 
 /** The first control in `root` the entry move may land on (see above). */
