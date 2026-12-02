@@ -2,23 +2,27 @@ import type { DriveableView } from "../electron-types";
 import { BrowserHostError } from "../errors";
 import { sleep } from "../policy/adapter";
 import type { TabRecord } from "../registry";
-import { settle } from "../settle";
 import {
 	locatorSuggestions,
 	parseLocator,
 	resolveLocator,
 } from "../vendor/driver/ax-locator";
 import {
+	type LoadEnd,
+	SETTLE_CAP_MS,
 	type SettleOutcome,
 	describeSettle,
 	watchAction,
-	windowLeft,
 } from "./action-settle";
 import {
 	assertKeyNotIntoAuthPrompt,
 	assertPointOutsideAuthPrompt,
 } from "./auth-prompt-input";
-import { armHostClipboardWrite, clearHostClipboardArm } from "./clipboard-shim";
+import {
+	armHostClipboardWrite,
+	clearHostClipboardArm,
+	limitHostClipboardArm,
+} from "./clipboard-shim";
 import { type BrowserActionContext, numberParam, stringParam } from "./context";
 import {
 	CONTENTEDITABLE_SELECTOR,
@@ -642,7 +646,9 @@ export async function click(
 	// returns (`action-settle.ts` carries the measurement and the rules).
 	const settling = watchAction(contents);
 	let outcome: SettleOutcome | null = null;
-	let lingering = false;
+	let load: LoadEnd = "none";
+	let committed = false;
+	let dispatched = false;
 	/*
 	 * ARM THE PAGE'S CLIPBOARD WRITE FOR THIS CLICK, before the dispatch.
 	 *
@@ -651,7 +657,8 @@ export async function click(
 	 * "Unable to copy to clipboard" — the operator's own symptom, on the agent's
 	 * route. The arm lives in MAIN memory (`{frameId, expiresAt}`, host clock), so
 	 * there is nothing in the page to read, freeze or forge; it is single-use and
-	 * cleared in this call's own `finally`. What it grants is one clipboard WRITE
+	 * expires 1200 ms after the dispatch by the host's clock (below), or at once
+	 * if the click never reaches the page. What it grants is one clipboard WRITE
 	 * inside the window a real click gives a page, never a read
 	 * (`actions/clipboard-shim.ts` states it at the mechanism). A view with no shim
 	 * is simply not armed, and the click behaves exactly as it did before.
@@ -676,47 +683,43 @@ export async function click(
 			functionDeclaration: CLICK_FUNCTION,
 			returnByValue: true,
 		});
-		// The host's lane, its per-hop gate and the clipboard arm below are all
-		// held for as long as this takes, exactly as they were for the fixed
-		// 1200 ms it replaces: until the page has reacted and gone still, or
-		// started to leave. The pointer's click burst is not tied to it — it is
-		// timed in the page (`presence.ts`) and plays out after the answer.
-		const dispatchedAt = performance.now();
+		dispatched = true;
+		// THE PROTECTION WINDOW OPENS HERE, at the dispatch, and is a fact about
+		// the tab from now on (`armed-window.ts`): the per-hop gate around this
+		// command stays armed until 1200 ms from this instant whatever is sent
+		// next and whether or not this click goes on to succeed, and the
+		// clipboard arm expires at the same instant by the host's own clock.
+		// 1200 ms is how long both were held when the click slept that long.
+		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+		if (armableTarget) {
+			limitHostClipboardArm(contents.id, SETTLE_CAP_MS);
+			// Dropped early by what ends the window early (Take over, the tab
+			// closing); at the deadline it has already expired.
+			ctx.windows?.onEnd(record.tabId, "clipboard-arm", () =>
+				clearHostClipboardArm(contents.id),
+			);
+		}
+		// The answer, unlike the window, waits only until the page has reacted
+		// and gone still, or started to leave. The pointer's click burst is not
+		// tied to it either — it is timed in the page (`presence.ts`).
 		outcome = await settling.wait();
-		if (outcome.reason === "navigation" && !settling.loadFinished()) {
-			// Let the started navigation settle so the reported url/title describe
-			// the page that actually arrived rather than the one being left. Armed
-			// in the same turn the navigation started in, so its load cannot have
-			// finished unseen.
-			await settle(contents as never, 10_000).catch(() => undefined);
-		}
-		// What this click justified keeps the window it always had, 1200 ms from
-		// the dispatch, even though the answer no longer takes that long: the
-		// per-hop gate reads `linger` in its own `finally`, and the clipboard arm
-		// is cleared at the same deadline or when the next command takes the tab
-		// (`armed-tail.ts`). Only on this path — a click that threw clears now.
-		const left = windowLeft(outcome, dispatchedAt);
-		if (ctx.tails && left > 0) {
-			ctx.tails.linger(record.tabId, left);
-			if (armableTarget) {
-				lingering = true;
-				void ctx.tails.keep(record.tabId, left, () =>
-					clearHostClipboardArm(contents.id),
-				);
-			}
-		}
+		// Let a started navigation finish loading so the reported url/title
+		// describe the page that actually arrived rather than the one being left.
+		if (outcome.reason === "navigation") load = await settling.loaded(10_000);
+		committed = settling.committed();
 	} finally {
-		// Cleared on the click's OWN completion path — or, when the answer came
-		// early, at the end of the window the click always had — so nothing the
-		// page scheduled for later rides a window this call justified.
-		if (armableTarget && !lingering) clearHostClipboardArm(contents.id);
+		// A click that never reached the page justified nothing: cleared now.
+		if (armableTarget && !dispatched) clearHostClipboardArm(contents.id);
 		settling.dispose();
 	}
-	ctx.log(describeSettle("click", record.tabId, outcome));
+	ctx.log(describeSettle("click", record.tabId, outcome, load));
 	ctx.registry.touch(record);
 	const after = pageOf(record.view);
 	return {
-		navigated: outcome.navigationSeen || after.url !== before,
+		// The tab LEFT (a commit, or a URL that moved), or is still leaving at
+		// the load ceiling. A navigation that started and ended without a
+		// commit — a 204, a download — took the tab nowhere (review M2).
+		navigated: committed || load === "timeout" || after.url !== before,
 		...frameFields(node),
 		...resolvedFields(node),
 		...after,
@@ -856,18 +859,19 @@ export async function press(
 		// same wait as a click and the host does not disarm its per-hop gate
 		// immediately after keyUp. The same constants: a key's navigation starts
 		// at most 7 ms after the dispatch (n=27), inside the click's floor.
-		const dispatchedAt = performance.now();
-		const outcome = await settling.wait();
-		if (outcome.reason === "navigation" && !settling.loadFinished())
-			await settle(contents as never, 10_000).catch(() => undefined);
 		// The gate keeps the window the key always had (see `click`).
-		ctx.tails?.linger(record.tabId, windowLeft(outcome, dispatchedAt));
-		ctx.log(describeSettle("press", record.tabId, outcome));
+		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+		const outcome = await settling.wait();
+		const load =
+			outcome.reason === "navigation" ? await settling.loaded(10_000) : "none";
+		ctx.log(describeSettle("press", record.tabId, outcome, load));
 		ctx.registry.touch(record);
 		const after = pageOf(record.view);
 		return {
 			key: chord.canonical,
-			navigated: outcome.navigationSeen || after.url !== before,
+			// As in `click`: left, or still leaving at the ceiling.
+			navigated:
+				settling.committed() || load === "timeout" || after.url !== before,
 			...(node ? { ...frameFields(node), ...resolvedFields(node) } : {}),
 			...after,
 		};

@@ -11,7 +11,9 @@ import { JSDOM } from "jsdom";
  * reports DOM quiet. What the built app does with real pages is
  * `browser-settle-proof.mjs`'s.
  */
-const TAIL_FAILURE = /tab 1 failed: Error: view gone/;
+const RELEASE_FAILURE = /tab 1 failed: Error: view gone/;
+const RESULT_CHECK_FAILED = /result check failed/;
+const NO_SUCH_ELEMENT = /no such element/;
 
 async function moduleAt(contents) {
 	const result = await build({
@@ -29,18 +31,19 @@ async function moduleAt(contents) {
 
 const {
 	ActionSettle,
-	ArmedTails,
+	ArmedWindows,
 	ACTION_SETTLE_TIMING,
 	NAV_START_GRACE_MS,
 	QUIET_MS,
 	SETTLE_CAP_MS,
 	watchAction,
-	windowLeft,
+	withOriginGate,
 	describeSettle,
 	SETTLE_QUIET_PAGE_SOURCE,
 } = await moduleAt(
 	`export * from "./src/main/browser/actions/action-settle";
-	 export * from "./src/main/browser/actions/armed-tail";
+	 export { withOriginGate } from "./src/main/browser/actions/gate";
+	 export * from "./src/main/browser/actions/armed-window";
 	 export { SETTLE_QUIET_PAGE_SOURCE } from "./src/main/browser/actions/page-programs.gen";`,
 );
 
@@ -520,26 +523,135 @@ test("request observers are per tab, shared per session, and removed with the la
 	]);
 });
 
-test("what is left of the window: the rest of 1200 ms after an early answer, nothing after the cap", () => {
-	const outcome = (reason) => ({
-		reason,
-		navigationSeen: false,
-		waitedMs: 0,
-		navigationAtMs: null,
-		requests: 0,
-		openRequests: 0,
-		probed: true,
+// ---- the load a navigation started, and whether anything committed -----------
+
+/** A wait whose navigation has started: what `click` holds when it asks
+ * whether the load is over. */
+async function navigating() {
+	const contents = fakeContents(1, null, () => new Promise(() => {}));
+	const handle = watchAction(contents);
+	const waiting = handle.wait();
+	startNavigation(contents);
+	assert.equal((await waiting).reason, "navigation");
+	return { contents, handle };
+}
+
+test("load: a navigation that never commits ends when the tab stops loading, and nothing navigated", async () => {
+	// A link answered 204, or a response that became a download: Electron emits
+	// neither did-finish-load nor did-fail-load for a navigation that did not
+	// commit, and the old wait sat out its 10 s ceiling (review round 1, M2).
+	const { contents, handle } = await navigating();
+	const started = performance.now();
+	const loaded = handle.loaded(10_000);
+	setTimeout(() => contents.emit("did-stop-loading"), 15);
+	assert.equal(await loaded, "stopped");
+	assert.ok(performance.now() - started < 2_000, "not the 10 s ceiling");
+	assert.equal(handle.committed(), false, "navigated must not be claimed");
+	handle.dispose();
+	for (const event of [
+		"did-start-navigation",
+		"did-navigate",
+		"did-finish-load",
+		"did-fail-load",
+		"did-stop-loading",
+		"destroyed",
+	])
+		assert.equal(contents.listenerCount(event), 0, event);
+});
+
+test("load: a page that arrives is committed, and ends at did-finish-load", async () => {
+	const { contents, handle } = await navigating();
+	const loaded = handle.loaded(10_000);
+	contents.emit("did-navigate", {}, "https://example.test/next", 200, "OK");
+	assert.equal(handle.committed(), true);
+	contents.emit("did-finish-load");
+	assert.equal(await loaded, "finished");
+	// The tab going idle afterwards is not a second ending.
+	contents.emit("did-stop-loading");
+	assert.equal(await handle.loaded(10_000), "finished");
+	handle.dispose();
+});
+
+test("load: the page being LEFT finishing its own load is not the new page arriving", async () => {
+	// A click on a page whose images were still loading: the old document's
+	// did-finish-load lands after the navigation started and before it commits.
+	const { contents, handle } = await navigating();
+	let ended = null;
+	handle.loaded(10_000).then((end) => {
+		ended = end;
 	});
-	const dispatchedAt = performance.now() - 130;
-	const left = windowLeft(outcome("quiet"), dispatchedAt);
-	assert.ok(left > 1_000 && left <= 1_070, `about 1070 ms left, got ${left}`);
-	assert.ok(windowLeft(outcome("navigation"), dispatchedAt) > 1_000);
-	// A wait that ran to the cap held the whole window inside the command. Its
-	// timer can fire a fraction of a millisecond early by this clock; that
-	// fraction must not become a tail (it made the gate's teardown land AFTER
-	// the answer of a command that had nothing early about it).
-	assert.equal(windowLeft(outcome("cap"), performance.now() - 1_199.6), 0);
-	assert.equal(windowLeft(outcome("quiet"), performance.now() - 5_000), 0);
+	contents.emit("did-finish-load");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ended, null, "a finish before the commit ends nothing");
+	assert.equal(handle.committed(), false);
+	contents.emit("did-navigate", {}, "https://example.test/next", 200, "OK");
+	contents.emit("did-finish-load");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ended, "finished");
+	handle.dispose();
+});
+
+test("load: an abort is not an end (the page superseded one navigation with another)", async () => {
+	const { contents, handle } = await navigating();
+	let ended = null;
+	handle.loaded(10_000).then((end) => {
+		ended = end;
+	});
+	contents.emit(
+		"did-fail-load",
+		{},
+		-3,
+		"ERR_ABORTED",
+		"https://x.test/",
+		true,
+	);
+	// A sub-frame's failure is not the tab's either.
+	contents.emit(
+		"did-fail-load",
+		{},
+		-105,
+		"ERR_NAME",
+		"https://x.test/",
+		false,
+	);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ended, null);
+	contents.emit("did-fail-load", {}, -105, "ERR_NAME", "https://x.test/", true);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(ended, "failed");
+	handle.dispose();
+});
+
+test("load: one that already ended is not waited for, and a hung one ends at the ceiling", async () => {
+	const { contents, handle } = await navigating();
+	contents.emit("did-stop-loading");
+	const started = performance.now();
+	assert.equal(await handle.loaded(10_000), "stopped");
+	assert.ok(performance.now() - started < 500);
+	// A second navigation that never ends.
+	startNavigation(contents);
+	assert.equal(await handle.loaded(30), "timeout");
+	startNavigation(contents);
+	const closing = handle.loaded(10_000);
+	contents.emit("destroyed");
+	assert.equal(await closing, "destroyed");
+	handle.dispose();
+});
+
+test("load: with no cross-document navigation there is nothing to wait for", async () => {
+	const contents = fakeContents(1, null, () =>
+		Promise.resolve({ quiet: true, mutations: 0 }),
+	);
+	const handle = watchAction(contents);
+	// A same-document route change is committed as it is announced.
+	startNavigation(contents, { inPlace: true });
+	await handle.wait();
+	assert.equal(await handle.loaded(10_000), "none");
+	assert.equal(handle.committed(), true);
+	// A stray did-stop-loading with nothing pending changes nothing.
+	contents.emit("did-stop-loading");
+	assert.equal(await handle.loaded(10_000), "none");
+	handle.dispose();
 });
 
 test("the log line carries durations and counts, never a URL", () => {
@@ -554,7 +666,7 @@ test("the log line carries durations and counts, never a URL", () => {
 	});
 	assert.equal(
 		line,
-		"[browser] settle tab=4 action=click outcome=navigation waited_ms=305 nav_ms=305 requests=1 open=0 probed=true",
+		"[browser] settle tab=4 action=click outcome=navigation waited_ms=305 nav_ms=305 requests=1 open=0 probed=true load=none",
 	);
 });
 
@@ -633,14 +745,14 @@ test("page: the agent pointer's own host node arriving on <html> is not page act
 	assert.equal((await again).mutations, 1);
 });
 
-// ---- what an action leaves armed after it answers ----------------------------
+// ---- the protection window: a property of the tab and of time -----------------
 
-function tailsRig() {
+function windowsRig() {
 	let now = 0;
 	let seq = 0;
 	const timers = new Map();
 	const log = [];
-	const tails = new ArmedTails({
+	const windows = new ArmedWindows({
 		now: () => now,
 		setTimer: (fn, ms) => {
 			const id = ++seq;
@@ -656,7 +768,7 @@ function tailsRig() {
 				.filter(([, timer]) => timer.at <= end)
 				.sort((a, b) => a[1].at - b[1].at)[0];
 			if (!due) break;
-			now = due[1].at;
+			now = Math.max(now, due[1].at);
 			timers.delete(due[0]);
 			due[1].fn();
 			await Promise.resolve();
@@ -664,118 +776,434 @@ function tailsRig() {
 		now = end;
 		await new Promise((resolve) => setImmediate(resolve));
 	};
-	return { tails, advance, log };
+	const setNow = (value) => {
+		now = value;
+	};
+	return { windows, advance, setNow, timers, log };
 }
 
-test("tail: what an action armed stays armed past its answer, until the deadline", async () => {
-	const { tails, advance } = tailsRig();
+test("window: a dispatch opens it for 1200 ms, and a later one can only move the deadline later", async () => {
+	const { windows, advance } = windowsRig();
 	const released = [];
-	await tails.keep(1, 1_070, () => released.push("gate"));
-	assert.equal(tails.armed(1), true);
-	await advance(1_069);
-	assert.deepEqual(released, [], "not a millisecond early");
+	assert.equal(windows.open(1), false);
+	assert.equal(windows.leftMs(1), 0);
+	windows.extend(1, 1_200);
+	assert.equal(windows.open(1), true);
+	assert.equal(windows.leftMs(1), 1_200);
+	assert.equal(windows.open(2), false, "per tab");
+	windows.onEnd(1, "gate", () => released.push("gate"));
+	// A second click 130 ms later: armedUntil = max(1200, 130 + 1200).
+	await advance(130);
+	windows.extend(1, 1_200);
+	assert.equal(windows.leftMs(1), 1_200);
+	// A shorter or empty extension never pulls it in.
+	windows.extend(1, 10);
+	windows.extend(1, 0);
+	windows.extend(1, -5);
+	assert.equal(windows.leftMs(1), 1_200);
+	// The first click's own deadline passes: still armed, by the second's.
+	await advance(1_070);
+	assert.deepEqual(released, [], "the first deadline is not the tab's");
+	assert.equal(windows.leftMs(1), 130);
+	await advance(129);
+	assert.deepEqual(released, []);
 	await advance(1);
 	assert.deepEqual(released, ["gate"]);
-	assert.equal(tails.armed(1), false);
 });
 
-test("tail: with no time left the release runs now", async () => {
-	const { tails } = tailsRig();
+test("window: it ends exactly at its deadline even when its timer is early or late", async () => {
+	const { windows, advance, setNow, timers } = windowsRig();
 	const released = [];
-	await tails.keep(1, 0, () => released.push("gate"));
-	assert.deepEqual(released, ["gate"]);
-	assert.equal(tails.armed(1), false);
+	windows.extend(1, 1_200);
+	windows.onEnd(1, "gate", () => released.push("gate"));
+	// The clock says it is over although no timer has fired: nothing is open.
+	setNow(1_200);
+	assert.equal(windows.open(1), false);
+	assert.equal(windows.leftMs(1), 0);
+	assert.equal(
+		windows.onEnd(1, "late", () => released.push("late")),
+		false,
+		"nothing can be registered on a window that is over",
+	);
+	// A timer that fires EARLY by the clock re-arms for the remainder.
+	setNow(0);
+	windows.extend(2, 1_200);
+	windows.onEnd(2, "gate", () => released.push("gate-2"));
+	setNow(1_199.6);
+	const [id, early] = [...timers.entries()].find(([, t]) => t.at === 1_200);
+	timers.delete(id);
+	early.fn();
+	await Promise.resolve();
+	assert.equal(released.includes("gate-2"), false, "0.4 ms early is not over");
+	await advance(1);
+	assert.equal(released.includes("gate-2"), true);
 });
 
-test("tail: the next acting command takes the tab over and waits for the teardown", async () => {
-	const { tails, advance } = tailsRig();
+test("window: Take over and the tab closing end it at once, and wait for the release", async () => {
+	const { windows, advance } = windowsRig();
 	const order = [];
 	let finishTeardown;
-	await tails.keep(1, 1_000, async () => {
+	windows.extend(1, 1_200);
+	windows.extend(2, 1_200);
+	windows.onEnd(1, "gate", async () => {
 		order.push("teardown started");
 		await new Promise((resolve) => {
 			finishTeardown = resolve;
 		});
 		order.push("teardown finished");
 	});
-	await tails.keep(2, 1_000, () => order.push("another tab"));
-	const taken = tails.takeOver(1).then(() => order.push("next command runs"));
+	windows.onEnd(2, "gate", () => order.push("another tab"));
+	await advance(200);
+	const ended = windows.end(1).then(() => order.push("ended"));
 	await Promise.resolve();
+	assert.equal(windows.open(1), false);
 	assert.deepEqual(order, ["teardown started"]);
 	finishTeardown();
-	await taken;
-	assert.deepEqual(order, [
-		"teardown started",
-		"teardown finished",
-		"next command runs",
-	]);
-	// Its timer is gone with it, and another tab's tail is untouched.
+	await ended;
+	assert.deepEqual(order, ["teardown started", "teardown finished", "ended"]);
+	// Its timer went with it; the other tab's window is untouched.
 	await advance(999);
 	assert.deepEqual(order.slice(3), []);
 	await advance(1);
 	assert.deepEqual(order.slice(3), ["another tab"]);
+	// Ending a tab with no window is nothing.
+	await windows.end(9);
 });
 
-test("tail: a take-over waits for a teardown the deadline already started", async () => {
-	const { tails, advance } = tailsRig();
-	const order = [];
-	let finishTeardown;
-	await tails.keep(1, 100, async () => {
-		await new Promise((resolve) => {
-			finishTeardown = resolve;
-		});
-		order.push("teardown finished");
-	});
-	await advance(100);
-	const taken = tails.takeOver(1).then(() => order.push("next command runs"));
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.deepEqual(order, [], "still waiting on the teardown in flight");
-	finishTeardown();
-	await taken;
-	assert.deepEqual(order, ["teardown finished", "next command runs"]);
-});
-
-test("tail: a reading command neither ends the window nor has a teardown land inside it", async () => {
-	const { tails, advance } = tailsRig();
+test("window: one release per key, so a gate many commands joined is released once", async () => {
+	const { windows, advance } = windowsRig();
 	const released = [];
-	await tails.keep(1, 500, () => released.push("gate"));
-	// A read that ends before the deadline: still armed, and the deadline holds.
-	tails.enter(1);
-	await advance(100);
-	await tails.leave(1);
-	assert.equal(tails.armed(1), true);
-	// A read the deadline falls inside: held back until it leaves.
-	tails.enter(1);
-	await advance(600);
-	assert.deepEqual(released, [], "no teardown in the middle of the read");
-	await tails.leave(1);
-	assert.deepEqual(released, ["gate"]);
-	assert.equal(tails.armed(1), false);
+	windows.extend(1, 1_200);
+	assert.equal(
+		windows.onEnd(1, "gate", () => released.push("first")),
+		true,
+	);
+	windows.onEnd(1, "gate", () => released.push("second"));
+	windows.onEnd(1, "clipboard", () => released.push("clipboard"));
+	await advance(1_200);
+	assert.deepEqual(released.sort(), ["clipboard", "second"]);
 });
 
-test("tail: linger counts down for the gate to read and is one-shot", async () => {
-	const { tails, advance } = tailsRig();
-	assert.equal(tails.lingerMs(1), 0);
-	tails.linger(1, 1_070);
-	await advance(70);
-	assert.equal(tails.lingerMs(1), 1_000);
-	assert.equal(tails.lingerMs(2), 0, "per tab");
-	await tails.takeOver(1);
-	assert.equal(tails.lingerMs(1), 0, "the next command does not inherit it");
-	tails.linger(1, 50);
-	await advance(80);
-	assert.equal(tails.lingerMs(1), 0);
-	tails.linger(1, 100);
-	tails.linger(1, -5);
-	assert.equal(tails.lingerMs(1), 0);
+test("window: a verb that must not run under it waits for its end, however it ends", async () => {
+	const { windows, advance } = windowsRig();
+	const order = [];
+	await windows.ended(1);
+	windows.extend(1, 1_200);
+	windows.ended(1).then(() => order.push("download starts"));
+	await advance(1_199);
+	assert.deepEqual(order, []);
+	await advance(1);
+	assert.deepEqual(order, ["download starts"]);
+	// And at once when a person takes the tab over.
+	windows.extend(1, 1_200);
+	windows.ended(1).then(() => order.push("upload starts"));
+	await windows.end(1);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(order, ["download starts", "upload starts"]);
 });
 
-test("tail: a teardown that throws is logged, never thrown at the command taking over", async () => {
-	const { tails, log } = tailsRig();
-	await tails.keep(1, 100, () => {
+test("window: a release that throws is logged, never thrown at whoever ended it", async () => {
+	const { windows, log } = windowsRig();
+	windows.extend(1, 1_200);
+	windows.onEnd(1, "gate", () => {
 		throw new Error("view gone");
 	});
-	await tails.takeOver(1);
+	await windows.end(1);
 	assert.equal(log.length, 1);
-	assert.match(log[0], TAIL_FAILURE);
+	assert.match(log[0], RELEASE_FAILURE);
+});
+
+// ---- the per-hop gate under the window: one gate per tab, no gap ---------------
+
+const APPROVED = "https://approved.example";
+const FORBIDDEN = "https://forbidden.example/landed";
+
+/**
+ * The real gate over a recorded CDP pool and the real window registry on an
+ * injected clock. `hold(method)` makes that CDP command hang until released,
+ * which is how a `Fetch.disable` queued behind a slow read is modelled.
+ */
+function gateRig() {
+	const clock = windowsRig();
+	const calls = [];
+	const hops = new Set();
+	const holds = new Map();
+	const restored = [];
+	const state = { token: {}, url: `${APPROVED}/page` };
+	const contents = {
+		id: 70,
+		getURL: () => state.url,
+		isDestroyed: () => false,
+	};
+	const ctx = {
+		cdp: {
+			attachmentToken: () => state.token,
+			subscribe: (_id, listener) => {
+				hops.add(listener);
+				return () => hops.delete(listener);
+			},
+			send: async (_contents, method, params = {}) => {
+				calls.push({ method, params });
+				if (holds.has(method)) await holds.get(method).promise;
+				if (method === "Page.getFrameTree")
+					return { frameTree: { frame: { id: "MAIN" } } };
+				return {};
+			},
+		},
+		registry: { byWebContents: () => ({ tabId: 1 }) },
+		windows: clock.windows,
+		log: () => {},
+	};
+	const hold = (method) => {
+		let release;
+		const promise = new Promise((resolve) => {
+			release = resolve;
+		});
+		holds.set(method, { promise });
+		return () => {
+			holds.delete(method);
+			release();
+		};
+	};
+	/** The page asks for a main-frame document; returns what the gate answered. */
+	const hop = async (url, requestId) => {
+		for (const listener of hops)
+			listener("Fetch.requestPaused", {
+				requestId,
+				frameId: "MAIN",
+				request: { url },
+			});
+		await new Promise((resolve) => setImmediate(resolve));
+		const verdicts = calls.filter(
+			(call) =>
+				call.params.requestId === requestId &&
+				(call.method === "Fetch.failRequest" ||
+					call.method === "Fetch.continueRequest"),
+		);
+		assert.ok(verdicts.length <= 1, "a paused hop is answered once");
+		if (!verdicts.length) return "unanswered";
+		return verdicts[0].method === "Fetch.failRequest" ? "refused" : "continued";
+	};
+	const fetchCalls = () =>
+		calls
+			.map((call) => call.method)
+			.filter(
+				(method) => method === "Fetch.enable" || method === "Fetch.disable",
+			);
+	/** One gated acting command: `dispatch` says whether it reached the page
+	 * (which is what opens the window), `body` runs after the dispatch. */
+	const act = (
+		requester,
+		{ dispatch = true, body = async () => "ok", tail = true } = {},
+	) =>
+		withOriginGate(
+			ctx,
+			{ webContents: contents },
+			requester,
+			(url) => url.origin === APPROVED,
+			async () => {
+				if (dispatch) clock.windows.extend(1, SETTLE_CAP_MS);
+				return body();
+			},
+			tail ? { restore: (url) => restored.push(url) } : undefined,
+		);
+	return {
+		...clock,
+		ctx,
+		calls,
+		hops,
+		hop,
+		hold,
+		fetchCalls,
+		act,
+		restored,
+		state,
+	};
+}
+
+test("gate: it stays armed past the answer and refuses a late hop until 1200 ms from the dispatch", async () => {
+	const { act, hop, fetchCalls, hops, advance } = gateRig();
+	assert.equal(await act("session:a"), "ok");
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(await hop(FORBIDDEN, "h300"), "refused");
+	assert.equal(await hop(`${APPROVED}/next`, "ok300"), "continued");
+	await advance(1_199);
+	assert.equal(await hop(FORBIDDEN, "h1199"), "refused");
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	await advance(1);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(hops.size, 0);
+});
+
+test("gate: a second gated command JOINS the armed gate — Fetch is never off between them (review M1)", async () => {
+	const { act, hop, calls, fetchCalls, hops, advance } = gateRig();
+	await act("first");
+	await advance(120);
+	const before = calls.length;
+	// The page's timer fires at every point of the second command's life: as it
+	// arrives (before anything it awaits), while it runs, and after it answers.
+	let during = null;
+	const second = act("second", {
+		body: async () => {
+			during = await hop(FORBIDDEN, "during");
+			return "ok";
+		},
+	});
+	assert.equal(hops.size, 1, "armed in the turn the second command arrived");
+	assert.equal(await hop(FORBIDDEN, "arriving"), "refused");
+	await second;
+	assert.equal(during, "refused");
+	assert.equal(await hop(FORBIDDEN, "after"), "refused");
+	// THE NO-GAP PROPERTY: joining sent nothing that arms or disarms. Not one
+	// Fetch.disable, Fetch.enable, Page.enable or getFrameTree since the first arm.
+	assert.deepEqual(
+		calls
+			.slice(before)
+			.map((call) => call.method)
+			.filter((method) => !method.startsWith("Fetch.failRequest")),
+		[],
+	);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	// And the deadline is the LATER dispatch's: 120 + 1200.
+	await advance(1_199);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(await hop(FORBIDDEN, "late"), "refused");
+	await advance(1);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+});
+
+test("gate: a command that fails after its dispatch leaves the gate armed; one that never dispatched leaves nothing (review B1, m5)", async () => {
+	const { act, hop, fetchCalls, advance } = gateRig();
+	// Reached the page, then failed (a result-side check, a refused selector on
+	// a LATER command): the page's timer is still pending, so is the gate.
+	await assert.rejects(
+		act("failed-late", {
+			body: async () => {
+				throw new Error("result check failed");
+			},
+		}),
+		RESULT_CHECK_FAILED,
+	);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(await hop(FORBIDDEN, "h"), "refused");
+	await advance(1_200);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	// Never reached the page: no window, so nothing lingers behind the refusal.
+	await assert.rejects(
+		act("failed-early", {
+			dispatch: false,
+			body: async () => {
+				throw new Error("no such element");
+			},
+		}),
+		NO_SUCH_ELEMENT,
+	);
+	assert.deepEqual(fetchCalls().slice(2), ["Fetch.enable", "Fetch.disable"]);
+});
+
+test("gate: a refused command inside another's window does not end it (review B1)", async () => {
+	const { act, hop, fetchCalls } = gateRig();
+	await act("click");
+	await assert.rejects(
+		act("click #nope", {
+			dispatch: false,
+			tail: true,
+			body: async () => {
+				throw new Error("element_not_found");
+			},
+		}),
+	);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(await hop(FORBIDDEN, "h"), "refused");
+});
+
+test("gate: the deadline is exact — past it nothing is refused, even with the disable still queued (review m2)", async () => {
+	const { act, hop, hold, fetchCalls, setNow, advance } = gateRig();
+	await act("click");
+	// The clock passes the deadline while the timer is late (a slow read holds
+	// the event loop's attention): the gate is still subscribed and decides
+	// nothing.
+	setNow(1_200);
+	assert.equal(await hop(FORBIDDEN, "person-typed-url"), "continued");
+	// And while the Fetch.disable itself is in flight behind a slow command.
+	const releaseDisable = hold("Fetch.disable");
+	await advance(1);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(await hop(FORBIDDEN, "during-disable"), "continued");
+	releaseDisable();
+});
+
+test("gate: a command arriving while the gate is coming down waits, then arms its own", async () => {
+	const { act, hop, hold, fetchCalls, advance } = gateRig();
+	await act("click");
+	const releaseDisable = hold("Fetch.disable");
+	await advance(1_200);
+	const next = act("next");
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	releaseDisable();
+	await next;
+	assert.deepEqual(fetchCalls(), [
+		"Fetch.enable",
+		"Fetch.disable",
+		"Fetch.enable",
+	]);
+	assert.equal(await hop(FORBIDDEN, "h"), "refused");
+});
+
+test("gate: Take over ends the window at once and the person's navigation is not refused (review m3)", async () => {
+	const { act, hop, fetchCalls, windows, advance } = gateRig();
+	await act("click");
+	await advance(200);
+	await windows.end(1);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	await advance(300);
+	// Nothing is subscribed any more: the hop is never paused at all.
+	assert.equal(await hop(FORBIDDEN, "person-link"), "unanswered");
+});
+
+test("gate: a hop refused in the tail puts the tab back on the page it was leaving, once (review m1)", async () => {
+	const { act, hop, restored } = gateRig();
+	await act("click");
+	assert.equal(await hop(FORBIDDEN, "h1"), "refused");
+	assert.deepEqual(restored, [`${APPROVED}/page`]);
+	// The restore's own load is a hop like any other, and is admitted.
+	assert.equal(await hop(`${APPROVED}/page`, "reload"), "continued");
+	// A page that hops again as soon as it is back is refused, not reloaded
+	// again: the window must not become a reload loop.
+	assert.equal(await hop(FORBIDDEN, "h2"), "refused");
+	assert.deepEqual(restored, [`${APPROVED}/page`]);
+	// A tail whose tab is ALREADY at a URL its closure does not admit has
+	// nothing to go back to.
+	const other = gateRig();
+	await other.act("click");
+	other.state.url = "https://elsewhere.example/";
+	assert.equal(await other.hop(FORBIDDEN, "h"), "refused");
+	assert.deepEqual(other.restored, []);
+});
+
+test("gate: a hop refused while a command is in flight is that command's to report, and is not restored by the tail", async () => {
+	const { act, hop, restored } = gateRig();
+	await act("click");
+	await assert.rejects(
+		act("press", {
+			body: async () => {
+				assert.equal(await hop(FORBIDDEN, "h"), "refused");
+				throw new Error("net::ERR_BLOCKED_BY_CLIENT");
+			},
+		}),
+		{ code: "origin_not_allowed" },
+	);
+	assert.deepEqual(restored, []);
+});
+
+test("gate: one whose debugger attachment is gone is not joined — a new one is armed", async () => {
+	const { act, hop, fetchCalls, state, hops } = gateRig();
+	await act("click");
+	// DevTools took the tab, or the pool re-attached: Fetch went with the session.
+	state.token = {};
+	await act("next");
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.enable"]);
+	assert.equal(hops.size, 1);
+	assert.equal(await hop(FORBIDDEN, "h"), "refused");
 });

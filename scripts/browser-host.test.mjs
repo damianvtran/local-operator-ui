@@ -12541,6 +12541,14 @@ test("page controls work while an app overlay hides the view, and only then (Q2-
 
 // press shares the existing owned-tab fixture: these are CDP contract tests,
 // not a claim that Chromium delivers keys to a hidden native view.
+/** Wait (bounded) for something a deadline timer does a moment after an
+ * answer; the assertion that follows is what fails if it never happens. */
+async function eventually(check, withinMs = 3_000) {
+	const until = performance.now() + withinMs;
+	while (!check() && performance.now() < until)
+		await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 async function openPressTab(host, owner = {}) {
 	const params = {
 		...owner,
@@ -12732,6 +12740,11 @@ for (const [key, code, virtualKeyCode, modifiers] of [
 			})),
 		);
 		assert.ok(cdp.calls.some((call) => call.method === "Fetch.enable"));
+		// The gate comes down at the tab's deadline (1200 ms from the dispatch),
+		// which is a hair either side of an answer that ran to the cap.
+		await eventually(() =>
+			cdp.calls.some((call) => call.method === "Fetch.disable"),
+		);
 		assert.ok(cdp.calls.some((call) => call.method === "Fetch.disable"));
 		assert.equal(contents.listenerCount("did-start-navigation"), 0);
 	});
@@ -12904,14 +12917,17 @@ test("a sub-frame navigation is not the tab navigating", async () => {
 	assert.equal(result.navigated, false);
 });
 
-test("a cross-document main-frame navigation is seen even when the URL has not committed yet", async () => {
+test("a cross-document main-frame navigation is reported even when it lands on the same URL", async () => {
 	const { host, cdp, registry } = makeHost();
 	const opened = await openPressTab(host);
 	const contents = registry.requireSurface(opened.tab).view.webContents;
-	// The load finishes later than the navigation starts, with the URL unchanged
-	// (a slow server): only the event says the tab is navigating.
+	// A form that posts back to its own URL: the URL never changes, so only the
+	// events say the tab navigated. The load finishes after the navigation starts.
 	emitNavigationOnKeyUp(cdp, contents, false, true, () =>
-		setTimeout(() => contents.emit("did-finish-load"), 20),
+		setTimeout(() => {
+			contents.emit("did-navigate", {}, contents.getURL(), 200, "OK");
+			contents.emit("did-finish-load");
+		}, 20),
 	);
 	const started = performance.now();
 	const result = await host.dispatch(
@@ -12926,7 +12942,32 @@ test("a cross-document main-frame navigation is seen even when the URL has not c
 	);
 });
 
-test("a click that answers early hands the clipboard arm and the gate their remaining window", async () => {
+test("a navigation that starts and never commits ends with the tab going idle, and is not `navigated` (review M2)", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	const before = contents.getURL();
+	// A 204, or a response that became a download: Electron emits neither
+	// did-navigate, did-finish-load nor did-fail-load for it. The old wait sat
+	// out its 10 s ceiling here and then answered `navigated: true`.
+	emitNavigationOnKeyUp(cdp, contents, false, true, () =>
+		setTimeout(() => contents.emit("did-stop-loading"), 20),
+	);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, false);
+	assert.equal(result.url, before);
+	assert.ok(
+		performance.now() - started < 3_000,
+		`not the 10 s load ceiling (${performance.now() - started} ms)`,
+	);
+});
+
+test("a click opens its tab's 1200 ms window at the dispatch, and only when it reached the page", async () => {
 	const { FRAMES_ACTIONS } = await frameActions();
 	const send = async (_contents, method) => {
 		switch (method) {
@@ -12978,16 +13019,16 @@ test("a click that answers early hands the clipboard arm and the gate their rema
 			},
 		},
 	};
-	const lingers = [];
-	const kept = [];
+	const extended = [];
+	const onEnd = [];
 	const ctx = {
 		cdp: { send },
 		registry: { requireSurface: () => record, touch: () => {} },
-		tails: {
-			linger: (tabId, ms) => lingers.push({ tabId, ms }),
-			keep: (tabId, ms, release) => {
-				kept.push({ tabId, ms, release });
-				return Promise.resolve();
+		windows: {
+			extend: (tabId, ms) => extended.push({ tabId, ms }),
+			onEnd: (tabId, key, release) => {
+				onEnd.push({ tabId, key, release });
+				return true;
 			},
 		},
 		log: () => {},
@@ -12997,26 +13038,31 @@ test("a click that answers early hands the clipboard arm and the gate their rema
 		tab: "ui:7:nonce",
 		selector: 'role=button[name="Copy"]',
 	});
-	const answeredAt = performance.now() - started;
 	assert.equal(out.navigated, false);
-	// The gate is told how much of the 1200 ms is left (it reads this in its own
-	// `finally`), and the arm's clearing is deferred for the same time instead of
-	// running as the click returns.
-	assert.equal(lingers.length, 1);
-	assert.equal(
-		kept.length,
-		1,
-		"the clipboard arm is not cleared at the answer",
+	assert.ok(performance.now() - started < 1_000, "the answer is early");
+	// The window is opened ONCE, for the whole 1200 ms, at the dispatch: an
+	// absolute deadline on the tab, not "what is left when the click answers".
+	assert.deepEqual(extended, [{ tabId: 7, ms: 1_200 }]);
+	// The clipboard arm is dropped early by what ends the window early.
+	assert.deepEqual(
+		onEnd.map((entry) => [entry.tabId, entry.key, typeof entry.release]),
+		[[7, "clipboard-arm", "function"]],
 	);
-	for (const entry of [lingers[0], kept[0]]) {
-		assert.equal(entry.tabId, 7);
-		assert.ok(entry.ms > 0 && entry.ms <= 1_200);
-		assert.ok(
-			entry.ms >= 1_200 - answeredAt - 5,
-			`the rest of the window, not a fresh one (${entry.ms} ms left after ${answeredAt} ms)`,
-		);
-	}
-	assert.equal(typeof kept[0].release, "function");
+	// A click that never reaches the page opens nothing.
+	extended.length = 0;
+	onEnd.length = 0;
+	ctx.cdp.send = async (contents, method, params) => {
+		if (method === "Runtime.callFunctionOn") throw new Error("detached");
+		return send(contents, method, params);
+	};
+	await assert.rejects(
+		FRAMES_ACTIONS.click(ctx, {
+			tab: "ui:7:nonce",
+			selector: 'role=button[name="Copy"]',
+		}),
+	);
+	assert.deepEqual(extended, []);
+	assert.deepEqual(onEnd, []);
 });
 
 // ---- what a click or a key leaves armed after it answers early ----------------
@@ -13058,7 +13104,7 @@ test("the per-hop gate outlives an early answer and refuses a late unapproved ho
 	// Answered, and still armed: the window is 1200 ms from the dispatch.
 	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
 	assert.equal(hops.size, 1);
-	assert.equal(registry.tails.armed(record.tabId), true);
+	assert.equal(registry.windows.open(record.tabId), true);
 	assert.equal(registry.isBusy(record.tabId), false, "the lane is free");
 	// The page's timer fires now: an unapproved main-frame document.
 	for (const hop of hops)
@@ -13089,42 +13135,120 @@ test("the per-hop gate outlives an early answer and refuses a late unapproved ho
 	// The teardown's own replies land a turn later.
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	assert.equal(hops.size, 0);
-	assert.equal(registry.tails.armed(record.tabId), false);
+	assert.equal(registry.windows.open(record.tabId), false);
 });
 
-test("the next acting command takes the tab over: the leftover gate is disarmed before its own arms", async () => {
-	const { cdp, registry, record, hops, fetchCalls, press } =
-		await earlyAnswerRig();
+/** The page's timer fires: a main-frame document on an unapproved origin. */
+function lateHop(rig, requestId) {
+	for (const hop of rig.hops)
+		hop("Fetch.requestPaused", {
+			requestId,
+			request: { url: "https://forbidden.example/" },
+		});
+	return rig.cdp.calls.some(
+		(call) =>
+			call.method === "Fetch.failRequest" &&
+			call.params.requestId === requestId,
+	);
+}
+
+test("no later command ends the window: reads, acting verbs and refused commands leave the gate armed (review B1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { host, cdp, opened, registry, record, hops, fetchCalls, press } = rig;
+	cdp.calls.length = 0;
+	await press("press");
+	const left = registry.windows.leftMs(record.tabId);
+	assert.ok(left > 0 && left <= 1_200);
+	const sent = [];
+	for (const [method, params] of [
+		["logs", {}],
+		["scroll", { direction: "down" }],
+		["retitle", { title: "Renamed" }],
+		["click", { selector: "#nope" }],
+		["network_read", {}],
+	]) {
+		const outcome = await host
+			.dispatch(method, { tab: opened.tab, ...params }, `after-${method}`)
+			.then(
+				() => "ok",
+				(error) => error.code ?? "error",
+			);
+		sent.push(`${method}:${outcome}`);
+		assert.deepEqual(fetchCalls(), ["Fetch.enable"], `armed after ${method}`);
+		assert.equal(hops.size, 1, `subscribed after ${method}`);
+		assert.equal(
+			lateHop(rig, `late-after-${method}`),
+			true,
+			`a late hop is refused after ${method}`,
+		);
+	}
+	// Whatever each of those answered, at least one acted and one was refused:
+	// the rows the review measured as fetched.
+	assert.ok(
+		sent.some((row) => row.endsWith(":ok")),
+		sent.join(" "),
+	);
+	assert.ok(
+		sent.some((row) => !row.endsWith(":ok")),
+		sent.join(" "),
+	);
+	// And none of them EXTENDED it (review m2): a deadline, not a lease.
+	assert.ok(registry.windows.leftMs(record.tabId) <= left);
+	await registry.windows.end(record.tabId);
+});
+
+test("a second gated command joins the armed gate: Fetch is never disabled between them (review M1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { cdp, registry, record, hops, fetchCalls, press } = rig;
 	cdp.calls.length = 0;
 	await press("first");
-	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
-	await press("second");
-	// One gate at a time, in order, and the second's own tail is what is left.
-	assert.deepEqual(fetchCalls(), [
-		"Fetch.enable",
-		"Fetch.disable",
-		"Fetch.enable",
-	]);
+	const second = press("second");
+	// In the same turn the second command was sent, before anything it awaits.
 	assert.equal(hops.size, 1);
-	assert.equal(registry.tails.armed(record.tabId), true);
-	await registry.tails.takeOver(record.tabId);
-	assert.equal(fetchCalls().at(-1), "Fetch.disable");
+	assert.equal(lateHop(rig, "between"), true);
+	await second;
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(lateHop(rig, "after-second"), true);
+	assert.equal(registry.windows.open(record.tabId), true);
+	await registry.windows.end(record.tabId);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
 	assert.equal(hops.size, 0);
 });
 
-test("a read after the answer does not end the window", async () => {
-	const { host, cdp, opened, registry, record, hops, fetchCalls, press } =
-		await earlyAnswerRig();
+test("Take over ends the window at once (review m3)", async () => {
+	const rig = await earlyAnswerRig();
+	const { host, cdp, registry, record, hops, fetchCalls, press } = rig;
 	cdp.calls.length = 0;
 	await press("press");
-	await host.dispatch("logs", { tab: opened.tab }, "logs");
-	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
-	assert.equal(hops.size, 1);
-	assert.equal(registry.tails.armed(record.tabId), true);
-	await registry.tails.takeOver(record.tabId);
+	assert.equal(registry.windows.open(record.tabId), true);
+	host.takeOver(record.tabId);
+	assert.equal(registry.windows.open(record.tabId), false);
+	// The teardown's own replies land a turn later.
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(hops.size, 0, "the person's own navigation is not paused");
 });
 
-test("a command that failed leaves nothing armed behind its refusal", async () => {
+test("a hop refused after the answer puts the tab back on the page it was on (review m1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { cdp, registry, record, press } = rig;
+	const loads = [];
+	const contents = record.view.webContents;
+	const original = contents.loadURL;
+	contents.loadURL = (url) => {
+		loads.push(url);
+		return Promise.resolve();
+	};
+	cdp.calls.length = 0;
+	const before = contents.getURL();
+	await press("press");
+	assert.equal(lateHop(rig, "late"), true);
+	assert.deepEqual(loads, [before]);
+	contents.loadURL = original;
+	await registry.windows.end(record.tabId);
+});
+
+test("a command that never reached the page leaves nothing armed behind its refusal", async () => {
 	const { host, cdp, opened, registry, record, fetchCalls } =
 		await earlyAnswerRig();
 	cdp.calls.length = 0;
@@ -13139,7 +13263,7 @@ test("a command that failed leaves nothing armed behind its refusal", async () =
 		{ code: "debugger_conflict" },
 	);
 	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
-	assert.equal(registry.tails.armed(record.tabId), false);
+	assert.equal(registry.windows.open(record.tabId), false);
 });
 
 test("press keeps the per-hop gate over an asynchronous Enter redirect", async () => {
@@ -13204,6 +13328,8 @@ test("press keeps the per-hop gate over an asynchronous Enter redirect", async (
 				call.params.errorReason === "BlockedByClient",
 		),
 	);
+	// Disarmed at the tab's deadline, not before it and not long after.
+	await eventually(() => hop === null);
 	assert.equal(hop, null);
 });
 

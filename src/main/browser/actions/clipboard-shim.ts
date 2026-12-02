@@ -547,6 +547,23 @@ export function armHostClipboardWrite(
 	return true;
 }
 
+/**
+ * CAP what is left of a live arm at `ms` from now. Never extends one, and never
+ * restores one a write already spent.
+ *
+ * WHY: the arm used to be cleared when `click` returned, which was 1200 ms after
+ * its dispatch because the click slept that long. The click now answers as soon
+ * as the page settles, and the arm must neither die with that early answer (a
+ * Copy button that writes after a fetch would lose it) nor outlive the 1200 ms
+ * it always had. So the click caps it AT THE DISPATCH, by this host's clock, and
+ * the arm then ends by itself: no timer, nothing for a later command or a
+ * failed result check to cancel or to forget (review round 1, m5).
+ */
+export function limitHostClipboardArm(webContentsId: number, ms: number): void {
+	const arm = views.get(webContentsId)?.arm;
+	if (arm) arm.expiresAt = Math.min(arm.expiresAt, hostNow() + ms);
+}
+
 /** CLEAR the arm, on the click's own completion: a page cannot hoard a window
  * past the call that justified it. */
 export function clearHostClipboardArm(webContentsId: number): void {

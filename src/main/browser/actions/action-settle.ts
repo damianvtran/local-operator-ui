@@ -61,9 +61,10 @@ import { SETTLE_QUIET_PAGE_SOURCE } from "./page-programs.gen";
  * `quietMs` after the page's last observable activity.
  *
  * WHAT DID NOT MOVE: PROTECTION. Only the answer is early. The per-hop origin
- * gate and the clipboard arm keep the full 1200 ms from the dispatch
- * (`armed-tail.ts`), so that late navigation is still decided before it is
- * fetched, exactly as when the command was still holding the tab. And a
+ * gate stays armed on the tab until 1200 ms after the dispatch, whatever
+ * commands arrive in between (`armed-window.ts`), and the clipboard arm
+ * expires at the same instant, so that late navigation is still decided before
+ * it is fetched, exactly as when the command was still holding the tab. And a
  * navigation that does commit is never handed over silently: every ref minted
  * before it is refused by the document epoch (`registry.bumpEpoch` on
  * `did-navigate`), the next command's entry authorization judges the new
@@ -378,6 +379,9 @@ function watchRequests(
 	};
 }
 
+/** Chromium's net error for a navigation its own renderer aborted. */
+const ERR_ABORTED = -3;
+
 /** The slice of a driven view's `webContents` the wait reads. */
 export interface SettleContents {
 	id: number;
@@ -390,15 +394,52 @@ export interface SettleContents {
 	): Promise<unknown>;
 }
 
+/**
+ * How the load a navigation started came to an end.
+ *
+ *   finished   `did-finish-load`: the page arrived.
+ *   failed     a main-frame `did-fail-load` that is not an abort: an error page.
+ *   stopped    `did-stop-loading` with neither of the above: THE NAVIGATION NEVER
+ *              COMMITTED. A link answered `204 No Content`, or a response that
+ *              turned into a download, starts a navigation and then simply
+ *              ends it: Electron emits nothing from `DidFinishNavigation` for a
+ *              navigation that did not commit, so no `did-finish-load` and no
+ *              `did-fail-load` ever follows, and a wait on those two alone sat
+ *              out its whole 10 s ceiling (review round 1, M2: 10.02 s for a
+ *              204 link and for every `download` on an attachment link). The
+ *              tab going idle is the one event that does arrive.
+ *   timeout    still loading at the ceiling.
+ *   destroyed  the view closed under the wait.
+ *   none       no cross-document navigation was pending.
+ */
+export type LoadEnd =
+	| "none"
+	| "finished"
+	| "failed"
+	| "stopped"
+	| "timeout"
+	| "destroyed";
+
 export interface ActionSettleHandle {
 	/** Call when the dispatch has returned. Resolves when the wait is over. */
 	wait(): Promise<SettleOutcome>;
-	/** Whether the main frame's load has ALREADY finished (or failed) since the
-	 * last cross-document navigation started. A navigation can start before the
-	 * dispatch returns; if its load also ended by then, a caller that now armed a
-	 * load wait would sit out that wait's whole ceiling for an event that has
-	 * already happened. */
-	loadFinished(): boolean;
+	/**
+	 * Wait for the load of the cross-document navigation this action started, so
+	 * the url/title in the answer describe the page that arrived rather than the
+	 * one being left. Resolves AT ONCE when no load is pending — a navigation can
+	 * start, and its load end, before the dispatch even returns, and waiting for
+	 * an event that has already happened would sit out the whole ceiling.
+	 */
+	loaded(timeoutMs: number): Promise<LoadEnd>;
+	/**
+	 * Whether the tab's main frame COMMITTED a navigation while this was armed:
+	 * a new document (`did-navigate`) or a same-document route change. This, and
+	 * not "a navigation started", is what `navigated` reports: a navigation that
+	 * starts and never commits (see `LoadEnd` `stopped`) took the tab nowhere,
+	 * and saying `navigated: true` beside an unchanged URL told the agent its
+	 * click had done something it had not.
+	 */
+	committed(): boolean;
 	/** Remove every listener. Idempotent; call it in a `finally`. */
 	dispose(): void;
 }
@@ -445,23 +486,65 @@ export function watchAction(contents: SettleContents): ActionSettleHandle {
 	// cross-document navigation and treated every same-document one as a load to
 	// wait for, which then waited out the whole 10 s load ceiling (measured:
 	// 11.2 s for a click that only called `pushState`, fixtures and react.dev).
-	let loadFinished = false;
+	let committed = false;
+	/** Whether the navigation now pending has committed its document. */
+	let arrived = false;
+	let pending = false;
+	let ended: LoadEnd = "none";
+	let waiter: ((end: LoadEnd) => void) | null = null;
+	const endLoad = (end: LoadEnd): void => {
+		if (!pending) return;
+		pending = false;
+		ended = end;
+		const resolve = waiter;
+		waiter = null;
+		resolve?.(end);
+	};
 	const onStart = (...args: never[]): void => {
 		const [, , isInPlace, isMainFrame] = args as unknown[];
 		if (isMainFrame !== true) return;
-		if (isInPlace !== true) loadFinished = false;
+		if (isInPlace === true) {
+			// A same-document navigation is committed by the time it is announced,
+			// and no load follows it.
+			committed = true;
+		} else {
+			pending = true;
+			arrived = false;
+			ended = "none";
+		}
 		machine.navigationStarted(isInPlace === true);
 	};
+	// `did-navigate` is main-frame only: a new document committed.
+	const onCommit = (): void => {
+		committed = true;
+		arrived = true;
+	};
+	// A `did-finish-load` BEFORE the commit is the page being left finishing its
+	// own load (a click on a page whose images were still arriving): the new
+	// document cannot finish before it commits. Taking it for the answer would
+	// report the old page's url/title and, with nothing committed, say the tab
+	// had not navigated while it was navigating.
 	const onFinish = (): void => {
-		loadFinished = true;
+		if (arrived) endLoad("finished");
 	};
-	// `did-fail-load` is `(event, code, description, url, isMainFrame)`.
+	// `did-fail-load` is `(event, code, description, url, isMainFrame)`. An abort
+	// is NOT an end: Chromium reports it for a navigation the page superseded
+	// with another, and that one is still loading (`settle.ts` has the rule).
 	const onFail = (...args: never[]): void => {
-		if ((args as unknown[])[4] === true) loadFinished = true;
+		const [, code, , , isMainFrame] = args as unknown[];
+		if (isMainFrame === true && code !== ERR_ABORTED) endLoad("failed");
 	};
+	// The tab stopped loading altogether. After a commit `did-finish-load` has
+	// already ended the wait; reaching this with the load still pending means
+	// the navigation ended without one (`LoadEnd` `stopped`).
+	const onStop = (): void => endLoad("stopped");
+	const onDestroyed = (): void => endLoad("destroyed");
 	contents.on("did-start-navigation", onStart);
+	contents.on("did-navigate", onCommit);
 	contents.on("did-finish-load", onFinish);
 	contents.on("did-fail-load", onFail);
+	contents.on("did-stop-loading", onStop);
+	contents.on("destroyed", onDestroyed);
 	const unwatch = watchRequests(contents, {
 		started: (id) => machine.requestStarted(id),
 		finished: (id) => machine.requestFinished(id),
@@ -472,32 +555,29 @@ export function watchAction(contents: SettleContents): ActionSettleHandle {
 			machine.start();
 			return machine.done;
 		},
-		loadFinished: () => loadFinished,
+		loaded: (timeoutMs) => {
+			if (!pending) return Promise.resolve(ended);
+			return new Promise<LoadEnd>((resolve) => {
+				const timer = setTimeout(() => endLoad("timeout"), timeoutMs);
+				waiter = (end) => {
+					clearTimeout(timer);
+					resolve(end);
+				};
+			});
+		},
+		committed: () => committed,
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;
 			contents.removeListener("did-start-navigation", onStart);
+			contents.removeListener("did-navigate", onCommit);
 			contents.removeListener("did-finish-load", onFinish);
 			contents.removeListener("did-fail-load", onFail);
+			contents.removeListener("did-stop-loading", onStop);
+			contents.removeListener("destroyed", onDestroyed);
 			unwatch();
 		},
 	};
-}
-
-/**
- * How much of the 1200 ms window is left once an action is ready to answer:
- * what the per-hop gate and the clipboard arm must still be held for
- * (`armed-tail.ts`). Zero after a wait that ran to the cap — the whole window
- * was held inside the command, as it always was, and a timer that fired a
- * fraction of a millisecond early must not leave a "tail" of that fraction
- * behind an answer that has nothing early about it.
- */
-export function windowLeft(
-	outcome: SettleOutcome,
-	dispatchedAt: number,
-): number {
-	if (outcome.reason === "cap") return 0;
-	return Math.max(0, SETTLE_CAP_MS - (performance.now() - dispatchedAt));
 }
 
 /** The log line for one wait: durations and counts only, never a URL. It is
@@ -507,10 +587,11 @@ export function describeSettle(
 	action: string,
 	tabId: number,
 	outcome: SettleOutcome,
+	load: LoadEnd = "none",
 ): string {
 	const nav =
 		outcome.navigationAtMs === null
 			? "none"
 			: String(Math.round(outcome.navigationAtMs));
-	return `[browser] settle tab=${tabId} action=${action} outcome=${outcome.reason} waited_ms=${Math.round(outcome.waitedMs)} nav_ms=${nav} requests=${outcome.requests} open=${outcome.openRequests} probed=${outcome.probed}`;
+	return `[browser] settle tab=${tabId} action=${action} outcome=${outcome.reason} waited_ms=${Math.round(outcome.waitedMs)} nav_ms=${nav} requests=${outcome.requests} open=${outcome.openRequests} probed=${outcome.probed} load=${load}`;
 }

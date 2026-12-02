@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { ArmedTails } from "./actions/armed-tail";
+import { ArmedWindows } from "./actions/armed-window";
 import type { DriveableView } from "./electron-types";
 import { BrowserHostError } from "./errors";
 import type {
@@ -354,10 +354,11 @@ export class TabRegistry {
 	private contentRect: ContentRect | null = null;
 	/** Tabs with a command in flight, keyed by tabId. See `lane`. */
 	private readonly busy = new Set<number>();
-	/** What `click`/`press` left armed after answering early: the per-hop gate
-	 * and the clipboard arm keep their full window here (`actions/armed-tail.ts`).
-	 * The lane below hands the tab over to the next command through it. */
-	readonly tails = new ArmedTails();
+	/** The protection window an agent's click or key press opens on a tab: what
+	 * it armed (the per-hop gate) stays armed until an absolute deadline, whatever
+	 * commands arrive (`actions/armed-window.ts`). Here because the registry is
+	 * what knows a tab is gone. */
+	readonly windows = new ArmedWindows();
 	private readonly epochListeners: Array<
 		(tabId: number, epoch: number) => void
 	> = [];
@@ -942,13 +943,7 @@ export class TabRegistry {
 	 * once" copy, because a silent queue turns a 30 s budget into an unbounded
 	 * wait and the agent has no way to tell the difference from a slow page.
 	 */
-	async lane<T>(
-		tabId: number,
-		fn: () => Promise<T>,
-		// A command that only reads the page: what the previous action left armed
-		// stays armed through it (`actions/armed-tail.ts`).
-		options: { keepArmed?: boolean } = {},
-	): Promise<T> {
+	async lane<T>(tabId: number, fn: () => Promise<T>): Promise<T> {
 		if (this.busy.has(tabId)) {
 			throw new BrowserHostError(
 				"busy",
@@ -958,15 +953,8 @@ export class TabRegistry {
 		}
 		this.busy.add(tabId);
 		try {
-			// Whatever the previous action left armed is released, and its teardown
-			// finished, before a command that ACTS does anything: its gate is never
-			// armed over another's. A read leaves it armed and only holds back a
-			// deadline that falls inside it, so no teardown lands mid-command.
-			if (options.keepArmed) this.tails.enter(tabId);
-			else await this.tails.takeOver(tabId);
 			return await fn();
 		} finally {
-			await this.tails.leave(tabId);
 			this.busy.delete(tabId);
 		}
 	}
@@ -1106,9 +1094,9 @@ export class TabRegistry {
 		const record = this.tabs.get(tabId);
 		if (!record) return undefined;
 		this.tabs.delete(tabId);
-		// A closed tab has no later command to hand over to: release what an
-		// action left armed on it now (the releases tolerate a destroyed view).
-		void this.tails.takeOver(tabId);
+		// A closed tab has no page left to protect: its window ends now (the
+		// releases tolerate a destroyed view).
+		void this.windows.end(tabId);
 		if (this.activeTabId === tabId) {
 			// The successor must be a USER tab, for the same reason `create` only ever
 			// activates one (see above): `list().at(-1)` with no owner filter handed the
