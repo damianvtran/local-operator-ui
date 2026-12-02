@@ -14,6 +14,7 @@ import type {
 	HumanTabActionOutcome,
 } from "../../shared/browser-tab-action";
 import { parseInternalUrl } from "../../shared/internal-pages";
+import type { ArmedTails } from "./actions/armed-tail";
 import type {
 	ActionPresence,
 	BrowserActionContext,
@@ -252,6 +253,29 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+]);
+
+/**
+ * The commands that run WITHOUT ending what the previous `click`/`press` left
+ * armed (the per-hop gate and the clipboard arm keep their 1200 ms window past
+ * an early answer; `actions/armed-tail.ts`).
+ *
+ * Pure reads of the page, listed rather than derived, so a new verb ends the
+ * tail unless someone decides it should not: the usual step after a click is a
+ * snapshot, and if a read took the tab over a fast session would shorten the
+ * window on every action. Everything that acts is deliberately absent — its own
+ * gate (or its deliberate lack of one: `download`'s navigation to an unapproved
+ * CDN must not be failed by a click's leftover gate) is what applies to it.
+ */
+const READS_UNDER_A_TAIL: ReadonlySet<string> = new Set([
+	"read",
+	"styles",
+	"hit_test",
+	"ancestors",
+	"snapshot",
+	"query",
+	"screenshot",
+	"logs",
 ]);
 
 /**
@@ -627,6 +651,11 @@ export class BrowserHost implements BrowserActionContext {
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
 	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
 	readonly presence: ActionPresence;
+	/** What an action leaves armed past its answer; the registry owns it because
+	 * the registry's lane is what hands a tab to the next command. */
+	get tails(): ArmedTails {
+		return this.registry.tails;
+	}
 	/** The overlay's state per tab and the human/agent arbiter behind it
 	 * (`presence/controller.ts`). The window's input listeners feed
 	 * `presenceController.arbiter`; the chrome reads its coarse state. */
@@ -827,7 +856,9 @@ export class BrowserHost implements BrowserActionContext {
 			// told whether a person is at the keyboard) first.
 			const driving = this.drives(record, params, requestId);
 			if (driving) await this.presenceController.admit(record, method, params);
-			const result = await this.registry.lane(record.tabId, run);
+			const result = await this.registry.lane(record.tabId, run, {
+				keepArmed: READS_UNDER_A_TAIL.has(method),
+			});
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
 			return this.withCooperationNotes(record, method, result, driving);

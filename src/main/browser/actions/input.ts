@@ -9,6 +9,12 @@ import {
 	resolveLocator,
 } from "../vendor/driver/ax-locator";
 import {
+	type SettleOutcome,
+	describeSettle,
+	watchAction,
+	windowLeft,
+} from "./action-settle";
+import {
 	assertKeyNotIntoAuthPrompt,
 	assertPointOutsideAuthPrompt,
 } from "./auth-prompt-input";
@@ -617,61 +623,6 @@ function targetOf(params: Record<string, unknown>): string {
 	return target;
 }
 
-/**
- * Whether the tab's MAIN frame started navigating while an action ran, and
- * whether a load it started is still in flight.
- *
- * `did-start-navigation` hands a listener `(details, url, isInPlace,
- * isMainFrame, ...)`: the main-frame flag is the FOURTH argument. `click` and
- * `press` each read the THIRD as it, which inverted the test twice over:
- *
- * - every CROSS-document navigation (`isInPlace === false`) was dropped as "not
- *   the main frame", so a navigation whose URL had not committed by the end of
- *   the grace window was answered `navigated: false`;
- * - every SAME-document one (`pushState`, a hash change; `isInPlace === true`,
- *   in any frame) was taken for a load to wait for, and no load event follows a
- *   same-document navigation — so the action sat out the whole 10 s ceiling.
- *   Measured on the built app: 11.2 s for a click that only called `pushState`,
- *   on a fixture and on react.dev's own links.
- *
- * A load is only waited for while it is still pending: with the cross-document
- * case now seen, a navigation that started AND finished inside the grace window
- * would otherwise be waited for after the fact, for the same 10 s.
- */
-function watchNavigation(contents: DriveableView["webContents"]): {
-	seen(): boolean;
-	loadPending(): boolean;
-	dispose(): void;
-} {
-	let seen = false;
-	let loadPending = false;
-	const onStart = (...args: never[]): void => {
-		const [, , isInPlace, isMainFrame] = args as unknown[];
-		if (isMainFrame !== true) return;
-		seen = true;
-		if (isInPlace !== true) loadPending = true;
-	};
-	const onFinish = (): void => {
-		loadPending = false;
-	};
-	// `did-fail-load` is `(event, code, description, url, isMainFrame)`.
-	const onFail = (...args: never[]): void => {
-		if ((args as unknown[])[4] === true) loadPending = false;
-	};
-	contents.on("did-start-navigation", onStart);
-	contents.on("did-finish-load", onFinish);
-	contents.on("did-fail-load", onFail);
-	return {
-		seen: () => seen,
-		loadPending: () => loadPending,
-		dispose: () => {
-			contents.removeListener("did-start-navigation", onStart);
-			contents.removeListener("did-finish-load", onFinish);
-			contents.removeListener("did-fail-load", onFail);
-		},
-	};
-}
-
 export async function click(
 	ctx: BrowserActionContext,
 	params: Record<string, unknown>,
@@ -685,10 +636,13 @@ export async function click(
 	// nothing to undo.
 	await approach(ctx, record, params, node);
 
-	// Race a short grace window for a navigation the click may start. A click is
-	// page-initiated and asynchronous, so hardcoding `navigated: false` mislabels
-	// real navigations even when the returned URL updates.
-	const navigation = watchNavigation(contents);
+	// A click is page-initiated and asynchronous, so the navigation it may start
+	// is watched for rather than assumed. Armed BEFORE the dispatch: a synchronous
+	// `pushState` and the click's own fetch are seen before the dispatch call even
+	// returns (`action-settle.ts` carries the measurement and the rules).
+	const settling = watchAction(contents);
+	let outcome: SettleOutcome | null = null;
+	let lingering = false;
 	/*
 	 * ARM THE PAGE'S CLIPBOARD WRITE FOR THIS CLICK, before the dispatch.
 	 *
@@ -722,22 +676,47 @@ export async function click(
 			functionDeclaration: CLICK_FUNCTION,
 			returnByValue: true,
 		});
-		await sleep(1200);
+		// The host's lane, its per-hop gate and the clipboard arm below are all
+		// held for as long as this takes, exactly as they were for the fixed
+		// 1200 ms it replaces: until the page has reacted and gone still, or
+		// started to leave. The pointer's click burst is not tied to it — it is
+		// timed in the page (`presence.ts`) and plays out after the answer.
+		const dispatchedAt = performance.now();
+		outcome = await settling.wait();
+		if (outcome.reason === "navigation" && !settling.loadFinished()) {
+			// Let the started navigation settle so the reported url/title describe
+			// the page that actually arrived rather than the one being left. Armed
+			// in the same turn the navigation started in, so its load cannot have
+			// finished unseen.
+			await settle(contents as never, 10_000).catch(() => undefined);
+		}
+		// What this click justified keeps the window it always had, 1200 ms from
+		// the dispatch, even though the answer no longer takes that long: the
+		// per-hop gate reads `linger` in its own `finally`, and the clipboard arm
+		// is cleared at the same deadline or when the next command takes the tab
+		// (`armed-tail.ts`). Only on this path — a click that threw clears now.
+		const left = windowLeft(outcome, dispatchedAt);
+		if (ctx.tails && left > 0) {
+			ctx.tails.linger(record.tabId, left);
+			if (armableTarget) {
+				lingering = true;
+				void ctx.tails.keep(record.tabId, left, () =>
+					clearHostClipboardArm(contents.id),
+				);
+			}
+		}
 	} finally {
-		// Cleared on the click's OWN completion path, so nothing the page scheduled
-		// for later rides a window this call justified.
-		if (armableTarget) clearHostClipboardArm(contents.id);
-		navigation.dispose();
+		// Cleared on the click's OWN completion path — or, when the answer came
+		// early, at the end of the window the click always had — so nothing the
+		// page scheduled for later rides a window this call justified.
+		if (armableTarget && !lingering) clearHostClipboardArm(contents.id);
+		settling.dispose();
 	}
-	if (navigation.loadPending()) {
-		// Let the started navigation settle so the reported url/title describe the
-		// page that actually arrived rather than the one being left.
-		await settle(contents as never, 10_000).catch(() => undefined);
-	}
+	ctx.log(describeSettle("click", record.tabId, outcome));
 	ctx.registry.touch(record);
 	const after = pageOf(record.view);
 	return {
-		navigated: navigation.seen() || after.url !== before,
+		navigated: outcome.navigationSeen || after.url !== before,
 		...frameFields(node),
 		...resolvedFields(node),
 		...after,
@@ -800,7 +779,8 @@ export async function press(
 	// The host's owned-tab lane and per-hop origin gate wrap this operation just
 	// like click/type. Never focus/show the view or choose a caller-supplied target.
 	const before = pageOf(record.view).url;
-	const navigation = watchNavigation(contents);
+	// Armed before the key for the reason `click` gives.
+	const settling = watchAction(contents);
 	try {
 		// ELEMENT focus inside the page, never window activation: it is what lets a
 		// shortcut aimed at one element land on it, and it is the same call `click`
@@ -872,21 +852,27 @@ export async function press(
 			if (keyDownFailed) await release.catch(() => undefined);
 			else await release;
 		}
-		// Enter can submit or follow a link asynchronously. Match click's grace so
-		// the host does not disarm its per-hop gate immediately after keyUp.
-		await sleep(1200);
-		if (navigation.loadPending())
+		// Enter can submit or follow a link asynchronously, so the key gets the
+		// same wait as a click and the host does not disarm its per-hop gate
+		// immediately after keyUp. The same constants: a key's navigation starts
+		// at most 7 ms after the dispatch (n=27), inside the click's floor.
+		const dispatchedAt = performance.now();
+		const outcome = await settling.wait();
+		if (outcome.reason === "navigation" && !settling.loadFinished())
 			await settle(contents as never, 10_000).catch(() => undefined);
+		// The gate keeps the window the key always had (see `click`).
+		ctx.tails?.linger(record.tabId, windowLeft(outcome, dispatchedAt));
+		ctx.log(describeSettle("press", record.tabId, outcome));
 		ctx.registry.touch(record);
 		const after = pageOf(record.view);
 		return {
 			key: chord.canonical,
-			navigated: navigation.seen() || after.url !== before,
+			navigated: outcome.navigationSeen || after.url !== before,
 			...(node ? { ...frameFields(node), ...resolvedFields(node) } : {}),
 			...after,
 		};
 	} finally {
-		navigation.dispose();
+		settling.dispose();
 	}
 }
 

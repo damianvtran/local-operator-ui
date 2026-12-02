@@ -133,6 +133,13 @@ export async function withOriginGate<T>(
 	const contents = view.webContents;
 	const blocked: string[] = [];
 	const seen = new Set<string>();
+	// A gate an earlier `click`/`press` left armed past its answer (below) is
+	// released, and its teardown finished, before this one arms. A command that
+	// took the tab's lane already did this; `open` on an existing tab takes no
+	// lane and arrives here first. (`byWebContents` is optional-called because a
+	// test context's registry does not always model it.)
+	const tabId = ctx.registry.byWebContents?.(contents.id)?.tabId;
+	if (tabId !== undefined) await ctx.tails?.takeOver(tabId);
 	const frameTree = await resolveMainFrameId(ctx, contents);
 	const mainFrameId = frameTree.mainFrameId;
 	if (mainFrameId === null) {
@@ -216,23 +223,8 @@ export async function withOriginGate<T>(
 		refuse(url.origin);
 	});
 
-	try {
-		await ctx.cdp.send(contents, "Fetch.enable", {
-			patterns: [{ resourceType: "Document", requestStage: "Request" }],
-		});
-		return await operation();
-	} catch (error) {
-		// A hop we refused explains the failure better than the navigation error it
-		// caused, so it wins the response the caller reads.
-		if (blocked.length) {
-			throw new BrowserHostError(
-				"origin_not_allowed",
-				`the user has not approved ${blocked[0]} for agent access`,
-				{ origin: blocked[0], blocked: blocked.slice() },
-			);
-		}
-		throw error;
-	} finally {
+	/** Disarm: the subscription, `Fetch`, and the `Page` domain this call enabled. */
+	const teardown = async (): Promise<void> => {
 		unsubscribe();
 		if (unattributed > 0) {
 			ctx.log(
@@ -255,6 +247,45 @@ export async function withOriginGate<T>(
 				// Same rule as above.
 			}
 		}
+	};
+	let failed = false;
+	try {
+		await ctx.cdp.send(contents, "Fetch.enable", {
+			patterns: [{ resourceType: "Document", requestStage: "Request" }],
+		});
+		return await operation();
+	} catch (error) {
+		failed = true;
+		// A hop we refused explains the failure better than the navigation error it
+		// caused, so it wins the response the caller reads.
+		if (blocked.length) {
+			throw new BrowserHostError(
+				"origin_not_allowed",
+				`the user has not approved ${blocked[0]} for agent access`,
+				{ origin: blocked[0], blocked: blocked.slice() },
+			);
+		}
+		throw error;
+	} finally {
+		/*
+		 * THE GATE OUTLIVES AN EARLY ANSWER. `click` and `press` now answer as soon
+		 * as the page has settled, but a page that navigates on a timer after the
+		 * click must still be decided hop by hop BEFORE the fetch for as long as it
+		 * always was: 1200 ms from the dispatch. The action says how much of that
+		 * is left (`tails.linger`), and for that long this gate stays armed with
+		 * the same `approved` closure, then disarms itself — or is disarmed first
+		 * by the next command taking the tab (`armed-tail.ts`). A hop refused in
+		 * that tail has no command left to answer, so it is failed and logged; the
+		 * tab stays on the page it was on, as it does when the command refuses it.
+		 *
+		 * Not after a failure: a command that threw is told so now, and nothing it
+		 * armed may linger behind an answer that says it did not happen.
+		 */
+		const lingerMs =
+			failed || tabId === undefined ? 0 : (ctx.tails?.lingerMs(tabId) ?? 0);
+		if (lingerMs > 0 && tabId !== undefined && ctx.tails)
+			void ctx.tails.keep(tabId, lingerMs, teardown);
+		else await teardown();
 	}
 }
 
