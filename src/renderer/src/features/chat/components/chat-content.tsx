@@ -2826,6 +2826,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 
 		const workspaceHeader = (
 			<ChatHeader
+				startWorkMenu={guardWork.startWorkMenu}
 				canvasConversationId={conversationId}
 				agentName={agentName}
 				agentAvatar={

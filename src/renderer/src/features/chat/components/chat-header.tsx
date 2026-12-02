@@ -214,6 +214,8 @@ type ChatHeaderProps = {
 	 * `chat-content.tsx` also leaves undefined there).
 	 */
 	sessionId?: string;
+	/** Optional Guard opt-in inside the existing overflow, never a new header control. */
+	startWorkMenu?: ((closeMenu: () => void) => ReactNode) | null;
 	onOpenOptions?: () => void;
 	/**
 	 * The canvas store's key for this conversation (the chat's `agentId`).
@@ -582,6 +584,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 	renameSessionId,
 	renameSlotReserved = false,
 	sessionId,
+	startWorkMenu,
 	onOpenOptions,
 	canvasConversationId,
 	reserveTrailingChrome = false,
@@ -1808,6 +1811,7 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 									</DropdownMenuRadioGroup>
 								</DropdownMenuSubContent>
 							</DropdownMenuSub>
+							{startWorkMenu?.(() => setMenuOpen(false))}
 							{/*
 							 * KEEP / MAKE TEMPORARY SIT WITH THE CONVERSATION'S STATE ROWS (design
 							 * round 1, D5), above the separator: Keep is the safe direction, and
