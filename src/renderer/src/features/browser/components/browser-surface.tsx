@@ -1210,9 +1210,8 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			/*
 			 * THE ROUTE HOST IS A FULL-HEIGHT PANEL and the pane host is not. On the
 			 * route the chrome reaches y0 (`panel-flush` cancels the shell's
-			 * ordinary-content pad). Its chrome child owns the titlebar clearance so
-			 * the reserved lane, tab track and permanent address row share one paint
-			 * owner instead of exposing the pane ground above the tab track. In the
+			 * ordinary-content pad). The tab track shares the app navigation row,
+			 * leaving horizontal room for the app and native window controls. In the
 			 * slot the enclosing `browser-pane.tsx` column already pads from y0, so
 			 * `h-full` is right and a second pad here would double it. Both hosts stay
 			 * `relative` so the surface's own absolutes never escape to an unrelated
@@ -1233,12 +1232,10 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
 			data-tour-tag={surfaceTag}
 		>
-			{/* ROUTE CHROME IS ONE OWNER: S5's permanent address row belongs in the
-			    same band as the strip, and the titlebar clearance must paint on that
-			    band rather than on the elevated pane. In a pane the enclosing column
-			    already owns the pad and alpha, so this wrapper adds neither. */}
+			{/* One ground for the route's tabs and permanent address row. In a
+			    conversation pane, the enclosing column already owns the alpha. */}
 			<div
-				className={isRoutePage ? "panel-top-pad bg-sunken" : undefined}
+				className={isRoutePage ? "bg-sunken" : undefined}
 				data-glass-region={isRoutePage ? "chrome" : undefined}
 				data-browser-route-chrome={isRoutePage ? "" : undefined}
 			>
