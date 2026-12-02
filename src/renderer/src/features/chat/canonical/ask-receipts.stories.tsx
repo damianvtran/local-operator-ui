@@ -67,6 +67,9 @@ const timeoutRow: TranscriptRecord = {
 	askId: "a-91be",
 	waitedS: 15 * 60,
 	urgent: true,
+	questions: [
+		{ id: "files", question: "Which files should the cleanup script touch?" },
+	],
 };
 
 const lateResponse: TranscriptRecord = {

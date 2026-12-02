@@ -9338,3 +9338,81 @@ test("a bridge row carries bridgeLabel and its facts on the live and durable pat
 	assert.equal(otherRow.bridge, null);
 	assert.equal(otherRow.delivery, null);
 });
+
+test("durable ask_timeout parses details.questions and lapsed_while_stopped and defaults cleanly on legacy rows", () => {
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "ask-timeout-a-85c1",
+				ts: 1_760_000_000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-85c1",
+						waited_s: 2700,
+						urgent: true,
+						lapsed_while_stopped: true,
+						questions: [
+							{
+								id: "env",
+								question: "Which environment should I deploy to?",
+								secret: false,
+							},
+							null,
+							"malformed-entry",
+							{
+								id: "token",
+								question: "Paste the deploy token.",
+								secret: true,
+							},
+						],
+					},
+				},
+			},
+			{
+				id: "ask-timeout-legacy",
+				ts: 1_760_000_100,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-old",
+						waited_s: -5,
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const modern = page.records.find((r) => r.id === "ask-timeout-a-85c1");
+	assert.equal(modern?.kind, "ask_timeout");
+	assert.equal(modern.askId, "a-85c1");
+	assert.equal(modern.waitedS, 2700);
+	assert.equal(modern.urgent, true);
+	assert.equal(modern.lapsedWhileStopped, true);
+	assert.deepEqual(modern.questions, [
+		{
+			id: "env",
+			question: "Which environment should I deploy to?",
+			secret: false,
+		},
+		{
+			id: "token",
+			question: "Paste the deploy token.",
+			secret: true,
+		},
+	]);
+
+	const legacy = page.records.find((r) => r.id === "ask-timeout-legacy");
+	assert.equal(legacy?.kind, "ask_timeout");
+	assert.equal(legacy.askId, "a-old");
+	assert.equal(legacy.waitedS, 0);
+	assert.equal(legacy.urgent, false);
+	assert.deepEqual(legacy.questions, []);
+	assert.equal(legacy.lapsedWhileStopped, undefined);
+});

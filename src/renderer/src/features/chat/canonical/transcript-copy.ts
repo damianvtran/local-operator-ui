@@ -222,7 +222,8 @@ function markdownToText(source: string): string {
 function toolHeadline(
 	record: Extract<TranscriptRecord, { kind: "tool" }>,
 ): string {
-	return `${record.toolName} · ${summaryFromArgs(record.toolName, record.args)}`;
+	const summary = summaryFromArgs(record.toolName, record.args);
+	return summary ? `${record.toolName} · ${summary}` : record.toolName;
 }
 
 /** A tool row's output, when it produced one, without trailing blank lines. */
@@ -301,8 +302,14 @@ export function copyTextForRecord(record: TranscriptRecord): string {
 				.filter(Boolean)
 				.join("\n\n");
 		}
-		case "ask_timeout":
-			return askTimeoutSummary(record);
+		case "ask_timeout": {
+			const questions = (record.questions ?? [])
+				.map((question) => question.question)
+				.filter(Boolean);
+			return [...questions, askTimeoutSummary(record)]
+				.filter(Boolean)
+				.join("\n\n");
+		}
 		case "supplement":
 			return record.files.map((file) => file.path).join("\n");
 		case "collapsed_segment":
