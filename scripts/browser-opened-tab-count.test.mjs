@@ -326,3 +326,50 @@ test("under Take over every open is the person's, whoever pressed last; Resume g
 	a.forget(1);
 	assert.equal(a.personActedLast(1), false, "a forgotten tab starts clean");
 });
+
+test("while the agent's acting command is in flight, what the page opens is the command's - a person's press meanwhile is recorded, not obeyed", () => {
+	// Agent review round 1, F1. Press order alone is a race of milliseconds
+	// while a click is under way (the glide before the dispatch, the routing
+	// after it); the command's own run is the interval the host can state.
+	const a = arbiter();
+	a.agentActed(1);
+	a.actingStarted(1);
+	// During the glide, and again between the dispatch and the tab's routing.
+	a.mouse(1, "primaryDown", false);
+	a.mouse(1, "primaryUp", false);
+	assert.equal(a.personActedLast(1), false, "in flight: the agent's");
+	a.keyDown(1, false);
+	assert.equal(a.personActedLast(1), false);
+	// The command answered. Their press was the last one, and it stands: a tab
+	// the page opens from here on is theirs (the documented under-tell).
+	a.actingEnded(1);
+	assert.equal(a.personActedLast(1), true);
+	// Balanced on every path: an extra end never goes negative, and a second
+	// command starts clean.
+	a.actingEnded(1);
+	a.agentActed(1);
+	a.actingStarted(1);
+	a.actingEnded(1);
+	assert.equal(a.personActedLast(1), false);
+	a.mouse(1, "primaryDown", false);
+	assert.equal(a.personActedLast(1), true);
+});
+
+test("Take over outranks a command in flight, and a command on one tab says nothing about another", () => {
+	const a = arbiter();
+	a.actingStarted(1);
+	a.takeOver(1);
+	assert.equal(
+		a.personActedLast(1),
+		true,
+		"everything on a claimed tab is theirs",
+	);
+	a.resume(1);
+	assert.equal(a.personActedLast(1), false);
+	a.mouse(2, "primaryDown", false);
+	assert.equal(a.personActedLast(2), true, "tab 2 has no command in flight");
+	// Ending a command on a tab that was forgotten meanwhile is a no-op.
+	a.forget(1);
+	a.actingEnded(1);
+	assert.equal(a.personActedLast(1), false);
+});

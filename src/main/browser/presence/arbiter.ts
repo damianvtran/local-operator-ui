@@ -152,6 +152,11 @@ interface TabState {
 	 * boolean and nothing more, like everything else kept here: not which key,
 	 * not where. See `personActedLast`. */
 	personPressedLast: boolean;
+	/** How many of the driving session's ACTING commands are between their
+	 * admission and their answer on this tab (`actingStarted`/`actingEnded`).
+	 * Not `inFlight`: that one counts reads too and only for a tab with a
+	 * presence overlay. See `personActedLast`. */
+	agentActing: number;
 	/** The last `params.turn` an agent command on this tab carried. */
 	lastTurn: string | null;
 	/** Set while a person has taken over. `turn` is the last one the tab's
@@ -204,6 +209,7 @@ export class HumanArbiter {
 				during: false,
 				inFlight: 0,
 				personPressedLast: false,
+				agentActing: 0,
 				lastTurn: null,
 				takeover: null,
 				waiters: new Set(),
@@ -438,19 +444,37 @@ export class HumanArbiter {
 
 	// ---- whose press it was --------------------------------------------------
 
-	/** The driving session's ACTING command is about to be dispatched on this
-	 * tab (the host calls this after the quiet gate admitted it). */
+	/** The driving session's ACTING command is about to act on this tab. Called
+	 * twice for a verb that glides: by the host once the quiet gate admitted it,
+	 * and by `PresenceController.recheck` at the dispatch itself, which is the
+	 * call that decides the order against a person's press during the glide. */
 	agentActed(tabId: number): void {
 		// Only ever CLEARS: a tab nobody pressed on has no state to make.
 		const state = this.tabs.get(tabId);
 		if (state) state.personPressedLast = false;
 	}
 
+	/** The driving session's acting command was admitted on this tab, and (the
+	 * pair) has answered or failed. The host brackets the command's whole run
+	 * with these, so they balance on every path. */
+	actingStarted(tabId: number): void {
+		this.tab(tabId).agentActing += 1;
+	}
+
+	actingEnded(tabId: number): void {
+		const state = this.tabs.get(tabId);
+		if (state && state.agentActing > 0) state.agentActing -= 1;
+	}
+
 	/**
 	 * Whether something the page does NOW is the person's doing rather than the
-	 * agent's: they have taken the tab over, or the last press on it — a click or
-	 * a key, the two inputs that can activate a link or a `window.open` handler —
-	 * was theirs and no agent command has acted since.
+	 * agent's. Three rules, in this order:
+	 *
+	 * 1. They have taken the tab over: everything on it is theirs.
+	 * 2. An acting command of the driving session is in flight (admitted, not
+	 *    yet answered): it is the agent's, whatever a person pressed meanwhile.
+	 * 3. Otherwise, whose press came last - a click or a key, the two inputs
+	 *    that can activate a link or a `window.open` handler.
 	 *
 	 * WHY "WHO PRESSED LAST" AND NOT A TIME WINDOW after the agent's dispatch: a
 	 * page may open its tab from a timer or after a fetch, any time later, and a
@@ -458,14 +482,29 @@ export class HumanArbiter {
 	 * agent whenever it fell inside. Order needs no number. A wheel or a pointer
 	 * move is not a press and changes nothing here.
 	 *
-	 * THE BIAS IS DELIBERATE: with no press seen at all (a page that opens a tab
-	 * as it loads after the agent's `open`), or an agent command since, the answer
-	 * is "the agent's". Telling an agent about a tab a person opened costs it one
-	 * `tabs` call; NOT telling it about its own is the stall this exists to end.
+	 * WHY RULE 2 EXISTS (agent review round 1, F1, and what its first fix left).
+	 * Press order alone is decided by milliseconds while the agent's click is
+	 * under way: the click glides for up to 220 ms before it is dispatched, and
+	 * the tab its handler opens is routed some 20-30 ms after that. A person who
+	 * pressed during the glide was last when the tab arrived (told 1 of 20 on
+	 * the built app), and marking the agent's press at the dispatch still lost
+	 * the one whose press fell between the dispatch and the routing (told 19 of
+	 * 20). The command's own run is the one interval the host can state without
+	 * a clock: what the page opens while the agent's click is being performed
+	 * is the click's. A person's press in that interval is still RECORDED, so
+	 * it stands as the last press once the command has answered.
+	 *
+	 * THE BIAS IS DELIBERATE, in rule 2 as in rule 3's default: with no press
+	 * seen at all (a page that opens a tab as it loads after the agent's
+	 * `open`), an agent command since, or one in flight, the answer is "the
+	 * agent's". Telling an agent about a tab a person opened costs it one `tabs`
+	 * call; NOT telling it about its own is the stall this exists to end.
 	 */
 	personActedLast(tabId: number): boolean {
 		const state = this.tabs.get(tabId);
-		return state?.takeover != null || state?.personPressedLast === true;
+		if (!state) return false;
+		if (state.takeover !== null) return true;
+		return state.agentActing === 0 && state.personPressedLast;
 	}
 
 	/**

@@ -3324,6 +3324,29 @@ async function initializeBrowserHost(
 			popupChildren.add(child);
 			child.on("closed", () => popupChildren.delete(child));
 			const childContents = child.webContents;
+			/**
+			 * Whether this popup has been presented, for the count a refusal raised
+			 * INSIDE it goes on (`opened_tabs.refused`).
+			 *
+			 * Such a refusal is counted against the tab the agent drives: the popup
+			 * is not one it can see, and that tab's results are the only ones the
+			 * refusal can reach. UNLESS THE POPUP IS ON SCREEN (agent review round 1,
+			 * F2). Whose doing a refusal was is read from the OPENER tab's presses,
+			 * and a press inside a popup window never reaches that arbiter (only tab
+			 * views feed it). An agent cannot act in a popup at all, so once one has
+			 * been presented - the person opened it from its sidebar row, and is the
+			 * only one who can press in it - what its page is refused is theirs, and
+			 * "1 popup was refused" on the agent's next result would describe
+			 * something the agent did not do and cannot see. A popup still hidden
+			 * (held, or any popup in a headless app) has nobody in it: that refusal
+			 * is the page's own doing after the agent's action, and is counted.
+			 *
+			 * The armed `download` call is told either way (`noteRefusedPopup`):
+			 * that answer is about a download that did not start, not about whose
+			 * press it was.
+			 */
+			const popupOnScreen = (): boolean =>
+				!child.isDestroyed() && child.isVisible();
 			childContents.setWindowOpenHandler(() => {
 				log("[browser] refused a popup from a popup: [URL omitted]");
 				// A GRANDCHILD POPUP IS A DENIAL LIKE THE OTHER TWO (agent review round 1,
@@ -3332,9 +3355,7 @@ async function initializeBrowserHost(
 				// the operator reported. The token is this host's own label, and the url
 				// stays out of the sentence for the reason `noteRefusedPopup` states.
 				downloads.noteRefusedPopup(tabId, "popup_from_popup");
-				// Counted against the tab the agent drives: the popup is not one it can
-				// see, and this is the only result the refusal can reach.
-				host.notePageOpenRefused(tabId);
+				if (!popupOnScreen()) host.notePageOpenRefused(tabId);
 				return { action: "deny" };
 			});
 			const onWillNavigate = (event: Event, rawUrl: string): void => {

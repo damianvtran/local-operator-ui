@@ -386,3 +386,49 @@ test("a tab closed while a command waits leaves no record behind and is not answ
 	assert.equal(arbiter.inspect(tab.tabId), null);
 	assert.equal(pushes.length, 0, "and nothing was sent to a page that is gone");
 });
+
+// ---- whose press it was, decided at the dispatch -----------------------------
+
+test("the agent's press is marked at the recheck, after the hold - so a person's press during the glide came first", async () => {
+	const { tab, arbiter, controller } = rig();
+	const params = { selector: "#go" };
+	// Admitted, then the command resolves its target and glides.
+	await controller.admit(tab, "click", params);
+	arbiter.agentActed(tab.tabId);
+	// A person presses and releases meanwhile: at this instant theirs is the
+	// last press, and anything the page opened NOW would be theirs.
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+	// The dispatch is about to happen: from here the press is the agent's, and
+	// what its click opens is reported (agent review round 1, F1).
+	await controller.recheck(tab, params);
+	assert.equal(arbiter.personActedLast(tab.tabId), false);
+	// A person pressing AFTER the dispatch is last again - the mark is an
+	// order, not a latch.
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+});
+
+test("a recheck for a command that was never admitted claims nothing, and one that is refused does not mark", async () => {
+	const { clock, tab, arbiter, controller } = rig();
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	// Unknown params: not the driving session's admitted command.
+	await controller.recheck(tab, { selector: "#go" });
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+	// Admitted, but the person is holding the button when the dispatch comes
+	// and keeps holding it past the budget: the command is refused, the press
+	// never happens, and the last press is still theirs.
+	const params = { selector: "#go" };
+	await controller.admit(tab, "click", params);
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	const refused = controller.recheck(tab, params).then(
+		() => null,
+		(error) => error,
+	);
+	await clock.advance(60_000);
+	assert.ok(refusedWith("human_active")(await refused));
+	assert.equal(arbiter.personActedLast(tab.tabId), true);
+});

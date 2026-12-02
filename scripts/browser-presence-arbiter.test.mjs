@@ -465,6 +465,9 @@ test("only counts, booleans and timestamps are stored - never a key or a coordin
 	arbiter.takeOver(TAB);
 	const stored = arbiter.inspect(TAB);
 	assert.deepEqual(Object.keys(stored).sort(), [
+		// How many of the driving session's acting commands are in flight
+		// (`personActedLast`, rule 2): a count, like `inFlight`.
+		"agentActing",
 		"clicks",
 		"during",
 		"inFlight",

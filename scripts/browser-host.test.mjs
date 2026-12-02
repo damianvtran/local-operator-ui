@@ -16475,6 +16475,91 @@ test("a click that opens a tab AND navigates its own tab still reports the tab; 
 	);
 });
 
+test("a person's press DURING the agent's click (after it was admitted, before it is dispatched) does not take the agent's own tab away from it", async () => {
+	// Agent review round 1, F1. The click is admitted, resolves its target and
+	// glides before anything is dispatched; a person who presses in that gap
+	// pressed BEFORE the agent. Marked only at admission, their press stood as
+	// the last one and the tab the agent's click opened went unreported.
+	const { host, cdp, record, arbiter, act } = await presenceRig();
+	let pressAfterDispatch = false;
+	let pressedAfterDispatch = 0;
+	installClickFixture(cdp, () => {
+		// The agent's click is being dispatched. In the second half of this row
+		// a person presses in the few milliseconds between that dispatch and the
+		// routing of the tab its handler opens - the press the dispatch-time mark
+		// alone still lost (told 19 of 20 on the built app).
+		if (pressAfterDispatch) {
+			arbiter.mouse(record.tabId, "primaryDown", false);
+			arbiter.mouse(record.tabId, "primaryUp", false);
+			pressedAfterDispatch += 1;
+		}
+		host.notePageOpened(record.tabId, "opened", openedChild().probe);
+	});
+	const send = cdp.send;
+	let pressedDuringResolve = 0;
+	cdp.send = async (contents, method, params) => {
+		// Target resolution: after admission, before the glide and the dispatch.
+		if (method === "DOM.resolveNode") {
+			arbiter.mouse(record.tabId, "primaryDown", false);
+			arbiter.mouse(record.tabId, "primaryUp", false);
+			pressedDuringResolve += 1;
+		}
+		return send(contents, method, params);
+	};
+	const clicked = await act("click", { selector: "#go" });
+	assert.ok(pressedDuringResolve >= 1, "the person did press mid-command");
+	assert.deepEqual(
+		clicked.opened_tabs,
+		{ opened: 1, held: 0, refused: 0 },
+		"the agent pressed last, so the tab is the agent's",
+	);
+	// The agent is still told a person was there, and that it was during.
+	assert.equal(clicked.human_activity.clicks, pressedDuringResolve);
+	assert.equal(clicked.human_activity.during, true);
+	// While the command is in flight the page's opens are the command's, even
+	// when the person's press falls after the dispatch.
+	pressAfterDispatch = true;
+	const again = await act("click", { selector: "#go" }, "click-again");
+	assert.ok(pressedAfterDispatch >= 1, "pressed between dispatch and routing");
+	assert.deepEqual(again.opened_tabs, { opened: 1, held: 0, refused: 0 });
+	// The other side: the command has ANSWERED, the person's press was the last
+	// one, and what the page opens from here on is theirs - nothing was latched
+	// by the command, on the answered path or on a failed one.
+	host.notePageOpened(record.tabId, "opened", openedChild().probe);
+	assert.equal("opened_tabs" in (await act("snapshot")), false);
+	await act("press", { key: "Tab" }, "agent-acts");
+	await assert.rejects(act("press", {}, "press-without-a-key"));
+	arbiter.mouse(record.tabId, "primaryDown", false);
+	arbiter.mouse(record.tabId, "primaryUp", false);
+	host.notePageOpened(record.tabId, "opened", openedChild().probe);
+	assert.equal(
+		"opened_tabs" in (await act("snapshot", {}, "after-failure")),
+		false,
+		"a command that threw did not leave the tab marked as acting",
+	);
+});
+
+test("a refusal raised inside a popup the person has on screen is not put on the agent's result", () => {
+	// Agent review round 1, F2. Presses inside a popup window never reach the
+	// opener tab's arbiter, so the wiring decides by the one fact it has: an
+	// agent cannot act in a popup, and a presented one has a person in it.
+	const wiring = readFileSync("src/main/browser/index.ts", "utf8");
+	assert.match(
+		wiring,
+		/const popupOnScreen = \(\): boolean =>\s*!child\.isDestroyed\(\) && child\.isVisible\(\);/,
+		"on screen means a live, visible window - the host's own two booleans",
+	);
+	const handler = wiring.match(
+		/childContents\.setWindowOpenHandler\(\(\) => \{([\s\S]*?)\n\t{3}\}\);/,
+	);
+	assert.ok(handler, "the popup's own window-open handler");
+	assert.match(
+		handler[1].replace(/^\s*\/\/.*$/gm, ""),
+		/downloads\.noteRefusedPopup\(tabId, "popup_from_popup"\);\s*if \(!popupOnScreen\(\)\) host\.notePageOpenRefused\(tabId\);\s*return \{ action: "deny" \};\s*$/,
+		"an armed download is still answered; the count is skipped only for a popup on screen; the open is denied either way",
+	);
+});
+
 test("a tab a PERSON opened from the page is not reported as the agent's: their press, Take over, and a user's own tab", async () => {
 	const { host, cdp, registry, record, arbiter, act } = await presenceRig();
 	installClickFixture(cdp, () => {});

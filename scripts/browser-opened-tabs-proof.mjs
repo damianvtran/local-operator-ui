@@ -19,6 +19,8 @@
  * fails if the marker (or any string at all) reaches a result's `opened_tabs`.
  *
  *   (default)  the pass/fail rows on loopback fixtures
+ *   --glide    only the person-click-during-the-agent's-glide sweep (it also
+ *              runs at the end of the default rows)
  *   --timing   per fixture, n runs: how long after the page's own click
  *              handler the child was requested, how long after it the click
  *              answered, and whether the count was on THAT click's result or
@@ -35,7 +37,7 @@
  * or LOP_ variables, notifications and telemetry off, the mock keychain, and
  * the app reaped by exact process group.
  *
- * Usage: node scripts/browser-opened-tabs-proof.mjs [--timing] [--n 10]
+ * Usage: node scripts/browser-opened-tabs-proof.mjs [--timing] [--glide] [--n 10]
  *          [--out <file.json>]
  * Needs a built app (`out/main/index.js`).
  */
@@ -64,6 +66,8 @@ const option = (name, fallback) => {
 	return at > -1 ? process.argv[at + 1] : fallback;
 };
 const N = Number(option("--n", "10"));
+/** Runs per delay in the person-during-glide sweep (`--glide-n`). */
+const N_GLIDE = Number(option("--glide-n", "5"));
 const SCRATCH = join(tmpdir(), `lo-opened-tabs-proof-${process.pid}`);
 const HOME_DIR = join(SCRATCH, "home");
 const CONFIG_DIR = join(SCRATCH, "config");
@@ -127,6 +131,12 @@ function fixturePage(kind) {
 	// event at (120, 40) lands on it whatever the fonts do.
 	const block =
 		'style="position:fixed;left:0;top:0;width:240px;height:80px;display:block;background:#ddd"';
+	// The link an agent clicks, and - far from it - a button that does nothing,
+	// for a person to press while the agent's click is on its way.
+	if (kind === "link-and-inert")
+		return `${head}<a id="go" ${block} target="_blank" rel="noopener" href="/child">go</a><button id="inert" type="button" style="position:fixed;left:600px;top:300px;width:240px;height:80px">inert</button>${script(
+			`const a = document.getElementById('go'); a.addEventListener('click', () => { const T = Date.now(); a.href = ${CHILD}; });`,
+		)}`;
 	if (kind === "link" || kind === "link-noopener")
 		return `${head}<a id="go" ${block} target="_blank"${kind === "link-noopener" ? ' rel="noopener"' : ""} href="/child">go</a>${script(
 			`const a = document.getElementById('go'); a.addEventListener('click', () => { const T = Date.now(); a.href = ${CHILD}; });`,
@@ -827,6 +837,88 @@ async function personClick(title, x, y) {
 	}
 }
 
+// ---- a person's click while the agent's click is on its way -----------------
+
+/**
+ * The agent clicks a link; `afterMs` after that call is SENT, a person presses
+ * an inert button elsewhere on the same page. With the tab presented, the
+ * agent's click glides for up to 220 ms before it is dispatched, so the
+ * person's press lands BETWEEN the command's admission and its dispatch - and
+ * the press order is then person, agent: the tab is the agent's and must be
+ * reported (agent review round 1, F1; before the fix it was told 0 of 20).
+ *
+ * `afterMs === null` is the control with no person. Returns how many of `n`
+ * runs opened a tab and how many told the agent (on the click or the next
+ * result), plus the click's wall time, which is what shows the glide ran.
+ */
+async function glideSweep(site, afterMs, n, { present = true } = {}) {
+	let opened = 0;
+	let told = 0;
+	let pressed = 0;
+	const walls = [];
+	for (let i = 0; i < n; i += 1) {
+		const tab = await openOn(site, "/link-and-inert");
+		const tabId = Number(String(tab).split(":")[1]);
+		if (present) {
+			// A WATCHED tab: the view is shown and this is the tab in front, which
+			// is what makes the presence pointer glide before the click.
+			await rendererEvaluate(
+				`window.api.browser.setViewVisible(true).then(() => window.api.browser.activateTab(${tabId})).then((s) => "ok")`,
+			);
+		}
+		const before = (await callOk("tabs")).total;
+		const sentAt = Date.now();
+		const clicking = call("click", { tab, selector: "#go" });
+		let person = Promise.resolve(false);
+		if (afterMs !== null) {
+			await sleep(afterMs);
+			person = personClick("opened link-and-inert", 720, 340);
+		}
+		const [clicked, landed] = await Promise.all([clicking, person]);
+		walls.push(Date.now() - sentAt);
+		if (landed) pressed += 1;
+		await sleep(500);
+		const next = await callOk("read", { tab });
+		if ((await callOk("tabs")).total - before === 1) opened += 1;
+		const said = [clicked.ok ? noteOf(clicked.result) : null, noteOf(next)];
+		if (said.includes(counts(1, 0, 0))) told += 1;
+		await closeTab(tab);
+	}
+	if (present)
+		await rendererEvaluate(
+			'window.api.browser.setViewVisible(false).then(() => "ok")',
+		);
+	return { afterMs, n, opened, told, pressed, wallMedianMs: median(walls) };
+}
+
+/** The sweep as rows: every delay inside the glide must tell the agent every
+ * time, and the controls say the rig itself is sound. */
+async function runGlide(site) {
+	const out = [];
+	const control = await glideSweep(site, null, N_GLIDE);
+	out.push({ ...control, label: "no person" });
+	check(
+		"control, tab presented, no person: the agent's link click is told every time",
+		control.opened === N_GLIDE && control.told === N_GLIDE,
+		`opened ${control.opened}/${N_GLIDE}, told ${control.told}/${N_GLIDE}, click call median ${control.wallMedianMs} ms`,
+	);
+	for (const afterMs of [0, 40, 80, 120]) {
+		const swept = await glideSweep(site, afterMs, N_GLIDE);
+		out.push({
+			...swept,
+			label: `person ${afterMs} ms after the click is sent`,
+		});
+		check(
+			`a person's click ${afterMs} ms after the agent's click is sent (inside its glide): the tab the agent's click opened is still told`,
+			swept.opened === N_GLIDE &&
+				swept.told === N_GLIDE &&
+				swept.pressed === N_GLIDE,
+			`opened ${swept.opened}/${N_GLIDE}, told ${swept.told}/${N_GLIDE}, person's press landed ${swept.pressed}/${N_GLIDE}, click call median ${swept.wallMedianMs} ms`,
+		);
+	}
+	return out;
+}
+
 // ---- timing ----------------------------------------------------------------
 
 const median = (values) => {
@@ -918,7 +1010,11 @@ async function main() {
 		);
 		await approve(siteOrigin);
 		if (flag("--timing")) report.timing = await runTiming(siteOrigin);
-		else await runFixtures(siteOrigin);
+		else if (flag("--glide")) report.glide = await runGlide(siteOrigin);
+		else {
+			await runFixtures(siteOrigin);
+			report.glide = await runGlide(siteOrigin);
+		}
 	} finally {
 		site.server.close();
 		await app.stop();

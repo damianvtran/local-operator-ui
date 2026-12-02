@@ -449,15 +449,35 @@ export class PresenceController {
 			throw refusal("user_takeover", tab.tabId);
 	}
 
-	/** The second check, immediately before an action's dispatch (after its
-	 * glide). Spends what is left of the command's budget. */
+	/**
+	 * The second check, immediately before an action's dispatch (after its
+	 * glide). Spends what is left of the command's budget.
+	 *
+	 * AND THE MOMENT THE AGENT'S PRESS IS ITS OWN (`HumanArbiter.agentActed`).
+	 * The host marks the command once at admission, which is right for the
+	 * verbs that never come here (`goto`, an `open` that navigates) - but a
+	 * click resolves its target and glides for up to `MOVE_AWAIT_MAX_MS` on a
+	 * watched tab before anything is dispatched, and a person who presses
+	 * during that glide pressed BEFORE the agent, not after. Marked only at
+	 * admission, their press stood as the last one and the tab the agent's own
+	 * click then opened went unreported (agent review round 1, F1: told 0 of 20
+	 * with a person's click 0-120 ms after the agent's click was sent). So it
+	 * is marked again here, after the hold has let the person finish - the
+	 * last point before the press exists - and "who pressed last" is decided
+	 * by the order of the presses rather than of the commands' arrival.
+	 *
+	 * Only for a command `admit` admitted (it holds a budget): that is the
+	 * driving session's acting command and nothing else. A recheck with
+	 * unknown params claims nothing.
+	 */
 	async recheck(
 		tab: PresenceTab,
 		params: Record<string, unknown>,
 	): Promise<void> {
 		if (!agentDrivable(tab)) return;
-		const budget = this.budgets.get(params) ?? this.options.arbiter.newBudget();
-		await this.hold(tab, budget);
+		const admitted = this.budgets.get(params);
+		await this.hold(tab, admitted ?? this.options.arbiter.newBudget());
+		if (admitted) this.options.arbiter.agentActed(tab.tabId);
 	}
 
 	private async hold(
