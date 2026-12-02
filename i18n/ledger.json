@@ -138126,8 +138126,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "40ac5e2a28358c66e02cedeb8f4a0e1e8494dace897d715bc3c527dd0f9f9dde",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "2960d17f47c539d7a3c7408572b03a8bf7e316e14311385a75a154fdce06c2d3",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138136,27 +138136,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-es",
+					"instance": "dee245ea7ce3-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-es.json",
-					"receipt_sha256": "daef1c654ca956e46ac12c88c44734fffcd194c34ccd3b41d275a4444f9615ec"
+					"receipt": "i18n/receipts/dee245ea7ce3-es.json",
+					"receipt_sha256": "a13573ebc77a5e780546365968ffacb3289a24495429f739b3c3ff19968c4763",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 changed keys verified clean (no_access_hint, empty_vaults, item_staged): neutral es, tú/infinitive, matches bóvedas compartidas and Abrir en la consola."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "40ac5e2a28358c66e02cedeb8f4a0e1e8494dace897d715bc3c527dd0f9f9dde",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-es.json",
+							"receipt_sha256": "daef1c654ca956e46ac12c88c44734fffcd194c34ccd3b41d275a4444f9615ec"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "71d54b15b40047d3252f2611a8420a80c25be2f0e37e272bed2c8f3f1398b6d5",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "077e27dbb13aebe249e5ddbeb1e483fc062e4cdfe8518090e9a6a627ba9895bc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138165,27 +138191,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-fr",
+					"instance": "dee245ea7ce3-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-fr.json",
-					"receipt_sha256": "8a8e288786f5205f742ac8b5567d21fbeabbe4f59502fb23b144706ee3881459"
+					"receipt": "i18n/receipts/dee245ea7ce3-fr.json",
+					"receipt_sha256": "24c57484e39fc8ceb2eba57ff03737f4937581713d72f37e590f54b030456268",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: vous/infinitive, U+2019 apostrophes, matches coffres partagés and Ouvrir dans la console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "71d54b15b40047d3252f2611a8420a80c25be2f0e37e272bed2c8f3f1398b6d5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-fr.json",
+							"receipt_sha256": "8a8e288786f5205f742ac8b5567d21fbeabbe4f59502fb23b144706ee3881459"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "a8c7373a656737699a2b9fd38f7df5a18dcda88dcfa5f0ea7aa1c078ded19067",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "810dc4f46a7d2f7b34bd32bd179091ad712e78c5ff089a33778db85826cac08e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138194,27 +138246,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-hi",
+					"instance": "dee245ea7ce3-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-hi.json",
-					"receipt_sha256": "529a063e4e2ad2fc7485628c45c74c608da5b2bb4fda9afa55cf4c07ff360fa4"
+					"receipt": "i18n/receipts/dee245ea7ce3-hi.json",
+					"receipt_sha256": "3c8ebbc2532b15c4af49c3b9bc12b13b7351ebea2939f40d0f3b54588711ea14",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: आप/polite imperative, danda ।, nukta intact, matches साझा Vault and Radient Console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "a8c7373a656737699a2b9fd38f7df5a18dcda88dcfa5f0ea7aa1c078ded19067",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-hi.json",
+							"receipt_sha256": "529a063e4e2ad2fc7485628c45c74c608da5b2bb4fda9afa55cf4c07ff360fa4"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "0153a0f152752a03d0f82ba7cf7a3f4155059a5e5a5196fa04964882e05bacbd",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "a6ff33682487294c064978c197e23e6b29ad8266acca517bfe282494e163026e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138223,27 +138301,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-ru",
+					"instance": "dee245ea7ce3-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-ru.json",
-					"receipt_sha256": "6399b848904df698535b2d665b4a12f02d269d3487aa45e83550d328dc1292a1"
+					"receipt": "i18n/receipts/dee245ea7ce3-ru.json",
+					"receipt_sha256": "d9b743fe826315be68a69e15ad3bc2a21f9090c0d694dd250ccdf966628ebf29",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: вы/infinitive, genitive plural, comma before чтобы, matches общие хранилища and Открыть в консоли."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "0153a0f152752a03d0f82ba7cf7a3f4155059a5e5a5196fa04964882e05bacbd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-ru.json",
+							"receipt_sha256": "6399b848904df698535b2d665b4a12f02d269d3487aa45e83550d328dc1292a1"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "003a41c188ec8b1b378591e907879d76e7cc15b4ca44fba81838b5ad974880d2",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "2c78185e59166a81602c32aee45996160835778b66ef51812cb4a6e701473d3f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138252,27 +138356,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-ur",
+					"instance": "dee245ea7ce3-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-ur.json",
-					"receipt_sha256": "48b7744f92f79eadd5be7ee75b5dac94563d275d8dfae6c38c9ee7961f6b153d"
+					"receipt": "i18n/receipts/dee245ea7ce3-ur.json",
+					"receipt_sha256": "e66f377c5c0e8453d15b5314ef3c7acc26109ad8c571bc0755e4b63248e3b9ed",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: آپ/polite imperative, RTL logical order, zero manual bidi controls, Urdu full stop ۔, matches مشترکہ Vault and Radient Console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "003a41c188ec8b1b378591e907879d76e7cc15b4ca44fba81838b5ad974880d2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-ur.json",
+							"receipt_sha256": "48b7744f92f79eadd5be7ee75b5dac94563d275d8dfae6c38c9ee7961f6b153d"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "daf5cee39b6d5306bc9e907d5862a29d3b7e7e95b8c2b51d95ca3192f9edfbdf",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "aa81611e78c6b6bc3507ebadb84c1da18d4d10a0e67ac8c78b6159cc555fef31",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138281,27 +138411,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-vi",
+					"instance": "dee245ea7ce3-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-vi.json",
-					"receipt_sha256": "cfa059df015910bd99328b84e5a29a0e77751edc27e49877d7fbadd7361b06db"
+					"receipt": "i18n/receipts/dee245ea7ce3-vi.json",
+					"receipt_sha256": "3cbfc899ae65181164fe1f44190b343c5ca4853bfa79e50bf3d22efb59f8ecc3",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 changed keys verified clean (no_access_hint, empty_vaults, item_staged): NFC, direct verb-led copy, matches kho dùng chung and Radient Console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "daf5cee39b6d5306bc9e907d5862a29d3b7e7e95b8c2b51d95ca3192f9edfbdf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-vi.json",
+							"receipt_sha256": "cfa059df015910bd99328b84e5a29a0e77751edc27e49877d7fbadd7361b06db"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "4a033bb134141474869812536494821d672d8699b26d4f4d8fd1b0aa3945a3df",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "3b085926d95bb236cdc94026a066f0339846f6ee5b2a5aaef733c74bebb9fc31",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138310,21 +138466,47 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-zh-CN",
+					"instance": "dee245ea7ce3-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-zh-CN.json",
-					"receipt_sha256": "6c004c00a6b99a3ec4a545e94c0583a114940ecfcb7529e938331f21a7570bd4"
+					"receipt": "i18n/receipts/dee245ea7ce3-zh-CN.json",
+					"receipt_sha256": "a0cc237523d8f0936b9f18f58799f491262b589c259b723970780a667bfb073d",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: no CJK-Latin spaces, full-width 。, matches 共享保险库 and Radient Console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "4a033bb134141474869812536494821d672d8699b26d4f4d8fd1b0aa3945a3df",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-zh-CN.json",
+							"receipt_sha256": "6c004c00a6b99a3ec4a545e94c0583a114940ecfcb7529e938331f21a7570bd4"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
