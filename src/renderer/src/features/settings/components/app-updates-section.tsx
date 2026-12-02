@@ -16,6 +16,7 @@ import type { FC } from "react";
 import { useEffect, useState } from "react";
 import type { DaemonStatusSnapshot } from "../../../../../shared/backend-status";
 import { AppUpdates } from "./app-updates";
+import { OvernightUpdatesSetting } from "./overnight-updates-setting";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 
 /**
@@ -361,6 +362,7 @@ export const AppUpdatesSection: FC = () => {
 				<div data-combined-update-return="">
 					<AppUpdates appVersion={appVersion} />
 				</div>
+				<OvernightUpdatesSetting />
 			</div>
 		</SettingsSection>
 	);

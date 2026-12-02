@@ -1,0 +1,6 @@
+{
+  "ui.settings.overnight_updates.label": "Automatic updates",
+  "ui.settings.overnight_updates.description": "Install updates overnight while this Mac is idle with no windows open, or install ready app updates when you quit without reopening. Your running sessions keep going.",
+  "ui.settings.overnight_updates.unavailable": "Automatic updates aren’t available on this setup right now.",
+  "ui.settings.overnight_updates.write_failed": "Couldn’t save your automatic update preference."
+}

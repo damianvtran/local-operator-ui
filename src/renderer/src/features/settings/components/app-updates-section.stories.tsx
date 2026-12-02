@@ -177,6 +177,7 @@ type StoryWorld = {
 	 * independently.
 	 */
 	lastInstallAttempt?: Record<string, unknown> | null;
+	overnight?: boolean | null | "save-fails";
 };
 
 const scriptedUpdater = ({
@@ -389,10 +390,30 @@ const updaterRef = () =>
  */
 const installFixtures = (world: StoryWorld) => {
 	const window_ = window as unknown as {
-		api: { updater: unknown; systemInfo: unknown };
+		api: {
+			updater: unknown;
+			systemInfo: unknown;
+			preferences?: Window["api"]["preferences"];
+		};
 		__loSectionFixtures?: boolean;
 		__loUpdater?: ReturnType<typeof scriptedUpdater>;
 	};
+	if (world.overnight !== undefined) {
+		let enabled = world.overnight === "save-fails" ? true : world.overnight;
+		window_.api.preferences = {
+			overnightUpdates: async (value) => {
+				if (value !== undefined) {
+					if (world.overnight === "save-fails")
+						throw new Error("Fixture write refused");
+					enabled = value;
+				}
+				return enabled ?? null;
+			},
+		};
+	} else {
+		// biome-ignore lint/performance/noDelete: isolate stories that omit overnight fixtures by removing the preferences bridge
+		delete window_.api.preferences;
+	}
 	if (window_.__loSectionFixtures) return;
 	window_.__loSectionFixtures = true;
 	const scripted = scriptedUpdater(world);
@@ -596,6 +617,7 @@ const meta = {
 	decorators: [
 		(Story, context) => {
 			installFixtures({
+				overnight: context.parameters.overnight as StoryWorld["overnight"],
 				verdict: context.parameters.verdict as UpdateCheckVerdict,
 				numbers: (context.parameters.numbers ??
 					REPORTED_MACHINE) as MachineNumbers,
@@ -631,6 +653,18 @@ type Story = StoryObj<typeof meta>;
  * press leaves the offer standing and says nothing ITSELF: the notification's
  * own "a new server update is available" line is still up beside it.
  */
+export const AutomaticOvernightUpdates: Story = {
+	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: true },
+};
+
+export const AutomaticOvernightUpdatesUnavailable: Story = {
+	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: null },
+};
+
+export const AutomaticOvernightUpdatesSaveError: Story = {
+	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: "save-fails" },
+};
+
 export const ServerUpdateOffered: Story = {
 	render: () => <ReportFrame expect="Server update available" />,
 };

@@ -356,22 +356,23 @@ export function fileUrlForDirectory(path: string): string {
  * Only `updateBundleURL` differs here, and it differs because it is the point of
  * the change: our staging directory instead of one under Squirrel's cache.
  *
- * `launchAfterInstallation: true` is kept because ShipIt relaunching the app is
- * how a successful install ends - it logs `Launching new ShipIt ... with
- * instructions to launch ...` - and the app's own relaunch watchdog sits behind
- * it for the failure case, refusing to start an app that is already running so
- * the two cannot fight.
+ * Manual installs keep `launchAfterInstallation: true` and their watchdog.
+ * Automatic installs (overnight and explicit-Quit) pass false: the shipped
+ * Electron 45.1.0 pins Squirrel.Mac fffea30e4a339a7f7d69a3391314b72548d209bd,
+ * whose ShipIt-main.m guards the entire post-install application launch
+ * (success and failure) with this bit.
  */
 export function shipItStatePlist(input: {
 	bundleIdentifier: string;
 	targetBundlePath: string;
 	updateBundlePath: string;
+	launchAfterInstallation?: boolean;
 }): Record<string, unknown> {
 	return {
 		bundleIdentifier: input.bundleIdentifier,
 		targetBundleURL: fileUrlForDirectory(input.targetBundlePath),
 		updateBundleURL: fileUrlForDirectory(input.updateBundlePath),
-		launchAfterInstallation: true,
+		launchAfterInstallation: input.launchAfterInstallation ?? true,
 		useUpdateBundleName: true,
 	};
 }
@@ -437,6 +438,8 @@ export function buildInstallerSpawn(input: {
 	label: string;
 	statePath: string;
 	logPath: string;
+	/** A stay-closed handoff must never force an unresponsive app to quit. */
+	allowForcedQuit?: boolean;
 	/**
 	 * Overrides the escalation ladder's two graces, in whole seconds. Production
 	 * passes nothing and gets the measured defaults above; a test drives SHORT
@@ -498,6 +501,10 @@ if ! kill -0 "$app_pid" 2>/dev/null; then
 	start_installer
 fi
 log_stage "the first grace expired with the app still there"
+if [ "$LO_UPDATE_INSTALLER_ALLOW_FORCED_QUIT" = 0 ]; then
+	log_stage "unattended handoff deferred: the app did not exit on its own"
+	exit 1
+fi
 if target_is_app; then
 	log_stage "asking the app to stop (SIGTERM)"
 	kill -TERM "$app_pid" 2>/dev/null
@@ -535,6 +542,9 @@ start_installer
 			LO_UPDATE_INSTALLER_STATE: input.statePath,
 			LO_UPDATE_INSTALLER_LOG: input.logPath,
 			LO_UPDATE_INSTALLER_APP_EXEC: input.appExecPath,
+			...(input.allowForcedQuit === false && {
+				LO_UPDATE_INSTALLER_ALLOW_FORCED_QUIT: "0",
+			}),
 		},
 		// `sh -c <script> <name> <pid>`: the name is $0 and the pid is $1, so the
 		// script text carries no path and no number that a process listing of it

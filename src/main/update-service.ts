@@ -12,6 +12,7 @@ import {
 	closeSync,
 	createReadStream,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -22,6 +23,7 @@ import {
 	statfsSync,
 	writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as https from "node:https";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
@@ -56,7 +58,17 @@ import {
 	servingInstallReadings,
 } from "./backend-version-drift";
 import type { BackendServiceManager } from "./backend/backend-service";
+import type { IdleStopResult } from "./backend/desktop-idle-update";
 import { applyHoldLocale } from "./main-locale";
+import {
+	isOvernightUpdateAllowed,
+	overnightTargets,
+	runOvernightCutover,
+} from "./overnight-update-policy";
+import {
+	readOvernightUpdatePreference,
+	writeOvernightUpdatePreference,
+} from "./overnight-update-preference";
 import {
 	type UpdateReport,
 	type UpdateReportFailureKind,
@@ -92,8 +104,11 @@ import {
 import { LogFileType, logger } from "./backend/logger";
 import {
 	type ManagedUpdateOutcome,
+	OvernightPromotionDeferred,
 	managedPythonRoot,
 	publishedBackendVersion,
+	readManagedSelection,
+	retainManagedOvernightPredecessors,
 	updateManagedPython,
 } from "./backend/managed-python";
 import { managedPythonOptions } from "./backend/managed-python-options";
@@ -194,6 +209,8 @@ import {
 	moveToApplications,
 	parsePipShowVersion,
 	parseSealViolations,
+	pendingInstallMarkerPath,
+	pendingServerUpdateMarkerPath,
 	readFreeBytes,
 	readInstallIdentity,
 	readLastInstallAttempt,
@@ -317,6 +334,12 @@ const CACHE_DIR_NAME_OK_REGEX = /^[A-Za-z0-9._-]+$/;
 
 /** The pending artifacts the updater-cache reap may remove (never directories). */
 const UPDATER_CACHE_PENDING_FILE_REGEX = /\.zip$/i;
+
+/**
+ * Bound keeping background desktop pre-staging out of the initial 3 s startup
+ * check burst (and overridable via constructor options for deterministic tests).
+ */
+const BACKGROUND_PRESTAGE_INITIAL_DELAY_MS = 30_000;
 
 /**
  * How often a live install is re-checked while the app is open, in ms.
@@ -656,20 +679,31 @@ export function runExtraction(
 	zipPath: string,
 	stagingRoot: string,
 	/**
-	 * The extractor, and how long it may take. Both are arguments so a test can
-	 * drive the wedge the bound exists for without waiting ten minutes for it, and
-	 * so the timeout is provable rather than asserted in prose.
+	 * The extractor, how long it may take, and an optional abort signal for
+	 * preempting background pre-staging. Both command and timeout are arguments
+	 * so a test can drive the wedge the bound exists for without waiting ten
+	 * minutes for it, and so the timeout is provable rather than asserted in prose.
 	 */
-	options: { command?: string; timeoutMs?: number } = {},
+	options: { command?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+	if (options.signal?.aborted) {
+		return Promise.resolve({ ok: false, reason: "extraction aborted" });
+	}
 	const command = options.command ?? DITTO_PATH;
 	const timeoutMs = options.timeoutMs ?? EXTRACTION_TIMEOUT_MS;
 	return new Promise((resolve) => {
 		let settled = false;
+		const onAbort = () => {
+			killExtractionTree(child.pid, (message) =>
+				logger.warn(message, LogFileType.UPDATE_SERVICE),
+			);
+			finish({ ok: false, reason: "extraction aborted" });
+		};
 		const finish = (result: { ok: true } | { ok: false; reason: string }) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			options.signal?.removeEventListener("abort", onAbort);
 			resolve(result);
 		};
 		const child = spawn(command, extractionArguments(zipPath, stagingRoot), {
@@ -684,6 +718,11 @@ export function runExtraction(
 			detached: true,
 			stdio: ["ignore", "ignore", "pipe"],
 		});
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+		if (options.signal?.aborted) {
+			onAbort();
+			return;
+		}
 		let stderr = "";
 		child.stderr?.on("data", (chunk: Buffer | string) => {
 			stderr += String(chunk);
@@ -1941,6 +1980,9 @@ function ensureRelaunchWatchdog(input: {
 	) => number | null;
 	log: (message: string) => void;
 }): boolean {
+	// Re-open is not a recovery action for an automatic or explicit-Quit stay-closed
+	// install. This also covers a different application process entering the launch hold.
+	if (input.marker.stayClosed) return false;
 	const pid = input.marker.watchdogPid;
 	const commandLine =
 		pid == null
@@ -2339,9 +2381,24 @@ function defaultStartRelaunchWatchdog(
 	});
 }
 
+// Preparation and commit carry the same intent. Only the standalone manual
+// path may hand the artifact to Electron's fallback installer.
+type AppInstallIntent = "manual" | "manual-direct" | "stay-closed";
+
 type PreparedAppInstall = {
 	targetVersion: string;
 	handoff: InstallerHandoff | null;
+	intent: AppInstallIntent;
+	artifactPath?: string;
+};
+
+type StagedQuitApp = {
+	targetVersion: string;
+	intent: "stay-closed";
+	handoff: InstallerHandoff;
+	artifactPath: string;
+	incumbentBundlePath: string;
+	incumbentVersion: string;
 };
 
 // The native handoff belongs to the updater singleton, not to the window that
@@ -2716,6 +2773,30 @@ export class UpdateService {
 
 	/** S3: why this launch skips app-initiated update work; null for product launches. */
 	private readonly quietReason: string | null;
+	private readonly overnightWindowless: (() => boolean) | undefined;
+	private readonly backgroundPrestageInitialDelayMs: number;
+	private readonly serviceStartedAt = performance.now();
+	private overnightInFlight = false;
+	private overnightStayClosed = false;
+	private overnightQuitBegan = false;
+	private overnightDownload: CancellationToken | null = null;
+	private stagedQuitApp: StagedQuitApp | null = null;
+	private backgroundPrestageInFlight = false;
+	private backgroundPrestageAbort: AbortController | null = null;
+	private backgroundPrestagePromise: Promise<void> | null = null;
+	private backgroundPrestageDelayTimer: NodeJS.Timeout | null = null;
+	private readonly failedPrestageVersions = new Set<string>();
+	private desktopWindowEpoch = 0;
+	private suspended = false;
+	private lastResume = performance.now();
+	private readonly onPowerResume = () => {
+		this.suspended = false;
+		this.lastResume = performance.now();
+		this.armPostWakeCheck();
+	};
+	private readonly onPowerSuspend = () => {
+		this.suspended = true;
+	};
 
 	/**
 	 * Initialize the update service
@@ -2723,7 +2804,7 @@ export class UpdateService {
 	 * @param backendService - Optional backend service manager for restarting the backend after updates
 	 */
 	constructor(
-		mainWindow: BrowserWindow,
+		mainWindow: BrowserWindow | null,
 		backendService?: BackendServiceManager,
 		/**
 		 * S3 (mac proof capture): when set, this launch is a rig's armed boot
@@ -2734,11 +2815,19 @@ export class UpdateService {
 		 * running, and an update card must not enter an evidence frame. Omitted
 		 * (every product launch) leaves the service exactly as it was.
 		 */
-		options?: { quietReason?: string | null },
+		options?: {
+			quietReason?: string | null;
+			overnightWindowless?: () => boolean;
+			backgroundPrestageInitialDelayMs?: number;
+		},
 	) {
 		this.mainWindow = mainWindow;
 		this.backendService = backendService || null;
 		this.quietReason = options?.quietReason ?? null;
+		this.overnightWindowless = options?.overnightWindowless;
+		this.backgroundPrestageInitialDelayMs =
+			options?.backgroundPrestageInitialDelayMs ??
+			BACKGROUND_PRESTAGE_INITIAL_DELAY_MS;
 
 		// Determine if we're in dev mode
 		// `app.isPackaged` alone: `ELECTRON_RENDERER_URL` used to switch a
@@ -2833,7 +2922,8 @@ export class UpdateService {
 		 * is registered here rather than in `startPeriodicUpdateChecks` because it
 		 * is about the machine's state, not about the schedule.
 		 */
-		powerMonitor.on("resume", () => this.armPostWakeCheck());
+		powerMonitor.on("resume", this.onPowerResume);
+		powerMonitor.on("suspend", this.onPowerSuspend);
 	}
 
 	/**
@@ -2850,7 +2940,7 @@ export class UpdateService {
 				"Running the update check this machine's wake armed",
 				LogFileType.UPDATE_SERVICE,
 			);
-			void this.checkForAllUpdates(true);
+			void this.checkScheduledUpdates();
 		}, POST_WAKE_CHECK_DELAY_MS);
 		this.postWakeCheckTimer.unref();
 	}
@@ -2871,12 +2961,717 @@ export class UpdateService {
 				"Running scheduled update check (every 5 minutes)",
 				LogFileType.UPDATE_SERVICE,
 			);
-			this.checkForAllUpdates(true);
+			void this.checkScheduledUpdates();
 		}, 300000);
 
 		logger.info(
 			"Periodic update checks scheduled (every 5 minutes)",
 			LogFileType.UPDATE_SERVICE,
+		);
+	}
+
+	/** The service stays alive without a window on macOS. A reopened window
+	 * revokes every overnight windowless plan made during the previous interval. */
+	public setDesktopWindow(window: BrowserWindow | null): void {
+		this.desktopWindowEpoch++;
+		this.mainWindow = window;
+		if (window && this.overnightInFlight) this.overnightDownload?.cancel();
+	}
+
+	/** An intentional Quit never waits for discovery, staging or the network,
+	 * while preserving an already-staged stay-closed app bundle for will-quit. */
+	public stopOvernightChecks(): void {
+		this.overnightQuitBegan = true;
+		this.backgroundPrestageAbort?.abort();
+		this.overnightDownload?.cancel();
+		if (this.postWakeCheckTimer) {
+			clearTimeout(this.postWakeCheckTimer);
+			this.postWakeCheckTimer = null;
+		}
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+			this.backgroundPrestageDelayTimer = null;
+		}
+	}
+
+	/** A declined quit dialog cancels quit; resume normal automatic update checks. */
+	public resumeAfterCancelledQuit(): void {
+		this.overnightQuitBegan = false;
+	}
+
+	public canScheduleOvernight(): boolean {
+		return (
+			this.overnightWindowless !== undefined &&
+			process.platform === "darwin" &&
+			app.isPackaged &&
+			!this.isNpxInstall &&
+			!this.quietReason
+		);
+	}
+
+	private automaticPreference(): boolean | null {
+		return readOvernightUpdatePreference(app.getPath("userData"));
+	}
+
+	private shouldSuppressRendererEvents(): boolean {
+		return this.backgroundPrestageInFlight || this.overnightInFlight;
+	}
+
+	private isStagedQuitAppIntact(staged: StagedQuitApp | null): boolean {
+		if (!staged || staged.intent !== "stay-closed") return false;
+		const bundlePath = this.runningBundlePath();
+		return (
+			bundlePath !== null &&
+			staged.incumbentBundlePath === bundlePath &&
+			staged.incumbentVersion === app.getVersion() &&
+			this.isNewerVersion(staged.targetVersion, app.getVersion()) &&
+			existsSync(staged.handoff.stagedAppPath) &&
+			existsSync(staged.handoff.statePath) &&
+			isExecutableFile(staged.handoff.shipItPath)
+		);
+	}
+
+	private discardStagedQuitApp(): void {
+		const staged = this.stagedQuitApp;
+		this.stagedQuitApp = null;
+		if (staged) this.discardPreparedApp(staged.handoff);
+	}
+
+	private scheduleBackgroundPrestage(info: UpdateInfo): void {
+		if (
+			!this.canScheduleOvernight() ||
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight
+		)
+			return;
+		const elapsed = performance.now() - this.serviceStartedAt;
+		const remaining = this.backgroundPrestageInitialDelayMs - elapsed;
+		if (remaining <= 0) {
+			void this.maybePrestageDesktopUpdate(info);
+			return;
+		}
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+		}
+		this.backgroundPrestageDelayTimer = setTimeout(() => {
+			this.backgroundPrestageDelayTimer = null;
+			void this.maybePrestageDesktopUpdate(info);
+		}, remaining);
+		this.backgroundPrestageDelayTimer.unref();
+	}
+
+	private async cancelBackgroundPrestage(): Promise<void> {
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+			this.backgroundPrestageDelayTimer = null;
+		}
+		this.backgroundPrestageAbort?.abort();
+		this.overnightDownload?.cancel();
+		const pending = this.backgroundPrestagePromise;
+		if (pending) {
+			try {
+				await pending;
+			} catch {
+				// The pre-stage task logs its own error and releases its lease in finally.
+			}
+		}
+	}
+
+	private async findVerifiedCachedArtifact(
+		info: UpdateInfo,
+	): Promise<string | null> {
+		const verified = await this.verifyStagedArtifactForInfo(info, {
+			mutateVerifiedState: false,
+		});
+		return verified.ok ? verified.artifactPath : null;
+	}
+
+	/**
+	 * Quietly download and pre-stage a stay-closed ShipIt bundle in the
+	 * background so explicit Cmd+Q (or overnight windowless cutover) can swap
+	 * immediately without reopening. Single-slot, renderer-silent, preemptible.
+	 */
+	private async maybePrestageDesktopUpdate(info: UpdateInfo): Promise<void> {
+		// Cheap local eligibility pre-checks BEFORE any network or disk I/O.
+		if (!this.canScheduleOvernight()) return;
+		if (this.automaticPreference() !== true) return;
+		if (
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight
+		)
+			return;
+		if (process.versions.electron !== "45.1.0") {
+			logger.info(
+				`Skipping automatic update pre-staging: unsupported Electron runtime ${process.versions.electron ?? "unknown"} (expected 45.1.0).`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return;
+		}
+		if (
+			!isReadableVersion(info.version) ||
+			!this.isNewerVersion(info.version, app.getVersion())
+		)
+			return;
+		if (
+			this.failedVerificationVersions.has(info.version) ||
+			this.failedPrestageVersions.has(info.version)
+		)
+			return;
+		if (
+			this.stagedQuitApp?.targetVersion === info.version &&
+			this.isStagedQuitAppIntact(this.stagedQuitApp)
+		)
+			return;
+		if (!this.noOvernightInstallMarker()) return;
+		if (
+			currentUpdateOperation() !== null ||
+			this.updateStage !== "idle" ||
+			this.livePendingInstallMarker() !== null
+		)
+			return;
+		const bundlePath = this.runningBundlePath();
+		if (
+			!bundlePath ||
+			!app.isInApplicationsFolder() ||
+			this.runningFromDiskImage() !== null ||
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0
+		)
+			return;
+		const shipItPath = shipItPathInBundle(bundlePath);
+		if (!shipItPath || !isExecutableFile(shipItPath)) return;
+		const userDataDir = app.getPath("userData");
+		if (!sameVolume(deviceId(userDataDir), deviceId(bundlePath))) return;
+		const installedBundleSize = measureDirectoryBytes(bundlePath) ?? 0;
+		const files = (info.files ?? []) as UpdateFileMetadata[];
+		const artifactSize =
+			files.find((f) => typeof f?.size === "number" && f.size > 0)?.size ?? 0;
+		const neededBytes = Math.max(
+			requiredDiskBytes({ artifactSize, installedBundleSize }),
+			APP_OWNED_PUBLISH_HEADROOM_BYTES,
+		);
+		const bundleFree = this.freeBytesAt(path.dirname(bundlePath));
+		const userDataFree = this.freeBytesAt(userDataDir);
+		const minFree =
+			bundleFree != null && userDataFree != null
+				? Math.min(bundleFree, userDataFree)
+				: (bundleFree ?? userDataFree);
+		if (minFree == null || minFree < neededBytes) return;
+
+		const release = acquireUpdateOperation("overnight");
+		if (!release) return;
+
+		const abort = new AbortController();
+		this.backgroundPrestageAbort = abort;
+		this.backgroundPrestageInFlight = true;
+
+		const run = (async () => {
+			const previousDownloaded = this.downloadedArtifactPath;
+			const previousVerified = this.verifiedArtifactPath;
+			const savedStage = this.updateStage;
+			let prepared:
+				| (PreparedAppInstall & {
+						handoff: InstallerHandoff;
+						intent: "stay-closed";
+				  })
+				| null = null;
+			let committed = false;
+			try {
+				if ((await this.readBundleSeal(bundlePath)).seal.kind !== "sealed") {
+					this.failedPrestageVersions.add(info.version);
+					return;
+				}
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true
+				)
+					return;
+
+				// Pin predecessors whenever an owned managed backend is active so a
+				// successor app repair cannot delete environments beneath detached work.
+				const backend = this.backendService;
+				if (backend) {
+					const options = managedPythonOptions();
+					const selected = readManagedSelection(options);
+					if (selected && selected.venv === backend.getVenvPath()) {
+						let pinned = false;
+						try {
+							pinned = await retainManagedOvernightPredecessors(
+								options,
+								selected.venv,
+							);
+						} catch (error) {
+							logger.warn(
+								`Background update pre-staging aborted: could not retain managed predecessors: ${String(error)}`,
+								LogFileType.UPDATE_SERVICE,
+							);
+							return;
+						}
+						if (!pinned) return;
+					}
+				}
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true
+				)
+					return;
+
+				// Reuse electron-updater's verified cache if present, without clobbering
+				// manual downloadedArtifactPath/verifiedArtifactPath on failure.
+				let artifactPath = await this.findVerifiedCachedArtifact(info);
+				if (!artifactPath) {
+					const cancellationToken = new CancellationToken();
+					this.overnightDownload = cancellationToken;
+					const onAbort = () => cancellationToken.cancel();
+					abort.signal.addEventListener("abort", onAbort, { once: true });
+					try {
+						const paths = await this.downloadAppUpdate(cancellationToken);
+						if (!Array.isArray(paths)) {
+							if (!abort.signal.aborted)
+								this.failedPrestageVersions.add(info.version);
+							return;
+						}
+						artifactPath = paths[0] ?? this.downloadHelper()?.file ?? null;
+					} catch {
+						if (!abort.signal.aborted)
+							this.failedPrestageVersions.add(info.version);
+						return;
+					} finally {
+						abort.signal.removeEventListener("abort", onAbort);
+						this.overnightDownload = null;
+					}
+				}
+				if (
+					!artifactPath ||
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true
+				)
+					return;
+
+				const staged = await this.prepareStrictAppInstall(info, "stay-closed", {
+					signal: abort.signal,
+					artifactPath,
+				});
+				if (!staged || staged.intent !== "stay-closed") {
+					if (!abort.signal.aborted)
+						this.failedPrestageVersions.add(info.version);
+					return;
+				}
+				prepared = { ...staged, intent: "stay-closed", artifactPath };
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true ||
+					!this.noOvernightInstallMarker()
+				)
+					return;
+
+				const next: StagedQuitApp = {
+					targetVersion: prepared.targetVersion,
+					intent: "stay-closed",
+					handoff: prepared.handoff,
+					artifactPath,
+					incumbentBundlePath: bundlePath,
+					incumbentVersion: app.getVersion(),
+				};
+				const previous = this.stagedQuitApp;
+				this.stagedQuitApp = next;
+				committed = true;
+				if (
+					previous &&
+					previous.handoff.stagingRoot !== next.handoff.stagingRoot
+				) {
+					this.discardPreparedAppAsync(previous.handoff);
+				}
+				logger.info(
+					`Pre-staged stay-closed app update for version ${next.targetVersion} at ${next.handoff.stagingRoot}.`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			} catch (error) {
+				if (!abort.signal.aborted) {
+					this.failedPrestageVersions.add(info.version);
+					logger.warn(
+						`Background update pre-staging deferred for ${info.version}: ${String(error)}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+				}
+			} finally {
+				if (prepared && !committed) {
+					this.discardPreparedApp(prepared.handoff);
+				}
+				// Never clobber manual artifact state on failure or abort.
+				if (!committed || previousDownloaded !== null) {
+					this.downloadedArtifactPath = previousDownloaded;
+				}
+				if (!committed || previousVerified !== null) {
+					this.verifiedArtifactPath = previousVerified;
+				}
+				this.updateStage = savedStage;
+				this.backgroundPrestageAbort = null;
+				this.backgroundPrestageInFlight = false;
+				this.backgroundPrestagePromise = null;
+				release();
+			}
+		})();
+		this.backgroundPrestagePromise = run;
+		await run;
+	}
+
+	private overnightAllowed(epoch: number): boolean {
+		if (
+			!this.canScheduleOvernight() ||
+			this.overnightQuitBegan ||
+			this.suspended ||
+			this.desktopWindowEpoch !== epoch ||
+			this.mainWindow !== null ||
+			!this.overnightWindowless?.() ||
+			this.automaticPreference() !== true
+		)
+			return false;
+		try {
+			return (
+				powerMonitor.getSystemIdleState(1) !== "unknown" &&
+				isOvernightUpdateAllowed({
+					enabled: true,
+					now: new Date(),
+					idleSeconds: powerMonitor.getSystemIdleTime(),
+					secondsSinceMonitorStartOrWake:
+						(performance.now() - this.lastResume) / 1000,
+				})
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	private async checkScheduledUpdates(): Promise<void> {
+		if (!this.mainWindow && this.canScheduleOvernight()) {
+			await this.tryOvernightUpdate();
+			return;
+		}
+		if (!this.overnightInFlight && !this.overnightQuitBegan)
+			await this.checkForAllUpdates(true);
+	}
+
+	private async tryOvernightUpdate(): Promise<void> {
+		const backend = this.backendService;
+		const epoch = this.desktopWindowEpoch;
+		const allowed = () =>
+			this.overnightAllowed(epoch) && this.noOvernightInstallMarker();
+		if (
+			!backend ||
+			!allowed() ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight ||
+			this.appChecksInFlight > 0 ||
+			this.appFeedAbandonedFetches.size > 0 ||
+			this.appFeedFetchInFlight !== null ||
+			this.serverUpdateInFlight ||
+			this.updateStage !== "idle" ||
+			backend.checkIsAutoUpdating()
+		)
+			return;
+		const instance = backend.overnightUpdateInstance();
+		if (!instance) return;
+		const release = acquireUpdateOperation("overnight");
+		if (!release) return;
+		// These are the same main-side holds the manual updater and reconnect
+		// read. Hold them through preparation AND stop/recovery, not just quit.
+		this.overnightInFlight = true;
+		backend.setAutoUpdating(true);
+		try {
+			const options = managedPythonOptions();
+			const selected = readManagedSelection(options);
+			if (!selected || selected.venv !== backend.getVenvPath()) return;
+			// Read the release directly via the established PyPI source. The manual
+			// check also repairs drift, which is not licensed by this private stop.
+			const appStatus = await this.checkForUpdates(true, false, "overnight");
+			const appInfo = this.lastUpdateInfo;
+			if (!allowed()) return;
+			const backendRelease = await this.getLatestPypiVersion();
+			const targets = overnightTargets(
+				appStatus === "current"
+					? null
+					: appStatus === "available"
+						? appInfo?.version
+						: undefined,
+				backendRelease !== null &&
+					isReadableVersion(backendRelease) &&
+					isReadableVersion(selected.backendVersion)
+					? this.isNewerVersion(backendRelease, selected.backendVersion)
+						? backendRelease
+						: null
+					: undefined,
+			);
+			if (!targets || backend.overnightUpdateInstance() !== instance) return;
+			if (
+				targets.app &&
+				!targets.backend &&
+				!(await retainManagedOvernightPredecessors(options, selected.venv))
+			)
+				return;
+			const enoughSpace = () =>
+				(this.freeBytesAt(managedPythonRoot(options)) ?? 0) >=
+				APP_OWNED_PUBLISH_HEADROOM_BYTES;
+			let reusedStagedQuitApp: StagedQuitApp | null = null;
+			let lastStopResult: IdleStopResult | null = null;
+			await runOvernightCutover<
+				PreparedAppInstall & {
+					handoff: InstallerHandoff;
+					intent: "stay-closed";
+				}
+			>(targets, {
+				allowed,
+				stageApp: (version) => {
+					if (
+						this.stagedQuitApp?.targetVersion === version &&
+						this.isStagedQuitAppIntact(this.stagedQuitApp)
+					) {
+						// Detach and reuse the pre-staged stay-closed bundle rather than
+						// re-downloading and re-extracting.
+						reusedStagedQuitApp = this.stagedQuitApp;
+						this.stagedQuitApp = null;
+						return Promise.resolve({
+							targetVersion: reusedStagedQuitApp.targetVersion,
+							handoff: reusedStagedQuitApp.handoff,
+							intent: "stay-closed" as const,
+							artifactPath: reusedStagedQuitApp.artifactPath,
+						});
+					}
+					return appInfo?.version === version
+						? this.prepareOvernightApp(appInfo, allowed)
+						: Promise.resolve(null);
+				},
+				publishBackend: async (target, authorize) => {
+					if (!enoughSpace()) return false;
+					const result = await updateManagedPython(
+						options,
+						(venv, python) => this.installEnvironmentInto(venv, python, target),
+						{
+							target,
+							isNewer: (candidate, subject) =>
+								this.isNewerVersion(candidate, subject),
+							overnight: {
+								expectedVenv: selected.venv,
+								authorize: (candidate) =>
+									candidate.backendVersion === target && enoughSpace()
+										? authorize()
+										: Promise.resolve(false),
+							},
+						},
+					);
+					return result.replaced;
+				},
+				stop: async () => {
+					lastStopResult = await backend.stopForOvernightUpdate(
+						instance,
+						allowed,
+					);
+					return lastStopResult === "stopped";
+				},
+				installApp: (version, prepared) =>
+					prepared.targetVersion === version &&
+					this.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+				recover: async () => {
+					if (!this.overnightQuitBegan && backend.getOwnedPid() === null)
+						await backend.start({ quiet: true });
+				},
+				discardApp: (prepared) => {
+					// If overnight deferred solely because the backend had active work
+					// (`deferred owned-work`) and policy/version still match, restore the
+					// detached pre-staged bundle instead of discarding it.
+					if (
+						reusedStagedQuitApp !== null &&
+						prepared.handoff === reusedStagedQuitApp.handoff &&
+						lastStopResult === "deferred" &&
+						!this.overnightQuitBegan &&
+						this.automaticPreference() === true &&
+						this.noOvernightInstallMarker() &&
+						this.stagedQuitApp === null &&
+						this.isStagedQuitAppIntact(reusedStagedQuitApp)
+					) {
+						this.stagedQuitApp = reusedStagedQuitApp;
+						return;
+					}
+					this.discardPreparedApp(prepared.handoff);
+				},
+			});
+		} catch (error) {
+			if (!(error instanceof OvernightPromotionDeferred))
+				logger.warn(
+					`Overnight update deferred: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+		} finally {
+			// A committed native child owns the quit. A second installer cannot
+			// race it even if Electron takes time to finish closing.
+			if (!this.overnightStayClosed) {
+				this.updateStage = "idle";
+				backend.setAutoUpdating(false);
+				release();
+			}
+			this.overnightInFlight = false;
+		}
+	}
+
+	/**
+	 * Synchronous, single-use handoff called at a clean will-quit exit terminal
+	 * to install a pre-staged stay-closed app bundle without reopening.
+	 */
+	public handoffStagedUpdateForExplicitQuit(): boolean {
+		if (process.platform !== "darwin") return false;
+		const staged = this.stagedQuitApp;
+		if (!staged || staged.intent !== "stay-closed") return false;
+		// Consume immediately so a re-entered quit pass can never hand off twice.
+		this.stagedQuitApp = null;
+		const bundlePath = this.runningBundlePath();
+		if (
+			!this.canScheduleOvernight() ||
+			this.automaticPreference() !== true ||
+			process.versions.electron !== "45.1.0" ||
+			!bundlePath ||
+			!app.isInApplicationsFolder() ||
+			this.runningFromDiskImage() !== null ||
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0 ||
+			this.backgroundPrestageInFlight ||
+			this.overnightInFlight ||
+			this.updateStage !== "idle" ||
+			this.inFlightQuitWatchdogEnsured ||
+			nativeFallback !== null ||
+			this.overnightStayClosed ||
+			staged.incumbentBundlePath !== bundlePath ||
+			staged.incumbentVersion !== app.getVersion() ||
+			!this.isNewerVersion(staged.targetVersion, app.getVersion()) ||
+			!existsSync(staged.handoff.stagedAppPath) ||
+			!existsSync(staged.handoff.statePath) ||
+			!isExecutableFile(staged.handoff.shipItPath) ||
+			!this.noOvernightInstallMarker()
+		) {
+			this.discardPreparedApp(staged.handoff);
+			return false;
+		}
+		const release = acquireUpdateOperation("overnight");
+		if (!release) {
+			this.discardPreparedApp(staged.handoff);
+			return false;
+		}
+		const committed = this.commitStayClosedAppHandoff(
+			{
+				targetVersion: staged.targetVersion,
+				handoff: staged.handoff,
+				intent: "stay-closed",
+				artifactPath: staged.artifactPath,
+			},
+			{ callAppQuit: false, releaseLease: release },
+		);
+		if (!committed) {
+			release();
+			this.discardPreparedApp(staged.handoff);
+		}
+		return committed;
+	}
+
+	private noOvernightInstallMarker(): boolean {
+		// A torn or unreadable marker is not proof nobody is installing.
+		for (const marker of [
+			pendingInstallMarkerPath(this.markerDir()),
+			pendingServerUpdateMarkerPath(this.markerDir()),
+		]) {
+			try {
+				lstatSync(marker);
+				return false;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+			}
+		}
+		return true;
+	}
+
+	private async prepareOvernightApp(
+		info: UpdateInfo,
+		allowed: () => boolean,
+	): Promise<
+		| (PreparedAppInstall & {
+				handoff: InstallerHandoff;
+				intent: "stay-closed";
+		  })
+		| null
+	> {
+		// Only the pinned native implementation has a proven stay-closed bit.
+		if (
+			process.versions.electron !== "45.1.0" ||
+			!isReadableVersion(info.version)
+		)
+			return null;
+		const bundle = this.runningBundlePath();
+		if (
+			!bundle ||
+			!app.isInApplicationsFolder() ||
+			// Replacing a pre-split bundle can remove the interpreter beneath
+			// an old worker even though today's serve uses an outside generation.
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0 ||
+			this.runningFromDiskImage() !== null ||
+			(await this.readBundleSeal(bundle)).seal.kind !== "sealed" ||
+			!allowed()
+		)
+			return null;
+		// MacUpdater may resolve [] when autoInstallOnAppQuit is false; its
+		// download helper has the path from that exact provider operation.
+		this.downloadedArtifactPath = null;
+		this.verifiedArtifactPath = null;
+		const cancellationToken = new CancellationToken();
+		this.overnightDownload = cancellationToken;
+		let artifactPath: string | null = null;
+		try {
+			const paths = await this.downloadAppUpdate(cancellationToken);
+			if (!Array.isArray(paths)) return null;
+			artifactPath = paths[0] ?? this.downloadHelper()?.file ?? null;
+			this.downloadedArtifactPath = artifactPath;
+		} finally {
+			this.overnightDownload = null;
+		}
+		if (
+			!allowed() ||
+			!artifactPath ||
+			this.lastUpdateInfo?.version !== info.version
+		)
+			return null;
+		const prepared = await this.prepareStrictAppInstall(info, "stay-closed", {
+			artifactPath,
+		});
+		return prepared && prepared.intent === "stay-closed"
+			? { ...prepared, intent: "stay-closed", artifactPath }
+			: null;
+	}
+
+	private discardPreparedApp(handoff: InstallerHandoff | null): void {
+		if (!handoff) return;
+		try {
+			rmSync(handoff.stagingRoot, { recursive: true, force: true });
+		} catch (error) {
+			logger.warn(
+				`Could not remove unused staged update: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+	}
+
+	private discardPreparedAppAsync(handoff: InstallerHandoff | null): void {
+		if (!handoff) return;
+		void rm(handoff.stagingRoot, { recursive: true, force: true }).catch(
+			(error) => {
+				logger.warn(
+					`Could not remove replaced staged update: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			},
 		);
 	}
 
@@ -2935,6 +3730,13 @@ export class UpdateService {
 	 * explanation instead of an app that quits and never returns.
 	 */
 	private sendInstallBlock(block: InstallBlock, version?: string): void {
+		if (this.shouldSuppressRendererEvents()) {
+			logger.info(
+				`Suppressed install block (${block.code}) during background/overnight update work: ${block.detail}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return;
+		}
 		logger.error(
 			`Update refused (${block.code}): ${block.detail}`,
 			LogFileType.UPDATE_SERVICE,
@@ -3066,8 +3868,21 @@ export class UpdateService {
 		});
 
 		switch (outcome.kind) {
-			case "none":
+			case "none": {
+				// Reap orphan staging trees left by a prior crash or SIGKILL only
+				// when no Squirrel job and no direct ShipIt installer is running.
+				const stagingRoot = updateStagingRoot(app.getPath("userData"));
+				if (
+					existsSync(stagingRoot) &&
+					!this.stagedQuitApp &&
+					!this.backgroundPrestageInFlight &&
+					liveness.jobState !== "running" &&
+					!this.isDirectInstallerRunningElsewhere()
+				) {
+					this.reapStagedUpdateTrees();
+				}
 				return;
+			}
 			case "succeeded":
 				logger.info(
 					`Update marker: install of version ${outcome.marker.targetVersion} succeeded (running ${app.getVersion()}).`,
@@ -3448,6 +4263,7 @@ export class UpdateService {
 	 * names the work that is actually happening.
 	 */
 	private reportInstallProgress(phase: InstallProgressPhase): void {
+		if (this.shouldSuppressRendererEvents()) return;
 		this.sendToRenderer("update-install-progress", { phase });
 	}
 
@@ -3624,8 +4440,10 @@ export class UpdateService {
 	 * of Squirrel's way and makes sure it comes back.
 	 */
 	public quitForInFlightInstall(context: string): boolean {
+		if (this.overnightStayClosed) return true;
 		const marker = this.livePendingInstallMarker();
 		if (!marker) return false;
+		if (marker.stayClosed === true) return true;
 		if (
 			this.inFlightQuitWatchdogEnsured ||
 			(nativeFallback &&
@@ -3656,7 +4474,9 @@ export class UpdateService {
 	 */
 	public inFlightInstallOwnsRelaunch(): boolean {
 		return (
-			this.inFlightQuitWatchdogEnsured || nativeFallback?.quit === "started"
+			this.overnightStayClosed ||
+			this.inFlightQuitWatchdogEnsured ||
+			nativeFallback?.quit === "started"
 		);
 	}
 
@@ -4140,12 +4960,28 @@ export class UpdateService {
 	private async ensureStagedArtifactVerified(
 		info: UpdateInfo | null,
 	): Promise<InstallBlock | null> {
+		const verified = await this.verifyStagedArtifactForInfo(info, {
+			mutateVerifiedState: true,
+		});
+		return verified.ok ? null : verified.block;
+	}
+
+	private async verifyStagedArtifactForInfo(
+		info: UpdateInfo | null,
+		options?: { artifactPath?: string; mutateVerifiedState?: boolean },
+	): Promise<
+		{ ok: true; artifactPath: string } | { ok: false; block: InstallBlock }
+	> {
 		const helper = this.downloadHelper();
 		const pendingDir = helper?.cacheDirForPendingUpdate ?? null;
 		const candidates = this.stagedArtifactCandidates(info);
 
 		const artifactPath = resolveStagedArtifactPath({
-			downloadHelperFile: this.downloadedArtifactPath ?? helper?.file ?? null,
+			downloadHelperFile:
+				options?.artifactPath ??
+				this.downloadedArtifactPath ??
+				helper?.file ??
+				null,
 			pendingDir: pendingDir ?? "",
 			candidateNames: candidates,
 			listDir: (dir) => {
@@ -4159,16 +4995,19 @@ export class UpdateService {
 
 		if (!artifactPath) {
 			return {
-				code: "download-verification-failed",
-				message: info?.version
-					? t("ui.updates.panel.artifact.missing_on_disk.message_version", {
-							version: info.version,
-						})
-					: t("ui.updates.panel.artifact.missing_on_disk.message"),
-				remedy: {
-					text: t("ui.updates.panel.artifact.remedy"),
+				ok: false,
+				block: {
+					code: "download-verification-failed",
+					message: info?.version
+						? t("ui.updates.panel.artifact.missing_on_disk.message_version", {
+								version: info.version,
+							})
+						: t("ui.updates.panel.artifact.missing_on_disk.message"),
+					remedy: {
+						text: t("ui.updates.panel.artifact.remedy"),
+					},
+					detail: `No staged artifact matching ${candidates.join(", ") || "the update metadata"}.`,
 				},
-				detail: `No staged artifact matching ${candidates.join(", ") || "the update metadata"}.`,
 			};
 		}
 
@@ -4186,16 +5025,19 @@ export class UpdateService {
 			actualSha512 = await UpdateService.sha512Base64(artifactPath);
 		} catch (error) {
 			return {
-				code: "download-verification-failed",
-				message: info?.version
-					? t("ui.updates.panel.artifact.unreadable.message_version", {
-							version: info.version,
-						})
-					: t("ui.updates.panel.artifact.unreadable.message"),
-				remedy: {
-					text: t("ui.updates.panel.artifact.remedy"),
+				ok: false,
+				block: {
+					code: "download-verification-failed",
+					message: info?.version
+						? t("ui.updates.panel.artifact.unreadable.message_version", {
+								version: info.version,
+							})
+						: t("ui.updates.panel.artifact.unreadable.message"),
+					remedy: {
+						text: t("ui.updates.panel.artifact.remedy"),
+					},
+					detail: `${artifactPath}: ${String(error)}`,
 				},
-				detail: `${artifactPath}: ${String(error)}`,
 			};
 		}
 
@@ -4207,7 +5049,10 @@ export class UpdateService {
 		 */
 		const diskImageBundle = this.runningFromDiskImage();
 		if (diskImageBundle) {
-			return diskImageLaunchBlock(diskImageBundle, info?.version ?? null);
+			return {
+				ok: false,
+				block: diskImageLaunchBlock(diskImageBundle, info?.version ?? null),
+			};
 		}
 
 		/*
@@ -4253,7 +5098,9 @@ export class UpdateService {
 			 * a second resolution is a second chance to pick a different file than the
 			 * one that was verified.
 			 */
-			this.verifiedArtifactPath = artifactPath;
+			if (options?.mutateVerifiedState !== false) {
+				this.verifiedArtifactPath = artifactPath;
+			}
 			const required = requiredDiskBytes({
 				artifactSize: verdict.size,
 				installedBundleSize: installedBundleSize ?? 0,
@@ -4268,9 +5115,14 @@ export class UpdateService {
 			 * `inspectStagedSignature` - 0.29.6 passed every check here and every
 			 * check the release pipeline had, and could not be spawned at all.
 			 */
-			return this.stagedSignatureBlock(artifactPath, info);
+			const signatureBlock = await this.stagedSignatureBlock(
+				artifactPath,
+				info,
+			);
+			if (signatureBlock) return { ok: false, block: signatureBlock };
+			return { ok: true, artifactPath };
 		}
-		return verdict.block;
+		return { ok: false, block: verdict.block };
 	}
 
 	/**
@@ -4424,11 +5276,13 @@ export class UpdateService {
 	 */
 	private async stageInstallerHandoff(
 		info: UpdateInfo | null,
-		allowNativeFallback = true,
+		intent: AppInstallIntent = "manual",
+		options?: { signal?: AbortSignal; zipPath?: string },
 	): Promise<StageOutcome> {
+		const allowNativeFallback = intent === "manual";
 		/*
-		 * Every refusal here falls back to Squirrel's own path, which is the whole
-		 * safety of this change: the new path is all-or-nothing (Appendices 5.4 and
+		 * A refusal here defers automation; only the manual caller may fall back
+		 * to Squirrel's own path. The direct handoff is all-or-nothing (Appendices 5.4 and
 		 * 5.5 of docs/design/update-install-window.md), and "the install still
 		 * happens, four minutes slower" is the failure mode it is allowed to have.
 		 * So each one is logged with the reason rather than thrown, and the caller
@@ -4447,11 +5301,12 @@ export class UpdateService {
 					LogFileType.UPDATE_SERVICE,
 				);
 			}
+			ownedStagingRoot = null;
 		};
 		const refuse = (reason: string): StageOutcome => {
 			discardRefusedStage();
 			logger.info(
-				`Not staging the update for the installer: ${reason}. ${allowNativeFallback ? "Using Squirrel's own path instead." : "Refusing the combined update before touching the server."}`,
+				`Not staging the update for the installer: ${reason}. ${allowNativeFallback ? "Using Squirrel's own path instead." : "Deferring the direct install before touching the server."}`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return { kind: "fallback" };
@@ -4520,7 +5375,7 @@ export class UpdateService {
 		if (!version) {
 			return refuse("the update carries no version to install");
 		}
-		const zipPath = this.verifiedArtifactPath;
+		const zipPath = options?.zipPath ?? this.verifiedArtifactPath;
 		if (!zipPath) {
 			return refuse("the pre-flight verified no artifact path to extract from");
 		}
@@ -4551,11 +5406,19 @@ export class UpdateService {
 		}
 
 		const started = Date.now();
-		const extraction = await runExtraction(zipPath, stagingRoot);
+		if (options?.signal?.aborted) {
+			return refuse("staging aborted");
+		}
+		const extraction = await runExtraction(zipPath, stagingRoot, {
+			signal: options?.signal,
+		});
 		if (!extraction.ok) {
 			return refuse(
 				`the update bundle could not be extracted (${extraction.reason})`,
 			);
+		}
+		if (options?.signal?.aborted) {
+			return refuse("staging aborted");
 		}
 		logger.info(
 			`Extracted the update bundle into ${stagingRoot} in ${Date.now() - started} ms.`,
@@ -4595,7 +5458,7 @@ export class UpdateService {
 		let stagedSeal: SealVerdict;
 		try {
 			// A candidate's own seal answers whether its bytes are intact, not
-			// whether ShipIt trusts it as a replacement. Combined must know both
+			// whether ShipIt trusts it as a replacement. Both strict lanes need this
 			// before changing the backend; standalone keeps its native policy.
 			let requirement: string | undefined;
 			if (!allowNativeFallback) {
@@ -4608,13 +5471,19 @@ export class UpdateService {
 				}
 				requirement = incumbent;
 			}
+			if (options?.signal?.aborted) {
+				return refuse("staging aborted");
+			}
 			const { seal, probe } = await this.readBundleSeal(
 				stagedAppPath,
 				requirement,
 			);
+			if (options?.signal?.aborted) {
+				return refuse("staging aborted");
+			}
 			// codesign(1) reserves 3 for valid code that fails the supplied rule.
-			// This is not a damaged download: let the combined IPC return its
-			// preparation refusal without also emitting a standalone install block.
+			// This is not a damaged download: both strict callers treat it as a
+			// preparation refusal without emitting a standalone install block.
 			if (requirement && seal.kind === "unsealed" && probe.exitCode === 3) {
 				return refuse(
 					`the staged bundle did not satisfy the running bundle's designated requirement (${seal.detail})`,
@@ -4659,6 +5528,7 @@ export class UpdateService {
 						bundleIdentifier: bundleId,
 						targetBundlePath: bundlePath,
 						updateBundlePath: stagedAppPath,
+						launchAfterInstallation: intent !== "stay-closed",
 					}),
 				),
 			);
@@ -4722,7 +5592,10 @@ export class UpdateService {
 	 * watchdog's script, `installLivenessNow` in recovery): the process is `exec`d
 	 * into ShipIt, so this one pid covers the wait and the whole install.
 	 */
-	private startInstaller(handoff: InstallerHandoff): number | null {
+	private startInstaller(
+		handoff: InstallerHandoff,
+		stayClosed = false,
+	): number | null {
 		const plan = buildInstallerSpawn({
 			appPid: process.pid,
 			/*
@@ -4739,6 +5612,7 @@ export class UpdateService {
 			label: handoff.label,
 			statePath: handoff.statePath,
 			logPath: handoff.logPath,
+			allowForcedQuit: !stayClosed,
 		});
 		/*
 		 * The log file is already openable: `stageInstallerHandoff` proves it before
@@ -4771,7 +5645,7 @@ export class UpdateService {
 				return null;
 			}
 			logger.info(
-				`Started the installer (pid ${child.pid}) for version ${handoff.label}: it waits for this process (pid ${process.pid}) to go and then becomes ${handoff.shipItPath}, which installs ${handoff.stagedAppPath} and starts the app again.`,
+				`Started the installer (pid ${child.pid}) for ${handoff.label}; it waits for this process to exit, then installs ${handoff.stagedAppPath}${stayClosed ? " without reopening the app" : " and starts the app again"}.`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return child.pid;
@@ -4819,6 +5693,20 @@ export class UpdateService {
 	 * live installer is reading is the one thing this must never do (the design
 	 * note's falsification list).
 	 */
+	private isDirectInstallerRunningElsewhere(): boolean {
+		const shipItPath = shipItPathInBundle(this.runningBundlePath());
+		if (!shipItPath) return false;
+		const processList = defaultProcessList();
+		// Fail closed for orphan staging reaping: an unreadable `ps` output must
+		// never authorize deleting a staging tree that an installer could hold.
+		if (processList === null) return true;
+		return installerElsewhere({
+			processList,
+			shipItPath,
+			stagingRoot: updateStagingRoot(app.getPath("userData")),
+		});
+	}
+
 	private reapStagedUpdateTrees(): void {
 		const root = updateStagingRoot(app.getPath("userData"));
 		if (!existsSync(root)) return;
@@ -5049,6 +5937,19 @@ export class UpdateService {
 	 * Clean up resources, event listeners, and IPC handlers when the service is no longer needed
 	 */
 	public dispose(): void {
+		// Capture before stopOvernightChecks() sets overnightQuitBegan = true:
+		// a window closing during an explicit Quit must preserve stagedQuitApp
+		// so will-quit can hand it off, while a non-quit dispose cleans it up.
+		const preserveStagedForQuit = this.overnightQuitBegan;
+		this.stopOvernightChecks();
+		if (!preserveStagedForQuit) {
+			this.discardStagedQuitApp();
+		}
+		if (typeof powerMonitor.removeListener === "function") {
+			powerMonitor.removeListener("resume", this.onPowerResume);
+			powerMonitor.removeListener("suspend", this.onPowerSuspend);
+		}
+		ipcMain.removeHandler("overnight-update-preference");
 		this.clearAttachedPromotion();
 		// Clear the update check interval
 		if (this.updateCheckInterval) {
@@ -5119,6 +6020,7 @@ export class UpdateService {
 		fetchFeed: () => Promise<
 			Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>
 		>,
+		owner?: "overnight",
 	): Promise<Awaited<ReturnType<typeof autoUpdater.checkForUpdates>> | null> {
 		/*
 		 * The gate that decides whether a REQUEST is worth spending lives inside the
@@ -5126,13 +6028,17 @@ export class UpdateService {
 		 * caller's own failure path intact, and what that path does depends on who
 		 * asked. See the note there.
 		 *
-		 * The second caller rides the sequence already in flight rather than
-		 * starting another one; see `appFeedFetchInFlight`.
+		 * Check the lease before joining an existing sequence so ordinary IPC never
+		 * rides a leased overnight check and only that lease's own check can run.
 		 */
+		const current = currentUpdateOperation();
+		if (
+			current === "app" ||
+			current === "combined" ||
+			(current === "overnight") !== (owner === "overnight")
+		)
+			return null;
 		if (this.appFeedFetchInFlight) return this.appFeedFetchInFlight;
-		// A reopened window must not change the process-wide feed under a download.
-		const owner = currentUpdateOperation();
-		if (owner === "app" || owner === "combined") return null;
 		const epoch = this.appFeedFetchEpoch + 1;
 		this.appFeedFetchEpoch = epoch;
 		const sequence = this.runAppFeedAttempts(fetchFeed, epoch);
@@ -5398,6 +6304,9 @@ export class UpdateService {
 		on("update-downloaded", async (info) => {
 			logger.info("Update downloaded:", LogFileType.UPDATE_SERVICE, info);
 			this.lastUpdateInfo = info;
+			// Background pre-staging and overnight cutover verify their own artifact
+			// silently and must never publish progress/downloaded events to the UI.
+			if (this.shouldSuppressRendererEvents()) return;
 
 			const block = await this.ensureStagedArtifactVerified(info);
 			if (block) {
@@ -5407,10 +6316,20 @@ export class UpdateService {
 			}
 
 			this.sendToRenderer("update-downloaded", info);
+			if (currentUpdateOperation() === null) {
+				this.scheduleBackgroundPrestage(info);
+			}
 		});
 
 		// When there's an error with the update
 		on("error", (err) => {
+			if (this.shouldSuppressRendererEvents()) {
+				logger.info(
+					`Suppressed updater error during background/overnight update work: ${err.message}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				return;
+			}
 			logger.error("Update error:", LogFileType.UPDATE_SERVICE, err);
 
 			// A download or an install that dies is not an availability problem:
@@ -5499,6 +6418,7 @@ export class UpdateService {
 			 * download (see `resetDownloadStallWatchdog`).
 			 */
 			this.resetDownloadStallWatchdog();
+			if (this.shouldSuppressRendererEvents()) return;
 			if (
 				this.mainWindow &&
 				!this.mainWindow.isDestroyed() &&
@@ -5591,6 +6511,7 @@ export class UpdateService {
 	 */
 	private onCheckRequested(options?: { manual?: boolean }): void {
 		if (!options?.manual) return;
+		this.failedPrestageVersions.clear();
 		if (this.failedVerificationVersions.size === 0) return;
 		logger.info(
 			`Explicit check requested; re-offering ${[...this.failedVerificationVersions].join(", ")} after a failed verification.`,
@@ -5676,6 +6597,10 @@ export class UpdateService {
 		}
 		const { app: appTarget, server: serverTarget } = targets;
 		const backend = this.backendService;
+		if (this.backgroundPrestageInFlight) {
+			await this.cancelBackgroundPrestage();
+		}
+		this.discardStagedQuitApp();
 		if (
 			currentUpdateOperation() !== null ||
 			this.appFeedFetchInFlight !== null ||
@@ -5793,25 +6718,13 @@ export class UpdateService {
 					if (autoUpdatingHeld) backend.setAutoUpdating(false);
 					// This fully staged tree belongs to this attempt only. Keep the
 					// verified download for the independent desktop recovery path.
-					if (prepared?.handoff) {
-						try {
-							rmSync(prepared.handoff.stagingRoot, {
-								recursive: true,
-								force: true,
-							});
-						} catch (error) {
-							logger.warn(
-								`Could not remove unused staged update: ${String(error)}`,
-								LogFileType.UPDATE_SERVICE,
-							);
-						}
-					}
+					this.discardPreparedApp(prepared?.handoff ?? null);
 				}
 			}
 		});
 	}
 
-	private async downloadAppUpdate() {
+	private async downloadAppUpdate(cancellationToken = new CancellationToken()) {
 		logger.info("Downloading update...", LogFileType.UPDATE_SERVICE);
 		this.updateStage = "downloading";
 		/*
@@ -5824,14 +6737,17 @@ export class UpdateService {
 		 * deliberately unfiltered, so the user who asked for the download is
 		 * told it failed rather than answered "no updates available".
 		 */
-		const cancellationToken = new CancellationToken();
 		this.armDownloadStallWatchdog(cancellationToken);
 		try {
 			const downloadedPaths =
 				await autoUpdater.downloadUpdate(cancellationToken);
 			// The paths are the updater's own answer for where the artifact
 			// landed, so the verification that follows does not have to guess.
-			if (Array.isArray(downloadedPaths) && downloadedPaths.length > 0) {
+			if (
+				Array.isArray(downloadedPaths) &&
+				downloadedPaths.length > 0 &&
+				!this.backgroundPrestageInFlight
+			) {
 				this.downloadedArtifactPath = downloadedPaths[0];
 			}
 			return downloadedPaths;
@@ -5852,6 +6768,7 @@ export class UpdateService {
 				);
 				// Return a "no update available" result instead of throwing the error
 				if (
+					!this.shouldSuppressRendererEvents() &&
 					this.mainWindow &&
 					!this.mainWindow.isDestroyed() &&
 					this.mainWindow.webContents &&
@@ -5879,24 +6796,28 @@ export class UpdateService {
 		}
 	}
 
-	// A caller that will move the backend needs a verified direct handoff, not
-	// Squirrel's deferred fallback, before performing any version-changing work.
+	// A caller that will move the backend or run a stay-closed install needs a
+	// verified direct handoff, never Squirrel's deferred fallback.
 	private async prepareStrictAppInstall(
 		info: UpdateInfo,
+		intent: Exclude<AppInstallIntent, "manual"> = "manual-direct",
+		options?: { signal?: AbortSignal; artifactPath?: string },
 	): Promise<(PreparedAppInstall & { handoff: InstallerHandoff }) | null> {
-		const prepared = await this.prepareAppInstall(info, false);
+		const prepared = await this.prepareAppInstall(info, intent, options);
 		return prepared?.handoff
-			? { targetVersion: prepared.targetVersion, handoff: prepared.handoff }
+			? { ...prepared, handoff: prepared.handoff }
 			: null;
 	}
 
 	// Prepare while the app and backend are still serving. This does not stop
-	// either process or start an installer, so a combined update can fail here
-	// before it touches the server.
+	// either process or start an installer, so combined and stay-closed callers
+	// can fail here before touching the server or committing a handoff.
 	private async prepareAppInstall(
 		info: UpdateInfo | null,
-		allowNativeFallback = true,
+		intent: AppInstallIntent = "manual",
+		options?: { signal?: AbortSignal; artifactPath?: string },
 	): Promise<PreparedAppInstall | null> {
+		const stayClosed = intent === "stay-closed";
 		/*
 		 * An unpackaged instance never starts an install, and stating it here is what
 		 * makes that more than a detail: the marker below goes into the shared
@@ -5919,6 +6840,7 @@ export class UpdateService {
 		this.updateStage = "installing";
 		let block: InstallBlock | null = null;
 		let handoff: InstallerHandoff | null = null;
+		let verifiedPath: string | undefined = options?.artifactPath;
 		/*
 		 * This is the longest silent wait the person sits through (UX U5): the
 		 * pre-flight runs `codesign` over the ~1 GiB installed bundle and hashes
@@ -5926,10 +6848,26 @@ export class UpdateService {
 		 * seconds of work whose only feedback used to be a disabled button. Each
 		 * step is reported as it starts, on the update surface that is already on
 		 * screen, so the wait has a name rather than a spinner invented for it.
+		 * Stay-closed background/overnight staging keeps the renderer silent.
 		 */
-		this.reportInstallProgress("verifying");
+		if (!stayClosed) this.reportInstallProgress("verifying");
 		try {
-			block = await this.runInstallPreflight(info);
+			if (stayClosed) {
+				// Stay-closed already required a positively sealed incumbent. Unlike a
+				// manual click it may not repair the incumbent in place, and must not
+				// mutate manual verifiedArtifactPath state.
+				const verified = await this.verifyStagedArtifactForInfo(info, {
+					artifactPath: options?.artifactPath,
+					mutateVerifiedState: false,
+				});
+				if (verified.ok) {
+					verifiedPath = verified.artifactPath;
+				} else {
+					block = verified.block;
+				}
+			} else {
+				block = await this.runInstallPreflight(info);
+			}
 			/*
 			 * STAGING, then the stop, in that order and both before anything is
 			 * recorded or any process starts: the extraction is ~6 s of `ditto` over
@@ -5940,11 +6878,11 @@ export class UpdateService {
 			 * be mistaken for a cleanup failure here.
 			 */
 			if (!block) {
-				this.reportInstallProgress("staging");
-				const staged = await this.stageInstallerHandoff(
-					info,
-					allowNativeFallback,
-				);
+				if (!stayClosed) this.reportInstallProgress("staging");
+				const staged = await this.stageInstallerHandoff(info, intent, {
+					signal: options?.signal,
+					zipPath: stayClosed ? verifiedPath : undefined,
+				});
 				if (staged.kind === "staged") handoff = staged.handoff;
 				if (staged.kind === "blocked") block = staged.block;
 			}
@@ -5959,23 +6897,122 @@ export class UpdateService {
 		}
 		if (block) {
 			this.updateStage = "idle";
-			this.sendInstallBlock(block, info?.version);
+			if (stayClosed) {
+				logger.info(
+					`Stay-closed app staging refused (${block.code}): ${block.detail}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			} else {
+				this.sendInstallBlock(block, info?.version);
+			}
 			return null;
 		}
-		if (!handoff && !allowNativeFallback) {
+		if (!handoff && intent !== "manual") {
 			this.updateStage = "idle";
 			return null;
 		}
-		return { targetVersion: info?.version ?? app.getVersion(), handoff };
+		return {
+			targetVersion: info?.version ?? app.getVersion(),
+			handoff,
+			intent,
+			...(verifiedPath && { artifactPath: verifiedPath }),
+		};
+	}
+
+	private commitStayClosedAppHandoff(
+		prepared: PreparedAppInstall & {
+			handoff: InstallerHandoff;
+			intent: "stay-closed";
+			artifactPath?: string;
+		},
+		options: { callAppQuit: boolean; releaseLease?: () => void },
+	): boolean {
+		if (
+			prepared.intent !== "stay-closed" ||
+			!prepared.handoff ||
+			!this.noOvernightInstallMarker()
+		) {
+			options.releaseLease?.();
+			return false;
+		}
+		const installerPid = this.startInstaller(prepared.handoff, true);
+		if (installerPid == null) {
+			options.releaseLease?.();
+			return false;
+		}
+		const activeLocale = currentLocaleState();
+		const markerLanguage =
+			activeLocale.source === "backend" && isLanguageTag(activeLocale.locale)
+				? { language: activeLocale.locale }
+				: {};
+		let marker: PendingInstallMarker;
+		try {
+			marker = writePendingInstallMarker(this.markerDir(), {
+				targetVersion: prepared.targetVersion,
+				artifactPath:
+					prepared.artifactPath ??
+					this.downloadedArtifactPath ??
+					this.downloadHelper()?.file ??
+					"unknown",
+				startedAt: new Date().toISOString(),
+				watchdogPid: null,
+				installerPid,
+				stayClosed: true,
+				...markerLanguage,
+			});
+		} catch (error) {
+			this.abortInstaller(installerPid);
+			this.updateStage = "idle";
+			options.releaseLease?.();
+			logger.error(
+				`Stay-closed installer handoff aborted because pending marker could not be written: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return false;
+		}
+		logger.info(
+			`Pending stay-closed install marker written for version ${marker.targetVersion} (watchdog pid none, installer pid ${installerPid}).`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		const backendHeld = this.backendService?.checkIsAutoUpdating?.() === true;
+		this.backendService?.setAutoUpdating(true);
+		// Set before Electron synchronously enters before-quit (or returns from
+		// will-quit): any quit-terminal reopen must stand down while stay-closed owns it.
+		this.overnightStayClosed = true;
+		if (!options.callAppQuit) {
+			// Explicit Quit is already at the clean will-quit exit terminal; do not
+			// call app.quit() again, and keep the "overnight" lease until exit.
+			return true;
+		}
+		try {
+			app.quit();
+			return true;
+		} catch (error) {
+			this.overnightStayClosed = false;
+			this.abortInstaller(installerPid);
+			clearPendingInstallMarker(this.markerDir());
+			this.updateStage = "idle";
+			if (!backendHeld) this.backendService?.setAutoUpdating(false);
+			options.releaseLease?.();
+			logger.error(
+				`Stay-closed installer handoff aborted because app.quit() threw: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return false;
+		}
 	}
 
 	private async commitAppInstall(
-		{ targetVersion, handoff }: PreparedAppInstall,
+		prepared: PreparedAppInstall,
 		options: {
 			stillAuthorized?: () => boolean;
 			hold?: TransferUpdateOperation;
 		} = {},
 	): Promise<boolean> {
+		// Stay-closed handoffs must use commitStayClosedAppHandoff and may never
+		// reach startNativeFallback or launchWatchdog.
+		if (prepared.intent === "stay-closed") return false;
+		const { targetVersion, handoff } = prepared;
 		const { stillAuthorized, hold } = options;
 		try {
 			// The native updater does not await Electron's async quit listeners.
@@ -6271,11 +7308,18 @@ export class UpdateService {
 	private registerStandaloneAppOperation(
 		channel: "download-update" | "quit-and-install",
 		run: (transfer: TransferUpdateOperation) => Promise<unknown>,
+		onComplete?: (result: unknown) => void,
 	): void {
 		ipcMain.handle(channel, async () => {
+			if (this.backgroundPrestageInFlight) {
+				await this.cancelBackgroundPrestage();
+			}
+			if (channel === "quit-and-install") {
+				this.discardStagedQuitApp();
+			}
 			const release = acquireUpdateOperation("app");
 			if (!release) return this.appUpdateBusy();
-			return runUpdateOperation(release, async (transfer) => {
+			const result = await runUpdateOperation(release, async (transfer) => {
 				// A signed installer or ShipIt can outlive the process lease. A record
 				// alone is not a hold: require the installer's own live process/job.
 				if (
@@ -6286,6 +7330,8 @@ export class UpdateService {
 				}
 				return run(transfer);
 			});
+			onComplete?.(result);
+			return result;
 		});
 	}
 	public setupIpcHandlers(): void {
@@ -6293,6 +7339,10 @@ export class UpdateService {
 		ipcMain.handle(
 			"check-for-updates",
 			async (_event, options?: { manual?: boolean }) => {
+				if (this.overnightInFlight) return null;
+				if (options?.manual && this.backgroundPrestageInFlight) {
+					await this.cancelBackgroundPrestage();
+				}
 				// S3: the renderer's mount check is app-initiated (no `manual`); a
 				// quiet (rig) launch answers it with the same `null` a skipped feed
 				// check returns, so no update card can enter an evidence frame.
@@ -6408,6 +7458,14 @@ export class UpdateService {
 		ipcMain.handle(
 			"check-for-all-updates",
 			async (_event, options?: { manual?: boolean; silent?: boolean }) => {
+				if (this.overnightInFlight)
+					return updateCheckVerdict({
+						app: "unavailable",
+						server: "unavailable",
+					});
+				if (options?.manual && this.backgroundPrestageInFlight) {
+					await this.cancelBackgroundPrestage();
+				}
 				logger.info(
 					"Checking for all updates (UI and backend)...",
 					LogFileType.UPDATE_SERVICE,
@@ -6494,8 +7552,38 @@ export class UpdateService {
 			},
 		);
 
-		this.registerStandaloneAppOperation("download-update", () =>
-			this.downloadAppUpdate(),
+		ipcMain.handle(
+			"overnight-update-preference",
+			async (event, value?: unknown) => {
+				if (
+					event.sender !== this.mainWindow?.webContents ||
+					!this.canScheduleOvernight()
+				)
+					return null;
+				if (value !== undefined) {
+					if (!writeOvernightUpdatePreference(app.getPath("userData"), value))
+						throw new Error("Could not persist automatic update preference");
+					if (value === false) {
+						await this.cancelBackgroundPrestage();
+						this.discardStagedQuitApp();
+					}
+				}
+				return this.automaticPreference();
+			},
+		);
+
+		this.registerStandaloneAppOperation(
+			"download-update",
+			() => this.downloadAppUpdate(),
+			() => {
+				if (
+					this.lastUpdateInfo &&
+					this.verifiedArtifactPath &&
+					!this.failedVerificationVersions.has(this.lastUpdateInfo.version)
+				) {
+					this.scheduleBackgroundPrestage(this.lastUpdateInfo);
+				}
+			},
 		);
 
 		// The lease spans pre-flight, backend cleanup and the installer handoff.
@@ -6542,6 +7630,7 @@ export class UpdateService {
 		 * instance of the target app is running before it swaps.
 		 */
 		ipcMain.handle("quit-for-update-install", () => {
+			if (currentUpdateOperation() === "overnight") return false;
 			const release = acquireUpdateOperation("app");
 			if (!release) {
 				if (this.quitForPreparedNativeInstall()) return true;
@@ -6564,9 +7653,9 @@ export class UpdateService {
 				 * two decisions and two watchdogs for one quit, where the window-close
 				 * gesture has always been one (UX U8). The flag is what makes "one
 				 * decision per quit" a property of the service rather than of which
-				 * gesture reached it.
+				 * gesture reached it. Stay-closed installs never acquire a watchdog.
 				 */
-				if (marker && !this.inFlightQuitWatchdogEnsured) {
+				if (marker && !marker.stayClosed && !this.inFlightQuitWatchdogEnsured) {
 					this.inFlightQuitWatchdogEnsured = true;
 					this.ensureWatchdogAfterInFlightQuit(marker);
 				}
@@ -6617,6 +7706,7 @@ export class UpdateService {
 		 * gate was), and the IPC handlers pass the renderer's own `manual` fact in.
 		 */
 		reportFailure = !silent,
+		owner?: "overnight",
 	): Promise<UpdateChannelStatus> {
 		logger.info(
 			`Checking for updates... (silent mode: ${silent})`,
@@ -6794,8 +7884,9 @@ export class UpdateService {
 				 * retry is the same fetch, so the listener swap has to hold across the
 				 * whole attempt sequence rather than per attempt.
 				 */
-				result = await this.runAppFeedCheck(() =>
-					autoUpdater.checkForUpdates(),
+				result = await this.runAppFeedCheck(
+					() => autoUpdater.checkForUpdates(),
+					owner,
 				);
 			} finally {
 				if (silent) {
@@ -6839,7 +7930,17 @@ export class UpdateService {
 				);
 				return "unavailable";
 			}
-			return result.isUpdateAvailable ? "available" : "current";
+			if (result.isUpdateAvailable) {
+				if (silent && owner !== "overnight") {
+					const info =
+						this.lastUpdateInfo?.version === publishedVersion
+							? this.lastUpdateInfo
+							: result.updateInfo;
+					if (info) this.scheduleBackgroundPrestage(info);
+				}
+				return "available";
+			}
+			return "current";
 		} catch (error) {
 			logger.error(
 				"Error checking for updates:",
@@ -10989,6 +12090,9 @@ export class UpdateService {
 	}
 
 	public async updateBackend(targetVersion?: string): Promise<boolean> {
+		if (this.backgroundPrestageInFlight) {
+			await this.cancelBackgroundPrestage();
+		}
 		const release = acquireUpdateOperation("backend");
 		if (!release)
 			return this.reportServerUpdateBusy(

@@ -695,6 +695,10 @@ declare global {
 					chromeVersion: string;
 				}>;
 			};
+			preferences?: {
+				/** Null means the desktop cannot confirm a usable setting. */
+				overnightUpdates: (value?: boolean) => Promise<boolean | null>;
+			};
 			updater: {
 				/** `manual` marks a check the user asked for (see the preload note). */
 				checkForUpdates: (options?: { manual?: boolean }) => Promise<{

@@ -188,6 +188,7 @@ import enUiSettingsModel from "./catalogues/en/ui.settings.model.json";
 import enUiSettingsModelProviderCallout from "./catalogues/en/ui.settings.model.provider_callout.json";
 import enUiSettingsNavigation from "./catalogues/en/ui.settings.navigation.json";
 import enUiSettingsNotifications from "./catalogues/en/ui.settings.notifications.json";
+import enUiSettingsOvernightUpdates from "./catalogues/en/ui.settings.overnight_updates.json";
 import enUiSettingsPrivacy from "./catalogues/en/ui.settings.privacy.json";
 import enUiSettingsSearch from "./catalogues/en/ui.settings.search.json";
 import enUiSettingsShortcuts from "./catalogues/en/ui.settings.shortcuts.json";
@@ -1743,6 +1744,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSettingsModelProviderCallout,
 	...enUiSettingsNavigation,
 	...enUiSettingsNotifications,
+	...enUiSettingsOvernightUpdates,
 	...enUiSettingsPrivacy,
 	...enUiSettingsSearch,
 	...enUiSettingsShortcuts,
@@ -14479,6 +14481,10 @@ export type MessageParams = {
 	"ui.settings.notifications.volume.reset": undefined;
 	"ui.settings.notifications.volume.system": undefined;
 	"ui.settings.notifications.volume.valuetext": { value: number };
+	"ui.settings.overnight_updates.description": undefined;
+	"ui.settings.overnight_updates.label": undefined;
+	"ui.settings.overnight_updates.unavailable": undefined;
+	"ui.settings.overnight_updates.write_failed": undefined;
 	"ui.settings.privacy.description": undefined;
 	"ui.settings.privacy.launch_off": undefined;
 	"ui.settings.privacy.save_failed": undefined;

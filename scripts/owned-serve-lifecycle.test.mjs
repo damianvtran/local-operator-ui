@@ -1238,6 +1238,160 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 	}
 });
 
+test("index will-quit hands off a pre-staged stay-closed update only at clean exit terminals", async () => {
+	const source = readFileSync("src/main/index.ts", "utf8");
+	const start = source.indexOf("const QUIT_FAILSAFE_MARGIN_MS");
+	const end = source.indexOf("// Handle before-quit", start);
+	const code = (await transform(source.slice(start, end), { loader: "ts" }))
+		.code;
+
+	const runScenario = async ({
+		outcome,
+		headlessFailed = false,
+		reopenPending = false,
+	}) => {
+		const app = new EventEmitter();
+		const events = [];
+		let exit = null;
+		let resolve;
+		let reject;
+		let done = outcome === "sync-clean" || outcome === "preview";
+		const previewPending = outcome === "preview";
+		app.quit = () => events.push("quit");
+		app.exit = (c) => {
+			exit = c;
+			events.push(`exit:${c}`);
+		};
+		app.relaunch = () => events.push("relaunch");
+		const pending = new Promise((r, j) => {
+			resolve = r;
+			reject = j;
+		});
+		const timers = [];
+		let stayClosed = false;
+		const activeUpdateService = {
+			handoffs: 0,
+			handoffStagedUpdateForExplicitQuit() {
+				this.handoffs++;
+				stayClosed = true;
+				events.push("handoff-explicit-quit");
+				return true;
+			},
+			inFlightInstallOwnsRelaunch() {
+				return stayClosed;
+			},
+		};
+		const relaunchPendingStub = {
+			hasPending: () => reopenPending,
+			scheduleOnExit() {
+				events.push("schedule-reopen");
+			},
+		};
+		const backendService = {
+			isOwnedCleanupComplete: () => done,
+			stop: (isRestart) => {
+				events.push(`backend-stop:${isRestart}`);
+				return pending;
+			},
+		};
+		const sandbox = {
+			app,
+			backendService,
+			viewerEndpoint: { close() {} },
+			viewerRecord: { stop() {} },
+			qwenVoice: { stopNow() {} },
+			stopHeifPreviews: () => (previewPending ? pending : null),
+			activeUpdateService,
+			relaunchPending: relaunchPendingStub,
+			logger: {
+				info: () => {},
+				warn: () => {},
+				error: () => {},
+			},
+			LogFileType: { BACKEND: "backend" },
+			INTERPRETER_RESOLUTION_WORST_MS,
+			OWNED_STOP_WORST_MS,
+			READINESS_POLL_INTERVAL_MS,
+			LAUNCHER_PROBE_WORST_MS,
+			READINESS_WALL_WORST_MS,
+			SHELL_PATH_TIMEOUT_MS,
+			SHELL_PATH_ANSWER_GRACE_MS,
+			OWNED_RECORD_WINDOW_MS,
+			PROBE_TIMEOUT_MS,
+			createHeadlessFirstRunSetup: () => ({
+				failed: () => headlessFailed,
+			}),
+			windowLaunch: { mode: "normal" },
+			endHeadlessRun: () => {},
+			createQuitExitDeadline,
+			quitExitDeadlineMs,
+			setTimeout: (fn, ms) => {
+				const timer = { fn, ms, unref: () => {} };
+				timers.push(timer);
+				return timer;
+			},
+			clearTimeout: () => {},
+		};
+		vm.runInNewContext(code, sandbox);
+		app.emit("will-quit", { preventDefault() {} });
+		if (outcome === "ok" || outcome === "preview") {
+			done = true;
+			resolve();
+			await new Promise((r) => setImmediate(r));
+		} else if (outcome === "failed") {
+			reject(new Error("cleanup failed"));
+			await new Promise((r) => setImmediate(r));
+		} else if (outcome === "stuck") {
+			timers[0].fn();
+		}
+		return { handoffs: activeUpdateService.handoffs, events, exit };
+	};
+
+	// Clean async backend stop: handoff runs ONCE after backendService.stop(false)
+	// and BEFORE scheduleReopenAtQuitTerminal() (which stands down).
+	const asyncOk = await runScenario({ outcome: "ok" });
+	assert.equal(asyncOk.handoffs, 1);
+	assert.equal(asyncOk.exit, 0);
+	assert.ok(
+		asyncOk.events.indexOf("backend-stop:false") <
+			asyncOk.events.indexOf("handoff-explicit-quit"),
+		`expected handoff after backend stop: ${JSON.stringify(asyncOk.events)}`,
+	);
+	assert.equal(
+		asyncOk.events.lastIndexOf("schedule-reopen") <
+			asyncOk.events.indexOf("handoff-explicit-quit"),
+		true,
+		`expected scheduleReopenAtQuitTerminal to stand down after handoff: ${JSON.stringify(asyncOk.events)}`,
+	);
+
+	// Clean async preview-only cleanup: handoff runs ONCE.
+	const asyncPreview = await runScenario({ outcome: "preview" });
+	assert.equal(asyncPreview.handoffs, 1);
+	assert.equal(asyncPreview.exit, 0);
+
+	// Clean sync early return: handoff runs ONCE.
+	const syncClean = await runScenario({ outcome: "sync-clean" });
+	assert.equal(syncClean.handoffs, 1);
+
+	// Negative controls: NEVER hand off on failure, failsafe, failed first-run,
+	// or pending user reopen.
+	for (const [label, opts] of [
+		["failed cleanup", { outcome: "failed" }],
+		["stuck failsafe", { outcome: "stuck" }],
+		["sync headless failed", { outcome: "sync-clean", headlessFailed: true }],
+		["async headless failed", { outcome: "ok", headlessFailed: true }],
+		["sync reopen pending", { outcome: "sync-clean", reopenPending: true }],
+		["async reopen pending", { outcome: "ok", reopenPending: true }],
+	]) {
+		const result = await runScenario(opts);
+		assert.equal(
+			result.handoffs,
+			0,
+			`${label} must never invoke explicit-Quit handoff (${JSON.stringify(result.events)})`,
+		);
+	}
+});
+
 test("native update handoff awaits owned cleanup before markers/watchdog/install", async () => {
 	const source = readFileSync("src/main/update-service.ts", "utf8").replace(
 		/\r\n/g,

@@ -102,6 +102,10 @@ import {
 	REATTACH_BACKOFF_MS,
 	TRANSPORT_EVIDENCE_MS,
 } from "./daemon-status";
+import {
+	DesktopIdleUpdateChannel,
+	type IdleStopResult,
+} from "./desktop-idle-update";
 import type {
 	DiscoveredDaemon,
 	HealthIdentity,
@@ -738,6 +742,8 @@ interface StartOptions {
  */
 interface OwnedServe {
 	child: ChildProcess;
+	idleUpdate: DesktopIdleUpdateChannel | null;
+	idleStopRequested: boolean;
 	exited: boolean;
 	/** Resolves on the observed `exit` event - the only evidence of termination
 	 * this class accepts. A delivered signal is a request, not a result. */
@@ -3642,16 +3648,52 @@ export class BackendServiceManager {
 					: undefined,
 			);
 			if (epoch !== this.startEpoch || this.isAppClosing) return false;
-			const child = spawn(launch.command, launch.args, {
-				detached: false,
-				stdio: "pipe",
-				// The plan owns the environment it proved: a Windows venv's base
-				// interpreter needs the venv's import paths, added there and not here.
-				env: launch.env,
-				windowsHide: true,
-			});
-			const generation = this.captureServe(child);
+			// Opt in for the exact interpreter of our managed environment, not a
+			// global launcher that happened to work. Bypass the PATH-resolved shell
+			// for this capability. Legacy env auth would re-exec and lose the FD.
+			const token = this.desktopToken;
+			const proven = launch.idleUpdate;
+			const idleControl =
+				app.isPackaged &&
+				process.platform === "darwin" &&
+				proven !== undefined &&
+				dirname(proven.interpreter) === join(this.venvPath, "bin") &&
+				token !== null;
+			if (idleControl) {
+				// Switch only the desktop auth transport from env to stdin FD 0 so
+				// Python doesn't re-exec and drop FD 3; keep every guarded Python env
+				// var already built into `launch.env`.
+				launch.env = {
+					...launch.env,
+					LOCAL_OPERATOR_DESKTOP_TOKEN: undefined,
+					LOCAL_OPERATOR_DESKTOP_TOKEN_FD: "0",
+				};
+			}
+			const child = spawn(
+				idleControl ? proven.interpreter : launch.command,
+				idleControl
+					? [...proven.args, "--desktop-idle-update-fd=3"]
+					: launch.args,
+				{
+					detached: false,
+					stdio: idleControl ? ["pipe", "pipe", "pipe", "pipe"] : "pipe",
+					// The plan owns the environment it proved: a Windows venv's base
+					// interpreter needs the venv's import paths, added there and not here.
+					env: launch.env,
+					windowsHide: true,
+				},
+			);
+			const idleUpdate = idleControl
+				? DesktopIdleUpdateChannel.from(child)
+				: null;
+			const generation = this.captureServe(child, idleUpdate);
 			captured = generation;
+			if (idleControl) {
+				// A failed spawn or early refusal can close stdin before Node flushes.
+				// Readiness reports the failure; never retry with env auth in this child.
+				child.stdin?.on("error", () => {});
+				child.stdin?.end(`${token}\n`);
+			}
 			this.setStartup({
 				phase: "starting",
 				// From the spawn, not `attemptStartedAt`: the bar is drawn against
@@ -4023,17 +4065,25 @@ export class BackendServiceManager {
 		this.disposeStreamRelay();
 		this.stopHealthCheck();
 		const generation = this.ownedServe;
-		if (generation)
+		if (generation && !generation.idleStopRequested)
 			await this.stopGeneration(generation, isRestart, options.graceMs);
+		// Quit can race a private stop request. Sending a cleanup signal here
+		// would override the backend's decision. On quit the channel closes
+		// with its parent; an unconfirmed stop is never forcibly completed.
 		// Resolver/readiness work must observe cancellation before an installer
 		// is allowed to replace files, even when stop arrived before spawn.
 		await this.startPromise;
 	}
 
-	private captureServe(child: ChildProcess): OwnedServe {
+	private captureServe(
+		child: ChildProcess,
+		idleUpdate: DesktopIdleUpdateChannel | null = null,
+	): OwnedServe {
 		let resolveExit = () => {};
 		const generation: OwnedServe = {
 			child,
+			idleUpdate,
+			idleStopRequested: false,
 			exited: false,
 			exit: new Promise<void>((resolve) => {
 				resolveExit = resolve;
@@ -4120,6 +4170,58 @@ export class BackendServiceManager {
 			if (child.pid === undefined) exited();
 		});
 		return generation;
+	}
+
+	/** A hint for planning; the stop path re-proves the same child and health. */
+	overnightUpdateInstance(): string | null {
+		const generation = this.ownedServe;
+		if (
+			!generation?.idleUpdate ||
+			generation.stop ||
+			!this.isRunning ||
+			this.isAppClosing ||
+			this.isExternalBackend ||
+			this.remoteConfigured ||
+			this.attachTarget
+		)
+			return null;
+		const record = this.servingRecord();
+		return record?.prefix === this.venvPath &&
+			record.pid === generation.child.pid &&
+			generation.idleUpdate.matches(record.instance_id)
+			? record.instance_id
+			: null;
+	}
+
+	async stopForOvernightUpdate(
+		instance: string,
+		stillAllowed: () => boolean,
+	): Promise<IdleStopResult> {
+		const generation = this.ownedServe;
+		const channel = generation?.idleUpdate;
+		if (!channel || this.overnightUpdateInstance() !== instance)
+			return "unavailable";
+		const url = this.backendUrl;
+		const probe = await probeIdentity(url, instance, {
+			timeoutMs: PROBE_TIMEOUT_MS,
+		});
+		if (
+			probe.outcome !== "identified" ||
+			probe.identity.pid !== generation.child.pid ||
+			probe.identity.instanceId !== instance ||
+			probe.identity.prefix !== this.venvPath ||
+			this.ownedServe !== generation ||
+			this.backendUrl !== url ||
+			this.overnightUpdateInstance() !== instance
+		)
+			return "unavailable";
+		if (!stillAllowed()) return "deferred";
+		// Never follow this with stopGeneration: on a lost reply the outcome is
+		// unknown, not permission to signal. Bound the wait, not the daemon.
+		generation.idleStopRequested = true;
+		const result = await channel.stop(instance, READINESS_BUDGET_MS);
+		if (result === "deferred") generation.idleStopRequested = false;
+		return result;
 	}
 
 	/** Signals may only be sent while the handle itself still reports a live
@@ -4238,7 +4340,11 @@ export class BackendServiceManager {
 	}
 
 	isOwnedCleanupComplete(): boolean {
-		return this.isAppClosing && !this.ownedServe && !this.startPromise;
+		return (
+			this.isAppClosing &&
+			(!this.ownedServe || this.ownedServe.idleStopRequested) &&
+			!this.startPromise
+		);
 	}
 
 	/** Synchronous exit cannot await cleanup. Canonical runtimes deliberately
@@ -4249,6 +4355,7 @@ export class BackendServiceManager {
 		const generation = this.ownedServe;
 		if (
 			generation &&
+			!generation.idleStopRequested &&
 			!generation.exited &&
 			generation.child.exitCode === null &&
 			generation.child.signalCode === null

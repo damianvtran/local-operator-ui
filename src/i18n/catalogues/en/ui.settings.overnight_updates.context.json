@@ -1,0 +1,18 @@
+{
+  "ui.settings.overnight_updates.label": {
+    "role": "Settings switch label",
+    "note": "A main-owned preference for automatic overnight updates (desktop and server while idle with no windows open) and explicit-Quit staged desktop updates without reopening."
+  },
+  "ui.settings.overnight_updates.description": {
+    "role": "Settings switch description",
+    "note": "Covers two stay-closed macOS paths: overnight updates while the Mac is idle with all app windows closed (not Quit; macOS keeps the app in the Dock), and installing an already-staged app update on explicit Cmd+Q without reopening. Running sessions refers to detached Local Operator conversations, not unsaved editor work."
+  },
+  "ui.settings.overnight_updates.unavailable": {
+    "role": "Read-only setting description",
+    "note": "Do not imply that the saved choice is off. The desktop cannot confirm the setting is usable on this setup; this may change later."
+  },
+  "ui.settings.overnight_updates.write_failed": {
+    "role": "Inline save error",
+    "note": "The preceding toggle remains on the last confirmed value."
+  }
+}
