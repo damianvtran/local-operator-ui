@@ -31,6 +31,12 @@ import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import electronPath from "electron";
 import { build } from "esbuild";
+// The mock-keychain switch has one spelling in the tree, and the scan in
+// chrome-keychain.test.mjs fails on a second: a scenario that typed the flag by
+// hand would keep passing an outdated one the day the switch changes, and the
+// Electron it boots under a scratch HOME would then raise a Keychain prompt on
+// the operator's desktop.
+import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
@@ -109,7 +115,7 @@ before(async () => {
 			[
 				scenario,
 				`--user-data-dir=${join(root, "profile")}`,
-				"--use-mock-keychain",
+				MOCK_KEYCHAIN_SWITCH,
 			],
 			{ env, stdio: ["ignore", "pipe", "pipe"] },
 		);
