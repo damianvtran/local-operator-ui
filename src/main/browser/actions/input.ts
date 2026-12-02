@@ -617,6 +617,61 @@ function targetOf(params: Record<string, unknown>): string {
 	return target;
 }
 
+/**
+ * Whether the tab's MAIN frame started navigating while an action ran, and
+ * whether a load it started is still in flight.
+ *
+ * `did-start-navigation` hands a listener `(details, url, isInPlace,
+ * isMainFrame, ...)`: the main-frame flag is the FOURTH argument. `click` and
+ * `press` each read the THIRD as it, which inverted the test twice over:
+ *
+ * - every CROSS-document navigation (`isInPlace === false`) was dropped as "not
+ *   the main frame", so a navigation whose URL had not committed by the end of
+ *   the grace window was answered `navigated: false`;
+ * - every SAME-document one (`pushState`, a hash change; `isInPlace === true`,
+ *   in any frame) was taken for a load to wait for, and no load event follows a
+ *   same-document navigation — so the action sat out the whole 10 s ceiling.
+ *   Measured on the built app: 11.2 s for a click that only called `pushState`,
+ *   on a fixture and on react.dev's own links.
+ *
+ * A load is only waited for while it is still pending: with the cross-document
+ * case now seen, a navigation that started AND finished inside the grace window
+ * would otherwise be waited for after the fact, for the same 10 s.
+ */
+function watchNavigation(contents: DriveableView["webContents"]): {
+	seen(): boolean;
+	loadPending(): boolean;
+	dispose(): void;
+} {
+	let seen = false;
+	let loadPending = false;
+	const onStart = (...args: never[]): void => {
+		const [, , isInPlace, isMainFrame] = args as unknown[];
+		if (isMainFrame !== true) return;
+		seen = true;
+		if (isInPlace !== true) loadPending = true;
+	};
+	const onFinish = (): void => {
+		loadPending = false;
+	};
+	// `did-fail-load` is `(event, code, description, url, isMainFrame)`.
+	const onFail = (...args: never[]): void => {
+		if ((args as unknown[])[4] === true) loadPending = false;
+	};
+	contents.on("did-start-navigation", onStart);
+	contents.on("did-finish-load", onFinish);
+	contents.on("did-fail-load", onFail);
+	return {
+		seen: () => seen,
+		loadPending: () => loadPending,
+		dispose: () => {
+			contents.removeListener("did-start-navigation", onStart);
+			contents.removeListener("did-finish-load", onFinish);
+			contents.removeListener("did-fail-load", onFail);
+		},
+	};
+}
+
 export async function click(
 	ctx: BrowserActionContext,
 	params: Record<string, unknown>,
@@ -633,13 +688,7 @@ export async function click(
 	// Race a short grace window for a navigation the click may start. A click is
 	// page-initiated and asynchronous, so hardcoding `navigated: false` mislabels
 	// real navigations even when the returned URL updates.
-	let navigationSeen = false;
-	const onStart = (...args: never[]): void => {
-		const isMainFrame = args[2] as unknown;
-		if (isMainFrame === false) return;
-		navigationSeen = true;
-	};
-	contents.on("did-start-navigation", onStart);
+	const navigation = watchNavigation(contents);
 	/*
 	 * ARM THE PAGE'S CLIPBOARD WRITE FOR THIS CLICK, before the dispatch.
 	 *
@@ -678,9 +727,9 @@ export async function click(
 		// Cleared on the click's OWN completion path, so nothing the page scheduled
 		// for later rides a window this call justified.
 		if (armableTarget) clearHostClipboardArm(contents.id);
-		contents.removeListener("did-start-navigation", onStart);
+		navigation.dispose();
 	}
-	if (navigationSeen) {
+	if (navigation.loadPending()) {
 		// Let the started navigation settle so the reported url/title describe the
 		// page that actually arrived rather than the one being left.
 		await settle(contents as never, 10_000).catch(() => undefined);
@@ -688,7 +737,7 @@ export async function click(
 	ctx.registry.touch(record);
 	const after = pageOf(record.view);
 	return {
-		navigated: navigationSeen || after.url !== before,
+		navigated: navigation.seen() || after.url !== before,
 		...frameFields(node),
 		...resolvedFields(node),
 		...after,
@@ -751,11 +800,7 @@ export async function press(
 	// The host's owned-tab lane and per-hop origin gate wrap this operation just
 	// like click/type. Never focus/show the view or choose a caller-supplied target.
 	const before = pageOf(record.view).url;
-	let navigationSeen = false;
-	const onStart = (...args: never[]): void => {
-		if ((args[2] as unknown) !== false) navigationSeen = true;
-	};
-	contents.on("did-start-navigation", onStart);
+	const navigation = watchNavigation(contents);
 	try {
 		// ELEMENT focus inside the page, never window activation: it is what lets a
 		// shortcut aimed at one element land on it, and it is the same call `click`
@@ -830,18 +875,18 @@ export async function press(
 		// Enter can submit or follow a link asynchronously. Match click's grace so
 		// the host does not disarm its per-hop gate immediately after keyUp.
 		await sleep(1200);
-		if (navigationSeen)
+		if (navigation.loadPending())
 			await settle(contents as never, 10_000).catch(() => undefined);
 		ctx.registry.touch(record);
 		const after = pageOf(record.view);
 		return {
 			key: chord.canonical,
-			navigated: navigationSeen || after.url !== before,
+			navigated: navigation.seen() || after.url !== before,
 			...(node ? { ...frameFields(node), ...resolvedFields(node) } : {}),
 			...after,
 		};
 	} finally {
-		contents.removeListener("did-start-navigation", onStart);
+		navigation.dispose();
 	}
 }
 

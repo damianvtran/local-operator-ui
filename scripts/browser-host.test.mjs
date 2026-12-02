@@ -12842,6 +12842,88 @@ test("press releases after debugger failure without masking the typed failure", 
 	assert.ok(cdp.calls.some((call) => call.method === "Fetch.disable"));
 });
 
+// did-start-navigation hands a listener `(details, url, isInPlace, isMainFrame)`.
+// `click` and `press` read the THIRD argument as the main-frame flag, so they
+// ignored every cross-document navigation and waited out the 10 s load ceiling
+// for every same-document one: 11.2 s for an Enter that only called `pushState`
+// (measured on the built app, fixtures and react.dev).
+const emitNavigationOnKeyUp = (
+	cdp,
+	contents,
+	isInPlace,
+	isMainFrame,
+	after,
+) => {
+	const originalSend = cdp.send;
+	cdp.send = async (target, method, params) => {
+		const out = await originalSend(target, method, params);
+		if (method === "Input.dispatchKeyEvent" && params.type === "keyUp") {
+			contents.emit(
+				"did-start-navigation",
+				{},
+				"https://press.example/next",
+				isInPlace,
+				isMainFrame,
+			);
+			after?.();
+		}
+		return out;
+	};
+};
+
+test("a same-document navigation is reported as navigated without waiting for a load that never comes", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	emitNavigationOnKeyUp(cdp, contents, true, true);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, true);
+	assert.ok(
+		performance.now() - started < 3_000,
+		"a pushState must not sit out the 10 s load ceiling",
+	);
+});
+
+test("a sub-frame navigation is not the tab navigating", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	emitNavigationOnKeyUp(cdp, contents, false, false);
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, false);
+});
+
+test("a cross-document main-frame navigation is seen even when the URL has not committed yet", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	// The load finishes later than the navigation starts, with the URL unchanged
+	// (a slow server): only the event says the tab is navigating.
+	emitNavigationOnKeyUp(cdp, contents, false, true, () =>
+		setTimeout(() => contents.emit("did-finish-load"), 20),
+	);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, true);
+	assert.ok(
+		performance.now() - started < 3_000,
+		"a load that already finished must not be waited for again",
+	);
+});
+
 test("press keeps the per-hop gate over an asynchronous Enter redirect", async () => {
 	const { host, cdp, registry } = makeHost();
 	const opened = await openPressTab(host);
