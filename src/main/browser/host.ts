@@ -14,6 +14,7 @@ import type {
 	HumanTabActionOutcome,
 } from "../../shared/browser-tab-action";
 import { parseInternalUrl } from "../../shared/internal-pages";
+import type { ArmedWindows } from "./actions/armed-window";
 import type {
 	ActionPresence,
 	BrowserActionContext,
@@ -252,6 +253,25 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+]);
+
+/**
+ * The verbs that WAIT for a tab's protection window to end before they start.
+ *
+ * A click or key press leaves the per-hop origin gate armed on its tab until
+ * 1200 ms after the dispatch (`actions/armed-window.ts`), and nothing a later
+ * command does ends that early. These two are the verbs whose own navigation
+ * that gate must not decide — see the notes on NAVIGATION_ACTIONS above: a
+ * `download` may legitimately leave for an unapproved CDN, an `upload`'s
+ * auto-submitting form performs the page's own POST — and neither is told apart
+ * from the page's timer hop by anything the gate can see. So rather than
+ * shorten the window for them (review round 1, B1: that is how a hop got
+ * through) or fail their navigation, they start after it. That is where they
+ * started on `main` too: the click held the tab's lane for the same 1200 ms.
+ */
+const WAITS_OUT_THE_WINDOW: ReadonlySet<string> = new Set([
+	"download",
+	"upload",
 ]);
 
 /**
@@ -627,6 +647,11 @@ export class BrowserHost implements BrowserActionContext {
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
 	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
 	readonly presence: ActionPresence;
+	/** The per-tab protection windows; the registry owns them because the registry
+	 * is what knows a tab is gone. */
+	get windows(): ArmedWindows {
+		return this.registry.windows;
+	}
 	/** The overlay's state per tab and the human/agent arbiter behind it
 	 * (`presence/controller.ts`). The window's input listeners feed
 	 * `presenceController.arbiter`; the chrome reads its coarse state. */
@@ -827,6 +852,10 @@ export class BrowserHost implements BrowserActionContext {
 			// told whether a person is at the keyboard) first.
 			const driving = this.drives(record, params, requestId);
 			if (driving) await this.presenceController.admit(record, method, params);
+			// Outside the lane, like the hold above: a person's own find-in-page
+			// is not refused `busy` because an agent verb is waiting its turn.
+			if (driving && WAITS_OUT_THE_WINDOW.has(method))
+				await this.registry.windows.ended(record.tabId);
 			const result = await this.registry.lane(record.tabId, run);
 			if (RECORDING_BOUNDARY.has(method))
 				this.presenceController.renderingChanged();
@@ -1137,6 +1166,9 @@ export class BrowserHost implements BrowserActionContext {
 					record.documentEpoch,
 				),
 			operation,
+			// Its gate outlives its answer for the rest of the tab's window, and a
+			// hop refused then is put back the way one refused in-command is.
+			{ restore: (url) => this.restoreApprovedDocument(record, url) },
 		);
 	}
 
@@ -2729,6 +2761,13 @@ export class BrowserHost implements BrowserActionContext {
 		const record = this.registry.get(tabId);
 		if (!record || !this.presenceController.takeOver(record))
 			throw new Error("Only a tab an agent is using can be taken over.");
+		// THE PERSON IS SOVEREIGN IN A TAB THEY CLAIMED. An agent's click leaves
+		// the per-hop gate armed for 1200 ms, and that gate does not know who is
+		// navigating: left armed, it would refuse the person's own link click to
+		// an origin the AGENT was never approved for (review round 1, m3: 3 of 3
+		// at ~500 ms). Taking over ends the window now. An agent command already
+		// in flight keeps its own gate until it returns, as it always did.
+		void this.registry.windows.end(tabId);
 		this.onChanged();
 		return this.chromeState();
 	}

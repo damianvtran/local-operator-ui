@@ -426,6 +426,14 @@ const APP_SPAWN_SITES = [
 		/const env = withNotificationsOff\(\{/,
 	),
 	guarded(
+		"scripts/browser-settle-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"boots the built app on an isolated HOME/config/log/profile to time the settle after click and press and to prove the protection window; the scratch environment must suppress notifications and telemetry, never treating proof traffic as a product user",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
 		"scripts/browser-clipboard-proof.mjs",
 		"spawn",
 		1,

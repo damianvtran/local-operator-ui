@@ -62,6 +62,8 @@ const {
 	clipboardShimSource,
 	CLIPBOARD_SENTINEL,
 	armHostClipboardWrite,
+	clearHostClipboardArm,
+	limitHostClipboardArm,
 	CLIPBOARD_BINDING,
 	CLIPBOARD_ACK,
 	CLIPBOARD_SHIM_MAX_BYTES,
@@ -564,6 +566,50 @@ test("HOST GATE (b): an arm past its window is refused, because the HOST owns th
 	await settleHost();
 	assert.equal(clipboard.text, "untouched", "an expired arm admits nothing");
 	assert.deepEqual(host.acks(), [`${CLIPBOARD_ACK}(1, false)`]);
+});
+
+test("HOST GATE: a click caps its arm at the dispatch — it outlives an early answer and never the window (review m5)", async () => {
+	// In-memory clipboard only (the electron stub's): nothing here touches the OS.
+	clipboard.text = "untouched";
+	const host = await installedHost({ activation: false });
+	// What `click` does: arm before the dispatch, cap at the dispatch. The cap is
+	// by the HOST's clock and needs nobody to clear it, so neither a click that
+	// answered early nor one whose result check failed can cut it short or leave
+	// it behind.
+	armHostClipboardWrite(77);
+	limitHostClipboardArm(77, 40);
+	// A cap never EXTENDS an arm.
+	limitHostClipboardArm(77, 60_000);
+	await new Promise((resolve) => setTimeout(resolve, 80));
+	host.bindingCall(7, `1\n${TOKEN}`);
+	await settleHost();
+	assert.equal(clipboard.text, "untouched", "past the cap nothing is admitted");
+	// Inside the cap, after the click has answered, the page's write goes through.
+	armHostClipboardWrite(77);
+	limitHostClipboardArm(77, 1_200);
+	host.bindingCall(7, `2\n${TOKEN}`);
+	await settleHost();
+	assert.equal(clipboard.text, TOKEN);
+	// Spent: a cap does not bring it back.
+	limitHostClipboardArm(77, 1_200);
+	host.bindingCall(7, `3\n${TOKEN}-again`);
+	await settleHost();
+	assert.equal(clipboard.text, TOKEN);
+	// What ends the window early (Take over, the tab closing) clears it at once.
+	armHostClipboardWrite(77);
+	limitHostClipboardArm(77, 1_200);
+	clearHostClipboardArm(77);
+	host.bindingCall(7, `4\n${TOKEN}-late`);
+	await settleHost();
+	assert.equal(clipboard.text, TOKEN);
+	// A view with no shim is simply not capped.
+	limitHostClipboardArm(4242, 10);
+	assert.deepEqual(host.acks(), [
+		`${CLIPBOARD_ACK}(1, false)`,
+		`${CLIPBOARD_ACK}(2, true)`,
+		`${CLIPBOARD_ACK}(3, false)`,
+		`${CLIPBOARD_ACK}(4, false)`,
+	]);
 });
 
 test("HOST GATE: a live arm admits exactly ONE write, in its own frame", async () => {

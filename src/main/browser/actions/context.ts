@@ -3,6 +3,7 @@ import type { CdpPool } from "../cdp";
 import type { DownloadArmer } from "../downloads";
 import type { OwnershipLedger } from "../ownership";
 import type { TabRecord, TabRegistry } from "../registry";
+import type { ArmedWindows } from "./armed-window";
 import type { RecordingEncoderService } from "./recording-hq";
 
 /** A viewport point in top-level CSS pixels. */
@@ -78,6 +79,12 @@ export interface BrowserActionContext {
 	 * context, and any host built without it, runs every action exactly as it
 	 * did before the overlay existed. */
 	readonly presence?: ActionPresence;
+	/** The protection window a `click`/`press` opens on its tab: the per-hop gate
+	 * stays armed until an absolute deadline, whatever commands arrive
+	 * (`armed-window.ts`). Optional so a test context, and any host built without
+	 * it, disarms when the action returns, exactly as before the answer could
+	 * come early. */
+	readonly windows?: ArmedWindows;
 	/** Put a line in the app's log. Never model-facing. */
 	readonly log: (message: string) => void;
 	/** Ask the chrome surface to re-render (tabs changed, a prompt moved). */

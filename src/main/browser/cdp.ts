@@ -337,6 +337,20 @@ export class CdpPool {
 		}
 	}
 
+	/**
+	 * The identity of this view's LIVE attachment, or null when it has none.
+	 *
+	 * For a caller that leaves debugger state armed across commands (the origin
+	 * gate's `Fetch.enable`, `actions/gate.ts`): that state belongs to one
+	 * debugger session and is gone when the session is, so "is the thing I armed
+	 * still armed" is "is this the same token". Opaque on purpose: compare it,
+	 * nothing else.
+	 */
+	attachmentToken(webContentsId: number): object | null {
+		const attachment = this.attachments.get(webContentsId);
+		return attachment && attachment.detachedReason === null ? attachment : null;
+	}
+
 	/** Whether this view currently has a live attachment. */
 	isAttached(webContentsId: number): boolean {
 		const attachment = this.attachments.get(webContentsId);

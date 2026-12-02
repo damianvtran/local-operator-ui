@@ -4497,19 +4497,95 @@ test("the per-hop gate is armed for the actions that can navigate, and only thos
 		);
 		assert.equal(armed(), before, `${method} armed the navigation gate`);
 	}
-	for (const method of ["click", "type"]) {
-		const before = armed();
-		await host.dispatch(
+	// WHICH SIDE OF THE CLICK'S DEADLINE each case below runs on is stated, not
+	// left to the scheduler (review round 2, T1). A click's protection window
+	// belongs to the tab for 1200 ms from its dispatch (`armed-window.ts`), and a
+	// command that wants the gate while one is still armed JOINS it instead of
+	// sending a second `Fetch.enable` (`gate.ts`). The page in this fixture never
+	// reports DOM quiet, so the click answers at the 1200 ms settle cap: within a
+	// fraction of a millisecond of its own window's deadline, on either side. The
+	// `type` that used to follow it directly therefore armed in one order and
+	// joined in the other (3 of 11 full-file runs counted 2, not 3). Both orders
+	// are the product being right; a count that depends on which one ran is not a
+	// test.
+	const record = registry.requireSurface(opened.tab);
+	const disarmed = () =>
+		cdp.calls.filter((call) => call.method === "Fetch.disable").length;
+	/** No window open and every gate that was armed is down: the state in which
+	 * a navigating action has nothing to join. The window is waited out at its
+	 * own deadline rather than ended by hand, so the teardown under test is the
+	 * real one; the wait is the sub-millisecond remainder, not a sleep. BOTH
+	 * halves matter: the clock closes the window, but a gate whose teardown has
+	 * not run yet is still there to be joined. */
+	const gateDown = async (when) => {
+		await eventually(
+			() => !registry.windows.open(record.tabId) && disarmed() === armed(),
+		);
+		assert.equal(
+			registry.windows.open(record.tabId),
+			false,
+			`a window was still open ${when}`,
+		);
+		assert.equal(disarmed(), armed(), `a gate was still armed ${when}`);
+	};
+	const act = (method, id = method) =>
+		host.dispatch(
 			method,
 			{ ...params, tab: opened.tab, selector: "body", text: "x" },
-			method,
+			id,
 		);
+
+	// Outside any window: each navigating action arms a gate of its own.
+	for (const method of ["click", "type"]) {
+		await gateDown(`before ${method}`);
+		const before = armed();
+		await act(method);
 		assert.equal(
 			armed(),
 			before + 1,
 			`${method} did not arm the navigation gate`,
 		);
 	}
+
+	// Inside the click's window: the designed JOIN, pinned rather than left to
+	// whichever side of the deadline a run happens to land on. The page now
+	// reports DOM quiet, so this click answers long before its window ends (the
+	// same early answer `earlyAnswerRig` uses), and the `type` behind it finds the
+	// click's gate still armed.
+	await gateDown("before the early click");
+	record.view.webContents.isolatedResult = { quiet: true, mutations: 0 };
+	const before = armed();
+	const downBefore = disarmed();
+	await act("click", "early-click");
+	assert.equal(armed(), before + 1, "the early click did not arm the gate");
+	assert.equal(
+		registry.windows.open(record.tabId),
+		true,
+		"the click answered inside its own window",
+	);
+	await act("type", "joining-type");
+	// Still open AFTER the type: the whole command ran inside the window, so the
+	// two counts below are the join and not a gate re-armed past the deadline.
+	assert.equal(
+		registry.windows.open(record.tabId),
+		true,
+		"the type ran inside the click's window",
+	);
+	assert.equal(
+		armed(),
+		before + 1,
+		"a type inside the click's window sent a second Fetch.enable",
+	);
+	assert.equal(
+		disarmed(),
+		downBefore,
+		"the gate was disabled between the click and the type that joined it",
+	);
+	// Ended by hand (the tab-closed / Take over path) so no timer outlives the
+	// test; the gate both commands shared comes down exactly once.
+	await registry.windows.end(record.tabId);
+	assert.equal(disarmed(), downBefore + 1);
+	assert.equal(armed(), before + 1);
 });
 
 test("native handover grants only its requester a fenced owner allocation", async () => {
@@ -5035,6 +5111,8 @@ test("a locator click pushes the matched backend id and reports what it resolved
 	const ctx = {
 		cdp: { send },
 		registry: { requireSurface: () => record, touch: () => {} },
+		// The click's settle reports how it ended (durations and counts only).
+		log: () => {},
 	};
 
 	const out = await FRAMES_ACTIONS.click(ctx, {
@@ -12539,6 +12617,14 @@ test("page controls work while an app overlay hides the view, and only then (Q2-
 
 // press shares the existing owned-tab fixture: these are CDP contract tests,
 // not a claim that Chromium delivers keys to a hidden native view.
+/** Wait (bounded) for something a deadline timer does a moment after an
+ * answer; the assertion that follows is what fails if it never happens. */
+async function eventually(check, withinMs = 3_000) {
+	const until = performance.now() + withinMs;
+	while (!check() && performance.now() < until)
+		await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
 async function openPressTab(host, owner = {}) {
 	const params = {
 		...owner,
@@ -12730,6 +12816,11 @@ for (const [key, code, virtualKeyCode, modifiers] of [
 			})),
 		);
 		assert.ok(cdp.calls.some((call) => call.method === "Fetch.enable"));
+		// The gate comes down at the tab's deadline (1200 ms from the dispatch),
+		// which is a hair either side of an answer that ran to the cap.
+		await eventually(() =>
+			cdp.calls.some((call) => call.method === "Fetch.disable"),
+		);
 		assert.ok(cdp.calls.some((call) => call.method === "Fetch.disable"));
 		assert.equal(contents.listenerCount("did-start-navigation"), 0);
 	});
@@ -12842,6 +12933,415 @@ test("press releases after debugger failure without masking the typed failure", 
 	assert.ok(cdp.calls.some((call) => call.method === "Fetch.disable"));
 });
 
+// did-start-navigation hands a listener `(details, url, isInPlace, isMainFrame)`.
+// `click` and `press` read the THIRD argument as the main-frame flag, so they
+// ignored every cross-document navigation and waited out the 10 s load ceiling
+// for every same-document one: 11.2 s for an Enter that only called `pushState`
+// (measured on the built app, fixtures and react.dev).
+const emitNavigationOnKeyUp = (
+	cdp,
+	contents,
+	isInPlace,
+	isMainFrame,
+	after,
+) => {
+	const originalSend = cdp.send;
+	cdp.send = async (target, method, params) => {
+		const out = await originalSend(target, method, params);
+		if (method === "Input.dispatchKeyEvent" && params.type === "keyUp") {
+			contents.emit(
+				"did-start-navigation",
+				{},
+				"https://press.example/next",
+				isInPlace,
+				isMainFrame,
+			);
+			after?.();
+		}
+		return out;
+	};
+};
+
+test("a same-document navigation is reported as navigated without waiting for a load that never comes", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	emitNavigationOnKeyUp(cdp, contents, true, true);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, true);
+	assert.ok(
+		performance.now() - started < 3_000,
+		"a pushState must not sit out the 10 s load ceiling",
+	);
+});
+
+test("a sub-frame navigation is not the tab navigating", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	emitNavigationOnKeyUp(cdp, contents, false, false);
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, false);
+});
+
+test("a cross-document main-frame navigation is reported even when it lands on the same URL", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	// A form that posts back to its own URL: the URL never changes, so only the
+	// events say the tab navigated. The load finishes after the navigation starts.
+	emitNavigationOnKeyUp(cdp, contents, false, true, () =>
+		setTimeout(() => {
+			contents.emit("did-navigate", {}, contents.getURL(), 200, "OK");
+			contents.emit("did-finish-load");
+		}, 20),
+	);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, true);
+	assert.ok(
+		performance.now() - started < 3_000,
+		"a load that already finished must not be waited for again",
+	);
+});
+
+test("a navigation that starts and never commits ends with the tab going idle, and is not `navigated` (review M2)", async () => {
+	const { host, cdp, registry } = makeHost();
+	const opened = await openPressTab(host);
+	const contents = registry.requireSurface(opened.tab).view.webContents;
+	const before = contents.getURL();
+	// A 204, or a response that became a download: Electron emits neither
+	// did-navigate, did-finish-load nor did-fail-load for it. The old wait sat
+	// out its 10 s ceiling here and then answered `navigated: true`.
+	emitNavigationOnKeyUp(cdp, contents, false, true, () =>
+		setTimeout(() => contents.emit("did-stop-loading"), 20),
+	);
+	const started = performance.now();
+	const result = await host.dispatch(
+		"press",
+		{ tab: opened.tab, key: "Enter" },
+		"press",
+	);
+	assert.equal(result.navigated, false);
+	assert.equal(result.url, before);
+	assert.ok(
+		performance.now() - started < 3_000,
+		`not the 10 s load ceiling (${performance.now() - started} ms)`,
+	);
+});
+
+test("a click opens its tab's 1200 ms window at the dispatch, and only when it reached the page", async () => {
+	const { FRAMES_ACTIONS } = await frameActions();
+	const send = async (_contents, method) => {
+		switch (method) {
+			case "Accessibility.getFullAXTree":
+				return {
+					nodes: [
+						{
+							nodeId: "1",
+							role: { value: "RootWebArea" },
+							name: { value: "" },
+							childIds: ["2"],
+						},
+						{
+							nodeId: "2",
+							backendDOMNodeId: 41,
+							role: { value: "button" },
+							name: { value: "Copy" },
+							childIds: [],
+						},
+					],
+				};
+			case "DOM.getDocument":
+				return { root: { nodeId: 1 } };
+			case "DOM.pushNodesByBackendIdsToFrontend":
+				return { nodeIds: [77] };
+			case "DOM.resolveNode":
+				return { object: { objectId: "object:1" } };
+			default:
+				return {};
+		}
+	};
+	const record = {
+		tabId: 7,
+		epoch: 1,
+		refs: {},
+		view: {
+			webContents: {
+				id: 70,
+				getURL: () => "https://approved.example/",
+				getTitle: () => "Keys",
+				isDestroyed: () => false,
+				on: () => undefined,
+				removeListener: () => undefined,
+				// The page is still at once, so the answer comes long before 1200 ms.
+				executeJavaScriptInIsolatedWorld: async () => ({
+					quiet: true,
+					mutations: 0,
+				}),
+			},
+		},
+	};
+	const extended = [];
+	const onEnd = [];
+	const ctx = {
+		cdp: { send },
+		registry: { requireSurface: () => record, touch: () => {} },
+		windows: {
+			extend: (tabId, ms) => extended.push({ tabId, ms }),
+			onEnd: (tabId, key, release) => {
+				onEnd.push({ tabId, key, release });
+				return true;
+			},
+		},
+		log: () => {},
+	};
+	const started = performance.now();
+	const out = await FRAMES_ACTIONS.click(ctx, {
+		tab: "ui:7:nonce",
+		selector: 'role=button[name="Copy"]',
+	});
+	assert.equal(out.navigated, false);
+	assert.ok(performance.now() - started < 1_000, "the answer is early");
+	// The window is opened ONCE, for the whole 1200 ms, at the dispatch: an
+	// absolute deadline on the tab, not "what is left when the click answers".
+	assert.deepEqual(extended, [{ tabId: 7, ms: 1_200 }]);
+	// The clipboard arm is dropped early by what ends the window early.
+	assert.deepEqual(
+		onEnd.map((entry) => [entry.tabId, entry.key, typeof entry.release]),
+		[[7, "clipboard-arm", "function"]],
+	);
+	// A click that never reaches the page opens nothing.
+	extended.length = 0;
+	onEnd.length = 0;
+	ctx.cdp.send = async (contents, method, params) => {
+		if (method === "Runtime.callFunctionOn") throw new Error("detached");
+		return send(contents, method, params);
+	};
+	await assert.rejects(
+		FRAMES_ACTIONS.click(ctx, {
+			tab: "ui:7:nonce",
+			selector: 'role=button[name="Copy"]',
+		}),
+	);
+	assert.deepEqual(extended, []);
+	assert.deepEqual(onEnd, []);
+});
+
+// ---- what a click or a key leaves armed after it answers early ----------------
+
+/** A press whose page reports DOM quiet at once, so the answer comes back long
+ * before the 1200 ms the gate must stay armed for. */
+async function earlyAnswerRig() {
+	const rig = makeHost();
+	const opened = await openPressTab(rig.host);
+	const record = rig.registry.requireSurface(opened.tab);
+	record.view.webContents.isolatedResult = { quiet: true, mutations: 0 };
+	const hops = new Set();
+	rig.cdp.subscribe = (_id, listener) => {
+		hops.add(listener);
+		return () => hops.delete(listener);
+	};
+	const fetchCalls = () =>
+		rig.cdp.calls
+			.map((call) => call.method)
+			.filter(
+				(method) => method === "Fetch.enable" || method === "Fetch.disable",
+			);
+	const press = (id) =>
+		rig.host.dispatch("press", { tab: opened.tab, key: "Enter" }, id);
+	return { ...rig, opened, record, hops, fetchCalls, press };
+}
+
+test("the per-hop gate outlives an early answer and refuses a late unapproved hop before it is fetched", async () => {
+	const { cdp, registry, record, hops, fetchCalls, press } =
+		await earlyAnswerRig();
+	cdp.calls.length = 0;
+	const started = performance.now();
+	const result = await press("press");
+	const answeredAt = performance.now() - started;
+	assert.equal(result.navigated, false);
+	// Generous on purpose: the claim is "well before 1200 ms", and the facts
+	// below (armed, lane free) are what actually prove the answer was early.
+	assert.ok(answeredAt < 1_000, `the answer came early (${answeredAt} ms)`);
+	// Answered, and still armed: the window is 1200 ms from the dispatch.
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(hops.size, 1);
+	assert.equal(registry.windows.open(record.tabId), true);
+	assert.equal(registry.isBusy(record.tabId), false, "the lane is free");
+	// The page's timer fires now: an unapproved main-frame document.
+	for (const hop of hops)
+		hop("Fetch.requestPaused", {
+			requestId: "late-forbidden",
+			request: { url: "https://forbidden.example/" },
+		});
+	assert.ok(
+		cdp.calls.some(
+			(call) =>
+				call.method === "Fetch.failRequest" &&
+				call.params.requestId === "late-forbidden" &&
+				call.params.errorReason === "BlockedByClient",
+		),
+	);
+	// And it disarms by itself at the deadline, not before. Waited for rather
+	// than sampled at a fixed instant: only the LOWER bound is a fact about the
+	// code (1200 ms from a dispatch that happened after `started`); how late a
+	// timer fires on a loaded machine is not.
+	while (fetchCalls().length < 2 && performance.now() - started < 10_000)
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	const disarmedAt = performance.now() - started;
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.ok(
+		disarmedAt >= 1_190,
+		`armed for the whole window (disarmed at ${disarmedAt} ms)`,
+	);
+	// The teardown's own replies land a turn later.
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(hops.size, 0);
+	assert.equal(registry.windows.open(record.tabId), false);
+});
+
+/** The page's timer fires: a main-frame document on an unapproved origin. */
+function lateHop(rig, requestId) {
+	for (const hop of rig.hops)
+		hop("Fetch.requestPaused", {
+			requestId,
+			request: { url: "https://forbidden.example/" },
+		});
+	return rig.cdp.calls.some(
+		(call) =>
+			call.method === "Fetch.failRequest" &&
+			call.params.requestId === requestId,
+	);
+}
+
+test("no later command ends the window: reads, acting verbs and refused commands leave the gate armed (review B1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { host, cdp, opened, registry, record, hops, fetchCalls, press } = rig;
+	cdp.calls.length = 0;
+	await press("press");
+	const left = registry.windows.leftMs(record.tabId);
+	assert.ok(left > 0 && left <= 1_200);
+	const sent = [];
+	for (const [method, params] of [
+		["logs", {}],
+		["scroll", { direction: "down" }],
+		["retitle", { title: "Renamed" }],
+		["click", { selector: "#nope" }],
+		["network_read", {}],
+	]) {
+		const outcome = await host
+			.dispatch(method, { tab: opened.tab, ...params }, `after-${method}`)
+			.then(
+				() => "ok",
+				(error) => error.code ?? "error",
+			);
+		sent.push(`${method}:${outcome}`);
+		assert.deepEqual(fetchCalls(), ["Fetch.enable"], `armed after ${method}`);
+		assert.equal(hops.size, 1, `subscribed after ${method}`);
+		assert.equal(
+			lateHop(rig, `late-after-${method}`),
+			true,
+			`a late hop is refused after ${method}`,
+		);
+	}
+	// Whatever each of those answered, at least one acted and one was refused:
+	// the rows the review measured as fetched.
+	assert.ok(
+		sent.some((row) => row.endsWith(":ok")),
+		sent.join(" "),
+	);
+	assert.ok(
+		sent.some((row) => !row.endsWith(":ok")),
+		sent.join(" "),
+	);
+	// And none of them EXTENDED it (review m2): a deadline, not a lease.
+	assert.ok(registry.windows.leftMs(record.tabId) <= left);
+	await registry.windows.end(record.tabId);
+});
+
+test("a second gated command joins the armed gate: Fetch is never disabled between them (review M1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { cdp, registry, record, hops, fetchCalls, press } = rig;
+	cdp.calls.length = 0;
+	await press("first");
+	const second = press("second");
+	// In the same turn the second command was sent, before anything it awaits.
+	assert.equal(hops.size, 1);
+	assert.equal(lateHop(rig, "between"), true);
+	await second;
+	assert.deepEqual(fetchCalls(), ["Fetch.enable"]);
+	assert.equal(lateHop(rig, "after-second"), true);
+	assert.equal(registry.windows.open(record.tabId), true);
+	await registry.windows.end(record.tabId);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(hops.size, 0);
+});
+
+test("Take over ends the window at once (review m3)", async () => {
+	const rig = await earlyAnswerRig();
+	const { host, cdp, registry, record, hops, fetchCalls, press } = rig;
+	cdp.calls.length = 0;
+	await press("press");
+	assert.equal(registry.windows.open(record.tabId), true);
+	host.takeOver(record.tabId);
+	assert.equal(registry.windows.open(record.tabId), false);
+	// The teardown's own replies land a turn later.
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(hops.size, 0, "the person's own navigation is not paused");
+});
+
+test("a hop refused after the answer puts the tab back on the page it was on (review m1)", async () => {
+	const rig = await earlyAnswerRig();
+	const { cdp, registry, record, press } = rig;
+	const loads = [];
+	const contents = record.view.webContents;
+	const original = contents.loadURL;
+	contents.loadURL = (url) => {
+		loads.push(url);
+		return Promise.resolve();
+	};
+	cdp.calls.length = 0;
+	const before = contents.getURL();
+	await press("press");
+	assert.equal(lateHop(rig, "late"), true);
+	assert.deepEqual(loads, [before]);
+	contents.loadURL = original;
+	await registry.windows.end(record.tabId);
+});
+
+test("a command that never reached the page leaves nothing armed behind its refusal", async () => {
+	const { host, cdp, opened, registry, record, fetchCalls } =
+		await earlyAnswerRig();
+	cdp.calls.length = 0;
+	const originalSend = cdp.send;
+	cdp.send = async (contents, method, params) => {
+		if (method === "Input.dispatchKeyEvent")
+			throw Object.assign(new Error("detached"), { code: "debugger_conflict" });
+		return originalSend(contents, method, params);
+	};
+	await assert.rejects(
+		host.dispatch("press", { tab: opened.tab, key: "Enter" }, "press"),
+		{ code: "debugger_conflict" },
+	);
+	assert.deepEqual(fetchCalls(), ["Fetch.enable", "Fetch.disable"]);
+	assert.equal(registry.windows.open(record.tabId), false);
+});
+
 test("press keeps the per-hop gate over an asynchronous Enter redirect", async () => {
 	const { host, cdp, registry } = makeHost();
 	const opened = await openPressTab(host);
@@ -12904,6 +13404,8 @@ test("press keeps the per-hop gate over an asynchronous Enter redirect", async (
 				call.params.errorReason === "BlockedByClient",
 		),
 	);
+	// Disarmed at the tab's deadline, not before it and not long after.
+	await eventually(() => hop === null);
 	assert.equal(hop, null);
 });
 
