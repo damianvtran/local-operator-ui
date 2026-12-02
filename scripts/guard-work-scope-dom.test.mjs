@@ -1380,7 +1380,10 @@ test("a rejected bind stays in the submenu; retry updates the existing session w
 		() => q(ACTIONS)?.getAttribute("aria-expanded") === "false",
 		"overflow closes on success",
 	);
-	assert.equal(document.activeElement, q(ACTIONS));
+	await until(
+		() => document.activeElement === q(ACTIONS),
+		"overflow trigger regains focus after close",
+	);
 	assert.equal(q(BIND_FAILED), null);
 	assert.deepEqual(opened, []);
 });
