@@ -4497,19 +4497,95 @@ test("the per-hop gate is armed for the actions that can navigate, and only thos
 		);
 		assert.equal(armed(), before, `${method} armed the navigation gate`);
 	}
-	for (const method of ["click", "type"]) {
-		const before = armed();
-		await host.dispatch(
+	// WHICH SIDE OF THE CLICK'S DEADLINE each case below runs on is stated, not
+	// left to the scheduler (review round 2, T1). A click's protection window
+	// belongs to the tab for 1200 ms from its dispatch (`armed-window.ts`), and a
+	// command that wants the gate while one is still armed JOINS it instead of
+	// sending a second `Fetch.enable` (`gate.ts`). The page in this fixture never
+	// reports DOM quiet, so the click answers at the 1200 ms settle cap: within a
+	// fraction of a millisecond of its own window's deadline, on either side. The
+	// `type` that used to follow it directly therefore armed in one order and
+	// joined in the other (3 of 11 full-file runs counted 2, not 3). Both orders
+	// are the product being right; a count that depends on which one ran is not a
+	// test.
+	const record = registry.requireSurface(opened.tab);
+	const disarmed = () =>
+		cdp.calls.filter((call) => call.method === "Fetch.disable").length;
+	/** No window open and every gate that was armed is down: the state in which
+	 * a navigating action has nothing to join. The window is waited out at its
+	 * own deadline rather than ended by hand, so the teardown under test is the
+	 * real one; the wait is the sub-millisecond remainder, not a sleep. BOTH
+	 * halves matter: the clock closes the window, but a gate whose teardown has
+	 * not run yet is still there to be joined. */
+	const gateDown = async (when) => {
+		await eventually(
+			() => !registry.windows.open(record.tabId) && disarmed() === armed(),
+		);
+		assert.equal(
+			registry.windows.open(record.tabId),
+			false,
+			`a window was still open ${when}`,
+		);
+		assert.equal(disarmed(), armed(), `a gate was still armed ${when}`);
+	};
+	const act = (method, id = method) =>
+		host.dispatch(
 			method,
 			{ ...params, tab: opened.tab, selector: "body", text: "x" },
-			method,
+			id,
 		);
+
+	// Outside any window: each navigating action arms a gate of its own.
+	for (const method of ["click", "type"]) {
+		await gateDown(`before ${method}`);
+		const before = armed();
+		await act(method);
 		assert.equal(
 			armed(),
 			before + 1,
 			`${method} did not arm the navigation gate`,
 		);
 	}
+
+	// Inside the click's window: the designed JOIN, pinned rather than left to
+	// whichever side of the deadline a run happens to land on. The page now
+	// reports DOM quiet, so this click answers long before its window ends (the
+	// same early answer `earlyAnswerRig` uses), and the `type` behind it finds the
+	// click's gate still armed.
+	await gateDown("before the early click");
+	record.view.webContents.isolatedResult = { quiet: true, mutations: 0 };
+	const before = armed();
+	const downBefore = disarmed();
+	await act("click", "early-click");
+	assert.equal(armed(), before + 1, "the early click did not arm the gate");
+	assert.equal(
+		registry.windows.open(record.tabId),
+		true,
+		"the click answered inside its own window",
+	);
+	await act("type", "joining-type");
+	// Still open AFTER the type: the whole command ran inside the window, so the
+	// two counts below are the join and not a gate re-armed past the deadline.
+	assert.equal(
+		registry.windows.open(record.tabId),
+		true,
+		"the type ran inside the click's window",
+	);
+	assert.equal(
+		armed(),
+		before + 1,
+		"a type inside the click's window sent a second Fetch.enable",
+	);
+	assert.equal(
+		disarmed(),
+		downBefore,
+		"the gate was disabled between the click and the type that joined it",
+	);
+	// Ended by hand (the tab-closed / Take over path) so no timer outlives the
+	// test; the gate both commands shared comes down exactly once.
+	await registry.windows.end(record.tabId);
+	assert.equal(disarmed(), downBefore + 1);
+	assert.equal(armed(), before + 1);
 });
 
 test("native handover grants only its requester a fenced owner allocation", async () => {
