@@ -1491,20 +1491,46 @@ test("every python-running runCommand call site in the update service passes the
 	// Asserted rather than assumed, so a reorganisation cannot make this pass by
 	// finding nothing: the probe, the pip install, the global install's update child
 	// and the update path's own `python -m venv` are the ones that run python, beside
-	// `codesign` and the installer list probe below.
+	// the macOS `codesign`/`unzip` probes and the installer list probe below.
 	/*
-	 * EIGHT since the staged-artifact signature probe: two `unzip` calls (the
-	 * archive's listing and the one member it extracts) and the `codesign -d` that
-	 * reads that member's entitlements. None of the three runs python — they are the
-	 * same kind of macOS tool this file already spawns for the seal probe — so they
-	 * carry no guard, and they are asserted by name below rather than left to hide
-	 * inside a total that grew by three.
+	 * NINE total `runCommand` call sites:
+	 * - 2 macOS bundle seal / designated-requirement probes (`SEAL_PROBE_TIMEOUT_MS`:
+	 *   `readBundleSeal`'s `codesign --verify` and `readInstalledDesignatedRequirement`'s
+	 *   `codesign --display -r-`)
+	 * - 3 staged-artifact signature probes (`STAGED_SIGNATURE_PROBE_TIMEOUT_MS`:
+	 *   two `unzip` calls and `codesign -d --entitlements`)
+	 * - 4 Python-running sites (`probeInstallerList`, `installEnvironmentInto`'s
+	 *   `python -m venv`, `readBundledBackendVersion`'s `pip show`, and
+	 *   `installEnvironmentInto`'s pip upgrade) — plus `runInOwnProcessGroup` below.
+	 * None of the five macOS tool probes runs python, so they carry no `env:` guard
+	 * and are asserted by name below rather than hiding inside a grown total.
 	 */
 	assert.equal(
 		calls.length,
-		8,
-		`expected the file's eight runCommand call sites, found ${calls.length}`,
+		9,
+		`expected the file's nine runCommand call sites, found ${calls.length}`,
 	);
+	const sealProbeCalls = calls.filter(
+		({ text }) =>
+			/\/usr\/bin\/codesign/.test(text) &&
+			/timeoutMs:\s*SEAL_PROBE_TIMEOUT_MS/.test(text),
+	);
+	assert.equal(
+		sealProbeCalls.length,
+		2,
+		`expected the bundle seal and designated-requirement probes' two /usr/bin/codesign runCommand call sites, found ${sealProbeCalls.length}`,
+	);
+	assert.ok(
+		sealProbeCalls.some(({ text }) => /"--verify"/.test(text)) &&
+			sealProbeCalls.some(({ text }) => /"--display",\s*"-r-"/.test(text)),
+		"expected both readBundleSeal (codesign --verify) and readInstalledDesignatedRequirement (codesign --display -r-) seal probes",
+	);
+	for (const call of sealProbeCalls)
+		assert.doesNotMatch(
+			call.text,
+			/env:/,
+			`the codesign seal and requirement probes spawn a macOS tool rather than python, so they inherit the environment: ${call.text.replace(/\s+/g, " ")}`,
+		);
 	const stagedSignatureCalls = calls.filter(({ text }) =>
 		/STAGED_SIGNATURE_PROBE_TIMEOUT_MS/.test(text),
 	);
@@ -1520,7 +1546,7 @@ test("every python-running runCommand call site in the update service passes the
 			`the archive and signature probes spawn macOS tools rather than python, so they inherit the environment: ${call.text.replace(/\s+/g, " ")}`,
 		);
 	/*
-	 * The fifth is `probeInstallerList`, and it runs python too - `uv` and `pipx`
+	 * The installer list probe (`probeInstallerList`) runs python too - `uv` and `pipx`
 	 * are python programs - but its command is a PARAMETER, so the text test above
 	 * cannot classify it. It is asserted by name instead, and it carries the same
 	 * guard for the same reason: the bytecode those tools write must not land in
@@ -1540,7 +1566,7 @@ test("every python-running runCommand call site in the update service passes the
 		`the installer list probe must pass the guarded environment: ${probeCalls[0].text.replace(/\s+/g, " ")}`,
 	);
 	/*
-	 * THE SIXTH RUNS PYTHON WITH A COMMAND THE TEXT TEST CANNOT CLASSIFY, exactly
+	 * `python -m venv` also runs python with a command the text test cannot classify,
 	 * like the probe above and for the same structural reason: `python -m venv` is
 	 * handed the interpreter by `publishGeneration`, which is the only thing that
 	 * knows the managed runtime it has just resolved. It is the app-owned update
@@ -1587,6 +1613,18 @@ test("every python-running runCommand call site in the update service passes the
 		pythonCalls.length,
 		2,
 		`expected two python-running call sites, found ${pythonCalls.length}`,
+	);
+	const classifiedCalls = new Set([
+		...sealProbeCalls,
+		...stagedSignatureCalls,
+		...probeCalls,
+		...venvCalls,
+		...pythonCalls,
+	]);
+	assert.equal(
+		classifiedCalls.size,
+		calls.length,
+		`expected all ${calls.length} runCommand call sites to be uniquely classified, classified ${classifiedCalls.size}`,
 	);
 	for (const { line, text } of pythonCalls) {
 		/*
