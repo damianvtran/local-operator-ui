@@ -2173,35 +2173,10 @@ export function paneDraftKey(
 }
 
 /**
- * What React keys the chat panel on, and therefore what makes it remount.
- *
- * The precedence is `id ?? draftKey` and NOT the reverse, because the two name
- * the same conversation from either side of admission and the SESSION id is the
- * durable one: a pane keyed by the session is the pane the stream, the composer
- * and the echo registry all address, whether the reader reached it from the
- * sidebar or staged it as a draft.
- *
- * THE FLIP IS A REMOUNT, and that is load-bearing rather than incidental. A
- * draft learns its session id mid-send (the store patches it before the message
- * POST), so the key moves `draft:<uuid>` -> `<sessionId>` and the panel is
- * unmounted and mounted again at exactly the moment the user is waiting for the
- * message they just sent. The optimistic echo is therefore seeded into the NEW
- * panel's first frame (`seedPendingEchoes` in `use-canonical-session.ts`): the
- * delivery that follows arrives through a mount effect, one commit too late, and
- * that gap is the one that file documents at length.
- *
- * AN EARLIER REVISION OF THIS COMMENT CLAIMED THE FLIP WAS A NO-OP. It is not,
- * and the seeding above exists because of it: an answer that reads as "nothing
- * happens here" is how a reader concludes the echo registry has no draft-path
- * case to fix (review rounds 1 R6 and 2 R2-1, which is why the sentence is
- * stated rather than removed).
- *
- * The reverse direction remounts as well, and correctly: "New chat" stages a
- * draft with no session id, so `id` is undefined and the draft key wins. That IS
- * a different conversation and must not inherit the previous transcript.
- *
- * Extracted rather than inlined in the component for the same reason
- * `draftIdentityFor` was: the rule is then exercised by the store tests.
+ * The pane's address for composer and echo state, not necessarily its React
+ * mount key (`panelMountKeyFor`). Once the draft learns a session id, this
+ * address follows the session even if the pane stays mounted. A later mount
+ * can then seed the same send from the registry under that durable address.
  */
 export function panelIdentityFor(
 	draftKey: string | null,
@@ -2238,13 +2213,9 @@ export function panelSessionIdOfView(
 /**
  * The pane's own IDENTITY - `panelIdentityFor` applied to the session id above.
  *
- * The pane's view is this identity (its panel MOUNTS under `panelMountKeyFor`,
- * which differs only across a draft's own admission - the same view), which is
- * what makes it the right answer to "did the flow move the view": a surface that is not the pane (the command
- * palette's close-time restore, which yields when a pick moved the view) can ask
- * for it without keeping a second copy of the expression that computes it - and
- * a second copy is how the two sides of that comparison come to describe
- * different panes.
+ * Surfaces outside the pane (such as the command palette's focus restore)
+ * use this address to detect navigation without re-deriving it or depending on
+ * the React key `panelMountKeyFor` uses to retain a mount through admission.
  */
 export function panelIdentityOfView(
 	activeDraftKey: string | null,
@@ -2265,8 +2236,8 @@ export type PanelMount = {
 };
 
 /**
- * The React key the pane mounts its panel under - `panelIdentityFor`, EXCEPT
- * across a draft's admission, where the previous key is kept.
+ * The React key the panel mounts under, based on `panelIdentityFor` but kept
+ * only for the same conversation.
  *
  * WHY (operator report, 2026-11-11: "appears, flickers blank for a few frames,
  * appears again"). `panelIdentityFor` flips `draft:<uuid>` -> `<sessionId>` at
@@ -2279,9 +2250,8 @@ export type PanelMount = {
  * session, as a prop.
  *
  * SAME CONVERSATION means: the same draft learning its session id, or the same
- * session id as before (the draft row retiring into it). Anything else - New chat, a sidebar
- * pick, a different draft - is a different conversation and remounts, which is
- * the reverse direction `panelIdentityFor` documents and still needs.
+ * session id as before (the draft row retiring into it). A different
+ * conversation or a fresh draft must remount, even if its address is reused.
  */
 export function panelMountKeyFor(
 	previous: PanelMount | null,
@@ -2293,23 +2263,6 @@ export function panelMountKeyFor(
 	// Nothing moved: the key is whatever this mount already holds.
 	if (draftKey === previous.draftKey && sessionId === previous.sessionId)
 		return previous.key;
-	/*
-	 * THE DRAFT LOST ITS SESSION (agent review round 1, F1). A failed first send
-	 * leaves the draft bound `(D, S)`; S's stream answering 404, or S being
-	 * deleted, unbinds it to `(D, undefined)`. Base remounted there because the
-	 * identity flipped `S -> D`, and the 404 arm relies on it
-	 * (`use-canonical-session`: "the pane re-keys onto the draft and its first
-	 * frame is a working composer instead of 'This conversation is gone'"). The
-	 * held key would be `D` again here, so derive a distinct one from the held
-	 * key: the pane resets, and later renders hold it like any other.
-	 */
-	if (
-		previous.sessionId !== undefined &&
-		sessionId === undefined &&
-		draftKey !== null &&
-		draftKey === previous.draftKey
-	)
-		return `${previous.key}#unbound`; // i18n: ignore React mount key suffix, never rendered
 	const admitted =
 		previous.draftKey !== null &&
 		previous.sessionId === undefined &&
@@ -2320,7 +2273,16 @@ export function panelMountKeyFor(
 	// pane's own identity has become the bare session id.
 	const sameSession =
 		previous.sessionId !== undefined && sessionId === previous.sessionId;
-	return admitted || sameSession ? previous.key : identity;
+	if (admitted || sameSession) return previous.key;
+	/*
+	 * A real switch must remount even if its address equals the outgoing key.
+	 * A team draft's key survives admission and retirement on its conversation;
+	 * pressing New chat for the same team reuses that address for a fresh draft,
+	 * not the old pane. The same collision is possible when a bound draft loses
+	 * its session (404/delete). Without a new key the stream hook keeps the old
+	 * transcript, which then carries its rows into the next first send.
+	 */
+	return identity === previous.key ? `${identity}#remount` : identity; // i18n: ignore React mount key suffix, never rendered
 }
 
 /**
