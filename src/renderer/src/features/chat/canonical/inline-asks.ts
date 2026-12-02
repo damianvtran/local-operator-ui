@@ -1,5 +1,6 @@
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
 import { type AskQueueView, askPaintableAnswers } from "../ask-queue";
+import { summaryFromArgs } from "../components/trace/tool-row-model";
 import type { TranscriptRecord } from "./transcript-reducer";
 import { paintsSomething } from "./transcript-rows";
 import { isFinalResponse, isQuietTurnCall } from "./turn-segments";
@@ -95,7 +96,17 @@ type AskJournalRow = Extract<
 >;
 
 type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
-type Position = { id: string; index: number; replacesRequest?: boolean };
+type Position = { id: string; index: number; replaceablePrompt?: string };
+
+/** Keep the card's question branch and the trace's replacement test in sync. */
+export function inlineAskQuestions(
+	response: AskResponse | null | undefined,
+	pending?: AskQuestions,
+): AskQuestions {
+	return response?.status === "dismissed"
+		? []
+		: (response?.questions ?? pending ?? []);
+}
 
 export type InlineAskCard = { key: string; replacesRequestId?: string } & (
 	| { ask: InlineAsk }
@@ -194,10 +205,15 @@ export function projectInlineAsks(
 				id: row.id,
 				index,
 				askId: row.queuedAskId,
-				// An exact enqueue can still anchor a card after interruption, but
-				// that card doesn't account for the interruption shown in the trace.
-				replacesRequest:
-					!row.stopped && row.notRunReason == null && row.notRunKind == null,
+				// An interrupted request can still anchor a card, but its trace also
+				// conveys the interruption. Only a clean request can be replaced.
+				replaceablePrompt:
+					!row.stopped &&
+					row.notRunReason == null &&
+					row.notRunKind == null &&
+					row.args
+						? summaryFromArgs("ask", row.args)
+						: undefined,
 			};
 			calls.set(row.toolCallId, request);
 			if (row.queuedAskId)
@@ -244,10 +260,18 @@ export function projectInlineAsks(
 		if (position === undefined) fallback.set(card.key, card);
 		else {
 			const cards = after.get(position.id) ?? [];
-			// A provisional timestamp slot can follow any row, even another Ask.
-			// Only linkage to the actual request can replace its painted trace.
+			// Placement alone proves neither linkage (a timestamp can name any
+			// gap) nor duplication (some linked receipts do not paint the prompt).
+			const questions =
+				"record" in card
+					? inlineAskQuestions(card.record)
+					: inlineAskQuestions(card.ask.receipt, card.ask.questions);
+			const prompt = position.replaceablePrompt;
 			cards.push(
-				position.replacesRequest
+				prompt &&
+					questions.some(
+						({ question }) => summaryFromArgs("ask", { question }) === prompt,
+					)
 					? { ...card, replacesRequestId: position.id }
 					: card,
 			);
