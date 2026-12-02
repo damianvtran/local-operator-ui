@@ -8533,6 +8533,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		);
 
 	const renderEntry = (entry: ChatEntryOf) => {
+		// The Ask replacement and folded bar follow the same turn-head election.
+		// Open rows paint their own mark inside renderGroup.
+		const entryAvatar =
+			entry.kind !== "group" &&
+			agentMark &&
+			entryCarriesTurnHead(entry, turnHeads) ? (
+				<MessageAvatar mark={agentMark} name={agentName} />
+			) : null;
 		if (entry.kind === "ask") {
 			const { card } = entry;
 			return (
@@ -8541,9 +8549,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					className={GAP.item[isSmallView ? 1 : 0]}
 					data-inline-ask-tail={entry.fallback ? "" : undefined}
 				>
-					{agentMark && entryCarriesTurnHead(entry, turnHeads) ? (
-						<MessageAvatar mark={agentMark} name={agentName} />
-					) : null}
+					{entryAvatar}
 					<AskCard
 						isSmallView={isSmallView}
 						ownRow
@@ -8562,9 +8568,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				markdown={condenseSentence(entry.segment)}
 			>
 				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
-					{entryCarriesTurnHead(entry, turnHeads) && agentMark ? (
-						<MessageAvatar mark={agentMark} name={agentName} />
-					) : null}
+					{entryAvatar}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
