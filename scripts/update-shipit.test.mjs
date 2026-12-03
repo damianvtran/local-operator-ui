@@ -1455,6 +1455,7 @@ async function loadUpdateServiceModule() {
 								};
 								export const app = {
 									get isPackaged() { return globalThis.__loTestAppIsPackaged ?? true; },
+									isInApplicationsFolder: () => true,
 									getPath: (name) => paths[name] ?? paths.userData,
 									getVersion: () => "0.0.0-test",
 									getName: () => "Local Operator",
@@ -1494,7 +1495,7 @@ async function loadUpdateServiceModule() {
 								export const Menu = { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) };
 								export const session = { defaultSession: { webRequest: { onHeadersReceived: () => {} } } };
 								export const net = { isOnline: () => true };
-								export const powerMonitor = { on: () => powerMonitor };
+								export const powerMonitor = { on: () => powerMonitor, removeListener: () => powerMonitor };
 							`);
 						}
 						if (args.path === "electron-updater") {
@@ -2077,6 +2078,12 @@ test(
 			shipItLog,
 			signingIdentifier: `${FIXTURE_BUNDLE_ID}.other`,
 		});
+		const tamperedDir = join(dir, "tampered");
+		const tamperedZip = writeUpdateZip(tamperedDir, {
+			version: "0.0.2",
+			shipItLog,
+			tamper: true,
+		});
 		const mismatched = join(other, "update-tree", `${FIXTURE_APP_NAME}.app`);
 		const verify = (path, requirement) =>
 			spawnSync("/usr/bin/codesign", [
@@ -2241,6 +2248,90 @@ test(
 			assert.equal(install.readPendingInstallMarker(userData), null);
 			assert.equal(held, false);
 
+			// Run the automatic stay-closed path on the same real, ad-hoc signed
+			// fixtures: mismatch (exit 3), tampered seal, and matching bundle.
+			const electron = Object.getOwnPropertyDescriptor(
+				process.versions,
+				"electron",
+			);
+			Object.defineProperty(process.versions, "electron", {
+				value: "45.1.0",
+				configurable: true,
+			});
+			try {
+				serverActions.length = 0;
+				globalThis.__loSent.length = 0;
+				let zip = mismatchZip;
+				updateService.downloadAppUpdate = async () => [zip];
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoMismatch = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(autoMismatch, null);
+				assert.equal(
+					requirementReads,
+					3,
+					"automatic refusal must reach the shared signer check",
+				);
+				assert.equal(stagedSealProbes, 4);
+				assert.deepEqual(serverActions, []);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+				assert.equal(install.readPendingInstallMarker(userData), null);
+
+				// Real tampered seal inside stay-closed staging: refused cleanly,
+				// staging cleaned, zero install-block emitted to renderer.
+				zip = tamperedZip;
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoTampered = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(autoTampered, null);
+				assert.equal(requirementReads, 4);
+				assert.equal(stagedSealProbes, 5);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+				assert.equal(install.readPendingInstallMarker(userData), null);
+
+				// Matching real ad-hoc signed bundle produces stay-closed ShipIt state.
+				zip = zipPath;
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoMatch = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(requirementReads, 5);
+				assert.equal(stagedSealProbes, 6);
+				assert.equal(autoMatch.targetVersion, targets.app);
+				assert.equal(autoMatch.intent, "stay-closed");
+				const state = JSON.parse(
+					readFileSync(autoMatch.handoff.statePath, "utf8"),
+				);
+				assert.equal(state.launchAfterInstallation, false);
+				assert.deepEqual(serverActions, []);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(globalThis.__loQuitAndInstall, []);
+				assert.deepEqual(globalThis.__loQuits, []);
+				updateService.discardPreparedApp(autoMatch.handoff);
+				t.diagnostic(
+					JSON.stringify({
+						autoMismatch,
+						autoTampered,
+						sharedRequirementReads: requirementReads,
+						stagedSealProbes,
+						autoMatchingVersion: autoMatch.targetVersion,
+						launchAfterInstallation: state.launchAfterInstallation,
+						serverActions,
+					}),
+				);
+			} finally {
+				if (electron)
+					Object.defineProperty(process.versions, "electron", electron);
+				else Reflect.deleteProperty(process.versions, "electron");
+			}
+
 			// Standalone, with the same unspawnable installer, can still use the
 			// native fallback without the combined-only requirement probe.
 			requirementUnreadable = true;
@@ -2252,7 +2343,7 @@ test(
 				}),
 			);
 			assert.equal(standalone, true);
-			assert.equal(requirementReads, 2);
+			assert.equal(requirementReads, 5);
 			assert.deepEqual(globalThis.__loQuitAndInstall, [[false, true]]);
 			assert.equal(
 				install.readPendingInstallMarker(userData)?.installerPid,
@@ -2452,6 +2543,56 @@ test(
 				}
 				assert.equal(gone, true, "the wedged extraction outlived its bound");
 			}
+
+			// 4. AbortSignal kills a running extraction tree immediately so manual
+			//    IPC or Quit can preempt background pre-staging without waiting for
+			//    the extraction timeout.
+			const abortScript = join(dir, "abortable.sh");
+			const abortPidFile = join(dir, "abortable.pid");
+			writeFileSync(
+				abortScript,
+				`#!/bin/sh\necho $$ > "${abortPidFile}"\nsleep 300\n`,
+			);
+			execFileSync("/bin/chmod", ["+x", abortScript]);
+			const controller = new AbortController();
+			const abortStart = Date.now();
+			const abortPromise = module.runExtraction(zipPath, join(dir, "aborted"), {
+				command: abortScript,
+				timeoutMs: 60_000,
+				signal: controller.signal,
+			});
+			for (
+				let attempt = 0;
+				attempt < 80 && !existsSync(abortPidFile);
+				attempt++
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			controller.abort();
+			const aborted = await abortPromise;
+			assert.deepEqual(aborted, { ok: false, reason: "extraction aborted" });
+			assert.ok(
+				Date.now() - abortStart < 15_000,
+				"AbortSignal must cancel extraction promptly rather than waiting for timeoutMs",
+			);
+			let abortSurvivors = processList().filter((line) =>
+				line.includes(abortScript),
+			);
+			for (
+				let attempt = 0;
+				attempt < 80 && abortSurvivors.length > 0;
+				attempt++
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				abortSurvivors = processList().filter((line) =>
+					line.includes(abortScript),
+				);
+			}
+			assert.deepEqual(
+				abortSurvivors,
+				[],
+				"an aborted extraction must reap its process group",
+			);
 		});
 	},
 );

@@ -1,0 +1,6 @@
+{
+	"ui.settings.overnight_updates.label": "Actualizaciones automáticas",
+	"ui.settings.overnight_updates.description": "Instala actualizaciones durante la noche mientras este Mac esté inactivo y sin ventanas abiertas o, cuando salgas, instala las actualizaciones de la app que estén listas sin volver a abrirla. Tus sesiones en curso siguen funcionando.",
+	"ui.settings.overnight_updates.unavailable": "Las actualizaciones automáticas no están disponibles en esta configuración ahora mismo.",
+	"ui.settings.overnight_updates.write_failed": "No se pudo guardar tu preferencia de actualizaciones automáticas."
+}

@@ -3554,3 +3554,51 @@ test("no rig script asks the operating system for window focus", () => {
 		);
 	}
 });
+
+test("before-quit stops overnight checks, onQuitCancelled resumes them, and window-all-closed never hands off explicit-Quit", () => {
+	const index = readFileSync(join("src", "main", "index.ts"), "utf8");
+
+	const beforeQuitAt = index.indexOf('app.on("before-quit"');
+	assert.ok(beforeQuitAt > 0);
+	const beforeQuit = index.slice(
+		beforeQuitAt,
+		index.indexOf("\n// The exit event is synchronous", beforeQuitAt),
+	);
+	assert.ok(
+		beforeQuit.includes("activeUpdateService?.stopOvernightChecks();"),
+		"before-quit must stop overnight checks and preserve staged explicit-Quit bundle",
+	);
+	assert.ok(
+		beforeQuit.indexOf("activeUpdateService?.stopOvernightChecks();") <
+			beforeQuit.indexOf("holdQuitForSessionCookieSnapshot(event)"),
+		"stopOvernightChecks must run synchronously before the session-cookie hold",
+	);
+
+	const cancellationAt = index.indexOf("onQuitCancelled:");
+	assert.ok(cancellationAt > 0);
+	const cancellation = index.slice(
+		cancellationAt,
+		index.indexOf("\t},", cancellationAt),
+	);
+	assert.ok(
+		cancellation.includes("activeUpdateService?.resumeAfterCancelledQuit();"),
+		"a declined quit must resume automatic update scheduling beside quitState.cancel()",
+	);
+
+	const windowAllClosedAt = index.indexOf('app.on("window-all-closed"');
+	assert.ok(windowAllClosedAt > 0);
+	const windowAllClosed = index.slice(
+		windowAllClosedAt,
+		index.indexOf("\n});", windowAllClosedAt) + 4,
+	);
+	assert.equal(
+		windowAllClosed.includes("handoffStagedUpdateForExplicitQuit"),
+		false,
+		"window-all-closed (Cmd+W) must never invoke explicit-Quit handoff",
+	);
+	assert.equal(
+		windowAllClosed.includes("handoffStagedUpdateOnCleanQuit"),
+		false,
+		"window-all-closed (Cmd+W) must never invoke clean-quit staged handoff",
+	);
+});

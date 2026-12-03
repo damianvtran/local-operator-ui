@@ -1,7 +1,15 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	rename,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import {
@@ -97,6 +105,7 @@ export const PYTHON_SEED_NAMESPACE =
 const MACH_O_MAGICS = new Set<string>(BUNDLED_RUNTIME_LAYOUT.machOMagics);
 const FORMAT = 1;
 const READY = "environment-ready.json";
+const OVERNIGHT_RETAINED = "overnight-retained.json";
 const POINTER = "selected-environment.json";
 
 export interface ManagedPythonOptions {
@@ -805,6 +814,8 @@ function reapOwnedGenerations(
 ): string[] {
 	assertPreparation(held, managedPythonRoot(options));
 	const removed: string[] = [];
+	const retained = overnightRetained(options);
+	if (!retained) return removed;
 	for (const [root, kept] of [
 		[runtimesRoot(options), keep.runtime],
 		[environmentsRoot(options), keep.venv],
@@ -815,7 +826,7 @@ function reapOwnedGenerations(
 		} catch {
 			continue;
 		}
-		const survivors = new Set(kept ?? []);
+		const survivors = new Set([...(kept ?? []), ...retained]);
 		const generations: Array<{ path: string; mtimeMs: number }> = [];
 		for (const name of names) {
 			const path = join(root, name);
@@ -849,6 +860,94 @@ function reapOwnedGenerations(
 		}
 	}
 	return removed;
+}
+
+/** Deletion is opt-out only for known generations protected by an overnight
+ * promotion, not every manual install. No timeout can prove a detached worker
+ * or relay unloaded a previous environment. If receipts cannot be read, retain.
+ */
+function overnightRetained(options: ManagedPythonOptions): Set<string> | null {
+	const path = join(managedPythonRoot(options), OVERNIGHT_RETAINED);
+	try {
+		const value: unknown = JSON.parse(fs.readFileSync(path, "utf8"));
+		if (
+			!Array.isArray(value) ||
+			!value.every(
+				(p: unknown) =>
+					typeof p === "string" &&
+					GENERATION_NAME.test(basename(p)) &&
+					[
+						join(runtimesRoot(options), basename(p)),
+						join(environmentsRoot(options), basename(p)),
+					].includes(p),
+			)
+		)
+			return null;
+		return new Set(value);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT"
+			? new Set()
+			: null;
+	}
+}
+
+// App-only updates have no backend publish transaction, but a repair in the
+// successor app can still run the reaper. Use the same ownership and receipt.
+export async function retainManagedOvernightPredecessors(
+	options: ManagedPythonOptions,
+	expectedVenv: string,
+): Promise<boolean> {
+	return locked(managedPythonRoot(options), async (held) => {
+		if (readManagedSelection(options)?.venv !== expectedVenv) return false;
+		await retainOvernightPredecessors(options, held);
+		return true;
+	});
+}
+
+/** Snapshot only paths that held a ready environment; failed build debris is
+ * not a process reference. The independent relay is not covered by the core's
+ * session/serve census, so absence from that census must not allow deletion.
+ * The caller checks the existing measured disk floor before staging and again
+ * before spending the stop; on insufficient space automation defers.
+ */
+async function retainOvernightPredecessors(
+	options: ManagedPythonOptions,
+	held: PreparationTransaction,
+): Promise<void> {
+	const root = managedPythonRoot(options);
+	assertPreparation(held, root);
+	const retained = overnightRetained(options);
+	if (!retained)
+		throw new Error("Overnight generation retention is unreadable");
+	realDirectory(environmentsRoot(options));
+	for (const entry of await readdir(environmentsRoot(options), {
+		withFileTypes: true,
+	})) {
+		if (!GENERATION_NAME.test(entry.name)) continue;
+		if (!entry.isDirectory())
+			throw new Error("Unexpected entry in managed environments");
+		const venv = join(environmentsRoot(options), entry.name);
+		let ready: string;
+		try {
+			ready = await readFile(join(venv, READY), "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		const selection: ManagedSelection = JSON.parse(ready);
+		if (!selectionMatchesGeneration(root, selection) || selection.venv !== venv)
+			throw new Error(
+				"Overnight generation retention cannot identify an older environment",
+			);
+		retained.add(selection.venv);
+		retained.add(selection.runtime);
+	}
+	const temporary = join(root, `.overnight-retained-${randomUUID()}.json`);
+	await writeFile(temporary, `${JSON.stringify([...retained])}\n`, {
+		flag: "wx",
+		mode: 0o600,
+	});
+	await rename(temporary, join(root, OVERNIGHT_RETAINED));
 }
 
 /** Only use OS process liveness for the small preparation lock, never for backend
@@ -1130,6 +1229,7 @@ async function publishGeneration(
 	 */
 	keepPublished: boolean,
 	held: PreparationTransaction,
+	authorizeOvernight?: (staged: ManagedSelection) => Promise<boolean>,
 ): Promise<ManagedSelection> {
 	const root = managedPythonRoot(options);
 	assertPreparation(held, root);
@@ -1153,74 +1253,109 @@ async function publishGeneration(
 	 * disk-full argument above does not apply to it - it reuses the runtime it already
 	 * has, so there is no copy to make room for.
 	 */
-	reapOwnedGenerations(
-		options,
-		{
-			runtime:
-				published &&
-				(keepPublished || publishedRuntimeIsReusable(options, published))
-					? [published.runtime]
-					: [],
-			venv: keepPublished && published ? [published.venv] : [],
-		},
-		Date.now(),
-		held,
-	);
+	if (!authorizeOvernight)
+		reapOwnedGenerations(
+			options,
+			{
+				runtime:
+					published &&
+					(keepPublished || publishedRuntimeIsReusable(options, published))
+						? [published.runtime]
+						: [],
+				venv: keepPublished && published ? [published.venv] : [],
+			},
+			Date.now(),
+			held,
+		);
 	const { runtime, id } = await prepareRuntime(options);
 	await mkdir(environmentsRoot(options), { recursive: true, mode: 0o700 });
 	realDirectory(environmentsRoot(options));
 	// This is the FINAL venv pathname. Never rename an installed venv: pip
 	// entrypoints and activation scripts embed absolute paths into their bytes.
 	const venv = join(environmentsRoot(options), `${id}-${randomUUID()}`);
-	if (!(await install(venv, pythonPath(runtime))))
-		throw new Error(
-			"Backend preparation did not complete. Your previous environment and data were preserved.",
-		);
-	const env = withPythonBytecodeCache({ ...process.env }, options.support);
-	/*
-	 * `verify`, reported before the probe rather than after it, because a phase
-	 * marker is a transition: this one says "the environment is built and what
-	 * happens next is the check", and the check is the step the user is then
-	 * waiting on. Announcing it afterwards would paint a step as in progress for
-	 * the exact interval nothing is happening in it.
-	 */
-	reportInstallPhase("verify");
-	const backendVersion = await smokeEnvironment(venv, env);
-	const selection: ManagedSelection = {
-		format: FORMAT,
-		runtimeId: id,
-		runtime,
-		venv,
-		backendVersion,
-	};
-	const bytes = `${JSON.stringify(selection)}\n`;
-	await writeFile(join(venv, READY), bytes, { flag: "wx", mode: 0o600 });
-	const temporary = join(root, `.selection-${randomUUID()}.json`);
-	await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-	assertPreparation(held, root);
-	await rename(temporary, join(root, POINTER));
-	// Only now, with the new generation published, is it safe to reclaim what
-	// this one replaces: the pointer names the survivor. WHAT IS NAMED HERE IS BOTH
-	// GENERATIONS on an update - the one that just went live and the one it
-	// superseded - because the superseded one is the rollback this path promises to
-	// leave on disk, and it is not reliably "the newest other": a failed attempt's
-	// half-written generation is newer than it, and a bad build has to have
-	// something to fall back to.
-	reapOwnedGenerations(
-		options,
-		{
-			runtime:
-				keepPublished && published ? [runtime, published.runtime] : [runtime],
-			venv: keepPublished && published ? [venv, published.venv] : [venv],
-		},
-		Date.now(),
-		held,
-	);
-	if (superseded)
-		console.warn(
-			`Replaced an unusable managed Python selection: ${superseded}`,
-		);
-	return selection;
+	let promoted = false;
+	try {
+		if (!(await install(venv, pythonPath(runtime))))
+			throw new Error(
+				"Backend preparation did not complete. Your previous environment and data were preserved.",
+			);
+		const env = withPythonBytecodeCache({ ...process.env }, options.support);
+		/*
+		 * `verify`, reported before the probe rather than after it, because a phase
+		 * marker is a transition: this one says "the environment is built and what
+		 * happens next is the check", and the check is the step the user is then
+		 * waiting on. Announcing it afterwards would paint a step as in progress for
+		 * the exact interval nothing is happening in it.
+		 */
+		reportInstallPhase("verify");
+		const backendVersion = await smokeEnvironment(venv, env);
+		const selection: ManagedSelection = {
+			format: FORMAT,
+			runtimeId: id,
+			runtime,
+			venv,
+			backendVersion,
+		};
+		const bytes = `${JSON.stringify(selection)}\n`;
+		if (authorizeOvernight) await retainOvernightPredecessors(options, held);
+		const ready = join(venv, READY);
+		await writeFile(ready, bytes, { flag: "wx", mode: 0o600 });
+		const temporary = join(root, `.selection-${randomUUID()}.json`);
+		try {
+			await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+			// All staging, including the candidate receipt and pointer file, finished
+			// before the caller asks the old daemon to go. The lock fences a manual
+			// publisher, and a refused/unknown stop can never move the pointer.
+			if (authorizeOvernight && !(await authorizeOvernight(selection)))
+				throw new OvernightPromotionDeferred();
+			assertPreparation(held, root);
+			await rename(temporary, join(root, POINTER));
+			promoted = true;
+		} catch (error) {
+			if (authorizeOvernight) {
+				// Readiness was written by this attempt, but this path never published.
+				// Leave the candidate tree to the existing debris reclamation rule.
+				await Promise.allSettled([unlink(ready), unlink(temporary)]);
+			}
+			throw error;
+		}
+		// Only now, with the new generation published, is it safe to reclaim what
+		// this one replaces: the pointer names the survivor. WHAT IS NAMED HERE IS BOTH
+		// GENERATIONS on an update - the one that just went live and the one it
+		// superseded - because the superseded one is the rollback this path promises to
+		// leave on disk, and it is not reliably "the newest other": a failed attempt's
+		// half-written generation is newer than it, and a bad build has to have
+		// something to fall back to.
+		if (!authorizeOvernight)
+			reapOwnedGenerations(
+				options,
+				{
+					runtime:
+						keepPublished && published
+							? [runtime, published.runtime]
+							: [runtime],
+					venv: keepPublished && published ? [venv, published.venv] : [venv],
+				},
+				Date.now(),
+				held,
+			);
+		if (superseded)
+			console.warn(
+				`Replaced an unusable managed Python selection: ${superseded}`,
+			);
+		return selection;
+	} catch (error) {
+		if (authorizeOvernight && !promoted) {
+			// This unique environment was never published. Repeated core deferrals
+			// must not accumulate full environments each five-minute tick.
+			try {
+				fs.rmSync(venv, { recursive: true, force: true });
+			} catch {
+				// Leave failed cleanup to the existing bounded staging reaper.
+			}
+		}
+		throw error;
+	}
 }
 
 /**
@@ -1312,6 +1447,8 @@ export type ManagedUpdateOutcome = {
  * start-up path's callback is, which is what keeps a single installer rather
  * than one per entry point.
  */
+export class OvernightPromotionDeferred extends Error {}
+
 export async function updateManagedPython(
 	options: ManagedPythonOptions,
 	install: (venv: string, python: string) => Promise<boolean>,
@@ -1319,11 +1456,20 @@ export async function updateManagedPython(
 		/** The release the app means to run, or null when it knows none. */
 		target: string | null;
 		isNewer: (candidate: string, subject: string) => boolean;
+		overnight?: {
+			expectedVenv: string;
+			authorize: (staged: ManagedSelection) => Promise<boolean>;
+		};
 	},
 ): Promise<ManagedUpdateOutcome> {
 	return locked(managedPythonRoot(options), async (held) => {
 		const state = inspectManagedSelection(options);
 		const published = state.kind === "ready" ? state.selection : null;
+		if (
+			decision.overnight &&
+			published?.venv !== decision.overnight.expectedVenv
+		)
+			throw new OvernightPromotionDeferred();
 		if (
 			published &&
 			managedSelectionSatisfies(options, decision.target, decision.isNewer)
@@ -1338,6 +1484,7 @@ export async function updateManagedPython(
 			state.kind === "missing" ? state.detail : null,
 			true,
 			held,
+			decision.overnight?.authorize,
 		);
 		return { selection, replaced: true, previous };
 	});

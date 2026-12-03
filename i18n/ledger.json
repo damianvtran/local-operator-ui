@@ -139003,6 +139003,405 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "8d02fd423e2f3ca5c25b483d97525aabccb27c3e34a991aa7a8f18f9571e61d8",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-es.json",
+					"receipt_sha256": "775f390a4c22467b745de9d70edc6fa2ec1f741e7fe4da55c6272c711a2c1983",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "af94252444d5dc8452d617dbc633df15d8e7498a01cbae5f67763cb4b64a6052",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-es.json",
+							"receipt_sha256": "04f6d1c8e0b8dc1018826f2c7aec2d13f73ee22225d1be17e5742d00cedfd576",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "3044d11c69c57fa5c03ebbc2429f5f408107458ba526515d570622bbe95c9917",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-fr.json",
+					"receipt_sha256": "beaac0b793d1404e9a45f6195040338565335ea429c45c69135cda0cbd70a82a",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "9f94b42ec6a2166abe8b51565bd4c34b76732b11869ef946e241ccdd465354ae",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-fr.json",
+							"receipt_sha256": "8864f809889b15e7adb7601c744a7e40712accdae1ee8eb3a4a942b923e8885b",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "c807c72b62567b27312eedea3b434f1467cfa140ad8beb221f5a9c64ec946c12",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-hi.json",
+					"receipt_sha256": "238a9638c8929d2ff5161dee1c4b7a488fa64d66c9195a2f45732090825c6a7a",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "05ab3c3bcdd7834f5d985085a18b402c48dfcddc3a3921261c2ddd914634e17c",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-hi.json",
+							"receipt_sha256": "257b6f098a36bc85272a46d5372e052698918130151329560bb6d359909fe005",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "c07076363fc81b3ff998c70b9805163ad999ae03c05faf9628044584ba9be127",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-ru.json",
+					"receipt_sha256": "0e84864b39b5230a9970057c5e9a0c789b82ae5503b4ba1771a0e47b6c654a7b",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "596a8a208b3750607c746bac8e4207ae3c9ec82e8c42d5ef65d10c63c7749587",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-ru.json",
+							"receipt_sha256": "34c3f390284f412bfe6ab29eaab913c1846040aea07b0fce94590ab038d29d3c",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "8549425e8aea1c635f3b2f521f8d98bf1645ad80e481aacd4274cf77e20dfb6b",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-ur.json",
+					"receipt_sha256": "a38bf37ec652f271e4482de4934c5e4a95a83f5322f6f12864a4d460746161a3",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "fbdb568dc7f320d6de0798539c81f2deb90b55099e144a5be97f67b95c48f9d3",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-ur.json",
+							"receipt_sha256": "eee58949cdefbe8bd6870042c5b4b9ebfe27ed5516ba06fe2bc441bb031a4d3d",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "e2913f3488ec1d6a8a370a91b411eb10dfff887ba3bd22f4a1869dde3452adff",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-vi.json",
+					"receipt_sha256": "299ac27f580c915350c72c22b5fe088a4c7dd7bfa7dd210f23709aa511081264",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "e870b63ac57ee7afc082880ef6fa6e5483c245965d84ddfd42e071fa19ec0953",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-vi.json",
+							"receipt_sha256": "fa23f7ab8928822c313a3ac4ea6c66938b9c76164b8ef59e67c1de1508e9491a",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "57dafedc0f95f66d15e49e2f495c4153c87037a9810d9c849106c3b5dead058f",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-zh-CN.json",
+					"receipt_sha256": "2668ed608c6d1f7c1f506759938f7d68013776da66ab6cb8ea81bcd731a9e9b6",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "ac392f59f881ba8ce672d25cff4677d1e082f1cb6afeb6c8ed5ead2b9710c52c",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-zh-CN.json",
+							"receipt_sha256": "3b98acc2ccc81204745f9460ca6b1dd50af6429e3aa6afbe157011feb9255fa7",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		}
 	]
 }

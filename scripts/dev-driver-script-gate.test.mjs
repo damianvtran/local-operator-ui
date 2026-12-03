@@ -571,6 +571,9 @@ test("S2: the renderer verbs exist in the armed-only table", () => {
 	);
 });
 
+const UPDATE_SERVICE_CTOR_RE =
+	/\tconstructor\(\n\t\tmainWindow: BrowserWindow(?:\s*\|\s*null)?,/;
+
 test("S3: the updater is quiet only on an armed (rig) boot", () => {
 	const off = resolveDevDriverArming({ env: {}, windowMode: "normal" });
 	assert.equal(devDriverQuietUpdatesReason(off), null);
@@ -587,9 +590,9 @@ test("S3: the updater is quiet only on an armed (rig) boot", () => {
 	);
 
 	const service = read("src/main/update-service.ts");
-	const ctor = service.slice(
-		service.indexOf("\tconstructor(\n\t\tmainWindow: BrowserWindow,"),
-	);
+	const ctorMatch = UPDATE_SERVICE_CTOR_RE.exec(service);
+	assert.ok(ctorMatch, "UpdateService constructor signature is missing");
+	const ctor = service.slice(ctorMatch.index);
 	const quit = ctor.indexOf("if (this.quietReason) {");
 	assert.ok(quit !== -1, "the constructor's quiet branch is missing");
 	assert.ok(

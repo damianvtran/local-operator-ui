@@ -816,6 +816,12 @@ const api = {
 	},
 
 	// Add methods for auto-updater
+	// Local desktop preferences aren't install operations and are optional in
+	// web-only/settings fixtures, even when those fixtures emulate the updater.
+	preferences: {
+		overnightUpdates: (value?: boolean) =>
+			ipcRenderer.invoke("overnight-update-preference", value),
+	},
 	updater: {
 		/**
 		 * Check for a UI update.

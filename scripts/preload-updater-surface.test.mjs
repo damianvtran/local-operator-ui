@@ -83,6 +83,7 @@ const invoked = [];
 const ipcRenderer = {
 	invoke: async (...args) => {
 		invoked.push(args);
+		if (args[0] === "overnight-update-preference") return args[1] ?? true;
 		return { status: "server_failed" };
 	},
 	send: () => {},
@@ -197,6 +198,15 @@ test("combined update forwards the exact reviewed pair once and returns main's p
 		status: "server_failed",
 	});
 	assert.deepEqual(invoked.splice(0), [["install-combined-update", targets]]);
+});
+
+test("the settings bridge keeps absent and explicit false separate from updater commands", async () => {
+	assert.equal(await api.preferences.overnightUpdates(), true);
+	assert.equal(await api.preferences.overnightUpdates(false), false);
+	assert.deepEqual(invoked.splice(0), [
+		["overnight-update-preference", undefined],
+		["overnight-update-preference", false],
+	]);
 });
 
 test("the preload exposes the whole updater surface, method by method", () => {
