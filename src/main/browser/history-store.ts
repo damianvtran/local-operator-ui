@@ -1,5 +1,6 @@
 import { canonicalHistoryUrl, historyTitle } from "./address-history";
 import { readJson, writeJsonAtomic } from "./atomic-json";
+import { isCallbackUrl, maskCallbackText } from "./callback-url";
 
 /**
  * A persistent, session-agnostic record of the pages this browser has visited.
@@ -22,7 +23,8 @@ import { readJson, writeJsonAtomic } from "./atomic-json";
  * browser. It stores only canonical HTTP(S) URLs, a plain-text title, the host,
  * a visit count and a timestamp; it never stores page state, credentials, form
  * values or non-web schemes. `canonicalHistoryUrl` is the one gate and it
- * rejects all of those.
+ * rejects all of those. Nor does it store a sign-in callback (`?code=…`,
+ * `#access_token=…`): `storageUrl` refuses those, and titles are masked.
  *
  * INDEXED, NOT SCANNED: `suggest()` is called on a typing debounce, so a
  * `Map`-values walk per keystroke is the wrong shape at 5000 entries. Two
@@ -208,12 +210,37 @@ function compareEntries(now: number) {
 	};
 }
 
-/** The canonical stored URL: HTTP(S), no credentials, no fragment. */
+/**
+ * The canonical stored URL: HTTP(S), no credentials, no fragment, and NOT a
+ * sign-in callback.
+ *
+ * A CALLBACK VISIT IS NOT RECORDED AT ALL (`callback-url.ts`), rather than
+ * kept with its values masked. The query (or fragment) is the whole point of
+ * such a URL: `?code=…` is a one-shot grant, and `#access_token=…` a bearer
+ * token. A masked copy (`?code=<marker>`) or a stripped one (`/callback`) is
+ * not a page anyone can return to, so suggesting either would offer a broken
+ * navigation; keeping the real one keeps the secret on disk. Dropping the row
+ * is the only option with no secret bytes and no dead suggestion. The check
+ * runs on the URL WITH its fragment, before the fragment is stripped, so an
+ * implicit-flow `#id_token=` callback is refused too.
+ */
 function storageUrl(raw: unknown): string | null {
 	const canonical = canonicalHistoryUrl(raw);
-	if (!canonical) return null;
+	if (!canonical || isCallbackUrl(canonical)) return null;
 	const hash = canonical.indexOf("#");
 	return hash < 0 ? canonical : canonical.slice(0, hash);
+}
+
+/**
+ * Display text for a stored title, with any sign-in callback value inside a
+ * URL it contains masked. An untitled page's title IS its URL, and a page can
+ * name another URL in its title; the masking runs BEFORE `historyTitle`
+ * clamps the length, so a cut can never leave half a secret unmasked. A title
+ * is display text, never a navigation target, so masking (not dropping) is
+ * right here.
+ */
+function storedTitle(raw: unknown): string {
+	return historyTitle(typeof raw === "string" ? maskCallbackText(raw) : raw);
 }
 
 function isEntry(value: unknown): value is BrowserHistoryEntry {
@@ -395,10 +422,24 @@ export function createBrowserHistoryStore(
 		loaded.version === HISTORY_STORE_VERSION &&
 		Array.isArray(loaded.entries)
 	) {
+		// THE CALLBACK MIGRATION, inside version 1 on purpose: a document written
+		// before `storageUrl` refused callbacks can hold `?code=…` rows and titles
+		// that echo them. Bumping the version would make an older build read the
+		// whole file as foreign and start empty - losing every row to remove a
+		// few. Instead the load applies the same rules the writer now does (the
+		// row is dropped, a title is masked), every other row is kept as it was,
+		// and the cleaned document is written back immediately below so the
+		// secret bytes leave the disk on this launch, not at the next visit.
+		let scrubbed = false;
 		for (const raw of loaded.entries) {
 			if (!isEntry(raw)) continue;
 			const url = storageUrl(raw.url);
-			if (!url) continue;
+			if (!url) {
+				const canonical = canonicalHistoryUrl(raw.url);
+				if (canonical && isCallbackUrl(canonical)) scrubbed = true;
+				continue;
+			}
+			if (storedTitle(raw.title) !== historyTitle(raw.title)) scrubbed = true;
 			const host = new URL(url).host;
 			const existing = byUrl.get(url);
 			if (existing) {
@@ -410,14 +451,14 @@ export function createBrowserHistoryStore(
 					raw.lastVisitedAt,
 				);
 				if (existing.title.length === 0) {
-					const title = historyTitle(raw.title);
+					const title = storedTitle(raw.title);
 					if (title.length > 0) setTitle(existing, title);
 				}
 				continue;
 			}
 			const entry: BrowserHistoryEntry = {
 				url,
-				title: historyTitle(raw.title),
+				title: storedTitle(raw.title),
 				host,
 				visitCount: raw.visitCount,
 				lastVisitedAt: raw.lastVisitedAt,
@@ -425,11 +466,12 @@ export function createBrowserHistoryStore(
 			byUrl.set(url, entry);
 			indexAdd(entry);
 		}
-		if (enforceBounds(now())) {
+		if (enforceBounds(now()) || scrubbed) {
 			// A PRIVACY FIX, not housekeeping: the on-disk document was over the cap
 			// (the title-flow bug wrote 2.87 MB in the field). Leaving it there until
 			// the next visit keeps bytes the cap promises not to keep. The trimmed
-			// document is written immediately on load.
+			// document is written immediately on load. The callback scrub above is
+			// the same kind of fix and takes the same immediate write.
 			writeNow();
 		}
 	}
@@ -438,7 +480,7 @@ export function createBrowserHistoryStore(
 		record(rawUrl, rawTitle, at = now()): void {
 			const url = storageUrl(rawUrl);
 			if (!url) return;
-			const title = historyTitle(rawTitle);
+			const title = storedTitle(rawTitle);
 			const existing = byUrl.get(url);
 			if (existing) {
 				existing.visitCount += 1;
@@ -468,7 +510,7 @@ export function createBrowserHistoryStore(
 			if (!url) return;
 			const entry = byUrl.get(url);
 			if (!entry) return;
-			const title = historyTitle(rawTitle);
+			const title = storedTitle(rawTitle);
 			if (title.length === 0 || title === entry.title) return;
 			setTitle(entry, title);
 			// A title can be the bytes that push the document over the cap (a
