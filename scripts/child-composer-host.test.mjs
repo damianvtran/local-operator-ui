@@ -384,7 +384,6 @@ test("a live child: send is subagents.message with the chord's delivery and no r
 	assert.equal("mode" in send, false, "the child op has no mode");
 	assert.deepEqual(resumed, []);
 	// A queued steer is recallable: Esc issues subagents.recall with its id.
-	assert.equal(host().recallable, 1);
 	let prevented = false;
 	await act(async () => {
 		host().onKeyDown({
@@ -401,7 +400,6 @@ test("a live child: send is subagents.message with the chord's delivery and no r
 	const recall = requests.find((r) => r.op === "subagents.recall");
 	assert.ok(recall, "Esc recalls the queued steer");
 	assert.equal(recall.commandId, send.requestId);
-	assert.equal(host().recallable, 0);
 
 	// Stop while live is a pause.
 	await act(async () => {
@@ -513,13 +511,12 @@ test("Esc with nothing queued is claimed (never the parent's interrupt) but left
 	answer = async () => ({});
 	const { host } = await mountHook({
 		sessionId: SESSION,
-		row: rowWith({ status: "running", streaming: true }),
+		row: rowWith({ status: "running", streaming: true, contextTokens: null }),
 		messagingEnabled: true,
 		busyDefault: "steer",
 		onResumed: () => {},
 	});
 	await settle();
-	assert.equal(host().recallable, 0);
 	let prevented = false;
 	let stopped = false;
 	await act(async () => {
@@ -569,7 +566,7 @@ test("Esc with nothing queued is claimed (never the parent's interrupt) but left
 	assert.match(host().input.controlHints.steer, /Enter steers/);
 	assert.doesNotMatch(host().input.controlHints.steer, /Esc/);
 	assert.equal(host().input.controlHints.stopKeyshortcuts, null);
-	// The strip withholds the context ring the child cannot measure (D2).
+	// Without a roster reading, the child strip withholds the context ring.
 	assert.equal(host().input.sessionStatus.withholdContext, true);
 });
 
@@ -919,7 +916,7 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			attachmentScope: null,
 			onUnopenable: () => undefined,
 			measuredAtMs: fixtures.FIXTURE_NOW_MS,
-			measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
+			measuredAtRealMs: Date.now(),
 			paneWidth: 560,
 			messagingEnabled,
 		});
@@ -969,40 +966,40 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			const box = hostEl.querySelector("textarea");
 			assert.ok(box, "the composer's textarea is mounted");
 			assert.equal(box.getAttribute("placeholder"), "Message subagent…");
-			/*
-			 * Horizontal gutter parity with the parent composer: `MessageInput`
-			 * omits `ownGutter` so `[data-lo-composer-band]` keeps `CHAT_COLUMN_INSET`
-			 * (`px-6`), and the helper note below uses the matching
-			 * `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` + `CHAT_MEASURE` track.
-			 */
 			const band = foot.querySelector("[data-lo-composer-band]");
 			assert.ok(band, "the shared composer band is mounted");
-			assert.equal(
-				band.classList.contains("px-6"),
-				true,
-				"subagent composer band keeps CHAT_COLUMN_INSET (px-6) on both edges",
-			);
-			const note = hostEl.querySelector("[data-child-composer-note]");
+			assert.ok(band.classList.contains("px-6"), "keeps the parent gutter");
+			assert.equal(foot.querySelector("[data-child-composer-note]"), null);
+			assert.equal(foot.classList.contains("border-t"), false);
+			assert.equal(hostEl.querySelector("[data-lo-child-chip-band]"), null);
 			assert.ok(
-				note?.textContent.includes("not to the parent"),
-				"the state note names the child as the addressee",
-			);
-			assert.equal(
-				note.parentElement?.classList.contains("px-6"),
-				true,
-				"the composer state note wrapper carries CHAT_COLUMN_INSET (px-6)",
-			);
-			assert.equal(
-				note.parentElement?.classList.contains("@container/chatcol"),
-				true,
-				"the composer state note wrapper carries CHAT_COLUMN_CONTAINER",
-			);
-			assert.equal(
-				note.classList.contains(
-					"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+				body.querySelector(
+					"[data-lo-child-transcript-fade] [data-lo-canonical-transcript]",
 				),
-				true,
-				"the composer state note uses CHAT_MEASURE to align with the dock",
+				"the reverse scroller opts into the shared fades outside the workspace",
+			);
+			assert.ok(
+				foot.querySelector("[data-lo-scroll-to-bottom]"),
+				"Jump to latest is anchored to the dock",
+			);
+			assert.equal(
+				document.activeElement,
+				body.querySelector("[data-lo-canonical-transcript]"),
+			);
+			const shelf = foot.querySelector("[data-lo-composer-shelf]");
+			assert.ok(shelf, "the child uses the shared metric shelf");
+			assert.equal(shelf.querySelector("[data-lo-cwd-chip]"), null);
+			const context = shelf.querySelector(".composer-dock-context");
+			assert.ok(context, "the roster's occupancy appears in the shelf");
+			assert.equal(context.tagName, "SPAN", "context is not a command");
+			assert.equal(context.textContent, "11.6%/200k");
+			assert.equal(
+				shelf.querySelector(".composer-dock-cost").textContent,
+				"$0.080",
+			);
+			assert.ok(
+				shelf.querySelector("[data-lo-duration]"),
+				"the child clock has a home",
 			);
 			// The composer is a `shrink-0` sibling of the `flex-1` body, not inside it.
 			assert.ok(foot.className.includes("shrink-0"));

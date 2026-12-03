@@ -6,9 +6,8 @@
  * The component is thin on purpose. Every decision about what a press does,
  * which state the box is in and what a refusal says lives in
  * `use-child-composer.ts` (and its pure model), and this file only mounts the
- * shared composer with those props plus the child's own chrome: the state
- * sentence under the box (live / pending / resume / unsupported), the
- * `Escape`-recall wrapper, and the model/effort card the strip's chips open.
+ * shared composer with those props plus the child's `Escape`-recall wrapper
+ * and the model/effort card the strip's chips open.
  *
  * WHY THE SAME COMPONENT AND NOT A SMALLER BOX. The composer carries the whole
  * parent vocabulary the operator named — dictation, paste and drag attachments,
@@ -23,23 +22,17 @@
  * Horizontal gutter: omits `ownGutter` so `MessageInput` keeps the parent
  * composer's `CHAT_COLUMN_INSET` (`px-6`, 24px on both sides — matching the
  * parent composer's inset against `[data-workspace-inset]` and the subagent
- * `CanonicalTranscript`'s `p-4` + 8px scrollbar gutter). The state note below
- * uses the same `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` wrapper and
- * `CHAT_MEASURE` track so its edges stay flush with `.composer-dock` at every
- * pane width.
+ * `CanonicalTranscript`'s `p-4` + 8px scrollbar gutter).
  */
-import { MessageInput } from "@shared/components/composer";
+import {
+	MessageInput,
+	type MessageInputProps,
+} from "@shared/components/composer";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { cn } from "@shared/lib/utils";
-import {
-	CHAT_COLUMN_CONTAINER,
-	CHAT_COLUMN_INSET,
-	CHAT_MEASURE,
-} from "../../chat-measure";
 import type { DeliveryMode } from "../../composer-send-key";
-import { childLiveNoteKey } from "./child-composer-model";
+import type { DurationReading } from "../../session-status/session-duration";
 import { ChildModelPicker } from "./child-model-picker";
 import type { SubagentRow } from "./run-detail-model";
 import { useChildComposer } from "./use-child-composer";
@@ -51,6 +44,11 @@ export type RunChildComposerProps = {
 	busyDefault: DeliveryMode;
 	preview: boolean;
 	onResumed: (jobId: string) => void;
+	jobDuration: DurationReading | null;
+	transcriptScroll?: Pick<
+		MessageInputProps,
+		"isFarFromBottom" | "hasNewActivity" | "scrollToBottom"
+	>;
 };
 
 /** Nothing above this box is the legacy `Message[]`; see `transcriptless`. */
@@ -63,6 +61,8 @@ export const RunChildComposer = ({
 	busyDefault,
 	preview,
 	onResumed,
+	jobDuration,
+	transcriptScroll,
 }: RunChildComposerProps) => {
 	useI18nLocale();
 	const host = useChildComposer({
@@ -70,6 +70,7 @@ export const RunChildComposer = ({
 		row,
 		messagingEnabled,
 		busyDefault,
+		jobDuration,
 		preview,
 		onResumed,
 	});
@@ -87,30 +88,16 @@ export const RunChildComposer = ({
 			: host.mode === "pending"
 				? t("ui.chat.run_details.composer.placeholder_pending")
 				: t("ui.chat.run_details.composer.placeholder_live");
-	/*
-	 * The state sentence replaces § 5.6's read-only line: one quiet line, the
-	 * same register (`text-meta text-ink-muted`), saying what the NEXT press does
-	 * — and, while a steer this box queued is still waiting, that `Esc` takes it
-	 * back. The copy keys mirror the TUI's `tui.subagent.composer.*` (§ 4).
-	 */
-	const stateNote =
-		host.mode === "resume"
-			? t("ui.chat.run_details.composer.resume_hint")
-			: host.mode === "pending"
-				? t("ui.chat.run_details.composer.note_pending")
-				: host.recallable > 0
-					? t("ui.chat.run_details.composer.note_live_recall")
-					: // What Enter does is the busy-default setting's to say (D4).
-						t(childLiveNoteKey(busyDefault));
 	return (
 		<div
 			data-child-composer={host.mode}
 			data-child-composer-job={host.jobId}
-			className={cn("shrink-0 border-hairline border-t")}
+			className="shrink-0"
 			onKeyDown={host.onKeyDown}
 		>
 			<MessageInput
 				{...host.input}
+				{...transcriptScroll}
 				messages={EMPTY_MESSAGES}
 				transcriptless
 				/*
@@ -124,14 +111,6 @@ export const RunChildComposer = ({
 				admissionSeamHonoured={false}
 				dictatedAwayDelivery={false}
 			/>
-			<div className={cn(CHAT_COLUMN_CONTAINER, CHAT_COLUMN_INSET, "pb-2")}>
-				<p
-					data-child-composer-note=""
-					className={cn(CHAT_MEASURE, "text-meta text-ink-muted")}
-				>
-					{stateNote}
-				</p>
-			</div>
 			{host.picker && (
 				<ChildModelPicker
 					kind={host.picker.kind}

@@ -422,6 +422,12 @@ export type SubagentRow = {
 	 */
 	startSeconds: number | null;
 	settledSeconds: number | null;
+	/** The child's point-in-time occupancy, not the accumulated input-token bill. */
+	contextTokens: number | null;
+	contextWindow: number | null;
+	/** The runtime's own whole-subtree spend and its provenance. */
+	subtreeCost: number | null;
+	subtreeCostKnowledge: "unknown" | "exact" | "partial" | "floor";
 	/** `46%`, or `null` when either half of the fraction is unknown. */
 	contextLabel: string | null;
 	/** `$0.31`, or `null` when no cost has been reported. */
@@ -1444,8 +1450,18 @@ const deriveChild = (
 	// `input_tokens` — a running sum, so only an approximation of occupancy, used
 	// because a provider that reports no context size still reports what it was
 	// billed for. Same precedence the parent's band uses.
-	const tokens =
-		wireNumber(usage?.context_tokens) ?? wireNumber(usage?.input_tokens);
+	const contextTokens = wireNumber(usage?.context_tokens);
+	const contextWindow = wireNumber(job.context_window);
+	const subtreeCost = wireNumber(job.direct_cost);
+	const knowledge = job.direct_cost_knowledge;
+	const subtreeCostKnowledge =
+		knowledge === "exact" || knowledge === "partial" || knowledge === "floor"
+			? knowledge
+			: knowledge == null && subtreeCost !== null
+				? // Older rosters published the figure without a provenance field.
+					"exact"
+				: "unknown";
+	const tokens = contextTokens ?? wireNumber(usage?.input_tokens);
 	// The first line first, THEN flattened: `oneLine` collapses newlines, so
 	// taking the line after it would return a "first line" that is the whole
 	// error stuffed onto one row.
@@ -1517,8 +1533,19 @@ const deriveChild = (
 		elapsedLabel: clockLabel(clock, nowSeconds),
 		startSeconds: clock.startSeconds,
 		settledSeconds: clock.settledSeconds,
-		contextLabel: formatContext(tokens, wireNumber(job.context_window)),
-		costLabel: formatCost(wireNumber(job.direct_cost)),
+		contextTokens:
+			contextTokens !== null && contextTokens >= 0 ? contextTokens : null,
+		contextWindow:
+			contextWindow !== null && contextWindow > 0 ? contextWindow : null,
+		subtreeCost:
+			subtreeCostKnowledge !== "unknown" &&
+			subtreeCost !== null &&
+			subtreeCost >= 0
+				? subtreeCost
+				: null,
+		subtreeCostKnowledge,
+		contextLabel: formatContext(tokens, contextWindow),
+		costLabel: formatCost(subtreeCost),
 		// Line 2 belongs to live work: a settled row's activity was blanked by the
 		// TUI (`:653-660`) to keep the settled tail of the list quiet, and the
 		// failure case takes its own field instead.
