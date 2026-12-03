@@ -7673,7 +7673,7 @@ const loadUpdateServiceModule = async ({
 			 * pass while the function the app calls answered something else.
 			 */
 			contents:
-				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation";',
+				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation"; export { INSTALLER_TOKEN, STAY_CLOSED_SHIPIT_ELECTRON_VERSION } from "./src/main/update-shipit";',
 			resolveDir: process.cwd(),
 		},
 		bundle: true,
@@ -7764,6 +7764,8 @@ const loadUpdateServiceModule = async ({
 									get isPackaged() {
 										return globalThis.__loTestAppIsPackaged ?? true;
 									},
+									isInApplicationsFolder: () =>
+										globalThis.__loTestIsInApplicationsFolder ?? true,
 									getPath: (name) => paths[name] ?? paths.userData,
 									// A getter rather than a literal, so a case that is about the
 									// version the app REPORTS (the retire rule's own input) can
@@ -7835,6 +7837,11 @@ const loadUpdateServiceModule = async ({
 								export const powerMonitor = {
 									on: (event, handler) => {
 										(globalThis.__loPowerMonitorHandlers ??= {})[event] = handler;
+										return powerMonitor;
+									},
+									removeListener: (event, handler) => {
+										if (globalThis.__loPowerMonitorHandlers?.[event] === handler)
+											delete globalThis.__loPowerMonitorHandlers[event];
 										return powerMonitor;
 									},
 								};
@@ -8118,6 +8125,1340 @@ test("the banner's remedy names the release the last check read", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Combined updater: drive the registered main handler, replacing only the
+// native/network edges. The daemon's boot record and its installed metadata
+// are separate positive controls, not an inference from the backend boolean.
+test("combined update stages first and requires an owned daemon on the exact target before handoff", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-combined-ipc-"));
+	const paths = { home: dir, userData: dir, appData: dir, temp: dir };
+	const originalPaths = globalThis.__loTestPaths;
+	globalThis.__loTestPaths = paths;
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const { UpdateService, currentUpdateOperation } = fixture.service;
+		const busy = {
+			message:
+				"Another update is running on this machine. Wait for it to finish, then try again.",
+		};
+		const seen = [];
+		const sent = [];
+		const frame = {};
+		const webContents = {
+			mainFrame: frame,
+			isDestroyed: () => false,
+			send: (channel, payload) => sent.push([channel, payload]),
+		};
+		const owner = { sender: webContents, senderFrame: frame };
+		let held = false;
+		let external = false;
+		let probeLeaseOnly = false;
+		const backend = {
+			isUsingExternalBackend: () => external,
+			checkIsAutoUpdating: () => !probeLeaseOnly && held,
+			overnightUpdateInstance: () => "fixture-owned-instance",
+			setAutoUpdating: (value) => {
+				assert.equal(
+					probeLeaseOnly,
+					false,
+					"overnight must not acquire a second hold while the manual lease is held",
+				);
+				held = value;
+			},
+			start: async () => {
+				seen.push("restore");
+				return true;
+			},
+		};
+		service = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{ quietReason: "test: no periodic checks" },
+		);
+		service.quietReason = null;
+		service.setupIpcHandlers();
+		const handlers = globalThis.__loIpcHandlers;
+		const install = handlers["install-combined-update"];
+		const targets = { app: "0.71.0", server: "0.69.5" };
+		service.lastUpdateInfo = { version: targets.app };
+		service.combinedAppOfferVersion = targets.app;
+		service.combinedServerOfferVersion = targets.server;
+		let releaseDownload;
+		service.downloadAppUpdate = async () => {
+			seen.push("download");
+			// MacUpdater can resolve an empty array with a valid cached file.
+			return await new Promise((resolve) => {
+				releaseDownload = () => resolve([]);
+			});
+		};
+		let prep = true;
+		service.prepareAppInstall = async () => {
+			seen.push("verify-and-stage");
+			return prep
+				? {
+						targetVersion: targets.app,
+						handoff: { stagingRoot: join(dir, "staged") },
+					}
+				: null;
+		};
+		let backendResult = true;
+		service.runBackendUpdate = async (target, combined) => {
+			seen.push("server-install");
+			assert.equal(target, targets.server);
+			assert.equal(combined, true);
+			return backendResult;
+		};
+		let boot = "0.69.4";
+		let installed = targets.server;
+		let instance = "owned-successor";
+		let rotate = false;
+		service.servingRecordReadings = () => ({
+			bootVersion: boot,
+			instanceId: instance,
+		});
+		service.backendIsAppOwned = () => true;
+		service.readRunningBackend = async () => {
+			seen.push("health");
+			if (rotate) instance = "unrelated-successor";
+			return { version: installed, prefix: dir, installKind: "managed" };
+		};
+		service.readServingInstall = (_health, { exactPackage }) => {
+			assert.equal(exactPackage, true);
+			return { version: installed, appOwned: true };
+		};
+		let commit = false;
+		service.commitAppInstall = async ({ targetVersion }) => {
+			seen.push("handoff");
+			assert.equal(targetVersion, targets.app);
+			return commit;
+		};
+		const expect = async (status, actions) => {
+			seen.length = 0;
+			sent.length = 0;
+			const pending = install(owner, targets);
+			assert.equal(currentUpdateOperation(), "combined");
+			assert.deepEqual(await install(owner, targets), { status: "busy" });
+			probeLeaseOnly = true;
+			service.overnightAllowed = () => true;
+			await service.tryOvernightUpdate();
+			probeLeaseOnly = false;
+			assert.equal(
+				await handlers["update-backend"](owner, targets.server),
+				false,
+			);
+			assert.equal(sent.at(-1)?.[0], "backend-update-error");
+			assert.equal(sent.at(-1)?.[1]?.message, busy.message);
+			await assert.rejects(handlers["quit-and-install"](owner), busy);
+			await assert.rejects(handlers["download-update"](), busy);
+			assert.throws(() => handlers["quit-for-update-install"](owner), busy);
+			// A check declined by this lease cannot advance #2124's observation order.
+			const lastObservation = service.backendObservationId;
+			assert.equal(await handlers["check-for-backend-updates"](), null);
+			assert.equal(service.backendObservationId, lastObservation);
+			releaseDownload();
+			assert.deepEqual(await pending, { status });
+			assert.deepEqual(seen, actions);
+			assert.equal(held, status === "handoff");
+			assert.equal(
+				currentUpdateOperation(),
+				status === "handoff" ? "combined" : null,
+			);
+		};
+		assert.deepEqual(await install({ ...owner, senderFrame: {} }, targets), {
+			status: "offer_changed",
+		});
+		assert.deepEqual(await install(owner, { ...targets, server: "0.69.6" }), {
+			status: "offer_changed",
+		});
+		external = true;
+		assert.deepEqual(await install(owner, targets), {
+			status: "offer_changed",
+		});
+		external = false;
+		assert.deepEqual(seen, []);
+		prep = false;
+		await expect("app_preparation_failed", ["download", "verify-and-stage"]);
+		prep = true;
+		backendResult = false;
+		const installSteps = ["download", "verify-and-stage", "server-install"];
+		await expect("server_failed", installSteps);
+		backendResult = true;
+		const proofSteps = [...installSteps, "health"];
+		await expect("server_failed", proofSteps); // New metadata, old boot.
+		boot = `${targets.server}rc1`;
+		await expect("server_failed", proofSteps); // Same numeric triple, different boot release.
+		boot = targets.server;
+		installed = `${targets.server}rc1`;
+		await expect("server_failed", proofSteps); // Same numeric triple, different installed release.
+		installed = "0.69.6";
+		await expect("server_failed", proofSteps); // Unreviewed newer release.
+		installed = targets.server;
+		rotate = true;
+		await expect("server_failed", proofSteps); // Two different daemon records.
+		rotate = false;
+		await expect("app_install_failed", [...proofSteps, "handoff", "restore"]);
+		commit = true;
+		await expect("handoff", [...proofSteps, "handoff"]);
+		globalThis.__loAppEvents.emit("quit");
+		assert.equal(currentUpdateOperation(), null);
+	} finally {
+		service?.dispose();
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		globalThis.__loTestPaths = originalPaths;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("overnight shared stay-closed handoff marks stayClosed before Quit, rolls back on marker error, and cannot reach manual fallback", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-overnight-handoff-"));
+	const originalPaths = globalThis.__loTestPaths;
+	const originalQuit = globalThis.__loTestAppQuit;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const { UpdateService, acquireUpdateOperation, currentUpdateOperation } =
+			fixture.service;
+		service = new UpdateService(null, undefined, {
+			quietReason: "test",
+		});
+		service.launchWatchdog = () =>
+			assert.fail("stay-closed must not start a watchdog");
+		const prepared = {
+			targetVersion: "0.71.0",
+			intent: "stay-closed",
+			handoff: { stagingRoot: dir },
+		};
+		// commitAppInstall must refuse stay-closed outright
+		assert.equal(await service.commitAppInstall(prepared), false);
+
+		let quit = 0;
+		globalThis.__loTestAppQuit = () => {
+			quit++;
+			assert.equal(
+				service.inFlightInstallOwnsRelaunch(),
+				true,
+				"quit terminal must already stand down",
+			);
+			const marker = readPendingInstallMarker(dir);
+			assert.equal(marker.stayClosed, true);
+			assert.equal(marker.installerPid, 4242);
+			assert.equal(marker.watchdogPid, null);
+		};
+		let pid = null;
+		const abortedPids = [];
+		service.startInstaller = (_handoff, stayClosed) => {
+			assert.equal(stayClosed, true);
+			return pid;
+		};
+		service.abortInstaller = (installerPid) => abortedPids.push(installerPid);
+
+		// Installer spawn refusal writes no marker and calls no quit
+		assert.equal(
+			service.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+			false,
+		);
+		assert.equal(quit, 0);
+		assert.equal(readPendingInstallMarker(dir), null);
+
+		// Marker-write failure (read-only dir -> EACCES after noOvernightInstallMarker
+		// sees ENOENT and startInstaller spawns pid 4343) aborts installer and frees lease
+		pid = 4343;
+		const readonlyMarkerDir = join(dir, "readonly-marker-dir");
+		mkdirSync(readonlyMarkerDir, { recursive: true, mode: 0o500 });
+		const origMarkerDir = service.markerDir.bind(service);
+		service.markerDir = () => readonlyMarkerDir;
+		const leaseForFail = acquireUpdateOperation("overnight");
+		assert.equal(currentUpdateOperation(), "overnight");
+		try {
+			assert.equal(
+				service.commitStayClosedAppHandoff(prepared, {
+					callAppQuit: false,
+					releaseLease: leaseForFail,
+				}),
+				false,
+			);
+			assert.deepEqual(abortedPids, [4343]);
+			assert.equal(currentUpdateOperation(), null);
+			assert.equal(service.inFlightInstallOwnsRelaunch(), false);
+		} finally {
+			chmodSync(readonlyMarkerDir, 0o700);
+			service.markerDir = origMarkerDir;
+		}
+
+		// Happy overnight handoff with callAppQuit: true
+		pid = 4242;
+		assert.equal(
+			service.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+			true,
+		);
+		assert.equal(quit, 1);
+		assert.equal(service.inFlightInstallOwnsRelaunch(), true);
+		// quitForInFlightInstall short-circuits cleanly without touching watchdog
+		assert.equal(service.quitForInFlightInstall("app quit"), true);
+	} finally {
+		service?.dispose();
+		globalThis.__loTestAppQuit = originalQuit;
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test(
+	"background pre-staging is silent, single-slot, idempotent, preemptible by manual IPCs, reusable overnight, and preserved across quitting dispose",
+	{ skip: process.platform !== "darwin" },
+	async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lo-prestage-flow-"));
+		const originalPaths = globalThis.__loTestPaths;
+		const originalVersion = globalThis.__loTestAppVersion;
+		const originalQuit = globalThis.__loTestAppQuit;
+		const originalResourcesPath = process.resourcesPath;
+		const originalElectron = Object.getOwnPropertyDescriptor(
+			process.versions,
+			"electron",
+		);
+		Object.defineProperty(process.versions, "electron", {
+			value: "45.1.0",
+			configurable: true,
+		});
+		const home = join(dir, "home");
+		const userData = join(dir, "userData");
+		const resourcesDir = join(dir, "resources");
+		mkdirSync(home, { recursive: true });
+		mkdirSync(userData, { recursive: true });
+		mkdirSync(resourcesDir, { recursive: true });
+		process.resourcesPath = resourcesDir;
+		const bundlePath = join(dir, "Local Operator.app");
+		const shipItPath = join(
+			bundlePath,
+			"Contents",
+			"Frameworks",
+			"Squirrel.framework",
+			"Versions",
+			"Current",
+			"Resources",
+			"ShipIt",
+		);
+		mkdirSync(join(shipItPath, ".."), { recursive: true });
+		writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+		globalThis.__loTestPaths = {
+			home,
+			userData,
+			appData: userData,
+			temp: dir,
+		};
+		globalThis.__loTestAppVersion = "0.68.6";
+		let service;
+		let serviceDir;
+		try {
+			const fixture = await loadUpdateServiceModule();
+			serviceDir = fixture.serviceDir;
+			const { UpdateService, currentUpdateOperation } = fixture.service;
+			const sent = [];
+			const frame = {};
+			const webContents = {
+				mainFrame: frame,
+				isDestroyed: () => false,
+				send: (channel, payload) => sent.push([channel, payload]),
+			};
+			const owner = { sender: webContents, senderFrame: frame };
+			let backendAutoUpdating = false;
+			const backend = {
+				isUsingExternalBackend: () => false,
+				checkIsAutoUpdating: () => backendAutoUpdating,
+				setAutoUpdating: (v) => {
+					backendAutoUpdating = v;
+				},
+				getVenvPath: () => join(dir, "unmanaged-venv"),
+				getOwnedPid: () => 9999,
+				overnightUpdateInstance: () => "owned-instance-id",
+				stopForOvernightUpdate: async () => "deferred",
+				start: async () => true,
+			};
+			service = new UpdateService(
+				{ webContents, isDestroyed: () => false },
+				backend,
+				{
+					overnightWindowless: () => true,
+					backgroundPrestageInitialDelayMs: 0,
+				},
+			);
+			service.setupIpcHandlers();
+			const handlers = globalThis.__loIpcHandlers;
+			service.runningBundleProbe = () => bundlePath;
+			service.runningFromDiskImage = () => null;
+			service.freeBytesAt = () => 10 * 1024 * 1024 * 1024;
+			service.readBundleSeal = async () => ({
+				seal: { kind: "sealed" },
+				probe: { exitCode: 0 },
+			});
+			service.findVerifiedCachedArtifact = async (info) =>
+				join(dir, `cached-${info.version}.zip`);
+
+			let stageCalls = 0;
+			const makeFakeStage = (version) => {
+				const stagingRoot = join(
+					userData,
+					"update-staging",
+					`stage-${version}-${++stageCalls}`,
+				);
+				const stagedAppPath = join(stagingRoot, "Local Operator.app");
+				const statePath = join(stagingRoot, "ShipItState.plist");
+				mkdirSync(stagedAppPath, { recursive: true });
+				writeFileSync(
+					statePath,
+					JSON.stringify({ launchAfterInstallation: false }),
+				);
+				return {
+					targetVersion: version,
+					intent: "stay-closed",
+					artifactPath: join(dir, `cached-${version}.zip`),
+					handoff: {
+						stagingRoot,
+						stagedAppPath,
+						statePath,
+						shipItPath,
+						label: "com.localoperator.ui.ShipIt",
+						logPath: join(stagingRoot, "shipit.log"),
+					},
+				};
+			};
+
+			service.prepareStrictAppInstall = async (info, intent) => {
+				assert.equal(intent, "stay-closed");
+				// Simulate noisy progress/error events while pre-staging is in flight;
+				// renderer MUST remain completely silent!
+				service.reportInstallProgress("verifying");
+				service.reportInstallProgress("staging");
+				service.sendInstallBlock(
+					{ code: "download-verification-failed", message: "x", detail: "x" },
+					info.version,
+				);
+				globalThis.__loAutoUpdater?.emit("download-progress", { percent: 50 });
+				globalThis.__loAutoUpdater?.emit("error", new Error("transient"));
+				return makeFakeStage(info.version);
+			};
+
+			// 1. Daytime pre-stage succeeds silently and releases the lease
+			await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+			assert.deepEqual(
+				sent,
+				[],
+				`background pre-stage must emit zero renderer events, saw ${JSON.stringify(sent)}`,
+			);
+			assert.equal(currentUpdateOperation(), null);
+			assert.equal(service.stagedQuitApp?.targetVersion, "0.69.0");
+			const firstStageRoot = service.stagedQuitApp.handoff.stagingRoot;
+			assert.equal(existsSync(firstStageRoot), true);
+			assert.equal(stageCalls, 1);
+
+			// 2. Same-version idempotent reuse: zero second download/stage
+			await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+			assert.equal(stageCalls, 1);
+			assert.equal(service.stagedQuitApp.handoff.stagingRoot, firstStageRoot);
+
+			// 3. Newer-version atomic swap deletes old staging dir asynchronously
+			await service.maybePrestageDesktopUpdate({ version: "0.70.0" });
+			assert.equal(stageCalls, 2);
+			assert.equal(service.stagedQuitApp?.targetVersion, "0.70.0");
+			const secondStageRoot = service.stagedQuitApp.handoff.stagingRoot;
+			assert.equal(existsSync(secondStageRoot), true);
+			for (let i = 0; i < 40 && existsSync(firstStageRoot); i++) {
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			assert.equal(
+				existsSync(firstStageRoot),
+				false,
+				"replaced staging dir must be removed",
+			);
+
+			// 4. Overnight cutover reuses intact stagedQuitApp without re-staging,
+			//    and restores it when backend returns "deferred"
+			service.overnightAllowed = () => true;
+			service.mainWindow = null;
+			service.checkForUpdates = async () => {
+				service.lastUpdateInfo = { version: "0.70.0" };
+				return "available";
+			};
+			service.getLatestPypiVersion = async () => "0.1.0";
+			const managedRoot = join(
+				home,
+				"Library",
+				"Application Support",
+				"Local Operator",
+				"managed-python",
+				"packaged",
+			);
+			const genId = "a".repeat(64);
+			const genName = `${genId}-11111111`;
+			const fakeRuntime = join(managedRoot, "runtimes", genName);
+			const fakeVenv = join(managedRoot, "environments", genName);
+			mkdirSync(fakeRuntime, { recursive: true });
+			mkdirSync(fakeVenv, { recursive: true });
+			const selJson = JSON.stringify({
+				format: 1,
+				runtimeId: genId,
+				runtime: fakeRuntime,
+				venv: fakeVenv,
+				backendVersion: "0.1.0",
+			});
+			writeFileSync(join(fakeVenv, "environment-ready.json"), selJson);
+			writeFileSync(join(managedRoot, "selected-environment.json"), selJson);
+			backend.getVenvPath = () => fakeVenv;
+			let overnightPrepareCalls = 0;
+			service.prepareOvernightApp = async () => {
+				overnightPrepareCalls++;
+				return null;
+			};
+			await service.tryOvernightUpdate();
+			assert.equal(
+				overnightPrepareCalls,
+				0,
+				"overnight cutover must reuse intact stagedQuitApp without re-staging",
+			);
+			assert.equal(
+				service.stagedQuitApp?.handoff.stagingRoot,
+				secondStageRoot,
+				"stagedQuitApp must be restored when backend defers",
+			);
+			assert.equal(existsSync(secondStageRoot), true);
+			service.mainWindow = { webContents, isDestroyed: () => false };
+			backend.getVenvPath = () => join(dir, "unmanaged-venv");
+
+			// 5. Toggle OFF cancels an in-flight pre-stage AND deletes stagedQuitApp
+			let abortObserved = false;
+			let releaseBlockedPrestage;
+			let markEnteredStaging;
+			const enteredStaging = new Promise((r) => {
+				markEnteredStaging = r;
+			});
+			service.prepareStrictAppInstall = async (_info, _intent, opts) => {
+				markEnteredStaging();
+				return await new Promise((resolve) => {
+					const done = () => {
+						abortObserved = true;
+						resolve(null);
+					};
+					opts?.signal?.addEventListener("abort", done, { once: true });
+					releaseBlockedPrestage = () => resolve(null);
+				});
+			};
+			const prestageInFlight = service.maybePrestageDesktopUpdate({
+				version: "0.71.0",
+			});
+			await enteredStaging;
+			assert.equal(service.backgroundPrestageInFlight, true);
+			const toggleOffResult = await handlers["overnight-update-preference"](
+				owner,
+				false,
+			);
+			assert.equal(toggleOffResult, false);
+			await prestageInFlight;
+			releaseBlockedPrestage?.();
+			assert.equal(abortObserved, true);
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(secondStageRoot), false);
+			assert.equal(currentUpdateOperation(), null);
+
+			// Re-enable preference for preemption tests
+			assert.equal(
+				await handlers["overnight-update-preference"](owner, true),
+				true,
+			);
+
+			// 6. All 4 manual IPCs preempt an in-flight pre-stage without lock error
+			const startHangingPrestage = async (ver) => {
+				let aborted = false;
+				let markEntered;
+				const entered = new Promise((r) => {
+					markEntered = r;
+				});
+				service.prepareStrictAppInstall = async (_info, _intent, opts) => {
+					markEntered();
+					return await new Promise((resolve) => {
+						opts?.signal?.addEventListener(
+							"abort",
+							() => {
+								aborted = true;
+								resolve(null);
+							},
+							{ once: true },
+						);
+					});
+				};
+				const p = service.maybePrestageDesktopUpdate({ version: ver });
+				await entered;
+				assert.equal(service.backgroundPrestageInFlight, true);
+				return {
+					done: p,
+					wasAborted: () => aborted,
+				};
+			};
+
+			// 6a. download-update preempts pre-stage cleanly
+			const pre1 = await startHangingPrestage("0.72.0");
+			service.downloadAppUpdate = async () => [join(dir, "manual.zip")];
+			const dlRes = await handlers["download-update"]();
+			await pre1.done;
+			assert.equal(pre1.wasAborted(), true);
+			assert.deepEqual(dlRes, [join(dir, "manual.zip")]);
+			assert.equal(currentUpdateOperation(), null);
+
+			// 6b. quit-and-install preempts pre-stage, discards stagedQuitApp, and keeps manual intent
+			const staleStage = makeFakeStage("0.72.1");
+			service.stagedQuitApp = {
+				...staleStage,
+				incumbentBundlePath: bundlePath,
+				incumbentVersion: "0.68.6",
+			};
+			const pre2 = await startHangingPrestage("0.72.2");
+			let seenManualIntent = null;
+			service.prepareAppInstall = async (_info, intent = "manual") => {
+				seenManualIntent = intent;
+				return {
+					targetVersion: "0.72.2",
+					intent,
+					handoff: null,
+				};
+			};
+			service.commitAppInstall = async (prep) => {
+				assert.equal(prep.intent, "manual");
+				return true;
+			};
+			const qiRes = await handlers["quit-and-install"]();
+			await pre2.done;
+			assert.equal(pre2.wasAborted(), true);
+			assert.equal(qiRes, true);
+			assert.equal(seenManualIntent, "manual");
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(staleStage.handoff.stagingRoot), false);
+
+			// 6c. install-combined-update preempts pre-stage cleanly without "busy"
+			const pre3 = await startHangingPrestage("0.72.3");
+			service.combinedAppOfferVersion = "0.72.3";
+			service.combinedServerOfferVersion = "0.70.0";
+			service.lastUpdateInfo = { version: "0.72.3" };
+			service.prepareStrictAppInstall = async () => null;
+			const combRes = await handlers["install-combined-update"](owner, {
+				app: "0.72.3",
+				server: "0.70.0",
+			});
+			await pre3.done;
+			assert.equal(pre3.wasAborted(), true);
+			assert.equal(combRes.status, "app_preparation_failed");
+			assert.notEqual(combRes.status, "busy");
+
+			// 6d. update-backend preempts pre-stage cleanly without lock error
+			const pre4 = await startHangingPrestage("0.72.4");
+			sent.length = 0;
+			service.runBackendUpdate = async () => true;
+			const beRes = await handlers["update-backend"](owner, "0.70.0");
+			await pre4.done;
+			assert.equal(pre4.wasAborted(), true);
+			assert.equal(beRes, true);
+			assert.equal(
+				sent.some(
+					([ch, p]) =>
+						ch === "backend-update-error" &&
+						String(p?.message).includes("Another update is running"),
+				),
+				false,
+			);
+
+			// 7. dispose() while quitting preserves stagedQuitApp; non-quit dispose deletes it
+			const keepStage = makeFakeStage("0.73.0");
+			service.stagedQuitApp = {
+				...keepStage,
+				incumbentBundlePath: bundlePath,
+				incumbentVersion: "0.68.6",
+			};
+			service.stopOvernightChecks();
+			service.dispose();
+			assert.equal(
+				service.stagedQuitApp?.targetVersion,
+				"0.73.0",
+				"dispose() during explicit Quit must preserve stagedQuitApp for will-quit",
+			);
+			assert.equal(existsSync(keepStage.handoff.stagingRoot), true);
+			// Now simulate cancelled quit + non-quit dispose: deletes stagedQuitApp!
+			service.resumeAfterCancelledQuit();
+			service.dispose();
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(keepStage.handoff.stagingRoot), false);
+		} finally {
+			service?.dispose();
+			process.resourcesPath = originalResourcesPath;
+			if (originalElectron)
+				Object.defineProperty(process.versions, "electron", originalElectron);
+			else Reflect.deleteProperty(process.versions, "electron");
+			globalThis.__loTestAppVersion = originalVersion;
+			globalThis.__loTestAppQuit = originalQuit;
+			globalThis.__loTestPaths = originalPaths;
+			if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	},
+);
+
+test("recoverPendingInstall case none reaps orphan staging trees only when no job or direct installer is running", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-orphan-reap-"));
+	const originalPaths = globalThis.__loTestPaths;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const startupOrphan = join(dir, "update-staging", "startup-orphan");
+		mkdirSync(startupOrphan, { recursive: true });
+		writeFileSync(join(startupOrphan, "stale.txt"), "x");
+
+		service = new fixture.service.UpdateService(null, undefined, {
+			quietReason: "test",
+		});
+		// Constructor recoverPendingInstall() reaps idle startup orphans cleanly
+		assert.equal(existsSync(startupOrphan), false);
+
+		const orphan = join(dir, "update-staging", "orphan-stage");
+		mkdirSync(orphan, { recursive: true });
+		writeFileSync(join(orphan, "stale.txt"), "x");
+
+		// Guard 1: Squirrel install job still running -> keep orphan
+		service.installLiveness = () => ({
+			installerRunning: false,
+			jobState: "running",
+			decidedBy: "install-job",
+			installerSignal: null,
+		});
+		service.isDirectInstallerRunningElsewhere = () => false;
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Guard 2: Direct ShipIt running elsewhere -> keep orphan
+		service.installLiveness = () => ({
+			installerRunning: false,
+			jobState: "absent",
+			decidedBy: "install-job",
+			installerSignal: null,
+		});
+		service.isDirectInstallerRunningElsewhere = () => true;
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Guard 3: Real isDirectInstallerRunningElsewhere() detects a live waiting
+		// spawner carrying INSTALLER_TOKEN and fails closed on unreadable ps.
+		Reflect.deleteProperty(service, "isDirectInstallerRunningElsewhere");
+		service.runningBundleProbe = () => "/Applications/Local Operator.app";
+		service.readProcessList = () =>
+			`/sbin/launchd\nsh -c # ${fixture.service.INSTALLER_TOKEN}\\nwhile kill -0 4242 2>/dev/null; do sleep 0.2; done\n`;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(
+			existsSync(orphan),
+			true,
+			"live waiting spawner carrying INSTALLER_TOKEN must protect staging tree",
+		);
+
+		// Unreadable ps fails closed and keeps the staging tree.
+		service.readProcessList = () => null;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Clean ps listing with neither spawner nor ShipIt -> reap orphan tree.
+		service.readProcessList = () =>
+			"/sbin/launchd\n/usr/bin/ps -Ao command= -ww\n";
+		assert.equal(service.isDirectInstallerRunningElsewhere(), false);
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), false);
+	} finally {
+		service?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("handoffStagedUpdateForExplicitQuit is a clean no-op on non-darwin platforms", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-nondarwin-quit-"));
+	const originalPaths = globalThis.__loTestPaths;
+	const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		service = new fixture.service.UpdateService(null, undefined, {
+			overnightWindowless: () => true,
+		});
+		Object.defineProperty(process, "platform", {
+			value: "linux",
+			configurable: true,
+		});
+		assert.equal(service.canScheduleOvernight(), false);
+		assert.equal(service.handoffStagedUpdateForExplicitQuit(), false);
+	} finally {
+		if (originalPlatform)
+			Object.defineProperty(process, "platform", originalPlatform);
+		service?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manual IPCs clear armed prestage delay timer", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-prestage-guards-"));
+	const home = join(dir, "home");
+	const userData = join(dir, "userData");
+	const bundlePath = join(dir, "Local Operator.app");
+	const resourcesPath = join(bundlePath, "Contents", "Resources");
+	const shipItPath = join(
+		bundlePath,
+		"Contents",
+		"Frameworks",
+		"Squirrel.framework",
+		"Versions",
+		"Current",
+		"Resources",
+		"ShipIt",
+	);
+	mkdirSync(home, { recursive: true });
+	mkdirSync(userData, { recursive: true });
+	mkdirSync(resourcesPath, { recursive: true });
+	mkdirSync(join(shipItPath, ".."), { recursive: true });
+	writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+
+	const originalPaths = globalThis.__loTestPaths;
+	const originalVersion = globalThis.__loTestAppVersion;
+	const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+	const originalElectron = Object.getOwnPropertyDescriptor(
+		process.versions,
+		"electron",
+	);
+	const originalResourcesPath = process.resourcesPath;
+	let service;
+	let serviceDir;
+	try {
+		globalThis.__loTestPaths = {
+			home,
+			userData,
+			appData: userData,
+			temp: dir,
+		};
+		globalThis.__loTestAppVersion = "0.68.6";
+		process.resourcesPath = resourcesPath;
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const {
+			UpdateService,
+			STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			currentUpdateOperation,
+		} = fixture.service;
+		// canScheduleOvernight() gates on darwin while test:desktop runs on Linux CI,
+		// and none of these guard/timer assertions rely on macOS-only binaries.
+		Object.defineProperty(process, "platform", {
+			value: "darwin",
+			configurable: true,
+		});
+		Object.defineProperty(process.versions, "electron", {
+			value: STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			configurable: true,
+		});
+		const frame = {};
+		const webContents = {
+			id: 92,
+			mainFrame: frame,
+			isDestroyed: () => false,
+			send: () => {},
+		};
+		const owner = { sender: webContents, senderFrame: frame };
+		let backendAutoUpdating = false;
+		const backend = {
+			isUsingExternalBackend: () => false,
+			checkIsAutoUpdating: () => backendAutoUpdating,
+			setAutoUpdating: (v) => {
+				backendAutoUpdating = v;
+			},
+			getVenvPath: () => join(dir, "unmanaged-venv"),
+			getOwnedPid: () => 9999,
+			overnightUpdateInstance: () => "owned-instance-id",
+			stopForOvernightUpdate: async () => "deferred",
+			start: async () => true,
+		};
+		service = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{
+				overnightWindowless: () => false,
+				backgroundPrestageInitialDelayMs: 60_000,
+			},
+		);
+		service.setupIpcHandlers();
+		const handlers = globalThis.__loIpcHandlers ?? {};
+		service.runningBundleProbe = () => bundlePath;
+		service.runningFromDiskImage = () => null;
+		service.freeBytesAt = () => 10 * 1024 * 1024 * 1024;
+		let sealCalls = 0;
+		let suppressedObserved = false;
+		service.readBundleSeal = async () => {
+			sealCalls++;
+			suppressedObserved = service.shouldSuppressRendererEvents();
+			return { seal: { kind: "sealed" }, probe: { exitCode: 0 } };
+		};
+		service.findVerifiedCachedArtifact = async () => null;
+		service.downloadAppUpdate = async () => [];
+
+		// 1. Every in-flight feed/server/backend guard blocks maybePrestageDesktopUpdate
+		//    without acquiring the lease or flipping shouldSuppressRendererEvents().
+		const guardCases = [
+			[
+				"appChecksInFlight",
+				() => {
+					service.appChecksInFlight = 1;
+				},
+				() => {
+					service.appChecksInFlight = 0;
+				},
+			],
+			[
+				"appFeedFetchInFlight",
+				() => {
+					service.appFeedFetchInFlight = new Promise(() => {});
+				},
+				() => {
+					service.appFeedFetchInFlight = null;
+				},
+			],
+			[
+				"appFeedAbandonedFetches",
+				() => {
+					service.appFeedAbandonedFetches.add(Promise.resolve());
+				},
+				() => {
+					service.appFeedAbandonedFetches.clear();
+				},
+			],
+			[
+				"serverUpdateInFlight",
+				() => {
+					service.serverUpdateInFlight = true;
+				},
+				() => {
+					service.serverUpdateInFlight = false;
+				},
+			],
+			[
+				"backendAutoUpdating",
+				() => {
+					backendAutoUpdating = true;
+				},
+				() => {
+					backendAutoUpdating = false;
+				},
+			],
+		];
+		for (const [name, enter, leave] of guardCases) {
+			enter();
+			try {
+				await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+				assert.equal(
+					sealCalls,
+					0,
+					`${name} must block maybePrestageDesktopUpdate before staging`,
+				);
+				assert.equal(
+					service.shouldSuppressRendererEvents(),
+					false,
+					`${name} must never flip shouldSuppressRendererEvents()`,
+				);
+				assert.equal(currentUpdateOperation(), null);
+			} finally {
+				leave();
+			}
+		}
+
+		// Positive control: once every in-flight guard is cleared, pre-stage enters.
+		await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+		assert.equal(sealCalls, 1);
+		assert.equal(suppressedObserved, true);
+		assert.equal(service.shouldSuppressRendererEvents(), false);
+		assert.equal(currentUpdateOperation(), null);
+
+		// 2. Manual IPCs and manual checkForUpdates() clear an armed backgroundPrestageDelayTimer.
+		const armTimer = () => {
+			service.scheduleBackgroundPrestage({ version: "0.70.0" });
+			assert.notEqual(
+				service.backgroundPrestageDelayTimer,
+				null,
+				"expected backgroundPrestageDelayTimer to be armed",
+			);
+			assert.equal(service.backgroundPrestageInFlight, false);
+		};
+
+		// check-for-updates (manual)
+		service.checkForUpdates = async () => "current";
+		armTimer();
+		await handlers["check-for-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// check-for-all-updates (manual)
+		service.checkForAllUpdates = async () => ({
+			app: "current",
+			server: "current",
+		});
+		armTimer();
+		await handlers["check-for-all-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// download-update
+		service.downloadAppUpdate = async () => [];
+		armTimer();
+		await handlers["download-update"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// quit-and-install
+		service.prepareAppInstall = async () => null;
+		armTimer();
+		await handlers["quit-and-install"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// install-combined-update
+		service.combinedAppOfferVersion = "0.70.0";
+		service.combinedServerOfferVersion = "0.70.0";
+		service.lastUpdateInfo = { version: "0.70.0" };
+		service.prepareStrictAppInstall = async () => null;
+		armTimer();
+		await handlers["install-combined-update"](owner, {
+			app: "0.70.0",
+			server: "0.70.0",
+		});
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// update-backend
+		service.runBackendUpdate = async () => true;
+		armTimer();
+		await handlers["update-backend"](owner, "0.70.0");
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Direct manual checkForUpdates(false, true) clears armed timer too.
+		Reflect.deleteProperty(service, "checkForUpdates");
+		service.runAppFeedCheck = async () => null;
+		armTimer();
+		await service.checkForUpdates(false, true);
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Cancelling an armed timer while overnightInFlight is true does NOT cancel overnightDownload.
+		let overnightDownloadCancelled = false;
+		armTimer();
+		service.overnightInFlight = true;
+		service.overnightDownload = {
+			cancel: () => {
+				overnightDownloadCancelled = true;
+			},
+		};
+		await service.cancelBackgroundPrestage();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+		assert.equal(overnightDownloadCancelled, false);
+		service.overnightInFlight = false;
+		service.overnightDownload = null;
+	} finally {
+		service?.dispose();
+		if (originalPlatform)
+			Object.defineProperty(process, "platform", originalPlatform);
+		process.resourcesPath = originalResourcesPath;
+		if (originalElectron)
+			Object.defineProperty(process.versions, "electron", originalElectron);
+		else Reflect.deleteProperty(process.versions, "electron");
+		globalThis.__loTestAppVersion = originalVersion;
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("combined update holds the shared update lease across its real backend step without self-deadlocking", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-combined-lease-"));
+	const paths = { home: dir, userData: dir, appData: dir, temp: dir };
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	const originalAppQuit = globalThis.__loTestAppQuit;
+	globalThis.__loTestPaths = paths;
+	const { service, serviceDir } = await loadUpdateServiceModule();
+	const {
+		UpdateService,
+		LocalOperatorStartupMode,
+		acquireUpdateOperation,
+		currentUpdateOperation,
+	} = service;
+	const busy = {
+		message:
+			"Another update is running on this machine. Wait for it to finish, then try again.",
+	};
+	const targets = { app: "0.71.0", server: "0.69.5" };
+	const sent = [];
+	const actions = [];
+	let autoUpdating = false;
+	let failHold = false;
+	let windowService;
+	let owner;
+	let servingVersion = "0.69.4";
+	let bootVersion = "0.69.4";
+	let backendAttempt = null;
+	let backendEntered = null;
+	let prep = true;
+	let commit = true;
+	let serverResult = true;
+	const backend = {
+		getStartupMode: () => LocalOperatorStartupMode.APP_BUNDLED_VENV,
+		isUsingExternalBackend: () => false,
+		checkIsAutoUpdating: () => autoUpdating,
+		setAutoUpdating: (value) => {
+			if (failHold) throw Error("combined hold failed");
+			autoUpdating = value;
+		},
+		stop: async (keepBackend) => {
+			actions.push(["stop", keepBackend]);
+		},
+		start: async () => {
+			actions.push(["restore"]);
+			return true;
+		},
+	};
+	const open = () => {
+		windowService?.dispose();
+		const frame = {};
+		const webContents = {
+			mainFrame: frame,
+			isDestroyed: () => false,
+			once: () => {},
+			send: (channel, payload) => sent.push([channel, payload]),
+		};
+		owner = { sender: webContents, senderFrame: frame };
+		windowService = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{ quietReason: "test: no periodic checks" },
+		);
+		windowService.quietReason = null;
+		windowService.lastUpdateInfo = { version: targets.app };
+		windowService.combinedAppOfferVersion = targets.app;
+		windowService.combinedServerOfferVersion = targets.server;
+		windowService.backendIsAppOwned = () => true;
+		windowService.appOwnsInstall = () => true;
+		windowService.resolveBackendUpdatePlan = async () => ({
+			sourceBuild: false,
+			canManageUpdate: false,
+		});
+		windowService.servingRecordReadings = () => ({
+			bootVersion,
+			instanceId: "owned-daemon",
+		});
+		windowService.readRunningBackend = async () => ({
+			version: servingVersion,
+			prefix: dir,
+			installKind: "managed",
+		});
+		windowService.readServingInstall = () => ({
+			version: servingVersion,
+			appOwned: true,
+		});
+		windowService.prepareAppInstall = async () => {
+			actions.push(["prepare", currentUpdateOperation()]);
+			return prep
+				? {
+						targetVersion: targets.app,
+						handoff: { stagingRoot: join(dir, "staged") },
+					}
+				: null;
+		};
+		// Do NOT stub runBackendUpdate: exercise the real internal server update
+		// step under the combined lease so self-deadlock or early release fails.
+		windowService.runAppOwnedUpdateAttempt = async (target) => {
+			actions.push(["backend-attempt", target, currentUpdateOperation()]);
+			backendEntered?.resolve();
+			const ok = backendAttempt ? await backendAttempt.promise : serverResult;
+			if (ok) {
+				servingVersion = target;
+				bootVersion = target;
+			}
+			return ok;
+		};
+		windowService.commitAppInstall = async ({ targetVersion }) => {
+			actions.push([
+				"handoff",
+				targetVersion,
+				currentUpdateOperation(),
+				autoUpdating,
+			]);
+			return commit;
+		};
+		windowService.setupIpcHandlers();
+	};
+	const invoke = (channel, ...args) =>
+		globalThis.__loIpcHandlers[channel](...args);
+	const assertConcurrentRefused = async () => {
+		const beforeSent = sent.length;
+		await assert.rejects(invoke("download-update"), busy);
+		await assert.rejects(invoke("quit-and-install"), busy);
+		assert.throws(() => invoke("quit-for-update-install"), busy);
+		assert.equal(sent.length, beforeSent);
+		assert.equal(await invoke("update-backend", owner, targets.server), false);
+		assert.equal(sent.at(-1)?.[0], "backend-update-error");
+		assert.equal(sent.at(-1)?.[1]?.message, busy.message);
+		assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+			status: "busy",
+		});
+	};
+	t.after(() => {
+		windowService?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		globalThis.__loTestAppQuit = originalAppQuit;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	open();
+
+	// 1. Existing external leases block combined install cleanly.
+	for (const holder of ["app", "backend", "overnight"]) {
+		const release = acquireUpdateOperation(holder);
+		try {
+			assert.deepEqual(
+				await invoke("install-combined-update", owner, targets),
+				{ status: "busy" },
+			);
+			assert.equal(currentUpdateOperation(), holder);
+			assert.equal(autoUpdating, false);
+		} finally {
+			release();
+		}
+	}
+
+	// 2. Failure before download (setAutoUpdating throw) releases lease cleanly.
+	failHold = true;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_preparation_failed",
+	});
+	failHold = false;
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+
+	// 3. Preparation failure releases lease so subsequent standalone updates work.
+	globalThis.__loTestDownload = async () => ["combined-update.zip"];
+	prep = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_preparation_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(await invoke("download-update"), ["combined-update.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 4. Real backend failure releases lease so subsequent standalone updates work.
+	prep = true;
+	serverResult = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(await invoke("download-update"), ["combined-update.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 5. Handoff failure restores backend and releases lease for subsequent updates.
+	serverResult = true;
+	commit = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_install_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(actions.at(-1), ["restore"]);
+	assert.equal(await invoke("update-backend", owner, targets.server), true);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 6. Closing the window mid-combined-download requests cancellation via token,
+	// keeps the lease held until the download settles, then releases cleanly.
+	const cancelledDownload = Promise.withResolvers();
+	let cancelled = false;
+	globalThis.__loTestDownload = (token) => {
+		token.onCancelRequested(() => {
+			cancelled = true;
+		});
+		return cancelledDownload.promise;
+	};
+	const abandoned = invoke("install-combined-update", owner, targets);
+	assert.equal(currentUpdateOperation(), "combined");
+	open();
+	assert.equal(cancelled, true);
+	await assertConcurrentRefused();
+	cancelledDownload.reject(Error("cancelled"));
+	assert.deepEqual(await abandoned, { status: "app_preparation_failed" });
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	globalThis.__loTestDownload = async () => ["after-cancel.zip"];
+	assert.deepEqual(await invoke("download-update"), ["after-cancel.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 7. Full happy path: download -> real runBackendUpdate -> handoff holds the
+	// same "combined" lease throughout without self-deadlocking, blocks concurrent
+	// standalone ops in every phase, and keeps the lease through handoff until quit.
+	actions.length = 0;
+	servingVersion = "0.69.4";
+	bootVersion = "0.69.4";
+	commit = true;
+	const downloadGate = Promise.withResolvers();
+	globalThis.__loTestDownload = () => downloadGate.promise;
+	backendEntered = Promise.withResolvers();
+	backendAttempt = Promise.withResolvers();
+	const combined = invoke("install-combined-update", owner, targets);
+	assert.equal(currentUpdateOperation(), "combined");
+	await assertConcurrentRefused();
+	downloadGate.resolve(["combined-update.zip"]);
+	await backendEntered.promise;
+	assert.equal(currentUpdateOperation(), "combined");
+	assert.equal(autoUpdating, true);
+	await assertConcurrentRefused();
+	backendAttempt.resolve(true);
+	assert.deepEqual(await combined, { status: "handoff" });
+	assert.deepEqual(actions, [
+		["prepare", "combined"],
+		["backend-attempt", targets.server, "combined"],
+		["handoff", targets.app, "combined", true],
+	]);
+	assert.equal(currentUpdateOperation(), "combined");
+	assert.equal(autoUpdating, true);
+	await assertConcurrentRefused();
+	globalThis.__loAppEvents.emit("quit");
+	assert.equal(currentUpdateOperation(), null);
+	t.diagnostic(
+		"combined held one shared lease across download, real runBackendUpdate, and handoff without self-deadlock; failures and window-close cancellation released cleanly",
+	);
+});
+
 // A failed server update has to SAY so, on the channel the renderer listens to
 // ---------------------------------------------------------------------------
 
@@ -16034,6 +17375,18 @@ test("a launch that finds a live install tells the user, ensures the relaunch an
 		),
 		JSON.stringify(events.logs),
 	);
+});
+
+test("launch hold never creates a watchdog for a stay-closed marker", async () => {
+	const marker = { ...liveMarker(), stayClosed: true };
+	const { held, events } = await holdLaunch({ marker });
+	assert.equal(held, true);
+	await new Promise((resolve) => setTimeout(resolve, 600));
+	assert.deepEqual(events.watchdogs, []);
+	assert.deepEqual(events.order, ["notice", "quit"]);
+	assert.deepEqual(events.notices, [
+		installLaunchHoldNotice(marker, { relaunchEnsured: false }),
+	]);
 });
 
 test("nothing is started, shown or quit for a launch that is not held", async () => {

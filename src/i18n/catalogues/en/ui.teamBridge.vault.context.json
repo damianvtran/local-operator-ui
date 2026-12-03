@@ -82,7 +82,7 @@
 		"tone": "plain",
 		"length": "One short sentence.",
 		"placeholders": {},
-		"note": "Directs the reader to ask a vault owner to grant access (do not promise an in-Console request-access flow)."
+		"note": "Clickable hint on a no_access vault pill; clicking opens the item in Radient Console where the user can request access."
 	},
 	"ui.teamBridge.vault.pill.expired": {
 		"role": "primary label inside an expired vault credential pill",
@@ -164,11 +164,11 @@
 		"note": "Shown while fetching item metadata for a selected manual vault."
 	},
 	"ui.teamBridge.vault.picker.empty_vaults": {
-		"role": "empty state text when no authorized manual vaults exist",
+		"role": "empty state text when no authorized shared vaults exist",
 		"tone": "plain",
 		"length": "One short sentence.",
 		"placeholders": {},
-		"note": "Shown in the Share from Vault popover above the Add new item in Console link."
+		"note": "Shown in the Share from Vault popover above the Add new item in Console link. Use plain shared-vault wording rather than internal 'manual vault' jargon."
 	},
 	"ui.teamBridge.vault.picker.empty_items": {
 		"role": "empty state text when a selected manual vault has no items",
@@ -208,11 +208,11 @@
 		"note": "Shown on disabled frozen items inside the picker."
 	},
 	"ui.teamBridge.vault.picker.item_staged": {
-		"role": "status label for a vault item already staged in the composer",
+		"role": "status label for a vault item already added to the current message draft",
 		"tone": "plain",
 		"length": "One word.",
 		"placeholders": {},
-		"note": "Indicates the item is already attached to the current draft."
+		"note": "Indicates the item is already attached to the current draft; use plain 'Added' wording rather than Git 'staged' jargon."
 	},
 	"ui.teamBridge.vault.picker.limit_reached": {
 		"role": "notice inside the Vault picker when the per-message vault item limit is reached",
@@ -228,7 +228,7 @@
 		"tone": "plain",
 		"length": "Short; one line.",
 		"placeholders": {},
-		"note": "Opens https://console.radienthq.com/dashboard/vaults in the external browser so plaintext credentials are never entered in desktop."
+		"note": "Opens the selected vault (https://console.radienthq.com/dashboard/vaults/{vaultId}) or the vaults index in Radient Console in the external browser so plaintext credentials are never entered in desktop."
 	},
 	"ui.teamBridge.vault.picker.signed_out_title": {
 		"role": "heading of the signed-out notice in the Vault share popover",

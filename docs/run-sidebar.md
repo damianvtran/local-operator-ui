@@ -971,18 +971,15 @@ parent's conversation id, so a draft survives the reader closing and reopening o
 the same child), separate push-to-talk registrations (`subagent:<jobId>`, the
 one-handler-per-key reason `MessageInputProps.speechRegistrationId` records), and
 separate wires (`subagents.message` and its siblings against `sessions.message`).
-Nothing typed into the child's box can reach the parent, and the strip's `/context`
-— which has no child route — is ignored rather than forwarded.
+Nothing typed into the child's box can reach the parent. The shared dock shelf
+shows the child's reported context occupancy, subtree spend (marked as a floor
+when partial), and elapsed job time. Context is a readout, not a `/context`
+command on the parent. Accumulated input tokens aren't a point-in-time reading.
 
-**The foot states its state.** One quiet line under the box names what the next
-press does (live / queued until it starts / sending will resume) and, while a
-recallable steer waits, that `Esc` takes it back — the TUI's state notes, ported
-(`tui.subagent.composer.*`). On a backend that does not advertise
-`subagent_messaging` the foot is the earlier read-only sentence plus "This
-session's runtime predates subagent messaging", so the absence of a composer is a
-stated fact rather than a surface that forgot to draw one (§ 10.2's degraded
-rule, applied to the second capability). A row with no session id keeps that
-foot too: there is nothing to address.
+The composer uses its placeholders and control hints instead of a line below
+the box. `Esc` still recalls a steer this composer queued. Older runtimes without
+`subagent_messaging`, and rows without a child session id, keep the read-only
+footer because there is no child composer to address (§ 10.2).
 
 **"Split evenly."** The header carries a toggle (`Columns2`) for the slot's
 `rightSlotSplit` preference: with it on and a reader open, `resolveRightSlotWidth`
@@ -1029,22 +1026,12 @@ the reader still borrows none of the parent's live-session machinery
 (`canonical-transcript.tsx`'s "autoscroll is never taken from the reader") — this
 is a user-invoked scroll of the reader's own box and a visibility flag.
 
-**Where it is.** The parent mounts the chip in its composer band, a column under
-the transcript that carries no prose. This pane's composer sits BELOW the
-conversation as its own `shrink-0` sibling (§ 5.6) rather than wrapping the
-transcript's foot the way the parent's band does, so the chip floats in a band
-reserved at the foot of the conversation itself: 48px (8px of air, the
-32px chip, 8px of air), marked `data-lo-child-chip-band`, with the chip at
-`bottomDistance={8}`. The band is reserved STATICALLY — whenever the pane paints a
-conversation and the row carries no failure — so the reader's text never moves as
-the chip appears: the first cut put the chip at the transcript's own `p-4` inset,
-which is where the rows' text is, and the chip covered the row at the fold by its
-full 32px (QA round 1, Q1; UX U1). The rig measures the clearance it now has
-(`cover`, the tallest intersection between the chip and any VISIBLE row: 0.0 in
-every state where the chip is shown). The cost is the 48px inset at the foot of
-every painted conversation, and that is the trade: an inset rather than text under
-a control. The rejected alternative was a band that appears with the chip, which
-would move the reader's own text at the moment they are reading it.
+**Where it is.** A child with a composer uses the same dock anchor as the
+parent, so its transcript can meet the dock without a rule or permanent spacer.
+The canonical scroller fades only the edges with more history beyond them;
+keyboard-focused transcript controls clear the mask. A read-only child keeps
+the 48px band (`data-lo-child-chip-band`) so the jump control has a home outside
+its text without moving rows when it appears.
 
 **The clip is the scroller's own box, and the band sits outside it (design round
 2, D6).** The conversation's scroller takes focus after any wheel, so it draws

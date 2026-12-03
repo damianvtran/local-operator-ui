@@ -1720,27 +1720,67 @@ test("ask cards replace with one public durable answer outside the tool fold", a
 		"Answer",
 	);
 	const open = container.querySelector("[data-inline-ask]");
-	const readQuestions = (element, selector) => [
-		...element.querySelectorAll(selector),
-	];
-	const questionStyle = readQuestions(open, "p")[0].className;
+	const assertGroupedRows = (card, group, stage) => {
+		assert.ok(
+			card.matches(".rounded-lg.border.border-hairline"),
+			`${stage}: shared outer border and radius`,
+		);
+		// Inset the content, not the card, so the rules can span its full width.
+		assert.ok(!card.matches(".px-3, .py-3"), `${stage}: no outer inset`);
+		const header = card.firstElementChild;
+		assert.equal(
+			header?.textContent,
+			`${ask.questions.length} questions`,
+			`${stage}: question-count header`,
+		);
+		assert.ok(
+			header.matches(".border-b.border-hairline.px-3.py-2"),
+			`${stage}: padded header with a bottom rule`,
+		);
+		assert.ok(
+			header.querySelector(':scope > svg[aria-hidden="true"]'),
+			`${stage}: decorative header icon`,
+		);
+		assert.ok(
+			group?.matches(".divide-y.divide-hairline"),
+			`${stage}: dividers belong to the question group`,
+		);
+		const rows = [...group.children];
+		assert.equal(rows.length, ask.questions.length, `${stage}: direct rows`);
+		for (const row of rows) {
+			assert.ok(row.matches(".px-3.py-2"), `${stage}: padded question row`);
+			assert.ok(
+				!row.matches(".divide-y") && !row.querySelector(":scope > .divide-y"),
+				`${stage}: no divider inside a question row`,
+			);
+		}
+		return rows;
+	};
+	const pendingRows = assertGroupedRows(
+		open,
+		open.querySelector(":scope > div[id]"),
+		"pending",
+	);
+	const questionStyle = pendingRows[0].querySelector("p").className;
 	const assertAnswer = (stage) => {
 		const receipts = [...container.querySelectorAll("[data-ask-receipt]")];
 		assert.equal(receipts.length, 1, `${stage}: one visible receipt`);
 		const [card] = receipts;
 		assert.equal(card.closest("[data-turn-summary]"), null, stage);
 		assert.equal(card.querySelector("button"), null, stage);
-		for (const token of [
-			"rounded-lg",
-			"border",
-			"border-hairline",
-			"px-3",
-			"py-3",
-		]) {
-			assert.ok(open.classList.contains(token), `pending: ${token}`);
-			assert.ok(card.classList.contains(token), `${stage}: ${token}`);
+		const rows = assertGroupedRows(
+			card,
+			card.querySelector(":scope > div > dl"),
+			stage,
+		);
+		for (const row of rows) {
+			assert.deepEqual(
+				[...row.children].map((el) => el.localName),
+				["dt", "dd"],
+				`${stage}: question and answer share one row`,
+			);
 		}
-		const questions = readQuestions(card, "dt");
+		const questions = [...card.querySelectorAll("dt")];
 		assert.deepEqual(
 			questions.map((el) => el.textContent),
 			ask.questions.map((q) => q.question),

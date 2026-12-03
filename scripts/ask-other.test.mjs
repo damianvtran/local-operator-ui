@@ -96,6 +96,8 @@ const bundle = await build({
 		"@features": `${process.cwd()}/src/renderer/src/features`,
 	},
 	define: { "import.meta.env": "{}" },
+	// This DOM fixture mounts Markdown without loading KaTeX's visual assets.
+	loader: { ".css": "empty" },
 	write: false,
 	logLevel: "silent",
 });

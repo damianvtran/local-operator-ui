@@ -96,6 +96,8 @@ const bundle = await build({
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
 	},
+	// This DOM fixture mounts Markdown without loading KaTeX's visual assets.
+	loader: { ".css": "empty" },
 	write: false,
 	logLevel: "silent",
 });

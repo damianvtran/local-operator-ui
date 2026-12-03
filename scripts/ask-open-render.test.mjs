@@ -133,6 +133,8 @@ const bundle = await build({
 	banner: {
 		js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);',
 	},
+	// jsdom checks the drawer's behaviour, not its Markdown and KaTeX styles.
+	loader: { ".css": "empty" },
 	// The renderer's own aliases: the stores reach `@features` for the slot arithmetic.
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
@@ -404,7 +406,15 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 	reset();
 	const sessionId = "fixture-session";
 	const first = ask();
-	const target = ask();
+	const target = ask("open", {
+		questions: [
+			{
+				id: "target",
+				question: "See the [release guide](https://example.com/releases).",
+				options: [{ label: "staging" }],
+			},
+		],
+	});
 	const other = ask("open", { session_id: "other-session" });
 	const settled = ask("answered");
 	const frontend = withRows([first, target, other, settled]);
@@ -504,6 +514,8 @@ test("the inline press reveals and focuses the exact pending form, not the head 
 	};
 	await renderDrawer(pending.target);
 	const list = container.querySelector(listSelector);
+	const guide = list.querySelector('a[href="https://example.com/releases"]');
+	assert.equal(guide.tabIndex, 0, "the link stays reachable by Tab");
 	assert.ok(optionInTarget(document.activeElement));
 	assert.equal(
 		insetsAtFocus[0],

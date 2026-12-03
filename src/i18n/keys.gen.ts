@@ -188,6 +188,7 @@ import enUiSettingsModel from "./catalogues/en/ui.settings.model.json";
 import enUiSettingsModelProviderCallout from "./catalogues/en/ui.settings.model.provider_callout.json";
 import enUiSettingsNavigation from "./catalogues/en/ui.settings.navigation.json";
 import enUiSettingsNotifications from "./catalogues/en/ui.settings.notifications.json";
+import enUiSettingsOvernightUpdates from "./catalogues/en/ui.settings.overnight_updates.json";
 import enUiSettingsPrivacy from "./catalogues/en/ui.settings.privacy.json";
 import enUiSettingsSearch from "./catalogues/en/ui.settings.search.json";
 import enUiSettingsShortcuts from "./catalogues/en/ui.settings.shortcuts.json";
@@ -382,6 +383,7 @@ import esUiSettingsModel from "./catalogues/es/ui.settings.model.json";
 import esUiSettingsModelProviderCallout from "./catalogues/es/ui.settings.model.provider_callout.json";
 import esUiSettingsNavigation from "./catalogues/es/ui.settings.navigation.json";
 import esUiSettingsNotifications from "./catalogues/es/ui.settings.notifications.json";
+import esUiSettingsOvernightUpdates from "./catalogues/es/ui.settings.overnight_updates.json";
 import esUiSettingsPrivacy from "./catalogues/es/ui.settings.privacy.json";
 import esUiSettingsSearch from "./catalogues/es/ui.settings.search.json";
 import esUiSettingsShortcuts from "./catalogues/es/ui.settings.shortcuts.json";
@@ -576,6 +578,7 @@ import frUiSettingsModel from "./catalogues/fr/ui.settings.model.json";
 import frUiSettingsModelProviderCallout from "./catalogues/fr/ui.settings.model.provider_callout.json";
 import frUiSettingsNavigation from "./catalogues/fr/ui.settings.navigation.json";
 import frUiSettingsNotifications from "./catalogues/fr/ui.settings.notifications.json";
+import frUiSettingsOvernightUpdates from "./catalogues/fr/ui.settings.overnight_updates.json";
 import frUiSettingsPrivacy from "./catalogues/fr/ui.settings.privacy.json";
 import frUiSettingsSearch from "./catalogues/fr/ui.settings.search.json";
 import frUiSettingsShortcuts from "./catalogues/fr/ui.settings.shortcuts.json";
@@ -770,6 +773,7 @@ import hiUiSettingsModel from "./catalogues/hi/ui.settings.model.json";
 import hiUiSettingsModelProviderCallout from "./catalogues/hi/ui.settings.model.provider_callout.json";
 import hiUiSettingsNavigation from "./catalogues/hi/ui.settings.navigation.json";
 import hiUiSettingsNotifications from "./catalogues/hi/ui.settings.notifications.json";
+import hiUiSettingsOvernightUpdates from "./catalogues/hi/ui.settings.overnight_updates.json";
 import hiUiSettingsPrivacy from "./catalogues/hi/ui.settings.privacy.json";
 import hiUiSettingsSearch from "./catalogues/hi/ui.settings.search.json";
 import hiUiSettingsShortcuts from "./catalogues/hi/ui.settings.shortcuts.json";
@@ -964,6 +968,7 @@ import ruUiSettingsModel from "./catalogues/ru/ui.settings.model.json";
 import ruUiSettingsModelProviderCallout from "./catalogues/ru/ui.settings.model.provider_callout.json";
 import ruUiSettingsNavigation from "./catalogues/ru/ui.settings.navigation.json";
 import ruUiSettingsNotifications from "./catalogues/ru/ui.settings.notifications.json";
+import ruUiSettingsOvernightUpdates from "./catalogues/ru/ui.settings.overnight_updates.json";
 import ruUiSettingsPrivacy from "./catalogues/ru/ui.settings.privacy.json";
 import ruUiSettingsSearch from "./catalogues/ru/ui.settings.search.json";
 import ruUiSettingsShortcuts from "./catalogues/ru/ui.settings.shortcuts.json";
@@ -1158,6 +1163,7 @@ import urUiSettingsModel from "./catalogues/ur/ui.settings.model.json";
 import urUiSettingsModelProviderCallout from "./catalogues/ur/ui.settings.model.provider_callout.json";
 import urUiSettingsNavigation from "./catalogues/ur/ui.settings.navigation.json";
 import urUiSettingsNotifications from "./catalogues/ur/ui.settings.notifications.json";
+import urUiSettingsOvernightUpdates from "./catalogues/ur/ui.settings.overnight_updates.json";
 import urUiSettingsPrivacy from "./catalogues/ur/ui.settings.privacy.json";
 import urUiSettingsSearch from "./catalogues/ur/ui.settings.search.json";
 import urUiSettingsShortcuts from "./catalogues/ur/ui.settings.shortcuts.json";
@@ -1352,6 +1358,7 @@ import viUiSettingsModel from "./catalogues/vi/ui.settings.model.json";
 import viUiSettingsModelProviderCallout from "./catalogues/vi/ui.settings.model.provider_callout.json";
 import viUiSettingsNavigation from "./catalogues/vi/ui.settings.navigation.json";
 import viUiSettingsNotifications from "./catalogues/vi/ui.settings.notifications.json";
+import viUiSettingsOvernightUpdates from "./catalogues/vi/ui.settings.overnight_updates.json";
 import viUiSettingsPrivacy from "./catalogues/vi/ui.settings.privacy.json";
 import viUiSettingsSearch from "./catalogues/vi/ui.settings.search.json";
 import viUiSettingsShortcuts from "./catalogues/vi/ui.settings.shortcuts.json";
@@ -1546,6 +1553,7 @@ import zhCNUiSettingsModel from "./catalogues/zh-CN/ui.settings.model.json";
 import zhCNUiSettingsModelProviderCallout from "./catalogues/zh-CN/ui.settings.model.provider_callout.json";
 import zhCNUiSettingsNavigation from "./catalogues/zh-CN/ui.settings.navigation.json";
 import zhCNUiSettingsNotifications from "./catalogues/zh-CN/ui.settings.notifications.json";
+import zhCNUiSettingsOvernightUpdates from "./catalogues/zh-CN/ui.settings.overnight_updates.json";
 import zhCNUiSettingsPrivacy from "./catalogues/zh-CN/ui.settings.privacy.json";
 import zhCNUiSettingsSearch from "./catalogues/zh-CN/ui.settings.search.json";
 import zhCNUiSettingsShortcuts from "./catalogues/zh-CN/ui.settings.shortcuts.json";
@@ -1743,6 +1751,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSettingsModelProviderCallout,
 	...enUiSettingsNavigation,
 	...enUiSettingsNotifications,
+	...enUiSettingsOvernightUpdates,
 	...enUiSettingsPrivacy,
 	...enUiSettingsSearch,
 	...enUiSettingsShortcuts,
@@ -1945,6 +1954,7 @@ export const bundledCatalogues: Readonly<
 		...esUiSettingsModelProviderCallout,
 		...esUiSettingsNavigation,
 		...esUiSettingsNotifications,
+		...esUiSettingsOvernightUpdates,
 		...esUiSettingsPrivacy,
 		...esUiSettingsSearch,
 		...esUiSettingsShortcuts,
@@ -2141,6 +2151,7 @@ export const bundledCatalogues: Readonly<
 		...frUiSettingsModelProviderCallout,
 		...frUiSettingsNavigation,
 		...frUiSettingsNotifications,
+		...frUiSettingsOvernightUpdates,
 		...frUiSettingsPrivacy,
 		...frUiSettingsSearch,
 		...frUiSettingsShortcuts,
@@ -2337,6 +2348,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiSettingsModelProviderCallout,
 		...hiUiSettingsNavigation,
 		...hiUiSettingsNotifications,
+		...hiUiSettingsOvernightUpdates,
 		...hiUiSettingsPrivacy,
 		...hiUiSettingsSearch,
 		...hiUiSettingsShortcuts,
@@ -2533,6 +2545,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiSettingsModelProviderCallout,
 		...ruUiSettingsNavigation,
 		...ruUiSettingsNotifications,
+		...ruUiSettingsOvernightUpdates,
 		...ruUiSettingsPrivacy,
 		...ruUiSettingsSearch,
 		...ruUiSettingsShortcuts,
@@ -2729,6 +2742,7 @@ export const bundledCatalogues: Readonly<
 		...urUiSettingsModelProviderCallout,
 		...urUiSettingsNavigation,
 		...urUiSettingsNotifications,
+		...urUiSettingsOvernightUpdates,
 		...urUiSettingsPrivacy,
 		...urUiSettingsSearch,
 		...urUiSettingsShortcuts,
@@ -2925,6 +2939,7 @@ export const bundledCatalogues: Readonly<
 		...viUiSettingsModelProviderCallout,
 		...viUiSettingsNavigation,
 		...viUiSettingsNotifications,
+		...viUiSettingsOvernightUpdates,
 		...viUiSettingsPrivacy,
 		...viUiSettingsSearch,
 		...viUiSettingsShortcuts,
@@ -3121,6 +3136,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiSettingsModelProviderCallout,
 		...zhCNUiSettingsNavigation,
 		...zhCNUiSettingsNotifications,
+		...zhCNUiSettingsOvernightUpdates,
 		...zhCNUiSettingsPrivacy,
 		...zhCNUiSettingsSearch,
 		...zhCNUiSettingsShortcuts,
@@ -9516,6 +9532,20 @@ export type MessageParams = {
 	"ui.common.updates.check_for_updates_button.the_server_is_installed_outside_the_app_so_use_the_tool_you_insta": undefined;
 	"ui.common.updates.check_for_updates_button.updates_are_not_checked_in_development_mode_this_feature_is_only_": undefined;
 	"ui.common.updates.check_for_updates_button.version": { liveversion: string };
+	"ui.common.updates.combined.app_install_failed": undefined;
+	"ui.common.updates.combined.app_preparation_failed": undefined;
+	"ui.common.updates.combined.app_version": { version: string };
+	"ui.common.updates.combined.busy": undefined;
+	"ui.common.updates.combined.description": undefined;
+	"ui.common.updates.combined.in_progress": undefined;
+	"ui.common.updates.combined.install_all": undefined;
+	"ui.common.updates.combined.install_both": undefined;
+	"ui.common.updates.combined.notes_unavailable": undefined;
+	"ui.common.updates.combined.offer_changed": undefined;
+	"ui.common.updates.combined.request_failed": undefined;
+	"ui.common.updates.combined.restarting_server": undefined;
+	"ui.common.updates.combined.server_failed": undefined;
+	"ui.common.updates.combined.server_version": { version: string };
 	"ui.common.updates.completion.sessions": { count: number; countText: string };
 	"ui.common.updates.error.check_incomplete": undefined;
 	"ui.common.updates.error.download": undefined;
@@ -14465,6 +14495,10 @@ export type MessageParams = {
 	"ui.settings.notifications.volume.reset": undefined;
 	"ui.settings.notifications.volume.system": undefined;
 	"ui.settings.notifications.volume.valuetext": { value: number };
+	"ui.settings.overnight_updates.description": undefined;
+	"ui.settings.overnight_updates.label": undefined;
+	"ui.settings.overnight_updates.unavailable": undefined;
+	"ui.settings.overnight_updates.write_failed": undefined;
 	"ui.settings.privacy.description": undefined;
 	"ui.settings.privacy.launch_off": undefined;
 	"ui.settings.privacy.save_failed": undefined;

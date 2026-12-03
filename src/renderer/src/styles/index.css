@@ -5784,13 +5784,15 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 
 /* The canonical scroller runs flex-column-reverse. On its existing timeline
  * the bottom edge is the start (latest), the top edge is the end (oldest). A
- * non-overflowing timeline has no sample, so both registered lengths stay 0. */
+ * non-overflowing timeline has no sample, so both registered lengths stay 0.
+ * The child dock can also be mounted outside the shared workspace inset. */
 @property --lo-workspace-bottom-fade {
 	syntax: "<length>";
 	inherits: false;
 	initial-value: 0px;
 }
-[data-workspace-inset] [data-lo-canonical-transcript] {
+[data-workspace-inset] [data-lo-canonical-transcript],
+[data-lo-child-transcript-fade] [data-lo-canonical-transcript] {
 	mask-image: linear-gradient(
 		to bottom,
 		transparent,
@@ -5800,7 +5802,8 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 	);
 }
 @supports (animation-timeline: scroll(self)) {
-	[data-workspace-inset] [data-lo-canonical-transcript] {
+	[data-workspace-inset] [data-lo-canonical-transcript],
+	[data-lo-child-transcript-fade] [data-lo-canonical-transcript] {
 		animation-name: transcript-top-fade, workspace-transcript-bottom-fade;
 		animation-timeline: scroll(self), scroll(self);
 		animation-range: calc(100% - 24px) 100%, 0px 24px;
@@ -5814,7 +5817,9 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 		}
 	}
 }
-[data-workspace-inset] [data-lo-canonical-transcript]:has(:focus-visible) {
+[data-workspace-inset] [data-lo-canonical-transcript]:has(:focus-visible),
+[data-lo-child-transcript-fade]
+	[data-lo-canonical-transcript]:has(:focus-visible) {
 	mask-image: none;
 }
 

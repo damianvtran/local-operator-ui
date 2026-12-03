@@ -1,0 +1,6 @@
+{
+	"ui.settings.overnight_updates.label": "Cập nhật tự động",
+	"ui.settings.overnight_updates.description": "Cài đặt bản cập nhật qua đêm khi máy Mac này nhàn rỗi và không có cửa sổ nào đang mở, hoặc cài đặt bản cập nhật ứng dụng đã sẵn sàng khi bạn thoát mà không mở lại ứng dụng. Các phiên đang chạy của bạn vẫn tiếp tục.",
+	"ui.settings.overnight_updates.unavailable": "Cập nhật tự động hiện không khả dụng trên thiết lập này.",
+	"ui.settings.overnight_updates.write_failed": "Không thể lưu tùy chọn cập nhật tự động của bạn."
+}

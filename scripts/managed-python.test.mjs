@@ -1551,6 +1551,64 @@ test("an update publishes a new generation beside the published one, and keeps i
 	);
 });
 
+test("overnight stages before authorization, retains old generations and does not publish a refusal", async (t) => {
+	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
+	const { opts, first } = await provisioned(t);
+	let incumbent = first;
+	for (const [target, grant] of [
+		["0.2.0", false],
+		["0.2.0", true],
+		["0.3.0", true],
+	]) {
+		let staged;
+		const attempted = updateManagedPython(
+			opts,
+			installReporting({ installs: 0 }, target),
+			{
+				target,
+				isNewer,
+				overnight: {
+					expectedVenv: incumbent.venv,
+					authorize: async (candidate) => {
+						staged = candidate;
+						assert.equal(candidate.backendVersion, target);
+						assert.ok(
+							existsSync(join(candidate.venv, "bin", "local-operator")),
+						);
+						assert.equal(
+							readManagedSelection(opts).venv,
+							incumbent.venv,
+							"old pointer holds across the stop decision",
+						);
+						return grant;
+					},
+				},
+			},
+		);
+		if (!grant) {
+			await assert.rejects(attempted);
+			assert.ok(staged, "the actual smoke step reached authorization");
+			assert.equal(
+				existsSync(staged.venv),
+				false,
+				"a refusal leaves no staged venv behind",
+			);
+			assert.equal(readManagedSelection(opts).venv, first.venv);
+		} else {
+			const result = await attempted;
+			incumbent = result.selection;
+			assert.equal(readManagedSelection(opts).venv, incumbent.venv);
+		}
+	}
+	// Later manual promotions still honor an overnight retention receipt.
+	await updateManagedPython(opts, installReporting({ installs: 0 }, "0.4.0"), {
+		target: "0.4.0",
+		isNewer,
+	});
+	assert.ok(existsSync(join(first.venv, "environment-ready.json")));
+	assert.ok(existsSync(first.runtime));
+});
+
 test("an update that finds the published environment already at the target installs nothing", async (t) => {
 	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
 	const { opts, first } = await provisioned(t);

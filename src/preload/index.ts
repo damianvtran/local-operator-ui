@@ -50,6 +50,10 @@ import type {
 	TabActionsMenuRequest,
 	TabActionsMenuSelection,
 } from "../shared/browser-tab-actions-menu";
+import type {
+	CombinedUpdateResult,
+	CombinedUpdateTargets,
+} from "../shared/combined-update";
 import {
 	type DesktopMediaRequest,
 	type DesktopRequest,
@@ -812,6 +816,12 @@ const api = {
 	},
 
 	// Add methods for auto-updater
+	// Local desktop preferences aren't install operations and are optional in
+	// web-only/settings fixtures, even when those fixtures emulate the updater.
+	preferences: {
+		overnightUpdates: (value?: boolean) =>
+			ipcRenderer.invoke("overnight-update-preference", value),
+	},
 	updater: {
 		/**
 		 * Check for a UI update.
@@ -847,6 +857,10 @@ const api = {
 			ipcRenderer.invoke("update-backend", targetVersion),
 		downloadUpdate: () => ipcRenderer.invoke("download-update"),
 		quitAndInstall: () => ipcRenderer.invoke("quit-and-install"),
+		installCombinedUpdate: (
+			targets: CombinedUpdateTargets,
+		): Promise<CombinedUpdateResult> =>
+			ipcRenderer.invoke("install-combined-update", targets),
 		/**
 		 * Quit so an install that is already running can finish.
 		 *

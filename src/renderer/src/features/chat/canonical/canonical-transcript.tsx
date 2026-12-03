@@ -105,6 +105,7 @@ import {
 	CircleAlert,
 	Clock,
 	Info,
+	MessageCircleQuestion,
 	MessageSquareText,
 	TriangleAlert,
 } from "lucide-react";
@@ -147,6 +148,7 @@ import {
 } from "../ask-queue";
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
+import { AskQuestionMarkdown } from "../components/asks/ask-question-markdown";
 import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
@@ -3817,9 +3819,8 @@ const PeerRow = memo(function PeerRow({
 	);
 });
 
-const ASK_QUESTION =
-	"whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink";
 const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
+const ASK_CARD_QUESTION_INSET = "px-3 py-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
 type AskTimeout = Extract<TranscriptRecord, { kind: "ask_timeout" }>;
@@ -3869,34 +3870,66 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	const answers = responseReceipt
 		? askPaintableAnswers(questions, responseReceipt.answers)
 		: null;
+	// Group only the questions this card actually shows. The row owns the rule
+	// and padding so an answer reads with its own question, not the next one.
+	const grouped = questions.length > 1;
+	const bodyClass = grouped ? "min-w-0" : ASK_CARD_BODY;
+	const rowsClass = grouped
+		? "flex min-w-0 flex-col divide-y divide-hairline"
+		: "flex flex-col gap-2";
+	const prompts =
+		!answers &&
+		questions.map((question, index) => {
+			const key = question.id || index;
+			const prompt = (
+				<AskQuestionMarkdown key={key} content={question.question} />
+			);
+			return grouped ? (
+				<div key={key} className={ASK_CARD_QUESTION_INSET}>
+					{prompt}
+				</div>
+			) : (
+				prompt
+			);
+		});
 	const body = (
 		<div
-			className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
+			className={cn(
+				"flex min-w-0 rounded-lg border border-hairline",
+				grouped
+					? "flex-col"
+					: "flex-wrap items-center gap-x-4 gap-y-3 px-3 py-3",
+			)}
 			data-inline-ask={pending?.target.askId}
 			data-ask-receipt={receipt?.kind}
 			data-record-id={journalRecord?.id}
 			data-record-kind={journalRecord?.kind}
 			data-completion-anchor={journalRecord?.id}
 		>
-			{timeoutReceipt ? (
-				<div className={ASK_CARD_BODY}>
-					{timeoutQuestions.length > 0 && (
-						<div className="flex flex-col gap-2">
-							{timeoutQuestions.map((question, index) => (
-								<p
-									key={question.id || index}
-									dir="auto"
-									className={ASK_QUESTION}
-								>
-									{question.question}
-								</p>
-							))}
-						</div>
+			{grouped && (
+				<div
+					className={cn(
+						"flex items-center gap-1.5 border-hairline border-b text-start text-body-sm font-medium text-ink-muted",
+						ASK_CARD_QUESTION_INSET,
 					)}
+				>
+					<MessageCircleQuestion
+						className="size-3.5 shrink-0"
+						aria-hidden="true"
+					/>
+					<span className="min-w-0 wrap-anywhere">
+						{t("ui.chat.canonical.fold.count.ask", { count: questions.length })}
+					</span>
+				</div>
+			)}
+			{timeoutReceipt ? (
+				<div className={bodyClass}>
+					{questions.length > 0 && <div className={rowsClass}>{prompts}</div>}
 					<p
 						data-ask-timeout-indicator=""
 						className={cn(
 							"flex items-start gap-1.5 wrap-anywhere text-start text-body-sm text-ink-muted",
+							grouped && "px-3 pb-2",
 						)}
 					>
 						<Clock
@@ -3907,25 +3940,41 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					</p>
 				</div>
 			) : answers ? (
-				<div className={ASK_CARD_BODY}>
+				<div className={bodyClass}>
 					{status && (
-						<p className="wrap-anywhere text-body-sm text-ink-muted">
+						<p
+							className={cn(
+								"wrap-anywhere text-body-sm text-ink-muted",
+								grouped && "px-3 pt-2",
+							)}
+						>
 							{status}
 						</p>
 					)}
 					{responseReceipt?.secretLost && (
-						<p className="text-body-sm text-warning">
+						<p
+							className={cn(
+								"text-body-sm text-warning",
+								grouped && "px-3 pt-2",
+							)}
+						>
 							{t("ui.chat.canonical.transcript.credential_lost")}
 						</p>
 					)}
 					{questions.length > 0 && (
-						<dl className="flex flex-col gap-2">
+						<dl className={rowsClass}>
 							{questions.map((question) => {
 								const cell = answers[question.id] ?? [];
 								return (
-									<div key={question.id} className="flex flex-col gap-0.5">
-										<dt dir="auto" className={ASK_QUESTION}>
-											{question.question}
+									<div
+										key={question.id}
+										className={cn(
+											"flex flex-col gap-0.5",
+											grouped && ASK_CARD_QUESTION_INSET,
+										)}
+									>
+										<dt>
+											<AskQuestionMarkdown content={question.question} />
 										</dt>
 										<dd
 											dir="auto"
@@ -3942,12 +3991,8 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					)}
 				</div>
 			) : (
-				<div className={ASK_CARD_BODY} id={questionsId}>
-					{questions.map((question) => (
-						<p key={question.id} dir="auto" className={ASK_QUESTION}>
-							{question.question}
-						</p>
-					))}
+				<div className={grouped ? rowsClass : ASK_CARD_BODY} id={questionsId}>
+					{prompts}
 				</div>
 			)}
 			{pending && onAnswer && (
@@ -3955,7 +4000,10 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					type="button"
 					variant="outline"
 					size="sm"
-					className="ms-auto shrink-0 self-end"
+					className={cn(
+						"ms-auto shrink-0 self-end",
+						grouped && "me-3 mt-1 mb-3",
+					)}
 					aria-describedby={questionsId}
 					onClick={(event) =>
 						onAnswer({ target: pending.target, origin: event.currentTarget })

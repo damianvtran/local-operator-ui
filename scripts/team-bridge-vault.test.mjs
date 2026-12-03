@@ -91,6 +91,7 @@ export { DesktopControlError } from './src/renderer/src/shared/api/local-operato
 export {
 	DesktopVaultApi,
 	RADIENT_VAULT_CONSOLE_URL,
+	vaultConsoleUrl,
 	vaultItemConsoleUrl,
 } from './src/renderer/src/shared/api/local-operator/vault-api';
 export { TeamBridgeApi } from './src/renderer/src/shared/api/local-operator/team-bridge-api';
@@ -157,9 +158,12 @@ const SIGN_IN_RE = /Sign in to Radient/i;
 const SELECT_ORG_RE = /Select an organization/i;
 const DISABLED_ORG_RE = /isn't enabled for this organization/i;
 const FROZEN_NOTICE_RE = /vaults are frozen/i;
-const EMPTY_VAULTS_RE = /No manual vaults available yet/i;
-const VAULT_OWNER_ACCESS_RE = /Ask a vault owner to add you to this vault/i;
-const REQUEST_ACCESS_RE = /request access/i;
+const EMPTY_VAULTS_RE = /No shared vaults available yet\./i;
+const MANUAL_VAULT_RE = /manual vault/i;
+const REQUEST_ACCESS_HINT_RE = /Open in Console to request access/i;
+const OLD_VAULT_OWNER_ACCESS_RE = /Ask a vault owner/i;
+const ADDED_BADGE_RE = /\bAdded\b/;
+const STAGED_BADGE_RE = /\bStaged\b/;
 
 const baseMessage = (extra = {}) => ({
 	id: "bcmsg_1",
@@ -560,7 +564,7 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		await view.unmount();
 	}
 
-	// 2. no_access -> directs user to vault owner (never promises Console request-access flow)
+	// 2. no_access -> clickable hint invites reader to open Console to request access
 	{
 		openedUrls = [];
 		const view = await mount(
@@ -575,8 +579,8 @@ test("VaultCredentialPill renders all 6 VAULT.md §10.2 states, external deep li
 		assert.ok(
 			(btn.textContent ?? "").includes("You don't have access to this item"),
 		);
-		assert.match(btn.textContent ?? "", VAULT_OWNER_ACCESS_RE);
-		assert.doesNotMatch(btn.textContent ?? "", REQUEST_ACCESS_RE);
+		assert.match(btn.textContent ?? "", REQUEST_ACCESS_HINT_RE);
+		assert.doesNotMatch(btn.textContent ?? "", OLD_VAULT_OWNER_ACCESS_RE);
 		for (const span of btn.querySelectorAll("span")) {
 			assert.equal(
 				span.className.includes("truncate"),
@@ -951,6 +955,19 @@ test("TeamBridgeComposer Vault share picker stages removable chips and allows em
 	});
 	await flushMicrotasks();
 
+	// With a vault selected, "Add new item in Console" deep-links into that vault
+	const addInSelectedVaultBtn = document.body.querySelector(
+		"button[data-vault-picker-add-console]",
+	);
+	assert.ok(addInSelectedVaultBtn);
+	await act(async () => {
+		addInSelectedVaultBtn.click();
+	});
+	assert.deepEqual(openedUrls, [
+		m.RADIENT_VAULT_CONSOLE_URL,
+		`${m.RADIENT_VAULT_CONSOLE_URL}/${VAULT_A}`,
+	]);
+
 	const expiredItemBtn = document.body.querySelector(
 		`button[data-vault-picker-item='${ITEM_2}']`,
 	);
@@ -1298,9 +1315,26 @@ test("Vault share picker renders distinct honest notices for signed-out, missing
 		await flushMicrotasks();
 
 		assert.match(document.body.textContent ?? "", EMPTY_VAULTS_RE);
+		assert.doesNotMatch(
+			document.body.textContent ?? "",
+			MANUAL_VAULT_RE,
+			"empty vaults copy must not leak internal 'manual vault' jargon",
+		);
+		const emptyAddBtn = document.body.querySelector(
+			"[data-vault-picker-add-console]",
+		);
 		assert.ok(
-			document.body.querySelector("[data-vault-picker-add-console]"),
+			emptyAddBtn,
 			"active eligible org empty state shows Add new item in Console footer",
+		);
+		openedUrls = [];
+		await act(async () => {
+			emptyAddBtn.click();
+		});
+		assert.deepEqual(
+			openedUrls,
+			[m.RADIENT_VAULT_CONSOLE_URL],
+			"empty vaults footer opens top-level Console vaults index",
 		);
 		await view.unmount();
 	}
@@ -1442,7 +1476,8 @@ test("Vault share picker manages keyboard focus across step transitions, avoids 
 	);
 	assert.ok(popover.contains(document.activeElement));
 
-	// Disabled hierarchy check: staged row stays readable (ink-muted / ink-dim),
+	// Disabled hierarchy check: staged row stays readable (ink-muted / ink-dim)
+	// and shows the plain "Added" status badge (never git "Staged" jargon);
 	// expired row aligns title, subtitle, and icon onto text-ink-disabled.
 	const stagedBtn = popover.querySelector(
 		`button[data-vault-picker-item='${ITEM_1}']`,
@@ -1453,6 +1488,10 @@ test("Vault share picker manages keyboard focus across step transitions, avoids 
 	assert.equal(stagedBtn.className.includes("text-ink-disabled"), false);
 	const stagedMeta = stagedBtn.querySelector("span > span");
 	assert.ok(stagedMeta.className.includes("text-ink-dim"));
+	const stagedBadge = stagedBtn.lastElementChild;
+	assert.ok(stagedBadge);
+	assert.match(stagedBadge.textContent ?? "", ADDED_BADGE_RE);
+	assert.doesNotMatch(stagedBadge.textContent ?? "", STAGED_BADGE_RE);
 
 	const expiredBtn = popover.querySelector(
 		`button[data-vault-picker-item='${ITEM_2}']`,
@@ -1484,6 +1523,156 @@ test("Vault share picker manages keyboard focus across step transitions, avoids 
 	);
 
 	await view.unmount();
+});
+
+test("vaultConsoleUrl validates vlt_ grammar and Vault share picker deep-links Add new item in Console to the selected vault", async () => {
+	// 1. Direct unit tests for vaultConsoleUrl
+	assert.equal(
+		m.vaultConsoleUrl(VAULT_A),
+		`${m.RADIENT_VAULT_CONSOLE_URL}/${VAULT_A}`,
+	);
+	for (const fallback of [
+		undefined,
+		null,
+		"",
+		"vlt_short",
+		VAULT_A.toUpperCase(),
+		ITEM_1,
+		`${VAULT_A}/../other`,
+		`${VAULT_A}?evil=1`,
+		`${VAULT_A}#frag`,
+		"https://evil.example/x",
+	]) {
+		assert.equal(
+			m.vaultConsoleUrl(fallback),
+			m.RADIENT_VAULT_CONSOLE_URL,
+			`unexpected deep link for ${String(fallback)}`,
+		);
+	}
+
+	// 2. Selected empty vault deep-links to /dashboard/vaults/{vaultId}, and
+	//    returning via Back restores /dashboard/vaults.
+	{
+		openedUrls = [];
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: VAULT_A,
+								scope: "manual",
+								name: "Empty Prod Vault",
+								tenant_id: TENANT_ID,
+								state: "active",
+								item_count: 0,
+							},
+						],
+					}),
+					listItems: async () => ({ items: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+
+		// Vault list step -> top-level index
+		await act(async () => {
+			document.body
+				.querySelector("button[data-vault-picker-add-console]")
+				.click();
+		});
+		assert.deepEqual(openedUrls, [m.RADIENT_VAULT_CONSOLE_URL]);
+
+		// Enter empty vault -> deep-links to selected vault
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+				.click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector("button[data-vault-picker-add-console]")
+				.click();
+		});
+		assert.deepEqual(openedUrls, [
+			m.RADIENT_VAULT_CONSOLE_URL,
+			`${m.RADIENT_VAULT_CONSOLE_URL}/${VAULT_A}`,
+		]);
+
+		// Back to vault list -> returns to top-level index
+		await act(async () => {
+			document.body.querySelector("button[data-vault-picker-back]").click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector("button[data-vault-picker-add-console]")
+				.click();
+		});
+		assert.deepEqual(openedUrls, [
+			m.RADIENT_VAULT_CONSOLE_URL,
+			`${m.RADIENT_VAULT_CONSOLE_URL}/${VAULT_A}`,
+			m.RADIENT_VAULT_CONSOLE_URL,
+		]);
+		await view.unmount();
+	}
+
+	// 3. Defense in depth: if an unvalidated caller injects a malformed vault id,
+	//    Add new item in Console fails closed to the top-level vaults index.
+	{
+		openedUrls = [];
+		const badVaultId = "vlt_bad/../escape";
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultSharePicker, {
+				context: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: badVaultId,
+								scope: "manual",
+								name: "Tampered Vault",
+								tenant_id: TENANT_ID,
+								state: "active",
+								item_count: 0,
+							},
+						],
+					}),
+					listItems: async () => ({ items: [] }),
+					openExternal: (url) => openedUrls.push(url),
+				},
+				isStaged: () => false,
+				onSelectItem: () => {},
+			}),
+		);
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-vault='${badVaultId}']`)
+				.click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector("button[data-vault-picker-add-console]")
+				.click();
+		});
+		assert.deepEqual(openedUrls, [m.RADIENT_VAULT_CONSOLE_URL]);
+		await view.unmount();
+	}
 });
 
 test("Stale removeKeys across conversation switch (and A -> B -> A) cannot wipe the new conversation's staged vault chip", async () => {

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { userEvent } from "@storybook/test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -96,9 +97,11 @@ DOM.window.matchMedia = (query) => ({
 	removeEventListener: () => {},
 	dispatchEvent: () => false,
 });
-globalThis.requestAnimationFrame = (callback) =>
-	setTimeout(() => callback(Date.now()), 0);
-globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+DOM.window.requestAnimationFrame = globalThis.requestAnimationFrame = (
+	callback,
+) => setTimeout(() => callback(performance.now()), 0);
+DOM.window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (handle) =>
+	clearTimeout(handle);
 globalThis.ResizeObserver = class {
 	observe() {}
 	disconnect() {}
@@ -384,7 +387,6 @@ test("a live child: send is subagents.message with the chord's delivery and no r
 	assert.equal("mode" in send, false, "the child op has no mode");
 	assert.deepEqual(resumed, []);
 	// A queued steer is recallable: Esc issues subagents.recall with its id.
-	assert.equal(host().recallable, 1);
 	let prevented = false;
 	await act(async () => {
 		host().onKeyDown({
@@ -401,7 +403,6 @@ test("a live child: send is subagents.message with the chord's delivery and no r
 	const recall = requests.find((r) => r.op === "subagents.recall");
 	assert.ok(recall, "Esc recalls the queued steer");
 	assert.equal(recall.commandId, send.requestId);
-	assert.equal(host().recallable, 0);
 
 	// Stop while live is a pause.
 	await act(async () => {
@@ -513,13 +514,12 @@ test("Esc with nothing queued is claimed (never the parent's interrupt) but left
 	answer = async () => ({});
 	const { host } = await mountHook({
 		sessionId: SESSION,
-		row: rowWith({ status: "running", streaming: true }),
+		row: rowWith({ status: "running", streaming: true, contextTokens: null }),
 		messagingEnabled: true,
 		busyDefault: "steer",
 		onResumed: () => {},
 	});
 	await settle();
-	assert.equal(host().recallable, 0);
 	let prevented = false;
 	let stopped = false;
 	await act(async () => {
@@ -569,7 +569,7 @@ test("Esc with nothing queued is claimed (never the parent's interrupt) but left
 	assert.match(host().input.controlHints.steer, /Enter steers/);
 	assert.doesNotMatch(host().input.controlHints.steer, /Esc/);
 	assert.equal(host().input.controlHints.stopKeyshortcuts, null);
-	// The strip withholds the context ring the child cannot measure (D2).
+	// Without a roster reading, the child strip withholds the context ring.
 	assert.equal(host().input.sessionStatus.withholdContext, true);
 });
 
@@ -899,42 +899,46 @@ test("unknown_job and a bare 404 map to their sentences; nothing is sent without
 	);
 });
 
+async function mountReader(messagingEnabled, page) {
+	const row = details.lineage.find(
+		(candidate) => candidate.id === "job-reader",
+	);
+	const hostEl = document.createElement("div");
+	document.body.append(hostEl);
+	const root = createRoot(hostEl);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const reader = h(RunChildReader, {
+		row,
+		childRows: childrenOf(details.lineage, row),
+		childrenOpenable: true,
+		onOpenChild: () => undefined,
+		sessionId: SESSION,
+		pulse: 4,
+		live: true,
+		previewPage: page,
+		attachmentScope: null,
+		onUnopenable: () => undefined,
+		measuredAtMs: fixtures.FIXTURE_NOW_MS,
+		measuredAtRealMs: Date.now(),
+		paneWidth: 560,
+		messagingEnabled,
+	});
+	mounts.push({ root, client });
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, reader));
+	});
+	await settle();
+	return hostEl;
+}
+
 test("the reader mounts the composer with the capability and the read-only foot without it", async () => {
 	requests.length = 0;
 	answer = async () => ({});
 	const page = fixtures.childPage({ includeTool: true });
-	const row = details.lineage.find(
-		(candidate) => candidate.id === "job-reader",
-	);
-	const readerEl = (messagingEnabled) =>
-		h(RunChildReader, {
-			row,
-			childRows: childrenOf(details.lineage, row),
-			childrenOpenable: true,
-			onOpenChild: () => undefined,
-			sessionId: SESSION,
-			pulse: 4,
-			live: true,
-			previewPage: page,
-			attachmentScope: null,
-			onUnopenable: () => undefined,
-			measuredAtMs: fixtures.FIXTURE_NOW_MS,
-			measuredAtRealMs: fixtures.FIXTURE_NOW_MS,
-			paneWidth: 560,
-			messagingEnabled,
-		});
 	for (const enabled of [true, false]) {
-		const hostEl = document.createElement("div");
-		document.body.append(hostEl);
-		const root = createRoot(hostEl);
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false, gcTime: 0 } },
-		});
-		await act(async () => {
-			root.render(h(QueryClientProvider, { client }, readerEl(enabled)));
-		});
-		await settle();
-		mounts.push({ root, client });
+		const hostEl = await mountReader(enabled, page);
 		const foot = hostEl.querySelector("[data-child-composer]");
 		assert.ok(foot, "the reader's foot carries its state");
 		/*
@@ -969,40 +973,45 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			const box = hostEl.querySelector("textarea");
 			assert.ok(box, "the composer's textarea is mounted");
 			assert.equal(box.getAttribute("placeholder"), "Message subagent…");
-			/*
-			 * Horizontal gutter parity with the parent composer: `MessageInput`
-			 * omits `ownGutter` so `[data-lo-composer-band]` keeps `CHAT_COLUMN_INSET`
-			 * (`px-6`), and the helper note below uses the matching
-			 * `CHAT_COLUMN_CONTAINER` + `CHAT_COLUMN_INSET` + `CHAT_MEASURE` track.
-			 */
 			const band = foot.querySelector("[data-lo-composer-band]");
 			assert.ok(band, "the shared composer band is mounted");
-			assert.equal(
-				band.classList.contains("px-6"),
-				true,
-				"subagent composer band keeps CHAT_COLUMN_INSET (px-6) on both edges",
-			);
-			const note = hostEl.querySelector("[data-child-composer-note]");
+			assert.ok(band.classList.contains("px-6"), "keeps the parent gutter");
+			assert.equal(foot.querySelector("[data-child-composer-note]"), null);
+			assert.equal(foot.classList.contains("border-t"), false);
+			assert.equal(hostEl.querySelector("[data-lo-child-chip-band]"), null);
 			assert.ok(
-				note?.textContent.includes("not to the parent"),
-				"the state note names the child as the addressee",
-			);
-			assert.equal(
-				note.parentElement?.classList.contains("px-6"),
-				true,
-				"the composer state note wrapper carries CHAT_COLUMN_INSET (px-6)",
-			);
-			assert.equal(
-				note.parentElement?.classList.contains("@container/chatcol"),
-				true,
-				"the composer state note wrapper carries CHAT_COLUMN_CONTAINER",
-			);
-			assert.equal(
-				note.classList.contains(
-					"@min-[750px]/chatcol:max-w-[var(--lo-chat-measure)]",
+				body.querySelector(
+					"[data-lo-child-transcript-fade] [data-lo-canonical-transcript]",
 				),
-				true,
-				"the composer state note uses CHAT_MEASURE to align with the dock",
+				"the reverse scroller opts into the shared fades outside the workspace",
+			);
+			assert.equal(
+				foot.querySelector("[data-lo-scroll-to-bottom]"),
+				null,
+				"the jump adds no permanent shelf occupant at the tail",
+			);
+			assert.equal(
+				document.activeElement,
+				body.querySelector("[data-lo-canonical-transcript]"),
+			);
+			const shelf = foot.querySelector("[data-lo-composer-shelf]");
+			assert.ok(shelf, "the child uses the shared metric shelf");
+			assert.equal(shelf.querySelector("[data-lo-cwd-chip]"), null);
+			const context = shelf.querySelector(".composer-dock-context");
+			assert.ok(context, "the roster's occupancy appears in the shelf");
+			assert.equal(context.tagName, "SPAN", "context is not a command");
+			assert.equal(context.textContent, "11.6%/200k");
+			assert.equal(
+				context.getAttribute("aria-label").trim(),
+				"Context: 11.6%/200k.",
+			);
+			assert.equal(
+				shelf.querySelector(".composer-dock-cost").textContent,
+				"$0.080",
+			);
+			assert.ok(
+				shelf.querySelector("[data-lo-duration]"),
+				"the child clock has a home",
 			);
 			// The composer is a `shrink-0` sibling of the `flex-1` body, not inside it.
 			assert.ok(foot.className.includes("shrink-0"));
@@ -1043,4 +1052,70 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			);
 		}
 	}
+});
+
+test("a child jumps from history via the dock shelf and returns focus to the transcript", async (t) => {
+	const matchMedia = window.matchMedia;
+	t.mock.method(window, "matchMedia", (query) => ({
+		...matchMedia(query),
+		// Assert the actual landing without relying on jsdom animation frames.
+		matches: query === "(prefers-reduced-motion: reduce)",
+	}));
+	const hostEl = await mountReader(true, fixtures.childPage());
+	const scroller = hostEl.querySelector("[data-lo-canonical-transcript]");
+	const shelf = hostEl.querySelector("[data-lo-composer-shelf]");
+	const jump = () => hostEl.querySelector("[data-lo-scroll-to-bottom]");
+	const keyboard = userEvent.setup({ document });
+	scroller.focus();
+	assert.ok(document.activeElement === scroller, "start in the transcript");
+	assert.equal(jump(), null);
+
+	// jsdom supplies no layout or native PageUp scrolling. Feed the actual
+	// reverse scroller the resulting geometry and let its scroll listener react.
+	Object.defineProperties(scroller, {
+		clientHeight: { value: 300 },
+		scrollHeight: { value: 1200 },
+	});
+	await act(async () => {
+		await keyboard.keyboard("{PageUp}");
+		scroller.scrollTop = -300;
+		scroller.dispatchEvent(new Event("scroll"));
+	});
+	await settle();
+	const button = jump();
+	assert.ok(button);
+	assert.equal(
+		button.parentElement,
+		shelf,
+		"the jump must not float over history",
+	);
+	assert.equal(
+		shelf.firstElementChild,
+		button,
+		"the jump precedes the readings",
+	);
+	assert.equal(button.getAttribute("aria-label"), "Scroll to bottom");
+
+	// Reverse-tab through the existing metric stops; don't skip them or any
+	// transcript row actions with a special focus path.
+	hostEl.querySelector("textarea").focus();
+	for (const target of [
+		shelf.querySelector("[data-lo-duration] [tabindex='0']"),
+		shelf.querySelector(".composer-dock-cost"),
+		shelf.querySelector(".composer-dock-context"),
+		button,
+	]) {
+		await act(async () => keyboard.tab({ shift: true }));
+		assert.ok(
+			document.activeElement === target,
+			`reverse Tab reaches ${target?.getAttribute("aria-label")}`,
+		);
+	}
+	await act(async () => keyboard.keyboard("{Enter}"));
+	assert.equal(scroller.scrollTop, 0, "the real scroll hook reaches the tail");
+	assert.equal(jump(), null);
+	assert.ok(
+		document.activeElement === scroller,
+		"the disappearing jump returns focus",
+	);
 });

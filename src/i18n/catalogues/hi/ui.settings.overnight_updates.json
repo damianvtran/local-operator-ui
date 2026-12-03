@@ -1,0 +1,6 @@
+{
+	"ui.settings.overnight_updates.label": "स्वचालित अपडेट",
+	"ui.settings.overnight_updates.description": "रात में जब यह Mac निष्क्रिय हो और कोई विंडो खुली न हो, तब अपडेट इंस्टॉल करें, या जब आप ऐप बंद करें, तो तैयार ऐप अपडेट इसे फिर से खोले बिना इंस्टॉल करें। आपके चल रहे सत्र जारी रहते हैं।",
+	"ui.settings.overnight_updates.unavailable": "इस सेटअप पर अभी स्वचालित अपडेट उपलब्ध नहीं हैं।",
+	"ui.settings.overnight_updates.write_failed": "आपकी स्वचालित अपडेट प्राथमिकता सहेजी नहीं जा सकी।"
+}

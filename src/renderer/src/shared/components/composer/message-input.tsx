@@ -115,7 +115,10 @@ import {
 	radientCalloutOwnsTheSignIn,
 } from "@features/chat/session-status/session-model";
 import { SessionModelAccessBand } from "@features/chat/session-status/session-model-access";
-import { SessionStatusStrip } from "@features/chat/session-status/session-status-strip";
+import {
+	SessionStatusStrip,
+	type SessionStatusStripProps,
+} from "@features/chat/session-status/session-status-strip";
 import {
 	SettingsIntentChips,
 	type SettingsIntentsBand,
@@ -934,6 +937,8 @@ export type MessageInputProps = {
 	/** New messages landed while the reader was scrolled up. */
 	hasNewActivity?: boolean;
 	scrollToBottom?: () => void;
+	/** In-flow content from a host that owns the leading side of the dock shelf. */
+	shelfStart?: React.ReactNode;
 	/**
 	 * Canonical-session stop control. Unlike the legacy job cancel, a turn in
 	 * flight does NOT disable the composer: typing during a turn sends it with the
@@ -1147,7 +1152,8 @@ export type MessageInputProps = {
 	 */
 	isHydrating?: boolean;
 	/**
-	 * This host has NO transcript at all, so the empty-chat prompt is never drawn.
+	 * This host supplies no legacy transcript, so the empty-chat prompt is never
+	 * drawn. A host with its own trajectory can still supply `scrollToBottom`.
 	 *
 	 * THE MINI VIEW'S OWN FACT, and the reason it is not `isHydrating`: that prop
 	 * says "a page is still owed" (a moment), while a transcriptless host owes no
@@ -1362,12 +1368,12 @@ export type MessageInputProps = {
 		 */
 		pendingEffort?: string | null;
 		/**
-		 * This frontend measures no context (a child's `child_status` carries no
-		 * tokens or window), so the strip withholds the context ring rather than
-		 * painting a permanently empty one; see
+		 * This host has no credible context reading to show; see
 		 * `SessionStatusStripProps["withholdContext"]`.
 		 */
 		withholdContext?: boolean;
+		contextReadOnly?: SessionStatusStripProps["contextReadOnly"];
+		jobDuration?: SessionStatusStripProps["jobDuration"];
 	};
 	/**
 	 * Run the command the composer's planner pulled out of the draft, and report
@@ -1998,7 +2004,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onComposerInput,
 			isFarFromBottom = false,
 			hasNewActivity = false,
-			scrollToBottom = () => {},
+			scrollToBottom: scrollToBottomOverride,
+			shelfStart,
 			canonicalStop,
 			controlHints,
 			interruptNotice,
@@ -2047,6 +2054,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		messageInputRenderCount.current += 1;
 		const reserveMetadata =
 			reserveConversationChrome && !sessionStatus?.withholdContext;
+		const scrollToBottom = scrollToBottomOverride ?? (() => {});
 		/*
 		 * The canonical session's cwd is the answer where there is one; the legacy
 		 * agent record is the fallback so the old backend path keeps its chip.
@@ -9788,15 +9796,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * already at the newest row (`isFarFromBottom`), so the two states that
 					 * own this strip are never drawn together.
 					 */}
-					{/*
-					 * NOT IN A TRANSCRIPTLESS HOST (design review round 1, N3): a
-					 * document with no transcript has nothing to scroll back to, and the
-					 * control was mounted hidden - 32x32, `tabIndex -1`, inside an
-					 * `aria-hidden` wrapper - which is dead DOM in the mini view and a
-					 * phantom in any rig that counts controls. The `$` list's own guard
-					 * arrived with the skill expansion (#664) and is kept: both are reasons
-					 * not to draw the disc, so the union is the condition.
-					 */}
 					{!transcriptless && !slash.open && !at.open && !skills.open && (
 						<ScrollToBottomButton
 							visible={isFarFromBottom}
@@ -10080,6 +10079,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							data-lo-composer-shelf=""
 							data-lo-composer-shelf-reserved={reserveMetadata ? "" : undefined}
 						>
+							{shelfStart}
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
 							 * truthy, and not on the session being idle.
@@ -10143,6 +10143,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 												: (sessionStatus.pendingEffort ?? null)
 										}
 										withholdContext={sessionStatus.withholdContext}
+										contextReadOnly={sessionStatus.contextReadOnly}
+										jobDuration={sessionStatus.jobDuration}
 										pendingModelQueued={
 											sessionStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"

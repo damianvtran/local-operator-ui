@@ -47,8 +47,8 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { screen, userEvent } from "@storybook/test";
-import { useState } from "react";
+import { expect, fn, screen, userEvent, within } from "@storybook/test";
+import { type ComponentProps, useState } from "react";
 import type {
 	CanonicalFrontendState,
 	PendingAsk,
@@ -225,6 +225,156 @@ export const ExpandedSingle: Story = {
 		nowMs: NOW,
 		onAnswer: noop,
 		onDecline: noop,
+	},
+};
+
+const MARKDOWN_ASK = ask({
+	ask_id: "a-markdown",
+	questions: [
+		{
+			id: "target",
+			question: [
+				"Run the **full** checks from the [release guide](https://example.com/releases) before using `deploy --check`?",
+				"",
+				"```text",
+				"deploy --target staging --check --include-configuration --include-migrations --verify-health",
+				"```",
+				"",
+				"The result should report *healthy*. <span data-ask-raw>HTML stays inert.</span>",
+			].join("\n"),
+			options: [{ label: "staging" }, { label: "production" }],
+		},
+	],
+});
+
+const TIMED_OUT_MARKDOWN = /Timed out.*Archive old logs/;
+
+/** The drawer's narrow edge, with the first settled question deliberately timed out. */
+export const RichQuestionNarrow: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...ExpandedSingle.args,
+		frontend: frontend([
+			MARKDOWN_ASK,
+			ask({
+				ask_id: "a-markdown-timeout",
+				status: "timed_out",
+				expires_at: NOW - MINUTE,
+				questions: [
+					{
+						id: "logs",
+						question:
+							"Archive **old** logs? See the [retention policy](https://example.com/retention).",
+					},
+				],
+			}),
+		]),
+		onAnswer: fn(),
+	},
+	render: function RichQuestionDrawer(args) {
+		// The real session host owns drafts; mirror it so Send observes the selection.
+		const [drafts, setDrafts] =
+			useState<ComponentProps<typeof AskDrawer>["drafts"]>();
+		return (
+			<AskDrawer
+				{...args}
+				drafts={drafts}
+				onDraftChange={(id, draft) =>
+					setDrafts((current) => ({ ...current, [id]: draft }))
+				}
+			/>
+		);
+	},
+	play: async ({ args, canvasElement }) => {
+		const view = within(canvasElement);
+		const question = canvasElement.querySelector(
+			'[data-lo-ask-question="target"]',
+		);
+		if (!(question instanceof HTMLElement))
+			throw new Error("Missing drawer ask");
+		const questionView = within(question);
+		const guide = questionView.getByRole("link", { name: "release guide" });
+		await expect(guide).toHaveAttribute("href", "https://example.com/releases");
+		await expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+		await expect(question.querySelector("strong")).toHaveTextContent("full");
+		await expect(question.querySelector("em")).toHaveTextContent("healthy");
+		await expect(question.querySelector("p code")).toHaveTextContent(
+			"deploy --check",
+		);
+		await expect(question.querySelector("pre code")).toHaveTextContent(
+			"--verify-health",
+		);
+
+		await expect(question.querySelector("[data-ask-raw]")).toBeNull();
+		const body = question.querySelector("[data-lo-ask-scroll]");
+		if (!body) throw new Error("Missing bounded question body");
+		await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth + 1);
+
+		const summary = view.getByRole("button", { name: TIMED_OUT_MARKDOWN });
+		await expect(summary).toHaveTextContent("See the retention policy.");
+		await expect(within(summary).queryByRole("link")).not.toBeInTheDocument();
+		await userEvent.click(summary);
+		await expect(
+			view.getByRole("link", { name: "retention policy" }),
+		).toBeVisible();
+		await userEvent.click(summary);
+
+		const send = view.getByRole("button", { name: "Send answer" });
+		await expect(send).toBeDisabled();
+		const staging = questionView.getByRole("radio", { name: "staging" });
+		await expect(body.contains(staging)).toBe(false);
+		await userEvent.click(staging);
+		await expect(send).toBeEnabled();
+		await userEvent.click(send);
+		await expect(args.onAnswer).toHaveBeenCalledWith("a-markdown", {
+			target: ["staging"],
+		});
+	},
+};
+
+const RELEASE_PATH = "/var/fixture/release.md";
+const SETTLED_BARE_PATH_ASKS = [
+	{ askId: "a-timeout-bare-path", status: "timed_out" },
+	{ askId: "a-withdrawn-bare-path", status: "withdrawn" },
+] as const;
+
+/** Bare paths are links in the expanded question, not in the disclosure button. */
+export const SettledBarePath: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...ExpandedSingle.args,
+		frontend: frontend(
+			SETTLED_BARE_PATH_ASKS.map(({ askId, status }) =>
+				ask({
+					ask_id: askId,
+					status,
+					expires_at: NOW - MINUTE,
+					questions: [
+						{
+							id: "release",
+							question: `Review ${RELEASE_PATH} before deployment?`,
+						},
+					],
+				}),
+			),
+		),
+	},
+	play: async ({ canvasElement }) => {
+		const view = within(canvasElement);
+		for (const { askId } of SETTLED_BARE_PATH_ASKS) {
+			const trigger = view.getByRole("button", {
+				name: new RegExp(`${askId}$`),
+			});
+			await expect(trigger).toHaveTextContent(RELEASE_PATH);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+			await userEvent.click(trigger);
+			const link = view.getByRole("link", { name: RELEASE_PATH });
+			await expect(link).toHaveAttribute("href", RELEASE_PATH);
+			await expect(link).toBeVisible();
+			await expect(trigger.contains(link)).toBe(false);
+			await userEvent.click(trigger);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+		}
 	},
 };
 

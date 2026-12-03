@@ -1533,6 +1533,8 @@ export type PendingInstallMarker = {
 	startedAt: string;
 	/** Pid of the relaunch watchdog, for the log and for a bounded reap. */
 	watchdogPid: number | null;
+	/** An automatic or explicit-Quit stay-closed install may never acquire a relaunch watchdog. */
+	stayClosed?: true;
 	/**
 	 * Pid of the installer THIS app started for the install, when it started one.
 	 *
@@ -1607,6 +1609,7 @@ export function parsePendingInstallMarker(
 			startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
 			watchdogPid:
 				typeof parsed.watchdogPid === "number" ? parsed.watchdogPid : null,
+			...(parsed.stayClosed === true ? { stayClosed: true as const } : {}),
 			// Absent on a marker written before this field existed, and absent is the
 			// same answer as the fallback's `null`: ask the install's own launchd job.
 			installerPid:

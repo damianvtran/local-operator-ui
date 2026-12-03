@@ -42,7 +42,11 @@ import {
 	costTooltip,
 	sessionCost,
 } from "./session-cost";
-import { durationReading, formatDuration } from "./session-duration";
+import {
+	type DurationReading,
+	durationReading,
+	formatDuration,
+} from "./session-duration";
 import {
 	READING_GAP,
 	type ReadingDirection,
@@ -354,6 +358,10 @@ export type SessionStatusStripProps = {
 	 * portaled into the control row either way.
 	 */
 	withholdContext?: boolean;
+	/** A host with a context reading but no scoped breakdown command. */
+	contextReadOnly?: boolean;
+	/** Job elapsed time, including a known zero. Undefined keeps session active time. */
+	jobDuration?: DurationReading | null;
 	className?: string;
 };
 
@@ -1234,6 +1242,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	controlsThirdBox = false,
 	costChannels = false,
 	withholdContext = false,
+	contextReadOnly = false,
+	jobDuration,
 	className,
 }) => {
 	useI18nLocale();
@@ -1344,14 +1354,18 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * same input a freshly opened session gives, and both render no reading
 	 * rather than a `0s` that claims a turn completed in under a second (D21).
 	 */
-	const duration = durationReading(
-		frontend?.active_duration_s ?? 0,
-		frontend?.activity_started_at ?? null,
-	);
+	const duration =
+		jobDuration === undefined
+			? durationReading(
+					frontend?.active_duration_s,
+					frontend?.activity_started_at,
+				)
+			: jobDuration;
 	const activeSeconds = useActiveSeconds(
 		duration?.banked ?? 0,
 		duration?.startedAt ?? null,
 	);
+	const durationText = duration ? formatDuration(activeSeconds) : "";
 	/*
 	 * THE DURATION'S FIT IS MEASURED FROM THE ROW, not declared from a width or a
 	 * state.
@@ -2086,20 +2100,24 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 							? draftContextLabel()
 							: reading.status === "no-reading"
 								? t("ui.chat.session_status.context_aria_no_reading", {
-										hint: contextBreakdownLine(
-											"no-reading",
-											Boolean(sessionDispatch),
-											held || contextHeld,
-										),
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													"no-reading",
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
 									})
 								: t("ui.chat.session_status.context_aria_reading", {
 										spelling: reading.spelling,
 										estimate: reading.status === "estimate" ? "yes" : "no",
-										hint: contextBreakdownLine(
-											reading.status,
-											Boolean(sessionDispatch),
-											held || contextHeld,
-										),
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													reading.status,
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
 									})
 					}
 					tooltip={
@@ -2120,20 +2138,25 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 													? model.max_context_window
 													: null,
 											),
-											contextBreakdownLine(
-												reading.status,
-												Boolean(sessionDispatch),
-												held || contextHeld,
-											),
+											...(contextReadOnly
+												? []
+												: [
+														contextBreakdownLine(
+															reading.status,
+															Boolean(sessionDispatch),
+															held || contextHeld,
+														),
+													]),
 										]
 							}
 						/>
 					}
 					onOpen={
-						sessionDispatch
+						!contextReadOnly && sessionDispatch
 							? () => sessionDispatch({ name: "context", args: "" })
 							: undefined
 					}
+					readout={contextReadOnly}
 					held={held || contextHeld}
 					/*
 					 * The ladder's LAST rung (issue #918; the order and the fit points are
@@ -2316,13 +2339,23 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					}
 				>
 					<Reading
-						label={t("ui.chat.session_status.active_time_aria", {
-							duration: formatDuration(activeSeconds),
-							explanation: t("ui.chat.session_status.duration_explanation"),
-						})}
+						label={
+							jobDuration
+								? durationText
+								: t("ui.chat.session_status.active_time_aria", {
+										duration: durationText,
+										explanation: t(
+											"ui.chat.session_status.duration_explanation",
+										),
+									})
+						}
 						tooltip={
 							<TooltipLines
-								lines={[formatDuration(activeSeconds), durationExplanation()]}
+								lines={
+									jobDuration
+										? [durationText]
+										: [durationText, durationExplanation()]
+								}
 							/>
 						}
 						// Inert, like the spend beside it and like the band's own: it
@@ -2339,7 +2372,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 						 * reader as the number ticks.
 						 */}
 						<span className="font-mono text-mono-sm tabular-nums">
-							{formatDuration(activeSeconds)}
+							{durationText}
 						</span>
 					</Reading>
 				</span>

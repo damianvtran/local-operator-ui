@@ -1607,6 +1607,7 @@ const backendInstaller = new BackendInstaller({
 	// (`./relaunch-pending` owns why scheduling happens only at the terminal).
 	onQuitCancelled: () => {
 		quitState.cancel();
+		activeUpdateService?.resumeAfterCancelledQuit();
 		resumeAppIconBadge();
 		/*
 		 * AND THE QUIT'S HARD DEADLINE IS RELEASED WITH IT, because this is the
@@ -5968,24 +5969,34 @@ app
 				});
 			}
 
-			// Clean up any previous update service
-			if (updateService) {
-				updateService.dispose();
-				updateService = null;
+			const existingUpdater = updateService;
+			if (existingUpdater) {
+				existingUpdater.setDesktopWindow(mainWindow);
+			} else {
+				updateService = new UpdateService(mainWindow, backendService, {
+					// S3: an armed (rig) boot of the shipped bundle neither repairs that
+					// bundle's seal nor checks for updates. Null for every product launch.
+					quietReason: devDriverQuietUpdatesReason(devDriverArming),
+					...(windowLaunch.mode === "normal" && {
+						overnightWindowless: () =>
+							!quitState.isQuitting() &&
+							!browserHostStopPending() &&
+							BrowserWindow.getAllWindows().length === 0,
+					}),
+				});
+				updateService.setupIpcHandlers();
+				updateService.handlePlatformSpecifics();
 			}
-
-			// Initialize the update service with a reference to the backend service
-			updateService = new UpdateService(mainWindow, backendService, {
-				// S3: an armed (rig) boot of the shipped bundle neither repairs that
-				// bundle's seal nor checks for updates. Null for every product launch.
-				quietReason: devDriverQuietUpdatesReason(devDriverArming),
-			});
 			activeUpdateService = updateService;
 
 			// Clean up update service and mainWindow reference when the window is closed
 			mainWindow.on("closed", () => {
-				if (updateService) {
-					updateService.dispose();
+				if (updateService?.canScheduleOvernight() && !quitState.isQuitting()) {
+					// macOS keeps the app in the Dock on a last-window close. Only
+					// this no-editor interval can authorize an unattended cutover.
+					updateService.setDesktopWindow(null);
+				} else {
+					updateService?.dispose();
 					updateService = null;
 				}
 				// THE MISSING CALLER. Without it the notifier kept
@@ -6015,16 +6026,19 @@ app
 			// click, and only the GAINING edge carries that information.
 			mainWindow.on("focus", () => viewerRecord?.noteFocused());
 
-			// Set up IPC handlers for the update service
-			updateService.setupIpcHandlers();
-
-			// Handle platform-specific setup for the updater
-			updateService.handlePlatformSpecifics();
-
-			// Check for all updates (UI and backend) after a short delay to ensure the app is fully loaded
-			setTimeout(() => {
-				updateService?.checkForAllUpdates(true);
-			}, 3000);
+			// Only the first window schedules a check. The retained service's
+			// periodic check serializes with an overnight attempt on re-open.
+			if (!existingUpdater) {
+				const updater = updateService;
+				setTimeout(() => {
+					if (
+						updater === updateService &&
+						mainWindow &&
+						!quitState.isQuitting()
+					)
+						void updater?.checkForAllUpdates(true);
+				}, 3000);
+			}
 
 			// A recreated window gets the latest file value without a per-keypress read.
 			recordingShortcut.refresh();
@@ -6725,6 +6739,16 @@ const scheduleReopenAtQuitTerminal = (): void => {
 	});
 };
 
+/**
+ * Hand off a pre-staged stay-closed app update at a clean explicit-Quit exit
+ * terminal only. Stands down when first-run setup failed or when the user
+ * already asked to reopen during teardown (`relaunchPending.hasPending()`).
+ */
+const handoffStagedUpdateOnCleanQuit = (): void => {
+	if (headlessFirstRunSetup.failed() || relaunchPending.hasPending()) return;
+	activeUpdateService?.handoffStagedUpdateForExplicitQuit();
+};
+
 /*
  * THE QUIT'S HARD DEADLINE, AND WHY IT LIVES BESIDE THE TERMINAL IT COMPLETES.
  *
@@ -6813,6 +6837,8 @@ app.on("will-quit", (event) => {
 		if (headlessFirstRunSetup.failed()) {
 			event.preventDefault();
 			app.exit(1);
+		} else {
+			handoffStagedUpdateOnCleanQuit();
 		}
 		return;
 	}
@@ -6837,6 +6863,7 @@ app.on("will-quit", (event) => {
 	])
 		.then(() => {
 			clearTimeout(failsafe);
+			handoffStagedUpdateOnCleanQuit();
 			/*
 			 * #755: THE COMMON CASE — the refusal landed mid-teardown, after the
 			 * synchronous pass above already looked (`./relaunch-pending` owns why an
@@ -6942,6 +6969,7 @@ app.on("before-quit", async (event) => {
 	 * its own cancellation (`./quit-state` owns why it is the only one).
 	 */
 	quitState.begin();
+	activeUpdateService?.stopOvernightChecks();
 	headlessFirstRunSetup.clearDeadline();
 	stopAppIconBadge();
 	/*
