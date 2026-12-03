@@ -127,7 +127,7 @@ def main():
 /** The entry every fixture bundle builds: the manager and the launch plan under
  * test, with `electron`, `logger` and `config` replaced by stubs. */
 const FIXTURE_ENTRY =
-	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
+	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/desktop-idle-update"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
 
 /**
  * The one substitution set the whole file shares.
@@ -183,6 +183,7 @@ async function buildFixture(plugins) {
 const bundle = await buildFixture([isolatedMain()]);
 const {
 	BackendServiceManager,
+	DesktopIdleUpdateChannel,
 	ownedServeLaunch,
 	consoleInterpreter,
 	windowsInterpreterCandidates,
@@ -2969,4 +2970,212 @@ test("the post-install start does not quit either, on the same answer (review ro
 		["log"],
 		"a recorded start failure keeps the app and its window, with no modal",
 	);
+});
+
+test("stopForOvernightUpdate unavailable/deferred settlement preserves restart, stop, cleanup, and emergency stop", async () => {
+	const instanceId = "A".repeat(43);
+
+	const spawnIdleDaemon = async ({ replyMode, port }) => {
+		const prefix = join(home, `idle-prefix-${port}`);
+		mkdirSync(prefix, { recursive: true });
+		const script = `
+const http = require("node:http");
+const net = require("node:net");
+const instance = process.env.TEST_INSTANCE;
+const prefix = process.env.TEST_PREFIX;
+const mode = process.env.TEST_MODE;
+const port = Number(process.env.TEST_PORT);
+const fd3 = new net.Socket({ fd: 3, readable: true, writable: true });
+fd3.write(\`desktop-idle-update-v1 \${process.pid} \${instance}\\n\`);
+let buf = "";
+fd3.on("data", (chunk) => {
+	buf += chunk.toString("utf8");
+	const nl = buf.indexOf("\\n");
+	if (nl < 0) return;
+	buf = buf.slice(nl + 1);
+	process.stdout.write("STOP_RECEIVED\\n");
+	if (mode === "fault") {
+		fd3.write("protocol-fault\\n");
+	} else if (mode === "delayed-deferred") {
+		setTimeout(() => fd3.write("deferred busy\\n"), 120);
+	}
+});
+const server = http.createServer((_req, res) => {
+	res.writeHead(200, { "content-type": "application/json" });
+	res.end(JSON.stringify({
+		result: {
+			status: "ok",
+			pid: process.pid,
+			instance_id: instance,
+			prefix,
+			version: "0.68.6",
+		},
+	}));
+});
+server.listen(port, "127.0.0.1", () => {
+	process.stdout.write("READY\\n");
+});
+`;
+		const child = spawn(process.execPath, ["-e", script], {
+			stdio: ["pipe", "pipe", "pipe", "pipe"],
+			env: {
+				...baseEnv,
+				TEST_INSTANCE: instanceId,
+				TEST_PREFIX: prefix,
+				TEST_PORT: String(port),
+				TEST_MODE: replyMode,
+			},
+		});
+		children.push(child);
+		const channel = DesktopIdleUpdateChannel.from(child);
+		assert.ok(channel, "FD 3 idle-update channel must attach to spawned child");
+		let stdout = "";
+		await new Promise((resolve, reject) => {
+			child.stdout.on("data", (chunk) => {
+				stdout += chunk.toString("utf8");
+				if (stdout.includes("READY")) resolve();
+			});
+			child.once("exit", (code, sig) =>
+				reject(new Error(`fixture exited early: ${code}/${sig}`)),
+			);
+		});
+		for (let i = 0; i < 40 && !channel.matches(instanceId); i++) {
+			await new Promise((r) => setTimeout(r, 15));
+		}
+		assert.equal(channel.matches(instanceId), true);
+		return {
+			child,
+			channel,
+			prefix,
+			sawStop: () => stdout.includes("STOP_RECEIVED"),
+		};
+	};
+
+	const bindToManager = (m, { child, channel, prefix }) => {
+		m.venvPath = prefix;
+		m.isRunning = true;
+		m.servingRecord = () => ({
+			prefix,
+			pid: child.pid,
+			instance_id: instanceId,
+		});
+		const generation = m.captureServe(child, channel);
+		m.startHealthCheck();
+		return generation;
+	};
+
+	// 1. Settled "unavailable" on a still-live daemon -> restart() actually replaces
+	//    the live child and restores healthCheckInterval.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		const gen = bindToManager(m, daemon);
+		const oldPid = daemon.child.pid;
+		assert.equal(m.overnightUpdateInstance(), instanceId);
+		const result = await m.stopForOvernightUpdate(instanceId, () => true);
+		assert.equal(result, "unavailable");
+		assert.equal(
+			daemon.sawStop(),
+			true,
+			"stopForOvernightUpdate must actually reach FD 3 channel.stop()",
+		);
+		assert.equal(gen.idleStopInFlight, null);
+		assert.equal(daemon.child.exitCode, null);
+		assert.equal(daemon.child.signalCode, null);
+		assert.equal(m.isOwnedCleanupComplete(), false);
+
+		assert.equal(await m.restart(), true);
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"restart() must terminate the live child after an unavailable idle-stop",
+		);
+		assert.notEqual(m.process?.pid, oldPid);
+		assert.notEqual(
+			m.healthCheckInterval,
+			null,
+			"restart() must restore periodic health checks",
+		);
+		await m.stop(false);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
+
+	// 2. Settled "unavailable" -> stop(false) terminates live child and flips
+	//    isOwnedCleanupComplete() from false to true only after exit.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		bindToManager(m, daemon);
+		assert.equal(
+			await m.stopForOvernightUpdate(instanceId, () => true),
+			"unavailable",
+		);
+		assert.equal(daemon.sawStop(), true);
+		m.isAppClosing = true;
+		assert.equal(
+			m.isOwnedCleanupComplete(),
+			false,
+			"a live child after unavailable idle-stop is NOT clean for ShipIt handoff",
+		);
+		await m.stop(false);
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"stop(false) must terminate the live child after unavailable idle-stop",
+		);
+		assert.equal(m.ownedServe, null);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
+
+	// 3. Settled "unavailable" -> emergencyStopOwned() sends SIGKILL to live child.
+	{
+		const m = await manager();
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		bindToManager(m, daemon);
+		assert.equal(
+			await m.stopForOvernightUpdate(instanceId, () => true),
+			"unavailable",
+		);
+		assert.equal(daemon.sawStop(), true);
+		const exited = once(daemon.child, "exit");
+		m.emergencyStopOwned();
+		const [, signal] = await exited;
+		assert.equal(signal, "SIGKILL");
+	}
+
+	// 4. In-flight stopForOvernightUpdate -> isOwnedCleanupComplete() stays false,
+	//    and stop(false) awaits the handshake then stops the live child on deferral.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({
+			replyMode: "delayed-deferred",
+			port: m.port,
+		});
+		const gen = bindToManager(m, daemon);
+		const pendingIdleStop = m.stopForOvernightUpdate(instanceId, () => true);
+		for (let i = 0; i < 40 && !gen.idleStopInFlight; i++) {
+			await new Promise((r) => setTimeout(r, 10));
+		}
+		assert.ok(
+			gen.idleStopInFlight,
+			"idleStopInFlight must be set while pending",
+		);
+		m.isAppClosing = true;
+		assert.equal(
+			m.isOwnedCleanupComplete(),
+			false,
+			"in-flight idle stop over a live child must never report cleanup complete",
+		);
+		const stopPromise = m.stop(false);
+		assert.equal(await pendingIdleStop, "deferred");
+		assert.equal(daemon.sawStop(), true);
+		await stopPromise;
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"stop(false) must terminate the child after an in-flight handshake defers",
+		);
+		assert.equal(m.ownedServe, null);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
 });

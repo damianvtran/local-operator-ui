@@ -11,6 +11,15 @@ export function OvernightUpdatesSetting() {
 	const [saving, setSaving] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const revision = useRef(0);
+	const writeChain = useRef<Promise<unknown>>(Promise.resolve());
+	const inFlightWrites = useRef(0);
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
 	useEffect(() => {
 		if (!preference) return;
 		let current = true;
@@ -18,10 +27,20 @@ export function OvernightUpdatesSetting() {
 			const asked = ++revision.current;
 			void preference().then(
 				(value) => {
-					if (current && revision.current === asked) setEnabled(value);
+					if (
+						current &&
+						revision.current === asked &&
+						inFlightWrites.current === 0
+					)
+						setEnabled(value);
 				},
 				() => {
-					if (current && revision.current === asked) setEnabled(null);
+					if (
+						current &&
+						revision.current === asked &&
+						inFlightWrites.current === 0
+					)
+						setEnabled(null);
 				},
 			);
 		};
@@ -46,8 +65,8 @@ export function OvernightUpdatesSetting() {
 	if (enabled === null)
 		return (
 			<div>
-				<p className="text-body text-ink">{label}</p>
-				<p className="text-caption text-ink-muted">
+				<p className="flex min-h-6 items-center text-body text-ink">{label}</p>
+				<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
 					{t("ui.settings.overnight_updates.unavailable")}
 				</p>
 			</div>
@@ -59,26 +78,41 @@ export function OvernightUpdatesSetting() {
 				label={label}
 				description={t("ui.settings.overnight_updates.description")}
 				isSaving={saving}
-				onChange={async (next) => {
-					const savingRevision = ++revision.current;
+				savingInPlace
+				onChange={(next) => {
+					// Serialize writes in FIFO order so rapid keyboard toggles with
+					// `savingInPlace` never race out of order while keeping focus on the switch.
+					++revision.current;
+					inFlightWrites.current += 1;
 					setSaving(true);
 					setFailed(false);
-					try {
-						const confirmed = await preference(next);
-						if (confirmed !== next) throw new Error("Preference not confirmed");
-						if (revision.current === savingRevision) setEnabled(confirmed);
-					} catch (error) {
-						setFailed(true);
-						throw error; // The shared switch rolls back its optimistic value.
-					} finally {
-						setSaving(false);
-					}
+					const run = writeChain.current
+						.catch(() => {})
+						.then(async () => {
+							if (mounted.current) setFailed(false);
+							try {
+								const confirmed = await preference(next);
+								if (confirmed !== next)
+									throw new Error("Preference not confirmed");
+								if (mounted.current) setEnabled(confirmed);
+							} catch (error) {
+								if (mounted.current) setFailed(true);
+								throw error; // The shared switch rolls back its optimistic value.
+							} finally {
+								inFlightWrites.current -= 1;
+								if (mounted.current && inFlightWrites.current === 0) {
+									setSaving(false);
+								}
+							}
+						});
+					writeChain.current = run;
+					return run;
 				}}
 			/>
 			{failed && (
-				<output className="text-caption text-ink-muted">
+				<p role="alert" className="max-w-2xl text-body-sm text-danger">
 					{t("ui.settings.overnight_updates.write_failed")}
-				</output>
+				</p>
 			)}
 		</div>
 	);

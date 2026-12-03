@@ -7673,7 +7673,7 @@ const loadUpdateServiceModule = async ({
 			 * pass while the function the app calls answered something else.
 			 */
 			contents:
-				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation";',
+				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation"; export { INSTALLER_TOKEN, STAY_CLOSED_SHIPIT_ELECTRON_VERSION } from "./src/main/update-shipit";',
 			resolveDir: process.cwd(),
 		},
 		bundle: true,
@@ -8860,8 +8860,30 @@ test("recoverPendingInstall case none reaps orphan staging trees only when no jo
 		service.recoverPendingInstall();
 		assert.equal(existsSync(orphan), true);
 
-		// Neither running -> reap orphan tree
-		service.isDirectInstallerRunningElsewhere = () => false;
+		// Guard 3: Real isDirectInstallerRunningElsewhere() detects a live waiting
+		// spawner carrying INSTALLER_TOKEN and fails closed on unreadable ps.
+		Reflect.deleteProperty(service, "isDirectInstallerRunningElsewhere");
+		service.runningBundleProbe = () => "/Applications/Local Operator.app";
+		service.readProcessList = () =>
+			`/sbin/launchd\nsh -c # ${fixture.service.INSTALLER_TOKEN}\\nwhile kill -0 4242 2>/dev/null; do sleep 0.2; done\n`;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(
+			existsSync(orphan),
+			true,
+			"live waiting spawner carrying INSTALLER_TOKEN must protect staging tree",
+		);
+
+		// Unreadable ps fails closed and keeps the staging tree.
+		service.readProcessList = () => null;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Clean ps listing with neither spawner nor ShipIt -> reap orphan tree.
+		service.readProcessList = () =>
+			"/sbin/launchd\n/usr/bin/ps -Ao command= -ww\n";
+		assert.equal(service.isDirectInstallerRunningElsewhere(), false);
 		service.recoverPendingInstall();
 		assert.equal(existsSync(orphan), false);
 	} finally {
@@ -8900,6 +8922,267 @@ test("handoffStagedUpdateForExplicitQuit is a clean no-op on non-darwin platform
 		if (originalPlatform)
 			Object.defineProperty(process, "platform", originalPlatform);
 		service?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manual IPCs clear armed prestage delay timer", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-prestage-guards-"));
+	const home = join(dir, "home");
+	const userData = join(dir, "userData");
+	const bundlePath = join(dir, "Local Operator.app");
+	const resourcesPath = join(bundlePath, "Contents", "Resources");
+	const shipItPath = join(
+		bundlePath,
+		"Contents",
+		"Frameworks",
+		"Squirrel.framework",
+		"Versions",
+		"Current",
+		"Resources",
+		"ShipIt",
+	);
+	mkdirSync(home, { recursive: true });
+	mkdirSync(userData, { recursive: true });
+	mkdirSync(resourcesPath, { recursive: true });
+	mkdirSync(join(shipItPath, ".."), { recursive: true });
+	writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+
+	const originalPaths = globalThis.__loTestPaths;
+	const originalVersion = globalThis.__loTestAppVersion;
+	const originalElectron = Object.getOwnPropertyDescriptor(
+		process.versions,
+		"electron",
+	);
+	const originalResourcesPath = process.resourcesPath;
+	let service;
+	let serviceDir;
+	try {
+		globalThis.__loTestPaths = {
+			home,
+			userData,
+			appData: userData,
+			temp: dir,
+		};
+		globalThis.__loTestAppVersion = "0.68.6";
+		process.resourcesPath = resourcesPath;
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const {
+			UpdateService,
+			STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			currentUpdateOperation,
+		} = fixture.service;
+		Object.defineProperty(process.versions, "electron", {
+			value: STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			configurable: true,
+		});
+		const frame = {};
+		const webContents = {
+			id: 92,
+			mainFrame: frame,
+			isDestroyed: () => false,
+			send: () => {},
+		};
+		const owner = { sender: webContents, senderFrame: frame };
+		let backendAutoUpdating = false;
+		const backend = {
+			isUsingExternalBackend: () => false,
+			checkIsAutoUpdating: () => backendAutoUpdating,
+			setAutoUpdating: (v) => {
+				backendAutoUpdating = v;
+			},
+			getVenvPath: () => join(dir, "unmanaged-venv"),
+			getOwnedPid: () => 9999,
+			overnightUpdateInstance: () => "owned-instance-id",
+			stopForOvernightUpdate: async () => "deferred",
+			start: async () => true,
+		};
+		service = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{
+				overnightWindowless: () => false,
+				backgroundPrestageInitialDelayMs: 60_000,
+			},
+		);
+		service.setupIpcHandlers();
+		const handlers = globalThis.__loIpcHandlers ?? {};
+		service.runningBundleProbe = () => bundlePath;
+		service.runningFromDiskImage = () => null;
+		service.freeBytesAt = () => 10 * 1024 * 1024 * 1024;
+		let sealCalls = 0;
+		let suppressedObserved = false;
+		service.readBundleSeal = async () => {
+			sealCalls++;
+			suppressedObserved = service.shouldSuppressRendererEvents();
+			return { seal: { kind: "sealed" }, probe: { exitCode: 0 } };
+		};
+		service.findVerifiedCachedArtifact = async () => null;
+		service.downloadAppUpdate = async () => [];
+
+		// 1. Every in-flight feed/server/backend guard blocks maybePrestageDesktopUpdate
+		//    without acquiring the lease or flipping shouldSuppressRendererEvents().
+		const guardCases = [
+			[
+				"appChecksInFlight",
+				() => {
+					service.appChecksInFlight = 1;
+				},
+				() => {
+					service.appChecksInFlight = 0;
+				},
+			],
+			[
+				"appFeedFetchInFlight",
+				() => {
+					service.appFeedFetchInFlight = new Promise(() => {});
+				},
+				() => {
+					service.appFeedFetchInFlight = null;
+				},
+			],
+			[
+				"appFeedAbandonedFetches",
+				() => {
+					service.appFeedAbandonedFetches.add(Promise.resolve());
+				},
+				() => {
+					service.appFeedAbandonedFetches.clear();
+				},
+			],
+			[
+				"serverUpdateInFlight",
+				() => {
+					service.serverUpdateInFlight = true;
+				},
+				() => {
+					service.serverUpdateInFlight = false;
+				},
+			],
+			[
+				"backendAutoUpdating",
+				() => {
+					backendAutoUpdating = true;
+				},
+				() => {
+					backendAutoUpdating = false;
+				},
+			],
+		];
+		for (const [name, enter, leave] of guardCases) {
+			enter();
+			try {
+				await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+				assert.equal(
+					sealCalls,
+					0,
+					`${name} must block maybePrestageDesktopUpdate before staging`,
+				);
+				assert.equal(
+					service.shouldSuppressRendererEvents(),
+					false,
+					`${name} must never flip shouldSuppressRendererEvents()`,
+				);
+				assert.equal(currentUpdateOperation(), null);
+			} finally {
+				leave();
+			}
+		}
+
+		// Positive control: once every in-flight guard is cleared, pre-stage enters.
+		await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+		assert.equal(sealCalls, 1);
+		assert.equal(suppressedObserved, true);
+		assert.equal(service.shouldSuppressRendererEvents(), false);
+		assert.equal(currentUpdateOperation(), null);
+
+		// 2. Manual IPCs and manual checkForUpdates() clear an armed backgroundPrestageDelayTimer.
+		const armTimer = () => {
+			service.scheduleBackgroundPrestage({ version: "0.70.0" });
+			assert.notEqual(
+				service.backgroundPrestageDelayTimer,
+				null,
+				"expected backgroundPrestageDelayTimer to be armed",
+			);
+			assert.equal(service.backgroundPrestageInFlight, false);
+		};
+
+		// check-for-updates (manual)
+		service.checkForUpdates = async () => "current";
+		armTimer();
+		await handlers["check-for-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// check-for-all-updates (manual)
+		service.checkForAllUpdates = async () => ({
+			app: "current",
+			server: "current",
+		});
+		armTimer();
+		await handlers["check-for-all-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// download-update
+		service.downloadAppUpdate = async () => [];
+		armTimer();
+		await handlers["download-update"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// quit-and-install
+		service.prepareAppInstall = async () => null;
+		armTimer();
+		await handlers["quit-and-install"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// install-combined-update
+		service.combinedAppOfferVersion = "0.70.0";
+		service.combinedServerOfferVersion = "0.70.0";
+		service.lastUpdateInfo = { version: "0.70.0" };
+		service.prepareStrictAppInstall = async () => null;
+		armTimer();
+		await handlers["install-combined-update"](owner, {
+			app: "0.70.0",
+			server: "0.70.0",
+		});
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// update-backend
+		service.runBackendUpdate = async () => true;
+		armTimer();
+		await handlers["update-backend"](owner, "0.70.0");
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Direct manual checkForUpdates(false, true) clears armed timer too.
+		Reflect.deleteProperty(service, "checkForUpdates");
+		service.runAppFeedCheck = async () => null;
+		armTimer();
+		await service.checkForUpdates(false, true);
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Cancelling an armed timer while overnightInFlight is true does NOT cancel overnightDownload.
+		let overnightDownloadCancelled = false;
+		armTimer();
+		service.overnightInFlight = true;
+		service.overnightDownload = {
+			cancel: () => {
+				overnightDownloadCancelled = true;
+			},
+		};
+		await service.cancelBackgroundPrestage();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+		assert.equal(overnightDownloadCancelled, false);
+		service.overnightInFlight = false;
+		service.overnightDownload = null;
+	} finally {
+		service?.dispose();
+		process.resourcesPath = originalResourcesPath;
+		if (originalElectron)
+			Object.defineProperty(process.versions, "electron", originalElectron);
+		else Reflect.deleteProperty(process.versions, "electron");
+		globalThis.__loTestAppVersion = originalVersion;
 		globalThis.__loTestPaths = originalPaths;
 		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
 		rmSync(dir, { recursive: true, force: true });

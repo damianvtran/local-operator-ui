@@ -653,16 +653,25 @@ type Story = StoryObj<typeof meta>;
  * press leaves the offer standing and says nothing ITSELF: the notification's
  * own "a new server update is available" line is still up beside it.
  */
+const OvernightFrame: FC = () => (
+	<div className="min-h-screen bg-canvas p-6 font-sans text-body text-ink">
+		<AppUpdatesSection />
+	</div>
+);
+
 export const AutomaticOvernightUpdates: Story = {
 	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: true },
+	render: () => <OvernightFrame />,
 };
 
 export const AutomaticOvernightUpdatesUnavailable: Story = {
 	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: null },
+	render: () => <OvernightFrame />,
 };
 
 export const AutomaticOvernightUpdatesSaveError: Story = {
 	parameters: { verdict: ALL_CURRENT_VERDICT, overnight: "save-fails" },
+	render: () => <OvernightFrame />,
 };
 
 export const ServerUpdateOffered: Story = {

@@ -247,6 +247,8 @@ import {
 import {
 	DITTO_PATH,
 	EXTRACTION_TIMEOUT_MS,
+	INSTALLER_TOKEN,
+	STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
 	type StagedBundleReading,
 	buildInstallerSpawn,
 	evaluateStagedBundle,
@@ -2789,14 +2791,10 @@ export class UpdateService {
 	private desktopWindowEpoch = 0;
 	private suspended = false;
 	private lastResume = performance.now();
-	private readonly onPowerResume = () => {
-		this.suspended = false;
-		this.lastResume = performance.now();
-		this.armPostWakeCheck();
-	};
-	private readonly onPowerSuspend = () => {
-		this.suspended = true;
-	};
+	// Bound in constructor rather than arrow class fields so electron-vite's
+	// V8 bytecode transform compiles cleanly while preserving listener identity.
+	private readonly onPowerResume: () => void;
+	private readonly onPowerSuspend: () => void;
 
 	/**
 	 * Initialize the update service
@@ -2821,6 +2819,8 @@ export class UpdateService {
 			backgroundPrestageInitialDelayMs?: number;
 		},
 	) {
+		this.onPowerResume = this.handlePowerResume.bind(this);
+		this.onPowerSuspend = this.handlePowerSuspend.bind(this);
 		this.mainWindow = mainWindow;
 		this.backendService = backendService || null;
 		this.quietReason = options?.quietReason ?? null;
@@ -2924,6 +2924,16 @@ export class UpdateService {
 		 */
 		powerMonitor.on("resume", this.onPowerResume);
 		powerMonitor.on("suspend", this.onPowerSuspend);
+	}
+
+	private handlePowerResume(): void {
+		this.suspended = false;
+		this.lastResume = performance.now();
+		this.armPostWakeCheck();
+	}
+
+	private handlePowerSuspend(): void {
+		this.suspended = true;
 	}
 
 	/**
@@ -3061,13 +3071,26 @@ export class UpdateService {
 		this.backgroundPrestageDelayTimer.unref();
 	}
 
+	private hasInFlightUpdateWork(): boolean {
+		return (
+			this.appChecksInFlight > 0 ||
+			this.appFeedAbandonedFetches.size > 0 ||
+			this.appFeedFetchInFlight !== null ||
+			this.serverUpdateInFlight ||
+			this.updateStage !== "idle" ||
+			this.backendService?.checkIsAutoUpdating() === true
+		);
+	}
+
 	private async cancelBackgroundPrestage(): Promise<void> {
 		if (this.backgroundPrestageDelayTimer) {
 			clearTimeout(this.backgroundPrestageDelayTimer);
 			this.backgroundPrestageDelayTimer = null;
 		}
 		this.backgroundPrestageAbort?.abort();
-		this.overnightDownload?.cancel();
+		if (this.backgroundPrestageInFlight) {
+			this.overnightDownload?.cancel();
+		}
 		const pending = this.backgroundPrestagePromise;
 		if (pending) {
 			try {
@@ -3102,9 +3125,9 @@ export class UpdateService {
 			this.backgroundPrestageInFlight
 		)
 			return;
-		if (process.versions.electron !== "45.1.0") {
+		if (process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION) {
 			logger.info(
-				`Skipping automatic update pre-staging: unsupported Electron runtime ${process.versions.electron ?? "unknown"} (expected 45.1.0).`,
+				`Skipping automatic update pre-staging: unsupported Electron runtime ${process.versions.electron ?? "unknown"} (expected ${STAY_CLOSED_SHIPIT_ELECTRON_VERSION}).`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return;
@@ -3127,7 +3150,7 @@ export class UpdateService {
 		if (!this.noOvernightInstallMarker()) return;
 		if (
 			currentUpdateOperation() !== null ||
-			this.updateStage !== "idle" ||
+			this.hasInFlightUpdateWork() ||
 			this.livePendingInstallMarker() !== null
 		)
 			return;
@@ -3159,6 +3182,15 @@ export class UpdateService {
 				? Math.min(bundleFree, userDataFree)
 				: (bundleFree ?? userDataFree);
 		if (minFree == null || minFree < neededBytes) return;
+		if (
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight ||
+			this.hasInFlightUpdateWork() ||
+			!this.noOvernightInstallMarker() ||
+			this.livePendingInstallMarker() !== null
+		)
+			return;
 
 		const release = acquireUpdateOperation("overnight");
 		if (!release) return;
@@ -3186,7 +3218,8 @@ export class UpdateService {
 				if (
 					abort.signal.aborted ||
 					this.overnightQuitBegan ||
-					this.automaticPreference() !== true
+					this.automaticPreference() !== true ||
+					this.hasInFlightUpdateWork()
 				)
 					return;
 
@@ -3216,7 +3249,8 @@ export class UpdateService {
 				if (
 					abort.signal.aborted ||
 					this.overnightQuitBegan ||
-					this.automaticPreference() !== true
+					this.automaticPreference() !== true ||
+					this.hasInFlightUpdateWork()
 				)
 					return;
 
@@ -3533,7 +3567,7 @@ export class UpdateService {
 		if (
 			!this.canScheduleOvernight() ||
 			this.automaticPreference() !== true ||
-			process.versions.electron !== "45.1.0" ||
+			process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION ||
 			!bundlePath ||
 			!app.isInApplicationsFolder() ||
 			this.runningFromDiskImage() !== null ||
@@ -3605,7 +3639,7 @@ export class UpdateService {
 	> {
 		// Only the pinned native implementation has a proven stay-closed bit.
 		if (
-			process.versions.electron !== "45.1.0" ||
+			process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION ||
 			!isReadableVersion(info.version)
 		)
 			return null;
@@ -5693,13 +5727,20 @@ export class UpdateService {
 	 * live installer is reading is the one thing this must never do (the design
 	 * note's falsification list).
 	 */
+	private readProcessList(): string | null {
+		return defaultProcessList();
+	}
+
 	private isDirectInstallerRunningElsewhere(): boolean {
 		const shipItPath = shipItPathInBundle(this.runningBundlePath());
 		if (!shipItPath) return false;
-		const processList = defaultProcessList();
+		const processList = this.readProcessList();
 		// Fail closed for orphan staging reaping: an unreadable `ps` output must
 		// never authorize deleting a staging tree that an installer could hold.
 		if (processList === null) return true;
+		// Protect staging trees held by either a pre-exec waiting spawner
+		// (carrying INSTALLER_TOKEN) or a post-exec ShipIt targeting our root.
+		if (processList.includes(INSTALLER_TOKEN)) return true;
 		return installerElsewhere({
 			processList,
 			shipItPath,
@@ -6597,7 +6638,10 @@ export class UpdateService {
 		}
 		const { app: appTarget, server: serverTarget } = targets;
 		const backend = this.backendService;
-		if (this.backgroundPrestageInFlight) {
+		if (
+			this.backgroundPrestageInFlight ||
+			this.backgroundPrestageDelayTimer !== null
+		) {
 			await this.cancelBackgroundPrestage();
 		}
 		this.discardStagedQuitApp();
@@ -7311,7 +7355,10 @@ export class UpdateService {
 		onComplete?: (result: unknown) => void,
 	): void {
 		ipcMain.handle(channel, async () => {
-			if (this.backgroundPrestageInFlight) {
+			if (
+				this.backgroundPrestageInFlight ||
+				this.backgroundPrestageDelayTimer !== null
+			) {
 				await this.cancelBackgroundPrestage();
 			}
 			if (channel === "quit-and-install") {
@@ -7340,7 +7387,11 @@ export class UpdateService {
 			"check-for-updates",
 			async (_event, options?: { manual?: boolean }) => {
 				if (this.overnightInFlight) return null;
-				if (options?.manual && this.backgroundPrestageInFlight) {
+				if (
+					options?.manual &&
+					(this.backgroundPrestageInFlight ||
+						this.backgroundPrestageDelayTimer !== null)
+				) {
 					await this.cancelBackgroundPrestage();
 				}
 				// S3: the renderer's mount check is app-initiated (no `manual`); a
@@ -7463,7 +7514,11 @@ export class UpdateService {
 						app: "unavailable",
 						server: "unavailable",
 					});
-				if (options?.manual && this.backgroundPrestageInFlight) {
+				if (
+					options?.manual &&
+					(this.backgroundPrestageInFlight ||
+						this.backgroundPrestageDelayTimer !== null)
+				) {
 					await this.cancelBackgroundPrestage();
 				}
 				logger.info(
@@ -7708,6 +7763,14 @@ export class UpdateService {
 		reportFailure = !silent,
 		owner?: "overnight",
 	): Promise<UpdateChannelStatus> {
+		if (
+			reportFailure &&
+			owner !== "overnight" &&
+			(this.backgroundPrestageInFlight ||
+				this.backgroundPrestageDelayTimer !== null)
+		) {
+			await this.cancelBackgroundPrestage();
+		}
 		logger.info(
 			`Checking for updates... (silent mode: ${silent})`,
 			LogFileType.UPDATE_SERVICE,
@@ -12090,7 +12153,10 @@ export class UpdateService {
 	}
 
 	public async updateBackend(targetVersion?: string): Promise<boolean> {
-		if (this.backgroundPrestageInFlight) {
+		if (
+			this.backgroundPrestageInFlight ||
+			this.backgroundPrestageDelayTimer !== null
+		) {
 			await this.cancelBackgroundPrestage();
 		}
 		const release = acquireUpdateOperation("backend");

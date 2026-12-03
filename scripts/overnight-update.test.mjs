@@ -23,6 +23,7 @@ const result = await build({
 });
 const {
 	DesktopIdleUpdateChannel,
+	STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
 	buildInstallerSpawn,
 	isOvernightUpdateAllowed,
 	overnightTargets,
@@ -34,6 +35,29 @@ const {
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString("base64")}`
 );
+
+test("STAY_CLOSED_SHIPIT_ELECTRON_VERSION matches package.json Electron pins", async () => {
+	const pkg = JSON.parse(await readFile("package.json", "utf8"));
+	assert.equal(
+		STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+		pkg.optionalDependencies.electron,
+		"STAY_CLOSED_SHIPIT_ELECTRON_VERSION must match optionalDependencies.electron",
+	);
+	assert.equal(
+		STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+		pkg.build.electronVersion,
+		"STAY_CLOSED_SHIPIT_ELECTRON_VERSION must match build.electronVersion",
+	);
+	const updateServiceSource = await readFile(
+		"src/main/update-service.ts",
+		"utf8",
+	);
+	assert.equal(
+		updateServiceSource.includes(`"${STAY_CLOSED_SHIPIT_ELECTRON_VERSION}"`),
+		false,
+		"update-service.ts must reference STAY_CLOSED_SHIPIT_ELECTRON_VERSION rather than hardcoding the literal",
+	);
+});
 
 test("OS local hours, sustained inactivity and time awake are independent gates", () => {
 	const baseline = {
@@ -502,7 +526,7 @@ test(
 			globalThis.__loEqInApps = true;
 			globalThis.__loEqVersion = "0.68.6";
 			globalThis.__loEqQuits = 0;
-			setElectron("45.1.0");
+			setElectron(STAY_CLOSED_SHIPIT_ELECTRON_VERSION);
 			const svc = new mod.UpdateService(null, undefined, {
 				overnightWindowless: () => true,
 			});

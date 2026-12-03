@@ -86,6 +86,16 @@ export const INSTALLER_TOKEN = "local-operator-update-installer";
 export const UPDATE_STAGING_DIR = "update-staging";
 
 /**
+ * The exact Electron version whose Squirrel.Mac ShipIt build has a verified
+ * stay-closed (`launchAfterInstallation: false`) path. Electron 45.1.0 pins
+ * Squirrel.Mac fffea30e4a339a7f7d69a3391314b72548d209bd, whose ShipIt-main.m
+ * guards the entire post-install application launch with this bit. Bumping
+ * Electron in package.json intentionally trips the contract test until the new
+ * runtime's Squirrel.Mac pin is re-verified.
+ */
+export const STAY_CLOSED_SHIPIT_ELECTRON_VERSION = "45.1.0";
+
+/**
  * How long the spawner waits between `kill -0` polls of the app's pid.
  *
  * The same order as the relaunch watchdog's own interval, and the number is

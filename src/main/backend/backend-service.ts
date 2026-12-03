@@ -743,7 +743,7 @@ interface StartOptions {
 interface OwnedServe {
 	child: ChildProcess;
 	idleUpdate: DesktopIdleUpdateChannel | null;
-	idleStopRequested: boolean;
+	idleStopInFlight: Promise<IdleStopResult> | null;
 	exited: boolean;
 	/** Resolves on the observed `exit` event - the only evidence of termination
 	 * this class accepts. A delivered signal is a request, not a result. */
@@ -3398,7 +3398,8 @@ export class BackendServiceManager {
 		epoch: number,
 		options: StartOptions = {},
 	): Promise<boolean> {
-		if (this.ownedServe?.stop) return false;
+		if (this.ownedServe?.stop || this.ownedServe?.idleStopInFlight)
+			return false;
 		if (this.ownedServe) return this.isRunning;
 
 		/*
@@ -4065,11 +4066,14 @@ export class BackendServiceManager {
 		this.disposeStreamRelay();
 		this.stopHealthCheck();
 		const generation = this.ownedServe;
-		if (generation && !generation.idleStopRequested)
+		if (generation?.idleStopInFlight) {
+			// Let an in-flight private idle-stop handshake settle before deciding
+			// whether normal teardown is still needed: never signal mid-handshake,
+			// and never leave a live owned child unstopped once it settles.
+			await generation.idleStopInFlight.catch(() => {});
+		}
+		if (generation && !generation.exited && this.ownedServe === generation)
 			await this.stopGeneration(generation, isRestart, options.graceMs);
-		// Quit can race a private stop request. Sending a cleanup signal here
-		// would override the backend's decision. On quit the channel closes
-		// with its parent; an unconfirmed stop is never forcibly completed.
 		// Resolver/readiness work must observe cancellation before an installer
 		// is allowed to replace files, even when stop arrived before spawn.
 		await this.startPromise;
@@ -4083,7 +4087,7 @@ export class BackendServiceManager {
 		const generation: OwnedServe = {
 			child,
 			idleUpdate,
-			idleStopRequested: false,
+			idleStopInFlight: null,
 			exited: false,
 			exit: new Promise<void>((resolve) => {
 				resolveExit = resolve;
@@ -4178,6 +4182,7 @@ export class BackendServiceManager {
 		if (
 			!generation?.idleUpdate ||
 			generation.stop ||
+			generation.idleStopInFlight ||
 			!this.isRunning ||
 			this.isAppClosing ||
 			this.isExternalBackend ||
@@ -4216,12 +4221,18 @@ export class BackendServiceManager {
 		)
 			return "unavailable";
 		if (!stillAllowed()) return "deferred";
-		// Never follow this with stopGeneration: on a lost reply the outcome is
-		// unknown, not permission to signal. Bound the wait, not the daemon.
-		generation.idleStopRequested = true;
-		const result = await channel.stop(instance, READINESS_BUDGET_MS);
-		if (result === "deferred") generation.idleStopRequested = false;
-		return result;
+		// Overnight itself never follows a non-"stopped" result with stopGeneration,
+		// but once this private handshake settles (deferred or unavailable) normal
+		// user-triggered stop()/restart()/emergencyStopOwned() must work again.
+		const pending = channel.stop(instance, READINESS_BUDGET_MS);
+		generation.idleStopInFlight = pending;
+		try {
+			return await pending;
+		} finally {
+			if (generation.idleStopInFlight === pending) {
+				generation.idleStopInFlight = null;
+			}
+		}
 	}
 
 	/** Signals may only be sent while the handle itself still reports a live
@@ -4340,11 +4351,7 @@ export class BackendServiceManager {
 	}
 
 	isOwnedCleanupComplete(): boolean {
-		return (
-			this.isAppClosing &&
-			(!this.ownedServe || this.ownedServe.idleStopRequested) &&
-			!this.startPromise
-		);
+		return this.isAppClosing && !this.ownedServe && !this.startPromise;
 	}
 
 	/** Synchronous exit cannot await cleanup. Canonical runtimes deliberately
@@ -4355,7 +4362,7 @@ export class BackendServiceManager {
 		const generation = this.ownedServe;
 		if (
 			generation &&
-			!generation.idleStopRequested &&
+			!generation.idleStopInFlight &&
 			!generation.exited &&
 			generation.child.exitCode === null &&
 			generation.child.signalCode === null
