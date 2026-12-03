@@ -118,6 +118,7 @@ import {
 } from "../../chat-measure";
 import type { DeliveryMode } from "../../composer-send-key";
 import { ScrollToBottomButton } from "../scroll-to-bottom-button";
+import { childJobDuration } from "./child-composer-model";
 import { RunChildComposer } from "./run-child-composer";
 import { ChildSubagents } from "./run-child-subagents";
 import type { SubagentRow } from "./run-detail-model";
@@ -640,6 +641,10 @@ export const RunChildReader = ({
 	 * status) that no clock can move.
 	 */
 	const headerRow = useChildRowClock(row, { measuredAtMs, measuredAtRealMs });
+	const jobDuration = useMemo(
+		() => childJobDuration(row, measuredAtMs, measuredAtRealMs),
+		[row, measuredAtMs, measuredAtRealMs],
+	);
 
 	/*
 	 * Focus moves INTO the body when the reader opens (`§ 8`), so the scroll keys
@@ -720,6 +725,7 @@ export const RunChildReader = ({
 	 * about to fill in. `pending` and `loading` are the pair the distinction is
 	 * for, and they are one predicate apart.
 	 */
+	const canCompose = messagingEnabled && Boolean(row.childSessionId);
 	const previewsClippedResult =
 		!row.childSessionId || (!bodyPaintsConversation && state !== "loading");
 	useEffect(() => {
@@ -873,36 +879,10 @@ export const RunChildReader = ({
 					"relative flex min-h-0 flex-1 flex-col overflow-hidden",
 				)}
 			>
-				{/*
-				 * The follow-the-tail control, at the foot of the pane and in the reader's
-				 * OWN column.
-				 *
-				 * WHERE IT BELONGS. The parent mounts this in the composer band, another
-				 * column under the transcript; the reader has no composer, so the band it has
-				 * is the one its own layout draws at the foot of the conversation — the strip
-				 * reserved by the `h-12` spacer at the end of this body. THE SHARED CONTROL
-				 * NO LONGER TAKES A DISTANCE: the composer redesign (its D15) anchors the
-				 * disc `bottom-full` + 12px to its container's TOP edge, so a pane with no
-				 * composer states its own floor in classes — `bottom-2` puts the disc 8px
-				 * above the band's floor and `mb-0` drops the composer's 12px step, the same
-				 * geometry the old `bottomDistance={8}` measured, and `left-0 right-0
-				 * justify-center` keeps the chip centred on the reading column the design
-				 * round signed, rather than the parent's `right-3`. It is 8px rather than
-				 * the 16px the first cut used (which put the chip on the rows' own text —
-				 * QA Q1, UX U1).
-				 *
-				 * FIRST IN THE DOM, LAST ON SCREEN, on purpose (UX U4). `absolute` takes it
-				 * out of flow, so its DOM position costs nothing visually, and putting it here
-				 * keeps the pane's own controls together for a keyboard user: rendered after
-				 * the conversation it was the last tabbable in the pane AND in the app, reached
-				 * only after tabbing through every row of a streaming child. The screen
-				 * position is unchanged — the spacer at the foot is what gives it a home.
-				 *
-				 * The control is `pointer-events-none` while hidden
-				 * (`scroll-to-bottom-button.tsx`), so it cannot be hit when it is not showing,
-				 * and the band below it carries no text either way.
-				 */}
-				{bodyPaintsConversation && !row.errorText && (
+				{/* The read-only reader still needs its own jump control and band.
+				 * With a composer, the shared dock anchors that control instead, so
+				 * the scroller can reach the shelf without a permanent spacer. */}
+				{!canCompose && bodyPaintsConversation && !row.errorText && (
 					<ScrollToBottomButton
 						visible={isFarFromBottom}
 						hasNewActivity={hasNewActivity}
@@ -987,6 +967,7 @@ export const RunChildReader = ({
 					 */
 					<div
 						data-lo-child-transcript-clip=""
+						data-lo-child-transcript-fade={canCompose ? "" : undefined}
 						className={cn("flex min-h-0 grow flex-col overflow-hidden")}
 					>
 						<CanonicalTranscript
@@ -1026,10 +1007,7 @@ export const RunChildReader = ({
 							 * rows are, and a top-anchored scroller would open a long child on its
 							 * oldest loaded row instead. A short child therefore shows ground above
 							 * its first row, which is the parent's own grammar — and the reader's
-							 * foot is closed by the `§5.6` read-only statement below it, so the
-							 * empty space sits above a settled foot rather than below a floating
-							 * body. Recorded in `docs/run-sidebar.md` (`§5.6`) so it is not
-							 * re-raised as an oversight.
+							 * empty space sits above a docked foot rather than below a floating body.
 							 */
 							isSmallView={false}
 							status="live"
@@ -1108,40 +1086,7 @@ export const RunChildReader = ({
 						<ResultPreview text={row.resultText} />
 					</div>
 				)}
-				{/*
-				 * The control's band: the pane's own foot, reserved so the control can float
-				 * in it WITHOUT covering a row.
-				 *
-				 * WHY A RESERVED BAND, with the numbers. The control is a 2rem chip; the
-				 * parent mounts it over its composer band, which carries no transcript text.
-				 * This pane has no composer, so the first cut put the chip 16px above the
-				 * conversation's own bottom edge — the transcript's `p-4` — and that inset is
-				 * where the rows' TEXT is: measured on the pre-remediation head, the chip's
-				 * rect `(1055,818)`–`(1087,850)` intersected the row at the fold by its full
-				 * 32px (QA Q1, UX U1). The band is 48px — 8px of air, the 32px chip, 8px of
-				 * air — reserved in the body's own flex column, so the chip has somewhere to
-				 * live that the conversation does not paint into.
-				 *
-				 * RESERVED STATICALLY rather than only while the control shows, and that is
-				 * the reason for the shape: a band that appeared WITH the control would move
-				 * the reader's own text by its height at the exact moment they are reading —
-				 * the motion this pane's rig exists to prove is absent across arrivals. The
-				 * condition is a LAYOUT condition (`bodyPaintsConversation` and no failure),
-				 * so the band never changes size while the reader scrolls; only the control's
-				 * opacity does. The honest cost is 48px of inset above the read-only statement
-				 * in every painted state, against a control that can no longer land on a word.
-				 *
-				 * GATED ON THE CONVERSATION'S OWN BRANCH, and that gate is load-bearing
-				 * rather than tidiness: the outcome blocks this pane draws under the
-				 * conversation are `shrink-0` and own the pane's foot when they are present.
-				 * A child with no painted conversation has no scroller to lead back to. And a
-				 * child whose EXCEPTION is painted gets no control at all, even when its
-				 * conversation is long and scrollable: the band sits under the failure text, so
-				 * a control there would sit over the one thing on this surface a reader must be
-				 * able to read (QA Q2 — the trade stated rather than inherited; the wheel still
-				 * gets the reader up, and `docs/run-sidebar.md` `§5.6` now carries the rule).
-				 */}
-				{bodyPaintsConversation && !row.errorText && (
+				{!canCompose && bodyPaintsConversation && !row.errorText && (
 					<div
 						data-lo-child-chip-band=""
 						className={cn("h-12 shrink-0")}
@@ -1167,7 +1112,7 @@ export const RunChildReader = ({
 			 * and the pane re-keys the reader to it, so the page, the draft key and
 			 * the pulse watch all follow the runtime's canonical id (§ 3.5).
 			 */}
-			{messagingEnabled && row.childSessionId ? (
+			{canCompose ? (
 				<RunChildComposer
 					sessionId={sessionId}
 					row={row}
@@ -1175,6 +1120,18 @@ export const RunChildReader = ({
 					busyDefault={busyDefault}
 					preview={usingPreview}
 					onResumed={onOpenChild}
+					jobDuration={jobDuration}
+					transcriptScroll={
+						bodyPaintsConversation && !row.errorText
+							? {
+									isFarFromBottom,
+									hasNewActivity,
+									scrollToBottom,
+									focusTranscript: () =>
+										containerRef.current?.focus({ preventScroll: true }),
+								}
+							: undefined
+					}
 				/>
 			) : (
 				<ReadOnlyFooter />

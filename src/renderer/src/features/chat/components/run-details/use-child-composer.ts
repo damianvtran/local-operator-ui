@@ -54,6 +54,7 @@ import type {
 	DesktopChildStatus,
 } from "../../../../../../shared/desktop-session-contract";
 import type { DeliveryMode } from "../../composer-send-key";
+import type { DurationReading } from "../../session-status/session-duration";
 import { encodeAttachments } from "../../utils/attachment-encode";
 import {
 	fileOverflowRefusal,
@@ -77,6 +78,8 @@ export type UseChildComposerInput = {
 	sessionId: string | null;
 	/** The roster row for the child this composer addresses (`row.id` is its job id). */
 	row: SubagentRow;
+	/** Reader-owned job clock; this host does not measure parent active time. */
+	jobDuration?: DurationReading | null;
 	/** `features.subagent_messaging` negotiated. */
 	messagingEnabled: boolean;
 	/** The `delivery.busy_default` setting, resolved by the page. */
@@ -153,8 +156,6 @@ export type ChildComposerHost = {
 	 * (agent review round 1, M2).
 	 */
 	onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => void;
-	/** How many steers this composer sent that are still queued (Esc's target). */
-	recallable: number;
 };
 
 /** The status read's own id, so a late answer for a previous child is dropped. */
@@ -165,6 +166,7 @@ export function useChildComposer({
 	row,
 	messagingEnabled,
 	busyDefault,
+	jobDuration = null,
 	preview = false,
 	onResumed,
 }: UseChildComposerInput): ChildComposerHost {
@@ -635,13 +637,12 @@ export function useChildComposer({
 						effortEntities,
 						pendingModel: stripPendingModel,
 						pendingEffort,
-						/*
-						 * `child_status` carries no context tokens or window (§ 3.5), so
-						 * the strip's context ring would be permanently empty and its
-						 * click permanently dead (`/context` has no child route). Withheld
-						 * rather than painted as absence (design round 1, D2).
-						 */
-						withholdContext: true,
+						// The roster has a reading, not a child-scoped `/context` route.
+						contextReadOnly: true,
+						withholdContext: frontend.context_tokens == null,
+						jobDuration,
+						// This roster has a reported subtree amount, not a channel ledger.
+						costChannels: false,
 					}
 				: undefined,
 			paneHasSession: Boolean(sessionId) && mode !== "unsupported",
@@ -665,6 +666,7 @@ export function useChildComposer({
 			effortEntities,
 			frontend,
 			interruptNotice,
+			jobDuration,
 			jobId,
 			mode,
 			onCommand,
@@ -691,6 +693,5 @@ export function useChildComposer({
 		picking,
 		pendingPick: { model: pendingModel, effort: pendingEffort },
 		onKeyDown,
-		recallable: queuedIds.length,
 	};
 }

@@ -25,6 +25,8 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/renderer/src/features/chat/components/run-details/child-composer-model";',
+			'export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";',
+			'export { sessionCost } from "./src/renderer/src/features/chat/session-status/session-cost";',
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
 			'export { resolveRightSlotWidth, rightSlotPaneWidth, RUN_PANEL_MIN_PX } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { CHAT_PANE_MIN_PX, RIGHT_SLOT_MAX_PX } from "./src/renderer/src/features/chat/chat-sidebar-layout";',
@@ -53,7 +55,9 @@ const {
 	childStatusFrontend,
 	childDraftKey,
 	childSpeechRegistrationId,
-	childLiveNoteKey,
+	childJobDuration,
+	deriveRunDetails,
+	sessionCost,
 	childSteerHintKey,
 	cardPlacement,
 	CARD_WIDTH,
@@ -226,6 +230,13 @@ test("childSendFailure: § 3.3's codes, and resumable arms the next press", () =
 	assert.equal(childSendFailure("boom").retry, true);
 });
 
+const absentReadings = {
+	contextTokens: null,
+	contextWindow: null,
+	subtreeCost: null,
+	subtreeCostKnowledge: "unknown",
+};
+
 test("childStatusFrontend: the strip reads the child's model, effort and rungs", () => {
 	const frontend = childStatusFrontend({
 		sessionId,
@@ -239,7 +250,7 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 			effort_choices: ["low", "medium", "high", ""],
 			streaming: true,
 		},
-		row: { modelLabel: "roster label", streaming: false },
+		row: { ...absentReadings, modelLabel: "roster label", streaming: false },
 	});
 	assert.equal(frontend.session_id, sessionId);
 	assert.deepEqual(frontend.effective_model, {
@@ -258,7 +269,7 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		childStatusFrontend({
 			sessionId,
 			status: { streaming: true },
-			row: { modelLabel: null },
+			row: { ...absentReadings, modelLabel: null },
 		}).streaming,
 		true,
 	);
@@ -266,7 +277,7 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 	const fallback = childStatusFrontend({
 		sessionId,
 		status: null,
-		row: { modelLabel: "gpt-9", streaming: true },
+		row: { ...absentReadings, modelLabel: "gpt-9", streaming: true },
 	});
 	assert.equal(fallback.effective_model?.model_id, "gpt-9");
 	assert.equal(fallback.effective_model?.display_name, "gpt-9");
@@ -276,7 +287,7 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 		childStatusFrontend({
 			sessionId,
 			status: {},
-			row: { modelLabel: null },
+			row: { ...absentReadings, modelLabel: null },
 		}).effective_model,
 		null,
 	);
@@ -289,19 +300,73 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 	assert.equal(childSpeechRegistrationId(childId), `subagent:${childId}`);
 });
 
-test("childLiveNoteKey / childSteerHintKey: the live note and the Send hint follow the busy default (D1, D4)", () => {
-	assert.equal(
-		childLiveNoteKey("steer"),
-		"ui.chat.run_details.composer.note_live",
-	);
-	assert.equal(
-		childLiveNoteKey("queue"),
-		"ui.chat.run_details.composer.note_live_queue",
-	);
-	assert.equal(
-		childLiveNoteKey("both"),
-		"ui.chat.run_details.composer.note_live_both",
-	);
+test("child shelf reads only child occupancy and reported subtree spend", () => {
+	const shelf = (fields) => {
+		const [row] = deriveRunDetails({
+			jobs: [{ id: childId, type: "task", ...fields }],
+			todos: [],
+		}).lineage;
+		return childStatusFrontend({ sessionId, status: null, row });
+	};
+	const known = shelf({
+		usage: { context_tokens: 23_100, input_tokens: 712_000 },
+		context_window: 200_000,
+		direct_cost: 0.08,
+		direct_cost_knowledge: "partial",
+	});
+	assert.equal(known.context_tokens, 23_100);
+	assert.equal(known.context_window, 200_000);
+	assert.equal(known.context_is_estimate, false);
+	assert.equal(known.cumulative_parent_cost, 0.08);
+	assert.equal(known.subagent_cost, null, "descendants are already included");
+	assert.equal(known.cwd, "", "no working directory was inferred");
+	assert.equal(sessionCost(known).text, "≥$0.080");
+
+	const missing = shelf({
+		usage: { input_tokens: 712_000 },
+		direct_cost: 0.08,
+		direct_cost_knowledge: "unknown",
+	});
+	assert.equal(missing.context_tokens, null, "input sum is not occupancy");
+	assert.equal(missing.context_window, null);
+	assert.equal(missing.cumulative_parent_cost, null);
+	assert.equal(sessionCost(missing).text, "");
+	assert.equal(sessionCost(shelf({ direct_cost: 0.08 })).knowledge, "exact");
+	const zero = shelf({
+		usage: { context_tokens: 0, input_tokens: 712_000 },
+		context_window: 0,
+		direct_cost: 0,
+		direct_cost_knowledge: "exact",
+	});
+	assert.equal(zero.context_tokens, 0);
+	assert.equal(zero.context_window, null);
+	assert.equal(zero.cumulative_parent_cost, 0);
+	assert.equal(sessionCost(zero).text, "", "shared zero-cost display policy");
+});
+
+test("child elapsed clock is scoped, settles at the wire time, and omits unknown durations", () => {
+	const live = { status: "running", startSeconds: 100, settledSeconds: null };
+	assert.deepEqual(childJobDuration(live, 130_000, 430_000), {
+		banked: 0,
+		startedAt: 400_000,
+	});
+	const done = { ...live, status: "done", settledSeconds: 112 };
+	assert.deepEqual(childJobDuration(done, 1_000_000, 2_000_000), {
+		banked: 12,
+		startedAt: null,
+	});
+	assert.deepEqual(childJobDuration({ ...done, settledSeconds: 100 }, 0, 0), {
+		banked: 0,
+		startedAt: null,
+	});
+	assert.equal(childJobDuration({ ...done, settledSeconds: 99 }, 0, 0), null);
+	assert.equal(childJobDuration({ ...live, startSeconds: null }, 0, 0), null);
+	assert.equal(childJobDuration({ ...live, status: "done" }, 0, 0), null);
+	assert.equal(childJobDuration({ ...live, status: "queued" }, 0, 0), null);
+	assert.equal(childJobDuration({ ...live, paused: true }, 0, 0), null);
+});
+
+test("childSteerHintKey: the Send hint follows the busy default without promising Esc", () => {
 	assert.equal(
 		childSteerHintKey("steer"),
 		"ui.chat.run_details.composer.steer_hint_steer",
@@ -324,19 +389,10 @@ test("childLiveNoteKey / childSteerHintKey: the live note and the Send hint foll
 		"ui.chat.run_details.composer.steer_hint_steer",
 		"ui.chat.run_details.composer.steer_hint_queue",
 		"ui.chat.run_details.composer.steer_hint_both",
-		"ui.chat.run_details.composer.note_live",
-		"ui.chat.run_details.composer.note_live_queue",
-		"ui.chat.run_details.composer.note_live_both",
 	]) {
 		assert.ok(typeof en[key] === "string" && en[key].length > 0, key);
 		assert.doesNotMatch(en[key], /Esc/, `${key} must not promise Esc`);
 	}
-	assert.match(en["ui.chat.run_details.composer.note_live"], /steers/);
-	assert.match(en["ui.chat.run_details.composer.note_live_queue"], /queues/);
-	assert.match(
-		en["ui.chat.run_details.composer.note_live_both"],
-		/queues.*steers/,
-	);
 	assert.match(en["ui.chat.run_details.composer.stop_hint"], /Pause/);
 });
 
