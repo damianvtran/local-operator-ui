@@ -24,15 +24,13 @@
  * parent composer's inset against `[data-workspace-inset]` and the subagent
  * `CanonicalTranscript`'s `p-4` + 8px scrollbar gutter).
  */
-import {
-	MessageInput,
-	type MessageInputProps,
-} from "@shared/components/composer";
+import { MessageInput } from "@shared/components/composer";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { DeliveryMode } from "../../composer-send-key";
 import type { DurationReading } from "../../session-status/session-duration";
+import { ScrollToBottomButton } from "../scroll-to-bottom-button";
 import { ChildModelPicker } from "./child-model-picker";
 import type { SubagentRow } from "./run-detail-model";
 import { useChildComposer } from "./use-child-composer";
@@ -45,10 +43,12 @@ export type RunChildComposerProps = {
 	preview: boolean;
 	onResumed: (jobId: string) => void;
 	jobDuration: DurationReading | null;
-	transcriptScroll?: Pick<
-		MessageInputProps,
-		"isFarFromBottom" | "hasNewActivity" | "scrollToBottom"
-	>;
+	transcriptScroll?: {
+		isFarFromBottom: boolean;
+		hasNewActivity: boolean;
+		scrollToBottom: () => void;
+		focusTranscript: () => void;
+	};
 };
 
 /** Nothing above this box is the legacy `Message[]`; see `transcriptless`. */
@@ -97,7 +97,25 @@ export const RunChildComposer = ({
 		>
 			<MessageInput
 				{...host.input}
-				{...transcriptScroll}
+				scrollToBottom={transcriptScroll?.scrollToBottom}
+				/*
+				 * Use the shelf's free start, ahead of the editor in tab order. Nothing
+				 * covers history or holds a shelf open when both jump and readings are absent.
+				 */
+				shelfStart={
+					transcriptScroll?.isFarFromBottom && (
+						<ScrollToBottomButton
+							docked
+							visible
+							hasNewActivity={transcriptScroll.hasNewActivity}
+							onClick={() => {
+								// The jump unmounts its own button; leave keyboard focus in the reader.
+								transcriptScroll.focusTranscript();
+								transcriptScroll.scrollToBottom();
+							}}
+						/>
+					)
+				}
 				messages={EMPTY_MESSAGES}
 				transcriptless
 				/*

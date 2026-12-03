@@ -1123,7 +1123,13 @@ export const RunChildReader = ({
 					jobDuration={jobDuration}
 					transcriptScroll={
 						bodyPaintsConversation && !row.errorText
-							? { isFarFromBottom, hasNewActivity, scrollToBottom }
+							? {
+									isFarFromBottom,
+									hasNewActivity,
+									scrollToBottom,
+									focusTranscript: () =>
+										containerRef.current?.focus({ preventScroll: true }),
+								}
 							: undefined
 					}
 				/>

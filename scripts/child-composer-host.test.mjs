@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
+import { userEvent } from "@storybook/test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -96,9 +97,11 @@ DOM.window.matchMedia = (query) => ({
 	removeEventListener: () => {},
 	dispatchEvent: () => false,
 });
-globalThis.requestAnimationFrame = (callback) =>
-	setTimeout(() => callback(Date.now()), 0);
-globalThis.cancelAnimationFrame = (handle) => clearTimeout(handle);
+DOM.window.requestAnimationFrame = globalThis.requestAnimationFrame = (
+	callback,
+) => setTimeout(() => callback(performance.now()), 0);
+DOM.window.cancelAnimationFrame = globalThis.cancelAnimationFrame = (handle) =>
+	clearTimeout(handle);
 globalThis.ResizeObserver = class {
 	observe() {}
 	disconnect() {}
@@ -896,42 +899,46 @@ test("unknown_job and a bare 404 map to their sentences; nothing is sent without
 	);
 });
 
+async function mountReader(messagingEnabled, page) {
+	const row = details.lineage.find(
+		(candidate) => candidate.id === "job-reader",
+	);
+	const hostEl = document.createElement("div");
+	document.body.append(hostEl);
+	const root = createRoot(hostEl);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const reader = h(RunChildReader, {
+		row,
+		childRows: childrenOf(details.lineage, row),
+		childrenOpenable: true,
+		onOpenChild: () => undefined,
+		sessionId: SESSION,
+		pulse: 4,
+		live: true,
+		previewPage: page,
+		attachmentScope: null,
+		onUnopenable: () => undefined,
+		measuredAtMs: fixtures.FIXTURE_NOW_MS,
+		measuredAtRealMs: Date.now(),
+		paneWidth: 560,
+		messagingEnabled,
+	});
+	mounts.push({ root, client });
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, reader));
+	});
+	await settle();
+	return hostEl;
+}
+
 test("the reader mounts the composer with the capability and the read-only foot without it", async () => {
 	requests.length = 0;
 	answer = async () => ({});
 	const page = fixtures.childPage({ includeTool: true });
-	const row = details.lineage.find(
-		(candidate) => candidate.id === "job-reader",
-	);
-	const readerEl = (messagingEnabled) =>
-		h(RunChildReader, {
-			row,
-			childRows: childrenOf(details.lineage, row),
-			childrenOpenable: true,
-			onOpenChild: () => undefined,
-			sessionId: SESSION,
-			pulse: 4,
-			live: true,
-			previewPage: page,
-			attachmentScope: null,
-			onUnopenable: () => undefined,
-			measuredAtMs: fixtures.FIXTURE_NOW_MS,
-			measuredAtRealMs: Date.now(),
-			paneWidth: 560,
-			messagingEnabled,
-		});
 	for (const enabled of [true, false]) {
-		const hostEl = document.createElement("div");
-		document.body.append(hostEl);
-		const root = createRoot(hostEl);
-		const client = new QueryClient({
-			defaultOptions: { queries: { retry: false, gcTime: 0 } },
-		});
-		await act(async () => {
-			root.render(h(QueryClientProvider, { client }, readerEl(enabled)));
-		});
-		await settle();
-		mounts.push({ root, client });
+		const hostEl = await mountReader(enabled, page);
 		const foot = hostEl.querySelector("[data-child-composer]");
 		assert.ok(foot, "the reader's foot carries its state");
 		/*
@@ -978,9 +985,10 @@ test("the reader mounts the composer with the capability and the read-only foot 
 				),
 				"the reverse scroller opts into the shared fades outside the workspace",
 			);
-			assert.ok(
+			assert.equal(
 				foot.querySelector("[data-lo-scroll-to-bottom]"),
-				"Jump to latest is anchored to the dock",
+				null,
+				"the jump adds no permanent shelf occupant at the tail",
 			);
 			assert.equal(
 				document.activeElement,
@@ -993,6 +1001,10 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			assert.ok(context, "the roster's occupancy appears in the shelf");
 			assert.equal(context.tagName, "SPAN", "context is not a command");
 			assert.equal(context.textContent, "11.6%/200k");
+			assert.equal(
+				context.getAttribute("aria-label").trim(),
+				"Context: 11.6%/200k.",
+			);
 			assert.equal(
 				shelf.querySelector(".composer-dock-cost").textContent,
 				"$0.080",
@@ -1040,4 +1052,70 @@ test("the reader mounts the composer with the capability and the read-only foot 
 			);
 		}
 	}
+});
+
+test("a child jumps from history via the dock shelf and returns focus to the transcript", async (t) => {
+	const matchMedia = window.matchMedia;
+	t.mock.method(window, "matchMedia", (query) => ({
+		...matchMedia(query),
+		// Assert the actual landing without relying on jsdom animation frames.
+		matches: query === "(prefers-reduced-motion: reduce)",
+	}));
+	const hostEl = await mountReader(true, fixtures.childPage());
+	const scroller = hostEl.querySelector("[data-lo-canonical-transcript]");
+	const shelf = hostEl.querySelector("[data-lo-composer-shelf]");
+	const jump = () => hostEl.querySelector("[data-lo-scroll-to-bottom]");
+	const keyboard = userEvent.setup({ document });
+	scroller.focus();
+	assert.ok(document.activeElement === scroller, "start in the transcript");
+	assert.equal(jump(), null);
+
+	// jsdom supplies no layout or native PageUp scrolling. Feed the actual
+	// reverse scroller the resulting geometry and let its scroll listener react.
+	Object.defineProperties(scroller, {
+		clientHeight: { value: 300 },
+		scrollHeight: { value: 1200 },
+	});
+	await act(async () => {
+		await keyboard.keyboard("{PageUp}");
+		scroller.scrollTop = -300;
+		scroller.dispatchEvent(new Event("scroll"));
+	});
+	await settle();
+	const button = jump();
+	assert.ok(button);
+	assert.equal(
+		button.parentElement,
+		shelf,
+		"the jump must not float over history",
+	);
+	assert.equal(
+		shelf.firstElementChild,
+		button,
+		"the jump precedes the readings",
+	);
+	assert.equal(button.getAttribute("aria-label"), "Scroll to bottom");
+
+	// Reverse-tab through the existing metric stops; don't skip them or any
+	// transcript row actions with a special focus path.
+	hostEl.querySelector("textarea").focus();
+	for (const target of [
+		shelf.querySelector("[data-lo-duration] [tabindex='0']"),
+		shelf.querySelector(".composer-dock-cost"),
+		shelf.querySelector(".composer-dock-context"),
+		button,
+	]) {
+		await act(async () => keyboard.tab({ shift: true }));
+		assert.ok(
+			document.activeElement === target,
+			`reverse Tab reaches ${target?.getAttribute("aria-label")}`,
+		);
+	}
+	await act(async () => keyboard.keyboard("{Enter}"));
+	assert.equal(scroller.scrollTop, 0, "the real scroll hook reaches the tail");
+	assert.equal(jump(), null);
+	assert.ok(
+		document.activeElement === scroller,
+		"the disappearing jump returns focus",
+	);
 });

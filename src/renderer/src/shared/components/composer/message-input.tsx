@@ -937,6 +937,8 @@ export type MessageInputProps = {
 	/** New messages landed while the reader was scrolled up. */
 	hasNewActivity?: boolean;
 	scrollToBottom?: () => void;
+	/** In-flow content from a host that owns the leading side of the dock shelf. */
+	shelfStart?: React.ReactNode;
 	/**
 	 * Canonical-session stop control. Unlike the legacy job cancel, a turn in
 	 * flight does NOT disable the composer: typing during a turn sends it with the
@@ -2001,6 +2003,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			isFarFromBottom = false,
 			hasNewActivity = false,
 			scrollToBottom: scrollToBottomOverride,
+			shelfStart,
 			canonicalStop,
 			controlHints,
 			interruptNotice,
@@ -9775,20 +9778,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 					 * already at the newest row (`isFarFromBottom`), so the two states that
 					 * own this strip are never drawn together.
 					 */}
-					{/*
-					 * A transcriptless host such as Mini has nothing to scroll back to,
-					 * unless it supplies a callback for its own trajectory (child reader).
-					 */}
-					{(!transcriptless || scrollToBottomOverride) &&
-						!slash.open &&
-						!at.open &&
-						!skills.open && (
-							<ScrollToBottomButton
-								visible={isFarFromBottom}
-								onClick={scrollToBottom}
-								hasNewActivity={hasNewActivity}
-							/>
-						)}
+					{!transcriptless && !slash.open && !at.open && !skills.open && (
+						<ScrollToBottomButton
+							visible={isFarFromBottom}
+							onClick={scrollToBottom}
+							hasNewActivity={hasNewActivity}
+						/>
+					)}
 					{/*
 					 * The capture's own sentence, in the `<output>` register the interrupt notice
 					 * above the composer already uses: the result of a user action, said politely.
@@ -10061,6 +10057,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						data-tour-tag="chat-input-textarea"
 					>
 						<div className="composer-dock-shelf" data-lo-composer-shelf="">
+							{shelfStart}
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
 							 * truthy, and not on the session being idle.

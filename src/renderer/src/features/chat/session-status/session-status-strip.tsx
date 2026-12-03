@@ -1366,13 +1366,6 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		duration?.startedAt ?? null,
 	);
 	const durationText = duration ? formatDuration(activeSeconds) : "";
-	const contextHint = contextReadOnly
-		? ""
-		: contextBreakdownLine(
-				reading.status,
-				Boolean(sessionDispatch),
-				held || contextHeld,
-			);
 	/*
 	 * THE DURATION'S FIT IS MEASURED FROM THE ROW, not declared from a width or a
 	 * state.
@@ -2107,12 +2100,24 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 							? draftContextLabel()
 							: reading.status === "no-reading"
 								? t("ui.chat.session_status.context_aria_no_reading", {
-										hint: contextHint,
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													"no-reading",
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
 									})
 								: t("ui.chat.session_status.context_aria_reading", {
 										spelling: reading.spelling,
 										estimate: reading.status === "estimate" ? "yes" : "no",
-										hint: contextHint,
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													reading.status,
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
 									})
 					}
 					tooltip={
@@ -2133,7 +2138,15 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 													? model.max_context_window
 													: null,
 											),
-											...(contextReadOnly ? [] : [contextHint]),
+											...(contextReadOnly
+												? []
+												: [
+														contextBreakdownLine(
+															reading.status,
+															Boolean(sessionDispatch),
+															held || contextHeld,
+														),
+													]),
 										]
 							}
 						/>
