@@ -6,6 +6,11 @@ import {
 	readJson,
 	writeJsonAtomic,
 } from "./atomic-json";
+import {
+	isCallbackUrl,
+	maskCallbackText,
+	pageStateCarriesCallback,
+} from "./callback-url";
 import type { TabOwner, TabRecord } from "./registry";
 
 /**
@@ -197,6 +202,82 @@ function restorable(entry: PersistedEntry): boolean {
 	}
 }
 
+/**
+ * Take sign-in callbacks out of one stack before it is persisted or restored,
+ * and re-derive the active index against what survives.
+ *
+ * WHY (`callback-url.ts`): a tab that signed in has the callback in its stack -
+ * `?code=…&state=…` or `#access_token=…` - and this file is written to disk and
+ * replayed on the next launch. Three things can carry the secret, so three
+ * rules:
+ *   - an entry whose URL is a callback is DROPPED, not masked: a masked URL
+ *     restored as a Back target would navigate to a broken callback, and the
+ *     real one keeps the grant on disk (the history store makes the same call);
+ *   - a surviving entry's title is masked (an untitled page's title is its URL);
+ *   - a surviving entry's `pageState` is dropped when it embeds a callback URL.
+ *     Chromium serialises the entry's referrer there, and the page a callback
+ *     led to often has the callback as its referrer. The entry itself is kept,
+ *     exactly as `boundPageState` keeps an entry whose state is too large.
+ *
+ * The index maps like `saneTab`'s: the count of surviving entries before the
+ * recorded one, bounded to the list, so a dropped active callback lands on its
+ * neighbour. Nothing else about the stack changes, and an entry with nothing
+ * to scrub is returned as the same object, so an ordinary stack is written
+ * byte-for-byte as before. Persisted copies only: the caller's live
+ * navigation history is never modified.
+ */
+export function scrubCallbackEntries<T>(
+	entries: readonly T[],
+	activeIndex: number,
+): { entries: T[]; activeIndex: number; changed: boolean } {
+	let changed = false;
+	let kept = 0;
+	let keptBefore = 0;
+	const out: T[] = [];
+	entries.forEach((entry, index) => {
+		const record =
+			entry && typeof entry === "object"
+				? (entry as unknown as PersistedEntry)
+				: null;
+		if (record && typeof record.url === "string" && isCallbackUrl(record.url)) {
+			changed = true;
+			return;
+		}
+		if (index < activeIndex) keptBefore += 1;
+		kept += 1;
+		if (!record) {
+			out.push(entry);
+			return;
+		}
+		const title =
+			typeof record.title === "string"
+				? maskCallbackText(record.title)
+				: record.title;
+		const taintedState =
+			typeof record.pageState === "string" &&
+			pageStateCarriesCallback(record.pageState);
+		if (title === record.title && !taintedState) {
+			out.push(entry);
+			return;
+		}
+		changed = true;
+		const { pageState: _state, ...rest } = record;
+		out.push({
+			...rest,
+			...(title === undefined ? {} : { title }),
+			...(taintedState || record.pageState === undefined
+				? {}
+				: { pageState: record.pageState }),
+		} as unknown as T);
+	});
+	if (!changed) return { entries: [...entries], activeIndex, changed };
+	return {
+		entries: out,
+		activeIndex: Math.max(0, Math.min(keptBefore, kept - 1)),
+		changed,
+	};
+}
+
 /** Drop an entry's page state when it is too large to be worth carrying, keeping
  * the entry. See `MAX_RESTORED_PAGE_STATE_CHARS` for why it is dropped whole. */
 function boundPageState(entry: PersistedEntry): PersistedEntry {
@@ -247,7 +328,26 @@ function boundEntries(
  * around that entry inside the depth budget. */
 function saneTab(raw: unknown): PersistedTab | null {
 	if (!raw || typeof raw !== "object") return null;
-	const candidate = raw as Partial<PersistedTab>;
+	const parsed = raw as Partial<PersistedTab>;
+	if (!Array.isArray(parsed.entries)) return null;
+	// A file written before callbacks were scrubbed is read under the same rule
+	// the writer now applies, so an old row never restores a callback (the
+	// on-disk copy is rewritten by `scrubSessionFileCallbacks`).
+	const scrubbed = scrubCallbackEntries<unknown>(
+		parsed.entries,
+		typeof parsed.activeIndex === "number" &&
+			Number.isInteger(parsed.activeIndex) &&
+			parsed.activeIndex >= 0
+			? parsed.activeIndex
+			: parsed.entries.length - 1,
+	);
+	const candidate: Partial<PersistedTab> = scrubbed.changed
+		? {
+				...parsed,
+				entries: scrubbed.entries as PersistedEntry[],
+				activeIndex: scrubbed.activeIndex,
+			}
+		: parsed;
 	if (!Array.isArray(candidate.entries)) return null;
 	const entries = candidate.entries
 		.filter(
@@ -434,6 +534,76 @@ export function readSession(
 }
 
 /**
+ * Rewrite the restore file without its sign-in callbacks, once, at startup.
+ *
+ * THE LOAD-TIME MIGRATION for files written before `captureTabs` scrubbed
+ * callbacks. `readSession` already refuses to RESTORE one, but the bytes would
+ * otherwise stay on disk until the next capture replaced the file - and a
+ * launch that restores nothing may not capture for a long time. It stays
+ * inside version 1 (a bumped version would make an older build discard every
+ * tab), and it is deliberately narrow: only `entries`/`activeIndex` of a row
+ * that actually held a callback change (`scrubCallbackEntries`); every other
+ * row and field - failed marks, agent rows the reader skips, page state - is
+ * written back exactly as read, and a row left with no entries is removed.
+ * A file with nothing to scrub is not rewritten at all. Like `readSession`,
+ * it never throws: a failed migration must not stop the app starting.
+ *
+ * Returns whether the file was rewritten.
+ */
+export function scrubSessionFileCallbacks(
+	path: string,
+	log: (message: string) => void = () => {},
+): boolean {
+	try {
+		const size = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+		if (size === 0 || size > MAX_SESSION_FILE_BYTES) return false;
+		const file = readJson<BrowserSessionFile>(path);
+		if (!file || file.version !== 1 || !Array.isArray(file.tabs)) return false;
+		let changed = false;
+		const tabs: unknown[] = [];
+		for (const row of file.tabs as unknown[]) {
+			const tab =
+				row && typeof row === "object" ? (row as Partial<PersistedTab>) : null;
+			if (!tab || !Array.isArray(tab.entries)) {
+				tabs.push(row);
+				continue;
+			}
+			const recorded =
+				typeof tab.activeIndex === "number" &&
+				Number.isInteger(tab.activeIndex) &&
+				tab.activeIndex >= 0
+					? tab.activeIndex
+					: tab.entries.length - 1;
+			const scrubbed = scrubCallbackEntries<unknown>(tab.entries, recorded);
+			if (!scrubbed.changed) {
+				tabs.push(row);
+				continue;
+			}
+			changed = true;
+			if (scrubbed.entries.length === 0) continue;
+			tabs.push({
+				...tab,
+				entries: scrubbed.entries,
+				activeIndex: scrubbed.activeIndex,
+			});
+		}
+		if (!changed) return false;
+		if (!writeJsonAtomic(path, { ...file, tabs })) {
+			log(
+				`[browser] could not rewrite ${path} without its sign-in callback entries`,
+			);
+			return false;
+		}
+		// A count of nothing: no URL, host or title is ever logged.
+		log(`[browser] scrubbed sign-in callback values from ${SESSION_FILENAME}`);
+		return true;
+	} catch (error) {
+		log(`[browser] could not scrub ${path}: ${String(error)}`);
+		return false;
+	}
+}
+
+/**
  * Whether a QUIT-TIME capture may replace the record already on disk.
  *
  * WHY A QUIT NEEDS ITS OWN RULE (QA round 2, Q3, and review round 2's B2). The
@@ -531,7 +701,7 @@ export function captureTabs(
 			: contents.navigationHistory;
 		// No history API means nothing to snapshot yet: a fake view in a test has
 		// none, and a real view that has not committed has an empty stack.
-		const entries =
+		const live =
 			history?.getAllEntries && history.getActiveIndex
 				? history.getAllEntries().map((entry) => ({
 						url: entry.url,
@@ -539,6 +709,14 @@ export function captureTabs(
 						...(entry.pageState ? { pageState: entry.pageState } : {}),
 					}))
 				: [];
+		// THE PERSISTED COPY LOSES ITS SIGN-IN CALLBACKS (`scrubCallbackEntries`):
+		// the row is written to disk and replayed at the next launch. The map above
+		// already made a copy, so the tab's live stack - and the sign-in it may be
+		// in the middle of - is untouched.
+		const { entries, activeIndex: liveIndex } = scrubCallbackEntries(
+			live,
+			Math.max(0, history?.getActiveIndex?.() ?? 0),
+		);
 		// THE FAILED MARK TRAVELS WITH THE ROW (see `PersistedTab.lastLoadFailed`):
 		// the set is the host's live `loadFailures`, so a tab that failed and then
 		// succeeds is captured without the field on the very next capture. The row
@@ -569,7 +747,7 @@ export function captureTabs(
 				active: record.tabId === activeTabId,
 				...mark,
 				entries,
-				activeIndex: Math.max(0, history?.getActiveIndex?.() ?? 0),
+				activeIndex: liveIndex,
 			});
 			continue;
 		}
