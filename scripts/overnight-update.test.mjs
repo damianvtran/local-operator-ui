@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { build } from "esbuild";
+
+const scratchRoot = process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir();
 
 const result = await build({
 	stdin: {
@@ -83,13 +86,7 @@ test("OS local hours, sustained inactivity and time awake are independent gates"
 });
 
 test("only absence defaults on; atomic explicit false survives a new read", async (t) => {
-	assert.ok(
-		process.env.LOCAL_OPERATOR_SCRATCHPAD,
-		"run with an isolated scratch root",
-	);
-	const directory = await mkdtemp(
-		join(process.env.LOCAL_OPERATOR_SCRATCHPAD, "overnight-pref-"),
-	);
+	const directory = await mkdtemp(join(scratchRoot, "overnight-pref-"));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	assert.equal(readOvernightUpdatePreference(directory), true);
 	assert.equal(writeOvernightUpdatePreference(directory, false), true);
@@ -198,9 +195,7 @@ test(
 	"stay-closed installer never signals a slow quitting app and passes an explicit false native bit",
 	{ skip: process.platform === "win32" },
 	async (t) => {
-		const directory = await mkdtemp(
-			join(process.env.LOCAL_OPERATOR_SCRATCHPAD, "overnight-native-"),
-		);
+		const directory = await mkdtemp(join(scratchRoot, "overnight-native-"));
 		t.after(() => rm(directory, { force: true, recursive: true }));
 		const target = spawn(
 			process.execPath,
@@ -362,9 +357,7 @@ test(
 			"node:fs"
 		);
 		const { pathToFileURL } = await import("node:url");
-		const dir = mkdtempSync(
-			join(process.env.LOCAL_OPERATOR_SCRATCHPAD, "explicit-quit-matrix-"),
-		);
+		const dir = mkdtempSync(join(scratchRoot, "explicit-quit-matrix-"));
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		const bundlePath = join(dir, "Local Operator.app");
 		mkdirSync(join(bundlePath, "Contents", "MacOS"), { recursive: true });

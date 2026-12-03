@@ -8952,6 +8952,7 @@ test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manua
 
 	const originalPaths = globalThis.__loTestPaths;
 	const originalVersion = globalThis.__loTestAppVersion;
+	const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 	const originalElectron = Object.getOwnPropertyDescriptor(
 		process.versions,
 		"electron",
@@ -8975,6 +8976,12 @@ test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manua
 			STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
 			currentUpdateOperation,
 		} = fixture.service;
+		// canScheduleOvernight() gates on darwin while test:desktop runs on Linux CI,
+		// and none of these guard/timer assertions rely on macOS-only binaries.
+		Object.defineProperty(process, "platform", {
+			value: "darwin",
+			configurable: true,
+		});
 		Object.defineProperty(process.versions, "electron", {
 			value: STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
 			configurable: true,
@@ -9178,6 +9185,8 @@ test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manua
 		service.overnightDownload = null;
 	} finally {
 		service?.dispose();
+		if (originalPlatform)
+			Object.defineProperty(process, "platform", originalPlatform);
 		process.resourcesPath = originalResourcesPath;
 		if (originalElectron)
 			Object.defineProperty(process.versions, "electron", originalElectron);
