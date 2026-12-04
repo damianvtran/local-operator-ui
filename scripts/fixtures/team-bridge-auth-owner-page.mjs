@@ -114,17 +114,18 @@ assert.ok(role);
 const bundle = await build({
 	stdin: {
 		contents: `import React from 'react';
+ import {Link,useNavigate} from 'react-router-dom';
  import {useRadientUserQuery} from './src/renderer/src/shared/hooks/use-radient-user-query';
  import {useTeamBridgeNavItem} from './src/renderer/src/features/team-bridge/team-bridge-nav';
  export {commissionAccountRead,radientUserKeys} from './src/renderer/src/shared/hooks/use-radient-user-query';
  export {queryClient} from './src/renderer/src/shared/api/query-client';
  export {TeamBridgeApi} from './src/renderer/src/shared/api/local-operator/team-bridge-api';
  export {desktopRequestSchema, desktopEndpoint} from './src/shared/desktop-contract';
- export function AuthPrincipal(){const auth=useRadientUserQuery();const nav=useTeamBridgeNavItem(true);return React.createElement(React.Fragment,null,React.createElement('output',{'data-auth-principal':auth.user?.account?.id??'unresolved'},auth.user?.account?.id??'unresolved'),React.createElement('output',{'data-nav-attention':true},String(nav?.attention??0)));}
- export {recorded as toasts} from 'sonner';
+ export function AuthPrincipal({receiptNav}){const auth=useRadientUserQuery();const nav=useTeamBridgeNavItem(true);const attention=nav?.attention??0;const output=React.createElement('output',{'data-nav-attention':true},String(attention));return React.createElement(React.Fragment,null,React.createElement('output',{'data-auth-principal':auth.user?.account?.id??'unresolved'},auth.user?.account?.id??'unresolved'),receiptNav&&nav?React.createElement(Link,{to:nav.path,'aria-label':attention?nav.attentionName(attention):nav.label,'data-nav-receipt':true},output):output);}
+ export {recorded as toasts, recordedOptions as toastOptions} from 'sonner';
  export {TeamBridgePage} from './src/renderer/src/features/team-bridge/team-bridge-page';
  import {useTeamBridgeNotifications} from './src/renderer/src/features/team-bridge/use-team-bridge-notifications';
- export function ShellWatcher(){useTeamBridgeNotifications(true);return null;}
+ export function ShellWatcher(){const navigate=useNavigate();useTeamBridgeNotifications(true,navigate);return null;}
  export {teamBridgeKeys} from './src/renderer/src/features/team-bridge/use-team-bridge';
  export {organizationOptions} from './src/renderer/src/features/team-bridge/team-bridge-model';
  export {writeViewMemory} from './src/renderer/src/features/team-bridge/team-bridge-view-memory';
@@ -258,8 +259,8 @@ const bundle = await build({
 					loader: "js",
 					contents:
 						path === "sonner-recorder"
-							? `export const recorded=[];
-const push=(m)=>{recorded.push(String(m));return recorded.length;};
+							? `export const recorded=[],recordedOptions=[];
+const push=(m,options)=>{recorded.push(String(m));recordedOptions.push(options);return recorded.length;};
 export const toast=Object.assign((m)=>push(m),{error:push,success:push,info:push,warning:push,loading:push,dismiss:()=>{},message:push});
 export const Toaster=()=>null;`
 							: path === "plain-dropdown-menu"
@@ -437,6 +438,7 @@ async function mount({
 	attachments = false,
 	hostedRail = false,
 	watcher = false,
+	receiptNav = false,
 	// Render the tree inside <React.StrictMode>, as the app's own renderer root
 	// does (src/renderer/src/main.tsx). StrictMode renders every update twice
 	// from committed state, which exposes state kept in refs written during
@@ -520,6 +522,7 @@ async function mount({
 		createReceipts: [],
 		away: false,
 		listFor: null,
+		joinFor: null,
 		banners: [],
 	};
 	window.api = {
@@ -684,6 +687,8 @@ async function mount({
 								),
 							],
 						});
+					case "team_bridge.conversations.join":
+						return fixture.joinFor ? fixture.joinFor(request) : reply({});
 					case "team_bridge.conversations.lifecycle": {
 						fixture.lifecycleCalls.push({
 							op: request.action,
@@ -967,7 +972,7 @@ async function mount({
 						React.createElement(
 							React.Fragment,
 							null,
-							React.createElement(ui.AuthPrincipal),
+							React.createElement(ui.AuthPrincipal, { receiptNav }),
 							watcher ? React.createElement(ui.ShellWatcher) : null,
 							fixture.away
 								? null

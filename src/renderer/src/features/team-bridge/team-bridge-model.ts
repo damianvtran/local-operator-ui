@@ -271,6 +271,55 @@ export function isPreviewConversation(
 	return conversation.discoverable === true && conversation.member === false;
 }
 
+function viewerIsInvited(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		Boolean(accountId) &&
+		conversation.members.some(
+			(member) =>
+				member.kind === "human" &&
+				member.account_id === accountId &&
+				member.state === "invited",
+		)
+	);
+}
+
+/** `member: true` means a row exists, not that the human has joined. */
+export function isPendingHumanInvitation(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		conversation.status === "open" &&
+		(conversation.kind === "channel" || conversation.kind === "group") &&
+		!isPreviewConversation(conversation) &&
+		viewerIsInvited(conversation, accountId)
+	);
+}
+
+/** Metadata may be listed before history is readable, even if a room is archived. */
+export function isTeamBridgeMetadataOnly(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		isPreviewConversation(conversation) ||
+		viewerIsInvited(conversation, accountId)
+	);
+}
+
+/** Account-scoped receipt projection. Never infer an invite from a new active row. */
+export function pendingHumanInvitations(
+	conversations: readonly TeamBridgeConversation[],
+	accountId: string | undefined,
+): TeamBridgeConversation[] {
+	return conversations.filter((row) =>
+		isPendingHumanInvitation(row, accountId),
+	);
+}
+
 /**
  * The notification register a conversation row carries.
  *

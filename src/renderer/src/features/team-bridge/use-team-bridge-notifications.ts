@@ -78,6 +78,7 @@ import {
 	subscribeRadientAuthority,
 } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
+import { dismissToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	type InfiniteData,
 	type QueryClient,
@@ -87,7 +88,13 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	directoryIdentity,
 	resolveIdentityAvatar,
@@ -119,10 +126,13 @@ import { teamBridgeOpeningLanding } from "./team-bridge-landing";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
 	asTeamBridgeTenantId,
+	conversationTitle,
 	hubTenantList,
 	organizationOptions,
 	participantLabel,
+	pendingHumanInvitations,
 } from "./team-bridge-model";
+import { TEAM_BRIDGE_INVITATIONS_PATH } from "./team-bridge-nav";
 import {
 	TEAM_BRIDGE_NOTIFY_POLL_MS,
 	type TeamBridgeNotifyCandidate,
@@ -666,7 +676,10 @@ function warmAllowsRefresh(
  * window is the case banners exist for, and main decides quiet from the real
  * window focus.
  */
-export function useTeamBridgeNotifications(enabled: boolean): void {
+export function useTeamBridgeNotifications(
+	enabled: boolean,
+	onOpenInvitations?: (path: string) => void,
+): void {
 	/*
 	 * The preload bridge is the feature's other half: browser development and
 	 * Storybook mount the same shell without one, and a watcher there would poll
@@ -908,6 +921,78 @@ export function useTeamBridgeNotifications(enabled: boolean): void {
 		   long as the timelines it leads into (bridge-instant-load S3b). */
 		gcTime: TEAM_BRIDGE_HISTORY_GC_MS,
 	});
+
+	// Invitations have no unread sequence and need no history read. Seed each
+	// credential epoch quietly: existing receipts are already in both rails.
+	// Retain seen IDs even when a row falls off the paged list or a poll fails.
+	const inviteObservation = useRef<{ token: string; seen: Set<string> }>();
+	const inviteToast = useRef<string | number>();
+	const clearInviteToast = useCallback(() => {
+		if (inviteToast.current !== undefined) dismissToast(inviteToast.current);
+		inviteToast.current = undefined;
+	}, []);
+	useLayoutEffect(() => {
+		const unsubscribe = subscribeRadientAuthority(client, clearInviteToast);
+		return () => {
+			unsubscribe();
+			clearInviteToast();
+		};
+	}, [client, clearInviteToast]);
+	useEffect(() => {
+		const token = accountAuthority.token;
+		const canOpen = () =>
+			activeRef.current &&
+			!notificationsOffRef.current &&
+			token === radientAuthoritySnapshot(client) &&
+			bridgeOwnerCurrent(client, selfAccountId);
+		if (notificationsOff || !canOpen()) clearInviteToast();
+		if (
+			!active ||
+			token !== radientAuthoritySnapshot(client) ||
+			!conversations.isSuccess
+		)
+			return;
+		const pending = pendingHumanInvitations(
+			conversations.data.conversations,
+			selfAccountId,
+		);
+		const previous = inviteObservation.current;
+		const seen = previous?.token === token ? previous.seen : new Set<string>();
+		let firstNew: TeamBridgeConversation | undefined;
+		for (const row of pending) {
+			const key = `${row.tenant_id}\u0000${row.id}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			firstNew ??= row;
+		}
+		inviteObservation.current = { token, seen };
+		if (previous?.token !== token || !firstNew || !canOpen()) return;
+		const conversation =
+			conversationTitle(firstNew, selfAccountId) ??
+			t("ui.teamBridge.list.untitled");
+		inviteToast.current = showInfoToast(t("ui.teamBridge.invitations.title"), {
+			id: "team-bridge-invitations",
+			description: t("ui.teamBridge.invitations.desktop_body", {
+				conversation,
+			}),
+			action: onOpenInvitations && {
+				label: t("ui.teamBridge.invitations.title"),
+				onClick: () => {
+					if (canOpen()) onOpenInvitations(TEAM_BRIDGE_INVITATIONS_PATH);
+				},
+			},
+		});
+	}, [
+		active,
+		accountAuthority.token,
+		conversations.data,
+		conversations.isSuccess,
+		client,
+		selfAccountId,
+		onOpenInvitations,
+		notificationsOff,
+		clearInviteToast,
+	]);
 
 	const cursors = useRef<Map<string, number>>(new Map());
 	/** `latest_seq` last seen per tenant+conversation (see `syncUnmountedConversations`). */

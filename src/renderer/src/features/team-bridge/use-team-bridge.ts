@@ -84,6 +84,7 @@ import {
 	TEAM_BRIDGE_ALL_SCOPE,
 	type TeamBridgeScope,
 	agentNotifyLevel,
+	asTeamBridgeTenantId,
 	holdReadyThroughThrottle,
 	isNotAMemberRefusal,
 	ownActiveAgent,
@@ -875,59 +876,87 @@ export function useSendTeamBridgeMessage(
 		tenantId,
 	}));
 }
-/** A join naming its conversation (a rail row's menu, not the selection). */
-export type TeamBridgeJoinVariables = {
+type TeamBridgeJoinVariables = {
 	conversationId: string;
 	tenantId: string;
 };
 
-/**
- * Join a discoverable channel (or accept an invitation).
- *
- * The conversation stays SELECTED across the refetch: the container's
- * `selectedId` is the selection, and this mutation only invalidates the data
- * behind it. The list (the row's `member` flag and count), the history (now
- * readable) and the badge are all refetched — a join changes all three, and a
- * cache left claiming "preview" would keep the banner over a readable thread.
- */
-export function useJoinTeamBridgeConversation(
-	conversationId: string,
-	tenantId?: string,
-): UseMutationResult<unknown, Error, TeamBridgeJoinVariables | undefined> {
+/** Both the banner and the rail menu name the exact row at the press. */
+export function useJoinTeamBridgeConversation() {
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
 	const mutation = useMutation<
-		unknown,
+		TeamBridgeConversation,
 		Error,
-		CapturedBridgeMutation<
-			TeamBridgeJoinVariables | undefined,
-			BridgeWriteTarget
-		>
+		CapturedBridgeMutation<TeamBridgeJoinVariables, typeof owner>
 	>({
-		/* A rail row's menu joins a row that is NOT the selection, so the
-		   conversation may ride in the variables; absent, it is the selection the
-		   hook was mounted for (the preview banner's Join). */
-		mutationFn: ({ input, target }) => {
+		// One press makes one membership write. A refusal leaves the room gated
+		// and the decision to try again belongs to the reader.
+		retry: false,
+		mutationFn: async ({ input, target }) => {
 			target.assertCurrent();
-			return TeamBridgeApi.join(
-				input?.conversationId ?? target.conversationId,
-				input ? input.tenantId : target.tenantId,
-				target.accountId,
+			const joined = await TeamBridgeApi.join(
+				input.conversationId,
+				input.tenantId,
+				requireBridgeWriteAccount(target.accountId),
 			);
+			if (
+				joined.id !== input.conversationId ||
+				joined.tenant_id !== input.tenantId
+			)
+				throw new Error("Team Bridge join receipt did not match the target");
+			return joined;
 		},
-		onSuccess: (_data, { input, target }) =>
-			refreshAfterSend(
-				client,
-				input?.conversationId ?? target.conversationId,
-				input ? input.tenantId : target.tenantId,
-				target.isCurrent,
-			),
+		onSuccess: async (joined, { input, target }) => {
+			const accountId = target.accountId;
+			if (!target.isCurrent() || !accountId) return;
+			const { conversationId, tenantId } = input;
+			const scopes = [
+				TEAM_BRIDGE_ALL_SCOPE,
+				asTeamBridgeTenantId(tenantId),
+			] as const;
+			const lists = scopes.map((scope) => ({
+				queryKey: teamBridgeKeys.conversations(scope, accountId),
+				exact: true,
+			}));
+			// Retire any pre-Join list read before applying the receipt. Never infer
+			// membership from `member: true` alone (that includes invited rows).
+			await Promise.all(lists.map((filter) => client.cancelQueries(filter)));
+			if (!target.isCurrent()) return;
+			if (
+				joined.members.some(
+					(member) =>
+						member.kind === "human" &&
+						member.account_id === accountId &&
+						member.state === "active",
+				)
+			)
+				replaceCachedConversation(client, accountId, joined);
+			await Promise.all([
+				...lists.map((filter) => client.invalidateQueries(filter)),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.messages(
+						conversationId,
+						tenantId,
+						accountId,
+					),
+					exact: true,
+				}),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.unread(TEAM_BRIDGE_ALL_SCOPE, accountId),
+					exact: true,
+				}),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.unread(
+						asTeamBridgeTenantId(tenantId),
+						accountId,
+					),
+					exact: true,
+				}),
+			]);
+		},
 	});
-	return bindBridgeMutation(mutation, () => ({
-		...owner,
-		conversationId,
-		tenantId,
-	}));
+	return bindBridgeMutation(mutation, () => owner);
 }
 /** The rollback snapshot carried from `onMutate` to `onError`. */
 export type TeamBridgeNotifyMutationContext = {

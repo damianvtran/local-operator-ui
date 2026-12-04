@@ -32,6 +32,7 @@ import {
 	type TeamBridgeRecipient,
 	type TeamBridgeTarget,
 	conversationTitle,
+	isPendingHumanInvitation,
 	isPreviewConversation,
 	personDisplayLabel,
 	personRowState,
@@ -455,7 +456,8 @@ export const ConversationRailRow: FC<{
 		conversationTitle(conversation, selfAccountId) ??
 		t("ui.teamBridge.list.untitled");
 	const preview = isPreviewConversation(conversation);
-	const unread = conversation.unread_count;
+	const invited = isPendingHumanInvitation(conversation, selfAccountId);
+	const unread = invited ? 0 : conversation.unread_count;
 	const lastActive = lastActiveTooltip(conversation.last_message_at, locale);
 	return (
 		<li className="group/row relative">
@@ -518,7 +520,14 @@ export const ConversationRailRow: FC<{
 						<span className="sr-only">{t("ui.teamBridge.preview.chip")}</span>
 					</span>
 				)}
-				{showsMutedGlyph(conversation) && <MuteGlyph yieldsToMenu={hasMenu} />}
+				{invited && (
+					<span className="shrink-0 text-meta-sm text-ink-muted">
+						{t("ui.teamBridge.scope.invited")}
+					</span>
+				)}
+				{!invited && showsMutedGlyph(conversation) && (
+					<MuteGlyph yieldsToMenu={hasMenu} />
+				)}
 				{hasDraft && (
 					<span
 						title={t("ui.teamBridge.drafts.indicator")}

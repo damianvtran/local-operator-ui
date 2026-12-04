@@ -1,0 +1,105 @@
+{
+  "auditor": "reviewer",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "f5c55aa733db-fr",
+  "audit_session": "f5c55aa733db",
+  "status": "passed",
+  "namespace": "ui.teamBridge",
+  "locale": "fr",
+  "audited_at": "2026-12-04T22:27:04Z",
+  "sha256": {
+    "en": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+    "fr": "15047756b665a6d475be3ad51f49dc150dc8d87dd874ddde45d0ec3455b66c91",
+    "context": "314acfb7bff2f5e06f48131d8a7dc07992480c0e83fc641aaf7e9d82eea9568a"
+  },
+  "files": {
+    "en": "src/i18n/catalogues/en/ui.teamBridge.json",
+    "fr": "src/i18n/catalogues/fr/ui.teamBridge.json",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "scope": {
+    "kind": "preparatory localization delta audit; not a numbered PR review",
+    "worktree_head": "54a66e7684e12cab43919468a872af3a99d207bb",
+    "keys": [
+      "ui.teamBridge.nav.invitations",
+      "ui.teamBridge.invitations.for_you",
+      "ui.teamBridge.invitations.none_waiting",
+      "ui.teamBridge.invitations.human_pending",
+      "ui.teamBridge.invitations.human_join_error",
+      "ui.teamBridge.invitations.desktop_body"
+    ],
+    "intent": "Invited signed-in human, not their agent; joining is a prerequisite to reading protected conversation messages and receiving notifications. Native notification text is metadata only.",
+    "limits": "Unchanged catalogue entries were checked only for diff integrity or used as wording references. Product flow, native rendering, geometry, pseudo-localization in the app and assistive technology were not covered."
+  },
+  "references": {
+    "repository": "~/local-operator",
+    "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "glossary": {
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "style_guide": {
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+    }
+  },
+  "translator": {
+    "agent": "designer",
+    "session": "29f4b7b00e2d",
+    "model": "anthropic/claude-opus-5-5",
+    "source": "manager brief"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.teamBridge.nav.invitations",
+      "id": "NUM-1",
+      "category": "number formatting",
+      "file": "src/i18n/catalogues/fr/ui.teamBridge.json",
+      "line": 55,
+      "detail": "The bare {count} interpolation in each plural arm bypasses locale-aware digit grouping in the accessible name and collapsed tooltip.",
+      "evidence": "Observed raw 1234567. The ICU # replacement was tested in memory and emitted 1 234 567 in this locale. The selector remains count, with the same CLDR categories.",
+      "replacement": "Team Bridge, {count, plural, one {# invitation en attente} many {# d’invitations en attente} other {# invitations en attente}}"
+    }
+  ],
+  "notes": "Independent of translator designer (29f4b7b00e2d, anthropic/claude-opus-5-5; identity from manager brief). Reviewed source and sidebar/JOIN/preview wording at the audited revision. Professional vous; Rejoindre matches the preview. Only the six added keys were audited. The shared NUM-1 also affects the English label. This is copy evidence, not product or native QA.",
+  "cldr_cardinal_categories": [
+    "one",
+    "many",
+    "other"
+  ],
+  "test_working_directory": "cd \"$HOME/local-operator-ui/.worktrees/team-bridge-invite-receipt\"",
+  "sanitized_test_commands": [
+    {
+      "id": "DIFF",
+      "command": "git --no-pager diff --no-ext-diff --unified=0 HEAD -- 'src/i18n/catalogues/*/ui.teamBridge.json' src/i18n/catalogues/en/ui.teamBridge.context.json",
+      "observed": "Only six additions per catalogue and English context."
+    },
+    {
+      "id": "DIFF-CHECK",
+      "command": "GIT_OPTIONAL_LOCKS=0 git diff --check HEAD -- 'src/i18n/catalogues/*/ui.teamBridge.json' src/i18n/catalogues/en/ui.teamBridge.context.json",
+      "observed": "Exit 0; no whitespace errors."
+    },
+    {
+      "id": "DELTA-BASE",
+      "command": "git show '54a66e7684e12cab43919468a872af3a99d207bb:<scoped catalogue or context path>'",
+      "observed": "Used git show from the inline Node audit to confirm no pre-existing entries changed."
+    },
+    {
+      "id": "ICU",
+      "command": "probe_home=$(mktemp -d \"$LOCAL_OPERATOR_SCRATCHPAD/team-bridge-copy.XXXXXX\"); HOME=\"$probe_home\" TMPDIR=\"$probe_home\" LOCAL_OPERATOR_CONFIG_DIR=\"$probe_home/config\" node --input-type=module <<'NODE'",
+      "observed": "Node v24.22.1 with ICU 78.3 and CLDR 48.0: isolated in-memory app message runtime, exact key/sidecar and AST parity, all locale CLDR arms, 104 count renders, 32 static renders, 8 notification interpolations, 16 missing-argument controls and an in-memory ICU # remedy across eight catalogues. See report for excerpts and sample inputs."
+    },
+    {
+      "id": "BUNDLE",
+      "command": "probe_home=$(mktemp -d \"$LOCAL_OPERATOR_SCRATCHPAD/team-bridge-compiled.XXXXXX\"); HOME=\"$probe_home\" TMPDIR=\"$probe_home\" LOCAL_OPERATOR_CONFIG_DIR=\"$probe_home/config\" node --input-type=module <<'NODE'",
+      "observed": "48/48 exact generated-bundle outputs against on-disk catalogue values formatted with IntlMessageFormat. No test-catalogue registration. Runnable isolated probe retained in report."
+    },
+    {
+      "id": "SHA256",
+      "command": "shasum -a 256 src/i18n/catalogues/{en,fr,es,zh-CN,ru,vi,ur,hi}/ui.teamBridge.json src/i18n/catalogues/en/ui.teamBridge.context.json",
+      "observed": "English, seven targets, and English context hashes identical at audit entry/exit and at receipt creation."
+    }
+  ],
+  "full_report": "team-bridge-preparatory-locale-audit-f5c55aa733db.md"
+}
