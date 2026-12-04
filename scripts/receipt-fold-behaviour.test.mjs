@@ -304,6 +304,7 @@ const mount = async (t, records, over = {}) => {
 							gate: over.gate ?? null,
 							waiting: over.waiting ?? false,
 							workingLine: over.workingLine,
+							agentMark: over.agentMark,
 							loadingOlder: false,
 							onLoadOlder: async () => true,
 							containerRef: { current: mounted.container },
@@ -711,6 +712,14 @@ test("Ask cards stay at their requests through delayed receipts and a queue-free
 	);
 	const expectOrder = (firstCard, secondCard) => {
 		assert.ok(firstCard && secondCard, "both cards are mounted");
+		for (const id of ["tool:ask-call-first", "tool:ask-call-second"]) {
+			assert.ok(
+				!container.querySelector(
+					`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids="${id}"]`,
+				),
+				`the matching card replaces the standalone trace for ${id}`,
+			);
+		}
 		assert.equal(
 			container.querySelectorAll("[data-inline-ask], [data-ask-receipt]")
 				.length,
@@ -835,7 +844,146 @@ test("only the session's creation stamp can provisionally date an uncorrelated q
 	);
 });
 
-test("a paged-in request seats its receipt after the fold without duplicating it", async (t) => {
+test("an Ask trace stays visible unless its own successful request has a card", async (t) => {
+	const { container, render } = await mount(t, []);
+	for (const mode of ["no-card", "unrelated", "failed", "stopped"]) {
+		const user = userEntry();
+		const questions = [{ id: "q", question: "Continue?" }];
+		const call = requestEntry(mode, questions);
+		const result = requestResult(mode, askId(mode), {
+			status: "queued",
+			ask_id: askId(mode === "unrelated" ? "another-request" : mode),
+			...(mode === "stopped" ? { __fault: "aborted" } : {}),
+		});
+		if (mode === "failed") result.payload.is_error = true;
+		// The time alone can place a live card in the gap just after this trace.
+		const ask = askRow(mode, result.ts * 1000 + 1, questions);
+		const history = replay([user, call, result, answerEntry()]).records;
+		await render(
+			history,
+			askOptions(mode === "no-card" ? [] : [ask], { mountKey: mode }),
+		);
+		const id = `tool:${mode}`;
+		const trace = container.querySelector(
+			`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids~="${id}"]`,
+		);
+		assert.ok(trace, `${mode}: keep the trace or its disclosure`);
+		if (mode !== "no-card") {
+			const card = openCard(container, ask.ask_id);
+			assert.ok(card && before(trace, card), `${mode}: card follows the trace`);
+			assert.equal(card.dataset.askRequestId, undefined);
+		}
+	}
+});
+
+test("a linked receipt without a visible question leaves the original prompt", async (t) => {
+	const { container, render } = await mount(t, []);
+	const questions = [{ id: "q", question: "Keep the original question?" }];
+	for (const mode of ["dismissed", "empty", "blank", "different"]) {
+		const user = userEntry();
+		const call = requestEntry(mode, questions);
+		const ask = askRow(mode, call.ts * 1000 + 1, questions);
+		const result = requestResult(mode, ask.ask_id);
+		const receipt = durableAsk(ask, {
+			tool_call_id: mode,
+			status: mode === "dismissed" ? "dismissed" : "answered",
+			questions:
+				mode === "empty"
+					? []
+					: questions.map(({ id, question }) => ({
+							id,
+							question:
+								mode === "blank"
+									? " "
+									: mode === "different"
+										? "A different prompt?"
+										: question,
+						})),
+		});
+		await render(replay([user, call, result, receipt, answerEntry()]).records, {
+			mountKey: mode,
+		});
+		const card = cardFor(container, receipt.id);
+		const trace = container.querySelector(
+			`[data-record-kind="tool"][data-record-id="tool:${mode}"], [data-segment-ids~="tool:${mode}"]`,
+		);
+		assert.ok(card, `${mode}: the receipt remains visible`);
+		assert.ok(trace, `${mode}: the original trace remains visible`);
+		assert.ok(
+			before(trace, card),
+			`${mode}: the linked card still follows the trace`,
+		);
+		assert.equal(card.dataset.askRequestId, undefined, mode);
+	}
+});
+
+test("only the elected turn head owns the avatar through the Ask card handoff", async (t) => {
+	const { container, render } = await mount(t, []);
+	const agentMark = { kind: "plate" };
+	const marks = () => [...container.querySelectorAll("[data-turn-avatar-gap]")];
+	for (const mode of ["ask-first", "prose-first", "work-first"]) {
+		const questions = [{ id: "q", question: "Continue from here?" }];
+		const user = userEntry();
+		const opening =
+			mode === "prose-first"
+				? [
+						entry({
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "A plan before the question." }],
+						}),
+					]
+				: mode === "work-first"
+					? [callEntry("head-work"), resultEntry("head-work")]
+					: [];
+		const call = requestEntry(mode, questions);
+		const ask = askRow(mode, call.ts * 1000 + 1, questions);
+		const result = requestResult(mode, ask.ask_id);
+		const answered = { ...ask, status: "answered", answers: { q: ["Yes"] } };
+		const receipt = durableAsk(answered, { tool_call_id: mode });
+		const history = [user, ...opening, call, result];
+		const opts = { agentMark, mountKey: mode };
+		const assertHead = (card, name) => {
+			assert.ok(card, `${mode}: ${name} card`);
+			assert.equal(
+				card.dataset.askRequestId,
+				`tool:${mode}`,
+				`${mode}: ${name} replacement`,
+			);
+			assert.equal(marks().length, 1, `${mode}: ${name} one avatar`);
+			const slot = card.closest("[data-lo-entry-key]");
+			assert.equal(
+				slot.contains(marks()[0]),
+				mode === "ask-first",
+				`${mode}: ${name} avatar ownership`,
+			);
+			return slot.dataset.loEntrySignature;
+		};
+		await render(replay(history).records, askOptions([ask], opts));
+		const card = openCard(container, ask.ask_id);
+		assertHead(card, "pending");
+		await render(replay(history).records, askOptions([answered], opts));
+		assertHead(cardFor(container, `tool:${mode}`), "answered");
+		const durable = replay([...history, receipt]).records;
+		await render(durable, askOptions([answered], opts));
+		assertHead(cardFor(container, receipt.id), "durable");
+		const cold = { ...opts, mountKey: `${mode}:cold` };
+		await render(durable, cold);
+		const marked = assertHead(cardFor(container, receipt.id), "cold");
+		await render(durable, { ...cold, agentMark: undefined });
+		assert.equal(marks().length, 0);
+		const unmarked = cardFor(container, receipt.id).closest(
+			"[data-lo-entry-key]",
+		).dataset.loEntrySignature;
+		assert.equal(
+			marked !== unmarked,
+			mode === "ask-first",
+			`${mode}: removing the mark invalidates only its own slot height`,
+		);
+	}
+});
+
+test("a paged-in request seats its receipt at the request without an Ask-only fold", async (t) => {
 	__resetTurnCollapseOpen();
 	const user = userEntry();
 	const questions = [{ id: "q", question: "Use the default?" }];
@@ -859,17 +1007,19 @@ test("a paged-in request seats its receipt after the fold without duplicating it
 		"without the earlier page the receipt stays in the journal",
 	);
 	await render(replay([...older, ...tail]).records);
-	const bar = container.querySelector('[data-run-ids*="tool:in-history"]');
+	const bar = container.querySelector('[data-segment-ids~="tool:side-work-0"]');
 	const card = cardFor(container, receipt.id);
 	assert.ok(bar && card);
-	assert.ok(before(bar, card) && before(card, cardFor(container, answer.id)));
-	const toolRow = () =>
+	assert.equal(card.dataset.askRequestId, "tool:in-history");
+	assert.ok(!container.querySelector('[data-segment-ids~="tool:in-history"]'));
+	assert.ok(before(card, bar) && before(bar, cardFor(container, answer.id)));
+	const workRow = () =>
 		bar.querySelector(
-			'[data-record-kind="tool"][data-record-id="tool:in-history"]',
+			'[data-record-kind="tool"][data-record-id="tool:side-work-0"]',
 		);
-	assert.ok(!toolRow(), "the request is folded");
+	assert.ok(!workRow(), "the unrelated work is folded");
 	await click(bar.querySelector("button[aria-expanded]"));
-	assert.ok(toolRow() && before(toolRow(), card));
+	assert.ok(workRow() && before(card, workRow()));
 	assert.ok(
 		cardFor(container, receipt.id) === card,
 		"expanding the bar does not remount the card",
@@ -1096,10 +1246,20 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		before(note, tool) && before(tool, checks),
 		"collapsed work is between the cards",
 	);
-	assert.ok(tool !== bar(`tool:call:${askId("note")}`));
+	assert.ok(!bar(`tool:call:${askId("note")}`), "no note-only disclosure");
+	const checksRequest = `tool:call:${askId("checks")}`;
+	assert.equal(tool.dataset.segmentIds, "tool:build-staging");
+	assert.ok(tool.dataset.runIds.split(" ").includes(checksRequest));
+	assert.equal(checks.dataset.askRequestId, checksRequest);
 	const toggle = tool.querySelector("button[aria-expanded]");
+	assert.match(toggle.textContent, /1 step\b/);
 	await click(toggle);
 	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
+	assert.equal(
+		tool.querySelector(`[data-record-id="${checksRequest}"]`),
+		null,
+		"the expanded work does not echo the card's question",
+	);
 	assert.equal(toggle.getAttribute("aria-expanded"), "true");
 	assert.ok(openCard(container, askId("note")) === note);
 	assert.ok(openCard(container, askId("checks")) === checks);
@@ -1168,8 +1328,23 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		container.querySelectorAll(`[data-record-id="${receiptId}"]`).length,
 		1,
 	);
+	const reloadedBar = bar("tool:build-staging");
+	const reloadedCard = cardFor(container, receiptId);
+	assert.ok(reloadedBar && before(reloadedBar, reloadedCard));
+	assert.deepEqual(
+		reloadedBar.dataset.segmentIds.split(" "),
+		[`tool:call:${askId("note")}`, "tool:build-staging"],
+		"reload keeps the unmatched note trace and Bash in the fold",
+	);
+	assert.equal(reloadedCard.dataset.askRequestId, checksRequest);
+	await click(reloadedBar.querySelector("button[aria-expanded]"));
+	assert.ok(workRow());
 	assert.ok(
-		before(bar(`tool:call:${askId("checks")}`), cardFor(container, receiptId)),
+		reloadedBar.querySelector(`[data-record-id="tool:call:${askId("note")}"]`),
+	);
+	assert.equal(
+		reloadedBar.querySelector(`[data-record-id="${checksRequest}"]`),
+		null,
 	);
 	assert.ok(!container.textContent.includes("synthetic-fold-value"));
 });

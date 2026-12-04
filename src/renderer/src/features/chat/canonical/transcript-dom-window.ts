@@ -21,6 +21,8 @@ export type EntryDescriptor = {
 	gapPx?: number;
 	estimateType?: string;
 	estimateText?: string;
+	/** Measured by the slot, but not part of the width-based body heuristic. */
+	estimateMarkHeight?: number;
 };
 
 /**
@@ -260,6 +262,7 @@ export function seedEntryEstimates<
 		| "gapPx"
 		| "estimateType"
 		| "estimateText"
+		| "estimateMarkHeight"
 		| "omitted"
 	>,
 >(
@@ -300,7 +303,7 @@ export function seedEntryEstimates<
 									entry.estimateText ?? "",
 									entry.gapPx ?? 0,
 									width,
-								)
+								) + (entry.estimateMarkHeight ?? 0)
 							: entry.estimate;
 			value = {
 				signature: entry.signature,

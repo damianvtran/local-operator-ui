@@ -179,6 +179,7 @@ import {
 	SESSION_FILENAME,
 	captureTabs,
 	readSession,
+	scrubSessionFileCallbacks,
 } from "./session-store";
 import { permittedScheme } from "./settle";
 import {
@@ -2201,6 +2202,10 @@ async function initializeBrowserHost(
 		// under the host's own bounded background budget, which is what stops a file full
 		// of rows — or one page that never answers — from withholding the browser until
 		// the RPC server exists (review round 1, R5).
+		// Old files can hold a sign-in callback (`?code=…`) written before captures
+		// scrubbed them; rewrite the file without those entries before anything
+		// reads it, so the secret leaves the disk on this launch.
+		scrubSessionFileCallbacks(sessionStore.filePath, log);
 		const recorded = readSession(sessionStore.filePath, log);
 		host.restoreTabs(recorded);
 		if (recorded.length) {

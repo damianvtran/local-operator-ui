@@ -1129,6 +1129,29 @@ test("an acknowledged own-write is not attributed to the reader (MINOR-3)", () =
 	}
 });
 
+test("a paging hold finds an Ask card after its record id becomes the durable receipt", () => {
+	const hook = mountHook();
+	try {
+		hook.requestReveal();
+		const card = hook.scroller.querySelector('[data-record-id="held-row"]');
+		card.dataset.askRequestId = card.dataset.recordId;
+		card.dataset.recordId = "durable-ask-receipt";
+		hook.growAboveAnchor();
+		assert.equal(
+			hook.scrollTop,
+			-26,
+			"the held request absorbs the 24px shift",
+		);
+		assert.equal(card.dataset.recordId, "durable-ask-receipt");
+		assert.equal(
+			hook.scroller.querySelector('[data-record-id="held-row"]'),
+			null,
+		);
+	} finally {
+		hook.close();
+	}
+});
+
 test("a write that changes nothing claims nothing, so the reader's next motion is attributed (MINOR-3)", () => {
 	const hook = mountHook();
 	try {

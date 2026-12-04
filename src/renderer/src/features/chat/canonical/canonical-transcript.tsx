@@ -259,6 +259,7 @@ import {
 	type InlineAskCard,
 	type InlineAskLayout,
 	type InlineAskReveal,
+	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
 import { InlineUiHost } from "./inline-ui-host";
@@ -3825,7 +3826,11 @@ const ASK_CARD_QUESTION_INSET = "px-3 py-2";
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
 type AskTimeout = Extract<TranscriptRecord, { kind: "ask_timeout" }>;
 
-type AskCardProps = { isSmallView: boolean; ownRow?: boolean } & (
+type AskCardProps = {
+	isSmallView: boolean;
+	ownRow?: boolean;
+	requestId?: string;
+} & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
 	| { record: AskResponse | AskTimeout }
 );
@@ -3855,9 +3860,7 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 		: [];
 	const questions = timeoutReceipt
 		? timeoutQuestions
-		: responseReceipt?.status === "dismissed"
-			? []
-			: (responseReceipt?.questions ?? pending?.questions ?? []);
+		: inlineAskQuestions(responseReceipt, pending?.questions);
 	const status = !responseReceipt
 		? null
 		: responseReceipt.status === "late" &&
@@ -3902,8 +3905,9 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 			)}
 			data-inline-ask={pending?.target.askId}
 			data-ask-receipt={receipt?.kind}
-			data-record-id={journalRecord?.id}
+			data-record-id={journalRecord?.id ?? props.requestId}
 			data-record-kind={journalRecord?.kind}
+			data-ask-request-id={props.requestId}
 			data-completion-anchor={journalRecord?.id}
 		>
 			{grouped && (
@@ -6462,7 +6466,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!region) return;
 		const row = [
 			...region.querySelectorAll<HTMLElement>("[data-record-id]"),
-		].find((element) => element.dataset.recordId === anchor.id);
+		].find(
+			(element) =>
+				element.dataset.recordId === anchor.id ||
+				element.dataset.askRequestId === anchor.id,
+		);
 		if (!row) {
 			const index = rowsRef.current.findIndex(
 				(entry) => entry.record.id === anchor.id,
@@ -7842,7 +7850,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		visible.forEach((row, index) => indexOf.set(row.record.id, index));
 
 		type ChatEntry =
-			| { kind: "ask"; card: InlineAskCard; fallback?: boolean }
+			| {
+					kind: "ask";
+					card: InlineAskCard;
+					fallback?: boolean;
+					requestId?: string;
+			  }
 			| {
 					kind: "group";
 					group: SectionGroup;
@@ -7973,7 +7986,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!askLayout.after.size && !askLayout.fallback.length) return entries;
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
-			inline.push(entry);
 			// The projected card terminates its anchor's span. Mount it once as a
 			// sibling, so opening the next bar cannot put its work above this card.
 			const anchor =
@@ -7982,9 +7994,42 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: entry.kind === "group"
 						? entry.group
 						: undefined;
-			if (!anchor) continue;
-			for (const card of askLayout.after.get(anchor.row.record.id) ?? [])
-				inline.push({ kind: "ask", card });
+			const anchorId = anchor?.row.record.id;
+			const cards =
+				anchorId === undefined ? undefined : askLayout.after.get(anchorId);
+			// Only the adjacent card can take the trace's slot. Keep partial bars
+			// intact: their controls still disclose work that has not been loaded.
+			const firstCard = cards?.[0];
+			const replacement =
+				firstCard?.replacesRequestId !== undefined &&
+				firstCard.replacesRequestId === anchorId &&
+				(entry.kind === "group" ||
+					(entry.kind === "bar" && !entry.segment.facts.partial))
+					? firstCard
+					: undefined;
+			if (!replacement) inline.push(entry);
+			else if (entry.kind === "bar" && entry.children.length > 1) {
+				// The Ask card now owns the trailing request's id and action. Keep
+				// the disclosure key and whole-run totals; only its painted children
+				// and the disclosure's own ids/count change.
+				const { segment } = entry;
+				inline.push({
+					...entry,
+					children: entry.children.slice(0, -1),
+					segment: {
+						...segment,
+						segmentIds: segment.segmentIds.filter((id) => id !== anchorId),
+						facts: { ...segment.facts, actions: segment.facts.actions - 1 },
+					},
+				});
+			}
+			for (const card of cards ?? []) {
+				inline.push({
+					kind: "ask",
+					card,
+					requestId: card === replacement ? anchorId : undefined,
+				});
+			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
 			if (indexOf.has(anchorId)) continue;
@@ -8027,9 +8072,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			: entry.kind === "group"
 				? [entry.group.row]
 				: [];
+	const entryCarriesTurnHead = (
+		entry: ChatEntryOf,
+		heads: ReadonlySet<string>,
+	) =>
+		entry.kind === "ask"
+			? entry.requestId !== undefined && heads.has(entry.requestId)
+			: slotCarriesTurnHead(entrySlotRows(entry), heads);
 	const viewStateStore = viewState.current.store;
 	const viewStateVersion = viewStateStore.version;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; `mountKeyOf` and `entrySlotRows` are pure helpers over `chatEntries`.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
 	const entryFacts = useMemo(
 		() =>
 			chatEntries.map((entry) => {
@@ -8041,15 +8093,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					return {
 						key: card.key,
 						firstId: card.key,
-						ids: record ? [record.id] : [],
+						ids: [entry.requestId, record?.id].filter((id) => id !== undefined),
 						gap: "item" as const,
 						type: "ask_response",
-						text:
-							record?.status === "dismissed"
-								? ""
-								: content.questions.map(({ question }) => question).join("\n"),
+						text: inlineAskQuestions(
+							"ask" in card ? card.ask.receipt : card.record,
+							"ask" in card ? card.ask.questions : undefined,
+						)
+							.map(({ question }) => question)
+							.join("\n"),
 						renderSignature: String(entryRecordRevision(content)),
-						marksHead: false,
+						marksHead: hasMark && entryCarriesTurnHead(entry, turnHeads),
 						markHeight,
 						open: false,
 						omitted: false,
@@ -8125,7 +8179,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const bucket = domWindowRequested
 					? estimateBucket(first.record, text)
 					: 0;
-				const marksHead = hasMark && slotCarriesTurnHead(entryRows, turnHeads);
+				const marksHead = hasMark && entryCarriesTurnHead(entry, turnHeads);
 				const userExpanded =
 					first.record.kind === "user" && viewStateStore.read(first.record.id);
 				return {
@@ -8188,6 +8242,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const containerWidth = containerWidthRef.current;
 		return slots.map((slot) => {
 			const facts = slot.indices.map((index) => entryFacts[index]);
+			const first = facts[0];
+			// An Ask slot takes over the request's mark. Its cold estimate and
+			// learned samples must not borrow the height of a bare card.
+			const askMark =
+				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
 			return {
 				key: slot.key,
 				recordIds: facts.flatMap((fact) => fact.ids),
@@ -8207,7 +8266,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								) + (fact.marksHead ? fact.markHeight : 0)),
 					0,
 				),
-				estimateKind: `${facts[0].type}:${facts[0].bucket}:${facts[0].open}:${facts[0].userExpanded}`,
+				estimateKind: `${first.type}:${first.bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimateMarkHeight: askMark,
 				gapPx: { first: 0, trace: 2, item: 12, turn: 32 }[facts[0].gap],
 				estimateType: facts[0].type,
 				estimateText: facts[0].text,
@@ -8516,6 +8576,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		);
 
 	const renderEntry = (entry: ChatEntryOf) => {
+		// The Ask replacement and folded bar follow the same turn-head election.
+		// Open rows paint their own mark inside renderGroup.
+		const entryAvatar =
+			entry.kind !== "group" &&
+			agentMark &&
+			entryCarriesTurnHead(entry, turnHeads) ? (
+				<MessageAvatar mark={agentMark} name={agentName} />
+			) : null;
 		if (entry.kind === "ask") {
 			const { card } = entry;
 			return (
@@ -8524,9 +8592,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					className={GAP.item[isSmallView ? 1 : 0]}
 					data-inline-ask-tail={entry.fallback ? "" : undefined}
 				>
+					{entryAvatar}
 					<AskCard
 						isSmallView={isSmallView}
 						ownRow
+						requestId={entry.requestId}
 						{...("record" in card
 							? { record: card.record }
 							: { ask: card.ask, onAnswer: inlineAskFeed?.onAnswer })}
@@ -8541,9 +8611,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				markdown={condenseSentence(entry.segment)}
 			>
 				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
-					{slotCarriesTurnHead(entrySlotRows(entry), turnHeads) && agentMark ? (
-						<MessageAvatar mark={agentMark} name={agentName} />
-					) : null}
+					{entryAvatar}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
@@ -8689,7 +8757,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					runIsCondensed(entry.supplementRun, openRuns, {
 						artifactOwner: entry.group.row.record.anchor,
 					}),
-				slotCarriesTurnHead(entrySlotRows(entry), turnHeads),
+				entryCarriesTurnHead(entry, turnHeads),
 			)
 		);
 	};

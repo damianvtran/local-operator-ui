@@ -602,8 +602,11 @@ export function useScrollPaging({
 		(id: string): AnchorSample | null => {
 			const el = containerRef.current;
 			if (!el) return null;
+			const escapedId = CSS.escape(id);
+			// A projected Ask keeps its leased request id as an alias when its
+			// primary record id switches to the durable receipt's journal id.
 			const row = el.querySelector<HTMLElement>(
-				`[data-record-id="${CSS.escape(id)}"], [data-lo-layout-anchor="${CSS.escape(id)}"]`,
+				`[data-record-id="${escapedId}"], [data-lo-layout-anchor="${escapedId}"], [data-ask-request-id="${escapedId}"]`,
 			);
 			if (!row) return null;
 			return {
