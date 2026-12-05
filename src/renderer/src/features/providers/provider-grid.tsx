@@ -26,6 +26,7 @@
  * wants is the worse failure).
  */
 
+import { aidaStatusKey } from "@features/aida/use-aida-target";
 import { ConfigApi } from "@shared/api/local-operator/config-api";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
@@ -482,6 +483,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
 		void queryClient.invalidateQueries({ queryKey: CONFIG_QUERY_KEY });
+		void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 	};
 
 	const makeDefault = async (provider: DesktopProvider) => {
@@ -518,6 +520,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 			});
 			// A removed credential changes whether a speech provider is ready.
 			void queryClient.invalidateQueries({ queryKey: voiceKeys.status });
+			void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 			onConnected?.();
 		} catch (error) {
 			showErrorToast(

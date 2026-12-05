@@ -25,6 +25,7 @@
  * field, and nothing was stored (UX U3).
  */
 
+import { aidaStatusKey } from "@features/aida/use-aida-target";
 import { categorizeProviderFailure } from "@shared/analytics/first-run-reasons";
 import { trackProductEvent } from "@shared/analytics/product-events";
 import { pollAuthOperation } from "@shared/api/local-operator/auth-operation";
@@ -766,6 +767,14 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		 * so neither replaces the other.
 		 */
 		void queryClient.invalidateQueries({ queryKey: ["config"] });
+		/*
+		 * AND AIDA'S READINESS: connecting a provider (Radient, ChatGPT/Claude
+		 * subscription, or API key) can flip `first_run_pending` from false to
+		 * true on a fresh install, so `aida.status` must refresh right away. Placed
+		 * after `config` so the proximity pin between `desktopKeys.catalogue` and
+		 * `commissionAccountRead` stays intact.
+		 */
+		void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 		/*
 		 * And the VERDICT, whose query is what the claim actually reads (code round
 		 * 2, M3). It sits AFTER the catalogue line rather than between the two

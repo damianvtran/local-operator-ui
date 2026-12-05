@@ -12,10 +12,10 @@
  * SETUP ENDS IN A CONVERSATION WITH AIDA (first-run onboarding, U1/A2). The
  * operator's rule: after setup the user lands INSIDE her conversation and SHE
  * speaks first. The last step's primary button is "Meet <her name>", and its
- * press is the attended request (`greet`) that ensures her session and arms her
- * hidden greeting - the only place the desktop asks for it, so a background
- * launch never does. Every other way out (Skip, Escape, a backend without her)
- * lands in the chat as before.
+ * press is the attended wizard request (`greet`) that ensures her session and
+ * arms her hidden greeting (while `useAidaFirstRunAutoGreet` handles fresh
+ * installs whose provider was connected outside the wizard). Every other way
+ * out (Skip, Escape, a backend without her) lands in the chat as before.
  *
  * DROP-OFF IS MEASURED (stage refresh): every step reports
  * `onboarding_step_viewed` when it becomes the visible one and
@@ -124,8 +124,12 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	// Step children subscribe independently; they cannot refresh their parent's
 	// retained title/progress elements, including while a step is unmounted.
 	const locale = useI18nLocale();
-	const { currentStep, setCurrentStep, completeModalOnboarding } =
-		useOnboardingStore();
+	const {
+		currentStep,
+		setCurrentStep,
+		completeModalOnboarding,
+		markMeetAidaDeclined,
+	} = useOnboardingStore();
 	const navigate = useNavigate();
 	/*
 	 * Whether step 1 has done its job. Read from the census, the same predicate
@@ -304,9 +308,18 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	 * a trap (UX U9).
 	 */
 	const finish = useCallback(() => {
+		/*
+		 * Only an explicit skip/dismiss ON the Meet Aida step declines proactive
+		 * auto-greet for this launch. Skipping Step 1 ("Skip for now") before a
+		 * provider is connected leaves `declinedMeetAida` false so Aida still
+		 * reaches out once the user connects Radient, a subscription, or an API key.
+		 */
+		if (currentStep === OnboardingStep.MEET) {
+			markMeetAidaDeclined();
+		}
 		completeModalOnboarding();
 		navigate("/chat");
-	}, [completeModalOnboarding, navigate]);
+	}, [completeModalOnboarding, currentStep, markMeetAidaDeclined, navigate]);
 
 	/**
 	 * "Meet <name>": ask her to say hello, then open her conversation.
@@ -339,6 +352,7 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 				 * backend answered 200. `/chat/null` is a pane showing nothing, so the
 				 * landing is the chat either way; only this sentence belongs to it.
 				 */
+				markMeetAidaDeclined();
 				navigate("/chat");
 				showErrorToast(
 					t("ui.onboarding.modal.error.aida_open_failed", { name: aidaName }),
@@ -349,6 +363,13 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 			const notice = aidaGreetHeldNotice(state, aidaName);
 			if (notice) showInfoToast(notice);
 		} catch (error) {
+			/*
+			 * The explicit "Meet Aida" press already tried `greet` and will surface
+			 * its fallback toast on `/chat`; mark declined for this launch so
+			 * `useAidaFirstRunAutoGreet` does not immediately fire a duplicate `greet`
+			 * against the same stale status snapshot when the modal closes.
+			 */
+			markMeetAidaDeclined();
 			completeModalOnboarding();
 			navigate("/chat");
 			const failure = aidaGreetFailure(error, aidaName);
@@ -357,7 +378,13 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 		} finally {
 			setMeeting(false);
 		}
-	}, [aidaControl, aidaName, completeModalOnboarding, navigate]);
+	}, [
+		aidaControl,
+		aidaName,
+		completeModalOnboarding,
+		markMeetAidaDeclined,
+		navigate,
+	]);
 
 	const isConnected = useCallback(
 		(id: string) => stageConnected(census.find((row) => row.id === id)),

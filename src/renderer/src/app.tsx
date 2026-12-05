@@ -18,7 +18,12 @@ import {
 
 import { AgentMessagesOnboarding } from "@features/agent-messages/agent-messages-onboarding";
 import { useAgentMessagesBusy } from "@features/agent-messages/use-agent-messages-busy";
-import { useAidaTarget } from "@features/aida/use-aida-target";
+import { isEmptyChatLanding } from "@features/aida/aida-control";
+import {
+	useAidaAutoGreetBusy,
+	useAidaFirstRunAutoGreet,
+	useAidaTarget,
+} from "@features/aida/use-aida-target";
 import { BrowserRoutePending } from "@features/browser/components/browser-workspace";
 import { useConsentAttentionLifetime } from "@features/browser/hooks/use-consent-attention-lifetime";
 // ChatPage is the boot route (/ redirects to /chat), so it stays statically
@@ -50,9 +55,12 @@ import { PeersCatalogueSync } from "@features/mesh/peers-catalogue";
 import { OnboardingModal } from "@features/onboarding";
 import { OnboardingProvider } from "@features/onboarding/components/onboarding-provider";
 import { ConnectProviderDialog } from "@features/providers/connect-provider-dialog";
+import { useConnectProviderStore } from "@features/providers/connect-provider-store";
 import { SessionSwitcher } from "@features/session-switcher/components/session-switcher";
 import { useSyncRecordingClaims } from "@features/settings/components/keyboard-shortcuts-section";
 import { LanguageDialog } from "@features/settings/components/language-dialog";
+import { useLanguageDialogStore } from "@features/settings/components/language-dialog-store";
+import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
 import { TeamBridgeAuthorizeNotices } from "@features/team-bridge/team-bridge-approval-notice";
 import { TeamBridgeEarlyColumn } from "@features/team-bridge/team-bridge-route-column";
 import { useTeamBridgeNotificationOpen } from "@features/team-bridge/use-team-bridge-notification-open";
@@ -98,6 +106,7 @@ import {
 	panelSessionIdOfView,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import { useOnboardingStore } from "@shared/store/onboarding-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import {
 	preloadWhenIdle,
@@ -242,7 +251,7 @@ const App: FC = () => {
 	const { pathname, search } = backgroundLocation;
 
 	// Check if this is a first-time user
-	const { isOnboardingActive } = useCheckFirstTimeUser();
+	const { isOnboardingActive, onboardingDecision } = useCheckFirstTimeUser();
 	const {
 		isLowCreditsDialogOpen,
 		openRadientConsole,
@@ -592,8 +601,13 @@ const App: FC = () => {
 	 * is displaying that session").
 	 */
 	const aidaCapabilities = useDesktopCapabilities();
-	const durableAida = useAidaTarget(
-		desktopFeatureEnabled(aidaCapabilities.data, "aida", 1),
+	const aidaCapable = desktopFeatureEnabled(aidaCapabilities.data, "aida", 1);
+	const durableAida = useAidaTarget(aidaCapable);
+	const connectDialogOpen = useConnectProviderStore((state) => state.open);
+	const settingsDialogOpen = useSettingsDialogStore((state) => state.open);
+	const languageDialogOpen = useLanguageDialogStore((state) => state.open);
+	const declinedMeetAida = useOnboardingStore(
+		(state) => state.declinedMeetAida,
 	);
 	const displayedSessionId = useCanonicalSessionsStore((state) => {
 		const draft = state.activeDraftKey
@@ -615,6 +629,41 @@ const App: FC = () => {
 	const agentMessagesBusy = useAgentMessagesBusy({
 		displayedSessionId,
 		archiveEnabled,
+	});
+	/*
+	 * Proactively hand a fresh install over to Aida once a provider/subscription/
+	 * Radient/API key is available, first-time-user onboarding has settled as
+	 * `"returning"`, and setup/overlay dialogs are closed. Uses
+	 * `useAidaAutoGreetBusy` (which allows an untouched launch-seeded empty draft
+	 * while blocking on actual typed input, active turns, archive confirmation,
+	 * or WebAuthn prompts) and `isEmptyChatLanding` (`displayedSessionId == null`
+	 * handles `undefined` from `panelSessionIdOfView`).
+	 */
+	const aidaAutoGreetBusy = useAidaAutoGreetBusy({
+		displayedSessionId,
+		archiveEnabled,
+	});
+	useAidaFirstRunAutoGreet({
+		aidaCapable,
+		aidaState: durableAida.data,
+		statusUpdatedAt: durableAida.dataUpdatedAt,
+		onboardingSettled: onboardingDecision === "returning",
+		onboardingActive: isOnboardingActive,
+		connectDialogOpen,
+		settingsDialogOpen,
+		otherModalOpen:
+			isCommandPaletteOpen ||
+			isCreateAgentDialogOpen ||
+			isLowCreditsDialogOpen ||
+			languageDialogOpen,
+		declinedInSession: declinedMeetAida,
+		onEmptyChatLanding: isEmptyChatLanding({
+			pathname,
+			displayedSessionId,
+			aidaSessionId: durableAida.data?.session_id,
+		}),
+		busy: aidaAutoGreetBusy,
+		navigate,
 	});
 	/* The console pane's slot claim, for a banner click that names a surface (design
 	 * 12.3): the click lands the conversation AND the pane that shows it. */

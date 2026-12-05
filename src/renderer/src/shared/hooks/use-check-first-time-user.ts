@@ -108,6 +108,7 @@ export const useCheckFirstTimeUser = () => {
 
 	return {
 		isFirstTimeUser,
+		onboardingDecision: decision,
 		isOnboardingActive,
 		activateOnboarding,
 		deactivateOnboarding,
