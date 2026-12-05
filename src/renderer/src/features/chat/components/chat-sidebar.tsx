@@ -149,6 +149,7 @@ import {
 	type ReactNode,
 	type PointerEvent as ReactPointerEvent,
 	type SetStateAction,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -1126,12 +1127,63 @@ function LiveDraftRow({
 	return children(liveDraftRow(row, typedTitle));
 }
 
+type SessionRowRenderer = (
+	row: CanonicalSessionRow,
+	nested: boolean,
+	tagDraggable: boolean,
+) => ReactNode;
+
+type MemoizedSessionRowProps = {
+	row: CanonicalSessionRow;
+	nested: boolean;
+	tagDraggable: boolean;
+	current: boolean;
+	menuOpen: boolean;
+	dragging: boolean;
+	suppressedFlyout: boolean;
+	marked: boolean;
+	notSent: boolean;
+	unstarted: boolean;
+	synthesized: boolean;
+	archived: boolean;
+	readAckKey: string;
+	moveKey: string;
+	remoteNetworkName: string;
+	teamDisplayLabel: string;
+	listNow: number;
+	basis: string;
+	groupBy: string;
+	chatSidebarView: unknown;
+	pinsEnabled: boolean;
+	archiveEnabled: boolean;
+	tagsAvailable: boolean;
+	onChatRoute: boolean;
+	locale: string;
+	onSelectConversation: (id: string) => void;
+	renderRef: MutableRefObject<SessionRowRenderer>;
+};
+
+/**
+ * Memoized row boundary so switching `selectedConversation` re-renders only
+ * the previously selected and newly selected rows instead of all 50-500 rows.
+ */
+const MemoizedSessionRow = memo(function MemoizedSessionRow({
+	row,
+	nested,
+	tagDraggable,
+	renderRef,
+}: MemoizedSessionRowProps) {
+	return <>{renderRef.current(row, nested, tagDraggable)}</>;
+});
+
 export function ChatSidebar({
 	selectedConversation,
 	onSelectConversation,
 	onStageDraft,
 }: Props) {
-	useI18nLocale();
+	const locale = useI18nLocale();
+	const sessionRowRenderRef = useRef<SessionRowRenderer>(() => null);
+	const prevPagedRowsRef = useRef<CanonicalSessionRow[]>([]);
 	const navigate = useNavigate();
 	const location = useLocation();
 	const requestPanel = usePanelPresentationStore((state) => state.requestPanel);
@@ -4166,18 +4218,38 @@ export function ChatSidebar({
 					}),
 		[searchActive, horizonComplete, catalogueActivityHead, horizonFrontierMs],
 	);
-	const reachable = withholdPastHorizon(rest, horizonMs, view.basis);
-	const arranged = searchActive
-		? rest
-		: pageOrder(reachable.rows, view.orderBy, view.basis);
-	const page = pageRows(arranged, {
-		limit: pageLimit(loads),
-		currentId: selectedConversation,
-		searching: searchActive,
-		withheld: reachable.withheld,
-	});
+	const reachable = useMemo(
+		() => withholdPastHorizon(rest, horizonMs, view.basis),
+		[rest, horizonMs, view.basis],
+	);
+	const arranged = useMemo(
+		() =>
+			searchActive ? rest : pageOrder(reachable.rows, view.orderBy, view.basis),
+		[searchActive, rest, reachable.rows, view.orderBy, view.basis],
+	);
+	const page = useMemo(
+		() =>
+			pageRows(arranged, {
+				limit: pageLimit(loads),
+				currentId: selectedConversation,
+				searching: searchActive,
+				withheld: reachable.withheld,
+			}),
+		[arranged, loads, selectedConversation, searchActive, reachable.withheld],
+	);
 	const liftedRow = page.lifted ? page.rows[0] : null;
-	const pagedRows = page.lifted ? page.rows.slice(1) : page.rows;
+	const pagedRows = useMemo(() => {
+		const next = page.lifted ? page.rows.slice(1) : page.rows;
+		const prev = prevPagedRowsRef.current;
+		if (
+			prev.length === next.length &&
+			prev.every((item, index) => item === next[index])
+		) {
+			return prev;
+		}
+		prevPagedRowsRef.current = next;
+		return next;
+	}, [page]);
 	/*
 	 * The two facts the foot needs, and the ref the extension reads - all three
 	 * measured from the page rather than from `matching`, because `pageRows` works
@@ -4296,7 +4368,10 @@ export function ChatSidebar({
 	 * one the region boundary's arrows write to. The basis is the view's, so the
 	 * bins, the row labels and the popover's counts below all read one clock.
 	 */
-	const sectioned = sectionRows(pagedRows, listNow, view.basis);
+	const sectioned = useMemo(
+		() => sectionRows(pagedRows, listNow, view.basis),
+		[pagedRows, listNow, view.basis],
+	);
 	const drawnSections = shownSections(view).filter(
 		(key): key is ChatListSection => key !== "pinned" && !isEntitySection(key),
 	);
@@ -4860,6 +4935,68 @@ export function ChatSidebar({
 		});
 	};
 	const sessionRow = (
+		row: CanonicalSessionRow,
+		nested = false,
+		tagDraggable = false,
+	) => {
+		const id = row.session_id;
+		const offersMove = offersPinnedMove(id, nested);
+		const moveKey = offersMove
+			? `${canMovePinnedRow(pinnedDrawnIds, id, -1) ? 1 : 0}${canMovePinnedRow(pinnedDrawnIds, id, 1) ? 1 : 0}`
+			: "";
+		const readAckKey =
+			readAckNotice?.sessionId === id
+				? `${readAckNotice.revision}:${readAckNotice.kind}`
+				: "";
+		const remoteNetworkName =
+			row.locality === "remote"
+				? (remoteNetworkNames.get(
+						typeof row.owner_device === "string" ? row.owner_device : "",
+					) ?? "")
+				: "";
+		const teamDisplayLabel = row.binding?.team
+			? teamLabelFor(row.binding.team)
+			: "";
+		return (
+			<MemoizedSessionRow
+				key={id}
+				row={row}
+				nested={nested}
+				tagDraggable={tagDraggable}
+				current={currentRowId !== undefined && currentRowId === id}
+				menuOpen={openMenuRowId === id}
+				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
+				suppressedFlyout={
+					pinDrag !== null ||
+					rowTagDrag.armedId !== null ||
+					tagRow !== null ||
+					teamBubbleHovered === id ||
+					teamBubbleFocused === id
+				}
+				marked={conversationMatches.has(id)}
+				notSent={notSent.has(id)}
+				unstarted={unstarted.has(id)}
+				synthesized={synthesized.has(id)}
+				archived={archiveFactValues[id] ?? row.archived === true}
+				readAckKey={readAckKey}
+				moveKey={moveKey}
+				remoteNetworkName={remoteNetworkName}
+				teamDisplayLabel={teamDisplayLabel}
+				listNow={listNow}
+				basis={view.basis}
+				groupBy={groupBy}
+				chatSidebarView={chatSidebarView}
+				pinsEnabled={pinsEnabled}
+				archiveEnabled={archiveEnabled}
+				tagsAvailable={tagsAvailable}
+				onChatRoute={location.pathname.startsWith("/chat")}
+				locale={locale}
+				onSelectConversation={onSelectConversation}
+				renderRef={sessionRowRenderRef}
+			/>
+		);
+	};
+	const renderSessionRow = (
 		row: CanonicalSessionRow,
 		nested = false,
 		tagDraggable = false,
@@ -7275,6 +7412,7 @@ export function ChatSidebar({
 			</ContextMenu>
 		);
 	};
+	sessionRowRenderRef.current = renderSessionRow;
 	/*
 	 * WHAT PRESSING A MARK DOES, by the mark's kind. `available` updates the item;
 	 * `failed` retries it (the server clears the backoff and re-runs) unless a retry

@@ -3429,7 +3429,9 @@ html[data-glass~="sidebar"]
  * rather than holding a 32 px band for nothing (design round 1, D2). The strip
  * sets the marker; see `SessionStatusStripProps["withholdContext"]`.
  */
-.composer-dock-shelf:has(> [data-lo-session-strip-bandless]:only-child) {
+.composer-dock-shelf:not([data-lo-composer-shelf-reserved]):has(
+		> [data-lo-session-strip-bandless]:only-child
+	) {
 	display: none;
 }
 
@@ -3437,9 +3439,26 @@ html[data-glass~="sidebar"]
 		:has(.composer-dock-shelf > *, [data-lo-composer-shelf-reserved])
 	),
 .composer-dock:has(
-		.composer-dock-shelf > [data-lo-session-strip-bandless]:only-child
+		.composer-dock-shelf:not([data-lo-composer-shelf-reserved])
+			> [data-lo-session-strip-bandless]:only-child
 	) {
 	padding-block-start: var(--composer-dock-inset);
+}
+
+@keyframes lo-composer-chrome-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-lo-composer-shelf-reserved] > *,
+	[data-lo-composer-activity-slot] > * {
+		animation: lo-composer-chrome-fade-in 140ms var(--ease-out-quart, ease-out);
+	}
 }
 
 .composer-dock-editor {

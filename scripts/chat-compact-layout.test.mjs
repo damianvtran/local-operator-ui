@@ -11,13 +11,15 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 after(() => dom.window.close());
 
-async function mount(t, { width, paddingRight }) {
+async function mount(t, { width, paddingRight, initialIsSmallView }) {
 	const host = document.createElement("div");
 	document.body.append(host);
 	const root = createRoot(host);
 	const column = createRef();
 	let passiveMount = false;
 	let measuredBeforePassive = false;
+	let renders = 0;
+	let firstRenderLayout;
 	let observed;
 	let deliver;
 	const originalObserver = globalThis.ResizeObserver;
@@ -43,15 +45,18 @@ async function mount(t, { width, paddingRight }) {
 		}
 	}
 	function Probe() {
+		renders += 1;
 		// Register before the production hook so a passive measurement cannot pass.
 		useEffect(() => {
 			passiveMount = true;
 		}, []);
-		const compact = useIsSmallChatView(column);
+		const compact = useIsSmallChatView(column, initialIsSmallView);
+		const mode = compact ? "compact" : "regular";
+		if (firstRenderLayout === undefined) firstRenderLayout = mode;
 		return createElement("div", {
 			ref: setColumn,
 			style: { paddingRight },
-			"data-layout": compact ? "compact" : "regular",
+			"data-layout": mode,
 		});
 	}
 	t.after(async () => {
@@ -63,6 +68,8 @@ async function mount(t, { width, paddingRight }) {
 	assert.equal(observed, column.current);
 	return {
 		measuredBeforePassive,
+		firstRenderLayout,
+		renders: () => renders,
 		layout: () => host.firstElementChild.dataset.layout,
 		resize: (width) => act(() => deliver([{ contentRect: { width } }])),
 	};
@@ -90,4 +97,22 @@ test("a hidden chat does not interpret zero as compact, then responds when shown
 	assert.equal(chat.layout(), "regular");
 	await chat.resize(500);
 	assert.equal(chat.layout(), "compact");
+});
+
+test("initialIsSmallView avoids a synchronous Render-1 layout flip when carried across switches", async (t) => {
+	const chat = await mount(t, {
+		width: 480,
+		paddingRight: "0px",
+		initialIsSmallView: true,
+	});
+	assert.equal(chat.firstRenderLayout, "compact");
+	assert.equal(chat.layout(), "compact");
+	assert.equal(
+		chat.renders(),
+		1,
+		"matching initialIsSmallView must not trigger a synchronous useLayoutEffect re-render",
+	);
+	await chat.resize(700);
+	assert.equal(chat.layout(), "regular");
+	assert.equal(chat.renders(), 2);
 });

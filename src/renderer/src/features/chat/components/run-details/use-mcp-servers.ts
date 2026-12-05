@@ -207,8 +207,9 @@ export function useRunPanelMcpServers({
 	const lastSignal = useRef(accelerator);
 	useEffect(() => {
 		if (lastSignal.current === accelerator) return;
+		const prev = lastSignal.current;
 		lastSignal.current = accelerator;
-		if (!enabled) return;
+		if (prev === null || !enabled) return;
 		void queryClient.invalidateQueries({ queryKey: key });
 	}, [accelerator, enabled, key, queryClient]);
 

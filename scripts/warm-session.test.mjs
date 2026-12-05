@@ -356,12 +356,13 @@ test("the warm is wired to the composer inside the subscribed panel, not above i
 	);
 	// And the Run-details model stays null for a draft (design review round 1,
 	// D2): a draft has no run, so the pane must not draw a roster while the user
-	// is merely typing. The frame is read through the hold (the always-visible
-	// rail): `runFrontend` is `frontend ?? heldFrontend`.
+	// is merely typing. The frame is read through the hold and cached revisit
+	// fallback (`displayFrontend = frontend ?? heldFrontend ?? cachedFrontend`).
 	assert.ok(
 		panel.includes("sessionId && runFrontend") &&
+			panel.includes("const runFrontend = displayFrontend;") &&
 			panel.includes(
-				"const runFrontend = canonical.frontend ?? canonical.heldFrontend;",
+				"const displayFrontend =\n\t\tcanonical.frontend ?? canonical.heldFrontend ?? canonical.cachedFrontend;",
 			),
 		"run details must be gated on the pane having a session",
 	);

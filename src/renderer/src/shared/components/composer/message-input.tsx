@@ -7005,13 +7005,31 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * column, where the placeholder swap to "Recording" wraps differently), so
 		 * one press cost two height changes (design round 3, D14).
 		 */
-		// biome-ignore lint/correctness/useExhaustiveDependencies: deps are re-measure triggers, not values read in the body
+		const hasMeasuredNonEmpty = useRef(false);
 		useEffect(() => {
 			const el = textareaRef.current;
 			if (!el) return;
+			// On a fresh mount with an empty idle composer, CSS already sizes the
+			// single-line box: skip `height = "auto"` + `scrollHeight` forced reflow
+			// while still measuring once the field becomes non-empty or clears back.
+			const emptyIdle =
+				newMessage === "" &&
+				!isRecording &&
+				!isTranscribing &&
+				!isPreparing &&
+				!hostNotice?.blocksInput;
+			if (emptyIdle && !hasMeasuredNonEmpty.current) return;
+			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
 			el.style.height = "auto";
 			el.style.height = `${el.scrollHeight}px`;
-		}, [newMessage, textareaRef, isRecording, isTranscribing, isPreparing]);
+		}, [
+			newMessage,
+			textareaRef,
+			isRecording,
+			isTranscribing,
+			isPreparing,
+			hostNotice?.blocksInput,
+		]);
 
 		/*
 		 * A HOST-GATED EMPTY BOX FITS ITS SENTENCE (#1458 design r1 D3 / UX U9).

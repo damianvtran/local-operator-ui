@@ -1409,16 +1409,23 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * route: `chat-page.tsx` clears its sentence when the draft key or the route
 	 * identity moves, and a switch from this column moves both.
 	 */
+	const handleSelectConversation = useCallback(
+		(id: string) => void openConversation(navigate, id, "sidebar"),
+		[navigate],
+	);
+	const handleStageDraft = useCallback(
+		(target?: ChatTarget, fresh?: boolean) => {
+			useCanonicalSessionsStore.getState().stageDraft(target, fresh);
+			navigate("/chat");
+		},
+		[navigate],
+	);
+
 	const listBody: ReactNode = (
 		<ChatSidebar
 			selectedConversation={activeSessionId ?? undefined}
-			onSelectConversation={(id: string) =>
-				void openConversation(navigate, id, "sidebar")
-			}
-			onStageDraft={(target?: ChatTarget, fresh?: boolean) => {
-				useCanonicalSessionsStore.getState().stageDraft(target, fresh);
-				navigate("/chat");
-			}}
+			onSelectConversation={handleSelectConversation}
+			onStageDraft={handleStageDraft}
 		/>
 	);
 

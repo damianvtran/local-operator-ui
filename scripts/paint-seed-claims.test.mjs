@@ -93,7 +93,10 @@ export default { useState, useEffect, useLayoutEffect, useInsertionEffect, useRe
 const bundle = await build({
 	stdin: {
 		contents: `
-			export { useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
+			export {
+				catalogueReconciledPaintBusy,
+				useCanonicalSessionStream,
+			} from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { __resetPaintCache, readPaint, writePaint, writePaintScroll } from "./src/renderer/src/shared/store/paint-cache";
 		`,
@@ -142,6 +145,7 @@ const hook = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
 const {
+	catalogueReconciledPaintBusy,
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore,
 	__resetPaintCache,
@@ -661,5 +665,223 @@ test("the transcript is handed the view's coverage flag", () => {
 		code("src/renderer/src/features/chat/components/chat-content.tsx"),
 		PAINT_COMPLETE_PROP,
 		"a dropped or renamed prop disables the anchor rule the whole PR rests on",
+	);
+});
+
+test("cachedFrontend, cachedOpenFrame, and cachedHasMore seed Frame 1 while keeping frontend/heldFrontend null, then clear on snapshot/history and survive rapid leave", async () => {
+	__resetPaintCache();
+	const cachedFrame = {
+		runs: new Map([["a1", { actionCount: 4, partial: true }]]),
+		page: { carried: new Set(["u1", "a1"]), tailId: "a1" },
+	};
+	writePaint(SESSION, {
+		transcript: COMPLETE_PAINTED,
+		cachedFrontend: {
+			state_version: 2,
+			session_id: SESSION,
+			epoch: "e-old",
+			sequence: 10,
+			attention: {
+				unseen: true,
+				anchor_id: "a1",
+				epoch: "e-old",
+				sequence: 10,
+			},
+			cwd: "/Users/me/cached-dir",
+			conversation_title: "Cached Title",
+			conversation_title_user_set: false,
+			conversation_title_forked: false,
+			goal: "Stay steady",
+			goal_status: "active",
+			active_agent: "coder",
+			active_team: "lopdev",
+			selected_model: null,
+			effective_model: null,
+			streaming: true,
+			generation: 1,
+			pending_gate: { kind: "approval", id: "old-gate" },
+			history_cursor: null,
+			live_events: [{ type: "delta" }],
+			queued_steering: [],
+			jobs: [],
+			todos: [],
+			wakes: [],
+			monitors: [],
+			mcp_servers: [],
+			model_catalogue: [],
+			context_tokens: 4000,
+			context_is_estimate: false,
+			context_window: 100_000,
+			context_breakdown: null,
+			cumulative_parent_cost: 0.12,
+			subagent_cost: null,
+			cost_knowledge: "exact",
+		},
+		openFrame: cachedFrame,
+		hasMore: true,
+	});
+	subscriptions.length = 0;
+	requests.length = 0;
+	rafQueue = [];
+	useCanonicalSessionsStore.setState({
+		activeSessionId: null,
+		drafts: {},
+		sessions: [],
+	});
+
+	const runtime = makeRuntime();
+	let mountedSession = SESSION;
+	const frames = [];
+	runtime.render = () => {
+		const view = useCanonicalSessionStream(
+			mountedSession,
+			true,
+			true,
+			mountedSession ?? undefined,
+			{ journalOrder: true },
+		);
+		frames.push(view);
+		return view;
+	};
+	runtime.rerender();
+
+	const seeded = frames[0];
+	assert.equal(seeded.stale, true);
+	assert.equal(
+		seeded.frontend,
+		null,
+		"frontend stays null until live snapshot",
+	);
+	assert.equal(seeded.heldFrontend, null, "heldFrontend stays reconnect-only");
+	assert.equal(seeded.cachedFrontend?.cwd, "/Users/me/cached-dir");
+	assert.equal(seeded.cachedFrontend?.streaming, false);
+	assert.equal(seeded.cachedFrontend?.pending_gate, null);
+	assert.equal("attention" in (seeded.cachedFrontend ?? {}), false);
+	assert.equal(seeded.cachedOpenFrame, cachedFrame);
+	assert.equal(seeded.cachedHasMore, true);
+	assert.equal(
+		seeded.transcript.hasMore,
+		false,
+		"stored transcript paging cursor remains false while stale",
+	);
+
+	// Initial cached-paint connect omits orderIds (empty array under journalOrder)
+	// so prewarmed streams can be adopted instead of discarded as why=resuming.
+	assert.equal(subscriptions.length, 1);
+	assert.deepEqual(
+		subscriptions[0].args.orderIds,
+		[],
+		"initial stale cached connect must send empty orderIds for prewarm adoption",
+	);
+
+	// Rapid leave before snapshot arrives carries cachedFrontend, openFrame, and hasMore forward.
+	mountedSession = null;
+	runtime.rerender();
+	const carried = readPaint(SESSION);
+	assert.equal(carried?.cachedFrontend?.cwd, "/Users/me/cached-dir");
+	assert.equal(carried?.openFrame, cachedFrame);
+	assert.equal(carried?.hasMore, true);
+
+	// Re-enter via a fresh keyed mount (mirroring ChatPage's panelMountKeyFor)
+	// and deliver live snapshot: cachedFrontend clears immediately and
+	// cachedOpenFrame/cachedHasMore retire when usable history lands.
+	const reenter = makeRuntime();
+	frames.length = 0;
+	reenter.render = () => {
+		const view = useCanonicalSessionStream(SESSION, true, true, SESSION, {
+			journalOrder: true,
+		});
+		frames.push(view);
+		return view;
+	};
+	reenter.rerender();
+	assert.equal(frames[0].cachedFrontend?.cwd, "/Users/me/cached-dir");
+	deliver(openFrame(1, false));
+	deliver(snapshotFrame(2, { streaming: false }));
+	await pump();
+	const settled = frames.at(-1);
+	assert.equal(settled.stale, false);
+	assert.ok(settled.frontend !== null);
+	assert.equal(settled.cachedFrontend, null);
+	assert.equal(settled.cachedOpenFrame, null);
+	assert.equal(settled.cachedHasMore, false);
+});
+
+test("paintBusy reconciles against a strictly newer idle live catalogue row", () => {
+	const savedAt = 10_000;
+	assert.equal(
+		catalogueReconciledPaintBusy(true, savedAt, {
+			session_id: SESSION,
+			status: { code: "recent", label: "Idle" },
+			live_state: "idle",
+			updated_at: 11,
+		}),
+		false,
+	);
+	assert.equal(
+		catalogueReconciledPaintBusy(true, savedAt, {
+			session_id: SESSION,
+			status: { code: "recent", label: "Idle" },
+			live_state: "idle",
+			updated_at: 10,
+		}),
+		true,
+	);
+	for (const row of [
+		{ status: { code: "busy", label: "Working" }, updated_at: 20 },
+		{ status: { code: "delegating", label: "Delegating" }, updated_at: 20 },
+		{
+			status: { code: "recent", label: "Idle" },
+			live_state: "busy",
+			updated_at: 20,
+		},
+		{
+			status: { code: "recent", label: "Idle" },
+			background_work: true,
+			updated_at: 20,
+		},
+		{
+			status: { code: "recent", label: "Idle" },
+			link_down: true,
+			updated_at: 20,
+		},
+		{ updated_at: 20 },
+	]) {
+		assert.equal(
+			catalogueReconciledPaintBusy(true, savedAt, {
+				session_id: SESSION,
+				...row,
+			}),
+			true,
+		);
+	}
+	__resetPaintCache();
+	writePaint(SESSION, { transcript: COMPLETE_PAINTED, busy: true });
+	const saved = readPaint(SESSION);
+	useCanonicalSessionsStore.setState({
+		activeSessionId: null,
+		drafts: {},
+		sessions: [
+			{
+				session_id: SESSION,
+				title: "Finished while away",
+				status: { code: "recent", label: "Idle" },
+				live_state: "idle",
+				updated_at: Math.ceil(saved.savedAt / 1000) + 5,
+			},
+		],
+	});
+	const runtime = makeRuntime();
+	const frames = [];
+	runtime.render = () => {
+		const view = useCanonicalSessionStream(SESSION, true);
+		frames.push(view);
+		return view;
+	};
+	runtime.rerender();
+	assert.equal(
+		frames[0].paintBusy,
+		false,
+		"a finished turn whose live catalogue row is strictly newer and idle paints condensed on Frame 1",
 	);
 });

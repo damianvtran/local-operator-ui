@@ -104,6 +104,7 @@ import { formatDirectory } from "@shared/utils/path-utils";
 import { showSuccessToast } from "@shared/utils/toast-manager";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+	type MutableRefObject,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -246,7 +247,7 @@ import {
 	sameWorkspaceTarget,
 	workspaceHeaderTitle,
 } from "../workspace-tabs-model";
-import { ChatContent } from "./chat-content";
+import { ChatContent, type ChatPaneLayout } from "./chat-content";
 import { ChatHeaderDraftTarget } from "./chat-header-draft-target";
 import { draftTargetChipShown } from "./chat-header-draft-target-model";
 import type { HeaderIdentityData } from "./chat-header-identity";
@@ -351,12 +352,14 @@ function SessionPanel({
 	onStartNewChat,
 	workspaceTabs,
 	routeNotice,
+	paneLayoutRef,
 }: {
 	routeNotice: ReactNode;
 	workspaceTabs: (activeTitle: string | null) => ReactNode;
 	identity: string;
 	draftKey: string | null;
 	sessionId?: string;
+	paneLayoutRef: MutableRefObject<ChatPaneLayout>;
 	/**
 	 * The console this pane is showing: the pending owner while the view is still
 	 * a draft, this conversation's id otherwise. Computed by the page
@@ -1202,7 +1205,9 @@ function SessionPanel({
 	 * every terminal state and by a real session change, so it cannot keep a stale
 	 * roster on screen past the stream it describes.
 	 */
-	const runFrontend = canonical.frontend ?? canonical.heldFrontend;
+	const displayFrontend =
+		canonical.frontend ?? canonical.heldFrontend ?? canonical.cachedFrontend;
+	const runFrontend = displayFrontend;
 	const runDetailsLocale = useI18nLocale();
 	const runDetails = useMemo(() => {
 		// Cadence labels are derived copy. A retained frontend is unchanged when
@@ -4133,7 +4138,7 @@ function SessionPanel({
 	 */
 	const draftTeamName =
 		draft?.target?.kind === "team" ? draft.target.name : null;
-	const liveTeamName = canonical.frontend?.active_team || null;
+	const liveTeamName = displayFrontend?.active_team || null;
 	const teamNames = useTeams(
 		Boolean(draftTeamName || liveTeamName) &&
 			desktopFeatureEnabled(capabilities.data, "team_catalogue"),
@@ -4146,7 +4151,7 @@ function SessionPanel({
 	}, [teamNames.data]);
 	const loadedTargetDisplay =
 		(liveTeamName ? teamLabelFor(liveTeamName) : "") ||
-		canonical.frontend?.active_agent ||
+		displayFrontend?.active_agent ||
 		(draft?.target
 			? draft.target.kind === "team"
 				? teamLabelFor(draft.target.name)
@@ -4175,7 +4180,7 @@ function SessionPanel({
 		sessionId ? state.forgotten[sessionId]?.title : undefined,
 	);
 	const loaded =
-		[canonical.frontend?.active_agent, canonical.frontend?.active_team]
+		[displayFrontend?.active_agent, displayFrontend?.active_team]
 			.filter(Boolean)
 			.join(" · ") ||
 		[boundRow?.binding?.agent, boundRow?.binding?.team]
@@ -4218,7 +4223,7 @@ function SessionPanel({
 	 * frames is entitled to know which fact the mark is.
 	 */
 	const speakerAgent =
-		canonical.frontend?.active_agent ||
+		displayFrontend?.active_agent ||
 		boundRow?.binding?.agent ||
 		(draft?.target?.kind === "agent" ? draft.target.name : "") ||
 		null;
@@ -4284,7 +4289,7 @@ function SessionPanel({
 		 */
 		draftSessionId: draft?.sessionId,
 		draftTarget: loadedTargetDisplay,
-		liveTitle: canonical.frontend?.conversation_title,
+		liveTitle: displayFrontend?.conversation_title,
 		// The row's own name, or - for a conversation this window has deleted - the
 		// name that row wore when it went.
 		catalogueTitle: boundRow?.title ?? forgottenTitle,
@@ -4369,8 +4374,8 @@ function SessionPanel({
 		})
 			? ({
 					sessionId,
-					activeAgent: canonical.frontend?.active_agent ?? null,
-					activeTeam: canonical.frontend?.active_team ?? null,
+					activeAgent: displayFrontend?.active_agent ?? null,
+					activeTeam: displayFrontend?.active_team ?? null,
 					boundAgent: boundRow?.binding?.agent ?? null,
 					boundTeam: boundRow?.binding?.team ?? null,
 					/*
@@ -4379,7 +4384,7 @@ function SessionPanel({
 					 * is the model's one predicate, not this site's, so an older
 					 * host's absent field and `{}` both reach it as they arrived.
 					 */
-					effectiveIdentity: canonical.frontend?.effective_identity ?? null,
+					effectiveIdentity: displayFrontend?.effective_identity ?? null,
 					hostKey: headerHostKey(boundRow),
 					frameEpoch: canonical.frontend?.epoch ?? null,
 				} satisfies HeaderIdentityData)
@@ -4613,16 +4618,14 @@ function SessionPanel({
 		draft?.admissionAttempted && !draft.pending
 			? draft.admissionRequestId
 			: undefined;
-	const settledByOwner = useCanonicalSessionsStore(() =>
-		unresolvedRequestId
-			? canonical.transcript.index.get(unresolvedRequestId)
-			: undefined,
-	);
-	const ownerHasIt = useCanonicalSessionsStore(() => {
+	const settledByOwner = unresolvedRequestId
+		? canonical.transcript.index.get(unresolvedRequestId)
+		: undefined;
+	const ownerHasIt = (() => {
 		if (!unresolvedRequestId) return false;
 		const record = canonical.transcript.records[settledByOwner ?? -1];
 		return record?.kind === "user" && !record.local;
-	});
+	})();
 	useEffect(() => {
 		if (!unresolvedRequestId || !ownerHasIt || !draftIdentity) return;
 		useConversationInputStore.getState().reconcileDelivered(identity);
@@ -5164,7 +5167,7 @@ function SessionPanel({
 						 * because the same state publishes `status: "reconnecting"` and
 						 * the transcript paints its Reconnecting line.
 						 */
-						frontend: canonical.frontend ?? canonical.heldFrontend,
+						frontend: displayFrontend,
 						servingLocality,
 						/*
 						 * The ask reading this page resolved from the canonical frame and the
@@ -5245,6 +5248,7 @@ function SessionPanel({
 			sessionId,
 			canonical.frontend,
 			canonical.heldFrontend,
+			displayFrontend,
 			canonical.contextCarried,
 			servingLocality,
 			readingsDroppedFor,
@@ -5314,7 +5318,7 @@ function SessionPanel({
 						 */
 						workspaceHeaderTitle({
 							draftSentence: draftKey && !draft?.sessionId ? title : null,
-							liveTitle: canonical.frontend?.conversation_title,
+							liveTitle: displayFrontend?.conversation_title,
 							catalogueTitle: boundRow?.title ?? forgottenTitle,
 						}),
 					)}
@@ -5459,11 +5463,11 @@ function SessionPanel({
 								starting && !draft?.sessionId
 								? resolveFirstSendDescription({
 										targetDisplay: loadedTargetDisplay,
-										liveCwd: canonical.frontend?.cwd,
+										liveCwd: displayFrontend?.cwd,
 										stagedCwd: cwd,
 									})
 								: draft?.sessionId
-									? canonical.frontend?.cwd ||
+									? displayFrontend?.cwd ||
 										cwd ||
 										t("ui.chat.header.canonical_chat")
 									: /*
@@ -5481,7 +5485,7 @@ function SessionPanel({
 										 * which is what the header's `description` prop takes; `undefined`
 										 * would fall back to the component's own default sentence.
 										 */
-										canonical.frontend?.cwd || cwd || ""
+										displayFrontend?.cwd || cwd || ""
 							: /*
 								 * LIVE: the value the chip paints, not `canonical.frontend?.cwd`.
 								 *
@@ -5768,6 +5772,7 @@ function SessionPanel({
 					mentionsEnabled={mentionsEnabled}
 					mentionsUnsupported={mentionsUnsupported}
 					pulses={canonical.subagentPulses}
+					paneLayoutRef={paneLayoutRef}
 					canonical={{
 						view,
 						/*
@@ -6095,6 +6100,12 @@ export function ChatPage() {
 	// The transcript remounts on navigation, but both tab lanes belong to
 	// the workspace. Keep their viewport at the page's unkeyed lifetime.
 	const workspaceViewport = useRef({ pinned: 0, regular: 0 });
+	// Keep the last measured pane dimensions across switches so the newly keyed
+	// panel starts with exact `paneRowWidth` and `isSmallView` on Render 1.
+	const paneLayoutRef = useRef<ChatPaneLayout>({
+		paneRowWidth: 0,
+		isSmallView: false,
+	});
 	const workspaceActive = id
 		? ({ kind: "session", id } as const)
 		: draftKey
@@ -6207,6 +6218,7 @@ export function ChatPage() {
 						consoleOwner={consoleOwner}
 						onStartNewChat={startNewChatRoute}
 						routeNotice={routeNotice}
+						paneLayoutRef={paneLayoutRef}
 						workspaceTabs={(activeTitle) => (
 							<WorkspaceTabs
 								viewport={workspaceViewport.current}

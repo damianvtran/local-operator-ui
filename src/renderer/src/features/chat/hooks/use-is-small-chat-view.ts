@@ -1,9 +1,12 @@
-import { type RefObject, useLayoutEffect, useState } from "react";
+import { type RefObject, useLayoutEffect, useRef, useState } from "react";
 
 export function useIsSmallChatView(
 	container: RefObject<HTMLDivElement | null>,
+	initialIsSmallView = false,
 ) {
-	const [isSmallView, setIsSmallView] = useState(false);
+	const [isSmallView, setIsSmallView] = useState(initialIsSmallView);
+	const isSmallViewRef = useRef(initialIsSmallView);
+	isSmallViewRef.current = isSmallView;
 
 	// The shelf and transcript share this mode. Waiting for the first resize
 	// delivery would let a freshly switched, narrow chat paint in regular mode.
@@ -12,7 +15,11 @@ export function useIsSmallChatView(
 		if (!element) return;
 
 		const update = (width: number) => {
-			if (width > 0) setIsSmallView(width < 550);
+			if (width <= 0) return;
+			const next = width < 550;
+			if (next === isSmallViewRef.current) return;
+			isSmallViewRef.current = next;
+			setIsSmallView(next);
 		};
 		const width = element.getBoundingClientRect().width;
 		if (width > 0) {

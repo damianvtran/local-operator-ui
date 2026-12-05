@@ -78,6 +78,7 @@ import { showErrorToast } from "@shared/utils/toast-manager";
 import { useQueryClient } from "@tanstack/react-query";
 import React, {
 	type FC,
+	type MutableRefObject,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -918,6 +919,18 @@ type ChatContentProps = {
 	 * reader's refresh cadence (`§ 5.3`).
 	 */
 	pulses?: Readonly<Record<string, number>>;
+	/**
+	 * Last measured pane dimensions carried across unkeyed `ChatPage` switches so
+	 * freshly mounted conversation panels start on Render 1 with the exact
+	 * `paneRowWidth` and `isSmallView` (no pre-paint `useLayoutEffect` double
+	 * render or narrow-window `canvasDocked` flash).
+	 */
+	paneLayoutRef?: MutableRefObject<ChatPaneLayout>;
+};
+
+export type ChatPaneLayout = {
+	paneRowWidth: number;
+	isSmallView: boolean;
 };
 
 /**
@@ -1128,6 +1141,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		mentionsEnabled = false,
 		mentionsUnsupported = false,
 		pulses,
+		paneLayoutRef,
 	}) => {
 		// Copy stays live across a backend locale change without touching tab state.
 		useI18nLocale();
@@ -1477,8 +1491,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * condensation, align walk included.
 		 */
 		const openFrameForPane = useMemo(
-			() => openFrameFacts(canonical?.view.history),
-			[canonical?.view.history],
+			() =>
+				openFrameFacts(canonical?.view.history) ??
+				canonical?.view.cachedOpenFrame ??
+				null,
+			[canonical?.view.history, canonical?.view.cachedOpenFrame],
 		);
 		const canonicalStop = useMemo(
 			() =>
@@ -1623,7 +1640,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			onContinueInNewSession: handleContinueInNewUnsharedSession,
 		});
 
-		const isSmallView = useIsSmallChatView(chatContainerRef);
+		const isSmallView = useIsSmallChatView(
+			chatContainerRef,
+			paneLayoutRef?.current.isSmallView ?? false,
+		);
+		useLayoutEffect(() => {
+			if (paneLayoutRef) paneLayoutRef.current.isSmallView = isSmallView;
+		}, [paneLayoutRef, isSmallView]);
 
 		/*
 		 * THE RIGHT SLOT'S ONE WIDTH (#677), declared here because this is the
@@ -2041,21 +2064,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
-		const [paneRowWidth, setPaneRowWidth] = useState(0);
-		const paneRowWidthRef = useRef(0);
+		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
+		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
+		const paneRowWidthRef = useRef(initialPaneRowWidth);
 		useLayoutEffect(() => {
 			const row = runPanelRowRef.current;
 			if (!row) return;
 			const measure = () => {
 				const width = row.getBoundingClientRect().width;
+				const prev = paneRowWidthRef.current;
 				paneRowWidthRef.current = width;
-				setPaneRowWidth(width);
+				if (paneLayoutRef) paneLayoutRef.current.paneRowWidth = width;
+				if (width !== prev) setPaneRowWidth(width);
 			};
 			measure();
 			const observer = new ResizeObserver(measure);
 			observer.observe(row);
 			return () => observer.disconnect();
-		}, []);
+		}, [paneLayoutRef]);
 		/*
 		 * THE PRESENTATION FACT, read live rather than at render: the row's first
 		 * measurement is a layout effect, and a decision can run in the commit that
@@ -3236,6 +3262,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											transcript={canonical.view.transcript}
 											inlineAskFeed={inlineAskFeed}
 											openFrame={openFrameForPane}
+											cachedOlderRowsExist={canonical.view.cachedHasMore}
 											agentMark={agentAvatar}
 											agentName={agentSpeakerName}
 											undelivered={undeliveredOnScreen}

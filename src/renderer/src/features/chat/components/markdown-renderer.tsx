@@ -796,7 +796,7 @@ const useMathPipeline = (
  * accepted false negative of plain-until-known, recorded on the pull request
  * rather than discovered by a reader.
  */
-const useLinkEvidence = (
+export const useLinkEvidence = (
 	content: string,
 	linkify: boolean,
 	documentId?: string,
@@ -806,6 +806,7 @@ const useLinkEvidence = (
 		if (!linkify) return; // a streaming row is parsed but not linkified
 		const suspects = ambiguousTargetsIn(content);
 		if (suspects.length === 0) return;
+		const before = suspects.map(evidenceFor);
 		let live = true;
 		const armed = new Set(suspects);
 		const stop = subscribeProbes((landed) => {
@@ -821,13 +822,16 @@ const useLinkEvidence = (
 			),
 		).then(() => {
 			/*
-			 * An answer that landed before this effect subscribed - another row, or
-			 * the toolbar, asked first - is caught here rather than by the
-			 * subscription: the ask above returns immediately when every spelling is
-			 * already cached, and nothing would notify a listener that arrived after
-			 * the fact.
+			 * Only re-render when the probe actually changed at least one target's
+			 * evidence compared to what was already cached before `probeTargets` ran.
+			 * On a conversation revisit every path is already cached, so the initial
+			 * Markdown render already used the final evidence and a second AST parse
+			 * would be pure waste.
 			 */
-			if (live && suspects.some((target) => evidenceFor(target) !== "unknown"))
+			if (
+				live &&
+				suspects.some((target, index) => evidenceFor(target) !== before[index])
+			)
 				setTick((count) => count + 1);
 		});
 		return () => {

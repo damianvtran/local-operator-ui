@@ -53,8 +53,10 @@ import {
 	repairJournalOrder,
 } from "@features/chat/canonical/journal-order-repair";
 import {
+	type OpenFrameFacts,
 	entryRecordKey,
 	openFrameCoversHeld,
+	openFrameFacts,
 } from "@features/chat/canonical/open-frame";
 import {
 	type CursorUpdate,
@@ -123,6 +125,7 @@ import { useAsideStore } from "@shared/store/aside-store";
  * reason.
  */
 import {
+	type CanonicalSessionRow,
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
@@ -338,6 +341,16 @@ export type CanonicalSessionView = {
 	 */
 	heldFrontend: CanonicalFrontendState | null;
 	/**
+	 * Display-only cached frontend readings from the renderer's paint cache,
+	 * shown on Frame 1 of revisits while `frontend` remains `null` until the
+	 * live snapshot arrives.
+	 *
+	 * Kept distinct from `frontend` (so epoch/read-receipt invariants hold) and
+	 * from `heldFrontend` (so normal cached switches do not wear reconnect "Last
+	 * reading" chrome). Cleared on live snapshot arrival and terminal states.
+	 */
+	cachedFrontend: CanonicalFrontendState | null;
+	/**
 	 * Whether the context reading the pane is painting was CARRIED from before a
 	 * cold/attaching snapshot rather than measured by the live owner.
 	 *
@@ -527,6 +540,19 @@ export type CanonicalSessionView = {
 	 * a metadata-only snapshot cannot retire it. An applied history page does.
 	 */
 	paintComplete: boolean | null;
+	/**
+	 * Cached open-frame run facts seeded from the paint cache so condensed
+	 * `<TurnSummary>` bars paint exact counts and `partial` status on Frame 1.
+	 * Retired in the same commit where usable history lands.
+	 */
+	cachedOpenFrame: OpenFrameFacts | null;
+	/**
+	 * Display-only hint seeded from the paint cache that older rows exist above
+	 * the cached window (keeps `transcript.hasMore = false` / `oldestId = null`
+	 * so paging cursors never fire against stale rows). Retired when usable
+	 * history lands.
+	 */
+	cachedHasMore: boolean;
 	/**
 	 * True when the backend says this conversation is not on this machine (M6).
 	 *
@@ -2420,6 +2446,47 @@ export function peekLocalEcho(
  * draft key. Same order either way - a send is NEWER than the cached rows - and
  * one seeding site is one place for the rule to live.
  */
+const RUNNING_CATALOGUE_STATUS_CODES: ReadonlySet<string> = new Set([
+	"waiting",
+	"busy",
+	"delegating",
+	"approval",
+	"answer",
+	"wedged",
+]);
+
+/**
+ * Reconcile a cached `paintBusy` claim against the live catalogue row.
+ *
+ * When a cached paint recorded a running turn (`busy === true`), but the live
+ * catalogue has already moved strictly past `savedAt` and reports a settled
+ * (non-running, non-busy, non-blocked, reachable) state, return `false` so a
+ * finished turn paints condensed on Frame 1 instead of expanding and collapsing
+ * when the snapshot lands.
+ */
+export function catalogueReconciledPaintBusy(
+	busy: boolean,
+	savedAt: number,
+	row: CanonicalSessionRow | undefined,
+): boolean {
+	if (!busy) return false;
+	if (!row || row.link_down === true) return true;
+	const updatedMs =
+		typeof row.updated_at === "number" &&
+		Number.isFinite(row.updated_at) &&
+		row.updated_at > 0
+			? row.updated_at * 1000
+			: null;
+	if (updatedMs === null || updatedMs <= savedAt) return true;
+	const code = row.status?.code;
+	if (code && RUNNING_CATALOGUE_STATUS_CODES.has(code)) return true;
+	if (row.live_state === "busy") return true;
+	if (row.pending) return true;
+	if (row.background_work === true) return true;
+	if (!code && typeof row.live_state !== "string") return true;
+	return false;
+}
+
 function paintSeed(sessionId: string): {
 	transcript: TranscriptState;
 	stale: boolean;
@@ -2433,6 +2500,9 @@ function paintSeed(sessionId: string): {
 	 * to place).
 	 */
 	complete: boolean | null;
+	cachedFrontend: CanonicalFrontendState | null;
+	openFrame: OpenFrameFacts | null;
+	hasMore: boolean;
 } {
 	const cached = readPaint(sessionId);
 	if (!cached) {
@@ -2444,8 +2514,16 @@ function paintSeed(sessionId: string): {
 			scroll: null,
 			busy: false,
 			complete: null,
+			cachedFrontend: null,
+			openFrame: null,
+			hasMore: false,
 		};
 	}
+	const catalogueRow = cached.busy
+		? useCanonicalSessionsStore
+				.getState?.()
+				?.sessions?.find((row) => row.session_id === sessionId)
+		: undefined;
 	return {
 		transcript: cached.transcript,
 		stale: true,
@@ -2461,13 +2539,20 @@ function paintSeed(sessionId: string): {
 		// Where the reader was, so a return to a scrolled-up conversation does not
 		// re-anchor at the tail (QA measured 0 of 12 returns keeping their place).
 		scroll: cached.scroll,
-		// A turn was running when this window last showed the conversation. A
-		// claim, corrected by the snapshot in the commit that replaces the rows.
-		busy: cached.busy,
+		// A turn was running when this window last showed the conversation. Cross-checked
+		// against a strictly newer idle catalogue row so finished turns condense on Frame 1.
+		busy: catalogueReconciledPaintBusy(
+			cached.busy,
+			cached.savedAt,
+			catalogueRow,
+		),
 		// And whether those rows are all of it: the column bottom-aligns a
 		// fragment for as long as this pane is stale, so the return does not jump
 		// when the page lands.
 		complete: cached.complete,
+		cachedFrontend: cached.cachedFrontend ?? null,
+		openFrame: cached.openFrame ?? null,
+		hasMore: cached.hasMore === true,
 	};
 }
 
@@ -2902,6 +2987,7 @@ export function useCanonicalSessionStream(
 			// that has never had a snapshot is genuinely without readings, and a
 			// held copy here would be a claim this mount never received.
 			heldFrontend: null,
+			cachedFrontend: seed?.cachedFrontend ?? null,
 			contextCarried: false,
 			pendingModel: null,
 			history: null,
@@ -2948,6 +3034,8 @@ export function useCanonicalSessionStream(
 			paintScroll: seed?.scroll ?? null,
 			paintBusy: seed?.busy ?? false,
 			paintComplete: seed ? seed.complete : null,
+			cachedOpenFrame: seed?.openFrame ?? null,
+			cachedHasMore: seed?.hasMore ?? false,
 			missing: false,
 			loadingOlder: false,
 			olderFailed: false,
@@ -4096,6 +4184,7 @@ export function useCanonicalSessionStream(
 						status: "unavailable",
 						failure: historyUnreadable(),
 						heldFrontend: null,
+						cachedFrontend: null,
 						// The read gave up, so the banner's press has no answer coming.
 						...(state.liveUpdatesReloading
 							? { liveUpdatesReloadFailed: true }
@@ -4259,6 +4348,14 @@ export function useCanonicalSessionStream(
 							beforeId === undefined && !page.cursor_missing && provesHistory
 								? null
 								: state.paintComplete,
+						cachedOpenFrame:
+							beforeId === undefined && !page.cursor_missing && provesHistory
+								? null
+								: state.cachedOpenFrame,
+						cachedHasMore:
+							beforeId === undefined && !page.cursor_missing && provesHistory
+								? false
+								: state.cachedHasMore,
 						labelPending: left.size ? left : NO_LABELS_PENDING,
 						/*
 						 * A MARKED ID THIS PAGE NAMED STOPS BEING MARKED (round 4). The mark is a
@@ -5375,6 +5472,11 @@ export function useCanonicalSessionStream(
 								// its owner answered without a usable page. Retire its anchor
 								// only when the first history that can replace it is applied.
 								paintComplete: pageProvesHistory ? null : next.paintComplete,
+								cachedOpenFrame: pageProvesHistory
+									? null
+									: next.cachedOpenFrame,
+								cachedHasMore: pageProvesHistory ? false : next.cachedHasMore,
+								cachedFrontend: null,
 								frontend: {
 									...snapshot.frontend.snapshot,
 									/*
@@ -5647,6 +5749,7 @@ export function useCanonicalSessionStream(
 							);
 							next = {
 								...next,
+								cachedFrontend: null,
 								contextCarried: Object.keys(carriedReplacement).length > 0,
 								frontend: {
 									...replaced.snapshot,
@@ -6101,6 +6204,7 @@ export function useCanonicalSessionStream(
 					// one thing R2 forbids - a reading kept past the point where anything
 					// says it is still being refreshed.
 					heldFrontend: null,
+					cachedFrontend: null,
 				}));
 				if (rechecked) return;
 				rechecked = true;
@@ -6163,8 +6267,17 @@ export function useCanonicalSessionStream(
 			const sameStreamSession = transcriptSession.current === sessionId;
 			const reconnect = sameStreamSession ? reconnectRef.current : {};
 			const transcript = viewRef.current.transcript;
+			// On an initial cached-paint connect (`stale` with no resume cursor),
+			// omit `orderIds` so `takePrewarmedStream` adopts the prewarmed stream
+			// instead of discarding it as `why=resuming`. The authoritative snapshot
+			// and the post-snapshot `orderNeedsReconcile` sweep resolve any ordinals.
+			const isInitialCachedPaint =
+				viewRef.current.stale &&
+				reconnect.epoch === undefined &&
+				reconnect.afterSeq === undefined;
 			const hasDurableJournalState =
 				sameStreamSession &&
+				!isInitialCachedPaint &&
 				(transcript.records.some(
 					(record) => !(record.kind === "user" && record.local === true),
 				) ||
@@ -6303,6 +6416,9 @@ export function useCanonicalSessionStream(
 								// same reasoning that drops the paint above (see its comment)
 								// applies to every other reading of the same session.
 								heldFrontend: null,
+								cachedFrontend: null,
+								cachedOpenFrame: null,
+								cachedHasMore: false,
 							}));
 							/*
 							 * WHY IT IS GONE, asked once: the stream's 404 carries no body
@@ -6362,6 +6478,7 @@ export function useCanonicalSessionStream(
 								// would be the only thing on the pane still claiming to
 								// describe a stream. Cleared with the budget.
 								heldFrontend: null,
+								cachedFrontend: null,
 							}));
 							return;
 						}
@@ -6906,6 +7023,9 @@ export function useCanonicalSessionStream(
 			 * conversation nobody is looking at any more.
 			 */
 			heldFrontend: sameSession ? current.heldFrontend : null,
+			cachedFrontend: sameSession
+				? current.cachedFrontend
+				: (seed?.cachedFrontend ?? null),
 			// The carried qualification follows the readings it qualifies: a genuine
 			// session change leaves nothing painted, so nothing is carried into it
 			// (review round 3, M2).
@@ -6942,6 +7062,12 @@ export function useCanonicalSessionStream(
 			paintComplete: sameSession
 				? current.paintComplete
 				: (seed?.complete ?? null),
+			cachedOpenFrame: sameSession
+				? current.cachedOpenFrame
+				: (seed?.openFrame ?? null),
+			cachedHasMore: sameSession
+				? current.cachedHasMore
+				: (seed?.hasMore ?? false),
 			missing: sameSession ? current.missing : false,
 			// WHY it is missing travels with `missing` (review R1-3): the hook stays
 			// mounted across a switch, so a kept flag would paint the temporary
@@ -7097,6 +7223,14 @@ export function useCanonicalSessionStream(
 					 * before the tail lands must not demote a complete short conversation.
 					 */
 					complete: viewRef.current.paintComplete ?? undefined,
+					cachedFrontend:
+						viewRef.current.frontend ??
+						viewRef.current.heldFrontend ??
+						viewRef.current.cachedFrontend,
+					openFrame:
+						openFrameFacts(viewRef.current.history) ??
+						viewRef.current.cachedOpenFrame,
+					hasMore: painted.hasMore || viewRef.current.cachedHasMore,
 				});
 			/*
 			 * AND THIS PANE'S OUTSTANDING READS GO WITH IT (agent review round 3, M2's
@@ -8030,6 +8164,9 @@ export function useCanonicalSessionStream(
 			...current,
 			transcript: clearTranscript(current.transcript),
 			paintComplete: null,
+			cachedOpenFrame: null,
+			cachedHasMore: false,
+			cachedFrontend: null,
 			// The failure described rows the reader has just cleared.
 			olderFailed: false,
 			/*
