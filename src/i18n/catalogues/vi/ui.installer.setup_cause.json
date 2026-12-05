@@ -4,6 +4,7 @@
 	"ui.installer.setup_cause.tls_interception": "Local Operator không xác minh được kết nối bảo mật đến chỉ mục gói, thường do mạng có kiểm tra kết nối đó (proxy hoặc tường lửa của doanh nghiệp). Hãy xin bộ phận CNTT chứng chỉ gốc và thêm vào kho chứng chỉ hệ thống của bạn - ứng dụng này vốn đã tin cậy kho đó - rồi thử lại.",
 	"ui.installer.setup_cause.unreachable": "Local Operator không kết nối được đến chỉ mục gói, thường do mạng hoặc proxy. Hãy kiểm tra kết nối rồi thử lại.",
 	"ui.installer.setup_cause.locked": "Một bản Local Operator khác đang thiết lập backend. Hãy thử lại sau giây lát.",
+	"ui.installer.setup_cause.dependency_conflict": "Xung đột phần phụ thuộc gói Python đã ngăn không cho cài hoặc khởi động backend. Hãy thử thiết lập lại để tải xuống một bộ gói tương thích mới.",
 	"ui.installer.setup_cause.not_started": "Backend đã được cài nhưng không khởi động đúng cách.",
 	"ui.installer.setup_cause.file_missing": "Thiếu một tệp mà quá trình thiết lập cần, thường nghĩa là việc tải xuống hoặc sao chép chưa hoàn tất."
 }

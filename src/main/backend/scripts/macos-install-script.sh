@@ -422,22 +422,158 @@ if [ "$UV_INSTALLED" != true ]; then
   # the app parses line by line and the log a user attaches, and none of it was
   # read: the failure branch below prints its own diagnosis.
   echo "Installing local-operator package..."
-  python -m pip install --upgrade local-operator || {
-    echo "ERROR: Failed to install local-operator package. Exit code: $?"
-    echo "Python version:"
-    python --version
-    echo "pip version:"
-    pip --version
-    echo "Available pip packages:"
-    pip list
-    echo "Pip config:"
-    pip config list
-    echo "Network diagnosis:"
-    curl -sI --fail --connect-timeout 5 --max-time 30 https://pypi.org || echo "Cannot reach PyPI server"
-    exit 1
-  }
+  if python -m pip install --upgrade local-operator; then
+    :
+  else
+    PIP_INITIAL_STATUS=$?
+    echo "WARNING: Initial pip install failed (exit ${PIP_INITIAL_STATUS}); retrying once with eager dependency upgrade and fresh cache..."
+    python -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator || {
+      echo "ERROR: Failed to install local-operator package. Exit code: $?"
+      echo "Python version:"
+      python --version
+      echo "pip version:"
+      pip --version
+      echo "Available pip packages:"
+      pip list
+      echo "Pip config:"
+      pip config list
+      echo "Network diagnosis:"
+      curl -sI --fail --connect-timeout 5 --max-time 30 https://pypi.org || echo "Cannot reach PyPI server"
+      exit 1
+    }
+  fi
 fi
 echo "local-operator installation successful"
+
+# Fast isolated dependency consistency + in-process ASGI /health check.
+# Catches both metadata dependency conflicts and broken transitive releases
+# (such as opentelemetry-api 1.46.0 breaking fastapi 0.165.1 on /health while
+# `local-operator --version` still exits 0). Runs against a synthetic temp
+# HOME/config directory so user state is never touched.
+verify_backend_runtime() {
+  local verify_home
+  verify_home=$(mktemp -d "${TMPDIR:-/tmp}/local-operator-verify-XXXXXX")
+  local verify_status=0
+  HOME="$verify_home" \
+  TMPDIR="$verify_home" \
+  LOCAL_OPERATOR_HOME="$verify_home/.local-operator" \
+  LOCAL_OPERATOR_CONFIG_DIR="$verify_home/config" \
+  XDG_CONFIG_HOME="$verify_home/config" \
+  XDG_CACHE_HOME="$verify_home/cache" \
+  XDG_DATA_HOME="$verify_home/data" \
+  "$VENV_PATH/bin/python" -I -B -c '
+import asyncio, importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    Requirement = None
+    canonicalize_name = None
+
+if Requirement is not None and canonicalize_name is not None:
+    installed = {}
+    for dist in md.distributions():
+        name = dist.metadata.get("Name")
+        ver = dist.version
+        if name and ver:
+            installed[canonicalize_name(name)] = (name, ver)
+    issues = []
+    for dist in md.distributions():
+        dist_name = dist.metadata.get("Name")
+        dist_ver = dist.version
+        if not dist_name:
+            continue
+        for req_str in (dist.requires or []):
+            try:
+                req = Requirement(req_str)
+            except Exception:
+                continue
+            if req.marker:
+                if re.search(r"\bextra\b", str(req.marker)):
+                    continue
+                try:
+                    if not req.marker.evaluate():
+                        continue
+                except Exception:
+                    continue
+            key = canonicalize_name(req.name)
+            if key not in installed:
+                issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+            elif req.specifier:
+                inst_name, inst_ver = installed[key]
+                try:
+                    if not req.specifier.contains(inst_ver, prereleases=True):
+                        issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+                except Exception:
+                    continue
+    if issues:
+        unique = sorted(set(issues))
+        summary = "; ".join(unique[:10])
+        if len(unique) > 10:
+            summary += f"; ... and {len(unique) - 10} more"
+        sys.stderr.write(f"Backend dependency conflict detected: {summary}\n")
+        sys.exit(1)
+
+from local_operator.server.app import app
+
+async def check_health():
+    status = None
+    body = bytearray()
+    sent = False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            if len(body) < 1024:
+                body.extend(message.get("body", b"")[:1024 - len(body)])
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1"), (b"accept", b"application/json")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8000),
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    if status != 200:
+        detail = body.decode("utf-8", "replace").strip()
+        msg = f"Backend ASGI /health check returned HTTP {status}"
+        if detail:
+            msg += f": {detail}"
+        sys.stderr.write(msg + "\n")
+        sys.exit(1)
+
+asyncio.run(check_health())
+' || verify_status=$?
+  rm -rf "$verify_home"
+  return "$verify_status"
+}
+
+rescue_reinstall_backend() {
+  if uv_is_usable; then
+    echo "Attempting clean rescue reinstall with uv (--reinstall --refresh --no-cache)..."
+    if uv_run pip install --python "$VENV_PATH/bin/python" --reinstall --refresh --no-cache local-operator; then
+      return 0
+    else
+      local uv_rescue_status=$?
+      echo "WARNING: uv rescue reinstall failed (exit ${uv_rescue_status}); falling back to pip eager rescue reinstall..."
+    fi
+  fi
+  echo "Attempting clean rescue reinstall with pip (--upgrade-strategy eager --force-reinstall --no-cache-dir)..."
+  "$VENV_PATH/bin/python" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
+}
 
 # Verify installation
 if [ -f "$VENV_PATH/bin/local-operator" ]; then
@@ -447,10 +583,16 @@ if [ -f "$VENV_PATH/bin/local-operator" ]; then
   ls -la "$VENV_PATH/bin/local-operator"
   file "$VENV_PATH/bin/local-operator"
   
-  # Try to run the version command with full error output
+  # Try to run the version command with full error output; record failure rather
+  # than exiting early so import-time dependency crashes still reach rescue.
   echo "Testing local-operator binary..."
-  "$VENV_PATH/bin/local-operator" --version || {
-    echo "ERROR: local-operator binary exists but failed to execute. Exit code: $?"
+  VERSION_OK=true
+  if "$VENV_PATH/bin/local-operator" --version; then
+    :
+  else
+    VERSION_STATUS=$?
+    VERSION_OK=false
+    echo "WARNING: local-operator binary exists but failed to execute (exit ${VERSION_STATUS}); proceeding to dependency/health verification and rescue."
     echo "Binary details:"
     file "$VENV_PATH/bin/local-operator"
     echo "Binary permissions:"
@@ -459,8 +601,32 @@ if [ -f "$VENV_PATH/bin/local-operator" ]; then
     if command -v otool >/dev/null; then
       otool -L "$VENV_PATH/bin/local-operator" || echo "Could not get dependencies with otool"
     fi
-    exit 1
-  }
+  fi
+
+  echo "Verifying backend dependencies and ASGI /health..."
+  RUNTIME_OK=true
+  if verify_backend_runtime; then
+    :
+  else
+    RUNTIME_OK=false
+  fi
+
+  if [ "$VERSION_OK" != true ] || [ "$RUNTIME_OK" != true ]; then
+    echo "WARNING: Backend verification failed (version_ok=${VERSION_OK}, runtime_ok=${RUNTIME_OK}); attempting one clean rescue reinstall..."
+    rescue_reinstall_backend || {
+      echo "ERROR: Rescue reinstall of local-operator failed (exit $?)."
+      exit 1
+    }
+    "$VENV_PATH/bin/local-operator" --version || {
+      echo "ERROR: local-operator binary failed after rescue reinstall (exit $?)."
+      exit 1
+    }
+    verify_backend_runtime || {
+      echo "ERROR: Backend dependency/health verification still failed after rescue reinstall."
+      exit 1
+    }
+  fi
+  echo "Backend dependency and ASGI /health verification passed"
 else
   echo "Error: Failed to install Local Operator backend. Binary not found."
   echo "Contents of bin directory:"
