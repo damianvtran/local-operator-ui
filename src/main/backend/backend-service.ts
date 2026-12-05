@@ -139,6 +139,10 @@ import { launchEnv } from "./launch-env";
 import { LogFileType, logger } from "./logger";
 import { isLegacyManagedCommand } from "./managed-python";
 import { resolveNotificationLaunch } from "./notification-launch";
+import {
+	TEAM_BRIDGE_CAPABILITY_RECEIPT,
+	teamBridgeCapabilityReceipt,
+} from "./team-bridge-capability-receipt";
 import { managedEnvironmentRoots, managedVenvPath } from "./venv-paths";
 
 import {
@@ -1107,6 +1111,16 @@ export class BackendServiceManager {
 	private desktopToken: string | null =
 		process.env.LOCAL_OPERATOR_DESKTOP_TOKEN || null;
 
+	private desktopCapabilityReceipt: {
+		revision: number;
+		started: number;
+		pending?: { order: number; payload: string };
+		lastPayload?: string;
+	} | null = null;
+	// A managed start mints a token before it can identify and select its child.
+	// That gap must never pair the new credential with the old selected version.
+	private desktopReceiptAwaitingAttachment = false;
+
 	/**
 	 * The Team Bridge image cache (`../team-bridge-image-cache`), attached by
 	 * `src/main/index.ts` once the app is ready.
@@ -1482,6 +1496,7 @@ export class BackendServiceManager {
 		reason: SubstitutionReason = NO_SUBSTITUTION_REASON,
 	): void {
 		this.daemonState.attach(identity, options);
+		this.desktopReceiptAwaitingAttachment = false;
 		const configured = normaliseAddress(this.configuredUrl);
 		const landed = normaliseAddress(identity.url);
 		if (landed && configured && landed !== configured) {
@@ -1630,12 +1645,71 @@ export class BackendServiceManager {
 		this.feedRelay?.watchState(stateObserver);
 	}
 
+	private desktopReceiptAttachment() {
+		if (!this.desktopToken || this.desktopReceiptAwaitingAttachment)
+			return undefined;
+		const attachment = this.daemonState.pairedDesktopAttachment();
+		return attachment?.url === this.backendUrl ? attachment : undefined;
+	}
+
+	/** Attach a witness to an ordinary read, never make a diagnostic request. */
+	private observeDesktopCapabilityRead(
+		input: unknown,
+	): ((response: DesktopResponse, answered: boolean) => void) | undefined {
+		try {
+			if (
+				!input ||
+				typeof input !== "object" ||
+				!("op" in input) ||
+				input.op !== "capabilities"
+			)
+				return;
+			const attachment = this.desktopReceiptAttachment();
+			if (!attachment) return;
+			if (this.desktopCapabilityReceipt?.revision !== attachment.revision) {
+				this.desktopCapabilityReceipt = {
+					revision: attachment.revision,
+					started: 0,
+				};
+			}
+			const receipt = this.desktopCapabilityReceipt;
+			const order = ++receipt.started;
+			// A newer read (even one that fails) supersedes this evidence. Don't
+			// keep an old positive while the new result is still in flight.
+			receipt.pending = undefined;
+			return (response, answered) => {
+				try {
+					if (
+						!answered ||
+						this.desktopCapabilityReceipt !== receipt ||
+						order !== receipt.started ||
+						this.desktopReceiptAttachment()?.revision !== attachment.revision
+					)
+						return;
+					const payload = teamBridgeCapabilityReceipt(
+						response,
+						attachment.version,
+					);
+					if (payload !== undefined && payload !== receipt.lastPayload)
+						receipt.pending = { order, payload };
+				} catch {
+					// A diagnostic failure cannot replace the HTTP response or change pairing.
+				}
+			};
+		} catch {
+			// Inspection is optional; request validation still belongs to the transport.
+			return;
+		}
+	}
+
 	requestDesktop(input: unknown): Promise<DesktopResponse> {
+		const observeCapability = this.observeDesktopCapabilityRead(input);
 		return requestDesktopOutcome(
 			input,
 			this.backendUrl,
 			this.desktopToken,
 		).then(({ response, answered, serverUpdating }) => {
+			observeCapability?.(response, answered);
 			if (serverUpdating) {
 				// The fence is a refusal, never an admitted answer: liveness only, and
 				// the server-update window opens (or extends). Past the window's cap
@@ -1672,6 +1746,13 @@ export class BackendServiceManager {
 	 * unref'd so it never holds the process open.
 	 */
 	private noteFenceAnswer(): boolean {
+		// An update may open and close between samples. Invalidate both the
+		// pending receipt and any older capability/probe closure, not just the UI window.
+		const receipt = this.desktopCapabilityReceipt;
+		if (receipt) {
+			receipt.started++;
+			receipt.pending = undefined;
+		}
 		this.daemonState.recordTransportAnswer();
 		if (this.daemonState.noteServerUpdating()) this.notifyStatus();
 		const until = this.daemonState.serverUpdatingUntil();
@@ -3576,6 +3657,8 @@ export class BackendServiceManager {
 		// No external backend, start our own. The token is minted and persisted
 		// here, and the START is where it rotates: see the field's own note for why
 		// a launch reads it back before rotating it.
+		this.desktopReceiptAwaitingAttachment = true;
+		this.desktopCapabilityReceipt = null;
 		this.desktopToken = this.mintDesktopToken();
 		// The generation THIS start creates, retained so a failure below cleans up
 		// its own child: by then `this.ownedServe` may name a successor.
@@ -4806,7 +4889,9 @@ export class BackendServiceManager {
 	 * whole change is about. Those statuses surface through `requestDesktop`, and
 	 * `DaemonStateMachine` records them BESIDE the state.
 	 */
-	private async probeAttachedDaemon(): Promise<ProbeObservation> {
+	private async probeAttachedDaemon(
+		corroborateReceipt = false,
+	): Promise<ProbeObservation> {
 		const expected = this.daemonState.expectedInstanceId();
 		if (!expected) {
 			// No identity to compare against (only reachable through the
@@ -4838,7 +4923,10 @@ export class BackendServiceManager {
 						: `No answer from ${this.backendUrl}${HEALTH_PATH}`,
 			};
 		}
-		const { probe, attempts } = await this.probeIdentityWithRetries(expected);
+		const { probe, attempts } = await this.probeIdentityWithRetries(
+			expected,
+			corroborateReceipt,
+		);
 		if (attempts > 1) {
 			/*
 			 * A retry that ANSWERED is the whole point of change 1, so it is recorded -
@@ -4956,7 +5044,14 @@ export class BackendServiceManager {
 		switch (probe.outcome) {
 			case "identified":
 				return probe.identity.pid === this.daemonState.snapshot().pid
-					? { kind: "identified" }
+					? {
+							kind: "identified",
+							// Retries preserve health, but a failed first sample cannot
+							// corroborate which process answered the earlier capability GET.
+							...(attempts === 1 && probe.freshSample
+								? { freshVersion: probe.identity.version }
+								: {}),
+						}
 					: {
 							kind: "contradicted",
 							detail:
@@ -5060,6 +5155,7 @@ export class BackendServiceManager {
 	 */
 	private async probeIdentityWithRetries(
 		expected: string,
+		corroborateReceipt: boolean,
 	): Promise<{ probe: IdentityProbe; attempts: number }> {
 		for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt += 1) {
 			if (attempt > 1) {
@@ -5067,6 +5163,7 @@ export class BackendServiceManager {
 			}
 			const probe = await probeIdentity(this.backendUrl, expected, {
 				timeoutMs: attempt === 1 ? PROBE_TIMEOUT_MS : PROBE_RETRY_TIMEOUT_MS,
+				checkFreshSample: corroborateReceipt && attempt === 1,
 			});
 			/*
 			 * THE CAUSE DECIDES, and `refused` is the only unreachable cause that returns on
@@ -5165,6 +5262,16 @@ export class BackendServiceManager {
 	private async runHealthCheck(): Promise<void> {
 		if (this.isAppClosing) return;
 
+		// The capability route is public even when we send a bearer. Take only
+		// evidence completed BEFORE this tick, and consume it even on failed or
+		// skipped probes: unrelated later samples cannot redeem an old answer.
+		const receipt = this.desktopCapabilityReceipt;
+		const pending = receipt?.pending;
+		if (receipt) receipt.pending = undefined;
+		const corroborate =
+			pending !== undefined &&
+			receipt?.revision === this.desktopReceiptAttachment()?.revision;
+
 		// A child of ours whose pid is gone is EVIDENCE, not a timeout to
 		// interpret: no probe is needed to learn something we already know.
 		// The pid may belong to an EXTERNAL daemon this app discovered, so the
@@ -5204,10 +5311,29 @@ export class BackendServiceManager {
 			return;
 		}
 
-		const observation = await this.probeAttachedDaemon();
+		const observation = await this.probeAttachedDaemon(corroborate);
 		const before = this.daemonState.snapshot();
 		const next = this.daemonState.observe(observation);
 		const after = this.daemonState.snapshot();
+		if (corroborate && pending && this.desktopCapabilityReceipt === receipt) {
+			try {
+				const attachment = this.desktopReceiptAttachment();
+				if (
+					receipt?.started === pending.order &&
+					attachment?.revision === receipt.revision &&
+					observation.kind === "identified" &&
+					observation.freshVersion !== undefined &&
+					observation.freshVersion === attachment.version
+				) {
+					logger.backendFileDebug(
+						`${TEAM_BRIDGE_CAPABILITY_RECEIPT} ${pending.payload}`,
+					);
+					receipt.lastPayload = pending.payload;
+				}
+			} catch {
+				// A diagnostic failure must not interrupt normal health handling.
+			}
+		}
 		// Push only a real change: a probe that found what the last probe found is
 		// not news, and a status event per 10 s tick would be one IPC wake-up per
 		// interval forever.

@@ -243,7 +243,7 @@ export const SERVER_UPDATING_CAP_MS = 120_000;
 
 /** What one probe observed. */
 export type ProbeObservation =
-	| { kind: "identified" }
+	| { kind: "identified"; freshVersion?: string }
 	/**
 	 * The SAME process answered, wearing a new identity: it reloaded in place.
 	 *
@@ -326,6 +326,9 @@ export class DaemonStateMachine {
 	private state: DaemonConnectionState = "connecting";
 	private owned = false;
 	private identity: DaemonIdentity | null = null;
+	// Local observations of in-flight reads must not survive a re-attach, even
+	// to the same address/version, or loss and restoration of pairing.
+	private desktopAttachmentRevision = 0;
 	private failures = 0;
 	private capabilityStatus: number | null = null;
 	/**
@@ -369,8 +372,29 @@ export class DaemonStateMachine {
 		return this.now();
 	}
 
+	/** Correlate a desktop read without giving the observer a PID or instance ID. */
+	pairedDesktopAttachment(): {
+		revision: number;
+		url: string;
+		version: string;
+	} | null {
+		if (
+			!this.identity ||
+			!this.pairing.available ||
+			(this.state !== "attached" && this.state !== "replaced") ||
+			this.isServerUpdating()
+		)
+			return null;
+		return {
+			revision: this.desktopAttachmentRevision,
+			url: this.identity.url,
+			version: this.identity.version,
+		};
+	}
+
 	/** Adopt a validated daemon (`owned` says whether this app spawned it). */
 	attach(identity: DaemonIdentity, options: { owned: boolean }): void {
+		this.desktopAttachmentRevision++;
 		this.identity = identity;
 		this.owned = options.owned;
 		this.failures = 0;
@@ -412,6 +436,8 @@ export class DaemonStateMachine {
 	 * the renderer needed: which fact made the app unusable (design § 1.4, § 5.2).
 	 */
 	setPairing(pairing: DaemonPairing): void {
+		if (pairing.available !== this.pairing.available)
+			this.desktopAttachmentRevision++;
 		this.pairing = pairing;
 		this.updatedAt = this.now();
 	}
@@ -487,6 +513,7 @@ export class DaemonStateMachine {
 				 * `DAEMON_PAIRED`, on evidence - "a reload happened" - that does not by
 				 * itself prove a credential is admitted.
 				 */
+				this.desktopAttachmentRevision++;
 				this.identity = observation.identity;
 				// Same pid, new instance id: exactly what a landed in-place reload
 				// looks like, so the update window closes here.

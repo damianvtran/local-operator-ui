@@ -206,6 +206,22 @@ export class Logger {
 		this.getLogger(logType).debug(message, ...optionalParams);
 	}
 
+	/** Local diagnostics stay in the existing rotating file, not stdout or IPC. */
+	public backendFileDebug(message: string): void {
+		const backend = this.getLogger(LogFileType.BACKEND);
+		const { file } = backend.transports;
+		// Calling the transport directly keeps console/remote transports out of
+		// the path. The formatter needs the usual variables even for {level}.
+		if (file.level === "debug") {
+			file({
+				data: [message],
+				date: new Date(),
+				level: "debug",
+				variables: backend.variables,
+			});
+		}
+	}
+
 	/**
 	 * Log an exception
 	 * @param error The error to log
