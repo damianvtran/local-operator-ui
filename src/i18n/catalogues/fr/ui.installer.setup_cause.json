@@ -4,6 +4,7 @@
 	"ui.installer.setup_cause.tls_interception": "Local Operator n’a pas pu vérifier la connexion sécurisée à l’index de paquets, généralement parce qu’un réseau l’inspecte (proxy ou pare-feu d’entreprise). Demandez le certificat racine à votre service informatique et ajoutez-le au magasin de certificats du système, auquel cette application fait déjà confiance, puis réessayez.",
 	"ui.installer.setup_cause.unreachable": "Local Operator n’a pas pu joindre l’index de paquets, généralement à cause du réseau ou d’un proxy. Vérifiez la connexion, puis réessayez.",
 	"ui.installer.setup_cause.locked": "Une autre copie de Local Operator configure son backend en ce moment. Réessayez dans un instant.",
+	"ui.installer.setup_cause.dependency_conflict": "Un conflit de dépendances entre paquets Python a empêché l’installation ou le démarrage du backend. Relancez la configuration pour télécharger un nouvel ensemble de paquets compatibles.",
 	"ui.installer.setup_cause.not_started": "Le backend a été installé, mais n’a pas démarré correctement.",
 	"ui.installer.setup_cause.file_missing": "Un fichier nécessaire à la configuration était manquant, ce qui signifie généralement que le téléchargement ou la copie ne s’est pas terminé."
 }

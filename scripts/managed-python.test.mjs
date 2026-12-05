@@ -77,7 +77,8 @@ function writeSeedMarkers(seed) {
 
 const result = await build({
 	stdin: {
-		contents: 'export * from "./src/main/backend/managed-python";',
+		contents:
+			'export * from "./src/main/backend/managed-python"; export { setupFailureCause } from "./src/main/backend/setup-failure-causes";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -104,6 +105,7 @@ const {
 	runtimesRoot,
 	isLegacyManagedCommand,
 	refuseUnavailableLockTool,
+	setupFailureCause,
 	PYTHON_SEED_NAMESPACE,
 } = runtime;
 function fixture(t) {
@@ -2174,3 +2176,390 @@ test(
 		);
 	},
 );
+
+test("smokeEnvironment captures bounded stderr on early exit and removes its synthetic home", async (t) => {
+	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
+	const support = fixture(t);
+	const resources = fixture(t);
+	const scratch = fixture(t);
+	const arch = MACHINE_ARTIFACT_ARCH;
+	seedFixture(resources, arch);
+	const opts = { support, resources, packaged: true, arch };
+	const homeRecord = join(scratch, "smoke-home.txt");
+
+	const install = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.0");
+		writeFileSync(
+			join(venv, "bin", "local-operator"),
+			`#!/bin/sh
+HOME_RECORD=${JSON.stringify(homeRecord)} exec "${process.execPath}" -e '
+const fs = require("node:fs");
+fs.writeFileSync(process.env.HOME_RECORD, process.env.HOME || "", "utf8");
+process.stderr.write("SMOKE_HEAD_SENTINEL\\n");
+process.stderr.write("x".repeat(32 * 1024));
+process.stderr.write("\\nSMOKE_TAIL_SENTINEL: ModuleNotFoundError: No module named \\x27starlette\\x27\\n", () => {
+	process.exit(1);
+});
+'
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+
+	let caught = null;
+	try {
+		await prepareManagedPython(opts, install);
+	} catch (error) {
+		caught = error;
+	}
+	assert.ok(caught instanceof Error, "early smoke crash must reject");
+	assert.match(caught.message, /Backend smoke exited with 1/);
+	assert.match(
+		caught.message,
+		/SMOKE_TAIL_SENTINEL: ModuleNotFoundError: No module named 'starlette'/,
+	);
+	assert.doesNotMatch(
+		caught.message,
+		/SMOKE_HEAD_SENTINEL/,
+		"stderr capture must be bounded to the trailing 16 KiB window",
+	);
+	assert.ok(
+		Buffer.byteLength(caught.message, "utf8") < 17 * 1024,
+		`captured smoke error must remain bounded (got ${Buffer.byteLength(caught.message, "utf8")} bytes)`,
+	);
+	assert.match(
+		setupFailureCause(caught) ?? "",
+		/dependency conflict/i,
+		"stderr traceback must flow into setupFailureCause as dependency_conflict",
+	);
+	const smokeHome = readFileSync(homeRecord, "utf8").trim();
+	assert.match(smokeHome, /local-operator-backend-smoke-/);
+	assert.equal(
+		existsSync(smokeHome),
+		false,
+		`synthetic smoke home ${smokeHome} must be removed on failure`,
+	);
+});
+
+test("smokeEnvironment fails fast on consecutive HTTP 500s with bounded stderr, resets on non-5xx, and cleans up home", async (t) => {
+	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
+	const support = fixture(t);
+	const resources = fixture(t);
+	const scratch = fixture(t);
+	const arch = MACHINE_ARTIFACT_ARCH;
+	seedFixture(resources, arch);
+	const opts = { support, resources, packaged: true, arch };
+	const failHomeRecord = join(scratch, "smoke-500-home.txt");
+
+	const installAlways500 = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.0");
+		writeFileSync(
+			join(venv, "bin", "local-operator"),
+			`#!/bin/sh
+port=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--port" ]; then port="$a"; fi
+  prev="$a"
+done
+PORT="$port" HOME_RECORD=${JSON.stringify(failHomeRecord)} exec "${process.execPath}" -e '
+const fs = require("node:fs");
+const http = require("node:http");
+fs.writeFileSync(process.env.HOME_RECORD, process.env.HOME || "", "utf8");
+process.stderr.write("OVERFLOW_HEAD_MARKER\\n" + "z".repeat(24 * 1024) + "\\n");
+http.createServer((req, res) => {
+	process.stderr.write("Traceback (most recent call last):\\n  File \\"fastapi/routing.py\\", line 1\\nTypeError: opentelemetry-api 1.46.0 incompatible signature\\n");
+	res.statusCode = 500;
+	res.end("Internal Server Error");
+}).listen(Number(process.env.PORT), "127.0.0.1");
+'
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+
+	const started = Date.now();
+	let caught = null;
+	try {
+		await prepareManagedPython(opts, installAlways500);
+	} catch (error) {
+		caught = error;
+	}
+	const elapsedMs = Date.now() - started;
+	assert.ok(caught instanceof Error, "consecutive HTTP 500s must reject");
+	assert.ok(
+		elapsedMs < 15_000,
+		`consecutive HTTP 500s must fail fast instead of waiting 60s (took ${elapsedMs}ms)`,
+	);
+	assert.match(
+		caught.message,
+		/The prepared backend did not become healthy; the previous selection was preserved \(GET \/health returned HTTP 500 3 times consecutively\)/,
+	);
+	assert.match(
+		caught.message,
+		/TypeError: opentelemetry-api 1\.46\.0 incompatible signature/,
+	);
+	assert.doesNotMatch(caught.message, /OVERFLOW_HEAD_MARKER/);
+	assert.match(
+		setupFailureCause(caught) ?? "",
+		/dependency conflict/i,
+		"5xx smoke failure with broken-package traceback must classify as dependency_conflict rather than generic not_started",
+	);
+	const failSmokeHome = readFileSync(failHomeRecord, "utf8").trim();
+	assert.match(failSmokeHome, /local-operator-backend-smoke-/);
+	assert.equal(
+		existsSync(failSmokeHome),
+		false,
+		`synthetic smoke home ${failSmokeHome} must be removed after fast-fail`,
+	);
+
+	// Negative control: transient 500s separated by a non-5xx response reset the
+	// consecutive counter and allow the backend to finish booting to 200.
+	const okHomeRecord = join(scratch, "smoke-ok-home.txt");
+	const installTransient500 = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.1");
+		writeFileSync(
+			join(venv, "bin", "local-operator"),
+			`#!/bin/sh
+port=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--port" ]; then port="$a"; fi
+  prev="$a"
+done
+PORT="$port" HOME_RECORD=${JSON.stringify(okHomeRecord)} exec "${process.execPath}" -e '
+const fs = require("node:fs");
+const http = require("node:http");
+fs.writeFileSync(process.env.HOME_RECORD, process.env.HOME || "", "utf8");
+const statuses = [500, 500, 404, 500, 500, 200];
+let idx = 0;
+http.createServer((req, res) => {
+	const code = statuses[Math.min(idx++, statuses.length - 1)];
+	res.statusCode = code;
+	res.end(code === 200 ? "ok" : "warming");
+}).listen(Number(process.env.PORT), "127.0.0.1");
+'
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+
+	const selection = await prepareManagedPython(opts, installTransient500);
+	assert.equal(selection.backendVersion, "0.2.1");
+	const okSmokeHome = readFileSync(okHomeRecord, "utf8").trim();
+	assert.match(okSmokeHome, /local-operator-backend-smoke-/);
+	assert.equal(
+		existsSync(okSmokeHome),
+		false,
+		`synthetic smoke home ${okSmokeHome} must be removed after successful smoke`,
+	);
+});
+
+test("smokeEnvironment catches broken venv dependency conflicts with an actionable error and preserves prior selection", async (t) => {
+	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
+	const { opts, first } = await provisioned(t);
+	const scratch = fixture(t);
+	const probeDump = join(scratch, "dependency-probe.py");
+	const serverSpawned = join(scratch, "server-spawned.flag");
+
+	const installWithDepConflict = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.0");
+		writeFileSync(
+			join(venv, "bin", "python"),
+			`#!/bin/sh
+PROBE_DUMP=${JSON.stringify(probeDump)} exec "${process.execPath}" -e '
+const fs = require("node:fs");
+const codeIdx = process.argv.indexOf("-c");
+const code = codeIdx >= 0 ? (process.argv[codeIdx + 1] || "") : "";
+if (code.includes("Backend dependency conflict detected:")) {
+	fs.writeFileSync(process.env.PROBE_DUMP, code, "utf8");
+	process.stderr.write("Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0\\n", () => {
+		process.exit(1);
+	});
+} else {
+	console.log("0.2.0");
+}
+' -- "$@"
+`,
+			{ mode: 0o755 },
+		);
+		writeFileSync(
+			join(venv, "bin", "local-operator"),
+			`#!/bin/sh
+touch ${JSON.stringify(serverSpawned)}
+exit 0
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+
+	let caught = null;
+	try {
+		await updateManagedPython(opts, installWithDepConflict, {
+			target: "0.2.0",
+			isNewer: (a, b) => a !== b,
+		});
+	} catch (error) {
+		caught = error;
+	}
+	assert.ok(caught instanceof Error, "broken dependency probe must reject");
+	assert.equal(
+		caught.message,
+		"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+	);
+	assert.match(setupFailureCause(caught) ?? "", /dependency conflict/i);
+	assert.equal(
+		existsSync(serverSpawned),
+		false,
+		"smoke must stop at the dependency probe without spawning local-operator",
+	);
+	assert.deepEqual(
+		readManagedSelection(opts),
+		first,
+		"previous published selection must stay intact when dependency probe fails",
+	);
+
+	// Verify the shipped DEPENDENCY_PROBE Python source itself parses cleanly and
+	// detects missing + incompatible requirements while skipping extra-only markers.
+	const probeSource = readFileSync(probeDump, "utf8");
+	assert.match(probeSource, /importlib\.metadata/);
+	assert.match(probeSource, /Backend dependency conflict detected:/);
+	const pythonBin = ["python3", "/usr/bin/python3"].find((candidate) => {
+		try {
+			execFileSync(candidate, ["-c", "import sys"], { stdio: "ignore" });
+			return true;
+		} catch {
+			return false;
+		}
+	});
+	if (pythonBin) {
+		execFileSync(pythonBin, [
+			"-c",
+			"import ast, sys; ast.parse(sys.argv[1])",
+			probeSource,
+		]);
+		const fakeSite = join(scratch, "fake-site");
+		mkdirSync(join(fakeSite, "packaging"), { recursive: true });
+		mkdirSync(join(fakeSite, "broken_pkg-1.0.0.dist-info"), {
+			recursive: true,
+		});
+		mkdirSync(join(fakeSite, "dep_pkg-2.0.0.dist-info"), { recursive: true });
+		writeFileSync(
+			join(fakeSite, "broken_pkg-1.0.0.dist-info", "METADATA"),
+			[
+				"Metadata-Version: 2.1",
+				"Name: broken-pkg",
+				"Version: 1.0.0",
+				"Requires-Dist: dep-pkg<2.0",
+				"Requires-Dist: missing-pkg>=1.0",
+				'Requires-Dist: opt-pkg>=1.0; extra == "dev"',
+				"",
+			].join("\n"),
+		);
+		writeFileSync(
+			join(fakeSite, "dep_pkg-2.0.0.dist-info", "METADATA"),
+			["Metadata-Version: 2.1", "Name: dep-pkg", "Version: 2.0.0", ""].join(
+				"\n",
+			),
+		);
+		// Minimal test-only packaging shim so the real probe runs even when the
+		// host python3 does not bundle third-party `packaging`.
+		writeFileSync(join(fakeSite, "packaging", "__init__.py"), "");
+		writeFileSync(
+			join(fakeSite, "packaging", "utils.py"),
+			'import re\ndef canonicalize_name(name):\n    return re.sub(r"[-_.]+", "-", name).lower()\n',
+		);
+		writeFileSync(
+			join(fakeSite, "packaging", "requirements.py"),
+			`import re
+class _Marker:
+    def __init__(self, text):
+        self._text = text
+    def __str__(self):
+        return self._text
+    def evaluate(self):
+        return True
+class _Spec:
+    def __init__(self, text):
+        self._text = text
+    def __bool__(self):
+        return bool(self._text)
+    def __str__(self):
+        return self._text
+    def contains(self, version, prereleases=True):
+        if self._text == "<2.0":
+            return tuple(int(p) for p in version.split(".")[:2]) < (2, 0)
+        return True
+class Requirement:
+    def __init__(self, raw):
+        parts = raw.split(";", 1)
+        self.marker = _Marker(parts[1].strip()) if len(parts) > 1 else None
+        m = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", parts[0].strip())
+        self.name = m.group(1)
+        self.specifier = _Spec(m.group(2).strip())
+`,
+		);
+		let probeErr = null;
+		try {
+			execFileSync(
+				pythonBin,
+				[
+					"-B",
+					"-c",
+					`import sys; sys.path = [${JSON.stringify(fakeSite)}] + sys.path\n${probeSource}`,
+				],
+				{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+			);
+		} catch (error) {
+			probeErr = error;
+		}
+		assert.ok(probeErr, "DEPENDENCY_PROBE must exit non-zero on broken site");
+		assert.equal(probeErr.status, 1);
+		assert.match(
+			probeErr.stderr,
+			/Backend dependency conflict detected:.*broken-pkg 1\.0\.0 has requirement dep-pkg<2\.0, but you have dep-pkg 2\.0\.0/,
+		);
+		assert.match(
+			probeErr.stderr,
+			/broken-pkg 1\.0\.0 requires missing-pkg>=1\.0, which is not installed/,
+		);
+		assert.doesNotMatch(
+			probeErr.stderr,
+			/opt-pkg/,
+			"extra-only optional requirements must be skipped",
+		);
+	}
+
+	// Non-conflict probe crash is still surfaced under "Backend dependency check failed:".
+	const installGenericProbeFailure = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.0");
+		writeFileSync(
+			join(venv, "bin", "python"),
+			`#!/bin/sh
+exec "${process.execPath}" -e '
+const codeIdx = process.argv.indexOf("-c");
+const code = codeIdx >= 0 ? (process.argv[codeIdx + 1] || "") : "";
+if (code.includes("Backend dependency conflict detected:")) {
+	process.stderr.write("unexpected metadata corruption\\n", () => process.exit(2));
+} else {
+	console.log("0.2.0");
+}
+' -- "$@"
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+	await assert.rejects(
+		() =>
+			updateManagedPython(opts, installGenericProbeFailure, {
+				target: "0.2.0",
+				isNewer: (a, b) => a !== b,
+			}),
+		/^Error: Backend dependency check failed: unexpected metadata corruption$/,
+	);
+});

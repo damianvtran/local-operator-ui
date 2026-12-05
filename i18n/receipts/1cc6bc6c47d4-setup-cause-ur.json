@@ -1,0 +1,56 @@
+{
+	"schema": 1,
+	"namespace": "ui.installer.setup_cause",
+	"locale": "ur",
+	"auditor": "reviewer",
+	"role": "reviewer (team lopdev, acting as independent i18n auditor; authored none of the audited translations)",
+	"session": "1cc6bc6c47d4",
+	"instance": "1cc6bc6c47d4-setup-cause-ur",
+	"model": "google-vertex/gemini-4-neon",
+	"date": "2026-12-04",
+	"status": "passed",
+	"result": "clean",
+	"base_head": "54a66e7684e12cab43919468a872af3a99d207bb",
+	"scope": "Independent delta audit of new key ui.installer.setup_cause.dependency_conflict (uncommitted working tree on branch fix/install-dep-conflict-rescue); verified the 7 pre-existing keys are byte-unchanged against origin/main.",
+	"audited_keys": [
+		"ui.installer.setup_cause.dependency_conflict"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.installer.setup_cause.json",
+	"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+	"context_path": "src/i18n/catalogues/en/ui.installer.setup_cause.context.json",
+	"context_sha256": "478b052b6b0542bd7d91b4562de5c3b39931853a326a395b467f43326c9f3c6c",
+	"target_path": "src/i18n/catalogues/ur/ui.installer.setup_cause.json",
+	"target_sha256": "5b06d29fab0ea58e7701d1a9b595231f25af4b7d34715ac03eb678ba62764bda",
+	"sha256": {
+		"en": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+		"ur": "5b06d29fab0ea58e7701d1a9b595231f25af4b7d34715ac03eb678ba62764bda"
+	},
+	"inputs": {
+		"glossary": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"source_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		"target_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/ur.md",
+			"sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60"
+		}
+	},
+	"checks": {
+		"key_parity": "pass (8/8 keys, identical order to en)",
+		"icu_parse_and_render": "pass (0 placeholders; @formatjs/icu-messageformat-parser + IntlMessageFormat ur render identical to raw; bidi-isolation.test.mjs 17/17 pass, rtl-code-tokens.test.mjs 6/6 pass)",
+		"mechanical": "pass (NFC, 0 manual bidi/invisible controls verified by codepoint scan, Urdu full stop U+06D4 on both sentences, 0 Arabic-only letters, logical order with leading Latin Python matching siblings, tab-indented JSON, 157 chars vs 147 en)",
+		"semantic": "pass (calm factual tone, آپ polite imperative دوبارہ کوشش کریں per ur style guide and siblings; Python kept Latin; پیکیج/پیکیجز/ڈیپینڈینسی/ٹکراؤ/بیک اینڈ/نصب/موافق/ڈاؤن لوڈ/سیٹ اپ match shipped ur ui.installer, ui.installer.setup_cause, ui.mesh, ui.agents.skills, ui.common.errors)",
+		"not_verified": "Rendered RTL UI fit in installer/update-failure panel not exercised live; source-only locale audit."
+	},
+	"findings": []
+}

@@ -865,6 +865,178 @@ test("the PowerShell install scripts still parse", (t) => {
 	}
 });
 
+test("all three install scripts carry eager/no-cache pip rescue retry and isolated dependency + ASGI /health verification", () => {
+	const shellScripts = [
+		{
+			path: MACOS_SCRIPT,
+			verifyFn: "verify_backend_runtime",
+			rescueFn: "rescue_reinstall_backend",
+			uvRescue:
+				/uv_run pip install --python "\$VENV_PATH\/bin\/python" --reinstall --refresh --no-cache local-operator/,
+			pipRescue:
+				/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			cleanup: /rm -rf "\$\{?verify_home\}?"/,
+		},
+		{
+			path: LINUX_SCRIPT,
+			verifyFn: "verify_backend_runtime",
+			rescueFn: "rescue_reinstall_backend",
+			uvRescue:
+				/uv_run pip install --python "\$\{VENV_PATH\}\/bin\/python" --reinstall --refresh --no-cache local-operator/,
+			pipRescue:
+				/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			cleanup: /rm -rf "\$\{?verify_home\}?"/,
+		},
+	];
+
+	for (const spec of shellScripts) {
+		const source = text(spec.path);
+		// Initial pip fallback retries once with eager upgrade + force-reinstall + no-cache-dir.
+		assert.match(
+			source,
+			/python -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			`${spec.path} must retry initial pip install with eager/force-reinstall/no-cache-dir`,
+		);
+		// Isolated verification function sets synthetic HOME/TMPDIR/LOCAL_OPERATOR_*/XDG_* and cleans up.
+		assert.ok(
+			source.includes(`${spec.verifyFn}()`),
+			`${spec.path} must define ${spec.verifyFn}()`,
+		);
+		for (const envVar of [
+			"HOME=",
+			"TMPDIR=",
+			"LOCAL_OPERATOR_HOME=",
+			"LOCAL_OPERATOR_CONFIG_DIR=",
+			"XDG_CONFIG_HOME=",
+			"XDG_CACHE_HOME=",
+			"XDG_DATA_HOME=",
+		]) {
+			assert.ok(
+				source.includes(envVar),
+				`${spec.path} verification must isolate ${envVar}`,
+			);
+		}
+		assert.match(
+			source,
+			spec.cleanup,
+			`${spec.path} must remove temporary verify_home directory`,
+		);
+		// Embedded probe checks importlib.metadata conflicts AND in-process ASGI GET /health == 200.
+		assert.match(source, /importlib\.metadata/);
+		assert.match(source, /Backend dependency conflict detected:/);
+		assert.match(source, /from local_operator\.server\.app import app/);
+		assert.match(source, /"path": "\/health"/);
+		assert.match(source, /Backend ASGI \/health check returned HTTP/);
+		// Rescue helper attempts uv --reinstall --refresh --no-cache and falls back to eager pip rescue.
+		assert.ok(
+			source.includes(`${spec.rescueFn}()`),
+			`${spec.path} must define ${spec.rescueFn}()`,
+		);
+		assert.match(source, spec.uvRescue);
+		assert.match(source, spec.pipRescue);
+		// Post-install verification invokes rescue once on failure and re-verifies before succeeding.
+		assert.match(
+			source,
+			new RegExp(
+				`if ! ${spec.verifyFn}; then[\\s\\S]*?${spec.rescueFn}[\\s\\S]*?${spec.verifyFn}`,
+			),
+			`${spec.path} must run ${spec.rescueFn} once and re-verify with ${spec.verifyFn}`,
+		);
+	}
+
+	// Windows PowerShell installer carries the same rescue retry and isolated verification contract.
+	const winSource = text(WINDOWS_SCRIPT);
+	assert.match(
+		winSource,
+		/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+		`${WINDOWS_SCRIPT} must retry initial pip install with eager/force-reinstall/no-cache-dir`,
+	);
+	assert.match(winSource, /function Test-BackendRuntime\b/);
+	assert.match(winSource, /function Invoke-RescueReinstall\b/);
+	for (const envKey of [
+		'"HOME"',
+		'"USERPROFILE"',
+		'"APPDATA"',
+		'"LOCALAPPDATA"',
+		'"TEMP"',
+		'"TMP"',
+		'"TMPDIR"',
+		'"LOCAL_OPERATOR_HOME"',
+		'"LOCAL_OPERATOR_CONFIG_DIR"',
+		'"XDG_CONFIG_HOME"',
+		'"XDG_CACHE_HOME"',
+		'"XDG_DATA_HOME"',
+	]) {
+		assert.ok(
+			winSource.includes(envKey),
+			`${WINDOWS_SCRIPT} Test-BackendRuntime must isolate ${envKey}`,
+		);
+	}
+	assert.match(
+		winSource,
+		/finally\s*\{[\s\S]*?SetEnvironmentVariable[\s\S]*?Remove-Item -Path \$VerifyHome -Recurse -Force/,
+		`${WINDOWS_SCRIPT} must restore env vars and clean up $VerifyHome in finally`,
+	);
+	assert.match(winSource, /importlib\.metadata/);
+	assert.match(winSource, /Backend dependency conflict detected:/);
+	assert.match(winSource, /from local_operator\.server\.app import app/);
+	assert.match(winSource, /"path": "\/health"/);
+	assert.match(winSource, /Backend ASGI \/health check returned HTTP/);
+	assert.match(
+		winSource,
+		/pip install --python "\$VenvPath\\Scripts\\python\.exe" --reinstall --refresh --no-cache local-operator/,
+	);
+	assert.match(
+		winSource,
+		/if \(-not \(Test-BackendRuntime\)\)[\s\S]*?Invoke-RescueReinstall[\s\S]*?Test-BackendRuntime/,
+		`${WINDOWS_SCRIPT} must invoke Invoke-RescueReinstall once and re-run Test-BackendRuntime`,
+	);
+
+	// When python3 is available, parse the embedded verification Python probe from
+	// all three scripts to catch syntax or shell-escaping errors early.
+	const pythonBin = ["python3", "/usr/bin/python3"].find(
+		(candidate) =>
+			spawnSync(candidate, ["-c", "import ast"], { stdio: "ignore" }).status ===
+			0,
+	);
+	if (pythonBin) {
+		const probes = [
+			[
+				MACOS_SCRIPT,
+				text(MACOS_SCRIPT).match(
+					/"\$VENV_PATH\/bin\/python" -B -c '\n([\s\S]*?)\n'/,
+				)?.[1],
+			],
+			[
+				LINUX_SCRIPT,
+				text(LINUX_SCRIPT).match(
+					/"\$\{VENV_PATH\}\/bin\/python" -B -c '\n([\s\S]*?)\n'/,
+				)?.[1],
+			],
+			[
+				WINDOWS_SCRIPT,
+				winSource.match(/\$ProbeCode = @'\r?\n([\s\S]*?)\r?\n'@/)?.[1],
+			],
+		];
+		for (const [script, probe] of probes) {
+			assert.ok(
+				probe,
+				`could not extract embedded Python probe from ${script}`,
+			);
+			const parsed = spawnSync(
+				pythonBin,
+				["-c", "import ast, sys; ast.parse(sys.argv[1])", probe],
+				{ encoding: "utf8" },
+			);
+			assert.equal(
+				parsed.status,
+				0,
+				`${script} embedded Python probe failed syntax parse: ${parsed.stderr}`,
+			);
+		}
+	}
+});
+
 /** Every URL literal on a line, with the trailing punctuation shaved off. */
 function urlsOn(line) {
 	return (line.match(URL_LITERAL) ?? []).map((url) =>

@@ -375,9 +375,170 @@ if (-not $UvInstalled) {
     & "$VenvPath\Scripts\python.exe" -m pip install --upgrade local-operator
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to install packages in virtual environment"
-        exit 1
+        $InitialExit = $LASTEXITCODE
+        Write-Output "WARNING: Initial pip install failed (exit $InitialExit); retrying once with eager dependency upgrade and fresh cache..."
+        & "$VenvPath\Scripts\python.exe" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to install packages in virtual environment"
+            exit 1
+        }
     }
+}
+
+# Fast isolated dependency consistency + in-process ASGI /health check.
+# Catches both metadata dependency conflicts and broken transitive releases
+# (such as opentelemetry-api 1.46.0 breaking fastapi 0.165.1 on /health while
+# `local-operator --version` still exits 0). Writes the probe to a temp file
+# inside `$VerifyHome` rather than passing `-c $ProbeCode` so Windows PowerShell
+# 5.1 native-argument quote parsing cannot strip double quotes from Python code.
+# Restores all modified process environment variables and removes `$VerifyHome`
+# in `finally`.
+function Test-BackendRuntime {
+    $VerifyHome = Join-Path ([System.IO.Path]::GetTempPath()) ("local-operator-verify-" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $VerifyHome -Force | Out-Null
+    $ProbeFile = Join-Path $VerifyHome "verify_backend.py"
+    $IsolatedEnv = @{
+        "HOME" = $VerifyHome
+        "USERPROFILE" = $VerifyHome
+        "APPDATA" = (Join-Path $VerifyHome "appdata")
+        "LOCALAPPDATA" = (Join-Path $VerifyHome "localappdata")
+        "TEMP" = $VerifyHome
+        "TMP" = $VerifyHome
+        "TMPDIR" = $VerifyHome
+        "LOCAL_OPERATOR_HOME" = (Join-Path $VerifyHome ".local-operator")
+        "LOCAL_OPERATOR_CONFIG_DIR" = (Join-Path $VerifyHome "config")
+        "XDG_CONFIG_HOME" = (Join-Path $VerifyHome "config")
+        "XDG_CACHE_HOME" = (Join-Path $VerifyHome "cache")
+        "XDG_DATA_HOME" = (Join-Path $VerifyHome "data")
+    }
+    $SavedEnv = @{}
+    foreach ($Key in $IsolatedEnv.Keys) {
+        $SavedEnv[$Key] = [Environment]::GetEnvironmentVariable($Key, "Process")
+        [Environment]::SetEnvironmentVariable($Key, $IsolatedEnv[$Key], "Process")
+    }
+    $ProbeCode = @'
+import asyncio, importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    Requirement = None
+    canonicalize_name = None
+
+if Requirement is not None and canonicalize_name is not None:
+    installed = {}
+    for dist in md.distributions():
+        name = dist.metadata.get("Name")
+        ver = dist.version
+        if name and ver:
+            installed[canonicalize_name(name)] = (name, ver)
+    issues = []
+    for dist in md.distributions():
+        dist_name = dist.metadata.get("Name")
+        dist_ver = dist.version
+        if not dist_name:
+            continue
+        for req_str in (dist.requires or []):
+            try:
+                req = Requirement(req_str)
+            except Exception:
+                continue
+            if req.marker:
+                if re.search(r"\bextra\b", str(req.marker)):
+                    continue
+                try:
+                    if not req.marker.evaluate():
+                        continue
+                except Exception:
+                    continue
+            key = canonicalize_name(req.name)
+            if key not in installed:
+                issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+            elif req.specifier:
+                inst_name, inst_ver = installed[key]
+                try:
+                    if not req.specifier.contains(inst_ver, prereleases=True):
+                        issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+                except Exception:
+                    continue
+    if issues:
+        unique = sorted(set(issues))
+        summary = "; ".join(unique[:10])
+        if len(unique) > 10:
+            summary += f"; ... and {len(unique) - 10} more"
+        sys.stderr.write(f"Backend dependency conflict detected: {summary}\n")
+        sys.exit(1)
+
+from local_operator.server.app import app
+
+async def check_health():
+    status = None
+    body = bytearray()
+    sent = False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            if len(body) < 1024:
+                body.extend(message.get("body", b"")[:1024 - len(body)])
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1"), (b"accept", b"application/json")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8000),
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    if status != 200:
+        detail = body.decode("utf-8", "replace").strip()
+        msg = f"Backend ASGI /health check returned HTTP {status}"
+        if detail:
+            msg += f": {detail}"
+        sys.stderr.write(msg + "\n")
+        sys.exit(1)
+
+asyncio.run(check_health())
+'@
+    try {
+        [System.IO.File]::WriteAllText($ProbeFile, $ProbeCode, [System.Text.UTF8Encoding]::new($false))
+        & "$VenvPath\Scripts\python.exe" -B $ProbeFile
+        $ProbeExit = $LASTEXITCODE
+        return ($ProbeExit -eq 0)
+    } finally {
+        foreach ($Key in $SavedEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($Key, $SavedEnv[$Key], "Process")
+        }
+        Remove-Item -Path $VerifyHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Invoke-RescueReinstall {
+    if (Test-UvUsable) {
+        Write-Output "Attempting clean rescue reinstall with uv (--reinstall --refresh --no-cache)..."
+        & $UvBin pip install --python "$VenvPath\Scripts\python.exe" --reinstall --refresh --no-cache local-operator
+        $UvExit = $LASTEXITCODE
+        if ($UvExit -eq 0) {
+            return $true
+        }
+        Write-Output "WARNING: uv rescue reinstall failed (exit $UvExit); falling back to pip eager rescue reinstall..."
+    }
+    Write-Output "Attempting clean rescue reinstall with pip (--upgrade-strategy eager --force-reinstall --no-cache-dir)..."
+    & "$VenvPath\Scripts\python.exe" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
+    $PipExit = $LASTEXITCODE
+    return ($PipExit -eq 0)
 }
 
 # Verify installation
@@ -440,8 +601,20 @@ try {
     }
 }
 
-# If we got here, installation was successful
+# If we got here, binary check succeeded; now verify dependency consistency and ASGI /health
 if ($LocalOperatorInstalled) {
+    Write-Output "Verifying backend dependencies and ASGI /health..."
+    if (-not (Test-BackendRuntime)) {
+        Write-Output "WARNING: Backend dependency/health verification failed; attempting one clean rescue reinstall..."
+        if (-not (Invoke-RescueReinstall)) {
+            Write-Error "Error: Rescue reinstall of Local Operator backend failed."
+            exit 1
+        }
+        if (-not (Test-BackendRuntime)) {
+            Write-Error "Error: Backend dependency/health verification still failed after rescue reinstall."
+            exit 1
+        }
+    }
     Write-Output "Local Operator backend installation verified."
 } else {
     Write-Error "Error: Failed to verify Local Operator backend installation."

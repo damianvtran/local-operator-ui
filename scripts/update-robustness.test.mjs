@@ -52,7 +52,7 @@ import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/main/update-install"; export * from "./src/main/server-update-copy"; export * from "./src/main/update-shipit"; export { readProcessStartStamp } from "./src/main/install-group-run"; export { updateMessageOf } from "./src/renderer/src/shared/utils/update-error-copy";',
+			'export * from "./src/main/update-install"; export * from "./src/main/server-update-copy"; export * from "./src/main/update-shipit"; export { readProcessStartStamp } from "./src/main/install-group-run"; export { updateMessageOf } from "./src/renderer/src/shared/utils/update-error-copy"; export { SETUP_FAILURE_CAUSES, setupFailureCause } from "./src/main/backend/setup-failure-causes";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -82,6 +82,7 @@ const {
 	WATCHDOG_HARD_TIMEOUT_SECONDS,
 	WATCHDOG_TOKEN,
 	appBundleFromExecutable,
+	buildPipRescueCommand,
 	buildPipUpgradeCommand,
 	buildWatchdogPlan,
 	watchdogMessages,
@@ -132,6 +133,9 @@ const {
 	resolveStagedArtifactPath,
 	shipItCacheDir,
 	shipItJobLabel,
+	shouldAttemptPipRescue,
+	SETUP_FAILURE_CAUSES,
+	setupFailureCause,
 	verifyStagedArtifact,
 	readInstallIdentity,
 	resolveCommandPath,
@@ -4681,6 +4685,201 @@ test("the bundled pip invocation bypasses pip's index cache and pins the promise
 			`target ${JSON.stringify(target)} must not be pinned`,
 		);
 	}
+});
+
+test("buildPipRescueCommand uses eager force-reinstall with --no-cache-dir and validates pinned targets", () => {
+	const unpinned = buildPipRescueCommand("/venv/bin/python3");
+	assert.equal(unpinned.command, "/venv/bin/python3");
+	assert.deepEqual(unpinned.args, [
+		"-m",
+		"pip",
+		"install",
+		"--upgrade",
+		"--upgrade-strategy",
+		"eager",
+		"--force-reinstall",
+		"--no-input",
+		"--disable-pip-version-check",
+		"--no-cache-dir",
+		"local-operator",
+	]);
+	assert.equal(
+		unpinned.display,
+		`"/venv/bin/python3" ${unpinned.args.join(" ")}`,
+	);
+
+	const pinned = buildPipRescueCommand("/venv/bin/python3", "0.55.10");
+	assert.deepEqual(pinned.args.slice(-2), [
+		"--no-cache-dir",
+		"local-operator==0.55.10",
+	]);
+	assert.match(pinned.display, /--upgrade-strategy eager --force-reinstall/);
+	assert.match(pinned.display, /local-operator==0\.55\.10$/);
+
+	for (const [target, requirement] of [
+		[" 0.55.10 ", "local-operator==0.55.10"],
+		["0.56.0b1", "local-operator==0.56.0b1"],
+		["1!0.55.10", "local-operator==1!0.55.10"],
+		["0.55.10.post1", "local-operator==0.55.10.post1"],
+	]) {
+		assert.equal(
+			buildPipRescueCommand("/venv/bin/python3", target).args.at(-1),
+			requirement,
+		);
+	}
+
+	for (const target of [
+		null,
+		undefined,
+		"",
+		"   ",
+		"latest",
+		"v0.55.10",
+		"0.55.10 --extra-index-url http://evil.example",
+		"0.55.10;rm -rf /",
+		"0.55.10.dev2.post1",
+	]) {
+		assert.equal(
+			buildPipRescueCommand("/venv/bin/python3", target).args.at(-1),
+			"local-operator",
+			`rescue target ${JSON.stringify(target)} must not be pinned`,
+		);
+	}
+});
+
+test("shouldAttemptPipRescue rescues dependency/runtime failures and skips environmental blocks", () => {
+	// Rescueable failures: dependency conflicts, broken transitive wheels, ASGI /health 500s, cache corruption.
+	for (const output of [
+		"ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/",
+		"DependencyConflict: fastapi 0.165.1 incompatible with opentelemetry-api 1.46.0",
+		"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+		"error: No solution found when resolving dependencies",
+		"Backend ASGI /health check returned HTTP 500: Internal Server Error",
+		"TypeError: Span.__init__() got an unexpected keyword argument 'context'",
+		"ImportError: cannot import name 'Foo' from 'starlette'",
+		"ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE",
+		"",
+	]) {
+		assert.equal(
+			shouldAttemptPipRescue(output),
+			true,
+			`expected rescue for: ${output}`,
+		);
+	}
+
+	// Non-rescueable environmental blocks: full disk, clock/TLS, unreachable index/network, permissions.
+	for (const output of [
+		"OSError: [Errno 28] No space left on device",
+		"ENOSPC: no space left on device",
+		"There is not enough free space on the disk",
+		"SSL: CERTIFICATE_VERIFY_FAILED certificate has expired",
+		"certificate is not yet valid",
+		"certificate is not valid at this time",
+		"invalid peer certificate: UnknownIssuer",
+		"SSLCertVerificationError: unable to get local issuer certificate",
+		"There was a problem confirming the ssl certificate",
+		"certificate is not trusted",
+		"ERROR: Could not find a version that satisfies the requirement local-operator==9.9.9",
+		"ERROR: No matching distribution found for local-operator",
+		"ConnectionError: Failed to establish a new connection",
+		"Temporary failure in name resolution",
+		"NewConnectionError: [Errno 61] Connection refused",
+		"NameResolutionError: Failed to resolve 'pypi.org'",
+		"ReadTimeoutError: HTTPSConnectionPool(host='pypi.org', port=443)",
+		"ConnectTimeoutError: Connection to pypi.org timed out",
+		"ProxyError: Cannot connect to proxy",
+		"ECONNREFUSED",
+		"ENOTFOUND",
+		"ETIMEDOUT",
+		"PermissionError: [Errno 13] Permission denied: '/opt/venv'",
+		"EACCES: permission denied",
+		"EROFS: Read-only file system",
+	]) {
+		assert.equal(
+			shouldAttemptPipRescue(output),
+			false,
+			`expected NO rescue for environmental block: ${output}`,
+		);
+	}
+});
+
+test("setupFailureCause classifies dependency_conflict patterns without misclassifying disk, TLS, network, or generic crashes", () => {
+	assert.equal(SETUP_FAILURE_CAUSES.length, 8);
+
+	// Positive dependency_conflict classifications.
+	for (const raw of [
+		"ERROR: ResolutionImpossible: conflicting dependencies",
+		"DependencyConflict: unable to satisfy constraints",
+		"Backend dependency conflict detected: pkg-a 1.0 has requirement pkg-b<2.0, but you have pkg-b 2.0",
+		"ERROR: pip's dependency resolver encountered conflicting dependencies",
+		"error: No solution found when resolving dependencies for split",
+		"fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+		"local-operator 0.69.0 requires starlette>=0.40, which is not installed",
+		"Found incompatible package dependency in venv",
+		"Resolver cannot satisfy transitive requirement",
+		"ImportError: cannot import name 'TracingMiddleware' from 'opentelemetry'",
+		"ModuleNotFoundError: No module named 'pydantic_core'",
+		// Smoke failure carrying a broken-transitive traceback must classify as dependency_conflict, not generic not_started.
+		'The prepared backend did not become healthy; the previous selection was preserved (GET /health returned HTTP 500 3 times consecutively)\nTraceback (most recent call last):\n  File "/venv/lib/python3.14/site-packages/fastapi/routing.py", line 42\n  File "/venv/lib/python3.14/site-packages/opentelemetry/trace/__init__.py", line 11\nTypeError: unexpected keyword argument',
+		"TypeError: fastapi dependency mismatch in ASGI middleware",
+	]) {
+		const cause = setupFailureCause(new Error(raw));
+		assert.match(
+			cause ?? "",
+			/Python package dependency conflict/i,
+			`expected dependency_conflict for: ${raw} (got ${JSON.stringify(cause)})`,
+		);
+	}
+
+	// Negative controls: disk full, clock/expired cert, TLS interception, unreachable network,
+	// locked, plain not_started, missing file, and unrelated errors must NOT classify as dependency_conflict.
+	const nonConflictCases = [
+		[
+			"OSError: [Errno 28] No space left on device while unpacking fastapi\nImportError: cannot import name 'x'",
+			/disk space/i,
+		],
+		["SSLCertVerificationError: certificate has expired", /date and time/i],
+		["uv: invalid peer certificate: UnknownIssuer", /root certificate/i],
+		[
+			"SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed'))",
+			/root certificate/i,
+		],
+		[
+			"ERROR: Could not find a version that satisfies the requirement local-operator",
+			/package index/i,
+		],
+		[
+			"ERROR: No matching distribution found for local-operator",
+			/package index/i,
+		],
+		[
+			"ConnectionError: Failed to establish a new connection: Temporary failure in name resolution",
+			/package index/i,
+		],
+		[
+			"Another Local Operator instance is preparing its backend",
+			/Another copy of Local Operator/i,
+		],
+		[
+			"The prepared backend did not become healthy; the previous selection was preserved\nRuntimeError: address already in use",
+			/did not start correctly/i,
+		],
+		[
+			"Backend smoke exited with 1\nRuntimeError: failed to bind socket",
+			/did not start correctly/i,
+		],
+		["ENOENT: no such file or directory", /missing/i],
+	];
+	for (const [raw, expected] of nonConflictCases) {
+		const cause = setupFailureCause(new Error(raw));
+		assert.match(cause ?? "", expected, raw);
+		assert.doesNotMatch(
+			cause ?? "",
+			/dependency conflict/i,
+			`must not misclassify as dependency_conflict: ${raw}`,
+		);
+	}
+	assert.equal(setupFailureCause(new Error("something unrelated")), null);
 });
 
 // ---------------------------------------------------------------------------
@@ -17806,9 +18005,18 @@ export const updateManagedPython = async (options, install, decision) =>
  * failure, not about pip, and the real path needs ~450 MB of free space and a wheel
  * closure. The interpreter here is not a stub of the app - the app runs it for real.
  */
-const writeInstallerPilot = ({ pipFailure = null, venvFailure = null }) => {
+const writeInstallerPilot = ({
+	pipFailure = null,
+	venvFailure = null,
+	targetVersion = "0.56.12",
+	rescueSucceeds = false,
+	verifyFailure = null,
+	verifySucceedsAfterRescue = false,
+}) => {
 	const dir = mkdtempSync(join(tmpdir(), "lo-installer-pilot-"));
 	const interpreter = join(dir, "python");
+	const logFile = join(dir, "pip-invocations.log");
+	const rescuedMarker = join(dir, "rescued.flag");
 	/*
 	 * TWO ARMS, because review R6 found the same gap on both failing steps of the
 	 * publish: `venvFailure` makes the FIRST step fail (nothing is created), while
@@ -17826,21 +18034,76 @@ exit 1
 `
 		: `#!/bin/sh
 # A synthetic interpreter: venv creation succeeds (the environment's interpreter is
-# a copy of this script, so the NEXT step is what fails), everything else is the pip
-# step and fails with the machine's own output.
+# a copy of this script), pip invocations are logged, and version/verify probes
+# answer according to the pilot flags so rescue and non-rescueable branches run
+# through the real UpdateService.installEnvironmentInto code.
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
-	mkdir -p "$3/bin"
+	mkdir -p "$3/bin" "$3/lib/python3.14/site-packages"
 	cp "$0" "$3/bin/python"
 	chmod +x "$3/bin/python"
 	exit 0
 fi
-cat >&2 <<'LO_PILOT_PIP_FAILURE'
-${pipFailure}
+if [ "$1" = "-m" ] && [ "$2" = "pip" ] && [ "$3" = "show" ]; then
+	if [ -f ${JSON.stringify(rescuedMarker)} ] || [ -z ${JSON.stringify(pipFailure ?? "")} ]; then
+		echo "Name: local-operator"
+		echo "Version: ${targetVersion}"
+		exit 0
+	fi
+	exit 1
+fi
+if [ "$1" = "-m" ] && [ "$2" = "pip" ] && [ "$3" = "install" ]; then
+	echo "$*" >> ${JSON.stringify(logFile)}
+	case "$*" in
+		*--force-reinstall*)
+			if [ "${rescueSucceeds || verifySucceedsAfterRescue ? "1" : "0"}" = "1" ]; then
+				touch ${JSON.stringify(rescuedMarker)}
+				echo "Successfully rescued local-operator-${targetVersion}"
+				exit 0
+			fi
+			cat >&2 <<'LO_PILOT_RESCUE_FAILURE'
+${pipFailure ?? "Rescue install failed"}
+LO_PILOT_RESCUE_FAILURE
+			exit 1
+			;;
+		*)
+			if [ -n ${JSON.stringify(pipFailure ?? "")} ]; then
+				cat >&2 <<'LO_PILOT_PIP_FAILURE'
+${pipFailure ?? ""}
 LO_PILOT_PIP_FAILURE
-exit 1
+				exit 1
+			fi
+			echo "Successfully installed local-operator-${targetVersion}"
+			exit 0
+			;;
+	esac
+fi
+if [ "$1" = "-I" ] && [ "$2" = "-B" ] && [ "$3" = "-c" ]; then
+	case "$4" in
+		*"importlib.metadata.version"*)
+			if [ -f ${JSON.stringify(rescuedMarker)} ] || [ -z ${JSON.stringify(pipFailure ?? "")} ]; then
+				echo "${targetVersion}"
+				exit 0
+			fi
+			exit 1
+			;;
+		*"Backend dependency conflict detected:"*)
+			if [ -n ${JSON.stringify(verifyFailure ?? "")} ]; then
+				if [ "${verifySucceedsAfterRescue ? "1" : "0"}" = "1" ] && [ -f ${JSON.stringify(rescuedMarker)} ]; then
+					exit 0
+				fi
+				cat >&2 <<'LO_PILOT_VERIFY_FAILURE'
+${verifyFailure ?? ""}
+LO_PILOT_VERIFY_FAILURE
+				exit 1
+			fi
+			exit 0
+			;;
+	esac
+fi
+exit 0
 `;
 	writeFileSync(interpreter, script, { mode: 0o755 });
-	return { dir, interpreter };
+	return { dir, interpreter, logFile };
 };
 
 /**
@@ -18789,6 +19052,75 @@ test("a publish whose venv step fails carries the child's output too", async () 
 		assert.deepEqual(completions(driven.sent), []);
 	} finally {
 		driven.dispose();
+	}
+});
+
+test("installEnvironmentInto rescues a dependency conflict once and skips rescue on non-rescueable disk-full failures", async () => {
+	// 1. Rescueable pip conflict triggers one eager/force-reinstall rescue and succeeds.
+	const rescued = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		servingBeforeRestart: "0.56.8",
+		servingAfterRestart: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			pipFailure: "ERROR: ResolutionImpossible: conflicting dependencies",
+			rescueSucceeds: true,
+		},
+	});
+	try {
+		assert.equal(rescued.result, true);
+		assert.equal(updateErrors(rescued.sent).length, 0);
+		assert.equal(completions(rescued.sent).length, 1);
+	} finally {
+		rescued.dispose();
+	}
+
+	// 2. Post-install verification failure (e.g. broken transitive opentelemetry/fastapi)
+	// triggers one rescue reinstall and completes once post-rescue verification passes.
+	const verifyRescued = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		servingBeforeRestart: "0.56.8",
+		servingAfterRestart: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			verifyFailure:
+				"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			verifySucceedsAfterRescue: true,
+		},
+	});
+	try {
+		assert.equal(verifyRescued.result, true);
+		assert.equal(updateErrors(verifyRescued.sent).length, 0);
+		assert.equal(completions(verifyRescued.sent).length, 1);
+	} finally {
+		verifyRescued.dispose();
+	}
+
+	// 3. Persistent post-install dependency conflict after rescue surfaces the dependency_conflict cause.
+	const persistent = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			verifyFailure:
+				"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			rescueSucceeds: true,
+			verifySucceedsAfterRescue: false,
+		},
+	});
+	try {
+		assert.equal(persistent.result, false);
+		const errors = updateErrors(persistent.sent);
+		assert.equal(errors.length, 1);
+		assert.match(
+			errors[0].payload.message,
+			/Python package dependency conflict/i,
+		);
+		assert.equal(persistent.calls.restarts, 0);
+	} finally {
+		persistent.dispose();
 	}
 });
 
