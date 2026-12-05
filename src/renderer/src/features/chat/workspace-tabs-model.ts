@@ -113,6 +113,7 @@ export function syncWorkspaceTabs(
 	active: WorkspaceTarget | undefined,
 	drafts: Readonly<Record<string, { sessionId?: string }>>,
 	priorDrafts: Readonly<Record<string, { sessionId?: string }>> = drafts,
+	emptyDepartedDraft?: string,
 ): WorkspaceTab[] {
 	let result = tabs;
 	for (const tab of tabs) {
@@ -135,8 +136,14 @@ export function syncWorkspaceTabs(
 					];
 				return item === duplicate ? [] : [item];
 			});
-		} else if (!drafts[id]) {
-			// Prune a tab whose draft was discarded elsewhere; this never discards it.
+		} else if (
+			!drafts[id] ||
+			(id === emptyDepartedDraft &&
+				!tab.pinned &&
+				!sameWorkspaceTarget(tab.target, active))
+		) {
+			// Remove the tab only. A draft with an admission pointer takes the arm
+			// above even if the same write also retires it or switches panes.
 			result = result.filter((item) => item.key !== tab.key);
 		}
 	}

@@ -1,5 +1,10 @@
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	composerHasUnsentPayload,
+	hasPendingAttachmentIntake,
+	useConversationInputStore,
+} from "@shared/store/conversation-input-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import {
@@ -12,6 +17,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import type { NavigateFunction } from "react-router-dom";
+import { dictatedSends } from "../dictated-send";
 import { openConversation } from "../open-conversation";
 import {
 	type WorkspaceTab,
@@ -31,9 +37,39 @@ import {
 
 import { useWorkspaceTabCleanup } from "./use-workspace-tab-cleanup";
 
-const targetOf = (
-	state: ReturnType<typeof useCanonicalSessionsStore.getState>,
-) => workspaceTarget(state.activeDraftKey, state.activeSessionId, state.drafts);
+type CanonicalState = ReturnType<typeof useCanonicalSessionsStore.getState>;
+
+const targetOf = (state: CanonicalState) =>
+	workspaceTarget(state.activeDraftKey, state.activeSessionId, state.drafts);
+
+function emptyDepartedDraftId(state: CanonicalState, id: string | null) {
+	if (!id || id === state.activeDraftKey) return;
+	const draft = state.drafts[id];
+	// The composer can clear at Send before the claim settles. Keep the tab
+	// reachable while the row owns a warm runtime or an unsettled send.
+	if (
+		!draft ||
+		draft.sessionId ||
+		draft.warmId ||
+		draft.pending ||
+		draft.admissionAttempted ||
+		draft.error ||
+		draft.undelivered ||
+		draft.submittedText ||
+		draft.submittedAttachments?.length ||
+		draft.submittedImages?.length ||
+		draft.submittedFiles?.length ||
+		!useConversationInputStore.persist.hasHydrated()
+	)
+		return;
+	// Transcription and attachment intake can both land back in this draft
+	// after navigation, before any text or chip exists to protect the tab.
+	if (dictatedSends.has(id) || hasPendingAttachmentIntake(id)) return;
+	const { inputByConversation } = useConversationInputStore.getState();
+	// The pending console has a shared owner across all drafts, so a fresh
+	// New chat can still reach its shells after this particular tab leaves.
+	if (!composerHasUnsentPayload(inputByConversation[id])) return id;
+}
 
 export function useWorkspaceTabs(
 	navigate: NavigateFunction,
@@ -128,12 +164,20 @@ export function useWorkspaceTabs(
 					state.activeDraftKey !== previous.activeDraftKey ||
 					state.activeSessionId !== previous.activeSessionId
 				) {
+					// Keystrokes update the composer store immediately, even when disk
+					// persistence is debounced. Capture its answer at the switch, not
+					// when React later runs or replays this tab updater.
+					const emptyDeparted = emptyDepartedDraftId(
+						state,
+						previous.activeDraftKey,
+					);
 					setTabs((items) =>
 						syncWorkspaceTabs(
 							items,
 							targetOf(state),
 							state.drafts,
 							previous.drafts,
+							emptyDeparted,
 						),
 					);
 				}

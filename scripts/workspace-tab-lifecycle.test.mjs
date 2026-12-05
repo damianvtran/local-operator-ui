@@ -27,6 +27,7 @@ const bundle = await build({
 		contents: `
 			export {useWorkspaceTabs} from './src/renderer/src/features/chat/components/use-workspace-tabs';
 			export {openConversation} from './src/renderer/src/features/chat/open-conversation';
+			export {dictatedSends, resetDictatedSendsForTests} from './src/renderer/src/features/chat/dictated-send';
 			export {useCanonicalSessionsStore} from './src/renderer/src/shared/store/canonical-sessions-store';
 			export {useConversationInputStore} from './src/renderer/src/shared/store/conversation-input-store';
 			export {useUiPreferencesStore} from './src/renderer/src/shared/store/ui-preferences-store';
@@ -54,6 +55,8 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
 const {
 	useWorkspaceTabs,
 	openConversation,
+	dictatedSends,
+	resetDictatedSendsForTests,
 	useCanonicalSessionsStore: canonical,
 	useConversationInputStore: composer,
 	useUiPreferencesStore: preferences,
@@ -210,6 +213,125 @@ test("closeMany over every tab, active included, lands on a new draft", async (t
 		current.tabs.map((tab) => tab.target.kind),
 		["draft"],
 	);
+});
+
+test("empty New chat tabs leave on top-tab, sidebar, and repeated New chat navigation", async (t) => {
+	await mount(t);
+	await act(pageStartDraft);
+	const first = canonical.getState().activeDraftKey;
+	const firstRow = canonical.getState().drafts[first];
+	const undo = canonical.getState().draftsUndo;
+	assert.deepEqual(ids(), [A, B, first]);
+
+	await act(() => current.select(find(B)));
+	assert.equal(canonical.getState().validatingSessionId, B);
+	assert.deepEqual(ids(), [A, B]);
+	assert.equal(canonical.getState().drafts[first], firstRow);
+	assert.equal(canonical.getState().draftsUndo, undo);
+
+	await act(pageStartDraft);
+	const second = canonical.getState().activeDraftKey;
+	await act(() => openConversation(navigate, A, "sidebar"));
+	assert.equal(find(second), undefined);
+
+	await act(pageStartDraft);
+	const third = canonical.getState().activeDraftKey;
+	await act(pageStartDraft);
+	const fourth = canonical.getState().activeDraftKey;
+	assert.equal(dom.window.location.hash, "#/chat");
+	assert.notEqual(fourth, third);
+	assert.deepEqual(ids(), [A, B, fourth]);
+});
+
+test("departed draft tabs retain same-gesture composer writes, chips, and send recovery", async (t) => {
+	await mount(t);
+	for (const write of [
+		(id) => composer.getState().setCurrentInput(id, "keep these words"),
+		(id) => composer.getState().setCurrentInput(id, " \n"),
+		(id) =>
+			composer
+				.getState()
+				.addAttachment(id, { id: "file", path: "/synthetic/file" }),
+		(id) => composer.getState().addReply(id, { id: "quote", text: "quoted" }),
+		(id) => canonical.getState().updateDraft(id, { warmId: "synthetic-warm" }),
+		(id) => canonical.getState().updateDraft(id, { pending: true }),
+		(id) =>
+			canonical.getState().updateDraft(id, { error: "synthetic refusal" }),
+	]) {
+		await act(pageStartDraft);
+		const id = canonical.getState().activeDraftKey;
+		await act(async () => {
+			write(id);
+			await openConversation(navigate, A, "sidebar");
+		});
+		assert.ok(find(id));
+		await act(() => current.select(find(id)));
+		assert.equal(canonical.getState().activeDraftKey, id);
+		assert.equal(dom.window.location.hash, "#/chat");
+	}
+});
+
+test("a transcribing draft tab stays reachable for away delivery to its origin", async (t) => {
+	await mount(t);
+	t.after(resetDictatedSendsForTests);
+	await act(pageStartDraft);
+	const origin = canonical.getState().activeDraftKey;
+	const intent = dictatedSends.begin(origin, {
+		draftAtPress: "",
+		owner: "fixture-composer",
+	});
+	assert.ok(intent);
+	dictatedSends.markTranscribing(intent);
+	assert.equal(dictatedSends.intentForOrigin(origin)?.stage, "transcribing");
+	assert.equal(composer.getState().getCurrentInput(origin), "");
+	await act(() => current.select(find(B)));
+	assert.equal(dom.window.location.hash, `#/chat/${B}`);
+	const retainedDuringTranscription = ids();
+
+	// Refused away delivery keeps the exact transcript instead of posting it.
+	const transcript = "keep these dictated words in their own draft";
+	let attempted;
+	dictatedSends.register(origin, async (text, options) => {
+		attempted = { text, ...options };
+		return "unavailable";
+	});
+	await act(() => dictatedSends.deliverAway(intent, transcript, "dictated"));
+	assert.deepEqual(attempted, {
+		text: transcript,
+		originId: origin,
+		inputMode: "dictated",
+	});
+	assert.equal(dictatedSends.has(origin), false);
+	assert.equal(composer.getState().getCurrentInput(origin), transcript);
+	assert.equal(composer.getState().getCurrentInput(B), "");
+	assert.deepEqual(retainedDuringTranscription, [A, B, origin]);
+	await act(() => current.select(find(origin)));
+	assert.equal(canonical.getState().activeDraftKey, origin);
+});
+
+test("a composer that has not finished hydrating is not proof of an empty draft", async (t) => {
+	await mount(t);
+	await act(pageStartDraft);
+	const id = canonical.getState().activeDraftKey;
+	const { storage } = composer.persist.getOptions();
+	const read = Promise.withResolvers();
+	composer.persist.setOptions({
+		storage: { ...storage, getItem: () => read.promise },
+	});
+	const hydration = composer.persist.rehydrate();
+	try {
+		assert.equal(composer.persist.hasHydrated(), false);
+		await act(() => current.select(find(B)));
+		assert.ok(find(id));
+	} finally {
+		read.resolve({
+			state: { inputByConversation: { [id]: { currentInput: "restored" } } },
+		});
+		await hydration;
+		composer.persist.setOptions({ storage });
+	}
+	assert.equal(composer.getState().getCurrentInput(id), "restored");
+	assert.ok(find(id));
 });
 
 // Match the cold HTTP evidence at Core 9ab8d79dae: complete at baseline

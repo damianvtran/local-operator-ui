@@ -452,6 +452,34 @@ export function composerHasUnsentPayload(
 	);
 }
 
+// File reads and the picker can finish after their composer leaves. Until the
+// write, the draft row has no chip to keep its tab reachable. Track that gap
+// outside persisted state: only the live renderer can still finish the work.
+const pendingAttachmentIntakes = new Map<string, number>();
+
+export function hasPendingAttachmentIntake(conversationId: string): boolean {
+	return pendingAttachmentIntakes.has(conversationId);
+}
+
+export async function withAttachmentIntake(
+	conversationId: string,
+	intake: () => Promise<void>,
+): Promise<void> {
+	pendingAttachmentIntakes.set(
+		conversationId,
+		(pendingAttachmentIntakes.get(conversationId) ?? 0) + 1,
+	);
+	try {
+		// Run immediately and keep the reservation through the store write, not
+		// just the byte read. A concurrent intake can still own this same draft.
+		await intake();
+	} finally {
+		const remaining = (pendingAttachmentIntakes.get(conversationId) ?? 1) - 1;
+		if (remaining === 0) pendingAttachmentIntakes.delete(conversationId);
+		else pendingAttachmentIntakes.set(conversationId, remaining);
+	}
+}
+
 /**
  * Whether the composer row still holds exactly the message it was given back.
  *
