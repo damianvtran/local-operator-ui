@@ -103,6 +103,7 @@ export async function select(
 		},
 	);
 	if (inspect.result?.value === true) {
+		ctx.presence?.markActuation(record, params);
 		await run("apply");
 		await sleep(100);
 		node = await resolve(); // Frameworks may replace the select in their change handler.
@@ -123,6 +124,7 @@ export async function select(
 			{ reason: "single_select" },
 		);
 	// Never force attributes on a custom widget; its own click handlers own state.
+	ctx.presence?.markActuation(record, params);
 	await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
 		objectId: node.objectId,
 		functionDeclaration: CLICK_FUNCTION,

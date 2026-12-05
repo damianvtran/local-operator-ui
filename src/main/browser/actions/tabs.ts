@@ -137,7 +137,15 @@ export async function open(
 		}
 		await ctx.cdp.attach(record.view.webContents);
 		const page = url
-			? await navigateView(ctx, record.view, url, requester, approved)
+			? await navigateView(
+					ctx,
+					record.view,
+					url,
+					requester,
+					approved,
+					undefined,
+					() => ctx.presence?.markActuation(record, params),
+				)
 			: pageOf(record.view);
 		if (url)
 			ctx.approvals.rememberDocument(
@@ -336,7 +344,15 @@ export async function goto(
 	const admission = ctx.approvals.admit(url, requester);
 	const approved = admission.approved;
 	await ctx.cdp.attach(record.view.webContents);
-	const page = await navigateView(ctx, record.view, url, requester, approved);
+	const page = await navigateView(
+		ctx,
+		record.view,
+		url,
+		requester,
+		approved,
+		undefined,
+		() => ctx.presence?.markActuation(record, params),
+	);
 	ctx.approvals.rememberDocument(
 		surfaceToken(record) ?? "",
 		new URL(page.url),

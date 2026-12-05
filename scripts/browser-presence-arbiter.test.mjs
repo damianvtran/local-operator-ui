@@ -450,20 +450,23 @@ test("a caller that is not the tab's driving session is told the state and chang
 	assert.equal(arbiter.inspect(TAB).lastTurn, "turn-a");
 });
 
-test("only counts, booleans and timestamps are stored - never a key or a coordinate", () => {
+test("human input keeps no key or coordinate, and the owner generation never enters diagnostics", () => {
 	const clock = fakeClock();
-	const arbiter = new HumanArbiter(clock);
+	const generation = "synthetic-private-generation";
+	const arbiter = new HumanArbiter(clock, () => generation);
 	// The feeds have no parameter a key identity or a position could travel in.
 	assert.equal(arbiter.keyDown.length, 2, "keyDown(tabId, synthetic)");
 	// (`mouse` takes one more, a boolean with a default: is the left button
 	// still held.)
 	assert.equal(arbiter.mouse.length, 3, "mouse(tabId, type, synthetic)");
+	const finish = arbiter.beginActuation(TAB);
 	arbiter.observeTurn(TAB, mark("turn-a", clock.now()));
 	arbiter.keyDown(TAB, false);
 	arbiter.mouse(TAB, "primaryDown", false);
 	arbiter.mouse(TAB, "mouseWheel", false);
 	arbiter.takeOver(TAB);
 	const stored = arbiter.inspect(TAB);
+	assert.ok(!JSON.stringify(stored).includes(generation));
 	assert.deepEqual(Object.keys(stored).sort(), [
 		"clicks",
 		"during",
@@ -483,6 +486,14 @@ test("only counts, booleans and timestamps are stored - never a key or a coordin
 		);
 	}
 	assert.deepEqual(stored.takeover, { turn: "turn-a", at: clock.now() });
+	const activity = arbiter.drain(TAB);
+	assert.deepEqual(activity, {
+		clicks: 1,
+		keys: 1,
+		scrolled: true,
+		during: false,
+	});
+	finish();
 });
 
 test("acting verbs are held and refused; close is refused under takeover but never held", () => {

@@ -589,6 +589,7 @@ export async function navigateView(
 	requester: string,
 	approved: (candidate: URL) => boolean,
 	timeoutMs = 30_000,
+	onDispatch?: () => void,
 ): Promise<{ url: string; title: string }> {
 	// The ONE agent navigation choke point (`open` on a handed-over tab and
 	// `goto` both come through here). A live passkey request is a
@@ -610,6 +611,7 @@ export async function navigateView(
 		const settled = settle(contents, timeoutMs);
 		// Both arms are started before either is awaited, so a load that finishes
 		// before the settle's listeners are armed cannot be missed.
+		onDispatch?.();
 		await Promise.race([settled, loadFailure(contents.loadURL(url.href))]);
 		return { url: contents.getURL(), title: contents.getTitle() };
 	});

@@ -648,6 +648,7 @@ export async function scroll(
 			);
 		}
 		await approach(ctx, record, params, { objectId });
+		ctx.presence?.markActuation(record, params);
 		await ctx.cdp.send(contents, "Runtime.callFunctionOn", {
 			objectId,
 			functionDeclaration: SCROLL_INTO_VIEW_FN,
@@ -655,6 +656,7 @@ export async function scroll(
 		});
 	} else if (dx !== undefined || dy !== undefined) {
 		await approach(ctx, record, params, null);
+		ctx.presence?.markActuation(record, params);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: deltaScrollExpression(dx ?? 0, dy ?? 0),
 			returnByValue: true,
@@ -667,12 +669,14 @@ export async function scroll(
 			);
 		}
 		await approach(ctx, record, params, null);
+		ctx.presence?.markActuation(record, params);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: scrollExpressionFor(direction),
 			returnByValue: true,
 		});
 	} else {
 		await approach(ctx, record, params, null);
+		ctx.presence?.markActuation(record, params);
 		await ctx.cdp.send(contents, "Runtime.evaluate", {
 			expression: defaultScrollExpression(),
 			returnByValue: true,

@@ -111,6 +111,7 @@ export async function setvalue(
 	// so this never scrolls the page under the user's cursor.
 	const node = await resolveNode(ctx, record, target, { scroll: false });
 	await approach(ctx, record, params, node);
+	ctx.presence?.markActuation(record, params);
 	const out = await sendIn<{ result?: { value?: PageResult } }>(
 		ctx,
 		contents,

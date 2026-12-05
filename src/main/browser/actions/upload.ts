@@ -186,6 +186,7 @@ export async function upload(
 	// explainable.
 	const accept = await acceptsOf(ctx, record, node.nodeId);
 
+	ctx.presence?.markActuation(record, params);
 	await ctx.cdp
 		.send(contents, "DOM.setFileInputFiles", {
 			files: paths,

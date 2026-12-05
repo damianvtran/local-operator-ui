@@ -41,6 +41,10 @@ export interface ActionPresence {
 	 * is spent. `params` identifies the command (its budget is shared with the
 	 * check made before the tab lane). */
 	recheck(record: TabRecord, params: Record<string, unknown>): Promise<void>;
+	/** Observe the first page dispatch, not admission, a glide or a read. */
+	markActuation(record: TabRecord, params: Record<string, unknown>): void;
+	/** A composed action's dispatch has settled, before it starts waiting. */
+	finishActuation(params: Record<string, unknown>): void;
 	/** One click is about to land. Never awaited, never delays the dispatch. */
 	burst(record: TabRecord): void;
 	/** Run a capture with the overlay hidden. */

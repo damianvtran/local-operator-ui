@@ -147,6 +147,9 @@ interface TabState {
 	during: boolean;
 	/** How many agent commands are between `commandStarted` and `commandEnded`. */
 	inFlight: number;
+	/** Open attribution is per owner, unlike the physical gesture and activity
+	 * counters above. See `personActedLast`. */
+	press: PressAttribution | null;
 	/** The last `params.turn` an agent command on this tab carried. */
 	lastTurn: string | null;
 	/** Set while a person has taken over. `turn` is the last one the tab's
@@ -155,6 +158,13 @@ interface TabState {
 	takeover: { turn: string | null; at: number } | null;
 	/** Wake every wait on this tab: something it depends on changed. */
 	waiters: Set<() => void>;
+}
+
+interface PressAttribution {
+	/** The registry's in-memory owner generation; never projected or logged. */
+	generation: string;
+	personPressedLast: boolean;
+	dispatches: number;
 }
 
 function boundedTurn(turn: unknown): string | null {
@@ -185,7 +195,11 @@ export class HumanArbiter {
 	private readonly tabs = new Map<number, TabState>();
 	private readonly holds: number[] = [];
 
-	constructor(private readonly clock: ArbiterClock) {}
+	constructor(
+		private readonly clock: ArbiterClock,
+		private readonly generationOf: (tabId: number) => string | null = () =>
+			null,
+	) {}
 
 	private tab(tabId: number): TabState {
 		let state = this.tabs.get(tabId);
@@ -198,6 +212,7 @@ export class HumanArbiter {
 				scrolled: false,
 				during: false,
 				inFlight: 0,
+				press: null,
 				lastTurn: null,
 				takeover: null,
 				waiters: new Set(),
@@ -254,6 +269,12 @@ export class HumanArbiter {
 			if (!held?.pointerDown) return;
 			if (type === "move" && primaryHeld) return;
 			held.pointerDown = false;
+			// A real primary release completes a held click gesture whose DOM
+			// `click` fires on mouse-up: carry attribution into the current owner
+			// generation if authority transferred while the button was held down
+			// (agent review round 3, F6). A stray release without a held press
+			// already returned above.
+			if (type === "primaryUp") this.personPressed(tabId, held);
 			if (held.inFlight > 0) held.during = true;
 			this.wake(held);
 			return;
@@ -262,8 +283,12 @@ export class HumanArbiter {
 		if (type === "primaryDown") {
 			state.pointerDown = true;
 			state.clicks += 1;
+			this.personPressed(tabId, state);
 		} else {
-			if (type === "otherDown") state.clicks += 1;
+			if (type === "otherDown") {
+				state.clicks += 1;
+				this.personPressed(tabId, state);
+			}
 			// The wheel is reported but never gates: it cannot redirect an action
 			// aimed at a node.
 			else state.scrolled = true;
@@ -280,6 +305,7 @@ export class HumanArbiter {
 		const state = this.tab(tabId);
 		state.keys += 1;
 		state.lastKeyAt = this.clock.now();
+		this.personPressed(tabId, state);
 		if (state.inFlight > 0) state.during = true;
 		this.wake(state);
 	}
@@ -423,6 +449,79 @@ export class HumanArbiter {
 	commandEnded(tabId: number): void {
 		const state = this.tabs.get(tabId);
 		if (state && state.inFlight > 0) state.inFlight -= 1;
+	}
+
+	// ---- whose press it was --------------------------------------------------
+
+	private attribution(tabId: number, state: TabState): PressAttribution | null {
+		const generation = this.generationOf(tabId);
+		if (state.press?.generation !== generation) {
+			// Discard completed press history across ownership transfers, but
+			// preserve an active held press (`pointerDown`) so an open triggered
+			// during a split gesture is not attributed to the receiving driver.
+			state.press = generation
+				? {
+						generation,
+						personPressedLast: state.pointerDown,
+						dispatches: 0,
+					}
+				: null;
+		}
+		return state.press;
+	}
+
+	private personPressed(tabId: number, state: TabState): void {
+		const press = this.attribution(tabId, state);
+		if (press) press.personPressedLast = true;
+	}
+
+	/** Lease the post-dispatch attribution to THIS generation's state. Cleanup
+	 * captures the entry, not the id: a late finally cannot touch its successor. */
+	beginActuation(tabId: number): (() => void) | undefined {
+		const press = this.attribution(tabId, this.tab(tabId));
+		if (!press) return;
+		press.personPressedLast = false;
+		press.dispatches += 1;
+		let ended = false;
+		return () => {
+			if (ended) return;
+			ended = true;
+			press.dispatches -= 1;
+		};
+	}
+
+	/**
+	 * Whether something the page does NOW is the person's doing rather than the
+	 * agent's. The caller first checks Take over against the current owner.
+	 * Otherwise, prefer an unfinished dispatch by that owner; with no live
+	 * dispatch, the last click or key decides.
+	 *
+	 * WHY "WHO PRESSED LAST" AND NOT A TIME WINDOW after the agent's dispatch: a
+	 * page may open its tab from a timer or after a fetch, any time later, and a
+	 * window long enough for the slow ones would hand a person's own click to the
+	 * agent whenever it fell inside. Order needs no number. A wheel or a pointer
+	 * move is not a press and changes nothing here.
+	 *
+	 * WHY THE DISPATCH LEASE EXISTS (round 1, F1, and what its first fix left).
+	 * Press order alone is decided by milliseconds while the agent's click is
+	 * under way: the click glides for up to 220 ms before it is dispatched, and
+	 * the tab its handler opens is routed some 20-30 ms after that. A person who
+	 * pressed during the glide was last when the tab arrived (told 1 of 20 on
+	 * the built app), and marking the agent's press at the dispatch still lost
+	 * the one whose press fell between the dispatch and the routing (told 19 of
+	 * 20). The command's own run is the one interval the host can state without
+	 * a clock: what the page opens while the agent's click is being performed
+	 * is the click's. A person's press in that interval is still RECORDED, so
+	 * it stands as the last press once the command has answered.
+	 *
+	 * With no press seen (e.g. a page opens a tab as it loads), or when a
+	 * person's press overlaps an actual agent dispatch before routing has
+	 * settled, bias toward telling the agent. This is not causal attribution.
+	 */
+	personActedLast(tabId: number): boolean {
+		const state = this.tabs.get(tabId);
+		const press = state && this.attribution(tabId, state);
+		return !!press && press.dispatches === 0 && press.personPressedLast;
 	}
 
 	/**
@@ -577,7 +676,7 @@ export class HumanArbiter {
 	inspect(tabId: number): Record<string, unknown> | null {
 		const state = this.tabs.get(tabId);
 		if (!state) return null;
-		const { waiters: _waiters, ...rest } = state;
+		const { waiters: _waiters, press: _press, ...rest } = state;
 		return JSON.parse(JSON.stringify(rest));
 	}
 }
