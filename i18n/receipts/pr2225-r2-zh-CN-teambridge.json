@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit, round 2 (post-merge union re-audit), PR #2225",
+  "locale": "zh-CN",
+  "namespace": "ui.teamBridge",
+  "pr": 2225,
+  "date": "2026-12-05",
+  "head": "88d1a59e894d8066f7e345bf3fa4edfe650f86c1",
+  "instance": "pr2225-r2-zh-CN-teambridge",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "independent i18n auditor (reviewer role); did not translate or author these strings",
+    "model": "google-vertex/gemini-4-neon",
+    "independence": "Reviewer session adbc8a1dc3be, delegated by manager for PR #2225 round 2 post-merge union re-audit; independent of both PR #2225 translator and upstream main translator (designer). Served model google-vertex/gemini-4-neon per this session's harness system prompt, no fallback. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "pr2225-r2-zh-CN-teambridge"
+  },
+  "model": "google-vertex/gemini-4-neon",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/zh-CN.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.teamBridge.nav.invitations",
+      "status": "deferred",
+      "file": "src/i18n/catalogues/zh-CN/ui.teamBridge.json",
+      "line": 55,
+      "value": "{count, plural, other {Team Bridge，{count}个待处理邀请}}",
+      "suggested": "{count, plural, other {Team Bridge，#个待处理邀请}}",
+      "note": "Uses bare {count} inside the plural branch instead of ICU #, bypassing locale-aware comma grouping on large counts (mirrors sibling ui.teamBridge.nav.unread)."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.teamBridge.invitations.human_join_error",
+      "status": "deferred",
+      "file": "src/i18n/catalogues/zh-CN/ui.teamBridge.json",
+      "line": 299,
+      "value": "无法加入此对话，请重试。",
+      "suggested": "无法加入此对话。再试一次。",
+      "note": "Adds 请 in 请重试 although English source ('Try again.') has no 'please' (zh-CN.md restricts 请 to English 'please'); matches pre-existing sibling error strings across ui.teamBridge."
+    },
+    {
+      "severity": "INFO",
+      "key": "*",
+      "note": "Audited all 14 union delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) and verified full 457-key union integrity: 0 missing/extra keys, 0 accidental overwrites vs 2c5cc669ad30/9d2818780d/01b3ebcd25e7, 0 ICU errors, 100% NFC, 0 manual bidi controls. Terse 你 register, full-width prose punctuation (，。（）), no Chinese-Latin spacing, no trailing 。 on short labels/tooltips, zh-CN CLDR plural category (other only), Latin MCP and Team Bridge kept verbatim, 助手 distinct from glossary 智能体."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "通过{client}",
+    "ui.teamBridge.sender.via_mcp_role": "通过{client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "通过未验证的MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip": "通过{client}经由MCP发送",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "通过{client}经由MCP发送 · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "通过{client}（{host}）经由MCP发送",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "通过{client}（{host}）经由MCP发送 · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "通过未验证的MCP助手发送",
+    "ui.teamBridge.nav.invitations": "{count, plural, other {Team Bridge，{count}个待处理邀请}}",
+    "ui.teamBridge.invitations.for_you": "给你的邀请",
+    "ui.teamBridge.invitations.none_waiting": "没有待处理的邀请。",
+    "ui.teamBridge.invitations.desktop_body": "你已受邀加入{conversation}。",
+    "ui.teamBridge.invitations.human_pending": "你已受邀加入此对话。加入后可查看其中的消息并接收通知。",
+    "ui.teamBridge.invitations.human_join_error": "无法加入此对话，请重试。"
+  },
+  "scope": "PR #2225 round 2 post-merge union re-audit (2c5cc669ad30..88d1a59e894d): 14 combined delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) in merged 457-key ui.teamBridge; remaining 443 base keys verified byte-identical to merge-base 01b3ebcd25e7",
+  "binding": "Verified read-only on committed tree at 88d1a59e894d8066f7e345bf3fa4edfe650f86c1 (worktree .worktrees/feat-bridge-mcp-attribution): target src/i18n/catalogues/zh-CN/ui.teamBridge.json sha256 2fa24df546d6422d3fe350318af1f47db746d6fa80d3c5d720820d33728df341; English sha256 7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3; context sha256 d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e.",
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "context_sha256": "d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e",
+  "target_sha256": "2fa24df546d6422d3fe350318af1f47db746d6fa80d3c5d720820d33728df341",
+  "sha256": {
+    "zh-CN": "2fa24df546d6422d3fe350318af1f47db746d6fa80d3c5d720820d33728df341",
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3"
+  }
+}

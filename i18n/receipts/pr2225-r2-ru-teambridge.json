@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit, round 2 (post-merge union re-audit), PR #2225",
+  "locale": "ru",
+  "namespace": "ui.teamBridge",
+  "pr": 2225,
+  "date": "2026-12-05",
+  "head": "88d1a59e894d8066f7e345bf3fa4edfe650f86c1",
+  "instance": "pr2225-r2-ru-teambridge",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "independent i18n auditor (reviewer role); did not translate or author these strings",
+    "model": "google-vertex/gemini-4-neon",
+    "independence": "Reviewer session adbc8a1dc3be, delegated by manager for PR #2225 round 2 post-merge union re-audit; independent of both PR #2225 translator and upstream main translator (designer). Served model google-vertex/gemini-4-neon per this session's harness system prompt, no fallback. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "pr2225-r2-ru-teambridge"
+  },
+  "model": "google-vertex/gemini-4-neon",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/ru.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.teamBridge.nav.invitations",
+      "status": "deferred",
+      "file": "src/i18n/catalogues/ru/ui.teamBridge.json",
+      "line": 55,
+      "value": "{count, plural, one {Team Bridge, {count} ожидающее приглашение} few {Team Bridge, {count} ожидающих приглашения} many {Team Bridge, {count} ожидающих приглашений} other {Team Bridge, {count} ожидающего приглашения}}",
+      "suggested": "{count, plural, one {Team Bridge, # ожидающее приглашение} few {Team Bridge, # ожидающих приглашения} many {Team Bridge, # ожидающих приглашений} other {Team Bridge, # ожидающего приглашения}}",
+      "note": "Uses bare {count} inside plural branches instead of ICU #, bypassing NBSP digit grouping on large counts (mirrors sibling ui.teamBridge.nav.unread)."
+    },
+    {
+      "severity": "INFO",
+      "key": "*",
+      "note": "Audited all 14 union delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) and verified full 457-key union integrity: 0 missing/extra keys, 0 accidental overwrites vs 2c5cc669ad30/9d2818780d/01b3ebcd25e7, 0 ICU errors, 100% NFC, 0 manual bidi controls. Polite lowercase вы, impersonal constructions, «ёлочки» quotes in desktop_body, all four Russian CLDR plural categories (one/few/many/other) with accurate neuter case agreement, animate accusative непроверенного MCP-ассистента, Latin MCP and Team Bridge kept verbatim."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "через {client}",
+    "ui.teamBridge.sender.via_mcp_role": "через {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "через непроверенный MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip": "Отправлено через {client} по MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "Отправлено через {client} по MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "Отправлено через {client} ({host}) по MCP",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "Отправлено через {client} ({host}) по MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "Отправлено через непроверенного MCP-ассистента",
+    "ui.teamBridge.nav.invitations": "{count, plural, one {Team Bridge, {count} ожидающее приглашение} few {Team Bridge, {count} ожидающих приглашения} many {Team Bridge, {count} ожидающих приглашений} other {Team Bridge, {count} ожидающего приглашения}}",
+    "ui.teamBridge.invitations.for_you": "Приглашения для вас",
+    "ui.teamBridge.invitations.none_waiting": "Нет ожидающих приглашений.",
+    "ui.teamBridge.invitations.desktop_body": "Вас пригласили в разговор «{conversation}».",
+    "ui.teamBridge.invitations.human_pending": "Вас пригласили в этот разговор. Вступите, чтобы видеть его сообщения и получать уведомления.",
+    "ui.teamBridge.invitations.human_join_error": "Не удалось вступить в этот разговор. Повторите попытку."
+  },
+  "scope": "PR #2225 round 2 post-merge union re-audit (2c5cc669ad30..88d1a59e894d): 14 combined delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) in merged 457-key ui.teamBridge; remaining 443 base keys verified byte-identical to merge-base 01b3ebcd25e7",
+  "binding": "Verified read-only on committed tree at 88d1a59e894d8066f7e345bf3fa4edfe650f86c1 (worktree .worktrees/feat-bridge-mcp-attribution): target src/i18n/catalogues/ru/ui.teamBridge.json sha256 2125d283f112c906a2655a099202c6233a05cc460eddf16273dfda75ef587703; English sha256 7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3; context sha256 d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e.",
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "context_sha256": "d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e",
+  "target_sha256": "2125d283f112c906a2655a099202c6233a05cc460eddf16273dfda75ef587703",
+  "sha256": {
+    "ru": "2125d283f112c906a2655a099202c6233a05cc460eddf16273dfda75ef587703",
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3"
+  }
+}
