@@ -30,6 +30,12 @@ import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
+import {
+	useWebauthnEnding,
+	useWebauthnRequests,
+} from "@shared/browser-webauthn-queue";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import type { NavigateFunction } from "react-router-dom";
@@ -38,6 +44,8 @@ import type {
 	DesktopAidaState,
 } from "../../../../shared/desktop-control-contract";
 import {
+	AIDA_DISABLED_CODE,
+	AIDA_NO_PROVIDER_CODE,
 	type AidaControlAction,
 	shouldAutoGreetAida,
 	shouldGreetOnAidaOpen,
@@ -176,7 +184,7 @@ export function useAidaResolver() {
 					if (
 						!(
 							error instanceof DesktopControlError &&
-							error.code === "aida_no_provider"
+							error.code === AIDA_NO_PROVIDER_CODE
 						)
 					) {
 						throw error;
@@ -230,80 +238,167 @@ export function useAidaOpener() {
 }
 
 /**
+ * Busy detector tailored for Aida's proactive first-run handoff.
+ *
+ * Unlike `useAgentMessagesBusy` (which treats ANY staged `activeDraftKey` as
+ * busy so an unrelated on-ramp modal never interrupts a new-chat screen), an
+ * untouched launch-seeded draft (`activeDraftKey` with empty composer text) IS
+ * the empty chat landing where Aida should greet. This hook therefore returns
+ * `true` only when the user actually has unsent text (in either the active
+ * draft or displayed conversation), an active turn in flight, an archive
+ * confirmation dialog, or an open WebAuthn passkey prompt.
+ */
+export function useAidaAutoGreetBusy(input: {
+	displayedSessionId: string | null | undefined;
+	archiveEnabled: boolean;
+}): boolean {
+	const { displayedSessionId, archiveEnabled } = input;
+	const activeDraftKey = useCanonicalSessionsStore(
+		(state) => state.activeDraftKey,
+	);
+	const canonicalBusy = useCanonicalSessionsStore((state) => {
+		if (archiveEnabled && state.archiveCandidate !== null) return true;
+		if (!displayedSessionId) return false;
+		return state.sessions.some(
+			(row) =>
+				row.session_id === displayedSessionId && row.status?.code === "busy",
+		);
+	});
+	const composerBusy = useConversationInputStore((state) => {
+		const keys = [activeDraftKey, displayedSessionId].filter(
+			(key): key is string => typeof key === "string" && key.length > 0,
+		);
+		return keys.some((key) => {
+			const row = state.inputByConversation[key];
+			return (
+				(row?.currentInput ?? "").trim() !== "" ||
+				(row?.pendingText ?? "").trim() !== ""
+			);
+		});
+	});
+	const webauthnRequests = useWebauthnRequests();
+	const webauthnEnding = useWebauthnEnding();
+	return (
+		canonicalBusy ||
+		composerBusy ||
+		webauthnRequests.length > 0 ||
+		webauthnEnding !== null
+	);
+}
+
+/**
  * Proactively hand a fresh install over to Aida once a provider/subscription/
  * Radient/API key is available and setup dialogs are closed.
  *
  * Mounted once at the app shell (`app.tsx`). Delegates the pure gating decision
- * to `shouldAutoGreetAida` and latches a single-shot ref so it never loops or
- * fights explicit user navigation.
+ * to `shouldAutoGreetAida`, survives React StrictMode double-invocations and
+ * mid-flight `aida.status` refetches without dropping `openConversation`, and
+ * retries after transient backend errors only when a newer status snapshot
+ * arrives (never looping on the same snapshot).
  */
 export function useAidaFirstRunAutoGreet(input: {
 	aidaCapable: boolean;
 	aidaState: DesktopAidaState | undefined;
+	statusUpdatedAt?: number;
+	onboardingSettled: boolean;
 	onboardingActive: boolean;
 	connectDialogOpen: boolean;
 	settingsDialogOpen: boolean;
+	otherModalOpen?: boolean;
 	declinedInSession: boolean;
 	onEmptyChatLanding: boolean;
 	busy: boolean;
 	navigate: NavigateFunction;
 }): void {
 	const control = useAidaControl();
-	const attemptedRef = useRef(false);
+	const mountedRef = useRef(true);
+	const inFlightRef = useRef(false);
+	const doneRef = useRef(false);
+	const failedSnapshotRef = useRef<number | null>(null);
+	const navigateRef = useRef(input.navigate);
+	navigateRef.current = input.navigate;
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
 	const {
 		aidaCapable,
 		aidaState,
+		statusUpdatedAt = 0,
+		onboardingSettled,
 		onboardingActive,
 		connectDialogOpen,
 		settingsDialogOpen,
+		otherModalOpen = false,
 		declinedInSession,
 		onEmptyChatLanding,
 		busy,
-		navigate,
 	} = input;
 
 	useEffect(() => {
+		const alreadyAttempted =
+			inFlightRef.current ||
+			doneRef.current ||
+			(failedSnapshotRef.current !== null &&
+				failedSnapshotRef.current === statusUpdatedAt);
 		const shouldRun = shouldAutoGreetAida({
 			aidaCapable,
 			aidaState,
+			onboardingSettled,
 			onboardingActive,
 			connectDialogOpen,
 			settingsDialogOpen,
+			otherModalOpen,
 			declinedInSession,
-			alreadyAttempted: attemptedRef.current,
+			alreadyAttempted,
 			onEmptyChatLanding,
 			busy,
 		});
 		if (!shouldRun) return;
-		attemptedRef.current = true;
-		let cancelled = false;
+		inFlightRef.current = true;
+		const snapshotAtLaunch = statusUpdatedAt;
 		void control("greet")
 			.then((state) => {
-				if (cancelled) return;
+				inFlightRef.current = false;
+				doneRef.current = true;
+				failedSnapshotRef.current = null;
+				if (!mountedRef.current) return;
 				if (state.session_id && state.greeting_state !== "skipped") {
-					void openConversation(navigate, state.session_id);
+					void openConversation(navigateRef.current, state.session_id);
 				}
 			})
-			.catch(() => {
-				/*
-				 * Best-effort proactive reach-out: never strand the user or toast an
-				 * unsolicited error over an empty chat (the sidebar row and `/aida`
-				 * stay available to open her manually).
-				 */
+			.catch((error) => {
+				inFlightRef.current = false;
+				if (
+					error instanceof DesktopControlError &&
+					error.code === AIDA_DISABLED_CODE
+				) {
+					doneRef.current = true;
+				} else {
+					/*
+					 * Transient failure (e.g. wake lock busy / network blip): suppress
+					 * retries for this exact query snapshot so we never spin, while
+					 * allowing a clean retry once a newer `aida.status` fetch settles.
+					 */
+					failedSnapshotRef.current = snapshotAtLaunch;
+				}
 			});
-		return () => {
-			cancelled = true;
-		};
 	}, [
 		aidaCapable,
 		aidaState,
+		statusUpdatedAt,
+		onboardingSettled,
 		onboardingActive,
 		connectDialogOpen,
 		settingsDialogOpen,
+		otherModalOpen,
 		declinedInSession,
 		onEmptyChatLanding,
 		busy,
 		control,
-		navigate,
 	]);
 }

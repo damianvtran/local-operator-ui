@@ -19,6 +19,7 @@
  * and the block clears by itself. No backend change.
  */
 
+import { aidaStatusKey } from "@features/aida/use-aida-target";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useCallback, useState } from "react";
@@ -70,6 +71,7 @@ export function useMakeLocalDefault(): {
 				 * panel's receipt appears together, not one poll apart.
 				 */
 				await queryClient.invalidateQueries({ queryKey: CONFIG_QUERY_KEY });
+				void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 				return true;
 			} catch (caught) {
 				setError(caught instanceof Error ? caught.message : String(caught));

@@ -18,7 +18,9 @@ import {
 
 import { AgentMessagesOnboarding } from "@features/agent-messages/agent-messages-onboarding";
 import { useAgentMessagesBusy } from "@features/agent-messages/use-agent-messages-busy";
+import { isEmptyChatLanding } from "@features/aida/aida-control";
 import {
+	useAidaAutoGreetBusy,
 	useAidaFirstRunAutoGreet,
 	useAidaTarget,
 } from "@features/aida/use-aida-target";
@@ -57,6 +59,7 @@ import { useConnectProviderStore } from "@features/providers/connect-provider-st
 import { SessionSwitcher } from "@features/session-switcher/components/session-switcher";
 import { useSyncRecordingClaims } from "@features/settings/components/keyboard-shortcuts-section";
 import { LanguageDialog } from "@features/settings/components/language-dialog";
+import { useLanguageDialogStore } from "@features/settings/components/language-dialog-store";
 import { useSettingsDialogStore } from "@features/settings/settings-dialog-store";
 import { TeamBridgeAuthorizeNotices } from "@features/team-bridge/team-bridge-approval-notice";
 import { TeamBridgeEarlyColumn } from "@features/team-bridge/team-bridge-route-column";
@@ -248,7 +251,7 @@ const App: FC = () => {
 	const { pathname, search } = backgroundLocation;
 
 	// Check if this is a first-time user
-	const { isOnboardingActive } = useCheckFirstTimeUser();
+	const { isOnboardingActive, onboardingDecision } = useCheckFirstTimeUser();
 	const {
 		isLowCreditsDialogOpen,
 		openRadientConsole,
@@ -602,6 +605,7 @@ const App: FC = () => {
 	const durableAida = useAidaTarget(aidaCapable);
 	const connectDialogOpen = useConnectProviderStore((state) => state.open);
 	const settingsDialogOpen = useSettingsDialogStore((state) => state.open);
+	const languageDialogOpen = useLanguageDialogStore((state) => state.open);
 	const declinedMeetAida = useOnboardingStore(
 		(state) => state.declinedMeetAida,
 	);
@@ -628,22 +632,37 @@ const App: FC = () => {
 	});
 	/*
 	 * Proactively hand a fresh install over to Aida once a provider/subscription/
-	 * Radient/API key is available and setup dialogs are closed (covers fresh
-	 * launches with pre-configured credentials and users who skipped step 1 then
-	 * connected a provider via ConnectProviderDialog or Settings).
+	 * Radient/API key is available, first-time-user onboarding has settled as
+	 * `"returning"`, and setup/overlay dialogs are closed. Uses
+	 * `useAidaAutoGreetBusy` (which allows an untouched launch-seeded empty draft
+	 * while blocking on actual typed input, active turns, archive confirmation,
+	 * or WebAuthn prompts) and `isEmptyChatLanding` (`displayedSessionId == null`
+	 * handles `undefined` from `panelSessionIdOfView`).
 	 */
+	const aidaAutoGreetBusy = useAidaAutoGreetBusy({
+		displayedSessionId,
+		archiveEnabled,
+	});
 	useAidaFirstRunAutoGreet({
 		aidaCapable,
 		aidaState: durableAida.data,
+		statusUpdatedAt: durableAida.dataUpdatedAt,
+		onboardingSettled: onboardingDecision === "returning",
 		onboardingActive: isOnboardingActive,
 		connectDialogOpen,
 		settingsDialogOpen,
+		otherModalOpen:
+			isCommandPaletteOpen ||
+			isCreateAgentDialogOpen ||
+			isLowCreditsDialogOpen ||
+			languageDialogOpen,
 		declinedInSession: declinedMeetAida,
-		onEmptyChatLanding:
-			(pathname === "/" || pathname === "/chat") &&
-			(displayedSessionId === null ||
-				displayedSessionId === durableAida.data?.session_id),
-		busy: agentMessagesBusy,
+		onEmptyChatLanding: isEmptyChatLanding({
+			pathname,
+			displayedSessionId,
+			aidaSessionId: durableAida.data?.session_id,
+		}),
+		busy: aidaAutoGreetBusy,
 		navigate,
 	});
 	/* The console pane's slot claim, for a banner click that names a surface (design

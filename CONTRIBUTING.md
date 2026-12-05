@@ -10,7 +10,7 @@ If you use Local Operator to build or review a contribution here, pull the publi
 lop teams pull local-operator-development
 ```
 
-Then start a session with `/team local-operator-development <your task>` (or `lop --team local-operator-development`). The team packages the repository's full contributor workflow — reading `AGENTS.md`, working in an isolated worktree, running Biome/typecheck/targeted contract tests, localizing new or changed UI keys with independent i18n review, capturing before/after rendered frames, and running focused 2-wave independent code, QA, design/UX, and copy review.
+Then start a session with `/team local-operator-development <your task>` (or `lop exec --team local-operator-development "<your task>"`). The team packages the repository's full contributor workflow — reading `AGENTS.md`, working in an isolated worktree, running Biome/typecheck/targeted contract tests, localizing new or changed UI keys with independent i18n review, capturing before/after rendered frames, and running focused 2-wave independent code, QA, design/UX, and copy review.
 
 ## Project Structure
 

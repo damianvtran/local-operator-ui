@@ -277,20 +277,49 @@ export type AutoGreetAidaInput = {
 		  }
 		| null
 		| undefined;
+	/**
+	 * True only once `useCheckFirstTimeUser` has definitively settled as
+	 * `"returning"` (so `OnboardingModal` is not pending or about to open on the
+	 * next effect commit).
+	 */
+	onboardingSettled: boolean;
 	/** First-run setup modal is visible — its Meet Aida step owns the greet. */
 	onboardingActive: boolean;
 	/** Connect-provider dialog or Settings is open — wait until the user finishes. */
 	connectDialogOpen: boolean;
 	settingsDialogOpen: boolean;
-	/** User explicitly chose "Skip to chat" on the Meet Aida step in this run. */
+	/** Another root modal (palette, create-agent, low-credits, language) is open. */
+	otherModalOpen?: boolean;
+	/** User explicitly chose "Skip to chat" (or failed Meet Aida) in this run. */
 	declinedInSession: boolean;
-	/** Already attempted auto-greet in this mount (single-shot latch). */
+	/** Already in flight, completed, or failed on the current status snapshot. */
 	alreadyAttempted: boolean;
 	/** User is on the empty chat landing (`/` or `/chat`, no non-Aida session open). */
 	onEmptyChatLanding: boolean;
-	/** User has a staged draft, unsent composer text, or active turn in flight. */
+	/** User has unsent composer text, a busy session turn, archive confirm, or WebAuthn prompt. */
 	busy: boolean;
 };
+
+/**
+ * Whether the shell is currently displaying the empty chat landing (or Aida's
+ * own room) rather than another conversation or a non-chat route.
+ *
+ * `panelSessionIdOfView` returns `string | undefined` (never `null`), while
+ * `aida.status` returns `session_id: null` before Aida is ensured, so both
+ * `undefined` and `null` mean "no session open yet".
+ */
+export function isEmptyChatLanding(input: {
+	pathname: string;
+	displayedSessionId: string | null | undefined;
+	aidaSessionId: string | null | undefined;
+}): boolean {
+	if (input.pathname !== "/" && input.pathname !== "/chat") return false;
+	if (input.displayedSessionId == null) return true;
+	return (
+		input.aidaSessionId != null &&
+		input.displayedSessionId === input.aidaSessionId
+	);
+}
 
 /**
  * Whether the desktop shell should proactively ask Aida to greet and open her
@@ -301,20 +330,26 @@ export type AutoGreetAidaInput = {
  * 2. User skipped step 1 of onboarding without a provider, then connected one
  *    later via `ConnectProviderDialog` or Settings > Model providers.
  *
- * STRICTLY GATED on backend `first_run_pending === true` (which guarantees zero
- * other human conversations + a resolvable provider + unsettled greeting) and an
- * un-armed greeting state (`owed`/`requested`, or absent on an older payload
- * that still set `first_run_pending`), so returning users are never re-routed
- * and a live onboarding modal's "Meet Aida" press is never raced.
+ * STRICTLY GATED on `onboardingSettled === true` (so boot never races
+ * `OnboardingModal`), backend `first_run_pending === true` (zero other human
+ * conversations + resolvable provider + unsettled greeting), and an un-armed
+ * greeting state (`owed`/`requested`, or absent on an older payload that still
+ * set `first_run_pending`).
  */
 export function shouldAutoGreetAida(input: AutoGreetAidaInput): boolean {
-	if (!input.aidaCapable || input.alreadyAttempted || input.declinedInSession) {
+	if (
+		!input.aidaCapable ||
+		!input.onboardingSettled ||
+		input.alreadyAttempted ||
+		input.declinedInSession
+	) {
 		return false;
 	}
 	if (
 		input.onboardingActive ||
 		input.connectDialogOpen ||
 		input.settingsDialogOpen ||
+		input.otherModalOpen === true ||
 		!input.onEmptyChatLanding ||
 		input.busy
 	) {
@@ -338,11 +373,14 @@ export function shouldAutoGreetAida(input: AutoGreetAidaInput): boolean {
  *
  * When the user already typed a message (`/aida <text>`), pass
  * `greetIfPending: false` so their prompt is not raced by the greeting wake.
+ * When Aida is paused, skip `greet` so repeated clicks do not keep POSTing
+ * while her greeting stays held in `requested`.
  */
 export function shouldGreetOnAidaOpen(
 	state:
 		| {
 				enabled?: boolean;
+				paused?: boolean;
 				first_run_pending?: boolean;
 				greeting_state?: string | null;
 		  }
@@ -351,7 +389,12 @@ export function shouldGreetOnAidaOpen(
 	options?: { greetIfPending?: boolean },
 ): boolean {
 	if (!options?.greetIfPending) return false;
-	if (!state || state.enabled === false || state.first_run_pending !== true) {
+	if (
+		!state ||
+		state.enabled === false ||
+		state.paused === true ||
+		state.first_run_pending !== true
+	) {
 		return false;
 	}
 	const word = state.greeting_state;

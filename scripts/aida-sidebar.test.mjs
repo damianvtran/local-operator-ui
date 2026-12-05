@@ -69,6 +69,7 @@ const {
 	aidaOwesGreeting,
 	aidaMessageText,
 	aidaReservedAction,
+	isEmptyChatLanding,
 	shouldAutoGreetAida,
 	shouldGreetOnAidaOpen,
 	DesktopControlError,
@@ -674,7 +675,52 @@ test("setup's last step greets through the control op, never before the press", 
 	);
 });
 
-test("proactive auto-greet fires once credentials exist on a fresh install and respects modals, skips, and busy turns", () => {
+test("isEmptyChatLanding handles undefined displayedSessionId and Aida's own session cleanly", () => {
+	// Fresh launch: panelSessionIdOfView returns undefined while aida.status has session_id: null.
+	assert.equal(
+		isEmptyChatLanding({
+			pathname: "/chat",
+			displayedSessionId: undefined,
+			aidaSessionId: null,
+		}),
+		true,
+	);
+	assert.equal(
+		isEmptyChatLanding({
+			pathname: "/",
+			displayedSessionId: undefined,
+			aidaSessionId: undefined,
+		}),
+		true,
+	);
+	assert.equal(
+		isEmptyChatLanding({
+			pathname: "/chat",
+			displayedSessionId: "aida-123",
+			aidaSessionId: "aida-123",
+		}),
+		true,
+	);
+	// Different conversation or non-chat route -> not empty chat landing.
+	assert.equal(
+		isEmptyChatLanding({
+			pathname: "/chat",
+			displayedSessionId: "other-session",
+			aidaSessionId: "aida-123",
+		}),
+		false,
+	);
+	assert.equal(
+		isEmptyChatLanding({
+			pathname: "/agents",
+			displayedSessionId: undefined,
+			aidaSessionId: null,
+		}),
+		false,
+	);
+});
+
+test("proactive auto-greet fires once credentials exist on a fresh install and respects boot settle, modals, skips, and busy turns", () => {
 	const base = {
 		aidaCapable: true,
 		aidaState: {
@@ -683,9 +729,11 @@ test("proactive auto-greet fires once credentials exist on a fresh install and r
 			first_run_pending: true,
 			greeting_state: "owed",
 		},
+		onboardingSettled: true,
 		onboardingActive: false,
 		connectDialogOpen: false,
 		settingsDialogOpen: false,
+		otherModalOpen: false,
 		declinedInSession: false,
 		alreadyAttempted: false,
 		onEmptyChatLanding: true,
@@ -699,6 +747,11 @@ test("proactive auto-greet fires once credentials exist on a fresh install and r
 			aidaState: { ...base.aidaState, greeting_state: "requested" },
 		}),
 		true,
+	);
+	// Suppressed before useCheckFirstTimeUser settles to "returning" (prevents boot race with OnboardingModal).
+	assert.equal(
+		shouldAutoGreetAida({ ...base, onboardingSettled: false }),
+		false,
 	);
 	// Suppressed once armed, delivered, or skipped (returning user / already greeted).
 	for (const greeting_state of ["armed", "delivered", "skipped"]) {
@@ -726,7 +779,7 @@ test("proactive auto-greet fires once credentials exist on a fresh install and r
 		}),
 		false,
 	);
-	// Suppressed while setup/connect/settings dialogs are open, paused, disabled,
+	// Suppressed while setup/connect/settings/other modals are open, paused, disabled,
 	// declined on Meet Aida, busy typing, off empty chat landing, or already tried.
 	assert.equal(shouldAutoGreetAida({ ...base, onboardingActive: true }), false);
 	assert.equal(
@@ -737,6 +790,7 @@ test("proactive auto-greet fires once credentials exist on a fresh install and r
 		shouldAutoGreetAida({ ...base, settingsDialogOpen: true }),
 		false,
 	);
+	assert.equal(shouldAutoGreetAida({ ...base, otherModalOpen: true }), false);
 	assert.equal(
 		shouldAutoGreetAida({ ...base, declinedInSession: true }),
 		false,
@@ -764,13 +818,22 @@ test("proactive auto-greet fires once credentials exist on a fresh install and r
 	);
 });
 
-test("opening Aida manually greets when first_run_pending and no user message was typed", () => {
+test("opening Aida manually greets when first_run_pending, unpaused, and no user message was typed", () => {
 	const pending = {
 		enabled: true,
+		paused: false,
 		first_run_pending: true,
 		greeting_state: "owed",
 	};
 	assert.equal(shouldGreetOnAidaOpen(pending, { greetIfPending: true }), true);
+	// Paused Aida does not keep POSTing greet on every manual click.
+	assert.equal(
+		shouldGreetOnAidaOpen(
+			{ ...pending, paused: true, greeting_state: "requested" },
+			{ greetIfPending: true },
+		),
+		false,
+	);
 	// User typed `/aida <message>` -> do not race their prompt with a greeting wake.
 	assert.equal(
 		shouldGreetOnAidaOpen(pending, { greetIfPending: false }),
@@ -793,15 +856,20 @@ test("opening Aida manually greets when first_run_pending and no user message wa
 	);
 });
 
-test("provider writes invalidate aida.status and app mounts proactive auto-greet", () => {
+test("provider writes invalidate aida.status, app wires empty landing + boot settle + auto-greet busy, and meetAida failure suppresses duplicate auto-greet", () => {
 	const detail = source(
 		"src/renderer/src/features/providers/provider-detail.tsx",
 	);
 	const grid = source("src/renderer/src/features/providers/provider-grid.tsx");
+	const localDefault = source(
+		"src/renderer/src/features/providers/local-default.ts",
+	);
 	const app = source("src/renderer/src/app.tsx");
 	const modal = source(
 		"src/renderer/src/features/onboarding/components/onboarding-modal.tsx",
 	);
+	const target = source("src/renderer/src/features/aida/use-aida-target.ts");
+	const contributing = readFileSync("CONTRIBUTING.md", "utf8");
 	assert.match(
 		detail,
 		/invalidateQueries\(\{\s*queryKey:\s*aidaStatusKey\s*\}\)/,
@@ -810,9 +878,32 @@ test("provider writes invalidate aida.status and app mounts proactive auto-greet
 		grid,
 		/invalidateQueries\(\{\s*queryKey:\s*aidaStatusKey\s*\}\)/,
 	);
+	assert.match(
+		localDefault,
+		/invalidateQueries\(\{\s*queryKey:\s*aidaStatusKey\s*\}\)/,
+	);
+	assert.match(app, /onboardingDecision === "returning"/);
+	assert.match(app, /useAidaAutoGreetBusy\(/);
+	assert.match(app, /isEmptyChatLanding\(/);
 	assert.match(app, /useAidaFirstRunAutoGreet\(/);
 	assert.match(
 		modal,
 		/if \(currentStep === OnboardingStep\.MEET\)\s*\{\s*markMeetAidaDeclined\(\);/,
 	);
+	assert.match(
+		modal,
+		/catch \(error\) \{[\s\S]{0,400}?markMeetAidaDeclined\(\);/,
+		"a failed Meet Aida press marks declined for this launch so auto-greet does not immediately duplicate it",
+	);
+	assert.match(
+		target,
+		/error\.code === AIDA_NO_PROVIDER_CODE/,
+		"resolver uses shared AIDA_NO_PROVIDER_CODE constant",
+	);
+	assert.match(
+		contributing,
+		/lop exec --team local-operator-development/,
+		"contributor guide documents valid `lop exec --team` CLI syntax",
+	);
+	assert.doesNotMatch(contributing, /`lop --team /);
 });
