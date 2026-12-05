@@ -10756,6 +10756,7 @@ export type MessageParams = {
 	"ui.installer.status.elapsed": { step: string; elapsed: string; eta: string };
 	"ui.installer.status.step": { step: string; total: string };
 	"ui.installer.setup_cause.clock_or_expired": undefined;
+	"ui.installer.setup_cause.dependency_conflict": undefined;
 	"ui.installer.setup_cause.disk_full": undefined;
 	"ui.installer.setup_cause.file_missing": undefined;
 	"ui.installer.setup_cause.locked": undefined;

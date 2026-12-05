@@ -555,7 +555,7 @@ test("under a non-English locale the producers return catalogue copy and no Engl
 	}
 
 	// The setup cause appended to a failed publish: every row of the table.
-	assert.equal(SETUP_FAILURE_CAUSES.length, 7);
+	assert.equal(SETUP_FAILURE_CAUSES.length, 8);
 	for (const [, key] of SETUP_FAILURE_CAUSES) {
 		assert.match(key, /^ui\.installer\.setup_cause\./);
 		assert.ok(key in bundledEnglish, `${key} is not bundled`);
@@ -566,6 +566,10 @@ test("under a non-English locale the producers return catalogue copy and no Engl
 		["ENOSPC: no space left on device", "disk_full"],
 		["Could not find a version that satisfies the requirement", "unreachable"],
 		["Another Local Operator instance is preparing the backend", "locked"],
+		[
+			"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			"dependency_conflict",
+		],
 		["ENOENT: no such file or directory", "file_missing"],
 	]) {
 		assert.equal(

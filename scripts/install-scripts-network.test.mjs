@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { pythonChildEnv } from "./python-child-env.mjs";
 
 /*
  * The first-run install scripts under `src/main/backend/scripts/` must not fetch
@@ -862,6 +872,423 @@ test("the PowerShell install scripts still parse", (t) => {
 			{ encoding: "utf8" },
 		);
 		assert.equal(status, 0, `${script} does not parse: ${stderr}`);
+	}
+});
+
+test("all three install scripts carry eager/no-cache pip rescue retry and isolated dependency + ASGI /health verification", () => {
+	const shellScripts = [
+		{
+			path: MACOS_SCRIPT,
+			verifyFn: "verify_backend_runtime",
+			rescueFn: "rescue_reinstall_backend",
+			uvRescue:
+				/uv_run pip install --python "\$VENV_PATH\/bin\/python" --reinstall --refresh --no-cache local-operator/,
+			pipRescue:
+				/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			cleanup: /rm -rf "\$\{?verify_home\}?"/,
+		},
+		{
+			path: LINUX_SCRIPT,
+			verifyFn: "verify_backend_runtime",
+			rescueFn: "rescue_reinstall_backend",
+			uvRescue:
+				/uv_run pip install --python "\$\{VENV_PATH\}\/bin\/python" --reinstall --refresh --no-cache local-operator/,
+			pipRescue:
+				/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			cleanup: /rm -rf "\$\{?verify_home\}?"/,
+		},
+	];
+
+	for (const spec of shellScripts) {
+		const source = text(spec.path);
+		// Initial pip fallback retries once with eager upgrade + force-reinstall + no-cache-dir.
+		assert.match(
+			source,
+			/python -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+			`${spec.path} must retry initial pip install with eager/force-reinstall/no-cache-dir`,
+		);
+		// Isolated verification function sets synthetic HOME/TMPDIR/LOCAL_OPERATOR_*/XDG_* and cleans up.
+		assert.ok(
+			source.includes(`${spec.verifyFn}()`),
+			`${spec.path} must define ${spec.verifyFn}()`,
+		);
+		for (const envVar of [
+			"HOME=",
+			"TMPDIR=",
+			"LOCAL_OPERATOR_HOME=",
+			"LOCAL_OPERATOR_CONFIG_DIR=",
+			"XDG_CONFIG_HOME=",
+			"XDG_CACHE_HOME=",
+			"XDG_DATA_HOME=",
+		]) {
+			assert.ok(
+				source.includes(envVar),
+				`${spec.path} verification must isolate ${envVar}`,
+			);
+		}
+		assert.match(
+			source,
+			spec.cleanup,
+			`${spec.path} must remove temporary verify_home directory`,
+		);
+		// Embedded probe runs in isolated mode (-I -B) so ambient PYTHONPATH / CWD
+		// cannot poison importlib.metadata with external packages.
+		assert.match(
+			source,
+			/"\$\{?VENV_PATH\}?\/bin\/python" -I -B -c '/,
+			`${spec.path} verification probe must pass -I -B to venv python`,
+		);
+		// Embedded probe checks importlib.metadata conflicts AND in-process ASGI GET /health == 200.
+		assert.match(source, /importlib\.metadata/);
+		assert.match(source, /Backend dependency conflict detected:/);
+		assert.match(source, /from local_operator\.server\.app import app/);
+		assert.match(source, /"path": "\/health"/);
+		assert.match(source, /Backend ASGI \/health check returned HTTP/);
+		// Rescue helper attempts uv --reinstall --refresh --no-cache and falls back to eager pip rescue.
+		assert.ok(
+			source.includes(`${spec.rescueFn}()`),
+			`${spec.path} must define ${spec.rescueFn}()`,
+		);
+		assert.match(source, spec.uvRescue);
+		assert.match(source, spec.pipRescue);
+		// Never capture `$?` right after `if ! ...; then` or after a bare `if ...; then return 0; fi`
+		// where bash resets `$?` to 0.
+		assert.doesNotMatch(
+			source,
+			/if !\s+[^\n]+;\s*then\n[ \t]*[A-Z_]+=\$\?/,
+			`${spec.path} must not read $? inside an 'if ! ...; then' branch`,
+		);
+		assert.doesNotMatch(
+			source,
+			/if uv_run[^\n]+;\s*then\n[ \t]*return 0\n[ \t]*fi\n[^\n]*\$\?/,
+			`${spec.path} must not read $? after a bare 'if uv_run ...; then return 0; fi'`,
+		);
+		// Post-install verification tracks VERSION_OK and RUNTIME_OK, does not abort on
+		// initial `--version` crash before rescue, invokes rescue once when either fails,
+		// and re-verifies BOTH `--version` AND `verify_backend_runtime` before succeeding.
+		assert.match(
+			source,
+			/VERSION_OK=true[\s\S]*?"\$VENV_PATH\/bin\/local-operator" --version[\s\S]*?VERSION_OK=false[\s\S]*?RUNTIME_OK=true[\s\S]*?verify_backend_runtime[\s\S]*?RUNTIME_OK=false[\s\S]*?if \[ "\$\{?VERSION_OK\}?" != true \] \|\| \[ "\$\{?RUNTIME_OK\}?" != true \]; then[\s\S]*?rescue_reinstall_backend[\s\S]*?"\$VENV_PATH\/bin\/local-operator" --version[\s\S]*?verify_backend_runtime/,
+			`${spec.path} must track VERSION_OK + RUNTIME_OK, rescue on either failure, and re-verify both`,
+		);
+	}
+
+	// Windows PowerShell installer carries the same rescue retry and isolated verification contract.
+	const winSource = text(WINDOWS_SCRIPT);
+	assert.match(
+		winSource,
+		/pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator/,
+		`${WINDOWS_SCRIPT} must retry initial pip install with eager/force-reinstall/no-cache-dir`,
+	);
+	assert.match(winSource, /function Test-BackendRuntime\b/);
+	assert.match(winSource, /function Invoke-RescueReinstall\b/);
+	assert.match(winSource, /function Invoke-VersionCheck\b/);
+	// PowerShell stream-1 pipeline-pollution guard: helpers that write logs or run
+	// native commands must NOT return booleans on stream 1 or be called inside `if (...)`.
+	assert.doesNotMatch(
+		winSource,
+		/if\s*\(\s*(?:-not\s*)?\(\s*(?:Test-BackendRuntime|Invoke-RescueReinstall|Invoke-VersionCheck)\b/,
+		`${WINDOWS_SCRIPT} must not evaluate Test-BackendRuntime, Invoke-RescueReinstall, or Invoke-VersionCheck inside if (...)`,
+	);
+	for (const fnName of [
+		"Test-BackendRuntime",
+		"Invoke-RescueReinstall",
+		"Invoke-VersionCheck",
+	]) {
+		const fnMatch = winSource.match(
+			new RegExp(`function ${fnName}\\s*\\{([\\s\\S]*?)\\n\\}`),
+		);
+		assert.ok(
+			fnMatch,
+			`could not extract ${fnName} body from ${WINDOWS_SCRIPT}`,
+		);
+		assert.doesNotMatch(
+			fnMatch[1],
+			/\breturn\s+(?:\$true|\$false|\()/,
+			`${WINDOWS_SCRIPT} ${fnName} must not return a boolean value on pipeline stream 1`,
+		);
+	}
+	for (const envKey of [
+		'"HOME"',
+		'"USERPROFILE"',
+		'"APPDATA"',
+		'"LOCALAPPDATA"',
+		'"TEMP"',
+		'"TMP"',
+		'"TMPDIR"',
+		'"LOCAL_OPERATOR_HOME"',
+		'"LOCAL_OPERATOR_CONFIG_DIR"',
+		'"XDG_CONFIG_HOME"',
+		'"XDG_CACHE_HOME"',
+		'"XDG_DATA_HOME"',
+	]) {
+		assert.ok(
+			winSource.includes(envKey),
+			`${WINDOWS_SCRIPT} Test-BackendRuntime must isolate ${envKey}`,
+		);
+	}
+	assert.match(
+		winSource,
+		/& "\$VenvPath\\Scripts\\python\.exe" -I -B \$ProbeFile/,
+		`${WINDOWS_SCRIPT} Test-BackendRuntime must invoke python with -I -B`,
+	);
+	assert.match(
+		winSource,
+		/finally\s*\{[\s\S]*?SetEnvironmentVariable[\s\S]*?Remove-Item -Path \$VerifyHome -Recurse -Force/,
+		`${WINDOWS_SCRIPT} must restore env vars and clean up $VerifyHome in finally`,
+	);
+	assert.match(winSource, /importlib\.metadata/);
+	assert.match(winSource, /Backend dependency conflict detected:/);
+	assert.match(winSource, /from local_operator\.server\.app import app/);
+	assert.match(winSource, /"path": "\/health"/);
+	assert.match(winSource, /Backend ASGI \/health check returned HTTP/);
+	assert.match(
+		winSource,
+		/pip install --python "\$VenvPath\\Scripts\\python\.exe" --reinstall --refresh --no-cache local-operator/,
+	);
+	// Windows verification runs Invoke-VersionCheck + Test-BackendRuntime as standalone
+	// statements, triggers Invoke-RescueReinstall once when either fails, checks
+	// $script:RescueReinstallOk, and re-runs BOTH Invoke-VersionCheck and Test-BackendRuntime.
+	assert.match(
+		winSource,
+		/Invoke-VersionCheck[\s\S]*?Test-BackendRuntime[\s\S]*?if \(-not \$script:LocalOperatorVersionOk -or -not \$script:BackendRuntimeOk\)[\s\S]*?Invoke-RescueReinstall[\s\S]*?if \(-not \$script:RescueReinstallOk\)[\s\S]*?Invoke-VersionCheck[\s\S]*?if \(-not \$script:LocalOperatorVersionOk\)[\s\S]*?Test-BackendRuntime[\s\S]*?if \(-not \$script:BackendRuntimeOk\)/,
+		`${WINDOWS_SCRIPT} must rescue on --version or runtime failure using $script:*Ok flags and re-verify both`,
+	);
+
+	// Real bash execution check: prove macOS and Linux verification blocks invoke rescue
+	// when initial `local-operator --version` crashes (even if verify_backend_runtime passes),
+	// and fail only if post-rescue verification still fails.
+	for (const scriptPath of [MACOS_SCRIPT, LINUX_SCRIPT]) {
+		const source = text(scriptPath);
+		const blockMatch = source.match(
+			/(# Verify installation\nif \[ -f "\$VENV_PATH\/bin\/local-operator" \]; then[\s\S]*?Backend dependency and ASGI \/health verification passed\.?["'])/,
+		);
+		assert.ok(
+			blockMatch,
+			`could not extract verification block from ${scriptPath}`,
+		);
+		const scratch = mkdtempSync(join(tmpdir(), "lo-version-rescue-check-"));
+		try {
+			const venv = join(scratch, "venv");
+			const binDir = join(venv, "bin");
+			const rescuedFlag = join(scratch, "rescued.flag");
+			const rescueCountFile = join(scratch, "rescue.count");
+			mkdirSync(binDir, { recursive: true });
+			writeFileSync(
+				join(binDir, "local-operator"),
+				`#!/bin/sh
+if [ -f ${JSON.stringify(rescuedFlag)} ]; then
+  echo "local-operator 0.69.2"
+  exit 0
+fi
+echo "ImportError: broken transitive dependency during --version" >&2
+exit 1
+`,
+				{ mode: 0o755 },
+			);
+			const harness = `#!/usr/bin/env bash
+set -euo pipefail
+VENV_PATH=${JSON.stringify(venv)}
+log() { echo "$@"; }
+error_exit() { echo "ERROR: $*" >&2; exit 1; }
+verify_backend_runtime() { return 0; }
+rescue_reinstall_backend() {
+  echo "rescued" >> ${JSON.stringify(rescueCountFile)}
+  touch ${JSON.stringify(rescuedFlag)}
+  return 0
+}
+${blockMatch[1]}
+fi
+`;
+			const run = spawnSync("bash", ["-c", harness], { encoding: "utf8" });
+			assert.equal(
+				run.status,
+				0,
+				`${scriptPath} must rescue when --version fails initially (status=${run.status}, stderr=${run.stderr})`,
+			);
+			const rescueLines = readFileSync(rescueCountFile, "utf8")
+				.trim()
+				.split("\n")
+				.filter(Boolean);
+			assert.equal(
+				rescueLines.length,
+				1,
+				`${scriptPath} must invoke rescue_reinstall_backend exactly once when --version fails`,
+			);
+		} finally {
+			rmSync(scratch, { recursive: true, force: true });
+		}
+	}
+
+	// When python3 is available, parse the embedded verification Python probe from
+	// all three scripts AND prove `-I -B` ignores poisoned PYTHONPATH / CWD `.dist-info`.
+	const pythonBin = ["python3", "/usr/bin/python3"].find(
+		(candidate) =>
+			spawnSync(candidate, ["-c", "import ast"], {
+				stdio: "ignore",
+				env: pythonChildEnv(),
+			}).status === 0,
+	);
+	if (pythonBin) {
+		const probes = [
+			[
+				MACOS_SCRIPT,
+				text(MACOS_SCRIPT).match(
+					/"\$VENV_PATH\/bin\/python" -I -B -c '\n([\s\S]*?)\n'/,
+				)?.[1],
+			],
+			[
+				LINUX_SCRIPT,
+				text(LINUX_SCRIPT).match(
+					/"\$\{VENV_PATH\}\/bin\/python" -I -B -c '\n([\s\S]*?)\n'/,
+				)?.[1],
+			],
+			[
+				WINDOWS_SCRIPT,
+				winSource.match(/\$ProbeCode = @'\r?\n([\s\S]*?)\r?\n'@/)?.[1],
+			],
+		];
+		for (const [script, probe] of probes) {
+			assert.ok(
+				probe,
+				`could not extract embedded Python probe from ${script}`,
+			);
+			const parsed = spawnSync(
+				pythonBin,
+				["-c", "import ast, sys; ast.parse(sys.argv[1])", probe],
+				{ encoding: "utf8", env: pythonChildEnv() },
+			);
+			assert.equal(
+				parsed.status,
+				0,
+				`${script} embedded Python probe failed syntax parse: ${parsed.stderr}`,
+			);
+		}
+
+		// Real-path isolated mode (-I -B) verification under poisoned PYTHONPATH and CWD:
+		// create a lightweight venv with a healthy stub app + packaging shim, plus an
+		// external poison directory with broken .dist-info metadata. Running with `-B`
+		// alone must fail on the poisoned metadata; running with `-I -B` must pass.
+		const isoScratch = mkdtempSync(join(tmpdir(), "lo-probe-isolated-"));
+		try {
+			const testVenv = join(isoScratch, "venv");
+			const mkVenv = spawnSync(
+				pythonBin,
+				["-m", "venv", "--without-pip", testVenv],
+				{ encoding: "utf8", env: pythonChildEnv() },
+			);
+			if (mkVenv.status === 0) {
+				const venvPython = join(testVenv, "bin", "python");
+				const purelibRun = spawnSync(
+					venvPython,
+					[
+						"-I",
+						"-B",
+						"-c",
+						"import sysconfig; print(sysconfig.get_path('purelib'))",
+					],
+					{ encoding: "utf8", env: pythonChildEnv() },
+				);
+				assert.equal(purelibRun.status, 0, purelibRun.stderr);
+				const sitePackages = purelibRun.stdout.trim();
+
+				// Minimal packaging shim + healthy local_operator ASGI /health app inside the venv.
+				mkdirSync(join(sitePackages, "packaging"), { recursive: true });
+				writeFileSync(join(sitePackages, "packaging", "__init__.py"), "");
+				writeFileSync(
+					join(sitePackages, "packaging", "utils.py"),
+					'import re\ndef canonicalize_name(name):\n    return re.sub(r"[-_.]+", "-", name).lower()\n',
+				);
+				writeFileSync(
+					join(sitePackages, "packaging", "requirements.py"),
+					`import re
+class _Spec:
+    def __init__(self, text):
+        self._text = text
+    def __bool__(self):
+        return bool(self._text)
+    def __str__(self):
+        return self._text
+    def contains(self, version, prereleases=True):
+        return True
+class Requirement:
+    def __init__(self, raw):
+        parts = raw.split(";", 1)
+        self.marker = None
+        m = re.match(r"^([A-Za-z0-9_.-]+)(.*)$", parts[0].strip())
+        self.name = m.group(1)
+        self.specifier = _Spec(m.group(2).strip())
+`,
+				);
+				mkdirSync(join(sitePackages, "local_operator", "server"), {
+					recursive: true,
+				});
+				writeFileSync(join(sitePackages, "local_operator", "__init__.py"), "");
+				writeFileSync(
+					join(sitePackages, "local_operator", "server", "__init__.py"),
+					"",
+				);
+				writeFileSync(
+					join(sitePackages, "local_operator", "server", "app.py"),
+					`async def app(scope, receive, send):
+    await send({"type": "http.response.start", "status": 200, "headers": []})
+    await send({"type": "http.response.body", "body": b'{"status":"ok"}'})
+`,
+				);
+
+				// External poison directory placed on BOTH PYTHONPATH and CWD.
+				const poisonDir = join(isoScratch, "poison");
+				mkdirSync(join(poisonDir, "poison_pkg-1.0.0.dist-info"), {
+					recursive: true,
+				});
+				writeFileSync(
+					join(poisonDir, "poison_pkg-1.0.0.dist-info", "METADATA"),
+					[
+						"Metadata-Version: 2.1",
+						"Name: poison-pkg",
+						"Version: 1.0.0",
+						"Requires-Dist: missing-poison-dep>=99.0",
+						"",
+					].join("\n"),
+				);
+
+				const extractedProbe = probes[0][1];
+
+				// Negative control: without `-I`, PYTHONPATH/CWD poisons importlib.metadata.
+				const unisolated = spawnSync(venvPython, ["-B", "-c", extractedProbe], {
+					cwd: poisonDir,
+					env: pythonChildEnv({ extra: { PYTHONPATH: poisonDir } }),
+					encoding: "utf8",
+				});
+				assert.equal(
+					unisolated.status,
+					1,
+					"negative control: probe without -I must observe poisoned PYTHONPATH/CWD",
+				);
+				assert.match(
+					unisolated.stderr,
+					/Backend dependency conflict detected:.*poison-pkg 1\.0\.0 requires missing-poison-dep>=99\.0, which is not installed/,
+				);
+
+				// Shipped invocation: with `-I -B`, poisoned PYTHONPATH and CWD are ignored.
+				const isolated = spawnSync(
+					venvPython,
+					["-I", "-B", "-c", extractedProbe],
+					{
+						cwd: poisonDir,
+						env: pythonChildEnv({ extra: { PYTHONPATH: poisonDir } }),
+						encoding: "utf8",
+					},
+				);
+				assert.equal(
+					isolated.status,
+					0,
+					`probe with -I -B must ignore external PYTHONPATH/CWD .dist-info (stderr=${isolated.stderr})`,
+				);
+			}
+		} finally {
+			rmSync(isoScratch, { recursive: true, force: true });
+		}
 	}
 });
 

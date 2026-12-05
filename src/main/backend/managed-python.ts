@@ -1071,6 +1071,68 @@ paths += [getattr(m, '__file__', '') for m in (_ssl, _sqlite3)]
 assert all('.app/' not in os.path.realpath(p).lower() for p in paths if p), paths
 print(json.dumps({'base_executable': sys._base_executable, 'base_prefix': sys.base_prefix, 'paths': paths}))`;
 
+const DEPENDENCY_PROBE = `import importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    sys.exit(0)
+
+installed = {}
+for dist in md.distributions():
+    name = dist.metadata.get("Name")
+    ver = dist.version
+    if name and ver:
+        installed[canonicalize_name(name)] = (name, ver)
+
+issues = []
+for dist in md.distributions():
+    dist_name = dist.metadata.get("Name")
+    dist_ver = dist.version
+    if not dist_name:
+        continue
+    for req_str in (dist.requires or []):
+        try:
+            req = Requirement(req_str)
+        except Exception:
+            continue
+        if req.marker:
+            if re.search(r"\\bextra\\b", str(req.marker)):
+                continue
+            try:
+                if not req.marker.evaluate():
+                    continue
+            except Exception:
+                continue
+        key = canonicalize_name(req.name)
+        if key not in installed:
+            issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+        elif req.specifier:
+            inst_name, inst_ver = installed[key]
+            try:
+                if not req.specifier.contains(inst_ver, prereleases=True):
+                    issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+            except Exception:
+                continue
+
+if issues:
+    unique = sorted(set(issues))
+    summary = "; ".join(unique[:10])
+    if len(unique) > 10:
+        summary += f"; ... and {len(unique) - 10} more"
+    sys.stderr.write(f"Backend dependency conflict detected: {summary}\\n")
+    sys.exit(1)`;
+
+/** Bound on stderr retained from the smoke child so noisy logs never grow memory unboundedly. */
+const SMOKE_STDERR_MAX_BYTES = 16 * 1024;
+/**
+ * Consecutive HTTP 5xx responses from `/health` that prove the server is
+ * listening and crashing on every request rather than still booting — fail fast
+ * instead of hanging the full 60 s deadline (e.g. broken transitive package like
+ * `opentelemetry-api 1.46.0` breaking `fastapi 0.165.1`).
+ */
+const SMOKE_CONSECUTIVE_5XX_LIMIT = 3;
+
 /** Smoke the actual backend before publishing readiness. Its HOME and every
  * backend state directory are synthetic, even on a real user's machine; only
  * the owned child is terminated. This is not adoption of a pre-existing server.
@@ -1094,69 +1156,174 @@ async function smokeEnvironment(
 		],
 		{ env, timeout: 30_000 },
 	);
-	const home = await mkdtemp(join(tmpdir(), "local-operator-backend-smoke-"));
-	// An allowlist, not HOME layered over ambient state overrides or API keys.
-	const isolated = withPythonBytecodeCache(
-		{
-			PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-			HOME: home,
-			TMPDIR: home,
-			LANG: "en_US.UTF-8",
-			TERM: "xterm-256color",
-			LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
-			LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
-			XDG_CONFIG_HOME: join(home, "config"),
-			XDG_CACHE_HOME: join(home, "cache"),
-			XDG_DATA_HOME: join(home, "data"),
-		},
-		home,
-	);
-	const socket = createServer();
-	await new Promise<void>((done, reject) => {
-		socket.once("error", reject);
-		socket.listen(0, "127.0.0.1", done);
-	});
-	const address = socket.address();
-	if (!address || typeof address === "string")
-		throw new Error("Could not allocate backend smoke port");
-	await new Promise<void>((done) => socket.close(() => done()));
-	const child = spawn(
-		join(venv, "bin", "local-operator"),
-		["serve", "--host", "127.0.0.1", "--port", String(address.port)],
-		{ env: isolated, stdio: "ignore" },
-	);
-	let failed: Error | null = null;
-	child.on("error", (error) => {
-		failed = error;
-	});
 	try {
+		await execute(python, ["-I", "-B", "-c", DEPENDENCY_PROBE], {
+			env,
+			timeout: 30_000,
+		});
+	} catch (error) {
+		const err = error as {
+			stderr?: string | Buffer;
+			stdout?: string | Buffer;
+			message?: string;
+		};
+		const stderr = err.stderr?.toString().trim() ?? "";
+		const stdout = err.stdout?.toString().trim() ?? "";
+		const detail = stderr || stdout || err.message || String(error);
+		throw new Error(
+			detail.startsWith("Backend dependency conflict detected:")
+				? detail
+				: `Backend dependency check failed: ${detail}`,
+		);
+	}
+	const home = await mkdtemp(join(tmpdir(), "local-operator-backend-smoke-"));
+	let child: ReturnType<typeof spawn> | null = null;
+	try {
+		// An allowlist, not HOME layered over ambient state overrides or API keys.
+		const isolated = withPythonBytecodeCache(
+			{
+				PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+				HOME: home,
+				TMPDIR: home,
+				LANG: "en_US.UTF-8",
+				TERM: "xterm-256color",
+				LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
+				LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
+				XDG_CONFIG_HOME: join(home, "config"),
+				XDG_CACHE_HOME: join(home, "cache"),
+				XDG_DATA_HOME: join(home, "data"),
+			},
+			home,
+		);
+		const socket = createServer();
+		await new Promise<void>((done, reject) => {
+			socket.once("error", reject);
+			socket.listen(0, "127.0.0.1", done);
+		});
+		const address = socket.address();
+		if (!address || typeof address === "string")
+			throw new Error("Could not allocate backend smoke port");
+		await new Promise<void>((done) => socket.close(() => done()));
+		child = spawn(
+			join(venv, "bin", "local-operator"),
+			["serve", "--host", "127.0.0.1", "--port", String(address.port)],
+			{ env: isolated, stdio: ["ignore", "ignore", "pipe"] },
+		);
+		let failed: Error | null = null;
+		child.on("error", (error) => {
+			failed = error;
+		});
+		const stderrChunks: Buffer[] = [];
+		let stderrBytes = 0;
+		const stderrStream = child.stderr;
+		stderrStream?.on("data", (chunk: Buffer | string) => {
+			const buf =
+				typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+			if (buf.length === 0) return;
+			stderrChunks.push(buf);
+			stderrBytes += buf.length;
+			// Trim only the excess bytes from the oldest chunk(s) so a small trailing
+			// log line (e.g. a 72 B uvicorn access line) never evicts an entire prior
+			// multi-KiB traceback chunk.
+			while (stderrBytes > SMOKE_STDERR_MAX_BYTES && stderrChunks.length > 0) {
+				const excess = stderrBytes - SMOKE_STDERR_MAX_BYTES;
+				const head = stderrChunks[0];
+				if (excess >= head.length) {
+					stderrChunks.shift();
+					stderrBytes -= head.length;
+				} else {
+					stderrChunks[0] = head.subarray(excess);
+					stderrBytes -= excess;
+				}
+			}
+		});
+		const stderrClosed = stderrStream
+			? new Promise<void>((done) => {
+					stderrStream.once("end", done);
+					stderrStream.once("close", done);
+					stderrStream.once("error", done);
+				})
+			: Promise.resolve();
+		const readStderrTail = (): string => {
+			if (stderrChunks.length === 0) return "";
+			const joined = Buffer.concat(stderrChunks);
+			const bounded =
+				joined.length > SMOKE_STDERR_MAX_BYTES
+					? joined.subarray(joined.length - SMOKE_STDERR_MAX_BYTES)
+					: joined;
+			return bounded.toString("utf8").trim();
+		};
 		const deadline = Date.now() + 60_000;
+		let consecutiveServerErrors = 0;
+		let lastHealthStatus: number | null = null;
 		while (Date.now() < deadline) {
 			if (failed) throw failed;
-			if (child.exitCode !== null)
-				throw new Error(`Backend smoke exited with ${child.exitCode}`);
+			if (child.exitCode !== null) {
+				await Promise.race([
+					stderrClosed,
+					new Promise((done) => setTimeout(done, 250)),
+				]);
+				const stderrTail = readStderrTail();
+				throw new Error(
+					stderrTail
+						? `Backend smoke exited with ${child.exitCode}\n${stderrTail}`
+						: `Backend smoke exited with ${child.exitCode}`,
+				);
+			}
 			try {
 				const response = await fetch(
 					`http://127.0.0.1:${address.port}/health`,
 					{ signal: AbortSignal.timeout(1_000) },
 				);
 				if (response.ok) return version.trim();
-			} catch {
+				lastHealthStatus = response.status;
+				if (response.status >= 500) {
+					consecutiveServerErrors += 1;
+					if (consecutiveServerErrors >= SMOKE_CONSECUTIVE_5XX_LIMIT) {
+						// Give stderr a short beat to flush the final request's traceback.
+						await new Promise((done) => setTimeout(done, 50));
+						const stderrTail = readStderrTail();
+						const base = `The prepared backend did not become healthy; the previous selection was preserved (GET /health returned HTTP ${response.status} ${consecutiveServerErrors} times consecutively)`;
+						throw new Error(stderrTail ? `${base}\n${stderrTail}` : base);
+					}
+				} else {
+					consecutiveServerErrors = 0;
+				}
+			} catch (error) {
+				if (
+					error instanceof Error &&
+					error.message.startsWith(
+						"The prepared backend did not become healthy",
+					)
+				) {
+					throw error;
+				}
 				/* Not listening yet; the total deadline is bounded above. */
+				consecutiveServerErrors = 0;
 			}
 			await new Promise((done) => setTimeout(done, 200));
 		}
-		throw new Error(
-			"The prepared backend did not become healthy; the previous selection was preserved",
-		);
+		const stderrTail = readStderrTail();
+		const statusNote =
+			lastHealthStatus !== null
+				? ` (last GET /health status: HTTP ${lastHealthStatus})`
+				: "";
+		const base = `The prepared backend did not become healthy; the previous selection was preserved${statusNote}`;
+		throw new Error(stderrTail ? `${base}\n${stderrTail}` : base);
 	} finally {
-		if (child.exitCode === null && child.pid) {
+		if (child && child.exitCode === null && child.pid) {
 			child.kill("SIGTERM");
+			const running = child;
 			await Promise.race([
-				new Promise((done) => child.once("exit", done)),
+				new Promise((done) => running.once("exit", done)),
 				new Promise((done) => setTimeout(done, 5_000)),
 			]);
-			if (child.exitCode === null) child.kill("SIGKILL");
+			if (running.exitCode === null) running.kill("SIGKILL");
+		}
+		try {
+			fs.rmSync(home, { recursive: true, force: true });
+		} catch {
+			/* Best-effort cleanup of the synthetic smoke home directory. */
 		}
 	}
 }

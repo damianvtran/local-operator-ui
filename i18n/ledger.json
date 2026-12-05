@@ -113086,8 +113086,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "64a2e8f0a86610568df694b0a658aae3a5c3fd7b9022d470b5ececec64fafe1c",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "c14d1523dbe19da28f0cbfceef4d6f1902687fb09f66387ecb5dea8f5ab2dbb4",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113096,21 +113096,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "a7c41e29-uf4-fr",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
+					"result": "clean",
+					"instance": "1cc6bc6c47d4-setup-cause-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
-					"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-fr.json",
+					"receipt_sha256": "560ff476db43d9d78d638aae71a5cfac6e8537054c143355bed8d0eb13a49ab3",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113135,6 +113135,30 @@
 							"receipt_sha256": "4d7823cd3f25e6ac4b6f4d29718f6c7d8323647fc67ce8a81fbc9acf9fa841a9",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "64a2e8f0a86610568df694b0a658aae3a5c3fd7b9022d470b5ececec64fafe1c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "a7c41e29-uf4-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
+							"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113202,8 +113226,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "0a8b9d249c865ffcd3a4fdb4b2f564410c350134e47b45bcc413c96f77bb04eb",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "5e8ae594ada11443e3db8ea8ab21644d1e0fecd2db309d3df889d64d964d0698",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113212,21 +113236,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "3b8c5a1e-uf3-es",
+					"instance": "1cc6bc6c47d4-setup-cause-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
-					"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-es.json",
+					"receipt_sha256": "a0935e001da3c8da64b679200b82d82b006cc2484804893ee42a2812e0d8e704",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113251,6 +113275,30 @@
 							"receipt_sha256": "ed19717837e77c49cbb15843898a4402496e0da87fc6a6678fc3711a607ef498",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "0a8b9d249c865ffcd3a4fdb4b2f564410c350134e47b45bcc413c96f77bb04eb",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "3b8c5a1e-uf3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
+							"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113318,8 +113366,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "53a42e2e498c5063688d26c5ab79ca49c2985aa02c47a5fc831d8c7e361cd902",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "6cfef84c29f2c4390bf5fb08e2456526fe8f8986d6155fe0e6d2d1ba4d34f509",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113328,21 +113376,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "e5a8b3d1-uf3-ru",
+					"instance": "1cc6bc6c47d4-setup-cause-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
-					"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-ru.json",
+					"receipt_sha256": "b161c21bcfb53dc0053dfc4ebb21cbd071f7ddf632479f6eb5aee4f2c7794ceb",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113367,6 +113415,30 @@
 							"receipt_sha256": "4804e7ebd49579bc2393500bdf3f189ff85b20b4d206866a91ff580257b61ab4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "53a42e2e498c5063688d26c5ab79ca49c2985aa02c47a5fc831d8c7e361cd902",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "e5a8b3d1-uf3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
+							"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113516,8 +113588,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "07a2a099acf5fe417395951eb3984ecfaf0ff7b141a4f2f3ecab135c2b48b91e",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "5b06d29fab0ea58e7701d1a9b595231f25af4b7d34715ac03eb678ba62764bda",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113526,21 +113598,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "9e4b2d71-uf3-ur",
+					"instance": "1cc6bc6c47d4-setup-cause-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e4b2d71-uf3-ur.json",
-					"receipt_sha256": "ceaee4b6201f38edddfe0c36957f28abc51c881ec9c8f8dde3917fc59877b562",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-ur.json",
+					"receipt_sha256": "070689f5b26a8b1c448ca13c2d605aea34940d84dfd28410166da1841daff2cd",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113565,6 +113637,30 @@
 							"receipt_sha256": "7fb585e4e03e3e9cbbb399d2d32352788f2776e7b99d0adb0ab1b78cc08ccdd1",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "07a2a099acf5fe417395951eb3984ecfaf0ff7b141a4f2f3ecab135c2b48b91e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "9e4b2d71-uf3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9e4b2d71-uf3-ur.json",
+							"receipt_sha256": "ceaee4b6201f38edddfe0c36957f28abc51c881ec9c8f8dde3917fc59877b562",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113632,8 +113728,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "db78133d7676c007476f34586c16abb9c282eb0618ab92b7ecd81737977ef97f",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "b3799c34d931fdd7f41079a9acc85528065eb2fb19bf7a3957fb0ec9f629278a",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113642,21 +113738,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "9e4a3b17-uf3-hi",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
+					"result": "clean",
+					"instance": "1cc6bc6c47d4-setup-cause-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 2
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
-					"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-hi.json",
+					"receipt_sha256": "6e0ef5d289b1df70da138aeafde5f6fa0aaad3d1f544f8158e394995dfb41c90",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113681,6 +113777,30 @@
 							"receipt_sha256": "3274c0aa1151e5bf925f7f8406366810f2525248b3f1c92960f4ec50d4a63db4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "db78133d7676c007476f34586c16abb9c282eb0618ab92b7ecd81737977ef97f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "9e4a3b17-uf3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 2
+							},
+							"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
+							"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113786,8 +113906,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "9f92db8a0fab634522a7dff1f8154fa7205a9a4f09a7f5d4113b5252333628f0",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "3a7a2a80ad46a5f9e8b71f0c62aeb2cd22547e6242adb9e873b40262750866dc",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113796,24 +113916,50 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "b7e41c09-uf-vi",
+					"instance": "1cc6bc6c47d4-setup-cause-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e41c09-uf-vi.json",
-					"receipt_sha256": "eb5c2d3b346bf33b4ee00ef794aa8cb9827ef629930c31f2569eed7f3fde2046",
-					"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
-					"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-vi.json",
+					"receipt_sha256": "a5e499914232f7b86fd5bbfb4889ded6b0f04e4867989e4837aa69c6d5da8779",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "9f92db8a0fab634522a7dff1f8154fa7205a9a4f09a7f5d4113b5252333628f0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "b7e41c09-uf-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e41c09-uf-vi.json",
+							"receipt_sha256": "eb5c2d3b346bf33b4ee00ef794aa8cb9827ef629930c31f2569eed7f3fde2046",
+							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
+							"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -113972,8 +114118,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "7db85907e836b1b2cec72cabcbbd48e294e6ac409107f14d7d664954da2acac0",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "107f41cfa991654452f2d904f9b56e340ea97809c0b102f114024147c76f6966",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113982,21 +114128,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "e91b3d6f-uf3-zh-cn",
+					"instance": "1cc6bc6c47d4-setup-cause-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
-					"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-zh-CN.json",
+					"receipt_sha256": "74bb5d88837afec47448c7cbb84aeb5446f177fa4770dd84adcb588702ee12f3",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -114021,6 +114167,30 @@
 							"receipt_sha256": "bed335e388a5f52682c79a0ea1e37bfe03c13024d64c6cc05f665fff10859bbb",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "7db85907e836b1b2cec72cabcbbd48e294e6ac409107f14d7d664954da2acac0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "e91b3d6f-uf3-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
+							"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
