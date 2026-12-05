@@ -41,7 +41,7 @@ import {
 	openConsolePage,
 } from "@shared/utils/radient-account-copy";
 import { showErrorToast } from "@shared/utils/toast-manager";
-import { useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQueryClient } from "@tanstack/react-query";
 import {
 	Archive,
 	Bot,
@@ -4155,8 +4155,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 								</button>
 							))}
 					</section>
-				) : target === null ? (
+				) : target === null || receiptSelection === null ? (
 					/*
+					 * A held receipt has a target but no selected room: use this neutral
+					 * pane, not the conversation branch with its timeline and composer.
+					 *
 					 * THE PANE'S THREE RESTING STATES (visual refresh §3.2 States).
 					 * Loading draws the timeline's own skeleton rows, so the pane has
 					 * its shape before the read lands. Empty and error are one
@@ -6221,21 +6224,6 @@ const TeamBridgeOwnedPage: FC<{
 	   every list answer, and clearing there would also drop a pending hover. */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `accountId` is the trigger, not an input: an account change must drop the old account's queue.
 	useEffect(() => () => cancelTeamBridgePrefetch(client), [client, accountId]);
-	const warmConversation = useCallback(
-		(
-			conversation: TeamBridgeConversation,
-			intent: TeamBridgePrefetchIntent,
-		) => {
-			if (readsEnabled)
-				prefetchTeamBridgeConversationNow(
-					client,
-					accountId,
-					conversation,
-					intent,
-				);
-		},
-		[readsEnabled, client, accountId],
-	);
 	const paintedRows = conversations.length > 0;
 	const cachedPaint = gatePending && paintedRows;
 	/*
@@ -6267,9 +6255,40 @@ const TeamBridgeOwnedPage: FC<{
 			: (requestedRow ?? restoreOnOpen?.target ?? null),
 	);
 	const receiptLanding = useRef<{
-		target: TeamBridgeTarget;
+		target: Extract<TeamBridgeTarget, { type: "conversation" }>;
 		tenantId: string;
+		tenantListHash?: string;
 	}>();
+	const [receiptAnswer, setReceiptAnswer] = useState<{
+		landing: NonNullable<typeof receiptLanding.current>;
+		row?: TeamBridgeConversation;
+	}>();
+	useEffect(
+		() =>
+			client.getQueryCache().subscribe((event) => {
+				const landing = receiptLanding.current;
+				if (
+					!landing ||
+					event.type !== "updated" ||
+					event.query.queryHash !== landing.tenantListHash ||
+					event.action.type !== "success" ||
+					event.action.manual
+				)
+					return;
+				// A success on this exact key after the press is a settled server
+				// result. Optimistic writes and rollbacks also move dataUpdatedAt.
+				const list = event.query.state.data as TeamBridgeConversationList;
+				setReceiptAnswer({
+					landing,
+					row: list.conversations.find(
+						(row) =>
+							row.id === landing.target.id &&
+							row.tenant_id === landing.tenantId,
+					),
+				});
+			}),
+		[client],
+	);
 	/*
 	 * A REMEMBERED TARGET IS A CLAIM, NOT A FACT, until the reads confirm it: the
 	 * conversation may have been deleted, archived away or had the reader removed
@@ -6764,61 +6783,86 @@ const TeamBridgeOwnedPage: FC<{
 			if (view.quickView === "archived") setArchivedOpened(true);
 		}
 	}
-	// The account poll can know about an invitation before a freshly cached
-	// tenant list does. Only the exact receipt press can borrow that pending
-	// row, and only within the selected tenant and this mounted owner epoch.
-	const landing = receiptLanding.current;
-	const receiptTenantId =
-		landing?.target === target ? landing.tenantId : undefined;
+	// The account poll supplies pending metadata, not history authority. Losing
+	// a row from that page never promotes the pre-press tenant cache or archive.
+	const landing =
+		receiptLanding.current?.target === target
+			? receiptLanding.current
+			: undefined;
+	const receiptTenantId = landing?.tenantId;
 	const receiptEligible =
 		readsEnabled &&
 		scopeDecided &&
+		landing?.tenantListHash !== undefined &&
 		receiptTenantId === scope &&
 		organizations.some(
 			(organization) =>
 				organization.tenantId === receiptTenantId &&
 				organization.openingEligible !== false,
 		);
-	const matchesReceipt = (row: TeamBridgeConversation) =>
-		row.tenant_id === receiptTenantId &&
-		target?.type === "conversation" &&
-		row.id === target.id;
-	const tenantReceiptRow = receiptEligible
-		? authoritativeRows?.find(matchesReceipt)
-		: undefined;
-	const offeredReceipt = receiptEligible
-		? openingRows?.find(
-				(row) =>
-					matchesReceipt(row) && isPendingHumanInvitation(row, accountId),
-			)
-		: undefined;
-	const receiptFallback =
+	const tenantReceiptRow =
+		receiptEligible && receiptAnswer?.landing === landing
+			? receiptAnswer?.row
+			: undefined;
+	const confirmedReceipt =
+		tenantReceiptRow &&
+		!isTeamBridgeMetadataOnly(tenantReceiptRow, accountId) &&
+		tenantReceiptRow.members.some(
+			(member) =>
+				member.kind === "human" &&
+				member.account_id === accountId &&
+				member.state === "active",
+		)
+			? tenantReceiptRow
+			: undefined;
+	const pendingReceipt =
 		tenantReceiptRow && isPendingHumanInvitation(tenantReceiptRow, accountId)
-			? undefined
-			: offeredReceipt;
+			? tenantReceiptRow
+			: receiptEligible
+				? openingRows?.find(
+						(row) =>
+							row.id === landing?.target.id &&
+							row.tenant_id === receiptTenantId &&
+							isPendingHumanInvitation(row, accountId),
+					)
+				: undefined;
+	const blockedReceipt = confirmedReceipt ? undefined : landing;
+	const canWarmConversation = useCallback(
+		(row: TeamBridgeConversation) =>
+			row.id !== blockedReceipt?.target.id ||
+			row.tenant_id !== blockedReceipt.tenantId,
+		[blockedReceipt],
+	);
+	const warmConversation = useCallback(
+		(row: TeamBridgeConversation, intent: TeamBridgePrefetchIntent) => {
+			if (readsEnabled && canWarmConversation(row))
+				prefetchTeamBridgeConversationNow(client, accountId, row, intent);
+		},
+		[readsEnabled, canWarmConversation, client, accountId],
+	);
 	useEffect(() => {
 		if (!readsEnabled || !authoritativeRows) return;
-		// A pre-invite tenant row may also report an older active membership.
-		// That row must not warm history while the exact receipt is offered.
-		const rows = offeredReceipt
-			? authoritativeRows.filter(
-					(row) =>
-						row.id !== offeredReceipt.id ||
-						row.tenant_id !== offeredReceipt.tenant_id,
-				)
+		const rows = blockedReceipt
+			? authoritativeRows.filter(canWarmConversation)
 			: authoritativeRows;
 		prefetchTeamBridgeConversations(
 			client,
 			accountId,
 			teamBridgePrefetchCandidates(rows, { accountId }),
 		);
-	}, [readsEnabled, authoritativeRows, client, accountId, offeredReceipt]);
+	}, [
+		readsEnabled,
+		authoritativeRows,
+		client,
+		accountId,
+		blockedReceipt,
+		canWarmConversation,
+	]);
 	const selectionOutsideLive =
 		list.isSuccess &&
+		!receiptTenantId &&
 		target?.type === "conversation" &&
-		(receiptTenantId
-			? receiptEligible && !offeredReceipt && !tenantReceiptRow
-			: !visibleConversations.some((row) => row.id === target.id));
+		!visibleConversations.some((row) => row.id === target.id);
 	const archivedList = useArchivedTeamBridgeConversations(
 		scope,
 		readsEnabled && (archivedOpened || selectionOutsideLive),
@@ -6945,14 +6989,8 @@ const TeamBridgeOwnedPage: FC<{
 	 * sat over "No messages yet. Say hello.", which contradicted the confirm's
 	 * promise that members keep read access.
 	 */
-	// An active account-snapshot row is not a substitute for the tenant answer
-	// on this landing. The only account data the receipt pane may borrow is
-	// pending metadata; history must resolve through the tenant's own lists.
 	const receiptSelection = receiptTenantId
-		? (receiptFallback ??
-			tenantReceiptRow ??
-			(receiptEligible ? archivedRows.find(matchesReceipt) : undefined) ??
-			null)
+		? (confirmedReceipt ?? pendingReceipt ?? null)
 		: undefined;
 	const selected =
 		receiptSelection === undefined
@@ -7094,7 +7132,11 @@ const TeamBridgeOwnedPage: FC<{
 		selected?.id ?? "",
 		selected?.tenant_id,
 	);
-	const join = useJoinTeamBridgeConversation(selected);
+	const join = useJoinTeamBridgeConversation(selected, (row) => {
+		const landing = receiptLanding.current;
+		if (landing?.target.id === row.id && landing.tenantId === row.tenant_id)
+			setReceiptAnswer({ landing, row });
+	});
 	const notify = useSetTeamBridgeNotify();
 	const agentNotify = useSetTeamBridgeAgentNotify(
 		selected?.id,
@@ -8249,46 +8291,45 @@ const TeamBridgeOwnedPage: FC<{
 							? (removeMember.variables?.key ?? "remove")
 							: null
 				}
-				onTarget={(next, receiptTenantId) => {
-					receiptLanding.current =
-						next?.type === "conversation" && receiptTenantId
-							? { target: next, tenantId: receiptTenantId }
-							: undefined;
-					if (
-						next?.type === "conversation" &&
-						receiptTenantId &&
-						accountId &&
-						owner.isReadCurrent() &&
-						organizations.some(
-							(organization) =>
-								organization.tenantId === receiptTenantId &&
-								organization.openingEligible !== false,
-						)
-					) {
-						const queryKey = teamBridgeKeys.conversations(
-							asTeamBridgeTenantId(receiptTenantId),
-							accountId,
-						);
-						const tenantRows =
-							client.getQueryData<TeamBridgeConversationList>(
-								queryKey,
-							)?.conversations;
-						if (
-							tenantRows &&
-							!tenantRows.some(
-								(row) =>
-									row.id === next.id &&
-									row.tenant_id === receiptTenantId &&
-									isPendingHumanInvitation(row, accountId),
+				onTarget={(requested, receiptTenantId) => {
+					let next = requested;
+					const previous = receiptLanding.current;
+					if (next?.type === "conversation" && receiptTenantId) {
+						const queryKey =
+							accountId &&
+							owner.isReadCurrent() &&
+							organizations.some(
+								(organization) =>
+									organization.tenantId === receiptTenantId &&
+									organization.openingEligible !== false,
 							)
-						) {
-							// Reconcile exactly this tenant. Invalidation marks a cached inactive
-							// scope stale for the following mount; it also refreshes an active one.
+								? teamBridgeKeys.conversations(
+										asTeamBridgeTenantId(receiptTenantId),
+										accountId,
+									)
+								: undefined;
+						// Bind the listener to this press before invalidation can answer.
+						receiptLanding.current = {
+							target: next,
+							tenantId: receiptTenantId,
+							tenantListHash: queryKey && hashKey(queryKey),
+						};
+						// An inactive destination starts its read when the scope moves;
+						// an active one reconciles without restarting an in-flight read.
+						if (queryKey)
 							void client.invalidateQueries(
 								{ queryKey, exact: true },
 								{ cancelRefetch: false },
 							);
-						}
+					} else if (
+						next?.type === "conversation" &&
+						next.id === previous?.target.id &&
+						scope === previous.tenantId
+					) {
+						// Pressing the same room in the rail cannot bypass verification.
+						next = previous.target;
+					} else {
+						receiptLanding.current = undefined;
 					}
 					/* A union row calls `changeScope` then this in one handler: the
 					   reader's pick wins over the scope's remembered landing. */

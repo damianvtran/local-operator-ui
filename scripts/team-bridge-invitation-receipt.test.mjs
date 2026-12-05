@@ -318,6 +318,180 @@ test("an account receipt crosses a stale tenant list, opens exact Join, and unlo
 	}
 });
 
+test("an omitted account receipt cannot unlock stale tenant membership while the exact list is held", async () => {
+	const reconcileTenant = deferred();
+	const reconcileHistory = deferred();
+	const active = { ...joinReceipt(GROUP), latest_seq: 1, unread_count: 1 };
+	const staleTranscript = "Private transcript from old membership";
+	let tenantRow = active;
+	let invites = [];
+	const app = await mount({
+		path: `/team-bridge?tenant=${SHARED}`,
+		waitReady: false,
+		receiptNav: true,
+		seed: ({ fixture }) => {
+			seedRooms(fixture, () => invites);
+			const listFor = fixture.listFor;
+			fixture.listFor = (request) =>
+				request.tenant_id === OTHER && request.status !== "archived"
+					? { conversations: tenantRow ? [tenantRow] : [] }
+					: listFor(request);
+			fixture.notAMember.add(GROUP.id);
+		},
+	});
+	try {
+		const { client, fixture, host } = app;
+		await untilAccountBaseline(app);
+		const tenantKey = ui.teamBridgeKeys.conversations(OTHER, ACCOUNT);
+		const historyKey = ui.teamBridgeKeys.messages(GROUP.id, OTHER, ACCOUNT);
+		await act(async () => {
+			await client.fetchQuery({
+				queryKey: tenantKey,
+				queryFn: () => ui.TeamBridgeApi.listConversations({ tenantId: OTHER }),
+			});
+			client.setQueryData(
+				historyKey,
+				{
+					messages: [
+						{
+							id: "bmsg_stale_membership",
+							seq: 1,
+							kind: "text",
+							origin: "human",
+							body: staleTranscript,
+							created_at: NOW,
+							conversation_id: GROUP.id,
+							sender: {
+								kind: "human",
+								account_id: "acct_host",
+								display_label: "Host",
+							},
+						},
+					],
+					hasOlder: false,
+				},
+				{ updatedAt: 1 },
+			);
+		});
+		assert.equal(
+			client
+				.getQueryData(tenantKey)
+				.conversations[0].members.find((row) => row.account_id === ACCOUNT)
+				.state,
+			"active",
+		);
+		invites = [GROUP];
+		await pollAccount(app);
+		await until(() => badgeCount(host) === 1, "the receipt is counted");
+		await click(nav(host));
+		await until(
+			() => receiptButton(host),
+			"current account receipt is offered",
+		);
+
+		// Keep the endpoint and old cache separate: the destination refetch has
+		// started, but it has not said whether the reader can open this room.
+		tenantRow = null;
+		fixture.listGate = reconcileTenant;
+		fixture.historyGate = reconcileHistory;
+		const firstLandingFrame = app.frames.length;
+		await click(receiptButton(host));
+		await until(
+			() =>
+				button(host, "Join") &&
+				inviteBanner(host) &&
+				client.getQueryState(tenantKey).fetchStatus === "fetching",
+			"the receipt opens Join while exact tenant reconciliation is held",
+		);
+		assert.equal(history(fixture).length, 0);
+		// The already-running tenant request retains its gate; only the account
+		// poll can complete now, and its partial page no longer includes the room.
+		fixture.listGate = null;
+		invites = [];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 0 && !inviteBanner(host),
+			"the account receipt has disappeared",
+		);
+		assert.equal(client.getQueryState(tenantKey).fetchStatus, "fetching");
+		const composer = () =>
+			host.querySelector("[data-lo-composer-band] textarea");
+		const privateSurface = () => ({
+			history: history(fixture).length,
+			markRead: fixture.calls.filter(
+				(call) =>
+					call.op === "team_bridge.read" && call.conversation_id === GROUP.id,
+			).length,
+			composer: Boolean(composer()),
+			cachedTranscript: host.textContent.includes(staleTranscript),
+			archived: fixture.calls.filter(
+				(call) =>
+					call.op === "team_bridge.conversations.list" &&
+					call.tenant_id === OTHER &&
+					call.status === "archived",
+			).length,
+		});
+		const held = {
+			history: 0,
+			markRead: 0,
+			composer: false,
+			cachedTranscript: false,
+			archived: 0,
+		};
+		assert.deepEqual(
+			privateSurface(),
+			held,
+			"account absence is not membership",
+		);
+		const railRoom = () =>
+			host.querySelector(`[data-conversation-id="${GROUP.id}"]`);
+		await act(async () => reconcileTenant.resolve());
+		await until(
+			() =>
+				client.getQueryData(tenantKey).conversations.length === 0 &&
+				!railRoom(),
+			"the authoritative tenant list settles without the room",
+		);
+		assert.deepEqual(privateSurface(), held, "no archive fallback on omission");
+		await act(async () =>
+			client.setQueryData(tenantKey, { conversations: [active] }),
+		);
+		await until(railRoom, "a local patch has repainted the old rail row");
+		await click(railRoom());
+		assert.deepEqual(
+			privateSurface(),
+			held,
+			"a local cache patch is not proof",
+		);
+		assert.ok(
+			app.frames
+				.slice(firstLandingFrame)
+				.every(({ text }) => !text.includes(staleTranscript)),
+			"no committed pane painted the old transcript",
+		);
+		assert.equal(
+			client.getQueryData(historyKey).messages[0].body,
+			staleTranscript,
+		);
+
+		// The same row now comes from the exact server read, not a cache patch.
+		tenantRow = active;
+		fixture.notAMember.delete(GROUP.id);
+		await act(async () => reconcileHistory.resolve());
+		await act(async () =>
+			client.refetchQueries({ queryKey: tenantKey, exact: true }),
+		);
+		await until(
+			() => history(fixture).length > 0 && composer(),
+			"a settled active tenant result admits history and composer",
+		);
+	} finally {
+		reconcileTenant.resolve();
+		reconcileHistory.resolve();
+		await app.close();
+	}
+});
+
 test("concurrent Joins keep each room pending and a late rejection on its own room", async () => {
 	const first = deferred();
 	const second = deferred();

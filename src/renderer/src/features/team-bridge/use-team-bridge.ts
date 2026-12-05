@@ -899,6 +899,7 @@ function sameJoinRoom(
 /** Read pending/error independently of the mutation observer's latest press. */
 export function useJoinTeamBridgeConversation(
 	selected: Pick<TeamBridgeConversation, "id" | "tenant_id"> | null,
+	onVerifiedJoin: (joined: TeamBridgeConversation) => void,
 ) {
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
@@ -955,8 +956,12 @@ export function useJoinTeamBridgeConversation(
 						member.account_id === accountId &&
 						member.state === "active",
 				)
-			)
+			) {
 				replaceCachedConversation(client, accountId, joined);
+				// Only this verified room/owner receipt can lift the pane's hold
+				// before its tenant list settles, not the cache patch itself.
+				onVerifiedJoin(joined);
+			}
 			await Promise.all([
 				...lists.map((filter) => client.invalidateQueries(filter)),
 				client.invalidateQueries({
