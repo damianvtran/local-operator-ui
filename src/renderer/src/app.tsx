@@ -482,6 +482,7 @@ const App: FC = () => {
 	 */
 	useTeamBridgeNotifications(
 		desktopFeatureEnabled(capabilities.data, "team_bridge_conversations"),
+		navigate,
 	);
 
 	const handleAgentCreated = (agent: { id: string; name: string }) => {

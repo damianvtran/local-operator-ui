@@ -389,6 +389,7 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 */
 	const teamBridgeNav = useTeamBridgeNavItem(
 		desktopFeatureEnabled(capabilities.data, "team_bridge_conversations"),
+		{ allowInvitationFallback: true },
 	);
 	/*
 	 * The open conversation, SUBSCRIBED rather than read once: the list marks the

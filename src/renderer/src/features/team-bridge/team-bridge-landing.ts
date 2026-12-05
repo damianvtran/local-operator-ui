@@ -44,7 +44,7 @@ import {
 	type TeamBridgeOrganization,
 	type TeamBridgeScope,
 	defaultLandingConversation,
-	isPreviewConversation,
+	isTeamBridgeMetadataOnly,
 	targetConversation,
 	visibleConversationRows,
 } from "./team-bridge-model";
@@ -162,9 +162,10 @@ export function teamBridgeOpeningLanding({
 	const seen = new Set<string>();
 	const take = (row: TeamBridgeConversation | undefined) => {
 		if (!row || warm.length >= limit) return;
-		// A preview has no readable history and an archived row is rarely the
-		// next click; the page's planner skips both for the same reasons.
-		if (isPreviewConversation(row) || row.status === "archived") return;
+		// Pending invitations and previews have no readable history; warming
+		// archived history is rare. The page's planner applies the same gate.
+		if (isTeamBridgeMetadataOnly(row, accountId) || row.status === "archived")
+			return;
 		const key = `${row.tenant_id}\u0000${row.id}`;
 		if (seen.has(key)) return;
 		seen.add(key);
@@ -174,6 +175,7 @@ export function teamBridgeOpeningLanding({
 	for (const row of teamBridgePrefetchCandidates(visible, {
 		recent: limit,
 		max: limit,
+		accountId,
 	}))
 		take(row);
 	return { scope, landing, warm };

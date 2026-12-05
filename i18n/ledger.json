@@ -12367,31 +12367,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "00194fab109aea540437d968bc9c916488ff9b7a3880f9b08f93bd69783c1698",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "dfca7980ac38e08df3e649ea3d812d9b5075ae0896093171fe00c9ee823ae5ee",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-es-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-es-teambridge-7d46617d.json",
-					"receipt_sha256": "dea5b92e4cec8799b29a488aa60b5fb11dfaeb9600b388c1e218c283ab1a1b32",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-es.json",
+					"receipt_sha256": "b3183761560b6b53f11f26df1dfcd6f8a2ec43bb5b5dc015c11341d3d8923bb5",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -14475,6 +14475,30 @@
 							"receipt_sha256": "469b2632b1fe7be31611f751e1bca9b2b3f4a90e4329601e4fa3cf3698b4310e",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger plus round-1 fixes T2; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "00194fab109aea540437d968bc9c916488ff9b7a3880f9b08f93bd69783c1698",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-es-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-es-teambridge-7d46617d.json",
+							"receipt_sha256": "dea5b92e4cec8799b29a488aa60b5fb11dfaeb9600b388c1e218c283ab1a1b32",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -27543,31 +27567,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "061c4082992a7a3c145a01cd12281615613f01a369777a1203e56542cf298a91",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "15047756b665a6d475be3ad51f49dc150dc8d87dd874ddde45d0ec3455b66c91",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-fr-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-fr-teambridge-7d46617d.json",
-					"receipt_sha256": "1af9ed4ed8d801643fd69d3489b992eebf014f440478007fcefd1358269af677",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-fr.json",
+					"receipt_sha256": "11c8d9f8c8b7d774bb4f2a486bae72f27ae45550d1e7422afc4bb1852d5a47ee",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -29675,6 +29699,30 @@
 							"receipt_sha256": "0409c61f2e057bd6b93b6ea0863d628342893dd9bb1a46d932d2cb4084201da3",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger plus round-1 fixes T1; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "061c4082992a7a3c145a01cd12281615613f01a369777a1203e56542cf298a91",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-fr-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-fr-teambridge-7d46617d.json",
+							"receipt_sha256": "1af9ed4ed8d801643fd69d3489b992eebf014f440478007fcefd1358269af677",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -42482,31 +42530,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "24d3a305113cfa4780285ff880c4375099f0ff459575524ae4fc5de53e368150",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "9bcf00de0c6d3dad42e6532ca78e0ccec8aa0ee4db6a1546940db34fd49d530d",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-hi-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-hi-teambridge-7d46617d.json",
-					"receipt_sha256": "81feb9422ba59dadcd630579f5638574a843120cbb7492c3c2b3ac9f8ba4d01e",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-hi.json",
+					"receipt_sha256": "e1d26c59fe9905ff4df0e639c26778b9e948bbd1f6844f2e60f1eeb115d12352",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -44496,6 +44544,30 @@
 							"receipt_sha256": "bb4319403867e3a3432b0947ae24b3ce99d87163ea3881dd3cc678679bbae7c5",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "24d3a305113cfa4780285ff880c4375099f0ff459575524ae4fc5de53e368150",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-hi-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-hi-teambridge-7d46617d.json",
+							"receipt_sha256": "81feb9422ba59dadcd630579f5638574a843120cbb7492c3c2b3ac9f8ba4d01e",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -57018,31 +57090,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "725fc1ffe7c4d5139d1e20608dbae561fe8608aa186d584ca911e4b75c340ae9",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "aeada17bc5f9f09cdd8ff3b03b06df7d3fdcb77fd7515c8937e39384d3a708d0",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-ru-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-ru-teambridge-7d46617d.json",
-					"receipt_sha256": "924d5a17d552b8f5230aebf4e334d5ddbd207492510d6f3a556ce3f9b67f900e",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-ru.json",
+					"receipt_sha256": "79bfa46da1f0616a8c0beaf59c3a2bc5ce5fd702b8b0609af90e5880d7b84e03",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -59121,6 +59193,30 @@
 							"receipt_sha256": "e17daf6be8c4e65c155a34e95e8cf12e8a335213a405158709324eba46734be1",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger plus round-1 fixes T6; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "725fc1ffe7c4d5139d1e20608dbae561fe8608aa186d584ca911e4b75c340ae9",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-ru-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-ru-teambridge-7d46617d.json",
+							"receipt_sha256": "924d5a17d552b8f5230aebf4e334d5ddbd207492510d6f3a556ce3f9b67f900e",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -71823,31 +71919,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "0386218dd35731c127fff8a4706879eccd95a12c4140134981c2b1d896037f4b",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "829d4acc24fbdc3a8411637f675279e6dc14b0bb573e7b49c8fa715df1f030fb",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-ur-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 3,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-ur-teambridge-7d46617d.json",
-					"receipt_sha256": "ee092f0bdf66e0c6c67377f537019c06d7416b3004f6f704f938f6f655320e0f",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-ur.json",
+					"receipt_sha256": "3f9bbfe9628bbd5a4f65e527f48cf1ca3eee744e870e04a66a88a9b1f855d7a0",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -73837,6 +73933,30 @@
 							"receipt_sha256": "9df71b6fd43a43cdf8ed8a67c976465c4df2f81f093039ed1b4af56a3de5a79b",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "0386218dd35731c127fff8a4706879eccd95a12c4140134981c2b1d896037f4b",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-ur-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-ur-teambridge-7d46617d.json",
+							"receipt_sha256": "ee092f0bdf66e0c6c67377f537019c06d7416b3004f6f704f938f6f655320e0f",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -86965,31 +87085,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "df416cd7032c0d4d461737d2b12be27eb8e429e712a741003517fd51add11ddb",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "3a6cf2ede1db954057416f391fc3a1355d32f4dc5e20348a01013678922cfa18",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-vi-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1970-r3-vi-teambridge-7d46617d.json",
-					"receipt_sha256": "3703d554c14b6b918a2d28c59bde2ba2cf7bbf40e476aed8263f2667af4d1695",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-vi.json",
+					"receipt_sha256": "520af13f481e8855597c056f9d0005369245e3993614e1d324dfa2843426a8e3",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -89082,6 +89202,30 @@
 							"receipt_sha256": "d0f414ace7229190d1b2637a11dc2aeb405b6955fd9efe1eef6ba66584116d28",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "df416cd7032c0d4d461737d2b12be27eb8e429e712a741003517fd51add11ddb",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-vi-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-vi-teambridge-7d46617d.json",
+							"receipt_sha256": "3703d554c14b6b918a2d28c59bde2ba2cf7bbf40e476aed8263f2667af4d1695",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"
@@ -102698,31 +102842,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
-			"target_sha256": "8525251054e91bd14b71811d4ee6ef127931799881b03b7924e843f8bc50829c",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "035392d4fb0e3a6d81e96b4b836ca35fa5108c1257630aeeab858239f7d39dfe",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-18",
-					"result": "clean",
-					"instance": "pr1970-r3-zh-CN-teambridge-7d46617d",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/pr1970-r3-zh-CN-teambridge-7d46617d.json",
-					"receipt_sha256": "a9923ca7a943687803a3b3ad39b08dc047ff82b603c31dff344bc02bca045f9c",
-					"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
-					"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
+					"receipt": "i18n/receipts/f5c55aa733db-zh-CN.json",
+					"receipt_sha256": "bb8cc8a16c5665f4339f192496664965e1fff2ec945e09f20ba69266b38d0d6a",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -104789,6 +104933,30 @@
 							"receipt_sha256": "91cdead011213082d31165e36c94278fc33ec2f3d90cc70447d646388e2b55ca",
 							"scope": "PR #1970 round 2 delta (2295ee16..a4697362): new ui.teamBridge.scope.community.trigger plus round-1 fixes T3/T4/T5; rest of the file byte-identical to the round-1 audited bytes",
 							"note": "PR #1970 r2: delta audit (community.trigger + r1 fixes) by fresh reviewer session e9adf2dc1808; r1 audit 8c463a3c88c3 of 2295ee16 kept in superseded"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4f3cf16c9cdf8fd85149d57683f4d8c0b556a98266d8622e7526e8a78e5e0cc6",
+					"target_sha256": "8525251054e91bd14b71811d4ee6ef127931799881b03b7924e843f8bc50829c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1970-r3-zh-CN-teambridge-7d46617d",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1970-r3-zh-CN-teambridge-7d46617d.json",
+							"receipt_sha256": "a9923ca7a943687803a3b3ad39b08dc047ff82b603c31dff344bc02bca045f9c",
+							"scope": "PR #1970 round 3 (c31ce6bb..2cea4d29, rebase onto main 1f59324dc0): merged ui.teamBridge - this PR's 9 scope.* keys plus PR #1969's 3 sender.* keys; rest byte-identical to bytes audited on both parents",
+							"note": "PR #1970 r3: post-rebase audit of merged bytes by fresh reviewer session 7d46617d9b1e; PR #1970 r2 (e9adf2dc1808) and PR #1969 r1 (bcc4b8aad6ff) audits kept in superseded"
 						}
 					],
 					"status": "audited"

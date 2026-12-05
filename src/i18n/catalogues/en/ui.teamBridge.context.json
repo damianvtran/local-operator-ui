@@ -248,6 +248,15 @@
 		},
 		"note": "The name carries the number because a badge is only a visual convenience. Plural forms matter. The collapsed row uses this same name through its tooltip."
 	},
+	"ui.teamBridge.nav.invitations": {
+		"role": "top-level Team Bridge sidebar row accessible name",
+		"tone": "Neutral, states the number",
+		"length": "One short clause.",
+		"placeholders": {
+			"count": "pending personal invitations across all organizations, a positive integer"
+		},
+		"note": "These channel and group invitations wait for the signed-in human to explicitly Join; not unread messages, agent consent, or approval requests. Keep the Team Bridge product name."
+	},
 	"ui.teamBridge.create.title": {
 		"role": "create dialog heading",
 		"tone": "neutral",
@@ -1939,6 +1948,28 @@
 		"length": "One or two sentences; permit wrapping.",
 		"placeholders": {},
 		"note": "Desktop Team Bridge Invitations view. A teammate added the reader's own AI agent (chief of staff) to a channel or group; the agent cannot join until its owner accepts. Once accepted, the agent sees every message and decides whether a reply is needed; an @-mention means it should reply."
+	},
+	"ui.teamBridge.invitations.for_you": {
+		"role": "Invitations view section heading",
+		"note": "Labels invitations to the signed-in human, distinct from invitations to their AI agent."
+	},
+	"ui.teamBridge.invitations.none_waiting": {
+		"role": "Invitations view empty state",
+		"note": "Nothing is waiting for the reader or their agent in this view. Not a loading or refusal state."
+	},
+	"ui.teamBridge.invitations.human_pending": {
+		"role": "pending room explanation above the Join button",
+		"note": "An explicit invitation to a channel or group. The person is not a member yet and cannot see its messages. Do not imply an agent is joining."
+	},
+	"ui.teamBridge.invitations.human_join_error": {
+		"role": "inline retryable Join failure",
+		"note": "The invitation remains open and the Join button is the retry. Works for channels and groups."
+	},
+	"ui.teamBridge.invitations.desktop_body": {
+		"role": "native invitation notification body",
+		"length": "One short sentence.",
+		"placeholders": { "conversation": "name of the channel or group" },
+		"note": "Metadata-only receipt of an invitation the reader has not accepted. It contains no message or preview."
 	},
 	"ui.teamBridge.invitations.agent_line": {
 		"role": "invitations agent line",
