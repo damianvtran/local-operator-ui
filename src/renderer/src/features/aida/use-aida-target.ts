@@ -222,6 +222,14 @@ export function useAidaResolver() {
  * surfaces share (the composer reaches the same tail one line later, after its
  * admission).
  */
+/** Single shared entrance into Aida's conversation so one write rule owns it. */
+function openAidaConversation(
+	navigate: NavigateFunction,
+	sessionId: string,
+): void {
+	void openConversation(navigate, sessionId);
+}
+
 export function useAidaOpener() {
 	const resolve = useAidaResolver();
 	return useCallback(
@@ -230,7 +238,7 @@ export function useAidaOpener() {
 			known: DesktopAidaState | undefined,
 		): Promise<string> => {
 			const sessionId = await resolve(known, { greetIfPending: true });
-			void openConversation(navigate, sessionId);
+			openAidaConversation(navigate, sessionId);
 			return sessionId;
 		},
 		[resolve],
@@ -368,7 +376,7 @@ export function useAidaFirstRunAutoGreet(input: {
 				failedSnapshotRef.current = null;
 				if (!mountedRef.current) return;
 				if (state.session_id && state.greeting_state !== "skipped") {
-					void openConversation(navigateRef.current, state.session_id);
+					openAidaConversation(navigateRef.current, state.session_id);
 				}
 			})
 			.catch((error) => {
