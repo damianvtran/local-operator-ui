@@ -1610,14 +1610,6 @@ const UserRow = memo(function UserRow({
 							 * full-width green rectangle over empty gutter).
 							 */
 							"group-focus-visible:outline-2 group-focus-visible:outline-accent group-focus-visible:outline-offset-2",
-							/*
-							 * The ONE border a bubble takes, and only while it is the message §F3's
-							 * line is about: `a danger 1px leading edge` on the block. D10 removed the
-							 * resting border because the fill is the boundary; this is not a resting
-							 * state, it is the failure state, and the edge is the second signal that
-							 * belongs to the message rather than to a paragraph about it.
-							 */
-							undelivered !== null && "border-l border-danger",
 							isSmallView
 								? "max-w-[92%] px-3 py-2.5"
 								: "max-w-[85%] px-3 py-2.5",

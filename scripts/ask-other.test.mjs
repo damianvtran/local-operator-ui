@@ -137,6 +137,10 @@ const RE_CANT_ATTACH = /can't be attached/i;
 const RE_PRE_WRAP = /whitespace-pre-wrap/;
 const RE_BREAK_WORDS = /break-words/;
 const RE_WHITESPACE_RUN = /\s+/g;
+const RE_SIDE_RAIL =
+	/(?:^|\s)(?:border-s(?:-\d+)?|border-l|border-accent|border-hairline)(?:\s|$)/;
+const RE_ROW_START_INSET = /(?:^|\s)ps-2\.5(?:\s|$)/;
+const RE_ROW_SELECTED_FILL = /(?:^|\s)bg-row-selected(?:\s|$)/;
 
 /**
  * THE ONE SENTENCE the Other row's hint and both fields' placeholders say (round 1, D4):
@@ -577,6 +581,22 @@ test("single-select: Other is the LAST row of the radiogroup, labelled and hinte
 	is(rows.at(-1), row, "trailing, after every option row");
 	assert.equal(rows.length, 3, "two options and Other");
 	is(field(view), null, "no field until Other is chosen");
+});
+
+test("rows wear no side rail: chosen state is a fill, and the 2px inset keeps labels on the Other field's edge", async () => {
+	const view = await mountPanel({ asks: [ask([question()])] });
+	const group = other(view).closest('[role="radiogroup"]');
+	const radios = () => [...group.querySelectorAll('[role="radio"]')];
+	for (const row of radios()) {
+		assert.doesNotMatch(row.className, RE_SIDE_RAIL, row.textContent);
+		assert.match(row.className, RE_ROW_START_INSET, row.textContent);
+	}
+	// Choosing Other (a chosen row) must paint the fill only - no accent edge.
+	await press(other(view));
+	const chosen = other(view);
+	assert.equal(chosen.getAttribute("aria-checked"), "true");
+	assert.match(chosen.className, RE_ROW_SELECTED_FILL);
+	assert.doesNotMatch(chosen.className, RE_SIDE_RAIL);
 });
 
 test("multi-select: Other is the LAST checkbox of the group", async () => {

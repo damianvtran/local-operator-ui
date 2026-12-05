@@ -47,6 +47,22 @@ test("the unified bar is bound to segment facts, not a legacy fold member count"
 	assert.doesNotMatch(source, RE_LEGACY_TRACE_FOLD_RENDER);
 });
 
+const RE_UNDELIVERED_LINE_RENDER =
+	/\{undelivered !== null && <UndeliveredLine undelivered=\{undelivered\} \/>\}/;
+/*
+ * A failed send is told by the line BELOW the bubble (`UndeliveredLine`), not by a
+ * red side rail on the bubble (operator report: the left-rail highlight is disliked).
+ */
+const RE_UNDELIVERED_BUBBLE_RAIL = /undelivered\s*!==\s*null\s*&&\s*"border-l/;
+test("an undelivered message keeps its inline line but its bubble wears no danger rail", () => {
+	const source = readFileSync(
+		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
+		"utf8",
+	);
+	assert.doesNotMatch(source, RE_UNDELIVERED_BUBBLE_RAIL);
+	assert.match(source, RE_UNDELIVERED_LINE_RENDER);
+});
+
 const RE_STATUSUNAVAILABLE_INCLUDES_LIVENESS =
 	/statusUnavailable\.includes\("liveness"\)/;
 /*

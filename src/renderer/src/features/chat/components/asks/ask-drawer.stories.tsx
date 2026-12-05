@@ -1393,7 +1393,7 @@ export const CommandRunDialog: Story = {
  *
  * What the frames are evidence for:
  * - the question is the only `text-body` line, options are `text-body-sm` with a
- *   2px start edge and a trailing Check when chosen (S1);
+ *   row fill, a mark and a trailing Check when chosen (S1);
  * - the status line is quiet, the message-since note sits under it, and the
  *   pinned bar carries Send answer / Decline / Dismiss… plus the foot's progress
  *   count and the id with its copy control (S2);
