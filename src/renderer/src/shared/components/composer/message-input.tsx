@@ -12,7 +12,11 @@ import {
 	composerFocusIsOurs,
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
-import type { AskOutcome, SecretFillOutcome } from "@features/chat/ask-queue";
+import {
+	type AskOutcome,
+	type SecretFillOutcome,
+	askQueueView,
+} from "@features/chat/ask-queue";
 import { sendUnsettledForSession } from "@features/chat/canonical/working-line-model";
 import {
 	CHAT_COLUMN_CONTAINER,
@@ -229,9 +233,10 @@ import type {
 	PointerEvent,
 } from "react";
 import { v4 as uuidv4 } from "uuid";
-import type {
-	CanonicalFrontendState,
-	CanonicalModel,
+import {
+	type CanonicalFrontendState,
+	type CanonicalModel,
+	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
 
@@ -408,7 +413,10 @@ import {
 import { MeasuredSuggestionStack } from "@features/chat/components/measured-suggestion-stack";
 import { RadientSessionIssueCallout } from "@features/chat/components/radient-session-issue";
 import { ReplyPreview } from "@features/chat/components/reply-preview";
-import type { RunDetails } from "@features/chat/components/run-details";
+import {
+	type RunDetails,
+	activityTally,
+} from "@features/chat/components/run-details";
 import { ScrollToBottomButton } from "@features/chat/components/scroll-to-bottom-button";
 /*
  * The `$` layer, beside the `@` layer above and for the same reasons: the
@@ -1341,6 +1349,13 @@ export type MessageInputProps = {
 		 */
 		held?: boolean;
 		/**
+		 * The readings are Frame-1 cached metadata from the in-memory paint cache
+		 * while the authoritative snapshot is still in flight (round 4, D2b).
+		 * Kept separate from `held` (reconnect hold) so cached revisits render
+		 * a subtle contrast-safe visual cue without triggering reconnect copy.
+		 */
+		cached?: boolean;
+		/**
 		 * The CONTEXT reading specifically was carried from before a cold/attaching
 		 * snapshot, while the rest of the cluster is live; see
 		 * `SessionStatusStripProps["contextHeld"]`. Forwarded verbatim for `held`'s
@@ -1979,6 +1994,48 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
 }
 
 /**
+ * Whether `<ComposerStatusRow>` currently has any visible reading to paint in
+ * the reserved activity slot (round 4, D1).
+ *
+ * Checked defensively so a malformed wire payload (isolated by the slot's own
+ * `<ErrorBoundary>`) can never throw out of the composer shell, and so a cold
+ * empty conversation whose snapshot arrives with zero activity chips never
+ * falsely toggles `data-lo-composer-chrome-arrived`.
+ */
+function hasComposerActivityReadings(
+	frontend: CanonicalFrontendState | null | undefined,
+	asks: SessionAskFrame | null | undefined,
+	runDetails: RunDetails | null | undefined,
+	hasAskLane: boolean,
+	askOutcomes?: Readonly<Record<string, AskOutcome | undefined>>,
+): boolean {
+	try {
+		if (goalPresent(frontend)) return true;
+		if (frontend?.loop && frontend.loop.status !== "idle") return true;
+		if (
+			runDetails &&
+			(runDetails.totalTodos > 0 ||
+				runDetails.wakes.length > 0 ||
+				runDetails.monitors.length > 0 ||
+				activityTally(runDetails.subagents) !== null ||
+				activityTally(runDetails.jobs) !== null)
+		) {
+			return true;
+		}
+		if (hasAskLane) {
+			const askView = askQueueView(
+				asks === undefined ? frontend : asks,
+				askOutcomes,
+			);
+			if (askView.rows.length > 0 || askView.open > 0) return true;
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
+/**
  * MessageInput component
  */
 const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
@@ -2077,6 +2134,48 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			(cwdWritePath?.kind === "move"
 				? undefined
 				: agentData?.current_working_directory);
+		/*
+		 * Track per-conversation whether each reserved chrome slot started EMPTY on
+		 * Frame 1 (round 4, D1). Cached revisits mount with shelf/activity chrome
+		 * already populated and must paint immediately at `opacity: 1` (zero blink),
+		 * while cold unvisited switches start empty and fade in over 140ms once the
+		 * live snapshot lands. Reset synchronously on `conversationId` change so a
+		 * reused composer never leaks one conversation's arrival state into another.
+		 */
+		const shelfHasContent = Boolean(
+			shelfStart || cwdToShow !== undefined || sessionStatus?.frontend,
+		);
+		const activityHasContent = hasComposerActivityReadings(
+			sessionStatus?.frontend,
+			sessionStatus?.asks,
+			runDetails,
+			onAskToggle !== undefined,
+			askOutcomes,
+		);
+		const chromeArrivalKey = conversationId ?? "";
+		const chromeArrivalRef = useRef<{
+			key: string;
+			shelfStartedEmpty: boolean;
+			activityStartedEmpty: boolean;
+		} | null>(null);
+		if (
+			chromeArrivalRef.current === null ||
+			chromeArrivalRef.current.key !== chromeArrivalKey
+		) {
+			chromeArrivalRef.current = {
+				key: chromeArrivalKey,
+				shelfStartedEmpty: !shelfHasContent,
+				activityStartedEmpty: !activityHasContent,
+			};
+		}
+		const shelfChromeArrived =
+			reserveMetadata &&
+			chromeArrivalRef.current.shelfStartedEmpty &&
+			shelfHasContent;
+		const activityChromeArrived =
+			reserveMetadata &&
+			chromeArrivalRef.current.activityStartedEmpty &&
+			activityHasContent;
 		/*
 		 * The aside attached to this session, or null.
 		 *
@@ -9324,6 +9423,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 */}
 				<div
 					data-lo-composer-activity-slot={reserveMetadata ? "" : undefined}
+					data-lo-composer-chrome-arrived={
+						activityChromeArrived ? "" : undefined
+					}
+					data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
 					className={cn(
 						reserveMetadata
 							? isSmallView
@@ -10096,6 +10199,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							className="composer-dock-shelf"
 							data-lo-composer-shelf=""
 							data-lo-composer-shelf-reserved={reserveMetadata ? "" : undefined}
+							data-lo-composer-chrome-arrived={
+								shelfChromeArrived ? "" : undefined
+							}
+							data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
 						>
 							{shelfStart}
 							{/*

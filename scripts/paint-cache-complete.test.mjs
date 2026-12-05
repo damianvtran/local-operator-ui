@@ -302,7 +302,7 @@ test("a paint trimmed to nothing is still no entry at all", () => {
 	assert.equal(paintCache.paintMissReason(session), "empty-after-trim");
 });
 
-test("sanitizeCachedFrontend strips live/attention/gate state and keeps display readings", () => {
+test("sanitizeCachedFrontend strips live/attention/gate/actionable state and keeps display readings", () => {
 	reset();
 	const raw = {
 		state_version: 2,
@@ -315,23 +315,32 @@ test("sanitizeCachedFrontend strips live/attention/gate state and keeps display 
 			epoch: "e-1",
 			sequence: 42,
 		},
+		asks: [{ id: "ask-1", status: "open", question: "Continue?" }],
+		asks_open: 1,
+		asks_truncated: true,
 		cwd: "/Users/me/project",
 		conversation_title: "Switch smoothness",
 		conversation_title_user_set: true,
 		conversation_title_forked: false,
 		goal: "Ship zero-jitter switching",
 		goal_status: "active",
+		goal_judge: { state: "stalled", reason: "timeout" },
 		active_agent: "coder",
 		active_team: "lopdev",
 		selected_model: { provider: "anthropic", model: "claude-opus-4" },
 		effective_model: { provider: "anthropic", model: "claude-opus-4" },
+		model_access: { state: "expired", message: "Sign in again" },
 		streaming: true,
+		loop: { status: "running", iteration: 3 },
 		generation: 1,
 		pending_gate: { kind: "approval", id: "gate-1" },
 		history_cursor: "a1",
 		live_events: [{ type: "delta", text: "half" }],
-		queued_steering: [],
-		jobs: [{ id: "j1", status: "running" }],
+		queued_steering: [{ id: "steer-1", text: "pause after step" }],
+		jobs: [
+			{ id: "j1", kind: "subagent", status: "running" },
+			{ id: "j2", kind: "bash", status: "done" },
+		],
 		todos: [{ text: "verify", status: "pending" }],
 		wakes: [],
 		monitors: [],
@@ -365,12 +374,28 @@ test("sanitizeCachedFrontend strips live/attention/gate state and keeps display 
 		false,
 		"attention must be omitted so read receipts never act on cached state",
 	);
+	assert.equal(
+		"asks" in paint.cachedFrontend,
+		false,
+		"asks must be omitted so ask capability/items never read stale cached claims",
+	);
+	assert.equal("asks_open" in paint.cachedFrontend, false);
+	assert.equal("asks_truncated" in paint.cachedFrontend, false);
 	assert.deepEqual(paint.cachedFrontend.live_events, []);
 	assert.equal(paint.cachedFrontend.pending_gate, null);
 	assert.equal(paint.cachedFrontend.streaming, false);
 	assert.equal(paint.cachedFrontend.activity_started_at, null);
 	assert.equal(paint.cachedFrontend.activity_phase, "");
 	assert.equal(paint.cachedFrontend.activity_phase_started_at, null);
+	assert.equal(paint.cachedFrontend.model_access, null);
+	assert.equal(paint.cachedFrontend.loop, null);
+	assert.equal(paint.cachedFrontend.goal_judge, null);
+	assert.deepEqual(paint.cachedFrontend.queued_steering, []);
+	assert.deepEqual(
+		paint.cachedFrontend.jobs,
+		[],
+		"jobs must be cleared so finished subagents/jobs never flash a stale running chip",
+	);
 	// Safe display readings survive intact.
 	assert.equal(paint.cachedFrontend.cwd, "/Users/me/project");
 	assert.equal(paint.cachedFrontend.goal, "Ship zero-jitter switching");
@@ -381,7 +406,6 @@ test("sanitizeCachedFrontend strips live/attention/gate state and keeps display 
 	assert.equal(paint.cachedFrontend.cumulative_parent_cost, 0.42);
 	assert.equal(paint.cachedFrontend.active_duration_s, 38);
 	assert.equal(paint.cachedFrontend.todos.length, 1);
-	assert.equal(paint.cachedFrontend.jobs.length, 1);
 	// Open-frame facts and display-only hasMore hint survive, while paging cursor stays cleared.
 	assert.equal(paint.openFrame, openFrame);
 	assert.equal(paint.hasMore, true);

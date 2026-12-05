@@ -4289,10 +4289,20 @@ function SessionPanel({
 		 */
 		draftSessionId: draft?.sessionId,
 		draftTarget: loadedTargetDisplay,
-		liveTitle: displayFrontend?.conversation_title,
+		/*
+		 * Precedence: live > catalogue > cached > untitled (round 4, M2b).
+		 * Keeping `cachedFrontend` behind `boundRow?.title` ensures a conversation
+		 * renamed while away never flashes its old cached title on Frame 1.
+		 */
+		liveTitle: (canonical.frontend ?? canonical.heldFrontend)
+			?.conversation_title,
 		// The row's own name, or - for a conversation this window has deleted - the
-		// name that row wore when it went.
-		catalogueTitle: boundRow?.title ?? forgottenTitle,
+		// name that row wore when it went, falling back to cached snapshot title
+		// only when neither live nor catalogue names it.
+		catalogueTitle:
+			boundRow?.title ??
+			forgottenTitle ??
+			canonical.cachedFrontend?.conversation_title,
 	});
 	const view = !sessionId
 		? { ...canonical, status: "live" as const, error: null }
@@ -5193,6 +5203,16 @@ function SessionPanel({
 						held:
 							canonical.frontend === null && canonical.heldFrontend !== null,
 						/*
+						 * True only while Frame-1 revisit chrome is painting from the
+						 * in-memory paint cache before an authoritative snapshot lands
+						 * (round 4, D2b). Kept separate from `held` (reconnect hold) so
+						 * reconnect banners/copy never mislabel a cached revisit.
+						 */
+						cached:
+							canonical.frontend === null &&
+							canonical.heldFrontend === null &&
+							canonical.cachedFrontend !== null,
+						/*
 						 * The context number in a cold/attaching snapshot is the DURABLE
 						 * reading while the rest of the cluster is live again; the strip
 						 * must not call it "measured now" (design round 1, D1).
@@ -5248,6 +5268,7 @@ function SessionPanel({
 			sessionId,
 			canonical.frontend,
 			canonical.heldFrontend,
+			canonical.cachedFrontend,
 			displayFrontend,
 			canonical.contextCarried,
 			servingLocality,
@@ -5318,8 +5339,12 @@ function SessionPanel({
 						 */
 						workspaceHeaderTitle({
 							draftSentence: draftKey && !draft?.sessionId ? title : null,
-							liveTitle: displayFrontend?.conversation_title,
-							catalogueTitle: boundRow?.title ?? forgottenTitle,
+							liveTitle: (canonical.frontend ?? canonical.heldFrontend)
+								?.conversation_title,
+							catalogueTitle:
+								boundRow?.title ??
+								forgottenTitle ??
+								canonical.cachedFrontend?.conversation_title,
 						}),
 					)}
 					workspaceNotice={

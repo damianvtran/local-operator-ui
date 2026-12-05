@@ -729,6 +729,153 @@ test("established chat metadata slots survive rapid empty and populated destinat
 	}
 });
 
+test("cached revisits render immediately with cached-metadata cue while cold switches gain arrival fade-in", async () => {
+	// Cached revisit mounted with Frame-1 metadata: zero arrival animation (no blink),
+	// subtle cached-metadata attribute while cached, cleared once live snapshot lands.
+	const cachedFrame = await mount({
+		conversationId: "d0c000000020",
+		cwd: "/synthetic/cached",
+		reserveConversationChrome: true,
+		autoFocus: false,
+		sessionStatus: {
+			frontend: { session_id: "d0c000000020", goal: "Cached goal" },
+			cached: true,
+		},
+	});
+	const shelf = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-shelf]");
+	const activity = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-activity-slot]");
+	try {
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit shelf must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit activity slot must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.ok(
+			shelf().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit shelf carries contrast-safe cached-metadata marker",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit activity slot carries contrast-safe cached-metadata marker",
+		);
+
+		// Authoritative snapshot arrives for the same cached revisit: cached marker clears,
+		// arrival animation still stays off (slot was never empty on Frame 1).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000020",
+			cwd: "/synthetic/cached",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000020", goal: "Live goal" },
+				cached: false,
+			},
+		});
+		assert.equal(shelf().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(activity().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+
+		// Cold unvisited switch starts empty on Frame 1, then gains arrival marker on snapshot.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: "/synthetic/cold",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000021", goal: "Cold goal" },
+				cached: false,
+			},
+		});
+		assert.ok(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold shelf gains arrival fade-in when readings land",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold activity slot gains arrival fade-in when readings land",
+		);
+
+		// Cold unvisited switch whose snapshot carries zero activity chips keeps activity slot unmarked.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: "/synthetic/empty",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000022", goal: "" },
+				cached: false,
+			},
+		});
+		assert.ok(shelf().hasAttribute("data-lo-composer-chrome-arrived"));
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cold empty conversation with no activity chips must not toggle activity arrival",
+		);
+
+		// Switching back to a cached conversation that is already populated on Frame 1
+		// clears any previous arrival flag immediately (no blink).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000023",
+			cwd: "/synthetic/cached-2",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000023", goal: "Instant revisit" },
+				cached: true,
+			},
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.ok(shelf().hasAttribute("data-lo-cached-metadata"));
+		assert.ok(activity().hasAttribute("data-lo-cached-metadata"));
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
 test("the composer notice renders the keyed connect-provider action", async () => {
 	/*
 	 * A source pin alone mistook the i18n getter for a missing action (#1552).

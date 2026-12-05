@@ -223,11 +223,15 @@ export type PaintedConversation = {
 	/**
 	 * Display-only snapshot readings for Frame-1 chrome on revisits.
 	 *
-	 * Sanitized by `sanitizeCachedFrontend`: `attention` is omitted (so
-	 * `useCompletionView` read receipts can never act on cached state), and
-	 * `live_events`, `pending_gate`, `streaming`, and live activity clocks are
-	 * cleared. Kept beside the rows rather than as `view.frontend` so live-epoch
-	 * invariants stay untouched until the authoritative snapshot lands.
+	 * Sanitized by `sanitizeCachedFrontend`: `attention`, `asks`, `asks_open`,
+	 * and `asks_truncated` are omitted (so read receipts and ask-queue
+	 * capability/counts can never act on cached state), and live/actionable
+	 * fields (`live_events`, `pending_gate`, `streaming`, live activity clocks,
+	 * `model_access`, `loop`, `goal_judge`, `queued_steering`, and `jobs`) are
+	 * cleared so finished subagents/loops/banners never flash falsely while the
+	 * live snapshot is in flight. Kept beside the rows rather than as
+	 * `view.frontend` so live-epoch invariants stay untouched until the
+	 * authoritative snapshot lands.
 	 */
 	cachedFrontend?: CanonicalFrontendState | null;
 	/**
@@ -244,14 +248,29 @@ export type PaintedConversation = {
 };
 
 /**
- * Strip live/interactive/attention state from a frontend snapshot before
- * storing it in the in-memory paint cache for display-only revisit chrome.
+ * Strip live/interactive/attention/actionable state from a frontend snapshot
+ * before storing it in the in-memory paint cache for display-only revisit
+ * chrome (round 4, M2a + D2a).
+ *
+ * - `attention`, `asks`, `asks_open`, and `asks_truncated` are omitted rather
+ *   than nulled so presence-based capability checks and read receipts never
+ *   read stale claims.
+ * - `jobs` is cleared so a subagent or tool job that finished while the user
+ *   was away cannot flash a false "1 subagent running" chip or spinner before
+ *   the authoritative snapshot lands; the reserved activity slot holds layout
+ *   height cleanly while the live snapshot is in flight.
  */
 export function sanitizeCachedFrontend(
 	frontend: CanonicalFrontendState | null | undefined,
 ): CanonicalFrontendState | null {
 	if (!frontend) return null;
-	const { attention: _attention, ...rest } = frontend;
+	const {
+		attention: _attention,
+		asks: _asks,
+		asks_open: _asksOpen,
+		asks_truncated: _asksTruncated,
+		...rest
+	} = frontend;
 	return {
 		...rest,
 		live_events: [],
@@ -260,6 +279,11 @@ export function sanitizeCachedFrontend(
 		activity_started_at: null,
 		activity_phase: "",
 		activity_phase_started_at: null,
+		model_access: null,
+		loop: null,
+		goal_judge: null,
+		queued_steering: [],
+		jobs: [],
 	};
 }
 

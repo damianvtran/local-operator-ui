@@ -529,6 +529,12 @@ type ChatContentProps = {
 		 */
 		held?: boolean;
 		/**
+		 * The readings are Frame-1 cached metadata from the in-memory paint cache
+		 * while the live snapshot is still in flight (round 4, D2b). Forwarded
+		 * verbatim to the composer beside `held`.
+		 */
+		cached?: boolean;
+		/**
 		 * The readings were DROPPED at a spent retry budget rather than never
 		 * painted. Forwarded verbatim to the composer; see
 		 * `SessionStatusStripProps["readingsDropped"]` (task-17, U4).

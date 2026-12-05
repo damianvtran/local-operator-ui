@@ -687,23 +687,29 @@ test("cachedFrontend, cachedOpenFrame, and cachedHasMore seed Frame 1 while keep
 				epoch: "e-old",
 				sequence: 10,
 			},
+			asks: [{ id: "ask-old", status: "open" }],
+			asks_open: 1,
+			asks_truncated: false,
 			cwd: "/Users/me/cached-dir",
 			conversation_title: "Cached Title",
 			conversation_title_user_set: false,
 			conversation_title_forked: false,
 			goal: "Stay steady",
 			goal_status: "active",
+			goal_judge: { state: "running" },
 			active_agent: "coder",
 			active_team: "lopdev",
 			selected_model: null,
 			effective_model: null,
+			model_access: { state: "expired", message: "Sign in" },
 			streaming: true,
+			loop: { status: "running", iteration: 1 },
 			generation: 1,
 			pending_gate: { kind: "approval", id: "old-gate" },
 			history_cursor: null,
 			live_events: [{ type: "delta" }],
-			queued_steering: [],
-			jobs: [],
+			queued_steering: [{ id: "q1", text: "steer" }],
+			jobs: [{ id: "j1", status: "running" }],
 			todos: [],
 			wakes: [],
 			monitors: [],
@@ -757,6 +763,14 @@ test("cachedFrontend, cachedOpenFrame, and cachedHasMore seed Frame 1 while keep
 	assert.equal(seeded.cachedFrontend?.streaming, false);
 	assert.equal(seeded.cachedFrontend?.pending_gate, null);
 	assert.equal("attention" in (seeded.cachedFrontend ?? {}), false);
+	assert.equal("asks" in (seeded.cachedFrontend ?? {}), false);
+	assert.equal("asks_open" in (seeded.cachedFrontend ?? {}), false);
+	assert.equal("asks_truncated" in (seeded.cachedFrontend ?? {}), false);
+	assert.equal(seeded.cachedFrontend?.model_access, null);
+	assert.equal(seeded.cachedFrontend?.loop, null);
+	assert.equal(seeded.cachedFrontend?.goal_judge, null);
+	assert.deepEqual(seeded.cachedFrontend?.queued_steering, []);
+	assert.deepEqual(seeded.cachedFrontend?.jobs, []);
 	assert.equal(seeded.cachedOpenFrame, cachedFrame);
 	assert.equal(seeded.cachedHasMore, true);
 	assert.equal(
@@ -843,6 +857,18 @@ test("paintBusy reconciles against a strictly newer idle live catalogue row", ()
 		{
 			status: { code: "recent", label: "Idle" },
 			link_down: true,
+			updated_at: 20,
+		},
+		{
+			status: { code: "recent", label: "Idle" },
+			live_state: "idle",
+			reachable: false,
+			updated_at: 20,
+		},
+		{
+			status: { code: "recent", label: "Idle" },
+			live_state: "idle",
+			locality: "remote",
 			updated_at: 20,
 		},
 		{ updated_at: 20 },

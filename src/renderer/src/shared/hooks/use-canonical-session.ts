@@ -2470,7 +2470,20 @@ export function catalogueReconciledPaintBusy(
 	row: CanonicalSessionRow | undefined,
 ): boolean {
 	if (!busy) return false;
-	if (!row || row.link_down === true) return true;
+	/*
+	 * Preserve `cachedBusy` when the row is absent, down, unreachable, or remote
+	 * (round 4, m3): an unreachable peer row carries stale status, and a remote
+	 * peer's `updated_at * 1000` comes from the peer's clock rather than the
+	 * local clock that stamped `savedAt`, so clock skew must never clear a live
+	 * turn prematurely.
+	 */
+	if (
+		!row ||
+		row.link_down === true ||
+		row.reachable === false ||
+		row.locality === "remote"
+	)
+		return true;
 	const updatedMs =
 		typeof row.updated_at === "number" &&
 		Number.isFinite(row.updated_at) &&

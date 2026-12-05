@@ -3455,10 +3455,25 @@ html[data-glass~="sidebar"]
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	[data-lo-composer-shelf-reserved] > *,
-	[data-lo-composer-activity-slot] > * {
+	[data-lo-composer-shelf-reserved][data-lo-composer-chrome-arrived] > *,
+	[data-lo-composer-activity-slot][data-lo-composer-chrome-arrived] > * {
 		animation: lo-composer-chrome-fade-in 140ms var(--ease-out-quart, ease-out);
 	}
+}
+
+/*
+ * Cached revisit metadata cue (round 4, D2b): never apply blanket `opacity`
+ * reduction here — light `ink-dim` drops below WCAG AA 4.5:1 even at 0.90.
+ * Step `ink-muted` readings to `var(--lo-ink-dim)` (keeping >= 5.36:1 light /
+ * >= 6.60:1 dark AA contrast) and freeze any spinner animation until the
+ * authoritative live snapshot lands.
+ */
+[data-lo-cached-metadata] {
+	--color-ink-muted: var(--lo-ink-dim);
+}
+
+[data-lo-cached-metadata] .animate-spin {
+	animation: none;
 }
 
 .composer-dock-editor {

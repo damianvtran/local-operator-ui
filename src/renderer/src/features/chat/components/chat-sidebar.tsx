@@ -1131,12 +1131,21 @@ type SessionRowRenderer = (
 	row: CanonicalSessionRow,
 	nested: boolean,
 	tagDraggable: boolean,
+	openAsks: number | undefined,
 ) => ReactNode;
 
 type MemoizedSessionRowProps = {
 	row: CanonicalSessionRow;
 	nested: boolean;
 	tagDraggable: boolean;
+	/*
+	 * Explicit queued-ask count for this row (round 4, M1): `withQueuedAskStatus`
+	 * returns the same `row` reference for non-`approval`/non-`answer` statuses
+	 * (`busy`, `recent`, `complete`, `delegating`, `error`, `interrupted`) when
+	 * `asksBySession` updates, so `React.memo` would otherwise skip re-rendering
+	 * `<ChatAsksOutstanding>`.
+	 */
+	openAsks: number | undefined;
 	current: boolean;
 	menuOpen: boolean;
 	dragging: boolean;
@@ -1167,13 +1176,14 @@ type MemoizedSessionRowProps = {
  * Memoized row boundary so switching `selectedConversation` re-renders only
  * the previously selected and newly selected rows instead of all 50-500 rows.
  */
-const MemoizedSessionRow = memo(function MemoizedSessionRow({
+export const MemoizedSessionRow = memo(function MemoizedSessionRow({
 	row,
 	nested,
 	tagDraggable,
+	openAsks,
 	renderRef,
 }: MemoizedSessionRowProps) {
-	return <>{renderRef.current(row, nested, tagDraggable)}</>;
+	return <>{renderRef.current(row, nested, tagDraggable, openAsks)}</>;
 });
 
 export function ChatSidebar({
@@ -4963,6 +4973,7 @@ export function ChatSidebar({
 				row={row}
 				nested={nested}
 				tagDraggable={tagDraggable}
+				openAsks={asksBySession?.get(id)}
 				current={currentRowId !== undefined && currentRowId === id}
 				menuOpen={openMenuRowId === id}
 				dragging={pinDrag?.id === id || rowTagDrag.armedId === id}
@@ -5000,6 +5011,7 @@ export function ChatSidebar({
 		row: CanonicalSessionRow,
 		nested = false,
 		tagDraggable = false,
+		openAsks?: number,
 	) => {
 		/*
 		 * THE ROW ARRIVES DERIVED: a queued ask is shown by the ask mark below, so the
@@ -5556,10 +5568,7 @@ export function ChatSidebar({
 				 * `ChatAsksOutstanding`), which is what keeps a backend that does not
 				 * publish queued asks on exactly today's row.
 				 */}
-				<ChatAsksOutstanding
-					row={row}
-					open={asksBySession?.get(row.session_id)}
-				/>
+				<ChatAsksOutstanding row={row} open={openAsks} />
 				{/*
 				 * THE ARCHIVED MARKER, and where it sits is the decision this file owes an
 				 * answer for: IN FRONT of the title rather than in the trailing slot.
@@ -6256,10 +6265,19 @@ export function ChatSidebar({
 									startPinDrag(row.session_id, label, event)
 								}
 								onPointerMove={movePinDrag}
+								/*
+								 * Route pointer settlement through `settlePinDragRef.current`
+								 * (round 4, m2) so a mid-drag catalogue refresh cannot settle
+								 * against a stale `listed`/`heldRows` closure captured on the
+								 * memoized row's earlier render.
+								 */
 								onPointerUp={(event) =>
-									settlePinDrag(true, { x: event.clientX, y: event.clientY })
+									settlePinDragRef.current(true, {
+										x: event.clientX,
+										y: event.clientY,
+									})
 								}
-								onPointerCancel={() => settlePinDrag(false)}
+								onPointerCancel={() => settlePinDragRef.current(false)}
 								className={cn(
 									"hidden size-6 shrink-0 cursor-grab items-center justify-center rounded-md active:cursor-grabbing",
 									"text-ink-dim",
