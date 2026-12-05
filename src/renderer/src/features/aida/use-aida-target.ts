@@ -22,19 +22,26 @@
 
 import { openConversation } from "@features/chat/open-conversation";
 import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	DesktopControlError,
+	desktopResult,
+} from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { NavigateFunction } from "react-router-dom";
 import type {
 	DesktopAidaControlResult,
 	DesktopAidaState,
 } from "../../../../shared/desktop-control-contract";
-import type { AidaControlAction } from "./aida-control";
+import {
+	type AidaControlAction,
+	shouldAutoGreetAida,
+	shouldGreetOnAidaOpen,
+} from "./aida-control";
 
 /**
  * The read's cache key. One key for one document, so every reader (the rail and
@@ -152,7 +159,30 @@ export function useAidaControl() {
 export function useAidaResolver() {
 	const control = useAidaControl();
 	return useCallback(
-		async (known: DesktopAidaState | undefined): Promise<string> => {
+		async (
+			known: DesktopAidaState | undefined,
+			options?: { greetIfPending?: boolean },
+		): Promise<string> => {
+			if (shouldGreetOnAidaOpen(known, options)) {
+				try {
+					const greeted = await control("greet");
+					if (greeted.session_id) return greeted.session_id;
+				} catch (error) {
+					/*
+					 * A `no-provider` refusal while clicking Aida manually must still open
+					 * her conversation (or fall back to `open`), matching TUI `/aida`
+					 * before setup finishes; any other transport error propagates.
+					 */
+					if (
+						!(
+							error instanceof DesktopControlError &&
+							error.code === "aida_no_provider"
+						)
+					) {
+						throw error;
+					}
+				}
+			}
 			const existing = known?.session_id ?? null;
 			const created = existing ? null : await control("open");
 			const sessionId = existing ?? created?.session_id ?? null;
@@ -191,10 +221,89 @@ export function useAidaOpener() {
 			navigate: NavigateFunction,
 			known: DesktopAidaState | undefined,
 		): Promise<string> => {
-			const sessionId = await resolve(known);
+			const sessionId = await resolve(known, { greetIfPending: true });
 			void openConversation(navigate, sessionId);
 			return sessionId;
 		},
 		[resolve],
 	);
+}
+
+/**
+ * Proactively hand a fresh install over to Aida once a provider/subscription/
+ * Radient/API key is available and setup dialogs are closed.
+ *
+ * Mounted once at the app shell (`app.tsx`). Delegates the pure gating decision
+ * to `shouldAutoGreetAida` and latches a single-shot ref so it never loops or
+ * fights explicit user navigation.
+ */
+export function useAidaFirstRunAutoGreet(input: {
+	aidaCapable: boolean;
+	aidaState: DesktopAidaState | undefined;
+	onboardingActive: boolean;
+	connectDialogOpen: boolean;
+	settingsDialogOpen: boolean;
+	declinedInSession: boolean;
+	onEmptyChatLanding: boolean;
+	busy: boolean;
+	navigate: NavigateFunction;
+}): void {
+	const control = useAidaControl();
+	const attemptedRef = useRef(false);
+	const {
+		aidaCapable,
+		aidaState,
+		onboardingActive,
+		connectDialogOpen,
+		settingsDialogOpen,
+		declinedInSession,
+		onEmptyChatLanding,
+		busy,
+		navigate,
+	} = input;
+
+	useEffect(() => {
+		const shouldRun = shouldAutoGreetAida({
+			aidaCapable,
+			aidaState,
+			onboardingActive,
+			connectDialogOpen,
+			settingsDialogOpen,
+			declinedInSession,
+			alreadyAttempted: attemptedRef.current,
+			onEmptyChatLanding,
+			busy,
+		});
+		if (!shouldRun) return;
+		attemptedRef.current = true;
+		let cancelled = false;
+		void control("greet")
+			.then((state) => {
+				if (cancelled) return;
+				if (state.session_id && state.greeting_state !== "skipped") {
+					void openConversation(navigate, state.session_id);
+				}
+			})
+			.catch(() => {
+				/*
+				 * Best-effort proactive reach-out: never strand the user or toast an
+				 * unsolicited error over an empty chat (the sidebar row and `/aida`
+				 * stay available to open her manually).
+				 */
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [
+		aidaCapable,
+		aidaState,
+		onboardingActive,
+		connectDialogOpen,
+		settingsDialogOpen,
+		declinedInSession,
+		onEmptyChatLanding,
+		busy,
+		control,
+		navigate,
+	]);
 }

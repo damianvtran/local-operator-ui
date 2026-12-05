@@ -815,7 +815,7 @@ export function useSlashDispatch({
 				 * grammar, kept in one place rather than re-derived here.
 				 */
 				const message = aidaMessageText(argument);
-				void resolveAida(aida.data)
+				void resolveAida(aida.data, { greetIfPending: !message })
 					.then((target) => {
 						if (message) {
 							/*

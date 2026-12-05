@@ -265,3 +265,95 @@ export function aidaOwesGreeting(
 	const word = state?.greeting_state;
 	return word == null || word === "owed";
 }
+
+export type AutoGreetAidaInput = {
+	aidaCapable: boolean;
+	aidaState:
+		| {
+				enabled?: boolean;
+				paused?: boolean;
+				first_run_pending?: boolean;
+				greeting_state?: string | null;
+		  }
+		| null
+		| undefined;
+	/** First-run setup modal is visible — its Meet Aida step owns the greet. */
+	onboardingActive: boolean;
+	/** Connect-provider dialog or Settings is open — wait until the user finishes. */
+	connectDialogOpen: boolean;
+	settingsDialogOpen: boolean;
+	/** User explicitly chose "Skip to chat" on the Meet Aida step in this run. */
+	declinedInSession: boolean;
+	/** Already attempted auto-greet in this mount (single-shot latch). */
+	alreadyAttempted: boolean;
+	/** User is on the empty chat landing (`/` or `/chat`, no non-Aida session open). */
+	onEmptyChatLanding: boolean;
+	/** User has a staged draft, unsent composer text, or active turn in flight. */
+	busy: boolean;
+};
+
+/**
+ * Whether the desktop shell should proactively ask Aida to greet and open her
+ * conversation now — covering the two paths the onboarding modal cannot reach:
+ *
+ * 1. Fresh install where credentials/subscriptions/Radient/API keys were ALREADY
+ *    configured before desktop launch (so `OnboardingModal` never opens).
+ * 2. User skipped step 1 of onboarding without a provider, then connected one
+ *    later via `ConnectProviderDialog` or Settings > Model providers.
+ *
+ * STRICTLY GATED on backend `first_run_pending === true` (which guarantees zero
+ * other human conversations + a resolvable provider + unsettled greeting) and an
+ * un-armed greeting state (`owed`/`requested`, or absent on an older payload
+ * that still set `first_run_pending`), so returning users are never re-routed
+ * and a live onboarding modal's "Meet Aida" press is never raced.
+ */
+export function shouldAutoGreetAida(input: AutoGreetAidaInput): boolean {
+	if (!input.aidaCapable || input.alreadyAttempted || input.declinedInSession) {
+		return false;
+	}
+	if (
+		input.onboardingActive ||
+		input.connectDialogOpen ||
+		input.settingsDialogOpen ||
+		!input.onEmptyChatLanding ||
+		input.busy
+	) {
+		return false;
+	}
+	const state = input.aidaState;
+	if (!state || state.enabled !== true || state.paused === true) {
+		return false;
+	}
+	if (state.first_run_pending !== true) {
+		return false;
+	}
+	const word = state.greeting_state;
+	return word == null || word === "owed" || word === "requested";
+}
+
+/**
+ * Whether an explicit open of Aida's conversation (sidebar row press or bare
+ * `/aida`) should arm her first-run greeting via `greet` rather than plain
+ * `open` — matching the TUI's `_aida_arm_first_contact_then`.
+ *
+ * When the user already typed a message (`/aida <text>`), pass
+ * `greetIfPending: false` so their prompt is not raced by the greeting wake.
+ */
+export function shouldGreetOnAidaOpen(
+	state:
+		| {
+				enabled?: boolean;
+				first_run_pending?: boolean;
+				greeting_state?: string | null;
+		  }
+		| null
+		| undefined,
+	options?: { greetIfPending?: boolean },
+): boolean {
+	if (!options?.greetIfPending) return false;
+	if (!state || state.enabled === false || state.first_run_pending !== true) {
+		return false;
+	}
+	const word = state.greeting_state;
+	return word == null || word === "owed" || word === "requested";
+}

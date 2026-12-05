@@ -2,6 +2,16 @@
 
 Thank you for your interest in contributing to Local Operator UI! We welcome all contributions, including bug reports, feature requests, documentation improvements, and code contributions. By participating in this project, you agree to abide by its [MIT License](LICENSE).
 
+## Contributing with Local Operator (Recommended)
+
+If you use Local Operator to build or review a contribution here, pull the public **Local Operator Development** team from the Agent Hub:
+
+```bash
+lop teams pull local-operator-development
+```
+
+Then start a session with `/team local-operator-development <your task>` (or `lop --team local-operator-development`). The team packages the repository's full contributor workflow — reading `AGENTS.md`, working in an isolated worktree, running Biome/typecheck/targeted contract tests, localizing new or changed UI keys with independent i18n review, capturing before/after rendered frames, and running focused 2-wave independent code, QA, design/UX, and copy review.
+
 ## Project Structure
 
 ```

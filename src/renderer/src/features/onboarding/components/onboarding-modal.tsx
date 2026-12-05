@@ -124,8 +124,12 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	// Step children subscribe independently; they cannot refresh their parent's
 	// retained title/progress elements, including while a step is unmounted.
 	const locale = useI18nLocale();
-	const { currentStep, setCurrentStep, completeModalOnboarding } =
-		useOnboardingStore();
+	const {
+		currentStep,
+		setCurrentStep,
+		completeModalOnboarding,
+		markMeetAidaDeclined,
+	} = useOnboardingStore();
 	const navigate = useNavigate();
 	/*
 	 * Whether step 1 has done its job. Read from the census, the same predicate
@@ -304,9 +308,18 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	 * a trap (UX U9).
 	 */
 	const finish = useCallback(() => {
+		/*
+		 * Only an explicit skip/dismiss ON the Meet Aida step declines proactive
+		 * auto-greet for this launch. Skipping Step 1 ("Skip for now") before a
+		 * provider is connected leaves `declinedMeetAida` false so Aida still
+		 * reaches out once the user connects Radient, a subscription, or an API key.
+		 */
+		if (currentStep === OnboardingStep.MEET) {
+			markMeetAidaDeclined();
+		}
 		completeModalOnboarding();
 		navigate("/chat");
-	}, [completeModalOnboarding, navigate]);
+	}, [completeModalOnboarding, currentStep, markMeetAidaDeclined, navigate]);
 
 	/**
 	 * "Meet <name>": ask her to say hello, then open her conversation.

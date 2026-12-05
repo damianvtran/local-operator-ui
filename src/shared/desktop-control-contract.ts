@@ -684,6 +684,13 @@ export type DesktopAidaState = {
 	 */
 	greeting_state?: string | null;
 	/**
+	 * Whether this install is still owed the first-run walkthrough (no human
+	 * conversations besides hers, a provider resolves, and the greeting ledger
+	 * is unsettled). Absent on backends that predate Lane B onboarding; read
+	 * strictly as `=== true` so older backends never auto-route.
+	 */
+	first_run_pending?: boolean;
+	/**
 	 * Whether a LIVE session on this machine owns her rows, so a call's effect is
 	 * carried out by that owner rather than here — the greeting arrives in the
 	 * other window. A fact about WHO acts next, never an error: every answer

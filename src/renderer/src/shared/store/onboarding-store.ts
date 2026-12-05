@@ -68,9 +68,19 @@ type OnboardingState = {
 	 */
 	isModalActive: boolean;
 	/**
+	 * Session-only flag: true when the user explicitly dismissed or skipped the
+	 * Meet Aida step in this launch so proactive auto-greet respects that choice.
+	 * Deliberately not persisted across launches.
+	 */
+	declinedMeetAida: boolean;
+	/**
 	 * Mark onboarding modal as complete
 	 */
 	completeModalOnboarding: () => void;
+	/**
+	 * Record that the user explicitly declined Meet Aida in this session
+	 */
+	markMeetAidaDeclined: () => void;
 	/**
 	 * Mark onboarding tour as complete
 	 */
@@ -106,6 +116,7 @@ export const useOnboardingStore = create<OnboardingState>()(
 			// Default to the provider grid; the modal no longer gates on Radient.
 			currentStep: OnboardingStep.CONNECT_PROVIDER,
 			isModalActive: false,
+			declinedMeetAida: false,
 
 			completeModalOnboarding: () => {
 				set({
@@ -119,6 +130,10 @@ export const useOnboardingStore = create<OnboardingState>()(
 					 */
 					isTourComplete: true,
 				});
+			},
+
+			markMeetAidaDeclined: () => {
+				set({ declinedMeetAida: true });
 			},
 
 			completeTourOnboarding: () => {
@@ -146,6 +161,7 @@ export const useOnboardingStore = create<OnboardingState>()(
 					// Reset to the provider grid as well
 					currentStep: OnboardingStep.CONNECT_PROVIDER,
 					isModalActive: false,
+					declinedMeetAida: false,
 				});
 			},
 		}),
