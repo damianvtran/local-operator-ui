@@ -645,6 +645,8 @@ type StubState = {
 	failList: string | null;
 	/** The listing read never settles: the loading frame's only honest shape. */
 	hang: boolean;
+	/** A refusal before a row exists must come from create, not the follow-up PATCH. */
+	failCreate?: { status: number; code: string; message: string };
 	/** `projects.update` fails with this sentence (the follow-up-refusal arm). */
 	failPatch: string | null;
 	/** The refused patch's status, when the story is about a coded refusal. */
@@ -838,6 +840,10 @@ const answer = (request: {
 		}
 		case "projects.create": {
 			bridgeOps.push({ op: request.op, request });
+			if (stub.failCreate) {
+				const { status, code, message } = stub.failCreate;
+				return { status, body: { detail: { code, message } } };
+			}
 			const name = String(request.name ?? "");
 			const created = project(`created-${stub.projects.length}`, name, {
 				description: String(request.description ?? ""),
@@ -3128,6 +3134,62 @@ export const InlineEditRefused: Story = {
 	}),
 };
 
+// Keep the wire sentences in the fixture so the same gestures on base can
+// expose them. The plays wait for the refusal slot, not any locale's copy.
+const STORE_BUSY_REFUSAL = {
+	status: 503,
+	code: "project_store_busy",
+	message:
+		"Timed out waiting for the projects registry lock; retry after the other lop process finishes",
+};
+
+const inlineTitleRefusal = ({
+	status,
+	code,
+	message,
+}: typeof STORE_BUSY_REFUSAL) => (
+	<RouteTo path="/projects/p1">
+		{page({
+			projects: THREE,
+			detail: DETAIL,
+			failPatch: message,
+			failPatchStatus: status,
+			failPatchCode: code,
+		})}
+	</RouteTo>
+);
+
+const refuseInlineTitle = async () => {
+	await waitForDetail();
+	const field = '[data-project-field="title"]';
+	await clickWhen(`${field} [data-inline-edit-control="begin"]`);
+	const input = need<HTMLInputElement>(`${field} input`);
+	await userEvent.clear(input);
+	await userEvent.type(input, "Synthetic revision");
+	await clickWhen(`${field} [data-inline-edit-control="accept"]`);
+	await poll(
+		() =>
+			document.querySelector(`${field} [data-inline-edit-feedback="error"]`) !==
+			null,
+		"the title field refusal",
+	);
+};
+
+export const InlineEditStoreBusy: Story = {
+	render: () => inlineTitleRefusal(STORE_BUSY_REFUSAL),
+	play: playOnce("inline-edit-store-busy", refuseInlineTitle),
+};
+
+export const InlineEditSchemaNewer: Story = {
+	render: () =>
+		inlineTitleRefusal({
+			status: 409,
+			code: "project_schema_newer",
+			message: `project '${DETAIL.project.name}' was written by a newer local-operator (schema 999); update this build to change it`,
+		}),
+	play: playOnce("inline-edit-schema-newer", refuseInlineTitle),
+};
+
 /**
  * THE ONE THAT MUST NEVER CLOBBER: a Start date is half-typed, the record
  * moves out-of-band (the play mutates the fixture exactly as another window
@@ -3368,6 +3430,37 @@ export const CreateSheetFollowUpRefusal: Story = {
 				null,
 			"the dialog to close",
 		);
+	}),
+};
+
+/** Contention refuses the initial write, so the real sheet must stay open. */
+export const CreateSheetStoreBusy: Story = {
+	render: () =>
+		page({ view: "list", projects: THREE, failCreate: STORE_BUSY_REFUSAL }),
+	play: playOnce("create-sheet-store-busy", async () => {
+		await clickWhen('[data-tour-tag="create-project-button"]');
+		await poll(
+			() => document.querySelector("[data-project-title]") !== null,
+			"the title input",
+		);
+		await userEvent.type(
+			need<HTMLInputElement>("[data-project-title]"),
+			"Synthetic project",
+		);
+		await clickWhen("[data-project-submit]");
+		// The submit refusal is the sheet form's only direct error paragraph.
+		await poll(
+			() =>
+				document.querySelector(
+					'[data-tour-tag="project-create-dialog"] form > p.text-danger',
+				) !== null,
+			"the create sheet refusal",
+		);
+		if (bridgeOps.map(({ op }) => op).join(",") !== "projects.create") {
+			throw new Error(
+				"Expected only the refused create, with no follow-up patch",
+			);
+		}
 	}),
 };
 
