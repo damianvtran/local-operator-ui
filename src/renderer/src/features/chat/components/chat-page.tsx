@@ -5488,11 +5488,11 @@ function SessionPanel({
 								starting && !draft?.sessionId
 								? resolveFirstSendDescription({
 										targetDisplay: loadedTargetDisplay,
-										liveCwd: displayFrontend?.cwd,
+										liveCwd: canonical.frontend?.cwd,
 										stagedCwd: cwd,
 									})
 								: draft?.sessionId
-									? displayFrontend?.cwd ||
+									? canonical.frontend?.cwd ||
 										cwd ||
 										t("ui.chat.header.canonical_chat")
 									: /*

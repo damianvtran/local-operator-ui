@@ -980,8 +980,13 @@ test("[M-sidebar-wiring] the sidebar derives the LIST before the partitions and 
 	);
 	assert.match(
 		source,
-		/<ChatAsksOutstanding row=\{row\} open=\{asksBySession\?\.get\(row\.session_id\)\}/,
+		/<MemoizedSessionRow [^>]*openAsks=\{asksBySession\?\.get\(id\)\}/,
 	);
+	assert.match(
+		source,
+		/renderRef\.current\(row, nested, tagDraggable, openAsks\)/,
+	);
+	assert.match(source, /<ChatAsksOutstanding row=\{row\} open=\{openAsks\}/);
 	// The pointer channel states the approval's count with the same sentence the
 	// spoken name appends.
 	assert.match(source, /\{approvalAsksSentence\(row\)\}/);

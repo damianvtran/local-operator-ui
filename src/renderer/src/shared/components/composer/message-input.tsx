@@ -7111,24 +7111,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			// On a fresh mount with an empty idle composer, CSS already sizes the
 			// single-line box: skip `height = "auto"` + `scrollHeight` forced reflow
 			// while still measuring once the field becomes non-empty or clears back.
+			// Host-gated empty boxes (`hostNotice?.blocksInput`) are measured by the
+			// dedicated `gatedEmpty` layout effect below.
 			const emptyIdle =
-				newMessage === "" &&
-				!isRecording &&
-				!isTranscribing &&
-				!isPreparing &&
-				!hostNotice?.blocksInput;
+				newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
 			if (emptyIdle && !hasMeasuredNonEmpty.current) return;
 			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
 			el.style.height = "auto";
 			el.style.height = `${el.scrollHeight}px`;
-		}, [
-			newMessage,
-			textareaRef,
-			isRecording,
-			isTranscribing,
-			isPreparing,
-			hostNotice?.blocksInput,
-		]);
+		}, [newMessage, textareaRef, isRecording, isTranscribing, isPreparing]);
 
 		/*
 		 * A HOST-GATED EMPTY BOX FITS ITS SENTENCE (#1458 design r1 D3 / UX U9).
