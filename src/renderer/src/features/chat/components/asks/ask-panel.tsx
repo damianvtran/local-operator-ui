@@ -768,22 +768,26 @@ const AskQuestionField = ({
 									}}
 									className={cn(
 										/*
-										 * THE START EDGE IS THE ROW'S SHAPE (design spec, D8/D14): a 2px
-										 * hairline at rest, `accent` when chosen, and the rest + hover grounds
-										 * are the app's row roles rather than a card-local tint. Every row wears
-										 * the same padding and edge, so an option's label, its description and
-										 * the `Other` field share ONE left edge per row (the card's 12px plus
-										 * this edge's 2px, the row's 8px, and the label column's mark + gap).
+										 * THE ROW'S SHAPE IS ITS GROUND (design spec, D8/D14): the rest + hover
+										 * grounds are the app's row roles rather than a card-local tint, and a
+										 * chosen row is told apart by its fill and its mark - never by a
+										 * coloured side rail (operator report: the left-rail highlight is
+										 * disliked). Every row wears the same padding, so an option's label,
+										 * its description and the `Other` field share ONE left edge per row.
+										 * `ps-2.5` is the 8px inset plus the 2px the removed rail used to
+										 * take: dropping the rail without it would pull every label 2px
+										 * start-ward of the `Other` field's `ps-8` indent (the card's 12px,
+										 * this 10px, and the label column's mark + gap).
 										 *
 										 * `text-body-sm` belongs to the ROW: the question is the card's only
 										 * `text-body` line (D4), and the recommended label no longer takes a
 										 * weight step of its own (D5) - the pill beside it carries the mark,
 										 * so alternating weights can never read as alternating kinds of row.
 										 */
-										"flex w-full items-start gap-2 rounded-sm border-s-2 px-2 py-1.5 text-start text-body-sm",
+										"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
 										// Rows, not controls with edges of their own: this list sits
 										// inside the panel's card, so its boundary is its selection
-										// ground, its start edge and its focus outline.
+										// ground and its focus outline.
 										/*
 										 * A CHOSEN ROW KEEPS ITS ROLE FILL ON GLASS (review round 2, minor 3).
 										 * It is a selected SURFACE, and the model's answer for a selected
@@ -802,9 +806,7 @@ const AskQuestionField = ({
 										 * fill is suppressed on glass (styles/index.css), so their hover is
 										 * cursor-only.
 										 */
-										chosen
-											? "border-accent bg-row-selected"
-											: "border-hairline hover:bg-row-hover",
+										chosen ? "bg-row-selected" : "hover:bg-row-hover",
 										disabled ? "text-ink-dim" : "text-ink",
 									)}
 								>
@@ -928,12 +930,10 @@ const AskQuestionField = ({
 							 * mark and label column are shared, and the hint drops to its own line in
 							 * the label column rather than sitting inline beside the word "Other".
 							 */
-							"flex w-full items-start gap-2 rounded-sm border-s-2 px-2 py-1.5 text-start text-body-sm",
+							"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
 							// Same selected-surface exemption as the option rows: one role
 							// fill, no selected ink on top of the veil.
-							other.open
-								? "border-accent bg-row-selected"
-								: "border-hairline hover:bg-row-hover",
+							other.open ? "bg-row-selected" : "hover:bg-row-hover",
 							disabled ? "text-ink-dim" : "text-ink",
 						)}
 					>
