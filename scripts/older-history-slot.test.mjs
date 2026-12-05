@@ -456,6 +456,203 @@ test("a loading page renders the shared indicator inside the focus-keeping butto
 	);
 });
 
+const DUPLICATE_KEY_WARNING = /same key/i;
+
+test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders with no duplicate-key warning", (t) => {
+	const dom = new JSDOM('<!doctype html><div id="host"></div>', {
+		url: "http://localhost/",
+		pretendToBeVisual: true,
+	});
+	const { window } = dom;
+	const { document } = window;
+	const matchMedia = (query) => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addEventListener() {},
+		removeEventListener() {},
+		addListener() {},
+		removeListener() {},
+		dispatchEvent: () => false,
+	});
+	class ResizeObserverStub {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	}
+	const shims = {
+		window,
+		document,
+		HTMLElement: window.HTMLElement,
+		Node: window.Node,
+		Element: window.Element,
+		SVGElement: window.SVGElement,
+		MouseEvent: window.MouseEvent,
+		KeyboardEvent: window.KeyboardEvent,
+		FocusEvent: window.FocusEvent,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		localStorage: window.localStorage,
+		navigator: window.navigator,
+		getComputedStyle: window.getComputedStyle.bind(window),
+		requestAnimationFrame: () => 0,
+		cancelAnimationFrame: () => {},
+		ResizeObserver: ResizeObserverStub,
+		matchMedia,
+		CSS: { escape: (value) => String(value).replaceAll('"', '\\"') },
+		IS_REACT_ACT_ENVIRONMENT: true,
+	};
+	const previous = new Map();
+	for (const [name, value] of Object.entries(shims)) {
+		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, {
+			configurable: true,
+			writable: true,
+			value,
+		});
+	}
+	window.matchMedia ??= matchMedia;
+	window.ResizeObserver ??= ResizeObserverStub;
+	window.CSS ??= shims.CSS;
+	window.Element.prototype.scrollIntoView ??= () => {};
+
+	const consoleErrors = [];
+	t.mock.method(console, "error", (...args) => {
+		consoleErrors.push(args.map(String).join(" "));
+	});
+
+	const host = document.getElementById("host");
+	const root = createRoot(host);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const containerRef = { current: null };
+	const renderTranscript = ({
+		transcript = { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+		loadingOlder = false,
+		olderFailed = false,
+		waiting = false,
+		pagingSessionId,
+		frontend = null,
+	} = {}) =>
+		act(() => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(CanonicalTranscript, {
+						transcript,
+						frontend,
+						pagingSessionId,
+						gate: null,
+						waiting,
+						loadingOlder,
+						olderFailed,
+						onLoadOlder: async () => true,
+						containerRef,
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+					}),
+				),
+			);
+		});
+
+	const slotCount = () =>
+		host.querySelectorAll('[class*="@container/olderhistory"]').length;
+
+	try {
+		// Unkeyed/null session shape (matches the stories where foldKey and
+		// pagingSessionKey both resolved to null:undefined).
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+		});
+		assert.equal(slotCount(), 1, "initial mount renders one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+			loadingOlder: true,
+		});
+		assert.equal(slotCount(), 1, "loading transition keeps one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+			olderFailed: true,
+		});
+		assert.equal(slotCount(), 1, "failed transition keeps one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: false },
+			olderFailed: false,
+		});
+		assert.equal(slotCount(), 1, "exhausted transition keeps one slot");
+
+		// Named session with matching pagingSessionId and foldKey (production shape:
+		// "<id>:<viewEpoch>"), re-rendered across state and viewEpoch changes.
+		const namedFrontend = {
+			session_id: "session-synthetic-1",
+			running: false,
+			phase: "idle",
+		};
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: true,
+				viewEpoch: 1,
+			},
+		});
+		assert.equal(slotCount(), 1, "named session mount renders one slot");
+
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: true,
+				viewEpoch: 1,
+			},
+			loadingOlder: true,
+			waiting: true,
+		});
+		assert.equal(slotCount(), 1, "named session loading keeps one slot");
+
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: false,
+				viewEpoch: 2,
+			},
+		});
+		assert.equal(slotCount(), 1, "viewEpoch change keeps one slot");
+
+		const duplicateKeyErrors = consoleErrors.filter((line) =>
+			DUPLICATE_KEY_WARNING.test(line),
+		);
+		assert.deepEqual(
+			duplicateKeyErrors,
+			[],
+			`expected zero React duplicate-key warnings, got:\n${duplicateKeyErrors.join("\n")}`,
+		);
+	} finally {
+		act(() => root.unmount());
+		client.clear();
+		window.close();
+		for (const [name, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else Reflect.deleteProperty(globalThis, name);
+		}
+	}
+});
+
 test("a peer's unproven history says it is syncing, a proven one loads earlier messages", () => {
 	const remote = transcriptRender({
 		olderFailed: false,

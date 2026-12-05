@@ -9261,8 +9261,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						{showOlderHistory && (
 							<OlderHistorySlot
 								/* A new conversation or clear must not inherit the old
-								 * history action's focus handoff. */
-								key={`${pagingSessionKey}:${transcript.viewEpoch}`}
+								 * history action's focus handoff. Namespaced so it cannot
+								 * collide with the sibling row-list provider keyed by
+								 * `${foldKey}:${transcript.viewEpoch}` (D1). */
+								key={`older-history:${pagingSessionKey}:${transcript.viewEpoch}`}
 								state={slotState}
 								/* For a peer's conversation whose history is not yet proven,
 								 * the slot's pending row IS the sync (the `unproven` arm's
