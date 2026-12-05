@@ -4121,6 +4121,28 @@ html[data-glass]
 	color: var(--lo-ink);
 }
 
+/* The invalid path needs danger ink, not the normal chip's pressed ink. Use
+ * an opaque shelf ground while pressing or reopening recovery so its text
+ * contrast does not depend on the content behind window glass. */
+.composer-dock
+	[data-lo-cwd-chip]
+	> button:enabled[aria-invalid="true"]:not([aria-disabled="true"]):is(
+		:active,
+		[aria-expanded="true"]
+	) {
+	background-color: color-mix(in srgb, var(--lo-danger) 4%, var(--lo-surface));
+	color: var(--lo-danger);
+}
+
+/* These portaled tooltips can cross live readings or the draft. Blur alone
+ * leaves their letterforms visible behind the tooltip's copy on glass. Keep
+ * the normal elevated plate (and the tooltip's shadow and hit-through) here;
+ * all other floating surfaces retain the shared glass treatment. */
+html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
+	background-color: var(--lo-elevated);
+	backdrop-filter: none;
+}
+
 .composer-dock .composer-dock-readings {
 	margin-inline: auto 0;
 	justify-content: flex-end;

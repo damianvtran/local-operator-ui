@@ -10226,6 +10226,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									currentWorkingDirectory={cwdToShow}
 									abbreviateHome={sessionStatus?.servingLocality !== "remote"}
 									writePath={cwdWritePath}
+									tooltipClassName="composer-dock-tooltip"
 									pending={cwdPending}
 									pendingAccepted={cwdPendingAccepted}
 									readOnlyReason={
