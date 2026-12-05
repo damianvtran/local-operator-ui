@@ -9,6 +9,7 @@ import {
 	type TeamBridgeTarget,
 	defaultLandingConversation,
 	isPreviewConversation,
+	isTeamBridgeMetadataOnly,
 } from "./team-bridge-model";
 
 /*
@@ -323,6 +324,10 @@ export function conversationMenuSections(
 ): TeamBridgeConversationMenuItem[][] {
 	const { conversation, selfAccountId, wiring } = input;
 	const preview = isPreviewConversation(conversation);
+	// A personal invitation has one explicit Join action in its own pane. The
+	// metadata list is not membership authority for room or member actions.
+	if (!preview && isTeamBridgeMetadataOnly(conversation, selfAccountId))
+		return [];
 	const dm = conversation.kind === "dm";
 	const open = conversation.status === "open";
 	const member = !preview && selfHumanActive(conversation, selfAccountId);

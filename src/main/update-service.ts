@@ -176,6 +176,7 @@ import {
 	type StagedSignatureFacts,
 	type UpdateFileMetadata,
 	appBundleFromExecutable,
+	buildPipRescueCommand,
 	buildPipUpgradeCommand,
 	buildWatchdogPlan,
 	classifyGlobalInstall,
@@ -228,6 +229,7 @@ import {
 	resolveStagedArtifactPath,
 	shipItCacheDir,
 	shipItJobLabel,
+	shouldAttemptPipRescue,
 	stagedSignatureBlock,
 	verifyStagedArtifact,
 	watchdogIsOurs,
@@ -573,34 +575,56 @@ function runCommand(
 	stderr: string;
 	/** False when the process could not be run to a verdict. */
 	ran: boolean;
+	/** Diagnostic reason when `ran` is false (timeout, spawn error, or silent failure). */
+	reason: string | null;
 }> {
+	const timeoutMs = options.timeoutMs ?? 20000;
 	return new Promise((resolve) => {
 		execFile(
 			command,
 			args,
 			{
-				timeout: options.timeoutMs ?? 20000,
+				timeout: timeoutMs,
 				maxBuffer: 4 * 1024 * 1024,
 				...(options.env ? { env: options.env } : {}),
 			},
 			(error, stdout, stderr) => {
-				const code = (error as { code?: unknown; killed?: boolean } | null)
-					?.code;
-				const killed = (error as { killed?: boolean } | null)?.killed === true;
+				const errInfo = error as {
+					code?: unknown;
+					killed?: boolean;
+					signal?: string | null;
+				} | null;
+				const code = errInfo?.code;
+				const killed = errInfo?.killed === true;
+				const signal = errInfo?.signal;
 				const out = stdout?.toString() ?? "";
 				const err = stderr?.toString() ?? "";
+				// A timeout (killed) or a process that failed to start (a string
+				// code such as ENOENT) produced no verdict about the bundle. A
+				// numeric exit with output did.
+				const ran =
+					!error ||
+					(!killed &&
+						typeof code === "number" &&
+						`${out}${err}`.trim().length > 0);
+				let reason: string | null = null;
+				if (!ran && error) {
+					if (killed) {
+						reason = `Command timed out after ${timeoutMs}ms${signal ? ` (${signal})` : ""}`;
+					} else if (typeof code === "string") {
+						reason = error.message || `Failed to start command (${code})`;
+					} else if (typeof code === "number") {
+						reason = `Command exited with code ${code} without output`;
+					} else {
+						reason = error.message || "Command did not complete";
+					}
+				}
 				resolve({
 					exitCode: error ? (typeof code === "number" ? code : 1) : 0,
 					stdout: out,
 					stderr: err,
-					// A timeout (killed) or a process that failed to start (a string
-					// code such as ENOENT) produced no verdict about the bundle. A
-					// numeric exit with output did.
-					ran:
-						!error ||
-						(!killed &&
-							typeof code === "number" &&
-							`${out}${err}`.trim().length > 0),
+					ran,
+					reason,
 				});
 			},
 		);
@@ -12987,6 +13011,218 @@ export class UpdateService {
 	 * space reached the reader with no disk-space remedy on it. Throwing the child's
 	 * captured output keeps that table's matching text intact end to end.
 	 */
+	/**
+	 * Fast isolated verification run inside a freshly installed update environment
+	 * before handing it off to the full server smoke check: checks `importlib.metadata`
+	 * dependency consistency (when `packaging` is present) and exercises an in-process
+	 * ASGI `GET /health` == 200 against `local_operator.server.app.app`.
+	 */
+	private async verifyInstalledEnvironment(pythonPath: string): Promise<{
+		ok: boolean;
+		output: string;
+	}> {
+		const probeScript = `import asyncio, importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    Requirement = None
+    canonicalize_name = None
+
+if Requirement is not None and canonicalize_name is not None:
+    installed = {}
+    for dist in md.distributions():
+        name = dist.metadata.get("Name")
+        ver = dist.version
+        if name and ver:
+            installed[canonicalize_name(name)] = (name, ver)
+    issues = []
+    for dist in md.distributions():
+        dist_name = dist.metadata.get("Name")
+        dist_ver = dist.version
+        if not dist_name:
+            continue
+        for req_str in (dist.requires or []):
+            try:
+                req = Requirement(req_str)
+            except Exception:
+                continue
+            if req.marker:
+                if re.search(r"\\bextra\\b", str(req.marker)):
+                    continue
+                try:
+                    if not req.marker.evaluate():
+                        continue
+                except Exception:
+                    continue
+            key = canonicalize_name(req.name)
+            if key not in installed:
+                issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+            elif req.specifier:
+                inst_name, inst_ver = installed[key]
+                try:
+                    if not req.specifier.contains(inst_ver, prereleases=True):
+                        issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+                except Exception:
+                    continue
+    if issues:
+        unique = sorted(set(issues))
+        summary = "; ".join(unique[:10])
+        if len(unique) > 10:
+            summary += f"; ... and {len(unique) - 10} more"
+        sys.stderr.write(f"Backend dependency conflict detected: {summary}\\n")
+        sys.exit(1)
+
+from local_operator.server.app import app
+
+async def check_health():
+    status = None
+    body = bytearray()
+    sent = False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            if len(body) < 1024:
+                body.extend(message.get("body", b"")[:1024 - len(body)])
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1"), (b"accept", b"application/json")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8000),
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    if status != 200:
+        detail = body.decode("utf-8", "replace").strip()
+        msg = f"Backend ASGI /health check returned HTTP {status}"
+        if detail:
+            msg += f": {detail}"
+        sys.stderr.write(msg + "\\n")
+        sys.exit(1)
+
+asyncio.run(check_health())`;
+		const home = mkdtempSync(join(tmpdir(), "local-operator-update-verify-"));
+		try {
+			// Build a clean allowlist environment (matching `smokeEnvironment`) instead
+			// of spreading ambient `process.env`, so unrelated `LOCAL_OPERATOR_*` vars,
+			// API keys, or mixed-case Windows keys cannot leak into the verification run.
+			const readAmbientKey = (targetKey: string): string | undefined => {
+				const lower = targetKey.toLowerCase();
+				for (const [key, value] of Object.entries(process.env)) {
+					if (key.toLowerCase() === lower && value !== undefined) {
+						return value;
+					}
+				}
+				return undefined;
+			};
+			const platformBaseEnv: Record<string, string | undefined> =
+				process.platform === "win32"
+					? (() => {
+							const systemRoot = readAmbientKey("SystemRoot");
+							const windir = readAmbientKey("WINDIR") ?? systemRoot;
+							const comspec = readAmbientKey("COMSPEC");
+							const pathext = readAmbientKey("PATHEXT");
+							return {
+								...(systemRoot
+									? {
+											SystemRoot: systemRoot,
+											PATH: `${systemRoot}\\System32;${systemRoot}`,
+										}
+									: {}),
+								...(windir ? { WINDIR: windir } : {}),
+								...(comspec ? { COMSPEC: comspec } : {}),
+								...(pathext ? { PATHEXT: pathext } : {}),
+								USERPROFILE: home,
+								APPDATA: join(home, "appdata"),
+								LOCALAPPDATA: join(home, "localappdata"),
+							};
+						})()
+					: {
+							PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+							LANG: "en_US.UTF-8",
+							TERM: "xterm-256color",
+						};
+			const isolatedEnv = withPythonBytecodeCache(
+				{
+					...platformBaseEnv,
+					HOME: home,
+					TMPDIR: home,
+					TEMP: home,
+					TMP: home,
+					LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
+					LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
+					XDG_CONFIG_HOME: join(home, "config"),
+					XDG_CACHE_HOME: join(home, "cache"),
+					XDG_DATA_HOME: join(home, "data"),
+				},
+				home,
+			);
+			const probe = await runCommand(
+				pythonPath,
+				["-I", "-B", "-c", probeScript],
+				{
+					timeoutMs: 60_000,
+					env: isolatedEnv,
+				},
+			);
+			const rawOutput = installerOutputOf(probe);
+			const diagnostic =
+				!probe.ran && probe.reason
+					? `Backend verification probe did not complete: ${probe.reason}`
+					: "";
+			const output = [diagnostic, rawOutput]
+				.filter((part) => part.length > 0)
+				.join("\n");
+			return {
+				ok: probe.exitCode === 0,
+				output,
+			};
+		} finally {
+			try {
+				rmSync(home, { recursive: true, force: true });
+			} catch {
+				/* Best-effort cleanup of the synthetic verification home directory. */
+			}
+		}
+	}
+
+	/** Run one pip install command with the guarded bytecode-cache environment. */
+	private async runPipInstallCommand(
+		pip: ReturnType<typeof buildPipUpgradeCommand>,
+		label: string,
+	) {
+		logger.info(`${label}: ${pip.display}`, LogFileType.UPDATE_SERVICE);
+		const run = await runCommand(pip.command, pip.args, {
+			timeoutMs: 15 * 60 * 1000,
+			env: this.pythonSpawnEnv(),
+		});
+		logger.info(
+			`${label} stdout:\n${run.stdout.trim()}`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		if (run.stderr.trim().length > 0) {
+			logger.warn(
+				`${label} stderr:\n${run.stderr.trim()}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+		return run;
+	}
+
 	private async installEnvironmentInto(
 		venv: string,
 		python: string,
@@ -13024,42 +13260,92 @@ export class UpdateService {
 			process.platform === "win32" ? "python.exe" : "python",
 		);
 		const pip = buildPipUpgradeCommand(interpreter, target);
-		logger.info(
-			`Installing into the new environment: ${pip.display}`,
-			LogFileType.UPDATE_SERVICE,
+		const run = await this.runPipInstallCommand(
+			pip,
+			"Installing into the new environment",
 		);
-		const run = await runCommand(pip.command, pip.args, {
-			timeoutMs: 15 * 60 * 1000,
-			env: this.pythonSpawnEnv(),
-		});
-		logger.info(
-			`Install stdout:\n${run.stdout.trim()}`,
-			LogFileType.UPDATE_SERVICE,
-		);
-		if (run.stderr.trim().length > 0) {
-			logger.warn(
-				`Install stderr:\n${run.stderr.trim()}`,
-				LogFileType.UPDATE_SERVICE,
-			);
-		}
 		const installed = await this.readBundledBackendVersion(interpreter);
-		if (!didUpgradeLand({ before: null, after: installed, target })) {
-			const output = installerOutputOf(run);
-			logger.error(
-				`The new environment is not on ${target}: it reports ${installed ?? "no readable version"}; the installer's own output follows:\n${output}`,
-				LogFileType.UPDATE_SERVICE,
-			);
+		const versionLanded =
+			run.exitCode === 0 &&
+			didUpgradeLand({ before: null, after: installed, target });
+
+		let postInstallCheck: { ok: boolean; output: string } | null = null;
+		if (versionLanded) {
+			postInstallCheck = await this.verifyInstalledEnvironment(interpreter);
+		}
+
+		if (!versionLanded || !postInstallCheck?.ok) {
+			const initialOutput = !versionLanded
+				? installerOutputOf(run)
+				: (postInstallCheck?.output ?? "");
 			/*
-			 * The pip branch, and the same throw for the same reason as the `venv` branch
-			 * above (review R6): the reader of a full disk has to be handed the remedy,
-			 * and only the child's own words ("[Errno 28] No space left on device", which
-			 * this run captured) reach the shared cause table. THIS is the branch a disk
-			 * that fills during an update most often goes through: the environment exists
-			 * by now and the wheel closure is landing in it.
+			 * ONE bounded eager/force-reinstall rescue when the failure is not an
+			 * environmental block (full disk, TLS/clock, unreachable index, permissions).
+			 * A broken transitive dependency or conflict (e.g. `opentelemetry-api 1.46.0`
+			 * breaking `fastapi 0.165.1`) is cleanly replaced without retrying forever.
 			 */
-			throw new Error(
-				`The environment was created but ${target} did not land in it; the installer reports ${installed ?? "no readable version"}.\n\n${output}`,
-			);
+			if (shouldAttemptPipRescue(initialOutput)) {
+				const rescuePip = buildPipRescueCommand(interpreter, target);
+				logger.warn(
+					!versionLanded
+						? `Initial pip install did not land ${target} (exit ${run.exitCode}, installed ${installed ?? "none"}); attempting one bounded rescue install: ${rescuePip.display}`
+						: `Post-install verification failed for ${target}; attempting one bounded rescue install: ${rescuePip.display}\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				const rescueRun = await this.runPipInstallCommand(
+					rescuePip,
+					"Rescue-installing into the new environment",
+				);
+				const rescueInstalled =
+					await this.readBundledBackendVersion(interpreter);
+				const rescueLanded =
+					rescueRun.exitCode === 0 &&
+					didUpgradeLand({ before: null, after: rescueInstalled, target });
+				if (!rescueLanded) {
+					const output = installerOutputOf(rescueRun);
+					logger.error(
+						`Rescue install did not land ${target}: it reports ${rescueInstalled ?? "no readable version"}; the installer's own output follows:\n${output}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+					throw new Error(
+						`The environment was created but ${target} did not land in it after rescue reinstall; the installer reports ${rescueInstalled ?? "no readable version"}.\n\n${output}`,
+					);
+				}
+				const rescueHealth = await this.verifyInstalledEnvironment(interpreter);
+				if (!rescueHealth.ok) {
+					logger.error(
+						`Post-install verification still failed after rescue install of ${target}:\n${rescueHealth.output}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+					throw new Error(
+						`Backend post-install verification failed after rescue reinstall of ${target}.\n\n${rescueHealth.output}`,
+					);
+				}
+			} else if (!versionLanded) {
+				logger.error(
+					`The new environment is not on ${target}: it reports ${installed ?? "no readable version"}; the installer's own output follows:\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				/*
+				 * The pip branch, and the same throw for the same reason as the `venv` branch
+				 * above (review R6): the reader of a full disk has to be handed the remedy,
+				 * and only the child's own words ("[Errno 28] No space left on device", which
+				 * this run captured) reach the shared cause table. THIS is the branch a disk
+				 * that fills during an update most often goes through: the environment exists
+				 * by now and the wheel closure is landing in it.
+				 */
+				throw new Error(
+					`The environment was created but ${target} did not land in it; the installer reports ${installed ?? "no readable version"}.\n\n${initialOutput}`,
+				);
+			} else {
+				logger.error(
+					`Post-install verification failed for ${target} with a non-rescueable error:\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				throw new Error(
+					`Backend post-install verification failed for ${target}.\n\n${initialOutput}`,
+				);
+			}
 		}
 		/*
 		 * The bytecode guard, written now that `site-packages` exists and before the

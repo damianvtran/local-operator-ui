@@ -78,6 +78,7 @@ import {
 	subscribeRadientAuthority,
 } from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
+import { dismissToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	type InfiniteData,
 	type QueryClient,
@@ -87,7 +88,13 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	directoryIdentity,
 	resolveIdentityAvatar,
@@ -119,10 +126,13 @@ import { teamBridgeOpeningLanding } from "./team-bridge-landing";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
 	asTeamBridgeTenantId,
+	conversationTitle,
 	hubTenantList,
 	organizationOptions,
 	participantLabel,
+	pendingHumanInvitations,
 } from "./team-bridge-model";
+import { TEAM_BRIDGE_INVITATIONS_PATH } from "./team-bridge-nav";
 import {
 	TEAM_BRIDGE_NOTIFY_POLL_MS,
 	type TeamBridgeNotifyCandidate,
@@ -666,7 +676,10 @@ function warmAllowsRefresh(
  * window is the case banners exist for, and main decides quiet from the real
  * window focus.
  */
-export function useTeamBridgeNotifications(enabled: boolean): void {
+export function useTeamBridgeNotifications(
+	enabled: boolean,
+	onOpenInvitations?: (path: string) => void,
+): void {
 	/*
 	 * The preload bridge is the feature's other half: browser development and
 	 * Storybook mount the same shell without one, and a watcher there would poll
@@ -739,6 +752,16 @@ export function useTeamBridgeNotifications(enabled: boolean): void {
 			false;
 	const notificationsOffRef = useRef(notificationsOff);
 	notificationsOffRef.current = notificationsOff;
+	// A capability or settings read still in flight is not an opt-in to an
+	// invitation toast. Receipt badges don't depend on either answer.
+	const invitePreference =
+		!capabilities.data || (settingsAdvertised && !settings.data?.settings)
+			? "unresolved"
+			: notificationsOff
+				? "off"
+				: "on";
+	const invitePreferenceRef = useRef(invitePreference);
+	invitePreferenceRef.current = invitePreference;
 	const accountRef = useRef(selfAccountId);
 	accountRef.current = selfAccountId;
 	const activeRef = useRef(active);
@@ -908,6 +931,117 @@ export function useTeamBridgeNotifications(enabled: boolean): void {
 		   long as the timelines it leads into (bridge-instant-load S3b). */
 		gcTime: TEAM_BRIDGE_HISTORY_GC_MS,
 	});
+
+	// Invitations have no unread sequence and need no history read. Seed each
+	// credential epoch quietly: existing receipts are already in both rails.
+	const inviteObservation = useRef<{
+		token: string;
+		seen: Set<string>;
+		awaitingPreference: Set<string>;
+	}>();
+	const inviteToast = useRef<{ token: string; id: string | number }>();
+	const clearInviteToast = useCallback(() => {
+		if (inviteToast.current) dismissToast(inviteToast.current.id);
+		inviteToast.current = undefined;
+	}, []);
+	useLayoutEffect(() => {
+		const unsubscribe = subscribeRadientAuthority(client, () => {
+			// The journal also announces ordinary refetches of the same account.
+			if (
+				inviteToast.current &&
+				inviteToast.current.token !== radientAuthoritySnapshot(client)
+			)
+				clearInviteToast();
+		});
+		return () => {
+			unsubscribe();
+			clearInviteToast();
+		};
+	}, [client, clearInviteToast]);
+	useEffect(() => {
+		const token = accountAuthority.token;
+		const canOpen = () =>
+			activeRef.current &&
+			invitePreferenceRef.current === "on" &&
+			token === radientAuthoritySnapshot(client) &&
+			bridgeOwnerCurrent(client, selfAccountId);
+		if (!canOpen()) clearInviteToast();
+		const previous = inviteObservation.current;
+		const seeded = previous?.token === token;
+		const observation = seeded
+			? previous
+			: {
+					token,
+					seen: new Set<string>(),
+					awaitingPreference: new Set<string>(),
+				};
+		const { seen, awaitingPreference } = observation;
+		// Off consumes deferred notices even when the last list refresh failed.
+		if (invitePreference === "off") awaitingPreference.clear();
+		if (
+			!active ||
+			!selfAccountId ||
+			token !== radientAuthoritySnapshot(client) ||
+			!conversations.isSuccess
+		)
+			return;
+		const rows = conversations.data.conversations;
+		const keyOf = (row: TeamBridgeConversation) =>
+			`${row.tenant_id}\u0000${row.id}`;
+		// A missing/failed page tells us nothing. Only positive evidence that
+		// this human joined this exact room makes a later invitation new again.
+		for (const row of rows) {
+			if (
+				row.members.some(
+					(member) =>
+						member.kind === "human" &&
+						member.account_id === selfAccountId &&
+						member.state === "active",
+				)
+			) {
+				seen.delete(keyOf(row));
+				awaitingPreference.delete(keyOf(row));
+			}
+		}
+		let firstNew: TeamBridgeConversation | undefined;
+		for (const row of pendingHumanInvitations(rows, selfAccountId)) {
+			const key = keyOf(row);
+			if (seeded && (!seen.has(key) || awaitingPreference.has(key))) {
+				if (invitePreference === "unresolved") awaitingPreference.add(key);
+				else if (invitePreference === "on") firstNew ??= row;
+			}
+			seen.add(key);
+		}
+		if (invitePreference !== "unresolved") awaitingPreference.clear();
+		inviteObservation.current = observation;
+		if (!firstNew || !canOpen()) return;
+		const conversation =
+			conversationTitle(firstNew, selfAccountId) ??
+			t("ui.teamBridge.list.untitled");
+		const id = showInfoToast(t("ui.teamBridge.invitations.title"), {
+			id: "team-bridge-invitations",
+			description: t("ui.teamBridge.invitations.desktop_body", {
+				conversation,
+			}),
+			action: onOpenInvitations && {
+				label: t("ui.teamBridge.invitations.title"),
+				onClick: () => {
+					if (canOpen()) onOpenInvitations(TEAM_BRIDGE_INVITATIONS_PATH);
+				},
+			},
+		});
+		inviteToast.current = { token, id };
+	}, [
+		active,
+		accountAuthority.token,
+		conversations.data,
+		conversations.isSuccess,
+		client,
+		selfAccountId,
+		onOpenInvitations,
+		invitePreference,
+		clearInviteToast,
+	]);
 
 	const cursors = useRef<Map<string, number>>(new Map());
 	/** `latest_seq` last seen per tenant+conversation (see `syncUnmountedConversations`). */

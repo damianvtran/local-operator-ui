@@ -10756,6 +10756,7 @@ export type MessageParams = {
 	"ui.installer.status.elapsed": { step: string; elapsed: string; eta: string };
 	"ui.installer.status.step": { step: string; total: string };
 	"ui.installer.setup_cause.clock_or_expired": undefined;
+	"ui.installer.setup_cause.dependency_conflict": undefined;
 	"ui.installer.setup_cause.disk_full": undefined;
 	"ui.installer.setup_cause.file_missing": undefined;
 	"ui.installer.setup_cause.locked": undefined;
@@ -15284,6 +15285,7 @@ export type MessageParams = {
 	"ui.teamBridge.invitations.declined": { agent: string };
 	"ui.teamBridge.invitations.declined_unnamed": undefined;
 	"ui.teamBridge.invitations.declining": undefined;
+	"ui.teamBridge.invitations.desktop_body": { conversation: string };
 	"ui.teamBridge.invitations.empty": undefined;
 	"ui.teamBridge.invitations.failed.agent_unavailable": undefined;
 	"ui.teamBridge.invitations.failed.already_answered": undefined;
@@ -15294,8 +15296,12 @@ export type MessageParams = {
 	"ui.teamBridge.invitations.failed.sign_in": undefined;
 	"ui.teamBridge.invitations.failed.unconfirmed": undefined;
 	"ui.teamBridge.invitations.failed.unreachable": undefined;
+	"ui.teamBridge.invitations.for_you": undefined;
+	"ui.teamBridge.invitations.human_join_error": undefined;
+	"ui.teamBridge.invitations.human_pending": undefined;
 	"ui.teamBridge.invitations.load_failed": undefined;
 	"ui.teamBridge.invitations.loading": undefined;
+	"ui.teamBridge.invitations.none_waiting": undefined;
 	"ui.teamBridge.invitations.read_only": undefined;
 	"ui.teamBridge.invitations.title": undefined;
 	"ui.teamBridge.kind.channel": undefined;
@@ -15393,6 +15399,7 @@ export type MessageParams = {
 	"ui.teamBridge.menu.label": undefined;
 	"ui.teamBridge.menu.mute": undefined;
 	"ui.teamBridge.menu.unmute": undefined;
+	"ui.teamBridge.nav.invitations": { count: number };
 	"ui.teamBridge.nav.label": undefined;
 	"ui.teamBridge.nav.unread": { count: number };
 	"ui.teamBridge.notify.all": undefined;

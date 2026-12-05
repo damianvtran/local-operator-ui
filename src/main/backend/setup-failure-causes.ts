@@ -119,6 +119,18 @@ export const SETUP_FAILURE_CAUSES: Array<[RegExp, SetupCauseKey]> = [
 	],
 	[
 		/*
+		 * DEPENDENCY CONFLICTS AND BROKEN TRANSITIVE PACKAGES — above `not_started`
+		 * so a smoke failure carrying a dependency-conflict check or an incompatible
+		 * package traceback (e.g. `opentelemetry-api 1.46.0` breaking `fastapi
+		 * 0.165.1` on `/health`) names the real cause rather than the generic
+		 * "did not start correctly", while pure startup crashes without package
+		 * incompatibility signals still fall through to `not_started`.
+		 */
+		/ResolutionImpossible|DependencyConflict|Backend dependency conflict|conflicting dependencies|dependency conflicts|No solution found when resolving|has requirement .+ but you have|requires .+, which is not installed|requires .+ but you have .+ which is incompatible|incompatible.+dependency|cannot satisfy.+requirement|ImportError:\s*cannot import name|ModuleNotFoundError:\s*No module named|(?:opentelemetry|fastapi|starlette|pydantic|dependency)[\s\S]{0,1000}\b(?:TypeError|ImportError|ModuleNotFoundError):|\b(?:TypeError|ImportError|ModuleNotFoundError):[^\n]*(?:opentelemetry|fastapi|dependency)/i,
+		"ui.installer.setup_cause.dependency_conflict",
+	],
+	[
+		/*
 		 * The smoke arm only. `did not complete` used to be in here, and it is the
 		 * phrase `prepareManagedPython` throws when the install callback returns
 		 * false - a pip or network failure, where nothing was installed at all - so
