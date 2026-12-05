@@ -300,7 +300,9 @@ const mount = async (t, records, over = {}) => {
 								...transcriptOf(records),
 								viewEpoch: over.epoch ?? 0,
 							},
-							openFrame: undefined,
+							openFrame: over.openFrame,
+							cachedOlderRowsExist: over.cachedOlderRowsExist ?? false,
+							stale: over.stale ?? false,
 							gate: over.gate ?? null,
 							waiting: over.waiting ?? false,
 							workingLine: over.workingLine,
@@ -1666,6 +1668,47 @@ test("dismissed ask receipts with questions stay status-only", async (t) => {
 	assert.equal(
 		card.textContent,
 		`Dismissed by you — no longer needed (ask ${ask.ask_id})`,
+	);
+});
+
+test("while stale, fallback fleet asks whose tool row is absent are withheld until snapshot settles, while anchored asks still paint inline", async (t) => {
+	const user = userEntry();
+	const anchoredQuestions = [{ id: "q-anchored", question: "Keep inline?" }];
+	const call = requestEntry("call-anchored", anchoredQuestions);
+	const anchoredAsk = askRow("anchored", call.ts * 1000 + 2, anchoredQuestions);
+	const result = requestResult("call-anchored", anchoredAsk.ask_id);
+	// Newly arrived fleet ask created AFTER the cached transcript's last row,
+	// so it is neither request-anchored nor timestamp-bracketed (tail fallback).
+	const fallbackAsk = askRow("unanchored", result.ts * 1000 + 10_000, [
+		{ id: "q-tail", question: "Newly arrived fleet ask?" },
+	]);
+	const cachedRecords = replay([user, call, result]).records;
+
+	const { container, render } = await mount(
+		t,
+		cachedRecords,
+		askOptions([anchoredAsk, fallbackAsk], { stale: true }),
+	);
+	assert.ok(
+		openCard(container, anchoredAsk.ask_id),
+		"anchored ask whose tool row is in the cached transcript still renders inline while stale",
+	);
+	assert.equal(
+		openCard(container, fallbackAsk.ask_id)?.getAttribute("data-inline-ask") ??
+			null,
+		null,
+		"fallback fleet ask whose tool row is not yet cached is withheld on stale Frame 1 instead of flashing at the tail",
+	);
+	assert.equal(tailCards(container).length, 0);
+
+	// When the snapshot settles (`stale: false`), the fallback ask paints cleanly.
+	await render(
+		cachedRecords,
+		askOptions([anchoredAsk, fallbackAsk], { stale: false }),
+	);
+	assert.ok(
+		openCard(container, fallbackAsk.ask_id)?.closest("[data-inline-ask-tail]"),
+		"once settled, an unanchored ask renders in the fallback tail slot",
 	);
 });
 

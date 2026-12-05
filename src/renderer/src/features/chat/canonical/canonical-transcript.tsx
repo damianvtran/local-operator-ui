@@ -826,6 +826,12 @@ export type CanonicalTranscriptProps = {
 	 * behaviour, exactly.
 	 */
 	openFrame?: OpenFrameFacts | null;
+	/**
+	 * Display-only hint seeded from the paint cache that older rows exist above
+	 * the cached window (`transcript.hasMore` stays false while stale so paging
+	 * cursors never fire against stale rows).
+	 */
+	cachedOlderRowsExist?: boolean;
 	containerRef: RefObject<HTMLDivElement>;
 	isSmallView: boolean;
 
@@ -964,10 +970,9 @@ export type CanonicalTranscriptProps = {
 	 * for a cached FRAGMENT: when the taller page lands the column overflows, the
 	 * margin resolves to zero, and every row drops to the bottom in one frame
 	 * (measured: first visible row +200.6 px, last row +212.6 px, 26/26 and 16/16
-	 * runs at 500/700 KB tool results). So the anchor is dropped while such a
-	 * fragment is stale, and only then; the rule and its truth table live in
-	 * `paint-top-anchor.ts`. Absent or null is "no cache entry" - a live pane, or
-	 * a caller that set `stale` itself - which keeps today's layout.
+	 * runs at 500/700 KB tool results). Keep the fragment's anchor until usable
+	 * history arrives, independently of the owner's metadata. Null or absent
+	 * means no cached coverage controls the layout (`paint-top-anchor.ts`).
 	 */
 	paintComplete?: boolean | null;
 	/**
@@ -4829,6 +4834,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	onRetryHydration,
 	olderTransportDown,
 	openFrame,
+	cachedOlderRowsExist = false,
 	containerRef,
 	isSmallView,
 	agentMark = null,
@@ -6196,14 +6202,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
 	/*
-	 * The column's top anchor, for THIS pane: the ordinary layout unless the rows
-	 * are a stale cached fragment (see `paint-top-anchor.ts`).
+	 * The column's anchor depends on the rows' coverage, even if their owner's
+	 * live metadata has already arrived (see `paint-top-anchor.ts`).
 	 */
-	const topAnchor = paintKeepsTopAnchor({
-		stale,
-		complete: paintComplete === true,
-		hasEntry: paintComplete !== null && paintComplete !== undefined,
-	});
+	const topAnchor = paintKeepsTopAnchor(paintComplete);
 
 	/*
 	 * The END of the click-to-visible trace: the first commit that paints a
@@ -7174,9 +7176,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * read a receipt at the edge as the run's opening content. In the plan's
 			 * options key, so a page landing re-plans.
 			 */
-			olderRowsExist: olderRowsThanWindow(transcript.hasMore, hidden),
+			olderRowsExist: olderRowsThanWindow(
+				transcript.hasMore || cachedOlderRowsExist,
+				hidden,
+			),
 		}),
 		[
+			cachedOlderRowsExist,
 			focusedRecordId,
 			selectedRecordId,
 			hide,
@@ -7905,8 +7911,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// painted window. Paging back then gives it the request's slot, not a
 		// second copy (nor a disappearing card on a tail-only read).
 		const hiddenReceipts = new Set<string>();
-		for (const card of askLayout.fallback) {
-			if ("record" in card) hiddenReceipts.add(card.record.id);
+		// While painting stale cached rows, hold tail-fallback asks whose tool row
+		// is not in the cached transcript yet so newly arrived fleet asks do not
+		// flash at the bottom tail on Frame 1 and teleport mid-transcript when the
+		// live snapshot lands (header/status bar/drawer still show them).
+		if (!stale) {
+			for (const card of askLayout.fallback) {
+				if ("record" in card) hiddenReceipts.add(card.record.id);
+			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
 			if (!indexOf.has(anchorId)) continue;
@@ -7988,7 +8000,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				});
 			}
 		}
-		if (!askLayout.after.size && !askLayout.fallback.length) return entries;
+		if (!askLayout.after.size && (stale || !askLayout.fallback.length))
+			return entries;
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
 			// The projected card terminates its anchor's span. Mount it once as a
@@ -8036,17 +8049,19 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				});
 			}
 		}
-		for (const [anchorId, cards] of askLayout.after) {
-			if (indexOf.has(anchorId)) continue;
-			// The open Ask still needs a door when its request is above the view.
-			for (const card of cards) {
-				if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+		if (!stale) {
+			for (const [anchorId, cards] of askLayout.after) {
+				if (indexOf.has(anchorId)) continue;
+				// The open Ask still needs a door when its request is above the view.
+				for (const card of cards) {
+					if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+				}
 			}
+			for (const card of askLayout.fallback)
+				inline.push({ kind: "ask", card, fallback: true });
 		}
-		for (const card of askLayout.fallback)
-			inline.push({ kind: "ask", card, fallback: true });
 		return inline;
-	}, [visible, rowGroups, collapse, askLayout]);
+	}, [visible, rowGroups, collapse, askLayout, stale]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.

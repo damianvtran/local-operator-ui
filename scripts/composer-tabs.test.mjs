@@ -1982,7 +1982,7 @@ test("the row mounts inside the form, ABOVE the alert and therefore above the bo
 	 */
 	assert.match(
 		source,
-		/<ErrorBoundary fallback=\{null\}>\s*<ComposerStatusRow/,
+		/<ErrorBoundary\s+fallbackRender=\{\(\) => null\}[\s\S]{0,110}?>\s*<ComposerStatusRow/,
 	);
 	/*
 	 * The counts come off the ONE derivation. `frontend` is the strip's own prop

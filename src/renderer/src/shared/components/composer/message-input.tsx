@@ -12,7 +12,11 @@ import {
 	composerFocusIsOurs,
 	shouldTabIntoAnswerOptions,
 } from "@features/chat/ask-answer";
-import type { AskOutcome, SecretFillOutcome } from "@features/chat/ask-queue";
+import {
+	type AskOutcome,
+	type SecretFillOutcome,
+	askQueueView,
+} from "@features/chat/ask-queue";
 import { sendUnsettledForSession } from "@features/chat/canonical/working-line-model";
 import {
 	CHAT_COLUMN_CONTAINER,
@@ -229,9 +233,10 @@ import type {
 	PointerEvent,
 } from "react";
 import { v4 as uuidv4 } from "uuid";
-import type {
-	CanonicalFrontendState,
-	CanonicalModel,
+import {
+	type CanonicalFrontendState,
+	type CanonicalModel,
+	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
 import { recordingHintParts } from "../../../../../shared/recording-shortcut";
 
@@ -408,7 +413,10 @@ import {
 import { MeasuredSuggestionStack } from "@features/chat/components/measured-suggestion-stack";
 import { RadientSessionIssueCallout } from "@features/chat/components/radient-session-issue";
 import { ReplyPreview } from "@features/chat/components/reply-preview";
-import type { RunDetails } from "@features/chat/components/run-details";
+import {
+	type RunDetails,
+	activityTally,
+} from "@features/chat/components/run-details";
 import { ScrollToBottomButton } from "@features/chat/components/scroll-to-bottom-button";
 /*
  * The `$` layer, beside the `@` layer above and for the same reasons: the
@@ -1264,6 +1272,8 @@ export type MessageInputProps = {
 	 * the pane whose next Enter is refused (UX U1).
 	 */
 	paneHasSession?: boolean;
+	/** Reserve the main conversation's metadata slots even before its readings arrive. */
+	reserveConversationChrome?: boolean;
 	/**
 	 * The session's own readings — model, effort, context, spend — and the way
 	 * to open each one's picker.
@@ -1338,6 +1348,13 @@ export type MessageInputProps = {
 		 * a second authority for a fact the session handle owns.
 		 */
 		held?: boolean;
+		/**
+		 * The readings are Frame-1 cached metadata from the in-memory paint cache
+		 * while the authoritative snapshot is still in flight (round 4, D2b).
+		 * Kept separate from `held` (reconnect hold) so cached revisits render
+		 * a subtle contrast-safe visual cue without triggering reconnect copy.
+		 */
+		cached?: boolean;
 		/**
 		 * The CONTEXT reading specifically was carried from before a cold/attaching
 		 * snapshot, while the rest of the cluster is live; see
@@ -1977,6 +1994,48 @@ if (import.meta.env.DEV && typeof window !== "undefined") {
 }
 
 /**
+ * Whether `<ComposerStatusRow>` currently has any visible reading to paint in
+ * the reserved activity slot (round 4, D1).
+ *
+ * Checked defensively so a malformed wire payload (isolated by the slot's own
+ * `<ErrorBoundary>`) can never throw out of the composer shell, and so a cold
+ * empty conversation whose snapshot arrives with zero activity chips never
+ * falsely toggles `data-lo-composer-chrome-arrived`.
+ */
+function hasComposerActivityReadings(
+	frontend: CanonicalFrontendState | null | undefined,
+	asks: SessionAskFrame | null | undefined,
+	runDetails: RunDetails | null | undefined,
+	hasAskLane: boolean,
+	askOutcomes?: Readonly<Record<string, AskOutcome | undefined>>,
+): boolean {
+	try {
+		if (goalPresent(frontend)) return true;
+		if (frontend?.loop && frontend.loop.status !== "idle") return true;
+		if (
+			runDetails &&
+			(runDetails.totalTodos > 0 ||
+				runDetails.wakes.length > 0 ||
+				runDetails.monitors.length > 0 ||
+				activityTally(runDetails.subagents) !== null ||
+				activityTally(runDetails.jobs) !== null)
+		) {
+			return true;
+		}
+		if (hasAskLane) {
+			const askView = askQueueView(
+				asks === undefined ? frontend : asks,
+				askOutcomes,
+			);
+			if (askView.rows.length > 0 || askView.open > 0) return true;
+		}
+	} catch {
+		return false;
+	}
+	return false;
+}
+
+/**
  * MessageInput component
  */
 const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
@@ -2037,6 +2096,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			onSlashCommand,
 			onSlashNote,
 			paneHasSession: propPaneHasSession,
+			reserveConversationChrome = false,
 			runDetails,
 			recordingProbe = EMPTY_RECORDING_PROBE,
 			onCredentialsStored,
@@ -2049,6 +2109,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		// Copy follows backend locale changes without altering composer state or handlers.
 		const locale = useI18nLocale();
 		messageInputRenderCount.current += 1;
+		const reserveMetadata =
+			reserveConversationChrome && !sessionStatus?.withholdContext;
 		const scrollToBottom = scrollToBottomOverride ?? (() => {});
 		/*
 		 * The canonical session's cwd is the answer where there is one; the legacy
@@ -2072,6 +2134,48 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			(cwdWritePath?.kind === "move"
 				? undefined
 				: agentData?.current_working_directory);
+		/*
+		 * Track per-conversation whether each reserved chrome slot started EMPTY on
+		 * Frame 1 (round 4, D1). Cached revisits mount with shelf/activity chrome
+		 * already populated and must paint immediately at `opacity: 1` (zero blink),
+		 * while cold unvisited switches start empty and fade in over 140ms once the
+		 * live snapshot lands. Reset synchronously on `conversationId` change so a
+		 * reused composer never leaks one conversation's arrival state into another.
+		 */
+		const shelfHasContent = Boolean(
+			shelfStart || cwdToShow !== undefined || sessionStatus?.frontend,
+		);
+		const activityHasContent = hasComposerActivityReadings(
+			sessionStatus?.frontend,
+			sessionStatus?.asks,
+			runDetails,
+			onAskToggle !== undefined,
+			askOutcomes,
+		);
+		const chromeArrivalKey = conversationId ?? "";
+		const chromeArrivalRef = useRef<{
+			key: string;
+			shelfStartedEmpty: boolean;
+			activityStartedEmpty: boolean;
+		} | null>(null);
+		if (
+			chromeArrivalRef.current === null ||
+			chromeArrivalRef.current.key !== chromeArrivalKey
+		) {
+			chromeArrivalRef.current = {
+				key: chromeArrivalKey,
+				shelfStartedEmpty: !shelfHasContent,
+				activityStartedEmpty: !activityHasContent,
+			};
+		}
+		const shelfChromeArrived =
+			reserveMetadata &&
+			chromeArrivalRef.current.shelfStartedEmpty &&
+			shelfHasContent;
+		const activityChromeArrived =
+			reserveMetadata &&
+			chromeArrivalRef.current.activityStartedEmpty &&
+			activityHasContent;
 		/*
 		 * The aside attached to this session, or null.
 		 *
@@ -7000,10 +7104,19 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * column, where the placeholder swap to "Recording" wraps differently), so
 		 * one press cost two height changes (design round 3, D14).
 		 */
-		// biome-ignore lint/correctness/useExhaustiveDependencies: deps are re-measure triggers, not values read in the body
+		const hasMeasuredNonEmpty = useRef(false);
 		useEffect(() => {
 			const el = textareaRef.current;
 			if (!el) return;
+			// On a fresh mount with an empty idle composer, CSS already sizes the
+			// single-line box: skip `height = "auto"` + `scrollHeight` forced reflow
+			// while still measuring once the field becomes non-empty or clears back.
+			// Host-gated empty boxes (`hostNotice?.blocksInput`) are measured by the
+			// dedicated `gatedEmpty` layout effect below.
+			const emptyIdle =
+				newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
+			if (emptyIdle && !hasMeasuredNonEmpty.current) return;
+			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
 			el.style.height = "auto";
 			el.style.height = `${el.scrollHeight}px`;
 		}, [newMessage, textareaRef, isRecording, isTranscribing, isPreparing]);
@@ -9289,52 +9402,69 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				 * therefore sits inboard of the row as well; see its own comment for why it
 				 * is the alert's sibling rather than its child.
 				 *
-				 * KEYED ON THE CONVERSATION, and that is a requirement rather than
-				 * tidiness: the composer is not remounted on a session switch, so a goal
-				 * expanded in one conversation would arrive expanded in the next. The
-				 * goal's expansion is deliberately not persisted (spec § 3.3), and this
-				 * key is the whole reset mechanism.
+				 * Keep the disclosures and error fallback keyed to the conversation,
+				 * not to the slot: a host that reuses the composer must not pass an
+				 * expanded goal or a failed reading to the next conversation.
 				 *
-				 * It returns null when the session has neither a goal nor a plan, so a
-				 * legacy pane and a fresh draft reserve no height at all. It renders inside
-				 * an error boundary with an empty fallback for the readings' own reason: a
-				 * crash in metadata must not cost the ability to type.
+				 * In the main conversation keep one chip line (`h-6` plus the row's
+				 * `pb-2`/`pb-1`) even when there are no readings or metadata throws.
+				 * An empty slot has no label or action, and longer/wrapped status can
+				 * still grow naturally. Drafts and secondary composers keep their
+				 * existing fit-to-content layout.
 				 */}
-				<ErrorBoundary fallback={null}>
-					<ComposerStatusRow
-						key={conversationId}
-						frontend={sessionStatus?.frontend}
-						/*
-						 * THE MERGED ASK FRAME, never `undefined` on the app's path: `null` means
-						 * the read is still in flight, and the row must paint that state rather
-						 * than fall back to a claimless snapshot. `undefined` (no page supplied
-						 * one) keeps the row reading `frontend`.
-						 */
-						askFrontend={sessionStatus?.asks}
-						runDetails={runDetails}
-						isSmallView={isSmallView}
-						askExpanded={askExpanded}
-						onAskToggle={onAskToggle}
-						askOutcomes={askOutcomes}
-						/*
-						 * The judge stalling is a state the user cannot read off 0px of ink, so the
-						 * row writes one sentence about it to the transcript (design D2) — through
-						 * the composer's EXISTING note channel rather than a second one, which is
-						 * that prop's own rule (`onSlashNote`). A pane with no canonical session
-						 * falls back to the legacy chat store inside it, so the sentence always
-						 * lands somewhere the user reads.
-						 */
-						onNote={onSlashNote}
-						/*
-						 * The row's last activity chip unmounts when its work settles. If
-						 * that chip held focus the browser drops it to `<body>`, so the row
-						 * hands it back HERE rather than finding the box itself: this is
-						 * where the composer's own ref lives, and `textareaRef` is the same
-						 * node the field renders (`UX round 1, U1`).
-						 */
-						onFocusComposer={() => textareaRef.current?.focus()}
-					/>
-				</ErrorBoundary>
+				<div
+					data-lo-composer-activity-slot={reserveMetadata ? "" : undefined}
+					data-lo-composer-chrome-arrived={
+						activityChromeArrived ? "" : undefined
+					}
+					data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
+					className={cn(
+						reserveMetadata
+							? isSmallView
+								? "min-h-7"
+								: "min-h-8"
+							: "contents",
+					)}
+				>
+					<ErrorBoundary
+						fallbackRender={() => null}
+						resetKeys={[conversationId]}
+					>
+						<ComposerStatusRow
+							key={conversationId}
+							frontend={sessionStatus?.frontend}
+							/*
+							 * THE MERGED ASK FRAME, never `undefined` on the app's path: `null` means
+							 * the read is still in flight, and the row must paint that state rather
+							 * than fall back to a claimless snapshot. `undefined` (no page supplied
+							 * one) keeps the row reading `frontend`.
+							 */
+							askFrontend={sessionStatus?.asks}
+							runDetails={runDetails}
+							isSmallView={isSmallView}
+							askExpanded={askExpanded}
+							onAskToggle={onAskToggle}
+							askOutcomes={askOutcomes}
+							/*
+							 * The judge stalling is a state the user cannot read off 0px of ink, so the
+							 * row writes one sentence about it to the transcript (design D2) — through
+							 * the composer's EXISTING note channel rather than a second one, which is
+							 * that prop's own rule (`onSlashNote`). A pane with no canonical session
+							 * falls back to the legacy chat store inside it, so the sentence always
+							 * lands somewhere the user reads.
+							 */
+							onNote={onSlashNote}
+							/*
+							 * The row's last activity chip unmounts when its work settles. If
+							 * that chip held focus the browser drops it to `<body>`, so the row
+							 * hands it back HERE rather than finding the box itself: this is
+							 * where the composer's own ref lives, and `textareaRef` is the same
+							 * node the field renders (`UX round 1, U1`).
+							 */
+							onFocusComposer={() => textareaRef.current?.focus()}
+						/>
+					</ErrorBoundary>
+				</div>
 				{/*
 				 * The session issue, between the persistent status row and the transient
 				 * send-error alert: ambient context sits outboard of the alert that points
@@ -10056,7 +10186,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 						data-lo-composer-measure=""
 						data-tour-tag="chat-input-textarea"
 					>
-						<div className="composer-dock-shelf" data-lo-composer-shelf="">
+						<div
+							className="composer-dock-shelf"
+							data-lo-composer-shelf=""
+							data-lo-composer-shelf-reserved={reserveMetadata ? "" : undefined}
+							data-lo-composer-chrome-arrived={
+								shelfChromeArrived ? "" : undefined
+							}
+							data-lo-cached-metadata={sessionStatus?.cached ? "" : undefined}
+						>
 							{shelfStart}
 							{/*
 							 * Gated on whether a directory is KNOWN, not on whether it is
@@ -10086,6 +10224,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								<DirectoryIndicator
 									ref={cwdChipRef}
 									currentWorkingDirectory={cwdToShow}
+									abbreviateHome={sessionStatus?.servingLocality !== "remote"}
 									writePath={cwdWritePath}
 									pending={cwdPending}
 									pendingAccepted={cwdPendingAccepted}
@@ -10097,7 +10236,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 								/>
 							)}
 							{sessionStatus && (
-								<ErrorBoundary fallback={null}>
+								<ErrorBoundary
+									fallbackRender={() => null}
+									resetKeys={[conversationId]}
+								>
 									<SessionStatusStrip
 										composerPickerHost={composerPickerHost}
 										frontend={sessionStatus.frontend}

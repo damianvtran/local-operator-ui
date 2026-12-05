@@ -78,6 +78,7 @@ import { showErrorToast } from "@shared/utils/toast-manager";
 import { useQueryClient } from "@tanstack/react-query";
 import React, {
 	type FC,
+	type MutableRefObject,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -174,6 +175,7 @@ import type {
 	DraftResolution,
 } from "../draft-selection";
 import { useFleetAsks } from "../fleet-asks";
+import { useIsSmallChatView } from "../hooks/use-is-small-chat-view";
 import { codeReviewPaneNotice, runPaneNotice } from "../right-slot-notices";
 import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
@@ -527,6 +529,12 @@ type ChatContentProps = {
 		 */
 		held?: boolean;
 		/**
+		 * The readings are Frame-1 cached metadata from the in-memory paint cache
+		 * while the live snapshot is still in flight (round 4, D2b). Forwarded
+		 * verbatim to the composer beside `held`.
+		 */
+		cached?: boolean;
+		/**
 		 * The readings were DROPPED at a spent retry budget rather than never
 		 * painted. Forwarded verbatim to the composer; see
 		 * `SessionStatusStripProps["readingsDropped"]` (task-17, U4).
@@ -553,6 +561,8 @@ type ChatContentProps = {
 	 * forwarded verbatim to the composer. See `MessageInputProps.paneHasSession`.
 	 */
 	paneHasSession?: boolean;
+	/** See `MessageInputProps.reserveConversationChrome`. */
+	reserveConversationChrome?: boolean;
 	/**
 	 * The dispatcher's own note surface, borrowed by the composer so a staged
 	 * reassembly and an unanswerable name list can say what happened. Forwarded
@@ -915,6 +925,18 @@ type ChatContentProps = {
 	 * reader's refresh cadence (`§ 5.3`).
 	 */
 	pulses?: Readonly<Record<string, number>>;
+	/**
+	 * Last measured pane dimensions carried across unkeyed `ChatPage` switches so
+	 * freshly mounted conversation panels start on Render 1 with the exact
+	 * `paneRowWidth` and `isSmallView` (no pre-paint `useLayoutEffect` double
+	 * render or narrow-window `canvasDocked` flash).
+	 */
+	paneLayoutRef?: MutableRefObject<ChatPaneLayout>;
+};
+
+export type ChatPaneLayout = {
+	paneRowWidth: number;
+	isSmallView: boolean;
 };
 
 /**
@@ -1103,6 +1125,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		onSlashCommand,
 		onSlashNote,
 		paneHasSession,
+		reserveConversationChrome,
 		canonical,
 		undelivered = null,
 		runDetails,
@@ -1124,10 +1147,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		mentionsEnabled = false,
 		mentionsUnsupported = false,
 		pulses,
+		paneLayoutRef,
 	}) => {
 		// Copy stays live across a backend locale change without touching tab state.
 		useI18nLocale();
-		const [isSmallView, setIsSmallView] = useState(false);
 		/*
 		 * The in-chat music generating card's live half (operator decision
 		 * a-69e7): the SAME job rows the Jobs panel paints, keyed by job id, and
@@ -1474,8 +1497,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * condensation, align walk included.
 		 */
 		const openFrameForPane = useMemo(
-			() => openFrameFacts(canonical?.view.history),
-			[canonical?.view.history],
+			() =>
+				openFrameFacts(canonical?.view.history) ??
+				canonical?.view.cachedOpenFrame ??
+				null,
+			[canonical?.view.history, canonical?.view.cachedOpenFrame],
 		);
 		const canonicalStop = useMemo(
 			() =>
@@ -1620,27 +1646,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			onContinueInNewSession: handleContinueInNewUnsharedSession,
 		});
 
-		useEffect(() => {
-			if (!chatContainerRef.current) {
-				return;
-			}
-
-			const resizeObserver = new ResizeObserver((entries) => {
-				for (const entry of entries) {
-					if (entry.contentRect.width < 550) {
-						setIsSmallView(true);
-					} else {
-						setIsSmallView(false);
-					}
-				}
-			});
-
-			resizeObserver.observe(chatContainerRef.current);
-
-			return () => {
-				resizeObserver.disconnect();
-			};
-		}, []);
+		const isSmallView = useIsSmallChatView(
+			chatContainerRef,
+			paneLayoutRef?.current.isSmallView ?? false,
+		);
+		useLayoutEffect(() => {
+			if (paneLayoutRef) paneLayoutRef.current.isSmallView = isSmallView;
+		}, [paneLayoutRef, isSmallView]);
 
 		/*
 		 * THE RIGHT SLOT'S ONE WIDTH (#677), declared here because this is the
@@ -2058,21 +2070,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
-		const [paneRowWidth, setPaneRowWidth] = useState(0);
-		const paneRowWidthRef = useRef(0);
+		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
+		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
+		const paneRowWidthRef = useRef(initialPaneRowWidth);
 		useLayoutEffect(() => {
 			const row = runPanelRowRef.current;
 			if (!row) return;
 			const measure = () => {
 				const width = row.getBoundingClientRect().width;
+				const prev = paneRowWidthRef.current;
 				paneRowWidthRef.current = width;
-				setPaneRowWidth(width);
+				if (paneLayoutRef) paneLayoutRef.current.paneRowWidth = width;
+				if (width !== prev) setPaneRowWidth(width);
 			};
 			measure();
 			const observer = new ResizeObserver(measure);
 			observer.observe(row);
 			return () => observer.disconnect();
-		}, []);
+		}, [paneLayoutRef]);
 		/*
 		 * THE PRESENTATION FACT, read live rather than at render: the row's first
 		 * measurement is a layout effect, and a decision can run in the commit that
@@ -3253,6 +3268,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											transcript={canonical.view.transcript}
 											inlineAskFeed={inlineAskFeed}
 											openFrame={openFrameForPane}
+											cachedOlderRowsExist={canonical.view.cachedHasMore}
 											agentMark={agentAvatar}
 											agentName={agentSpeakerName}
 											undelivered={undeliveredOnScreen}
@@ -3404,15 +3420,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											 * The cached paint's own THREE facts, beside the rows it seeded: where
 											 * the reader was, whether a turn was running when this window
 											 * last showed the conversation, and whether those rows were all of it.
-											 * All are claims the snapshot corrects; all are one-shot reads of the
-											 * paint, not live state (`use-canonical-session` clears them in the
-											 * snapshot's commit).
+											 * These are not live state. The snapshot retires scroll and liveness;
+											 * only usable history can take over the cached rows' coverage.
 											 */
 											restoredScroll={canonical.view.paintScroll}
 											paintRunning={canonical.view.paintBusy}
 											/*
-											 * And the one the LAYOUT reads: a cached fragment shorter than the pane
-											 * must not top-anchor, or the page that lands moves every row.
+											 * A cached fragment keeps its anchor until usable history arrives.
 											 */
 											paintComplete={canonical.view.paintComplete}
 										/>
@@ -3883,6 +3897,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * both present on a draft pane (UX U1).
 								 */
 								paneHasSession={paneHasSession}
+								reserveConversationChrome={reserveConversationChrome}
 								/*
 								 * The SAME derived model the header trigger and the pane read, handed
 								 * to the composer so its status row states the plan's size without a

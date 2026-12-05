@@ -547,6 +547,335 @@ after(async () => {
 	});
 });
 
+test("a revisited composer paints the destination's directory label on its first commit", async (t) => {
+	const home = "/synthetic/home";
+	const previousApi = window.api;
+	let reads = 0;
+	window.api = {
+		...previousApi,
+		getHomeDirectory: async () => {
+			reads += 1;
+			return home;
+		},
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const composer = createRoot(container);
+	t.after(async () => {
+		await act(async () => composer.unmount());
+		container.remove();
+		window.api = previousApi;
+	});
+	const paint = async (id, leaf, locality) => {
+		const labels = [];
+		await act(async () => {
+			composer.render(
+				h(
+					React.Profiler,
+					{
+						id: "composer",
+						onRender: () =>
+							labels.push(
+								container.querySelector("[data-lo-cwd-chip]")?.textContent,
+							),
+					},
+					h(MessageInput, {
+						key: id,
+						conversationId: id,
+						reserveConversationChrome: true,
+						cwd: `${home}/${leaf}`,
+						messages: [],
+						autoFocus: false,
+						isLoading: false,
+						onSendMessage: async () => undefined,
+						sessionStatus: { frontend: null, servingLocality: locality },
+					}),
+				),
+			);
+		});
+		return labels;
+	};
+	const source = await paint("d0c000000001", "source", "local");
+	assert.ok(
+		source.at(-1)?.includes("~/source"),
+		"the app has resolved native home",
+	);
+	const destination = await paint("d0c000000002", "destination", "local");
+	assert.ok(destination[0]?.includes("~/destination"), destination.join(" → "));
+	const remote = await paint("d0c000000003", "remote", "remote");
+	assert.ok(remote[0]?.includes(`${home}/remote`), remote.join(" → "));
+	assert.equal(reads, 1, "a remount never asks the native bridge again");
+});
+
+test("established chat metadata slots survive rapid empty and populated destination commits", async () => {
+	const ready = (conversationId, name) => ({
+		conversationId,
+		cwd: `/synthetic/${name}`,
+		sessionStatus: { frontend: { session_id: conversationId, goal: name } },
+	});
+	const source = ready("d0c000000010", "source-only");
+	const destination = ready("d0c000000012", "winner-only");
+	const frame = await mount({
+		...source,
+		reserveConversationChrome: true,
+		autoFocus: false,
+	});
+	const { container, rerender } = frame;
+	const shelf = () => container.querySelector("[data-lo-composer-shelf]");
+	const activity = () =>
+		container.querySelector("[data-lo-composer-activity-slot]");
+	const sourceShelf = shelf();
+	const sourceActivity = activity();
+	try {
+		assert.ok(sourceShelf.querySelector("[data-lo-cwd-chip]"));
+		assert.ok(sourceActivity.querySelector("[data-composer-status-row]"));
+		for (const conversationId of ["d0c000000011", destination.conversationId]) {
+			await rerender({
+				conversationId,
+				cwd: undefined,
+				isHydrating: true,
+				sessionStatus: { frontend: null },
+			});
+			assert.equal(shelf(), sourceShelf);
+			assert.equal(activity(), sourceActivity);
+			assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
+			assert.ok(activity().classList.contains("min-h-8"));
+			assert.equal(
+				shelf().childElementCount,
+				0,
+				"no stale directory or readings",
+			);
+			assert.equal(
+				activity().childElementCount,
+				0,
+				"no placeholder controls or actions",
+			);
+		}
+		await rerender(destination);
+		assert.equal(activity(), sourceActivity);
+		assert.equal(
+			shelf()
+				.querySelector("[data-lo-cwd-chip]")
+				?.getAttribute("data-lo-cwd-path"),
+			destination.cwd,
+		);
+		assert.ok(activity().textContent.includes("winner-only"));
+		assert.ok(!activity().textContent.includes("source-only"));
+
+		// Malformed metadata must not replace a slot with the app's full error
+		// panel. Capture the expected error and reject any unrelated one.
+		const malformed = new Error("synthetic activity failure");
+		const originalError = console.error;
+		const errors = [];
+		console.error = (...args) => errors.push(args.map(String).join(" "));
+		try {
+			await rerender({
+				conversationId: "d0c000000013",
+				cwd: undefined,
+				sessionStatus: {
+					frontend: {
+						get goal() {
+							throw malformed;
+						},
+					},
+				},
+			});
+		} finally {
+			console.error = originalError;
+		}
+		assert.ok(errors.some((line) => line.includes(malformed.message)));
+		assert.equal(activity().childElementCount, 0);
+		assert.ok(
+			container.querySelector("textarea"),
+			"metadata cannot take down the editor",
+		);
+		await rerender(destination);
+		assert.ok(
+			activity().textContent.includes("winner-only"),
+			"the owner's next slot is live",
+		);
+
+		// A regular send failure must not remove the empty destination slots.
+		await rerender({
+			...destination,
+			cwd: undefined,
+			sessionStatus: { frontend: null },
+			sendError: { message: "Fixture refusal" },
+			isSmallView: true,
+		});
+		assert.ok(container.querySelector("[data-composer-notice]"));
+		assert.ok(activity().classList.contains("min-h-7"));
+		assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
+
+		// Drafts and secondary/standalone composers still own no empty slot.
+		for (const [sessionStatus, reserveConversationChrome] of [
+			[undefined, false],
+			[{ frontend: null, draft: true }, false],
+			[{ frontend: null, withholdContext: true }, true],
+		]) {
+			await rerender({
+				cwd: undefined,
+				reserveConversationChrome,
+				sessionStatus,
+			});
+			assert.equal(activity(), null);
+			assert.equal(
+				shelf().hasAttribute("data-lo-composer-shelf-reserved"),
+				false,
+			);
+		}
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("cached revisits render immediately with cached-metadata cue while cold switches gain arrival fade-in", async () => {
+	// Cached revisit mounted with Frame-1 metadata: zero arrival animation (no blink),
+	// subtle cached-metadata attribute while cached, cleared once live snapshot lands.
+	const cachedFrame = await mount({
+		conversationId: "d0c000000020",
+		cwd: "/synthetic/cached",
+		reserveConversationChrome: true,
+		autoFocus: false,
+		sessionStatus: {
+			frontend: { session_id: "d0c000000020", goal: "Cached goal" },
+			cached: true,
+		},
+	});
+	const shelf = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-shelf]");
+	const activity = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-activity-slot]");
+	try {
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit shelf must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit activity slot must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.ok(
+			shelf().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit shelf carries contrast-safe cached-metadata marker",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit activity slot carries contrast-safe cached-metadata marker",
+		);
+
+		// Authoritative snapshot arrives for the same cached revisit: cached marker clears,
+		// arrival animation still stays off (slot was never empty on Frame 1).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000020",
+			cwd: "/synthetic/cached",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000020", goal: "Live goal" },
+				cached: false,
+			},
+		});
+		assert.equal(shelf().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(activity().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+
+		// Cold unvisited switch starts empty on Frame 1, then gains arrival marker on snapshot.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: "/synthetic/cold",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000021", goal: "Cold goal" },
+				cached: false,
+			},
+		});
+		assert.ok(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold shelf gains arrival fade-in when readings land",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold activity slot gains arrival fade-in when readings land",
+		);
+
+		// Cold unvisited switch whose snapshot carries zero activity chips keeps activity slot unmarked.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: "/synthetic/empty",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000022", goal: "" },
+				cached: false,
+			},
+		});
+		assert.ok(shelf().hasAttribute("data-lo-composer-chrome-arrived"));
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cold empty conversation with no activity chips must not toggle activity arrival",
+		);
+
+		// Switching back to a cached conversation that is already populated on Frame 1
+		// clears any previous arrival flag immediately (no blink).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000023",
+			cwd: "/synthetic/cached-2",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000023", goal: "Instant revisit" },
+				cached: true,
+			},
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.ok(shelf().hasAttribute("data-lo-cached-metadata"));
+		assert.ok(activity().hasAttribute("data-lo-cached-metadata"));
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
 test("the composer notice renders the keyed connect-provider action", async () => {
 	/*
 	 * A source pin alone mistook the i18n getter for a missing action (#1552).

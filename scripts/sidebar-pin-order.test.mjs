@@ -810,9 +810,12 @@ test("the grip is a drag handle: pointer-only, hover-revealed, and one write per
 	assert.match(grip, /onPointerMove=\{movePinDrag\}/);
 	assert.match(
 		grip,
-		/onPointerUp=\{\(event\) =>\s*settlePinDrag\(true, \{ x: event.clientX, y: event.clientY \}\)/,
+		/onPointerUp=\{\(event\) =>\s*settlePinDragRef\.current\(true,\s*\{\s*x:\s*event\.clientX,\s*y:\s*event\.clientY,?\s*\}\s*\)/,
 	);
-	assert.match(grip, /onPointerCancel=\{\(\) => settlePinDrag\(false\)\}/);
+	assert.match(
+		grip,
+		/onPointerCancel=\{\(\) => settlePinDragRef\.current\(false\)\}/,
+	);
 	// The press refuses a non-primary button and stops the row's own plumbing.
 	assert.match(
 		source,

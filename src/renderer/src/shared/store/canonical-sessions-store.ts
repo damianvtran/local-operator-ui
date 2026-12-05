@@ -8416,7 +8416,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * check, and with no read in flight there is nothing for a newer
 				 * navigation to supersede. Latest-wins is now the plain `set` below.
 				 */
-				set({
+				// Fold the read-ack rearm into the same store update so opening a
+				// conversation triggers one state transition and one persist write.
+				set((state) => ({
 					activeSessionId: sessionId,
 					activeDraftKey: null,
 					validatingSessionId: sessionId,
@@ -8424,10 +8426,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						? { ticket: validationTicket, confirmed: false }
 						: null,
 					error: null,
-				});
-				// The same stamp as the no-op arm above, for the same reason: this press is
-				// the operator's statement that they are looking at this conversation now.
-				get().rearmReadAck(sessionId);
+					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+				}));
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {

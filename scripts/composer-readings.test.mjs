@@ -790,7 +790,7 @@ test("the workspace precedes the editor and the rail stays end-aligned without p
 	const shelfSource = composer.slice(shelf, editor);
 	assert.match(
 		shelfSource,
-		/<DirectoryIndicator[\s\S]*<ErrorBoundary fallback=\{null\}>\s*<SessionStatusStrip/,
+		/<DirectoryIndicator[\s\S]*<ErrorBoundary\s+fallbackRender=\{\(\) => null\}[\s\S]{0,110}?>\s*<SessionStatusStrip/,
 	);
 	assert.equal(composer.match(/<SessionStatusStrip/g)?.length, 1);
 	assert.ok(rail < pickers && pickers < controls);
