@@ -10,14 +10,21 @@ import {
 
 /**
  * Main's JS-off form contract. This module deliberately has no Electron, IPC,
- * dialler or forwarder: successfully decoding a POST is NOT consent. A future
- * owner must prove that this exact inert document was displayed on a private
- * native child and that submission came through that child before committing.
+ * dialler or forwarder: decoding fields is NOT consent. The inert candidate
+ * admits a bound native navigation before decoding. Neither transport can
+ * tell whether a person used the control, or commit an answer.
  */
 export const ASK_PANEL_DOCUMENT = "lop-ask-panel://answer/form";
 export const ASK_PANEL_SUBMIT = "lop-ask-panel://answer/submit";
 /** Apply as a Response header; `frame-ancestors` is ignored in a meta tag. */
 export const ASK_PANEL_CSP = `default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action ${ASK_PANEL_SUBMIT}`;
+
+// The native candidate never serves or requests this origin. A standard
+// destination lets Blink put the choice indices in the very navigation event
+// that names the initiating frame. Main cancels it before a request can run.
+export const ASK_PANEL_NAVIGATION_SUBMIT =
+	"https://desktop-send-proof.invalid/submit";
+const NAVIGATION_CSP = `default-src 'none'; base-uri 'none'; form-action ${ASK_PANEL_NAVIGATION_SUBMIT}`;
 const INVISIBLE = /[\p{Cs}\p{Default_Ignorable_Code_Point}]/u;
 const FORM_CONTENT_TYPE =
 	/^application\/x-www-form-urlencoded(?:;\s*charset=utf-8)?$/i;
@@ -167,6 +174,7 @@ function escapeHtml(text: string): string {
 export async function createAskPanelForm(
 	host: ReadHost,
 	address: AskPanelAddress,
+	transport: "post" | "navigation" = "post",
 ) {
 	const reread = (id: AskPanelAddress) =>
 		readSnapshot(host, id).catch(() => null);
@@ -198,60 +206,83 @@ export async function createAskPanelForm(
 	const cwd = shown.cwd
 		? `<p><code dir="auto">${escapeHtml(shown.cwd)}</code></p>`
 		: "";
-	const html = `<!doctype html><html lang="${escapeHtml(currentLocale())}"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title></head><body><p dir="auto">${escapeHtml(conversation)}</p>${agent}${cwd}<form action="${ASK_PANEL_SUBMIT}" method="post" accept-charset="UTF-8"><input type="hidden" name="nonce" value="${nonce}"><fieldset><legend dir="auto">${escapeHtml(shown.question)}</legend>${controls}</fieldset><button type="submit">${escapeHtml(t("ui.chat.asks.send_answer"))}</button></form></body></html>`;
+	const navigation = transport === "navigation";
+	// The candidate loads a top-level data document directly; there is no
+	// response/server that can set CSP, or URL that another tab can fetch. Its
+	// form contains indices only, never labels, answer text or ask identifiers.
+	const meta = navigation
+		? `<meta http-equiv="Content-Security-Policy" content="${NAVIGATION_CSP}">`
+		: "";
+	const action = navigation ? ASK_PANEL_NAVIGATION_SUBMIT : ASK_PANEL_SUBMIT;
+	const html = `<!doctype html><html lang="${escapeHtml(currentLocale())}"><head><meta charset="utf-8">${meta}<title>${escapeHtml(title)}</title></head><body><p dir="auto">${escapeHtml(conversation)}</p>${agent}${cwd}<form action="${action}" method="${navigation ? "get" : "post"}" accept-charset="UTF-8"><input type="hidden" name="nonce" value="${nonce}"><fieldset><legend dir="auto">${escapeHtml(shown.question)}</legend>${controls}</fieldset><button type="submit">${escapeHtml(t("ui.chat.asks.send_answer"))}</button></form></body></html>`;
 	const largestForm = new URLSearchParams([["nonce", nonce]]);
 	shown.options.forEach((_, index) =>
 		largestForm.append("choice", String(index)),
 	);
 	const maxBytes = largestForm.toString().length;
 	let used = false;
+	const decode = async (
+		fields: URLSearchParams | null,
+	): Promise<FrozenAskAnswer | null> => {
+		if (
+			!fields ||
+			fields.getAll("nonce").length !== 1 ||
+			fields.get("nonce") !== nonce ||
+			[...fields.keys()].some((key) => key !== "nonce" && key !== "choice")
+		)
+			return null;
+		const indices = fields.getAll("choice");
+		const choices = indices.map(Number);
+		// Native form order is document order. Enforce it as well as range so
+		// alternate spellings, duplicate selections and reverse order fail closed.
+		if (
+			choices.length === 0 ||
+			(!shown.multi && choices.length !== 1) ||
+			choices.some(
+				(index, i) =>
+					String(index) !== indices[i] ||
+					!Number.isSafeInteger(index) ||
+					index < 0 ||
+					index >= shown.options.length ||
+					(i > 0 && index <= choices[i - 1]),
+			)
+		)
+			return null;
+		const fresh = await reread(shown);
+		if (!fresh || JSON.stringify(fresh) !== revision) return null;
+		return freezeAskAnswer({
+			sessionId: shown.sessionId,
+			askId: shown.askId,
+			answers: {
+				[shown.questionId]: choices.map((index) => shown.options[index].label),
+			},
+		});
+	};
+
 	return Object.freeze({
 		html,
-		/** Not an authority check: the eventual native owner must admit the POST first. */
+		/** Not an authority check: a native owner would have to admit the POST first. */
 		async consume(request: Request): Promise<FrozenAskAnswer | null> {
-			if (used || request.url !== ASK_PANEL_SUBMIT || request.method !== "POST")
+			if (
+				navigation ||
+				used ||
+				request.url !== ASK_PANEL_SUBMIT ||
+				request.method !== "POST"
+			)
 				return null;
-			// Reserve before the first await. A malformed, stale or overlapping POST
-			// can never use this same document's lease a second time.
+			// Reserve before the first await, even for stale or malformed input.
 			used = true;
 			const contentType = request.headers.get("content-type") ?? "";
 			if (!FORM_CONTENT_TYPE.test(contentType)) return null;
-			const fields = await readFields(request, maxBytes).catch(() => null);
-			if (
-				!fields ||
-				fields.getAll("nonce").length !== 1 ||
-				fields.get("nonce") !== nonce ||
-				[...fields.keys()].some((key) => key !== "nonce" && key !== "choice")
-			)
-				return null;
-			const indices = fields.getAll("choice");
-			const choices = indices.map(Number);
-			// Native form order is document order. Enforce it as well as range so
-			// alternate spellings, duplicate selections and reverse order fail closed.
-			if (
-				choices.length === 0 ||
-				(!shown.multi && choices.length !== 1) ||
-				choices.some(
-					(index, i) =>
-						String(index) !== indices[i] ||
-						!Number.isSafeInteger(index) ||
-						index < 0 ||
-						index >= shown.options.length ||
-						(i > 0 && index <= choices[i - 1]),
-				)
-			)
-				return null;
-			const fresh = await reread(shown);
-			if (!fresh || JSON.stringify(fresh) !== revision) return null;
-			return freezeAskAnswer({
-				sessionId: shown.sessionId,
-				askId: shown.askId,
-				answers: {
-					[shown.questionId]: choices.map(
-						(index) => shown.options[index].label,
-					),
-				},
-			});
+			return decode(await readFields(request, maxBytes).catch(() => null));
+		},
+		/** Only the broker may call this, on the canceled, owner-checked event. */
+		async consumeNavigation(url: string): Promise<FrozenAskAnswer | null> {
+			const prefix = `${ASK_PANEL_NAVIGATION_SUBMIT}?`;
+			if (!navigation || used || !url.startsWith(prefix)) return null;
+			used = true;
+			const query = url.slice(prefix.length);
+			return decode(parseFields(query, maxBytes));
 		},
 	});
 }
@@ -279,9 +310,14 @@ async function readFields(
 			payload += decoder.decode(value, { stream: true });
 		}
 		payload += decoder.decode();
-		const parsed = new URLSearchParams(payload);
-		return parsed.toString() === payload ? parsed : null;
+		return parseFields(payload, limit);
 	} finally {
 		reader.releaseLock();
 	}
+}
+
+function parseFields(payload: string, limit: number): URLSearchParams | null {
+	if (payload.length > limit) return null;
+	const parsed = new URLSearchParams(payload);
+	return parsed.toString() === payload ? parsed : null;
 }
