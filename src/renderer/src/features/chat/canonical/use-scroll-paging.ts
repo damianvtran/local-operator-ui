@@ -136,6 +136,10 @@ export type ScrollPagingOptions = {
 	 * switch is not a scroll gesture and must inherit nothing from one.
 	 */
 	sessionKey: string | null;
+	/** A view-only clear invalidates the old pump and its opening opportunity. */
+	viewEpoch: number;
+	/** The pane knows when it can speak, and when an opening must not auto-fill. */
+	openingPresentation: "pending" | "ready" | "skip";
 	/** Rows the render window is holding back. */
 	hiddenRows: number;
 	/** Durable pages remain on the backend. */
@@ -343,6 +347,8 @@ const paintDelta = (
 export function useScrollPaging({
 	containerRef,
 	sessionKey,
+	viewEpoch,
+	openingPresentation,
 	hiddenRows,
 	hasMore,
 	hydrationProven,
@@ -359,6 +365,7 @@ export function useScrollPaging({
 	const state = useRef<PagingState>(initialPagingState());
 	// Bumped by the session-change reset below; see the guard on the ask's outcome.
 	const sessionEpoch = useRef(0);
+	const opening = useRef({ pending: true, ready: false });
 	// The slot's rendered state is the only thing this hook publishes, so it is
 	// the only thing that re-renders the transcript. Everything else lives in
 	// refs: a demand arming or a settle timer firing must not repaint a list
@@ -838,6 +845,26 @@ export function useScrollPaging({
 			pump.current = 0;
 			const geo = measure();
 			if (!geo) return;
+			if (
+				opening.current.pending &&
+				opening.current.ready &&
+				geo.clientHeight > 0
+			) {
+				// Clause L gets one chance on the first authoritative paint, not on
+				// the empty skeleton or a later resize. A full first paint spends the
+				// chance without starting a chain. The pump still owns all growth.
+				opening.current.pending = false;
+				if (
+					!geo.scrollable &&
+					geo.followingTail &&
+					!navigating.current &&
+					!flying.current &&
+					!state.current.busy &&
+					(geo.hiddenRows > 0 || geo.hasMore)
+				) {
+					state.current = { ...state.current, continuation: true };
+				}
+			}
 			/*
 			 * ONE clock for the decision and for the paint it drives (agent review
 			 * round 1, R1-1). `decide` and `slotClaimsLoad` both read `now` against
@@ -890,6 +917,13 @@ export function useScrollPaging({
 			setRevealInFlight(
 				action !== "none" || slotClaimsLoad(next, geo, frameNow),
 			);
+			const waitsForSettle = next.armed || next.pageWidenOwed;
+			if (!waitsForSettle && settleTimer.current) {
+				// Another frame already answered or retired the demand. The old
+				// wakeup cannot contribute to this act (or the next one).
+				window.clearTimeout(settleTimer.current);
+				settleTimer.current = 0;
+			}
 			if (action === "none") {
 				// An armed demand waiting only on the settle debounce needs someone to
 				// ask again once the debounce expires: no further input is coming, by
@@ -898,7 +932,7 @@ export function useScrollPaging({
 				// shows the just-fetched rows is owed to the reader NOW, and without
 				// this it waited for the next arbitrary event — input, a resize, a
 				// content change — while the slot sat on "Loading earlier messages".
-				if ((next.armed || next.pageWidenOwed) && !settleTimer.current) {
+				if (waitsForSettle && !settleTimer.current) {
 					settleTimer.current = window.setTimeout(() => {
 						settleTimer.current = 0;
 						schedule();
@@ -1155,7 +1189,14 @@ export function useScrollPaging({
 
 	/** Fold one real gesture in, then re-decide. */
 	const input = useCallback(
-		(direction: "up" | "down", continuous: boolean, deliberate = false) => {
+		(
+			direction: "up" | "down",
+			continuous: boolean,
+			deliberate: PagingState["deliberate"] = false,
+		) => {
+			// A reader who has already acted owns pagination, even if the first
+			// authoritative page has not caught up with their input yet.
+			opening.current.pending = false;
 			const el = containerRef.current;
 			const at = performance.now();
 			const geo = measure();
@@ -1247,15 +1288,16 @@ export function useScrollPaging({
 	);
 
 	const requestOlder = useCallback(() => {
-		input("up", false, true);
+		input("up", false, "history-control");
 	}, [input]);
 
-	// Clause H. A different conversation inherits nothing: not the latch, not a
-	// retained demand, not an anchor held against rows that no longer exist.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on session change only
-	useEffect(() => {
+	// Clause H. Invalidate the old pump in the commit that changes its view, before
+	// a queued rAF can see the new pane's rows with the old pane's demand.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on view identity only
+	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
+		opening.current.pending = true;
 		anchor.current = {
 			sample: null,
 			until: 0,
@@ -1283,13 +1325,37 @@ export function useScrollPaging({
 		// neither does a reveal that superseded it: this is the same reset the
 		// session's own `olderFailed` gets. See `failureSuperseded`.
 		setFailureSuperseded(false);
-		// A fresh conversation may already be shorter than its viewport with more
-		// history behind it, which is clause L's case and has no gesture to start
-		// it. `continuation` is the only demand kind `decide` will honour without
-		// input, and it honours it only while the scroller cannot scroll.
-		state.current = { ...state.current, continuation: true };
-		schedule();
-	}, [sessionKey]);
+	}, [sessionKey, viewEpoch]);
+
+	const hasOpeningRows = rowCount > 0;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new view owns a fresh opening even if its presentation matches the old view's
+	useLayoutEffect(() => {
+		// Publish the committed presentation, not a render that React might
+		// abandon. The frame measures geometry after the pane's restore effects.
+		const ready =
+			openingPresentation === "ready" &&
+			hydrationProven &&
+			hasOpeningRows &&
+			!historyReadPending;
+		opening.current.ready = ready;
+		if (
+			openingPresentation === "skip" ||
+			(ready && (loadingOlder || olderFailed))
+		) {
+			opening.current.pending = false;
+		}
+		if (ready && opening.current.pending) schedule();
+	}, [
+		sessionKey,
+		viewEpoch,
+		openingPresentation,
+		hydrationProven,
+		hasOpeningRows,
+		historyReadPending,
+		loadingOlder,
+		olderFailed,
+		schedule,
+	]);
 
 	/*
 	 * A failure is the present fact again, so a reveal that superseded an earlier

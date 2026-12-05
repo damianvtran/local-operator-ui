@@ -3,7 +3,9 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
-import { createElement as h } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement as h } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
 /*
@@ -17,8 +19,8 @@ const queryClient = new QueryClient({
 });
 
 /*
- * THE TRANSCRIPT'S TOP SLOT: the sentence it states, and the one action it
- * withholds (design round 1, D1 and D2 of the loader-continuity remediation).
+ * THE TRANSCRIPT'S TOP SLOT: the action it offers and what it can say while
+ * the transport is down (loader continuity and readable conversation opening).
  *
  * WHY THIS FILE EXISTS. Both claims are about what is ON SCREEN, and neither
  * had an executable check anywhere. The windowed sentence was photographed into
@@ -31,13 +33,9 @@ const queryClient = new QueryClient({
  * (D2). The markup is what these assertions read, so a reworded sentence or a
  * dropped prop fails here rather than in the next frame set.
  *
- * D1: the windowed row states NO COUNT AND NO UNIT. It counted transcript ROWS
- * and called them "messages"; a run of ≥3 actions folds into one render line,
- * so most counted rows never paint as themselves (measured on this branch: the
- * row read `14 earlier messages above — scroll up to load` with six rows on
- * screen and the bar beneath it reading `225 actions`). The assertion below is
- * a DIGIT check rather than a sentence check on purpose: the copy is allowed to
- * move, the unit mismatch is not.
+ * The live windowed row now offers the same action as idle. Condensed rows
+ * can leave the viewport unable to scroll, so a gesture cannot be the only
+ * route out. It still states no count: transcript rows are not messages.
  *
  * D2: the slot drops its `Try again` while the transport is down, because a
  * retry that cannot work must not be painted beside the transcript's own
@@ -113,20 +111,9 @@ const textOf = (html) => html.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
  * assertion readable. Each one is a CLAIM, so two states sharing a pattern is
  * the difference between "the count is gone" and "the count moved".
  */
-/** The windowed sentence, which D1 rewrote. */
-const WINDOWED_FULL = /Earlier history above — scroll up to load/;
-/** Its narrow-column spelling, which D1 did not have to move. */
-const WINDOWED_SHORT = /Scroll up for earlier/;
-/** The statement on its own: what the transport-down arm keeps. */
+const LOAD_EARLIER_CONTROL = /<button\b[^>]*>Load earlier messages<\/button>/;
 const WINDOWED_STATEMENT = /Earlier history above/;
-/** The clause it drops, because a fetch cannot follow the local widen. */
-const SCROLL_TO_LOAD = /scroll up to load/;
-/** A count, in any unit — the shape D1 removed. */
-const ANY_DIGIT = /\d/;
-/** The unit the removed count was labelled with. */
-const THE_MESSAGE_NOUN = /message/i;
-/** The full sentence reachable where truncation would eat it. */
-const WINDOWED_TITLE = /title="Earlier history above — scroll up to load"/;
+const WINDOWED_TITLE = /title="Earlier history above"/;
 /** The recoverable fault, and the action that must sit beside it. */
 const FAILED_RECOVERABLE = /Could not load earlier messages/;
 const RETRY_CONTROL = />Try again</;
@@ -213,39 +200,136 @@ const transcriptRender = ({ status = "live", ...overrides } = {}) =>
 		),
 	);
 
-test("the windowed row names the history and the gesture, and states no count", () => {
+test("the live windowed row offers the same real history button as idle", () => {
 	const html = slot({ state: "windowed" });
-	const text = textOf(html);
-	// The sentence, in both spellings: the full one and the narrow-column one.
-	assert.match(text, WINDOWED_FULL);
-	assert.match(text, WINDOWED_SHORT);
-	// D1: no number, and no unit for one. The row counted ROWS as "messages".
-	assert.equal(
-		ANY_DIGIT.test(text),
-		false,
-		`the windowed row states a count: ${JSON.stringify(text)}`,
-	);
-	assert.equal(
-		THE_MESSAGE_NOUN.test(text),
-		false,
-		`the windowed row names a unit the count never measured: ${JSON.stringify(text)}`,
-	);
-	// And the full sentence stays reachable where truncation would eat it.
-	assert.match(
-		html,
-		WINDOWED_TITLE,
-		"the truncated spelling loses the gesture without a title to recover it",
-	);
+	assert.match(html, LOAD_EARLIER_CONTROL);
+	assert.equal(html, slot({ state: "idle" }), "same fixed slot and action");
 });
 
-test("the windowed row drops the gesture, not the statement, while the transport is down", () => {
-	const text = textOf(slot({ state: "windowed", transportDown: true }));
-	assert.match(text, WINDOWED_STATEMENT);
-	assert.equal(
-		SCROLL_TO_LOAD.test(text),
-		false,
-		"a fetch cannot follow the local widen while the transport is down",
+test("the windowed row keeps the statement and offers no action while reconnecting", () => {
+	const html = slot({ state: "windowed", transportDown: true });
+	assert.match(textOf(html), WINDOWED_STATEMENT);
+	assert.match(html, WINDOWED_TITLE, "full text survives truncation");
+	assert.equal(html.includes("<button"), false);
+});
+
+test("the history action keeps focus through retry and only hands off focus it owned", (t) => {
+	const dom = new JSDOM(
+		'<!doctype html><button id="other">Other</button><div id="transcript" tabindex="0"></div>',
 	);
+	const { window } = dom;
+	const { document } = window;
+	const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true };
+	const previous = Object.fromEntries(
+		Object.keys(globals).map((name) => [
+			name,
+			Object.getOwnPropertyDescriptor(globalThis, name),
+		]),
+	);
+	Object.assign(globalThis, globals);
+	const transcript = document.getElementById("transcript");
+	const other = document.getElementById("other");
+	const focusReturnRef = { current: transcript };
+	const focus = t.mock.method(transcript, "focus");
+	const root = createRoot(transcript);
+	let presses = 0;
+	const render = (
+		state,
+		{ transportDown = false, key = "conversation" } = {},
+	) =>
+		act(() =>
+			root.render(
+				h(OlderHistorySlot, {
+					key,
+					state,
+					transportDown,
+					focusReturnRef,
+					onLoadOlder: () => {
+						presses++;
+					},
+				}),
+			),
+		);
+	try {
+		render("loading");
+		render("exhausted");
+		assert.equal(document.activeElement, document.body, "automatic fill");
+
+		render("windowed");
+		const action = transcript.querySelector("button");
+		const assertFocusedAction = (message) => {
+			assert.equal(transcript.querySelector("button"), action, message);
+			assert.equal(document.activeElement, action, message);
+		};
+		action.focus();
+		assertFocusedAction("the reader focused the load action");
+		act(() => action.click()); // A native button's keyboard activation arrives as click.
+		render("loading");
+		assertFocusedAction("the busy button is the same node");
+		assert.equal(action.getAttribute("aria-disabled"), "true");
+		act(() => action.click());
+		assert.equal(presses, 1, "a busy button is not operable again yet");
+
+		render("failed");
+		assertFocusedAction("a live failure keeps the focused action");
+		assert.equal(action.textContent, "Try again");
+		assert.equal(action.getAttribute("aria-disabled"), null);
+		assert.equal(presses, 1, "no retry before an explicit press");
+
+		act(() => action.click());
+		assert.equal(presses, 2, "Try again requests one page");
+		render("loading");
+		assertFocusedAction("retry keeps the original action while busy");
+		assert.equal(action.getAttribute("aria-disabled"), "true");
+		act(() => action.click());
+		assert.equal(presses, 2, "a busy retry cannot request another page");
+
+		render("idle");
+		assertFocusedAction("settling with more history keeps the focused action");
+		assert.equal(action.textContent, "Load earlier messages");
+		assert.equal(action.getAttribute("aria-disabled"), null);
+		assert.equal(presses, 2, "settling does not request another page");
+
+		act(() => action.click());
+		render("loading");
+		render("exhausted");
+		assert.equal(transcript.querySelector("button"), null);
+		assert.equal(document.activeElement, transcript);
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("windowed", { transportDown: true });
+		assert.equal(transcript.querySelector("button"), null);
+		assert.equal(document.activeElement, transcript);
+		assert.deepEqual(
+			focus.mock.calls.map(({ arguments: args }) => args),
+			[[{ preventScroll: true }], [{ preventScroll: true }]],
+		);
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("loading");
+		other.focus();
+		render("exhausted");
+		assert.equal(document.activeElement, other, "the reader moved focus away");
+
+		render("windowed");
+		transcript.querySelector("button").focus();
+		render("exhausted", { key: "different-conversation" });
+		assert.equal(
+			document.activeElement,
+			document.body,
+			"the new slot did not own focus",
+		);
+		assert.equal(focus.mock.callCount(), 2);
+	} finally {
+		act(() => root.unmount());
+		window.close();
+		for (const [name, descriptor] of Object.entries(previous)) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else Reflect.deleteProperty(globalThis, name);
+		}
+	}
 });
 
 test("a failed page ask keeps the fault and the action, when the transport is up", () => {
@@ -370,6 +454,203 @@ test("a loading page renders the shared indicator inside the focus-keeping butto
 		/data-lo-loading-mark="true"[^>]*><span aria-hidden="true" class="[^"]*animate-spin/,
 		"and it is the indicator's mark",
 	);
+});
+
+const DUPLICATE_KEY_WARNING = /same key/i;
+
+test("mounted CanonicalTranscript keeps one OlderHistorySlot across re-renders with no duplicate-key warning", (t) => {
+	const dom = new JSDOM('<!doctype html><div id="host"></div>', {
+		url: "http://localhost/",
+		pretendToBeVisual: true,
+	});
+	const { window } = dom;
+	const { document } = window;
+	const matchMedia = (query) => ({
+		matches: false,
+		media: query,
+		onchange: null,
+		addEventListener() {},
+		removeEventListener() {},
+		addListener() {},
+		removeListener() {},
+		dispatchEvent: () => false,
+	});
+	class ResizeObserverStub {
+		observe() {}
+		unobserve() {}
+		disconnect() {}
+	}
+	const shims = {
+		window,
+		document,
+		HTMLElement: window.HTMLElement,
+		Node: window.Node,
+		Element: window.Element,
+		SVGElement: window.SVGElement,
+		MouseEvent: window.MouseEvent,
+		KeyboardEvent: window.KeyboardEvent,
+		FocusEvent: window.FocusEvent,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		localStorage: window.localStorage,
+		navigator: window.navigator,
+		getComputedStyle: window.getComputedStyle.bind(window),
+		requestAnimationFrame: () => 0,
+		cancelAnimationFrame: () => {},
+		ResizeObserver: ResizeObserverStub,
+		matchMedia,
+		CSS: { escape: (value) => String(value).replaceAll('"', '\\"') },
+		IS_REACT_ACT_ENVIRONMENT: true,
+	};
+	const previous = new Map();
+	for (const [name, value] of Object.entries(shims)) {
+		previous.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, {
+			configurable: true,
+			writable: true,
+			value,
+		});
+	}
+	window.matchMedia ??= matchMedia;
+	window.ResizeObserver ??= ResizeObserverStub;
+	window.CSS ??= shims.CSS;
+	window.Element.prototype.scrollIntoView ??= () => {};
+
+	const consoleErrors = [];
+	t.mock.method(console, "error", (...args) => {
+		consoleErrors.push(args.map(String).join(" "));
+	});
+
+	const host = document.getElementById("host");
+	const root = createRoot(host);
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const containerRef = { current: null };
+	const renderTranscript = ({
+		transcript = { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+		loadingOlder = false,
+		olderFailed = false,
+		waiting = false,
+		pagingSessionId,
+		frontend = null,
+	} = {}) =>
+		act(() => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(CanonicalTranscript, {
+						transcript,
+						frontend,
+						pagingSessionId,
+						gate: null,
+						waiting,
+						loadingOlder,
+						olderFailed,
+						onLoadOlder: async () => true,
+						containerRef,
+						isSmallView: false,
+						status: "live",
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+					}),
+				),
+			);
+		});
+
+	const slotCount = () =>
+		host.querySelectorAll('[class*="@container/olderhistory"]').length;
+
+	try {
+		// Unkeyed/null session shape (matches the stories where foldKey and
+		// pagingSessionKey both resolved to null:undefined).
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+		});
+		assert.equal(slotCount(), 1, "initial mount renders one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+			loadingOlder: true,
+		});
+		assert.equal(slotCount(), 1, "loading transition keeps one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: true },
+			olderFailed: true,
+		});
+		assert.equal(slotCount(), 1, "failed transition keeps one slot");
+
+		renderTranscript({
+			transcript: { ...EMPTY_TRANSCRIPT, records: [RECORD], hasMore: false },
+			olderFailed: false,
+		});
+		assert.equal(slotCount(), 1, "exhausted transition keeps one slot");
+
+		// Named session with matching pagingSessionId and foldKey (production shape:
+		// "<id>:<viewEpoch>"), re-rendered across state and viewEpoch changes.
+		const namedFrontend = {
+			session_id: "session-synthetic-1",
+			running: false,
+			phase: "idle",
+		};
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: true,
+				viewEpoch: 1,
+			},
+		});
+		assert.equal(slotCount(), 1, "named session mount renders one slot");
+
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: true,
+				viewEpoch: 1,
+			},
+			loadingOlder: true,
+			waiting: true,
+		});
+		assert.equal(slotCount(), 1, "named session loading keeps one slot");
+
+		renderTranscript({
+			frontend: namedFrontend,
+			pagingSessionId: "session-synthetic-1",
+			transcript: {
+				...EMPTY_TRANSCRIPT,
+				records: [RECORD],
+				hasMore: false,
+				viewEpoch: 2,
+			},
+		});
+		assert.equal(slotCount(), 1, "viewEpoch change keeps one slot");
+
+		const duplicateKeyErrors = consoleErrors.filter((line) =>
+			DUPLICATE_KEY_WARNING.test(line),
+		);
+		assert.deepEqual(
+			duplicateKeyErrors,
+			[],
+			`expected zero React duplicate-key warnings, got:\n${duplicateKeyErrors.join("\n")}`,
+		);
+	} finally {
+		act(() => root.unmount());
+		client.clear();
+		window.close();
+		for (const [name, descriptor] of previous) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else Reflect.deleteProperty(globalThis, name);
+		}
+	}
 });
 
 test("a peer's unproven history says it is syncing, a proven one loads earlier messages", () => {

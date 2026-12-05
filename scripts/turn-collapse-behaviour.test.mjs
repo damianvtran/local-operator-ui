@@ -493,6 +493,29 @@ const flushFrames = async () => {
 		});
 	}
 };
+/**
+ * Give the transcript scroller a laid-out, underfilled viewport in jsdom so
+ * Clause L's opening fill can fire on `flushFrames()`. `useScrollPaging`
+ * requires `clientHeight > 0` so an unlaid-out or hidden 0px pane never spends
+ * its opening fill on zero geometry; jsdom has no layout engine and leaves
+ * every element at 0x0 unless stubbed (matching `stubGeometry` below and
+ * `transcript-paging-hook.test.mjs`).
+ */
+const stubUnderfilledViewport = (mounted, height = 800) => {
+	const scroller = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	assert.ok(scroller, "transcript scroller is mounted");
+	Object.defineProperty(scroller, "clientHeight", {
+		configurable: true,
+		value: height,
+	});
+	Object.defineProperty(scroller, "scrollHeight", {
+		configurable: true,
+		value: height,
+	});
+	return scroller;
+};
 
 test("a completed run arrives collapsed: one bar, the work unmounted, the answer in place", async (t) => {
 	__resetTurnCollapseOpen();
@@ -1169,6 +1192,7 @@ test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	assert.ok(bars() > 0, "the loaded window arrives folded");
 	assert.equal(region(), "", "a load announces nothing");
 	const before = bars();
+	stubUnderfilledViewport(mounted);
 	await flushFrames();
 	assert.ok(
 		bars() > before,
@@ -5531,6 +5555,7 @@ test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, ze
 	});
 	// Drain queued rAFs so the initial render window widens to mount all 15
 	// settled turns before measuring per-token streaming work.
+	stubUnderfilledViewport(mounted);
 	await flushFrames();
 
 	// Spy on querySelectorAll("[data-lo-entry-key]") and getBoundingClientRect

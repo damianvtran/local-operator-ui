@@ -3264,6 +3264,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									 * through the socket transport, and the transport is gone. */
 									<MusicJobsLiveContext.Provider value={musicJobsLive}>
 										<CanonicalTranscript
+											pagingSessionId={sessionId ?? null}
+											pagingNewSession={createdHere}
 											frontend={canonical.view.frontend}
 											transcript={canonical.view.transcript}
 											inlineAskFeed={inlineAskFeed}
