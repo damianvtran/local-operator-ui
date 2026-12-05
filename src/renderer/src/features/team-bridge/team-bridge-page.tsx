@@ -6,6 +6,7 @@ import { CommunityNoPlanEntry } from "@features/community/community-no-plan";
 import { TEAM_BRIDGE_ENABLED_SETTING_KEY } from "@features/settings/promoted-setting-sections";
 import {
 	type DesktopFeatureState,
+	desktopFeatureEnabled,
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -811,6 +812,7 @@ export type TeamBridgePageViewProps = {
 	/** Personal invitations are account-wide, even while one org is selected. */
 	invitationConversations?: readonly TeamBridgeConversation[];
 	invitationListState?: "loading" | "error" | "ready";
+	onInvitationsOpenChange?: (open: boolean) => void;
 	onRetryInvitations?: () => void;
 	/** The account owning the opening snapshot, even before its write gate settles. */
 	invitationAccountId?: string;
@@ -1204,6 +1206,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	badgeViewRequested = null,
 	invitationConversations,
 	invitationListState,
+	onInvitationsOpenChange,
 	onRetryInvitations,
 	invitationAccountId,
 	receiptSelection,
@@ -1321,6 +1324,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const [quickView, setQuickView] = useState<TeamBridgeQuickView | null>(
 		initialQuickView ?? null,
 	);
+	// Report the actual view, including a badge URL or remembered landing that
+	// bypasses the rail button. Leaving it restores the passive observer.
+	const invitationsOpen = quickView === "invitations";
+	useEffect(() => {
+		if (!invitationsOpen || !onInvitationsOpenChange) return;
+		onInvitationsOpenChange(true);
+		return () => onInvitationsOpenChange(false);
+	}, [invitationsOpen, onInvitationsOpenChange]);
 	/* The confirm dialogs name the conversation they were opened for, not "the
 	   selected one": the selection can change under an open dialog. */
 	const [dialog, setDialog] = useState<{
@@ -5922,11 +5933,19 @@ const TeamBridgeOwnedPage: FC<{
 		eligibility === null &&
 		status.data?.account_id === accountId;
 	const selfAccountId = readsEnabled ? accountId : undefined;
-	// The rail replaces app navigation on this route. Observe the same account
-	// entry as the nav and watcher, including when no shell poll is available.
+	// The shell watcher owns account-wide discovery on this route too. A
+	// normal cold open must spend only its chosen scope's list read. Without a
+	// live watcher, opening Invitations is explicit demand for all receipts.
+	const [invitationsOpen, setInvitationsOpen] = useState(false);
+	const shellPolling =
+		Boolean(globalThis.window?.api?.desktop?.teamBridge) &&
+		desktopFeatureEnabled(capabilities.data, "team_bridge_conversations") &&
+		status.data?.state === "ready" &&
+		status.data.local.enabled &&
+		!status.data.read_only;
 	const accountConversationList = useTeamBridgeConversations(
 		TEAM_BRIDGE_ALL_SCOPE,
-		readsEnabled,
+		readsEnabled && invitationsOpen && !shellPolling,
 		accountId,
 	);
 	const openingRows = accountConversationList.data?.conversations;
@@ -7882,10 +7901,11 @@ const TeamBridgeOwnedPage: FC<{
 							? "error"
 							: "ready"
 				}
+				onInvitationsOpenChange={setInvitationsOpen}
 				onRetryInvitations={() => {
 					if (!readsEnabled) return;
 					void accountConversationList.refetch();
-					void list.refetch();
+					if (!mergedView) void list.refetch();
 				}}
 				key={viewKey}
 				draftJournal={draftJournal}

@@ -94,8 +94,18 @@ const shellAlertCount = () =>
 const accountKey = ui.teamBridgeKeys.conversations("all", ACCOUNT);
 const pollAccount = ({ client }) =>
 	act(async () => client.refetchQueries({ queryKey: accountKey, exact: true }));
+const listScopes = ({ fixture }) =>
+	fixture.calls
+		.filter(
+			(call) =>
+				call.op === "team_bridge.conversations.list" &&
+				call.status !== "archived",
+		)
+		.map((call) => (call.scope === "account" ? "account" : call.tenant_id));
+const invitationsPane = (host) =>
+	host.querySelector('section[aria-label="Invitations"]');
 const receiptButton = (host) =>
-	[...host.querySelectorAll('section[aria-label="Invitations"] button')].find(
+	[...(invitationsPane(host)?.querySelectorAll("button") ?? [])].find(
 		(node) =>
 			node.textContent.includes(GROUP.name) &&
 			node.textContent.includes("Invited"),
@@ -133,6 +143,117 @@ const untilAccountBaseline = ({ client, host }) =>
 			host.querySelector('[data-conversation-id="bcv_home"]'),
 		"home organization and account baseline settled",
 	);
+
+test("a direct Invitations landing without a watcher loads both the exact tenant and account receipts", async () => {
+	const statusGate = deferred();
+	const accountGate = deferred();
+	const app = await mount({
+		path: `/team-bridge?tenant=${SHARED}&view=invitations`,
+		waitReady: false,
+		receiptNav: true,
+		statusGate,
+		seed: ({ fixture }) => {
+			seedRooms(fixture, () => [GROUP]);
+			const request = window.api.desktop.request;
+			window.api.desktop.request = async (input) => {
+				const response = await request(input);
+				if (
+					input.op === "team_bridge.conversations.list" &&
+					input.scope === "account"
+				)
+					await accountGate.promise;
+				return response;
+			};
+		},
+	});
+	try {
+		const { client, host } = app;
+		const accountList = () =>
+			client.getQueryCache().find({ queryKey: accountKey, exact: true });
+		await until(accountList, "owned observer while status is held");
+		assert.deepEqual(listScopes(app), []);
+		assert.equal(accountList().isActive(), false);
+		assert.equal(
+			accountList().gcTime,
+			client.getDefaultOptions().queries.gcTime,
+			"a disabled observer must not create a long GC timer",
+		);
+
+		await act(async () => statusGate.resolve());
+		await until(
+			() =>
+				invitationsPane(host)?.querySelector('[role="status"]') &&
+				host.querySelector(`[data-conversation-id="${HOME.id}"]`) &&
+				accountList().state.fetchStatus === "fetching",
+			"the chosen tenant has painted while account receipts are loading",
+		);
+		assert.deepEqual(listScopes(app).sort(), ["account", SHARED]);
+		assert.equal(accountList().isActive(), true);
+		assert.equal(accountList().gcTime, 30 * 60_000);
+		assert.equal(receiptButton(host), undefined);
+
+		await act(async () => accountGate.resolve());
+		await until(() => receiptButton(host), "cross-tenant receipt is offered");
+		assert.equal(invitationsPane(host).querySelector('[role="status"]'), null);
+		assert.equal(badgeCount(host), 1, "the passive nav reads the same result");
+		await click(host.querySelector(`[data-conversation-id="${HOME.id}"]`));
+		await until(() => !invitationsPane(host), "leaving the Invitations view");
+		assert.equal(accountList().isActive(), false);
+		assert.deepEqual(listScopes(app).sort(), ["account", SHARED]);
+	} finally {
+		accountGate.resolve();
+		await app.close();
+	}
+});
+
+test("a normal no-watcher open shows local invitations without a passive account read", async () => {
+	const app = await mount({
+		path: `/team-bridge?tenant=${SHARED}`,
+		waitReady: false,
+		receiptNav: true,
+		seed: ({ fixture }) => seedRooms(fixture, () => [CHANNEL]),
+	});
+	try {
+		const { client, host } = app;
+		const accountList = () =>
+			client.getQueryCache().find({ queryKey: accountKey, exact: true });
+		const railEntry = () =>
+			host
+				.querySelector('[aria-label="1 invitation waiting for you"]')
+				?.closest("button");
+		await until(railEntry, "the tenant receipt is counted in the Bridge rail");
+		assert.deepEqual(listScopes(app), [SHARED]);
+		assert.equal(accountList().isActive(), false);
+		assert.equal(
+			accountList().gcTime,
+			client.getDefaultOptions().queries.gcTime,
+		);
+		assert.equal(badgeCount(host), 0, "the mounted nav probe is passive");
+
+		await click(railEntry());
+		await until(() => badgeCount(host) === 1, "the account list has painted");
+		assert.deepEqual(listScopes(app), [SHARED, "account"]);
+		assert.ok(invitationsPane(host)?.textContent.includes(CHANNEL.name));
+		assert.equal(badgeCount(host), 1);
+
+		// A return to the remembered view is also demand, without the URL or a
+		// second rail click. Stale the account entry while the route is away.
+		await app.leave();
+		await act(async () =>
+			client.invalidateQueries({ queryKey: accountKey, exact: true }),
+		);
+		assert.equal(accountList().isActive(), false);
+		await app.back();
+		await until(
+			() =>
+				invitationsPane(host) &&
+				listScopes(app).filter((scope) => scope === "account").length === 2,
+			"restoring Invitations refreshes the stale account list",
+		);
+	} finally {
+		await app.close();
+	}
+});
 
 test("an account receipt crosses a stale tenant list, opens exact Join, and unlocks history only after Join", async () => {
 	let invites = [];
@@ -319,7 +440,6 @@ test("an account receipt crosses a stale tenant list, opens exact Join, and unlo
 });
 
 test("an omitted account receipt cannot unlock stale tenant membership while the exact list is held", async () => {
-	const statusGate = deferred();
 	const reconcileTenant = deferred();
 	const reconcileHistory = deferred();
 	const active = { ...joinReceipt(GROUP), latest_seq: 1, unread_count: 1 };
@@ -330,7 +450,7 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 		path: `/team-bridge?tenant=${SHARED}`,
 		waitReady: false,
 		receiptNav: true,
-		statusGate,
+		watcher: true,
 		seed: ({ fixture }) => {
 			seedRooms(fixture, () => invites);
 			const listFor = fixture.listFor;
@@ -343,23 +463,7 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 	});
 	try {
 		const { client, fixture, host } = app;
-		const accountListQuery = () =>
-			client.getQueryCache().find({ queryKey: accountKey, exact: true });
-		await until(accountListQuery, "owned list observer while status is held");
-		assert.equal(accountListQuery().isActive(), false);
-		assert.equal(
-			accountListQuery().gcTime,
-			client.getDefaultOptions().queries.gcTime,
-			"an observer waiting for authority inherits the renderer default",
-		);
-		await act(async () => statusGate.resolve());
 		await untilAccountBaseline(app);
-		assert.equal(accountListQuery().isActive(), true);
-		assert.equal(
-			accountListQuery().gcTime,
-			30 * 60_000,
-			"the admitted list stays warm without a shell watcher",
-		);
 		const tenantKey = ui.teamBridgeKeys.conversations(OTHER, ACCOUNT);
 		const historyKey = ui.teamBridgeKeys.messages(GROUP.id, OTHER, ACCOUNT);
 		await act(async () => {
@@ -524,6 +628,7 @@ test("an in-flight pre-press tenant reply cannot admit history for a pressed rec
 		path: `/team-bridge?tenant=${SHARED}`,
 		waitReady: false,
 		receiptNav: true,
+		watcher: true,
 		seed: ({ fixture }) => {
 			seedRooms(fixture, () => invites);
 			const listFor = fixture.listFor;
@@ -607,6 +712,7 @@ test("concurrent Joins keep each room pending and a late rejection on its own ro
 		path: `/team-bridge?tenant=${SHARED}`,
 		waitReady: false,
 		receiptNav: true,
+		watcher: true,
 		seed: ({ fixture }) => {
 			seedRooms(fixture, () => [CHANNEL, { ...GROUP, tenant_id: SHARED }]);
 			fixture.joinFor = async (request) => {
