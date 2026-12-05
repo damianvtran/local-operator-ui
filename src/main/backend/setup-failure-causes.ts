@@ -126,7 +126,7 @@ export const SETUP_FAILURE_CAUSES: Array<[RegExp, SetupCauseKey]> = [
 		 * "did not start correctly", while pure startup crashes without package
 		 * incompatibility signals still fall through to `not_started`.
 		 */
-		/ResolutionImpossible|DependencyConflict|Backend dependency conflict|conflicting dependencies|No solution found when resolving|has requirement .+ but you have|requires .+, which is not installed|incompatible.+dependency|cannot satisfy.+requirement|ImportError:\s*cannot import name|ModuleNotFoundError:\s*No module named|(?:opentelemetry|fastapi|starlette|pydantic|dependency)[\s\S]{0,1000}\b(?:TypeError|ImportError|ModuleNotFoundError):|\b(?:TypeError|ImportError|ModuleNotFoundError):[^\n]*(?:opentelemetry|fastapi|dependency)/i,
+		/ResolutionImpossible|DependencyConflict|Backend dependency conflict|conflicting dependencies|dependency conflicts|No solution found when resolving|has requirement .+ but you have|requires .+, which is not installed|requires .+ but you have .+ which is incompatible|incompatible.+dependency|cannot satisfy.+requirement|ImportError:\s*cannot import name|ModuleNotFoundError:\s*No module named|(?:opentelemetry|fastapi|starlette|pydantic|dependency)[\s\S]{0,1000}\b(?:TypeError|ImportError|ModuleNotFoundError):|\b(?:TypeError|ImportError|ModuleNotFoundError):[^\n]*(?:opentelemetry|fastapi|dependency)/i,
 		"ui.installer.setup_cause.dependency_conflict",
 	],
 	[

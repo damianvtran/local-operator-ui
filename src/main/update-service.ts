@@ -575,34 +575,56 @@ function runCommand(
 	stderr: string;
 	/** False when the process could not be run to a verdict. */
 	ran: boolean;
+	/** Diagnostic reason when `ran` is false (timeout, spawn error, or silent failure). */
+	reason: string | null;
 }> {
+	const timeoutMs = options.timeoutMs ?? 20000;
 	return new Promise((resolve) => {
 		execFile(
 			command,
 			args,
 			{
-				timeout: options.timeoutMs ?? 20000,
+				timeout: timeoutMs,
 				maxBuffer: 4 * 1024 * 1024,
 				...(options.env ? { env: options.env } : {}),
 			},
 			(error, stdout, stderr) => {
-				const code = (error as { code?: unknown; killed?: boolean } | null)
-					?.code;
-				const killed = (error as { killed?: boolean } | null)?.killed === true;
+				const errInfo = error as {
+					code?: unknown;
+					killed?: boolean;
+					signal?: string | null;
+				} | null;
+				const code = errInfo?.code;
+				const killed = errInfo?.killed === true;
+				const signal = errInfo?.signal;
 				const out = stdout?.toString() ?? "";
 				const err = stderr?.toString() ?? "";
+				// A timeout (killed) or a process that failed to start (a string
+				// code such as ENOENT) produced no verdict about the bundle. A
+				// numeric exit with output did.
+				const ran =
+					!error ||
+					(!killed &&
+						typeof code === "number" &&
+						`${out}${err}`.trim().length > 0);
+				let reason: string | null = null;
+				if (!ran && error) {
+					if (killed) {
+						reason = `Command timed out after ${timeoutMs}ms${signal ? ` (${signal})` : ""}`;
+					} else if (typeof code === "string") {
+						reason = error.message || `Failed to start command (${code})`;
+					} else if (typeof code === "number") {
+						reason = `Command exited with code ${code} without output`;
+					} else {
+						reason = error.message || "Command did not complete";
+					}
+				}
 				resolve({
 					exitCode: error ? (typeof code === "number" ? code : 1) : 0,
 					stdout: out,
 					stderr: err,
-					// A timeout (killed) or a process that failed to start (a string
-					// code such as ENOENT) produced no verdict about the bundle. A
-					// numeric exit with output did.
-					ran:
-						!error ||
-						(!killed &&
-							typeof code === "number" &&
-							`${out}${err}`.trim().length > 0),
+					ran,
+					reason,
 				});
 			},
 		);
@@ -13095,31 +13117,79 @@ async def check_health():
 asyncio.run(check_health())`;
 		const home = mkdtempSync(join(tmpdir(), "local-operator-update-verify-"));
 		try {
+			// Build a clean allowlist environment (matching `smokeEnvironment`) instead
+			// of spreading ambient `process.env`, so unrelated `LOCAL_OPERATOR_*` vars,
+			// API keys, or mixed-case Windows keys cannot leak into the verification run.
+			const readAmbientKey = (targetKey: string): string | undefined => {
+				const lower = targetKey.toLowerCase();
+				for (const [key, value] of Object.entries(process.env)) {
+					if (key.toLowerCase() === lower && value !== undefined) {
+						return value;
+					}
+				}
+				return undefined;
+			};
+			const platformBaseEnv: Record<string, string | undefined> =
+				process.platform === "win32"
+					? (() => {
+							const systemRoot = readAmbientKey("SystemRoot");
+							const windir = readAmbientKey("WINDIR") ?? systemRoot;
+							const comspec = readAmbientKey("COMSPEC");
+							const pathext = readAmbientKey("PATHEXT");
+							return {
+								...(systemRoot
+									? {
+											SystemRoot: systemRoot,
+											PATH: `${systemRoot}\\System32;${systemRoot}`,
+										}
+									: {}),
+								...(windir ? { WINDIR: windir } : {}),
+								...(comspec ? { COMSPEC: comspec } : {}),
+								...(pathext ? { PATHEXT: pathext } : {}),
+								USERPROFILE: home,
+								APPDATA: join(home, "appdata"),
+								LOCALAPPDATA: join(home, "localappdata"),
+							};
+						})()
+					: {
+							PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+							LANG: "en_US.UTF-8",
+							TERM: "xterm-256color",
+						};
+			const isolatedEnv = withPythonBytecodeCache(
+				{
+					...platformBaseEnv,
+					HOME: home,
+					TMPDIR: home,
+					TEMP: home,
+					TMP: home,
+					LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
+					LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
+					XDG_CONFIG_HOME: join(home, "config"),
+					XDG_CACHE_HOME: join(home, "cache"),
+					XDG_DATA_HOME: join(home, "data"),
+				},
+				home,
+			);
 			const probe = await runCommand(
 				pythonPath,
 				["-I", "-B", "-c", probeScript],
 				{
 					timeoutMs: 60_000,
-					env: {
-						...this.pythonSpawnEnv(),
-						HOME: home,
-						USERPROFILE: home,
-						TMPDIR: home,
-						TEMP: home,
-						TMP: home,
-						APPDATA: join(home, "appdata"),
-						LOCALAPPDATA: join(home, "localappdata"),
-						LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
-						LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
-						XDG_CONFIG_HOME: join(home, "config"),
-						XDG_CACHE_HOME: join(home, "cache"),
-						XDG_DATA_HOME: join(home, "data"),
-					},
+					env: isolatedEnv,
 				},
 			);
+			const rawOutput = installerOutputOf(probe);
+			const diagnostic =
+				!probe.ran && probe.reason
+					? `Backend verification probe did not complete: ${probe.reason}`
+					: "";
+			const output = [diagnostic, rawOutput]
+				.filter((part) => part.length > 0)
+				.join("\n");
 			return {
 				ok: probe.exitCode === 0,
-				output: installerOutputOf(probe),
+				output,
 			};
 		} finally {
 			try {

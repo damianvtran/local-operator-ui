@@ -4812,6 +4812,8 @@ test("setupFailureCause classifies dependency_conflict patterns without misclass
 		"DependencyConflict: unable to satisfy constraints",
 		"Backend dependency conflict detected: pkg-a 1.0 has requirement pkg-b<2.0, but you have pkg-b 2.0",
 		"ERROR: pip's dependency resolver encountered conflicting dependencies",
+		"ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.",
+		"fastapi 0.165.1 requires opentelemetry-api<1.46,>=1.20, but you have opentelemetry-api 1.46.0 which is incompatible.",
 		"error: No solution found when resolving dependencies for split",
 		"fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
 		"local-operator 0.69.0 requires starlette>=0.40, which is not installed",
@@ -18012,10 +18014,13 @@ const writeInstallerPilot = ({
 	rescueSucceeds = false,
 	verifyFailure = null,
 	verifySucceedsAfterRescue = false,
+	verifySilentExit = false,
+	captureProbeEnv = false,
 }) => {
 	const dir = mkdtempSync(join(tmpdir(), "lo-installer-pilot-"));
 	const interpreter = join(dir, "python");
 	const logFile = join(dir, "pip-invocations.log");
+	const probeEnvFile = join(dir, "probe-env.log");
 	const rescuedMarker = join(dir, "rescued.flag");
 	/*
 	 * TWO ARMS, because review R6 found the same gap on both failing steps of the
@@ -18087,6 +18092,12 @@ if [ "$1" = "-I" ] && [ "$2" = "-B" ] && [ "$3" = "-c" ]; then
 			exit 1
 			;;
 		*"Backend dependency conflict detected:"*)
+			if [ "${captureProbeEnv ? "1" : "0"}" = "1" ]; then
+				/usr/bin/env > ${JSON.stringify(probeEnvFile)}
+			fi
+			if [ "${verifySilentExit ? "1" : "0"}" = "1" ]; then
+				exit 1
+			fi
 			if [ -n ${JSON.stringify(verifyFailure ?? "")} ]; then
 				if [ "${verifySucceedsAfterRescue ? "1" : "0"}" = "1" ] && [ -f ${JSON.stringify(rescuedMarker)} ]; then
 					exit 0
@@ -18103,7 +18114,7 @@ fi
 exit 0
 `;
 	writeFileSync(interpreter, script, { mode: 0o755 });
-	return { dir, interpreter, logFile };
+	return { dir, interpreter, logFile, probeEnvFile };
 };
 
 /**
@@ -18781,7 +18792,29 @@ const driveAppOwnedUpdate = async ({
 		 * below.
 		 */
 		const result = await updateService.updateBackend(target);
-		return { result, sent, calls, order, updateService, daemon, dispose };
+		const pipInvocations =
+			pilot && existsSync(pilot.logFile)
+				? readFileSync(pilot.logFile, "utf8")
+						.split(/\r?\n/)
+						.map((line) => line.trim())
+						.filter(Boolean)
+				: [];
+		const probeEnv =
+			pilot && existsSync(pilot.probeEnvFile)
+				? readFileSync(pilot.probeEnvFile, "utf8")
+				: null;
+		return {
+			result,
+			sent,
+			calls,
+			order,
+			updateService,
+			daemon,
+			pipInvocations,
+			pilotLogFile: pilot?.logFile ?? null,
+			probeEnv,
+			dispose,
+		};
 	} catch (error) {
 		dispose();
 		throw error;
@@ -19012,6 +19045,11 @@ test("a publish whose pip step runs out of disk reaches the reader with the reme
 			0,
 			"a failure to publish may not move the daemon",
 		);
+		assert.equal(
+			driven.pipInvocations.length,
+			1,
+			"ENOSPC / disk-full failure must skip rescue reinstall and invoke pip only once",
+		);
 		assert.deepEqual(completions(driven.sent), []);
 	} finally {
 		driven.dispose();
@@ -19072,6 +19110,16 @@ test("installEnvironmentInto rescues a dependency conflict once and skips rescue
 		assert.equal(rescued.result, true);
 		assert.equal(updateErrors(rescued.sent).length, 0);
 		assert.equal(completions(rescued.sent).length, 1);
+		assert.equal(
+			rescued.pipInvocations.length,
+			2,
+			`rescueable dependency conflict must invoke pip twice (initial + rescue), got: ${JSON.stringify(rescued.pipInvocations)}`,
+		);
+		assert.doesNotMatch(rescued.pipInvocations[0], /--force-reinstall/);
+		assert.match(
+			rescued.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
 	} finally {
 		rescued.dispose();
 	}
@@ -19094,6 +19142,11 @@ test("installEnvironmentInto rescues a dependency conflict once and skips rescue
 		assert.equal(verifyRescued.result, true);
 		assert.equal(updateErrors(verifyRescued.sent).length, 0);
 		assert.equal(completions(verifyRescued.sent).length, 1);
+		assert.equal(verifyRescued.pipInvocations.length, 2);
+		assert.match(
+			verifyRescued.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
 	} finally {
 		verifyRescued.dispose();
 	}
@@ -19119,8 +19172,114 @@ test("installEnvironmentInto rescues a dependency conflict once and skips rescue
 			/Python package dependency conflict/i,
 		);
 		assert.equal(persistent.calls.restarts, 0);
+		assert.equal(
+			persistent.pipInvocations.length,
+			2,
+			"rescue must be bounded to a single retry even when post-rescue verification still fails",
+		);
+		assert.match(
+			persistent.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
 	} finally {
 		persistent.dispose();
+	}
+
+	// 4. Non-rescueable disk-full (ENOSPC) pip failure must skip rescue completely
+	// (invoking pip exactly once, even when rescueSucceeds is enabled in the pilot).
+	const diskFull = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			pipFailure:
+				"ERROR: Could not install packages due to an OSError: [Errno 28] No space left on device",
+			rescueSucceeds: true,
+		},
+	});
+	try {
+		assert.equal(diskFull.result, false);
+		assert.equal(
+			diskFull.pipInvocations.length,
+			1,
+			`disk-full failure must NOT trigger rescue reinstall (invocations: ${JSON.stringify(diskFull.pipInvocations)})`,
+		);
+		assert.doesNotMatch(diskFull.pipInvocations[0], /--force-reinstall/);
+		const errors = updateErrors(diskFull.sent);
+		assert.equal(errors.length, 1);
+		assert.match(errors[0].payload.message, /disk space/i);
+		assert.equal(diskFull.calls.restarts, 0);
+	} finally {
+		diskFull.dispose();
+	}
+
+	// 5. verifyInstalledEnvironment uses a clean allowlist env (never leaking ambient
+	// LOCAL_OPERATOR_* overrides or API keys) and emits a diagnostic when probe.ran is false.
+	const prevLeak = process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK;
+	const prevKey = process.env.OPENAI_API_KEY;
+	process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK = "must-not-leak";
+	process.env.OPENAI_API_KEY = "sk-must-not-leak";
+	try {
+		const envChecked = await driveAppOwnedUpdate({
+			published: "0.56.8",
+			target: "0.56.12",
+			servingBeforeRestart: "0.56.8",
+			servingAfterRestart: "0.56.12",
+			installerPilot: {
+				targetVersion: "0.56.12",
+				captureProbeEnv: true,
+			},
+		});
+		try {
+			assert.equal(envChecked.result, true);
+			assert.ok(envChecked.probeEnv, "expected pilot to capture probe env");
+			assert.doesNotMatch(
+				envChecked.probeEnv,
+				/LOCAL_OPERATOR_TEST_AMBIENT_LEAK/,
+				"verifyInstalledEnvironment must not leak ambient LOCAL_OPERATOR_* vars",
+			);
+			assert.doesNotMatch(
+				envChecked.probeEnv,
+				/OPENAI_API_KEY/,
+				"verifyInstalledEnvironment must not leak ambient API keys",
+			);
+			assert.match(envChecked.probeEnv, /^PYTHONDONTWRITEBYTECODE=1$/m);
+			assert.match(envChecked.probeEnv, /^LOCAL_OPERATOR_CONFIG_DIR=/m);
+		} finally {
+			envChecked.dispose();
+		}
+	} finally {
+		if (prevLeak === undefined) {
+			Reflect.deleteProperty(process.env, "LOCAL_OPERATOR_TEST_AMBIENT_LEAK");
+		} else {
+			process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK = prevLeak;
+		}
+		if (prevKey === undefined) {
+			Reflect.deleteProperty(process.env, "OPENAI_API_KEY");
+		} else {
+			process.env.OPENAI_API_KEY = prevKey;
+		}
+	}
+
+	const silentVerify = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			rescueSucceeds: true,
+			verifySilentExit: true,
+		},
+	});
+	try {
+		assert.equal(silentVerify.result, false);
+		const errors = updateErrors(silentVerify.sent);
+		assert.equal(errors.length, 1);
+		assert.match(
+			errors[0].payload.message,
+			/Backend verification probe did not complete: Command exited with code 1 without output/,
+		);
+	} finally {
+		silentVerify.dispose();
 	}
 });
 

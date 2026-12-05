@@ -2358,6 +2358,76 @@ http.createServer((req, res) => {
 	);
 });
 
+test("smokeEnvironment rolling 16 KiB stderr tail slices only excess head bytes when a tiny trailing chunk follows a 20 KiB traceback", async (t) => {
+	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
+	const support = fixture(t);
+	const resources = fixture(t);
+	const arch = MACHINE_ARTIFACT_ARCH;
+	seedFixture(resources, arch);
+	const opts = { support, resources, packaged: true, arch };
+
+	const installChunkedStderr = async (venv, python) => {
+		standInInstaller(venv, python, "0.2.0");
+		writeFileSync(
+			join(venv, "bin", "local-operator"),
+			`#!/bin/sh
+exec "${process.execPath}" -e '
+const largeTraceback =
+	"CHUNK_HEAD_SENTINEL\\n" +
+	"t".repeat(19 * 1024) +
+	"\\nTraceback (most recent call last):\\n  File \\"fastapi/routing.py\\", line 99\\nTypeError: opentelemetry-api 1.46.0 incompatible signature\\n";
+process.stderr.write(largeTraceback, () => {
+	// Emit the small trailing uvicorn access-log chunk as a distinct data event
+	// so the rolling buffer must slice only excess head bytes rather than shifting
+	// away the entire prior 20 KiB traceback chunk.
+	setTimeout(() => {
+		process.stderr.write("INFO:     127.0.0.1:54321 - \\"GET /health HTTP/1.1\\" 500 Internal Server Error\\n", () => {
+			process.exit(1);
+		});
+	}, 40);
+});
+'
+`,
+			{ mode: 0o755 },
+		);
+		return true;
+	};
+
+	let caught = null;
+	try {
+		await prepareManagedPython(opts, installChunkedStderr);
+	} catch (error) {
+		caught = error;
+	}
+	assert.ok(caught instanceof Error, "crash after chunked stderr must reject");
+	assert.match(caught.message, /Backend smoke exited with 1/);
+	assert.match(
+		caught.message,
+		/TypeError: opentelemetry-api 1\.46\.0 incompatible signature/,
+		"small trailing access-log chunk must not evict the prior 20 KiB traceback chunk",
+	);
+	assert.match(
+		caught.message,
+		/GET \/health HTTP\/1\.1" 500 Internal Server Error/,
+		"small trailing access-log chunk must also be retained at the tail",
+	);
+	assert.doesNotMatch(
+		caught.message,
+		/CHUNK_HEAD_SENTINEL/,
+		"head bytes beyond the 16 KiB window must be trimmed",
+	);
+	const messageBytes = Buffer.byteLength(caught.message, "utf8");
+	assert.ok(
+		messageBytes > 15 * 1024 && messageBytes < 17 * 1024,
+		`expected ~16 KiB retained tail (got ${messageBytes} bytes)`,
+	);
+	assert.match(
+		setupFailureCause(caught) ?? "",
+		/dependency conflict/i,
+		"retained traceback must still classify as dependency_conflict",
+	);
+});
+
 test("smokeEnvironment catches broken venv dependency conflicts with an actionable error and preserves prior selection", async (t) => {
 	if (skipUnlessDarwin(t, MACOS_SEED_TOOLCHAIN)) return;
 	const { opts, first } = await provisioned(t);

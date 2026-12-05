@@ -422,7 +422,9 @@ if [ "$UV_INSTALLED" != true ]; then
   # the app parses line by line and the log a user attaches, and none of it was
   # read: the failure branch below prints its own diagnosis.
   echo "Installing local-operator package..."
-  if ! python -m pip install --upgrade local-operator; then
+  if python -m pip install --upgrade local-operator; then
+    :
+  else
     PIP_INITIAL_STATUS=$?
     echo "WARNING: Initial pip install failed (exit ${PIP_INITIAL_STATUS}); retrying once with eager dependency upgrade and fresh cache..."
     python -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator || {
@@ -459,7 +461,7 @@ verify_backend_runtime() {
   XDG_CONFIG_HOME="$verify_home/config" \
   XDG_CACHE_HOME="$verify_home/cache" \
   XDG_DATA_HOME="$verify_home/data" \
-  "$VENV_PATH/bin/python" -B -c '
+  "$VENV_PATH/bin/python" -I -B -c '
 import asyncio, importlib.metadata as md, re, sys
 try:
     from packaging.requirements import Requirement
@@ -564,8 +566,10 @@ rescue_reinstall_backend() {
     echo "Attempting clean rescue reinstall with uv (--reinstall --refresh --no-cache)..."
     if uv_run pip install --python "$VENV_PATH/bin/python" --reinstall --refresh --no-cache local-operator; then
       return 0
+    else
+      local uv_rescue_status=$?
+      echo "WARNING: uv rescue reinstall failed (exit ${uv_rescue_status}); falling back to pip eager rescue reinstall..."
     fi
-    echo "WARNING: uv rescue reinstall failed (exit $?); falling back to pip eager rescue reinstall..."
   fi
   echo "Attempting clean rescue reinstall with pip (--upgrade-strategy eager --force-reinstall --no-cache-dir)..."
   "$VENV_PATH/bin/python" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
@@ -579,10 +583,16 @@ if [ -f "$VENV_PATH/bin/local-operator" ]; then
   ls -la "$VENV_PATH/bin/local-operator"
   file "$VENV_PATH/bin/local-operator"
   
-  # Try to run the version command with full error output
+  # Try to run the version command with full error output; record failure rather
+  # than exiting early so import-time dependency crashes still reach rescue.
   echo "Testing local-operator binary..."
-  "$VENV_PATH/bin/local-operator" --version || {
-    echo "ERROR: local-operator binary exists but failed to execute. Exit code: $?"
+  VERSION_OK=true
+  if "$VENV_PATH/bin/local-operator" --version; then
+    :
+  else
+    VERSION_STATUS=$?
+    VERSION_OK=false
+    echo "WARNING: local-operator binary exists but failed to execute (exit ${VERSION_STATUS}); proceeding to dependency/health verification and rescue."
     echo "Binary details:"
     file "$VENV_PATH/bin/local-operator"
     echo "Binary permissions:"
@@ -591,12 +601,18 @@ if [ -f "$VENV_PATH/bin/local-operator" ]; then
     if command -v otool >/dev/null; then
       otool -L "$VENV_PATH/bin/local-operator" || echo "Could not get dependencies with otool"
     fi
-    exit 1
-  }
+  fi
 
   echo "Verifying backend dependencies and ASGI /health..."
-  if ! verify_backend_runtime; then
-    echo "WARNING: Backend dependency/health verification failed; attempting one clean rescue reinstall..."
+  RUNTIME_OK=true
+  if verify_backend_runtime; then
+    :
+  else
+    RUNTIME_OK=false
+  fi
+
+  if [ "$VERSION_OK" != true ] || [ "$RUNTIME_OK" != true ]; then
+    echo "WARNING: Backend verification failed (version_ok=${VERSION_OK}, runtime_ok=${RUNTIME_OK}); attempting one clean rescue reinstall..."
     rescue_reinstall_backend || {
       echo "ERROR: Rescue reinstall of local-operator failed (exit $?)."
       exit 1

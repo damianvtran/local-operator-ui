@@ -1222,14 +1222,19 @@ async function smokeEnvironment(
 			if (buf.length === 0) return;
 			stderrChunks.push(buf);
 			stderrBytes += buf.length;
-			while (stderrBytes > SMOKE_STDERR_MAX_BYTES && stderrChunks.length > 1) {
-				const removed = stderrChunks.shift();
-				if (removed) stderrBytes -= removed.length;
-			}
-			if (stderrBytes > SMOKE_STDERR_MAX_BYTES && stderrChunks.length === 1) {
-				const only = stderrChunks[0];
-				stderrChunks[0] = only.subarray(only.length - SMOKE_STDERR_MAX_BYTES);
-				stderrBytes = stderrChunks[0].length;
+			// Trim only the excess bytes from the oldest chunk(s) so a small trailing
+			// log line (e.g. a 72 B uvicorn access line) never evicts an entire prior
+			// multi-KiB traceback chunk.
+			while (stderrBytes > SMOKE_STDERR_MAX_BYTES && stderrChunks.length > 0) {
+				const excess = stderrBytes - SMOKE_STDERR_MAX_BYTES;
+				const head = stderrChunks[0];
+				if (excess >= head.length) {
+					stderrChunks.shift();
+					stderrBytes -= head.length;
+				} else {
+					stderrChunks[0] = head.subarray(excess);
+					stderrBytes -= excess;
+				}
 			}
 		});
 		const stderrClosed = stderrStream
