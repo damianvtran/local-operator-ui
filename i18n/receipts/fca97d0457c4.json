@@ -1,0 +1,72 @@
+{
+  "auditor": "reviewer",
+  "instance": "fca97d0457c4",
+  "model": "openai/gpt-6.2-sol",
+  "date": "2026-12-05",
+  "head": "00643bddb6e1651cac79e2e005d90c24c7b94fd8",
+  "scope": "Independent translation delta audit of one added value in each namespace, in the unstaged catalogue bytes recorded below. Namespace hashes bind the bytes, not a fresh audit of carried copy.",
+  "model_provenance": "Started on anthropic/claude-fable-5-2 for initial repository reconnaissance; served openai/gpt-6.2-sol for the copy audit, execution checks, and receipt after quota fallback.",
+  "independence": "Auditor did not author or change translation/product bytes. Translator is lopdev coder, job 7f38eb94b3a6 per manager brief, session 17556456f412 per pending ledger provenance; actual anthropic/claude-sonnet-5-5 after quota fallback per that provenance.",
+  "glossary": {
+    "core_commit": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "path": "i18n/glossary.md",
+    "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_sha256_by_locale": {
+      "es": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e",
+      "fr": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226",
+      "hi": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5",
+      "ru": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5",
+      "ur": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60",
+      "vi": "e4901497ed553e2b2ae4a2660bf776adb787b89e11d7eb0f8d08f3da4b227888"
+    },
+    "style_guide_path_pattern": "i18n/style-guides/<locale>.md (core repository)"
+  },
+  "namespaces": {
+    "ui.chat.ask_answer": {
+      "status": "passed",
+      "key": "ui.chat.ask_answer.secret_not_held",
+      "catalogue_path_pattern": "src/i18n/catalogues/<locale>/ui.chat.ask_answer.json",
+      "context_path": "src/i18n/catalogues/en/ui.chat.ask_answer.context.json",
+      "context_sha256": "d945e3621ff693c3dc3f293965b2950540ca25f72658fdad69ef1f387c9128ef",
+      "sha256": {
+        "en": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+        "es": "c346dbc23eeae0bdb59056312e1bb180278f11f3220c70733c9d682baa4edbc0",
+        "fr": "a6538231727c4994aafd67a1e8b81490cdf0dfdbaf03333fdc38445a22d3c941",
+        "hi": "7a3495830ff41b6e86c48149b28468d48b7e87f42ae8b44849ef939121f3afa0",
+        "ru": "3829eb5b88d5596d62ac83369bea3e1adf5cadf8eb060dce294f9157011fe6ca",
+        "ur": "f173913e2edabf0fda1882eed3cc5b4dee4aec674c1847c8c0d99aef486575e8",
+        "vi": "5fce0a22b77c3af898c668c62dd1d5947364749219e87183fb3d44fbd3f24251"
+      },
+      "review": "Each notice preserves the intentional no-retention-for-resend distinction and directs the operator back to the same question after reconnection; neutral/polite register, two native sentence stops, adjacent secret-request terminology.",
+      "findings": []
+    },
+    "ui.chat.ask_queue": {
+      "status": "passed",
+      "key": "ui.chat.ask_queue.status.held",
+      "catalogue_path_pattern": "src/i18n/catalogues/<locale>/ui.chat.ask_queue.json",
+      "context_path": "src/i18n/catalogues/en/ui.chat.ask_queue.context.json",
+      "context_sha256": "f6d7ca650e87bfd99d386b461390feafa01fb4007ab82c91a3bda2d81c2bef49",
+      "sha256": {
+        "en": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+        "es": "c1c6e650104a88ed1f59215ccfd8e94925cfaf8be1e25a50aa6375c7f13bff07",
+        "fr": "8d64b416ad2d5b5e9eec867f808e5262fb3fb6fa87506941687de261492b2078",
+        "hi": "94cac858cf205f2b88879e8e12a7fd8b368b02d9b66ccbb57f93b395bc919779",
+        "ru": "996fa0847d264c4fc9ad90eeb32a339b50a73e83dccc46c56ebd6bfa3d2823d8",
+        "ur": "463ed0abac37f17686270cba37055867f61faf52ec7664b78d4e29a8904cbff9",
+        "vi": "86e78974c3ea2cb1b1e1c51392d556842cd914f01e3ad214299f4db6167bd7a9"
+      },
+      "review": "Each status distinguishes a saved answer from delivered or merely in-flight. Actual renderer askRowStatusWord returned each leading clause below for a synthetic held wire row; askStatusText returned the full localized status. Setting delivered:true changed the compact label (negative control).",
+      "compact_status_outputs": {
+        "es": "Respuesta guardada",
+        "fr": "Réponse enregistrée",
+        "hi": "जवाब सहेजा गया",
+        "ru": "Ответ сохранён",
+        "ur": "جواب محفوظ کیا گیا",
+        "vi": "Đã lưu câu trả lời"
+      },
+      "findings": []
+    }
+  },
+  "mechanics": "For each bound target, the sole JSON change against HEAD is the named key and the resulting key set equals English. IntlMessageFormat parsed each addition as one literal (no args, arms or tags); NFC and Unicode Bidi_Control scan passed. Urdu is manifest RTL, stored in logical order with native full stops and no Latin tokens or manual direction marks.",
+  "uncovered": "zh-CN is intentionally absent from hash bindings (compact badge and notice wording need remediation). No native screenshots, font/pixel fit, live RTL mirroring, pseudolocalization or feature-flow sign-off claimed."
+}

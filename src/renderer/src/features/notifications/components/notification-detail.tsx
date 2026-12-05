@@ -4,6 +4,7 @@ import {
 	dismissQueuedAsk,
 	reviseQueuedAsk,
 } from "@features/chat/ask-answer";
+import { askApprovalPlacement } from "@features/chat/ask-command-actions";
 import type {
 	AskDismissReason,
 	AskDraft,
@@ -16,6 +17,7 @@ import {
 	askStatusWord,
 } from "@features/chat/ask-queue";
 import {
+	askRowWithDeliveryProof,
 	askSubmissionEligible,
 	askSubmissionTarget,
 } from "@features/chat/ask-submissions";
@@ -856,7 +858,22 @@ const DetailAsks: FC<{
 		for (const row of fleet ?? [])
 			if (row.session_id === sessionId && row.status !== "open")
 				settled.set(row.ask_id, row);
-		return asks.map((ask) => settled.get(ask.ask_id) ?? ask);
+		return asks.map((ask) => {
+			const aggregate = settled.get(ask.ask_id);
+			if (aggregate === undefined) return ask;
+			/*
+			 * AN AUTHORITATIVE TERMINAL DETAIL ROW IS NOT SUPERSEDED (agent review
+			 * round 1, R3). The aggregate carries this app's own provisional rows too -
+			 * `answered` with `submission_pending`, painted over an open frame - and
+			 * letting one replace a row the detail read already settled would put the
+			 * synthetic "Sending..." over a declined/delivered/revised fact. Only an
+			 * outstanding detail row takes the aggregate's word; a terminal one takes
+			 * at most delivery proof for the SAME saved answer.
+			 */
+			return ask.status === "open" || ask.status === "timed_out"
+				? aggregate
+				: askRowWithDeliveryProof(ask, aggregate);
+		});
 	}, [asks, fleet, sessionId]);
 	const view = useMemo(
 		() =>
@@ -890,7 +907,11 @@ const DetailAsks: FC<{
 					questions: ask.questions,
 					target: askSubmissionTarget(ask, sessionId),
 					/* Only an ordinary first answer may be saved; a secret stays live. */
-					...(askSubmissionEligible({ holdAdvertised, ask })
+					...(askSubmissionEligible({
+						holdAdvertised,
+						ask,
+						remote: askApprovalPlacement.isRemote(sessionId),
+					})
 						? { hold: { send: (request) => desktopResult(request) } }
 						: {}),
 					send: () =>

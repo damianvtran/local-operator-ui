@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "scope": "Independent two-key translation delta audit: hold status and secret retry notice. Reviewed worktree on the stated head plus unstaged target additions; no carried translations independently re-audited.",
+  "reviewed_head": "00643bddb6e1651cac79e2e005d90c24c7b94fd8",
+  "date": "2026-12-05",
+  "auditor": "reviewer",
+  "session": "fca97d0457c4",
+  "requested_model": "anthropic/claude-fable-5-2",
+  "actual_model": "openai/gpt-6.2-sol",
+  "fallback": "Provider quota; copy audit performed on served fallback.",
+  "translator": {"agent": "lopdev coder", "job": "7f38eb94b3a6", "session": "17556456f412", "model": "anthropic/claude-sonnet-5-5", "provenance": "Job from manager brief; session and actual model from pending ledger provenance."},
+  "canonical_evidence_root": "i18n/audits/evidence/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "records": [
+    {
+      "locales": ["es", "fr", "hi", "ru", "ur", "vi"],
+      "namespaces": ["ui.chat.ask_answer", "ui.chat.ask_queue"],
+      "keys": ["ui.chat.ask_answer.secret_not_held", "ui.chat.ask_queue.status.held"],
+      "receipt": "i18n/receipts/fca97d0457c4.json",
+      "sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+      "result": "clean",
+      "open_findings_per_row": {"blocker": 0, "major": 0, "minor": 0, "nit": 0}
+    }
+  ],
+  "unapproved": [
+    {"locale": "zh-CN", "key": "ui.chat.ask_queue.status.held", "finding": "The real compact status consumer returns the full sentence because it recognizes only the spaced English dash. Retain idiomatic Chinese punctuation and correct the compact consumer."},
+    {"locale": "zh-CN", "key": "ui.chat.ask_answer.secret_not_held", "finding": "Make the response to the sensitive-information request explicit, and omit 请 per the locale style guide for this source."}
+  ],
+  "rendered_scope": "Executed localized renderer label/notice functions and tested the catalogues; no native frame, live mirroring, or measured pixel fit claimed."
+}

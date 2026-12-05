@@ -79,6 +79,7 @@ import type {
  * module's only imports are types, so this adds no runtime weight to a bundle
  * that exists precisely to be DOM-free (see `scripts/ask-queue.test.mjs`).
  */
+import { askOutcomeOf } from "./ask-address";
 import { askPaintableAnswers } from "./ask-public-answers";
 import { COMPOSER_TEXTAREA_SELECTOR } from "./composer-field";
 
@@ -1524,6 +1525,42 @@ export const askAnswerHeld = (ask: PendingAsk): boolean =>
 	typeof ask.submission_id === "string" &&
 	ask.submission_id.length > 0;
 
+/**
+ * The leading clause of a status sentence: everything before its FIRST dash
+ * separator, which is `" — "` in the Latin catalogues and the unspaced `——` the
+ * Chinese one writes natively (`已保存——等待送达`). Cutting only on the English
+ * form returned the whole sentence in zh-CN, so the one-line row and the compact
+ * badge printed the full held sentence. The catalogue keeps its own idiomatic
+ * punctuation; the reader accepts both. A sentence with no separator is its own
+ * word, never a guess.
+ */
+export const askLeadClause = (sentence: string): string => {
+	const cuts = [sentence.indexOf(" — "), sentence.indexOf("——")].filter(
+		(index) => index !== -1,
+	);
+	return cuts.length === 0
+		? sentence
+		: sentence.slice(0, Math.min(...cuts)).trimEnd();
+};
+
+/** The held row's compact word, derived from the sentence so the two cannot drift. */
+export const askHeldWord = (): string =>
+	askLeadClause(t("ui.chat.ask_queue.status.held"));
+
+/**
+ * The one-line word for an answer THIS APP pressed, by phase: what a reel row says
+ * where it would otherwise print a live ask's countdown. `sent` and `delivered`
+ * are the ordinary `Answered` (a live owner took it, or consumed it).
+ */
+export const askSubmissionPhaseWord = (
+	phase: "sending" | "held" | "sent" | "delivered",
+): string =>
+	phase === "sending"
+		? askSendingText()
+		: phase === "held"
+			? askHeldWord()
+			: askStatusWord("answered");
+
 /** The in-flight sentence, shared with the blocking dock so one act has one wording. */
 export const askSendingText = (): string => t("ui.chat.ask_panel.dock.sending");
 
@@ -1534,12 +1571,7 @@ export const askSendingText = (): string => t("ui.chat.ask_panel.dock.sending");
  */
 export const askRowStatusWord = (ask: PendingAsk): string => {
 	if (askSubmissionPending(ask)) return askSendingText();
-	if (askAnswerHeld(ask)) {
-		/* The word is the sentence's leading clause, as `askStatusWord` derives it. */
-		const held = t("ui.chat.ask_queue.status.held");
-		const cut = held.indexOf(" — ");
-		return cut === -1 ? held : held.slice(0, cut);
-	}
+	if (askAnswerHeld(ask)) return askHeldWord();
 	const status = isKnownAskStatus(ask.status) ? ask.status : "unknown";
 	return askStatusWord(status);
 };
@@ -1771,12 +1803,14 @@ export const askQueueView = (
 		(ask) =>
 			OPEN_STATUSES.has(ask.status) &&
 			!OPEN_STATUSES.has(
-				askWithLocalSettle(ask, outcomes?.[ask.ask_id], sessionId).status,
+				askWithLocalSettle(ask, askOutcomeOf(outcomes, ask), sessionId).status,
 			),
 	).length;
 	const rows = asks
 		.map((ask) =>
-			presentAsk(askWithLocalSettle(ask, outcomes?.[ask.ask_id], sessionId)),
+			presentAsk(
+				askWithLocalSettle(ask, askOutcomeOf(outcomes, ask), sessionId),
+			),
 		)
 		.sort(compareAsks);
 	const open = rows.filter((row) => row.open).length;
@@ -1792,7 +1826,8 @@ export const askQueueView = (
 	const movedOn = rows.filter((row) => row.movedOn).length;
 	const delivering = rows.filter(
 		(row) =>
-			row.delivering && outcomes?.[row.ask.ask_id]?.refusedByOwner !== true,
+			row.delivering &&
+			askOutcomeOf(outcomes, row.ask)?.refusedByOwner !== true,
 	).length;
 	/*
 	 * The waiting rows' own deadlines, for the chip's countdown. Rendered from

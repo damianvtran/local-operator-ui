@@ -86,13 +86,28 @@ import { showSuccessToast } from "@shared/utils/toast-manager";
 /** The four receipts this drawer raises on a settled fleet press. */
 type FleetAskReceipt = "answered" | "changed" | "declined" | "dismissed";
 
-/** The origin a card's row names, for the submission store's key. */
-const fleetAskOrigin = (
+/**
+ * THE ROW A PRESS ACTS ON, with the session it belongs to.
+ *
+ * The panel hands up the row the user pressed, and that row - not a re-search of
+ * the list by bare ask id - is the address: core's ids are unique only within a
+ * conversation, so with `A/a-0012` and `B/a-0012` both on screen a search by id
+ * finds A whichever card was pressed. The search remains only as the fallback for
+ * a caller that did not pass the row (an older story, a test), and then it is the
+ * same one-id-per-fleet assumption it always was.
+ */
+const pressedRow = (
 	rows: readonly PendingAsk[] | null,
 	askId: string,
-): string => {
-	const row = rows?.find((candidate) => candidate.ask_id === askId);
-	return row === undefined ? ASK_LOCAL_ORIGIN : askRowOrigin(row);
+	pressed?: PendingAsk,
+): { ask: PendingAsk; sessionId: string } | null => {
+	const ask =
+		pressed !== undefined && pressed.ask_id === askId
+			? pressed
+			: rows?.find((candidate) => candidate.ask_id === askId);
+	if (ask === undefined) return null;
+	const sessionId = fleetAskSessionFor(rows ?? [], askId, ask);
+	return sessionId === null ? null : { ask, sessionId };
 };
 
 /*
@@ -133,6 +148,7 @@ import {
 	useNavigate,
 } from "react-router-dom";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
+import { askLabelOf, askOutcomeOf } from "../../ask-address";
 import {
 	answerQueuedAsk,
 	confirmQueuedAsk,
@@ -152,8 +168,6 @@ import type {
 	AskPresentation,
 } from "../../ask-queue";
 import {
-	ASK_LOCAL_ORIGIN,
-	askRowOrigin,
 	askSubmissionEligible,
 	askSubmissionTarget,
 } from "../../ask-submissions";
@@ -164,7 +178,7 @@ import {
 	useFleetAsks,
 } from "../../fleet-asks";
 import { pressLandsOnOverlay } from "../../keyboard-scopes";
-import { useAskOutcomes } from "../../use-ask-outcomes";
+import { type AskAct, useAskOutcomes } from "../../use-ask-outcomes";
 import { AskDrawer } from "./ask-drawer";
 import type { AskCommandRequest } from "./ask-panel";
 
@@ -267,7 +281,7 @@ export const FleetAskDrawer = ({
 		[rows, titles],
 	);
 	const conversationOf = useCallback(
-		(row: AskPresentation) => labels.get(row.ask.ask_id) ?? null,
+		(row: AskPresentation) => askLabelOf(labels, row.ask) ?? null,
 		[labels],
 	);
 
@@ -332,8 +346,13 @@ export const FleetAskDrawer = ({
 	 * drawer has one scroller and no footer on purpose - design D1's fix).
 	 */
 	const receipt = useCallback(
-		(kind: FleetAskReceipt, askId: string) => {
-			const name = labels.get(askId);
+		(kind: FleetAskReceipt, act: AskAct) => {
+			/* The pressed row's own conversation: a bare id may name several. */
+			const name = askLabelOf(labels, {
+				ask_id: act.askId,
+				session_id: act.target?.sessionId,
+				origin: act.target?.origin,
+			});
 			showSuccessToast(
 				name
 					? t(FLEET_ASK_RECEIPT[kind].named, { name })
@@ -361,8 +380,15 @@ export const FleetAskDrawer = ({
 	);
 	const { lock, outcomes, answering, run } = useAskOutcomes({
 		holdAdvertised,
-		onAccepted: (act) => {
-			receipt(act.kind, act.askId);
+		onAccepted: (act, info) => {
+			/*
+			 * A SAVED ANSWER IS NOT "SENT" (agent review round 1, R5). The 202 means the
+			 * answer is on disk and its owner has not consumed it; this pane's success
+			 * toast says `Answer sent to {name}`, which would contradict the card's own
+			 * `Answer saved - waiting for delivery` a frame later. The card carries the
+			 * state, so the toast is withheld for it and only for it.
+			 */
+			if (info?.phase !== "held") receipt(act.kind, act);
 			refresh();
 		},
 		/* A saved press's late refusal: read the ask's real state back. */
@@ -370,10 +396,14 @@ export const FleetAskDrawer = ({
 	});
 
 	const onAnswer = useCallback(
-		(askId: string, answers: Record<string, string[]>) => {
-			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			const ask = rows?.find((row) => row.ask_id === askId);
-			if (!sessionId || !ask) return;
+		(
+			askId: string,
+			answers: Record<string, string[]>,
+			pressed?: PendingAsk,
+		) => {
+			const found = pressedRow(rows, askId, pressed);
+			if (!found) return;
+			const { ask, sessionId } = found;
 			run({
 				askId,
 				kind: "answered",
@@ -387,7 +417,11 @@ export const FleetAskDrawer = ({
 				 */
 				target: askSubmissionTarget(ask, sessionId),
 				/* Only an ordinary first answer may be saved; a secret stays live. */
-				...(askSubmissionEligible({ holdAdvertised, ask })
+				...(askSubmissionEligible({
+					holdAdvertised,
+					ask,
+					remote: askApprovalPlacement.isRemote(sessionId),
+				})
 					? { hold: { send: (request) => desktopResult(request) } }
 					: {}),
 				send: () =>
@@ -408,12 +442,20 @@ export const FleetAskDrawer = ({
 	 * refusal lands in the row's own outcome line rather than as a toast.
 	 */
 	const onRevise = useCallback(
-		(askId: string, answers: Record<string, string[]>) => {
-			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			const raw = rows?.find((row) => row.ask_id === askId);
-			if (!sessionId || !raw) return;
+		(
+			askId: string,
+			answers: Record<string, string[]>,
+			pressed?: PendingAsk,
+		) => {
+			const found = pressedRow(rows, askId, pressed);
+			if (!found) return;
+			const { ask: raw, sessionId } = found;
 			// Edit the SAME decision the card paints, not a still-OPEN aggregate row.
-			const ask = askWithLocalSettle(raw, outcomes[askId], sessionId);
+			const ask = askWithLocalSettle(
+				raw,
+				askOutcomeOf(outcomes, raw),
+				sessionId,
+			);
 			run({
 				askId,
 				kind: "changed",
@@ -439,12 +481,17 @@ export const FleetAskDrawer = ({
 	 * is identical once it lands.
 	 */
 	const onConfirm = useCallback(
-		(askId: string, answers: Record<string, string[]>, revise: boolean) => {
-			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			const raw = rows?.find((row) => row.ask_id === askId);
-			if (!sessionId || !raw) return;
+		(
+			askId: string,
+			answers: Record<string, string[]>,
+			revise: boolean,
+			pressed?: PendingAsk,
+		) => {
+			const found = pressedRow(rows, askId, pressed);
+			if (!found) return;
+			const { ask: raw, sessionId } = found;
 			const ask = revise
-				? askWithLocalSettle(raw, outcomes[askId], sessionId)
+				? askWithLocalSettle(raw, askOutcomeOf(outcomes, raw), sessionId)
 				: raw;
 			run({
 				askId,
@@ -465,13 +512,14 @@ export const FleetAskDrawer = ({
 	);
 
 	const onDecline = useCallback(
-		(askId: string) => {
-			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			if (!sessionId) return;
+		(askId: string, pressed?: PendingAsk) => {
+			const found = pressedRow(rows, askId, pressed);
+			if (!found) return;
+			const { ask, sessionId } = found;
 			run({
 				askId,
 				kind: "declined",
-				target: { origin: fleetAskOrigin(rows, askId), sessionId, askId },
+				target: askSubmissionTarget(ask, sessionId),
 				send: () =>
 					declineQueuedAsk({ taskId: askId, sessionId, lock }, (request) =>
 						desktopResult(request),
@@ -491,14 +539,15 @@ export const FleetAskDrawer = ({
 	 * naming that conversation — the card itself leaves the pane on the refresh.
 	 */
 	const onDismiss = useCallback(
-		(askId: string, reason: AskDismissReason) => {
-			const sessionId = fleetAskSessionFor(rows ?? [], askId);
-			if (!sessionId) return;
+		(askId: string, reason: AskDismissReason, pressed?: PendingAsk) => {
+			const found = pressedRow(rows, askId, pressed);
+			if (!found) return;
+			const { ask, sessionId } = found;
 			run({
 				askId,
 				kind: "dismissed",
 				reason,
-				target: { origin: fleetAskOrigin(rows, askId), sessionId, askId },
+				target: askSubmissionTarget(ask, sessionId),
 				send: () =>
 					dismissQueuedAsk(
 						{ taskId: askId, reason, sessionId, lock },
@@ -522,10 +571,10 @@ export const FleetAskDrawer = ({
 	const navigateRef = useRef<NavigateFunction | null>(null);
 	const onCommand = useCallback(
 		(request: AskCommandRequest): boolean => {
-			const sessionId = fleetAskSessionFor(rows ?? [], request.ask.ask_id);
-			const raw = rows?.find((row) => row.ask_id === request.ask.ask_id);
+			const found = pressedRow(rows, request.ask.ask_id, request.ask);
 			const navigate = navigateRef.current;
-			if (!sessionId || !raw || !navigate) return false;
+			if (!found || !navigate) return false;
+			const { ask: raw, sessionId } = found;
 			// The order (wave off, open, file) is `fileFleetAskCommand`'s to keep.
 			return fileFleetAskCommand({
 				sessionId,
@@ -539,12 +588,11 @@ export const FleetAskDrawer = ({
 		[rows],
 	);
 	const approvalSessionIdOf = useCallback(
-		(ask: { ask_id: string }) => fleetAskSessionFor(rows ?? [], ask.ask_id),
+		(ask: PendingAsk) => fleetAskSessionFor(rows ?? [], ask.ask_id, ask),
 		[rows],
 	);
 	const commandPlacementOf = useCallback(
-		(ask: { ask_id: string }) =>
-			readAskAgentPlacement(approvalSessionIdOf(ask)),
+		(ask: PendingAsk) => readAskAgentPlacement(approvalSessionIdOf(ask)),
 		[approvalSessionIdOf],
 	);
 

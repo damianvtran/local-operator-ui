@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "scope": "Focused zh-CN catalogue wording re-audit only for secret_not_held and status.held; preserved six-locale audit.",
+  "reviewed_head": "00643bddb6e1651cac79e2e005d90c24c7b94fd8",
+  "date": "2026-12-05",
+  "auditor": "reviewer",
+  "session": "fca97d0457c4",
+  "actual_model": "openai/gpt-6.2-sol",
+  "initial_requested_model": "anthropic/claude-fable-5-2",
+  "model_provenance": "Served openai/gpt-6.2-sol on this resumed audit, verified from provider/model fields of the local runtime usage metadata; anthropic/claude-fable-5-2 was the original configured review model.",
+  "prior_manifest": "i18n/audits/evidence/ask-answer-hold-fca97d0457c4-manifest.json",
+  "canonical_evidence_root": "i18n/audits/evidence/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "records": [
+    {
+      "locale": "zh-CN",
+      "namespaces": [
+        "ui.chat.ask_answer",
+        "ui.chat.ask_queue"
+      ],
+      "keys": [
+        "ui.chat.ask_answer.secret_not_held",
+        "ui.chat.ask_queue.status.held"
+      ],
+      "receipt": "i18n/receipts/fca97d0457c4-zh-cn-r2.json",
+      "sha256": "05b2d054ef28a45129e1ee19e361118173adab901822af026369c9121827d8ed",
+      "result": "clean",
+      "open_findings_per_row": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 0,
+        "nit": 0
+      }
+    }
+  ],
+  "validation": [
+    "Both target values: sole added key, parity with English, parameterless ICU literal, NFC, no bidi controls; manifest coverage gate passed with 0 allowed missing keys.",
+    "Actual renderer translation returned the revised Chinese notice; held status full wording matched.",
+    "On a two-row scratch fixture with actual worktree catalogue and ledger bytes, checkLedger had four pending findings before assembly, then ledger-assemble recorded both rows as clean and checkLedger returned zero; deriveReceiptAudit rejected a wrong target hash for both namespaces."
+  ],
+  "product_scope": "Compact rendering is a separate gate: before coder remediation askRowStatusWord returned 回答已保存——等待送达 rather than 回答已保存. The translation receipt makes no compact-render, native fit, live UX or release claim.",
+  "receipt_authorship": "Authored by independent reviewer, prepared in scratch because the resumed session lacked the evidence tool. Repo placement and ledger assembly await PR-owner handoff."
+}

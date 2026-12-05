@@ -44,6 +44,7 @@ import type {
 	PendingAskQuestion,
 } from "../../../../shared/desktop-session-contract";
 import {
+	ASK_ANSWER_LIVE_ONLY_CODE,
 	ASK_STORE_BUSY_CODE,
 	type GateAnswerRequest,
 	answerOutcomeIsUnknown,
@@ -56,6 +57,7 @@ import {
 	askRefusalSentence,
 } from "./ask-queue";
 import {
+	ASK_LOCAL_ORIGIN,
 	type AskSubmission,
 	type AskSubmissionPhase,
 	type AskSubmissionRefusal,
@@ -69,6 +71,8 @@ import {
 export {
 	ASK_LOCAL_ORIGIN,
 	askRowOrigin,
+	askRowWithDeliveryProof,
+	askRowWithStoredDelivery,
 	askRowWithSubmission,
 	askSubmissionKey,
 	askSubmissionOutcome,
@@ -108,15 +112,43 @@ export type AskSubmissionSettle =
 export const askSubmissionEligible = (args: {
 	/** `features.ask_answer_hold`, as the capabilities read resolved it. */
 	holdAdvertised: boolean;
-	ask: Pick<PendingAsk, "status" | "questions">;
+	ask: Pick<PendingAsk, "status" | "questions"> &
+		Partial<Pick<PendingAsk, "origin" | "locality" | "relay">>;
+	/**
+	 * The placement the app already holds for this ask's conversation
+	 * (`askApprovalIsRemote`): `true` only on POSITIVE evidence of a peer or a
+	 * non-loopback backend, so an unknown placement does not forbid the save.
+	 */
+	remote?: boolean;
 }): boolean =>
 	args.holdAdvertised &&
+	args.remote !== true &&
+	!askRowIsLiveOnly(args.ask) &&
 	args.ask.status === "open" &&
 	!args.ask.questions.some(
 		(question: PendingAskQuestion) =>
 			question.secret === true ||
 			(question as { question_id?: unknown }).question_id != null,
 	);
+
+/**
+ * A row the app KNOWS the backend can only answer live.
+ *
+ * The capability says the paired daemon can hold an answer, not that every ask it
+ * lists is held by it: an ask whose agent works on a PEER, and one projected from
+ * a relay record, keep the live path on core (#4847 refuses to write them
+ * without a live attempt). Sending an id for those could only earn the
+ * `ask_answer_live_only` refusal below at best, so they never carry one - the
+ * press takes today's body and today's classification. Read from the row's own
+ * facts: a non-local origin (a mesh mirror), a `remote` locality, or a relay mark.
+ * Placement facts held by the sessions store arrive as `remote` beside this.
+ */
+export const askRowIsLiveOnly = (
+	ask: Partial<Pick<PendingAsk, "origin" | "locality" | "relay">>,
+): boolean =>
+	askRowOrigin(ask) !== ASK_LOCAL_ORIGIN ||
+	ask.locality === "remote" ||
+	(ask.relay !== undefined && ask.relay !== null && ask.relay !== false);
 
 const PAIRING_REFUSALS: ReadonlySet<string> = new Set([
 	DESKTOP_REFUSAL_CODE.noCredential,
@@ -148,6 +180,12 @@ export const askSubmissionFailureIsTransient = (error: unknown): boolean => {
 	if (answerOutcomeIsUnknown(error)) return true;
 	return error.status !== null && error.status >= 500;
 };
+
+/** The one refusal that says "nothing was written; this cannot be held". */
+export const isLiveOnlyRefusal = (error: unknown): boolean =>
+	error instanceof DesktopControlError &&
+	error.status === 409 &&
+	error.code === ASK_ANSWER_LIVE_ONLY_CODE;
 
 type Job = {
 	answers: Record<string, string[]>;
@@ -207,7 +245,7 @@ export const createAskSubmissionStore = ({
 		 * surface's lock must not be held across a retry that may wait for a
 		 * reconnect.
 		 */
-		const outcome = await answerQueuedAsk(
+		let outcome = await answerQueuedAsk(
 			{
 				taskId: submission.askId,
 				answers: job.answers,
@@ -217,6 +255,36 @@ export const createAskSubmissionStore = ({
 			},
 			job.send,
 		);
+		/*
+		 * THE BACKEND'S OWN "I CANNOT HOLD THIS" (`409 ask_answer_live_only`, core
+		 * #4847): it answers it BEFORE any live attempt, for a request WITH an id
+		 * that it cannot save (a peer, a legacy owner, a live-only record). It is
+		 * the ONLY refusal read as "nothing was written, send it the old way": the
+		 * same press goes once more WITHOUT the id, on the same pressed target, and
+		 * is classified as the old live path has always been. That second request
+		 * is a live write, so it is never repeated automatically - whatever it
+		 * says (including a lost response) is final for this press, and the user
+		 * decides whether to press again. No other code is trusted as proof that
+		 * nothing was written.
+		 */
+		let liveWrite = false;
+		if (
+			outcome.status === "failed" &&
+			isLiveOnlyRefusal(outcome.error) &&
+			snapshot.submissions.get(key)?.submissionId === submission.submissionId
+		) {
+			liveWrite = true;
+			outcome = await answerQueuedAsk(
+				{
+					taskId: submission.askId,
+					answers: job.answers,
+					sessionId: submission.sessionId,
+					lock: createSendLock(),
+					singleAttempt: true,
+				},
+				job.send,
+			);
+		}
 		job.inFlight = false;
 		/* The record may have been reset under the request (tests, a sign-out). */
 		if (snapshot.submissions.get(key)?.submissionId !== submission.submissionId)
@@ -241,7 +309,7 @@ export const createAskSubmissionStore = ({
 			return;
 		}
 		const error = outcome.error;
-		if (askSubmissionFailureIsTransient(error)) {
+		if (!liveWrite && askSubmissionFailureIsTransient(error)) {
 			patch(key, { unconfirmed: true });
 			return;
 		}

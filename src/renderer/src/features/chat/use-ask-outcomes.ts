@@ -47,6 +47,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { PendingAskQuestion } from "../../../../shared/desktop-session-contract";
+import { askOutcomeOf } from "./ask-address";
 import {
 	type AnswerOutcome,
 	type GateAnswerRequest,
@@ -71,6 +72,13 @@ import {
 
 /** Which door an act went through: the receipt each surface prints is keyed by it. */
 export type AskActKind = "answered" | "changed" | "declined" | "dismissed";
+
+/**
+ * What an acceptance adds to the act: for a SAVED press, the phase the backend
+ * acknowledged. `held` is "on disk, owner has not consumed it" - a surface that
+ * would say "sent" must not for it. Absent for every live acceptance.
+ */
+export type AskAcceptedInfo = { phase: "held" | "sent" | "delivered" };
 
 export type AskAct = {
 	askId: string;
@@ -112,7 +120,7 @@ export const useAskOutcomes = ({
 	store = askSubmissions,
 }: {
 	/** After the owner accepted an act: the surface's receipt and refresh. */
-	onAccepted?: (act: AskAct) => void;
+	onAccepted?: (act: AskAct, info?: AskAcceptedInfo) => void;
 	/**
 	 * After the backend definitively refused a SAVED submission: the surface's
 	 * refresh, so the ask's real state replaces the overlay that was removed.
@@ -185,7 +193,7 @@ export const useAskOutcomes = ({
 					send: act.hold.send,
 					onSettle: (settle) =>
 						settle.status === "accepted"
-							? acceptedAtPress?.(act)
+							? acceptedAtPress?.(act, { phase: settle.phase })
 							: refusedAtPress?.(act),
 				});
 				if (submitted)
@@ -201,7 +209,11 @@ export const useAskOutcomes = ({
 			 * carries its receipt along: the change door on a held answer must keep
 			 * the card in its slot exactly as it does after a live acceptance.
 			 */
-			const carried = merged.current[act.askId]?.settled;
+			const carried = askOutcomeOf(merged.current, {
+				ask_id: act.askId,
+				session_id: act.target?.sessionId,
+				origin: act.target?.origin,
+			})?.settled;
 			if (act.target) store.yieldCard(act.target);
 			setAnswering(true);
 			setOutcomes((current) => ({

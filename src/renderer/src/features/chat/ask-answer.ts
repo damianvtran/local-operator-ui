@@ -1021,6 +1021,12 @@ export type AskAnswerReceipt = {
 /** The two receipt codes of core #4847's held-answer contract. */
 export const ASK_ANSWER_HELD_CODE = "ask_answer_held";
 export const ASK_ANSWER_DELIVERED_CODE = "ask_answer_delivered";
+/**
+ * `409`: this backend cannot HOLD the answer for this ask (a peer, a legacy owner,
+ * a live-only record). Answered before any live attempt, so it alone proves
+ * nothing was written and licenses ONE repeat without the id.
+ */
+export const ASK_ANSWER_LIVE_ONLY_CODE = "ask_answer_live_only";
 /** Lock contention or a storage fault: nothing saved, repeat the SAME id. */
 export const ASK_STORE_BUSY_CODE = "ask_store_busy";
 
@@ -1268,10 +1274,20 @@ export const answerQueuedAsk = async (
 		 * the backend's replay rule is keyed on the id.
 		 */
 		submissionId?: string;
+		/**
+		 * EXACTLY ONE REQUEST, no busy resends. Set only for the live write that
+		 * follows a typed `409 ask_answer_live_only` (`ask-submissions.ts`): that
+		 * write has no id and so no replay protection, and the busy repeat below
+		 * would turn one negotiated attempt into several live writes. Whatever the
+		 * single request says - a refusal, `runtime_busy`, a lost response - is the
+		 * outcome. Every other caller keeps the repeat unchanged.
+		 */
+		singleAttempt?: boolean;
 	},
 	send: (request: GateAnswerRequest) => Promise<unknown>,
 ): Promise<AnswerOutcome> => {
-	const { taskId, answers, sessionId, lock, submissionId } = deps;
+	const { taskId, answers, sessionId, lock, submissionId, singleAttempt } =
+		deps;
 	// Preconditions first, for the reason `answerGateOption` states: taking the lock
 	// for a request that was never sent leaves the submit refused until a reload.
 	if (!sessionId || !taskId) return { status: "refused" };
@@ -1332,7 +1348,9 @@ export const answerQueuedAsk = async (
 		 * (same 202) rather than a second answer.
 		 */
 		const receipt = askAnswerReceipt(
-			await withBusyResends(() => send(request)),
+			await (singleAttempt === true
+				? send(request)
+				: withBusyResends(() => send(request))),
 		);
 		return receipt === null ? { status: "sent" } : { status: "sent", receipt };
 	} catch (error) {

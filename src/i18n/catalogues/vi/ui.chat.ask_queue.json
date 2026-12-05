@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "Đã từ chối — tác nhân đã được báo",
 	"ui.chat.ask_queue.status.dismissed": "Đã bỏ qua — chưa gửi phản hồi",
 	"ui.chat.ask_queue.status.expired": "Đã hết hạn — câu hỏi này quá cũ để trả lời; hãy hỏi lại tác nhân",
+	"ui.chat.ask_queue.status.held": "Đã lưu câu trả lời — đang chờ chuyển",
 	"ui.chat.ask_queue.status.late": "Đã trả lời muộn — tác nhân đã được báo",
 	"ui.chat.ask_queue.status.open": "Đã xếp hàng — tác nhân đang tiếp tục",
 	"ui.chat.ask_queue.status.timed_out": "Hết thời gian chờ — tác nhân sẽ tiếp tục mà không có câu trả lời của bạn",

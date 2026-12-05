@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "已拒绝——已告知智能体",
 	"ui.chat.ask_queue.status.dismissed": "已关闭——未发送回复",
 	"ui.chat.ask_queue.status.expired": "已过期——此请求已无法回答；可让智能体重新提问",
+	"ui.chat.ask_queue.status.held": "回答已保存——等待送达",
 	"ui.chat.ask_queue.status.late": "已逾期回答——已告知智能体",
 	"ui.chat.ask_queue.status.open": "已排队——智能体继续运行",
 	"ui.chat.ask_queue.status.timed_out": "已超时——智能体将在没有你回答的情况下继续",

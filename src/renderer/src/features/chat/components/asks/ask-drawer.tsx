@@ -109,7 +109,10 @@ import {
 	useRef,
 	useState,
 } from "react";
-import type { CanonicalFrontendState } from "../../../../../../shared/desktop-session-contract";
+import type {
+	CanonicalFrontendState,
+	PendingAsk,
+} from "../../../../../../shared/desktop-session-contract";
 import type {
 	AskDismissReason,
 	AskDraft,
@@ -322,15 +325,29 @@ export type AskDrawerProps = {
 	 * posts to a session by id and has no use for the rest of the row, and passing
 	 * the whole ask up would invite a caller to read a status this surface has
 	 * already classified.
+	 *
+	 * THE PRESSED ROW TRAVELS AS A TRAILING ARGUMENT (`ask`), for the one scope
+	 * where the id alone is not an address: the fleet pane shows several
+	 * conversations, core's ids are unique only within a session, and re-finding
+	 * the row by bare id would post to - or settle - whichever twin comes first.
+	 * A caller that cannot be ambiguous (a session drawer) simply ignores it.
 	 */
-	onAnswer?: (askId: string, answers: Record<string, string[]>) => void;
-	onDecline?: (askId: string) => void;
+	onAnswer?: (
+		askId: string,
+		answers: Record<string, string[]>,
+		ask: PendingAsk,
+	) => void;
+	onDecline?: (askId: string, ask: PendingAsk) => void;
 	/**
 	 * CHANGE a recorded-but-undelivered answer (design §10, #1936). Addressed by ASK
 	 * ID for the same reason the two doors above are: the caller posts by id, and
 	 * the whole-map body is built inside the card where the edit buffer lives.
 	 */
-	onRevise?: (askId: string, answers: Record<string, string[]>) => void;
+	onRevise?: (
+		askId: string,
+		answers: Record<string, string[]>,
+		ask: PendingAsk,
+	) => void;
 	/**
 	 * Send an answer AS THE OPERATOR after main's native confirmation sheet
 	 * (`AskPanelProps.onConfirm`), addressed by ask id like the doors above.
@@ -339,6 +356,7 @@ export type AskDrawerProps = {
 		askId: string,
 		answers: Record<string, string[]>,
 		revise: boolean,
+		ask: PendingAsk,
 	) => void;
 	/**
 	 * PUT AN OPEN ASK AWAY (harness PR #2833, SA-D5), addressed by ask id for the
@@ -346,7 +364,11 @@ export type AskDrawerProps = {
 	 * advertise `features.ask_dismiss`, so the panel draws no button — the gate is
 	 * the CALLER's, resolved where the capabilities are.
 	 */
-	onDismiss?: (askId: string, reason: AskDismissReason) => void;
+	onDismiss?: (
+		askId: string,
+		reason: AskDismissReason,
+		ask: PendingAsk,
+	) => void;
 	answering?: boolean;
 	/** This surface's own record of the asks it posted for: `AskOutcome`, passed through untouched. */
 	outcomes?: Record<string, AskOutcome | undefined>;
@@ -1501,23 +1523,25 @@ export const AskDrawer = ({
 							outcomes={outcomes}
 							drafts={drafts ?? EMPTY_DRAFTS}
 							onDraftChange={onDraftChange ?? noopDraftChange}
-							onAnswer={(task, answers) => onAnswer?.(task.ask_id, answers)}
-							onDecline={(task) => onDecline?.(task.ask_id)}
+							onAnswer={(task, answers) =>
+								onAnswer?.(task.ask_id, answers, task)
+							}
+							onDecline={(task) => onDecline?.(task.ask_id, task)}
 							onRevise={
 								onRevise === undefined
 									? undefined
-									: (task, answers) => onRevise(task.ask_id, answers)
+									: (task, answers) => onRevise(task.ask_id, answers, task)
 							}
 							onConfirm={
 								onConfirm === undefined
 									? undefined
 									: (task, answers, revise) =>
-											onConfirm(task.ask_id, answers, revise)
+											onConfirm(task.ask_id, answers, revise, task)
 							}
 							onDismiss={
 								onDismiss === undefined
 									? undefined
-									: (task, reason) => onDismiss(task.ask_id, reason)
+									: (task, reason) => onDismiss(task.ask_id, reason, task)
 							}
 							/*
 							 * THE CONVERSATION LINE IS THE FLEET'S OWN, and the CALLER supplies it (see

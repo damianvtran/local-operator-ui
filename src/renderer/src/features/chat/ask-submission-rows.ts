@@ -7,39 +7,23 @@
  * means; nothing here sends a request or holds state.
  */
 import type { PendingAsk } from "../../../../shared/desktop-session-contract";
+import {
+	ASK_LOCAL_ORIGIN,
+	type AskSubmissionTarget,
+	askRowOrigin,
+	askSubmissionKey,
+	askSubmissionTarget,
+} from "./ask-address";
 import { type AskOutcome, askWithLocalSettle } from "./ask-queue";
 
-/**
- * The origin of every ask this app can answer today: the paired backend's own
- * index. A row that names another origin (a mesh mirror) keys under that name, so
- * two devices' `a-0001` in one session id space can never share a record.
- */
-export const ASK_LOCAL_ORIGIN = "local";
-
-export type AskSubmissionTarget = {
-	origin: string;
-	sessionId: string;
-	askId: string;
+/* One import site for the pure half's consumers; the address lives beside it. */
+export {
+	ASK_LOCAL_ORIGIN,
+	askRowOrigin,
+	askSubmissionKey,
+	askSubmissionTarget,
+	type AskSubmissionTarget,
 };
-
-export const askSubmissionKey = (target: AskSubmissionTarget): string =>
-	JSON.stringify([target.origin, target.sessionId, target.askId]);
-
-/** The origin a row belongs to, for the key above. */
-export const askRowOrigin = (row: PendingAsk): string =>
-	typeof row.origin === "string" && row.origin.length > 0
-		? row.origin
-		: ASK_LOCAL_ORIGIN;
-
-/** The store address of a row, for a surface that knows which session it reads. */
-export const askSubmissionTarget = (
-	row: PendingAsk,
-	sessionId: string,
-): AskSubmissionTarget => ({
-	origin: askRowOrigin(row),
-	sessionId,
-	askId: row.ask_id,
-});
 
 export type AskSubmissionPhase = "sending" | "held" | "sent" | "delivered";
 
@@ -128,21 +112,29 @@ export const askRowWithSubmission = (
 };
 
 /**
- * The cards' records this store speaks for, keyed by ask id.
+ * The cards' records this store speaks for.
  *
  * `sessionId` scopes a single-conversation surface (the Notifications detail,
- * the session drawer); the fleet pane passes none and reads every conversation,
- * under the same one-id-per-fleet assumption its own row lookup makes
- * (`fleetAskSessionFor`). A record that yielded its card is skipped.
+ * the session drawer): there the session is the context, every row is that
+ * conversation's, and a record is keyed by the bare ask id its rows carry.
+ *
+ * WITHOUT a session (the fleet pane, which shows every conversation) a record is
+ * keyed by its FULL address (`askOutcomeKey`) and NEVER by the bare id: core's ids
+ * are unique only within a session, so a bare key would hand one conversation's
+ * verdict - a refusal above all - to another conversation's `a-0012`, whether or
+ * not the original is still on screen. Readers fetch it with `askOutcomeOf`.
+ * A record that yielded its card is skipped.
  */
 export const askSubmissionOutcomes = (
 	snapshot: AskSubmissionSnapshot,
 	sessionId?: string | null,
 ): Record<string, AskOutcome> => {
 	const outcomes: Record<string, AskOutcome> = {};
+	const keyOf = (target: AskSubmissionTarget): string =>
+		sessionId != null ? target.askId : askSubmissionKey(target);
 	for (const refusal of snapshot.refusals.values()) {
 		if (sessionId != null && refusal.sessionId !== sessionId) continue;
-		outcomes[refusal.askId] = {
+		outcomes[keyOf(refusal)] = {
 			sending: false,
 			refused: refusal.sentence,
 			refusedByOwner: refusal.byOwner,
@@ -151,7 +143,74 @@ export const askSubmissionOutcomes = (
 	for (const submission of snapshot.submissions.values()) {
 		if (submission.yielded) continue;
 		if (sessionId != null && submission.sessionId !== sessionId) continue;
-		outcomes[submission.askId] = askSubmissionOutcome(submission);
+		outcomes[keyOf(submission)] = askSubmissionOutcome(submission);
 	}
 	return outcomes;
+};
+
+/** The wire's own revision stamp of a row's cells: `null` when it was never revised. */
+const revisionOf = (row: PendingAsk): number | null =>
+	typeof row.revised_at === "number" ? row.revised_at : null;
+
+/**
+ * DELIVERY IS MONOTONIC FOR THE SAME ANSWER: `delivered` never goes back to
+ * `false`, so a row that says an answer is saved and not yet consumed must yield
+ * to a source that proves the SAME submission was consumed - whichever of the two
+ * sources the surface happened to read first (the live frame, a detail read, the
+ * index).
+ *
+ * `proof` is another reading of the same ask. It counts only when ALL of these
+ * hold, each of which keeps a stale reading from rewriting a newer one:
+ *  - both rows are `answered`, and `proof` says delivered;
+ *  - both carry the SAME `submission_id` (a different press is not evidence about
+ *    this one, and a row with none is not a saved answer at all);
+ *  - they agree on the revision of the cells (`revised_at`). A proof of an older
+ *    revision says nothing about the newer cells, so the row stays as it is; a
+ *    proof of a strictly NEWER revision is the newer fact and is returned whole.
+ * Otherwise the row is returned untouched, by identity. The delivered row keeps
+ * the row's own cells and stamps.
+ */
+export const askRowWithDeliveryProof = (
+	row: PendingAsk,
+	proof: PendingAsk | undefined,
+): PendingAsk => {
+	if (proof === undefined || proof === row) return row;
+	if (row.status !== "answered" || row.delivered === true) return row;
+	if (proof.status !== "answered" || proof.delivered !== true) return row;
+	const id = row.submission_id;
+	if (typeof id !== "string" || id.length === 0 || proof.submission_id !== id)
+		return row;
+	const mine = revisionOf(row);
+	const theirs = revisionOf(proof);
+	if (mine === theirs) return { ...row, delivered: true };
+	return theirs !== null && (mine === null || theirs > mine) ? proof : row;
+};
+
+/**
+ * The same proof, from THIS APP's own record: a submission the store has seen the
+ * index deliver (`reconcile`). The store holds no revision stamp, so it speaks
+ * only for a row that was never revised - once a change exists, only a wire row
+ * can say which cells were delivered.
+ */
+export const askRowWithStoredDelivery = (
+	row: PendingAsk,
+	snapshot: AskSubmissionSnapshot | undefined,
+	sessionId: string,
+): PendingAsk => {
+	if (snapshot === undefined || snapshot.submissions.size === 0) return row;
+	if (row.status !== "answered" || row.delivered === true) return row;
+	if (revisionOf(row) !== null) return row;
+	const held = snapshot.submissions.get(
+		askSubmissionKey({
+			origin: askRowOrigin(row),
+			sessionId,
+			askId: row.ask_id,
+		}),
+	);
+	return held !== undefined &&
+		held.phase === "delivered" &&
+		typeof row.submission_id === "string" &&
+		row.submission_id === held.submissionId
+		? { ...row, delivered: true }
+		: row;
 };

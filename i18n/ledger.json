@@ -114501,31 +114501,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "556a33a7f1eea4f659f467c1fc36682dddffe55ec80b02248ac7da43db432009",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "c346dbc23eeae0bdb59056312e1bb180278f11f3220c70733c9d682baa4edbc0",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-es",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-es.json",
-					"receipt_sha256": "3a16f2bbf4c46e5655eabf7965b6730391167f724a2cdb1c767e313e206dec7c",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -114550,6 +114549,30 @@
 							"receipt_sha256": "16955117e46742f6a8613b5490ff61d58d4aaa71c3b33bc5ce5fec92af773a45",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt ebc5b152-s3c-es).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "556a33a7f1eea4f659f467c1fc36682dddffe55ec80b02248ac7da43db432009",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-es.json",
+							"receipt_sha256": "3a16f2bbf4c46e5655eabf7965b6730391167f724a2cdb1c767e313e206dec7c",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -114616,30 +114639,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "1c528e58fc44b055609ec0512e4a47abd703609c5b9684da1aaecd7bfcc116ef",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "c1c6e650104a88ed1f59215ccfd8e94925cfaf8be1e25a50aa6375c7f13bff07",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "d2b28d19a9d6-es",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-es.json",
-					"receipt_sha256": "9140a678ef6ed62fbebf68f1f305119dc15e99e857572484b59595287c7404c1",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -114664,6 +114687,30 @@
 							"receipt_sha256": "16955117e46742f6a8613b5490ff61d58d4aaa71c3b33bc5ce5fec92af773a45",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3c, receipt ebc5b152-s3c-es).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "1c528e58fc44b055609ec0512e4a47abd703609c5b9684da1aaecd7bfcc116ef",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "d2b28d19a9d6-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-es.json",
+							"receipt_sha256": "9140a678ef6ed62fbebf68f1f305119dc15e99e857572484b59595287c7404c1",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -115455,31 +115502,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "59ec95ca158d6a87cfe3f2356f62a876344cbf0d5a35395428bb350402741528",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "a6538231727c4994aafd67a1e8b81490cdf0dfdbaf03333fdc38445a22d3c941",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "596d597e4ef5-orphan-fr",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-fr.json",
-					"receipt_sha256": "a529f885e3550f74ccb21cabf720f338ed9ce5e8afe2cf2e6b7417ea612587ed",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -115504,6 +115550,30 @@
 							"receipt_sha256": "cd1eddf419ada0a8792476568570bf94387fab7e901f773254057b7e1da2e161",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3d, receipt c072f24e-s3d-fr).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "59ec95ca158d6a87cfe3f2356f62a876344cbf0d5a35395428bb350402741528",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean",
+							"instance": "596d597e4ef5-orphan-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-fr.json",
+							"receipt_sha256": "a529f885e3550f74ccb21cabf720f338ed9ce5e8afe2cf2e6b7417ea612587ed",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -115570,30 +115640,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "8ddf3558851d3e88138b80465dc043deff3612f10e9ecfe5212fd87f70735932",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "8d64b416ad2d5b5e9eec867f808e5262fb3fb6fa87506941687de261492b2078",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "d2b28d19a9d6-fr",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-fr.json",
-					"receipt_sha256": "c2d11fa40028662af11b859aeaaec962ecc05732dc2f30ed2347352532078260",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -115618,6 +115688,30 @@
 							"receipt_sha256": "cd1eddf419ada0a8792476568570bf94387fab7e901f773254057b7e1da2e161",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3d, receipt c072f24e-s3d-fr).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "8ddf3558851d3e88138b80465dc043deff3612f10e9ecfe5212fd87f70735932",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "d2b28d19a9d6-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-fr.json",
+							"receipt_sha256": "c2d11fa40028662af11b859aeaaec962ecc05732dc2f30ed2347352532078260",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -116409,31 +116503,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "3596260ccb11c9c267571877dfebb2d3678ba729c7614afc1b717c55eb454807",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "7a3495830ff41b6e86c48149b28468d48b7e87f42ae8b44849ef939121f3afa0",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-hi",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-hi.json",
-					"receipt_sha256": "772be66cabc5b8df16ea8ab9e7d2cc034e0d6b72d7e5275756d38d9d810b3493",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -116458,6 +116551,30 @@
 							"receipt_sha256": "95be7ae4db4b5a60c1ef828f838550086abc8ef27531140c26c07f10e603b3c9",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt cbb5be6a-s3c-hi).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "3596260ccb11c9c267571877dfebb2d3678ba729c7614afc1b717c55eb454807",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-hi.json",
+							"receipt_sha256": "772be66cabc5b8df16ea8ab9e7d2cc034e0d6b72d7e5275756d38d9d810b3493",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -116524,30 +116641,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "a3621a9cc0173f968b6b0a70d07447d10816060231edb01d6e35aa2c95f6d514",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "94cac858cf205f2b88879e8e12a7fd8b368b02d9b66ccbb57f93b395bc919779",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "d2b28d19a9d6-hi",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-hi.json",
-					"receipt_sha256": "fbf5ded6d2687e4fdbbb8a44533e28074560faae16176445f0040b910af1b037",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -116572,6 +116689,30 @@
 							"receipt_sha256": "95be7ae4db4b5a60c1ef828f838550086abc8ef27531140c26c07f10e603b3c9",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3c, receipt cbb5be6a-s3c-hi).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "a3621a9cc0173f968b6b0a70d07447d10816060231edb01d6e35aa2c95f6d514",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "d2b28d19a9d6-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-hi.json",
+							"receipt_sha256": "fbf5ded6d2687e4fdbbb8a44533e28074560faae16176445f0040b910af1b037",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -117339,31 +117480,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "9745e2c780596f8d2c1f0ca65d0f4cb3870ad552d408f3d9e10671518ae1cb26",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "3829eb5b88d5596d62ac83369bea3e1adf5cadf8eb060dce294f9157011fe6ca",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-ru",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-ru.json",
-					"receipt_sha256": "25da6267bd98feddc41d517b3e24bbefe51c75a99a11cb6bf101ef46b1738031",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -117388,6 +117528,30 @@
 							"receipt_sha256": "ebfc41257421db543a85918c287a0324fe70c864e62ad532bec5ab2787e870c7",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt 3a7aab10-s3c-ru).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "9745e2c780596f8d2c1f0ca65d0f4cb3870ad552d408f3d9e10671518ae1cb26",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-ru.json",
+							"receipt_sha256": "25da6267bd98feddc41d517b3e24bbefe51c75a99a11cb6bf101ef46b1738031",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -117454,30 +117618,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "8a8a58e11124e765684dadaf35a2487cfca61089fd11ac89190a833b72c31036",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "996fa0847d264c4fc9ad90eeb32a339b50a73e83dccc46c56ebd6bfa3d2823d8",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "d2b28d19a9d6-ru",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-ru.json",
-					"receipt_sha256": "7f711be8d7fd589337eee941d88de8197dd8c1d94fdf92e3c14f1cff90f350a2",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -117502,6 +117666,30 @@
 							"receipt_sha256": "f2cc27434eb891202a4f920573461f57e628067cca728da88e84f0f30ddceda3",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3d, receipt e6498c6d-s3d-ru).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "8a8a58e11124e765684dadaf35a2487cfca61089fd11ac89190a833b72c31036",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "d2b28d19a9d6-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-ru.json",
+							"receipt_sha256": "7f711be8d7fd589337eee941d88de8197dd8c1d94fdf92e3c14f1cff90f350a2",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -118293,31 +118481,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "3c869b73880ae944e52d17d6af5912cff7c1f54b393ddc586b19a8bcf2b266ab",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "f173913e2edabf0fda1882eed3cc5b4dee4aec674c1847c8c0d99aef486575e8",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-ur",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-ur.json",
-					"receipt_sha256": "4a1fc4dcca5e40fd37a2a7756e81e7541594561471816f4225f8a62ab099143f",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -118342,6 +118529,30 @@
 							"receipt_sha256": "150c95a5363232a607392df6cb68554c43d1647c42dd1a345d1af98099ba04cc",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt 3e9c47b1-s3c-ur).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "3c869b73880ae944e52d17d6af5912cff7c1f54b393ddc586b19a8bcf2b266ab",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-ur.json",
+							"receipt_sha256": "4a1fc4dcca5e40fd37a2a7756e81e7541594561471816f4225f8a62ab099143f",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -118408,30 +118619,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "c1f3d34ef0a74514b35d9bd5eec38dbf30550dfca425b426340d269919e36d41",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "463ed0abac37f17686270cba37055867f61faf52ec7664b78d4e29a8904cbff9",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "d2b28d19a9d6-ur",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-ur.json",
-					"receipt_sha256": "e91cac583e41a14866bd4d5eb4dbbf1aec232498c3f407498865c465aa991619",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -118456,6 +118667,30 @@
 							"receipt_sha256": "150c95a5363232a607392df6cb68554c43d1647c42dd1a345d1af98099ba04cc",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3c, receipt 3e9c47b1-s3c-ur).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "c1f3d34ef0a74514b35d9bd5eec38dbf30550dfca425b426340d269919e36d41",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "d2b28d19a9d6-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-ur.json",
+							"receipt_sha256": "e91cac583e41a14866bd4d5eb4dbbf1aec232498c3f407498865c465aa991619",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -119223,31 +119458,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "70078ef48ae803df885669c8233eb380dab13097823db8c3eb6b6ed249b1caff",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "5fce0a22b77c3af898c668c62dd1d5947364749219e87183fb3d44fbd3f24251",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-vi",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-vi.json",
-					"receipt_sha256": "ac5b242f0afac738deea314aec3d4b5aa8abbdf54efc63002cbcf13d4fc32f3f",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_answer.secret_not_held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -119272,6 +119506,30 @@
 							"receipt_sha256": "98021d954d23a4eb9b3519134418efdc8ffca5f160690384883daebc2992e87f",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt 97ea8fa7-s3c-vi).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "70078ef48ae803df885669c8233eb380dab13097823db8c3eb6b6ed249b1caff",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-vi.json",
+							"receipt_sha256": "ac5b242f0afac738deea314aec3d4b5aa8abbdf54efc63002cbcf13d4fc32f3f",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -119338,30 +119596,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "cf3f96e2479f80e1553d83bebbd3c9fa051b10eb03939bb13f51476310fd19b6",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "86e78974c3ea2cb1b1e1c51392d556842cd914f01e3ad214299f4db6167bd7a9",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
 					"result": "clean",
-					"instance": "d2b28d19a9d6-vi",
+					"instance": "fca97d0457c4",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-vi.json",
-					"receipt_sha256": "5db9b9937800a88ded0458c016b731bf2b541b9e062777c39f6b6a8b24b0e730",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4.json",
+					"receipt_sha256": "febe3566f486fe704325e1e7b533f5b384e75b4f4ed5cdb7aa784f4bfd4e9bf8",
+					"scope": "Independent delta: ui.chat.ask_queue.status.held only; carried translations unchanged."
 				}
 			],
 			"status": "audited",
@@ -119386,6 +119644,30 @@
 							"receipt_sha256": "98021d954d23a4eb9b3519134418efdc8ffca5f160690384883daebc2992e87f",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3c, receipt 97ea8fa7-s3c-vi).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "cf3f96e2479f80e1553d83bebbd3c9fa051b10eb03939bb13f51476310fd19b6",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean",
+							"instance": "d2b28d19a9d6-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-vi.json",
+							"receipt_sha256": "5db9b9937800a88ded0458c016b731bf2b541b9e062777c39f6b6a8b24b0e730",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"
@@ -120153,31 +120435,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_answer",
-			"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
-			"target_sha256": "080b8223fea464c787230042e283f9a1d41a7fb3636e0011db44267a94132753",
+			"source_sha256": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+			"target_sha256": "242324f97b7f5e916bc4c58602457754f0720d29daec47a8378c1ab6d295fc82",
 			"translator": {
 				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: the 1 key(s) UI #2082 adds by lopdev coder ui-orphan-asks (session 80b895d3749f, anthropic/claude-opus-5-5); other keys by translator (deepseek/deepseek-flash, 2026-11-08). Auditor 596d597e4ef5 ran the coder's model: disclosed."
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key secret_not_held by lopdev coder (session 17556456f412; claude-fable-5-2 requested, claude-sonnet-5-5 served after fallback); other keys carried from prior row (lopdev coder anthropic/claude-opus-5-5). secret_not_held revised after audit fca97d0457c4. Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-24",
-					"result": "clean-with-findings",
-					"instance": "596d597e4ef5-orphan-zh-cn",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4-zh-cn-r2",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/596d597e4ef5-orphan-zh-cn.json",
-					"receipt_sha256": "8a4f9f1db7c06389f2641cf31c22291b0671e2451358c26cab3b45f9cb054d8e",
-					"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
-					"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
+					"receipt": "i18n/receipts/fca97d0457c4-zh-cn-r2.json",
+					"receipt_sha256": "05b2d054ef28a45129e1ee19e361118173adab901822af026369c9121827d8ed",
+					"scope": "zh-CN translation wording only"
 				}
 			],
 			"status": "audited",
@@ -120202,6 +120483,30 @@
 							"receipt_sha256": "1809b8c090337a43422a6eda523d3d7417afd52b18a4888dee1597c102645f82",
 							"scope": "ui.chat.ask_answer: 10 keys read against English before release (wave s3c, receipt 7c3e91d4-s3c-zh-cn).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "d8faa79466482026e345de882addc19e9c4043bf1f45aeac027de166ff33abc0",
+					"target_sha256": "080b8223fea464c787230042e283f9a1d41a7fb3636e0011db44267a94132753",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-24",
+							"result": "clean-with-findings",
+							"instance": "596d597e4ef5-orphan-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/596d597e4ef5-orphan-zh-cn.json",
+							"receipt_sha256": "8a4f9f1db7c06389f2641cf31c22291b0671e2451358c26cab3b45f9cb054d8e",
+							"scope": "final values of the 1 key(s) UI #2082 adds to ui.chat.ask_answer; other values byte-identical to base, carried",
+							"note": "Delta audit, PR #2082 i18n round 1; translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings."
 						}
 					],
 					"status": "audited"
@@ -120268,30 +120573,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_queue",
-			"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
-			"target_sha256": "2af0a0ec0380a24e353864cc1f74a1039286286957ed351856be2ed9ebd801a9",
+			"source_sha256": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+			"target_sha256": "4771d1688b7cafec858eb2819dd74de640e2517099bae8c4116bcf37b6a02c10",
 			"translator": {
-				"agent": "translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-11-08"
+				"agent": "lopdev coder",
+				"model": "anthropic/claude-sonnet-5-5",
+				"date": "2026-12-05",
+				"note": "Mixed: new key status.held by lopdev coder (session 17556456f412; began on claude-fable-5-2, served claude-sonnet-5-5 after quota fallback); other keys carried from prior row (translator deepseek/deepseek-flash). Unaudited."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
-					"date": "2026-11-23",
-					"result": "clean-with-findings",
-					"instance": "d2b28d19a9d6-zh-CN",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-05",
+					"result": "clean",
+					"instance": "fca97d0457c4-zh-cn-r2",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d2b28d19a9d6-zh-CN.json",
-					"receipt_sha256": "62e0d0786338f36e8149592a44ce12256deec01e6a30d6bd3c8c04001a7c921b",
-					"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
-					"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
+					"receipt": "i18n/receipts/fca97d0457c4-zh-cn-r2.json",
+					"receipt_sha256": "05b2d054ef28a45129e1ee19e361118173adab901822af026369c9121827d8ed",
+					"scope": "zh-CN translation wording only"
 				}
 			],
 			"status": "audited",
@@ -120316,6 +120621,30 @@
 							"receipt_sha256": "f157ec6fb7ad8ae77b7c952f0b26b0bc963de150a51112b7e858211c9ca8c620",
 							"scope": "ui.chat.ask_queue: 44 keys read against English before release (wave s3d, receipt 0d833311-s3d-zh-cn).",
 							"note": "Translated in waves A/B1/B2 by translator subagents; wave-A/B1/B2 and remediation rounds applied all findings. Provider-quota fallbacks: some turns ran as anthropic/claude-opus-5-5, openai/gpt-6.1-sol or deepseek/deepseek-flash; see each receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+					"target_sha256": "2af0a0ec0380a24e353864cc1f74a1039286286957ed351856be2ed9ebd801a9",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1017",
+							"date": "2026-11-23",
+							"result": "clean-with-findings",
+							"instance": "d2b28d19a9d6-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d2b28d19a9d6-zh-CN.json",
+							"receipt_sha256": "62e0d0786338f36e8149592a44ce12256deec01e6a30d6bd3c8c04001a7c921b",
+							"scope": "PR fix/remote-ask-answer @ f519840f8d: new key ui.chat.ask_queue.refusal.not_addressable; legacy keys of the namespace read consistency-only.",
+							"note": "Independent audit; method, glossary/style-guide pins and findings in the receipt."
 						}
 					],
 					"status": "audited"

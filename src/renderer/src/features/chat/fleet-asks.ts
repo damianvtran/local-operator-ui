@@ -46,6 +46,7 @@ import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client"
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PendingAsk } from "../../../../shared/desktop-session-contract";
+import { askOutcomeKey } from "./ask-address";
 import type { AskPresentation } from "./ask-queue";
 import { askQueueView } from "./ask-queue";
 import {
@@ -376,10 +377,18 @@ export function fleetAskConversationLabels(
 			(sessions.get(entry.label.toLocaleLowerCase())?.size ?? 0) > 1 &&
 			typeof sessionId === "string" &&
 			sessionId.length > 0;
-		labels.set(
-			entry.ask.ask_id,
-			shared ? `${entry.label} · ${sessionId.slice(-4)}` : entry.label,
-		);
+		const label = shared
+			? `${entry.label} · ${sessionId.slice(-4)}`
+			: entry.label;
+		/*
+		 * FILED UNDER THE FULL ADDRESS, and under the bare id only as the fallback a
+		 * row with no session has always had. The bare slot is first-come: a second
+		 * conversation's `a-0012` must not overwrite - or be named by - the first's,
+		 * so a reader asks `askOutcomeOf(labels, row)` and gets its own row's name.
+		 */
+		const address = askOutcomeKey(entry.ask);
+		labels.set(address, label);
+		if (!labels.has(entry.ask.ask_id)) labels.set(entry.ask.ask_id, label);
 	}
 	return labels;
 }
@@ -406,8 +415,20 @@ export type FleetAskTitleLookup = (
 export function fleetAskSessionFor(
 	rows: readonly PendingAsk[],
 	askId: string,
+	/**
+	 * The row the user PRESSED, when the caller has it. It names its own session,
+	 * so the answer is addressed to it even when another conversation's row shares
+	 * the bare id and sorts first.
+	 */
+	pressed?: Pick<PendingAsk, "ask_id" | "session_id">,
 ): string | null {
-	const row = rows.find((candidate) => candidate.ask_id === askId);
+	const row =
+		pressed !== undefined &&
+		pressed.ask_id === askId &&
+		typeof pressed.session_id === "string" &&
+		pressed.session_id.length > 0
+			? pressed
+			: rows.find((candidate) => candidate.ask_id === askId);
 	if (!row) return null;
 	const sessionId = row.session_id;
 	return typeof sessionId === "string" && sessionId.length > 0

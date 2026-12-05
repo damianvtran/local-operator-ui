@@ -144,6 +144,7 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import { askApprovalPlacement } from "../ask-command-actions";
 import {
 	type AskAnswerAttempt,
 	type AskDismissReason,
@@ -3515,7 +3516,11 @@ function SessionPanel({
 		const ask = sessionAskFrame?.asks?.find((row) => row.ask_id === taskId);
 		if (
 			ask !== undefined &&
-			askSubmissionEligible({ holdAdvertised: askHoldAdvertised, ask })
+			askSubmissionEligible({
+				holdAdvertised: askHoldAdvertised,
+				ask,
+				remote: askApprovalPlacement.isRemote(sessionId),
+			})
 		) {
 			/*
 			 * THE SAVED DOOR (core #4847). An ordinary first answer is handed to the

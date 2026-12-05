@@ -1,0 +1,54 @@
+{
+  "auditor": "reviewer",
+  "instance": "fca97d0457c4-zh-cn-r2",
+  "model": "openai/gpt-6.2-sol",
+  "date": "2026-12-05",
+  "locale": "zh-CN",
+  "head": "00643bddb6e1651cac79e2e005d90c24c7b94fd8",
+  "scope": "Focused follow-up of the zh-CN text of two added keys. Catalogue wording only; compact-status product behavior is not approved by this receipt. The instance suffix distinguishes this separately instructed audit turn in the same reviewer session from its prior immutable six-locale receipt.",
+  "session": "fca97d0457c4",
+  "model_provenance": "Served openai/gpt-6.2-sol on this resumed audit, verified from provider/model fields of the local runtime usage metadata; anthropic/claude-fable-5-2 was the original configured review model.",
+  "independence": "Reviewer made no catalogue or product edits. The manager brief names translator job 9091a6cde050 for the Chinese retry notice revision. The existing ledger names lopdev coder, model anthropic/claude-sonnet-5-5, session 17556456f412 for the original translation. No independently verified served-model metadata for the revision job; no claim it is the same session or model.",
+  "prior_receipt": "i18n/receipts/fca97d0457c4.json",
+  "glossary": {
+    "core_commit": "b42471d3935cb7e95d64428af27c32626665f4c0",
+    "path": "i18n/glossary.md",
+    "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+    "style_guide_path": "i18n/style-guides/zh-CN.md",
+    "style_guide_sha256": "8f95d89debbd0af848e72e4805e256ef9566632e520a5c6d9b37928cd617142c"
+  },
+  "namespaces": {
+    "ui.chat.ask_answer": {
+      "status": "passed",
+      "key": "ui.chat.ask_answer.secret_not_held",
+      "source_path": "src/i18n/catalogues/en/ui.chat.ask_answer.json",
+      "target_path": "src/i18n/catalogues/zh-CN/ui.chat.ask_answer.json",
+      "context_path": "src/i18n/catalogues/en/ui.chat.ask_answer.context.json",
+      "context_sha256": "d945e3621ff693c3dc3f293965b2950540ca25f72658fdad69ef1f387c9128ef",
+      "sha256": {
+        "en": "e3674bc5f20b2941d00d0a08c68e99a85723cd2532ec16c8c72b4fd9be380c29",
+        "zh-CN": "242324f97b7f5e916bc4c58602457754f0720d29daec47a8378c1ab6d295fc82"
+      },
+      "reviewed_value": "敏感信息请求的回答不会保存以供重试。重新连接后，查看此问题。",
+      "review": "The revision now explicitly identifies the answer to the sensitive-information request, using the adjacent notice’s 敏感信息请求. It says the answer is not retained for retry and directs the user to the same question after reconnecting, without promising an automatic retry. The two short sentences use native full stops; the second uses a direct imperative rather than the prohibited unsolicited politeness marker.",
+      "findings": []
+    },
+    "ui.chat.ask_queue": {
+      "status": "passed",
+      "key": "ui.chat.ask_queue.status.held",
+      "source_path": "src/i18n/catalogues/en/ui.chat.ask_queue.json",
+      "target_path": "src/i18n/catalogues/zh-CN/ui.chat.ask_queue.json",
+      "context_path": "src/i18n/catalogues/en/ui.chat.ask_queue.context.json",
+      "context_sha256": "f6d7ca650e87bfd99d386b461390feafa01fb4007ab82c91a3bda2d81c2bef49",
+      "sha256": {
+        "en": "22177d1bad2b2e24cb75c0c24c7af48fa0470236604493946b6b3c69a0edc81d",
+        "zh-CN": "4771d1688b7cafec858eb2819dd74de640e2517099bae8c4116bcf37b6a02c10"
+      },
+      "reviewed_value": "回答已保存——等待送达",
+      "review": "Already saved and awaiting delivery, not in flight or delivered. The compact leading clause 回答已保存 stands on its own; the unspaced paired em dash and no final period conform to context and sibling Chinese statuses. The bytes are unchanged since the earlier product-render finding; the wording is clean independently of consumer behavior.",
+      "findings": []
+    }
+  },
+  "mechanics": "For each target, the named key is the sole addition against HEAD and target/English key sets match; each addition is NFC and parameterless, parses/formats as one IntlMessageFormat literal, and has no manual bidi controls. Coverage check passed for seven gated languages and 195 namespaces with zero allowed missing keys.",
+  "limits": "No pixel fit, live UI, or full-namespace review. Prior held badge failure was observed with actual askRowStatusWord returning the full sentence at the reviewed head; separate product work and direct regression proof are required. It is not an error in the translation."
+}

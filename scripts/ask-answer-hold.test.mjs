@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -28,6 +28,10 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/renderer/src/features/chat/ask-submissions";',
+			'export { askOutcomeKey, askOutcomeOf, askLabelOf } from "./src/renderer/src/features/chat/ask-address";',
+			'export { askLeadClause, askSubmissionPhaseWord } from "./src/renderer/src/features/chat/ask-queue";',
+			'export { fleetAskSessionFor, fleetAskConversationLabels } from "./src/renderer/src/features/chat/fleet-asks";',
+			'export { groupItems, withAskSubmissions, isProvisionalAsk, isLiveAsk } from "./src/renderer/src/features/notifications/notifications-model";',
 			'export { answerQueuedAsk, askAnswerReceipt, answerOutcomeIsUnknown } from "./src/renderer/src/features/chat/ask-answer";',
 			'export { askQueueView, askStatusText, askAnswerHeld, askSubmissionPending, askRowStatusWord } from "./src/renderer/src/features/chat/ask-queue";',
 			'export { fleetAskRows, fleetAsksOutstanding } from "./src/renderer/src/features/chat/fleet-asks";',
@@ -81,6 +85,15 @@ const {
 	askRowStatusWord,
 	fleetAskRows,
 	fleetAsksOutstanding,
+	fleetAskSessionFor,
+	fleetAskConversationLabels,
+	askOutcomeKey,
+	askOutcomeOf,
+	askLabelOf,
+	askLeadClause,
+	groupItems,
+	withAskSubmissions,
+	isProvisionalAsk,
 	resolveSessionAskFrame,
 	DesktopControlError,
 	desktopRequestSchema,
@@ -162,13 +175,18 @@ test("A: the press leaves Pending on the synchronous frame, before any reply", a
 	/* No await between the press and this read: this IS the first frame. */
 	const outcomes = askSubmissionOutcomes(store.getSnapshot());
 	const view = askQueueView({ asks: frame, asks_open: 2 }, outcomes, SESSION);
+	assert.deepEqual(
+		Object.keys(outcomes),
+		[askSubmissionKey(target())],
+		"an unscoped (fleet) read is keyed by the FULL address, never the bare id",
+	);
 	assert.equal(
 		view.rows.filter((row) => row.canAnswer).length,
 		1,
 		"the pressed card is no longer answerable (out of Pending)",
 	);
 	assert.equal(view.open, 1, "and the open count is decremented");
-	assert.equal(outcomes["a-1"].sending, true);
+	assert.equal(askOutcomeOf(outcomes, frame[0]).sending, true);
 	const pressed = view.rows.find((row) => row.ask.ask_id === "a-1");
 	assert.equal(askStatusText(pressed.ask, NOW), "Sending your answer…");
 	assert.equal(
@@ -625,4 +643,365 @@ test("a held 202 is never classified as an unknown outcome", async () => {
 		state: "held",
 		submissionId: "press-00000001",
 	});
+});
+
+/* ------------------------------------------------ review round 1 (R1-R4) */
+
+const OTHER_SESSION = "s-2";
+
+test("R1: a refusal recorded for A/a-0012 never reaches B/a-0012, original present or absent", async () => {
+	const store = makeStore();
+	press(
+		store,
+		async () => {
+			throw refusal(
+				409,
+				"ask_already_answered",
+				"Synthetic original ask was declined",
+			);
+		},
+		{ askId: "a-0012" },
+	);
+	await tick();
+	const snap = store.getSnapshot();
+	const rowA = ask("a-0012", { session_id: SESSION });
+	const rowB = ask("a-0012", { session_id: OTHER_SESSION });
+	/* The fleet read: no session scope, keyed by full address. */
+	const fleet = askSubmissionOutcomes(snap);
+	assert.equal(
+		askOutcomeOf(fleet, rowA)?.refused,
+		"Synthetic original ask was declined",
+	);
+	assert.equal(
+		askOutcomeOf(fleet, rowB),
+		undefined,
+		"B's lookup finds nothing: original absent from the list",
+	);
+	/* Both rows displayed: each reads only its own record. */
+	const view = askQueueView({ asks: [rowA, rowB], asks_open: 2 }, fleet);
+	assert.equal(view.rows.length, 2);
+	assert.notEqual(askOutcomeKey(rowA), askOutcomeKey(rowB));
+	/* A held outcome of A cannot promote B's own open row. */
+	const heldStore = makeStore();
+	press(heldStore, async () => held("press-00000001"), { askId: "a-0012" });
+	await tick();
+	const heldView = askQueueView(
+		{ asks: [rowB], asks_open: 1 },
+		askSubmissionOutcomes(heldStore.getSnapshot()),
+	);
+	assert.equal(heldView.rows[0].canAnswer, true, "B stays answerable");
+	assert.equal(
+		fleetAskRows({ asks: [rowB] }, heldStore.getSnapshot())[0].status,
+		"open",
+	);
+});
+
+test("R1: the pressed row, not a search by bare id, names the session", () => {
+	const rows = [
+		ask("a-0012", { session_id: SESSION }),
+		ask("a-0012", { session_id: OTHER_SESSION }),
+	];
+	assert.equal(
+		fleetAskSessionFor(rows, "a-0012"),
+		SESSION,
+		"legacy search: first twin",
+	);
+	assert.equal(fleetAskSessionFor(rows, "a-0012", rows[1]), OTHER_SESSION);
+	const labels = fleetAskConversationLabels(rows, (id) => `Chat ${id}`);
+	assert.equal(askLabelOf(labels, rows[0]), "Chat s-1");
+	assert.equal(
+		askLabelOf(labels, rows[1]),
+		"Chat s-2",
+		"each twin keeps its own name",
+	);
+});
+
+const answered = (overrides = {}) =>
+	ask("a-1", {
+		status: "answered",
+		delivered: false,
+		submission_id: "press-00000001",
+		answers: { q1: ["A"] },
+		...overrides,
+	});
+
+test("R3: the index proving the SAME submission delivered beats a stale held frame", () => {
+	const frame = { asks: [answered()], asks_open: 0, asks_truncated: null };
+	const aggregate = {
+		capability: "live",
+		rows: [answered({ delivered: true })],
+	};
+	const out = resolveSessionAskFrame(SESSION, frame, aggregate);
+	assert.equal(out.asks[0].delivered, true);
+	assert.equal(askAnswerHeld(out.asks[0]), false);
+	/* The same proof from this app's own reconciled record, with no index row. */
+	const store = makeStore();
+	press(store, async (request) => held(request.submissionId));
+	return tick().then(() => {
+		store.reconcile([
+			answered({ delivered: true, submission_id: "press-00000001" }),
+		]);
+		const frame2 = { asks: [answered()], asks_open: 0, asks_truncated: null };
+		const out2 = resolveSessionAskFrame(
+			SESSION,
+			frame2,
+			{ capability: "live", rows: [] },
+			store.getSnapshot(),
+		);
+		assert.equal(out2.asks[0].delivered, true);
+	});
+});
+
+test("R3: delivery proof never overwrites newer cells, another press, or a newer frame", () => {
+	const resolve = (frameRow, indexRow) =>
+		resolveSessionAskFrame(
+			SESSION,
+			{ asks: [frameRow], asks_open: 0, asks_truncated: null },
+			{ capability: "live", rows: [indexRow] },
+		).asks[0];
+	/* newer revision in the frame; index delivers the OLDER cells -> frame kept */
+	const revised = answered({ revised_at: 200, answers: { q1: ["B"] } });
+	const kept = resolve(revised, answered({ delivered: true, revised_at: 100 }));
+	assert.equal(kept.delivered, false);
+	assert.deepEqual(kept.answers, { q1: ["B"] });
+	/* another press's delivery is not evidence */
+	assert.equal(
+		resolve(
+			answered(),
+			answered({ delivered: true, submission_id: "press-other-0001" }),
+		).delivered,
+		false,
+	);
+	/* a delivered frame is never un-delivered by a stale index */
+	assert.equal(
+		resolve(answered({ delivered: true }), answered({ delivered: false }))
+			.delivered,
+		true,
+	);
+	/* a terminal declined frame is untouched */
+	assert.equal(
+		resolve(answered({ status: "declined" }), answered({ delivered: true }))
+			.status,
+		"declined",
+	);
+});
+
+test("R4: known remote / relay / mirrored rows never carry an id", () => {
+	const base = { holdAdvertised: true, ask: ask("a-1") };
+	assert.equal(askSubmissionEligible(base), true);
+	assert.equal(askSubmissionEligible({ ...base, remote: true }), false);
+	assert.equal(
+		askSubmissionEligible({ ...base, ask: ask("a-1", { origin: "peer-1" }) }),
+		false,
+	);
+	assert.equal(
+		askSubmissionEligible({ ...base, ask: ask("a-1", { locality: "remote" }) }),
+		false,
+	);
+	assert.equal(
+		askSubmissionEligible({ ...base, ask: ask("a-1", { relay: true }) }),
+		false,
+	);
+	assert.equal(
+		askSubmissionEligible({ ...base, remote: false }),
+		true,
+		"unknown placement still saves",
+	);
+});
+
+const liveOnly = () =>
+	refusal(
+		409,
+		"ask_answer_live_only",
+		"This answer cannot be held for this ask.",
+	);
+
+test("R4: 409 ask_answer_live_only -> exactly ONE no-ID write, even when it answers busy", async () => {
+	const store = makeStore();
+	const bodies = [];
+	press(store, async (request) => {
+		bodies.push(request.submissionId ?? null);
+		if (request.submissionId !== undefined) throw liveOnly();
+		throw refusal(503, "runtime_busy", "The owner is busy.");
+	});
+	await tick();
+	await tick();
+	assert.deepEqual(
+		bodies,
+		["press-00000001", null],
+		"id once, then ONE no-ID write",
+	);
+	store.backendAnswered();
+	await tick();
+	assert.equal(bodies.length, 2, "no automatic repeat of the live write");
+	const snap = store.getSnapshot();
+	assert.equal(snap.submissions.size, 0, "overlay off: nothing claims a save");
+	assert.equal(
+		snap.refusals.size,
+		1,
+		"old outcome behaviour: the sentence is recorded",
+	);
+});
+
+test("R4: live-only fallback that is accepted settles as a live acceptance", async () => {
+	const store = makeStore();
+	const settles = [];
+	press(
+		store,
+		async (request) => {
+			if (request.submissionId !== undefined) throw liveOnly();
+			return { detail: "answered" };
+		},
+		{ onSettle: (settle) => settles.push(settle) },
+	);
+	await tick();
+	await tick();
+	assert.deepEqual(settles, [{ status: "accepted", phase: "sent" }]);
+});
+
+test("R4: a lost first negotiation repeats the SAME id, then one no-ID write", async () => {
+	const store = makeStore();
+	const bodies = [];
+	press(store, async (request) => {
+		bodies.push(request.submissionId ?? null);
+		if (bodies.length === 1) throw refusal(503, "runtime_unreachable", "lost");
+		if (request.submissionId !== undefined) throw liveOnly();
+		return { detail: "answered" };
+	});
+	await tick();
+	store.backendAnswered();
+	await tick();
+	await tick();
+	assert.deepEqual(bodies, ["press-00000001", "press-00000001", null]);
+});
+
+test("R4: any OTHER refusal is not read as 'nothing was written'", async () => {
+	const store = makeStore();
+	const bodies = [];
+	press(store, async (request) => {
+		bodies.push(request.submissionId ?? null);
+		throw refusal(409, "ask_already_answered", "already answered");
+	});
+	await tick();
+	await tick();
+	assert.deepEqual(bodies, ["press-00000001"], "no fallback write");
+});
+
+test("zh-CN compact status: both native and spaced dash separators cut to the lead clause", () => {
+	assert.equal(askLeadClause("回答已保存——等待送达"), "回答已保存");
+	assert.equal(
+		askLeadClause("Answer saved — waiting for delivery"),
+		"Answer saved",
+	);
+	assert.equal(askLeadClause("已保存 —— 等待"), "已保存");
+	assert.equal(askLeadClause("No separator"), "No separator");
+});
+
+const reelItem = (askId, overrides = {}) => ({
+	id: `ask:${SESSION}:${askId}`,
+	source: "ask",
+	session: { id: SESSION, title: "S" },
+	updated_at: NOW,
+	read: false,
+	dismissed: false,
+	priority: "normal",
+	title: "Q",
+	excerpt: "",
+	repeat_count: 1,
+	ask: { status: "open" },
+	...overrides,
+});
+
+test("R2: a pressed ask leaves Waiting on you with no read and no answered claim", () => {
+	const a = reelItem("a-1");
+	const b = reelItem("a-2");
+	const phaseOf = (item) => (item.id === a.id ? "sending" : undefined);
+	const waiting = withAskSubmissions([a, b], phaseOf);
+	assert.equal(waiting[0].ask.submission, "sending");
+	assert.equal(waiting[0].ask.status, "open", "server word untouched");
+	assert.equal(waiting[0].read, false, "a press is not a read");
+	assert.equal(waiting[1], b, "unpressed rows are the same objects");
+	const groups = groupItems([], waiting, "time", NOW);
+	const pinned = groups.find((group) => group.kind === "waiting");
+	assert.deepEqual(
+		pinned.items.map((item) => item.id),
+		[b.id],
+	);
+	const rest = groups
+		.filter((group) => group.kind !== "waiting")
+		.flatMap((group) => group.items);
+	assert.deepEqual(
+		rest.map((item) => item.id),
+		[a.id],
+		"kept in the reel, once",
+	);
+	/* refusal clears the record: the row is back in Waiting. */
+	const back = groupItems(
+		[],
+		withAskSubmissions([a, b], () => undefined),
+		"time",
+		NOW,
+	);
+	assert.equal(back.find((group) => group.kind === "waiting").items.length, 2);
+	/* identity is preserved when nothing is pending */
+	const same = [a, b];
+	assert.equal(
+		withAskSubmissions(same, () => undefined),
+		same,
+	);
+	assert.equal(isProvisionalAsk(waiting[0]), true);
+});
+
+/* ---------------------------------------------- queued-ask rail removal */
+
+test("queued-ask option and Other rows carry no start rail; fill and focus survive", () => {
+	const panel = readFileSync(
+		"src/renderer/src/features/chat/components/asks/ask-panel.tsx",
+		"utf8",
+	);
+	assert.doesNotMatch(panel, /border-s-2/, "no start rail on any ask row");
+	assert.doesNotMatch(
+		panel,
+		/border-accent bg-row-selected/,
+		"no accent rail on the selected row",
+	);
+	assert.match(panel, /chosen \? "bg-row-selected" : "hover:bg-row-hover"/);
+	assert.match(
+		panel,
+		/other\.open \? "bg-row-selected" : "hover:bg-row-hover"/,
+	);
+	/* x-alignment: the 2px the rail took is kept as padding. */
+	assert.equal((panel.match(/pe-2 ps-2\.5 py-1\.5/g) ?? []).length, 2);
+});
+
+test("a failed-send bubble loses only its red side rail; the recovery line stays", () => {
+	const transcript = readFileSync(
+		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
+		"utf8",
+	);
+	assert.doesNotMatch(transcript, /border-l border-danger/);
+	assert.match(
+		transcript,
+		/group-focus-visible:outline-2/,
+		"keyboard focus outline kept",
+	);
+	assert.match(
+		transcript,
+		/<UndeliveredLine undelivered=\{undelivered\} \/>/,
+		"recovery indicator kept",
+	);
+});
+
+test("D1-D3: the sending mark spins, Change answer reads disabled, tracked status is a live region", () => {
+	const panel = readFileSync(
+		"src/renderer/src/features/chat/components/asks/ask-panel.tsx",
+		"utf8",
+	);
+	assert.match(panel, /Icon: Loader2, className: "text-ink-muted"/);
+	assert.match(panel, /submissionPending && "animate-spin"/);
+	assert.match(
+		panel,
+		/busy\s*\?\s*"border-hairline bg-surface text-ink-dim"\s*:\s*"border-control text-ink hover:bg-row-hover"/,
+	);
+	assert.match(panel, /<output\s+data-lo-ask-status-line=""/);
 });

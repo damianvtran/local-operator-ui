@@ -66,6 +66,8 @@ import type {
 import { askQueuePublished, askSubmissionPending } from "./ask-queue";
 import {
 	type AskSubmissionSnapshot,
+	askRowWithDeliveryProof,
+	askRowWithStoredDelivery,
 	askRowWithSubmission,
 } from "./ask-submission-rows";
 
@@ -156,7 +158,22 @@ const savedOverStaleOpen = (
 			indexed.set(row.ask_id, row);
 	let moved = 0;
 	const next = rows.map((row) => {
-		if (!OUTSTANDING.has(row.status)) return row;
+		/*
+		 * A SETTLED ROW IS THE NEWER FACT AND STAYS - except that DELIVERY is
+		 * monotonic for the same saved answer. The frame can still say
+		 * `answered/delivered:false` (its owner has not folded the consume yet) after
+		 * the index, or this app's own reconciled record, proved that same
+		 * submission delivered; keeping the frame's word would leave the card on
+		 * "Answer saved - waiting for delivery" for an answer the agent already has.
+		 * Cells and revisions are never taken from the older source
+		 * (`askRowWithDeliveryProof`).
+		 */
+		if (!OUTSTANDING.has(row.status))
+			return askRowWithStoredDelivery(
+				askRowWithDeliveryProof(row, indexed.get(row.ask_id)),
+				saved,
+				sessionId,
+			);
 		const fromIndex = indexed.get(row.ask_id);
 		const settled =
 			fromIndex ??

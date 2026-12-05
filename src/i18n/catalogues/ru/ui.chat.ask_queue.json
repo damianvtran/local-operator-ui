@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "Отклонено — агент уведомлён",
 	"ui.chat.ask_queue.status.dismissed": "Убрано — ответ не отправлялся",
 	"ui.chat.ask_queue.status.expired": "Устарело — на этот запрос уже нельзя ответить; спросите агента ещё раз",
+	"ui.chat.ask_queue.status.held": "Ответ сохранён — ожидает передачи",
 	"ui.chat.ask_queue.status.late": "Ответ дан с опозданием — агент уведомлён",
 	"ui.chat.ask_queue.status.open": "В очереди — агент продолжает работу",
 	"ui.chat.ask_queue.status.timed_out": "Срок ответа истёк — агент продолжает без вашего ответа",
