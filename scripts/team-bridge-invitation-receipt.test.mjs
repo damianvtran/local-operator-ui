@@ -319,6 +319,7 @@ test("an account receipt crosses a stale tenant list, opens exact Join, and unlo
 });
 
 test("an omitted account receipt cannot unlock stale tenant membership while the exact list is held", async () => {
+	const statusGate = deferred();
 	const reconcileTenant = deferred();
 	const reconcileHistory = deferred();
 	const active = { ...joinReceipt(GROUP), latest_seq: 1, unread_count: 1 };
@@ -329,6 +330,7 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 		path: `/team-bridge?tenant=${SHARED}`,
 		waitReady: false,
 		receiptNav: true,
+		statusGate,
 		seed: ({ fixture }) => {
 			seedRooms(fixture, () => invites);
 			const listFor = fixture.listFor;
@@ -341,7 +343,23 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 	});
 	try {
 		const { client, fixture, host } = app;
+		const accountListQuery = () =>
+			client.getQueryCache().find({ queryKey: accountKey, exact: true });
+		await until(accountListQuery, "owned list observer while status is held");
+		assert.equal(accountListQuery().isActive(), false);
+		assert.equal(
+			accountListQuery().gcTime,
+			client.getDefaultOptions().queries.gcTime,
+			"an observer waiting for authority inherits the renderer default",
+		);
+		await act(async () => statusGate.resolve());
 		await untilAccountBaseline(app);
+		assert.equal(accountListQuery().isActive(), true);
+		assert.equal(
+			accountListQuery().gcTime,
+			30 * 60_000,
+			"the admitted list stays warm without a shell watcher",
+		);
 		const tenantKey = ui.teamBridgeKeys.conversations(OTHER, ACCOUNT);
 		const historyKey = ui.teamBridgeKeys.messages(GROUP.id, OTHER, ACCOUNT);
 		await act(async () => {
