@@ -334,6 +334,13 @@
 		"role": "status line of an ask too old to answer",
 		"tone": "short status, em dash, instruction"
 	},
+	"ui.chat.ask_queue.status.held": {
+		"length": "",
+		"note": "The answer is stored on the computer and will be handed to the agent when its session is next able to read it; the agent has not seen it yet. Stronger than the neighbouring \"Answered — delivering\": the user can leave the screen and the answer is not lost.",
+		"placeholders": {},
+		"role": "status line of an ask whose answer is saved and has not been handed to the agent yet",
+		"tone": "short status, em dash, consequence; no full stop"
+	},
 	"ui.chat.ask_queue.status.late": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",

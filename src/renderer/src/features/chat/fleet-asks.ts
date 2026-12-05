@@ -44,9 +44,15 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
 import type { PendingAsk } from "../../../../shared/desktop-session-contract";
 import type { AskPresentation } from "./ask-queue";
 import { askQueueView } from "./ask-queue";
+import {
+	type AskSubmissionSnapshot,
+	askRowWithSubmission,
+} from "./ask-submission-rows";
+import { askSubmissions } from "./ask-submissions";
 
 /**
  * The aggregate read's cache key.
@@ -109,7 +115,19 @@ export const FLEET_ASKS_POLL_MS = 10_000;
  * dropped rather than rendered inert - the same rule `mesh-approvals.ts`'s
  * `approvalRows` follows for a row missing its id or state.
  */
-export function fleetAskRows(value: unknown): PendingAsk[] {
+export function fleetAskRows(
+	value: unknown,
+	/*
+	 * THE PRESSES THIS APP STILL HOLDS (`ask-submissions.ts`), painted over the
+	 * read. An aggregate answer can predate a press - a read already in flight when
+	 * the user pressed, or one served from the cache on a remount - and its `open`
+	 * row would put an answered card back in Pending with live options. A saved id
+	 * beats that stale frame; a row the wire has SETTLED is returned untouched, so
+	 * a stale provisional answer can never overwrite a later revision or delivery
+	 * (`askRowWithSubmission`).
+	 */
+	saved?: AskSubmissionSnapshot,
+): PendingAsk[] {
 	const source = Array.isArray(value)
 		? value
 		: ((value as { asks?: unknown } | null)?.asks ?? []);
@@ -121,7 +139,11 @@ export function fleetAskRows(value: unknown): PendingAsk[] {
 		if (typeof row.ask_id !== "string" || row.ask_id.length === 0) continue;
 		const sessionId = row.session_id;
 		if (typeof sessionId !== "string" || sessionId.length === 0) continue;
-		rows.push(row);
+		rows.push(
+			saved === undefined || saved.submissions.size === 0
+				? row
+				: askRowWithSubmission(row, saved, sessionId),
+		);
 	}
 	return rows;
 }
@@ -499,7 +521,32 @@ export function useFleetAsks(): FleetAsks {
 		},
 		client,
 	);
-	const rows = query.data ?? null;
+	/*
+	 * THE READ LANDING IS THE APP'S RECONNECT EVIDENCE (`ask-submissions.ts`). Each
+	 * fresh answer first folds what the index says about the presses this app holds
+	 * (a delivered row), then re-sends any press whose acknowledgement was lost -
+	 * with its SAME id, so the backend replays rather than records twice. Keyed on
+	 * `dataUpdatedAt`, so it runs once per read rather than once per render; every
+	 * mounted reader of this shared key runs it, and both calls are idempotent (the
+	 * store sends one attempt per press at a time).
+	 */
+	const read = query.data;
+	const readAt = query.dataUpdatedAt;
+	useEffect(() => {
+		if (read === undefined || readAt === 0) return;
+		askSubmissions.reconcile(read);
+		askSubmissions.backendAnswered();
+	}, [read, readAt]);
+	const saved = useSyncExternalStore(
+		askSubmissions.subscribe,
+		askSubmissions.getSnapshot,
+		askSubmissions.getSnapshot,
+	);
+	/* Memoised: every reader keys effects and memos on this array's identity. */
+	const rows = useMemo(
+		() => (read === undefined ? null : fleetAskRows(read, saved)),
+		[read, saved],
+	);
 	/*
 	 * `retryDesktopQuery` has already spent its budget by the time
 	 * `query.error` is set, so a failure reaching here is settled enough to

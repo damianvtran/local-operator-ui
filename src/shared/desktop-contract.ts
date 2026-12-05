@@ -3179,6 +3179,26 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * `revise` follows above.
 			 */
 			reason: z.enum(["answered_in_chat", "moot"]).optional(),
+			/**
+			 * THE PRESS'S OWN IDENTITY, for a backend that SAVES a first answer before
+			 * its owner has seen it (`features.ask_answer_hold`, core #4847).
+			 *
+			 * One id per press, minted by the renderer and repeated UNCHANGED on every
+			 * retry of that press: the backend answers the same 202 (or 200 once the
+			 * owner consumed it) to the same id and payload, so a lost acknowledgement
+			 * can be repeated without ever recording a second answer.
+			 *
+			 * GATED AND NARROW, for the reason `dismiss` gives: `Answer` is
+			 * `extra="forbid"`, so an older daemon answers 422 to the field. It is sent
+			 * only where the capability is advertised, and only on a whole FIRST answer
+			 * (the rules below refuse it beside revise/decline/dismiss) - the backend
+			 * itself answers 422 to any other shape. Core's own bound: 8-64 of
+			 * `[A-Za-z0-9_-]`, which a UUID fits.
+			 */
+			submissionId: z
+				.string()
+				.regex(/^[A-Za-z0-9_-]{8,64}$/)
+				.optional(),
 		})
 		/*
 		 * A PLAIN `ZodObject`, with the mutual-exclusion rules on the UNION below.
@@ -6978,6 +6998,24 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 				 * to require — and the fields it cannot honour are refused in words, the
 				 * backend's own `Answer.one_answer` rule restated at the client boundary.
 				 */
+				/*
+				 * A SUBMISSION ID NAMES A WHOLE FIRST ANSWER AND NOTHING ELSE. A revision,
+				 * a decline and a dismissal each keep their live path on the backend, which
+				 * answers 422 to the id beside any of them - refused here so the user is
+				 * not told an act failed that was never sent.
+				 */
+				if (
+					request.submissionId !== undefined &&
+					(request.answers === undefined ||
+						request.revise === true ||
+						request.decline === true ||
+						request.dismiss === true)
+				)
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						message: "A submission id applies to a whole first answer",
+						path: ["submissionId"],
+					});
 				if (request.dismiss === true) {
 					if (
 						request.answers !== undefined ||
@@ -7070,6 +7108,13 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 					code: z.ZodIssueCode.custom,
 					message: "dismiss applies to a queued ask",
 					path: ["dismiss"],
+				});
+			if (request.submissionId !== undefined)
+				/* A gate re-issues under its own idempotent settle; the id names a queued ask. */
+				ctx.addIssue({
+					code: z.ZodIssueCode.custom,
+					message: "A submission id applies to a queued ask",
+					path: ["submissionId"],
 				});
 			if (request.reason !== undefined)
 				ctx.addIssue({
@@ -12298,6 +12343,13 @@ export function desktopEndpoint(request: DesktopRequest): {
 						 * asserting an intent it does not have.
 						 */
 						...(request.revise === true ? { revise: true } : {}),
+						/*
+						 * Absent unless the press minted one, so every body an older backend
+						 * can receive keeps its exact previous bytes (`extra="forbid"`).
+						 */
+						...(request.submissionId !== undefined
+							? { submission_id: request.submissionId }
+							: {}),
 						/*
 						 * The dismissal modifier and its reason, on the same absent-when-not-
 						 * asked-for rule: an older harness refuses the field outright

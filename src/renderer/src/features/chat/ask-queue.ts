@@ -1324,7 +1324,26 @@ export type AskOutcome = {
 			};
 		};
 		reason?: AskDismissReason;
+		/**
+		 * The SAVED-SUBMISSION facts of this answer, when the press carried an id
+		 * (`ask-submissions.ts`, core #4847). Three different things a reader must
+		 * not confuse, which is why the phase travels rather than a boolean:
+		 * `sending` - the POST is out and NOTHING is claimed about disk; `held` - the
+		 * backend answered 202, so the answer is on disk and its owner has not
+		 * consumed it; `delivered` - the owner consumed it. Absent for every legacy
+		 * acceptance, which keeps today's `Answered — delivering`.
+		 */
+		submission?: { id: string; phase: "sending" | "held" | "delivered" };
 	};
+	/**
+	 * A SECRET ANSWER THAT FAILED IS NOT SAVED FOR RETRY, and the card says so on a
+	 * line of its own under the failure. A hold-capable backend saves ordinary
+	 * answers before their owner sees them; a secret keeps the live path (the raw
+	 * value is never staged on disk or in the shared store), so the durability the
+	 * rest of the queue now has does not cover it. Set only against a backend that
+	 * advertises the hold - an older one never implied otherwise.
+	 */
+	secretNotHeld?: boolean;
 	/**
 	 * Send the SAME act again, after a transport failure (`useAskOutcomes`). Present
 	 * only on a failure the press can recover from: an owner's verdict is final and
@@ -1446,6 +1465,31 @@ export const askWithLocalSettle = (
 				? {}
 				: { dismissed_reason: settled.reason }),
 		};
+	const submission = settled.submission;
+	if (submission !== undefined && settled.status === "answered")
+		/*
+		 * A SAVED SUBMISSION PAINTS WHAT IS KNOWN ABOUT IT AND NO MORE. While the POST
+		 * is out the row carries the client-only `submission_pending` and NO id: the
+		 * id is the wire's own mark of "on disk" (`askStatusText`), and a frame that
+		 * showed it before the 202 would be claiming a save nobody acknowledged. The
+		 * stamp is `unverified` once held because that is how core records a saved
+		 * Submit - it is not destructive consent, so the change row's Confirm stays
+		 * withheld exactly as it will be when the wire's own row arrives - and absent
+		 * while sending, when nothing has been stamped at all.
+		 */
+		return {
+			...ask,
+			status: "answered",
+			answered_at: settled.at,
+			...(submission.phase === "sending"
+				? { submission_pending: true }
+				: {
+						answered_by: { surface: "unverified" },
+						submission_id: submission.id,
+					}),
+			delivered: submission.phase === "delivered",
+			...(settled.answers === undefined ? {} : { answers: settled.answers }),
+		};
 	return {
 		...ask,
 		status: settled.status,
@@ -1454,6 +1498,50 @@ export const askWithLocalSettle = (
 		delivered: false,
 		...(settled.answers === undefined ? {} : { answers: settled.answers }),
 	};
+};
+
+/**
+ * Whether this row is a provisional answer whose POST has not been acknowledged.
+ *
+ * `submission_pending` is CLIENT-ONLY (`askWithLocalSettle` is its one writer and
+ * no backend sends it): the marker rides the row rather than the card's own record
+ * so every reader of the row - the card, its one-line settled form, the fleet
+ * pane, the session drawer - says the same thing about it without each holding a
+ * copy of the mutation.
+ */
+export const askSubmissionPending = (ask: PendingAsk): boolean =>
+	ask.submission_pending === true && ask.delivered !== true;
+
+/**
+ * Whether the wire (or the 202 this app holds) says the answer is SAVED and not
+ * yet consumed: a recorded answer that carries a `submission_id` and is not
+ * delivered. Read from the row alone, so a relaunch with no local memory paints
+ * the same state from the index.
+ */
+export const askAnswerHeld = (ask: PendingAsk): boolean =>
+	ask.status === "answered" &&
+	ask.delivered !== true &&
+	typeof ask.submission_id === "string" &&
+	ask.submission_id.length > 0;
+
+/** The in-flight sentence, shared with the blocking dock so one act has one wording. */
+export const askSendingText = (): string => t("ui.chat.ask_panel.dock.sending");
+
+/**
+ * The settled half's ONE-LINE word for a row, which is the status word except for
+ * the one row that has no status yet: a provisional answer still in flight is not
+ * `Answered`, and the one-line form must not say it is.
+ */
+export const askRowStatusWord = (ask: PendingAsk): string => {
+	if (askSubmissionPending(ask)) return askSendingText();
+	if (askAnswerHeld(ask)) {
+		/* The word is the sentence's leading clause, as `askStatusWord` derives it. */
+		const held = t("ui.chat.ask_queue.status.held");
+		const cut = held.indexOf(" — ");
+		return cut === -1 ? held : held.slice(0, cut);
+	}
+	const status = isKnownAskStatus(ask.status) ? ask.status : "unknown";
+	return askStatusWord(status);
 };
 
 const OPEN_STATUSES: ReadonlySet<string> = new Set(["open", "timed_out"]);
@@ -1904,6 +1992,17 @@ export const askPanelHalves = (
  */
 export const askStatusText = (ask: PendingAsk, nowMs: number): string => {
 	const presentation = presentAsk(ask);
+	/*
+	 * THE TWO SAVED-SUBMISSION STATES COME FIRST, because both are `answered` rows
+	 * the generic sentence would misdescribe. In flight, nothing is claimed about
+	 * the queue at all (the POST has not been acknowledged); held, the claim is
+	 * exactly the backend's 202 - on disk, not yet handed to the agent - which is
+	 * a stronger and different fact from `Answered — delivering`'s "the owner took
+	 * it". A `late` held row keeps its own sentence below: it already states the
+	 * delivery condition.
+	 */
+	if (askSubmissionPending(ask)) return askSendingText();
+	if (askAnswerHeld(ask)) return t("ui.chat.ask_queue.status.held");
 	if (presentation.status === "late" && presentation.delivering)
 		return askLateUndeliveredText();
 	/* A local acknowledgement can stay expanded in its action slot after the

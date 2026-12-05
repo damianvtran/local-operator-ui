@@ -110,10 +110,11 @@ import {
 	askPanelHalves,
 	askQuestionIsAnswered,
 	askRevisionDraft,
+	askRowStatusWord,
 	askSecretPlaceholder,
 	askSettledAnswers,
 	askStatusText,
-	askStatusWord,
+	askSubmissionPending,
 	askTicks,
 	draftFor,
 } from "../../ask-queue";
@@ -1918,7 +1919,15 @@ const AskRow = ({
 			 * enabled; the line says the act is in flight. The dismissal chooser states its
 			 * own (`Dismissing…`) on the pressed reason, so it is not said twice.
 			 */}
-			{outcome?.sending === true && !dismissOpen ? (
+			{/*
+			 * A SAVED SUBMISSION SAYS IT ON THE STATUS LINE INSTEAD (core #4847). The
+			 * card has already left Pending for that press, so its status line reads
+			 * "Sending your answer…" (`askStatusText`) - and this line under it would
+			 * say the same thing a second time.
+			 */}
+			{outcome?.sending === true &&
+			!dismissOpen &&
+			!askSubmissionPending(ask) ? (
 				<output
 					data-lo-ask-sending=""
 					className="flex items-center gap-1.5 text-ink-muted text-meta"
@@ -1957,6 +1966,22 @@ const AskRow = ({
 							{t("ui.common.actions.retry")}
 						</button>
 					) : null}
+				</output>
+			) : null}
+			{outcome?.refused && outcome.secretNotHeld === true ? (
+				/*
+				 * THE ONE SUBMISSION THE BACKEND DOES NOT SAVE (core #4847). Its own line
+				 * and its own message rather than a clause appended to the failure above:
+				 * the failure says what happened to this press, and this says what that
+				 * means for a secret - nothing is on disk to deliver later, so the
+				 * question has to be looked at again. Muted: it is a fact about the
+				 * feature, not a second failure.
+				 */
+				<output
+					data-lo-ask-secret-not-held=""
+					className="text-ink-muted text-meta"
+				>
+					{t("ui.chat.ask_answer.secret_not_held")}
 				</output>
 			) : null}
 			{outcome?.changed === true ? (
@@ -3105,7 +3130,8 @@ export const AskPanel = ({
 		 * the question (operator ask, 2026-10-05) - and it travels in the
 		 * accessible name as well.
 		 */
-		const word = askStatusWord(presentation.status);
+		/* A provisional answer still in flight is not `Answered` yet (`askRowStatusWord`). */
+		const word = askRowStatusWord(presentation.ask);
 		// Only the expanded card can host links. Keep the trigger's visible text
 		// and accessible name on the same inert prose and link labels.
 		const question =

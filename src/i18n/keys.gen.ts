@@ -5182,6 +5182,7 @@ export type MessageParams = {
 	"ui.chat.ask_answer.not_sent": { reason: string };
 	"ui.chat.ask_answer.request_failed": undefined;
 	"ui.chat.ask_answer.secret_docked": undefined;
+	"ui.chat.ask_answer.secret_not_held": undefined;
 	"ui.chat.ask_answer.session_unreachable": undefined;
 	"ui.chat.ask_answer.settled_elsewhere": undefined;
 	"ui.chat.ask_answer.unconfirmed": { lead: string; reason: string };
@@ -5315,6 +5316,7 @@ export type MessageParams = {
 	"ui.chat.ask_queue.status.declined": undefined;
 	"ui.chat.ask_queue.status.dismissed": undefined;
 	"ui.chat.ask_queue.status.expired": undefined;
+	"ui.chat.ask_queue.status.held": undefined;
 	"ui.chat.ask_queue.status.late": undefined;
 	"ui.chat.ask_queue.status.open": undefined;
 	"ui.chat.ask_queue.status.timed_out": undefined;

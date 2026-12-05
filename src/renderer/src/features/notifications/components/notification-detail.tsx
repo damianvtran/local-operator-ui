@@ -15,6 +15,10 @@ import {
 	askRevisionEvidence,
 	askStatusWord,
 } from "@features/chat/ask-queue";
+import {
+	askSubmissionEligible,
+	askSubmissionTarget,
+} from "@features/chat/ask-submissions";
 /**
  * The detail pane (design.md § 2 "Detail", contract § 5.2 `GET …/{id}`).
  *
@@ -45,6 +49,10 @@ import { useAskOutcomes } from "@features/chat/use-ask-outcomes";
 import { ProjectMarkdown } from "@features/projects/project-markdown";
 import { projectStatusMeta } from "@features/projects/project-model";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	desktopFeatureEnabled,
+	useDesktopCapabilities,
+} from "@shared/api/local-operator/desktop-hooks";
 import { Alert, Button, Skeleton } from "@shared/components/ui";
 import {
 	DropdownMenu,
@@ -810,7 +818,25 @@ const DetailAsks: FC<{
 	) => void;
 }> = ({ sessionId, asks, nowMs, onSettled }) => {
 	const { client } = useOptionalQueryClient();
+	/*
+	 * WHETHER THE BACKEND SAVES ANSWERS (core #4847). Fails closed while the
+	 * capabilities read is in flight or errored: without it the press sends today's
+	 * body and is classified exactly as before.
+	 */
+	const holdAdvertised = desktopFeatureEnabled(
+		useDesktopCapabilities().data,
+		"ask_answer_hold",
+	);
 	const { lock, outcomes, answering, run } = useAskOutcomes({
+		sessionId,
+		holdAdvertised,
+		/*
+		 * A SAVED PRESS'S LATE REFUSAL (a 409 after the user moved on) removes its own
+		 * overlay in the store; this read is what then shows the ask's real state.
+		 * Captured at the press, so it is this pane's ask and not the current one's.
+		 */
+		onRefused: () =>
+			void client?.invalidateQueries({ queryKey: FLEET_ASKS_QUERY_KEY }),
 		onAccepted: (act) => {
 			if (act.kind !== "changed") onSettled(act.askId, act.kind);
 			/*
@@ -862,6 +888,11 @@ const DetailAsks: FC<{
 					answers,
 					decision: askRevisionEvidence(ask, answers, sessionId),
 					questions: ask.questions,
+					target: askSubmissionTarget(ask, sessionId),
+					/* Only an ordinary first answer may be saved; a secret stays live. */
+					...(askSubmissionEligible({ holdAdvertised, ask })
+						? { hold: { send: (request) => desktopResult(request) } }
+						: {}),
 					send: () =>
 						answerQueuedAsk(
 							{ taskId: ask.ask_id, answers, sessionId, lock },
@@ -873,6 +904,7 @@ const DetailAsks: FC<{
 				run({
 					askId: ask.ask_id,
 					kind: "changed",
+					target: askSubmissionTarget(ask, sessionId),
 					answers,
 					decision: askRevisionEvidence(ask, answers, sessionId),
 					questions: ask.questions,
@@ -887,6 +919,7 @@ const DetailAsks: FC<{
 				run({
 					askId: ask.ask_id,
 					kind: "declined",
+					target: askSubmissionTarget(ask, sessionId),
 					send: () =>
 						declineQueuedAsk(
 							{ taskId: ask.ask_id, sessionId, lock },
@@ -899,6 +932,7 @@ const DetailAsks: FC<{
 					askId: ask.ask_id,
 					kind: "dismissed",
 					reason,
+					target: askSubmissionTarget(ask, sessionId),
 					send: () =>
 						dismissQueuedAsk(
 							{ taskId: ask.ask_id, reason, sessionId, lock },

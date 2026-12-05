@@ -86,6 +86,15 @@ import { showSuccessToast } from "@shared/utils/toast-manager";
 /** The four receipts this drawer raises on a settled fleet press. */
 type FleetAskReceipt = "answered" | "changed" | "declined" | "dismissed";
 
+/** The origin a card's row names, for the submission store's key. */
+const fleetAskOrigin = (
+	rows: readonly PendingAsk[] | null,
+	askId: string,
+): string => {
+	const row = rows?.find((candidate) => candidate.ask_id === askId);
+	return row === undefined ? ASK_LOCAL_ORIGIN : askRowOrigin(row);
+};
+
 /*
  * Each receipt is two messages rather than one sentence plus a name: the named
  * form is the sentence, so a translation may put the conversation where its own
@@ -123,6 +132,7 @@ import {
 	useInRouterContext,
 	useNavigate,
 } from "react-router-dom";
+import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import {
 	answerQueuedAsk,
 	confirmQueuedAsk,
@@ -141,6 +151,12 @@ import type {
 	AskDraft,
 	AskPresentation,
 } from "../../ask-queue";
+import {
+	ASK_LOCAL_ORIGIN,
+	askRowOrigin,
+	askSubmissionEligible,
+	askSubmissionTarget,
+} from "../../ask-submissions";
 import {
 	FLEET_ASKS_QUERY_KEY,
 	fleetAskConversationLabels,
@@ -334,11 +350,23 @@ export const FleetAskDrawer = ({
 	 * refresh below lands. Each accepted act still gets this pane's receipt - the
 	 * toast naming the conversation - because the row leaves the pane on the refresh.
 	 */
+	/*
+	 * WHETHER THE BACKEND SAVES ANSWERS (core #4847). Read off the same answer as
+	 * the dismiss gate above and failing closed the same way: absent, the press
+	 * sends today's body and is classified exactly as before.
+	 */
+	const holdAdvertised = desktopFeatureEnabled(
+		capabilities.data,
+		"ask_answer_hold",
+	);
 	const { lock, outcomes, answering, run } = useAskOutcomes({
+		holdAdvertised,
 		onAccepted: (act) => {
 			receipt(act.kind, act.askId);
 			refresh();
 		},
+		/* A saved press's late refusal: read the ask's real state back. */
+		onRefused: refresh,
 	});
 
 	const onAnswer = useCallback(
@@ -352,6 +380,16 @@ export const FleetAskDrawer = ({
 				answers,
 				decision: askRevisionEvidence(ask, answers, sessionId),
 				questions: ask.questions,
+				/*
+				 * THE ROW'S OWN SESSION, captured here: the saved press is addressed
+				 * to the conversation the card belongs to, never to whichever one is
+				 * open when the backend answers.
+				 */
+				target: askSubmissionTarget(ask, sessionId),
+				/* Only an ordinary first answer may be saved; a secret stays live. */
+				...(askSubmissionEligible({ holdAdvertised, ask })
+					? { hold: { send: (request) => desktopResult(request) } }
+					: {}),
 				send: () =>
 					answerQueuedAsk(
 						{ taskId: askId, answers, sessionId, lock },
@@ -359,7 +397,7 @@ export const FleetAskDrawer = ({
 					),
 			});
 		},
-		[lock, rows, run],
+		[lock, rows, run, holdAdvertised],
 	);
 
 	/*
@@ -382,6 +420,7 @@ export const FleetAskDrawer = ({
 				answers,
 				decision: askRevisionEvidence(ask, answers, sessionId),
 				questions: ask.questions,
+				target: askSubmissionTarget(ask, sessionId),
 				send: () =>
 					reviseQueuedAsk(
 						{ taskId: askId, answers, sessionId, lock },
@@ -413,6 +452,8 @@ export const FleetAskDrawer = ({
 				answers,
 				decision: askRevisionEvidence(ask, answers, sessionId),
 				questions: ask.questions,
+				/* The address only - a Confirm is main's attested door and never held. */
+				target: askSubmissionTarget(ask, sessionId),
 				send: () =>
 					confirmQueuedAsk(
 						{ taskId: askId, answers, sessionId, revise, lock },
@@ -430,6 +471,7 @@ export const FleetAskDrawer = ({
 			run({
 				askId,
 				kind: "declined",
+				target: { origin: fleetAskOrigin(rows, askId), sessionId, askId },
 				send: () =>
 					declineQueuedAsk({ taskId: askId, sessionId, lock }, (request) =>
 						desktopResult(request),
@@ -456,6 +498,7 @@ export const FleetAskDrawer = ({
 				askId,
 				kind: "dismissed",
 				reason,
+				target: { origin: fleetAskOrigin(rows, askId), sessionId, askId },
 				send: () =>
 					dismissQueuedAsk(
 						{ taskId: askId, reason, sessionId, lock },
