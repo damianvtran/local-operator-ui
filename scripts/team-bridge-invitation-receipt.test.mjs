@@ -95,7 +95,7 @@ const accountKey = ui.teamBridgeKeys.conversations("all", ACCOUNT);
 const pollAccount = ({ client }) =>
 	act(async () => client.refetchQueries({ queryKey: accountKey, exact: true }));
 const receiptButton = (host) =>
-	[...host.querySelectorAll("button")].find(
+	[...host.querySelectorAll('section[aria-label="Invitations"] button')].find(
 		(node) =>
 			node.textContent.includes(GROUP.name) &&
 			node.textContent.includes("Invited"),
@@ -369,6 +369,8 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 						},
 					],
 					hasOlder: false,
+					// The retention sweep needs a byte count to keep the stale window.
+					approxBytes: Buffer.byteLength(staleTranscript),
 				},
 				{ updatedAt: 1 },
 			);
@@ -488,6 +490,94 @@ test("an omitted account receipt cannot unlock stale tenant membership while the
 	} finally {
 		reconcileTenant.resolve();
 		reconcileHistory.resolve();
+		await app.close();
+	}
+});
+
+test("an in-flight pre-press tenant reply cannot admit history for a pressed receipt", async () => {
+	const prePressReply = deferred();
+	const postPressReply = deferred();
+	const invited = { ...GROUP, tenant_id: SHARED };
+	const tenantKey = ui.teamBridgeKeys.conversations(SHARED, ACCOUNT);
+	let tenantRow = joinReceipt(invited);
+	let invites = [];
+	let tenantReads = 0;
+	const app = await mount({
+		path: `/team-bridge?tenant=${SHARED}`,
+		waitReady: false,
+		receiptNav: true,
+		seed: ({ fixture }) => {
+			seedRooms(fixture, () => invites);
+			const listFor = fixture.listFor;
+			const exactList = (request) =>
+				request.op === "team_bridge.conversations.list" &&
+				request.scope !== "account" &&
+				request.tenant_id === SHARED &&
+				request.status !== "archived";
+			fixture.listFor = (request) =>
+				exactList(request)
+					? { conversations: [HOME, tenantRow] }
+					: listFor(request);
+			fixture.notAMember.add(invited.id);
+			const request = window.api.desktop.request;
+			window.api.desktop.request = async (input) => {
+				if (!exactList(input)) return request(input);
+				const gate = ++tenantReads === 1 ? prePressReply : postPressReply;
+				// Capture server membership at dispatch, before delaying delivery.
+				const response = await request(input);
+				await gate.promise;
+				return response;
+			};
+		},
+	});
+	try {
+		const { client, fixture, host } = app;
+		await until(
+			() => tenantReads === 1,
+			"the initial tenant read is in flight",
+		);
+		assert.equal(client.getQueryData(tenantKey), undefined);
+		tenantRow = invited;
+		invites = [invited];
+		await pollAccount(app);
+		await until(() => badgeCount(host) === 1, "the account reports an invite");
+		await click(nav(host));
+		await until(() => receiptButton(host), "the receipt is clickable");
+		await click(receiptButton(host));
+		await until(() => inviteBanner(host), "the pending receipt opens Join");
+		invites = [];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 0 && !inviteBanner(host),
+			"the account page no longer carries the receipt",
+		);
+
+		const privateSurface = () => ({
+			history: history(fixture).length,
+			composer: Boolean(
+				host.querySelector("[data-lo-composer-band] textarea:enabled"),
+			),
+			joins: joinCalls(fixture).length,
+		});
+		const held = { history: 0, composer: false, joins: 0 };
+		assert.deepEqual(privateSurface(), held);
+		await act(async () => prePressReply.resolve());
+		assert.deepEqual(
+			{ ...privateSurface(), tenantReads },
+			{ ...held, tenantReads: 2 },
+			"the old active reply is not proof; one new exact tenant read is held",
+		);
+		assert.equal(client.getQueryState(tenantKey).fetchStatus, "fetching");
+
+		await act(async () => postPressReply.resolve());
+		await until(
+			() => inviteBanner(host),
+			"the fresh exact read confirms invited",
+		);
+		assert.deepEqual(privateSurface(), held, "invited still requires Join");
+	} finally {
+		prePressReply.resolve();
+		postPressReply.resolve();
 		await app.close();
 	}
 });

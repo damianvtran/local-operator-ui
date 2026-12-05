@@ -6258,6 +6258,8 @@ const TeamBridgeOwnedPage: FC<{
 		target: Extract<TeamBridgeTarget, { type: "conversation" }>;
 		tenantId: string;
 		tenantListHash?: string;
+		isReadCurrent: () => boolean;
+		fetchStarted: boolean;
 	}>();
 	const [receiptAnswer, setReceiptAnswer] = useState<{
 		landing: NonNullable<typeof receiptLanding.current>;
@@ -6271,12 +6273,21 @@ const TeamBridgeOwnedPage: FC<{
 					!landing ||
 					event.type !== "updated" ||
 					event.query.queryHash !== landing.tenantListHash ||
+					!landing.isReadCurrent()
+				)
+					return;
+				if (event.action.type === "fetch") {
+					landing.fetchStarted = true;
+					return;
+				}
+				// A late success is not proof unless its exact fetch started after
+				// this press. Manual cache writes are never server answers.
+				if (
+					!landing.fetchStarted ||
 					event.action.type !== "success" ||
 					event.action.manual
 				)
 					return;
-				// A success on this exact key after the press is a settled server
-				// result. Optimistic writes and rollbacks also move dataUpdatedAt.
 				const list = event.query.state.data as TeamBridgeConversationList;
 				setReceiptAnswer({
 					landing,
@@ -8308,19 +8319,31 @@ const TeamBridgeOwnedPage: FC<{
 										accountId,
 									)
 								: undefined;
-						// Bind the listener to this press before invalidation can answer.
-						receiptLanding.current = {
+						const landing = {
 							target: next,
 							tenantId: receiptTenantId,
 							tenantListHash: queryKey && hashKey(queryKey),
+							isReadCurrent: owner.isReadCurrent,
+							fetchStarted: false,
 						};
-						// An inactive destination starts its read when the scope moves;
-						// an active one reconciles without restarting an in-flight read.
-						if (queryKey)
-							void client.invalidateQueries(
-								{ queryKey, exact: true },
-								{ cancelRefetch: false },
-							);
+						receiptLanding.current = landing;
+						if (queryKey) {
+							const exact = { queryKey, exact: true };
+							// Retire the pre-press read even with no cached data: refetch
+							// alone would reuse an unfinished initial request.
+							void client.cancelQueries(exact).then(() => {
+								// The scope move may have started the new read already.
+								if (
+									receiptLanding.current !== landing ||
+									!landing.isReadCurrent() ||
+									landing.fetchStarted
+								)
+									return;
+								return client.invalidateQueries(exact, {
+									cancelRefetch: false,
+								});
+							});
+						}
 					} else if (
 						next?.type === "conversation" &&
 						next.id === previous?.target.id &&
