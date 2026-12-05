@@ -122,7 +122,7 @@ const bundle = await build({
  export {TeamBridgeApi} from './src/renderer/src/shared/api/local-operator/team-bridge-api';
  export {desktopRequestSchema, desktopEndpoint} from './src/shared/desktop-contract';
  export function AuthPrincipal({receiptNav}){const auth=useRadientUserQuery();const nav=useTeamBridgeNavItem(true);const attention=nav?.attention??0;const output=React.createElement('output',{'data-nav-attention':true},String(attention));return React.createElement(React.Fragment,null,React.createElement('output',{'data-auth-principal':auth.user?.account?.id??'unresolved'},auth.user?.account?.id??'unresolved'),receiptNav&&nav?React.createElement(Link,{to:nav.path,'aria-label':attention?nav.attentionName(attention):nav.label,'data-nav-receipt':true},output):output);}
- export {recorded as toasts, recordedOptions as toastOptions} from 'sonner';
+ export {recorded as toasts, recordedOptions as toastOptions, dismissed as toastDismissals} from 'sonner';
  export {TeamBridgePage} from './src/renderer/src/features/team-bridge/team-bridge-page';
  import {useTeamBridgeNotifications} from './src/renderer/src/features/team-bridge/use-team-bridge-notifications';
  export function ShellWatcher(){const navigate=useNavigate();useTeamBridgeNotifications(true,navigate);return null;}
@@ -259,9 +259,9 @@ const bundle = await build({
 					loader: "js",
 					contents:
 						path === "sonner-recorder"
-							? `export const recorded=[],recordedOptions=[];
-const push=(m,options)=>{recorded.push(String(m));recordedOptions.push(options);return recorded.length;};
-export const toast=Object.assign((m)=>push(m),{error:push,success:push,info:push,warning:push,loading:push,dismiss:()=>{},message:push});
+							? `export const recorded=[],recordedOptions=[],dismissed=[];
+const push=(m,options)=>{recorded.push(String(m));recordedOptions.push(options);return options?.id??recorded.length;};
+export const toast=Object.assign((m)=>push(m),{error:push,success:push,info:push,warning:push,loading:push,dismiss:(id)=>{dismissed.push(id);},message:push});
 export const Toaster=()=>null;`
 							: path === "plain-dropdown-menu"
 								? `import React from "react";

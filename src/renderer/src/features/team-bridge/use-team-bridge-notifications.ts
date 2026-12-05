@@ -752,6 +752,16 @@ export function useTeamBridgeNotifications(
 			false;
 	const notificationsOffRef = useRef(notificationsOff);
 	notificationsOffRef.current = notificationsOff;
+	// A capability or settings read still in flight is not an opt-in to an
+	// invitation toast. Receipt badges don't depend on either answer.
+	const invitePreference =
+		!capabilities.data || (settingsAdvertised && !settings.data?.settings)
+			? "unresolved"
+			: notificationsOff
+				? "off"
+				: "on";
+	const invitePreferenceRef = useRef(invitePreference);
+	invitePreferenceRef.current = invitePreference;
 	const accountRef = useRef(selfAccountId);
 	accountRef.current = selfAccountId;
 	const activeRef = useRef(active);
@@ -924,15 +934,25 @@ export function useTeamBridgeNotifications(
 
 	// Invitations have no unread sequence and need no history read. Seed each
 	// credential epoch quietly: existing receipts are already in both rails.
-	// Retain seen IDs even when a row falls off the paged list or a poll fails.
-	const inviteObservation = useRef<{ token: string; seen: Set<string> }>();
-	const inviteToast = useRef<string | number>();
+	const inviteObservation = useRef<{
+		token: string;
+		seen: Set<string>;
+		awaitingPreference: Set<string>;
+	}>();
+	const inviteToast = useRef<{ token: string; id: string | number }>();
 	const clearInviteToast = useCallback(() => {
-		if (inviteToast.current !== undefined) dismissToast(inviteToast.current);
+		if (inviteToast.current) dismissToast(inviteToast.current.id);
 		inviteToast.current = undefined;
 	}, []);
 	useLayoutEffect(() => {
-		const unsubscribe = subscribeRadientAuthority(client, clearInviteToast);
+		const unsubscribe = subscribeRadientAuthority(client, () => {
+			// The journal also announces ordinary refetches of the same account.
+			if (
+				inviteToast.current &&
+				inviteToast.current.token !== radientAuthoritySnapshot(client)
+			)
+				clearInviteToast();
+		});
 		return () => {
 			unsubscribe();
 			clearInviteToast();
@@ -942,35 +962,63 @@ export function useTeamBridgeNotifications(
 		const token = accountAuthority.token;
 		const canOpen = () =>
 			activeRef.current &&
-			!notificationsOffRef.current &&
+			invitePreferenceRef.current === "on" &&
 			token === radientAuthoritySnapshot(client) &&
 			bridgeOwnerCurrent(client, selfAccountId);
-		if (notificationsOff || !canOpen()) clearInviteToast();
+		if (!canOpen()) clearInviteToast();
+		const previous = inviteObservation.current;
+		const seeded = previous?.token === token;
+		const observation = seeded
+			? previous
+			: {
+					token,
+					seen: new Set<string>(),
+					awaitingPreference: new Set<string>(),
+				};
+		const { seen, awaitingPreference } = observation;
+		// Off consumes deferred notices even when the last list refresh failed.
+		if (invitePreference === "off") awaitingPreference.clear();
 		if (
 			!active ||
+			!selfAccountId ||
 			token !== radientAuthoritySnapshot(client) ||
 			!conversations.isSuccess
 		)
 			return;
-		const pending = pendingHumanInvitations(
-			conversations.data.conversations,
-			selfAccountId,
-		);
-		const previous = inviteObservation.current;
-		const seen = previous?.token === token ? previous.seen : new Set<string>();
-		let firstNew: TeamBridgeConversation | undefined;
-		for (const row of pending) {
-			const key = `${row.tenant_id}\u0000${row.id}`;
-			if (seen.has(key)) continue;
-			seen.add(key);
-			firstNew ??= row;
+		const rows = conversations.data.conversations;
+		const keyOf = (row: TeamBridgeConversation) =>
+			`${row.tenant_id}\u0000${row.id}`;
+		// A missing/failed page tells us nothing. Only positive evidence that
+		// this human joined this exact room makes a later invitation new again.
+		for (const row of rows) {
+			if (
+				row.members.some(
+					(member) =>
+						member.kind === "human" &&
+						member.account_id === selfAccountId &&
+						member.state === "active",
+				)
+			) {
+				seen.delete(keyOf(row));
+				awaitingPreference.delete(keyOf(row));
+			}
 		}
-		inviteObservation.current = { token, seen };
-		if (previous?.token !== token || !firstNew || !canOpen()) return;
+		let firstNew: TeamBridgeConversation | undefined;
+		for (const row of pendingHumanInvitations(rows, selfAccountId)) {
+			const key = keyOf(row);
+			if (seeded && (!seen.has(key) || awaitingPreference.has(key))) {
+				if (invitePreference === "unresolved") awaitingPreference.add(key);
+				else if (invitePreference === "on") firstNew ??= row;
+			}
+			seen.add(key);
+		}
+		if (invitePreference !== "unresolved") awaitingPreference.clear();
+		inviteObservation.current = observation;
+		if (!firstNew || !canOpen()) return;
 		const conversation =
 			conversationTitle(firstNew, selfAccountId) ??
 			t("ui.teamBridge.list.untitled");
-		inviteToast.current = showInfoToast(t("ui.teamBridge.invitations.title"), {
+		const id = showInfoToast(t("ui.teamBridge.invitations.title"), {
 			id: "team-bridge-invitations",
 			description: t("ui.teamBridge.invitations.desktop_body", {
 				conversation,
@@ -982,6 +1030,7 @@ export function useTeamBridgeNotifications(
 				},
 			},
 		});
+		inviteToast.current = { token, id };
 	}, [
 		active,
 		accountAuthority.token,
@@ -990,7 +1039,7 @@ export function useTeamBridgeNotifications(
 		client,
 		selfAccountId,
 		onOpenInvitations,
-		notificationsOff,
+		invitePreference,
 		clearInviteToast,
 	]);
 

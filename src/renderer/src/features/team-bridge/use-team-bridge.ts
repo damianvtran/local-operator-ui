@@ -39,6 +39,7 @@ import {
 	type UseMutationResult,
 	type UseQueryResult,
 	useMutation,
+	useMutationState,
 	useQueries,
 	useQuery,
 	useQueryClient,
@@ -880,16 +881,40 @@ type TeamBridgeJoinVariables = {
 	conversationId: string;
 	tenantId: string;
 };
+type CapturedTeamBridgeJoin = CapturedBridgeMutation<
+	TeamBridgeJoinVariables,
+	ReturnType<typeof useBridgeOwner>
+>;
 
-/** Both the banner and the rail menu name the exact row at the press. */
-export function useJoinTeamBridgeConversation() {
+function sameJoinRoom(
+	left: TeamBridgeJoinVariables | undefined,
+	right: TeamBridgeJoinVariables,
+): boolean {
+	return (
+		left?.conversationId === right.conversationId &&
+		left.tenantId === right.tenantId
+	);
+}
+
+/** Read pending/error independently of the mutation observer's latest press. */
+export function useJoinTeamBridgeConversation(
+	selected: Pick<TeamBridgeConversation, "id" | "tenant_id"> | null,
+) {
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
+	const mutationKey = [
+		...teamBridgeKeys.all,
+		"join",
+		owner.accountId,
+		owner.epoch,
+	] as const;
+	const byOwner = { mutationKey, exact: true };
 	const mutation = useMutation<
 		TeamBridgeConversation,
 		Error,
-		CapturedBridgeMutation<TeamBridgeJoinVariables, typeof owner>
+		CapturedTeamBridgeJoin
 	>({
+		mutationKey,
 		// One press makes one membership write. A refusal leaves the room gated
 		// and the decision to try again belongs to the reader.
 		retry: false,
@@ -956,7 +981,47 @@ export function useJoinTeamBridgeConversation() {
 			]);
 		},
 	});
-	return bindBridgeMutation(mutation, () => owner);
+	// Keep the subscription on the owner's full Join journal. Applying the room
+	// filter at render time also lets navigation project the right state without
+	// waiting for another mutation-cache event to recompute the subscription.
+	const joins = useMutationState({
+		filters: byOwner,
+		select: ({ state }) => ({
+			input: (state.variables as CapturedTeamBridgeJoin | undefined)?.input,
+			status: state.status,
+		}),
+	});
+	const selectedRoom = selected && {
+		conversationId: selected.id,
+		tenantId: selected.tenant_id,
+	};
+	let status: (typeof joins)[number]["status"] | undefined;
+	if (selectedRoom) {
+		for (const join of joins) {
+			if (sameJoinRoom(join.input, selectedRoom)) status = join.status;
+		}
+	}
+	return {
+		isPending: status === "pending",
+		isError: status === "error",
+		mutate: (input: TeamBridgeJoinVariables) => {
+			// Check the live cache before dispatch, not the last rendered button:
+			// mutate records pending synchronously, even for a back-to-back press.
+			if (
+				!owner.isCurrent() ||
+				client.isMutating({
+					...byOwner,
+					predicate: ({ state }) =>
+						sameJoinRoom(
+							(state.variables as CapturedTeamBridgeJoin | undefined)?.input,
+							input,
+						),
+				})
+			)
+				return;
+			mutation.mutate({ input, target: owner });
+		},
+	};
 }
 /** The rollback snapshot carried from `onMutate` to `onError`. */
 export type TeamBridgeNotifyMutationContext = {

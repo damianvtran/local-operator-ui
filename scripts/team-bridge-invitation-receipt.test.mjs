@@ -11,6 +11,7 @@ const { deferred, mount, ui, until } = await import(
 );
 
 const ACCOUNT = "acct_a";
+const OTHER_ACCOUNT = "acct_b";
 const SHARED = "org_shared";
 const OTHER = "org_other";
 const NOW = "2026-11-17T10:00:00Z";
@@ -67,18 +68,17 @@ const button = (host, text) =>
 	[...host.querySelectorAll("button")].find(
 		(node) => node.textContent.trim() === text,
 	);
-const click = async (element) => {
+function press(element) {
 	assert.ok(element, "the requested control is mounted");
-	await act(async () => {
-		element.dispatchEvent(
-			new window.MouseEvent("click", {
-				bubbles: true,
-				cancelable: true,
-				button: 0,
-			}),
-		);
-	});
-};
+	element.dispatchEvent(
+		new window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+			button: 0,
+		}),
+	);
+}
+const click = (element) => act(async () => press(element));
 const nav = (host) => host.querySelector("[data-nav-receipt]");
 const history = (fixture, id = GROUP.id) =>
 	fixture.calls.filter(
@@ -91,6 +91,20 @@ const joinCalls = (fixture) =>
 	fixture.calls.filter((call) => call.op === "team_bridge.conversations.join");
 const shellAlertCount = () =>
 	ui.toasts.filter((toast) => toast === "Invitations").length;
+const accountKey = ui.teamBridgeKeys.conversations("all", ACCOUNT);
+const pollAccount = ({ client }) =>
+	act(async () => client.refetchQueries({ queryKey: accountKey, exact: true }));
+const receiptButton = (host) =>
+	[...host.querySelectorAll("button")].find(
+		(node) =>
+			node.textContent.includes(GROUP.name) &&
+			node.textContent.includes("Invited"),
+	);
+const inviteBanner = (host) =>
+	host.textContent.includes("You’ve been invited to join this conversation");
+const joinError = (host) =>
+	host.textContent.includes("Couldn’t join this conversation");
+const badgeCount = (host) => Number(nav(host)?.textContent);
 
 function seedRooms(fixture, getInvites) {
 	fixture.unreadFor = () => ({
@@ -110,8 +124,19 @@ function seedRooms(fixture, getInvites) {
 	});
 }
 
-test("an account invitation polls in with zero unread, routes across orgs, retries Join, then opens private history", async () => {
+const untilAccountBaseline = ({ client, host }) =>
+	until(
+		() =>
+			client
+				.getQueryData(accountKey)
+				?.conversations.some((row) => row.id === HOME.id) &&
+			host.querySelector('[data-conversation-id="bcv_home"]'),
+		"home organization and account baseline settled",
+	);
+
+test("an account receipt crosses a stale tenant list, opens exact Join, and unlocks history only after Join", async () => {
 	let invites = [];
+	const reconcileTenant = deferred();
 	let replyToJoin = deferred();
 	let attempts = 0;
 	const alertsBefore = shellAlertCount();
@@ -152,24 +177,30 @@ test("an account invitation polls in with zero unread, routes across orgs, retri
 	});
 	try {
 		const { client, fixture, host } = app;
-		const key = ui.teamBridgeKeys.conversations("all", ACCOUNT);
-		await until(
-			() =>
-				client
-					.getQueryData(key)
-					?.conversations.some((row) => row.id === HOME.id) &&
-				host.querySelector('[data-conversation-id="bcv_home"]'),
-			"home organization and account baseline settled",
-		);
+		await untilAccountBaseline(app);
 		assert.equal(nav(host)?.getAttribute("aria-label"), "Team Bridge");
 		assert.equal(shellAlertCount(), alertsBefore);
 
+		// The tenant's real list was fresh when the account poll found the invite.
+		const tenantKey = ui.teamBridgeKeys.conversations(OTHER, ACCOUNT);
+		await act(async () =>
+			client.fetchQuery({
+				queryKey: tenantKey,
+				queryFn: () => ui.TeamBridgeApi.listConversations({ tenantId: OTHER }),
+				staleTime: 15_000,
+			}),
+		);
+		assert.deepEqual(client.getQueryData(tenantKey).conversations, []);
+		const tenantLists = () =>
+			fixture.calls.filter(
+				(call) =>
+					call.op === "team_bridge.conversations.list" &&
+					call.tenant_id === OTHER,
+			);
+		const priorTenantReads = tenantLists().length;
+		assert.equal(priorTenantReads, 1);
 		invites = [GROUP];
-		const poll = () =>
-			act(async () => {
-				await client.refetchQueries({ queryKey: key, exact: true });
-			});
-		await poll();
+		await pollAccount(app);
 		await until(
 			() => nav(host)?.getAttribute("href") === "/team-bridge?view=invitations",
 			"app nav lands on invitations",
@@ -182,7 +213,7 @@ test("an account invitation polls in with zero unread, routes across orgs, retri
 		assert.equal(shellAlertCount(), alertsBefore + 1);
 		const alert = ui.toastOptions.at(-1);
 		assert.match(alert.description, /Private design group/);
-		await poll();
+		await pollAccount(app);
 		assert.equal(
 			shellAlertCount(),
 			alertsBefore + 1,
@@ -193,20 +224,21 @@ test("an account invitation polls in with zero unread, routes across orgs, retri
 			0,
 			"neither the shell nor the rail warmed private history",
 		);
-		await act(async () => alert.action.onClick());
-		const receipt = () =>
-			[...host.querySelectorAll("button")].find(
-				(node) =>
-					node.textContent.includes("Private design group") &&
-					node.textContent.includes("Invited"),
-			);
-		await until(receipt, "alert click lands on the invitation list");
-		await click(receipt());
-		const banner = () =>
-			host.textContent.includes(
-				"You’ve been invited to join this conversation",
-			);
-		await until(banner, "selecting a cross-org receipt opens its Join banner");
+		await click(nav(host));
+		await until(() => receiptButton(host), "nav lands on the invitation list");
+		fixture.listGate = reconcileTenant;
+		await click(receiptButton(host));
+		await until(
+			() => inviteBanner(host),
+			"exact Join renders before tenant reconciliation completes",
+		);
+		await until(
+			() => tenantLists().length > priorTenantReads,
+			"the selected tenant is reconciled",
+		);
+		assert.equal(tenantLists().length, priorTenantReads + 1);
+		assert.ok(tenantLists().every((call) => call.status !== "archived"));
+		assert.deepEqual(client.getQueryData(tenantKey).conversations, []);
 		assert.equal(history(fixture).length, 0);
 		assert.doesNotMatch(
 			host.textContent,
@@ -232,11 +264,24 @@ test("an account invitation polls in with zero unread, routes across orgs, retri
 			"the pending Join is announced and cannot be pressed again",
 		);
 		assert.equal(history(fixture).length, 0);
-		await act(async () => replyToJoin.resolve());
-		await until(
-			() => host.textContent.includes("Couldn’t join this conversation"),
-			"a refusal shows retryable copy",
+		assert.equal(
+			fixture.calls.filter(
+				(call) =>
+					call.op === "team_bridge.read" && call.conversation_id === GROUP.id,
+			).length,
+			0,
 		);
+		await act(async () => reconcileTenant.resolve());
+		fixture.listGate = null;
+		await until(
+			() =>
+				client
+					.getQueryData(tenantKey)
+					.conversations.some((row) => row.id === GROUP.id),
+			"tenant result confirms the receipt",
+		);
+		await act(async () => replyToJoin.resolve());
+		await until(() => joinError(host), "a refusal shows retryable copy");
 		assert.equal(history(fixture).length, 0);
 		assert.equal(
 			nav(host).getAttribute("href"),
@@ -265,25 +310,31 @@ test("an account invitation polls in with zero unread, routes across orgs, retri
 			host.querySelector('[aria-label="1 invitation waiting for you"]'),
 			null,
 		);
-		assert.equal(banner(), false);
+		assert.equal(inviteBanner(host), false);
 	} finally {
+		reconcileTenant.resolve();
 		replyToJoin.resolve();
 		await app.close();
 	}
 });
 
-test("a late Join rejection stays on its own room and cannot unlock another invitation", async () => {
-	const held = deferred();
+test("concurrent Joins keep each room pending and a late rejection on its own room", async () => {
+	const first = deferred();
+	const second = deferred();
 	const app = await mount({
 		path: `/team-bridge?tenant=${SHARED}`,
 		waitReady: false,
 		receiptNav: true,
 		seed: ({ fixture }) => {
 			seedRooms(fixture, () => [CHANNEL, { ...GROUP, tenant_id: SHARED }]);
-			fixture.joinFor = async () => {
-				await held.promise;
-				// A decoded success for the wrong room is still a refusal for this press.
-				return success(joinReceipt({ ...GROUP, tenant_id: SHARED }));
+			fixture.joinFor = async (request) => {
+				if (request.conversation_id === CHANNEL.id) {
+					await first.promise;
+					// A decoded success for the wrong tenant must not unlock history.
+					return success(joinReceipt({ ...CHANNEL, tenant_id: OTHER }));
+				}
+				await second.promise;
+				return refused();
 			};
 		},
 	});
@@ -296,14 +347,43 @@ test("a late Join rejection stays on its own room and cannot unlock another invi
 		await until(() => channel() && group(), "both pending rooms have rows");
 		await click(channel());
 		await until(() => button(host, "Join"), "first invite is selected");
-		await click(button(host, "Join"));
-		await until(() => joinCalls(fixture).length === 1, "Join is held");
+		const rapidJoin = button(host, "Join");
+		await act(async () => {
+			press(rapidJoin);
+			press(rapidJoin);
+		});
+		await until(
+			() => joinCalls(fixture).length > 0 && button(host, "Join")?.disabled,
+			"first Join is held",
+		);
+		assert.equal(
+			joinCalls(fixture).length,
+			1,
+			"back-to-back presses dispatch only once",
+		);
 		await click(group());
 		await until(
 			() => button(host, "Join") && !button(host, "Join").disabled,
 			"another invite has its own idle CTA",
 		);
-		await act(async () => held.resolve());
+		await click(button(host, "Join"));
+		await until(
+			() => joinCalls(fixture).length === 2 && button(host, "Join")?.disabled,
+			"the other Join is also held",
+		);
+		await click(channel());
+		await until(() => button(host, "Join"), "return to the first Join");
+		assert.equal(button(host, "Join").disabled, true);
+		await click(button(host, "Join"));
+		assert.deepEqual(
+			joinCalls(fixture).map((call) => [call.tenant_id, call.conversation_id]),
+			[
+				[SHARED, CHANNEL.id],
+				[SHARED, GROUP.id],
+			],
+		);
+		await click(group());
+		await act(async () => first.resolve());
 		await until(
 			() =>
 				app.client
@@ -314,7 +394,20 @@ test("a late Join rejection stays on its own room and cannot unlock another invi
 					),
 			"mismatched receipt was refused",
 		);
-		assert.doesNotMatch(host.textContent, /Couldn’t join this conversation/);
+		assert.equal(joinError(host), false);
+		assert.equal(button(host, "Join").disabled, true);
+		await click(channel());
+		await until(
+			() => joinError(host),
+			"the first room still shows its retry error",
+		);
+		assert.equal(button(host, "Join").disabled, false);
+		await click(group());
+		await act(async () => second.resolve());
+		await until(
+			() => joinError(host),
+			"the second refusal belongs to the second room",
+		);
 		assert.equal(
 			history(fixture).length + history(fixture, CHANNEL.id).length,
 			0,
@@ -324,7 +417,271 @@ test("a late Join rejection stays on its own room and cannot unlock another invi
 			"Team Bridge, 2 pending invitations",
 		);
 	} finally {
+		first.resolve();
+		second.resolve();
+		await app.close();
+	}
+});
+
+test("advertised notifications must resolve before a fresh receipt can toast, and off is not replayed", async () => {
+	let invites = [];
+	let settingsReads = 0;
+	let reply = deferred();
+	const before = shellAlertCount();
+	const app = await mount({
+		watcher: true,
+		receiptNav: true,
+		waitReady: false,
+		path: `/team-bridge?tenant=${SHARED}`,
+		seed: ({ fixture }) => {
+			seedRooms(fixture, () => invites);
+			const desktop = window.api.desktop;
+			const request = desktop.request;
+			desktop.request = async (op) => {
+				if (op.op === "settings.list") {
+					settingsReads++;
+					return reply.promise;
+				}
+				const result = await request(op);
+				if (op.op === "capabilities") result.body.result.features.settings = 1;
+				return result;
+			};
+		},
+	});
+	const preference = (value) =>
+		success({ settings: [{ key: "display.notifications", value }] });
+	try {
+		const { host, client } = app;
+		await untilAccountBaseline(app);
+		await until(() => settingsReads > 0, "advertised settings read is held");
+		invites = [GROUP];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 1,
+			"receipt counts while preference is unknown",
+		);
+		assert.equal(shellAlertCount(), before);
+		await act(async () => reply.resolve(preference(false)));
+		await until(
+			() =>
+				client
+					.getQueryCache()
+					.getAll()
+					.some((query) =>
+						query.state.data?.settings?.some(
+							(setting) => setting.value === false,
+						),
+					),
+			"notifications resolve off",
+		);
+		const settingsQuery = client
+			.getQueryCache()
+			.getAll()
+			.find((query) =>
+				query.state.data?.settings?.some((setting) => setting.value === false),
+			);
+		invites = [GROUP, CHANNEL];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 2,
+			"badge still increases while notifications are off",
+		);
+		assert.equal(shellAlertCount(), before);
+		reply = deferred();
+		reply.resolve(preference(true));
+		await act(async () =>
+			client.refetchQueries({ queryKey: settingsQuery.queryKey, exact: true }),
+		);
+		await pollAccount(app);
+		assert.equal(
+			shellAlertCount(),
+			before,
+			"turning notifications back on does not replay either invite",
+		);
+	} finally {
+		reply.resolve(preference(false));
+		await app.close();
+	}
+});
+
+test("a receipt toast survives an unchanged-account refresh but its action and held Join are fenced by auth", async () => {
+	let invites = [GROUP];
+	const held = deferred();
+	const before = shellAlertCount();
+	const app = await mount({
+		watcher: true,
+		receiptNav: true,
+		waitReady: false,
+		path: `/team-bridge?tenant=${SHARED}`,
+		seed: ({ fixture }) => {
+			seedRooms(fixture, () => invites);
+			const list = fixture.listFor;
+			fixture.listFor = (request) =>
+				fixture.account === OTHER_ACCOUNT
+					? { conversations: [] }
+					: list(request);
+			fixture.joinFor = async () => {
+				await held.promise;
+				return success(joinReceipt(GROUP));
+			};
+		},
+	});
+	try {
+		const { host, fixture, client } = app;
+		await untilAccountBaseline(app);
+		await until(
+			() => badgeCount(host) === 1,
+			"existing invitation is counted on cold mount",
+		);
+		assert.equal(shellAlertCount(), before, "cold snapshot is not replayed");
+		invites = [GROUP, CHANNEL];
+		await pollAccount(app);
+		await until(
+			() => shellAlertCount() === before + 1,
+			"one new invitation toast",
+		);
+		const toastIndex = ui.toasts.lastIndexOf("Invitations");
+		const {
+			id: toastId,
+			action: { onClick: action },
+		} = ui.toastOptions[toastIndex];
+		const dismissalsBefore = ui.toastDismissals.length;
+		const dismissed = () =>
+			ui.toastDismissals.slice(dismissalsBefore).includes(toastId);
+		const authReads = () =>
+			fixture.calls.filter(
+				(call) =>
+					call.op === "radient.request" && call.control.operation === "account",
+			).length;
+		const previousAuthReads = authReads();
+		await act(async () =>
+			client.refetchQueries({
+				queryKey: ui.radientUserKeys.user(),
+				exact: true,
+			}),
+		);
+		assert.equal(authReads(), previousAuthReads + 1);
+		assert.equal(
+			dismissed(),
+			false,
+			"a same-owner refresh leaves the toast on screen",
+		);
+		await act(async () => action());
+		await until(
+			() => receiptButton(host),
+			"the toast action is still clickable",
+		);
+		await click(receiptButton(host));
+		await until(() => button(host, "Join"), "receipt opens its Join control");
+		await click(button(host, "Join"));
+		await until(
+			() => joinCalls(fixture).length === 1,
+			"old owner Join is held on the wire",
+		);
+		const attempt = client
+			.getMutationCache()
+			.getAll()
+			.find((entry) => entry.state.status === "pending");
+		assert.ok(attempt);
+		await app.changeAuth(OTHER_ACCOUNT);
+		await until(
+			() =>
+				host.querySelector("[data-auth-principal]")?.textContent ===
+					OTHER_ACCOUNT && badgeCount(host) === 0,
+			"new owner has no old invitation badge",
+		);
+		assert.equal(
+			dismissed(),
+			true,
+			"an authority change withdraws the old toast",
+		);
+		await act(async () => {
+			action();
+			held.resolve();
+		});
+		await until(
+			() => attempt.state.status !== "pending",
+			"the old Join result settled",
+		);
+		assert.equal(joinCalls(fixture)[0].expected_account_id, ACCOUNT);
+		assert.equal(history(fixture).length, 0);
+		assert.equal(
+			fixture.calls.filter(
+				(call) =>
+					call.op === "team_bridge.read" && call.conversation_id === GROUP.id,
+			).length,
+			0,
+		);
+		assert.equal(receiptButton(host), undefined);
+		assert.equal(shellAlertCount(), before + 1);
+	} finally {
 		held.resolve();
+		await app.close();
+	}
+});
+
+test("only a positive same-room own-human membership observation re-arms an invitation toast", async () => {
+	let invites = [];
+	const before = shellAlertCount();
+	const app = await mount({
+		watcher: true,
+		receiptNav: true,
+		waitReady: false,
+		path: `/team-bridge?tenant=${SHARED}`,
+		seed: ({ fixture }) => seedRooms(fixture, () => invites),
+	});
+	try {
+		const { host } = app;
+		await untilAccountBaseline(app);
+		invites = [GROUP];
+		await pollAccount(app);
+		await until(() => shellAlertCount() === before + 1, "first invite toasts");
+		for (const notJoined of [
+			[],
+			[{ ...joinReceipt(GROUP), tenant_id: SHARED }],
+			[
+				{
+					...GROUP,
+					members: [
+						person("acct_inviter"),
+						{ ...person(ACCOUNT), kind: "agent" },
+					],
+				},
+			],
+		]) {
+			invites = notJoined;
+			await pollAccount(app);
+			await until(
+				() => badgeCount(host) === 0,
+				"no pending receipt in this poll",
+			);
+			invites = [GROUP];
+			await pollAccount(app);
+			await until(
+				() => badgeCount(host) === 1,
+				"same receipt is visible again",
+			);
+			assert.equal(
+				shellAlertCount(),
+				before + 1,
+				"absence, another tenant, or an agent seat cannot re-arm the notice",
+			);
+		}
+		invites = [joinReceipt(GROUP)];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 0,
+			"own active human membership confirmed",
+		);
+		invites = [];
+		await pollAccount(app);
+		invites = [GROUP];
+		await pollAccount(app);
+		await until(
+			() => badgeCount(host) === 1 && shellAlertCount() === before + 2,
+			"a true same-room re-invitation counts and toasts again",
+		);
+	} finally {
 		await app.close();
 	}
 });
