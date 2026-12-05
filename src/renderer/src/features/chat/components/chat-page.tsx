@@ -112,6 +112,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
@@ -143,16 +144,26 @@ import {
 	reviseQueuedAsk,
 	secretAnswerDockedMessage,
 } from "../ask-answer";
+import { askApprovalPlacement } from "../ask-command-actions";
 import {
 	type AskAnswerAttempt,
 	type AskDismissReason,
 	type AskDraft,
 	type AskOutcome,
 	askClaimsEscape,
+	askPaintableAnswers,
 	askRefusalIsOwner,
 	askRefusalSentence,
 	effectiveGate,
 } from "../ask-queue";
+import {
+	ASK_LOCAL_ORIGIN,
+	askRowOrigin,
+	askSubmissionEligible,
+	askSubmissionOutcomes,
+	askSubmissionTarget,
+	askSubmissions,
+} from "../ask-submissions";
 import { activityFingerprint } from "../canonical/new-activity";
 import { editDraftOf } from "../canonical/skill-row";
 import { useSoundStopGate } from "../canonical/sound-stop-confirmation";
@@ -519,13 +530,36 @@ function SessionPanel({
 	 * own hold for the model/cost numbers.
 	 */
 	const fleetAsks = useFleetAsks();
+	/*
+	 * THE PRESSES THE APP STILL HOLDS (`ask-submissions.ts`, core #4847). Read here
+	 * for the two things this page owes them: a saved answer must beat this
+	 * session's own stale `open` frame (the owner has not consumed it, so its frame
+	 * cannot know), and the card must read the store's record whichever surface
+	 * the press was made on - the Notifications inbox included.
+	 */
+	const savedAsks = useSyncExternalStore(
+		askSubmissions.subscribe,
+		askSubmissions.getSnapshot,
+		askSubmissions.getSnapshot,
+	);
 	const sessionAskFrame = useMemo(
 		() =>
-			resolveSessionAskFrame(sessionId, canonical.frontend, {
-				rows: fleetAsks.rows,
-				capability: fleetAsks.capability,
-			}),
-		[sessionId, canonical.frontend, fleetAsks.rows, fleetAsks.capability],
+			resolveSessionAskFrame(
+				sessionId,
+				canonical.frontend,
+				{
+					rows: fleetAsks.rows,
+					capability: fleetAsks.capability,
+				},
+				savedAsks,
+			),
+		[
+			sessionId,
+			canonical.frontend,
+			fleetAsks.rows,
+			fleetAsks.capability,
+			savedAsks,
+		],
 	);
 	// Fired from the composer's first keystroke, never from this mount - see
 	// `useWarmSession` for why browsing must not spawn runtimes.
@@ -730,6 +764,43 @@ function SessionPanel({
 	const [askOutcomes, setAskOutcomes] = useState<Record<string, AskOutcome>>(
 		{},
 	);
+	/*
+	 * ONE MAP FOR THE PANEL: this page's own record with the app-wide store's laid
+	 * over it. The store speaks only for an ask's most recent act (a saved press
+	 * drops this page's entry; a later change or decline yields the store's -
+	 * `takeAskCard`), so the two never both describe one card.
+	 */
+	const panelAskOutcomes = useMemo(() => {
+		const shared = sessionId ? askSubmissionOutcomes(savedAsks, sessionId) : {};
+		return Object.keys(shared).length === 0
+			? askOutcomes
+			: { ...askOutcomes, ...shared };
+	}, [askOutcomes, savedAsks, sessionId]);
+	/** Whether the backend saves answers; fails closed while unread (core #4847). */
+	const askHoldAdvertised = desktopFeatureEnabled(
+		panelCapabilities.data,
+		"ask_answer_hold",
+	);
+	/**
+	 * A LOCAL ACT TAKES THE CARD'S RECORD BACK from a saved submission, and keeps
+	 * its receipt so the card does not leave its slot while the act is out. Returns
+	 * the opening record for this page's own state.
+	 */
+	const takeAskCard = (taskId: string): AskOutcome => {
+		const carried = panelAskOutcomes[taskId]?.settled;
+		const row = sessionAskFrame?.asks?.find((ask) => ask.ask_id === taskId);
+		if (sessionId)
+			askSubmissions.yieldCard({
+				origin: row === undefined ? ASK_LOCAL_ORIGIN : askRowOrigin(row),
+				sessionId,
+				askId: taskId,
+			});
+		return {
+			sending: true,
+			refused: null,
+			...(carried === undefined ? {} : { settled: carried }),
+		};
+	};
 	/*
 	 * THE ASKS DRAWER'S ONE FLAG. It does NOT change what the composer does.
 	 *
@@ -3364,6 +3435,10 @@ function SessionPanel({
 			setAskOutcomes((current) => ({
 				...current,
 				[taskId]: {
+					/* A receipt carried from a saved submission stays with the card. */
+					...(current[taskId]?.settled
+						? { settled: current[taskId].settled }
+						: {}),
 					sending: false,
 					/*
 					 * The OWNER's sentence when it sent one; the app's own, CHOSEN BY THE
@@ -3403,6 +3478,9 @@ function SessionPanel({
 		setAskOutcomes((current) => ({
 			...current,
 			[taskId]: {
+				...(current[taskId]?.settled
+					? { settled: current[taskId].settled }
+					: {}),
 				sending: false,
 				refused: null,
 				...(changed ? { changed: true } : {}),
@@ -3435,10 +3513,57 @@ function SessionPanel({
 		 */
 		if (!sessionId) return { status: "unavailable" };
 		if (sendLock.held) return { status: "locked" };
+		const ask = sessionAskFrame?.asks?.find((row) => row.ask_id === taskId);
+		if (
+			ask !== undefined &&
+			askSubmissionEligible({
+				holdAdvertised: askHoldAdvertised,
+				ask,
+				remote: askApprovalPlacement.isRemote(sessionId),
+			})
+		) {
+			/*
+			 * THE SAVED DOOR (core #4847). An ordinary first answer is handed to the
+			 * app's submission store, which owns the request from here: the card
+			 * leaves Pending on this frame, and the POST, its same-id retries and its
+			 * verdict no longer need this page to stay on this conversation. Neither
+			 * `sendLock` nor `admitting` is taken - a saved answer does not hold the
+			 * composer, which is the point of "answer and move on". The client is
+			 * captured for the refresh, which may run after the user has left.
+			 *
+			 * A SECRET never reaches this branch (`askSubmissionEligible`), so the
+			 * composer's "Put in secret field" still awaits the live answer below.
+			 */
+			const client = queryClient;
+			return new Promise<AskAnswerAttempt>((resolve) => {
+				const submitted = askSubmissions.submit({
+					...askSubmissionTarget(ask, sessionId),
+					answers,
+					questions: ask.questions,
+					send: (request) => desktopResult(request),
+					onSettle: (settle) => {
+						void client.invalidateQueries({ queryKey: FLEET_ASKS_QUERY_KEY });
+						resolve({
+							status: settle.status === "accepted" ? "sent" : "failed",
+						});
+					},
+				});
+				if (!submitted) {
+					resolve({ status: "refused" });
+					return;
+				}
+				setAskOutcomes((current) => {
+					if (current[taskId] === undefined) return current;
+					const { [taskId]: _dropped, ...rest } = current;
+					return rest;
+				});
+			});
+		}
+		const opening = takeAskCard(taskId);
 		setAdmitting(true);
 		setAskOutcomes((current) => ({
 			...current,
-			[taskId]: { sending: true, refused: null },
+			[taskId]: opening,
 		}));
 		let outcome: AnswerOutcome;
 		try {
@@ -3472,15 +3597,28 @@ function SessionPanel({
 	 * (the delivered refusal is `already delivered — send a new message`) is what the
 	 * card renders through `settleAskOutcome`, exactly like every other refusal here.
 	 */
+	/** An accepted change: the store's overlay must not paint the replaced cells. */
+	const noteAskRevised = (
+		taskId: string,
+		answers: Record<string, string[]>,
+	) => {
+		const ask = sessionAskFrame?.asks?.find((row) => row.ask_id === taskId);
+		if (!sessionId || !ask) return;
+		askSubmissions.revised(
+			askSubmissionTarget(ask, sessionId),
+			askPaintableAnswers(ask.questions, answers),
+		);
+	};
 	const reviseAsk = async (
 		taskId: string,
 		answers: Record<string, string[]>,
 	) => {
 		if (!sessionId || sendLock.held) return;
+		const opening = takeAskCard(taskId);
 		setAdmitting(true);
 		setAskOutcomes((current) => ({
 			...current,
-			[taskId]: { sending: true, refused: null },
+			[taskId]: opening,
 		}));
 		let outcome: AnswerOutcome;
 		try {
@@ -3501,8 +3639,10 @@ function SessionPanel({
 		 * nothing, leaving the card's own receipt (below, in `AskPanel`) as the only
 		 * trace on one side and a stale frame on the other.
 		 */
-		if (outcome.status === "sent")
+		if (outcome.status === "sent") {
+			noteAskRevised(taskId, answers);
 			showSuccessToast(t("ui.notices.chat.answer_changed"));
+		}
 	};
 	/*
 	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
@@ -3518,10 +3658,11 @@ function SessionPanel({
 		revise: boolean,
 	) => {
 		if (!sessionId || sendLock.held) return;
+		const opening = takeAskCard(taskId);
 		setAdmitting(true);
 		setAskOutcomes((current) => ({
 			...current,
-			[taskId]: { sending: true, refused: null },
+			[taskId]: opening,
 		}));
 		let outcome: AnswerOutcome;
 		try {
@@ -3533,15 +3674,18 @@ function SessionPanel({
 			setAdmitting(false);
 		}
 		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
-		if (revise && outcome.status === "sent")
+		if (revise && outcome.status === "sent") {
+			noteAskRevised(taskId, answers);
 			showSuccessToast(t("ui.notices.chat.answer_changed"));
+		}
 	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;
+		const opening = takeAskCard(taskId);
 		setAdmitting(true);
 		setAskOutcomes((current) => ({
 			...current,
-			[taskId]: { sending: true, refused: null },
+			[taskId]: opening,
 		}));
 		let outcome: AnswerOutcome;
 		try {
@@ -3570,10 +3714,11 @@ function SessionPanel({
 	 */
 	const dismissAsk = async (taskId: string, reason: AskDismissReason) => {
 		if (!sessionId || sendLock.held) return;
+		const opening = takeAskCard(taskId);
 		setAdmitting(true);
 		setAskOutcomes((current) => ({
 			...current,
-			[taskId]: { sending: true, refused: null },
+			[taskId]: opening,
 		}));
 		let outcome: AnswerOutcome;
 		try {
@@ -5908,7 +6053,7 @@ function SessionPanel({
 							? (taskId: string, reason: AskDismissReason) =>
 									void dismissAsk(taskId, reason)
 							: undefined,
-						askOutcomes,
+						askOutcomes: panelAskOutcomes,
 						/* The asks drawer's lane: the flag, its door and the panel's draft. The
 						 * composer is deliberately NOT part of it (no sentence, no mode). */
 						askExpanded,

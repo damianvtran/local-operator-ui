@@ -63,7 +63,13 @@ import type {
 	CanonicalFrontendState,
 	PendingAsk,
 } from "../../../../shared/desktop-session-contract";
-import { askQueuePublished } from "./ask-queue";
+import { askQueuePublished, askSubmissionPending } from "./ask-queue";
+import {
+	type AskSubmissionSnapshot,
+	askRowWithDeliveryProof,
+	askRowWithStoredDelivery,
+	askRowWithSubmission,
+} from "./ask-submission-rows";
 
 /**
  * The three ask fields a frame carries, and the only ones this module speaks
@@ -115,6 +121,69 @@ const rowsForSession = (
 		(row) => typeof row.session_id === "string" && row.session_id === sessionId,
 	);
 
+const OUTSTANDING: ReadonlySet<string> = new Set(["open", "timed_out"]);
+
+/**
+ * A SAVED ID BEATS A STALE OPEN FRAME (core #4847).
+ *
+ * The live frame is this session's authority for its queue, with one exception
+ * it cannot see: an answer the BACKEND saved while the owner was stalled, cold or
+ * parked. The owner has not consumed it, so its own frame still says `open` -
+ * and painting that would put an answered card back in Pending with live options
+ * and `Send answer`. Two sources know better and neither is a guess:
+ *
+ *  - the INDEX row for the same ask, when it is settled AND carries the saved
+ *    mark (`submission_id`, or this app's own in-flight marker). This is the only
+ *    source after a relaunch, which is why the rule cannot live in local memory;
+ *  - this app's own held press (`saved`), for the window before any index read.
+ *
+ * Only an OUTSTANDING frame row is ever replaced: a row the owner has settled -
+ * a later revision, a delivery, another surface's answer - is the newer fact and
+ * is returned untouched, so a stale provisional answer never overwrites it.
+ */
+const savedOverStaleOpen = (
+	rows: readonly PendingAsk[],
+	sessionId: string | null | undefined,
+	aggregate: readonly PendingAsk[] | null,
+	saved: AskSubmissionSnapshot | undefined,
+): { rows: PendingAsk[]; moved: number } => {
+	if (!sessionId) return { rows: [...rows], moved: 0 };
+	const indexed = new Map<string, PendingAsk>();
+	for (const row of aggregate ?? [])
+		if (
+			row.session_id === sessionId &&
+			!OUTSTANDING.has(row.status) &&
+			(typeof row.submission_id === "string" || askSubmissionPending(row))
+		)
+			indexed.set(row.ask_id, row);
+	let moved = 0;
+	const next = rows.map((row) => {
+		/*
+		 * A SETTLED ROW IS THE NEWER FACT AND STAYS - except that DELIVERY is
+		 * monotonic for the same saved answer. The frame can still say
+		 * `answered/delivered:false` (its owner has not folded the consume yet) after
+		 * the index, or this app's own reconciled record, proved that same
+		 * submission delivered; keeping the frame's word would leave the card on
+		 * "Answer saved - waiting for delivery" for an answer the agent already has.
+		 * Cells and revisions are never taken from the older source
+		 * (`askRowWithDeliveryProof`).
+		 */
+		if (!OUTSTANDING.has(row.status))
+			return askRowWithStoredDelivery(
+				askRowWithDeliveryProof(row, indexed.get(row.ask_id)),
+				saved,
+				sessionId,
+			);
+		const fromIndex = indexed.get(row.ask_id);
+		const settled =
+			fromIndex ??
+			(saved === undefined ? row : askRowWithSubmission(row, saved, sessionId));
+		if (settled !== row && !OUTSTANDING.has(settled.status)) moved += 1;
+		return settled;
+	});
+	return { rows: next, moved };
+};
+
 /**
  * The ONE ask frame a session's surfaces paint, or `null` while it is still
  * being read.
@@ -142,6 +211,8 @@ export function resolveSessionAskFrame(
 	sessionId: string | null | undefined,
 	canonical: SessionAskFrame | null | undefined,
 	aggregate: SessionAskAggregateAnswer,
+	/* The presses this app still holds for any session (`ask-submissions.ts`). */
+	saved?: AskSubmissionSnapshot,
 ): SessionAskFrame | null {
 	if (askQueuePublished(canonical)) {
 		/*
@@ -150,12 +221,24 @@ export function resolveSessionAskFrame(
 		 * frame's own table of rows and the aggregate has nothing to add to it.
 		 */
 		if (Array.isArray(canonical?.asks)) {
+			const { rows, moved } = savedOverStaleOpen(
+				canonical.asks,
+				sessionId,
+				aggregate.rows,
+				saved,
+			);
 			return {
-				asks: canonical.asks,
+				asks: rows,
+				/*
+				 * The frame's own tally predates the save exactly as its row does, so
+				 * each row the saved id moved out of the outstanding set comes off it -
+				 * the same subtraction `askQueueView` makes for a local settle. A frame
+				 * that carried no count is counted from the corrected rows.
+				 */
 				asks_open:
 					typeof canonical.asks_open === "number"
-						? canonical.asks_open
-						: openCount(canonical.asks),
+						? Math.max(0, canonical.asks_open - moved)
+						: openCount(rows),
 				asks_truncated: canonical.asks_truncated ?? null,
 			};
 		}

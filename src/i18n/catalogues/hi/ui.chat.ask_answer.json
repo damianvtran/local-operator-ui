@@ -5,6 +5,7 @@
 	"ui.chat.ask_answer.not_sent": "आपका जवाब नहीं भेजा गया। {reason}",
 	"ui.chat.ask_answer.request_failed": "अनुरोध पूरा नहीं हो सका।",
 	"ui.chat.ask_answer.secret_docked": "आपका जवाब नहीं भेजा गया — गोपनीय अनुरोध का जवाब कंपोज़र के ऊपर वाले फ़ील्ड में दिया जाता है।",
+	"ui.chat.ask_answer.secret_not_held": "गोपनीय अनुरोधों के जवाब दोबारा भेजने के लिए सहेजे नहीं जाते। दोबारा कनेक्ट होने के बाद इस सवाल की जाँच करें।",
 	"ui.chat.ask_answer.session_unreachable": "ऐप इस चैट के सत्र तक बिल्कुल नहीं पहुँच सका।",
 	"ui.chat.ask_answer.settled_elsewhere": "उस सवाल का जवाब पहले ही कहीं और दिया जा चुका था, इसलिए आपका जवाब नहीं भेजा गया।",
 	"ui.chat.ask_answer.unconfirmed": "{lead} {reason}",

@@ -43,6 +43,13 @@
 		"role": "error on the composer when the user types an answer to a secret request into the main message box",
 		"tone": "one sentence with an em dash, ends with a full stop"
 	},
+	"ui.chat.ask_answer.secret_not_held": {
+		"length": "",
+		"note": "Shown only for a question that asks for a password or key. Ordinary answers are saved on the computer before the agent reads them and are delivered later if the connection drops; a secret answer is deliberately never stored that way, so after a failed send the user has to look at the question again. \"Saved for retry\" means kept so the app can send it again by itself.",
+		"placeholders": {},
+		"role": "muted line under a failed-send message on a queued question card that asks for a secret",
+		"tone": "two short sentences, each ends with a full stop; calm, not an error"
+	},
 	"ui.chat.ask_answer.session_unreachable": {
 		"length": "",
 		"note": "Keep the meaning and register of the English; technical tokens in the sentence stay as written.",

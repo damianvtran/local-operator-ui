@@ -24,16 +24,33 @@
  *    reverts silently: the draft is the caller's and is never cleared here, so a
  *    typed `Other` answer is still in its field next to the Retry.
  *
+ * A FIRST ORDINARY ANSWER MAY LEAVE THIS HOOK ENTIRELY (core #4847). When the
+ * surface established that the press can be SAVED (`act.hold`), the act is handed
+ * to the app's one submission store (`ask-submissions.ts`) and this mount keeps no
+ * state for it: the card leaves Pending on the frame of the press, and the
+ * request, its retries and its verdict no longer need this component - or any
+ * card - to exist. The store's record is merged over this mount's own
+ * (`outcomes`), so the panel reads one map either way; a later local act on the
+ * same ask (a change, a decline) takes the card's record back (`yieldCard`).
+ *
  * CONSTRAINTS. One lock per hosting surface (the caller's `lock`), taken by the
  * `send` thunks, so one act is in flight at a time whichever card started it. The
  * session-scope drawer in `chat-page.tsx` keeps its own awaited handlers because
  * its frame IS the live stream (it never shows a stale `open`); it shares the
  * `AskOutcome` shape, not this hook.
  */
-import { useCallback, useRef, useState } from "react";
+import {
+	useCallback,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import type { PendingAskQuestion } from "../../../../shared/desktop-session-contract";
+import { askOutcomeOf } from "./ask-address";
 import {
 	type AnswerOutcome,
+	type GateAnswerRequest,
 	answerOwnerIsBusy,
 	createSendLock,
 } from "./ask-answer";
@@ -46,9 +63,22 @@ import {
 	askRefusalIsOwner,
 	askRefusalSentence,
 } from "./ask-queue";
+import {
+	type AskSubmissionStore,
+	type AskSubmissionTarget,
+	askSubmissionOutcomes,
+	askSubmissions,
+} from "./ask-submissions";
 
 /** Which door an act went through: the receipt each surface prints is keyed by it. */
 export type AskActKind = "answered" | "changed" | "declined" | "dismissed";
+
+/**
+ * What an acceptance adds to the act: for a SAVED press, the phase the backend
+ * acknowledged. `held` is "on disk, owner has not consumed it" - a surface that
+ * would say "sent" must not for it. Absent for every live acceptance.
+ */
+export type AskAcceptedInfo = { phase: "held" | "sent" | "delivered" };
 
 export type AskAct = {
 	askId: string;
@@ -67,21 +97,72 @@ export type AskAct = {
 	decision?: AskRevisionEvidence;
 	/** The reason a dismissal carried. */
 	reason?: AskDismissReason;
+	/**
+	 * The ask this act addresses, captured at the press. Lets a later local act
+	 * take the card's record back from a saved submission, and tells the store an
+	 * accepted change so its overlay never paints the answer the user replaced.
+	 */
+	target?: AskSubmissionTarget;
+	/**
+	 * Present ONLY when the surface established this first answer may be saved
+	 * (`askSubmissionEligible`): the transport for the app's submission store,
+	 * which then owns the request. `send` above is not called for such an act.
+	 */
+	hold?: { send: (request: GateAnswerRequest) => Promise<unknown> };
 };
 
 export const useAskOutcomes = ({
 	onAccepted,
+	onRefused,
 	now = Date.now,
+	sessionId,
+	holdAdvertised = false,
+	store = askSubmissions,
 }: {
 	/** After the owner accepted an act: the surface's receipt and refresh. */
-	onAccepted?: (act: AskAct) => void;
+	onAccepted?: (act: AskAct, info?: AskAcceptedInfo) => void;
+	/**
+	 * After the backend definitively refused a SAVED submission: the surface's
+	 * refresh, so the ask's real state replaces the overlay that was removed.
+	 */
+	onRefused?: (act: AskAct) => void;
 	/** Injectable clock, for the settled card's stamp. */
 	now?: () => number;
+	/**
+	 * The one conversation this surface shows, or absent for a surface that spans
+	 * them (the fleet pane). Scopes which of the store's records are merged in: two
+	 * conversations may each hold an `a-0001`.
+	 */
+	sessionId?: string | null;
+	/** Whether the backend saves answers (`features.ask_answer_hold`). */
+	holdAdvertised?: boolean;
+	/** Injectable for a DOM-free rig; the app has exactly one. */
+	store?: AskSubmissionStore;
 } = {}) => {
 	const lock = useRef(createSendLock()).current;
-	const [outcomes, setOutcomes] = useState<
-		Record<string, AskOutcome | undefined>
-	>({});
+	const [local, setOutcomes] = useState<Record<string, AskOutcome | undefined>>(
+		{},
+	);
+	const saved = useSyncExternalStore(
+		store.subscribe,
+		store.getSnapshot,
+		store.getSnapshot,
+	);
+	/*
+	 * ONE MAP FOR THE PANEL. The store's record wins where it has one: it exists
+	 * only for the ask's most recent act (a held press clears this mount's entry,
+	 * and a later local act yields the store's), so the two never both speak.
+	 */
+	const outcomes = useMemo(() => {
+		const shared = askSubmissionOutcomes(saved, sessionId);
+		return Object.keys(shared).length === 0 ? local : { ...local, ...shared };
+	}, [local, saved, sessionId]);
+	const merged = useRef(outcomes);
+	merged.current = outcomes;
+	const refused = useRef(onRefused);
+	refused.current = onRefused;
+	const hold = useRef(holdAdvertised);
+	hold.current = holdAdvertised;
 	const [answering, setAnswering] = useState(false);
 	/*
 	 * The callback is read through a ref so `run` keeps one identity: the fleet
@@ -94,6 +175,46 @@ export const useAskOutcomes = ({
 	const run = useCallback(
 		(act: AskAct) => {
 			if (lock.held) return;
+			if (act.kind === "answered" && act.hold && act.target) {
+				/*
+				 * THE SAVED DOOR. The callbacks are read NOW and travel with the press:
+				 * the store may settle after this component re-rendered for another
+				 * selection or unmounted, and a callback read then would refresh - or
+				 * print a receipt for - whichever target is current instead of the one
+				 * that was pressed. This mount's own entry for the ask is dropped so the
+				 * store's record is the card's only one.
+				 */
+				const acceptedAtPress = accepted.current;
+				const refusedAtPress = refused.current;
+				const submitted = store.submit({
+					...act.target,
+					answers: act.answers ?? {},
+					questions: act.questions ?? [],
+					send: act.hold.send,
+					onSettle: (settle) =>
+						settle.status === "accepted"
+							? acceptedAtPress?.(act, { phase: settle.phase })
+							: refusedAtPress?.(act),
+				});
+				if (submitted)
+					setOutcomes((current) => {
+						if (current[act.askId] === undefined) return current;
+						const { [act.askId]: _dropped, ...rest } = current;
+						return rest;
+					});
+				return;
+			}
+			/*
+			 * A LOCAL ACT TAKES THE CARD'S RECORD BACK from a saved submission, and
+			 * carries its receipt along: the change door on a held answer must keep
+			 * the card in its slot exactly as it does after a live acceptance.
+			 */
+			const carried = askOutcomeOf(merged.current, {
+				ask_id: act.askId,
+				session_id: act.target?.sessionId,
+				origin: act.target?.origin,
+			})?.settled;
+			if (act.target) store.yieldCard(act.target);
 			setAnswering(true);
 			setOutcomes((current) => ({
 				...current,
@@ -102,8 +223,8 @@ export const useAskOutcomes = ({
 					refused: null,
 					/* Revising an accepted decision is not reopening it. Keep only the
 					 * already-masked receipt, never the typed request or retry closure. */
-					...(act.kind === "changed" && current[act.askId]?.settled
-						? { settled: current[act.askId]?.settled }
+					...(act.kind === "changed" && (current[act.askId]?.settled ?? carried)
+						? { settled: current[act.askId]?.settled ?? carried }
 						: {}),
 				},
 			}));
@@ -134,6 +255,19 @@ export const useAskOutcomes = ({
 							refused: askRefusalSentence(outcome.error),
 							/* The ink's half of the same classification; see `AskOutcome.busy`. */
 							busy: answerOwnerIsBusy(outcome.error),
+							/*
+							 * THE LIVE-ONLY CASE SAYS SO. Against a backend that saves answers,
+							 * a secret is the one submission it does not save; a failure that
+							 * reached no verdict leaves nothing on disk to deliver later, and
+							 * the card must not let the rest of the queue's durability imply
+							 * otherwise. Never against an older backend, which promised none.
+							 */
+							...(hold.current &&
+							!byOwner &&
+							(act.kind === "answered" || act.kind === "changed") &&
+							act.questions?.some((question) => question.secret === true)
+								? { secretNotHeld: true }
+								: {}),
 							...(act.kind === "changed" && current[act.askId]?.settled
 								? { settled: current[act.askId]?.settled }
 								: {}),
@@ -265,10 +399,16 @@ export const useAskOutcomes = ({
 									},
 					};
 				});
+				/* The store's overlay must not go on painting the cells this change replaced. */
+				if (act.kind === "changed" && act.target && act.answers)
+					store.revised(
+						act.target,
+						askPaintableAnswers(act.questions ?? [], act.answers),
+					);
 				accepted.current?.(act);
 			})();
 		},
-		[lock, now],
+		[lock, now, store],
 	);
 
 	return { lock, outcomes, answering, run };

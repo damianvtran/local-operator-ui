@@ -275,6 +275,16 @@ export type DesktopFeature =
 	 * affordance the ask panel refuses elsewhere.
 	 */
 	| "ask_dismiss"
+	/**
+	 * A first ordinary answer to a queued ask is SAVED before its owner sees it
+	 * (`submission_id` on the answers route, core #4847): 202 `ask_answer_held`
+	 * instead of a wait on an owner that may be stalled.
+	 *
+	 * ITS OWN KEY for the `ask_dismiss` reason: `Answer` is `extra="forbid"`, so
+	 * an older daemon answers 422 to a body carrying `submission_id`. Absent, the
+	 * press sends today's body and is classified exactly as before.
+	 */
+	| "ask_answer_hold"
 	| "session_files"
 	/**
 	 * Peer-held sessions' files on this device (core design

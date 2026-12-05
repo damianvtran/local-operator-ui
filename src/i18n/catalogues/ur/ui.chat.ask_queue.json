@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "انکار کر دیا گیا — ایجنٹ کو بتا دیا گیا",
 	"ui.chat.ask_queue.status.dismissed": "ہٹا دیا گیا — کوئی جواب نہیں بھیجا گیا",
 	"ui.chat.ask_queue.status.expired": "میعاد ختم — یہ سوال جواب دینے کے لیے بہت پرانا ہے؛ ایجنٹ سے دوبارہ پوچھیں",
+	"ui.chat.ask_queue.status.held": "جواب محفوظ کیا گیا — پہنچائے جانے کا انتظار",
 	"ui.chat.ask_queue.status.late": "دیر سے جواب دیا گیا — ایجنٹ کو بتا دیا گیا",
 	"ui.chat.ask_queue.status.open": "قطار میں — ایجنٹ کام جاری رکھے ہوئے ہے",
 	"ui.chat.ask_queue.status.timed_out": "مدت ختم — ایجنٹ آپ کے جواب کے بغیر آگے بڑھے گا",

@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "Rechazada — se informó al agente",
 	"ui.chat.ask_queue.status.dismissed": "Descartada — no se envió ninguna respuesta",
 	"ui.chat.ask_queue.status.expired": "Caducada — esta consulta es demasiado antigua para responderla; pregunta de nuevo al agente",
+	"ui.chat.ask_queue.status.held": "Respuesta guardada — a la espera de entrega",
 	"ui.chat.ask_queue.status.late": "Respondida tarde — se informó al agente",
 	"ui.chat.ask_queue.status.open": "En cola — el agente continúa",
 	"ui.chat.ask_queue.status.timed_out": "Caducó — el agente continúa sin tu respuesta",

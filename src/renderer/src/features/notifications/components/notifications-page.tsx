@@ -1,3 +1,8 @@
+import {
+	ASK_LOCAL_ORIGIN,
+	askSubmissionKey,
+	askSubmissions,
+} from "@features/chat/ask-submissions";
 import { openConversation } from "@features/chat/open-conversation";
 import { retryDesktopQuery } from "@shared/api/local-operator/backend-error";
 /**
@@ -82,6 +87,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type {
@@ -132,14 +138,17 @@ import {
 	filtersActive,
 	groupItems,
 	isLiveAsk,
+	isProvisionalAsk,
 	mergeConfirmedReads,
 	rangeSelect,
 	rowOrder,
 	scopeCountBoundary,
 	scopeCountSignature,
 	sessionScopeCountsEnabled,
+	withAskSubmissions,
 } from "../notifications-model";
 import {
+	askIdOfItem,
 	conversationDeleted,
 	notificationSourceLabel,
 	withDeletedOwners,
@@ -525,6 +534,34 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	}, [list.windowResetAt]);
 
 	const loaded = list.data;
+	/*
+	 * THE PRESSES THIS APP HOLDS, painted over the reel (core #4847's save-first
+	 * answer, `ask-submissions.ts`). The store - not the detail pane's accepted
+	 * callback - is the source, because the callback runs only after the backend
+	 * acknowledges and only while this page is mounted: with the ACK withheld the
+	 * reel kept asking the user to answer the question they had just answered, and
+	 * counted it. Subscribed here so the reel moves on the frame of the press.
+	 */
+	const askSaved = useSyncExternalStore(
+		askSubmissions.subscribe,
+		askSubmissions.getSnapshot,
+		askSubmissions.getSnapshot,
+	);
+	const askPhaseOf = useCallback(
+		(item: DesktopNotificationItem) => {
+			const askId = askIdOfItem(item);
+			if (askId === null || askSaved.submissions.size === 0) return undefined;
+			/* The full address: origin, conversation, ask - never the bare id. */
+			return askSaved.submissions.get(
+				askSubmissionKey({
+					origin: ASK_LOCAL_ORIGIN,
+					sessionId: item.session.id,
+					askId,
+				}),
+			)?.phase;
+		},
+		[askSaved],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: confirmedReadVersion is the invalidation signal for the ref-held token map; its identity never changes
 	const items = useMemo(() => {
 		/* The receipt is newer evidence than the list (DC7): one rule, in the model. */
@@ -534,7 +571,10 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		);
 		const settled = [...settledAskRows.values()];
 		const reconciled = withDeletedOwners(
-			[...base.filter((item) => !settledAskRows.has(item.id)), ...settled],
+			withAskSubmissions(
+				[...base.filter((item) => !settledAskRows.has(item.id)), ...settled],
+				askPhaseOf,
+			),
 			deletedSessions,
 		);
 		if (readState !== "unread" || stickyRead.size === 0) return reconciled;
@@ -550,16 +590,20 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		confirmedReadVersion,
 		settledAskRows,
 		deletedSessions,
+		askPhaseOf,
 	]);
 	const waiting = useMemo(
 		() =>
 			withDeletedOwners(
-				(loaded?.reelWaiting ?? loaded?.waiting ?? []).filter(
-					(item) => !settledAskRows.has(item.id),
+				withAskSubmissions(
+					(loaded?.reelWaiting ?? loaded?.waiting ?? []).filter(
+						(item) => !settledAskRows.has(item.id),
+					),
+					askPhaseOf,
 				),
 				deletedSessions,
 			),
-		[loaded, settledAskRows, deletedSessions],
+		[loaded, settledAskRows, deletedSessions, askPhaseOf],
 	);
 	const filtered = useMemo(() => filterItems(items, filters), [items, filters]);
 	const filteredWaiting = useMemo(
@@ -587,6 +631,33 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		[filtered, filteredWaiting, grouping, nowMs],
 	);
 	const order = useMemo(() => rowOrder(groups), [groups]);
+	/*
+	 * A ROW THAT MOVES OUT OF WAITING ON YOU KEEPS THE KEYBOARD. Filing a pressed
+	 * ask under the rest of the reel re-mounts its row (a different group), and a
+	 * focused element that is removed leaves focus on BODY. Selection and the roving
+	 * tab stop are state keyed by id and survive on their own; only the DOM focus
+	 * needs handing back, and only in the commit that parked the row it was on
+	 * (so an unrelated blur is never undone).
+	 */
+	const domFocusedRow = useRef<string | null>(null);
+	const parkedAsks = useRef<ReadonlySet<string>>(new Set());
+	// biome-ignore lint/correctness/useExhaustiveDependencies: groups is the rendered row geometry's invalidation signal
+	useLayoutEffect(() => {
+		const parked = new Set(
+			order.filter(isProvisionalAsk).map((item) => item.id),
+		);
+		const fresh = [...parked].filter((id) => !parkedAsks.current.has(id));
+		parkedAsks.current = parked;
+		const id = domFocusedRow.current;
+		if (id === null || !fresh.includes(id)) return;
+		const active = document.activeElement;
+		if (active !== null && active !== document.body) return;
+		listRef.current
+			?.querySelector<HTMLElement>(
+				`[data-notification-row="${CSS.escape(id)}"]`,
+			)
+			?.focus({ preventScroll: true });
+	}, [groups, order]);
 	/* The reader owns this viewport, not selection, polling or a row's revision.
 	 * Native scroll anchoring may choose the focused/selected row above the reader;
 	 * preserve the first surviving VISIBLE row instead, before the browser paints.
@@ -2215,6 +2286,18 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 								aria-multiselectable="true"
 								aria-label={t("ui.notifications.page.list_label")}
 								onKeyDown={onListKeyDown}
+								onFocusCapture={(event) => {
+									const row = (
+										event.target as HTMLElement
+									).closest<HTMLElement>("[data-notification-row]");
+									domFocusedRow.current =
+										row?.getAttribute("data-notification-row") ?? null;
+								}}
+								onBlurCapture={(event) => {
+									/* Focus moving to another element is a choice; a removal has no target. */
+									if (event.relatedTarget !== null)
+										domFocusedRow.current = null;
+								}}
 								onScroll={(event) => {
 									const box = event.currentTarget;
 									captureReelAnchor();
@@ -2332,11 +2415,13 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 											? detail.data.item
 											: undefined);
 									if (row?.source === "ask" && row.ask) {
+										/* The client-only marker is the overlay's, not the receipt's. */
+										const { submission: _overlay, ...ask } = row.ask;
 										setSettledAskRows((current) =>
 											new Map(current).set(id, {
 												...row,
 												read: true,
-												ask: { ...row.ask, status },
+												ask: { ...ask, status },
 											}),
 										);
 									}

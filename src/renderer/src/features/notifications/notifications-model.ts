@@ -50,6 +50,49 @@ export const isLiveAsk = (item: DesktopNotificationItem): boolean =>
 	item.source === "ask" &&
 	(item.ask?.status === undefined || item.ask.status === "open");
 
+/**
+ * Whether this app has pressed an answer for the ask that the backend has not yet
+ * confirmed as settled (`ask.submission`, painted by `withAskSubmissions`). The
+ * row is still `open` by the server's word - so it stays a live ask for every
+ * dismiss rule - but it is no longer WAITING ON THE USER.
+ */
+export const isProvisionalAsk = (item: DesktopNotificationItem): boolean =>
+	item.source === "ask" && item.ask?.submission !== undefined;
+
+/**
+ * Paint this app's own pending answers over a loaded set, so the reel reacts on
+ * the frame of the press instead of after the detail pane's callback and the next
+ * read: the ask leaves WAITING ON YOU and says what became of the press.
+ *
+ * Only an OPEN ask row is touched, and only its `ask.submission` marker - never
+ * `status`, `read` or the revision - because nothing here is server evidence: an
+ * answer the backend has not acknowledged is not an answered ask, and a press is
+ * not a read. A definitive refusal removes the record, and the row falls back to
+ * exactly what the server last said. Returns the SAME array when nothing is
+ * pending, so the memo that feeds it keeps its identity.
+ */
+export function withAskSubmissions(
+	items: readonly DesktopNotificationItem[],
+	phaseOf: (
+		item: DesktopNotificationItem,
+	) =>
+		| NonNullable<NonNullable<DesktopNotificationItem["ask"]>["submission"]>
+		| undefined,
+): DesktopNotificationItem[] {
+	let next: DesktopNotificationItem[] | null = null;
+	items.forEach((item, index) => {
+		if (!isLiveAsk(item) || item.ask?.submission !== undefined) return;
+		const submission = phaseOf(item);
+		if (submission === undefined) return;
+		next ??= [...items];
+		next[index] = {
+			...item,
+			ask: { ...(item.ask ?? { status: "open" }), submission },
+		};
+	});
+	return next ?? (items as DesktopNotificationItem[]);
+}
+
 /** Apply the client-side filters over a loaded set (design § 2). */
 export function filterItems(
 	items: readonly DesktopNotificationItem[],
@@ -191,13 +234,30 @@ export function groupItems(
 	grouping: NotificationGrouping,
 	nowMs: number,
 ): NotificationGroup[] {
-	const waitingIds = new Set(waiting.map((item) => item.id));
-	const rest = items
-		.filter((item) => !waitingIds.has(item.id) && !isLiveAsk(item))
-		.sort(newestFirst);
+	/*
+	 * A PRESSED ANSWER LEAVES WAITING ON YOU (`withAskSubmissions`). The row is
+	 * still `open` by the server's word, so it stays a live ask for every dismiss
+	 * rule, but it is filed with the rest of the reel under its own timestamp
+	 * rather than pinned - and it is counted by neither the group nor its header.
+	 */
+	const stillWaiting = waiting.filter((item) => !isProvisionalAsk(item));
+	const waitingIds = new Set(stillWaiting.map((item) => item.id));
+	const parked = new Map<string, DesktopNotificationItem>();
+	for (const item of [...waiting, ...items])
+		if (isProvisionalAsk(item)) parked.set(item.id, item);
+	const rest = [
+		...items.filter(
+			(item) =>
+				!waitingIds.has(item.id) && !isLiveAsk(item) && !parked.has(item.id),
+		),
+		...parked.values(),
+	].sort(newestFirst);
 	const pinned = [
-		...waiting,
-		...items.filter((item) => !waitingIds.has(item.id) && isLiveAsk(item)),
+		...stillWaiting,
+		...items.filter(
+			(item) =>
+				!waitingIds.has(item.id) && isLiveAsk(item) && !parked.has(item.id),
+		),
 	].sort(newestFirst);
 	const groups: NotificationGroup[] = [];
 	if (pinned.length > 0)

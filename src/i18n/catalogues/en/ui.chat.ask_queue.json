@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "Declined — the agent was told",
 	"ui.chat.ask_queue.status.dismissed": "Dismissed — no reply was sent",
 	"ui.chat.ask_queue.status.expired": "Expired — this ask is too old to answer; ask the agent again",
+	"ui.chat.ask_queue.status.held": "Answer saved — waiting for delivery",
 	"ui.chat.ask_queue.status.late": "Answered late — the agent was told",
 	"ui.chat.ask_queue.status.open": "Queued — the agent is continuing",
 	"ui.chat.ask_queue.status.timed_out": "Timed out — the agent goes ahead without your answer",

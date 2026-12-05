@@ -986,7 +986,17 @@ export type GateAnswerRequest = Extract<
  * is the one-answer-in-flight property working.
  */
 export type AnswerOutcome =
-	| { status: "sent" }
+	| {
+			status: "sent";
+			/**
+			 * The backend's own receipt for a SAVED submission (`ask_answer_held` /
+			 * `ask_answer_delivered`). Absent on every legacy acceptance - a live
+			 * owner took the answer - which is the distinction a caller needs: `sent`
+			 * alone has always meant "the owner accepted it", and a 202 means only
+			 * that the answer is on disk.
+			 */
+			receipt?: AskAnswerReceipt;
+	  }
 	| { status: "refused" }
 	| {
 			status: "failed";
@@ -994,6 +1004,58 @@ export type AnswerOutcome =
 			request: GateAnswerRequest | AttestedAnswerRequest;
 			error: unknown;
 	  };
+
+/**
+ * What a hold-capable backend said about a submission that carried an id.
+ *
+ * `held` is "the answer is on disk and its owner has not consumed it";
+ * `delivered` is a replay of an id the owner has since consumed. Neither is an
+ * unknown outcome, and neither is the legacy `sent` (a live owner's acceptance).
+ */
+export type AskAnswerReceipt = {
+	state: "held" | "delivered";
+	/** The id the backend recorded - the press's own, echoed. */
+	submissionId: string;
+};
+
+/** The two receipt codes of core #4847's held-answer contract. */
+export const ASK_ANSWER_HELD_CODE = "ask_answer_held";
+export const ASK_ANSWER_DELIVERED_CODE = "ask_answer_delivered";
+/**
+ * `409`: this backend cannot HOLD the answer for this ask (a peer, a legacy owner,
+ * a live-only record). Answered before any live attempt, so it alone proves
+ * nothing was written and licenses ONE repeat without the id.
+ */
+export const ASK_ANSWER_LIVE_ONLY_CODE = "ask_answer_live_only";
+/** Lock contention or a storage fault: nothing saved, repeat the SAME id. */
+export const ASK_STORE_BUSY_CODE = "ask_store_busy";
+
+/**
+ * Read the receipt off an answers-route result, or `null` for a legacy one.
+ *
+ * Strict on purpose: a result is a receipt only when it names one of the two
+ * codes AND echoes an id. A backend that ignored the id and dialled the owner
+ * (a legacy or TUI-hosted runtime, core's "live path") answers the old shape,
+ * and reading that as "saved" would be the app claiming a durability nobody
+ * provided.
+ */
+export const askAnswerReceipt = (result: unknown): AskAnswerReceipt | null => {
+	if (result === null || typeof result !== "object") return null;
+	const {
+		code,
+		submission_id: id,
+		delivered,
+	} = result as Record<string, unknown>;
+	if (typeof id !== "string" || id.length === 0) return null;
+	if (code === ASK_ANSWER_DELIVERED_CODE)
+		return { state: "delivered", submissionId: id };
+	if (code === ASK_ANSWER_HELD_CODE)
+		return {
+			state: delivered === true ? "delivered" : "held",
+			submissionId: id,
+		};
+	return null;
+};
 
 /**
  * Send one option's label as the answer to the pending `ask` gate — or one of
@@ -1203,10 +1265,29 @@ export const answerQueuedAsk = async (
 		answers: Record<string, string[]>;
 		sessionId?: string | null;
 		lock: SendLock;
+		/**
+		 * THE PRESS'S ID, when the caller established that this submission may be
+		 * SAVED (`askSubmissionEligible`: the capability is advertised and the ask is
+		 * an ordinary first answer with no secret). Minted ONCE per press by the
+		 * caller and passed back unchanged on every retry of it - this function
+		 * never mints, because an id minted here would be a new id per attempt and
+		 * the backend's replay rule is keyed on the id.
+		 */
+		submissionId?: string;
+		/**
+		 * EXACTLY ONE REQUEST, no busy resends. Set only for the live write that
+		 * follows a typed `409 ask_answer_live_only` (`ask-submissions.ts`): that
+		 * write has no id and so no replay protection, and the busy repeat below
+		 * would turn one negotiated attempt into several live writes. Whatever the
+		 * single request says - a refusal, `runtime_busy`, a lost response - is the
+		 * outcome. Every other caller keeps the repeat unchanged.
+		 */
+		singleAttempt?: boolean;
 	},
 	send: (request: GateAnswerRequest) => Promise<unknown>,
 ): Promise<AnswerOutcome> => {
-	const { taskId, answers, sessionId, lock } = deps;
+	const { taskId, answers, sessionId, lock, submissionId, singleAttempt } =
+		deps;
 	// Preconditions first, for the reason `answerGateOption` states: taking the lock
 	// for a request that was never sent leaves the submit refused until a reload.
 	if (!sessionId || !taskId) return { status: "refused" };
@@ -1217,6 +1298,8 @@ export const answerQueuedAsk = async (
 		sessionId,
 		askId: taskId,
 		answers,
+		/* Absent unless given, so a legacy press keeps its exact previous body. */
+		...(submissionId === undefined ? {} : { submissionId }),
 	};
 	try {
 		/*
@@ -1255,8 +1338,21 @@ export const answerQueuedAsk = async (
 		 * exhausted case say the outcome is not confirmed (`askRefusalSentence`'s
 		 * busy arm) instead of a definite "was not sent".
 		 */
-		await withBusyResends(() => send(request));
-		return { status: "sent" };
+		/*
+		 * THE RECEIPT IS RETURNED, NOT DISCARDED. A 202 `ask_answer_held` and a 200
+		 * `ask_answer_delivered` are both success, and they are different successes
+		 * from a live owner's acceptance: the caller paints "saved, waiting for
+		 * delivery" for the first and must never route either through
+		 * `answerOutcomeIsUnknown`. The repeats above carry the SAME `request`, id
+		 * included, so a busy resend of a held submission is the backend's replay
+		 * (same 202) rather than a second answer.
+		 */
+		const receipt = askAnswerReceipt(
+			await (singleAttempt === true
+				? send(request)
+				: withBusyResends(() => send(request))),
+		);
+		return receipt === null ? { status: "sent" } : { status: "sent", receipt };
 	} catch (error) {
 		return { status: "failed", request, error };
 	} finally {

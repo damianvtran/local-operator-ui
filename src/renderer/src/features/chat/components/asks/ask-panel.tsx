@@ -85,6 +85,7 @@ import type {
 	PendingAsk,
 	PendingAskQuestion,
 } from "../../../../../../shared/desktop-session-contract";
+import { askOutcomeKey, askOutcomeOf } from "../../ask-address";
 import {
 	type AskAgentPlacement,
 	type AskCommandHint,
@@ -110,10 +111,11 @@ import {
 	askPanelHalves,
 	askQuestionIsAnswered,
 	askRevisionDraft,
+	askRowStatusWord,
 	askSecretPlaceholder,
 	askSettledAnswers,
 	askStatusText,
-	askStatusWord,
+	askSubmissionPending,
 	askTicks,
 	draftFor,
 } from "../../ask-queue";
@@ -768,22 +770,24 @@ const AskQuestionField = ({
 									}}
 									className={cn(
 										/*
-										 * THE START EDGE IS THE ROW'S SHAPE (design spec, D8/D14): a 2px
-										 * hairline at rest, `accent` when chosen, and the rest + hover grounds
-										 * are the app's row roles rather than a card-local tint. Every row wears
-										 * the same padding and edge, so an option's label, its description and
-										 * the `Other` field share ONE left edge per row (the card's 12px plus
-										 * this edge's 2px, the row's 8px, and the label column's mark + gap).
+										 * NO RAIL ON THE START EDGE (operator, queued-ask options): the faded
+										 * left rule at rest and the accent one when chosen are gone. The
+										 * selection is carried by the row's fill and the mark. Every row wears
+										 * the same padding (`ps-2.5` is the 2px the rail used to take plus the
+										 * row's 8px, so nothing shifts), which keeps an option's label, its
+										 * description and the `Other` field on ONE left edge per row.
+										 * The rest + hover grounds are the app's row roles rather than a
+										 * card-local tint.
 										 *
 										 * `text-body-sm` belongs to the ROW: the question is the card's only
 										 * `text-body` line (D4), and the recommended label no longer takes a
 										 * weight step of its own (D5) - the pill beside it carries the mark,
 										 * so alternating weights can never read as alternating kinds of row.
 										 */
-										"flex w-full items-start gap-2 rounded-sm border-s-2 px-2 py-1.5 text-start text-body-sm",
+										"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
 										// Rows, not controls with edges of their own: this list sits
 										// inside the panel's card, so its boundary is its selection
-										// ground, its start edge and its focus outline.
+										// ground and its focus outline.
 										/*
 										 * A CHOSEN ROW KEEPS ITS ROLE FILL ON GLASS (review round 2, minor 3).
 										 * It is a selected SURFACE, and the model's answer for a selected
@@ -802,9 +806,7 @@ const AskQuestionField = ({
 										 * fill is suppressed on glass (styles/index.css), so their hover is
 										 * cursor-only.
 										 */
-										chosen
-											? "border-accent bg-row-selected"
-											: "border-hairline hover:bg-row-hover",
+										chosen ? "bg-row-selected" : "hover:bg-row-hover",
 										disabled ? "text-ink-dim" : "text-ink",
 									)}
 								>
@@ -924,16 +926,14 @@ const AskQuestionField = ({
 						}}
 						className={cn(
 							/*
-							 * THE SAME SHAPE AS EVERY OPTION ROW (design spec, D7/D14): edge, padding,
+							 * THE SAME SHAPE AS EVERY OPTION ROW (design spec, D7/D14): padding,
 							 * mark and label column are shared, and the hint drops to its own line in
 							 * the label column rather than sitting inline beside the word "Other".
 							 */
-							"flex w-full items-start gap-2 rounded-sm border-s-2 px-2 py-1.5 text-start text-body-sm",
+							"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
 							// Same selected-surface exemption as the option rows: one role
 							// fill, no selected ink on top of the veil.
-							other.open
-								? "border-accent bg-row-selected"
-								: "border-hairline hover:bg-row-hover",
+							other.open ? "bg-row-selected" : "hover:bg-row-hover",
 							disabled ? "text-ink-dim" : "text-ink",
 						)}
 					>
@@ -1185,7 +1185,24 @@ const AskRow = ({
 		() => askAnswerMap(ask, draft, secrets) !== null,
 		[ask, draft, secrets],
 	);
-	const mark = askStatusMark(status);
+	/*
+	 * A PRESS THE BACKEND HAS NOT ACKNOWLEDGED IS NOT A SUCCESS (design round 1,
+	 * D1). Its status line already reads "Sending your answer..." because the card
+	 * left Pending on the frame of the press, but the row is an `answered` one and
+	 * wore the success tick - a mark claiming a save nobody confirmed, and the one
+	 * that matters if the app quits before the 202. The in-flight row spins in the
+	 * muted ink; the tick is for held and delivered.
+	 */
+	const submissionPending = askSubmissionPending(ask);
+	/*
+	 * Tracked rows speak through a live region (design round 1, D3): sending ->
+	 * saved -> delivered would otherwise change silently for assistive tech. Any
+	 * other status line stays the plain text it was.
+	 */
+	const statusLive = submissionPending || typeof ask.submission_id === "string";
+	const mark = submissionPending
+		? { Icon: Loader2, className: "text-ink-muted" }
+		: askStatusMark(status);
 	const StatusIcon = mark.Icon;
 	/*
 	 * URGENT STEPS THE INK AND KEEPS THE SHAPE (the audit's second item; design round
@@ -1672,7 +1689,11 @@ const AskRow = ({
 				<div className="flex items-center gap-2">
 					<StatusIcon
 						aria-hidden="true"
-						className={cn("shrink-0", urgent ? "text-warning" : mark.className)}
+						className={cn(
+							"shrink-0",
+							submissionPending && "animate-spin",
+							urgent && !submissionPending ? "text-warning" : mark.className,
+						)}
 						size={14}
 					/>
 					{/*
@@ -1682,11 +1703,22 @@ const AskRow = ({
 					 * colour, never colour alone, and the old sr-only "Urgent." prefix is gone
 					 * with it - the visible badge is what a reader sees and hears.
 					 */}
-					<span className="min-w-0 flex-1 text-ink-muted text-meta">
-						{statusDismissReason === null
-							? askStatusText(ask, nowMs)
-							: dismissReceipt(statusDismissReason)}
-					</span>
+					{statusLive ? (
+						<output
+							data-lo-ask-status-line=""
+							className="min-w-0 flex-1 text-ink-muted text-meta"
+						>
+							{statusDismissReason === null
+								? askStatusText(ask, nowMs)
+								: dismissReceipt(statusDismissReason)}
+						</output>
+					) : (
+						<span className="min-w-0 flex-1 text-ink-muted text-meta">
+							{statusDismissReason === null
+								? askStatusText(ask, nowMs)
+								: dismissReceipt(statusDismissReason)}
+						</span>
+					)}
 					{urgent ? (
 						<Badge variant="warning" shape="pill" className="shrink-0">
 							{t("ui.chat.asks.urgent_label")}
@@ -1918,7 +1950,15 @@ const AskRow = ({
 			 * enabled; the line says the act is in flight. The dismissal chooser states its
 			 * own (`Dismissing…`) on the pressed reason, so it is not said twice.
 			 */}
-			{outcome?.sending === true && !dismissOpen ? (
+			{/*
+			 * A SAVED SUBMISSION SAYS IT ON THE STATUS LINE INSTEAD (core #4847). The
+			 * card has already left Pending for that press, so its status line reads
+			 * "Sending your answer…" (`askStatusText`) - and this line under it would
+			 * say the same thing a second time.
+			 */}
+			{outcome?.sending === true &&
+			!dismissOpen &&
+			!askSubmissionPending(ask) ? (
 				<output
 					data-lo-ask-sending=""
 					className="flex items-center gap-1.5 text-ink-muted text-meta"
@@ -1957,6 +1997,22 @@ const AskRow = ({
 							{t("ui.common.actions.retry")}
 						</button>
 					) : null}
+				</output>
+			) : null}
+			{outcome?.refused && outcome.secretNotHeld === true ? (
+				/*
+				 * THE ONE SUBMISSION THE BACKEND DOES NOT SAVE (core #4847). Its own line
+				 * and its own message rather than a clause appended to the failure above:
+				 * the failure says what happened to this press, and this says what that
+				 * means for a secret - nothing is on disk to deliver later, so the
+				 * question has to be looked at again. Muted: it is a fact about the
+				 * feature, not a second failure.
+				 */
+				<output
+					data-lo-ask-secret-not-held=""
+					className="text-ink-muted text-meta"
+				>
+					{t("ui.chat.ask_answer.secret_not_held")}
 				</output>
 			) : null}
 			{outcome?.changed === true ? (
@@ -2336,7 +2392,17 @@ const AskRow = ({
 								armChangeFocus.current = true;
 								setChanging(true);
 							}}
-							className="h-8 self-start rounded-md border border-control px-3 text-ink text-body-sm hover:bg-row-hover"
+							/*
+							 * DISABLED READS DISABLED (design round 1, D2): while the press is
+							 * out the control is inert, and it wore the live ink and border with
+							 * only the cursor different. Same tokens as the disabled Send answer.
+							 */
+							className={cn(
+								"h-8 self-start rounded-md border px-3 text-body-sm",
+								busy
+									? "border-hairline bg-surface text-ink-dim"
+									: "border-control text-ink hover:bg-row-hover",
+							)}
 						>
 							{t("ui.chat.asks.change_answer")}
 						</button>
@@ -2666,7 +2732,7 @@ export const AskPanel = ({
 			.filter(
 				(row) =>
 					actionSlots.current.has(row.ask.ask_id) &&
-					outcomes?.[row.ask.ask_id]?.settled?.status === "answered" &&
+					askOutcomeOf(outcomes, row.ask)?.settled?.status === "answered" &&
 					(row.status === "answered" || row.status === "late"),
 			)
 			.map((row) => row.ask.ask_id),
@@ -3033,12 +3099,12 @@ export const AskPanel = ({
 		questionInDisclosure = false,
 	) => (
 		<AskRow
-			key={presentation.ask.ask_id}
+			key={askOutcomeKey(presentation.ask)}
 			presentation={presentation}
 			questionInDisclosure={questionInDisclosure}
 			nowMs={nowMs}
 			answering={answering}
-			outcome={outcomes?.[presentation.ask.ask_id]}
+			outcome={askOutcomeOf(outcomes, presentation.ask)}
 			draft={drafts[presentation.ask.ask_id] ?? EMPTY_DRAFT}
 			onDraftChange={onDraftChange}
 			onAnswer={onAnswer}
@@ -3105,7 +3171,8 @@ export const AskPanel = ({
 		 * the question (operator ask, 2026-10-05) - and it travels in the
 		 * accessible name as well.
 		 */
-		const word = askStatusWord(presentation.status);
+		/* A provisional answer still in flight is not `Answered` yet (`askRowStatusWord`). */
+		const word = askRowStatusWord(presentation.ask);
 		// Only the expanded card can host links. Keep the trigger's visible text
 		// and accessible name on the same inert prose and link labels.
 		const question =
@@ -3122,7 +3189,7 @@ export const AskPanel = ({
 		 * then measured on screen and gone, which §10 calls the worse failure than
 		 * the refusal itself ("a silent no-op would be the worse failure").
 		 */
-		const refusal = outcomes?.[presentation.ask.ask_id]?.refused ?? null;
+		const refusal = askOutcomeOf(outcomes, presentation.ask)?.refused ?? null;
 		/*
 		 * THE DISMISSAL'S RECEIPT, ON THE ONE-LINE ROW (harness PR #2833). A
 		 * dismissal folds the ask into the settled half, so the card that carried the
@@ -3131,7 +3198,7 @@ export const AskPanel = ({
 		 * `Dismissed`, and a second success glyph on a one-line row would compete with
 		 * it (the same restraint the refusal line takes).
 		 */
-		const dismissal = outcomes?.[presentation.ask.ask_id]?.dismissed;
+		const dismissal = askOutcomeOf(outcomes, presentation.ask)?.dismissed;
 		return (
 			/*
 			 * KEYED BY THE ASK, NOT BY THE SLOT (agent review round 1, M1). `SettledRow` holds
@@ -3140,7 +3207,7 @@ export const AskPanel = ({
 			 * old `Disclosure` carried `key={ask_id}` here; the wrapper has to carry it now.
 			 */
 			<SettledRow
-				key={presentation.ask.ask_id}
+				key={askOutcomeKey(presentation.ask)}
 				label={`${word} - ${question}, ${presentation.ask.ask_id}`}
 				held={held}
 				summary={(open) => (

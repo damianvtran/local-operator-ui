@@ -4,6 +4,7 @@ import {
 	dismissQueuedAsk,
 	reviseQueuedAsk,
 } from "@features/chat/ask-answer";
+import { askApprovalPlacement } from "@features/chat/ask-command-actions";
 import type {
 	AskDismissReason,
 	AskDraft,
@@ -15,6 +16,11 @@ import {
 	askRevisionEvidence,
 	askStatusWord,
 } from "@features/chat/ask-queue";
+import {
+	askRowWithDeliveryProof,
+	askSubmissionEligible,
+	askSubmissionTarget,
+} from "@features/chat/ask-submissions";
 /**
  * The detail pane (design.md § 2 "Detail", contract § 5.2 `GET …/{id}`).
  *
@@ -45,6 +51,10 @@ import { useAskOutcomes } from "@features/chat/use-ask-outcomes";
 import { ProjectMarkdown } from "@features/projects/project-markdown";
 import { projectStatusMeta } from "@features/projects/project-model";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	desktopFeatureEnabled,
+	useDesktopCapabilities,
+} from "@shared/api/local-operator/desktop-hooks";
 import { Alert, Button, Skeleton } from "@shared/components/ui";
 import {
 	DropdownMenu,
@@ -810,7 +820,25 @@ const DetailAsks: FC<{
 	) => void;
 }> = ({ sessionId, asks, nowMs, onSettled }) => {
 	const { client } = useOptionalQueryClient();
+	/*
+	 * WHETHER THE BACKEND SAVES ANSWERS (core #4847). Fails closed while the
+	 * capabilities read is in flight or errored: without it the press sends today's
+	 * body and is classified exactly as before.
+	 */
+	const holdAdvertised = desktopFeatureEnabled(
+		useDesktopCapabilities().data,
+		"ask_answer_hold",
+	);
 	const { lock, outcomes, answering, run } = useAskOutcomes({
+		sessionId,
+		holdAdvertised,
+		/*
+		 * A SAVED PRESS'S LATE REFUSAL (a 409 after the user moved on) removes its own
+		 * overlay in the store; this read is what then shows the ask's real state.
+		 * Captured at the press, so it is this pane's ask and not the current one's.
+		 */
+		onRefused: () =>
+			void client?.invalidateQueries({ queryKey: FLEET_ASKS_QUERY_KEY }),
 		onAccepted: (act) => {
 			if (act.kind !== "changed") onSettled(act.askId, act.kind);
 			/*
@@ -830,7 +858,22 @@ const DetailAsks: FC<{
 		for (const row of fleet ?? [])
 			if (row.session_id === sessionId && row.status !== "open")
 				settled.set(row.ask_id, row);
-		return asks.map((ask) => settled.get(ask.ask_id) ?? ask);
+		return asks.map((ask) => {
+			const aggregate = settled.get(ask.ask_id);
+			if (aggregate === undefined) return ask;
+			/*
+			 * AN AUTHORITATIVE TERMINAL DETAIL ROW IS NOT SUPERSEDED (agent review
+			 * round 1, R3). The aggregate carries this app's own provisional rows too -
+			 * `answered` with `submission_pending`, painted over an open frame - and
+			 * letting one replace a row the detail read already settled would put the
+			 * synthetic "Sending..." over a declined/delivered/revised fact. Only an
+			 * outstanding detail row takes the aggregate's word; a terminal one takes
+			 * at most delivery proof for the SAME saved answer.
+			 */
+			return ask.status === "open" || ask.status === "timed_out"
+				? aggregate
+				: askRowWithDeliveryProof(ask, aggregate);
+		});
 	}, [asks, fleet, sessionId]);
 	const view = useMemo(
 		() =>
@@ -862,6 +905,15 @@ const DetailAsks: FC<{
 					answers,
 					decision: askRevisionEvidence(ask, answers, sessionId),
 					questions: ask.questions,
+					target: askSubmissionTarget(ask, sessionId),
+					/* Only an ordinary first answer may be saved; a secret stays live. */
+					...(askSubmissionEligible({
+						holdAdvertised,
+						ask,
+						remote: askApprovalPlacement.isRemote(sessionId),
+					})
+						? { hold: { send: (request) => desktopResult(request) } }
+						: {}),
 					send: () =>
 						answerQueuedAsk(
 							{ taskId: ask.ask_id, answers, sessionId, lock },
@@ -873,6 +925,7 @@ const DetailAsks: FC<{
 				run({
 					askId: ask.ask_id,
 					kind: "changed",
+					target: askSubmissionTarget(ask, sessionId),
 					answers,
 					decision: askRevisionEvidence(ask, answers, sessionId),
 					questions: ask.questions,
@@ -887,6 +940,7 @@ const DetailAsks: FC<{
 				run({
 					askId: ask.ask_id,
 					kind: "declined",
+					target: askSubmissionTarget(ask, sessionId),
 					send: () =>
 						declineQueuedAsk(
 							{ taskId: ask.ask_id, sessionId, lock },
@@ -899,6 +953,7 @@ const DetailAsks: FC<{
 					askId: ask.ask_id,
 					kind: "dismissed",
 					reason,
+					target: askSubmissionTarget(ask, sessionId),
 					send: () =>
 						dismissQueuedAsk(
 							{ taskId: ask.ask_id, reason, sessionId, lock },

@@ -1153,6 +1153,14 @@ export type DesktopNotificationItem = {
 		deadline_at?: number | null;
 		question_count?: number;
 		dismissible?: boolean;
+		/**
+		 * CLIENT-ONLY, never on the wire: the phase of an answer THIS APP has
+		 * pressed for the ask and the backend has not yet confirmed as settled
+		 * (`ask-submissions.ts`). Painted over a still-open row so the reel and its
+		 * counts react on the frame of the press; `status` is left exactly as the
+		 * server said it, so nothing claims an answer or a read the server has not.
+		 */
+		submission?: "sending" | "held" | "sent" | "delivered";
 	} | null;
 	actions?: { dismiss?: boolean; answer?: boolean; read?: boolean };
 };

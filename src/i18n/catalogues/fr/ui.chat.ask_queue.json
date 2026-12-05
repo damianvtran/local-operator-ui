@@ -40,6 +40,7 @@
 	"ui.chat.ask_queue.status.declined": "Refusée — l’agent a été informé",
 	"ui.chat.ask_queue.status.dismissed": "Ignorée — aucune réponse envoyée",
 	"ui.chat.ask_queue.status.expired": "Expirée — cette demande est trop ancienne pour recevoir une réponse ; redemandez à l’agent",
+	"ui.chat.ask_queue.status.held": "Réponse enregistrée — en attente de remise",
 	"ui.chat.ask_queue.status.late": "Réponse tardive — l’agent a été informé",
 	"ui.chat.ask_queue.status.open": "En file d’attente — l’agent continue",
 	"ui.chat.ask_queue.status.timed_out": "Expirée — l’agent poursuit sans votre réponse",

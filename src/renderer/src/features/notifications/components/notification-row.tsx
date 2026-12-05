@@ -15,7 +15,11 @@
  * with roving tabindex (design § 14); its buttons are reached with arrow keys
  * from the page's key handler, so the row stays one tab stop.
  */
-import { askStatusWord, isKnownAskStatus } from "@features/chat/ask-queue";
+import {
+	askStatusWord,
+	askSubmissionPhaseWord,
+	isKnownAskStatus,
+} from "@features/chat/ask-queue";
 import { Badge, Checkbox, countLabel } from "@shared/components/ui";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { formatDate, formatNumber, formatTime, t } from "@shared/i18n";
@@ -144,6 +148,9 @@ export const NotificationRow: FC<NotificationRowProps> = ({
 		repeat,
 	});
 	const line2 = (() => {
+		/* An answer this app pressed says what became of it, not a live countdown. */
+		if (item.ask?.submission !== undefined)
+			return askSubmissionPhaseWord(item.ask.submission);
 		if (liveAsk) {
 			const parts: string[] = [];
 			const options = item.ask?.question_count;
