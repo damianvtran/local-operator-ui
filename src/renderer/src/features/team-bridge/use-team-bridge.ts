@@ -38,6 +38,7 @@ import {
 	type UseMutationOptions,
 	type UseMutationResult,
 	type UseQueryResult,
+	isServer,
 	useMutation,
 	useMutationState,
 	useQueries,
@@ -167,6 +168,7 @@ export function useTeamBridgeConversations(
 	accountId?: string,
 ): UseQueryResult<TeamBridgeConversationList> {
 	const client = useQueryClient();
+	const canRead = enabled && Boolean(accountId);
 	return useQuery({
 		queryKey: teamBridgeKeys.conversations(
 			scope,
@@ -176,13 +178,12 @@ export function useTeamBridgeConversations(
 			readForBridgeOwner(client, accountId, () =>
 				TeamBridgeApi.listConversations(readScope(scope)),
 			),
-		enabled: enabled && Boolean(accountId),
+		enabled: canRead,
 		staleTime: 15_000,
-		/* Kept as long as the timelines it leads into (bridge-instant-load S3b):
-		   the page unmounts when the reader leaves Team Bridge, and the app-wide
-		   10-minute default would drop a one-organization list the next visit
-		   paints from. Rows only — no message body is in this entry. */
-		gcTime: TEAM_BRIDGE_HISTORY_GC_MS,
+		// Keep live renderer lists as long as the timelines they open. A disabled
+		// observer still constructs a cache entry; leave its client defaults (and
+		// TanStack's timer-free SSR default) intact instead of arming a GC timer.
+		...(canRead && !isServer ? { gcTime: TEAM_BRIDGE_HISTORY_GC_MS } : {}),
 		refetchOnWindowFocus: true,
 	});
 }

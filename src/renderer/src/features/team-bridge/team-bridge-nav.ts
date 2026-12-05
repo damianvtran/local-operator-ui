@@ -61,6 +61,7 @@ export type TeamBridgeNavItem = {
 
 export function useTeamBridgeNavItem(
 	enabled: boolean,
+	{ allowInvitationFallback = false } = {},
 ): TeamBridgeNavItem | null {
 	// The badge is the ACCOUNT aggregate, never one org's count: the sidebar
 	// asks for "is anything waiting anywhere", which is exactly the single
@@ -80,14 +81,17 @@ export function useTeamBridgeNavItem(
 	 * cannot claim unread that no row shows (see `team-bridge-unread-sync.ts`).
 	 */
 	const view = useTeamBridgeUnreadView(ready ? accountId : undefined);
-	// The shell watcher refreshes this same entry in the background even when
-	// unread is zero. A browser without the preload still gets the normal list
-	// read on mount/focus, with no second poll or per-room reads.
+	// Normally the shell watcher owns account-wide discovery, even with no
+	// unread. Only the visible app sidebar opts into discovery when it has no
+	// live watcher; a passive consumer must not start an account list on mount.
 	const invitationReady =
 		ready && status.data?.state === "ready" && status.data.local.enabled;
 	const conversations = useTeamBridgeConversations(
 		TEAM_BRIDGE_ALL_SCOPE,
-		invitationReady,
+		invitationReady &&
+			allowInvitationFallback &&
+			(!globalThis.window?.api?.desktop?.teamBridge ||
+				status.data?.read_only === true),
 		accountId,
 	);
 	const invitations = invitationReady
