@@ -52,6 +52,7 @@ import {
 	chronological,
 	storedLabel,
 	teamBridgeSenderPresentation,
+	teamBridgeViaMcpAttribution,
 	threadItems,
 } from "./team-bridge-model";
 import {
@@ -1137,6 +1138,40 @@ const MessageRowView: FC<MessageRowProps> = ({
 	const agent = presentation === "agent";
 	const app = presentation === "app";
 	const generic = app || presentation === "unknown";
+	const viaMcp = !generic ? teamBridgeViaMcpAttribution(message) : null;
+	const viaMcpLabel = viaMcp
+		? viaMcp.kind === "unverified"
+			? t("ui.teamBridge.sender.via_mcp_unverified")
+			: viaMcp.agentLabel
+				? t("ui.teamBridge.sender.via_mcp_role", {
+						client: viaMcp.client,
+						role: viaMcp.agentLabel,
+					})
+				: t("ui.teamBridge.sender.via_mcp", { client: viaMcp.client })
+		: null;
+	const viaMcpTooltip = viaMcp
+		? viaMcp.kind === "unverified"
+			? t("ui.teamBridge.sender.via_mcp_unverified_tooltip")
+			: viaMcp.verifiedHost
+				? viaMcp.agentLabel
+					? t("ui.teamBridge.sender.via_mcp_host_tooltip_role", {
+							client: viaMcp.client,
+							host: viaMcp.verifiedHost,
+							role: viaMcp.agentLabel,
+						})
+					: t("ui.teamBridge.sender.via_mcp_host_tooltip", {
+							client: viaMcp.client,
+							host: viaMcp.verifiedHost,
+						})
+				: viaMcp.agentLabel
+					? t("ui.teamBridge.sender.via_mcp_tooltip_role", {
+							client: viaMcp.client,
+							role: viaMcp.agentLabel,
+						})
+					: t("ui.teamBridge.sender.via_mcp_tooltip", {
+							client: viaMcp.client,
+						})
+		: undefined;
 	const known = generic
 		? storedLabel(message.sender.display_label)
 		: callerLabel;
@@ -1432,6 +1467,21 @@ const MessageRowView: FC<MessageRowProps> = ({
 							>
 								{t("ui.teamBridge.sender.app_badge")}
 							</Badge>
+						)}
+						{viaMcp && viaMcpLabel && (
+							<span
+								data-sender-via-mcp={viaMcp.kind}
+								title={viaMcpTooltip}
+								dir="auto"
+								className={cn(
+									"min-w-0 cursor-default truncate text-meta",
+									viaMcp.kind === "unverified"
+										? "text-ink-dim italic"
+										: "text-ink-muted",
+								)}
+							>
+								{viaMcpLabel}
+							</span>
 						)}
 						{valid && (
 							<time

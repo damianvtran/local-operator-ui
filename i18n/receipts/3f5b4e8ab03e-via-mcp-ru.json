@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit (Wave 1, consolidated 7-locale pass) — feat/bridge-mcp-attribution",
+  "locale": "ru",
+  "namespace": "ui.teamBridge",
+  "date": "2026-12-01",
+  "base_head": "01b3ebcd25e76852aea47fb275a1732f82034f73",
+  "instance": "3f5b4e8ab03e-via-mcp-ru",
+  "auditor": {
+    "agent": "translation-auditor",
+    "role": "independent translation auditor; did not author or edit these translations",
+    "model": "google/gemini",
+    "independence": "Independent subagent session 3f5b4e8a-b03e-4ef2-9ccc-223611fed5c3 (translation-auditor); separate from the coder/translator. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "3f5b4e8ab03e-via-mcp-ru"
+  },
+  "model": "google/gemini",
+  "status": "passed",
+  "result": "clean",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/ru.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "INFO",
+      "key": "ui.teamBridge.sender.via_mcp*",
+      "note": "Impersonal Russian (вы); через {client} matches via_transport; tooltips (Отправлено через {client} по MCP) use idiomatic protocol preposition по and animate accusative непроверенного MCP-ассистента with Latin MCP verbatim. ICU placeholders, NFC, and key parity verified."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "через {client}",
+    "ui.teamBridge.sender.via_mcp_role": "через {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "через непроверенный MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip": "Отправлено через {client} по MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "Отправлено через {client} по MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "Отправлено через {client} ({host}) по MCP",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "Отправлено через {client} ({host}) по MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "Отправлено через непроверенного MCP-ассистента"
+  },
+  "scope": "feat/bridge-mcp-attribution: 8 newly added ui.teamBridge.sender.via_mcp* keys; remaining 443 keys unchanged from previously audited bytes",
+  "en_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+  "context_sha256": "343a643befdc0a9406b055ccda8d49d1a694d98f46bd4ab311b2a99c6a1b7a6a",
+  "target_sha256": "a902873da5963fb9162d0558a57b7c54184505d865dcda24ab131528cc5f689b",
+  "sha256": {
+    "ru": "a902873da5963fb9162d0558a57b7c54184505d865dcda24ab131528cc5f689b",
+    "en": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6"
+  }
+}

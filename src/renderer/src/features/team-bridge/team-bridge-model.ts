@@ -1970,6 +1970,135 @@ export function teamBridgeAgentSessionLabel(
 }
 
 /**
+ * Curated display names for domain-verified CIMD MCP hosts (`metadata_document`
+ * ONLY). Applied exclusively to exact verified hostnames; tooltips still show
+ * the verified host so provenance remains transparent and spoof-resistant.
+ */
+const VERIFIED_MCP_CIMD_HOST_LABELS = new Map<string, string>([
+	["antigravity.google", "Antigravity"],
+	["claude.ai", "Claude"],
+	["cursor.com", "Cursor"],
+	["chatgpt.com", "ChatGPT"],
+	["openai.com", "OpenAI"],
+	["code.visualstudio.com", "VS Code"],
+]);
+
+const VIA_MCP_CONTROL_CHARS = /[\p{Cc}\p{Cf}]/gu;
+
+function cleanViaMcpText(
+	raw: string | undefined,
+	maxChars: number,
+): string | null {
+	if (!raw) return null;
+	const cleaned = raw
+		.replace(VIA_MCP_CONTROL_CHARS, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (!cleaned) return null;
+	return [...cleaned].slice(0, maxChars).join("").trim() || null;
+}
+
+export type TeamBridgeViaMcpAttribution =
+	| {
+			kind: "verified";
+			clientKind: "registered" | "metadata_document";
+			/** Human-friendly display name (curated alias for known CIMD hosts, else sanitized name/host). */
+			client: string;
+			/** Verified CIMD host when `client` was mapped to a curated alias, for tooltip transparency. */
+			verifiedHost: string | null;
+			/** Optional short agent/role label (e.g. "manager"), verified clients only. */
+			agentLabel: string | null;
+	  }
+	| {
+			kind: "unverified";
+			clientKind: "dynamic_registration";
+			client: null;
+			verifiedHost: null;
+			agentLabel: null;
+	  };
+
+/**
+ * Resolve spoof-resistant hosted-MCP attribution for a Team Bridge message
+ * (agent-server RFC §3 F3).
+ *
+ * - Non-MCP messages (neither `via_mcp_client` nor `via_mcp_client_kind` set)
+ *   return `null`, keeping human/agent/app rows byte-for-byte unchanged.
+ * - `registered`: sanitized curated client name + optional sanitized agent role.
+ * - `metadata_document`: exact verified host mapped through the closed curated
+ *   CIMD alias table (with raw host kept for the tooltip) + optional role.
+ * - `dynamic_registration` or any unrecognized non-empty kind: fails closed to
+ *   `{ kind: "unverified" }` and NEVER exposes a self-declared name or role.
+ */
+export function teamBridgeViaMcpAttribution(
+	message: Pick<
+		TeamBridgeMessage,
+		"via_mcp_client" | "via_mcp_client_kind" | "via_mcp_agent_label"
+	>,
+): TeamBridgeViaMcpAttribution | null {
+	const rawKind = cleanViaMcpText(message.via_mcp_client_kind, 64);
+	const rawClient = cleanViaMcpText(message.via_mcp_client, 64);
+	if (!rawKind && !rawClient) return null;
+
+	const agentLabel = cleanViaMcpText(message.via_mcp_agent_label, 32);
+
+	if (rawKind === "registered") {
+		return {
+			kind: "verified",
+			clientKind: "registered",
+			client: rawClient ?? "MCP",
+			verifiedHost: null,
+			agentLabel,
+		};
+	}
+
+	if (rawKind === "metadata_document") {
+		const host = rawClient;
+		if (!host) {
+			return {
+				kind: "verified",
+				clientKind: "metadata_document",
+				client: "MCP",
+				verifiedHost: null,
+				agentLabel,
+			};
+		}
+		const curated = VERIFIED_MCP_CIMD_HOST_LABELS.get(host.toLowerCase());
+		return {
+			kind: "verified",
+			clientKind: "metadata_document",
+			client: curated ?? host,
+			verifiedHost: curated ? host : null,
+			agentLabel,
+		};
+	}
+
+	return {
+		kind: "unverified",
+		clientKind: "dynamic_registration",
+		client: null,
+		verifiedHost: null,
+		agentLabel: null,
+	};
+}
+
+/**
+ * Canonical run-grouping key for MCP attribution. A direct human message and an
+ * MCP message from the same account (or two different MCP harnesses/roles) must
+ * never merge into one continuation run and hide who sent the message.
+ */
+export function teamBridgeViaMcpRunKey(
+	message: Pick<
+		TeamBridgeMessage,
+		"via_mcp_client" | "via_mcp_client_kind" | "via_mcp_agent_label"
+	>,
+): string {
+	const attr = teamBridgeViaMcpAttribution(message);
+	if (!attr) return "";
+	if (attr.kind === "unverified") return "unverified";
+	return JSON.stringify([attr.clientKind, attr.client, attr.agentLabel ?? ""]);
+}
+
+/**
  * The session line under an agent's author line, or null when it would add
  * nothing.
  *
@@ -2422,6 +2551,9 @@ export function threadItems(
 			// A different session under one owner must not lose its own header.
 			teamBridgeAgentSessionLabel(previous) ===
 				teamBridgeAgentSessionLabel(message) &&
+			// Direct human typing vs MCP harness (or distinct MCP roles) must
+			// break the run so attribution is never silently swallowed.
+			teamBridgeViaMcpRunKey(previous) === teamBridgeViaMcpRunKey(message) &&
 			at.getTime() - Date.parse(previous.created_at) < RUN_WINDOW_MS;
 		items.push({ type: "message", message, continuation });
 		previous = message;

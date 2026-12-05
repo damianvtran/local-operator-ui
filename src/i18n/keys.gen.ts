@@ -15557,6 +15557,18 @@ export type MessageParams = {
 	"ui.teamBridge.sender.unknown_app": undefined;
 	"ui.teamBridge.sender.unknown_person": undefined;
 	"ui.teamBridge.sender.unknown_sender": undefined;
+	"ui.teamBridge.sender.via_mcp": { client: string };
+	"ui.teamBridge.sender.via_mcp_host_tooltip": { client: string; host: string };
+	"ui.teamBridge.sender.via_mcp_host_tooltip_role": {
+		client: string;
+		host: string;
+		role: string;
+	};
+	"ui.teamBridge.sender.via_mcp_role": { client: string; role: string };
+	"ui.teamBridge.sender.via_mcp_tooltip": { client: string };
+	"ui.teamBridge.sender.via_mcp_tooltip_role": { client: string; role: string };
+	"ui.teamBridge.sender.via_mcp_unverified": undefined;
+	"ui.teamBridge.sender.via_mcp_unverified_tooltip": undefined;
 	"ui.teamBridge.thread.empty": undefined;
 	"ui.teamBridge.thread.error": undefined;
 	"ui.teamBridge.thread.intro_chief": { name: string };

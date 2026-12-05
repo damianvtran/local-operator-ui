@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit (Wave 1, consolidated 7-locale pass) — feat/bridge-mcp-attribution",
+  "locale": "zh-CN",
+  "namespace": "ui.teamBridge",
+  "date": "2026-12-01",
+  "base_head": "01b3ebcd25e76852aea47fb275a1732f82034f73",
+  "instance": "3f5b4e8ab03e-via-mcp-zh-CN",
+  "auditor": {
+    "agent": "translation-auditor",
+    "role": "independent translation auditor; did not author or edit these translations",
+    "model": "google/gemini",
+    "independence": "Independent subagent session 3f5b4e8a-b03e-4ef2-9ccc-223611fed5c3 (translation-auditor); separate from the coder/translator. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "3f5b4e8ab03e-via-mcp-zh-CN"
+  },
+  "model": "google/gemini",
+  "status": "passed",
+  "result": "clean",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/zh-CN.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "INFO",
+      "key": "ui.teamBridge.sender.via_mcp*",
+      "note": "Terse Simplified Chinese (你); 通过{client} matches via_transport; full-width （{host}）, no Chinese-Latin spacing, no trailing 。 on short phrases, and 经由MCP / 未验证的MCP助手 match zh-CN style guide and catalogue usage. ICU placeholders and key parity verified."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "通过{client}",
+    "ui.teamBridge.sender.via_mcp_role": "通过{client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "通过未验证的MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip": "通过{client}经由MCP发送",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "通过{client}经由MCP发送 · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "通过{client}（{host}）经由MCP发送",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "通过{client}（{host}）经由MCP发送 · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "通过未验证的MCP助手发送"
+  },
+  "scope": "feat/bridge-mcp-attribution: 8 newly added ui.teamBridge.sender.via_mcp* keys; remaining 443 keys unchanged from previously audited bytes",
+  "en_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+  "context_sha256": "343a643befdc0a9406b055ccda8d49d1a694d98f46bd4ab311b2a99c6a1b7a6a",
+  "target_sha256": "57fc1299346864d406c6dae430b07ced774d31ebd0652f2178d885833491cc4a",
+  "sha256": {
+    "zh-CN": "57fc1299346864d406c6dae430b07ced774d31ebd0652f2178d885833491cc4a",
+    "en": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6"
+  }
+}

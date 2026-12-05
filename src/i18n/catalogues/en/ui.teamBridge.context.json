@@ -1687,6 +1687,79 @@
 		"placeholders": {},
 		"note": "Shown as the author of a message whose sender type this version of the app does not recognise (it may be a person, an agent or software). Must read as a placeholder, not as a name, and must not imply a person; rendered in muted italics."
 	},
+	"ui.teamBridge.sender.via_mcp": {
+		"role": "subtle message-header provenance byline",
+		"tone": "quiet, lowercase lead-in",
+		"length": "Very short; sits inline between sender name and timestamp.",
+		"placeholders": {
+			"client": "verified MCP client or harness name, e.g. Antigravity or Claude Desktop"
+		},
+		"note": "Subtle muted byline next to a person's name when an external verified MCP harness posted on their behalf. Keep 'MCP' or client name untouched; keep concise so the header never wraps."
+	},
+	"ui.teamBridge.sender.via_mcp_role": {
+		"role": "subtle message-header provenance byline with agent role",
+		"tone": "quiet, lowercase lead-in",
+		"length": "Very short; sits inline between sender name and timestamp.",
+		"placeholders": {
+			"client": "verified MCP client or harness name, e.g. Antigravity",
+			"role": "short harness-declared agent role, e.g. manager or reviewer"
+		},
+		"note": "Subtle muted byline next to a person's name when an external verified MCP harness posted with a short agent role label. Keep the middle dot separator clean and concise."
+	},
+	"ui.teamBridge.sender.via_mcp_unverified": {
+		"role": "subtle message-header provenance byline for unverified MCP client",
+		"tone": "quiet, cautious, lowercase lead-in",
+		"length": "Very short; fits beside a sender name and timestamp.",
+		"placeholders": {},
+		"note": "Shown in muted italics next to a person's name when a dynamically registered (unverified) MCP client posted on their behalf. Keep 'MCP' verbatim; must clearly convey unverified provenance without alarmist wording."
+	},
+	"ui.teamBridge.sender.via_mcp_tooltip": {
+		"role": "tooltip for verified MCP message attribution",
+		"tone": "plain, sentence case",
+		"length": "One short phrase.",
+		"placeholders": {
+			"client": "verified MCP client or harness name, e.g. Claude Desktop"
+		},
+		"note": "Hover tooltip explaining that the message was posted through a verified MCP client. Keep 'MCP' verbatim."
+	},
+	"ui.teamBridge.sender.via_mcp_tooltip_role": {
+		"role": "tooltip for verified MCP message attribution with agent role",
+		"tone": "plain, sentence case",
+		"length": "One short phrase.",
+		"placeholders": {
+			"client": "verified MCP client or harness name, e.g. Claude Desktop",
+			"role": "short harness-declared agent role, e.g. manager"
+		},
+		"note": "Hover tooltip explaining that the message was posted through a verified MCP client with a specific agent role. Keep 'MCP' verbatim."
+	},
+	"ui.teamBridge.sender.via_mcp_host_tooltip": {
+		"role": "tooltip for domain-verified CIMD MCP message attribution",
+		"tone": "plain, sentence case",
+		"length": "One short phrase.",
+		"placeholders": {
+			"client": "curated display name for a verified MCP host, e.g. Antigravity",
+			"host": "verified OAuth metadata hostname, e.g. antigravity.google"
+		},
+		"note": "Hover tooltip showing both the display name and verified domain of a CIMD MCP harness. Keep 'MCP' verbatim."
+	},
+	"ui.teamBridge.sender.via_mcp_host_tooltip_role": {
+		"role": "tooltip for domain-verified CIMD MCP message attribution with agent role",
+		"tone": "plain, sentence case",
+		"length": "One short phrase.",
+		"placeholders": {
+			"client": "curated display name for a verified MCP host, e.g. Antigravity",
+			"host": "verified OAuth metadata hostname, e.g. antigravity.google",
+			"role": "short harness-declared agent role, e.g. manager"
+		},
+		"note": "Hover tooltip showing the display name, verified domain, and agent role of a CIMD MCP harness. Keep 'MCP' verbatim."
+	},
+	"ui.teamBridge.sender.via_mcp_unverified_tooltip": {
+		"role": "tooltip for unverified MCP message attribution",
+		"tone": "plain, sentence case",
+		"length": "One short phrase.",
+		"placeholders": {},
+		"note": "Hover tooltip explaining that the message was posted through an unverified dynamically registered MCP assistant. Keep 'MCP' verbatim."
+	},
 	"ui.teamBridge.reactions.add": {
 		"role": "reaction picker control or status",
 		"tone": "neutral, sentence case",

@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit (Wave 1, consolidated 7-locale pass) — feat/bridge-mcp-attribution",
+  "locale": "ur",
+  "namespace": "ui.teamBridge",
+  "date": "2026-12-01",
+  "base_head": "01b3ebcd25e76852aea47fb275a1732f82034f73",
+  "instance": "3f5b4e8ab03e-via-mcp-ur",
+  "auditor": {
+    "agent": "translation-auditor",
+    "role": "independent translation auditor; did not author or edit these translations",
+    "model": "google/gemini",
+    "independence": "Independent subagent session 3f5b4e8a-b03e-4ef2-9ccc-223611fed5c3 (translation-auditor); separate from the coder/translator. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "3f5b4e8ab03e-via-mcp-ur"
+  },
+  "model": "google/gemini",
+  "status": "passed",
+  "result": "clean",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/ur.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "INFO",
+      "key": "ui.teamBridge.sender.via_mcp*",
+      "note": "Natural RTL Urdu (آپ); بذریعہ {client} matches via_transport; SOV tooltips (MCP پر {client} کے ذریعے بھیجا گیا) and غیر تصدیق شدہ MCP معاون read naturally in logical order with zero manual bidi controls; runtime FSI/PDI isolation verified for all 8 keys."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "بذریعہ {client}",
+    "ui.teamBridge.sender.via_mcp_role": "بذریعہ {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "بذریعہ غیر تصدیق شدہ MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip": "MCP پر {client} کے ذریعے بھیجا گیا",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "MCP پر {client} کے ذریعے بھیجا گیا · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "MCP پر {client} ({host}) کے ذریعے بھیجا گیا",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "MCP پر {client} ({host}) کے ذریعے بھیجا گیا · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "غیر تصدیق شدہ MCP معاون کے ذریعے بھیجا گیا"
+  },
+  "scope": "feat/bridge-mcp-attribution: 8 newly added ui.teamBridge.sender.via_mcp* keys; remaining 443 keys unchanged from previously audited bytes",
+  "en_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+  "context_sha256": "343a643befdc0a9406b055ccda8d49d1a694d98f46bd4ab311b2a99c6a1b7a6a",
+  "target_sha256": "1e964afa00a16f6e56b0c6065e5ffb692de488107701a94490ed4224d384a791",
+  "sha256": {
+    "ur": "1e964afa00a16f6e56b0c6065e5ffb692de488107701a94490ed4224d384a791",
+    "en": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6"
+  }
+}
