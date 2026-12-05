@@ -426,6 +426,22 @@ const APP_SPAWN_SITES = [
 		/const env = withNotificationsOff\(\{/,
 	),
 	guarded(
+		"scripts/browser-settle-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"boots the built app on an isolated HOME/config/log/profile to time the settle after click and press and to prove the protection window; the scratch environment must suppress notifications and telemetry, never treating proof traffic as a product user",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
+		"scripts/browser-console-errors-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"boots the built app on an isolated HOME/config/log/profile to prove and measure the console_errors count on real pages; the scratch environment must suppress notifications and telemetry, never treating proof traffic as a product user",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
 		"scripts/browser-clipboard-proof.mjs",
 		"spawn",
 		1,
@@ -439,6 +455,14 @@ const APP_SPAWN_SITES = [
 		1,
 		/(?:\{|,)\s*env\s*,/,
 		"boots the app to measure the browser host end to end",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
+		"scripts/browser-drag-region-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"boots the app to measure that no window drag region reaches the browser page rect",
 		/const env = withNotificationsOff\(\{/,
 	),
 	guarded(
@@ -574,6 +598,20 @@ const APP_SPAWN_SITES = [
 		1,
 		"boots a bare Electron scenario bundle - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it",
 		/env:\s*\{/,
+	),
+	exempt(
+		"scripts/browser-page-drag-regions-electron.test.mjs",
+		"spawn",
+		1,
+		"boots a bare Electron scenario twice (never-shown windows over its own loopback pages; the second run with Electron's region debug log on, whose overlay is drawn only over a visible window) with the page drag-region rule alone - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it; run on demand (`pnpm test:browser-drag-regions`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		/\{ env, stdio:/,
+	),
+	exempt(
+		"scripts/browser-presence-page-electron.test.mjs",
+		"spawn",
+		1,
+		"boots a bare Electron scenario (one never-shown window over its own loopback pages) with the presence page program alone - no app, no backend, no `Notification` - so the path that reaches the operator's Notification Center is not reachable from it; run on demand (`pnpm test:browser-presence`) because it needs a display, and no CI step runs it (test-inventory records that)",
+		/\{ env, stdio:/,
 	),
 	exempt(
 		"scripts/window-guards-electron.test.mjs",

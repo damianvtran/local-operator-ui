@@ -1533,6 +1533,8 @@ export type PendingInstallMarker = {
 	startedAt: string;
 	/** Pid of the relaunch watchdog, for the log and for a bounded reap. */
 	watchdogPid: number | null;
+	/** An automatic or explicit-Quit stay-closed install may never acquire a relaunch watchdog. */
+	stayClosed?: true;
 	/**
 	 * Pid of the installer THIS app started for the install, when it started one.
 	 *
@@ -1607,6 +1609,7 @@ export function parsePendingInstallMarker(
 			startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
 			watchdogPid:
 				typeof parsed.watchdogPid === "number" ? parsed.watchdogPid : null,
+			...(parsed.stayClosed === true ? { stayClosed: true as const } : {}),
 			// Absent on a marker written before this field existed, and absent is the
 			// same answer as the fallback's `null`: ask the install's own launchd job.
 			installerPid:
@@ -5412,6 +5415,68 @@ export function buildPipUpgradeCommand(
 		args,
 		display: `"${pythonPath}" ${args.join(" ")}`,
 	};
+}
+
+/**
+ * Rescue pip invocation used when an initial install/upgrade hits a dependency
+ * conflict or fails the post-install dependency/health verification.
+ *
+ * `--upgrade-strategy eager --force-reinstall --no-cache-dir` replaces stale or
+ * broken transitive packages (e.g. a bad upstream transitive release such as
+ * `opentelemetry-api==1.46.0` breaking `fastapi 0.165.1`) rather than leaving
+ * pip's default `only-if-needed` strategy to keep an incompatible wheel.
+ */
+export function buildPipRescueCommand(
+	pythonPath: string,
+	targetVersion?: string | null,
+): {
+	command: string;
+	args: string[];
+	/** The same thing, for the log line and any message shown to the user. */
+	display: string;
+} {
+	const requirement = isPinnableVersion(targetVersion)
+		? `local-operator==${targetVersion.trim()}`
+		: "local-operator";
+	const args = [
+		"-m",
+		"pip",
+		"install",
+		"--upgrade",
+		"--upgrade-strategy",
+		"eager",
+		"--force-reinstall",
+		"--no-input",
+		"--disable-pip-version-check",
+		"--no-cache-dir",
+		requirement,
+	];
+	return {
+		command: pythonPath,
+		args,
+		display: `"${pythonPath}" ${args.join(" ")}`,
+	};
+}
+
+/**
+ * Environmental failure signatures that a rescue `--force-reinstall` cannot fix
+ * and should not burn bandwidth/time retrying (full disk, TLS/clock failure,
+ * unreachable index, or filesystem permission error).
+ */
+const NON_RESCUEABLE_PIP_FAILURE_REGEX =
+	/ENOSPC|No space left|not enough (?:free )?space|certificate has expired|certificate is not yet valid|not valid at this time|invalid peer certificate|UnknownIssuer|SSLCertVerificationError|CERTIFICATE_VERIFY_FAILED|certificate verify failed|problem confirming the ssl certificate|certificate is not trusted|Could not find a version|No matching distribution|ConnectionError|connection error|Temporary failure in name resolution|Failed to establish a new connection|NewConnectionError|NameResolutionError|ReadTimeoutError|ConnectTimeoutError|ProxyError|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|PermissionError|Permission denied|EACCES|EROFS|Read-only file system/i;
+
+/**
+ * Whether a failed pip install or failed post-install verification is worth ONE
+ * bounded eager/force-reinstall rescue attempt.
+ *
+ * Returns `false` for environmental failures (disk full, TLS/clock, network or
+ * index unreachable, read-only/permission errors) where downloading fresh wheels
+ * cannot succeed; returns `true` for dependency conflicts, broken transitive
+ * packages, wheel/cache corruption, or failed post-install health probes.
+ */
+export function shouldAttemptPipRescue(output: string): boolean {
+	return !NON_RESCUEABLE_PIP_FAILURE_REGEX.test(output);
 }
 
 const PIP_SHOW_VERSION_REGEX = /^Version:\s*(.+)$/m;

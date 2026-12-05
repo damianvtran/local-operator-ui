@@ -80,6 +80,7 @@ import {
 } from "./team-bridge-owner-audit";
 import {
 	TeamBridgePageView,
+	type TeamBridgePageViewProps,
 	TeamBridgeRateLimitNote,
 } from "./team-bridge-page";
 import { RailGroupHeader } from "./team-bridge-rail";
@@ -1008,6 +1009,102 @@ export const PreviewChannel: Story = {
 			conversation_id: previewChannel.id,
 		})),
 	},
+};
+
+const invitedGroup: TeamBridgeConversation = {
+	...group,
+	id: "bcv_receipt_story",
+	tenant_id: northwindOrganization.tenantId,
+	name: "Private design review",
+	created_by: "acct_bea",
+	members: group.members.map((member) =>
+		member.account_id === self
+			? { ...member, role: "member", state: "invited" }
+			: member,
+	),
+	member: true,
+	discoverable: false,
+};
+
+// Reuse these inputs on base for the before capture: a refused transcript
+// with the same invite metadata that now lands on Join.
+const humanReceiptArgs = {
+	...meta.args,
+	conversations: [invitedGroup],
+	target: { type: "conversation", id: invitedGroup.id },
+	scope: northwindOrganization.tenantId,
+	messageState: "error",
+	messages: [],
+	totalUnread: 0,
+} satisfies TeamBridgePageViewProps;
+
+function HumanInviteFlow(args: TeamBridgePageViewProps) {
+	const [target, setTarget] = useState(args.target);
+	const [scope, setScope] = useState(args.scope);
+	const [phase, setPhase] = useState<"ready" | "pending" | "error" | "joined">(
+		"ready",
+	);
+	const [retry, setRetry] = useState(false);
+	useEffect(() => {
+		if (phase !== "pending") return;
+		const timer = window.setTimeout(
+			() => setPhase(retry ? "joined" : "error"),
+			1200,
+		);
+		return () => window.clearTimeout(timer);
+	}, [phase, retry]);
+	const joined = phase === "joined";
+	const row: TeamBridgeConversation = joined
+		? {
+				...invitedGroup,
+				members: invitedGroup.members.map((member) =>
+					member.account_id === self ? { ...member, state: "active" } : member,
+				),
+			}
+		: invitedGroup;
+	return (
+		<TeamBridgePageView
+			{...args}
+			target={target}
+			onTarget={setTarget}
+			scope={scope}
+			onScopeChange={setScope}
+			conversations={scope === row.tenant_id ? [row] : []}
+			invitationConversations={[row]}
+			joining={phase === "pending"}
+			joinFailed={phase === "error"}
+			onJoin={() => {
+				setRetry(phase === "error");
+				setPhase("pending");
+			}}
+			messageState={joined ? "ready" : "error"}
+			messages={
+				joined
+					? [
+							{
+								id: "bmsg_receipt_story",
+								conversation_id: row.id,
+								seq: 1,
+								sender: {
+									account_id: "acct_bea",
+									kind: "human",
+									display_label: "Bea",
+								},
+								origin: "human",
+								body: "Welcome to the design review.",
+								created_at: row.last_message_at,
+							},
+						]
+					: []
+			}
+		/>
+	);
+}
+
+/** Real page/rail rendering; Join's first request is refused, the retry succeeds. */
+export const HumanInvitationReceipt: Story = {
+	args: humanReceiptArgs,
+	render: (args) => <HumanInviteFlow {...args} />,
 };
 
 /** A muted member channel: the rail draws its quiet bell beside the unread count. */

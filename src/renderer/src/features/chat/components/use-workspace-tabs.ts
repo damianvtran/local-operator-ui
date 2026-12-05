@@ -2,7 +2,14 @@ import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { getCurrentPath } from "@shared/utils/path-utils";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { flushSync } from "react-dom";
 import type { NavigateFunction } from "react-router-dom";
 import { openConversation } from "../open-conversation";
@@ -171,20 +178,45 @@ export function useWorkspaceTabs(
 	 * answer, so the NEXT launch draws real names before any page lands. A tab
 	 * whose row is absent from the current page never has its saved title
 	 * overwritten with nothing (`saveWorkspaceTabsWithTitles` states the order).
+	 *
+	 * Narrow the store subscription to a primitive key over ONLY the currently
+	 * open session tabs' titles so unrelated catalogue mutations (status ticks,
+	 * timestamps, other sessions) never re-render `ChatPage` or re-run title sync.
 	 */
-	const sessions = useCanonicalSessionsStore((state) => state.sessions);
+	const openTabTitlesKey = useCanonicalSessionsStore((state) => {
+		let key = "";
+		for (const tab of tabs) {
+			if (tab.target.kind !== "session") continue;
+			const id = tab.target.id;
+			const row = state.sessions.find((item) => item.session_id === id);
+			key += `${id}\u0000${row ? (row.title ?? "") : "\u0001"}\u0002`;
+		}
+		return key;
+	});
+	const openTabRows = useMemo(() => {
+		void openTabTitlesKey;
+		const rows = new Map<string, string | null | undefined>();
+		const sessions = useCanonicalSessionsStore.getState().sessions;
+		for (const tab of tabs) {
+			if (tab.target.kind !== "session") continue;
+			const id = tab.target.id;
+			const row = sessions.find((item) => item.session_id === id);
+			if (row) rows.set(id, row.title);
+		}
+		return rows;
+	}, [tabs, openTabTitlesKey]);
 	useLayoutEffect(() => {
 		void seenRevision;
 		const store = useUiPreferencesStore.getState();
 		const saved = saveWorkspaceTabsWithTitles(tabs, {
-			rows: new Map(sessions.map((row) => [row.session_id, row.title])),
+			rows: openTabRows,
 			seen: titles.current,
 			prior: store.workspaceTabs,
 		});
 		if (savedWorkspaceTabsDiffer(saved, store.workspaceTabs)) {
 			store.setWorkspaceTabs(saved);
 		}
-	}, [tabs, sessions, seenRevision]);
+	}, [tabs, openTabRows, seenRevision]);
 
 	/*
 	 * ASK A TAB NOBODY CAN NAME FOR ITS NAME (operator, 2026-11-25: "New chat"
@@ -206,11 +238,11 @@ export function useWorkspaceTabs(
 	);
 	const savedTabs = useUiPreferencesStore((state) => state.workspaceTabs);
 	const titleLookups = useRef(new Set<string>());
-	useLayoutEffect(() => {
+	useEffect(() => {
 		void seenRevision;
 		const pending = workspaceTabsAwaitingTitle({
 			tabs,
-			rows: new Map(sessions.map((row) => [row.session_id, row.title])),
+			rows: openTabRows,
 			seen: titles.current,
 			saved: savedTabs,
 			catalogueSettled,
@@ -233,7 +265,7 @@ export function useWorkspaceTabs(
 		})();
 	}, [
 		tabs,
-		sessions,
+		openTabRows,
 		savedTabs,
 		catalogueSettled,
 		seenRevision,

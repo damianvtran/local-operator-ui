@@ -1,6 +1,7 @@
 import {
 	DesktopVaultApi,
 	RADIENT_VAULT_CONSOLE_URL,
+	vaultConsoleUrl,
 	vaultErrorStatus,
 } from "@shared/api/local-operator/vault-api";
 import { Spinner } from "@shared/components/common/spinner";
@@ -97,7 +98,9 @@ function RowKindIcon({
  *   and lists item metadata (`GET /v1/desktop/vault/vaults/{id}/items`),
  *   staging only `{vault_id, item_id, name, kind}` on selection.
  * - Provides an external "Add new item in Console" link only when the active
- *   step is ready so plaintext secrets never enter Electron.
+ *   step is ready so plaintext secrets never enter Electron. Deep-links into
+ *   the open vault (`/dashboard/vaults/{vaultId}`) when a vault is selected,
+ *   falling back to `/dashboard/vaults` on the vault list or invalid IDs.
  * - Renders distinct, honest pre-capture notices for signed-out, missing
  *   organization selection, ineligible plan (paid Team excluding trials),
  *   disabled/unanchored org, frozen org, and transient errors.
@@ -657,7 +660,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 							<button
 								type="button"
 								data-vault-picker-add-console=""
-								onClick={() => openExternal(RADIENT_VAULT_CONSOLE_URL)}
+								onClick={() => openExternal(vaultConsoleUrl(selectedVault?.id))}
 								className="flex w-full cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-body-sm text-accent transition-colors duration-fast hover:bg-sunken focus-visible:outline-offset-1!"
 							>
 								<span>{t("ui.teamBridge.vault.picker.add_in_console")}</span>

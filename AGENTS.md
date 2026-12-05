@@ -212,6 +212,12 @@ only.** These rules are gates, not aspirations.
   them; English-only is a missing feature, not a follow-up.
 - **Idiomatic, never literal.** Translations are produced by an LLM translator
   and reviewed by a different, independent auditor agent - never the same agent.
+  Routine PR deltas (≤ ~30 new/changed keys) batch that work: one translator
+  pass across all changed locales, then one independent consolidated auditor
+  pass across them; per-locale splits are for bulk migrations (> ~50 keys) or a
+  new language. Batching changes the shape of the work, not what is required:
+  the second audit, per-(locale, namespace) receipts and the coverage/evidence
+  gates all stay in full.
   Follow the core glossary and each locale's style guide; preserve placeholders,
   ICU syntax, plural/select arms and `<Trans>` tags exactly. RTL locales follow
   the direction rules and must never contain manual bidi control characters.
@@ -1887,6 +1893,26 @@ route, without activation, through the product's own path" — and measured
 end-to-end by `scripts/browser-host-proof.mjs` §5d against its `/hidden-viewport`
 fixture, whose `--capture-ladder` leg is the re-runnable comparison of capture
 shapes on one view.
+
+### The page rect is never a window drag region
+
+The window is frameless to Electron (`titleBarStyle: "hidden"`), so every attached
+view's `app-region: drag` rects are title bar to the OS, first claimant wins, no
+z-order: a press there moves the window instead of reaching the page and a
+double-click zooms it, while CDP input still lands. Two rules keep the page
+clickable by a person, and neither touches focus:
+
+- **A tab page never contributes a region, and never leaves one behind.** Electron
+  never clears a tab's stored region and a document with no drag style reports
+  nothing, so one page's rect would outlive it for the life of the tab. Every tab
+  view is armed where it is built (`src/main/browser/page-drag-regions.ts`): on
+  each document a user-origin sheet resets `app-region` on every element and
+  makes the root report one `no-drag` rect - an EMPTY stored region, whatever the
+  tab held - then one re-style re-matches shadow trees. Measured against
+  Electron's own region log by `pnpm test:browser-drag-regions`.
+- **The content rect is no-drag.** The content element in `browser-surface.tsx`
+  carries `data-titlebar-no-drag`; a shell drag surface must not be laid out after
+  it over the same rect. Measured by `scripts/browser-drag-region-proof.mjs`.
 
 ## The code-sealed bundle, and what may write in it
 

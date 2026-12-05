@@ -52,6 +52,7 @@ import enUiBrowserExtensions from "./catalogues/en/ui.browser.extensions.json";
 import enUiBrowser from "./catalogues/en/ui.browser.json";
 import enUiBrowserMediaAccess from "./catalogues/en/ui.browser.media_access.json";
 import enUiBrowserMediaPermission from "./catalogues/en/ui.browser.media_permission.json";
+import enUiBrowserPresence from "./catalogues/en/ui.browser.presence.json";
 import enUiCanvas from "./catalogues/en/ui.canvas.json";
 import enUiCanvasProjects from "./catalogues/en/ui.canvas.projects.json";
 import enUiChatAnalytics from "./catalogues/en/ui.chat.analytics.json";
@@ -187,6 +188,7 @@ import enUiSettingsModel from "./catalogues/en/ui.settings.model.json";
 import enUiSettingsModelProviderCallout from "./catalogues/en/ui.settings.model.provider_callout.json";
 import enUiSettingsNavigation from "./catalogues/en/ui.settings.navigation.json";
 import enUiSettingsNotifications from "./catalogues/en/ui.settings.notifications.json";
+import enUiSettingsOvernightUpdates from "./catalogues/en/ui.settings.overnight_updates.json";
 import enUiSettingsPrivacy from "./catalogues/en/ui.settings.privacy.json";
 import enUiSettingsSearch from "./catalogues/en/ui.settings.search.json";
 import enUiSettingsShortcuts from "./catalogues/en/ui.settings.shortcuts.json";
@@ -245,6 +247,7 @@ import esUiBrowserExtensions from "./catalogues/es/ui.browser.extensions.json";
 import esUiBrowser from "./catalogues/es/ui.browser.json";
 import esUiBrowserMediaAccess from "./catalogues/es/ui.browser.media_access.json";
 import esUiBrowserMediaPermission from "./catalogues/es/ui.browser.media_permission.json";
+import esUiBrowserPresence from "./catalogues/es/ui.browser.presence.json";
 import esUiCanvas from "./catalogues/es/ui.canvas.json";
 import esUiCanvasProjects from "./catalogues/es/ui.canvas.projects.json";
 import esUiChatAnalytics from "./catalogues/es/ui.chat.analytics.json";
@@ -380,6 +383,7 @@ import esUiSettingsModel from "./catalogues/es/ui.settings.model.json";
 import esUiSettingsModelProviderCallout from "./catalogues/es/ui.settings.model.provider_callout.json";
 import esUiSettingsNavigation from "./catalogues/es/ui.settings.navigation.json";
 import esUiSettingsNotifications from "./catalogues/es/ui.settings.notifications.json";
+import esUiSettingsOvernightUpdates from "./catalogues/es/ui.settings.overnight_updates.json";
 import esUiSettingsPrivacy from "./catalogues/es/ui.settings.privacy.json";
 import esUiSettingsSearch from "./catalogues/es/ui.settings.search.json";
 import esUiSettingsShortcuts from "./catalogues/es/ui.settings.shortcuts.json";
@@ -438,6 +442,7 @@ import frUiBrowserExtensions from "./catalogues/fr/ui.browser.extensions.json";
 import frUiBrowser from "./catalogues/fr/ui.browser.json";
 import frUiBrowserMediaAccess from "./catalogues/fr/ui.browser.media_access.json";
 import frUiBrowserMediaPermission from "./catalogues/fr/ui.browser.media_permission.json";
+import frUiBrowserPresence from "./catalogues/fr/ui.browser.presence.json";
 import frUiCanvas from "./catalogues/fr/ui.canvas.json";
 import frUiCanvasProjects from "./catalogues/fr/ui.canvas.projects.json";
 import frUiChatAnalytics from "./catalogues/fr/ui.chat.analytics.json";
@@ -573,6 +578,7 @@ import frUiSettingsModel from "./catalogues/fr/ui.settings.model.json";
 import frUiSettingsModelProviderCallout from "./catalogues/fr/ui.settings.model.provider_callout.json";
 import frUiSettingsNavigation from "./catalogues/fr/ui.settings.navigation.json";
 import frUiSettingsNotifications from "./catalogues/fr/ui.settings.notifications.json";
+import frUiSettingsOvernightUpdates from "./catalogues/fr/ui.settings.overnight_updates.json";
 import frUiSettingsPrivacy from "./catalogues/fr/ui.settings.privacy.json";
 import frUiSettingsSearch from "./catalogues/fr/ui.settings.search.json";
 import frUiSettingsShortcuts from "./catalogues/fr/ui.settings.shortcuts.json";
@@ -631,6 +637,7 @@ import hiUiBrowserExtensions from "./catalogues/hi/ui.browser.extensions.json";
 import hiUiBrowser from "./catalogues/hi/ui.browser.json";
 import hiUiBrowserMediaAccess from "./catalogues/hi/ui.browser.media_access.json";
 import hiUiBrowserMediaPermission from "./catalogues/hi/ui.browser.media_permission.json";
+import hiUiBrowserPresence from "./catalogues/hi/ui.browser.presence.json";
 import hiUiCanvas from "./catalogues/hi/ui.canvas.json";
 import hiUiCanvasProjects from "./catalogues/hi/ui.canvas.projects.json";
 import hiUiChatAnalytics from "./catalogues/hi/ui.chat.analytics.json";
@@ -766,6 +773,7 @@ import hiUiSettingsModel from "./catalogues/hi/ui.settings.model.json";
 import hiUiSettingsModelProviderCallout from "./catalogues/hi/ui.settings.model.provider_callout.json";
 import hiUiSettingsNavigation from "./catalogues/hi/ui.settings.navigation.json";
 import hiUiSettingsNotifications from "./catalogues/hi/ui.settings.notifications.json";
+import hiUiSettingsOvernightUpdates from "./catalogues/hi/ui.settings.overnight_updates.json";
 import hiUiSettingsPrivacy from "./catalogues/hi/ui.settings.privacy.json";
 import hiUiSettingsSearch from "./catalogues/hi/ui.settings.search.json";
 import hiUiSettingsShortcuts from "./catalogues/hi/ui.settings.shortcuts.json";
@@ -824,6 +832,7 @@ import ruUiBrowserExtensions from "./catalogues/ru/ui.browser.extensions.json";
 import ruUiBrowser from "./catalogues/ru/ui.browser.json";
 import ruUiBrowserMediaAccess from "./catalogues/ru/ui.browser.media_access.json";
 import ruUiBrowserMediaPermission from "./catalogues/ru/ui.browser.media_permission.json";
+import ruUiBrowserPresence from "./catalogues/ru/ui.browser.presence.json";
 import ruUiCanvas from "./catalogues/ru/ui.canvas.json";
 import ruUiCanvasProjects from "./catalogues/ru/ui.canvas.projects.json";
 import ruUiChatAnalytics from "./catalogues/ru/ui.chat.analytics.json";
@@ -959,6 +968,7 @@ import ruUiSettingsModel from "./catalogues/ru/ui.settings.model.json";
 import ruUiSettingsModelProviderCallout from "./catalogues/ru/ui.settings.model.provider_callout.json";
 import ruUiSettingsNavigation from "./catalogues/ru/ui.settings.navigation.json";
 import ruUiSettingsNotifications from "./catalogues/ru/ui.settings.notifications.json";
+import ruUiSettingsOvernightUpdates from "./catalogues/ru/ui.settings.overnight_updates.json";
 import ruUiSettingsPrivacy from "./catalogues/ru/ui.settings.privacy.json";
 import ruUiSettingsSearch from "./catalogues/ru/ui.settings.search.json";
 import ruUiSettingsShortcuts from "./catalogues/ru/ui.settings.shortcuts.json";
@@ -1017,6 +1027,7 @@ import urUiBrowserExtensions from "./catalogues/ur/ui.browser.extensions.json";
 import urUiBrowser from "./catalogues/ur/ui.browser.json";
 import urUiBrowserMediaAccess from "./catalogues/ur/ui.browser.media_access.json";
 import urUiBrowserMediaPermission from "./catalogues/ur/ui.browser.media_permission.json";
+import urUiBrowserPresence from "./catalogues/ur/ui.browser.presence.json";
 import urUiCanvas from "./catalogues/ur/ui.canvas.json";
 import urUiCanvasProjects from "./catalogues/ur/ui.canvas.projects.json";
 import urUiChatAnalytics from "./catalogues/ur/ui.chat.analytics.json";
@@ -1152,6 +1163,7 @@ import urUiSettingsModel from "./catalogues/ur/ui.settings.model.json";
 import urUiSettingsModelProviderCallout from "./catalogues/ur/ui.settings.model.provider_callout.json";
 import urUiSettingsNavigation from "./catalogues/ur/ui.settings.navigation.json";
 import urUiSettingsNotifications from "./catalogues/ur/ui.settings.notifications.json";
+import urUiSettingsOvernightUpdates from "./catalogues/ur/ui.settings.overnight_updates.json";
 import urUiSettingsPrivacy from "./catalogues/ur/ui.settings.privacy.json";
 import urUiSettingsSearch from "./catalogues/ur/ui.settings.search.json";
 import urUiSettingsShortcuts from "./catalogues/ur/ui.settings.shortcuts.json";
@@ -1210,6 +1222,7 @@ import viUiBrowserExtensions from "./catalogues/vi/ui.browser.extensions.json";
 import viUiBrowser from "./catalogues/vi/ui.browser.json";
 import viUiBrowserMediaAccess from "./catalogues/vi/ui.browser.media_access.json";
 import viUiBrowserMediaPermission from "./catalogues/vi/ui.browser.media_permission.json";
+import viUiBrowserPresence from "./catalogues/vi/ui.browser.presence.json";
 import viUiCanvas from "./catalogues/vi/ui.canvas.json";
 import viUiCanvasProjects from "./catalogues/vi/ui.canvas.projects.json";
 import viUiChatAnalytics from "./catalogues/vi/ui.chat.analytics.json";
@@ -1345,6 +1358,7 @@ import viUiSettingsModel from "./catalogues/vi/ui.settings.model.json";
 import viUiSettingsModelProviderCallout from "./catalogues/vi/ui.settings.model.provider_callout.json";
 import viUiSettingsNavigation from "./catalogues/vi/ui.settings.navigation.json";
 import viUiSettingsNotifications from "./catalogues/vi/ui.settings.notifications.json";
+import viUiSettingsOvernightUpdates from "./catalogues/vi/ui.settings.overnight_updates.json";
 import viUiSettingsPrivacy from "./catalogues/vi/ui.settings.privacy.json";
 import viUiSettingsSearch from "./catalogues/vi/ui.settings.search.json";
 import viUiSettingsShortcuts from "./catalogues/vi/ui.settings.shortcuts.json";
@@ -1403,6 +1417,7 @@ import zhCNUiBrowserExtensions from "./catalogues/zh-CN/ui.browser.extensions.js
 import zhCNUiBrowser from "./catalogues/zh-CN/ui.browser.json";
 import zhCNUiBrowserMediaAccess from "./catalogues/zh-CN/ui.browser.media_access.json";
 import zhCNUiBrowserMediaPermission from "./catalogues/zh-CN/ui.browser.media_permission.json";
+import zhCNUiBrowserPresence from "./catalogues/zh-CN/ui.browser.presence.json";
 import zhCNUiCanvas from "./catalogues/zh-CN/ui.canvas.json";
 import zhCNUiCanvasProjects from "./catalogues/zh-CN/ui.canvas.projects.json";
 import zhCNUiChatAnalytics from "./catalogues/zh-CN/ui.chat.analytics.json";
@@ -1538,6 +1553,7 @@ import zhCNUiSettingsModel from "./catalogues/zh-CN/ui.settings.model.json";
 import zhCNUiSettingsModelProviderCallout from "./catalogues/zh-CN/ui.settings.model.provider_callout.json";
 import zhCNUiSettingsNavigation from "./catalogues/zh-CN/ui.settings.navigation.json";
 import zhCNUiSettingsNotifications from "./catalogues/zh-CN/ui.settings.notifications.json";
+import zhCNUiSettingsOvernightUpdates from "./catalogues/zh-CN/ui.settings.overnight_updates.json";
 import zhCNUiSettingsPrivacy from "./catalogues/zh-CN/ui.settings.privacy.json";
 import zhCNUiSettingsSearch from "./catalogues/zh-CN/ui.settings.search.json";
 import zhCNUiSettingsShortcuts from "./catalogues/zh-CN/ui.settings.shortcuts.json";
@@ -1599,6 +1615,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiBrowser,
 	...enUiBrowserMediaAccess,
 	...enUiBrowserMediaPermission,
+	...enUiBrowserPresence,
 	...enUiCanvas,
 	...enUiCanvasProjects,
 	...enUiChatAnalytics,
@@ -1734,6 +1751,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiSettingsModelProviderCallout,
 	...enUiSettingsNavigation,
 	...enUiSettingsNotifications,
+	...enUiSettingsOvernightUpdates,
 	...enUiSettingsPrivacy,
 	...enUiSettingsSearch,
 	...enUiSettingsShortcuts,
@@ -1800,6 +1818,7 @@ export const bundledCatalogues: Readonly<
 		...esUiBrowser,
 		...esUiBrowserMediaAccess,
 		...esUiBrowserMediaPermission,
+		...esUiBrowserPresence,
 		...esUiCanvas,
 		...esUiCanvasProjects,
 		...esUiChatAnalytics,
@@ -1935,6 +1954,7 @@ export const bundledCatalogues: Readonly<
 		...esUiSettingsModelProviderCallout,
 		...esUiSettingsNavigation,
 		...esUiSettingsNotifications,
+		...esUiSettingsOvernightUpdates,
 		...esUiSettingsPrivacy,
 		...esUiSettingsSearch,
 		...esUiSettingsShortcuts,
@@ -1995,6 +2015,7 @@ export const bundledCatalogues: Readonly<
 		...frUiBrowser,
 		...frUiBrowserMediaAccess,
 		...frUiBrowserMediaPermission,
+		...frUiBrowserPresence,
 		...frUiCanvas,
 		...frUiCanvasProjects,
 		...frUiChatAnalytics,
@@ -2130,6 +2151,7 @@ export const bundledCatalogues: Readonly<
 		...frUiSettingsModelProviderCallout,
 		...frUiSettingsNavigation,
 		...frUiSettingsNotifications,
+		...frUiSettingsOvernightUpdates,
 		...frUiSettingsPrivacy,
 		...frUiSettingsSearch,
 		...frUiSettingsShortcuts,
@@ -2190,6 +2212,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiBrowser,
 		...hiUiBrowserMediaAccess,
 		...hiUiBrowserMediaPermission,
+		...hiUiBrowserPresence,
 		...hiUiCanvas,
 		...hiUiCanvasProjects,
 		...hiUiChatAnalytics,
@@ -2325,6 +2348,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiSettingsModelProviderCallout,
 		...hiUiSettingsNavigation,
 		...hiUiSettingsNotifications,
+		...hiUiSettingsOvernightUpdates,
 		...hiUiSettingsPrivacy,
 		...hiUiSettingsSearch,
 		...hiUiSettingsShortcuts,
@@ -2385,6 +2409,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiBrowser,
 		...ruUiBrowserMediaAccess,
 		...ruUiBrowserMediaPermission,
+		...ruUiBrowserPresence,
 		...ruUiCanvas,
 		...ruUiCanvasProjects,
 		...ruUiChatAnalytics,
@@ -2520,6 +2545,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiSettingsModelProviderCallout,
 		...ruUiSettingsNavigation,
 		...ruUiSettingsNotifications,
+		...ruUiSettingsOvernightUpdates,
 		...ruUiSettingsPrivacy,
 		...ruUiSettingsSearch,
 		...ruUiSettingsShortcuts,
@@ -2580,6 +2606,7 @@ export const bundledCatalogues: Readonly<
 		...urUiBrowser,
 		...urUiBrowserMediaAccess,
 		...urUiBrowserMediaPermission,
+		...urUiBrowserPresence,
 		...urUiCanvas,
 		...urUiCanvasProjects,
 		...urUiChatAnalytics,
@@ -2715,6 +2742,7 @@ export const bundledCatalogues: Readonly<
 		...urUiSettingsModelProviderCallout,
 		...urUiSettingsNavigation,
 		...urUiSettingsNotifications,
+		...urUiSettingsOvernightUpdates,
 		...urUiSettingsPrivacy,
 		...urUiSettingsSearch,
 		...urUiSettingsShortcuts,
@@ -2775,6 +2803,7 @@ export const bundledCatalogues: Readonly<
 		...viUiBrowser,
 		...viUiBrowserMediaAccess,
 		...viUiBrowserMediaPermission,
+		...viUiBrowserPresence,
 		...viUiCanvas,
 		...viUiCanvasProjects,
 		...viUiChatAnalytics,
@@ -2910,6 +2939,7 @@ export const bundledCatalogues: Readonly<
 		...viUiSettingsModelProviderCallout,
 		...viUiSettingsNavigation,
 		...viUiSettingsNotifications,
+		...viUiSettingsOvernightUpdates,
 		...viUiSettingsPrivacy,
 		...viUiSettingsSearch,
 		...viUiSettingsShortcuts,
@@ -2970,6 +3000,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiBrowser,
 		...zhCNUiBrowserMediaAccess,
 		...zhCNUiBrowserMediaPermission,
+		...zhCNUiBrowserPresence,
 		...zhCNUiCanvas,
 		...zhCNUiCanvasProjects,
 		...zhCNUiChatAnalytics,
@@ -3105,6 +3136,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiSettingsModelProviderCallout,
 		...zhCNUiSettingsNavigation,
 		...zhCNUiSettingsNotifications,
+		...zhCNUiSettingsOvernightUpdates,
 		...zhCNUiSettingsPrivacy,
 		...zhCNUiSettingsSearch,
 		...zhCNUiSettingsShortcuts,
@@ -4620,6 +4652,34 @@ export type MessageParams = {
 	"ui.browser.media_permission.message": { devices: string; site: string };
 	"ui.browser.media_permission.system_blocked": { devices: string };
 	"ui.browser.media_permission.system_blocked_hint": undefined;
+	"ui.browser.presence.bar.agent_idle": undefined;
+	"ui.browser.presence.bar.agent_waiting": undefined;
+	"ui.browser.presence.bar.agent_working": undefined;
+	"ui.browser.presence.bar.group_label": undefined;
+	"ui.browser.presence.bar.resume_agent": undefined;
+	"ui.browser.presence.bar.resume_hint": undefined;
+	"ui.browser.presence.bar.take_over": undefined;
+	"ui.browser.presence.bar.take_over_hint": undefined;
+	"ui.browser.presence.bar.you_have_control": undefined;
+	"ui.browser.presence.clicking": undefined;
+	"ui.browser.presence.hovering": undefined;
+	"ui.browser.presence.intent_elapsed": { intent: string; duration: string };
+	"ui.browser.presence.opening_host": { host: string };
+	"ui.browser.presence.opening_page": undefined;
+	"ui.browser.presence.pressing": undefined;
+	"ui.browser.presence.pressing_key": { key: string };
+	"ui.browser.presence.reading": undefined;
+	"ui.browser.presence.scrolling_down": undefined;
+	"ui.browser.presence.scrolling_left": undefined;
+	"ui.browser.presence.scrolling_right": undefined;
+	"ui.browser.presence.scrolling_up": undefined;
+	"ui.browser.presence.selecting": undefined;
+	"ui.browser.presence.thinking": undefined;
+	"ui.browser.presence.thinking_elapsed": { duration: string };
+	"ui.browser.presence.typing": undefined;
+	"ui.browser.presence.uploading": undefined;
+	"ui.browser.presence.waiting": undefined;
+	"ui.browser.presence.working_elapsed": { duration: string };
 	"ui.canvas.artifact.cue.audio": undefined;
 	"ui.canvas.artifact.cue.file": undefined;
 	"ui.canvas.artifact.cue.image": undefined;
@@ -9472,6 +9532,20 @@ export type MessageParams = {
 	"ui.common.updates.check_for_updates_button.the_server_is_installed_outside_the_app_so_use_the_tool_you_insta": undefined;
 	"ui.common.updates.check_for_updates_button.updates_are_not_checked_in_development_mode_this_feature_is_only_": undefined;
 	"ui.common.updates.check_for_updates_button.version": { liveversion: string };
+	"ui.common.updates.combined.app_install_failed": undefined;
+	"ui.common.updates.combined.app_preparation_failed": undefined;
+	"ui.common.updates.combined.app_version": { version: string };
+	"ui.common.updates.combined.busy": undefined;
+	"ui.common.updates.combined.description": undefined;
+	"ui.common.updates.combined.in_progress": undefined;
+	"ui.common.updates.combined.install_all": undefined;
+	"ui.common.updates.combined.install_both": undefined;
+	"ui.common.updates.combined.notes_unavailable": undefined;
+	"ui.common.updates.combined.offer_changed": undefined;
+	"ui.common.updates.combined.request_failed": undefined;
+	"ui.common.updates.combined.restarting_server": undefined;
+	"ui.common.updates.combined.server_failed": undefined;
+	"ui.common.updates.combined.server_version": { version: string };
 	"ui.common.updates.completion.sessions": { count: number; countText: string };
 	"ui.common.updates.error.check_incomplete": undefined;
 	"ui.common.updates.error.download": undefined;
@@ -10682,6 +10756,7 @@ export type MessageParams = {
 	"ui.installer.status.elapsed": { step: string; elapsed: string; eta: string };
 	"ui.installer.status.step": { step: string; total: string };
 	"ui.installer.setup_cause.clock_or_expired": undefined;
+	"ui.installer.setup_cause.dependency_conflict": undefined;
 	"ui.installer.setup_cause.disk_full": undefined;
 	"ui.installer.setup_cause.file_missing": undefined;
 	"ui.installer.setup_cause.locked": undefined;
@@ -14421,6 +14496,10 @@ export type MessageParams = {
 	"ui.settings.notifications.volume.reset": undefined;
 	"ui.settings.notifications.volume.system": undefined;
 	"ui.settings.notifications.volume.valuetext": { value: number };
+	"ui.settings.overnight_updates.description": undefined;
+	"ui.settings.overnight_updates.label": undefined;
+	"ui.settings.overnight_updates.unavailable": undefined;
+	"ui.settings.overnight_updates.write_failed": undefined;
 	"ui.settings.privacy.description": undefined;
 	"ui.settings.privacy.launch_off": undefined;
 	"ui.settings.privacy.save_failed": undefined;
@@ -15206,6 +15285,7 @@ export type MessageParams = {
 	"ui.teamBridge.invitations.declined": { agent: string };
 	"ui.teamBridge.invitations.declined_unnamed": undefined;
 	"ui.teamBridge.invitations.declining": undefined;
+	"ui.teamBridge.invitations.desktop_body": { conversation: string };
 	"ui.teamBridge.invitations.empty": undefined;
 	"ui.teamBridge.invitations.failed.agent_unavailable": undefined;
 	"ui.teamBridge.invitations.failed.already_answered": undefined;
@@ -15216,8 +15296,12 @@ export type MessageParams = {
 	"ui.teamBridge.invitations.failed.sign_in": undefined;
 	"ui.teamBridge.invitations.failed.unconfirmed": undefined;
 	"ui.teamBridge.invitations.failed.unreachable": undefined;
+	"ui.teamBridge.invitations.for_you": undefined;
+	"ui.teamBridge.invitations.human_join_error": undefined;
+	"ui.teamBridge.invitations.human_pending": undefined;
 	"ui.teamBridge.invitations.load_failed": undefined;
 	"ui.teamBridge.invitations.loading": undefined;
+	"ui.teamBridge.invitations.none_waiting": undefined;
 	"ui.teamBridge.invitations.read_only": undefined;
 	"ui.teamBridge.invitations.title": undefined;
 	"ui.teamBridge.kind.channel": undefined;
@@ -15315,6 +15399,7 @@ export type MessageParams = {
 	"ui.teamBridge.menu.label": undefined;
 	"ui.teamBridge.menu.mute": undefined;
 	"ui.teamBridge.menu.unmute": undefined;
+	"ui.teamBridge.nav.invitations": { count: number };
 	"ui.teamBridge.nav.label": undefined;
 	"ui.teamBridge.nav.unread": { count: number };
 	"ui.teamBridge.notify.all": undefined;

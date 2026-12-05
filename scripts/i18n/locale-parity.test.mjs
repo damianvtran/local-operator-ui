@@ -894,6 +894,10 @@ const IDENTICAL_OK = new Map([
 		"Placeholders and a middle dot only ({count} · {live}); no words to translate.",
 	],
 	[
+		"ui.browser.presence.intent_elapsed",
+		"Placeholders and a middle dot only ({intent} · {duration}); no words to translate. The intent is the model's own sentence and the page formats the duration.",
+	],
+	[
 		"ui.projects.project_model.qa",
 		"Standard QA abbreviation, unchanged in Russian.",
 	],

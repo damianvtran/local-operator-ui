@@ -345,6 +345,8 @@ const bundle = await build({
 					labelMarked: canonical.labelMarked,
 					onReconnect: canonical.retry,
 					stale: canonical.stale,
+					paintComplete: canonical.paintComplete,
+					paintRunning: canonical.paintBusy,
 					missing: false,
 				});
 			}
@@ -990,6 +992,70 @@ test("the warm load: the window's memory paints at once and the page replaces it
 		false,
 		"the page's commit retires the cached-paint claim",
 	);
+});
+
+test("a sparse destination snapshot does not re-anchor a warm fragment before history arrives", async (t) => {
+	__resetPaintCache();
+	const entries = [PAGE_ENTRIES[0], PAGE_ENTRIES[WORK.length + 1]];
+	const page = { entries, has_more: true, cursor_missing: false };
+	writePaint(SESSION, { transcript: applyHistoryPage(EMPTY_TRANSCRIPT, page) });
+	const tail = Promise.withResolvers();
+	let reads = 0;
+	const { container, send, record, records } = await mountArm(
+		t,
+		"warm fragment",
+		(request) => {
+			if (request.op !== "sessions.history") return answerNetwork(request);
+			reads += 1;
+			return tail.promise;
+		},
+	);
+	const topAnchored = () => {
+		const content = container.querySelector("[data-lo-transcript-content]");
+		assert.ok(content, "the cached transcript is readable");
+		return content.classList.contains("mb-auto");
+	};
+	assert.equal(topAnchored(), false, "cached fragments open bottom-packed");
+	await send(openFrame);
+	await send(
+		frame(2, "snapshot", {
+			frontend: frontendState({ history_cursor: null, live_events: [] }),
+			history: { entries: [], has_more: false, cursor_missing: true },
+			cold: false,
+		}),
+	);
+	await record("live readings, durable tail pending");
+	assert.equal(reads, 1, "the existing reconcile is in flight");
+	assert.equal(
+		records.at(-1).diag.streaming,
+		true,
+		"the live claim wins immediately",
+	);
+	assert.equal(
+		records.at(-1).diag.hydrated,
+		false,
+		"the snapshot has not proven history",
+	);
+	assert.deepEqual(
+		records[0].ids,
+		records.at(-1).ids,
+		"no transcript rows changed",
+	);
+	assert.equal(
+		topAnchored(),
+		false,
+		"metadata without history cannot move the same rows",
+	);
+
+	await act(async () => tail.resolve({ ...page, has_more: false }));
+	await record("durable tail");
+	assert.equal(records.at(-1).diag.hydrated, true);
+	assert.equal(
+		topAnchored(),
+		true,
+		"the applied page restores normal short-conversation layout",
+	);
+	assert.equal(reads, 1, "no extra read or wait is added");
 });
 
 /* ------------------------------------------------- the settings settle (F10) */

@@ -382,6 +382,51 @@ test("cold text estimates scale with wrapping and per-kind calibration freezes u
 	);
 });
 
+test("a cold Ask slot adds the owned mark to its width-based estimate", () => {
+	const base = {
+		estimateType: "ask_response",
+		estimateText: "Continue?",
+		gapPx: 12,
+		estimate: 0,
+	};
+	const bare = { ...base, key: "bare", signature: "bare", estimateKind: "ask" };
+	const marked = {
+		...base,
+		key: "marked",
+		signature: "marked",
+		estimateKind: "ask:mark-28",
+		estimateMarkHeight: 28,
+	};
+	const measured = new Map([
+		[
+			bare.key,
+			{
+				signature: bare.signature,
+				width: 600,
+				height: 42,
+				kind: bare.estimateKind,
+				gap: bare.gapPx,
+			},
+		],
+	]);
+	const seeded = model.seedEntryEstimates(
+		[bare, marked],
+		measured,
+		new Map(),
+		600,
+	);
+	assert.equal(seeded[0].estimate, 42);
+	assert.equal(
+		seeded[1].estimate,
+		model.estimateEntryHeight(
+			base.estimateType,
+			base.estimateText,
+			base.gapPx,
+			600,
+		) + 28,
+	);
+});
+
 test("font invalidation demotes omitted measurements without collapsing the formation prefix", () => {
 	const entries = ["history", "context", "formation"].map((key) => ({
 		key,

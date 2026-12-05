@@ -20,18 +20,14 @@ import React, { act } from "react";
  * of `/help`, `/exit`, `/clear` (QA Q1 / design D1, round 1), and a question
  * ending in `?` showed `?Which environment should I deploy this to` (design D2).
  *
- * WHAT IS ASSERTED, AND WHY EXACT CODE POINTS. "Contains a mark" would pass for
- * the wrong wrapper, for a nested pair, or for one isolate per token - and the
- * last of those is not a hypothetical: adjacent isolates in an RTL paragraph are
- * ordered right-to-left, so per-token wrapping REVERSES `/h /?` instead of
- * fixing it (measured below with `fribidi --rtl`). Each assertion is the exact
- * expected string, so any of those wrappers fails.
+ * The command row still needs exact code points: one isolate per alias would
+ * reverse `/h /?` in an RTL paragraph. Ask Markdown instead sets direction on
+ * each rendered prose block. Inserting controls into the source would stop
+ * CommonMark recognizing syntax at the start or end of a block.
  *
- * THE NEGATIVE CONTROL IS THE PRE-FIX CODE ITSELF. One bundle is built with the
- * two new helpers replaced - in memory, over the real module path - by the
- * identity function, which is exactly what the render path did before they
- * existed: no isolation at all. The same assertions must then FAIL, and
- * `fribidi` must show the reversal. Nothing on disk is edited for it.
+ * Negative controls: one bundle replaces the command isolate with the pre-fix
+ * identity function. For asks, removing the painted block's direction makes
+ * the same question inherit RTL again. FriBidi shows the reversal in both.
  */
 
 const bootstrap = new JSDOM("<!doctype html><div id='root'></div>", {
@@ -80,7 +76,7 @@ const BIDI = new URL("../../src/i18n/bidi.ts", import.meta.url).pathname;
 
 /**
  * The pre-fix rendering, reconstructed rather than edited: the real `bidi.ts`,
- * with the two render-side wrappers redefined to return their input. `export *`
+ * with the command wrapper redefined to return its input. `export *`
  * loses to an explicit local export, so every other helper in the module - the
  * ones `translate()` uses - is still the shipped one and the catalogue path is
  * not disturbed.
@@ -100,7 +96,6 @@ const preFixHelpers = {
 			contents: [
 				`export * from ${JSON.stringify(BIDI)};`,
 				"export function isolateSigilRun(text) { return text; }",
-				"export function isolateValue(text) { return text; }",
 			].join("\n"),
 			loader: "js",
 			resolveDir: BIDI.slice(0, BIDI.lastIndexOf("/")),
@@ -175,8 +170,8 @@ const strip = (value) => value.replace(CONTROLS, "");
  */
 const probe = spawnSync("fribidi", ["--rtl"], { input: "", encoding: "utf8" });
 const hasFribidi = probe.status === 0 && probe.error === undefined;
-const visual = (text) => {
-	const out = spawnSync("fribidi", ["--rtl"], {
+const visual = (text, dir = "rtl") => {
+	const out = spawnSync("fribidi", [`--${dir}`], {
 		input: text,
 		encoding: "utf8",
 	});
@@ -185,6 +180,9 @@ const visual = (text) => {
 };
 
 const QUESTION = "Which environment should I deploy this to?";
+const URDU_QUESTION = "کس ماحول میں تعینات کروں؟";
+// JSDOM has no bidi layout; resolve the DOM direction and pass it to FriBidi.
+const paintedDirection = (node) => node.closest("[dir]")?.getAttribute("dir");
 
 const command = (over = {}) => ({
 	name: "help",
@@ -313,7 +311,7 @@ test("under an LTR locale the same row is byte-identical to the raw tokens", asy
 	}
 });
 
-test("under ur an ask payload keeps its terminal punctuation inside the run", async () => {
+async function mountUrduAsk(question) {
 	shipped.locale.setLocale("ur");
 	const NOW = 1_700_000_000_000;
 	const ask = {
@@ -324,33 +322,54 @@ test("under ur an ask payload keeps its terminal punctuation inside the run", as
 		urgent: false,
 		status: "open",
 		delivered: false,
-		questions: [
-			{ id: "q1", question: QUESTION, options: [{ label: "staging" }] },
-		],
+		questions: [{ id: "q1", question, options: [{ label: "staging" }] }],
 	};
-	const rig = await mount(
-		React.createElement(shipped.AskPanel, {
-			view: shipped.askQueueView({ asks: [ask], asks_open: 1 }),
-			nowMs: NOW,
-			answering: false,
-			drafts: {},
-			onDraftChange: () => undefined,
-			onAnswer: () => undefined,
-			onDecline: () => undefined,
-		}),
+	return mount(
+		React.createElement(
+			"div",
+			{ dir: "rtl", lang: "ur" },
+			React.createElement(shipped.AskPanel, {
+				view: shipped.askQueueView({ asks: [ask], asks_open: 1 }),
+				nowMs: NOW,
+				answering: false,
+				drafts: {},
+				onDraftChange: () => undefined,
+				onAnswer: () => undefined,
+				onDecline: () => undefined,
+			}),
+		),
+	);
+}
+
+function paintedQuestion(cont, text) {
+	const field = cont.querySelector('[data-lo-ask-question="q1"]');
+	assert.ok(field, "the live question card mounted");
+	const painted = [...field.querySelectorAll("p")].find(
+		(node) => node.textContent === text,
+	);
+	assert.ok(painted, "the question is painted without Unicode controls");
+	return painted;
+}
+
+test("under ur an ask payload keeps its terminal punctuation inside the run", async () => {
+	const rig = await mountUrduAsk(
+		`${QUESTION}\n\n**${URDU_QUESTION.slice(0, -1)}**؟`,
 	);
 	try {
-		const field = rig.container.querySelector('[data-lo-ask-question="q1"]');
-		assert.ok(field, "the live question card mounted");
-		const painted = [...field.querySelectorAll("p")].find(
-			(node) => strip(node.textContent) === QUESTION,
+		const latin = paintedQuestion(rig.container, QUESTION);
+		const urdu = paintedQuestion(rig.container, URDU_QUESTION);
+		assert.equal(paintedDirection(latin), "ltr");
+		assert.equal(urdu.getAttribute("dir"), "rtl");
+		assert.equal(
+			urdu.querySelector("strong")?.textContent,
+			URDU_QUESTION.slice(0, -1),
 		);
-		assert.ok(painted, "the question is painted");
-		assert.equal(painted.textContent, `${FSI}${QUESTION}${PDI}`);
 		if (hasFribidi) {
-			// The defect read `?Which environment ...`: the `?` resolved to the
-			// paragraph's direction and left the sentence it belongs to.
-			assert.equal(visual(painted.textContent), QUESTION);
+			assert.equal(
+				visual(latin.textContent, paintedDirection(latin)),
+				QUESTION,
+			);
+			assert.match(visual(urdu.textContent, paintedDirection(urdu)), /^؟\S/);
 		}
 	} finally {
 		await rig.unmount();
@@ -358,7 +377,7 @@ test("under ur an ask payload keeps its terminal punctuation inside the run", as
 });
 
 /*
- * THE NEGATIVE CONTROL: the pre-fix rendering, through the same real components.
+ * THE NEGATIVE CONTROLS: unisolated output through the same real components.
  * Each positive above is paired here with its unisolated output, and the visual
  * assertion proves the pairing is about the defect and not about the wrapper:
  * `help/`, `h/ ?/`, `?Which environment ...`.
@@ -385,40 +404,18 @@ test("the pre-fix rendering fails these assertions (the tests discriminate)", as
 	}
 });
 
-test("the pre-fix ask payload does displace its `?` (the tests discriminate)", async () => {
-	preFix.locale.setLocale("ur");
-	const NOW = 1_700_000_000_000;
-	const ask = {
-		ask_id: "a-prefix",
-		created_at: NOW - 60_000,
-		expires_at: NOW + 600_000,
-		timeout_s: 900,
-		urgent: false,
-		status: "open",
-		delivered: false,
-		questions: [
-			{ id: "q1", question: QUESTION, options: [{ label: "staging" }] },
-		],
-	};
-	const rig = await mount(
-		React.createElement(preFix.AskPanel, {
-			view: preFix.askQueueView({ asks: [ask], asks_open: 1 }),
-			nowMs: NOW,
-			answering: false,
-			drafts: {},
-			onDraftChange: () => undefined,
-			onAnswer: () => undefined,
-			onDecline: () => undefined,
-		}),
-	);
+test("an ask without block direction inherits RTL and displaces its `?`", async () => {
+	const rig = await mountUrduAsk(QUESTION);
 	try {
-		const field = rig.container.querySelector('[data-lo-ask-question="q1"]');
-		const painted = [...field.querySelectorAll("p")].find(
-			(node) => strip(node.textContent) === QUESTION,
-		);
-		assert.equal(painted.textContent, QUESTION, "no isolate before the fix");
+		const painted = paintedQuestion(rig.container, QUESTION);
+		assert.equal(painted.getAttribute("dir"), "ltr");
+		painted.removeAttribute("dir");
+		assert.equal(paintedDirection(painted), "rtl");
 		if (hasFribidi) {
-			assert.equal(visual(painted.textContent), `?${QUESTION.slice(0, -1)}`);
+			assert.equal(
+				visual(painted.textContent, paintedDirection(painted)),
+				`?${QUESTION.slice(0, -1)}`,
+			);
 		}
 	} finally {
 		await rig.unmount();

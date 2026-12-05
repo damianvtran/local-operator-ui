@@ -714,7 +714,7 @@ function assertTitleLoadingWiring(strip, hook) {
 	);
 	assert.match(strip, /t\("ui\.chat\.canonical\.loading\.region_label"\)/);
 	assert.equal((strip.match(/\{titleSlot\(tab, /g) ?? []).length, 2);
-	assert.match(hook, /\}, \[tabs, sessions, seenRevision\]\);/);
+	assert.match(hook, /\}, \[tabs, openTabRows, seenRevision\]\);/);
 	assert.match(hook, /saveWorkspaceTabsWithTitles\(tabs, \{/);
 	// Every catalogue row a tab shows is remembered, not only the header.
 	assert.match(
@@ -738,7 +738,10 @@ test("restored tabs draw a fixed-width loading placeholder and persist their tit
 		[strip.replace('className="h-2.5 w-20"', 'className="h-2.5"'), hook],
 		[strip.replace('aria-busy="true"', ""), hook],
 		[strip.replace('{titleSlot(tab, "strip")}', "{title(tab)}"), hook],
-		[strip, hook.replace("}, [tabs, sessions, seenRevision]);", "}, [tabs]);")],
+		[
+			strip,
+			hook.replace("}, [tabs, openTabRows, seenRevision]);", "}, [tabs]);"),
+		],
 		[
 			strip.replace(
 				"onTitleSeen(\n\t\t\t\ttab.key,",

@@ -3190,3 +3190,425 @@ const CalmStandaloneReceiptsShowcaseFrame = () => {
 export const CalmStandaloneReceiptsShowcase: Story = {
 	render: () => <CalmStandaloneReceiptsShowcaseFrame />,
 };
+
+/**
+ * Showcases timed-out `AskCard` (with questions + legacy without questions),
+ * standalone calm `Asked` between collapsed `Worked for ...` bars, standalone
+ * calm `Wake`, and expanded-in-group technical `<ToolLedgerRow>` rows for
+ * visual review across dark, light, hover, expanded, and Urdu RTL captures.
+ */
+const AskTimeoutAndCalmAskedShowcaseFrame = () => {
+	const timelineRef = useRef<HTMLDivElement>(null);
+	const legacyRef = useRef<HTMLDivElement>(null);
+	const groupedRef = useRef<HTMLDivElement>(null);
+
+	const timelineTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [
+								{
+									text: "Monitor the release pipeline and ask me before promoting to production.",
+								},
+							],
+						},
+					},
+					{
+						id: "at-a1",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "Monitoring staging checks and holding for promotion.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+					{
+						id: "at-wake",
+						ts: TS / 1000 + 10,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: '(alarm) Scheduled wake w-9 (1, every 6h) — cancel with wake({op:"cancel",id:"w-9"})\n\nCheck whether staging verification passed.',
+							},
+						},
+					},
+					{
+						id: "at-b1-call",
+						ts: TS / 1000 + 11,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-bash-1",
+									name: "bash",
+									arguments: { command: "pnpm check-types && pnpm lint" },
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-b1-res",
+						ts: TS / 1000 + 82,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-bash-1",
+							tool_name: "bash",
+							content: [{ text: "All checks passed." }],
+							provider_payload: { duration_s: 71 },
+						},
+					},
+					{
+						id: "at-ask-call",
+						ts: TS / 1000 + 83,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-ask-1",
+									name: "ask",
+									arguments: {
+										questions: [
+											{
+												id: "q-promote",
+												question:
+													"Should I promote staging build v0.68.1 to production now?",
+											},
+										],
+										timeout: "45m",
+									},
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-ask-res",
+						ts: TS / 1000 + 84,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-ask-1",
+							tool_name: "ask",
+							content: [{ text: "Ask a-85c1 queued (timeout 45m)." }],
+							provider_payload: {
+								duration_s: 0.1,
+								details: { status: "queued", ask_id: "a-85c1" },
+							},
+						},
+					},
+					{
+						id: "at-timeout-modern",
+						ts: TS / 1000 + 2784,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "ask_timeout",
+							details: {
+								ask_id: "a-85c1",
+								waited_s: 2700,
+								urgent: false,
+								questions: [
+									{
+										id: "q-promote",
+										question:
+											"Should I promote staging build v0.68.1 to production now?",
+									},
+								],
+							},
+						},
+					},
+					{
+						id: "at-b2-call",
+						ts: TS / 1000 + 2785,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-call-bash-2",
+									name: "bash",
+									arguments: { command: "pnpm run build:npm" },
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-b2-res",
+						ts: TS / 1000 + 3187,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-call-bash-2",
+							tool_name: "bash",
+							content: [{ text: "Artifact packaged." }],
+							provider_payload: { duration_s: 402 },
+						},
+					},
+					{
+						id: "at-a2",
+						ts: TS / 1000 + 3188,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [
+								{
+									text: "Left production untouched and finished packaging the staging artifact.",
+								},
+							],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const legacyAndWakeTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-legacy-timeout",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "ask_timeout",
+							details: {
+								ask_id: "a-0042",
+								waited_s: 15 * 60,
+								urgent: false,
+							},
+						},
+					},
+					{
+						id: "at-standalone-wake",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: '(alarm) Scheduled wake w-14 (2, every 4h) — cancel with wake({op:"cancel",id:"w-14"})\n\nRe-check nightly parity suite.',
+							},
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	const groupedTranscript = useMemo(
+		() =>
+			applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id: "at-g-u1",
+						ts: TS / 1000,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "user",
+							content: [{ text: "Check status inside a normal turn." }],
+						},
+					},
+					{
+						id: "at-g-ask-call",
+						ts: TS / 1000 + 1,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [],
+							tool_calls: [
+								{
+									id: "at-g-call-ask",
+									name: "ask",
+									arguments: {
+										questions: [{ question: "Include changelog highlights?" }],
+										timeout: "45m",
+									},
+								},
+							],
+							stop_reason: "toolUse",
+						},
+					},
+					{
+						id: "at-g-ask-res",
+						ts: TS / 1000 + 2,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "tool",
+							tool_call_id: "at-g-call-ask",
+							tool_name: "ask",
+							content: [{ text: "Ask a-9912 queued." }],
+							provider_payload: { duration_s: 0.1 },
+						},
+					},
+					{
+						id: "at-g-wake",
+						ts: TS / 1000 + 3,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "wake_prompt",
+							details: {
+								text: "(alarm) Scheduled wake w-5 (1, every 2h)\n\nVerify canary rollout.",
+							},
+						},
+					},
+					{
+						id: "at-g-a1",
+						ts: TS / 1000 + 4,
+						type: "message",
+						payload: {
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "Turn finished cleanly." }],
+							stop_reason: "stop",
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			}),
+		[],
+	);
+
+	useEffect(() => {
+		const btn = groupedRef.current?.querySelector<HTMLButtonElement>(
+			'[data-turn-summary] button[aria-expanded="false"]',
+		);
+		btn?.click();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-6 bg-canvas p-6 text-ink">
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-timeline-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Internal episode with collapsed work bars, calm standalone Asked row,
+					and bordered timed-out AskCard with question + indicator:
+				</p>
+				<div
+					ref={timelineRef}
+					className="flex h-[540px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={timelineTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={timelineRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-legacy-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Legacy timed-out AskCard (no questions persisted) and standalone calm
+					Wake disclosure:
+				</p>
+				<div
+					ref={legacyRef}
+					className="flex h-[240px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={legacyAndWakeTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={legacyRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+
+			<section
+				className="flex max-w-[760px] flex-col gap-2"
+				data-ask-timeout-grouped-section=""
+			>
+				<p className="text-ink-dim text-meta">
+					Expanded TurnSummary group (ask shows question instead of 45m; wake
+					keeps technical ToolLedgerRow inside groups):
+				</p>
+				<div
+					ref={groupedRef}
+					className="flex h-[320px] min-h-0 flex-col overflow-hidden rounded-md border border-hairline bg-canvas p-2"
+				>
+					<CanonicalTranscript
+						transcript={groupedTranscript}
+						gate={null}
+						waiting={false}
+						starting={false}
+						loadingOlder={false}
+						onLoadOlder={async () => false}
+						containerRef={groupedRef}
+						isSmallView={false}
+						status="live"
+						failure={null}
+						awaitingHydration={false}
+						onReconnect={() => {}}
+					/>
+				</div>
+			</section>
+		</div>
+	);
+};
+
+export const AskTimeoutAndCalmAskedShowcase: Story = {
+	render: () => <AskTimeoutAndCalmAskedShowcaseFrame />,
+};

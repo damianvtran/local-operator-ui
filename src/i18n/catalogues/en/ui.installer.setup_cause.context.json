@@ -29,6 +29,12 @@
 		"length": "One or two sentences; keep the shape of the source.",
 		"note": "English source: Another copy of Local Operator is setting up its backend right now. Retry in a moment."
 	},
+	"ui.installer.setup_cause.dependency_conflict": {
+		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
+		"tone": "Calm and factual, no blame; say what happened and the one step the reader can take. Product name Local Operator stays verbatim.",
+		"length": "One or two sentences; keep the shape of the source.",
+		"note": "English source: A Python package dependency conflict prevented the backend from installing or starting. Retry setup to download a fresh compatible set of packages."
+	},
 	"ui.installer.setup_cause.not_started": {
 		"role": "Backend setup failure: the cause sentence shown in the installer window and inside the update-failure panel",
 		"tone": "Calm and factual, no blame; say what happened and the one step the reader can take. Product name Local Operator stays verbatim.",

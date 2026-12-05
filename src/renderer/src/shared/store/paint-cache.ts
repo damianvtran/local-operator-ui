@@ -62,10 +62,13 @@
  * bound is asserted in (`TextEncoder` bytes of the retained rows).
  */
 
+import type { OpenFrameFacts } from "@features/chat/canonical/open-frame";
 import {
+	type TranscriptRecord,
 	type TranscriptState,
 	dropLiveRecords,
 } from "@features/chat/canonical/transcript-reducer";
+import type { CanonicalFrontendState } from "../../../../shared/desktop-session-contract";
 
 /**
  * Total bytes across every cached conversation.
@@ -213,11 +216,76 @@ export type PaintedConversation = {
 	 *
 	 * A CLAIM ABOUT COVERAGE, NOT FRESHNESS: `stale` says these rows may be
 	 * behind; this says they are not merely the tail of the conversation. The pane
-	 * reads the two separately, and the layout takes completeness into account
-	 * only while `stale` holds.
+	 * reads the two separately: a metadata-only snapshot can end `stale` without
+	 * replacing the cached rows' coverage.
 	 */
 	complete: boolean;
+	/**
+	 * Display-only snapshot readings for Frame-1 chrome on revisits.
+	 *
+	 * Sanitized by `sanitizeCachedFrontend`: `attention`, `asks`, `asks_open`,
+	 * and `asks_truncated` are omitted (so read receipts and ask-queue
+	 * capability/counts can never act on cached state), and live/actionable
+	 * fields (`live_events`, `pending_gate`, `streaming`, live activity clocks,
+	 * `model_access`, `loop`, `goal_judge`, `queued_steering`, and `jobs`) are
+	 * cleared so finished subagents/loops/banners never flash falsely while the
+	 * live snapshot is in flight. Kept beside the rows rather than as
+	 * `view.frontend` so live-epoch invariants stay untouched until the
+	 * authoritative snapshot lands.
+	 */
+	cachedFrontend?: CanonicalFrontendState | null;
+	/**
+	 * Lightweight open-frame run facts (`runs` + `page`) so condensed
+	 * `<TurnSummary>` bars paint exact counts and `partial` status on Frame 1.
+	 */
+	openFrame?: OpenFrameFacts | null;
+	/**
+	 * Display-only hint (`cachedOlderRowsExist`) that older rows exist above the
+	 * cached window. Kept outside `transcript.hasMore` (which stays `false` with
+	 * `oldestId: null`) so paging cursors still never fire against stale rows.
+	 */
+	hasMore?: boolean;
 };
+
+/**
+ * Strip live/interactive/attention/actionable state from a frontend snapshot
+ * before storing it in the in-memory paint cache for display-only revisit
+ * chrome (round 4, M2a + D2a).
+ *
+ * - `attention`, `asks`, `asks_open`, and `asks_truncated` are omitted rather
+ *   than nulled so presence-based capability checks and read receipts never
+ *   read stale claims.
+ * - `jobs` is cleared so a subagent or tool job that finished while the user
+ *   was away cannot flash a false "1 subagent running" chip or spinner before
+ *   the authoritative snapshot lands; the reserved activity slot holds layout
+ *   height cleanly while the live snapshot is in flight.
+ */
+export function sanitizeCachedFrontend(
+	frontend: CanonicalFrontendState | null | undefined,
+): CanonicalFrontendState | null {
+	if (!frontend) return null;
+	const {
+		attention: _attention,
+		asks: _asks,
+		asks_open: _asksOpen,
+		asks_truncated: _asksTruncated,
+		...rest
+	} = frontend;
+	return {
+		...rest,
+		live_events: [],
+		pending_gate: null,
+		streaming: false,
+		activity_started_at: null,
+		activity_phase: "",
+		activity_phase_started_at: null,
+		model_access: null,
+		loop: null,
+		goal_judge: null,
+		queued_steering: [],
+		jobs: [],
+	};
+}
 
 type Entry = PaintedConversation;
 
@@ -294,27 +362,32 @@ function noteMiss(sessionId: string, reason: PaintMiss): void {
 	}
 }
 
+const utf8Encoder = new TextEncoder();
+const recordByteCache = new WeakMap<TranscriptRecord, number>();
+
 /**
- * UTF-8 bytes of the retained rows, which is the unit the bounds are stated in.
+ * Exact UTF-8 bytes of ONE record as serialized inside a JSON array, cached per
+ * immutable `TranscriptRecord` object identity.
  *
- * Only the ROWS: the anchor and the liveness flag beside them are one id and one
- * boolean against transcripts that bound in megabytes, and counting them would
- * make the retained suffix and the budget disagree about what a row costs.
+ * `JSON.stringify` turns `undefined` array elements into `"null"` (4 bytes) and
+ * throws on cyclic/unserializable values (`Infinity`, never admitted).
  */
-function measure(records: TranscriptState["records"]): number {
-	if (records.length === 0) return 0;
+function measureRecord(record: TranscriptRecord): number {
+	if (record !== null && typeof record === "object") {
+		const cached = recordByteCache.get(record);
+		if (cached !== undefined) return cached;
+	}
+	let size: number;
 	try {
-		// `TextEncoder` counts BYTES; `JSON.stringify(...).length` counts UTF-16
-		// code units and undercounts every non-ASCII character — and this app is
-		// used by people whose transcripts are full of them, so a bound stated in
-		// code units would be a bound that silently does not hold.
-		return new TextEncoder().encode(JSON.stringify(records)).length;
+		const serialized = JSON.stringify(record);
+		size = serialized === undefined ? 4 : utf8Encoder.encode(serialized).length;
 	} catch {
-		// A cyclic or otherwise unserialisable record means this conversation
-		// cannot be cached at a known size, and an unknown size is not something
-		// a byte bound can admit.
 		return Number.POSITIVE_INFINITY;
 	}
+	if (record !== null && typeof record === "object") {
+		recordByteCache.set(record, size);
+	}
+	return size;
 }
 
 /**
@@ -322,6 +395,10 @@ function measure(records: TranscriptState["records"]): number {
  *
  * Trimmed from the FRONT: the newest rows are what the reader is looking at,
  * and the reconcile page that follows is authoritative for everything older.
+ *
+ * Single O(N) reverse accumulation using exact per-record UTF-8 byte lengths
+ * (`[r0,r1,...,rk-1]` = `2 + sum(bytes(r_i)) + (k - 1)` for `k > 0`), avoiding
+ * repeated whole-array `JSON.stringify` + `TextEncoder` passes during unmount.
  */
 function trimRecords(records: TranscriptState["records"]): {
 	records: TranscriptState["records"];
@@ -331,35 +408,23 @@ function trimRecords(records: TranscriptState["records"]): {
 } {
 	const capped = records.slice(-PAINT_CACHE_MAX_ROWS);
 	const trimmedByRows = capped.length < records.length;
-	const bytes = measure(capped);
-	if (bytes <= PAINT_CACHE_SESSION_BYTES)
-		return { records: capped, bytes, trimmed: trimmedByRows };
-	/*
-	 * This write runs synchronously in the old pane's unmount cleanup and can
-	 * block renderer work during a switch. Measuring every shrinking suffix encodes
-	 * the same large rows: 200 heavy rows can encode over a gigabyte just to keep
-	 * 1 MiB. Suffix sizes only decrease as rows are removed (an unserialisable
-	 * row keeps the size infinite until it is removed), so search the first FIT
-	 * using the SAME exact UTF-8 measure, not per-row estimates. The empty suffix
-	 * is the known fitting endpoint, even when the newest row cannot be cached.
-	 * At the 200-row ceiling this costs at most nine measurements, and small
-	 * paints above still cost one. Keep the fitting size with its endpoint so
-	 * the byte budget and retained suffix cannot disagree.
-	 */
-	let nonFit = 0;
-	let fit = capped.length;
-	let fitBytes = 0;
-	while (fit - nonFit > 1) {
-		const middle = Math.floor((nonFit + fit) / 2);
-		const middleBytes = measure(capped.slice(middle));
-		if (middleBytes > PAINT_CACHE_SESSION_BYTES) {
-			nonFit = middle;
-		} else {
-			fit = middle;
-			fitBytes = middleBytes;
-		}
+	if (capped.length === 0) {
+		return { records: capped, bytes: 0, trimmed: trimmedByRows };
 	}
-	return { records: capped.slice(fit), bytes: fitBytes, trimmed: true };
+	let keptStart = capped.length;
+	let keptBytes = 0;
+	for (let index = capped.length - 1; index >= 0; index -= 1) {
+		const rowBytes = measureRecord(capped[index]);
+		if (!Number.isFinite(rowBytes)) break;
+		const nextBytes = keptBytes === 0 ? 2 + rowBytes : keptBytes + 1 + rowBytes;
+		if (nextBytes > PAINT_CACHE_SESSION_BYTES) break;
+		keptBytes = nextBytes;
+		keptStart = index;
+	}
+	if (keptStart === 0) {
+		return { records: capped, bytes: keptBytes, trimmed: trimmedByRows };
+	}
+	return { records: capped.slice(keptStart), bytes: keptBytes, trimmed: true };
 }
 
 /**
@@ -427,11 +492,16 @@ export function writePaint(
 		 * (`oldestId` is cleared on the way in), so re-deriving would demote a
 		 * complete short conversation to incomplete and the NEXT return would
 		 * bottom-align it, then jump up when its page landed (agent review F1 / QA Q1,
-		 * measured 253.1 px on a one-turn session). Supplied only while the pane is
-		 * stale - the snapshot's page is the authority once it lands - and a trim
-		 * still decides first (see `complete` below).
+		 * measured 253.1 px on a one-turn session). Supplied until a usable history
+		 * page takes over; a trim still decides first (see `complete` below).
 		 */
 		complete?: boolean;
+		/** Display-only frontend snapshot sanitized before storage. */
+		cachedFrontend?: CanonicalFrontendState | null;
+		/** Lightweight open-frame run facts for Frame-1 `<TurnSummary>` parity. */
+		openFrame?: OpenFrameFacts | null;
+		/** Display-only hint that older rows exist above the retained window. */
+		hasMore?: boolean;
 	},
 ): void {
 	// In-flight rows are dropped HERE rather than asked of the caller. The
@@ -534,15 +604,18 @@ export function writePaint(
 		 * can only add below what this paint shows - the direction new rows are
 		 * allowed to arrive in.
 		 *
-		 * A CARRIED claim (a pane still stale at the write) is taken as-is rather
+		 * A CARRIED claim (a pane still using cached coverage) is taken as-is rather
 		 * than OR-ed with the derivation: the cache cleared that transcript's cursor
 		 * on the way in, so the derivation can only ever say "incomplete" there and
 		 * the seed's answer is the only coverage this paint ever had. The trim still
-		 * wins: rows that arrived live during the stale window can push the paint
+		 * wins: rows that arrived before usable history can push the paint
 		 * over a ceiling, and what survives is then a suffix whatever the entry said.
 		 */
 		complete:
 			!trimmed && (input.complete ?? coversWholeConversation(input.transcript)),
+		cachedFrontend: sanitizeCachedFrontend(input.cachedFrontend),
+		openFrame: input.openFrame ?? null,
+		hasMore: trimmed || Boolean(input.hasMore ?? input.transcript.hasMore),
 	};
 	// The measurement belongs to THIS write; a later paint of this conversation
 	// measures its own.

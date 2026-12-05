@@ -26,6 +26,7 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
+import { expect, userEvent, waitFor, within } from "@storybook/test";
 import { useMemo, useRef, useState } from "react";
 import "../../../styles/index.css";
 import type { PendingAsk } from "../../../../../shared/desktop-session-contract";
@@ -67,6 +68,9 @@ const timeoutRow: TranscriptRecord = {
 	askId: "a-91be",
 	waitedS: 15 * 60,
 	urgent: true,
+	questions: [
+		{ id: "files", question: "Which files should the cleanup script touch?" },
+	],
 };
 
 const lateResponse: TranscriptRecord = {
@@ -219,7 +223,23 @@ const request = (
 	stopped: false,
 });
 
-const PendingFlow = ({ foldedWork = false }: { foldedWork?: boolean }) => {
+const RICH_QUESTION = [
+	"Deploy to **staging** with the *usual checks*? See the [release guide](https://example.com/releases) for `deploy --check`.",
+	"",
+	"```text",
+	"deploy --target staging --check --include-configuration --include-migrations --verify-health",
+	"```",
+].join("\n");
+
+const RICH_DESCRIPTION = /Deploy to staging/;
+
+const PendingFlow = ({
+	foldedWork = false,
+	richQuestion = false,
+}: {
+	foldedWork?: boolean;
+	richQuestion?: boolean;
+}) => {
 	const pane = useRef<HTMLDivElement>(null);
 	const [asks, setAsks] = useState<PendingAsk[]>(() => {
 		const now = Date.now();
@@ -232,7 +252,9 @@ const PendingFlow = ({ foldedWork = false }: { foldedWork?: boolean }) => {
 				questions: [
 					{
 						id: "note",
-						question: "Should I include release notes?",
+						question: richQuestion
+							? RICH_QUESTION
+							: "Should I include release notes?",
 						options: [{ label: "Yes" }, { label: "No" }],
 					},
 				],
@@ -307,7 +329,10 @@ const PendingFlow = ({ foldedWork = false }: { foldedWork?: boolean }) => {
 		]);
 	}, [asks, foldedWork, saved]);
 	return (
-		<div className="bg-canvas p-4">
+		<div
+			className="bg-canvas p-4"
+			style={richQuestion ? { maxWidth: 760 } : undefined}
+		>
 			<div className="flex h-[580px] min-w-0">
 				<div ref={pane} className="min-w-0 flex-1">
 					<CanonicalTranscript
@@ -423,6 +448,60 @@ const PendingFlow = ({ foldedWork = false }: { foldedWork?: boolean }) => {
 };
 
 export const PendingToDurable: Story = { render: () => <PendingFlow /> };
+
+/** Answer on this narrow card opens the real drawer and focuses its form. */
+export const RichQuestion: Story = {
+	render: () => <PendingFlow richQuestion />,
+	play: async ({ canvasElement }) => {
+		const card = canvasElement.querySelector(`[data-inline-ask="${NOTE_ASK}"]`);
+		if (!(card instanceof HTMLElement)) throw new Error("Missing inline ask");
+		const view = within(card);
+		await expect(
+			view.getByRole("link", { name: "release guide" }),
+		).toHaveAttribute("href", "https://example.com/releases");
+		await expect(card.querySelector("strong")).toHaveTextContent("staging");
+		await expect(card.querySelector("em")).toHaveTextContent("usual checks");
+		await expect(card.querySelector("p code")).toHaveTextContent(
+			"deploy --check",
+		);
+		await expect(card.querySelector("pre code")).toHaveTextContent(
+			"--verify-health",
+		);
+		const answer = view.getByRole("button", { name: "Answer" });
+		await expect(answer).toHaveAccessibleDescription(RICH_DESCRIPTION);
+		await userEvent.click(answer);
+		const drawer = within(
+			await within(canvasElement).findByRole("region", {
+				name: "This conversation's asks",
+			}),
+		);
+		await waitFor(() =>
+			expect(drawer.getByRole("radio", { name: "Yes" })).toHaveFocus(),
+		);
+		await expect(
+			drawer.getByRole("link", { name: "release guide" }).tabIndex,
+		).toBe(0);
+		await userEvent.click(drawer.getByRole("button", { name: "Close asks" }));
+	},
+};
+
+/** Durable timeout and answer use the same question renderer as the live card. */
+export const RichQuestionReceipts: Story = {
+	render: frame([
+		{ ...timeoutRow, questions: [{ id: "files", question: RICH_QUESTION }] },
+		{ ...lateResponse, questions: [{ id: "files", question: RICH_QUESTION }] },
+	]),
+	play: async ({ canvasElement }) => {
+		const view = within(canvasElement);
+		await expect(
+			view.getAllByRole("link", { name: "release guide" }),
+		).toHaveLength(2);
+		await expect(
+			canvasElement.querySelectorAll("[data-ask-receipt] pre code"),
+		).toHaveLength(2);
+		await expect(view.getByText("logs and caches")).toBeVisible();
+	},
+};
 
 /** Expand the work between the two cards, then answer and reload as usual. */
 export const TwoAsksAroundFoldedWork: Story = {

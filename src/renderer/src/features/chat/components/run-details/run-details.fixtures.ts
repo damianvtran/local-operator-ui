@@ -49,6 +49,7 @@ type JobSpec = {
 	window?: number;
 	/** `direct_cost`. Absent means "nothing reported", which is not zero. */
 	cost?: number;
+	costKnowledge?: "exact" | "partial" | "unknown";
 };
 
 /**
@@ -91,6 +92,7 @@ const child = (spec: JobSpec): Record<string, unknown> => ({
 	context_window: spec.window ?? null,
 	usage: spec.tokens === undefined ? null : { context_tokens: spec.tokens },
 	direct_cost: spec.cost ?? null,
+	...(spec.costKnowledge ? { direct_cost_knowledge: spec.costKnowledge } : {}),
 	// Epoch zero, not a plausible-looking default: a child that has not started
 	// has no launch time at all, and the row omits the clock rather than
 	// inventing one (`job_elapsed:414-417`).
@@ -1257,6 +1259,7 @@ export const childPage = ({
 	includeTool = false,
 	includeImage = false,
 	includeOperatorRow = false,
+	historyTurns = 0,
 	finalResult,
 }: {
 	state?: "ready" | "pending" | "gone";
@@ -1272,6 +1275,8 @@ export const childPage = ({
 	 * reader labels it "You", never "Parent · Steered" (agent review round 1, M1).
 	 */
 	includeOperatorRow?: boolean;
+	/** Older turns for exercising overflow without changing the pinned tail. */
+	historyTurns?: number;
 	/**
 	 * A closing assistant message, which is where a result actually lives.
 	 *
@@ -1295,6 +1300,23 @@ export const childPage = ({
 					),
 				]
 			: []),
+		...Array.from({ length: historyTurns }, (_, index) => {
+			const secondsAgo = 440 + 40 * (historyTurns - index);
+			return [
+				entry(
+					`c-history-u-${index}`,
+					secondsAgo,
+					"user",
+					"Check the next batch against the ledger.",
+				),
+				entry(
+					`c-history-a-${index}`,
+					secondsAgo - 20,
+					"assistant",
+					"The export and the ledger agree on the paid balances in this batch. I kept the unconfirmed rows separate so they will not enter the final reconciliation.",
+				),
+			];
+		}).flat(),
 		entry("c-u1", 380, "user", "Continue the reconciliation."),
 		entry(
 			"c-a1",

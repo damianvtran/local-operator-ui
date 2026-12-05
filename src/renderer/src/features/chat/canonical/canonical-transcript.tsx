@@ -103,7 +103,9 @@ import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { showErrorToast, showInfoToast } from "@shared/utils/toast-manager";
 import {
 	CircleAlert,
+	Clock,
 	Info,
+	MessageCircleQuestion,
 	MessageSquareText,
 	TriangleAlert,
 } from "lucide-react";
@@ -146,6 +148,7 @@ import {
 } from "../ask-queue";
 import { CHAT_COLUMN_CONTAINER, CHAT_MEASURE } from "../chat-measure";
 import { chatRegionLabel } from "../chat-regions";
+import { AskQuestionMarkdown } from "../components/asks/ask-question-markdown";
 import {
 	MarkdownRenderer,
 	type MarkdownStyleProps,
@@ -256,6 +259,7 @@ import {
 	type InlineAskCard,
 	type InlineAskLayout,
 	type InlineAskReveal,
+	inlineAskQuestions,
 	projectInlineAsks,
 } from "./inline-asks";
 import { InlineUiHost } from "./inline-ui-host";
@@ -822,6 +826,12 @@ export type CanonicalTranscriptProps = {
 	 * behaviour, exactly.
 	 */
 	openFrame?: OpenFrameFacts | null;
+	/**
+	 * Display-only hint seeded from the paint cache that older rows exist above
+	 * the cached window (`transcript.hasMore` stays false while stale so paging
+	 * cursors never fire against stale rows).
+	 */
+	cachedOlderRowsExist?: boolean;
 	containerRef: RefObject<HTMLDivElement>;
 	isSmallView: boolean;
 
@@ -960,10 +970,9 @@ export type CanonicalTranscriptProps = {
 	 * for a cached FRAGMENT: when the taller page lands the column overflows, the
 	 * margin resolves to zero, and every row drops to the bottom in one frame
 	 * (measured: first visible row +200.6 px, last row +212.6 px, 26/26 and 16/16
-	 * runs at 500/700 KB tool results). So the anchor is dropped while such a
-	 * fragment is stale, and only then; the rule and its truth table live in
-	 * `paint-top-anchor.ts`. Absent or null is "no cache entry" - a live pane, or
-	 * a caller that set `stale` itself - which keeps today's layout.
+	 * runs at 500/700 KB tool results). Keep the fragment's anchor until usable
+	 * history arrives, independently of the owner's metadata. Null or absent
+	 * means no cached coverage controls the layout (`paint-top-anchor.ts`).
 	 */
 	paintComplete?: boolean | null;
 	/**
@@ -2631,6 +2640,8 @@ function BridgeDetail({
 	);
 }
 
+const ASK_INTENT_WHITESPACE = /\s+/g;
+
 const ToolRow = memo(function ToolRow({
 	record,
 	isSmallView,
@@ -2642,6 +2653,7 @@ const ToolRow = memo(function ToolRow({
 	settledSound = false,
 	onInterruptTurn,
 	approvalEpoch: _approvalEpoch = null,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "tool" }>;
 	isSmallView: boolean;
@@ -2665,6 +2677,8 @@ const ToolRow = memo(function ToolRow({
 	settledSound?: boolean;
 	/** The pane's interrupt press, for the card's Cancel; absent = no control. */
 	onInterruptTurn?: () => void;
+	/** True only when rendered inside an expanded `<TurnSummary>` group. */
+	insideGroup?: boolean;
 }) {
 	// memo compares props, but a locale change arrives through the locale store.
 	// Subscribe here so unchanged tool props cannot retain old-language details.
@@ -2996,6 +3010,47 @@ const ToolRow = memo(function ToolRow({
 				)}
 			</div>
 		) : undefined;
+	// Standalone non-error `ask` calls sit between collapsed `<TurnSummary>` bars
+	// in internal episodes (`internalEpisodeBoundary`). Render them in the same
+	// calm dimmed disclosure register as `<TurnSummary>` rather than the
+	// technical left-chevron + icon + duration ledger row (which stays inside
+	// expanded groups and for failed/interrupted calls).
+	const isStandaloneCalmAsk =
+		!insideGroup &&
+		record.toolName.trim().toLowerCase() === "ask" &&
+		!notRun &&
+		!record.isError &&
+		!record.stopped;
+	if (isStandaloneCalmAsk) {
+		const verb = running
+			? t("ui.chat.canonical.tool_row.verb.asked.running")
+			: t("ui.chat.canonical.tool_row.verb.asked.settled");
+		const questionSummary =
+			(record.args ? summaryFromArgs("ask", record.args) : "") ||
+			(record.intent?.replace(ASK_INTENT_WHITESPACE, " ").trim() ?? "");
+		const fullTitle = questionSummary ? `${verb} · ${questionSummary}` : verb;
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure
+					label={
+						questionSummary ? (
+							<>
+								{verb}
+								{" · "}
+								<bdi dir="auto">{questionSummary}</bdi>
+							</>
+						) : (
+							verb
+						)
+					}
+					title={fullTitle}
+				>
+					{details}
+				</CalmReceiptDisclosure>
+				{media}
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
@@ -3771,69 +3826,165 @@ const PeerRow = memo(function PeerRow({
 	);
 });
 
-const ASK_QUESTION =
-	"whitespace-pre-wrap wrap-anywhere text-start font-medium text-body text-ink";
 const ASK_CARD_BODY = "flex min-w-0 flex-[1_1_16rem] flex-col gap-2";
+const ASK_CARD_QUESTION_INSET = "px-3 py-2";
 
 type AskResponse = Extract<TranscriptRecord, { kind: "ask_response" }>;
+type AskTimeout = Extract<TranscriptRecord, { kind: "ask_timeout" }>;
 
-type AskCardProps = { isSmallView: boolean; ownRow?: boolean } & (
+type AskCardProps = {
+	isSmallView: boolean;
+	ownRow?: boolean;
+	requestId?: string;
+} & (
 	| { ask: InlineAsk; onAnswer?: (request: InlineAskReveal) => void }
-	| { record: AskResponse }
+	| { record: AskResponse | AskTimeout }
 );
 
 /** The question keeps its surface and reading weight when its control becomes
- * an answer. The same card paints the queue projection and journal history. */
+ * an answer or times out. The same card paints the queue projection and
+ * journal history (`ask_response` and `ask_timeout`). */
 const AskCard = memo(function AskCard(props: AskCardProps) {
 	useI18nLocale();
 	const questionsId = useId();
-	const receipt = "record" in props ? props.record : props.ask.receipt;
-	const journalRecord = "record" in props && props.ownRow ? props.record : null;
-	const pending = "ask" in props && !receipt ? props.ask : null;
-	const onAnswer = "ask" in props ? props.onAnswer : undefined;
-	const questions =
-		receipt?.status === "dismissed"
-			? []
-			: (receipt?.questions ?? pending?.questions ?? []);
-	const status = !receipt
-		? null
-		: receipt.status === "late" && "ask" in props && !props.ask.delivered
-			? t("ui.chat.ask_queue.late_undelivered")
-			: questions.length === 0 || receipt.status !== "answered"
-				? askResponseSummary(receipt)
+	const record = "record" in props ? props.record : null;
+	const timeoutReceipt = record?.kind === "ask_timeout" ? record : null;
+	const responseReceipt =
+		record?.kind === "ask_response"
+			? record
+			: "ask" in props
+				? (props.ask.receipt ?? null)
 				: null;
-	const answers = receipt
-		? askPaintableAnswers(questions, receipt.answers)
+	const receipt = timeoutReceipt ?? responseReceipt;
+	const journalRecord = record && props.ownRow ? record : null;
+	const pending = "ask" in props && !responseReceipt ? props.ask : null;
+	const onAnswer = "ask" in props ? props.onAnswer : undefined;
+	const timeoutQuestions = timeoutReceipt
+		? (timeoutReceipt.questions ?? []).filter(
+				(question) => question.question.trim().length > 0,
+			)
+		: [];
+	const questions = timeoutReceipt
+		? timeoutQuestions
+		: inlineAskQuestions(responseReceipt, pending?.questions);
+	const status = !responseReceipt
+		? null
+		: responseReceipt.status === "late" &&
+				"ask" in props &&
+				!props.ask.delivered
+			? t("ui.chat.ask_queue.late_undelivered")
+			: questions.length === 0 || responseReceipt.status !== "answered"
+				? askResponseSummary(responseReceipt)
+				: null;
+	const answers = responseReceipt
+		? askPaintableAnswers(questions, responseReceipt.answers)
 		: null;
+	// Group only the questions this card actually shows. The row owns the rule
+	// and padding so an answer reads with its own question, not the next one.
+	const grouped = questions.length > 1;
+	const bodyClass = grouped ? "min-w-0" : ASK_CARD_BODY;
+	const rowsClass = grouped
+		? "flex min-w-0 flex-col divide-y divide-hairline"
+		: "flex flex-col gap-2";
+	const prompts =
+		!answers &&
+		questions.map((question, index) => {
+			const key = question.id || index;
+			const prompt = (
+				<AskQuestionMarkdown key={key} content={question.question} />
+			);
+			return grouped ? (
+				<div key={key} className={ASK_CARD_QUESTION_INSET}>
+					{prompt}
+				</div>
+			) : (
+				prompt
+			);
+		});
 	const body = (
 		<div
-			className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-hairline px-3 py-3"
+			className={cn(
+				"flex min-w-0 rounded-lg border border-hairline",
+				grouped
+					? "flex-col"
+					: "flex-wrap items-center gap-x-4 gap-y-3 px-3 py-3",
+			)}
 			data-inline-ask={pending?.target.askId}
 			data-ask-receipt={receipt?.kind}
-			data-record-id={journalRecord?.id}
+			data-record-id={journalRecord?.id ?? props.requestId}
 			data-record-kind={journalRecord?.kind}
+			data-ask-request-id={props.requestId}
 			data-completion-anchor={journalRecord?.id}
 		>
-			{answers ? (
-				<div className={ASK_CARD_BODY}>
+			{grouped && (
+				<div
+					className={cn(
+						"flex items-center gap-1.5 border-hairline border-b text-start text-body-sm font-medium text-ink-muted",
+						ASK_CARD_QUESTION_INSET,
+					)}
+				>
+					<MessageCircleQuestion
+						className="size-3.5 shrink-0"
+						aria-hidden="true"
+					/>
+					<span className="min-w-0 wrap-anywhere">
+						{t("ui.chat.canonical.fold.count.ask", { count: questions.length })}
+					</span>
+				</div>
+			)}
+			{timeoutReceipt ? (
+				<div className={bodyClass}>
+					{questions.length > 0 && <div className={rowsClass}>{prompts}</div>}
+					<p
+						data-ask-timeout-indicator=""
+						className={cn(
+							"flex items-start gap-1.5 wrap-anywhere text-start text-body-sm text-ink-muted",
+							grouped && "px-3 pb-2",
+						)}
+					>
+						<Clock
+							className="mt-[3px] size-3.5 shrink-0 text-warning"
+							aria-hidden="true"
+						/>
+						<span>{askTimeoutSummary(timeoutReceipt)}</span>
+					</p>
+				</div>
+			) : answers ? (
+				<div className={bodyClass}>
 					{status && (
-						<p className="wrap-anywhere text-body-sm text-ink-muted">
+						<p
+							className={cn(
+								"wrap-anywhere text-body-sm text-ink-muted",
+								grouped && "px-3 pt-2",
+							)}
+						>
 							{status}
 						</p>
 					)}
-					{receipt?.secretLost && (
-						<p className="text-body-sm text-warning">
+					{responseReceipt?.secretLost && (
+						<p
+							className={cn(
+								"text-body-sm text-warning",
+								grouped && "px-3 pt-2",
+							)}
+						>
 							{t("ui.chat.canonical.transcript.credential_lost")}
 						</p>
 					)}
 					{questions.length > 0 && (
-						<dl className="flex flex-col gap-2">
+						<dl className={rowsClass}>
 							{questions.map((question) => {
 								const cell = answers[question.id] ?? [];
 								return (
-									<div key={question.id} className="flex flex-col gap-0.5">
-										<dt dir="auto" className={ASK_QUESTION}>
-											{question.question}
+									<div
+										key={question.id}
+										className={cn(
+											"flex flex-col gap-0.5",
+											grouped && ASK_CARD_QUESTION_INSET,
+										)}
+									>
+										<dt>
+											<AskQuestionMarkdown content={question.question} />
 										</dt>
 										<dd
 											dir="auto"
@@ -3850,12 +4001,8 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					)}
 				</div>
 			) : (
-				<div className={ASK_CARD_BODY} id={questionsId}>
-					{questions.map((question) => (
-						<p key={question.id} dir="auto" className={ASK_QUESTION}>
-							{question.question}
-						</p>
-					))}
+				<div className={grouped ? rowsClass : ASK_CARD_BODY} id={questionsId}>
+					{prompts}
 				</div>
 			)}
 			{pending && onAnswer && (
@@ -3863,7 +4010,10 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 					type="button"
 					variant="outline"
 					size="sm"
-					className="ms-auto shrink-0 self-end"
+					className={cn(
+						"ms-auto shrink-0 self-end",
+						grouped && "me-3 mt-1 mb-3",
+					)}
 					aria-describedby={questionsId}
 					onClick={(event) =>
 						onAnswer({ target: pending.target, origin: event.currentTarget })
@@ -3895,60 +4045,62 @@ const AskCard = memo(function AskCard(props: AskCardProps) {
 	);
 });
 
-// A deadline is its own chronological fact, not another copy of the question.
-const AskTimeoutRow = memo(function AskTimeoutRow({
-	record,
-	isSmallView,
-}: {
-	record: Extract<TranscriptRecord, { kind: "ask_timeout" }>;
-	isSmallView: boolean;
-}) {
-	useI18nLocale();
-	return (
-		<MessageContainer isUser={false} isSmallView={isSmallView}>
-			<p
-				data-ask-receipt={record.kind}
-				className="wrap-anywhere border-s border-hairline ps-3 text-body-sm text-ink-muted"
-			>
-				{askTimeoutSummary(record)}
-			</p>
-		</MessageContainer>
-	);
-});
-
 /**
  * A scheduled-wake delivery receipt.
  *
  * The row exists because a wake fires with no user keystroke: before it, a
  * resumed session showed the agent answering a wake with no sign the wake ever
- * fired. `wake` is already a `meta` category (it shares the TUI's clock glyph),
- * and the headline is the TUI's `WakeBlock` headline — the delivery's envelope
- * with the `(alarm)` marker, the `Scheduled wake` prefix and the cancel how-to
- * stripped, so what the reader gets is WHICH wake fired (`w-9 (1, every 6h)`)
- * rather than instructions addressed to the model. The receipt's INK is not that
- * category's, though: this is the delivery BLOCK, whose TUI analogue paints the
- * neutral register, so it settles to `ink-muted` beside `PeerRow` — see that
- * row's doc, and `rowInk`'s `receipt` branch for the rule.
- *
- * The disclosure is offered only when a prompt came with it. The TUI's blocks
- * return `can_expand() == true` unconditionally, but it also has a stated rule
- * against an expansion that delivers nothing (see `PeerMessageBlock`'s empty-body
- * comment), and here the headline already carries every addressing fact there is
- * — a wake id and its schedule — so an empty expansion would hold nothing at all.
+ * fired. Standalone wakes outside an expanded `<TurnSummary>` group use the
+ * calm `<CalmReceiptDisclosure>` register (dimmed sans label + inline trailing
+ * chevron); technical `<ToolLedgerRow toolName="wake" outcome="receipt">`
+ * applies only when revealed inside an expanded group summary.
  */
 const WakeRow = memo(function WakeRow({
 	record,
 	isSmallView,
+	insideGroup = false,
 }: {
 	record: Extract<TranscriptRecord, { kind: "wake" }>;
 	isSmallView: boolean;
+	insideGroup?: boolean;
 }) {
+	useI18nLocale();
+	const headline = wakeReceiptHeadline(record.text);
 	const prompt = wakePromptBody(record.text);
+	if (!insideGroup) {
+		const hasDetail = Boolean(headline || prompt);
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<CalmReceiptDisclosure
+					label={t("ui.chat.canonical.segment.label.wake")}
+				>
+					{hasDetail ? (
+						<>
+							{headline ? (
+								<p className={cn("text-body-sm text-ink-muted")}>
+									<bdi dir="auto">{headline}</bdi>
+								</p>
+							) : null}
+							{prompt ? (
+								<p
+									className={cn(
+										"whitespace-pre-wrap break-words text-body-sm text-ink",
+									)}
+								>
+									<bdi dir="auto">{prompt}</bdi>
+								</p>
+							) : null}
+						</>
+					) : undefined}
+				</CalmReceiptDisclosure>
+			</MessageContainer>
+		);
+	}
 	return (
 		<MessageContainer isUser={false} isSmallView={isSmallView}>
 			<ToolLedgerRow
 				toolName="wake"
-				summary={wakeReceiptHeadline(record.text)}
+				summary={headline}
 				outcome="receipt"
 				durationS={null}
 				details={
@@ -4384,6 +4536,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					stopping={stopping}
 					settledSound={settledSound}
 					onInterruptTurn={onInterruptTurn}
+					insideGroup={insideGroup}
 				/>
 			);
 			break;
@@ -4422,13 +4575,17 @@ const TranscriptRow = memo(function TranscriptRow({
 			);
 			break;
 		case "ask_response":
+		case "ask_timeout":
 			body = <AskCard record={record} isSmallView={isSmallView} />;
 			break;
-		case "ask_timeout":
-			body = <AskTimeoutRow record={record} isSmallView={isSmallView} />;
-			break;
 		case "wake":
-			body = <WakeRow record={record} isSmallView={isSmallView} />;
+			body = (
+				<WakeRow
+					record={record}
+					isSmallView={isSmallView}
+					insideGroup={insideGroup}
+				/>
+			);
 			break;
 		/*
 		 * The supplement block ("Highlights"): files and sandboxed frames under the
@@ -4677,6 +4834,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	onRetryHydration,
 	olderTransportDown,
 	openFrame,
+	cachedOlderRowsExist = false,
 	containerRef,
 	isSmallView,
 	agentMark = null,
@@ -6044,14 +6202,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	]);
 	const collapsed = transcriptPaneCollapses(paneView);
 	/*
-	 * The column's top anchor, for THIS pane: the ordinary layout unless the rows
-	 * are a stale cached fragment (see `paint-top-anchor.ts`).
+	 * The column's anchor depends on the rows' coverage, even if their owner's
+	 * live metadata has already arrived (see `paint-top-anchor.ts`).
 	 */
-	const topAnchor = paintKeepsTopAnchor({
-		stale,
-		complete: paintComplete === true,
-		hasEntry: paintComplete !== null && paintComplete !== undefined,
-	});
+	const topAnchor = paintKeepsTopAnchor(paintComplete);
 
 	/*
 	 * The END of the click-to-visible trace: the first commit that paints a
@@ -6319,7 +6473,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!region) return;
 		const row = [
 			...region.querySelectorAll<HTMLElement>("[data-record-id]"),
-		].find((element) => element.dataset.recordId === anchor.id);
+		].find(
+			(element) =>
+				element.dataset.recordId === anchor.id ||
+				element.dataset.askRequestId === anchor.id,
+		);
 		if (!row) {
 			const index = rowsRef.current.findIndex(
 				(entry) => entry.record.id === anchor.id,
@@ -7018,9 +7176,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * read a receipt at the edge as the run's opening content. In the plan's
 			 * options key, so a page landing re-plans.
 			 */
-			olderRowsExist: olderRowsThanWindow(transcript.hasMore, hidden),
+			olderRowsExist: olderRowsThanWindow(
+				transcript.hasMore || cachedOlderRowsExist,
+				hidden,
+			),
 		}),
 		[
+			cachedOlderRowsExist,
 			focusedRecordId,
 			selectedRecordId,
 			hide,
@@ -7699,7 +7861,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		visible.forEach((row, index) => indexOf.set(row.record.id, index));
 
 		type ChatEntry =
-			| { kind: "ask"; card: InlineAskCard; fallback?: boolean }
+			| {
+					kind: "ask";
+					card: InlineAskCard;
+					fallback?: boolean;
+					requestId?: string;
+			  }
 			| {
 					kind: "group";
 					group: SectionGroup;
@@ -7744,8 +7911,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// painted window. Paging back then gives it the request's slot, not a
 		// second copy (nor a disappearing card on a tail-only read).
 		const hiddenReceipts = new Set<string>();
-		for (const card of askLayout.fallback) {
-			if ("record" in card) hiddenReceipts.add(card.record.id);
+		// While painting stale cached rows, hold tail-fallback asks whose tool row
+		// is not in the cached transcript yet so newly arrived fleet asks do not
+		// flash at the bottom tail on Frame 1 and teleport mid-transcript when the
+		// live snapshot lands (header/status bar/drawer still show them).
+		if (!stale) {
+			for (const card of askLayout.fallback) {
+				if ("record" in card) hiddenReceipts.add(card.record.id);
+			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
 			if (!indexOf.has(anchorId)) continue;
@@ -7827,10 +8000,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				});
 			}
 		}
-		if (!askLayout.after.size && !askLayout.fallback.length) return entries;
+		if (!askLayout.after.size && (stale || !askLayout.fallback.length))
+			return entries;
 		const inline: ChatEntry[] = [];
 		for (const entry of entries) {
-			inline.push(entry);
 			// The projected card terminates its anchor's span. Mount it once as a
 			// sibling, so opening the next bar cannot put its work above this card.
 			const anchor =
@@ -7839,21 +8012,56 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: entry.kind === "group"
 						? entry.group
 						: undefined;
-			if (!anchor) continue;
-			for (const card of askLayout.after.get(anchor.row.record.id) ?? [])
-				inline.push({ kind: "ask", card });
-		}
-		for (const [anchorId, cards] of askLayout.after) {
-			if (indexOf.has(anchorId)) continue;
-			// The open Ask still needs a door when its request is above the view.
-			for (const card of cards) {
-				if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+			const anchorId = anchor?.row.record.id;
+			const cards =
+				anchorId === undefined ? undefined : askLayout.after.get(anchorId);
+			// Only the adjacent card can take the trace's slot. Keep partial bars
+			// intact: their controls still disclose work that has not been loaded.
+			const firstCard = cards?.[0];
+			const replacement =
+				firstCard?.replacesRequestId !== undefined &&
+				firstCard.replacesRequestId === anchorId &&
+				(entry.kind === "group" ||
+					(entry.kind === "bar" && !entry.segment.facts.partial))
+					? firstCard
+					: undefined;
+			if (!replacement) inline.push(entry);
+			else if (entry.kind === "bar" && entry.children.length > 1) {
+				// The Ask card now owns the trailing request's id and action. Keep
+				// the disclosure key and whole-run totals; only its painted children
+				// and the disclosure's own ids/count change.
+				const { segment } = entry;
+				inline.push({
+					...entry,
+					children: entry.children.slice(0, -1),
+					segment: {
+						...segment,
+						segmentIds: segment.segmentIds.filter((id) => id !== anchorId),
+						facts: { ...segment.facts, actions: segment.facts.actions - 1 },
+					},
+				});
+			}
+			for (const card of cards ?? []) {
+				inline.push({
+					kind: "ask",
+					card,
+					requestId: card === replacement ? anchorId : undefined,
+				});
 			}
 		}
-		for (const card of askLayout.fallback)
-			inline.push({ kind: "ask", card, fallback: true });
+		if (!stale) {
+			for (const [anchorId, cards] of askLayout.after) {
+				if (indexOf.has(anchorId)) continue;
+				// The open Ask still needs a door when its request is above the view.
+				for (const card of cards) {
+					if ("ask" in card) inline.push({ kind: "ask", card, fallback: true });
+				}
+			}
+			for (const card of askLayout.fallback)
+				inline.push({ kind: "ask", card, fallback: true });
+		}
 		return inline;
-	}, [visible, rowGroups, collapse, askLayout]);
+	}, [visible, rowGroups, collapse, askLayout, stale]);
 
 	type ChatEntryOf = (typeof chatEntries)[number];
 	// Only a bar the renderer paints can take over, and the newest one wins.
@@ -7884,9 +8092,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			: entry.kind === "group"
 				? [entry.group.row]
 				: [];
+	const entryCarriesTurnHead = (
+		entry: ChatEntryOf,
+		heads: ReadonlySet<string>,
+	) =>
+		entry.kind === "ask"
+			? entry.requestId !== undefined && heads.has(entry.requestId)
+			: slotCarriesTurnHead(entrySlotRows(entry), heads);
 	const viewStateStore = viewState.current.store;
 	const viewStateVersion = viewStateStore.version;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; `mountKeyOf` and `entrySlotRows` are pure helpers over `chatEntries`.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `viewStateVersion` tracks mutations inside `viewStateStore`; the row/slot helpers are pure over `chatEntries` and `turnHeads`.
 	const entryFacts = useMemo(
 		() =>
 			chatEntries.map((entry) => {
@@ -7898,15 +8113,17 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					return {
 						key: card.key,
 						firstId: card.key,
-						ids: record ? [record.id] : [],
+						ids: [entry.requestId, record?.id].filter((id) => id !== undefined),
 						gap: "item" as const,
 						type: "ask_response",
-						text:
-							record?.status === "dismissed"
-								? ""
-								: content.questions.map(({ question }) => question).join("\n"),
+						text: inlineAskQuestions(
+							"ask" in card ? card.ask.receipt : card.record,
+							"ask" in card ? card.ask.questions : undefined,
+						)
+							.map(({ question }) => question)
+							.join("\n"),
 						renderSignature: String(entryRecordRevision(content)),
-						marksHead: false,
+						marksHead: hasMark && entryCarriesTurnHead(entry, turnHeads),
 						markHeight,
 						open: false,
 						omitted: false,
@@ -7982,7 +8199,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				const bucket = domWindowRequested
 					? estimateBucket(first.record, text)
 					: 0;
-				const marksHead = hasMark && slotCarriesTurnHead(entryRows, turnHeads);
+				const marksHead = hasMark && entryCarriesTurnHead(entry, turnHeads);
 				const userExpanded =
 					first.record.kind === "user" && viewStateStore.read(first.record.id);
 				return {
@@ -8045,6 +8262,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		const containerWidth = containerWidthRef.current;
 		return slots.map((slot) => {
 			const facts = slot.indices.map((index) => entryFacts[index]);
+			const first = facts[0];
+			// An Ask slot takes over the request's mark. Its cold estimate and
+			// learned samples must not borrow the height of a bare card.
+			const askMark =
+				first.type === "ask_response" && first.marksHead ? first.markHeight : 0;
 			return {
 				key: slot.key,
 				recordIds: facts.flatMap((fact) => fact.ids),
@@ -8064,7 +8286,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								) + (fact.marksHead ? fact.markHeight : 0)),
 					0,
 				),
-				estimateKind: `${facts[0].type}:${facts[0].bucket}:${facts[0].open}:${facts[0].userExpanded}`,
+				estimateKind: `${first.type}:${first.bucket}:${first.open}:${first.userExpanded}${askMark ? `:mark-${askMark}` : ""}`,
+				estimateMarkHeight: askMark,
 				gapPx: { first: 0, trace: 2, item: 12, turn: 32 }[facts[0].gap],
 				estimateType: facts[0].type,
 				estimateText: facts[0].text,
@@ -8373,6 +8596,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		);
 
 	const renderEntry = (entry: ChatEntryOf) => {
+		// The Ask replacement and folded bar follow the same turn-head election.
+		// Open rows paint their own mark inside renderGroup.
+		const entryAvatar =
+			entry.kind !== "group" &&
+			agentMark &&
+			entryCarriesTurnHead(entry, turnHeads) ? (
+				<MessageAvatar mark={agentMark} name={agentName} />
+			) : null;
 		if (entry.kind === "ask") {
 			const { card } = entry;
 			return (
@@ -8381,9 +8612,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					className={GAP.item[isSmallView ? 1 : 0]}
 					data-inline-ask-tail={entry.fallback ? "" : undefined}
 				>
+					{entryAvatar}
 					<AskCard
 						isSmallView={isSmallView}
 						ownRow
+						requestId={entry.requestId}
 						{...("record" in card
 							? { record: card.record }
 							: { ask: card.ask, onAnswer: inlineAskFeed?.onAnswer })}
@@ -8398,9 +8631,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				markdown={condenseSentence(entry.segment)}
 			>
 				<div className={GAP[entry.segment.gap][isSmallView ? 1 : 0]}>
-					{slotCarriesTurnHead(entrySlotRows(entry), turnHeads) && agentMark ? (
-						<MessageAvatar mark={agentMark} name={agentName} />
-					) : null}
+					{entryAvatar}
 					<TurnSummary
 						recordIds={entry.runIds}
 						segmentIds={entry.segment.segmentIds}
@@ -8546,7 +8777,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					runIsCondensed(entry.supplementRun, openRuns, {
 						artifactOwner: entry.group.row.record.anchor,
 					}),
-				slotCarriesTurnHead(entrySlotRows(entry), turnHeads),
+				entryCarriesTurnHead(entry, turnHeads),
 			)
 		);
 	};

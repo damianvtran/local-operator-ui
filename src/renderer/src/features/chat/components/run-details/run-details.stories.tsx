@@ -2155,7 +2155,7 @@ export const ReaderLive: Story = {
  * THE COMPOSER (`docs/SUBAGENT_COMPOSER.md` § 5): `reader-live`'s page with the
  * `subagent_messaging` capability negotiated, so the reader's foot is the
  * parent's own `MessageInput` addressed at the child — the strip with the
- * child's model, the mic, attach, Send and Stop — above the state note. The
+ * child's model, context, spend and clock, plus the mic, attach, Send and Stop. The
  * previewed composer reads no status and sends nothing (`preview`), exactly as
  * the previewed page fetches nothing; the strip therefore paints the roster
  * row's `model_label`, which is the fallback the hook documents. The page
@@ -2198,7 +2198,7 @@ export const ReaderComposerSplit: Story = {
 		<ChatColumn
 			details={deriveRunDetails({
 				nowMs: fixtures.FIXTURE_NOW_MS,
-				jobs: [fixtures.readerChild()],
+				jobs: [fixtures.readerChild({ costKnowledge: "partial" })],
 				todos: [],
 			})}
 			openPanel={true}
@@ -2206,6 +2206,7 @@ export const ReaderComposerSplit: Story = {
 			previewPage={fixtures.childPage({
 				includeTool: true,
 				includeOperatorRow: true,
+				historyTurns: 8,
 			})}
 			pulses={{ "job-reader": 4 }}
 			messagingEnabled={true}
@@ -2218,7 +2219,7 @@ export const ReaderComposerSplit: Story = {
 
 /**
  * A SETTLED child with the composer: the box is live (nothing is refused), the
- * placeholder and the note say that sending RESUMES the child, and no Stop is
+ * placeholder says that sending RESUMES the child, and no Stop is
  * offered because there is nothing running to pause (§ 3.1's third row).
  */
 export const ReaderComposerResume: Story = {

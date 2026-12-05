@@ -129,6 +129,10 @@ const bundle = await build({
 	conditions: ["import"],
 	jsx: "automatic",
 	define: { "import.meta.env": "{}" },
+	// Storybook's bundled CommonJS dependencies still require Node builtins.
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	alias: {
 		"@renderer": "./src/renderer/src",
 		"@shared": "./src/renderer/src/shared",
@@ -296,10 +300,13 @@ const mount = async (t, records, over = {}) => {
 								...transcriptOf(records),
 								viewEpoch: over.epoch ?? 0,
 							},
-							openFrame: undefined,
+							openFrame: over.openFrame,
+							cachedOlderRowsExist: over.cachedOlderRowsExist ?? false,
+							stale: over.stale ?? false,
 							gate: over.gate ?? null,
 							waiting: over.waiting ?? false,
 							workingLine: over.workingLine,
+							agentMark: over.agentMark,
 							loadingOlder: false,
 							onLoadOlder: async () => true,
 							containerRef: { current: mounted.container },
@@ -636,6 +643,17 @@ const tailCards = (container) => [
 		"[data-inline-ask-tail] :is([data-inline-ask], [data-ask-receipt])",
 	),
 ];
+const groupedAskRows = (card, count) => {
+	const header = card.firstElementChild;
+	assert.equal(header.textContent, `${count} questions`, "multi-ask title");
+	assert.ok(header.matches(".border-b.border-hairline"));
+	assert.ok(header.querySelector('svg[aria-hidden="true"]'));
+	const rows = card.querySelector(".divide-y.divide-hairline");
+	assert.ok(rows, "dividers are between direct question rows");
+	assert.equal(rows.children.length, count);
+	for (const row of rows.children) assert.ok(row.matches(".px-3.py-2"));
+	return rows;
+};
 
 test("Ask cards stay at their requests through delayed receipts and a queue-free reload", async (t) => {
 	const user = userEntry();
@@ -696,6 +714,14 @@ test("Ask cards stay at their requests through delayed receipts and a queue-free
 	);
 	const expectOrder = (firstCard, secondCard) => {
 		assert.ok(firstCard && secondCard, "both cards are mounted");
+		for (const id of ["tool:ask-call-first", "tool:ask-call-second"]) {
+			assert.ok(
+				!container.querySelector(
+					`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids="${id}"]`,
+				),
+				`the matching card replaces the standalone trace for ${id}`,
+			);
+		}
 		assert.equal(
 			container.querySelectorAll("[data-inline-ask], [data-ask-receipt]")
 				.length,
@@ -820,7 +846,146 @@ test("only the session's creation stamp can provisionally date an uncorrelated q
 	);
 });
 
-test("a paged-in request seats its receipt after the fold without duplicating it", async (t) => {
+test("an Ask trace stays visible unless its own successful request has a card", async (t) => {
+	const { container, render } = await mount(t, []);
+	for (const mode of ["no-card", "unrelated", "failed", "stopped"]) {
+		const user = userEntry();
+		const questions = [{ id: "q", question: "Continue?" }];
+		const call = requestEntry(mode, questions);
+		const result = requestResult(mode, askId(mode), {
+			status: "queued",
+			ask_id: askId(mode === "unrelated" ? "another-request" : mode),
+			...(mode === "stopped" ? { __fault: "aborted" } : {}),
+		});
+		if (mode === "failed") result.payload.is_error = true;
+		// The time alone can place a live card in the gap just after this trace.
+		const ask = askRow(mode, result.ts * 1000 + 1, questions);
+		const history = replay([user, call, result, answerEntry()]).records;
+		await render(
+			history,
+			askOptions(mode === "no-card" ? [] : [ask], { mountKey: mode }),
+		);
+		const id = `tool:${mode}`;
+		const trace = container.querySelector(
+			`[data-record-kind="tool"][data-record-id="${id}"], [data-segment-ids~="${id}"]`,
+		);
+		assert.ok(trace, `${mode}: keep the trace or its disclosure`);
+		if (mode !== "no-card") {
+			const card = openCard(container, ask.ask_id);
+			assert.ok(card && before(trace, card), `${mode}: card follows the trace`);
+			assert.equal(card.dataset.askRequestId, undefined);
+		}
+	}
+});
+
+test("a linked receipt without a visible question leaves the original prompt", async (t) => {
+	const { container, render } = await mount(t, []);
+	const questions = [{ id: "q", question: "Keep the original question?" }];
+	for (const mode of ["dismissed", "empty", "blank", "different"]) {
+		const user = userEntry();
+		const call = requestEntry(mode, questions);
+		const ask = askRow(mode, call.ts * 1000 + 1, questions);
+		const result = requestResult(mode, ask.ask_id);
+		const receipt = durableAsk(ask, {
+			tool_call_id: mode,
+			status: mode === "dismissed" ? "dismissed" : "answered",
+			questions:
+				mode === "empty"
+					? []
+					: questions.map(({ id, question }) => ({
+							id,
+							question:
+								mode === "blank"
+									? " "
+									: mode === "different"
+										? "A different prompt?"
+										: question,
+						})),
+		});
+		await render(replay([user, call, result, receipt, answerEntry()]).records, {
+			mountKey: mode,
+		});
+		const card = cardFor(container, receipt.id);
+		const trace = container.querySelector(
+			`[data-record-kind="tool"][data-record-id="tool:${mode}"], [data-segment-ids~="tool:${mode}"]`,
+		);
+		assert.ok(card, `${mode}: the receipt remains visible`);
+		assert.ok(trace, `${mode}: the original trace remains visible`);
+		assert.ok(
+			before(trace, card),
+			`${mode}: the linked card still follows the trace`,
+		);
+		assert.equal(card.dataset.askRequestId, undefined, mode);
+	}
+});
+
+test("only the elected turn head owns the avatar through the Ask card handoff", async (t) => {
+	const { container, render } = await mount(t, []);
+	const agentMark = { kind: "plate" };
+	const marks = () => [...container.querySelectorAll("[data-turn-avatar-gap]")];
+	for (const mode of ["ask-first", "prose-first", "work-first"]) {
+		const questions = [{ id: "q", question: "Continue from here?" }];
+		const user = userEntry();
+		const opening =
+			mode === "prose-first"
+				? [
+						entry({
+							kind: "message",
+							role: "assistant",
+							content: [{ text: "A plan before the question." }],
+						}),
+					]
+				: mode === "work-first"
+					? [callEntry("head-work"), resultEntry("head-work")]
+					: [];
+		const call = requestEntry(mode, questions);
+		const ask = askRow(mode, call.ts * 1000 + 1, questions);
+		const result = requestResult(mode, ask.ask_id);
+		const answered = { ...ask, status: "answered", answers: { q: ["Yes"] } };
+		const receipt = durableAsk(answered, { tool_call_id: mode });
+		const history = [user, ...opening, call, result];
+		const opts = { agentMark, mountKey: mode };
+		const assertHead = (card, name) => {
+			assert.ok(card, `${mode}: ${name} card`);
+			assert.equal(
+				card.dataset.askRequestId,
+				`tool:${mode}`,
+				`${mode}: ${name} replacement`,
+			);
+			assert.equal(marks().length, 1, `${mode}: ${name} one avatar`);
+			const slot = card.closest("[data-lo-entry-key]");
+			assert.equal(
+				slot.contains(marks()[0]),
+				mode === "ask-first",
+				`${mode}: ${name} avatar ownership`,
+			);
+			return slot.dataset.loEntrySignature;
+		};
+		await render(replay(history).records, askOptions([ask], opts));
+		const card = openCard(container, ask.ask_id);
+		assertHead(card, "pending");
+		await render(replay(history).records, askOptions([answered], opts));
+		assertHead(cardFor(container, `tool:${mode}`), "answered");
+		const durable = replay([...history, receipt]).records;
+		await render(durable, askOptions([answered], opts));
+		assertHead(cardFor(container, receipt.id), "durable");
+		const cold = { ...opts, mountKey: `${mode}:cold` };
+		await render(durable, cold);
+		const marked = assertHead(cardFor(container, receipt.id), "cold");
+		await render(durable, { ...cold, agentMark: undefined });
+		assert.equal(marks().length, 0);
+		const unmarked = cardFor(container, receipt.id).closest(
+			"[data-lo-entry-key]",
+		).dataset.loEntrySignature;
+		assert.equal(
+			marked !== unmarked,
+			mode === "ask-first",
+			`${mode}: removing the mark invalidates only its own slot height`,
+		);
+	}
+});
+
+test("a paged-in request seats its receipt at the request without an Ask-only fold", async (t) => {
 	__resetTurnCollapseOpen();
 	const user = userEntry();
 	const questions = [{ id: "q", question: "Use the default?" }];
@@ -844,17 +1009,19 @@ test("a paged-in request seats its receipt after the fold without duplicating it
 		"without the earlier page the receipt stays in the journal",
 	);
 	await render(replay([...older, ...tail]).records);
-	const bar = container.querySelector('[data-run-ids*="tool:in-history"]');
+	const bar = container.querySelector('[data-segment-ids~="tool:side-work-0"]');
 	const card = cardFor(container, receipt.id);
 	assert.ok(bar && card);
-	assert.ok(before(bar, card) && before(card, cardFor(container, answer.id)));
-	const toolRow = () =>
+	assert.equal(card.dataset.askRequestId, "tool:in-history");
+	assert.ok(!container.querySelector('[data-segment-ids~="tool:in-history"]'));
+	assert.ok(before(card, bar) && before(bar, cardFor(container, answer.id)));
+	const workRow = () =>
 		bar.querySelector(
-			'[data-record-kind="tool"][data-record-id="tool:in-history"]',
+			'[data-record-kind="tool"][data-record-id="tool:side-work-0"]',
 		);
-	assert.ok(!toolRow(), "the request is folded");
+	assert.ok(!workRow(), "the unrelated work is folded");
 	await click(bar.querySelector("button[aria-expanded]"));
-	assert.ok(toolRow() && before(toolRow(), card));
+	assert.ok(workRow() && before(card, workRow()));
 	assert.ok(
 		cardFor(container, receipt.id) === card,
 		"expanding the bar does not remount the card",
@@ -972,9 +1139,28 @@ test("the two-card PendingToDurable story stays in place across its ACK and publ
 		[...root.querySelectorAll("button")].find(
 			(el) => el.textContent.trim() === label,
 		);
-	await click(
-		container.querySelector('[data-inline-ask="a-fixture-checks"] button'),
+	const prompts = [
+		"Which verification checks should I run before deploying to the staging environment?",
+		"What is the test environment key?",
+	];
+	const pendingChecks = openCard(container, "a-fixture-checks");
+	const questionRows = groupedAskRows(pendingChecks, prompts.length);
+	assert.deepEqual(
+		[...questionRows.children].map((row) => row.textContent),
+		prompts,
 	);
+	const answer = button(pendingChecks, "Answer");
+	assert.equal(
+		document.getElementById(answer.getAttribute("aria-describedby")),
+		questionRows,
+	);
+	const single = openCard(container, "a-fixture-note");
+	assert.equal(
+		single.firstElementChild.textContent,
+		"Should I include release notes?",
+	);
+	assert.ok(button(single, "Answer").matches(".ms-auto.self-end"));
+	await click(answer);
 	const form = container.querySelector('[data-lo-ask-row="a-fixture-checks"]');
 	await click(form.querySelector('[data-ask-option="Smoke checks"]'));
 	const secret = form.querySelector("input[data-ask-secret]");
@@ -996,7 +1182,23 @@ test("the two-card PendingToDurable story stays in place across its ACK and publ
 	assert.ok(before(note, cardFor(container, "between-asks")));
 	assert.ok(before(cardFor(container, "between-asks"), checks));
 	assert.ok(before(checks, cardFor(container, "after-asks")));
-	assert.ok(checks.textContent.includes("Smoke checks"));
+	const pairs = groupedAskRows(checks, prompts.length);
+	assert.equal(pairs.localName, "dl");
+	assert.deepEqual(
+		[...pairs.children].map((row) =>
+			[...row.children].map((cell) => [cell.localName, cell.textContent]),
+		),
+		[
+			[
+				["dt", prompts[0]],
+				["dd", "Smoke checks"],
+			],
+			[
+				["dt", prompts[1]],
+				["dd", "[FIXTURE_KEY]"],
+			],
+		],
+	);
 	assert.ok(!container.textContent.includes("synthetic-test-value"));
 	const text = checks.textContent;
 	await click(button(container, "Publish durable receipt"));
@@ -1046,10 +1248,20 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		before(note, tool) && before(tool, checks),
 		"collapsed work is between the cards",
 	);
-	assert.ok(tool !== bar(`tool:call:${askId("note")}`));
+	assert.ok(!bar(`tool:call:${askId("note")}`), "no note-only disclosure");
+	const checksRequest = `tool:call:${askId("checks")}`;
+	assert.equal(tool.dataset.segmentIds, "tool:build-staging");
+	assert.ok(tool.dataset.runIds.split(" ").includes(checksRequest));
+	assert.equal(checks.dataset.askRequestId, checksRequest);
 	const toggle = tool.querySelector("button[aria-expanded]");
+	assert.match(toggle.textContent, /1 step\b/);
 	await click(toggle);
 	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
+	assert.equal(
+		tool.querySelector(`[data-record-id="${checksRequest}"]`),
+		null,
+		"the expanded work does not echo the card's question",
+	);
 	assert.equal(toggle.getAttribute("aria-expanded"), "true");
 	assert.ok(openCard(container, askId("note")) === note);
 	assert.ok(openCard(container, askId("checks")) === checks);
@@ -1118,8 +1330,23 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 		container.querySelectorAll(`[data-record-id="${receiptId}"]`).length,
 		1,
 	);
+	const reloadedBar = bar("tool:build-staging");
+	const reloadedCard = cardFor(container, receiptId);
+	assert.ok(reloadedBar && before(reloadedBar, reloadedCard));
+	assert.deepEqual(
+		reloadedBar.dataset.segmentIds.split(" "),
+		[`tool:call:${askId("note")}`, "tool:build-staging"],
+		"reload keeps the unmatched note trace and Bash in the fold",
+	);
+	assert.equal(reloadedCard.dataset.askRequestId, checksRequest);
+	await click(reloadedBar.querySelector("button[aria-expanded]"));
+	assert.ok(workRow());
 	assert.ok(
-		before(bar(`tool:call:${askId("checks")}`), cardFor(container, receiptId)),
+		reloadedBar.querySelector(`[data-record-id="tool:call:${askId("note")}"]`),
+	);
+	assert.equal(
+		reloadedBar.querySelector(`[data-record-id="${checksRequest}"]`),
+		null,
 	);
 	assert.ok(!container.textContent.includes("synthetic-fold-value"));
 });
@@ -1298,11 +1525,17 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 	const user = userEntry();
 	const original = askRow("reuse", user.ts * 1000 + 1, [
 		{ id: "q", question: "Original question?" },
+		{ id: "build", question: "Where should the **build** go?" },
+		{ id: "confirm", question: "Ready to proceed?" },
 	]);
 	const timeout = entry({
 		kind: "custom",
 		custom_type: "ask_timeout",
-		details: { ask_id: original.ask_id, waited_s: 1 },
+		details: {
+			ask_id: original.ask_id,
+			waited_s: 1,
+			questions: [...original.questions, { id: "blank", question: " " }],
+		},
 	});
 	const late = {
 		...original,
@@ -1326,9 +1559,33 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 		"the timeout retires the stale open door",
 	);
 	assert.ok(cardFor(container, timeout.id));
+	const timeoutCard = cardFor(container, timeout.id).querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(
+		timeoutCard?.className.includes("rounded-lg") &&
+			timeoutCard.className.includes("border-hairline") &&
+			!timeoutCard.className.includes("border-s"),
+		"timed-out ask renders bordered AskCard chrome rather than side-line",
+	);
+	const timeoutRows = groupedAskRows(timeoutCard, original.questions.length);
+	const indicator = timeoutCard.querySelector("[data-ask-timeout-indicator]");
+	assert.ok(
+		indicator && before(timeoutRows, indicator),
+		"timed-out indicator follows the question group",
+	);
 	await render(timeOutHistory, askOptions([late]));
 	const [lateCard] = tailCards(container);
-	assert.ok(lateCard.textContent.includes("Late decision"));
+	const lateRows = groupedAskRows(lateCard, original.questions.length);
+	assert.equal(
+		lateCard.querySelector("p").textContent,
+		"Answered late — not yet delivered",
+	);
+	assert.equal(lateRows.querySelector("dt strong").textContent, "build");
+	assert.equal(
+		lateRows.querySelector('dd[dir="auto"]').textContent,
+		"Late decision",
+	);
 	await render(history, askOptions([]));
 	assert.ok(
 		tailCards(container)[0] === lateCard,
@@ -1395,6 +1652,64 @@ test("Ask placement does not cross a timeout, reused queue identity, route or vi
 		"a later final answer also restores journal order",
 	);
 	assert.ok(cardFor(container, settled.id));
+});
+
+test("dismissed ask receipts with questions stay status-only", async (t) => {
+	const user = userEntry();
+	const ask = askRow("dismissed", user.ts * 1000 + 1, [
+		{ id: "first", question: "First question?" },
+		{ id: "second", question: "Second question?" },
+	]);
+	const receipt = durableAsk({ ...ask, status: "dismissed", answers: {} });
+	const { container } = await mount(t, replay([user, receipt]).records);
+	const card = cardFor(container, receipt.id).querySelector(
+		"[data-ask-receipt]",
+	);
+	assert.equal(
+		card.textContent,
+		`Dismissed by you — no longer needed (ask ${ask.ask_id})`,
+	);
+});
+
+test("while stale, fallback fleet asks whose tool row is absent are withheld until snapshot settles, while anchored asks still paint inline", async (t) => {
+	const user = userEntry();
+	const anchoredQuestions = [{ id: "q-anchored", question: "Keep inline?" }];
+	const call = requestEntry("call-anchored", anchoredQuestions);
+	const anchoredAsk = askRow("anchored", call.ts * 1000 + 2, anchoredQuestions);
+	const result = requestResult("call-anchored", anchoredAsk.ask_id);
+	// Newly arrived fleet ask created AFTER the cached transcript's last row,
+	// so it is neither request-anchored nor timestamp-bracketed (tail fallback).
+	const fallbackAsk = askRow("unanchored", result.ts * 1000 + 10_000, [
+		{ id: "q-tail", question: "Newly arrived fleet ask?" },
+	]);
+	const cachedRecords = replay([user, call, result]).records;
+
+	const { container, render } = await mount(
+		t,
+		cachedRecords,
+		askOptions([anchoredAsk, fallbackAsk], { stale: true }),
+	);
+	assert.ok(
+		openCard(container, anchoredAsk.ask_id),
+		"anchored ask whose tool row is in the cached transcript still renders inline while stale",
+	);
+	assert.equal(
+		openCard(container, fallbackAsk.ask_id)?.getAttribute("data-inline-ask") ??
+			null,
+		null,
+		"fallback fleet ask whose tool row is not yet cached is withheld on stale Frame 1 instead of flashing at the tail",
+	);
+	assert.equal(tailCards(container).length, 0);
+
+	// When the snapshot settles (`stale: false`), the fallback ask paints cleanly.
+	await render(
+		cachedRecords,
+		askOptions([anchoredAsk, fallbackAsk], { stale: false }),
+	);
+	assert.ok(
+		openCard(container, fallbackAsk.ask_id)?.closest("[data-inline-ask-tail]"),
+		"once settled, an unanchored ask renders in the fallback tail slot",
+	);
 });
 
 test("expanding a unified bar reveals every hidden job result and receipt flat with zero nested folds", async (t) => {

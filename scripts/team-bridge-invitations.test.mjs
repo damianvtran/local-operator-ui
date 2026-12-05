@@ -310,6 +310,38 @@ test("the rail adds no row when nothing waits, and a quiet count when it does", 
 	);
 });
 
+test("a human channel or group invitation appears in the rail and gates direct-open history", () => {
+	for (const kind of ["channel", "group"]) {
+		const pending = conversation({
+			kind,
+			member: true,
+			discoverable: false,
+			members: [
+				human("acct_ada", "Ada", { role: "owner" }),
+				human(SELF, "Damian", { state: "invited" }),
+			],
+		});
+		const html = renderToStaticMarkup(
+			createElement(
+				ui.TeamBridgePageView,
+				viewProps({
+					conversations: [pending],
+					target: { type: "conversation", id: pending.id },
+					messageState: "error",
+				}),
+			),
+		);
+		assert.match(
+			html,
+			/aria-label="1 invitation waiting for you"/,
+			`${kind} receipt is missing from the rail`,
+		);
+		assert.match(html, /You’ve been invited to join this conversation/);
+		assert.match(html, /data-tour="team-bridge-join"|>Join</);
+		assert.doesNotMatch(html, /Could not load messages|>Accept</);
+	}
+});
+
 const invitation = (patch = {}) => ({
 	key: "tnt_1|bcv_1",
 	conversationId: "bcv_1",

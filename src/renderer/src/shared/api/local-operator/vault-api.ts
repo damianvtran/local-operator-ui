@@ -32,6 +32,19 @@ export const RADIENT_VAULT_CONSOLE_URL =
 	"https://console.radienthq.com/dashboard/vaults";
 
 /**
+ * Build the Console deep link for one vault, pinned to the Console origin
+ * and closed ID grammar so an untrusted string can never craft another URL.
+ * Falls back to the top-level vaults index when `vaultId` is absent or invalid.
+ */
+export function vaultConsoleUrl(vaultId?: string | null): string {
+	if (typeof vaultId !== "string" || !VAULT_ID_RE.test(vaultId)) {
+		return RADIENT_VAULT_CONSOLE_URL;
+	}
+	// i18n: ignore Console deep-link URL path, not user-facing prose
+	return `${RADIENT_VAULT_CONSOLE_URL}/${vaultId}`;
+}
+
+/**
  * Build the Console deep link for one vault item, pinned to the Console origin
  * and closed ID grammars so an untrusted string can never craft another URL.
  */

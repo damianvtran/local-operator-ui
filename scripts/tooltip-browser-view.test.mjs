@@ -26,6 +26,9 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { OVERLAY_KIND_CLASS, overlayClassOfId, isPausingOverlayId, suppressBrowserView, suppressedOverlayIds, browserViewSuppressed } from "./src/renderer/src/shared/browser-view-policy";',
+			// The real class merger, so the hint's width test below asserts what the
+			// panel ends up wearing rather than what the call site typed.
+			'export { cn } from "./src/renderer/src/shared/lib/utils";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -180,6 +183,87 @@ test("BrowserSafeTooltip keeps ONE tree and uses the Tooltip's suppressed prop (
 		/<\/>/,
 		"a bare-children branch replaces the trigger and drops focus",
 	);
+});
+
+test("the presence control's hint opens above the address row, never over the page", () => {
+	// Design review round 1, D2: the native view starts directly under the
+	// address row, stays visible while a tooltip is open and paints above the
+	// DOM, so `side="bottom"` put 94% of the hint (248x58 of 256x60 px) under
+	// the page. It is the only text that says what Take over does.
+	const control = read(
+		"src/renderer/src/features/browser/components/browser-presence-control.tsx",
+	);
+	const tooltips = control.match(/<Tooltip\b[^>]*>/g) ?? [];
+	assert.equal(tooltips.length, 1, "one tooltip in the control");
+	assert.match(tooltips[0], /\bside="top"/);
+	assert.match(tooltips[0], /\balign="end"/);
+	assert.doesNotMatch(control, /side="(bottom|left|right)"/);
+	assert.doesNotMatch(control, /useSuppressBrowserView|overlayName=/);
+});
+
+test("the presence control's hint is wide enough to stay above the row in every locale", () => {
+	// Design review round 2, D2. `side="top"` is a preference, not a guarantee:
+	// the shared tooltip's collision handling flips a panel that does not fit.
+	// Measured in the real app: 75.2 px above the address row; the panel is
+	// 17.4 px per line + 8 px padding, so 3 lines = 60.2 px fit and 4 lines =
+	// 77.6 px do not (2.4 px over). At the shared 256 px cap the Take over hint
+	// was 4 lines in es, fr and vi and 6 in ru (112.4 px), so those four locales
+	// got it below the row, 97.4% under the page (ru 98.2%).
+	//
+	// THE INVARIANT IS HEIGHT. Width is only the lever: measured per locale on
+	// a clone of the live panel, ru is 3 lines from a 416 px cap (es and vi from
+	// 288, fr from 320), and every cap from 416 to 560 px keeps all eight
+	// locales at 60.2 px or less. This file cannot lay text out, so it pins the
+	// three things that measurement rests on: the cap the panel really wears,
+	// the measured window, and the strings that were measured.
+	const control = read(
+		"src/renderer/src/features/browser/components/browser-presence-control.tsx",
+	);
+	const [tooltip] = control.match(/<Tooltip\b[^>]*>/g) ?? [];
+	const className = tooltip?.match(/\bclassName="([^"]+)"/)?.[1];
+	assert.ok(className, "the hint's Tooltip carries its own width cap");
+
+	// 1. The cap reaches the panel. `Tooltip` forwards `className` to the
+	// content element, which is the one that owns `max-w-64`; the override only
+	// works because the merger drops the shared cap rather than keeping both.
+	const shared = read("src/renderer/src/shared/components/ui/tooltip.tsx");
+	const base = shared.match(/"([^"]*\bmax-w-64\b[^"]*)"/)?.[1];
+	assert.ok(base, "the shared panel is still capped by max-w-64 (256 px)");
+	const merged = policy.cn(base, className).split(/\s+/);
+	assert.ok(merged.includes(className), "the wider cap survives the merge");
+	assert.ok(!merged.includes("max-w-64"), "the 256 px cap is dropped");
+
+	// 2. The cap is inside the measured window. 16 px per rem is the app's root
+	// size (it is what makes `max-w-64` the 256 px the review measured).
+	const rem = className.match(
+		/^max-w-\[min\((\d+(?:\.\d+)?)rem,calc\(100vw-1rem\)\)\]$/,
+	)?.[1];
+	assert.ok(rem, `unexpected cap shape: ${className}`);
+	const capPx = Number(rem) * 16;
+	assert.ok(
+		capPx >= 416 && capPx <= 560,
+		`a ${capPx} px cap is outside 416-560 px, the range measured to keep every locale at 3 lines`,
+	);
+
+	// 3. The strings are the ones measured. A code-point count is NOT a width
+	// (a CJK glyph is about twice a Latin one), so this proves nothing about
+	// fit; it is a tripwire that says "re-measure against 75.2 px" when a hint
+	// grows past the longest string the measurement covered. ru was that string
+	// (174 code points; vi, the other locale measured at all five row widths,
+	// is 131) and the binding one: the last to reach 3 lines. A shorter hint
+	// passes; only growth past what was measured asks for a new measurement.
+	const hint = (locale) =>
+		JSON.parse(read(`src/i18n/catalogues/${locale}/ui.browser.presence.json`))[
+			"ui.browser.presence.bar.take_over_hint"
+		];
+	const MEASURED_LONGEST = 174; // ru, in code points, at the round-2 head
+	for (const locale of ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-CN"]) {
+		const length = [...hint(locale)].length;
+		assert.ok(
+			length <= MEASURED_LONGEST,
+			`${locale}: the Take over hint is ${length} code points, longer than the ${MEASURED_LONGEST} that were measured to fit in 3 lines; re-measure its height against the 75.2 px above the row`,
+		);
+	}
 });
 
 test("the surface still publishes why the page is hidden", () => {

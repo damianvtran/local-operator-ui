@@ -9,6 +9,7 @@ import {
 	ADDRESS_HISTORY_MAX_TITLE_LENGTH,
 	ADDRESS_HISTORY_MAX_URL_LENGTH,
 } from "../../shared/browser-address-history";
+import { isCallbackUrl, maskCallbackText } from "./callback-url";
 import type {
 	DriveableWebContents,
 	NavigationEntryLike,
@@ -204,13 +205,22 @@ export function collectAddressHistory(
 		stack.entries.forEach((entry, windowIndex) => {
 			const url = canonicalHistoryUrl(entry.url);
 			if (!url) return;
+			// A sign-in callback in a live stack is never OFFERED: its query is a
+			// one-shot grant or a token, and a suggestion would put those bytes in
+			// the field (`callback-url.ts`). The tab itself keeps its stack; this
+			// only filters what the suggestion list shows.
+			if (isCallbackUrl(url)) return;
 			if (seen.has(url)) return;
 			if (entries.length >= ADDRESS_HISTORY_MAX_ENTRIES) return;
 			seen.add(url);
 			const sourceIndex = stack.startIndex + windowIndex;
 			entries.push({
 				url,
-				title: historyTitle(entry.title),
+				title: historyTitle(
+					typeof entry.title === "string"
+						? maskCallbackText(entry.title)
+						: entry.title,
+				),
 				// A stack has no visit count and no visit timestamp. Zero is the
 				// honest absence; the renderer treats a tab row's order as stack
 				// distance, never as frequency.

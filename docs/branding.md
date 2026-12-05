@@ -1329,6 +1329,51 @@ longer than 240ms, and only something entering the screen earns that.
   permanently invisible. (That exact defect shipped on the marketing site: 16
   elements with `opacity: 0` that never animated away under reduced motion.)
 
+#### Agent presence: the pointer over a page, a documented exception
+
+The agent's pointer drawn over a browser tab's page (`src/main/browser/presence/`,
+painted inside the page, never in app chrome) follows its own motion rules. It is
+a pointer, not a surface: its job is to show where the agent is acting and what
+kind of action it is, on a page this app did not author. Operator-directed
+(2026-12-01); the reference is a pointer that glides between targets, changes
+glyph with the action and marks a click where it lands.
+
+- **Travel.** `transform` translate between targets, 120-220 ms by distance
+  (`0.45 ms/px`, clamped), `cubic-bezier(.6,0,.2,1)`. Never longer, and never a
+  curve or a spring.
+- **Acknowledgement.** One click burst per action, `transform: scale` and
+  `opacity` only, finished within 930 ms, never looping. A new click replaces
+  the previous burst.
+- **Mode change.** The arrow, thinking, keyboard and scroll glyphs cross-fade
+  and scale into each other in at most 650 ms. The arrow is fully opaque within
+  120 ms, the shortest travel, so it never lands half-formed; a glyph that is
+  leaving, the thinking dots included, is gone in 192 ms.
+- **Liveness.** One indeterminate loop at a time, inside the glyph: the thinking
+  dots or the keyboard keys (`opacity` only), or the scroll wheel (`opacity`
+  plus at most 3px of translate). The loop is a chase, never a unison pulse: the
+  four dots run 350 ms apart and the keys light one at a time, so some part of
+  the glyph is always at full strength. The intent label never shimmers.
+- **Arriving and leaving.** `opacity` over 240 ms; 120 ms when a person takes
+  over. No flourish on leaving: the pointer goes quiet the way a finished action
+  does (§ 7).
+- **Strokes.** A glyph may carry a 1.5px contrasting outline (1px on the dots)
+  and the burst is a 2px ring. These are the drawing itself, made legible on a
+  background we do not control; they are not surface edges. The intent label is
+  a floating surface and keeps the ordinary rule: one shadow, never a border.
+- **Colour.** Fixed light and dark pairs taken from the two `localOperator*`
+  palettes and chosen by the luminance of the page under the pointer, not by the
+  active theme. A theme's roles are asserted against that theme's own grounds;
+  none of them is asserted against someone else's page (measured: 0 of 41 dark
+  palettes' `accent` reaches 3:1 on a white page).
+- **Reduced motion.** No travel, no morph, no loop. Every glyph is visible in
+  its rest state, and a click is still marked: a static disc and ring shown for
+  240 ms. No keyframe starts at `opacity: 0`.
+
+Why scoped: everywhere else in the app attention belongs to the work, and the
+240ms ceiling stands. Nothing outside the page overlay may cite this block, and
+the presence control in the address row follows the ordinary rules (no
+animation; text changes in place).
+
 #### First-run stage: a documented exception, not precedent
 
 First-run setup (`features/onboarding/onboarding-stage.css`, scoped to

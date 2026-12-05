@@ -173,7 +173,7 @@ function Test-UvUsable {
     if (-not $UvBin) { return $false }
     if (-not (Test-Path $UvBin)) { return $false }
     try {
-        & $UvBin --version | Out-Null
+        & $UvBin --version 2>$null | Out-Null
         return ($LASTEXITCODE -eq 0)
     } catch {
         return $false
@@ -375,78 +375,299 @@ if (-not $UvInstalled) {
     & "$VenvPath\Scripts\python.exe" -m pip install --upgrade local-operator
 
     if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to install packages in virtual environment"
-        exit 1
+        $InitialExit = $LASTEXITCODE
+        Write-Output "WARNING: Initial pip install failed (exit $InitialExit); retrying once with eager dependency upgrade and fresh cache..."
+        & "$VenvPath\Scripts\python.exe" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to install packages in virtual environment"
+            exit 1
+        }
     }
 }
 
-# Verify installation
-$LocalOperatorInstalled = $false
-try {
-    # First try to run local-operator directly (it should be in PATH from the activated venv)
-    $Version = & local-operator --version
-    $LocalOperatorInstalled = $true
-    Write-Output "Local Operator backend installed successfully!"
-    Write-Output $Version
-} catch {
-    Write-Output "Could not run local-operator directly, trying with full path..."
+# Fast isolated dependency consistency + in-process ASGI /health check.
+# Catches both metadata dependency conflicts and broken transitive releases
+# (such as opentelemetry-api 1.46.0 breaking fastapi 0.165.1 on /health while
+# `local-operator --version` still exits 0). Writes the probe to a temp file
+# inside `$VerifyHome` rather than passing `-c $ProbeCode` so Windows PowerShell
+# 5.1 native-argument quote parsing cannot strip double quotes from Python code.
+# Runs Python with `-I -B` so ambient `PYTHONPATH` / CWD / user site-packages
+# cannot poison `importlib.metadata`. Restores all modified process environment
+# variables and removes `$VerifyHome` in `finally`.
+#
+# Sets `$script:BackendRuntimeOk` instead of returning a boolean on stream 1:
+# any stdout from Python would otherwise turn a `$false` return into a non-empty
+# array (`@("...", $false)`), which PowerShell evaluates as truthy (`$true`).
+function Test-BackendRuntime {
+    $script:BackendRuntimeOk = $false
+    $VerifyHome = Join-Path ([System.IO.Path]::GetTempPath()) ("local-operator-verify-" + [System.Guid]::NewGuid().ToString("N"))
+    New-Item -ItemType Directory -Path $VerifyHome -Force | Out-Null
+    $ProbeFile = Join-Path $VerifyHome "verify_backend.py"
+    $IsolatedEnv = @{
+        "HOME" = $VerifyHome
+        "USERPROFILE" = $VerifyHome
+        "APPDATA" = (Join-Path $VerifyHome "appdata")
+        "LOCALAPPDATA" = (Join-Path $VerifyHome "localappdata")
+        "TEMP" = $VerifyHome
+        "TMP" = $VerifyHome
+        "TMPDIR" = $VerifyHome
+        "LOCAL_OPERATOR_HOME" = (Join-Path $VerifyHome ".local-operator")
+        "LOCAL_OPERATOR_CONFIG_DIR" = (Join-Path $VerifyHome "config")
+        "XDG_CONFIG_HOME" = (Join-Path $VerifyHome "config")
+        "XDG_CACHE_HOME" = (Join-Path $VerifyHome "cache")
+        "XDG_DATA_HOME" = (Join-Path $VerifyHome "data")
+    }
+    $SavedEnv = @{}
+    foreach ($Key in $IsolatedEnv.Keys) {
+        $SavedEnv[$Key] = [Environment]::GetEnvironmentVariable($Key, "Process")
+        [Environment]::SetEnvironmentVariable($Key, $IsolatedEnv[$Key], "Process")
+    }
+    $ProbeCode = @'
+import asyncio, importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    Requirement = None
+    canonicalize_name = None
+
+if Requirement is not None and canonicalize_name is not None:
+    installed = {}
+    for dist in md.distributions():
+        name = dist.metadata.get("Name")
+        ver = dist.version
+        if name and ver:
+            installed[canonicalize_name(name)] = (name, ver)
+    issues = []
+    for dist in md.distributions():
+        dist_name = dist.metadata.get("Name")
+        dist_ver = dist.version
+        if not dist_name:
+            continue
+        for req_str in (dist.requires or []):
+            try:
+                req = Requirement(req_str)
+            except Exception:
+                continue
+            if req.marker:
+                if re.search(r"\bextra\b", str(req.marker)):
+                    continue
+                try:
+                    if not req.marker.evaluate():
+                        continue
+                except Exception:
+                    continue
+            key = canonicalize_name(req.name)
+            if key not in installed:
+                issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+            elif req.specifier:
+                inst_name, inst_ver = installed[key]
+                try:
+                    if not req.specifier.contains(inst_ver, prereleases=True):
+                        issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+                except Exception:
+                    continue
+    if issues:
+        unique = sorted(set(issues))
+        summary = "; ".join(unique[:10])
+        if len(unique) > 10:
+            summary += f"; ... and {len(unique) - 10} more"
+        sys.stderr.write(f"Backend dependency conflict detected: {summary}\n")
+        sys.exit(1)
+
+from local_operator.server.app import app
+
+async def check_health():
+    status = None
+    body = bytearray()
+    sent = False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            if len(body) < 1024:
+                body.extend(message.get("body", b"")[:1024 - len(body)])
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1"), (b"accept", b"application/json")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8000),
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    if status != 200:
+        detail = body.decode("utf-8", "replace").strip()
+        msg = f"Backend ASGI /health check returned HTTP {status}"
+        if detail:
+            msg += f": {detail}"
+        sys.stderr.write(msg + "\n")
+        sys.exit(1)
+
+asyncio.run(check_health())
+'@
     try {
-        # Try with explicit path
-        $LocalOperatorExe = "$VenvPath\\Scripts\\local-operator.exe"
-        if (Test-Path $LocalOperatorExe) {
+        [System.IO.File]::WriteAllText($ProbeFile, $ProbeCode, [System.Text.UTF8Encoding]::new($false))
+        & "$VenvPath\Scripts\python.exe" -I -B $ProbeFile
+        $ProbeExit = $LASTEXITCODE
+        $script:BackendRuntimeOk = ($ProbeExit -eq 0)
+    } catch {
+        Write-Output "WARNING: Backend verification probe threw an error: $($_.Exception.Message)"
+        $script:BackendRuntimeOk = $false
+    } finally {
+        foreach ($Key in $SavedEnv.Keys) {
+            [Environment]::SetEnvironmentVariable($Key, $SavedEnv[$Key], "Process")
+        }
+        Remove-Item -Path $VerifyHome -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Bounded single-shot rescue reinstall. Sets `$script:RescueReinstallOk` instead
+# of returning a boolean on stream 1 so `Write-Output` and native uv/pip output
+# stream naturally into the transcript without making boolean checks truthy.
+function Invoke-RescueReinstall {
+    $script:RescueReinstallOk = $false
+    if (Test-UvUsable) {
+        Write-Output "Attempting clean rescue reinstall with uv (--reinstall --refresh --no-cache)..."
+        & $UvBin pip install --python "$VenvPath\Scripts\python.exe" --reinstall --refresh --no-cache local-operator
+        $UvExit = $LASTEXITCODE
+        if ($UvExit -eq 0) {
+            $script:RescueReinstallOk = $true
+            return
+        }
+        Write-Output "WARNING: uv rescue reinstall failed (exit $UvExit); falling back to pip eager rescue reinstall..."
+    }
+    Write-Output "Attempting clean rescue reinstall with pip (--upgrade-strategy eager --force-reinstall --no-cache-dir)..."
+    & "$VenvPath\Scripts\python.exe" -m pip install --upgrade --upgrade-strategy eager --force-reinstall --no-cache-dir local-operator
+    $PipExit = $LASTEXITCODE
+    $script:RescueReinstallOk = ($PipExit -eq 0)
+}
+
+# Runs `local-operator --version` against the venv entrypoint (falling back to
+# creating a wrapper `.bat` if the module exists in site-packages without a
+# Scripts entrypoint). Sets `$script:LocalOperatorVersionOk` instead of
+# returning a boolean on stream 1 so diagnostic output streams cleanly and
+# import-time `--version` failures still reach the rescue reinstall step.
+function Invoke-VersionCheck {
+    $script:LocalOperatorVersionOk = $false
+    $LocalOperatorExe = "$VenvPath\Scripts\local-operator.exe"
+    $LocalOperatorCmd = "$VenvPath\Scripts\local-operator"
+    $LocalOperatorBat = "$VenvPath\Scripts\local-operator.bat"
+
+    if (Test-Path $LocalOperatorExe) {
+        try {
             $Version = & $LocalOperatorExe --version
-            $LocalOperatorInstalled = $true
-            Write-Output "Local Operator backend installed successfully at $LocalOperatorExe!"
-            Write-Output $Version
-        } else {
-            # Try without .exe extension
-            $LocalOperatorCmd = "$VenvPath\\Scripts\\local-operator"
-            if (Test-Path $LocalOperatorCmd) {
-                $Version = & $LocalOperatorCmd --version
-                $LocalOperatorInstalled = $true
-                Write-Output "Local Operator backend installed successfully at $LocalOperatorCmd!"
+            if ($LASTEXITCODE -eq 0) {
+                $script:LocalOperatorVersionOk = $true
+                Write-Output "Local Operator backend installed successfully!"
                 Write-Output $Version
             } else {
-                Write-Error "Error: local-operator executable not found in expected locations."
-                
-                # Create a symlink to make it more accessible
-                Write-Output "Attempting to create a symlink for local-operator..."
-                $PythonModule = "$VenvPath\\Lib\\site-packages\\local_operator"
-                if (Test-Path $PythonModule) {
-                    Write-Output "Found local_operator module at $PythonModule"
-                    
-                    # Create a batch file that runs the module
-                    $BatchContent = "@echo off`npython -m local_operator %*"
-                    Set-Content -Path "$VenvPath\\Scripts\\local-operator.bat" -Value $BatchContent
-                    
-                    # Test the batch file
-                    if (Test-Path "$VenvPath\\Scripts\\local-operator.bat") {
-                        Write-Output "Created local-operator.bat in Scripts directory"
-                        $LocalOperatorInstalled = $true
-                    } else {
-                        Write-Error "Failed to create local-operator.bat"
-                        exit 1
-                    }
-                } else {
-                    Write-Error "local_operator module not found in site-packages"
-                    exit 1
-                }
+                Write-Output "WARNING: $LocalOperatorExe --version failed (exit $LASTEXITCODE)."
             }
+        } catch {
+            Write-Output "WARNING: Could not execute $LocalOperatorExe --version: $($_.Exception.Message)"
         }
-    } catch {
-        Write-Error "Error: Failed to install Local Operator backend."
-        Write-Error $_.Exception.Message
-        exit 1
+        return
+    }
+
+    if (Test-Path $LocalOperatorCmd) {
+        try {
+            $Version = & $LocalOperatorCmd --version
+            if ($LASTEXITCODE -eq 0) {
+                $script:LocalOperatorVersionOk = $true
+                Write-Output "Local Operator backend installed successfully!"
+                Write-Output $Version
+            } else {
+                Write-Output "WARNING: $LocalOperatorCmd --version failed (exit $LASTEXITCODE)."
+            }
+        } catch {
+            Write-Output "WARNING: Could not execute $LocalOperatorCmd --version: $($_.Exception.Message)"
+        }
+        return
+    }
+
+    if (Test-CommandExists "local-operator") {
+        try {
+            $Version = & local-operator --version
+            if ($LASTEXITCODE -eq 0) {
+                $script:LocalOperatorVersionOk = $true
+                Write-Output "Local Operator backend installed successfully!"
+                Write-Output $Version
+            } else {
+                Write-Output "WARNING: local-operator --version failed (exit $LASTEXITCODE)."
+            }
+        } catch {
+            Write-Output "WARNING: Could not execute local-operator --version: $($_.Exception.Message)"
+        }
+        return
+    }
+
+    # Entrypoint missing; create a batch wrapper if the package module exists.
+    $PythonModule = "$VenvPath\Lib\site-packages\local_operator"
+    if (Test-Path $PythonModule) {
+        Write-Output "Found local_operator module at $PythonModule; creating local-operator.bat wrapper..."
+        $BatchContent = "@echo off`r`n`"%~dp0python.exe`" -m local_operator %*"
+        Set-Content -Path $LocalOperatorBat -Value $BatchContent
+        if (Test-Path $LocalOperatorBat) {
+            try {
+                $Version = & $LocalOperatorBat --version
+                if ($LASTEXITCODE -eq 0) {
+                    $script:LocalOperatorVersionOk = $true
+                    Write-Output "Local Operator backend installed successfully!"
+                    Write-Output $Version
+                } else {
+                    Write-Output "WARNING: $LocalOperatorBat --version failed (exit $LASTEXITCODE)."
+                }
+            } catch {
+                Write-Output "WARNING: Could not execute $LocalOperatorBat --version: $($_.Exception.Message)"
+            }
+        } else {
+            Write-Output "WARNING: Failed to create local-operator.bat in Scripts directory."
+        }
+    } else {
+        Write-Output "WARNING: local-operator executable and module not found in $VenvPath."
     }
 }
 
-# If we got here, installation was successful
-if ($LocalOperatorInstalled) {
-    Write-Output "Local Operator backend installation verified."
-} else {
-    Write-Error "Error: Failed to verify Local Operator backend installation."
-    exit 1
+# Verify installation: run both `--version` and isolated dependency + ASGI /health
+# checks before deciding whether to run one clean rescue reinstall.
+Write-Output "Testing local-operator binary..."
+Invoke-VersionCheck
+
+Write-Output "Verifying backend dependencies and ASGI /health..."
+Test-BackendRuntime
+
+if (-not $script:LocalOperatorVersionOk -or -not $script:BackendRuntimeOk) {
+    Write-Output "WARNING: Backend verification failed (version_ok=$script:LocalOperatorVersionOk, runtime_ok=$script:BackendRuntimeOk); attempting one clean rescue reinstall..."
+    Invoke-RescueReinstall
+    if (-not $script:RescueReinstallOk) {
+        Write-Error "Error: Rescue reinstall of Local Operator backend failed."
+        exit 1
+    }
+    Invoke-VersionCheck
+    if (-not $script:LocalOperatorVersionOk) {
+        Write-Error "Error: local-operator --version still failed after rescue reinstall."
+        exit 1
+    }
+    Test-BackendRuntime
+    if (-not $script:BackendRuntimeOk) {
+        Write-Error "Error: Backend dependency/health verification still failed after rescue reinstall."
+        exit 1
+    }
 }
+Write-Output "Local Operator backend installation verified."
 
 Write-Output "$(Get-Date): Installation completed successfully."
 

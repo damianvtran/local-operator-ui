@@ -13,9 +13,8 @@
  *   the composer's notice, with `resumable` lifted off the body so a race
  *   between paint and press is reported as "send again to resume" rather than
  *   as a failure;
- * - WHAT THE STRIP READS (`childStatusFrontend`): the child's `child_status`
- *   payload shaped as the parent's `CanonicalFrontendState`, because the strip
- *   is the parent's component and reads exactly that.
+ * - WHAT THE STRIP READS (`childStatusFrontend`, `childJobDuration`): the
+ *   child's model/effort answer and roster readings, shaped for the shared strip.
  *
  * Nothing here touches the wire, React, or the draft store.
  */
@@ -28,7 +27,8 @@ import {
 	type DeliveryMode,
 	resolveBusyDelivery,
 } from "../../composer-send-key";
-import type { ChildStatus } from "./run-detail-model";
+import type { DurationReading } from "../../session-status/session-duration";
+import type { ChildStatus, SubagentRow } from "./run-detail-model";
 
 /**
  * The composer's state for one child — § 3.1's rows, named.
@@ -238,16 +238,23 @@ export function childSendFailure(error: unknown): ChildSendFailure {
  *
  * The strip reads `effective_model` (identity, `reasoning_effort`, the
  * `reasoning_efforts` ladder) and `streaming`; everything else is nulled or
- * emptied to the shape the type requires, and the strip's other readings
- * (context, spend, duration) render as absence on those values — which is
- * honest, because `child_status` does not carry them. `row` supplies the
- * fallbacks for a runtime whose status read has not answered yet: the roster
- * row's `model_label` is already the reader's facts-row label (§ 5.2).
+ * emptied to the shape the type requires unless the roster can supply it.
+ * The roster supplies readings that `child_status` does not publish and the
+ * model label until the status read has answered. Neither source is the
+ * parent session's frontend.
  */
 export function childStatusFrontend(input: {
 	sessionId: string;
 	status: DesktopChildStatus | null;
-	row: { modelLabel: string | null; streaming?: boolean };
+	row: Pick<
+		SubagentRow,
+		| "modelLabel"
+		| "streaming"
+		| "contextTokens"
+		| "contextWindow"
+		| "subtreeCost"
+		| "subtreeCostKnowledge"
+	>;
 }): CanonicalFrontendState {
 	const status = input.status;
 	const wireModel = status?.model ?? null;
@@ -316,41 +323,49 @@ export function childStatusFrontend(input: {
 		monitors: [],
 		mcp_servers: [],
 		model_catalogue: [],
-		context_tokens: null,
-		context_is_estimate: null,
-		context_window: null,
+		context_tokens: input.row.contextTokens,
+		context_is_estimate: input.row.contextTokens === null ? null : false,
+		context_window: input.row.contextWindow,
 		context_breakdown: null,
-		cumulative_parent_cost: null,
+		// The roster amount already includes this child's descendants. Feed it
+		// to the strip once, without an additional descendant sum or repricing.
+		cumulative_parent_cost: input.row.subtreeCost,
 		subagent_cost: null,
-		cost_knowledge: "unknown",
+		cost_knowledge: input.row.subtreeCostKnowledge,
 	};
 }
 
-/**
- * The live state note under the box, by the `delivery.busy_default` setting
- * (design round 1, D4): Enter on a live child resolves through
- * `resolveBusyDelivery` with that default, so a note that always said "Enter
- * steers" was false under `queue` and `both`. One key per mode, so each is a
- * whole sentence a translator can shape.
- */
-export const childLiveNoteKey = (
-	busyDefault: DeliveryMode,
-):
-	| "ui.chat.run_details.composer.note_live"
-	| "ui.chat.run_details.composer.note_live_queue"
-	| "ui.chat.run_details.composer.note_live_both" => {
-	if (busyDefault === "queue")
-		return "ui.chat.run_details.composer.note_live_queue";
-	if (busyDefault === "both")
-		return "ui.chat.run_details.composer.note_live_both";
-	return "ui.chat.run_details.composer.note_live";
-};
+/** Elapsed job time, not the parent's banked processing time. */
+export function childJobDuration(
+	row: Pick<
+		SubagentRow,
+		"status" | "paused" | "startSeconds" | "settledSeconds"
+	>,
+	measuredAtMs: number,
+	measuredAtRealMs: number,
+): DurationReading | null {
+	const { status, startSeconds, settledSeconds } = row;
+	if (startSeconds === null) return null;
+	if (settledSeconds !== null) {
+		return settledSeconds >= startSeconds
+			? { banked: settledSeconds - startSeconds, startedAt: null }
+			: null;
+	}
+	// A queued job or a settled row missing its end does not have a live clock.
+	if (status !== "running" || row.paused) return null;
+	// Same clock mapping as the reader header, expressed as the shared ticker's
+	// start instant. Preview frames can use a pinned clock without epoch drift.
+	return {
+		banked: 0,
+		startedAt: startSeconds * 1000 + (measuredAtRealMs - measuredAtMs),
+	};
+}
 
 /**
  * The Send control's tooltip while the child is live and text is typed, in the
  * CHILD'S terms (design round 1, D1): the parent's `steer_hint_*` keys end in
  * "Esc stops the turn", and Esc never stops a child from this box (it recalls a
- * queued steer, or leaves the reader). Same three modes as the note above.
+ * queued steer, or leaves the reader). Follow the configured busy default.
  */
 export const childSteerHintKey = (
 	busyDefault: DeliveryMode,

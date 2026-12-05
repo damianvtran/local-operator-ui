@@ -914,9 +914,11 @@ function legacy(state) {
 }
 function countSerializations(run) {
 	const original = JSON.stringify;
-	let calls = 0;
+	let arrays = 0;
+	let records = 0;
 	JSON.stringify = function (value, ...args) {
-		if (Array.isArray(value)) calls += 1;
+		if (Array.isArray(value)) arrays += 1;
+		else records += 1;
 		return original.call(this, value, ...args);
 	};
 	try {
@@ -924,39 +926,51 @@ function countSerializations(run) {
 	} finally {
 		JSON.stringify = original;
 	}
-	return calls;
+	return { arrays, records };
 }
 
-test("heavy public writePaint needs at most nine exact suffix serializations", () => {
+test("heavy public writePaint needs zero whole-array suffix serializations", () => {
 	cache.__resetPaintCache();
 	const rows = Array.from({ length: 200 }, (_, i) =>
 		user(`heavy-${i}`, "x".repeat(65 * 1024)),
 	);
-	const calls = countSerializations(() =>
+	const { arrays, records } = countSerializations(() =>
 		cache.writePaint("heavy", { transcript: transcriptOf(rows) }),
 	);
+	assert.equal(
+		arrays,
+		0,
+		`200 rows serialized ${arrays} whole suffixes; expected 0`,
+	);
 	assert.ok(
-		calls <= 9,
-		`200 rows serialized ${calls} whole suffixes; expected <=9`,
+		records <= 16,
+		`200 rows serialized ${records} individual records; expected <=16`,
 	);
 	const painted = cache.readPaint("heavy");
 	assert.equal(painted.transcript.records.length, 15);
 	assert.ok(cache.__paintCacheStats().bytes <= cache.PAINT_CACHE_SESSION_BYTES);
 });
 
-test("small public writes keep the one-measure fast path, empty writes measure nothing", () => {
+test("small public writes keep the one-measure fast path, cache rewrites, and measure nothing on empty writes", () => {
 	cache.__resetPaintCache();
-	assert.equal(
+	const row = user("one");
+	assert.deepEqual(
 		countSerializations(() =>
-			cache.writePaint("small", { transcript: transcriptOf([user("one")]) }),
+			cache.writePaint("small", { transcript: transcriptOf([row]) }),
 		),
-		1,
+		{ arrays: 0, records: 1 },
 	);
-	assert.equal(
+	assert.deepEqual(
+		countSerializations(() =>
+			cache.writePaint("small", { transcript: transcriptOf([row]) }),
+		),
+		{ arrays: 0, records: 0 },
+	);
+	assert.deepEqual(
 		countSerializations(() =>
 			cache.writePaint("small", { transcript: transcriptOf([]) }),
 		),
-		0,
+		{ arrays: 0, records: 0 },
 	);
 	assert.equal(cache.readPaint("small"), null);
 });

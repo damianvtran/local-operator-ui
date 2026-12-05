@@ -72,11 +72,20 @@ function unquoteExecTrickPath(captured: string): string {
 }
 export const SERVE_ENTRYPOINT = "from local_operator.cli import main; main()";
 
-/** Runs in the interpreter under inspection and prints the four facts the launch
- * decision is made from (see `InterpreterIdentity`). One line, so the same
- * argument works unchanged on every platform. */
-const PROBE_SCRIPT =
-	"import json, sys; from local_operator.cli import main; print(json.dumps([sys.executable, getattr(sys, '_base_executable', None) or sys.executable, callable(main), [p for p in sys.path if p and p.startswith(sys.prefix)]]))";
+/** Runs in the interpreter under inspection and prints the facts the launch
+ * decision is made from (see `InterpreterIdentity`). Passed as a direct
+ * `-c` argument, so newlines do not go through shell parsing. */
+const PROBE_SCRIPT = `
+import importlib.util, json, sys
+from local_operator.cli import main
+try:
+    idle_update = importlib.util.find_spec('local_operator.server.desktop_idle_update') is not None
+except Exception:
+    # Older/frozen layouts may not expose that parent package. It isn't a
+    # dependency of an ordinary serve launch; a probe failure is not opt-in.
+    idle_update = False
+print(json.dumps([sys.executable, getattr(sys, '_base_executable', None) or sys.executable, callable(main), [p for p in sys.path if p and p.startswith(sys.prefix)], idle_update]))
+`;
 
 /**
  * What one interpreter reports about itself, which is the whole basis for
@@ -87,20 +96,23 @@ const PROBE_SCRIPT =
  * launcher would hand off to, `callable` is whether the CLI entrypoint imports,
  * and `prefixPaths` are the import paths the interpreter owns under its own
  * prefix - a venv's site-packages, which a base interpreter has to be told about
- * explicitly. All four come from the same probe so that no branch below has to
- * infer any of them from a name, a path shape or a platform convention.
+ * explicitly. The optional idle-update capability comes from this same interpreter,
+ * not `lop` on PATH or the version of a different daemon. All facts come from the
+ * same probe; none are inferred from a name, path shape or platform convention.
  */
 interface InterpreterIdentity {
 	executable: string;
 	baseExecutable: string;
 	callable: boolean;
 	prefixPaths: string[];
+	idleUpdate: boolean;
 }
 
 interface LaunchPlan {
 	command: string;
 	args: string[];
 	env: NodeJS.ProcessEnv;
+	idleUpdate?: { interpreter: string; args: string[] };
 }
 
 /**
@@ -299,8 +311,10 @@ function parseIdentity(
 		string,
 		boolean,
 		string[] | undefined,
+		boolean | undefined,
 	];
-	const [executable, baseExecutable, callable, prefixPaths] = parsed;
+	const [executable, baseExecutable, callable, prefixPaths, idleUpdate] =
+		parsed;
 	if (typeof executable !== "string" || typeof callable !== "boolean")
 		throw new Error(`${interpreter} reported no usable identity`);
 	return {
@@ -308,6 +322,7 @@ function parseIdentity(
 		baseExecutable: baseExecutable || executable,
 		callable,
 		prefixPaths: Array.isArray(prefixPaths) ? prefixPaths : [],
+		idleUpdate: idleUpdate === true,
 	};
 }
 
@@ -395,6 +410,9 @@ async function planFor(
 			command: "bash",
 			args: ["-c", 'exec "$@"', "owned-serve", identity.executable, ...args],
 			env,
+			...(identity.idleUpdate && {
+				idleUpdate: { interpreter: identity.executable, args },
+			}),
 		};
 
 	/*

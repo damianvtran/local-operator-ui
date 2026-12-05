@@ -1,0 +1,6 @@
+{
+	"ui.settings.overnight_updates.label": "Mises à jour automatiques",
+	"ui.settings.overnight_updates.description": "Installe les mises à jour pendant la nuit lorsque ce Mac est inactif et sans fenêtre ouverte, ou installe les mises à jour de l’application déjà prêtes lorsque vous quittez, sans qu’elle se rouvre. Vos sessions en cours continuent de tourner.",
+	"ui.settings.overnight_updates.unavailable": "Les mises à jour automatiques ne sont pas disponibles sur cette configuration pour le moment.",
+	"ui.settings.overnight_updates.write_failed": "Impossible d’enregistrer votre préférence de mises à jour automatiques."
+}

@@ -8301,29 +8301,46 @@
 		{
 			"locale": "es",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "f38cf4605434cfefc1d61f0e56381f34210c44b472999501c6ab460bfe9f8f91",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "3ba932d8d7ee555c52044011c724dd30d07ef4c2ccf792a8450a9e88d19d47da",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
-					"result": "clean-with-findings",
-					"instance": "c6a7b830880b-update-notice-r2-es",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
+					"result": "clean",
+					"instance": "2f1244ba488a-2119-copy-r2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-es.json",
-					"receipt_sha256": "a79797e1d1426b340058af4de364059a9b73886b4d760f7e33780278d7a5a025",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-es.json",
+					"receipt_sha256": "f8231fd5eca7c03f0c9f88c5cb4c6d8b3d5983625c72a476b84f1e9209476d5f",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean",
+					"instance": "d63ab547775d-combined-l10n-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-es.json",
+					"receipt_sha256": "fbbfa49b7c3a18f6728b31bda569806380a182b6c3a622ba96d8282471c54360",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -8471,6 +8488,29 @@
 					"target_sha256": "30f823c25a53dd7a917ed15db4cc393f178561fe8d59cbea2e391c6f746fa7ba",
 					"auditors": [],
 					"status": "pending"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "f38cf4605434cfefc1d61f0e56381f34210c44b472999501c6ab460bfe9f8f91",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean-with-findings",
+							"instance": "c6a7b830880b-update-notice-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-es.json",
+							"receipt_sha256": "a79797e1d1426b340058af4de364059a9b73886b4d760f7e33780278d7a5a025",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -12327,31 +12367,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "5965542dfdb75c9d6d6903012a462c2686b52aa6c35dbc511e86054cc1ec5dc3",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "dfca7980ac38e08df3e649ea3d812d9b5075ae0896093171fe00c9ee823ae5ee",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-es",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-es.json",
-					"receipt_sha256": "97c5c6cb552caaffd0d26e3386a498155c108c4929ecfedd3ebb9a0dfc513723",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-es.json",
+					"receipt_sha256": "b3183761560b6b53f11f26df1dfcd6f8a2ec43bb5b5dc015c11341d3d8923bb5",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -14462,6 +14502,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "5965542dfdb75c9d6d6903012a462c2686b52aa6c35dbc511e86054cc1ec5dc3",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-es.json",
+							"receipt_sha256": "97c5c6cb552caaffd0d26e3386a498155c108c4929ecfedd3ebb9a0dfc513723",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -23233,29 +23303,46 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "dad963a7ee91b5e6b73f7f46b3ecaa489a0d5d38f65c5f9930a7ab0a17d2bc31",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "1c65d92ab17bafeae3ff131e6a11b9f91a929ad096813063465295d78e773548",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
 					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-fr",
+					"instance": "2f1244ba488a-2119-copy-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-fr.json",
-					"receipt_sha256": "6db18000ea18e2da75fd2c6330bf278f404415bcd54b2355be0a71ee68d70a52",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-fr.json",
+					"receipt_sha256": "788b272695b557c150b0fb6dcc8ab8976cf11f09aa787808c8ca484b111bcf72",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean",
+					"instance": "d63ab547775d-combined-l10n-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-fr.json",
+					"receipt_sha256": "9dd9c9c39377b5653b11d985f6003da4fe379afb785c430f805167505d994e78",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -23395,6 +23482,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-fr.json",
 							"receipt_sha256": "004d30bc35d39eae125e51be2ec817eeaec277ef91795d219fde89ae53bf48da",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "dad963a7ee91b5e6b73f7f46b3ecaa489a0d5d38f65c5f9930a7ab0a17d2bc31",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-fr.json",
+							"receipt_sha256": "6db18000ea18e2da75fd2c6330bf278f404415bcd54b2355be0a71ee68d70a52",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -27487,31 +27597,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "40108cd1e5c804a25c8c3f49e051cffa1156fcc3789597d67de14126c234031f",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "15047756b665a6d475be3ad51f49dc150dc8d87dd874ddde45d0ec3455b66c91",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-fr",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-fr.json",
-					"receipt_sha256": "0b4385dd608d8a516655aa57de10777a9235918094d68d6186c109e276e346b0",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-fr.json",
+					"receipt_sha256": "11c8d9f8c8b7d774bb4f2a486bae72f27ae45550d1e7422afc4bb1852d5a47ee",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -29646,6 +29756,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "40108cd1e5c804a25c8c3f49e051cffa1156fcc3789597d67de14126c234031f",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-fr.json",
+							"receipt_sha256": "0b4385dd608d8a516655aa57de10777a9235918094d68d6186c109e276e346b0",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -38272,29 +38412,46 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "53cd5c415e01b497c158c8692741dffae12adae4be078006cbade5e6a59fa24c",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "9efc341f605d4aaae89f4a2782ce703d4ed819b5eb42d4e1465cc204ed24916a",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
 					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-hi",
+					"instance": "2f1244ba488a-2119-copy-r2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-hi.json",
-					"receipt_sha256": "66805918d086c6ac2d7e467e2a5f9212512b90e05cf788b9afcb3af3cec87a80",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-hi.json",
+					"receipt_sha256": "5f6917d34f8cee3c7e7e9cf33e1aee6530d22211bedf48e9c5ab432522ee161a",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "d63ab547775d-combined-l10n-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 2
+					},
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-hi.json",
+					"receipt_sha256": "9aff7074ab51c44f02f029877126a25eb1dd76e22291da8a2a10880e63b7ac34",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -38434,6 +38591,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-hi.json",
 							"receipt_sha256": "7e04852d1b3c4f9602ddea033876dfa4a806b733f88928ca26aa15a38a93538c",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "53cd5c415e01b497c158c8692741dffae12adae4be078006cbade5e6a59fa24c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-hi.json",
+							"receipt_sha256": "66805918d086c6ac2d7e467e2a5f9212512b90e05cf788b9afcb3af3cec87a80",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -42410,31 +42590,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "dd3f17505b9d9d9128074d66a73c8694d239268f0d4d595c3fa2e42267dce750",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "9bcf00de0c6d3dad42e6532ca78e0ccec8aa0ee4db6a1546940db34fd49d530d",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-hi",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-hi.json",
-					"receipt_sha256": "b3dc77f4d7a3bf14a8936789bca395b50d03e454016fc6c5dfc702067aa89de3",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-hi.json",
+					"receipt_sha256": "e1d26c59fe9905ff4df0e639c26778b9e948bbd1f6844f2e60f1eeb115d12352",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -44451,6 +44631,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "dd3f17505b9d9d9128074d66a73c8694d239268f0d4d595c3fa2e42267dce750",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-hi.json",
+							"receipt_sha256": "b3dc77f4d7a3bf14a8936789bca395b50d03e454016fc6c5dfc702067aa89de3",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -52961,29 +53171,46 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "884745b5644c652d19500f80fa745e72e477d32873d7c5eab63969e4249a1df2",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "d8af69aa9fea982afd3ae44f1274d1606d88621a08650a0ee65119a3bb037bfe",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "deepseek/deepseek-flash",
-				"date": "2026-10-18"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
 					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-ru",
+					"instance": "2f1244ba488a-2119-copy-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-ru.json",
-					"receipt_sha256": "b2cb7ccb521778369739abe86f98b74b1d936f7872e37b01a5c7aee0ceed6af8",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-ru.json",
+					"receipt_sha256": "32e52d4ae155465a74dd2c6303124c1ab213c18380aefc70f3f21c2519609e3f",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "d63ab547775d-combined-l10n-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-ru.json",
+					"receipt_sha256": "523eb99dee53b1c71db73ac20c78310998dd91ce53a33c0ab09040b68b1e4710",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -53123,6 +53350,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-ru.json",
 							"receipt_sha256": "ddf127792e75f4f4df945192d6b8e4a16a67a894e245458da7a624dd9efd0873",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "884745b5644c652d19500f80fa745e72e477d32873d7c5eab63969e4249a1df2",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-ru.json",
+							"receipt_sha256": "b2cb7ccb521778369739abe86f98b74b1d936f7872e37b01a5c7aee0ceed6af8",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -56930,31 +57180,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "a902873da5963fb9162d0558a57b7c54184505d865dcda24ab131528cc5f689b",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "aeada17bc5f9f09cdd8ff3b03b06df7d3fdcb77fd7515c8937e39384d3a708d0",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-ru",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-ru.json",
-					"receipt_sha256": "9bc36e7a091a81d5da36f515c1b7cccabf5001714788e40b392baecc2adc6058",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-ru.json",
+					"receipt_sha256": "79bfa46da1f0616a8c0beaf59c3a2bc5ce5fd702b8b0609af90e5880d7b84e03",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -59060,6 +59310,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "a902873da5963fb9162d0558a57b7c54184505d865dcda24ab131528cc5f689b",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-ru.json",
+							"receipt_sha256": "9bc36e7a091a81d5da36f515c1b7cccabf5001714788e40b392baecc2adc6058",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -67789,29 +68069,46 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "9602efb21024e987ee673d8159836d974472985f13fdc54f822a74e4d4120335",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "f67a20cb85b06b8ad17eb5d222baf0ad7e7a377f6b7805af03ea2a2631b5614e",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-19"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
-					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-ur",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "2f1244ba488a-2119-copy-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-ur.json",
+					"receipt_sha256": "3a5dbf4c99bd7cabdbbcf758fe55cf29410e388ba98304eef031f4fd95817421",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "d63ab547775d-combined-l10n-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 2,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-ur.json",
-					"receipt_sha256": "e9f83ae9452896af9e7e278de5f85fe3a3ab8a318f3cb5b4a954b9c5d28b8127",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-ur.json",
+					"receipt_sha256": "382739e51b2c020e8e98ea8cfbcbc66e88ac32a9b1f109d6188f82b8557d0462",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -67976,6 +68273,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-ur.json",
 							"receipt_sha256": "edda4495c111e6d305ca266ec67944bc3b024c621fad3acb9f4caa612051b744",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "9602efb21024e987ee673d8159836d974472985f13fdc54f822a74e4d4120335",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-ur.json",
+							"receipt_sha256": "e9f83ae9452896af9e7e278de5f85fe3a3ab8a318f3cb5b4a954b9c5d28b8127",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -71719,31 +72039,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "1e964afa00a16f6e56b0c6065e5ffb692de488107701a94490ed4224d384a791",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "829d4acc24fbdc3a8411637f675279e6dc14b0bb573e7b49c8fa715df1f030fb",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-ur",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 3,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-ur.json",
-					"receipt_sha256": "15d6d89b8a79d471329b3ef804f157a16eb891bbffd30a6b220ecb9f7c28ff35",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-ur.json",
+					"receipt_sha256": "3f9bbfe9628bbd5a4f65e527f48cf1ca3eee744e870e04a66a88a9b1f855d7a0",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -73760,6 +74080,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "1e964afa00a16f6e56b0c6065e5ffb692de488107701a94490ed4224d384a791",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-ur.json",
+							"receipt_sha256": "15d6d89b8a79d471329b3ef804f157a16eb891bbffd30a6b220ecb9f7c28ff35",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -82565,29 +82915,46 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "65cea5e7a64b57b92d041288cd592d53de9f59dcc803a9af590a12b6f4bcb05e",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "27f0ef57a4af4c96cc5773f5ea7b964f69e20b229ebdd2b2010ef735eaf6f875",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18"
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "2f1244ba488a-2119-copy-r2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-vi.json",
+					"receipt_sha256": "99bd6440ffc05f76643f40c84f42c63e849300c1b3162bd66b991b62fdf0af56",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
 					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
+					"date": "2026-11-25",
 					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-vi",
+					"instance": "d63ab547775d-combined-l10n-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-vi.json",
-					"receipt_sha256": "cc6610130f2b8b3aade66ab3bd2c98a90040d691f629576a0fdb7eb879181dff",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-vi.json",
+					"receipt_sha256": "3bd2c5a2f372c642783a885bfa60279364efabc443eeb3ca8197305d71ffe039",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -82727,6 +83094,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-vi.json",
 							"receipt_sha256": "ac063784e111b7fdf758e275f3182a841a0f9f9d46089c97557b9cee3cdd94d9",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "65cea5e7a64b57b92d041288cd592d53de9f59dcc803a9af590a12b6f4bcb05e",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-vi.json",
+							"receipt_sha256": "cc6610130f2b8b3aade66ab3bd2c98a90040d691f629576a0fdb7eb879181dff",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -86845,31 +87235,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "15dc1b4200feec049c9a48ffcbecd589c18b10551e77b56bcfb57b30086e40d2",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "3a6cf2ede1db954057416f391fc3a1355d32f4dc5e20348a01013678922cfa18",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-vi",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-vi.json",
-					"receipt_sha256": "964f6bf389fa5c7270f1a43bb9a3026f05694be7301b7dabd6eadf0c8ec7a1e1",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-vi.json",
+					"receipt_sha256": "520af13f481e8855597c056f9d0005369245e3993614e1d324dfa2843426a8e3",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -88989,6 +89379,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "15dc1b4200feec049c9a48ffcbecd589c18b10551e77b56bcfb57b30086e40d2",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-vi.json",
+							"receipt_sha256": "964f6bf389fa5c7270f1a43bb9a3026f05694be7301b7dabd6eadf0c8ec7a1e1",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -98002,30 +98422,46 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.common.updates",
-			"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
-			"target_sha256": "89434f178efb47f469728cc5981acb516eb38d3a133c04df60be3621202d018f",
+			"source_sha256": "aaa74f2f56a41756a5c3b5b8e7e956cc6e21b3b7513344239f8c401e6ed07dd0",
+			"target_sha256": "520aaff8b35db549a4bb26c54fc9d6f76c7f16a3b7a6a3257a57728715cba24c",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "openai/gpt-6.1-sol",
-				"date": "2026-10-18",
-				"note": "Reworded by the implementing coder (deepseek/deepseek-flash) on 2026-10-18 for the 您→你 register correction, PR #1205, not a translator: 6 strings, 7 您 occurrences. Register-only audit 4c6c213dd0d8 covers the new bytes; prior full audits stay in superseded."
+				"agent": "coder",
+				"model": "openai/gpt-6.2-sol",
+				"date": "2026-11-25",
+				"note": "PR #2119 copy delta: coder 2e1962ee2ac8; original translation 2e56c7f020cf. Optional UR/VI terminology findings deferred in PR."
 			},
 			"auditors": [
 				{
 					"agent": "reviewer",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-11-04",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-11-25",
 					"result": "clean",
-					"instance": "c6a7b830880b-update-notice-r2-zh-cn",
+					"instance": "2f1244ba488a-2119-copy-r2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-zh-cn.json",
-					"receipt_sha256": "c02a56c3de0c7ed7aacfa0d159f645b461d64f8bb89dbd8c5d1e66dccccb6b2a",
-					"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
+					"receipt": "i18n/receipts/2f1244ba488a-2119-copy-r2-zh-CN.json",
+					"receipt_sha256": "6c102fdc7c59c866385e2825a2b6304766b3cfe9b4046c885c05123fcd2b7e93",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
+				},
+				{
+					"agent": "ux-reviewer",
+					"model": "anthropic/claude-opus-5-5",
+					"date": "2026-11-25",
+					"result": "clean-with-findings",
+					"instance": "d63ab547775d-combined-l10n-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/d63ab547775d-combined-l10n-zh-CN.json",
+					"receipt_sha256": "fb616c879a4918e42861819b782f699b89a03bf708f65647099a55a507340dff",
+					"scope": "PR #2119 frozen combined update notice delta plus unchanged adjacent copy and context"
 				}
 			],
 			"status": "audited",
@@ -98189,6 +98625,29 @@
 							"receipt": "i18n/receipts/340352200f28-update-notice-zh-cn.json",
 							"receipt_sha256": "b2b0804f8eac8f0e31bb308e6e6289a4eb84fd6eb794f37b3ba22a1813bc2d68",
 							"scope": "Delta audit of the 12 changed/new values in PR #1655 (update notices reassure running sessions keep running); remaining values byte-identical to previously audited bytes. No rendered fit/RTL claim."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b05e5d98f09d9dfde3a44bf131e7823dd612c3f09db81d19f9eebf0da33f088b",
+					"target_sha256": "89434f178efb47f469728cc5981acb516eb38d3a133c04df60be3621202d018f",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-11-04",
+							"result": "clean",
+							"instance": "c6a7b830880b-update-notice-r2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c6a7b830880b-update-notice-r2-zh-cn.json",
+							"receipt_sha256": "c02a56c3de0c7ed7aacfa0d159f645b461d64f8bb89dbd8c5d1e66dccccb6b2a",
+							"scope": "Round-2 delta audit (PR #1655 bc41d2ce3f0): 5 changed values + 2 restored please_wait values"
 						}
 					],
 					"status": "audited"
@@ -102563,31 +103022,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.teamBridge",
-			"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
-			"target_sha256": "57fc1299346864d406c6dae430b07ced774d31ebd0652f2178d885833491cc4a",
+			"source_sha256": "8d65763ca2be93f706766fc46146185413e56c7e348be6d2c9eedbc7b4558195",
+			"target_sha256": "035392d4fb0e3a6d81e96b4b836ca35fa5108c1257630aeeab858239f7d39dfe",
 			"translator": {
-				"agent": "coder",
+				"agent": "designer",
 				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-15",
-				"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+				"date": "2026-12-04",
+				"note": "Single LLM translation pass; job 29f4b7b00e2d, session 7033a0e84d48."
 			},
 			"auditors": [
 				{
-					"agent": "translation-auditor",
-					"model": "google/gemini",
-					"date": "2026-12-01",
-					"result": "clean",
-					"instance": "3f5b4e8ab03e-via-mcp-zh-CN",
+					"agent": "reviewer",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-04",
+					"result": "clean-with-findings",
+					"instance": "f5c55aa733db-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-zh-CN.json",
-					"receipt_sha256": "4daa9e8631acb76a4995380926c6a578bd0a5171aff54d2440345949398b2bcd",
-					"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
-					"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+					"receipt": "i18n/receipts/f5c55aa733db-zh-CN.json",
+					"receipt_sha256": "bb8cc8a16c5665f4339f192496664965e1fff2ec945e09f20ba69266b38d0d6a",
+					"scope": "Six human invitation receipt keys; independent delta audit",
+					"note": "Observed minor/nit findings retained in receipt; no blockers or majors."
 				}
 			],
 			"status": "audited",
@@ -104681,6 +105140,36 @@
 						}
 					],
 					"status": "audited"
+				},
+				{
+					"source_sha256": "503b15524d0953ab02a41fcf918a65befcf304a25bf78cbddb651f1bd8e425c6",
+					"target_sha256": "57fc1299346864d406c6dae430b07ced774d31ebd0652f2178d885833491cc4a",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "google/gemini",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "3f5b4e8ab03e-via-mcp-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3f5b4e8ab03e-via-mcp-zh-CN.json",
+							"receipt_sha256": "4daa9e8631acb76a4995380926c6a578bd0a5171aff54d2440345949398b2bcd",
+							"scope": "feat/bridge-mcp-attribution: 8 new ui.teamBridge.sender.via_mcp* keys (rest unchanged)",
+							"note": "Clean independent audit of 8 via_mcp* keys by translation-auditor (3f5b4e8ab03e); MCP verbatim, ICU/NFC/RTL verified."
+						}
+					],
+					"status": "audited",
+					"translator": {
+						"agent": "coder",
+						"model": "anthropic/claude-opus-5-5",
+						"date": "2026-11-15",
+						"note": "PR #1928 r2: translator coder job abe41ec364b7 (not_delivered); info_not_delivered removed by coder jobs 610e98de331a/4611f0d5274e (mgr 2c6111e02b16); fresh audit task 619fdcf93ce8"
+					}
 				}
 			]
 		},
@@ -112975,8 +113464,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "64a2e8f0a86610568df694b0a658aae3a5c3fd7b9022d470b5ececec64fafe1c",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "c14d1523dbe19da28f0cbfceef4d6f1902687fb09f66387ecb5dea8f5ab2dbb4",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -112985,21 +113474,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "a7c41e29-uf4-fr",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
+					"result": "clean",
+					"instance": "1cc6bc6c47d4-setup-cause-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
-					"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-fr.json",
+					"receipt_sha256": "560ff476db43d9d78d638aae71a5cfac6e8537054c143355bed8d0eb13a49ab3",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113024,6 +113513,30 @@
 							"receipt_sha256": "4d7823cd3f25e6ac4b6f4d29718f6c7d8323647fc67ce8a81fbc9acf9fa841a9",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "64a2e8f0a86610568df694b0a658aae3a5c3fd7b9022d470b5ececec64fafe1c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "a7c41e29-uf4-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
+							"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113091,8 +113604,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "0a8b9d249c865ffcd3a4fdb4b2f564410c350134e47b45bcc413c96f77bb04eb",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "5e8ae594ada11443e3db8ea8ab21644d1e0fecd2db309d3df889d64d964d0698",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113101,21 +113614,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "3b8c5a1e-uf3-es",
+					"instance": "1cc6bc6c47d4-setup-cause-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
-					"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-es.json",
+					"receipt_sha256": "a0935e001da3c8da64b679200b82d82b006cc2484804893ee42a2812e0d8e704",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113140,6 +113653,30 @@
 							"receipt_sha256": "ed19717837e77c49cbb15843898a4402496e0da87fc6a6678fc3711a607ef498",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "0a8b9d249c865ffcd3a4fdb4b2f564410c350134e47b45bcc413c96f77bb04eb",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "3b8c5a1e-uf3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
+							"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113207,8 +113744,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "53a42e2e498c5063688d26c5ab79ca49c2985aa02c47a5fc831d8c7e361cd902",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "6cfef84c29f2c4390bf5fb08e2456526fe8f8986d6155fe0e6d2d1ba4d34f509",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113217,21 +113754,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "e5a8b3d1-uf3-ru",
+					"instance": "1cc6bc6c47d4-setup-cause-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
-					"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-ru.json",
+					"receipt_sha256": "b161c21bcfb53dc0053dfc4ebb21cbd071f7ddf632479f6eb5aee4f2c7794ceb",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113256,6 +113793,30 @@
 							"receipt_sha256": "4804e7ebd49579bc2393500bdf3f189ff85b20b4d206866a91ff580257b61ab4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "53a42e2e498c5063688d26c5ab79ca49c2985aa02c47a5fc831d8c7e361cd902",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "e5a8b3d1-uf3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
+							"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113405,8 +113966,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "07a2a099acf5fe417395951eb3984ecfaf0ff7b141a4f2f3ecab135c2b48b91e",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "5b06d29fab0ea58e7701d1a9b595231f25af4b7d34715ac03eb678ba62764bda",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113415,21 +113976,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "9e4b2d71-uf3-ur",
+					"instance": "1cc6bc6c47d4-setup-cause-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e4b2d71-uf3-ur.json",
-					"receipt_sha256": "ceaee4b6201f38edddfe0c36957f28abc51c881ec9c8f8dde3917fc59877b562",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-ur.json",
+					"receipt_sha256": "070689f5b26a8b1c448ca13c2d605aea34940d84dfd28410166da1841daff2cd",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113454,6 +114015,30 @@
 							"receipt_sha256": "7fb585e4e03e3e9cbbb399d2d32352788f2776e7b99d0adb0ab1b78cc08ccdd1",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "07a2a099acf5fe417395951eb3984ecfaf0ff7b141a4f2f3ecab135c2b48b91e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "9e4b2d71-uf3-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9e4b2d71-uf3-ur.json",
+							"receipt_sha256": "ceaee4b6201f38edddfe0c36957f28abc51c881ec9c8f8dde3917fc59877b562",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113521,8 +114106,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "db78133d7676c007476f34586c16abb9c282eb0618ab92b7ecd81737977ef97f",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "b3799c34d931fdd7f41079a9acc85528065eb2fb19bf7a3957fb0ec9f629278a",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113531,21 +114116,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "9e4a3b17-uf3-hi",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
+					"result": "clean",
+					"instance": "1cc6bc6c47d4-setup-cause-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 2
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
-					"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-hi.json",
+					"receipt_sha256": "6e0ef5d289b1df70da138aeafde5f6fa0aaad3d1f544f8158e394995dfb41c90",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113570,6 +114155,30 @@
 							"receipt_sha256": "3274c0aa1151e5bf925f7f8406366810f2525248b3f1c92960f4ec50d4a63db4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "db78133d7676c007476f34586c16abb9c282eb0618ab92b7ecd81737977ef97f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "9e4a3b17-uf3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 2
+							},
+							"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
+							"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -113675,8 +114284,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "9f92db8a0fab634522a7dff1f8154fa7205a9a4f09a7f5d4113b5252333628f0",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "3a7a2a80ad46a5f9e8b71f0c62aeb2cd22547e6242adb9e873b40262750866dc",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113685,24 +114294,50 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "b7e41c09-uf-vi",
+					"instance": "1cc6bc6c47d4-setup-cause-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e41c09-uf-vi.json",
-					"receipt_sha256": "eb5c2d3b346bf33b4ee00ef794aa8cb9827ef629930c31f2569eed7f3fde2046",
-					"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
-					"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-vi.json",
+					"receipt_sha256": "a5e499914232f7b86fd5bbfb4889ded6b0f04e4867989e4837aa69c6d5da8779",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "9f92db8a0fab634522a7dff1f8154fa7205a9a4f09a7f5d4113b5252333628f0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "b7e41c09-uf-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e41c09-uf-vi.json",
+							"receipt_sha256": "eb5c2d3b346bf33b4ee00ef794aa8cb9827ef629930c31f2569eed7f3fde2046",
+							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
+							"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
@@ -113861,8 +114496,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.installer.setup_cause",
-			"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
-			"target_sha256": "7db85907e836b1b2cec72cabcbbd48e294e6ac409107f14d7d664954da2acac0",
+			"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+			"target_sha256": "107f41cfa991654452f2d904f9b56e340ea97809c0b102f114024147c76f6966",
 			"translator": {
 				"agent": "translator",
 				"model": "anthropic/claude-sonnet-5-5",
@@ -113871,21 +114506,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
+					"agent": "reviewer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-04",
 					"result": "clean",
-					"instance": "e91b3d6f-uf3-zh-cn",
+					"instance": "1cc6bc6c47d4-setup-cause-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
-					"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+					"receipt": "i18n/receipts/1cc6bc6c47d4-setup-cause-zh-CN.json",
+					"receipt_sha256": "74bb5d88837afec47448c7cbb84aeb5446f177fa4770dd84adcb588702ee12f3",
+					"scope": "delta audit: ui.installer.setup_cause.dependency_conflict added; 7 pre-existing keys unchanged",
+					"note": "Independent 7-locale audit by reviewer (1cc6bc6c47d4, google-vertex/gemini-4-neon); 0 blocker/major/minor/nit."
 				}
 			],
 			"status": "audited",
@@ -113910,6 +114545,30 @@
 							"receipt_sha256": "bed335e388a5f52682c79a0ea1e37bfe03c13024d64c6cc05f665fff10859bbb",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "330241db6a55045e62e90042cf26694ff73537c24c50467e117436958a4b610b",
+					"target_sha256": "7db85907e836b1b2cec72cabcbbd48e294e6ac409107f14d7d664954da2acac0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "e91b3d6f-uf3-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
+							"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -138294,8 +138953,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "40ac5e2a28358c66e02cedeb8f4a0e1e8494dace897d715bc3c527dd0f9f9dde",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "2960d17f47c539d7a3c7408572b03a8bf7e316e14311385a75a154fdce06c2d3",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138304,27 +138963,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-es",
+					"instance": "dee245ea7ce3-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-es.json",
-					"receipt_sha256": "daef1c654ca956e46ac12c88c44734fffcd194c34ccd3b41d275a4444f9615ec"
+					"receipt": "i18n/receipts/dee245ea7ce3-es.json",
+					"receipt_sha256": "a13573ebc77a5e780546365968ffacb3289a24495429f739b3c3ff19968c4763",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 changed keys verified clean (no_access_hint, empty_vaults, item_staged): neutral es, tú/infinitive, matches bóvedas compartidas and Abrir en la consola."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "40ac5e2a28358c66e02cedeb8f4a0e1e8494dace897d715bc3c527dd0f9f9dde",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-es.json",
+							"receipt_sha256": "daef1c654ca956e46ac12c88c44734fffcd194c34ccd3b41d275a4444f9615ec"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "71d54b15b40047d3252f2611a8420a80c25be2f0e37e272bed2c8f3f1398b6d5",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "077e27dbb13aebe249e5ddbeb1e483fc062e4cdfe8518090e9a6a627ba9895bc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138333,27 +139018,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-fr",
+					"instance": "dee245ea7ce3-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-fr.json",
-					"receipt_sha256": "8a8e288786f5205f742ac8b5567d21fbeabbe4f59502fb23b144706ee3881459"
+					"receipt": "i18n/receipts/dee245ea7ce3-fr.json",
+					"receipt_sha256": "24c57484e39fc8ceb2eba57ff03737f4937581713d72f37e590f54b030456268",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: vous/infinitive, U+2019 apostrophes, matches coffres partagés and Ouvrir dans la console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "71d54b15b40047d3252f2611a8420a80c25be2f0e37e272bed2c8f3f1398b6d5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-fr.json",
+							"receipt_sha256": "8a8e288786f5205f742ac8b5567d21fbeabbe4f59502fb23b144706ee3881459"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "a8c7373a656737699a2b9fd38f7df5a18dcda88dcfa5f0ea7aa1c078ded19067",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "810dc4f46a7d2f7b34bd32bd179091ad712e78c5ff089a33778db85826cac08e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138362,27 +139073,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-hi",
+					"instance": "dee245ea7ce3-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-hi.json",
-					"receipt_sha256": "529a063e4e2ad2fc7485628c45c74c608da5b2bb4fda9afa55cf4c07ff360fa4"
+					"receipt": "i18n/receipts/dee245ea7ce3-hi.json",
+					"receipt_sha256": "3c8ebbc2532b15c4af49c3b9bc12b13b7351ebea2939f40d0f3b54588711ea14",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: आप/polite imperative, danda ।, nukta intact, matches साझा Vault and Radient Console."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "a8c7373a656737699a2b9fd38f7df5a18dcda88dcfa5f0ea7aa1c078ded19067",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-hi.json",
+							"receipt_sha256": "529a063e4e2ad2fc7485628c45c74c608da5b2bb4fda9afa55cf4c07ff360fa4"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "0153a0f152752a03d0f82ba7cf7a3f4155059a5e5a5196fa04964882e05bacbd",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "a6ff33682487294c064978c197e23e6b29ad8266acca517bfe282494e163026e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138391,27 +139128,53 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-ru",
+					"instance": "dee245ea7ce3-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-ru.json",
-					"receipt_sha256": "6399b848904df698535b2d665b4a12f02d269d3487aa45e83550d328dc1292a1"
+					"receipt": "i18n/receipts/dee245ea7ce3-ru.json",
+					"receipt_sha256": "d9b743fe826315be68a69e15ad3bc2a21f9090c0d694dd250ccdf966628ebf29",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: вы/infinitive, genitive plural, comma before чтобы, matches общие хранилища and Открыть в консоли."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "0153a0f152752a03d0f82ba7cf7a3f4155059a5e5a5196fa04964882e05bacbd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-ru.json",
+							"receipt_sha256": "6399b848904df698535b2d665b4a12f02d269d3487aa45e83550d328dc1292a1"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "003a41c188ec8b1b378591e907879d76e7cc15b4ca44fba81838b5ad974880d2",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "2c78185e59166a81602c32aee45996160835778b66ef51812cb4a6e701473d3f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google/gemini-4-neon-xhigh",
@@ -138420,79 +139183,773 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-01",
+					"model": "google/gemini",
+					"date": "2026-12-02",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-ur",
+					"instance": "dee245ea7ce3-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-ur.json",
-					"receipt_sha256": "48b7744f92f79eadd5be7ee75b5dac94563d275d8dfae6c38c9ee7961f6b153d"
+					"receipt": "i18n/receipts/dee245ea7ce3-ur.json",
+					"receipt_sha256": "e66f377c5c0e8453d15b5314ef3c7acc26109ad8c571bc0755e4b63248e3b9ed",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: آپ/polite imperative, RTL logical order, zero manual bidi controls, Urdu full stop ۔, matches مشترکہ Vault and Radient Console."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "003a41c188ec8b1b378591e907879d76e7cc15b4ca44fba81838b5ad974880d2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-ur.json",
+							"receipt_sha256": "48b7744f92f79eadd5be7ee75b5dac94563d275d8dfae6c38c9ee7961f6b153d"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.teamBridge.vault",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "aa81611e78c6b6bc3507ebadb84c1da18d4d10a0e67ac8c78b6159cc555fef31",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon-xhigh",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "dee245ea7ce3-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/dee245ea7ce3-vi.json",
+					"receipt_sha256": "3cbfc899ae65181164fe1f44190b343c5ca4853bfa79e50bf3d22efb59f8ecc3",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 changed keys verified clean (no_access_hint, empty_vaults, item_staged): NFC, direct verb-led copy, matches kho dùng chung and Radient Console."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "daf5cee39b6d5306bc9e907d5862a29d3b7e7e95b8c2b51d95ca3192f9edfbdf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-vi.json",
+							"receipt_sha256": "cfa059df015910bd99328b84e5a29a0e77751edc27e49877d7fbadd7361b06db"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.teamBridge.vault",
+			"source_sha256": "4cd2df9bcfeb91302a0571fc86747997febf17e16224e43ee57f9730dce29d0b",
+			"target_sha256": "3b085926d95bb236cdc94026a066f0339846f6ee5b2a5aaef733c74bebb9fc31",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "google/gemini-4-neon-xhigh",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "google/gemini",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "dee245ea7ce3-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/dee245ea7ce3-zh-CN.json",
+					"receipt_sha256": "a0cc237523d8f0936b9f18f58799f491262b589c259b723970780a667bfb073d",
+					"scope": "3 updated keys in ui.teamBridge.vault (PR #2245 delta)",
+					"note": "3 keys (2 changed + item_staged unchanged) verified clean: no CJK-Latin spaces, full-width 。, matches 共享保险库 and Radient Console."
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
+					"target_sha256": "4a033bb134141474869812536494821d672d8699b26d4f4d8fd1b0aa3945a3df",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-01",
+							"result": "clean",
+							"instance": "a3ff62403afb-r2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/a3ff62403afb-r2-zh-CN.json",
+							"receipt_sha256": "6c004c00a6b99a3ec4a545e94c0583a114940ecfcb7529e938331f21a7570bd4"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "ae7a2b27597fd8d7242038b764252bcf493325e88f6bfcce53e7f0a5632f487c",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-fr.json",
+					"receipt_sha256": "e8522a9c965ac52c4b9320ba4dd4aa5ca890e38b41eb2379b7490248735eee80",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
 				}
 			],
 			"status": "audited"
 		},
 		{
-			"locale": "vi",
-			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "daf5cee39b6d5306bc9e907d5862a29d3b7e7e95b8c2b51d95ca3192f9edfbdf",
+			"locale": "es",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "060a0183780b0283e25a01506c950b1c333f97ff6bb00f5b0fa3fd7e91dcbca3",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
 				"date": "2026-12-01"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-vi",
+					"instance": "ef8fab28a724-ui-browser-presence-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-vi.json",
-					"receipt_sha256": "cfa059df015910bd99328b84e5a29a0e77751edc27e49877d7fbadd7361b06db"
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-es.json",
+					"receipt_sha256": "3175de6ed6d092b2fb84654b98b6a86704ddb5688a2f16b96affa18b9cb134d1",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
 				}
 			],
 			"status": "audited"
 		},
 		{
 			"locale": "zh-CN",
-			"namespace": "ui.teamBridge.vault",
-			"source_sha256": "fd8fa6adc86c60af4fe8ec0dd4ac323f5294f0f2f0a7ce7561ec0aacb30dd866",
-			"target_sha256": "4a033bb134141474869812536494821d672d8699b26d4f4d8fd1b0aa3945a3df",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "ea9ac4f50e57b39f01c69b17cd3e12380a18aa29d0962122bd5e048e33b2846e",
 			"translator": {
-				"agent": "i18n-translator",
-				"model": "google/gemini-4-neon-xhigh",
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
 				"date": "2026-12-01"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
 					"date": "2026-12-01",
 					"result": "clean",
-					"instance": "a3ff62403afb-r2-zh-CN",
+					"instance": "ef8fab28a724-ui-browser-presence-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/a3ff62403afb-r2-zh-CN.json",
-					"receipt_sha256": "6c004c00a6b99a3ec4a545e94c0583a114940ecfcb7529e938331f21a7570bd4"
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-zh-CN.json",
+					"receipt_sha256": "7fe71270804615eed5a525ae8cb4c6b0bf9e0b60498588d0dc5ef64cbcb4d960",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "cdc6591f5f4b8e93e19e3cdb1beca3d6269ac1805d9dcf77454625b59cf8ae63",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "ef8fab28a724-ui-browser-presence-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-ru.json",
+					"receipt_sha256": "ba2b1d58151e06a1c9a013cfdbd926a547e1e93c72cb2e858d45fea77230282a",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "a73a8419de9bff9de2b808cd496c50174aec232973f0c2fa21cf7034b3c39d47",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-vi.json",
+					"receipt_sha256": "15acfd8c9b31c8a5d4cbbe7b975d28ed5972caff9dc2f65f339e1a15247fc152",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "7278a11e7dec6d50a7bab56d8d93114d4959429fe5c1c33863f92252d60ea8d1",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean-with-findings",
+					"instance": "ef8fab28a724-ui-browser-presence-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-ur.json",
+					"receipt_sha256": "4b556ab423a40da20638b2c66bab9b95911c1ce3f9e6ed02d76a7df800860d1f",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.browser.presence",
+			"source_sha256": "26f8d617eadeaa3c0d16ae3f0ffad2b2fae1d0ede95c35624bb692b9d0a1016e",
+			"target_sha256": "56255f82cae543991c0eb67175b3b98238b46dabce50e669eabd3cfd41de0e51",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-fable-5-2",
+				"date": "2026-12-01"
+			},
+			"auditors": [
+				{
+					"agent": "reviewer",
+					"model": "anthropic/claude-fable-5-2",
+					"date": "2026-12-01",
+					"result": "clean",
+					"instance": "ef8fab28a724-ui-browser-presence-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ef8fab28a724-ui-browser-presence-hi.json",
+					"receipt_sha256": "dd7ac9f16db6e52f6bc2174ac37ab97993683c244739d6958b63937039d09785",
+					"scope": "28 new ui.browser.presence.* keys, full namespace (Wave 2 verification)",
+					"note": "Wave 2 independent i18n audit on d07e85c52a8 (PR #2226); one audit per manager ruling (not a high-visibility group)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "8d02fd423e2f3ca5c25b483d97525aabccb27c3e34a991aa7a8f18f9571e61d8",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-es.json",
+					"receipt_sha256": "775f390a4c22467b745de9d70edc6fa2ec1f741e7fe4da55c6272c711a2c1983",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "af94252444d5dc8452d617dbc633df15d8e7498a01cbae5f67763cb4b64a6052",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-es.json",
+							"receipt_sha256": "04f6d1c8e0b8dc1018826f2c7aec2d13f73ee22225d1be17e5742d00cedfd576",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "3044d11c69c57fa5c03ebbc2429f5f408107458ba526515d570622bbe95c9917",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-fr.json",
+					"receipt_sha256": "beaac0b793d1404e9a45f6195040338565335ea429c45c69135cda0cbd70a82a",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "9f94b42ec6a2166abe8b51565bd4c34b76732b11869ef946e241ccdd465354ae",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-fr.json",
+							"receipt_sha256": "8864f809889b15e7adb7601c744a7e40712accdae1ee8eb3a4a942b923e8885b",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "c807c72b62567b27312eedea3b434f1467cfa140ad8beb221f5a9c64ec946c12",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-hi.json",
+					"receipt_sha256": "238a9638c8929d2ff5161dee1c4b7a488fa64d66c9195a2f45732090825c6a7a",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "05ab3c3bcdd7834f5d985085a18b402c48dfcddc3a3921261c2ddd914634e17c",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-hi.json",
+							"receipt_sha256": "257b6f098a36bc85272a46d5372e052698918130151329560bb6d359909fe005",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "c07076363fc81b3ff998c70b9805163ad999ae03c05faf9628044584ba9be127",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-ru.json",
+					"receipt_sha256": "0e84864b39b5230a9970057c5e9a0c789b82ae5503b4ba1771a0e47b6c654a7b",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "596a8a208b3750607c746bac8e4207ae3c9ec82e8c42d5ef65d10c63c7749587",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-ru.json",
+							"receipt_sha256": "34c3f390284f412bfe6ab29eaab913c1846040aea07b0fce94590ab038d29d3c",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "8549425e8aea1c635f3b2f521f8d98bf1645ad80e481aacd4274cf77e20dfb6b",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-ur.json",
+					"receipt_sha256": "a38bf37ec652f271e4482de4934c5e4a95a83f5322f6f12864a4d460746161a3",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "fbdb568dc7f320d6de0798539c81f2deb90b55099e144a5be97f67b95c48f9d3",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-ur.json",
+							"receipt_sha256": "eee58949cdefbe8bd6870042c5b4b9ebfe27ed5516ba06fe2bc441bb031a4d3d",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "e2913f3488ec1d6a8a370a91b411eb10dfff887ba3bd22f4a1869dde3452adff",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-vi.json",
+					"receipt_sha256": "299ac27f580c915350c72c22b5fe088a4c7dd7bfa7dd210f23709aa511081264",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "e870b63ac57ee7afc082880ef6fa6e5483c245965d84ddfd42e071fa19ec0953",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-vi.json",
+							"receipt_sha256": "fa23f7ab8928822c313a3ac4ea6c66938b9c76164b8ef59e67c1de1508e9491a",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.settings.overnight_updates",
+			"source_sha256": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+			"target_sha256": "57dafedc0f95f66d15e49e2f495c4153c87037a9810d9c849106c3b5dead058f",
+			"translator": {
+				"agent": "coder",
+				"model": "google-vertex/gemini-4-neon",
+				"date": "2026-12-02"
+			},
+			"auditors": [
+				{
+					"agent": "designer",
+					"model": "google-vertex/gemini-4-neon",
+					"date": "2026-12-02",
+					"result": "clean",
+					"instance": "22d7ac710ff1-overnight-quit-rebind-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-rebind-zh-CN.json",
+					"receipt_sha256": "2668ed608c6d1f7c1f506759938f7d68013776da66ab6cb8ea81bcd731a9e9b6",
+					"scope": "4 ui.settings.overnight_updates.* keys, Biome tab-reformat rebind (zero semantic delta)",
+					"note": "Rebound to e8a4ad5151 Biome tab-formatted bytes; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON identical"
+				}
+			],
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+					"target_sha256": "ac392f59f881ba8ce672d25cff4677d1e082f1cb6afeb6c8ed5ead2b9710c52c",
+					"auditors": [
+						{
+							"agent": "designer",
+							"model": "google-vertex/gemini-4-neon",
+							"date": "2026-12-02",
+							"result": "clean",
+							"instance": "22d7ac710ff1-overnight-quit-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-zh-CN.json",
+							"receipt_sha256": "3b98acc2ccc81204745f9460ca6b1dd50af6429e3aa6afbe157011feb9255fa7",
+							"scope": "4 new ui.settings.overnight_updates.* keys, full namespace",
+							"note": "Independent 7-locale i18n audit on 801f2ab2a653 (translator coder session 1d27d1a5640b)"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		}
 	]
 }

@@ -752,7 +752,7 @@
 }
 
 /* One transparent overlay: keep the columns' grounds reaching y0, with
- * Browser's own tab/address controls below this independent app history. */
+ * workspace and Browser tabs sharing the row beside this app history. */
 [data-desktop-navigation-shell] {
 	--app-navigation-row-h: max(
 		40px,
@@ -1000,19 +1000,89 @@ main[data-workspace-full-height] > [data-chrome-route-band] {
 	padding: calc(var(--workspace-frame-radius) * 0.3);
 	background-color: var(--lo-elevated);
 }
-/* Keep the frame in place while the Browser chunk loads. The tab strip's
- * floor is one spacing-9 row plus its 1px rule; the URL band is fixed. */
+/* The route shares the titlebar row, not its vertical clearance. Use the
+ * same height above the inset for loading, error and the live chrome. */
 :root {
 	--browser-tab-track-min: calc(var(--spacing) * 9);
 	--browser-address-row-h: 37px;
 }
+:is([data-browser-route-chrome], [data-browser-route-pending-chrome]) {
+	--browser-route-tab-track-min: max(
+		var(--browser-tab-track-min),
+		var(--app-navigation-row-h, var(--chrome-strip-h)),
+		var(--chrome-inset-end-h)
+	);
+}
 [data-browser-route-pending-chrome] {
 	min-height: calc(
-		var(--panel-top-pad, 0px) +
-		var(--browser-tab-track-min) +
+		var(--browser-route-tab-track-min) +
 		1px +
 		var(--browser-address-row-h)
 	);
+}
+
+[data-browser-route-chrome] [data-browser-tab-track] {
+	/* Subtract the already occupied columns, in physical coordinates: the
+	 * traffic lights and caption buttons do not mirror with the document. */
+	--browser-route-left-column: var(--workspace-sidebar-w, 0px);
+	--browser-route-right-column: var(--panel-rail-w, 0px);
+	min-height: var(--browser-route-tab-track-min);
+	padding-block-start: var(--spacing);
+	padding-left: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-left, var(--chrome-inset-start)) +
+			8px -
+			var(--browser-route-left-column)
+		)
+	);
+	padding-right: max(
+		8px,
+		calc(
+			var(--app-navigation-exclusion-right, var(--chrome-inset-end)) +
+			8px -
+			var(--browser-route-right-column)
+		)
+	);
+}
+[data-browser-route-chrome] [data-browser-tab-track]:dir(rtl) {
+	--browser-route-left-column: var(--panel-rail-w, 0px);
+	--browser-route-right-column: var(--workspace-sidebar-w, 0px);
+}
+/* The inset page owns this edge. The pane's full-width rule would overhang
+ * both rounded corners; keep its 1px in the box so no control or page shifts. */
+[data-browser-route-chrome] [data-browser-address-row] {
+	border-block-end-color: transparent;
+}
+[data-browser-route-chrome] [data-tab-id] > [role="tab"] {
+	align-self: stretch;
+	/* The tab keeps its visible top outline. Stretch the label target over
+	 * that 1px border so a press at the top of the tab still selects it. */
+	margin-block-start: -1px;
+}
+
+/* Above the shell's drag overlay, below its navigation buttons. Let the
+ * overlay receive pointer events in the gaps. Blink's separate drag region
+ * must also exclude the buttons and the bounded horizontal scroll target. */
+[data-chrome-mode="integrated"]:not([data-chrome-fullscreen="true"])
+	[data-browser-route-chrome]
+	[data-browser-tab-track] {
+	position: relative;
+	z-index: 31;
+	pointer-events: none;
+	&::after {
+		content: "";
+		flex: 1 0 32px;
+	}
+	& > :is(button, [data-browser-tab-scroller]:not(:empty)) {
+		pointer-events: auto;
+		-webkit-app-region: no-drag;
+	}
+	/* Inheritance would emit rectangles for clipped tabs beyond the scrollport,
+	 * eating the drag gutter and potentially reaching native caption controls. */
+	& > [data-browser-tab-scroller] > * {
+		-webkit-app-region: initial;
+	}
 }
 
 /*
@@ -3346,7 +3416,9 @@ html[data-glass~="sidebar"]
 	gap: var(--spacing);
 }
 
-.composer-dock-shelf:empty {
+/* The main conversation keeps the same shelf box while its own readings
+ * load. Other composers still collapse when they have nothing to show. */
+.composer-dock-shelf:empty:not([data-lo-composer-shelf-reserved]) {
 	display: none;
 }
 
@@ -3357,15 +3429,51 @@ html[data-glass~="sidebar"]
  * rather than holding a 32 px band for nothing (design round 1, D2). The strip
  * sets the marker; see `SessionStatusStripProps["withholdContext"]`.
  */
-.composer-dock-shelf:has(> [data-lo-session-strip-bandless]:only-child) {
+.composer-dock-shelf:not([data-lo-composer-shelf-reserved]):has(
+		> [data-lo-session-strip-bandless]:only-child
+	) {
 	display: none;
 }
 
-.composer-dock:not(:has(.composer-dock-shelf > *)),
+.composer-dock:not(
+		:has(.composer-dock-shelf > *, [data-lo-composer-shelf-reserved])
+	),
 .composer-dock:has(
-		.composer-dock-shelf > [data-lo-session-strip-bandless]:only-child
+		.composer-dock-shelf:not([data-lo-composer-shelf-reserved])
+			> [data-lo-session-strip-bandless]:only-child
 	) {
 	padding-block-start: var(--composer-dock-inset);
+}
+
+@keyframes lo-composer-chrome-fade-in {
+	from {
+		opacity: 0;
+	}
+	to {
+		opacity: 1;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-lo-composer-shelf-reserved][data-lo-composer-chrome-arrived] > *,
+	[data-lo-composer-activity-slot][data-lo-composer-chrome-arrived] > * {
+		animation: lo-composer-chrome-fade-in 140ms var(--ease-out-quart, ease-out);
+	}
+}
+
+/*
+ * Cached revisit metadata cue (round 4, D2b): never apply blanket `opacity`
+ * reduction here — light `ink-dim` drops below WCAG AA 4.5:1 even at 0.90.
+ * Step `ink-muted` readings to `var(--lo-ink-dim)` (keeping >= 5.36:1 light /
+ * >= 6.60:1 dark AA contrast) and freeze any spinner animation until the
+ * authoritative live snapshot lands.
+ */
+[data-lo-cached-metadata] {
+	--color-ink-muted: var(--lo-ink-dim);
+}
+
+[data-lo-cached-metadata] .animate-spin {
+	animation: none;
 }
 
 .composer-dock-editor {
@@ -5710,13 +5818,15 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 
 /* The canonical scroller runs flex-column-reverse. On its existing timeline
  * the bottom edge is the start (latest), the top edge is the end (oldest). A
- * non-overflowing timeline has no sample, so both registered lengths stay 0. */
+ * non-overflowing timeline has no sample, so both registered lengths stay 0.
+ * The child dock can also be mounted outside the shared workspace inset. */
 @property --lo-workspace-bottom-fade {
 	syntax: "<length>";
 	inherits: false;
 	initial-value: 0px;
 }
-[data-workspace-inset] [data-lo-canonical-transcript] {
+[data-workspace-inset] [data-lo-canonical-transcript],
+[data-lo-child-transcript-fade] [data-lo-canonical-transcript] {
 	mask-image: linear-gradient(
 		to bottom,
 		transparent,
@@ -5726,7 +5836,8 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 	);
 }
 @supports (animation-timeline: scroll(self)) {
-	[data-workspace-inset] [data-lo-canonical-transcript] {
+	[data-workspace-inset] [data-lo-canonical-transcript],
+	[data-lo-child-transcript-fade] [data-lo-canonical-transcript] {
 		animation-name: transcript-top-fade, workspace-transcript-bottom-fade;
 		animation-timeline: scroll(self), scroll(self);
 		animation-range: calc(100% - 24px) 100%, 0px 24px;
@@ -5740,7 +5851,9 @@ html[data-glass~="sidebar"] [data-workspace-tabs] {
 		}
 	}
 }
-[data-workspace-inset] [data-lo-canonical-transcript]:has(:focus-visible) {
+[data-workspace-inset] [data-lo-canonical-transcript]:has(:focus-visible),
+[data-lo-child-transcript-fade]
+	[data-lo-canonical-transcript]:has(:focus-visible) {
 	mask-image: none;
 }
 

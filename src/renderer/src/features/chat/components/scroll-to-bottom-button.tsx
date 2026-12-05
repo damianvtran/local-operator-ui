@@ -2,7 +2,7 @@ import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, ArrowDownToDot } from "lucide-react";
 import { useCallback } from "react";
 import type { FC } from "react";
 
@@ -31,6 +31,9 @@ type ScrollToBottomButtonProps = {
 	 * without the transcript moving under them.
 	 */
 	hasNewActivity?: boolean;
+
+	/** Fit in the composer's existing shelf without covering the transcript. */
+	docked?: boolean;
 };
 
 /**
@@ -46,11 +49,38 @@ export const ScrollToBottomButton: FC<ScrollToBottomButtonProps> = ({
 	onClick,
 	className,
 	hasNewActivity = false,
+	docked = false,
 }) => {
 	useI18nLocale();
 	const handleClick = useCallback(() => {
 		onClick();
 	}, [onClick]);
+	const label = hasNewActivity
+		? t("ui.chat.scroll_to_bottom.label_new_activity")
+		: t("ui.chat.scroll_to_bottom.label");
+
+	if (docked) {
+		if (!visible) return null;
+		const Icon = hasNewActivity ? ArrowDownToDot : ArrowDown;
+		return (
+			<Button
+				variant="ghost"
+				size={hasNewActivity ? "sm" : "icon-sm"}
+				data-lo-scroll-to-bottom=""
+				className="min-w-0 max-w-1/2"
+				aria-label={label}
+				onClick={handleClick}
+			>
+				<Icon aria-hidden="true" />
+				{/* Keep the dot and accessible name when the readings need the width. */}
+				{hasNewActivity && (
+					<span className="hidden truncate @min-[360px]/composer-dock:block">
+						{t("ui.chat.page_chrome.scroll_to_bottom.new_activity")}
+					</span>
+				)}
+			</Button>
+		);
+	}
 
 	return (
 		<div
@@ -134,11 +164,7 @@ export const ScrollToBottomButton: FC<ScrollToBottomButtonProps> = ({
 					 */
 					visible ? "pointer-events-auto" : "pointer-events-none",
 				)}
-				aria-label={
-					hasNewActivity
-						? t("ui.chat.scroll_to_bottom.label_new_activity")
-						: t("ui.chat.scroll_to_bottom.label")
-				}
+				aria-label={label}
 				onClick={handleClick}
 				tabIndex={visible ? 0 : -1}
 			>

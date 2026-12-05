@@ -1,7 +1,15 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { mkdir, mkdtemp, rename, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	rename,
+	unlink,
+	writeFile,
+} from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import {
@@ -97,6 +105,7 @@ export const PYTHON_SEED_NAMESPACE =
 const MACH_O_MAGICS = new Set<string>(BUNDLED_RUNTIME_LAYOUT.machOMagics);
 const FORMAT = 1;
 const READY = "environment-ready.json";
+const OVERNIGHT_RETAINED = "overnight-retained.json";
 const POINTER = "selected-environment.json";
 
 export interface ManagedPythonOptions {
@@ -805,6 +814,8 @@ function reapOwnedGenerations(
 ): string[] {
 	assertPreparation(held, managedPythonRoot(options));
 	const removed: string[] = [];
+	const retained = overnightRetained(options);
+	if (!retained) return removed;
 	for (const [root, kept] of [
 		[runtimesRoot(options), keep.runtime],
 		[environmentsRoot(options), keep.venv],
@@ -815,7 +826,7 @@ function reapOwnedGenerations(
 		} catch {
 			continue;
 		}
-		const survivors = new Set(kept ?? []);
+		const survivors = new Set([...(kept ?? []), ...retained]);
 		const generations: Array<{ path: string; mtimeMs: number }> = [];
 		for (const name of names) {
 			const path = join(root, name);
@@ -849,6 +860,94 @@ function reapOwnedGenerations(
 		}
 	}
 	return removed;
+}
+
+/** Deletion is opt-out only for known generations protected by an overnight
+ * promotion, not every manual install. No timeout can prove a detached worker
+ * or relay unloaded a previous environment. If receipts cannot be read, retain.
+ */
+function overnightRetained(options: ManagedPythonOptions): Set<string> | null {
+	const path = join(managedPythonRoot(options), OVERNIGHT_RETAINED);
+	try {
+		const value: unknown = JSON.parse(fs.readFileSync(path, "utf8"));
+		if (
+			!Array.isArray(value) ||
+			!value.every(
+				(p: unknown) =>
+					typeof p === "string" &&
+					GENERATION_NAME.test(basename(p)) &&
+					[
+						join(runtimesRoot(options), basename(p)),
+						join(environmentsRoot(options), basename(p)),
+					].includes(p),
+			)
+		)
+			return null;
+		return new Set(value);
+	} catch (error) {
+		return (error as NodeJS.ErrnoException).code === "ENOENT"
+			? new Set()
+			: null;
+	}
+}
+
+// App-only updates have no backend publish transaction, but a repair in the
+// successor app can still run the reaper. Use the same ownership and receipt.
+export async function retainManagedOvernightPredecessors(
+	options: ManagedPythonOptions,
+	expectedVenv: string,
+): Promise<boolean> {
+	return locked(managedPythonRoot(options), async (held) => {
+		if (readManagedSelection(options)?.venv !== expectedVenv) return false;
+		await retainOvernightPredecessors(options, held);
+		return true;
+	});
+}
+
+/** Snapshot only paths that held a ready environment; failed build debris is
+ * not a process reference. The independent relay is not covered by the core's
+ * session/serve census, so absence from that census must not allow deletion.
+ * The caller checks the existing measured disk floor before staging and again
+ * before spending the stop; on insufficient space automation defers.
+ */
+async function retainOvernightPredecessors(
+	options: ManagedPythonOptions,
+	held: PreparationTransaction,
+): Promise<void> {
+	const root = managedPythonRoot(options);
+	assertPreparation(held, root);
+	const retained = overnightRetained(options);
+	if (!retained)
+		throw new Error("Overnight generation retention is unreadable");
+	realDirectory(environmentsRoot(options));
+	for (const entry of await readdir(environmentsRoot(options), {
+		withFileTypes: true,
+	})) {
+		if (!GENERATION_NAME.test(entry.name)) continue;
+		if (!entry.isDirectory())
+			throw new Error("Unexpected entry in managed environments");
+		const venv = join(environmentsRoot(options), entry.name);
+		let ready: string;
+		try {
+			ready = await readFile(join(venv, READY), "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+			throw error;
+		}
+		const selection: ManagedSelection = JSON.parse(ready);
+		if (!selectionMatchesGeneration(root, selection) || selection.venv !== venv)
+			throw new Error(
+				"Overnight generation retention cannot identify an older environment",
+			);
+		retained.add(selection.venv);
+		retained.add(selection.runtime);
+	}
+	const temporary = join(root, `.overnight-retained-${randomUUID()}.json`);
+	await writeFile(temporary, `${JSON.stringify([...retained])}\n`, {
+		flag: "wx",
+		mode: 0o600,
+	});
+	await rename(temporary, join(root, OVERNIGHT_RETAINED));
 }
 
 /** Only use OS process liveness for the small preparation lock, never for backend
@@ -972,6 +1071,68 @@ paths += [getattr(m, '__file__', '') for m in (_ssl, _sqlite3)]
 assert all('.app/' not in os.path.realpath(p).lower() for p in paths if p), paths
 print(json.dumps({'base_executable': sys._base_executable, 'base_prefix': sys.base_prefix, 'paths': paths}))`;
 
+const DEPENDENCY_PROBE = `import importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    sys.exit(0)
+
+installed = {}
+for dist in md.distributions():
+    name = dist.metadata.get("Name")
+    ver = dist.version
+    if name and ver:
+        installed[canonicalize_name(name)] = (name, ver)
+
+issues = []
+for dist in md.distributions():
+    dist_name = dist.metadata.get("Name")
+    dist_ver = dist.version
+    if not dist_name:
+        continue
+    for req_str in (dist.requires or []):
+        try:
+            req = Requirement(req_str)
+        except Exception:
+            continue
+        if req.marker:
+            if re.search(r"\\bextra\\b", str(req.marker)):
+                continue
+            try:
+                if not req.marker.evaluate():
+                    continue
+            except Exception:
+                continue
+        key = canonicalize_name(req.name)
+        if key not in installed:
+            issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+        elif req.specifier:
+            inst_name, inst_ver = installed[key]
+            try:
+                if not req.specifier.contains(inst_ver, prereleases=True):
+                    issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+            except Exception:
+                continue
+
+if issues:
+    unique = sorted(set(issues))
+    summary = "; ".join(unique[:10])
+    if len(unique) > 10:
+        summary += f"; ... and {len(unique) - 10} more"
+    sys.stderr.write(f"Backend dependency conflict detected: {summary}\\n")
+    sys.exit(1)`;
+
+/** Bound on stderr retained from the smoke child so noisy logs never grow memory unboundedly. */
+const SMOKE_STDERR_MAX_BYTES = 16 * 1024;
+/**
+ * Consecutive HTTP 5xx responses from `/health` that prove the server is
+ * listening and crashing on every request rather than still booting — fail fast
+ * instead of hanging the full 60 s deadline (e.g. broken transitive package like
+ * `opentelemetry-api 1.46.0` breaking `fastapi 0.165.1`).
+ */
+const SMOKE_CONSECUTIVE_5XX_LIMIT = 3;
+
 /** Smoke the actual backend before publishing readiness. Its HOME and every
  * backend state directory are synthetic, even on a real user's machine; only
  * the owned child is terminated. This is not adoption of a pre-existing server.
@@ -995,69 +1156,174 @@ async function smokeEnvironment(
 		],
 		{ env, timeout: 30_000 },
 	);
-	const home = await mkdtemp(join(tmpdir(), "local-operator-backend-smoke-"));
-	// An allowlist, not HOME layered over ambient state overrides or API keys.
-	const isolated = withPythonBytecodeCache(
-		{
-			PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
-			HOME: home,
-			TMPDIR: home,
-			LANG: "en_US.UTF-8",
-			TERM: "xterm-256color",
-			LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
-			LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
-			XDG_CONFIG_HOME: join(home, "config"),
-			XDG_CACHE_HOME: join(home, "cache"),
-			XDG_DATA_HOME: join(home, "data"),
-		},
-		home,
-	);
-	const socket = createServer();
-	await new Promise<void>((done, reject) => {
-		socket.once("error", reject);
-		socket.listen(0, "127.0.0.1", done);
-	});
-	const address = socket.address();
-	if (!address || typeof address === "string")
-		throw new Error("Could not allocate backend smoke port");
-	await new Promise<void>((done) => socket.close(() => done()));
-	const child = spawn(
-		join(venv, "bin", "local-operator"),
-		["serve", "--host", "127.0.0.1", "--port", String(address.port)],
-		{ env: isolated, stdio: "ignore" },
-	);
-	let failed: Error | null = null;
-	child.on("error", (error) => {
-		failed = error;
-	});
 	try {
+		await execute(python, ["-I", "-B", "-c", DEPENDENCY_PROBE], {
+			env,
+			timeout: 30_000,
+		});
+	} catch (error) {
+		const err = error as {
+			stderr?: string | Buffer;
+			stdout?: string | Buffer;
+			message?: string;
+		};
+		const stderr = err.stderr?.toString().trim() ?? "";
+		const stdout = err.stdout?.toString().trim() ?? "";
+		const detail = stderr || stdout || err.message || String(error);
+		throw new Error(
+			detail.startsWith("Backend dependency conflict detected:")
+				? detail
+				: `Backend dependency check failed: ${detail}`,
+		);
+	}
+	const home = await mkdtemp(join(tmpdir(), "local-operator-backend-smoke-"));
+	let child: ReturnType<typeof spawn> | null = null;
+	try {
+		// An allowlist, not HOME layered over ambient state overrides or API keys.
+		const isolated = withPythonBytecodeCache(
+			{
+				PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+				HOME: home,
+				TMPDIR: home,
+				LANG: "en_US.UTF-8",
+				TERM: "xterm-256color",
+				LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
+				LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
+				XDG_CONFIG_HOME: join(home, "config"),
+				XDG_CACHE_HOME: join(home, "cache"),
+				XDG_DATA_HOME: join(home, "data"),
+			},
+			home,
+		);
+		const socket = createServer();
+		await new Promise<void>((done, reject) => {
+			socket.once("error", reject);
+			socket.listen(0, "127.0.0.1", done);
+		});
+		const address = socket.address();
+		if (!address || typeof address === "string")
+			throw new Error("Could not allocate backend smoke port");
+		await new Promise<void>((done) => socket.close(() => done()));
+		child = spawn(
+			join(venv, "bin", "local-operator"),
+			["serve", "--host", "127.0.0.1", "--port", String(address.port)],
+			{ env: isolated, stdio: ["ignore", "ignore", "pipe"] },
+		);
+		let failed: Error | null = null;
+		child.on("error", (error) => {
+			failed = error;
+		});
+		const stderrChunks: Buffer[] = [];
+		let stderrBytes = 0;
+		const stderrStream = child.stderr;
+		stderrStream?.on("data", (chunk: Buffer | string) => {
+			const buf =
+				typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+			if (buf.length === 0) return;
+			stderrChunks.push(buf);
+			stderrBytes += buf.length;
+			// Trim only the excess bytes from the oldest chunk(s) so a small trailing
+			// log line (e.g. a 72 B uvicorn access line) never evicts an entire prior
+			// multi-KiB traceback chunk.
+			while (stderrBytes > SMOKE_STDERR_MAX_BYTES && stderrChunks.length > 0) {
+				const excess = stderrBytes - SMOKE_STDERR_MAX_BYTES;
+				const head = stderrChunks[0];
+				if (excess >= head.length) {
+					stderrChunks.shift();
+					stderrBytes -= head.length;
+				} else {
+					stderrChunks[0] = head.subarray(excess);
+					stderrBytes -= excess;
+				}
+			}
+		});
+		const stderrClosed = stderrStream
+			? new Promise<void>((done) => {
+					stderrStream.once("end", done);
+					stderrStream.once("close", done);
+					stderrStream.once("error", done);
+				})
+			: Promise.resolve();
+		const readStderrTail = (): string => {
+			if (stderrChunks.length === 0) return "";
+			const joined = Buffer.concat(stderrChunks);
+			const bounded =
+				joined.length > SMOKE_STDERR_MAX_BYTES
+					? joined.subarray(joined.length - SMOKE_STDERR_MAX_BYTES)
+					: joined;
+			return bounded.toString("utf8").trim();
+		};
 		const deadline = Date.now() + 60_000;
+		let consecutiveServerErrors = 0;
+		let lastHealthStatus: number | null = null;
 		while (Date.now() < deadline) {
 			if (failed) throw failed;
-			if (child.exitCode !== null)
-				throw new Error(`Backend smoke exited with ${child.exitCode}`);
+			if (child.exitCode !== null) {
+				await Promise.race([
+					stderrClosed,
+					new Promise((done) => setTimeout(done, 250)),
+				]);
+				const stderrTail = readStderrTail();
+				throw new Error(
+					stderrTail
+						? `Backend smoke exited with ${child.exitCode}\n${stderrTail}`
+						: `Backend smoke exited with ${child.exitCode}`,
+				);
+			}
 			try {
 				const response = await fetch(
 					`http://127.0.0.1:${address.port}/health`,
 					{ signal: AbortSignal.timeout(1_000) },
 				);
 				if (response.ok) return version.trim();
-			} catch {
+				lastHealthStatus = response.status;
+				if (response.status >= 500) {
+					consecutiveServerErrors += 1;
+					if (consecutiveServerErrors >= SMOKE_CONSECUTIVE_5XX_LIMIT) {
+						// Give stderr a short beat to flush the final request's traceback.
+						await new Promise((done) => setTimeout(done, 50));
+						const stderrTail = readStderrTail();
+						const base = `The prepared backend did not become healthy; the previous selection was preserved (GET /health returned HTTP ${response.status} ${consecutiveServerErrors} times consecutively)`;
+						throw new Error(stderrTail ? `${base}\n${stderrTail}` : base);
+					}
+				} else {
+					consecutiveServerErrors = 0;
+				}
+			} catch (error) {
+				if (
+					error instanceof Error &&
+					error.message.startsWith(
+						"The prepared backend did not become healthy",
+					)
+				) {
+					throw error;
+				}
 				/* Not listening yet; the total deadline is bounded above. */
+				consecutiveServerErrors = 0;
 			}
 			await new Promise((done) => setTimeout(done, 200));
 		}
-		throw new Error(
-			"The prepared backend did not become healthy; the previous selection was preserved",
-		);
+		const stderrTail = readStderrTail();
+		const statusNote =
+			lastHealthStatus !== null
+				? ` (last GET /health status: HTTP ${lastHealthStatus})`
+				: "";
+		const base = `The prepared backend did not become healthy; the previous selection was preserved${statusNote}`;
+		throw new Error(stderrTail ? `${base}\n${stderrTail}` : base);
 	} finally {
-		if (child.exitCode === null && child.pid) {
+		if (child && child.exitCode === null && child.pid) {
 			child.kill("SIGTERM");
+			const running = child;
 			await Promise.race([
-				new Promise((done) => child.once("exit", done)),
+				new Promise((done) => running.once("exit", done)),
 				new Promise((done) => setTimeout(done, 5_000)),
 			]);
-			if (child.exitCode === null) child.kill("SIGKILL");
+			if (running.exitCode === null) running.kill("SIGKILL");
+		}
+		try {
+			fs.rmSync(home, { recursive: true, force: true });
+		} catch {
+			/* Best-effort cleanup of the synthetic smoke home directory. */
 		}
 	}
 }
@@ -1130,6 +1396,7 @@ async function publishGeneration(
 	 */
 	keepPublished: boolean,
 	held: PreparationTransaction,
+	authorizeOvernight?: (staged: ManagedSelection) => Promise<boolean>,
 ): Promise<ManagedSelection> {
 	const root = managedPythonRoot(options);
 	assertPreparation(held, root);
@@ -1153,74 +1420,109 @@ async function publishGeneration(
 	 * disk-full argument above does not apply to it - it reuses the runtime it already
 	 * has, so there is no copy to make room for.
 	 */
-	reapOwnedGenerations(
-		options,
-		{
-			runtime:
-				published &&
-				(keepPublished || publishedRuntimeIsReusable(options, published))
-					? [published.runtime]
-					: [],
-			venv: keepPublished && published ? [published.venv] : [],
-		},
-		Date.now(),
-		held,
-	);
+	if (!authorizeOvernight)
+		reapOwnedGenerations(
+			options,
+			{
+				runtime:
+					published &&
+					(keepPublished || publishedRuntimeIsReusable(options, published))
+						? [published.runtime]
+						: [],
+				venv: keepPublished && published ? [published.venv] : [],
+			},
+			Date.now(),
+			held,
+		);
 	const { runtime, id } = await prepareRuntime(options);
 	await mkdir(environmentsRoot(options), { recursive: true, mode: 0o700 });
 	realDirectory(environmentsRoot(options));
 	// This is the FINAL venv pathname. Never rename an installed venv: pip
 	// entrypoints and activation scripts embed absolute paths into their bytes.
 	const venv = join(environmentsRoot(options), `${id}-${randomUUID()}`);
-	if (!(await install(venv, pythonPath(runtime))))
-		throw new Error(
-			"Backend preparation did not complete. Your previous environment and data were preserved.",
-		);
-	const env = withPythonBytecodeCache({ ...process.env }, options.support);
-	/*
-	 * `verify`, reported before the probe rather than after it, because a phase
-	 * marker is a transition: this one says "the environment is built and what
-	 * happens next is the check", and the check is the step the user is then
-	 * waiting on. Announcing it afterwards would paint a step as in progress for
-	 * the exact interval nothing is happening in it.
-	 */
-	reportInstallPhase("verify");
-	const backendVersion = await smokeEnvironment(venv, env);
-	const selection: ManagedSelection = {
-		format: FORMAT,
-		runtimeId: id,
-		runtime,
-		venv,
-		backendVersion,
-	};
-	const bytes = `${JSON.stringify(selection)}\n`;
-	await writeFile(join(venv, READY), bytes, { flag: "wx", mode: 0o600 });
-	const temporary = join(root, `.selection-${randomUUID()}.json`);
-	await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
-	assertPreparation(held, root);
-	await rename(temporary, join(root, POINTER));
-	// Only now, with the new generation published, is it safe to reclaim what
-	// this one replaces: the pointer names the survivor. WHAT IS NAMED HERE IS BOTH
-	// GENERATIONS on an update - the one that just went live and the one it
-	// superseded - because the superseded one is the rollback this path promises to
-	// leave on disk, and it is not reliably "the newest other": a failed attempt's
-	// half-written generation is newer than it, and a bad build has to have
-	// something to fall back to.
-	reapOwnedGenerations(
-		options,
-		{
-			runtime:
-				keepPublished && published ? [runtime, published.runtime] : [runtime],
-			venv: keepPublished && published ? [venv, published.venv] : [venv],
-		},
-		Date.now(),
-		held,
-	);
-	if (superseded)
-		console.warn(
-			`Replaced an unusable managed Python selection: ${superseded}`,
-		);
-	return selection;
+	let promoted = false;
+	try {
+		if (!(await install(venv, pythonPath(runtime))))
+			throw new Error(
+				"Backend preparation did not complete. Your previous environment and data were preserved.",
+			);
+		const env = withPythonBytecodeCache({ ...process.env }, options.support);
+		/*
+		 * `verify`, reported before the probe rather than after it, because a phase
+		 * marker is a transition: this one says "the environment is built and what
+		 * happens next is the check", and the check is the step the user is then
+		 * waiting on. Announcing it afterwards would paint a step as in progress for
+		 * the exact interval nothing is happening in it.
+		 */
+		reportInstallPhase("verify");
+		const backendVersion = await smokeEnvironment(venv, env);
+		const selection: ManagedSelection = {
+			format: FORMAT,
+			runtimeId: id,
+			runtime,
+			venv,
+			backendVersion,
+		};
+		const bytes = `${JSON.stringify(selection)}\n`;
+		if (authorizeOvernight) await retainOvernightPredecessors(options, held);
+		const ready = join(venv, READY);
+		await writeFile(ready, bytes, { flag: "wx", mode: 0o600 });
+		const temporary = join(root, `.selection-${randomUUID()}.json`);
+		try {
+			await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
+			// All staging, including the candidate receipt and pointer file, finished
+			// before the caller asks the old daemon to go. The lock fences a manual
+			// publisher, and a refused/unknown stop can never move the pointer.
+			if (authorizeOvernight && !(await authorizeOvernight(selection)))
+				throw new OvernightPromotionDeferred();
+			assertPreparation(held, root);
+			await rename(temporary, join(root, POINTER));
+			promoted = true;
+		} catch (error) {
+			if (authorizeOvernight) {
+				// Readiness was written by this attempt, but this path never published.
+				// Leave the candidate tree to the existing debris reclamation rule.
+				await Promise.allSettled([unlink(ready), unlink(temporary)]);
+			}
+			throw error;
+		}
+		// Only now, with the new generation published, is it safe to reclaim what
+		// this one replaces: the pointer names the survivor. WHAT IS NAMED HERE IS BOTH
+		// GENERATIONS on an update - the one that just went live and the one it
+		// superseded - because the superseded one is the rollback this path promises to
+		// leave on disk, and it is not reliably "the newest other": a failed attempt's
+		// half-written generation is newer than it, and a bad build has to have
+		// something to fall back to.
+		if (!authorizeOvernight)
+			reapOwnedGenerations(
+				options,
+				{
+					runtime:
+						keepPublished && published
+							? [runtime, published.runtime]
+							: [runtime],
+					venv: keepPublished && published ? [venv, published.venv] : [venv],
+				},
+				Date.now(),
+				held,
+			);
+		if (superseded)
+			console.warn(
+				`Replaced an unusable managed Python selection: ${superseded}`,
+			);
+		return selection;
+	} catch (error) {
+		if (authorizeOvernight && !promoted) {
+			// This unique environment was never published. Repeated core deferrals
+			// must not accumulate full environments each five-minute tick.
+			try {
+				fs.rmSync(venv, { recursive: true, force: true });
+			} catch {
+				// Leave failed cleanup to the existing bounded staging reaper.
+			}
+		}
+		throw error;
+	}
 }
 
 /**
@@ -1312,6 +1614,8 @@ export type ManagedUpdateOutcome = {
  * start-up path's callback is, which is what keeps a single installer rather
  * than one per entry point.
  */
+export class OvernightPromotionDeferred extends Error {}
+
 export async function updateManagedPython(
 	options: ManagedPythonOptions,
 	install: (venv: string, python: string) => Promise<boolean>,
@@ -1319,11 +1623,20 @@ export async function updateManagedPython(
 		/** The release the app means to run, or null when it knows none. */
 		target: string | null;
 		isNewer: (candidate: string, subject: string) => boolean;
+		overnight?: {
+			expectedVenv: string;
+			authorize: (staged: ManagedSelection) => Promise<boolean>;
+		};
 	},
 ): Promise<ManagedUpdateOutcome> {
 	return locked(managedPythonRoot(options), async (held) => {
 		const state = inspectManagedSelection(options);
 		const published = state.kind === "ready" ? state.selection : null;
+		if (
+			decision.overnight &&
+			published?.venv !== decision.overnight.expectedVenv
+		)
+			throw new OvernightPromotionDeferred();
 		if (
 			published &&
 			managedSelectionSatisfies(options, decision.target, decision.isNewer)
@@ -1338,6 +1651,7 @@ export async function updateManagedPython(
 			state.kind === "missing" ? state.detail : null,
 			true,
 			held,
+			decision.overnight?.authorize,
 		);
 		return { selection, replaced: true, previous };
 	});

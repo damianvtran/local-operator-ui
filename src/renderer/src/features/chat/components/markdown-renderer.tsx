@@ -796,22 +796,41 @@ const useMathPipeline = (
  * accepted false negative of plain-until-known, recorded on the pull request
  * rather than discovered by a reader.
  */
-const useLinkEvidence = (
+export const useLinkEvidence = (
 	content: string,
 	linkify: boolean,
 	documentId?: string,
 ): void => {
 	const [, setTick] = useState(0); // the state is the re-render, not a value
+	/*
+	 * Snapshot suspect targets and the exact cached evidence `remarkLinkifyTargets`
+	 * just rendered with (round 4, M3). Reading `evidenceFor` only inside the
+	 * passive effect raced concurrent React 18 renders: if a sibling row's
+	 * in-flight probe settled between render and effect, the effect observed the
+	 * post-settle `"exists"` state as `before`, saw no delta, and skipped the
+	 * re-render — leaving this row stuck unlinked.
+	 */
+	const suspects = useMemo(
+		() => (linkify ? ambiguousTargetsIn(content) : []),
+		[content, linkify],
+	);
+	const renderedEvidenceRef = useRef<Array<ReturnType<typeof evidenceFor>>>([]);
+	renderedEvidenceRef.current = suspects.map(evidenceFor);
+
 	useEffect(() => {
-		if (!linkify) return; // a streaming row is parsed but not linkified
-		const suspects = ambiguousTargetsIn(content);
-		if (suspects.length === 0) return;
+		if (!linkify || suspects.length === 0) return; // a streaming row is parsed but not linkified
+		const rendered = renderedEvidenceRef.current;
 		let live = true;
 		const armed = new Set(suspects);
 		const stop = subscribeProbes((landed) => {
 			if (live && landed.some((target) => armed.has(target)))
 				setTick((count) => count + 1);
 		});
+		if (
+			suspects.some((target, index) => evidenceFor(target) !== rendered[index])
+		) {
+			setTick((count) => count + 1);
+		}
 		void probeTargets(
 			suspects,
 			window.api?.probeFiles,
@@ -821,20 +840,24 @@ const useLinkEvidence = (
 			),
 		).then(() => {
 			/*
-			 * An answer that landed before this effect subscribed - another row, or
-			 * the toolbar, asked first - is caught here rather than by the
-			 * subscription: the ask above returns immediately when every spelling is
-			 * already cached, and nothing would notify a listener that arrived after
-			 * the fact.
+			 * Only re-render when the probe actually changed at least one target's
+			 * evidence compared to what this row rendered with. On a conversation
+			 * revisit every path is already cached, so the initial Markdown render
+			 * already used the final evidence and a second AST parse would be pure waste.
 			 */
-			if (live && suspects.some((target) => evidenceFor(target) !== "unknown"))
+			if (
+				live &&
+				suspects.some(
+					(target, index) => evidenceFor(target) !== rendered[index],
+				)
+			)
 				setTick((count) => count + 1);
 		});
 		return () => {
 			live = false;
 			stop();
 		};
-	}, [content, linkify, documentId]);
+	}, [content, linkify, documentId, suspects]);
 };
 
 const MarkdownInsertContext = createContext<{

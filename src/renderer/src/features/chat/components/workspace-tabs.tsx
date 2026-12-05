@@ -23,6 +23,7 @@ import {
 	type DragEvent,
 	Fragment,
 	type KeyboardEvent,
+	type ReactNode,
 	useLayoutEffect,
 	useRef,
 	useState,
@@ -40,6 +41,14 @@ import { ChatRowTitle } from "./chat-row-title";
 import { createWorkspaceTabReveal } from "./workspace-tab-reveal";
 
 const WORKSPACE_DRAG = "application/x-lo-workspace-tab";
+
+/**
+ * Defers computing menu entries (and reading `getComputedStyle` for RTL
+ * direction) until Radix actually mounts the menu content on open.
+ */
+function LazyTabMenuItems({ render }: { render: () => ReactNode }) {
+	return <>{render()}</>;
+}
 
 type Props = {
 	viewport: { pinned: number; regular: number };
@@ -423,18 +432,22 @@ export function WorkspaceTabs({
 							?.focus();
 					}}
 				>
-					{tabMenuEntries(tab).map((entry, index, entries) => (
-						<Fragment key={entry.id}>
-							{startsGroup(entries, index) && <ContextMenuSeparator />}
-							<ContextMenuItem
-								data-workspace-tab-action={entry.id}
-								disabled={entry.disabled}
-								onSelect={runTabEntry(entry.run)}
-							>
-								{entry.label}
-							</ContextMenuItem>
-						</Fragment>
-					))}
+					<LazyTabMenuItems
+						render={() =>
+							tabMenuEntries(tab).map((entry, index, entries) => (
+								<Fragment key={entry.id}>
+									{startsGroup(entries, index) && <ContextMenuSeparator />}
+									<ContextMenuItem
+										data-workspace-tab-action={entry.id}
+										disabled={entry.disabled}
+										onSelect={runTabEntry(entry.run)}
+									>
+										{entry.label}
+									</ContextMenuItem>
+								</Fragment>
+							))
+						}
+					/>
 				</ContextMenuContent>
 			</ContextMenu>
 		);
@@ -542,18 +555,22 @@ export function WorkspaceTabs({
 							data-workspace-tab-menu=""
 							{...menuContentProps}
 						>
-							{tabMenuEntries(tab).map((entry, index, entries) => (
-								<Fragment key={entry.id}>
-									{startsGroup(entries, index) && <DropdownMenuSeparator />}
-									<DropdownMenuItem
-										data-workspace-tab-action={entry.id}
-										disabled={entry.disabled}
-										onSelect={runTabEntry(entry.run)}
-									>
-										{entry.label}
-									</DropdownMenuItem>
-								</Fragment>
-							))}
+							<LazyTabMenuItems
+								render={() =>
+									tabMenuEntries(tab).map((entry, index, entries) => (
+										<Fragment key={entry.id}>
+											{startsGroup(entries, index) && <DropdownMenuSeparator />}
+											<DropdownMenuItem
+												data-workspace-tab-action={entry.id}
+												disabled={entry.disabled}
+												onSelect={runTabEntry(entry.run)}
+											>
+												{entry.label}
+											</DropdownMenuItem>
+										</Fragment>
+									))
+								}
+							/>
 						</DropdownMenuContent>
 					</DropdownMenu>
 				)}

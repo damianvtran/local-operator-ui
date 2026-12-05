@@ -5,6 +5,7 @@ import { sendIn } from "./frames";
 import { pageOf } from "./gate";
 import { CLICK_FUNCTION, resolveNode } from "./input";
 import { SELECT_PAGE_SOURCE } from "./page-programs.gen";
+import { approach } from "./presence-steps";
 
 /** The page program is injected as SOURCE, not as `selectPage.toString()`: the
  * packaged main bundle is V8 bytecode whose loader runs against a dummy source
@@ -56,6 +57,8 @@ export async function select(
 	// no geometry/native popup is required. ARIA's click below uses its page box.
 	const resolve = () => resolveNode(ctx, record, target, { scroll: false });
 	let node = await resolve();
+	await approach(ctx, record, params, node);
+	ctx.presence?.burst(record);
 	const run = async (mode: string, choices = options): Promise<PageResult> => {
 		const out = await sendIn<{ result?: { value?: PageResult } }>(
 			ctx,

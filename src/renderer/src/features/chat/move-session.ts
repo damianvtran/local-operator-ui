@@ -573,7 +573,11 @@ export function useSessionMove(input: {
 		enabled && desktopFeatureEnabled(input.capabilities, "settings_intents");
 	const addNote = canonical.addNote;
 	const evalUsed = useEvalUsage(sessionId, canonical);
-	const streamCwd = canonical.frontend?.cwd;
+	const liveStreamCwd = canonical.frontend?.cwd;
+	const streamCwd =
+		liveStreamCwd ??
+		canonical.heldFrontend?.cwd ??
+		canonical.cachedFrontend?.cwd;
 
 	/*
 	 * The write path reads the latch through a REF, not through the render's value.
@@ -657,16 +661,17 @@ export function useSessionMove(input: {
 	);
 
 	// Rule 3's first exit: the stream agreeing, keyed by session so another
-	// session's frames say nothing about this latch.
+	// session's frames say nothing about this latch. Reconcile only against the
+	// live stream's cwd so a cached display cwd never falsely settles a move.
 	useEffect(() => {
 		if (!sessionId || !pending) return;
 		setMoves((current) =>
 			updatePendingMoves(current, sessionId, (move) =>
-				pendingAfterStream(move, sessionId, streamCwd),
+				pendingAfterStream(move, sessionId, liveStreamCwd),
 			),
 		);
 		// The stream may arrive BEFORE the receipt. Reconcile on either edge.
-	}, [pending, sessionId, streamCwd]);
+	}, [pending, sessionId, liveStreamCwd]);
 
 	/*
 	 * Rule 3's second exit: the bounded wait, armed against the RECEIPT.

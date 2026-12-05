@@ -2,17 +2,27 @@ import type { DriveableView } from "../electron-types";
 import { BrowserHostError } from "../errors";
 import { sleep } from "../policy/adapter";
 import type { TabRecord } from "../registry";
-import { settle } from "../settle";
 import {
 	locatorSuggestions,
 	parseLocator,
 	resolveLocator,
 } from "../vendor/driver/ax-locator";
 import {
+	type LoadEnd,
+	SETTLE_CAP_MS,
+	type SettleOutcome,
+	describeSettle,
+	watchAction,
+} from "./action-settle";
+import {
 	assertKeyNotIntoAuthPrompt,
 	assertPointOutsideAuthPrompt,
 } from "./auth-prompt-input";
-import { armHostClipboardWrite, clearHostClipboardArm } from "./clipboard-shim";
+import {
+	armHostClipboardWrite,
+	clearHostClipboardArm,
+	limitHostClipboardArm,
+} from "./clipboard-shim";
 import { type BrowserActionContext, numberParam, stringParam } from "./context";
 import {
 	CONTENTEDITABLE_SELECTOR,
@@ -35,6 +45,7 @@ import {
 import { pageOf } from "./gate";
 import { hitAt } from "./geometry";
 import { nodeIdForSelector, readAccessibilityTree } from "./page";
+import { approach } from "./presence-steps";
 import { describeRefusedKey, parsePressChord } from "./press-chord";
 
 /**
@@ -624,17 +635,20 @@ export async function click(
 	const contents = record.view.webContents;
 	const before = pageOf(record.view).url;
 	const node = await resolveNode(ctx, record, targetOf(params));
+	// Show where the click is going, then make sure no person is mid-gesture.
+	// Before the listener and the clipboard arm below, so a refusal here leaves
+	// nothing to undo.
+	await approach(ctx, record, params, node);
 
-	// Race a short grace window for a navigation the click may start. A click is
-	// page-initiated and asynchronous, so hardcoding `navigated: false` mislabels
-	// real navigations even when the returned URL updates.
-	let navigationSeen = false;
-	const onStart = (...args: never[]): void => {
-		const isMainFrame = args[2] as unknown;
-		if (isMainFrame === false) return;
-		navigationSeen = true;
-	};
-	contents.on("did-start-navigation", onStart);
+	// A click is page-initiated and asynchronous, so the navigation it may start
+	// is watched for rather than assumed. Armed BEFORE the dispatch: a synchronous
+	// `pushState` and the click's own fetch are seen before the dispatch call even
+	// returns (`action-settle.ts` carries the measurement and the rules).
+	const settling = watchAction(contents);
+	let outcome: SettleOutcome | null = null;
+	let load: LoadEnd = "none";
+	let committed = false;
+	let dispatched = false;
 	/*
 	 * ARM THE PAGE'S CLIPBOARD WRITE FOR THIS CLICK, before the dispatch.
 	 *
@@ -643,7 +657,8 @@ export async function click(
 	 * "Unable to copy to clipboard" — the operator's own symptom, on the agent's
 	 * route. The arm lives in MAIN memory (`{frameId, expiresAt}`, host clock), so
 	 * there is nothing in the page to read, freeze or forge; it is single-use and
-	 * cleared in this call's own `finally`. What it grants is one clipboard WRITE
+	 * expires 1200 ms after the dispatch by the host's clock (below), or at once
+	 * if the click never reaches the page. What it grants is one clipboard WRITE
 	 * inside the window a real click gives a page, never a read
 	 * (`actions/clipboard-shim.ts` states it at the mechanism). A view with no shim
 	 * is simply not armed, and the click behaves exactly as it did before.
@@ -662,27 +677,49 @@ export async function click(
 		// In a frame the click runs in the frame's own session: the function reads
 		// `getBoundingClientRect` and dispatches in-page, so its coordinates are
 		// already frame-local and need no translation (ARCH-1).
+		ctx.presence?.burst(record);
 		await sendIn(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
 			objectId: node.objectId,
 			functionDeclaration: CLICK_FUNCTION,
 			returnByValue: true,
 		});
-		await sleep(1200);
+		dispatched = true;
+		// THE PROTECTION WINDOW OPENS HERE, at the dispatch, and is a fact about
+		// the tab from now on (`armed-window.ts`): the per-hop gate around this
+		// command stays armed until 1200 ms from this instant whatever is sent
+		// next and whether or not this click goes on to succeed, and the
+		// clipboard arm expires at the same instant by the host's own clock.
+		// 1200 ms is how long both were held when the click slept that long.
+		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+		if (armableTarget) {
+			limitHostClipboardArm(contents.id, SETTLE_CAP_MS);
+			// Dropped early by what ends the window early (Take over, the tab
+			// closing); at the deadline it has already expired.
+			ctx.windows?.onEnd(record.tabId, "clipboard-arm", () =>
+				clearHostClipboardArm(contents.id),
+			);
+		}
+		// The answer, unlike the window, waits only until the page has reacted
+		// and gone still, or started to leave. The pointer's click burst is not
+		// tied to it either — it is timed in the page (`presence.ts`).
+		outcome = await settling.wait();
+		// Let a started navigation finish loading so the reported url/title
+		// describe the page that actually arrived rather than the one being left.
+		if (outcome.reason === "navigation") load = await settling.loaded(10_000);
+		committed = settling.committed();
 	} finally {
-		// Cleared on the click's OWN completion path, so nothing the page scheduled
-		// for later rides a window this call justified.
-		if (armableTarget) clearHostClipboardArm(contents.id);
-		contents.removeListener("did-start-navigation", onStart);
+		// A click that never reached the page justified nothing: cleared now.
+		if (armableTarget && !dispatched) clearHostClipboardArm(contents.id);
+		settling.dispose();
 	}
-	if (navigationSeen) {
-		// Let the started navigation settle so the reported url/title describe the
-		// page that actually arrived rather than the one being left.
-		await settle(contents as never, 10_000).catch(() => undefined);
-	}
+	ctx.log(describeSettle("click", record.tabId, outcome, load));
 	ctx.registry.touch(record);
 	const after = pageOf(record.view);
 	return {
-		navigated: navigationSeen || after.url !== before,
+		// The tab LEFT (a commit, or a URL that moved), or is still leaving at
+		// the load ceiling. A navigation that started and ended without a
+		// commit — a 204, a download — took the tab nowhere (review M2).
+		navigated: committed || load === "timeout" || after.url !== before,
 		...frameFields(node),
 		...resolvedFields(node),
 		...after,
@@ -745,11 +782,8 @@ export async function press(
 	// The host's owned-tab lane and per-hop origin gate wrap this operation just
 	// like click/type. Never focus/show the view or choose a caller-supplied target.
 	const before = pageOf(record.view).url;
-	let navigationSeen = false;
-	const onStart = (...args: never[]): void => {
-		if ((args[2] as unknown) !== false) navigationSeen = true;
-	};
-	contents.on("did-start-navigation", onStart);
+	// Armed before the key for the reason `click` gives.
+	const settling = watchAction(contents);
 	try {
 		// ELEMENT focus inside the page, never window activation: it is what lets a
 		// shortcut aimed at one element land on it, and it is the same call `click`
@@ -766,6 +800,7 @@ export async function press(
 					`${target} is inside a cross-origin frame, which press cannot focus; click it, then press without a selector`,
 				);
 			}
+			await approach(ctx, record, params, node);
 			const focus = await sendIn<{ result?: { value?: unknown } }>(
 				ctx,
 				contents,
@@ -787,7 +822,16 @@ export async function press(
 		// A TARGETLESS key goes wherever focus is; if that is a password
 		// manager's prompt, the agent would be typing into vault UI (review B4).
 		// A key aimed at a page element was focused there just above.
-		if (!target) assertKeyNotIntoAuthPrompt(ctx, record);
+		if (!target) {
+			assertKeyNotIntoAuthPrompt(ctx, record);
+			// A key with no target goes wherever focus is, so that is where the
+			// pointer goes too (or it stays put when focus has no box). This is
+			// the one dispatch a person can redirect - by focusing something else
+			// in the instant after this check - which is why the check is here,
+			// immediately before the key, and why the result reports it.
+			const focused = (await ctx.presence?.focusPoint(record)) ?? null;
+			await approach(ctx, record, params, focused);
+		}
 		let keyDownFailed = true;
 		try {
 			await ctx.cdp.send(contents, "Input.dispatchKeyEvent", {
@@ -811,21 +855,28 @@ export async function press(
 			if (keyDownFailed) await release.catch(() => undefined);
 			else await release;
 		}
-		// Enter can submit or follow a link asynchronously. Match click's grace so
-		// the host does not disarm its per-hop gate immediately after keyUp.
-		await sleep(1200);
-		if (navigationSeen)
-			await settle(contents as never, 10_000).catch(() => undefined);
+		// Enter can submit or follow a link asynchronously, so the key gets the
+		// same wait as a click and the host does not disarm its per-hop gate
+		// immediately after keyUp. The same constants: a key's navigation starts
+		// at most 7 ms after the dispatch (n=27), inside the click's floor.
+		// The gate keeps the window the key always had (see `click`).
+		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+		const outcome = await settling.wait();
+		const load =
+			outcome.reason === "navigation" ? await settling.loaded(10_000) : "none";
+		ctx.log(describeSettle("press", record.tabId, outcome, load));
 		ctx.registry.touch(record);
 		const after = pageOf(record.view);
 		return {
 			key: chord.canonical,
-			navigated: navigationSeen || after.url !== before,
+			// As in `click`: left, or still leaving at the ceiling.
+			navigated:
+				settling.committed() || load === "timeout" || after.url !== before,
 			...(node ? { ...frameFields(node), ...resolvedFields(node) } : {}),
 			...after,
 		};
 	} finally {
-		contents.removeListener("did-start-navigation", onStart);
+		settling.dispose();
 	}
 }
 
@@ -956,6 +1007,7 @@ export async function hover(
 	// A point inside a password manager's prompt is not the agent's to move to
 	// (review S1); measured now, per dispatch, and only while one is present.
 	await assertPointOutsideAuthPrompt(ctx, record, x, y);
+	await approach(ctx, record, params, { x, y });
 	await ctx.cdp.send(contents, "Input.dispatchMouseEvent", {
 		type: "mouseMoved",
 		x,
@@ -1000,6 +1052,7 @@ export async function type(
 	const target = targetOf(params);
 	const node = await resolveNode(ctx, record, target);
 	const text = typeof params.text === "string" ? params.text : "";
+	await approach(ctx, record, params, node);
 
 	const typed = await typeInto(ctx, contents, node, text, target);
 	if (typed) {

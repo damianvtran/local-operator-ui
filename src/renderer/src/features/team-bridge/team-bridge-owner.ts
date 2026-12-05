@@ -276,6 +276,7 @@ export function useBridgeOwner(accountId?: string) {
 	};
 	return {
 		accountId: captured.accountId,
+		epoch: captured.epoch,
 		isCurrent,
 		isReadCurrent,
 		isAuthorityCurrent,
