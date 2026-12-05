@@ -269,6 +269,12 @@ export class HumanArbiter {
 			if (!held?.pointerDown) return;
 			if (type === "move" && primaryHeld) return;
 			held.pointerDown = false;
+			// A real primary release completes a held click gesture whose DOM
+			// `click` fires on mouse-up: carry attribution into the current owner
+			// generation if authority transferred while the button was held down
+			// (agent review round 3, F6). A stray release without a held press
+			// already returned above.
+			if (type === "primaryUp") this.personPressed(tabId, held);
 			if (held.inFlight > 0) held.during = true;
 			this.wake(held);
 			return;
@@ -450,8 +456,15 @@ export class HumanArbiter {
 	private attribution(tabId: number, state: TabState): PressAttribution | null {
 		const generation = this.generationOf(tabId);
 		if (state.press?.generation !== generation) {
+			// Discard completed press history across ownership transfers, but
+			// preserve an active held press (`pointerDown`) so an open triggered
+			// during a split gesture is not attributed to the receiving driver.
 			state.press = generation
-				? { generation, personPressedLast: false, dispatches: 0 }
+				? {
+						generation,
+						personPressedLast: state.pointerDown,
+						dispatches: 0,
+					}
 				: null;
 		}
 		return state.press;

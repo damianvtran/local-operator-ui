@@ -482,6 +482,37 @@ test("a recheck released after handover cannot mark the same record under its ne
 	assert.equal(controller.personActedLast(tab), true);
 });
 
+test("a split human click releasing an old recheck after handover stays the person's until the new driver acts", async () => {
+	const { tab, arbiter, controller } = rig();
+	const old = { selector: "#go" };
+	await controller.admit(tab, "click", old);
+	controller.authorized(tab, "click", old, true);
+	// Person presses down under the old owner; old command blocks at recheck.
+	arbiter.mouse(tab.tabId, "primaryDown", false);
+	const rechecking = controller.recheck(tab, old);
+	// Hand-over happens while the mouse button is still physically held down.
+	tab.nonce = "receiving-generation";
+	// Only the release arrives under the new owner (no second primaryDown).
+	arbiter.mouse(tab.tabId, "primaryUp", false);
+	await rechecking;
+	controller.markActuation(tab, old);
+	controller.finishActuation(old);
+	assert.equal(
+		controller.personActedLast(tab),
+		true,
+		"DOM click on release belongs to the person, not the receiving driver",
+	);
+	// Control: once the receiving driver dispatches its own action, it owns opens again.
+	const current = { selector: "#go" };
+	await controller.admit(tab, "click", current);
+	controller.authorized(tab, "click", current, true);
+	await controller.recheck(tab, current);
+	controller.markActuation(tab, current);
+	assert.equal(controller.personActedLast(tab), false);
+	controller.finishActuation(current);
+	assert.equal(controller.personActedLast(tab), false);
+});
+
 test("Take over outranks a pending dispatch but cannot outlive its authority", async () => {
 	const { tab, arbiter, controller } = rig();
 	const params = { selector: "#go" };

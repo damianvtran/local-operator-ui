@@ -384,3 +384,78 @@ test("handover or revoke isolates both press history and dispatch cleanup", () =
 		"revoked dispatch cannot mask the new press",
 	);
 });
+
+test("a human click split across handover or revoke/re-hand stays the person's until the new driver acts", () => {
+	// Agent review round 3, F6: button-down under the old generation, transfer
+	// while physically held, button-up under the new generation triggers DOM click.
+	let generation = "first-driver";
+	const a = arbiter(() => generation);
+
+	// 1. Direct handover while primary button is held -> release in new generation.
+	a.mouse(1, "primaryDown", false);
+	generation = "receiving-driver";
+	a.mouse(1, "primaryUp", false);
+	assert.equal(
+		a.personActedLast(1),
+		true,
+		"release of a held press carries human attribution into the receiving generation",
+	);
+	// Once the receiving driver acts, subsequent opens are the driver's again.
+	const endReceiving = a.beginActuation(1);
+	assert.equal(a.personActedLast(1), false, "in-flight receiving dispatch");
+	endReceiving();
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"receiving driver owns opens after its own actuation",
+	);
+
+	// 2. Revoke then re-hand while primary button is held -> release in new generation.
+	a.mouse(1, "primaryDown", false);
+	generation = null;
+	generation = "after-revoke";
+	assert.equal(
+		a.personActedLast(1),
+		true,
+		"an open during the still-held gesture is also not attributed to the new driver",
+	);
+	a.mouse(1, "primaryUp", false);
+	assert.equal(a.personActedLast(1), true);
+	a.beginActuation(1)();
+	assert.equal(a.personActedLast(1), false);
+
+	// 3. User-owned tab (null generation) handed over while button is held.
+	generation = null;
+	a.mouse(2, "primaryDown", false);
+	generation = "handed-from-user";
+	a.mouse(2, "primaryUp", false);
+	assert.equal(a.personActedLast(2), true);
+	a.beginActuation(2)();
+	assert.equal(a.personActedLast(2), false);
+
+	// 4. Negative controls: completed click before handover is still discarded,
+	// a stray release with nothing held never marks a press, and a leave before
+	// any open clears the hold without attributing a later page-initiated open.
+	a.mouse(1, "primaryDown", false);
+	a.mouse(1, "primaryUp", false);
+	generation = "fresh-after-complete";
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"completed click from an earlier generation is still discarded",
+	);
+	a.mouse(1, "primaryUp", false);
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"stray release without a held press does not claim attribution",
+	);
+	a.mouse(1, "primaryDown", false);
+	generation = "fresh-after-leave";
+	a.mouse(1, "mouseLeave", false);
+	assert.equal(
+		a.personActedLast(1),
+		false,
+		"leaving without releasing clears the hold without marking the new generation",
+	);
+});

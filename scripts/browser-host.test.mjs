@@ -16641,6 +16641,53 @@ test("a departing driver's pending navigation cannot claim or drain the new driv
 	assert.deepEqual(next.opened_tabs, { opened: 0, held: 1, refused: 0 });
 });
 
+for (const transfer of ["direct hand-over", "revoke and re-hand"]) {
+	test(`a human click split across ${transfer} does not send opened_tabs to the receiving driver`, async () => {
+		const { host, registry, cdp, record, arbiter, act } = await presenceRig();
+		installClickFixture(cdp, () => {});
+		registry.ownerChanged = (tab) => host.forgetOpenedTabs(tab.tabId);
+		// Person starts the click under session A.
+		arbiter.mouse(record.tabId, "primaryDown", false);
+		if (transfer === "revoke and re-hand") {
+			host.revokeHandOver(record.tabId);
+		}
+		host.handOver(record.tabId, "receiving-driver");
+		const freshTab = mod.surfaceToken(record);
+		assert.ok(freshTab);
+		// Person releases under session B -> page's click handler opens a child tab.
+		arbiter.mouse(record.tabId, "primaryUp", false);
+		host.notePageOpened(record.tabId, "opened", openedChild().probe);
+		host.notePageOpenRefused(record.tabId);
+		// Departed driver A's handle is closed; receiving driver B gets clicks: 1
+		// and NO opened_tabs notice.
+		await assert.rejects(() => act("read"), { code: "tab_closed" });
+		const firstRead = await host.dispatch(
+			"snapshot",
+			{ tab: freshTab, requester: "session:receiving-driver" },
+			"b-after-split-click",
+		);
+		assert.equal(firstRead.human_activity?.clicks, 1);
+		assert.equal("opened_tabs" in firstRead, false);
+		// Control: once receiving driver B actually acts, its own child IS reported.
+		await host.dispatch(
+			"press",
+			{ tab: freshTab, key: "Tab", requester: "session:receiving-driver" },
+			"b-acts",
+		);
+		host.notePageOpened(record.tabId, "opened", openedChild().probe);
+		const afterAgent = await host.dispatch(
+			"snapshot",
+			{ tab: freshTab, requester: "session:receiving-driver" },
+			"b-after-agent-action",
+		);
+		assert.deepEqual(afterAgent.opened_tabs, {
+			opened: 1,
+			held: 0,
+			refused: 0,
+		});
+	});
+}
+
 test("Take over wins while an agent dispatch is still pending", async () => {
 	const { host, cdp, record, arbiter, act } = await presenceRig();
 	installClickFixture(cdp, () => {
