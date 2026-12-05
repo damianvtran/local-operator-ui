@@ -299,12 +299,17 @@ contract.
   hold in your lane if no release PR is open).
   - **Fold first, re-derive second (one command, not two commits):** merge
     `origin/main`, then run `pnpm evidence:fold` **before pushing**.
-    `scripts/evidence-fold.mjs` merges per field at every depth from git's three
-    sides, re-derives counts (including `partialCapture.refreshedFrames` outside
-    `supplementary`), verifies `stampFailures`, `citationFailures`, and (when
-    deep enough) `citationAncestryFailures`, restores conflicts via
-    `git checkout -m` on refusal, and amends an unpushed merge tip (or prints a
-    `git commit` command if already pushed). `pnpm evidence:fold:install` wires
+    `scripts/evidence-fold.mjs` merges git's three sides by field: this branch
+    owns pass-describing fields when both sides edit them, listings are unioned,
+    and shared objects merge by key at every depth. Re-derive counts from the
+    pending merge index or committed `HEAD`, not unstaged files (including
+    `partialCapture.refreshedFrames` outside `supplementary`). The tool checks
+    `stampFailures`, `citationFailures`, and (when deep enough)
+    `citationAncestryFailures`, restoring the conflict via `git checkout -m` on
+    refusal. In a pending merge, stage the result in that merge; after a merge,
+    amend only if the manifest is the sole staged path and `HEAD` is not
+    reachable from a remote-tracking ref. Otherwise the tool prints the
+    `git commit` command instead. `pnpm evidence:fold:install` wires
     the merge driver (also run by `prepare`); `pnpm evidence:fold:check` checks
     the merge-driver wiring (not the push hook). The driver resolves **merges
     only** and refuses rebase, cherry-pick, revert, `am`, and stash-pop.
@@ -325,11 +330,13 @@ contract.
   `git rev-parse --is-shallow-repository` in the checkout you are using. The
   default CI checkout is shallow; on a shallow checkout
   `evidence-manifest.test.mjs` skips citation ancestry. Even a deep local
-  checkout can appear to pass via sibling scratch branches. Never cite a local or CI green as
-  citation proof; verify with `git fetch --unshallow` or invoke
-  `citationFailures` / `citationAncestryFailures` from
-  `scripts/check-evidence.mjs` restricted to `refs/remotes/**` and
-  `refs/tags/**` against `origin/<branch>`.
+  checkout can appear to pass via sibling scratch branches. Before citing a
+  manifest pass, fetch the PR branch (`git fetch origin <branch>`) and unshallow
+  if needed (`git fetch --unshallow`). Depth makes the history readable; it is
+  not proof of reachability. Run both `citationFailures` and
+  `citationAncestryFailures` from `scripts/check-evidence.mjs` with a git reader
+  restricted to `refs/remotes/**` and `refs/tags/**`, asking ancestry against
+  `origin/<branch>`, not `HEAD`.
 - **Missing-summary rule (CI log truncation):** `gh run view --log` truncates
   large logs mid-suite. Before diagnosing any CI failure, fetch the complete raw
   log via
@@ -405,11 +412,17 @@ or `LOCAL_OPERATOR_UI_WINDOW_SIZE` (clamped at the `800x600` floor and logged):
 | `inactive` | shown with `showInactive()`: visible, never activated, never takes focus | watched runs, native dialogs, compositor vibrancy, and focus-dependent checks |
 | `normal` | `show()` — raises and focuses the window | a human starting the app; **never an agent run** |
 
+**Launch-time authority:** `src/main/index.ts` takes a `launchEnv` snapshot
+before dotenv. Resolve window mode, dev-driver opt-in, and telemetry from that
+snapshot, never the post-dotenv `process.env`: a checkout `.env` must not raise
+a window, arm the driver, or re-enable telemetry.
+
 **Assumed-headless signals:** omitting the mode resolves to `headless` (logged
 on stdout with the triggering signal) when either: (1) a rig switch is present
-(`--user-data-dir` or `--remote-debugging-port`), or (2) on macOS/Linux, the
-launch is unpackaged (`packaged === false`) and has no TTY on stdout/stderr.
-Windows stays explicit (`normal` unless named). A staged `.app` bundle has
+(`--user-data-dir` or `--remote-debugging-port`), on any platform, or (2) on
+macOS/Linux the launch is unpackaged (`packaged === false`) and neither stdin
+nor stdout is a TTY. Windows excludes only the TTY heuristic; without a mode
+or rig switch it defaults to `normal`. A staged `.app` bundle has
 `packaged === true`, so staged-bundle rigs must pass `--window-mode=headless`
 (or `inactive`) or a rig switch. An empty/blank `LOCAL_OPERATOR_UI_WINDOW_MODE`
 counts as unset; an unrecognized typo falls back to `normal` and logs loudly.
@@ -1119,8 +1132,9 @@ or macOS native proofs. Triggered by `pull_request: [labeled]` in
 
 - Ordinary feature/bugfix PRs run 2-hop `affected-tests` on 1 Linux runner (0
   macOS jobs).
-- `BROAD` / `>210`-file / `run-full-suite`-labelled PRs run the full sharded
-  desktop suite.
+- `BROAD` changes, the `run-full-suite` label, or **more than 210 selected
+  affected test files** (`affected.json.files.length` after two-hop selection,
+  not the number of files changed by the PR) trigger the full sharded suite.
 - 1-line `chore(release)` bumps and inert `docs/**` PRs fast-pass (`mode=skip`).
 - Nightly `schedule` on `main` (and manual
   `gh workflow run full-suite.yml --ref <branch> -f native_proofs=true`) run the
@@ -1235,9 +1249,13 @@ MERGE_SHA=$(gh pr view <claim-pr-number> --json mergeCommit --jq .mergeCommit.oi
 #     CI's Evidence Structure checks only tracked structure because docs/evidence-frames/
 #     is gitignored. Most declared sets are live/hand captures rather than regenerated
 #     frames from scripts/capture-evidence.mjs, so seed the frames tree once from a
-#     captured checkout via APFS clone (zero extra bytes) and run the sweep:
-cp -Rc <captured-checkout>/docs/evidence-frames "$WT/docs/evidence-frames"
-(cd "$WT" && node scripts/check-evidence.mjs)
+#     captured checkout via APFS clone only if the destination does not exist.
+#     Set CAPTURED_CHECKOUT to the source checkout before seeding. Copying into
+#     an existing directory would nest evidence-frames; sweep it in place instead.
+frames="$WT/docs/evidence-frames"
+if [ ! -e "$frames" ] && [ ! -L "$frames" ]; then
+  cp -Rc "${CAPTURED_CHECKOUT:?set the captured checkout}/docs/evidence-frames" "$frames"
+fi && (cd "$WT" && node scripts/check-evidence.mjs)
 #     Record `tree under review: src=... scripts=...` and `Evidence holds: ...` in the
 #     release PR body and Release notes. If frames are absent/empty, record
 #     `pixel sweep: not performed (no frames tree)` (never claim pixel coverage;
@@ -1425,8 +1443,9 @@ invitation is not proof of write access.
 ### Desktop CI capacity partitions
 
 Per-push PR CI does not run desktop shards; `.github/workflows/full-suite.yml`
-runs them on the PR merge gate (`BROAD` / `>210`-file / `run-full-suite`),
-nightly `schedule` on `main`, and `workflow_dispatch`.
+runs them at the PR merge gate for `BROAD`, more than 210 selected affected test
+files (not changed files), or `run-full-suite`; also nightly on `main` and via
+`workflow_dispatch`.
 
 - **Derived inventory (`scripts/desktop-test-inventory.mjs`):** every
   `scripts/**/*.test.mjs` minus the explained `EXEMPT` table plus explicit
