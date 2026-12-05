@@ -3456,7 +3456,13 @@ export const CreateSheetStoreBusy: Story = {
 				) !== null,
 			"the create sheet refusal",
 		);
-		if (bridgeOps.map(({ op }) => op).join(",") !== "projects.create") {
+		// `useCreateProject` inherits the query client's default `mutations.retry: 1`,
+		// so a 503 refusal records two `projects.create` attempts; assert that only
+		// creates ran and no follow-up patch was issued.
+		if (
+			bridgeOps.length === 0 ||
+			bridgeOps.some((entry) => entry.op !== "projects.create")
+		) {
 			throw new Error(
 				"Expected only the refused create, with no follow-up patch",
 			);
