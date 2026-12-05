@@ -1483,32 +1483,39 @@ test("every python-running runCommand call site in the update service passes the
 	// ships, either by path or through the pip command builder - or, for the global
 	// install's own `lop update` child, the resolved console script, which is that
 	// install's interpreter by a shebang. `codesign` is the file's other call site
-	// and wants the inherited environment, not this one.
-	const pythonCalls = calls.filter(({ text }) =>
-		/pythonPath|pip\.command|consolePath/.test(text),
+	// and wants the inherited environment, not this one. `verifyInstalledEnvironment`
+	// runs `pythonPath` in isolated mode (`-I -B`) with its own clean allowlist env
+	// wrapped directly in `withPythonBytecodeCache(..., home)`, so it is classified
+	// and asserted separately below.
+	const pythonCalls = calls.filter(
+		({ text }) =>
+			/pythonPath|pip\.command|consolePath/.test(text) &&
+			!/probeScript/.test(text),
 	);
 
 	// Asserted rather than assumed, so a reorganisation cannot make this pass by
-	// finding nothing: the probe, the pip install, the global install's update child
-	// and the update path's own `python -m venv` are the ones that run python, beside
-	// the macOS `codesign`/`unzip` probes and the installer list probe below.
+	// finding nothing: the probe, the pip install, the isolated verification probe,
+	// the global install's update child and the update path's own `python -m venv`
+	// are the ones that run python, beside the macOS `codesign`/`unzip` probes and
+	// the installer list probe below.
 	/*
-	 * NINE total `runCommand` call sites:
+	 * TEN total `runCommand` call sites:
 	 * - 2 macOS bundle seal / designated-requirement probes (`SEAL_PROBE_TIMEOUT_MS`:
 	 *   `readBundleSeal`'s `codesign --verify` and `readInstalledDesignatedRequirement`'s
 	 *   `codesign --display -r-`)
 	 * - 3 staged-artifact signature probes (`STAGED_SIGNATURE_PROBE_TIMEOUT_MS`:
 	 *   two `unzip` calls and `codesign -d --entitlements`)
-	 * - 4 Python-running sites (`probeInstallerList`, `installEnvironmentInto`'s
-	 *   `python -m venv`, `readBundledBackendVersion`'s `pip show`, and
-	 *   `installEnvironmentInto`'s pip upgrade) — plus `runInOwnProcessGroup` below.
+	 * - 5 Python-running sites (`probeInstallerList`, `installEnvironmentInto`'s
+	 *   `python -m venv`, `verifyInstalledEnvironment`'s isolated `-I -B` probe,
+	 *   `readBundledBackendVersion`'s `pip show`, and `runPipInstallCommand`'s pip
+	 *   upgrade) — plus `runInOwnProcessGroup` below.
 	 * None of the five macOS tool probes runs python, so they carry no `env:` guard
 	 * and are asserted by name below rather than hiding inside a grown total.
 	 */
 	assert.equal(
 		calls.length,
-		9,
-		`expected the file's nine runCommand call sites, found ${calls.length}`,
+		10,
+		`expected the file's ten runCommand call sites, found ${calls.length}`,
 	);
 	const sealProbeCalls = calls.filter(
 		({ text }) =>
@@ -1609,6 +1616,52 @@ test("every python-running runCommand call site in the update service passes the
 		/env:\s*\{\s*\.\.\.this\.pythonSpawnEnv\(\),\s*PATH:\s*updatePath\s*\}/,
 		"the global install's update child must pass the guarded environment plus the installer PATH",
 	);
+	/*
+	 * `verifyInstalledEnvironment` runs `pythonPath` in isolated mode (`-I -B`)
+	 * against a freshly installed update environment before handing off to the
+	 * full server smoke check. Unlike the other Python call sites here, it builds
+	 * a clean allowlist environment (zero ambient `process.env` spread) and wraps
+	 * it directly with `withPythonBytecodeCache(..., home)` right above
+	 * `runCommand`. Assert the `-I -B` flags, the `env: isolatedEnv` hand-off,
+	 * the `withPythonBytecodeCache(..., home)` binding, and the absence of any
+	 * ambient `...process.env` spread.
+	 */
+	const verifyAt = source.indexOf("private async verifyInstalledEnvironment(");
+	assert.ok(
+		verifyAt >= 0,
+		"expected `private async verifyInstalledEnvironment(` in src/main/update-service.ts",
+	);
+	const verifyProbeCalls = calls.filter(({ text }) => /probeScript/.test(text));
+	assert.equal(
+		verifyProbeCalls.length,
+		1,
+		`expected verifyInstalledEnvironment's one runCommand call site, found ${verifyProbeCalls.length}`,
+	);
+	assert.ok(
+		verifyProbeCalls[0].at > verifyAt,
+		"verifyInstalledEnvironment's runCommand call site must appear after its method declaration",
+	);
+	assert.match(
+		verifyProbeCalls[0].text,
+		/\[\s*"-I",\s*"-B",\s*"-c",\s*probeScript\s*\]/,
+		`verifyInstalledEnvironment must run with ["-I", "-B", "-c", probeScript]: ${verifyProbeCalls[0].text.replace(/\s+/g, " ")}`,
+	);
+	assert.match(
+		verifyProbeCalls[0].text,
+		/env:\s*isolatedEnv\b/,
+		`verifyInstalledEnvironment must pass its isolated bytecode-guarded environment: ${verifyProbeCalls[0].text.replace(/\s+/g, " ")}`,
+	);
+	const verifyPreamble = source.slice(verifyAt, verifyProbeCalls[0].at);
+	assert.match(
+		verifyPreamble,
+		/const isolatedEnv = withPythonBytecodeCache\([\s\S]*?,\s*home,?\s*\);/,
+		"verifyInstalledEnvironment must build isolatedEnv via withPythonBytecodeCache(..., home)",
+	);
+	assert.doesNotMatch(
+		verifyPreamble,
+		/\.\.\.process\.env/,
+		"verifyInstalledEnvironment must not spread ambient process.env into isolatedEnv",
+	);
 	assert.equal(
 		pythonCalls.length,
 		2,
@@ -1619,6 +1672,7 @@ test("every python-running runCommand call site in the update service passes the
 		...stagedSignatureCalls,
 		...probeCalls,
 		...venvCalls,
+		...verifyProbeCalls,
 		...pythonCalls,
 	]);
 	assert.equal(
@@ -2983,6 +3037,69 @@ const HARNESS_PYTHON_SPAWN_SITES = [
 		index: 2,
 		env: /env:\s*pythonChildEnv\(\)/,
 		why: "reads the version an installed build generation carries by running that generation's own interpreter; it is a REAL install tree under the operator's home rather than a fixture, so the environment is stated rather than inherited",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 5,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "probes whether a host python3 interpreter is available before parsing and executing the install scripts' embedded verification probe",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 6,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "syntax-checks the embedded verification Python probe extracted from the macOS, Linux, and Windows install scripts via ast.parse",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 7,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "creates a scratch --without-pip venv for the real-path isolated-mode (-I -B) verification probe test",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 8,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "queries sysconfig purelib inside the scratch venv with -I -B so the test writes its stub app and packaging shim into the right site-packages",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 9,
+		env: /env:\s*pythonChildEnv\(\{\s*extra:\s*\{\s*PYTHONPATH:\s*poisonDir\s*\}\s*\}\)/,
+		why: "negative control running the extracted probe with -B (no -I) and an explicit poisoned PYTHONPATH to prove unisolated runs observe external .dist-info",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 10,
+		env: /env:\s*pythonChildEnv\(\{\s*extra:\s*\{\s*PYTHONPATH:\s*poisonDir\s*\}\s*\}\)/,
+		why: "shipped -I -B invocation of the extracted probe under the same poisoned PYTHONPATH and CWD to prove isolated mode ignores external .dist-info",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 4,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "probes whether a host python3 interpreter is available before syntax-checking and running DEPENDENCY_PROBE",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 5,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "syntax-checks the shipped DEPENDENCY_PROBE Python source via ast.parse",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 6,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "runs the shipped DEPENDENCY_PROBE against a scratch fake site-packages directory with broken and optional requirements",
 	},
 	{
 		file: "scripts/submit-latency.test.mjs",

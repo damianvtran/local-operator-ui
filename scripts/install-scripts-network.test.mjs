@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pythonChildEnv } from "./python-child-env.mjs";
 
 /*
  * The first-run install scripts under `src/main/backend/scripts/` must not fetch
@@ -1123,8 +1124,10 @@ fi
 	// all three scripts AND prove `-I -B` ignores poisoned PYTHONPATH / CWD `.dist-info`.
 	const pythonBin = ["python3", "/usr/bin/python3"].find(
 		(candidate) =>
-			spawnSync(candidate, ["-c", "import ast"], { stdio: "ignore" }).status ===
-			0,
+			spawnSync(candidate, ["-c", "import ast"], {
+				stdio: "ignore",
+				env: pythonChildEnv(),
+			}).status === 0,
 	);
 	if (pythonBin) {
 		const probes = [
@@ -1153,7 +1156,7 @@ fi
 			const parsed = spawnSync(
 				pythonBin,
 				["-c", "import ast, sys; ast.parse(sys.argv[1])", probe],
-				{ encoding: "utf8" },
+				{ encoding: "utf8", env: pythonChildEnv() },
 			);
 			assert.equal(
 				parsed.status,
@@ -1172,7 +1175,7 @@ fi
 			const mkVenv = spawnSync(
 				pythonBin,
 				["-m", "venv", "--without-pip", testVenv],
-				{ encoding: "utf8" },
+				{ encoding: "utf8", env: pythonChildEnv() },
 			);
 			if (mkVenv.status === 0) {
 				const venvPython = join(testVenv, "bin", "python");
@@ -1184,7 +1187,7 @@ fi
 						"-c",
 						"import sysconfig; print(sysconfig.get_path('purelib'))",
 					],
-					{ encoding: "utf8" },
+					{ encoding: "utf8", env: pythonChildEnv() },
 				);
 				assert.equal(purelibRun.status, 0, purelibRun.stderr);
 				const sitePackages = purelibRun.stdout.trim();
@@ -1250,12 +1253,11 @@ class Requirement:
 				);
 
 				const extractedProbe = probes[0][1];
-				const poisonedEnv = { ...process.env, PYTHONPATH: poisonDir };
 
 				// Negative control: without `-I`, PYTHONPATH/CWD poisons importlib.metadata.
 				const unisolated = spawnSync(venvPython, ["-B", "-c", extractedProbe], {
 					cwd: poisonDir,
-					env: poisonedEnv,
+					env: pythonChildEnv({ extra: { PYTHONPATH: poisonDir } }),
 					encoding: "utf8",
 				});
 				assert.equal(
@@ -1274,7 +1276,7 @@ class Requirement:
 					["-I", "-B", "-c", extractedProbe],
 					{
 						cwd: poisonDir,
-						env: poisonedEnv,
+						env: pythonChildEnv({ extra: { PYTHONPATH: poisonDir } }),
 						encoding: "utf8",
 					},
 				);

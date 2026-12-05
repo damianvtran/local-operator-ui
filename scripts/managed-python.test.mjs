@@ -37,6 +37,7 @@ import {
 	privatePythonSeedCheck,
 	releaseAttachTargets,
 } from "./python-artifact-layout.mjs";
+import { pythonChildEnv } from "./python-child-env.mjs";
 import { bundledPythonCheck, spawnRunner } from "./verify-macos-artifacts.mjs";
 
 /**
@@ -2500,18 +2501,21 @@ exit 0
 	assert.match(probeSource, /Backend dependency conflict detected:/);
 	const pythonBin = ["python3", "/usr/bin/python3"].find((candidate) => {
 		try {
-			execFileSync(candidate, ["-c", "import sys"], { stdio: "ignore" });
+			execFileSync(candidate, ["-c", "import sys"], {
+				stdio: "ignore",
+				env: pythonChildEnv(),
+			});
 			return true;
 		} catch {
 			return false;
 		}
 	});
 	if (pythonBin) {
-		execFileSync(pythonBin, [
-			"-c",
-			"import ast, sys; ast.parse(sys.argv[1])",
-			probeSource,
-		]);
+		execFileSync(
+			pythonBin,
+			["-c", "import ast, sys; ast.parse(sys.argv[1])", probeSource],
+			{ env: pythonChildEnv() },
+		);
 		const fakeSite = join(scratch, "fake-site");
 		mkdirSync(join(fakeSite, "packaging"), { recursive: true });
 		mkdirSync(join(fakeSite, "broken_pkg-1.0.0.dist-info"), {
@@ -2582,7 +2586,11 @@ class Requirement:
 					"-c",
 					`import sys; sys.path = [${JSON.stringify(fakeSite)}] + sys.path\n${probeSource}`,
 				],
-				{ encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+				{
+					encoding: "utf8",
+					stdio: ["ignore", "pipe", "pipe"],
+					env: pythonChildEnv(),
+				},
 			);
 		} catch (error) {
 			probeErr = error;
