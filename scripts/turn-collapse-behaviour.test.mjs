@@ -1164,6 +1164,21 @@ test("a settle does not collapse an expanded bar out from under the reader's foc
 
 test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	__resetTurnCollapseOpen();
+	// Exercise `useScrollPaging` render-window widening directly without
+	// default-on DOM virtualization (>40 slots) hiding newly widened off-screen bars.
+	const prevDomWindow = window.localStorage.getItem(
+		"canonicalTranscriptDomWindow",
+	);
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => {
+		if (prevDomWindow === null)
+			window.localStorage.removeItem("canonicalTranscriptDomWindow");
+		else
+			window.localStorage.setItem(
+				"canonicalTranscriptDomWindow",
+				prevDomWindow,
+			);
+	});
 	/*
 	 * AGENT REVIEW ROUND 1, MAJOR-1. The window only ever GROWS, so a widen
 	 * (the reader's scroll-up, the open's snap, a jump's mount) presents bars
@@ -5512,6 +5527,21 @@ test("A5: opening a new run preserves prior tail TurnSummary DOM identity and ex
 });
 
 test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, zero collapsePlan re-runs, and memoized trace components", async (t) => {
+	// Keep all 15 settled turns (47 slots) mounted so the assertion measures
+	// memoization across every mounted turn bar rather than default-on virtualization.
+	const prevDomWindow = window.localStorage.getItem(
+		"canonicalTranscriptDomWindow",
+	);
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => {
+		if (prevDomWindow === null)
+			window.localStorage.removeItem("canonicalTranscriptDomWindow");
+		else
+			window.localStorage.setItem(
+				"canonicalTranscriptDomWindow",
+				prevDomWindow,
+			);
+	});
 	// Verify TraceFold, TurnSummary, ToolRow, and TranscriptEntrySlot are all React.memo wrapped.
 	const MEMO_TYPE = Symbol.for("react.memo");
 	assert.equal(ToolRow.$$typeof, MEMO_TYPE, "ToolRow is memoized");

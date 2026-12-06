@@ -609,12 +609,30 @@ export function useScrollPaging({
 		(id: string): AnchorSample | null => {
 			const el = containerRef.current;
 			if (!el) return null;
-			const escapedId = CSS.escape(id);
+			// Guard `CSS.escape` for minimal/JSDOM hosts where global `CSS` is absent.
 			// A projected Ask keeps its leased request id as an alias when its
 			// primary record id switches to the durable receipt's journal id.
-			const row = el.querySelector<HTMLElement>(
-				`[data-record-id="${escapedId}"], [data-lo-layout-anchor="${escapedId}"], [data-ask-request-id="${escapedId}"]`,
-			);
+			let row: HTMLElement | null = null;
+			if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+				const escapedId = CSS.escape(id);
+				row = el.querySelector<HTMLElement>(
+					`[data-record-id="${escapedId}"], [data-lo-layout-anchor="${escapedId}"], [data-ask-request-id="${escapedId}"]`,
+				);
+			} else {
+				const candidates = el.querySelectorAll<HTMLElement>(
+					"[data-record-id], [data-lo-layout-anchor], [data-ask-request-id]",
+				);
+				for (const candidate of candidates) {
+					if (
+						candidate.dataset.recordId === id ||
+						candidate.dataset.loLayoutAnchor === id ||
+						candidate.dataset.askRequestId === id
+					) {
+						row = candidate;
+						break;
+					}
+				}
+			}
 			if (!row) return null;
 			return {
 				id,

@@ -133,6 +133,7 @@ const bundle = await build({
 						export const desktopRequest = async () => ({ status: 200, body: {} });
 						export const desktopMedia = async () => null;
 						export const subscribeDesktopStream = () => () => {};
+						export const discardHoverPrewarmedStream = () => {};
 						export const discardPrewarmedStream = () => {};
 						export const prewarmSessionStream = () => {};
 						export const prewarmedSessionStreamId = () => null;

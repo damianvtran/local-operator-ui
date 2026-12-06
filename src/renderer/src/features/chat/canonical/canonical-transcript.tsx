@@ -6895,12 +6895,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	})();
 	useLayoutEffect(() => {
 		commits.current += 1;
-		if (!perfHudEnabled) return;
+		// Keep one per-commit mark for load-sequence diagnostics (`session-load-sequence`),
+		// capped at 200 entries with zero `getEntriesByName()` calls per commit so
+		// `PerformanceTimeline` never grows unboundedly in long sessions.
+		if (commits.current > 200 && commits.current % 200 === 0) {
+			performance.clearMarks("lop:transcript:render");
+		}
 		performance.mark("lop:transcript:render", {
 			detail: { rows: visible.length, commit: commits.current },
 		});
-		const marks = performance.getEntriesByName("lop:transcript:render", "mark");
-		if (marks.length > 200) performance.clearMarks("lop:transcript:render");
 	});
 	// Opt-in DEV perf HUD readout (`localStorage.lopPerfHud === "on"`). Avoids
 	// unbounded PerformanceTimeline growth and 1 Hz sorting/setState churn by default.
@@ -9532,15 +9535,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 																)),
 													)
 												: [];
-											// Read cached heights only during render (never call
-											// `getBoundingClientRect()` inside JSX `.map()`, which forces
-											// synchronous layout/reflow). `slotExtents` and `oldPlan.heights`
-											// are maintained asynchronously via layout effects and the
-											// persistent `ResizeObserver`.
+											// Read only the changing span's OLD mounted boxes when a
+											// structural representation swap actually happens
+											// (`oldPieces` is empty on non-structural updates such as
+											// streaming prose tokens). When `domWindow.enabled`, use
+											// the window's cached heights from `oldPlan`; when
+											// `!domWindow.enabled`, read the live outgoing slot via O(1)
+											// `slotElementsRef` so slots that grew after initial mount
+											// collapse smoothly without DOM scans (R1-3 / U3 / D9).
 											const oldHeights = oldPieces.map((entry) => {
 												if (domWindow.enabled) {
 													const planned = oldPlan.heights.get(entry.key);
 													if (planned !== undefined) return planned;
+												} else {
+													const el = slotElementsRef.current.get(entry.key);
+													if (el?.isConnected) {
+														return el.getBoundingClientRect().height;
+													}
 												}
 												const extent = slotExtents.current.get(entry.key);
 												if (extent !== undefined)

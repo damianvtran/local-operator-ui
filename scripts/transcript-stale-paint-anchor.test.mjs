@@ -335,10 +335,10 @@ const heavyToolRecord = (id, bytes) => ({
 
 test("a heavy transcript the cache cannot keep whole lands bottom-packed", () => {
 	__resetPaintCache();
-	// Five ~250 KB results against the 1 MiB per-conversation ceiling: the same
-	// trim the probe's 500/700 KB fixtures hit, on a conversation whose page said
-	// there was nothing older.
-	const rows = Array.from({ length: 5 }, (_, index) =>
+	// Nine ~250 KB results (2.25 MiB) against the 2 MiB per-conversation ceiling:
+	// the same trim the probe's heavy fixtures hit, on a conversation whose page
+	// said there was nothing older.
+	const rows = Array.from({ length: 9 }, (_, index) =>
 		heavyToolRecord(`tool:${index}`, 250 * 1024),
 	);
 	writePaint("heavy", {

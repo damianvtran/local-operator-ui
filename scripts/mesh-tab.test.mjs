@@ -4582,7 +4582,7 @@ test("the renderer sizes its deadline from the REQUEST, and its give-up carries 
 	 */
 	assert.match(
 		api,
-		/withDeadline\(\s*window\.api\.desktop\.request\(request\),\s*request,?\s*\)/,
+		/withDeadline\(\s*(?:window\.api\.desktop\.request\(request\)|ipcPromise),\s*request(?:,\s*signal)?,?\s*\)/,
 		"the request is passed, not its op: the transfer's bound is sized from the request",
 	);
 	assert.doesNotMatch(
@@ -4592,7 +4592,7 @@ test("the renderer sizes its deadline from the REQUEST, and its give-up carries 
 	);
 	assert.match(
 		api,
-		/function withDeadline\(\s*pending: Promise<DesktopResponse>,\s*request: DesktopRequest,\s*\)/,
+		/function withDeadline\(\s*pending: Promise<DesktopResponse>,\s*request: DesktopRequest,(?:\s*signal\?: AbortSignal,)?\s*\)/,
 		"the parameter is the request, which is what the deadline is derived from",
 	);
 	assert.match(api, /desktopRequestTimeoutMs\(request\)/);

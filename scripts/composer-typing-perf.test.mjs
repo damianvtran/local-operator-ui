@@ -516,6 +516,9 @@ const runPersistenceWindow = async () => {
 	);
 	windowResult.persistedAttachmentCount =
 		persisted?.inputByConversation?.[IDENTITY]?.attachments?.length ?? 0;
+	windowResult.inMemoryAttachmentCount =
+		useConversationInputStore.getState().inputByConversation?.[IDENTITY]
+			?.attachments?.length ?? 0;
 	windowResult.persistedBytes =
 		window.localStorage.getItem(PERSIST_KEY)?.length ?? 0;
 
@@ -1182,10 +1185,19 @@ test(`${ARM} the pin`, async () => {
 		typeof report.B3.bootDraft === "string" && report.B3.bootDraft.length > 0,
 		"the captured payload held no draft to boot from",
 	);
+	// Unuploaded inline `data:` image URLs (6 x 1.5 MB = 9 MB) are intentionally
+	// stripped from `localStorage` inside `partialize` so pasted screenshots never
+	// stall typing or exhaust quota, while in-memory chips remain intact and
+	// disk paths / resolved `digest` refs persist.
 	assert.equal(
 		report.B3.persistedAttachmentCount,
+		0,
+		"raw inline data: URLs without a digest must be stripped from persisted localStorage drafts",
+	);
+	assert.equal(
+		report.B3.inMemoryAttachmentCount,
 		6,
-		"the persisted payload lost the attachments",
+		"stripping inline data: URLs during partialize must leave in-memory attachments intact",
 	);
 	assert.ok(
 		report.B3.rehydrateRestoresDraft,

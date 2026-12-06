@@ -200,7 +200,9 @@ export function openConversation(
 			hoverTimers.delete(sessionId);
 		}
 		try {
-			prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "click"));
+			prewarmSessionStream(sessionId, {
+				...buildPrewarmOptions(sessionId, "click"),
+			});
 			watchPrewarmAbandonment();
 		} catch {
 			// The click proceeds: no prewarm simply means the pane asks for itself.

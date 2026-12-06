@@ -73,6 +73,7 @@ import {
 	MAX_FILE_READ_BYTES,
 	type ReadFileBytesFailure,
 } from "../../../../shared/desktop-contract";
+import { isStagedImagePreviewUrl } from "../../features/chat/utils/staged-image-meta";
 
 import {
 	type HeifPreviewSize,
@@ -229,12 +230,14 @@ const stripFileUrl = (path: string): string =>
 
 /**
  * A path that is already a URL, so there are no bytes to read: `data:` carries
- * its own, `blob:` is an already-minted caller-owned object URL (never revoked
- * by this hook), and `http(s):` is fetched by the element that renders it.
+ * its own, `isStagedImagePreviewUrl` admits ONLY live in-session composer
+ * `blob:` previews registered by `stageImagePreviewUpload` (never dead reloaded
+ * `blob:` URLs, preserving R1-3, and never revoked by this hook), and
+ * `http(s):` is fetched by the element that renders it.
  */
 const isDirectUrl = (path: string): boolean =>
 	path.startsWith("data:") ||
-	path.startsWith("blob:") ||
+	isStagedImagePreviewUrl(path) ||
 	path.startsWith("http://") ||
 	path.startsWith("https://");
 

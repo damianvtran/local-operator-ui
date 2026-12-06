@@ -1210,10 +1210,12 @@ test("the send path refuses on an unreadable attachment, before admission", () =
 	// And the call site refuses on it BEFORE admission, where the composer is still
 	// editable. A refusal after `admitChatDraft` latched the draft would be answered
 	// by the unchanged-payload guard, so the user could not remove the chip and send.
+	const sendStart = page.indexOf(
+		"await encodeAttachments(attachments, content, {",
+	);
+	assert.ok(sendStart >= 0, "chat-page.tsx calls encodeAttachments");
 	const send = page.slice(
-		page.indexOf(
-			"await encodeAttachments(attachments, content, { remoteOwned })",
-		),
+		sendStart,
 		page.indexOf("messageBudgetRefusal(content, images)"),
 	);
 	assert.match(
@@ -1301,10 +1303,12 @@ test("the image ceiling is reported by the encoder and refused, not trimmed, on 
 	const page = stripComments(
 		"src/renderer/src/features/chat/components/chat-page.tsx",
 	);
+	const sendStart = page.indexOf(
+		"await encodeAttachments(attachments, content, {",
+	);
+	assert.ok(sendStart >= 0, "chat-page.tsx calls encodeAttachments");
 	const send = page.slice(
-		page.indexOf(
-			"await encodeAttachments(attachments, content, { remoteOwned })",
-		),
+		sendStart,
 		page.indexOf("messageBudgetRefusal(content, images)"),
 	);
 	assert.match(
