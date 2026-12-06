@@ -653,11 +653,17 @@ export const desktopVaultListSchema = z.object({
 });
 export type DesktopVaultList = z.infer<typeof desktopVaultListSchema>;
 
+/**
+ * Closed item summary returned by `GET /v1/desktop/vault/vaults/{id}/items`.
+ * Under Agent Delegate v2.1 §A4.2, agent-shared items seal their `name` inside
+ * the Authority so `agent-server` omits `name` or sends `name: null` until
+ * revealed; UI surfaces render the localized unnamed fallback instead.
+ */
 export const desktopVaultItemSummarySchema = z.object({
 	id: z.string().regex(VAULT_ITEM_ID_RE),
 	vault_id: z.string().regex(VAULT_ID_RE),
-	name: z.string(),
-	kind: z.string(),
+	name: z.string().nullable().optional(),
+	kind: z.string().nullable().optional(),
 	has_username: z.boolean().optional(),
 	expires_at: z.string().nullable().optional(),
 	availability: z.string().optional(),
@@ -680,7 +686,7 @@ export type DesktopVaultItemList = z.infer<typeof desktopVaultItemListSchema>;
  */
 export const desktopVaultOrgStatusSchema = z.object({
 	tenant_id: id,
-	name: z.string().optional(),
+	name: z.string().nullable().optional(),
 	my_role: z.string().optional(),
 	eligible: z.boolean().optional(),
 	tenant_state: z.string().optional(),

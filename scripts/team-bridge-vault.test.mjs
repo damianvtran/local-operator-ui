@@ -79,8 +79,11 @@ export {
 	teamBridgeVaultItemRefSchema,
 	teamBridgeMessageSchema,
 	vaultItemStatusSchema,
+	desktopVaultSummarySchema,
+	desktopVaultOrgStatusSchema,
 	desktopVaultStatusSchema,
 	desktopVaultListSchema,
+	desktopVaultItemSummarySchema,
 	desktopVaultItemListSchema,
 } from './src/shared/team-bridge-contract';
 export {
@@ -103,6 +106,9 @@ export {
 	useTeamBridgeVaultItems,
 	classifyVaultOrgStatus,
 	classifyVaultPickerError,
+	cleanOptionalVaultName,
+	formatVaultItemDisplayName,
+	formatVaultShortItemId,
 	resolveVaultPillStatus,
 	resolveVaultPillError,
 	formatVaultExpiry,
@@ -2084,4 +2090,788 @@ test("TeamBridgeComposer retains staged vault chips when send is refused and Tea
 		assert.equal(view.host.querySelector("[data-vault-staged-strip]"), null);
 		await view.unmount();
 	}
+});
+
+/* ---------------- AGENT DELEGATE V2.1 UNNAMED / SEALED-NAME FALLBACKS */
+
+test("Vault schemas and DesktopVaultApi accept null, omitted, and empty names for agent-shared items while stripping unexpected fields", async () => {
+	const ITEM_3 = "vit_111111111111111111119999";
+
+	// 1. vaultItemStatusSchema accepts null, omitted, empty, and whitespace names
+	for (const rawName of [null, undefined, "", "   "]) {
+		const input = {
+			state: "available",
+			kind: "api_key",
+			origin: "agent",
+			expires_at: null,
+			value: "SECRET_MUST_BE_STRIPPED",
+			username: "USER_MUST_BE_STRIPPED",
+			...(rawName !== undefined ? { name: rawName } : {}),
+		};
+		const parsed = m.vaultItemStatusSchema.parse(input);
+		assert.equal(parsed.state, "available");
+		assert.equal(parsed.name, rawName);
+		assert.equal("origin" in parsed, false);
+		assert.equal("value" in parsed, false);
+		assert.equal("username" in parsed, false);
+	}
+
+	// 2. desktopVaultItemSummarySchema & desktopVaultItemListSchema accept null,
+	//    omitted, and blank names (plus nullable/omitted kind) without failing
+	const listParsed = m.desktopVaultItemListSchema.parse({
+		items: [
+			{
+				id: ITEM_1,
+				vault_id: VAULT_A,
+				name: null,
+				kind: "login",
+				origin: "agent",
+				expires_at: null,
+				value: "STRIP_SECRET",
+			},
+			{
+				id: ITEM_2,
+				vault_id: VAULT_A,
+				kind: "api_key",
+				origin: "agent",
+			},
+			{
+				id: ITEM_3,
+				vault_id: VAULT_A,
+				name: "",
+				kind: null,
+				availability: "available",
+			},
+		],
+	});
+	assert.equal(listParsed.items.length, 3);
+	assert.equal(listParsed.items[0].name, null);
+	assert.equal("origin" in listParsed.items[0], false);
+	assert.equal("value" in listParsed.items[0], false);
+	assert.equal(listParsed.items[1].name, undefined);
+	assert.equal(listParsed.items[2].name, "");
+	assert.equal(listParsed.items[2].kind, null);
+
+	// 3. desktopVaultSummarySchema and desktopVaultOrgStatusSchema accept null/omitted/empty names
+	for (const rawName of [null, undefined, ""]) {
+		const vaultSummary = m.desktopVaultSummarySchema.parse({
+			id: VAULT_A,
+			scope: "manual",
+			tenant_id: TENANT_ID,
+			state: "active",
+			...(rawName !== undefined ? { name: rawName } : {}),
+		});
+		assert.equal(vaultSummary.name, rawName);
+
+		const orgStatus = m.desktopVaultOrgStatusSchema.parse({
+			tenant_id: TENANT_ID,
+			tenant_state: "enabled",
+			...(rawName !== undefined ? { name: rawName } : {}),
+		});
+		assert.equal(orgStatus.name, rawName);
+	}
+
+	// 4. DesktopVaultApi.itemStatus & listItems pass real closed-schema parsing
+	dom.window.api.desktop.request = async (req) => {
+		desktopCalls.push(req);
+		if (req.op === "vault.item.status") {
+			return {
+				status: 200,
+				body: {
+					result: {
+						state: "available",
+						name: null,
+						kind: "token",
+						origin: "agent",
+						expires_at: null,
+						value: "DO_NOT_LEAK",
+					},
+				},
+			};
+		}
+		if (req.op === "vault.vault.items") {
+			return {
+				status: 200,
+				body: {
+					result: {
+						items: [
+							{
+								id: ITEM_1,
+								vault_id: VAULT_A,
+								name: null,
+								kind: "login",
+								origin: "agent",
+								expires_at: null,
+								value: "DO_NOT_LEAK",
+							},
+							{
+								id: ITEM_2,
+								vault_id: VAULT_A,
+								kind: "token",
+								origin: "agent",
+								expires_at: null,
+							},
+							{
+								id: ITEM_3,
+								vault_id: VAULT_A,
+								name: "",
+								kind: "api_key",
+								expires_at: null,
+							},
+						],
+					},
+				},
+			};
+		}
+		return { status: 200, body: { result: {} } };
+	};
+
+	const status = await m.DesktopVaultApi.itemStatus(VAULT_A, ITEM_1);
+	assert.equal(status.state, "available");
+	assert.equal(status.name, null);
+	assert.equal("origin" in status, false);
+	assert.equal("value" in status, false);
+
+	const listed = await m.DesktopVaultApi.listItems(VAULT_A);
+	assert.equal(listed.items.length, 3);
+	assert.equal(listed.items[0].name, null);
+	assert.equal(listed.items[1].name, undefined);
+	assert.equal(listed.items[2].name, "");
+	assert.equal("value" in listed.items[0], false);
+	assert.equal("origin" in listed.items[0], false);
+});
+
+test("vault-pill-model normalizes null, undefined, empty, and whitespace names and disambiguates unnamed IDs safely", () => {
+	assert.equal(m.cleanOptionalVaultName(null), null);
+	assert.equal(m.cleanOptionalVaultName(undefined), null);
+	assert.equal(m.cleanOptionalVaultName(""), null);
+	assert.equal(m.cleanOptionalVaultName("   \t\n "), null);
+	assert.equal(m.cleanOptionalVaultName("  Staging Key  "), "Staging Key");
+
+	assert.equal(m.formatVaultShortItemId(ITEM_1), "vit_…4567");
+	assert.equal(m.formatVaultShortItemId(ITEM_2), "vit_…ef01");
+	for (const bad of [
+		null,
+		undefined,
+		"",
+		"vit_short",
+		ITEM_1.toUpperCase(),
+		`${ITEM_1}/../x`,
+		VAULT_A,
+	]) {
+		assert.equal(m.formatVaultShortItemId(bad), null);
+	}
+
+	// Single unnamed item -> localized fallback with no ID suffix
+	for (const rawName of [null, undefined, "", "   "]) {
+		assert.equal(
+			m.formatVaultItemDisplayName({
+				name: rawName,
+				itemId: ITEM_1,
+				disambiguateUnnamed: false,
+			}),
+			"Vault credential",
+		);
+	}
+
+	// Multiple unnamed items -> fallback + short non-secret ID suffix
+	for (const rawName of [null, undefined, "", "   "]) {
+		assert.equal(
+			m.formatVaultItemDisplayName({
+				name: rawName,
+				itemId: ITEM_1,
+				disambiguateUnnamed: true,
+			}),
+			"Vault credential · vit_…4567",
+		);
+	}
+
+	// Malformed ID never leaks into fallback display name
+	assert.equal(
+		m.formatVaultItemDisplayName({
+			name: null,
+			itemId: "vit_malformed/../escape",
+			disambiguateUnnamed: true,
+		}),
+		"Vault credential",
+	);
+
+	// Named items never receive an ID suffix even when disambiguateUnnamed is true
+	assert.equal(
+		m.formatVaultItemDisplayName({
+			name: "  Prod DB Login  ",
+			itemId: ITEM_1,
+			disambiguateUnnamed: true,
+		}),
+		"Prod DB Login",
+	);
+
+	// resolveVaultPillStatus normalizes null/undefined/empty/whitespace names to null
+	for (const rawName of [null, undefined, "", "   "]) {
+		const avail = m.resolveVaultPillStatus(
+			VAULT_A,
+			ITEM_1,
+			{
+				state: "available",
+				kind: "login",
+				expires_at: null,
+				...(rawName !== undefined ? { name: rawName } : {}),
+			},
+			FIXED_NOW,
+		);
+		assert.equal(avail.state, "available");
+		assert.equal(avail.name, null);
+		assert.equal(avail.kind, "login");
+
+		const expired = m.resolveVaultPillStatus(
+			VAULT_A,
+			ITEM_1,
+			{
+				state: "expired",
+				...(rawName !== undefined ? { name: rawName } : {}),
+			},
+			FIXED_NOW,
+		);
+		assert.equal(expired.state, "expired");
+		assert.equal(expired.name, null);
+
+		const clockExpired = m.resolveVaultPillStatus(
+			VAULT_A,
+			ITEM_1,
+			{
+				state: "available",
+				expires_at: "2020-01-01T00:00:00Z",
+				...(rawName !== undefined ? { name: rawName } : {}),
+			},
+			FIXED_NOW,
+		);
+		assert.equal(clockExpired.state, "expired");
+		assert.equal(clockExpired.name, null);
+	}
+});
+
+test("VaultCredentialPill and TeamBridgeVaultPills render clean fallbacks and disambiguate multiple unnamed items", async () => {
+	const deepLink1 = `https://console.radienthq.com/dashboard/vaults/${VAULT_A}/items/${ITEM_1}`;
+	dom.window.localStorage.clear();
+
+	// 1. Standalone available pill with name: null, undefined, and ""
+	for (const rawName of [null, undefined, ""]) {
+		openedUrls = [];
+		const view = await mount(
+			React.createElement(m.VaultCredentialPill, {
+				vaultId: VAULT_A,
+				itemId: ITEM_1,
+				now: () => FIXED_NOW,
+				fetchStatus: async () =>
+					m.vaultItemStatusSchema.parse({
+						state: "available",
+						kind: "login",
+						origin: "agent",
+						expires_at: null,
+						...(rawName !== undefined ? { name: rawName } : {}),
+					}),
+			}),
+		);
+		const btn = view.host.querySelector("button[data-vault-pill='available']");
+		assert.ok(btn);
+		assert.equal(btn.getAttribute("title"), "Vault credential");
+		const bdi = btn.querySelector("bdi");
+		assert.equal(bdi?.textContent, "Vault credential");
+		assert.ok((btn.textContent ?? "").includes("Login"));
+		assert.ok((btn.textContent ?? "").includes("Does not expire"));
+		await act(async () => {
+			btn.click();
+		});
+		assert.deepEqual(openedUrls, [deepLink1]);
+		await view.unmount();
+	}
+
+	// 2. Standalone expired pill with name: null, undefined, and ""
+	for (const rawName of [null, undefined, ""]) {
+		openedUrls = [];
+		const view = await mount(
+			React.createElement(m.VaultCredentialPill, {
+				vaultId: VAULT_A,
+				itemId: ITEM_1,
+				fetchStatus: async () =>
+					m.vaultItemStatusSchema.parse({
+						state: "expired",
+						...(rawName !== undefined ? { name: rawName } : {}),
+					}),
+			}),
+		);
+		const btn = view.host.querySelector("button[data-vault-pill='expired']");
+		assert.ok(btn);
+		assert.equal(
+			btn.querySelector("bdi")?.textContent,
+			"This item has expired",
+		);
+		await act(async () => {
+			btn.click();
+		});
+		assert.deepEqual(openedUrls, [deepLink1]);
+		await view.unmount();
+	}
+
+	// 3. Multiple pills in one message disambiguate unnamed items while leaving named siblings intact
+	{
+		const ITEM_3 = "vit_111111111111111111119999";
+		const view = await mount(
+			React.createElement(m.TeamBridgeVaultPills, {
+				items: [
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_1 },
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_2 },
+					{ kind: "vault_item", vault_id: VAULT_A, item_id: ITEM_3 },
+				],
+				fetchStatus: async (_v, itemId) => {
+					if (itemId === ITEM_1) {
+						return {
+							state: "available",
+							name: null,
+							kind: "api_key",
+							expires_at: null,
+						};
+					}
+					if (itemId === ITEM_2) {
+						return {
+							state: "available",
+							name: "",
+							kind: "api_key",
+							expires_at: null,
+						};
+					}
+					return {
+						state: "available",
+						name: "Named Prod Key",
+						kind: "api_key",
+						expires_at: null,
+					};
+				},
+			}),
+		);
+		const pill1 = view.host.querySelector(
+			`button[data-vault-item-id='${ITEM_1}']`,
+		);
+		const pill2 = view.host.querySelector(
+			`button[data-vault-item-id='${ITEM_2}']`,
+		);
+		const pill3 = view.host.querySelector(
+			`button[data-vault-item-id='${ITEM_3}']`,
+		);
+		assert.equal(
+			pill1?.querySelector("bdi")?.textContent,
+			"Vault credential · vit_…4567",
+		);
+		assert.equal(pill1?.getAttribute("title"), "Vault credential · vit_…4567");
+		assert.equal(
+			pill2?.querySelector("bdi")?.textContent,
+			"Vault credential · vit_…ef01",
+		);
+		assert.equal(pill2?.getAttribute("title"), "Vault credential · vit_…ef01");
+		assert.equal(pill3?.querySelector("bdi")?.textContent, "Named Prod Key");
+		await view.unmount();
+	}
+
+	assert.equal(
+		dom.window.localStorage.length,
+		0,
+		"unnamed vault pills must never persist metadata to localStorage",
+	);
+});
+
+test("Vault share picker, useTeamBridgeVaultItems, and TeamBridgeVaultStrip handle null, undefined, and empty item names cleanly", async () => {
+	const ITEM_3 = "vit_111111111111111111119999";
+	const ITEM_4 = "vit_22222222222222222222aaaa";
+	dom.window.localStorage.clear();
+
+	// 1. Single unnamed item in a vault (parsed through real DesktopVaultApi.listItems)
+	//    renders clean fallback without ID suffix and sends `{vault_id, item_id}` cleanly.
+	{
+		const sent = [];
+		dom.window.api.desktop.request = async (req) => {
+			desktopCalls.push(req);
+			if (req.op === "vault.status") {
+				return {
+					status: 200,
+					body: {
+						result: {
+							organizations: [
+								{
+									tenant_id: TENANT_ID,
+									name: null,
+									eligible: true,
+									tenant_state: "enabled",
+								},
+							],
+						},
+					},
+				};
+			}
+			if (req.op === "vault.vaults.list") {
+				return {
+					status: 200,
+					body: {
+						result: {
+							vaults: [
+								{
+									id: VAULT_A,
+									scope: "manual",
+									name: "Agent Shared Vault",
+									tenant_id: TENANT_ID,
+									state: "active",
+									item_count: 1,
+								},
+							],
+						},
+					},
+				};
+			}
+			if (req.op === "vault.vault.items") {
+				return {
+					status: 200,
+					body: {
+						result: {
+							items: [
+								{
+									id: ITEM_1,
+									vault_id: VAULT_A,
+									name: null,
+									kind: "login",
+									origin: "agent",
+									expires_at: null,
+									availability: "available",
+								},
+							],
+						},
+					},
+				};
+			}
+			return { status: 200, body: { result: {} } };
+		};
+
+		const view = await mount(
+			React.createElement(m.TeamBridgeComposer, {
+				conversationId: `vault-unnamed-single-${Date.now()}`,
+				placeholder: "Message #general",
+				vaultContext: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+				},
+				onSendMessage: async (content, _attachments, _files, vaultItems) => {
+					sent.push({ content, vaultItems });
+					return true;
+				},
+			}),
+		);
+
+		await act(async () => {
+			view.host.querySelector("button[data-vault-share-trigger]").click();
+		});
+		await flushMicrotasks();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+				.click();
+		});
+		await flushMicrotasks();
+
+		const itemBtn = document.body.querySelector(
+			`button[data-vault-picker-item='${ITEM_1}']`,
+		);
+		assert.ok(itemBtn);
+		assert.equal(itemBtn.querySelector("bdi")?.textContent, "Vault credential");
+		assert.equal(
+			itemBtn.querySelector("bdi")?.getAttribute("title"),
+			"Vault credential",
+		);
+		assert.ok((itemBtn.textContent ?? "").includes("Login"));
+
+		await act(async () => {
+			itemBtn.click();
+		});
+		await flushMicrotasks();
+
+		const chip = view.host.querySelector(
+			`[data-vault-staged-chip='${ITEM_1}']`,
+		);
+		assert.ok(chip);
+		assert.equal(
+			chip.querySelector("details > summary > bdi")?.textContent,
+			"Vault credential",
+		);
+		assert.ok((chip.textContent ?? "").includes("Login"));
+
+		await act(async () => {
+			view.host.querySelector("button[aria-label='Send']").click();
+		});
+		await flushMicrotasks();
+		assert.equal(sent.length, 1);
+		assert.deepEqual(sent[0].vaultItems, [
+			{ vault_id: VAULT_A, item_id: ITEM_1 },
+		]);
+		await view.unmount();
+	}
+
+	// 2. Multiple unnamed items (name: null, undefined, "") alongside a named item
+	//    disambiguate with `vit_…<last4>` in BOTH picker rows and staged chips.
+	{
+		const view = await mount(
+			React.createElement(m.TeamBridgeComposer, {
+				conversationId: `vault-unnamed-multi-${Date.now()}`,
+				placeholder: "Message #general",
+				vaultContext: {
+					tenantId: TENANT_ID,
+					accountId: ACCOUNT_ID,
+					listVaults: async () => ({
+						vaults: [
+							{
+								id: VAULT_A,
+								scope: "manual",
+								name: "Team Vault",
+								tenant_id: TENANT_ID,
+								state: "active",
+								item_count: 4,
+							},
+						],
+					}),
+					listItems: async () =>
+						m.desktopVaultItemListSchema.parse({
+							items: [
+								{
+									id: ITEM_1,
+									vault_id: VAULT_A,
+									name: null,
+									kind: "login",
+									origin: "agent",
+									expires_at: null,
+								},
+								{
+									id: ITEM_2,
+									vault_id: VAULT_A,
+									kind: "api_key",
+									origin: "agent",
+									expires_at: null,
+								},
+								{
+									id: ITEM_3,
+									vault_id: VAULT_A,
+									name: "",
+									kind: "token",
+									expires_at: null,
+								},
+								{
+									id: ITEM_4,
+									vault_id: VAULT_A,
+									name: "Human Named Key",
+									kind: "api_key",
+									expires_at: null,
+								},
+							],
+						}),
+				},
+				onSendMessage: async () => true,
+			}),
+		);
+
+		const openVaultItems = async () => {
+			await act(async () => {
+				view.host.querySelector("button[data-vault-share-trigger]").click();
+			});
+			await flushMicrotasks();
+			await act(async () => {
+				document.body
+					.querySelector(`button[data-vault-picker-vault='${VAULT_A}']`)
+					.click();
+			});
+			await flushMicrotasks();
+		};
+
+		await openVaultItems();
+		const row1 = document.body.querySelector(
+			`button[data-vault-picker-item='${ITEM_1}']`,
+		);
+		const row2 = document.body.querySelector(
+			`button[data-vault-picker-item='${ITEM_2}']`,
+		);
+		const row3 = document.body.querySelector(
+			`button[data-vault-picker-item='${ITEM_3}']`,
+		);
+		const row4 = document.body.querySelector(
+			`button[data-vault-picker-item='${ITEM_4}']`,
+		);
+		assert.equal(
+			row1?.querySelector("bdi")?.textContent,
+			"Vault credential · vit_…4567",
+		);
+		assert.equal(
+			row2?.querySelector("bdi")?.textContent,
+			"Vault credential · vit_…ef01",
+		);
+		assert.equal(
+			row3?.querySelector("bdi")?.textContent,
+			"Vault credential · vit_…9999",
+		);
+		assert.equal(row4?.querySelector("bdi")?.textContent, "Human Named Key");
+
+		// Stage first unnamed item (ITEM_1) -> single staged unnamed chip shows clean fallback
+		await act(async () => {
+			row1.click();
+		});
+		await flushMicrotasks();
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_1}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential",
+		);
+
+		// Stage second unnamed item (ITEM_2) -> both staged unnamed chips disambiguate with vit_…<last4>
+		await openVaultItems();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-item='${ITEM_2}']`)
+				.click();
+		});
+		await flushMicrotasks();
+
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_1}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…4567",
+		);
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_2}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…ef01",
+		);
+
+		// Stage named item (ITEM_4) -> named chip stays clean with no ID suffix
+		await openVaultItems();
+		await act(async () => {
+			document.body
+				.querySelector(`button[data-vault-picker-item='${ITEM_4}']`)
+				.click();
+		});
+		await flushMicrotasks();
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_4}'] details > summary > bdi`,
+			)?.textContent,
+			"Human Named Key",
+		);
+
+		// Remove one unnamed chip -> remaining unnamed chip returns to clean fallback
+		const removeFirst = view.host.querySelector(
+			`[data-vault-staged-chip='${ITEM_1}'] button[aria-label='Remove vault item']`,
+		);
+		assert.ok(removeFirst);
+		await act(async () => {
+			removeFirst.click();
+		});
+		await flushMicrotasks();
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_2}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential",
+		);
+
+		// Composer draft persistence must never serialize staged vault IDs or names
+		for (let i = 0; i < dom.window.localStorage.length; i += 1) {
+			const storageKey = dom.window.localStorage.key(i);
+			const raw = storageKey ? dom.window.localStorage.getItem(storageKey) : "";
+			for (const forbidden of [
+				VAULT_A,
+				ITEM_1,
+				ITEM_2,
+				ITEM_3,
+				ITEM_4,
+				"Human Named Key",
+			]) {
+				assert.equal(
+					(raw ?? "").includes(forbidden),
+					false,
+					`localStorage entry ${storageKey} must not persist vault metadata (${forbidden})`,
+				);
+			}
+		}
+
+		await view.unmount();
+	}
+
+	// 3. Direct TeamBridgeVaultStrip & useTeamBridgeVaultItems coverage for null, undefined, ""
+	dom.window.localStorage.clear();
+	{
+		let hook = null;
+		function Harness() {
+			hook = m.useTeamBridgeVaultItems({
+				scopeKey: "unnamed-hook-test",
+				accountId: ACCOUNT_ID,
+				tenantId: TENANT_ID,
+				conversationId: CONV_ID,
+			});
+			return React.createElement(m.TeamBridgeVaultStrip, {
+				items: hook.items,
+				onRemove: hook.remove,
+			});
+		}
+		const view = await mount(React.createElement(Harness));
+		await act(async () => {
+			hook.add({
+				vault_id: VAULT_A,
+				item_id: ITEM_1,
+				name: null,
+				kind: "login",
+			});
+			hook.add({ vault_id: VAULT_A, item_id: ITEM_2, kind: "api_key" });
+			hook.add({ vault_id: VAULT_A, item_id: ITEM_3, name: "", kind: "token" });
+			hook.add({
+				vault_id: VAULT_A,
+				item_id: ITEM_4,
+				name: "   ",
+				kind: "note",
+			});
+		});
+		assert.equal(hook.count, 4);
+		for (const staged of hook.items) {
+			assert.equal(
+				staged.name,
+				undefined,
+				"null/undefined/blank staged names normalize to undefined",
+			);
+		}
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_1}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…4567",
+		);
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_2}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…ef01",
+		);
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_3}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…9999",
+		);
+		assert.equal(
+			view.host.querySelector(
+				`[data-vault-staged-chip='${ITEM_4}'] details > summary > bdi`,
+			)?.textContent,
+			"Vault credential · vit_…aaaa",
+		);
+		await view.unmount();
+	}
+
+	assert.equal(
+		dom.window.localStorage.length,
+		0,
+		"useTeamBridgeVaultItems and TeamBridgeVaultStrip must never persist to localStorage",
+	);
 });

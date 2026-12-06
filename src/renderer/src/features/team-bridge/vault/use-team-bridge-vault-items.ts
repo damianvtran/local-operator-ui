@@ -6,6 +6,7 @@ import {
 	VAULT_ITEM_ID_RE,
 	type VaultItemKind,
 } from "../../../../../shared/team-bridge-contract";
+import { cleanOptionalVaultName } from "./vault-pill-model";
 
 /**
  * One vault item staged in the composer (RAM only — never persisted to
@@ -15,7 +16,7 @@ export type StagedVaultItem = {
 	key: string;
 	vault_id: string;
 	item_id: string;
-	name?: string;
+	name?: string | null;
 	kind?: VaultItemKind;
 };
 
@@ -81,7 +82,7 @@ export function useTeamBridgeVaultItems(args: {
 		(entry: {
 			vault_id: string;
 			item_id: string;
-			name?: string;
+			name?: string | null;
 			kind?: VaultItemKind;
 		}): boolean => {
 			if (live.current !== owner || !owner.active) return false;
@@ -104,7 +105,7 @@ export function useTeamBridgeVaultItems(args: {
 					key,
 					vault_id: entry.vault_id,
 					item_id: entry.item_id,
-					name: entry.name,
+					name: cleanOptionalVaultName(entry.name) ?? undefined,
 					kind: entry.kind,
 				},
 			];
