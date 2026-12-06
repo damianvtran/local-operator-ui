@@ -1836,6 +1836,18 @@ class PersistentStringMap<V> extends Map<string, V> {
 		return this.entries();
 	}
 
+	override set(_key: string, _value: V): this {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
+	override delete(_key: string): boolean {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
+	override clear(): void {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
 	override forEach(
 		callbackfn: (value: V, key: string, map: Map<string, V>) => void,
 		thisArg?: unknown,
@@ -1870,6 +1882,7 @@ function withIndex(records: TranscriptRecord[]): TranscriptState["index"] {
 	const buckets = new Array<Map<string, number> | null>(BUCKET_COUNT).fill(
 		null,
 	);
+	let uniqueCount = 0;
 	for (let position = 0; position < records.length; position += 1) {
 		const id = records[position].id;
 		const idx = hashStringKey(id) & BUCKET_MASK;
@@ -1878,50 +1891,10 @@ function withIndex(records: TranscriptRecord[]): TranscriptState["index"] {
 			bucket = new Map<string, number>();
 			buckets[idx] = bucket;
 		}
+		if (!bucket.has(id)) uniqueCount += 1;
 		bucket.set(id, position);
 	}
-	return new PersistentStringMap<number>(buckets, records.length);
-}
-
-/** Default high-water mark before auto-following transcripts trim oldest durable rows. */
-export const TRANSCRIPT_MAX_RETAINED_RECORDS = 600;
-
-/** Target retained tail length after trimming oldest off-screen records. */
-export const TRANSCRIPT_TRIM_TARGET_RECORDS = 400;
-
-/**
- * Bound `state.records` when auto-following at the bottom so long-running
- * streaming sessions do not accumulate unbounded in-memory rows. Only evicts
- * from the front when older rows can be re-fetched via `hasMore = true` (i.e.
- * a durable `oldestId` survives at the new front). Never drops in-flight rows.
- */
-export function capRetainedRecords(
-	state: TranscriptState,
-	maxRecords = TRANSCRIPT_MAX_RETAINED_RECORDS,
-	keepRecords = TRANSCRIPT_TRIM_TARGET_RECORDS,
-): TranscriptState {
-	if (state.records.length <= maxRecords || keepRecords < 1) return state;
-	const targetStart = Math.max(0, state.records.length - keepRecords);
-	// Only trim when the kept window begins on a durable record whose id can
-	// act as the `before` paging cursor (`oldestId`).
-	let cut = targetStart;
-	while (cut > 0 && !isDurableOwnerRow(state.records[cut])) {
-		cut -= 1;
-	}
-	if (cut === 0) return state;
-	const kept = state.records.slice(cut);
-	const first = kept[0];
-	return {
-		...state,
-		records: kept,
-		index: withIndex(kept),
-		oldestId: first.id,
-		oldestTs: first.ts,
-		hasMore: true,
-		// Dropping leading rows may drop hydrated raw span rows; clear so a
-		// later scroll-up re-hydrates placeholders cleanly without gaps.
-		hydratedSpans: undefined,
-	};
+	return new PersistentStringMap<number>(buckets, uniqueCount);
 }
 
 /**

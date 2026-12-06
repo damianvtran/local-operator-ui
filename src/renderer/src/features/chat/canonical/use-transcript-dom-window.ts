@@ -27,6 +27,18 @@ export const TRANSCRIPT_DOM_WINDOW_MIN_SLOTS = 40;
 /** Default vertical overscan in CSS pixels when virtualizing long transcripts. */
 export const TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX = 600;
 
+/** True when virtualization is explicitly forced on regardless of slot count. */
+export function transcriptDomWindowForced(): boolean {
+	try {
+		return (
+			window.localStorage.getItem("canonicalTranscriptDomWindow") === "on" ||
+			import.meta.env?.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1"
+		);
+	} catch {
+		return import.meta.env?.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1";
+	}
+}
+
 /**
  * Resolved once per transcript mount; an explicit `"off"` always disables
  * virtualization (for tests/debugging). Otherwise virtualization is enabled by
@@ -230,6 +242,39 @@ export function useTranscriptDomWindow({
 	}, [pieces, entries]);
 	const observerRef = useRef<ResizeObserver | null>(null);
 	const observedNodesRef = useRef(new Set<HTMLElement>());
+	const mountedKeysRef = useRef(mountedKeys);
+	mountedKeysRef.current = mountedKeys;
+	const syncObserved = useCallback(() => {
+		const observer = observerRef.current;
+		const area = entriesRef.current;
+		if (!observer || !area) return;
+		const nextObserved = new Set<HTMLElement>();
+		const slotElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of slotElements) {
+			if (
+				element.isConnected &&
+				mountedKeysRef.current.has(element.dataset.loEntryKey ?? "")
+			) {
+				nextObserved.add(element);
+			}
+		}
+		const prevObserved = observedNodesRef.current;
+		for (const element of prevObserved) {
+			if (!nextObserved.has(element)) {
+				observer.unobserve?.(element);
+				prevObserved.delete(element);
+			}
+		}
+		for (const element of nextObserved) {
+			if (!prevObserved.has(element)) {
+				observer.observe(element);
+				prevObserved.add(element);
+			}
+		}
+	}, [entriesRef, slotElementsRef]);
 	const cueGeometry = useRef("");
 	// React's layout phase cannot capture removed DOM; the transaction above
 	// already sampled the old committed tree and included its exact lease.
@@ -273,7 +318,10 @@ export function useTranscriptDomWindow({
 			const old = cache.current.get(descriptor.key);
 			if (old?.signature === descriptor.signature && old.width === width)
 				continue;
-			const height = element.getBoundingClientRect().height;
+			const height = Math.max(0, element.getBoundingClientRect().height);
+			// Skip 0-height readings from hidden / unlaid-out containers (width === 0)
+			// so display:none snapshots never poison entry estimates.
+			if (width <= 0 && height === 0) continue;
 			if (
 				old?.signature !== descriptor.signature ||
 				old.width !== width ||
@@ -341,54 +389,66 @@ export function useTranscriptDomWindow({
 			});
 		};
 		// Single persistent ResizeObserver across window shifts; delta slot
-		// observe/unobserve runs in the companion effect below so scrolling never
-		// disconnects and rebuilds the observer.
-		const observer = new ResizeObserver((observations) => {
-			if (generation.current !== capturedGeneration) return;
-			let changed = false;
-			const width = area.getBoundingClientRect().width;
-			for (const observation of observations) {
-				const element = observation.target as HTMLElement;
-				if (!element.isConnected) continue;
-				const descriptor = latest.current.get(element.dataset.loEntryKey ?? "");
-				if (
-					!descriptor ||
-					!element.isConnected ||
-					(element.dataset.loEntrySignature !== undefined &&
-						element.dataset.loEntrySignature !== descriptor.signature)
-				)
-					continue;
-				const height =
-					observation.borderBoxSize?.[0]?.blockSize ??
-					element.getBoundingClientRect().height;
-				const previous = cache.current.get(descriptor.key);
-				if (
-					previous?.signature === descriptor.signature &&
-					previous.width === width &&
-					Math.abs(previous.height - height) < 0.01
-				)
-					continue;
-				cache.current.set(descriptor.key, {
-					signature: descriptor.signature,
-					width,
-					height,
-					kind:
-						element.querySelector<HTMLElement>("[data-lo-transition-phase]")
-							?.dataset.loTransitionPhase === "interpolating"
-							? undefined
-							: descriptor.estimateKind,
-					gap: descriptor.gapPx,
-				});
-				changed = true;
-			}
-			if (changed) {
-				scheduleResizeCommit();
-			}
-		});
-		observer.observe(region);
-		observer.observe(area);
-		observerRef.current = observer;
-		observedNodesRef.current.clear();
+		// observe/unobserve runs in `syncObserved` so scrolling never disconnects
+		// and rebuilds the observer. Guard availability for minimal DOM hosts.
+		const observer =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver((observations) => {
+						if (generation.current !== capturedGeneration) return;
+						let changed = false;
+						const width = area.getBoundingClientRect().width;
+						for (const observation of observations) {
+							const element = observation.target as HTMLElement;
+							if (!element.isConnected) continue;
+							const descriptor = latest.current.get(
+								element.dataset.loEntryKey ?? "",
+							);
+							if (
+								!descriptor ||
+								!element.isConnected ||
+								(element.dataset.loEntrySignature !== undefined &&
+									element.dataset.loEntrySignature !== descriptor.signature)
+							)
+								continue;
+							const height = Math.max(
+								0,
+								observation.borderBoxSize?.[0]?.blockSize ??
+									element.getBoundingClientRect().height,
+							);
+							if (width <= 0 && height === 0) continue;
+							const previous = cache.current.get(descriptor.key);
+							if (
+								previous?.signature === descriptor.signature &&
+								previous.width === width &&
+								Math.abs(previous.height - height) < 0.01
+							)
+								continue;
+							cache.current.set(descriptor.key, {
+								signature: descriptor.signature,
+								width,
+								height,
+								kind:
+									element.querySelector<HTMLElement>(
+										"[data-lo-transition-phase]",
+									)?.dataset.loTransitionPhase === "interpolating"
+										? undefined
+										: descriptor.estimateKind,
+								gap: descriptor.gapPx,
+							});
+							changed = true;
+						}
+						if (changed) {
+							scheduleResizeCommit();
+						}
+					})
+				: null;
+		if (observer) {
+			observer.observe(region);
+			observer.observe(area);
+			observerRef.current = observer;
+			observedNodesRef.current.clear();
+			syncObserved();
+		}
 		// Coalesce scroll viewport updates onto requestAnimationFrame rather than
 		// blocking passive scroll handlers with synchronous layout flushes.
 		const scroll = () => {
@@ -436,8 +496,9 @@ export function useTranscriptDomWindow({
 		return () => {
 			if (resizeRaf !== 0) cancelAnimationFrame(resizeRaf);
 			if (scrollRaf !== 0) cancelAnimationFrame(scrollRaf);
-			observer.disconnect();
-			if (observerRef.current === observer) observerRef.current = null;
+			observer?.disconnect();
+			if (observer && observerRef.current === observer)
+				observerRef.current = null;
 			observedNodesRef.current.clear();
 			region.removeEventListener("scroll", scroll);
 			region.removeEventListener("focusin", focus);
@@ -453,49 +514,16 @@ export function useTranscriptDomWindow({
 		refresh,
 		contentPresent,
 		sessionKey,
+		syncObserved,
 	]);
 
 	// Maintain exact delta observations on the persistent ResizeObserver whenever
 	// the mounted slot set changes.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `mountedKeysKey` tracks membership changes of `mountedKeys`.
 	useLayoutEffect(() => {
-		const observer = observerRef.current;
-		const area = entriesRef.current;
-		if (!observer || !area || !requested || !contentPresent) return;
-		const nextObserved = new Set<HTMLElement>();
-		const slotElements =
-			slotElementsRef?.current && slotElementsRef.current.size > 0
-				? slotElementsRef.current.values()
-				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
-		for (const element of slotElements) {
-			if (
-				element.isConnected &&
-				mountedKeys.has(element.dataset.loEntryKey ?? "")
-			) {
-				nextObserved.add(element);
-			}
-		}
-		const prevObserved = observedNodesRef.current;
-		for (const element of prevObserved) {
-			if (!nextObserved.has(element)) {
-				observer.unobserve?.(element);
-				prevObserved.delete(element);
-			}
-		}
-		for (const element of nextObserved) {
-			if (!prevObserved.has(element)) {
-				observer.observe(element);
-				prevObserved.add(element);
-			}
-		}
-	}, [
-		requested,
-		contentPresent,
-		sessionKey,
-		mountedKeysKey,
-		entriesRef,
-		slotElementsRef,
-	]);
+		if (!requested || !contentPresent) return;
+		syncObserved();
+	}, [requested, contentPresent, sessionKey, mountedKeysKey, syncObserved]);
 
 	useLayoutEffect(() => {
 		if (!requested || !contentPresent) return;
@@ -530,19 +558,24 @@ export function useTranscriptDomWindow({
 		// Paint-only palette/mask changes must not resize omitted history. Font
 		// loading is different: CSS names stay identical while glyph metrics change.
 		document.fonts?.addEventListener("loadingdone", invalidate);
-		const theme = new MutationObserver(changedRegime);
-		for (
-			let ancestor = area.parentElement;
-			ancestor;
-			ancestor = ancestor.parentElement
-		)
-			theme.observe(ancestor, {
-				attributes: true,
-				attributeFilter: ["class", "style", "data-theme"],
-			});
+		const theme =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(changedRegime)
+				: null;
+		if (theme) {
+			for (
+				let ancestor = area.parentElement;
+				ancestor;
+				ancestor = ancestor.parentElement
+			)
+				theme.observe(ancestor, {
+					attributes: true,
+					attributeFilter: ["class", "style", "data-theme"],
+				});
+		}
 		return () => {
 			document.fonts?.removeEventListener("loadingdone", invalidate);
-			theme.disconnect();
+			theme?.disconnect();
 		};
 	}, [requested, layout, contentPresent, entriesRef, sessionKey]);
 

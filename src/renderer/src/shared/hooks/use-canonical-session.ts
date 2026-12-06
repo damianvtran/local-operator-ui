@@ -146,6 +146,21 @@ function perfHudActive(): boolean {
 		return false;
 	}
 }
+
+function readPaintCursor(
+	sessionId: string | undefined,
+): { epoch: string; afterSeq: number } | null {
+	if (!sessionId) return null;
+	const cached = readPaint(sessionId);
+	if (
+		typeof cached?.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached?.lastSeq === "number"
+	) {
+		return { epoch: cached.streamEpoch, afterSeq: cached.lastSeq };
+	}
+	return null;
+}
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopRequestTimeoutMs } from "../../../../shared/desktop-contract";
 import {
@@ -3337,23 +3352,17 @@ export function useCanonicalSessionStream(
 	 * bound.
 	 */
 	const receiptRef = useRef<{ epoch: string; seq: number } | null>(null);
-	const initialPaintCursor = (() => {
-		if (!sessionId) return null;
-		const cached = readPaint(sessionId);
-		if (
-			typeof cached?.streamEpoch === "string" &&
-			cached.streamEpoch.length > 0 &&
-			typeof cached?.lastSeq === "number"
-		) {
-			return { epoch: cached.streamEpoch, afterSeq: cached.lastSeq };
-		}
-		return null;
-	})();
+	const initialCursorRef = useRef<
+		{ epoch: string; afterSeq: number } | null | undefined
+	>(undefined);
+	if (initialCursorRef.current === undefined) {
+		initialCursorRef.current = readPaintCursor(sessionId);
+	}
 	const seedCursorRef = useRef<{ epoch: string; afterSeq: number } | null>(
-		initialPaintCursor,
+		initialCursorRef.current,
 	);
 	const reconnectRef = useRef<{ epoch?: string; afterSeq?: number }>(
-		initialPaintCursor ?? {},
+		initialCursorRef.current ?? {},
 	);
 	const sessionAbortRef = useRef<AbortController>(new AbortController());
 	/**
@@ -6326,7 +6335,13 @@ export function useCanonicalSessionStream(
 			 * instead of refusing it as `why=resuming`.
 			 */
 			const sameStreamSession = transcriptSession.current === sessionId;
-			const reconnect = sameStreamSession ? reconnectRef.current : {};
+			// On an in-place session switch Effect 1 runs before Effect 2 resets
+			// `reconnectRef`; read the new session's cached delta cursor directly so
+			// `takePrewarmedStream` adopts a cursor-tagged hover/click prewarm instead
+			// of rejecting it with `refusal: "resuming"`.
+			const reconnect = sameStreamSession
+				? reconnectRef.current
+				: (readPaintCursor(sessionId) ?? {});
 			const transcript = viewRef.current.transcript;
 			// On an initial cached-paint connect (`stale`), omit `orderIds` even when
 			// sending a cached `(epoch, afterSeq)` delta cursor so `takePrewarmedStream`
@@ -6660,6 +6675,9 @@ export function useCanonicalSessionStream(
 						) {
 							const ev = frame.payload as Record<string, unknown>;
 							const evType = ev.type;
+							const evMessage = ev.message as
+								| { id?: unknown; role?: unknown }
+								| undefined;
 							const reqId =
 								typeof ev.request_id === "string"
 									? ev.request_id
@@ -6667,15 +6685,18 @@ export function useCanonicalSessionStream(
 										? ev.entry_id
 										: typeof ev.id === "string"
 											? ev.id
-											: null;
+											: typeof evMessage?.id === "string"
+												? evMessage.id
+												: null;
 							if (reqId) {
-								if (evType === "message_start") {
+								if (
+									evType === "message_start" &&
+									(evMessage?.role === undefined || evMessage.role === "user")
+								) {
 									noteAdmissionAccepted?.(sessionId, reqId);
 								} else if (
 									evType === "user_message" ||
-									(evType === "message_end" &&
-										(ev.message as { role?: unknown } | undefined)?.role ===
-											"user")
+									(evType === "message_end" && evMessage?.role === "user")
 								) {
 									confirmDurableAdmission?.(reqId);
 									noteAdmissionAccepted?.(sessionId, reqId);
@@ -7071,13 +7092,7 @@ export function useCanonicalSessionStream(
 			}
 			return;
 		}
-		const nextSeed = sessionId ? readPaint(sessionId) : null;
-		const nextSeedCursor =
-			typeof nextSeed?.streamEpoch === "string" &&
-			nextSeed.streamEpoch.length > 0 &&
-			typeof nextSeed?.lastSeq === "number"
-				? { epoch: nextSeed.streamEpoch, afterSeq: nextSeed.lastSeq }
-				: null;
+		const nextSeedCursor = readPaintCursor(sessionId);
 		seedCursorRef.current = nextSeedCursor;
 		reconnectRef.current = nextSeedCursor ?? {};
 		receiptRef.current = null;

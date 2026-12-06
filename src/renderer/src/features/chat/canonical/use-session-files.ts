@@ -1,9 +1,4 @@
 import { desktopRequest } from "@shared/api/local-operator/desktop-api";
-
-const isAbortError = (error: unknown): boolean =>
-	typeof error === "object" &&
-	error !== null &&
-	(error as { name?: unknown }).name === "AbortError";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -22,6 +17,14 @@ import {
 	type SessionFilesPage,
 	mergeFilesPage,
 } from "./session-files";
+
+// Kept local rather than importing `isDesktopAbortError` from `desktop-api`
+// because `scripts/session-files-hook.test.mjs` stubs `desktop-api` with only
+// `desktopRequest`.
+const isAbortError = (error: unknown): boolean =>
+	typeof error === "object" &&
+	error !== null &&
+	(error as { name?: unknown }).name === "AbortError";
 
 export type FileIndexState = {
 	mode: "negotiating" | "fallback" | "index";

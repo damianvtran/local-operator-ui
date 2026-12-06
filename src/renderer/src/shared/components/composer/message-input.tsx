@@ -17,7 +17,10 @@ import {
 	type SecretFillOutcome,
 	askQueueView,
 } from "@features/chat/ask-queue";
-import { sendUnsettledForSession } from "@features/chat/canonical/working-line-model";
+import {
+	sendAdmittedForSession,
+	sendUnsettledForSession,
+} from "@features/chat/canonical/working-line-model";
 import {
 	CHAT_COLUMN_CONTAINER,
 	CHAT_COLUMN_INSET,
@@ -131,6 +134,7 @@ import type { Message } from "@features/chat/types/message";
 import {
 	isImageRefsSupported,
 	stageImagePreviewUpload,
+	stagedImagePreviewPromise,
 } from "@features/chat/utils/attachment-encode";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
@@ -190,7 +194,10 @@ import {
 	clearLabel,
 	retryLabel,
 } from "@shared/store/canonical-sessions-store";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import {
+	remoteOwnedId,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
 import {
 	type Attachment,
 	type Reply,
@@ -2237,6 +2244,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const addAttachment = useConversationInputStore(
 			(state) => state.addAttachment,
 		);
+		const updateAttachment = useConversationInputStore(
+			(state) => state.updateAttachment,
+		);
 		const removeAttachment = useConversationInputStore(
 			(state) => state.removeAttachment,
 		);
@@ -3737,6 +3747,9 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const sendUnsettled = useCanonicalSessionsStore((state) =>
 			sendUnsettledForSession(state.drafts, conversationId),
+		);
+		const sendAdmitted = useCanonicalSessionsStore((state) =>
+			sendAdmittedForSession(state.drafts, conversationId),
 		);
 		const {
 			inputValue: newMessage,
@@ -8748,10 +8761,40 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		};
 
 		const addFileBytes = async (target: string, file: File) => {
-			if (isImageRefsSupported() && file.type.startsWith("image/")) {
+			const sessionState = useCanonicalSessionsStore.getState();
+			const isRemoteTarget =
+				remoteOwnedId(
+					sessionState.sessions,
+					sessionState.placementFacts,
+					target,
+				) || Boolean(sessionState.drafts[target]?.peer);
+			if (
+				!isRemoteTarget &&
+				isImageRefsSupported() &&
+				file.type.startsWith("image/")
+			) {
 				const previewUrl = stageImagePreviewUpload(file);
 				if (previewUrl) {
-					addAttachment(target, { id: uuidv4(), path: previewUrl });
+					const chipId = uuidv4();
+					const explicitName = file.name?.trim() || undefined;
+					addAttachment(target, {
+						id: chipId,
+						path: previewUrl,
+						mimeType: file.type,
+						bytes: file.size,
+						...(explicitName ? { name: explicitName } : {}),
+					});
+					// Persist the resolved daemon digest back onto the staged chip once
+					// the multipart pre-upload completes so the attachment survives reload
+					// in ~120 B with zero inline base64.
+					void stagedImagePreviewPromise(previewUrl)?.then((ref) => {
+						if (!ref) return;
+						updateAttachment(target, chipId, {
+							digest: ref.digest,
+							mimeType: ref.mime_type,
+							bytes: ref.bytes,
+						});
+					});
 					return true;
 				}
 			}
@@ -9347,6 +9390,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			hasPayload,
 			refused: isInputDisabled || sendRefused,
 			sendBusy,
+			admitted: sendAdmitted,
 			sendRecording: sendRecordingPhase,
 			// Dictated words are not sent unreviewed inside a masked capture.
 			reviewRequired: isTyping(capture),

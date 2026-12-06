@@ -1,4 +1,5 @@
 import type { CanvasDocumentType } from "@features/chat/types/canvas";
+import { stagedImagePreviewMimeType } from "./staged-image-meta";
 
 /**
  * The one place a file extension is classified.
@@ -295,6 +296,9 @@ export function fileKind(path: string): CanvasDocumentType {
  * viewers read over IPC, and it covers only the types those viewers handle.
  */
 export function mimeTypeForPath(path: string): string {
+	if (path.startsWith("blob:")) {
+		return stagedImagePreviewMimeType(path) ?? "image/png";
+	}
 	const extension = extensionOf(path);
 	if (!extension) return "application/octet-stream";
 

@@ -52,6 +52,7 @@ import {
 	attentionCause,
 	chipLabel,
 	groupRows,
+	localizeAttentionCause,
 	rowHasPendingCi,
 } from "../code-review-model";
 
@@ -216,6 +217,15 @@ export function useCodeRequests(
 					},
 					{ signal },
 				),
+			// Keep rail/chip counts and attention dot steady across the
+			// `sessionSummary` -> `session` key transition when opening the drawer.
+			placeholderData:
+				!summaryOnly && sessionId
+					? () =>
+							client.getQueryData<DesktopCodeRequestsList>(
+								codeRequestsKeys.sessionSummary(sessionId),
+							)
+					: undefined,
 			retry: retryDesktopQuery,
 			staleTime: 10_000,
 			refetchInterval: (query) =>
@@ -331,6 +341,7 @@ export function useCodeRequestsChip(sessionId: string | null, open = false) {
 	const hosted = useUiPreferencesStore((s) => s.rightSlotRoute.mounted);
 	const query = useCodeRequests(sessionId, {
 		visible: false,
+		summaryOnly: !open,
 		sessionLive: false,
 		/*
 		 * A WINDOW WITH NO SLOT READS NOTHING: with `hosted` false the query is
@@ -366,21 +377,38 @@ export function summarizeCodeRequests(
 		typeof data?.mentioned_count === "number" ||
 		typeof data?.total_count === "number";
 	if (hasSummaryCounts && data) {
-		const opened =
-			typeof data.opened_count === "number"
-				? data.opened_count
-				: groupRows(rows).opened.length;
-		const mentioned =
-			typeof data.mentioned_count === "number"
-				? data.mentioned_count
-				: groupRows(rows).mentioned.length;
+		const hasExplicitOpened = typeof data.opened_count === "number";
+		const hasExplicitMentioned = typeof data.mentioned_count === "number";
+		const hasExplicitSplit = hasExplicitOpened || hasExplicitMentioned;
 		const total =
 			typeof data.total_count === "number"
 				? data.total_count
-				: opened + mentioned;
+				: typeof data.counts?.total === "number"
+					? data.counts.total
+					: hasExplicitSplit
+						? (data.opened_count ?? 0) + (data.mentioned_count ?? 0)
+						: rows.length;
+		let opened = 0;
+		let mentioned = 0;
+		if (hasExplicitSplit) {
+			opened = hasExplicitOpened
+				? (data.opened_count as number)
+				: Math.max(0, total - (data.mentioned_count as number));
+			mentioned = hasExplicitMentioned
+				? (data.mentioned_count as number)
+				: Math.max(0, total - opened);
+		} else if (data.summary_only !== true) {
+			// Full non-summary payload with an optional total_count: derive relation split.
+			const groups = groupRows(rows);
+			opened = groups.opened.length;
+			mentioned = groups.mentioned.length;
+		}
+		// When `summary_only === true` lacks `opened_count`/`mentioned_count`, leave
+		// both `0` so callers present `total` honestly rather than misreporting the
+		// capped <= 5 attention sample as the full opened/mentioned split.
 		const cause =
 			data.attention_cause !== undefined
-				? data.attention_cause
+				? localizeAttentionCause(data.attention_cause)
 				: attentionCause(rows);
 		return { total, opened, mentioned, cause };
 	}

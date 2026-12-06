@@ -147,7 +147,10 @@ import {
 import { useMentionedFiles } from "../canonical/use-mentioned-files";
 import { useSessionFiles } from "../canonical/use-session-files";
 import { useUserAttachments } from "../canonical/use-user-attachments";
-import { attachmentRefusals } from "../canonical/user-attachments";
+import {
+	attachmentRefusals,
+	attachmentsFromRecords,
+} from "../canonical/user-attachments";
 import {
 	workingLineClaimed,
 	workingLineInputFor,
@@ -1851,26 +1854,28 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const openTabs = (canvasState ?? defaultCanvasState).openTabs;
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
-		// Gate backend file-index pagination on the Files view being open so cold
-		// opens and rapid session switches do not fire eager `/files` scans for a
-		// closed drawer. Previously loaded sessions still paint immediately from
-		// the hook's 8-session LRU cache.
-		const indexedFiles = useSessionFiles(
-			sessionId,
-			filesViewOpen,
-			turnTerminal,
+		// Gate backend file-index pagination on the Canvas drawer being open (not
+		// solely the Files segment) so cold opens and rapid session switches skip
+		// eager `/files` scans while opening Canvas on Documents populates the
+		// Files segment count immediately without flashing "0 files".
+		const indexedFiles = useSessionFiles(sessionId, isCanvasOpen, turnTerminal);
+		const canonicalRecords = canonical?.view.transcript.records ?? null;
+		const hasLocalAttachments = useMemo(
+			() => attachmentsFromRecords(canonicalRecords).length > 0,
+			[canonicalRecords],
 		);
 		/*
-		 * The person's attachments, read ONCE here beside the file index and gated
-		 * on the canvas drawer being open so closed drawers skip eager inventory
-		 * reads on session switch. Loaded transcript rows still supply immediate
-		 * local items, and previously opened sessions paint from the 8-session LRU.
+		 * The person's attachments, read ONCE here beside the file index. Skipped
+		 * when Canvas is closed AND the loaded transcript carries no user
+		 * attachments; enabled as soon as either Canvas opens or a sent file/image
+		 * row is present so transcript path actions and refusal badges work
+		 * without opening Canvas first.
 		 */
 		const userAttachments = useUserAttachments(
 			sessionId,
-			canonical?.view.transcript.records ?? null,
+			canonicalRecords,
 			turnTerminal,
-			isCanvasOpen,
+			isCanvasOpen || hasLocalAttachments,
 		);
 		/*
 		 * What the inventory refused to copy out (Q1), for the transcript's
@@ -1901,6 +1906,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				: [],
 			userAttachments,
 		);
+
+		const canvasFileCount =
+			indexedFiles.mode === "negotiating" ||
+			(indexedFiles.mode === "index" &&
+				indexedFiles.state !== "ready" &&
+				indexedFiles.total === 0)
+				? null
+				: mentionedFileCount;
 
 		// The slot's ONE default while nothing has been dragged
 		// (`DEFAULT_RIGHT_SLOT_WIDTH`, #872 follow-up): the run panel opens at the
@@ -3994,7 +4007,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								}
 								turnTerminal={turnTerminal}
 								currentWorkingDirectory={cwd}
-								fileCount={mentionedFileCount}
+								fileCount={canvasFileCount}
 								fileIndex={indexedFiles}
 								attachments={userAttachments}
 								scan={filesScan}
@@ -4572,6 +4585,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						fileCount={mentionedFileCount}
 						codeOpened={codeSummary.opened}
 						codeMentioned={codeSummary.mentioned}
+						codeTotal={codeSummary.total}
 						codeAttention={codeSummary.cause}
 						canvasConversationId={conversationId}
 						linkedProjectCount={linkedProjectCount}

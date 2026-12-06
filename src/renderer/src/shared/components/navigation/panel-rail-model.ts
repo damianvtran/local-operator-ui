@@ -276,6 +276,7 @@ export function codeRailLabels(
 	mentioned: number,
 	attention: string | null,
 	cap: string | null,
+	total?: number,
 ): { tooltip: string; aria: string } {
 	const state = open ? "open" : "closed";
 	const chord = capClause(cap);
@@ -293,7 +294,15 @@ export function codeRailLabels(
 				})
 			: null,
 	].filter((half): half is string => half !== null);
-	const details = halves.length > 0 ? halves.join(", ") : "";
+	const details =
+		halves.length > 0
+			? halves.join(", ")
+			: typeof total === "number" && total > 0
+				? t("ui.code_review.chip.count", {
+						count: total,
+						countText: String(total),
+					})
+				: "";
 	/*
 	 * THE CAUSE, NAMED IN BOTH REGISTERS (design round 1, D5 / UX U6): the
 	 * marker used to say "findings open" for a red pipeline, and the sighted

@@ -2935,7 +2935,12 @@ function SessionPanel({
 			 * probe or open, and the transcript's own image path already carries it.
 			 */
 			const sentFiles = attachments
-				.filter((attachment) => !attachment.startsWith("data:"))
+				.filter(
+					(attachment) =>
+						!attachment.startsWith("data:") &&
+						!attachment.startsWith("blob:") &&
+						!attachment.startsWith("artifact:"),
+				)
 				.map((attachment) => canvasDocumentForPath(attachment));
 			if (sentFiles.length > 0) {
 				const canvas = useCanvasStore.getState();

@@ -403,8 +403,10 @@ import {
 	useStaleIndicatorHold,
 } from "./use-stale-indicator-hold";
 import {
+	TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	type TranscriptMountAdapter,
 	transcriptDomWindowEnabled,
+	transcriptDomWindowForced,
 	useTranscriptDomWindow,
 } from "./use-transcript-dom-window";
 import { useTurnAnswerRail } from "./use-turn-answer-rail";
@@ -4951,6 +4953,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	} | null>(null);
 	const missingNotice = missingSessionNotice(missingTemporary);
 	const [domWindowRequested] = useState(transcriptDomWindowEnabled);
+	const [domWindowForced] = useState(transcriptDomWindowForced);
 	const slotExtents = useRef(new Map<string, SlotExtent>());
 	const slotElementsRef = useRef(new Map<string, HTMLElement>());
 	const registerSlotElement = useCallback(
@@ -8330,13 +8333,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			};
 		});
 	}, [slots, entryFacts, isSmallView, domWindowRequested]);
+	const domWindowActive =
+		domWindowRequested &&
+		(domWindowForced || slots.length > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS);
 	const domWindow = useTranscriptDomWindow({
 		entries: descriptors,
 		regionRef: containerRef,
 		entriesRef,
 		layout: scrollLayout,
 		sessionKey: `${foldKey}:${transcript.viewEpoch}`,
-		requested: domWindowRequested,
+		requested: domWindowActive,
 		contentPresent: !holdPlaceholder && !collapsed,
 		slotElementsRef,
 	});

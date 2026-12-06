@@ -20,11 +20,6 @@
  * backend's error is reported as an error, not silently replaced.
  */
 import { desktopRequest } from "@shared/api/local-operator/desktop-api";
-
-const isAbortError = (error: unknown): boolean =>
-	typeof error === "object" &&
-	error !== null &&
-	(error as { name?: unknown }).name === "AbortError";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -37,6 +32,12 @@ import {
 	attachmentsFromRecords,
 	mergeUserAttachments,
 } from "./user-attachments";
+
+// Kept local so minimal test stubs of `desktop-api` only need `desktopRequest`.
+const isAbortError = (error: unknown): boolean =>
+	typeof error === "object" &&
+	error !== null &&
+	(error as { name?: unknown }).name === "AbortError";
 
 export type UserAttachmentsState = UserAttachmentsView & {
 	state: "loading" | "ready" | "error";

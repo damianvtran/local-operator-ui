@@ -8342,13 +8342,28 @@ export type DesktopCodeRequestsList = {
 	updated_at?: number | null;
 	/**
 	 * Optional compact summary fields returned when `summary_only=1` is honoured
-	 * by the backend. Older backends ignore `summary_only=1` and return full
-	 * `rows` without these fields, so callers fall back to deriving from `rows`.
+	 * by the backend (`local-operator#4897`). Older backends ignore
+	 * `summary_only=1` and return full `rows` without these fields, so callers
+	 * fall back to deriving from `rows`.
 	 */
 	summary_only?: boolean;
 	total_count?: number;
 	opened_count?: number;
 	mentioned_count?: number;
+	counts?: {
+		total?: number;
+		open?: number;
+		merged?: number;
+		closed?: number;
+		draft?: number;
+		link_only?: number;
+		ci_failed?: number;
+		changes_requested?: number;
+		unresolved_threads?: number;
+		findings_open?: number;
+		needs_attention?: number;
+	};
+	/** Non-English technical code: "ci_failed" | "findings_open" | "open" | null (plus defensive aliases). */
 	attention_cause?: string | null;
 };
 

@@ -908,6 +908,12 @@ export type ChatDraft = {
 	 */
 	temporary?: boolean;
 	pending?: boolean;
+	/**
+	 * True after SSE `admission.accepted` unlocked the composer while the
+	 * background HTTP `sessions.message` confirmation (`withBusyResends`) is
+	 * still in flight. Cleared on durable confirmation or late failure.
+	 */
+	earlyAdmitted?: boolean;
 	error?: string;
 	errorCode?: string;
 	submittedText?: string;
@@ -2174,14 +2180,16 @@ export function paneDraftKey(
 	const owned = Object.entries(drafts).filter(([, draft]) =>
 		draftBelongsToSession(draft, sessionId),
 	);
-	const carrying = owned.find(
-		([, draft]) =>
-			draft.submittedText !== undefined ||
-			draft.undelivered !== undefined ||
-			draft.error !== undefined ||
-			draft.admissionAttempted === true ||
-			draft.pending === true,
-	);
+	const carrying =
+		owned.find(
+			([, draft]) =>
+				draft.error !== undefined ||
+				draft.pending === true ||
+				(!draft.earlyAdmitted &&
+					(draft.submittedText !== undefined ||
+						draft.undelivered !== undefined ||
+						draft.admissionAttempted === true)),
+		) ?? owned.find(([, draft]) => draft.earlyAdmitted === true);
 	return (carrying ?? owned[0])?.[0] ?? `send:${sessionId}`;
 }
 
@@ -2954,16 +2962,67 @@ type AdmissionVerdict =
 	| { kind: "accepted" }
 	| { kind: "failed"; code?: string; detail?: string };
 
+type EarlyAdmittedSnapshot = {
+	key: string;
+	earlyKey?: string;
+	sessionId: string;
+	draft: ChatDraft;
+	replay: boolean;
+	attempted: boolean;
+	text: string;
+};
+
+type BackgroundAdmission = EarlyAdmittedSnapshot & {
+	requestId: string;
+	retryAbort: AbortController;
+	settled: boolean;
+};
+
 const admissionWaiters = new Map<
 	string,
 	{ resolve: (verdict: AdmissionVerdict) => void }
 >();
 const earlyAdmissionVerdicts = new Map<string, AdmissionVerdict>();
 const EARLY_ADMITTED_DRAFTS_MAX = 8;
-const earlyAdmittedDrafts = new Map<
-	string,
-	{ key: string; sessionId: string; draft: ChatDraft }
->();
+const CONFIRMED_ADMISSIONS_MAX = 64;
+const earlyAdmittedDrafts = new Map<string, EarlyAdmittedSnapshot>();
+const backgroundAdmissions = new Map<string, BackgroundAdmission>();
+const confirmedAdmissions = new Set<string>();
+
+function perRequestDraftKey(sessionId: string, requestId: string): string {
+	return `send:${sessionId}:${requestId}`; // i18n: ignore opaque internal draft store key
+}
+
+function recordConfirmedAdmission(requestId: string): void {
+	confirmedAdmissions.delete(requestId);
+	confirmedAdmissions.add(requestId);
+	while (confirmedAdmissions.size > CONFIRMED_ADMISSIONS_MAX) {
+		const oldest = confirmedAdmissions.values().next().value;
+		if (oldest === undefined) break;
+		confirmedAdmissions.delete(oldest);
+	}
+}
+
+function statusForAdmissionCode(code: string | undefined): number {
+	if (
+		code === RUNTIME_BUSY_CODE ||
+		code === RUNTIME_RETIRING_CODE ||
+		code === DESKTOP_REFUSAL_CODE.serverUpdating
+	) {
+		return 503;
+	}
+	if (code === "session_not_found" || code === "not_found") {
+		return 404;
+	}
+	if (
+		code === DESKTOP_REFUSAL_CODE.transportFailed ||
+		code === "timeout" ||
+		code === "internal_error"
+	) {
+		return 500;
+	}
+	return 422;
+}
 
 function recordEarlyVerdict(
 	requestId: string,
@@ -2980,7 +3039,7 @@ function recordEarlyVerdict(
 
 function rememberEarlyAdmittedDraft(
 	requestId: string,
-	entry: { key: string; sessionId: string; draft: ChatDraft },
+	entry: EarlyAdmittedSnapshot,
 ): void {
 	earlyAdmittedDrafts.delete(requestId);
 	earlyAdmittedDrafts.set(requestId, entry);
@@ -2993,21 +3052,22 @@ function rememberEarlyAdmittedDraft(
 
 /**
  * Signal that SSE observed `admission.accepted` (or a matching durable owner
- * row / `message_start`) for `requestId`. Clears `draft.pending` immediately
- * and resolves the in-flight `messageWithBusyResend` waiter so the composer
- * unlocks without waiting on slow HTTP replies or `withBusyResends` backoffs.
+ * row / `message_start`) for `requestId`. Clears `draft.pending` and marks
+ * `earlyAdmitted: true` so the composer unlocks without cancelling the
+ * background `withBusyResends` confirmation loop.
  */
 export function noteAdmissionAccepted(
 	sessionId: string,
 	requestId: string,
 ): void {
 	if (!requestId) return;
-	recordEarlyVerdict(requestId, { kind: "accepted" });
 	const waiter = admissionWaiters.get(requestId);
 	if (waiter) {
 		admissionWaiters.delete(requestId);
 		waiter.resolve({ kind: "accepted" });
 	}
+	if (confirmedAdmissions.has(requestId)) return;
+	recordEarlyVerdict(requestId, { kind: "accepted" });
 	const state = useCanonicalSessionsStore.getState();
 	let matchedKey: string | null = null;
 	for (const [key, draft] of Object.entries(state.drafts)) {
@@ -3027,26 +3087,39 @@ export function noteAdmissionAccepted(
 	if (!matchedKey) return;
 	const draft = state.drafts[matchedKey];
 	if (!draft || !draft.pending) return;
+	const resolvedSessionId = sessionId || draft.sessionId || matchedKey;
 	rememberEarlyAdmittedDraft(requestId, {
 		key: matchedKey,
-		sessionId: sessionId || draft.sessionId || matchedKey,
-		draft: { ...draft, pending: false },
+		sessionId: resolvedSessionId,
+		draft: { ...draft, pending: false, earlyAdmitted: false },
+		replay: false,
+		attempted: draft.admissionAttempted ?? true,
+		text: draft.submittedText ?? "",
 	});
-	state.updateDraft(matchedKey, { pending: false });
+	state.updateDraft(matchedKey, { pending: false, earlyAdmitted: true });
 }
 
 /**
- * Signal that SSE observed `admission.failed` for `requestId`. Fails any active
- * `messageWithBusyResend` waiter immediately, or restores an early-unlocked
- * draft row with retry/edit controls so the user's message is never lost.
+ * Signal that SSE observed `admission.failed` (or a background HTTP retry loop
+ * ended in terminal failure) for `requestId`. Stops background retries, routes
+ * copy/retryability through `sendFailureCopy`, and stores late failures under a
+ * per-request key whenever a newer follow-up draft owns `send:<sessionId>`.
  */
 export function noteAdmissionFailed(
 	sessionId: string,
 	requestId: string,
 	detail?: string,
 	code?: string,
+	rawError?: unknown,
 ): void {
 	if (!requestId) return;
+	if (confirmedAdmissions.has(requestId)) return;
+	const bg = backgroundAdmissions.get(requestId);
+	if (bg) {
+		bg.settled = true;
+		backgroundAdmissions.delete(requestId);
+		bg.retryAbort.abort();
+	}
 	const verdict: AdmissionVerdict = { kind: "failed", code, detail };
 	recordEarlyVerdict(requestId, verdict);
 	const waiter = admissionWaiters.get(requestId);
@@ -3055,57 +3128,158 @@ export function noteAdmissionFailed(
 		waiter.resolve(verdict);
 		return;
 	}
-	const state = useCanonicalSessionsStore.getState();
-	const message =
-		typeof detail === "string" && detail.trim().length > 0
-			? detail
-			: SEND_FAILURE_COPY.generic;
+	const saved = earlyAdmittedDrafts.get(requestId) ?? bg;
+	if (saved && sessionId && saved.sessionId && saved.sessionId !== sessionId) {
+		return;
+	}
+	const err =
+		rawError ??
+		new DesktopControlError(
+			statusForAdmissionCode(code),
+			typeof detail === "string" && detail.trim().length > 0
+				? detail
+				: SEND_FAILURE_COPY.generic,
+			undefined,
+			code,
+		);
+	const replayedAttempt = saved?.replay === true;
+	const attempted = saved?.attempted ?? true;
+	const sourceText = saved?.text ?? "";
+	const leadingSlash = isLeadingSlashRefusal(err, sourceText);
+	const failureCode = leadingSlash
+		? LEADING_SLASH_CODE
+		: (code ?? sendFailureCode(err));
+	const klass = sendFailureClass(err, replayedAttempt);
+	const copy = sendFailureCopy(err, failureCode, replayedAttempt);
+	const rowIdentity = sessionId || saved?.sessionId;
+	if (
+		rowIdentity &&
+		klass === "unknown" &&
+		attempted &&
+		peekLocalEcho(rowIdentity, requestId) === "owner"
+	) {
+		confirmDurableAdmission(requestId);
+		return;
+	}
 	const patch: Partial<ChatDraft> = {
 		pending: false,
-		admissionAttempted: false,
-		error: message,
-		errorCode: code,
-		errorRetry: true,
+		earlyAdmitted: false,
+		admissionAttempted: klass === "unknown" && attempted,
+		error: copy.message,
+		errorCode: copy.code ?? failureCode,
+		errorRetry: copy.retry,
+		errorCause: copy.cause,
 	};
-	for (const [key, draft] of Object.entries(state.drafts)) {
-		if (draft.admissionRequestId === requestId) {
-			state.updateDraft(key, patch);
-			earlyAdmittedDrafts.delete(requestId);
-			return;
-		}
-	}
-	const saved = earlyAdmittedDrafts.get(requestId);
-	if (!saved) return;
-	if (sessionId && saved.sessionId && saved.sessionId !== sessionId) return;
 	earlyAdmittedDrafts.delete(requestId);
-	useCanonicalSessionsStore.setState((current) => ({
-		drafts: {
-			...current.drafts,
-			[saved.key]: {
-				...saved.draft,
-				...patch,
-			},
-		},
-	}));
+	useCanonicalSessionsStore.setState((current) => {
+		let existingKey: string | null = null;
+		for (const [key, draft] of Object.entries(current.drafts)) {
+			if (draft.admissionRequestId === requestId) {
+				existingKey = key;
+				break;
+			}
+		}
+		const baseDraft = existingKey ? current.drafts[existingKey] : saved?.draft;
+		if (!baseDraft) return current;
+		const preferredKey = saved?.key ?? existingKey ?? baseDraft.key;
+		const preferredOwner = current.drafts[preferredKey];
+		const preferredFree =
+			!preferredOwner || preferredOwner.admissionRequestId === requestId;
+		const resolvedSession =
+			sessionId || saved?.sessionId || baseDraft.sessionId || preferredKey;
+		const targetKey = preferredFree
+			? preferredKey
+			: existingKey && existingKey !== preferredKey
+				? existingKey
+				: perRequestDraftKey(resolvedSession, requestId);
+		const drafts = { ...current.drafts };
+		if (existingKey && existingKey !== targetKey) {
+			delete drafts[existingKey];
+		}
+		drafts[targetKey] = {
+			...baseDraft,
+			key: targetKey,
+			sessionId: baseDraft.sessionId ?? (sessionId || saved?.sessionId),
+			...patch,
+		};
+		return { drafts };
+	});
 }
 
 /** O(1) check used on hot snapshot parsing paths to skip draft scans when idle. */
 export function hasActiveAdmissionTracking(): boolean {
-	return admissionWaiters.size > 0 || earlyAdmittedDrafts.size > 0;
+	return (
+		admissionWaiters.size > 0 ||
+		earlyAdmittedDrafts.size > 0 ||
+		backgroundAdmissions.size > 0
+	);
 }
 
-/** Forget an early-admission rollback snapshot once the owner's durable row lands. */
+/**
+ * Retire an early-admission rollback snapshot and parked `earlyAdmitted` draft
+ * once HTTP succeeds or the owner's durable user row lands. Never deletes a
+ * newer concurrent follow-up draft sharing `send:<sessionId>`.
+ */
 export function confirmDurableAdmission(requestId: string): void {
 	if (!requestId) return;
+	recordConfirmedAdmission(requestId);
+	const bg = backgroundAdmissions.get(requestId);
+	if (bg) {
+		bg.settled = true;
+		backgroundAdmissions.delete(requestId);
+		bg.retryAbort.abort();
+	}
+	const saved = earlyAdmittedDrafts.get(requestId) ?? bg;
 	earlyAdmittedDrafts.delete(requestId);
 	earlyAdmissionVerdicts.delete(requestId);
+	const current = useCanonicalSessionsStore.getState();
+	let removeKey: string | null = null;
+	let hasOtherPending = false;
+	for (const [key, draft] of Object.entries(current.drafts)) {
+		if (
+			draft.admissionRequestId === requestId &&
+			draft.earlyAdmitted === true &&
+			draft.error === undefined
+		) {
+			removeKey = key;
+		} else if (
+			saved &&
+			draft.pending === true &&
+			(key === saved.key || draft.sessionId === saved.sessionId)
+		) {
+			hasOtherPending = true;
+		}
+	}
+	if (saved && !hasOtherPending) {
+		settleSendComposerRecords(saved.key, saved.sessionId);
+	}
+	if (removeKey) {
+		useCanonicalSessionsStore.setState((state) => {
+			const row = state.drafts[removeKey as string];
+			if (
+				!row ||
+				row.admissionRequestId !== requestId ||
+				row.error !== undefined
+			)
+				return state;
+			const drafts = { ...state.drafts };
+			delete drafts[removeKey as string];
+			return { drafts };
+		});
+	}
 }
 
 /** Test helper to clear pending early-admission tracking maps between runs. */
 export function __resetAdmissionSignals(): void {
+	for (const bg of backgroundAdmissions.values()) {
+		bg.settled = true;
+		bg.retryAbort.abort();
+	}
+	backgroundAdmissions.clear();
 	admissionWaiters.clear();
 	earlyAdmissionVerdicts.clear();
 	earlyAdmittedDrafts.clear();
+	confirmedAdmissions.clear();
 }
 
 export async function withBusyResends<T>(
@@ -3147,21 +3321,47 @@ export async function withBusyResends<T>(
 	}
 }
 
+type BusyResendOutcome =
+	| { via: "http" }
+	| {
+			via: "early-accepted";
+			httpPromise: Promise<void> | null;
+			retryAbort: AbortController;
+	  };
+
 /**
  * `sessions.message`, under `withBusyResends`, racing against SSE
  * `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
  * instead of staying frozen across slow replies or busy-resend backoffs.
+ *
+ * When `admission.accepted` wins the race, `withBusyResends` stays ALIVE in the
+ * background (the backend emits `admission.accepted` before engaging the
+ * runtime) so `503 runtime_busy` retries continue and terminal HTTP failures
+ * surface even if no SSE `admission.failed` frame arrives.
  */
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
-): Promise<"http" | "early-accepted"> {
+): Promise<BusyResendOutcome> {
 	const prior = earlyAdmissionVerdicts.get(request.requestId);
+	if (prior?.kind === "failed") {
+		earlyAdmissionVerdicts.delete(request.requestId);
+		throw new DesktopControlError(
+			statusForAdmissionCode(prior.code),
+			prior.detail ?? SEND_FAILURE_COPY.generic,
+			undefined,
+			prior.code,
+		);
+	}
 	if (prior?.kind === "accepted") {
 		earlyAdmissionVerdicts.delete(request.requestId);
-		return "early-accepted";
+		return {
+			via: "early-accepted",
+			httpPromise: null,
+			retryAbort: new AbortController(),
+		};
 	}
 	const retryAbort = new AbortController();
-	let settled = false;
+	let keepBackgroundAlive = false;
 	const verdictPromise = new Promise<AdmissionVerdict>((resolve) => {
 		admissionWaiters.set(request.requestId, { resolve });
 	});
@@ -3175,26 +3375,25 @@ async function messageWithBusyResend(
 			httpPromise.then(() => ({ via: "http" as const })),
 			verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
 		]);
-		settled = true;
 		if (outcome.via === "http") {
-			return "http";
+			return { via: "http" };
+		}
+		if (outcome.verdict.kind === "accepted") {
+			// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
+			// attaches durable confirmation and terminal-failure reporting.
+			keepBackgroundAlive = true;
+			return { via: "early-accepted", httpPromise, retryAbort };
 		}
 		retryAbort.abort();
-		// Suppress unhandled rejection from the superseded background HTTP attempt;
-		// if a real late refusal occurs after `admission.accepted`, SSE emits
-		// `admission.failed` and `noteAdmissionFailed` restores the draft row.
 		httpPromise.catch(() => {});
-		if (outcome.verdict.kind === "accepted") {
-			return "early-accepted";
-		}
 		throw new DesktopControlError(
-			422,
+			statusForAdmissionCode(outcome.verdict.code),
 			outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
 			undefined,
 			outcome.verdict.code,
 		);
 	} finally {
-		if (!settled) retryAbort.abort();
+		if (!keepBackgroundAlive) retryAbort.abort();
 		admissionWaiters.delete(request.requestId);
 	}
 }
@@ -3410,6 +3609,18 @@ export async function admitChatDraft(
 	// anywhere below would reopen the gap between what the guard enforces and
 	// what the composer says about it.
 	const text = normalizeSendText(input.text);
+	// Guard against accidental duplicate submission of an early-admitted message
+	// whose background HTTP confirmation has not settled yet, while allowing a
+	// different follow-up message immediately on the unlocked composer.
+	for (const bg of backgroundAdmissions.values()) {
+		if (
+			!bg.settled &&
+			(bg.key === key || (sessionId && bg.sessionId === sessionId)) &&
+			payloadMatchesClaim(bg.draft, text, input.attachments)
+		) {
+			return null;
+		}
+	}
 	/*
 	 * ONE SEND IN FLIGHT, AND ONE COMPARISON - the two facts this function's exit
 	 * rests on, which is why they are stated together.
@@ -3853,7 +4064,7 @@ export async function admitChatDraft(
 			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
 		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
-		const admittedVia = await messageWithBusyResend({
+		const admitted = await messageWithBusyResend({
 			op: "sessions.message",
 			sessionId: id,
 			requestId: admissionRequestId,
@@ -3865,18 +4076,113 @@ export async function admitChatDraft(
 			inputMode,
 			inputPath,
 		});
-		if (admittedVia === "early-accepted") {
+		if (admitted.via === "early-accepted") {
+			const settledSessionId = id;
 			const snapshotDraft = useCanonicalSessionsStore.getState().drafts[key];
-			if (snapshotDraft) {
-				rememberEarlyAdmittedDraft(admissionRequestId, {
-					key,
-					sessionId: id,
-					draft: { ...snapshotDraft, pending: false },
+			const baseDraft: ChatDraft = snapshotDraft
+				? { ...snapshotDraft, sessionId: settledSessionId, pending: false }
+				: {
+						...draft,
+						key,
+						sessionId: settledSessionId,
+						pending: false,
+						submittedText: text,
+						submittedAttachments: input.attachments,
+					};
+			const earlyKey = perRequestDraftKey(settledSessionId, admissionRequestId);
+			const replayedAttempt = replay && previous?.admissionAttempted === true;
+			const entry: EarlyAdmittedSnapshot = {
+				key,
+				earlyKey,
+				sessionId: settledSessionId,
+				draft: { ...baseDraft, earlyAdmitted: false },
+				replay: replayedAttempt,
+				attempted,
+				text,
+			};
+			// Register and attach `.then` handlers BEFORE awaiting `adoptPendingConsole`
+			// so a background HTTP rejection during that microtask is never unhandled.
+			let bg: BackgroundAdmission | null = null;
+			if (!confirmedAdmissions.has(admissionRequestId)) {
+				rememberEarlyAdmittedDraft(admissionRequestId, entry);
+				if (admitted.httpPromise) {
+					bg = {
+						...entry,
+						requestId: admissionRequestId,
+						retryAbort: admitted.retryAbort,
+						settled: false,
+					};
+					backgroundAdmissions.set(admissionRequestId, bg);
+					const trackedBg = bg;
+					admitted.httpPromise.then(
+						() => {
+							if (trackedBg.settled) return;
+							trackedBg.settled = true;
+							backgroundAdmissions.delete(admissionRequestId);
+							confirmDurableAdmission(admissionRequestId);
+						},
+						(bgError: unknown) => {
+							if (trackedBg.settled) return;
+							trackedBg.settled = true;
+							backgroundAdmissions.delete(admissionRequestId);
+							noteAdmissionFailed(
+								settledSessionId,
+								admissionRequestId,
+								bgError instanceof Error ? bgError.message : undefined,
+								sendFailureCode(bgError),
+								bgError,
+							);
+						},
+					);
+				}
+			}
+			await adoptPendingConsole(key, id);
+			if (confirmedAdmissions.has(admissionRequestId)) {
+				if (bg) {
+					bg.settled = true;
+					backgroundAdmissions.delete(admissionRequestId);
+				}
+				store.finishDraft(key, id);
+				useCanonicalSessionsStore.setState({ error: null });
+			} else if (bg?.settled) {
+				// Background HTTP already rejected while awaiting `adoptPendingConsole`;
+				// `noteAdmissionFailed` placed the classified error row, just flip nav if needed.
+				useCanonicalSessionsStore.setState((state) => ({
+					error: null,
+					...(state.activeDraftKey === key
+						? { activeDraftKey: null, activeSessionId: id }
+						: {}),
+				}));
+			} else {
+				// Park the unconfirmed draft under its per-request key instead of
+				// retiring it immediately so `send:<id>` is free for a follow-up send
+				// without losing duplicate-send/switch-away safety or clobbering.
+				lastAdmissionSeam.delete(key);
+				draftWarmInFlight.delete(key);
+				useCanonicalSessionsStore.setState((state) => {
+					const drafts = { ...state.drafts };
+					if (drafts[key]?.admissionRequestId === admissionRequestId) {
+						delete drafts[key];
+					}
+					drafts[earlyKey] = {
+						...baseDraft,
+						key: earlyKey,
+						sessionId: id,
+						pending: false,
+						earlyAdmitted: true,
+					};
+					return {
+						drafts,
+						error: null,
+						...(state.activeDraftKey === key
+							? { activeDraftKey: null, activeSessionId: id }
+							: {}),
+					};
 				});
 			}
-		} else {
-			confirmDurableAdmission(admissionRequestId);
+			return id;
 		}
+		confirmDurableAdmission(admissionRequestId);
 		/*
 		 * THE DRAFT'S CONSOLE, HANDED OVER BEFORE THE ROW RETIRES.
 		 *
@@ -10246,6 +10552,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						{
 							...draft,
 							pending: false,
+							earlyAdmitted: undefined,
 							warmId: undefined,
 							// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
 							// before `quotaSafePersistStorage` calls `JSON.stringify`, while

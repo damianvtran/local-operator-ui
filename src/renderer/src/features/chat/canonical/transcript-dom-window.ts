@@ -276,11 +276,12 @@ export function seedEntryEstimates<
 	for (const [key, value] of measured) {
 		if (
 			value.width !== width ||
+			(value.width <= 0 && value.height <= 0) ||
 			current.get(key)?.signature !== value.signature
 		)
 			continue;
 		const bucket = samples.get(value.kind) ?? [];
-		bucket.push(value.height - (value.gap ?? 0));
+		bucket.push(Math.max(0, value.height - (value.gap ?? 0)));
 		if (bucket.length > 31) bucket.shift();
 		samples.set(value.kind, bucket);
 	}
@@ -292,19 +293,24 @@ export function seedEntryEstimates<
 				(a, b) => a - b,
 			);
 			const previous = measured.get(entry.key);
-			const height =
-				previous?.width === width && previous.kind === entry.estimateKind
-					? previous.height - (previous.gap ?? 0) + (entry.gapPx ?? 0)
-					: ordered.length
-						? ordered[Math.floor(ordered.length / 2)] + (entry.gapPx ?? 0)
-						: entry.estimateType
-							? estimateEntryHeight(
-									entry.estimateType,
-									entry.estimateText ?? "",
-									entry.gapPx ?? 0,
-									width,
-								) + (entry.estimateMarkHeight ?? 0)
-							: entry.estimate;
+			const usablePrevious =
+				previous?.width === width &&
+				previous.kind === entry.estimateKind &&
+				!(previous.width <= 0 && previous.height <= 0);
+			const rawHeight = usablePrevious
+				? Math.max(0, previous.height - (previous.gap ?? 0)) +
+					(entry.gapPx ?? 0)
+				: ordered.length
+					? ordered[Math.floor(ordered.length / 2)] + (entry.gapPx ?? 0)
+					: entry.estimateType
+						? estimateEntryHeight(
+								entry.estimateType,
+								entry.estimateText ?? "",
+								entry.gapPx ?? 0,
+								width,
+							) + (entry.estimateMarkHeight ?? 0)
+						: entry.estimate;
+			const height = Math.max(0, rawHeight);
 			value = {
 				signature: entry.signature,
 				width,

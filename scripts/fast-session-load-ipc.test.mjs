@@ -8,6 +8,7 @@ const { JSDOM } = require("jsdom");
 
 const ELECTRON_SPEC_RE = /^electron$/;
 const ANY_RE = /.*/;
+const REFUSED_EARLY_RE = /Refused early/;
 
 async function bundleAndImport(
 	contents,
@@ -347,11 +348,10 @@ test("paint-cache retains streamEpoch/lastSeq and oldestId when untrimmed, clear
 	assert.equal(liveHit?.transcript.oldestId, "r_0");
 });
 
-test("transcript-reducer argsByCall is non-quadratic, immutable, and capRetainedRecords bounds tail", async () => {
-	const { EMPTY_TRANSCRIPT, applyEvent, capRetainedRecords } =
-		await bundleAndImport(
-			'export { EMPTY_TRANSCRIPT, applyEvent, capRetainedRecords } from "./src/renderer/src/features/chat/canonical/transcript-reducer.ts";',
-		);
+test("transcript-reducer argsByCall is non-quadratic and strictly immutable (throws on Map mutators)", async () => {
+	const { EMPTY_TRANSCRIPT, applyEvent } = await bundleAndImport(
+		'export { EMPTY_TRANSCRIPT, applyEvent } from "./src/renderer/src/features/chat/canonical/transcript-reducer.ts";',
+	);
 
 	let state = EMPTY_TRANSCRIPT;
 	let snapshotAt1 = null;
@@ -380,29 +380,12 @@ test("transcript-reducer argsByCall is non-quadratic, immutable, and capRetained
 		`expected 1000 tool calls < 200ms, got ${elapsed.toFixed(1)}ms`,
 	);
 
-	// capRetainedRecords trims durable history and marks hasMore = true.
-	const durableRecords = Array.from({ length: 650 }, (_, i) => ({
-		id: `u_${i}`,
-		kind: "user",
-		text: `turn ${i}`,
-		ts: 1700000000000 + i * 1000,
-		local: false,
-		provisional: false,
-	}));
-	const full = {
-		...EMPTY_TRANSCRIPT,
-		records: durableRecords,
-		index: new Map(durableRecords.map((r, i) => [r.id, i])),
-		oldestId: "u_0",
-		oldestTs: 1700000000000,
-		hasMore: false,
-		hydratedSpans: new Set(["span-1"]),
-	};
-	const capped = capRetainedRecords(full, 600, 400);
-	assert.equal(capped.records.length, 400);
-	assert.equal(capped.oldestId, "u_250");
-	assert.equal(capped.hasMore, true);
-	assert.equal(capped.hydratedSpans, undefined);
+	// PersistentStringMap refuses in-place Map mutators (m1).
+	assert.throws(() => state.argsByCall.set("ghost", {}), TypeError);
+	assert.throws(() => state.argsByCall.delete("call_0"), TypeError);
+	assert.throws(() => state.argsByCall.clear(), TypeError);
+	assert.equal(state.argsByCall.has("ghost"), false);
+	assert.equal(state.argsByCall.has("call_0"), true);
 });
 
 test("partialize strips inline data: URLs and data_b64 while preserving digest refs", async () => {
@@ -411,9 +394,11 @@ test("partialize strips inline data: URLs and data_b64 while preserving digest r
 	});
 	const prev = {
 		window: globalThis.window,
+		document: globalThis.document,
 		localStorage: globalThis.localStorage,
 	};
 	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
 	globalThis.localStorage = dom.window.localStorage;
 	try {
 		const mod = await bundleAndImport(`
@@ -493,6 +478,7 @@ test("partialize strips inline data: URLs and data_b64 while preserving digest r
 		assert.deepEqual(persistedDraft.undelivered.attachments, ["/tmp/a.png"]);
 	} finally {
 		globalThis.window = prev.window;
+		globalThis.document = prev.document;
 		globalThis.localStorage = prev.localStorage;
 		dom.window.close();
 	}
@@ -504,9 +490,11 @@ test("early composer unlock clears draft.pending on admission.accepted and resto
 	});
 	const prev = {
 		window: globalThis.window,
+		document: globalThis.document,
 		localStorage: globalThis.localStorage,
 	};
 	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
 	globalThis.localStorage = dom.window.localStorage;
 	try {
 		const mod = await bundleAndImport(`
@@ -565,7 +553,8 @@ test("early composer unlock clears draft.pending on admission.accepted and resto
 		assert.equal(restored?.submittedText, "fast message");
 		assert.equal(restored?.error, "runtime refused");
 		assert.equal(restored?.errorCode, "runtime_refused");
-		assert.equal(restored?.errorRetry, true);
+		// Classified via sendFailureCopy: explicit 422 refusal is non-retryable.
+		assert.equal(restored?.errorRetry, false);
 
 		// Once confirmDurableAdmission runs, a stale admission.failed is ignored.
 		const reqId2 = "req-early-2";
@@ -606,6 +595,7 @@ test("early composer unlock clears draft.pending on admission.accepted and resto
 		);
 	} finally {
 		globalThis.window = prev.window;
+		globalThis.document = prev.document;
 		globalThis.localStorage = prev.localStorage;
 		dom.window.close();
 	}
@@ -671,7 +661,8 @@ test("code-requests summary_only=1 endpoint shape and backward compatibility wit
 	assert.equal(fromSummary.opened, 42);
 	assert.equal(fromSummary.mentioned, 1047);
 	assert.equal(fromSummary.attention, true);
-	assert.equal(fromSummary.cause, "ci_failed");
+	assert.equal(fromSummary.cause, "checks failing");
+	assert.equal(fromSummary.label.includes("ci_failed"), false);
 
 	// Old backend ignores summary_only=1 and returns full rows with no summary fields.
 	const legacyRows = [
@@ -694,9 +685,11 @@ test("transcript DOM window enables by default above 40 slots and honours explic
 	});
 	const prev = {
 		window: globalThis.window,
+		document: globalThis.document,
 		localStorage: globalThis.localStorage,
 	};
 	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
 	globalThis.localStorage = dom.window.localStorage;
 	try {
 		const {
@@ -723,6 +716,7 @@ test("transcript DOM window enables by default above 40 slots and honours explic
 		assert.equal(transcriptDomWindowEnabled(10), true);
 	} finally {
 		globalThis.window = prev.window;
+		globalThis.document = prev.document;
 		globalThis.localStorage = prev.localStorage;
 		dom.window.close();
 	}
@@ -824,5 +818,638 @@ test("multipart image upload appends kind=image and encodeAttachments falls back
 		assert.equal(fallbackRes.images[0].data_b64, "iVBORw0KGgo=");
 	} finally {
 		globalThis.window = prevWin;
+	}
+});
+
+test("B1/D3: admission.accepted preserves background retries, reports HTTP failure without SSE, and isolates concurrent drafts", async () => {
+	const dom = new JSDOM("<!doctype html><body></body>", {
+		url: "http://localhost/",
+	});
+	const prev = {
+		window: globalThis.window,
+		document: globalThis.document,
+		localStorage: globalThis.localStorage,
+	};
+	let attempts = 0;
+	let rejectMode = "busy-then-500";
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	globalThis.localStorage = dom.window.localStorage;
+	const mod = await bundleAndImport(`
+		export {
+			useCanonicalSessionsStore,
+			admitChatDraft,
+			noteAdmissionAccepted,
+			noteAdmissionFailed,
+			confirmDurableAdmission,
+			paneDraftKey,
+			SEND_FAILURE_COPY,
+			__resetAdmissionSignals,
+		} from "./src/renderer/src/shared/store/canonical-sessions-store.ts";
+		export { sendAdmittedForSession, sendUnsettledForSession } from "./src/renderer/src/features/chat/canonical/working-line-model.ts";
+	`);
+	dom.window.api = {
+		desktop: {
+			request: async (req) => {
+				if (req.op === "sessions.message") {
+					attempts += 1;
+					if (attempts === 1) {
+						// Backend publishes admission.accepted before engaging the runtime.
+						mod.noteAdmissionAccepted(req.sessionId, req.requestId);
+						if (rejectMode === "busy-then-500") {
+							return {
+								status: 503,
+								body: {
+									detail: {
+										code: "runtime_busy",
+										message: "busy",
+										retry_after_ms: 1,
+									},
+								},
+							};
+						}
+					}
+					if (rejectMode === "busy-then-500") {
+						return {
+							status: 500,
+							body: { detail: "daemon crashed" },
+						};
+					}
+					return { status: 200, body: { result: { ok: true } } };
+				}
+				return { status: 200, body: { result: {} } };
+			},
+		},
+	};
+	try {
+		mod.__resetAdmissionSignals();
+		const sid = "112233445566";
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {},
+			sessions: [{ id: sid, cwd: "/tmp", title: "test" }],
+			validatingSessionId: null,
+		});
+		const key = `send:${sid}`;
+		const returnedId = await mod.admitChatDraft(
+			key,
+			{
+				text: "first msg",
+				attachments: [],
+				images: [],
+				mode: "prompt",
+				cwd: "/tmp",
+			},
+			sid,
+		);
+		assert.equal(returnedId, sid);
+		// Duplicate submission of the exact same unconfirmed early-admitted message is blocked.
+		const dup = await mod.admitChatDraft(
+			key,
+			{
+				text: "first msg",
+				attachments: [],
+				images: [],
+				mode: "prompt",
+				cwd: "/tmp",
+			},
+			sid,
+		);
+		assert.equal(dup, null);
+		// Composer unlocked and Stop reachable via sendAdmittedForSession.
+		assert.equal(
+			mod.sendUnsettledForSession(
+				mod.useCanonicalSessionsStore.getState().drafts,
+				sid,
+			),
+			false,
+		);
+		// Wait for background withBusyResends retry (attempt 2 -> 500 with NO SSE admission.failed).
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		assert.ok(attempts >= 2, `expected retry after 503, got ${attempts}`);
+		const draftsAfterHttpFail = mod.useCanonicalSessionsStore.getState().drafts;
+		const failedDraft = draftsAfterHttpFail[key];
+		assert.ok(
+			failedDraft?.error,
+			"terminal HTTP failure must surface without SSE",
+		);
+		assert.equal(failedDraft?.errorRetry, true);
+
+		// Concurrent req-2 on send:<sid> must NEVER be clobbered by late req-1 failure,
+		// and req-2 finishDraft must preserve req-1's per-request error row.
+		mod.__resetAdmissionSignals();
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {
+				[key]: {
+					key,
+					sessionId: sid,
+					pending: true,
+					admissionRequestId: "req-1",
+					submittedText: "First message",
+					submittedAttachments: [],
+				},
+			},
+		});
+		mod.noteAdmissionAccepted(sid, "req-1");
+		assert.equal(
+			mod.sendAdmittedForSession(
+				mod.useCanonicalSessionsStore.getState().drafts,
+				sid,
+			),
+			true,
+		);
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {
+				[key]: {
+					key,
+					sessionId: sid,
+					pending: true,
+					admissionRequestId: "req-2",
+					submittedText: "Second follow-up",
+					submittedAttachments: [],
+				},
+			},
+		});
+		mod.noteAdmissionFailed(sid, "req-1", "Worker refused req-1", "refused");
+		const duringReq2 = mod.useCanonicalSessionsStore.getState().drafts;
+		assert.equal(duringReq2[key]?.admissionRequestId, "req-2");
+		assert.equal(duringReq2[key]?.pending, true);
+		const perReqKey = `send:${sid}:req-1`;
+		assert.equal(duringReq2[perReqKey]?.submittedText, "First message");
+		assert.equal(duringReq2[perReqKey]?.errorRetry, false);
+
+		// Busy code classifies as retryable via sendFailureCopy.
+		mod.useCanonicalSessionsStore.getState().finishDraft(key, sid);
+		const afterReq2 = mod.useCanonicalSessionsStore.getState().drafts;
+		assert.equal(afterReq2[key], undefined);
+		assert.equal(afterReq2[perReqKey]?.submittedText, "First message");
+		assert.equal(mod.paneDraftKey(null, sid, afterReq2), perReqKey);
+
+		// Early prior admission.failed verdict fails message immediately.
+		mod.__resetAdmissionSignals();
+		rejectMode = "ok";
+		attempts = 0;
+		const failReqId = "req-prior-fail";
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {
+				[key]: {
+					key,
+					sessionId: sid,
+					pending: false,
+					createRequestId: "c-1",
+					admissionRequestId: failReqId,
+					submittedText: "retry me",
+					submittedAttachments: [],
+				},
+			},
+		});
+		mod.noteAdmissionFailed(sid, failReqId, "Refused early", "runtime_busy");
+		await assert.rejects(
+			() =>
+				mod.admitChatDraft(
+					key,
+					{
+						text: "retry me",
+						attachments: [],
+						images: [],
+						mode: "prompt",
+						cwd: "/tmp",
+					},
+					sid,
+				),
+			REFUSED_EARLY_RE,
+		);
+		assert.equal(attempts, 0, "prior failed verdict must not dispatch HTTP");
+		assert.equal(
+			mod.useCanonicalSessionsStore.getState().drafts[key]?.error,
+			mod.SEND_FAILURE_COPY.busy,
+		);
+		assert.equal(
+			mod.useCanonicalSessionsStore.getState().drafts[key]?.errorRetry,
+			true,
+		);
+	} finally {
+		globalThis.window = prev.window;
+		globalThis.document = prev.document;
+		globalThis.localStorage = prev.localStorage;
+		dom.window.close();
+	}
+});
+
+test("D1/M3/M1: blob previews preserve filenames without UUID/probeFiles, never evict active chips, revoke on remove, and persist digest refs", async () => {
+	const dom = new JSDOM("<!doctype html><body></body>", {
+		url: "http://localhost/",
+	});
+	const prev = {
+		window: globalThis.window,
+		document: globalThis.document,
+		localStorage: globalThis.localStorage,
+		createObjectURL: URL.createObjectURL,
+		revokeObjectURL: URL.revokeObjectURL,
+	};
+	let seq = 0;
+	const revoked = [];
+	URL.createObjectURL = () => `blob:file:///uuid-${++seq}`;
+	URL.revokeObjectURL = (url) => {
+		revoked.push(url);
+	};
+	let probed = 0;
+	const digest = "abcdef0123456789abcdef0123456789";
+	dom.window.api = {
+		probeFiles: async () => {
+			probed += 1;
+			return [];
+		},
+		uploadAttachment: async () => ({
+			success: true,
+			attachment: {
+				digest,
+				name: "release-screenshot.png",
+				mime_type: "image/png",
+				bytes: 4,
+				path: null,
+				stored_path: null,
+			},
+		}),
+	};
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	globalThis.localStorage = dom.window.localStorage;
+	try {
+		const mod = await bundleAndImport(`
+			export {
+				stageImagePreviewUpload,
+				stagedImagePreviewPromise,
+				stagedImagePreviewName,
+				stagedImagePreviewSize,
+				encodeAttachments,
+				__resetStagedImagePreviews,
+			} from "./src/renderer/src/features/chat/utils/attachment-encode.ts";
+			export { getFileName } from "./src/renderer/src/features/chat/utils/get-file-name.ts";
+			export { mimeTypeForPath } from "./src/renderer/src/features/chat/utils/file-kind.ts";
+			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store.ts";
+		`);
+		mod.__resetStagedImagePreviews();
+		const namedFile = new File(
+			[new Uint8Array([137, 80, 78, 71])],
+			"release-screenshot.png",
+			{ type: "image/png" },
+		);
+		const firstUrl = mod.stageImagePreviewUpload(namedFile);
+		assert.equal(
+			mod.stagedImagePreviewName(firstUrl),
+			"release-screenshot.png",
+		);
+		assert.equal(mod.getFileName(firstUrl), "release-screenshot.png");
+		assert.equal(mod.mimeTypeForPath(firstUrl), "image/png");
+		assert.equal(mod.stagedImagePreviewSize(firstUrl), 4);
+
+		// Unnamed clipboard paste returns null explicit name (so preview hides UUID).
+		const unnamedFile = new File([new Uint8Array([1, 2, 3])], "", {
+			type: "image/webp",
+		});
+		const unnamedUrl = mod.stageImagePreviewUpload(unnamedFile);
+		assert.equal(mod.stagedImagePreviewName(unnamedUrl), null);
+		assert.equal(mod.mimeTypeForPath(unnamedUrl), "image/webp");
+
+		// 33rd paste must NOT evict still-pinned active first chip (M3).
+		for (let i = 0; i < 35; i += 1) {
+			mod.stageImagePreviewUpload(
+				new File([new Uint8Array([i])], `img-${i}.png`, {
+					type: "image/png",
+				}),
+			);
+		}
+		assert.equal(revoked.includes(firstUrl), false);
+
+		// Real AttachmentsPreview SSR render verifies <img> thumbnail, no raw UUID, no probeFiles (D1).
+		const uiBuild = await build({
+			stdin: {
+				contents: `
+					import React from "react";
+					import { renderToStaticMarkup } from "react-dom/server";
+					import { AttachmentsPreview } from "./src/renderer/src/features/chat/components/attachments-preview.tsx";
+					import { stageImagePreviewUpload, __resetStagedImagePreviews } from "./src/renderer/src/features/chat/utils/attachment-encode.ts";
+					export function renderBlobChip(file) {
+						__resetStagedImagePreviews();
+						const url = stageImagePreviewUpload(file);
+						const html = renderToStaticMarkup(
+							React.createElement(AttachmentsPreview, {
+								attachments: [{ id: "c1", path: url, mimeType: file.type, bytes: file.size, name: file.name || undefined }],
+								onRemove: () => {},
+							}),
+						);
+						__resetStagedImagePreviews();
+						return { url, html };
+					}
+				`,
+				resolveDir: process.cwd(),
+			},
+			bundle: true,
+			format: "cjs",
+			platform: "node",
+			tsconfig: "tsconfig.app.json",
+			external: ["react", "react-dom", "react-dom/server"],
+			write: false,
+			define: {
+				"import.meta.env": "{}",
+				"import.meta.env.DEV": "false",
+			},
+		});
+		const uiExports = {};
+		const uiModule = { exports: uiExports };
+		new Function("require", "module", "exports", uiBuild.outputFiles[0].text)(
+			require,
+			uiModule,
+			uiExports,
+		);
+		const uiMod = uiModule.exports;
+		const rendered = uiMod.renderBlobChip(namedFile);
+		assert.ok(
+			rendered.html.includes("<img") && rendered.html.includes(rendered.url),
+			`expected <img> thumbnail with blob src, got: ${rendered.html.slice(0, 300)}`,
+		);
+		assert.equal(rendered.html.includes("OCTE"), false);
+		assert.equal(rendered.html.includes("Preview failed"), false);
+		const renderedUnnamed = uiMod.renderBlobChip(unnamedFile);
+		assert.equal(
+			renderedUnnamed.html.includes("<img") &&
+				renderedUnnamed.html.includes(renderedUnnamed.url),
+			true,
+			"unnamed clipboard paste must also render image tile",
+		);
+		const unnamedTree = JSDOM.fragment(renderedUnnamed.html);
+		assert.equal((unnamedTree.textContent ?? "").includes("uuid-"), false);
+		for (const el of unnamedTree.querySelectorAll("*")) {
+			for (const attr of ["title", "alt", "aria-label"]) {
+				assert.equal(
+					(el.getAttribute(attr) ?? "").includes("uuid-"),
+					false,
+					`attribute ${attr} must not leak raw blob UUID`,
+				);
+			}
+		}
+
+		// Unknown/revoked blob URL fails as kind: "read", never kind: "path".
+		const unknownRes = await mod.encodeAttachments(
+			["blob:file:///missing-id"],
+			"hi",
+			{ imageRefs: true },
+		);
+		assert.equal(unknownRes.files.length, 0);
+		assert.equal(unknownRes.failures[0]?.kind, "read");
+
+		// Persist resolved digest back onto staged chip -> partialize rewrites to artifact:<digest> (~120 B).
+		const ref = await mod.stagedImagePreviewPromise(firstUrl);
+		assert.equal(ref?.digest, digest);
+		const inputStore = mod.useConversationInputStore.getState();
+		inputStore.addAttachment("sess-1", {
+			id: "chip-1",
+			path: firstUrl,
+			mimeType: "image/png",
+			bytes: 4,
+			name: "release-screenshot.png",
+		});
+		inputStore.updateAttachment("sess-1", "chip-1", { digest: ref.digest });
+		const partialize =
+			mod.useConversationInputStore.persist.getOptions().partialize;
+		const persisted = partialize(mod.useConversationInputStore.getState());
+		assert.equal(
+			persisted.inputByConversation["sess-1"].attachments[0].path,
+			`artifact:${digest}`,
+		);
+		assert.equal(
+			persisted.inputByConversation["sess-1"].attachments[0].digest,
+			digest,
+		);
+
+		// Removing chip revokes its blob URL immediately.
+		inputStore.removeAttachment("sess-1", "chip-1");
+		assert.equal(revoked.includes(firstUrl), true);
+		assert.equal(probed, 0);
+		mod.__resetStagedImagePreviews();
+	} finally {
+		URL.createObjectURL = prev.createObjectURL;
+		URL.revokeObjectURL = prev.revokeObjectURL;
+		globalThis.window = prev.window;
+		globalThis.document = prev.document;
+		globalThis.localStorage = prev.localStorage;
+		dom.window.close();
+	}
+});
+
+test("B2: seedEntryEstimates clamps 0-height hidden measurements so buildHeightIndex never throws", async () => {
+	const { seedEntryEstimates, buildHeightIndex } = await bundleAndImport(`
+		export { seedEntryEstimates, buildHeightIndex } from "./src/renderer/src/features/chat/canonical/transcript-dom-window.ts";
+	`);
+	const entries = [
+		{
+			key: "e1",
+			recordIds: ["r1"],
+			signature: "s1",
+			estimate: 40,
+			estimateKind: "user",
+			gapPx: 32,
+		},
+		{
+			key: "e2",
+			recordIds: ["r2"],
+			signature: "s2",
+			estimate: 40,
+			estimateKind: "user",
+			gapPx: 0,
+		},
+	];
+	const measured = new Map([
+		["e1", { signature: "s1", width: 800, height: 0, kind: "user", gap: 32 }],
+	]);
+	const seeded = seedEntryEstimates(entries, measured, new Map(), 800);
+	assert.ok(seeded.every((entry) => entry.estimate >= 0));
+	const prefix = buildHeightIndex(seeded, measured, 800);
+	assert.equal(prefix.length, 3);
+	assert.ok(prefix[2] >= prefix[1] && prefix[1] >= prefix[0]);
+});
+
+test("B4/D4: localizeAttentionCause maps wire tokens, ignores open/unknown, and rail shows total_count when split absent", async () => {
+	const mod = await bundleAndImport(`
+		export { localizeAttentionCause } from "./src/renderer/src/features/code-review/code-review-model.ts";
+		export { chipState, summarizeCodeRequests } from "./src/renderer/src/features/code-review/hooks/use-code-requests.ts";
+		export { codeRailLabels } from "./src/renderer/src/shared/components/navigation/panel-rail-model.ts";
+	`);
+	assert.equal(mod.localizeAttentionCause("findings_open"), "findings open");
+	assert.equal(mod.localizeAttentionCause("ci_failed"), "checks failing");
+	assert.equal(
+		mod.localizeAttentionCause("changes_requested"),
+		"findings open",
+	);
+	assert.equal(
+		mod.localizeAttentionCause("unresolved_threads"),
+		"findings open",
+	);
+	assert.equal(
+		mod.localizeAttentionCause("findings_open · ci_failed"),
+		"findings open · checks failing",
+	);
+	assert.equal(mod.localizeAttentionCause("open"), null);
+	assert.equal(mod.localizeAttentionCause("unknown_future_token"), null);
+	assert.equal(mod.localizeAttentionCause(null), null);
+
+	// Green open PRs (`attention_cause: "open"`) must NOT raise attention dot.
+	const healthy = mod.chipState(true, [], false, {
+		revision: 1,
+		rows: [],
+		tool_output_only_count: 0,
+		summary_only: true,
+		total_count: 42,
+		opened_count: 3,
+		mentioned_count: 39,
+		attention_cause: "open",
+	});
+	assert.equal(healthy.attention, false);
+	assert.equal(healthy.cause, null);
+	assert.equal(healthy.opened, 3);
+	assert.equal(healthy.mentioned, 39);
+
+	// Summary payload lacking opened_count/mentioned_count surfaces total_count honestly.
+	const legacySummary = mod.summarizeCodeRequests({
+		revision: 1,
+		rows: [
+			{
+				host: "github.com",
+				repo: "o/r",
+				number: 1,
+				kind: "pr",
+				url: "https://github.com/o/r/pull/1",
+				title: "PR 1",
+				state: "open",
+				relation: "opened",
+				acted: [],
+				mention: { first_at: 1, last_at: 2, count: 1 },
+				lanes: [],
+			},
+		],
+		tool_output_only_count: 0,
+		summary_only: true,
+		total_count: 1089,
+		attention_cause: "findings_open",
+	});
+	assert.equal(legacySummary.opened, 0);
+	assert.equal(legacySummary.mentioned, 0);
+	assert.equal(legacySummary.total, 1089);
+	assert.equal(legacySummary.cause, "findings open");
+	const rail = mod.codeRailLabels(
+		false,
+		legacySummary.opened,
+		legacySummary.mentioned,
+		legacySummary.cause,
+		null,
+		legacySummary.total,
+	);
+	assert.ok(rail.tooltip.includes("1089"));
+	assert.ok(rail.tooltip.includes("findings open"));
+	assert.equal(rail.tooltip.includes("1 opened"), false);
+});
+
+test("m2: SseRecordScanner enforces maxFrameBytes on single-chunk terminated records", async () => {
+	const { SseRecordScanner } = await bundleAndImport(
+		'export { SseRecordScanner } from "./src/main/desktop-stream.ts";',
+		{ tsconfig: "tsconfig.node.json" },
+	);
+	const scanner = new SseRecordScanner(32);
+	const records = [];
+	const status = scanner.push(`data: ${"x".repeat(64)}\n\n`, (lines) => {
+		records.push(lines);
+	});
+	assert.equal(status, "overflow");
+	assert.equal(records.length, 0);
+});
+
+test("m5: desktop-ipc isolates abort requests across id-less senders by object identity", async () => {
+	const handlers = new Map();
+	const listeners = new Map();
+	const electronStub = {
+		name: "electron-stub-m5",
+		setup(b) {
+			b.onResolve({ filter: ELECTRON_SPEC_RE }, () => ({
+				path: "electron",
+				namespace: "stub-m5",
+			}));
+			b.onLoad({ filter: ANY_RE, namespace: "stub-m5" }, () => ({
+				contents: `
+					export const ipcMain = {
+						handle: (channel, fn) => globalThis.__testHandlers.set(channel, fn),
+						on: (channel, fn) => globalThis.__testListeners.set(channel, fn),
+					};
+					export const shell = { openExternal: async () => {} };
+				`,
+				loader: "js",
+			}));
+		},
+	};
+	globalThis.__testHandlers = handlers;
+	globalThis.__testListeners = listeners;
+	try {
+		const { registerDesktopIPC } = await bundleAndImport(
+			'export { registerDesktopIPC } from "./src/main/desktop-ipc.ts";',
+			{ tsconfig: "tsconfig.node.json", plugins: [electronStub] },
+		);
+		const originUrl = "http://127.0.0.1:5173/index.html";
+		const mainFrame = { url: originUrl };
+		const senderA = {
+			mainFrame,
+			once: () => {},
+			on: () => {},
+			isDestroyed: () => false,
+		};
+		const senderB = {
+			mainFrame,
+			once: () => {},
+			on: () => {},
+			isDestroyed: () => false,
+		};
+		let capturedSignal = null;
+		let resolveReq;
+		registerDesktopIPC(
+			() => ({
+				webContents: senderA,
+				isDestroyed: () => false,
+				isVisible: () => true,
+				isMinimized: () => false,
+				isFocused: () => true,
+			}),
+			originUrl,
+			(_input, signal) => {
+				capturedSignal = signal;
+				return new Promise((resolve) => {
+					resolveReq = resolve;
+				});
+			},
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			undefined,
+			() => [
+				{
+					window: { webContents: senderB, isDestroyed: () => false },
+					url: originUrl,
+				},
+			],
+		);
+		const handle = handlers.get("desktop-request");
+		const onAbort = listeners.get("desktop-request-abort");
+		const pending = handle(
+			{ sender: senderA, senderFrame: mainFrame },
+			{ op: "sessions.list" },
+			"req_iso_1",
+		);
+		onAbort({ sender: senderB, senderFrame: mainFrame }, "req_iso_1");
+		assert.equal(capturedSignal?.aborted, false);
+		onAbort({ sender: senderA, senderFrame: mainFrame }, "req_iso_1");
+		assert.equal(capturedSignal?.aborted, true);
+		resolveReq({ status: 200, body: {} });
+		await pending;
+	} finally {
+		globalThis.__testHandlers = undefined;
+		globalThis.__testListeners = undefined;
 	}
 });

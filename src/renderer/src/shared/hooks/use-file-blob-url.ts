@@ -229,10 +229,12 @@ const stripFileUrl = (path: string): string =>
 
 /**
  * A path that is already a URL, so there are no bytes to read: `data:` carries
- * its own, `http(s):` is fetched by the element that renders it.
+ * its own, `blob:` is an already-minted caller-owned object URL (never revoked
+ * by this hook), and `http(s):` is fetched by the element that renders it.
  */
 const isDirectUrl = (path: string): boolean =>
 	path.startsWith("data:") ||
+	path.startsWith("blob:") ||
 	path.startsWith("http://") ||
 	path.startsWith("https://");
 

@@ -40,6 +40,25 @@ import {
 } from "./bound-image";
 import { getFileName } from "./get-file-name";
 import { messageBodyBytes } from "./message-budget";
+import {
+	isStagedImagePreviewUrl,
+	parseStagedImageRefPath,
+	registerStagedImageMeta,
+	releaseStagedImagePreview,
+	stagedImagePreviewMimeType,
+	stagedImagePreviewName,
+	stagedImagePreviewSize,
+	unregisterStagedImageMeta,
+} from "./staged-image-meta";
+
+export {
+	isStagedImagePreviewUrl,
+	parseStagedImageRefPath,
+	releaseStagedImagePreview,
+	stagedImagePreviewMimeType,
+	stagedImagePreviewName,
+	stagedImagePreviewSize,
+};
 
 const IMAGE_DATA_URL = /^data:(image\/(png|jpeg|gif|webp));base64,(.+)$/;
 const FILE_SCHEME = /^file:\/\//;
@@ -47,12 +66,20 @@ const STAGED_IMAGE_MAX = 32;
 
 type StagedImageEntry = {
 	name: string;
+	explicitName: string | null;
 	mimeType: WireImageMime;
 	file: File;
 	pending: Promise<WireImageRef | null>;
+	resolved?: WireImageRef | null;
+	/** True while still attached in a composer draft or in-flight send; never evicted while pinned. */
+	pinned: boolean;
 };
 
 const stagedImageRefs = new Map<string, StagedImageEntry>();
+const persistedDigestMeta = new Map<
+	string,
+	{ mimeType: WireImageMime; bytes?: number }
+>();
 let imageRefsCapability = false;
 
 /** Record whether the active backend advertises `features.image_refs >= 1`. */
@@ -65,14 +92,42 @@ export function isImageRefsSupported(): boolean {
 	return imageRefsCapability;
 }
 
-/** True when `path` is an in-memory object URL for a pre-uploaded staged image. */
-export function isStagedImagePreviewUrl(path: string): boolean {
-	return path.startsWith("blob:") && stagedImageRefs.has(path);
+/** Access the in-flight multipart upload promise for a staged `blob:` preview URL. */
+export function stagedImagePreviewPromise(
+	path: string,
+): Promise<WireImageRef | null> | null {
+	return stagedImageRefs.get(path)?.pending ?? null;
 }
 
-/** Original display name for a staged image preview URL, if registered. */
-export function stagedImagePreviewName(path: string): string | null {
-	return stagedImageRefs.get(path)?.name ?? null;
+/** Record MIME/byte metadata for a persisted `artifact:<digest>` composer image chip. */
+export function rememberPersistedImageRefMeta(
+	digest: string,
+	mimeType: string | undefined,
+	bytes?: number,
+): void {
+	if (!mimeType || !isWireImageMime(mimeType)) return;
+	persistedDigestMeta.set(digest, { mimeType, bytes });
+	while (persistedDigestMeta.size > 64) {
+		const oldest = persistedDigestMeta.keys().next().value;
+		if (oldest === undefined) break;
+		persistedDigestMeta.delete(oldest);
+	}
+}
+
+/** Release multiple staged `blob:` preview URLs (best-effort no-op for non-`blob:` paths). */
+export function releaseStagedImagePreviews(paths: readonly string[]): void {
+	for (const path of paths) {
+		releaseStagedImagePreview(path);
+	}
+}
+
+/** Test helper: release and clear all staged image previews and persisted ref metadata. */
+export function __resetStagedImagePreviews(): void {
+	for (const url of [...stagedImageRefs.keys()]) {
+		releaseStagedImagePreview(url);
+	}
+	stagedImageRefs.clear();
+	persistedDigestMeta.clear();
 }
 
 /**
@@ -88,8 +143,17 @@ export function stageImagePreviewUpload(file: File): string | null {
 	const mimeType = file.type;
 	const ext =
 		mimeType.split("/")[1] === "jpeg" ? "jpg" : mimeType.split("/")[1];
-	const name = file.name?.trim() || `pasted-image.${ext}`;
-	const pending = file
+	const explicitName = file.name?.trim() || null;
+	const name = explicitName ?? `pasted-image.${ext}`;
+	const entry: StagedImageEntry = {
+		name,
+		explicitName,
+		mimeType,
+		file,
+		pending: Promise.resolve(null),
+		pinned: true,
+	};
+	entry.pending = file
 		.arrayBuffer()
 		.then((buf) =>
 			upload({
@@ -101,27 +165,49 @@ export function stageImagePreviewUpload(file: File): string | null {
 			}),
 		)
 		.then((result): WireImageRef | null => {
-			if (!result.success) return null;
+			if (!result.success) {
+				entry.resolved = null;
+				return null;
+			}
 			const stored = result.attachment;
 			const resolvedMime = isWireImageMime(stored.mime_type)
 				? stored.mime_type
 				: mimeType;
-			return {
+			const ref: WireImageRef = {
 				digest: stored.digest,
 				mime_type: resolvedMime,
 				bytes: stored.bytes,
 			};
+			entry.resolved = ref;
+			rememberPersistedImageRefMeta(ref.digest, ref.mime_type, ref.bytes);
+			return ref;
 		})
-		.catch(() => null);
-	stagedImageRefs.set(previewUrl, { name, mimeType, file, pending });
-	while (stagedImageRefs.size > STAGED_IMAGE_MAX) {
-		const oldest = stagedImageRefs.keys().next().value;
-		if (oldest === undefined) break;
-		stagedImageRefs.delete(oldest);
-		try {
-			URL.revokeObjectURL(oldest);
-		} catch {
-			// Best-effort cleanup in non-browser hosts.
+		.catch(() => {
+			entry.resolved = null;
+			return null;
+		});
+	stagedImageRefs.set(previewUrl, entry);
+	registerStagedImageMeta(previewUrl, {
+		explicitName,
+		mimeType,
+		sizeBytes: file.size,
+		onRelease: () => {
+			stagedImageRefs.delete(previewUrl);
+		},
+	});
+	// Only evict unpinned entries on cap overflow so an active staged chip in a
+	// composer draft is never revoked mid-composition or misrouted as a disk path.
+	if (stagedImageRefs.size > STAGED_IMAGE_MAX) {
+		for (const [url, candidate] of stagedImageRefs) {
+			if (stagedImageRefs.size <= STAGED_IMAGE_MAX) break;
+			if (candidate.pinned) continue;
+			stagedImageRefs.delete(url);
+			unregisterStagedImageMeta(url);
+			try {
+				URL.revokeObjectURL(url);
+			} catch {
+				// Best-effort cleanup in non-browser hosts.
+			}
 		}
 	}
 	return previewUrl;
@@ -238,7 +324,9 @@ export async function encodeAttachments(
 		!options?.remoteOwned &&
 		typeof window.api?.uploadAttachment === "function";
 	const isImageAttachment = (attachment: string): boolean => {
-		if (stagedImageRefs.has(attachment)) return true;
+		if (attachment.startsWith("blob:") || stagedImageRefs.has(attachment))
+			return true;
+		if (parseStagedImageRefPath(attachment) !== null) return true;
 		if (IMAGE_DATA_URL.test(attachment)) return true;
 		const ext = attachment.split(".").pop()?.toLowerCase() ?? "";
 		return Boolean(IMAGE_MIME_BY_EXT[ext]);
@@ -266,6 +354,9 @@ export async function encodeAttachments(
 	for (const attachment of attachments) {
 		const staged = stagedImageRefs.get(attachment);
 		if (staged) {
+			// Short-circuit overflowing staged images instead of encoding megabytes
+			// of base64 for a send already refused by `imageOverflow`.
+			if (imageOverflow > 0) continue;
 			if (uploadImages) {
 				const ref = await staged.pending;
 				if (ref) {
@@ -280,6 +371,32 @@ export async function encodeAttachments(
 				images.push({ data_b64: b64, mime_type: staged.mimeType });
 			} else {
 				failures.push({ name: staged.name, kind: "read" });
+			}
+			continue;
+		}
+		if (attachment.startsWith("blob:")) {
+			// Unknown or already-revoked `blob:` preview URL: fail explicitly as a
+			// read failure and NEVER fall through to `{ kind: "path", path: "blob:..." }`.
+			if (imageOverflow === 0) {
+				failures.push({ name: getFileName(attachment), kind: "read" });
+			}
+			continue;
+		}
+		const persistedDigest = parseStagedImageRefPath(attachment);
+		if (persistedDigest !== null) {
+			if (imageOverflow > 0) continue;
+			if (useImageRefs) {
+				const meta = persistedDigestMeta.get(persistedDigest);
+				images.push({
+					digest: persistedDigest,
+					mime_type: meta?.mimeType ?? "image/png",
+					...(typeof meta?.bytes === "number" ? { bytes: meta.bytes } : {}),
+				});
+			} else {
+				failures.push({
+					name: getFileName(attachment),
+					kind: options?.remoteOwned ? "remote" : "read",
+				});
 			}
 			continue;
 		}

@@ -115,6 +115,8 @@ export type PanelRailProps = {
 	codeOpened: number;
 	/** Rows in the ledger's Mentioned group. */
 	codeMentioned: number;
+	/** Optional total ledger count for compact `summary_only` payloads lacking an opened/mentioned split. */
+	codeTotal?: number;
 	/**
 	 * Any opened row with findings open or checks failing - the rail's attention
 	 * dot, §G.2 - as the CAUSE string (`checks failing` / `findings open` /
@@ -210,6 +212,7 @@ export const PanelRail: FC<PanelRailProps> = ({
 	fileCount,
 	codeOpened,
 	codeMentioned,
+	codeTotal,
 	codeAttention,
 	canvasConversationId = null,
 	linkedProjectCount = 0,
@@ -399,6 +402,7 @@ export const PanelRail: FC<PanelRailProps> = ({
 		codeMentioned,
 		codeAttention,
 		capFor("panel.code"),
+		codeTotal,
 	);
 
 	return (

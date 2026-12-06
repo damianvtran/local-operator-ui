@@ -627,6 +627,42 @@ export function attentionCause(rows: readonly CodeRequestRow[]): string | null {
 	return causes.length > 0 ? causes.join(" · ") : null;
 }
 
+const ATTENTION_TOKEN_SPLIT = /[·,]/;
+
+/**
+ * Translate a `summary_only=1` backend `attention_cause` wire token
+ * (`"ci_failed" | "findings_open" | "open" | null`, plus defensive aliases
+ * `"changes_requested"` / `"unresolved_threads"`) into the same localized
+ * string `attentionCause(rows)` emits. `"open"` is explicitly non-attention
+ * (green open PRs never light the dot), and unknown tokens fail closed to
+ * `null` so raw snake_case identifiers never leak into tooltips or aria-labels.
+ */
+export function localizeAttentionCause(
+	wire: string | null | undefined,
+): string | null {
+	if (typeof wire !== "string") return null;
+	let findings = false;
+	let checks = false;
+	for (const part of wire.split(ATTENTION_TOKEN_SPLIT)) {
+		const token = part.trim();
+		if (
+			token === "findings_open" ||
+			token === "changes_requested" ||
+			token === "unresolved_threads"
+		) {
+			findings = true;
+		} else if (token === "ci_failed") {
+			checks = true;
+		}
+		// `"open"` and unknown tokens stay non-attention (`null`).
+	}
+	const causes = [
+		findings ? t("ui.code_review.attention.findings") : null,
+		checks ? t("ui.code_review.attention.checks") : null,
+	].filter((cause): cause is string => cause !== null);
+	return causes.length > 0 ? causes.join(" · ") : null;
+}
+
 /**
  * Whether any REAL open row is in a state the operator must look at (§G.2's
  * attention dot). "opened" is the relation, not the group: a mentioned or

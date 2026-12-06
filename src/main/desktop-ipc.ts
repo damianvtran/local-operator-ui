@@ -482,7 +482,7 @@ export function registerDesktopIPC(
 				}
 				const key = `${senderScope(event.sender)}:${rawAbortId}`;
 				const entry = inFlight.get(key);
-				if (!entry) return;
+				if (!entry || entry.sender !== event.sender) return;
 				inFlight.delete(key);
 				entry.controller.abort();
 			},
@@ -537,17 +537,30 @@ export function registerDesktopIPC(
 				controller = new AbortController();
 				inFlight.set(abortKey, { controller, sender: event.sender });
 			}
-			const outcome = controller
-				? guarded(input, controller.signal)
-				: guarded(input);
-			if (abortKey && controller) {
-				const trackedKey = abortKey;
-				const trackedController = controller;
-				const cleanup = () => {
-					if (inFlight.get(trackedKey)?.controller === trackedController) {
-						inFlight.delete(trackedKey);
-					}
-				};
+			const cleanup =
+				abortKey && controller
+					? (() => {
+							const trackedKey = abortKey;
+							const trackedController = controller;
+							return () => {
+								if (
+									inFlight.get(trackedKey)?.controller === trackedController
+								) {
+									inFlight.delete(trackedKey);
+								}
+							};
+						})()
+					: undefined;
+			let outcome: ReturnType<typeof guarded>;
+			try {
+				outcome = controller
+					? guarded(input, controller.signal)
+					: guarded(input);
+			} catch (error) {
+				cleanup?.();
+				throw error;
+			}
+			if (cleanup) {
 				outcome.then(cleanup, cleanup);
 			}
 			/*

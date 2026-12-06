@@ -384,9 +384,11 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 	 * arrive. `missing` is NOT settling: there is no journal to scan, and the
 	 * empty copy is the honest answer there.
 	 */
+	const summaryPlaceholder =
+		query.isPlaceholderData && query.data?.summary_only === true;
 	const scanSettling = query.data?.scan_state === "refreshing";
 	const phase: CodeReviewPaneBodyProps["phase"] =
-		query.data === undefined
+		query.data === undefined || summaryPlaceholder
 			? query.isError
 				? "error"
 				: "loading"

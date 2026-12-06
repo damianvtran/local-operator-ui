@@ -985,7 +985,11 @@ export function subscribeDesktopStream(
 			negotiationOf(args),
 			null,
 		);
-		return adoptPrewarmedStream(claim.record, onEvent);
+		const unsub = adoptPrewarmedStream(claim.record, onEvent);
+		// Close any other unclaimed sibling hover streams so only one live stream
+		// stays open beside the newly adopted subscription.
+		if (hoverPrewarms.size > 0) discardAllHoverPrewarms();
+		return unsub;
 	}
 	/*
 	 * A PREWARM NOBODY CLAIMED IS RETIRED BY THE NEXT CONVERSATION'S SUBSCRIPTION

@@ -171,6 +171,7 @@ export class SseRecordScanner {
 			this.chunks = [];
 			this.bufferedLen = 0;
 			this.tail = "";
+			if (raw.length > this.maxFrameBytes) return "overflow";
 			pos = first.end - tailLen;
 			onRecord(extractDataLines(raw));
 		}
@@ -188,6 +189,7 @@ export class SseRecordScanner {
 				return this.bufferedLen > this.maxFrameBytes ? "overflow" : "ok";
 			}
 			const raw = chunk.slice(pos, match.index);
+			if (raw.length > this.maxFrameBytes) return "overflow";
 			pos = match.end;
 			onRecord(extractDataLines(raw));
 		}
