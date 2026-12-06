@@ -1051,12 +1051,25 @@ export type ChatDraft = {
 	 */
 	admissionAttempted?: boolean;
 };
-export type ChatImage = {
-	data_b64: string;
-	mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-	/** Origin path when the image was read from disk (contract v1 §1.3). */
-	origin_path?: string;
-};
+export type ChatImage =
+	| {
+			data_b64: string;
+			mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+			/** Origin path when the image was read from disk (contract v1 §1.3). */
+			origin_path?: string;
+	  }
+	| {
+			digest: string;
+			mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+			bytes?: number;
+			origin_path?: string;
+	  };
+
+function isChatImageRef(
+	image: ChatImage,
+): image is Extract<ChatImage, { digest: string }> {
+	return "digest" in image && typeof image.digest === "string";
+}
 
 /**
  * One uploaded file a message references (contract v1 §1.2).
@@ -2757,8 +2770,8 @@ export function resynthesisePendingSend(
 		// this id coalesces with it rather than sitting beside it.
 		images: (draft.submittedImages ?? []).map((image, index) => ({
 			id: `${id}:${index}`,
-			data: image.data_b64,
-			attachment: null,
+			data: isChatImageRef(image) ? null : image.data_b64,
+			attachment: isChatImageRef(image) ? image.digest : null,
 			mimeType: image.mime_type,
 		})),
 		documents: documentsOf(draft.submittedFiles ?? [], id),
@@ -2937,12 +2950,174 @@ const BUSY_RESEND_DEFAULT_WAIT_MS = 2_000;
  * while the app's own retry still has a chance" (arm 1a) a property of this
  * loop rather than a rule each surface has to remember.
  */
-export async function withBusyResends<T>(run: () => Promise<T>): Promise<T> {
+type AdmissionVerdict =
+	| { kind: "accepted" }
+	| { kind: "failed"; code?: string; detail?: string };
+
+const admissionWaiters = new Map<
+	string,
+	{ resolve: (verdict: AdmissionVerdict) => void }
+>();
+const earlyAdmissionVerdicts = new Map<string, AdmissionVerdict>();
+const EARLY_ADMITTED_DRAFTS_MAX = 8;
+const earlyAdmittedDrafts = new Map<
+	string,
+	{ key: string; sessionId: string; draft: ChatDraft }
+>();
+
+function recordEarlyVerdict(
+	requestId: string,
+	verdict: AdmissionVerdict,
+): void {
+	earlyAdmissionVerdicts.delete(requestId);
+	earlyAdmissionVerdicts.set(requestId, verdict);
+	while (earlyAdmissionVerdicts.size > 32) {
+		const oldest = earlyAdmissionVerdicts.keys().next().value;
+		if (oldest === undefined) break;
+		earlyAdmissionVerdicts.delete(oldest);
+	}
+}
+
+function rememberEarlyAdmittedDraft(
+	requestId: string,
+	entry: { key: string; sessionId: string; draft: ChatDraft },
+): void {
+	earlyAdmittedDrafts.delete(requestId);
+	earlyAdmittedDrafts.set(requestId, entry);
+	while (earlyAdmittedDrafts.size > EARLY_ADMITTED_DRAFTS_MAX) {
+		const oldest = earlyAdmittedDrafts.keys().next().value;
+		if (oldest === undefined) break;
+		earlyAdmittedDrafts.delete(oldest);
+	}
+}
+
+/**
+ * Signal that SSE observed `admission.accepted` (or a matching durable owner
+ * row / `message_start`) for `requestId`. Clears `draft.pending` immediately
+ * and resolves the in-flight `messageWithBusyResend` waiter so the composer
+ * unlocks without waiting on slow HTTP replies or `withBusyResends` backoffs.
+ */
+export function noteAdmissionAccepted(
+	sessionId: string,
+	requestId: string,
+): void {
+	if (!requestId) return;
+	recordEarlyVerdict(requestId, { kind: "accepted" });
+	const waiter = admissionWaiters.get(requestId);
+	if (waiter) {
+		admissionWaiters.delete(requestId);
+		waiter.resolve({ kind: "accepted" });
+	}
+	const state = useCanonicalSessionsStore.getState();
+	let matchedKey: string | null = null;
+	for (const [key, draft] of Object.entries(state.drafts)) {
+		if (draft.admissionRequestId !== requestId) continue;
+		if (
+			sessionId &&
+			draft.sessionId &&
+			draft.sessionId !== sessionId &&
+			draft.warmId !== sessionId &&
+			key !== sessionId
+		) {
+			continue;
+		}
+		matchedKey = key;
+		break;
+	}
+	if (!matchedKey) return;
+	const draft = state.drafts[matchedKey];
+	if (!draft || !draft.pending) return;
+	rememberEarlyAdmittedDraft(requestId, {
+		key: matchedKey,
+		sessionId: sessionId || draft.sessionId || matchedKey,
+		draft: { ...draft, pending: false },
+	});
+	state.updateDraft(matchedKey, { pending: false });
+}
+
+/**
+ * Signal that SSE observed `admission.failed` for `requestId`. Fails any active
+ * `messageWithBusyResend` waiter immediately, or restores an early-unlocked
+ * draft row with retry/edit controls so the user's message is never lost.
+ */
+export function noteAdmissionFailed(
+	sessionId: string,
+	requestId: string,
+	detail?: string,
+	code?: string,
+): void {
+	if (!requestId) return;
+	const verdict: AdmissionVerdict = { kind: "failed", code, detail };
+	recordEarlyVerdict(requestId, verdict);
+	const waiter = admissionWaiters.get(requestId);
+	if (waiter) {
+		admissionWaiters.delete(requestId);
+		waiter.resolve(verdict);
+		return;
+	}
+	const state = useCanonicalSessionsStore.getState();
+	const message =
+		typeof detail === "string" && detail.trim().length > 0
+			? detail
+			: SEND_FAILURE_COPY.generic;
+	const patch: Partial<ChatDraft> = {
+		pending: false,
+		admissionAttempted: false,
+		error: message,
+		errorCode: code,
+		errorRetry: true,
+	};
+	for (const [key, draft] of Object.entries(state.drafts)) {
+		if (draft.admissionRequestId === requestId) {
+			state.updateDraft(key, patch);
+			earlyAdmittedDrafts.delete(requestId);
+			return;
+		}
+	}
+	const saved = earlyAdmittedDrafts.get(requestId);
+	if (!saved) return;
+	if (sessionId && saved.sessionId && saved.sessionId !== sessionId) return;
+	earlyAdmittedDrafts.delete(requestId);
+	useCanonicalSessionsStore.setState((current) => ({
+		drafts: {
+			...current.drafts,
+			[saved.key]: {
+				...saved.draft,
+				...patch,
+			},
+		},
+	}));
+}
+
+/** O(1) check used on hot snapshot parsing paths to skip draft scans when idle. */
+export function hasActiveAdmissionTracking(): boolean {
+	return admissionWaiters.size > 0 || earlyAdmittedDrafts.size > 0;
+}
+
+/** Forget an early-admission rollback snapshot once the owner's durable row lands. */
+export function confirmDurableAdmission(requestId: string): void {
+	if (!requestId) return;
+	earlyAdmittedDrafts.delete(requestId);
+	earlyAdmissionVerdicts.delete(requestId);
+}
+
+/** Test helper to clear pending early-admission tracking maps between runs. */
+export function __resetAdmissionSignals(): void {
+	admissionWaiters.clear();
+	earlyAdmissionVerdicts.clear();
+	earlyAdmittedDrafts.clear();
+}
+
+export async function withBusyResends<T>(
+	run: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		try {
 			return await run();
 		} catch (error) {
 			if (
+				signal?.aborted ||
 				attempt >= BUSY_RESENDS ||
 				!(error instanceof DesktopControlError) ||
 				error.code !== RUNTIME_BUSY_CODE
@@ -2952,20 +3127,76 @@ export async function withBusyResends<T>(run: () => Promise<T>): Promise<T> {
 				Math.max(0, error.retryAfterMs ?? BUSY_RESEND_DEFAULT_WAIT_MS),
 				BUSY_RESEND_MAX_WAIT_MS,
 			);
-			await new Promise((resolve) => setTimeout(resolve, wait));
+			await new Promise<void>((resolve) => {
+				if (signal?.aborted) {
+					resolve();
+					return;
+				}
+				const onAbort = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+				const timer = setTimeout(() => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve();
+				}, wait);
+				signal?.addEventListener("abort", onAbort, { once: true });
+			});
+			if (signal?.aborted) throw error;
 		}
 	}
 }
 
 /**
- * `sessions.message`, under that policy.
+ * `sessions.message`, under `withBusyResends`, racing against SSE
+ * `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
+ * instead of staying frozen across slow replies or busy-resend backoffs.
  */
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
-): Promise<void> {
-	await withBusyResends(async () => {
-		await desktopResult(request);
+): Promise<"http" | "early-accepted"> {
+	const prior = earlyAdmissionVerdicts.get(request.requestId);
+	if (prior?.kind === "accepted") {
+		earlyAdmissionVerdicts.delete(request.requestId);
+		return "early-accepted";
+	}
+	const retryAbort = new AbortController();
+	let settled = false;
+	const verdictPromise = new Promise<AdmissionVerdict>((resolve) => {
+		admissionWaiters.set(request.requestId, { resolve });
 	});
+	const httpPromise = withBusyResends(async () => {
+		await desktopResult(request);
+	}, retryAbort.signal);
+	try {
+		const outcome = await Promise.race<
+			{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
+		>([
+			httpPromise.then(() => ({ via: "http" as const })),
+			verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
+		]);
+		settled = true;
+		if (outcome.via === "http") {
+			return "http";
+		}
+		retryAbort.abort();
+		// Suppress unhandled rejection from the superseded background HTTP attempt;
+		// if a real late refusal occurs after `admission.accepted`, SSE emits
+		// `admission.failed` and `noteAdmissionFailed` restores the draft row.
+		httpPromise.catch(() => {});
+		if (outcome.verdict.kind === "accepted") {
+			return "early-accepted";
+		}
+		throw new DesktopControlError(
+			422,
+			outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
+			undefined,
+			outcome.verdict.code,
+		);
+	} finally {
+		if (!settled) retryAbort.abort();
+		admissionWaiters.delete(request.requestId);
+	}
 }
 
 /*
@@ -3364,8 +3595,8 @@ export async function admitChatDraft(
 			// record keeps its image keys across the swap.
 			images: images.map((image, index) => ({
 				id: `${admissionRequestId}:${index}`,
-				data: image.data_b64,
-				attachment: null,
+				data: isChatImageRef(image) ? null : image.data_b64,
+				attachment: isChatImageRef(image) ? image.digest : null,
 				mimeType: image.mime_type,
 			})),
 			documents: documentsOf(files ?? [], admissionRequestId),
@@ -3622,7 +3853,7 @@ export async function admitChatDraft(
 			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
 		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
-		await messageWithBusyResend({
+		const admittedVia = await messageWithBusyResend({
 			op: "sessions.message",
 			sessionId: id,
 			requestId: admissionRequestId,
@@ -3634,6 +3865,18 @@ export async function admitChatDraft(
 			inputMode,
 			inputPath,
 		});
+		if (admittedVia === "early-accepted") {
+			const snapshotDraft = useCanonicalSessionsStore.getState().drafts[key];
+			if (snapshotDraft) {
+				rememberEarlyAdmittedDraft(admissionRequestId, {
+					key,
+					sessionId: id,
+					draft: { ...snapshotDraft, pending: false },
+				});
+			}
+		} else {
+			confirmDurableAdmission(admissionRequestId);
+		}
 		/*
 		 * THE DRAFT'S CONSOLE, HANDED OVER BEFORE THE ROW RETIRES.
 		 *
@@ -10003,17 +10246,42 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						{
 							...draft,
 							pending: false,
-							/*
-							 * `warmId` is the one row field that must NOT survive a reload: it
-							 * names a registry entry in a daemon this process cannot make claims
-							 * about, and a reload cannot know whether that daemon restarted in
-							 * between. The next keystroke re-mints instead — `draftRequestId`
-							 * DOES persist, so on a daemon that still holds the draft the
-							 * receipt replays the SAME id, and on one that does not the mint
-							 * is simply fresh. Either way the pane never carries an id it has
-							 * not just proved its daemon answers for.
-							 */
 							warmId: undefined,
+							// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
+							// before `quotaSafePersistStorage` calls `JSON.stringify`, while
+							// preserving lightweight `digest` image refs and disk file paths.
+							...(draft.submittedImages
+								? {
+										submittedImages:
+											draft.submittedImages.filter(isChatImageRef),
+									}
+								: {}),
+							...(draft.submittedAttachments
+								? {
+										submittedAttachments: draft.submittedAttachments.filter(
+											(item) =>
+												!(
+													typeof item === "string" &&
+													(item.startsWith("data:") || item.startsWith("blob:"))
+												),
+										),
+									}
+								: {}),
+							...(draft.undelivered
+								? {
+										undelivered: {
+											...draft.undelivered,
+											attachments: draft.undelivered.attachments.filter(
+												(item) =>
+													!(
+														typeof item === "string" &&
+														(item.startsWith("data:") ||
+															item.startsWith("blob:"))
+													),
+											),
+										},
+									}
+								: {}),
 						},
 					]),
 				),

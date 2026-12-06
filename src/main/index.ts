@@ -3583,8 +3583,8 @@ app
 		app.once("will-quit", stopBadgeLocale);
 		const sendDesktop = guardForegroundReceipts(
 			() => mainWindow,
-			async (input) => {
-				const response = await backendService.requestDesktop(input);
+			async (input, signal) => {
+				const response = await backendService.requestDesktop(input, signal);
 				/*
 				 * The voice slot's reads and the `/voice/text` answers, seen by MAIN:
 				 * the only way a reply or gate text becomes speakable is that it came

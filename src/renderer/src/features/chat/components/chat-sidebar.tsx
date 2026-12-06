@@ -16,6 +16,11 @@ import {
 	withUnloadedTags,
 } from "@features/chat/chat-tag-groups";
 import { moveChatToTag } from "@features/chat/chat-tag-move";
+import {
+	cancelHoverPrewarm,
+	prewarmConversationNow,
+	scheduleHoverPrewarm,
+} from "@features/chat/open-conversation";
 import { tagHeaderAt, useChatTagDrag } from "@features/chat/use-chat-tag-drag";
 /*
  * THE NETWORKS READ, for the remote rows' hover sentence: ONE observer, `poll:
@@ -5516,7 +5521,14 @@ export function ChatSidebar({
 								.join(" "),
 						}
 					: {})}
+				onPointerEnter={() => {
+					scheduleHoverPrewarm(row.session_id);
+				}}
+				onPointerLeave={() => {
+					cancelHoverPrewarm(row.session_id);
+				}}
 				onPointerDown={(event) => {
+					if (event.button === 0) prewarmConversationNow(row.session_id);
 					// Remote assignments are refused before a gesture can arm (v3 §5).
 					if (!remote) rowTagDrag.start(row.session_id, event);
 				}}

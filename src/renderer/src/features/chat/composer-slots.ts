@@ -110,6 +110,11 @@ export type SlotBInput = {
 	refused: boolean;
 	/** A send this composer made is still unacknowledged. */
 	sendBusy: boolean;
+	/**
+	 * True once the send was accepted via SSE (`admission.accepted` / durable row),
+	 * so Stop is not hidden behind an inert `connecting` spinner while a turn runs.
+	 */
+	admitted?: boolean;
 	/** "Send recording" has been pressed and has not settled. */
 	sendRecording: SendRecordingPhase;
 	/**
@@ -154,7 +159,7 @@ export function slotBRole(input: SlotBInput): SlotBResult {
 			enabled: !input.refused && !input.reviewRequired && !input.sendBusy,
 		};
 	}
-	if (input.sendBusy && !input.hasPayload) {
+	if (input.sendBusy && !input.admitted && !input.hasPayload) {
 		return { role: "connecting", enabled: false };
 	}
 	if (input.alive && input.stopping) {

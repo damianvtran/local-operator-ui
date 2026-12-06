@@ -116,11 +116,10 @@ test("a conversation the page loaded whole is cached complete", () => {
 		true,
 		"nothing was trimmed and the page named the conversation's start: these rows are all of it, so the pane may top-anchor them",
 	);
-	// The completion flag does not undo the cursor's own rule: the cache still
-	// stores no paging cursor, because a trimmed or re-fetched set would make it
-	// answer for rows this paint does not hold.
+	// Untrimmed paints retain `oldestId`/`hasMore` so delta-resumed revisits keep
+	// an accurate paging cursor (`hasMore` is false and `oldestId` is the first row).
 	assert.equal(paint.transcript.hasMore, false);
-	assert.equal(paint.transcript.oldestId, null);
+	assert.equal(paint.transcript.oldestId, "u1");
 });
 
 test("a page that owes older rows is cached incomplete", () => {
@@ -170,11 +169,11 @@ test("a stale pane's leave keeps the coverage its seed claimed", () => {
 	);
 	assert.equal(
 		seeded?.transcript.oldestId,
-		null,
-		"and the stored copy carries no cursor, which is what makes the derivation fail",
+		"u1",
+		"an untrimmed paint preserves its paging cursor",
 	);
 	paintCache.writePaint(session, {
-		transcript: seeded.transcript,
+		transcript: { ...seeded.transcript, oldestId: null, oldestTs: 0 },
 		complete: seeded.complete,
 	});
 	assert.equal(
@@ -255,10 +254,10 @@ test("a row-cap trim is cached incomplete", () => {
 
 test("a byte-cap trim is cached incomplete", () => {
 	reset();
-	// 40 rows of ~40 KB: 1.6 MB against the 1 MiB per-conversation ceiling, so
+	// 60 rows of ~40 KB: ~2.4 MB against the 2 MiB per-conversation ceiling, so
 	// the trim is by bytes rather than by count - the measured jump's shape.
 	const heavy = "x".repeat(40 * 1024);
-	const rows = Array.from({ length: 40 }, (_, index) =>
+	const rows = Array.from({ length: 60 }, (_, index) =>
 		answer(`a${index}`, { text: heavy }),
 	);
 	paintCache.writePaint(session, { transcript: transcriptOf(rows) });
@@ -406,11 +405,11 @@ test("sanitizeCachedFrontend strips live/attention/gate/actionable state and kee
 	assert.equal(paint.cachedFrontend.cumulative_parent_cost, 0.42);
 	assert.equal(paint.cachedFrontend.active_duration_s, 38);
 	assert.equal(paint.cachedFrontend.todos.length, 1);
-	// Open-frame facts and display-only hasMore hint survive, while paging cursor stays cleared.
+	// Open-frame facts, display-only hasMore hint, and untrimmed paging cursor survive.
 	assert.equal(paint.openFrame, openFrame);
 	assert.equal(paint.hasMore, true);
-	assert.equal(paint.transcript.hasMore, false);
-	assert.equal(paint.transcript.oldestId, null);
+	assert.equal(paint.transcript.hasMore, true);
+	assert.equal(paint.transcript.oldestId, "u1");
 });
 
 test("trimRecords O(N) WeakMap measure matches exact JSON UTF-8 byte length across unicode, trims, and cyclic records", () => {
@@ -436,8 +435,8 @@ test("trimRecords O(N) WeakMap measure matches exact JSON UTF-8 byte length acro
 	assert.equal(repeatPaint?.bytes, utf8Paint?.bytes);
 	assert.equal(repeatPaint?.bytes, exactBytes(repeatPaint.transcript.records));
 
-	// Byte-cap trim keeps the exact newest suffix that fits and marks hasMore = true.
-	const bigRows = Array.from({ length: 35 }, (_, index) =>
+	// Byte-cap trim keeps the exact newest suffix that fits (> 2 MiB UTF-8) and marks hasMore = true.
+	const bigRows = Array.from({ length: 50 }, (_, index) =>
 		answer(`b${index}`, { text: `λ${index}:${"é".repeat(25 * 1024)}` }),
 	);
 	paintCache.writePaint("big", { transcript: transcriptOf(bigRows) });

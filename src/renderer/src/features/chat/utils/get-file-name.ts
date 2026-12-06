@@ -13,6 +13,9 @@ const PATH_SEPARATOR_REGEX = /[/\\]/;
  * @returns The extracted filename.
  */
 export const getFileName = (path: string): string => {
+	if (path.startsWith("blob:")) {
+		return t("ui.chat.composer_media.pasted_image");
+	}
 	if (path.startsWith("data:image/")) {
 		const nameMatch = path.match(RESOURCE_NAME_REGEX);
 		if (nameMatch?.[1]) {

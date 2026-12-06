@@ -57,17 +57,34 @@ export type WireImageMime =
 export type WireImage = {
 	data_b64: string;
 	mime_type: WireImageMime;
-	/**
-	 * The absolute path this image was read from, when it came from disk.
-	 *
-	 * Provenance only - the daemon carries it to `ImageContent.path` and provider
-	 * serializers ignore it (attachment contract v1 §1.3). Preserved through every
-	 * re-encode below, because shrinking the pixels does not change where the file
-	 * lives and a bounded image that lost its path would tell the model less than
-	 * the original did.
-	 */
+	/** Origin path when read from disk (contract v1 §1.3). */
 	origin_path?: string;
 };
+
+/** Pre-uploaded image reference (`features.image_refs >= 1`). */
+export type WireImageRef = {
+	digest: string;
+	mime_type: WireImageMime;
+	bytes?: number;
+	origin_path?: string;
+};
+
+export type PromptWireImage = WireImage | WireImageRef;
+
+export function isWireImageRef(image: PromptWireImage): image is WireImageRef {
+	return "digest" in image && typeof image.digest === "string";
+}
+
+const WIRE_IMAGE_MIMES = new Set<string>([
+	"image/png",
+	"image/jpeg",
+	"image/gif",
+	"image/webp",
+]);
+
+export function isWireImageMime(value: string): value is WireImageMime {
+	return WIRE_IMAGE_MIMES.has(value);
+}
 
 /**
  * GIF is exempt from every rung. A canvas draws one frame, so re-encoding an

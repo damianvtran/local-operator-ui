@@ -62,8 +62,14 @@ import type { CheckpointManifest } from "../../../../../shared/desktop-contract"
 export const CHECKPOINT_MANIFEST_CACHE_SESSIONS = 8;
 
 const manifests = new Map<string, CheckpointManifest>();
-/** Reads in flight, so a prefetch and the hook's own mount share ONE request. */
-const inFlight = new Map<string, Promise<CheckpointManifest>>();
+/** Reads in flight, with ref-counted abort so sibling waiters keep sharing one HTTP request. */
+type InFlightManifest = {
+	promise: Promise<CheckpointManifest>;
+	controller: AbortController;
+	waiters: number;
+	unbounded: boolean;
+};
+const inFlight = new Map<string, InFlightManifest>();
 /**
  * Conversations whose manifest was read by THIS WINDOW'S OPEN PATH, awaiting the
  * pane's first ask.
@@ -99,20 +105,10 @@ export function readCachedCheckpointManifest(
  */
 export function warmCheckpointManifest(
 	sessionId: string,
+	options?: { signal?: AbortSignal },
 ): Promise<CheckpointManifest> {
-	/*
-	 * THE MARKER MEANS THE OPEN'S READ STARTED THE REQUEST (agent review round 3,
-	 * R9). In the real tree the CHILD's `useCheckpoints` effect runs before the
-	 * parent's prefetch, so this call usually JOINS a read the hook already started
-	 * — and marking that one left a marker nobody would ever consume: the hook has
-	 * the answer through the join, and the marker then outlived its open, serving a
-	 * later hook-only remount a memory with no read left to correct it (`reads=0`,
-	 * `painted=["c1"]` while the journal held `c1,c2`). A joined read is the hook's
-	 * own answer and needs no marker; only a request this module started for the
-	 * open can be one a pane's first ask serves from.
-	 */
 	const started = !inFlight.has(sessionId);
-	const load = loadCheckpointManifest(sessionId);
+	const load = loadCheckpointManifest(sessionId, options);
 	if (!started) return load;
 	return load.then((manifest) => {
 		openedReads.add(sessionId);
@@ -179,13 +175,50 @@ export function consumeOpenedCheckpointRead(sessionId: string): boolean {
  */
 export function loadCheckpointManifest(
 	sessionId: string,
+	options?: { signal?: AbortSignal },
 ): Promise<CheckpointManifest> {
+	const signal = options?.signal;
+	const attachSignal = (entry: InFlightManifest): void => {
+		if (!signal) {
+			entry.unbounded = true;
+			return;
+		}
+		if (signal.aborted) {
+			if (!entry.unbounded && entry.waiters === 0) entry.controller.abort();
+			return;
+		}
+		entry.waiters += 1;
+		const onAbort = () => {
+			entry.waiters = Math.max(0, entry.waiters - 1);
+			if (!entry.unbounded && entry.waiters === 0) {
+				entry.controller.abort();
+			}
+		};
+		signal.addEventListener("abort", onAbort, { once: true });
+		entry.promise.then(
+			() => signal.removeEventListener("abort", onAbort),
+			() => signal.removeEventListener("abort", onAbort),
+		);
+	};
 	const pending = inFlight.get(sessionId);
-	if (pending) return pending;
-	const load = desktopResult<CheckpointManifest>({
-		op: "sessions.checkpoints",
-		sessionId,
-	})
+	if (pending) {
+		attachSignal(pending);
+		return pending.promise;
+	}
+	const controller = new AbortController();
+	const entry: InFlightManifest = {
+		promise: null as unknown as Promise<CheckpointManifest>,
+		controller,
+		waiters: 0,
+		unbounded: false,
+	};
+	const load = desktopResult<CheckpointManifest>(
+		{
+			op: "sessions.checkpoints",
+			sessionId,
+		},
+		signal ? { signal: controller.signal } : undefined,
+	)
 		.then((manifest) => {
 			manifests.delete(sessionId);
 			manifests.set(sessionId, manifest);
@@ -200,14 +233,17 @@ export function loadCheckpointManifest(
 			return manifest;
 		})
 		.finally(() => {
-			inFlight.delete(sessionId);
+			if (inFlight.get(sessionId) === entry) inFlight.delete(sessionId);
 		});
-	inFlight.set(sessionId, load);
+	entry.promise = load;
+	inFlight.set(sessionId, entry);
+	attachSignal(entry);
 	return load;
 }
 
 /** Drop every cached manifest; the next read starts from nothing. */
 export function __resetCheckpointManifestCache(): void {
+	for (const entry of inFlight.values()) entry.controller.abort();
 	manifests.clear();
 	inFlight.clear();
 	openedReads.clear();

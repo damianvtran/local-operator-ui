@@ -6253,6 +6253,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		}
 		performance.clearMarks("lop:open:requested");
+		performance.clearMarks("lop:open:first-row");
+		performance.clearMeasures("lop:open:to-first-row");
 	}, [visible.length, sessionId]);
 
 	/*
@@ -6880,18 +6882,27 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
 	);
+	const perfHudEnabled = (() => {
+		if (!import.meta.env?.DEV) return false;
+		try {
+			return window.localStorage.getItem("lopPerfHud") === "on";
+		} catch {
+			return false;
+		}
+	})();
 	useLayoutEffect(() => {
 		commits.current += 1;
+		if (!perfHudEnabled) return;
 		performance.mark("lop:transcript:render", {
 			detail: { rows: visible.length, commit: commits.current },
 		});
+		const marks = performance.getEntriesByName("lop:transcript:render", "mark");
+		if (marks.length > 200) performance.clearMarks("lop:transcript:render");
 	});
-	// Development-only readout of the same numbers, exposed on the DOM so an
-	// automated browser (which cannot evaluate script) can read them: list
-	// commits, row renders, and the p50/max of the flush measure the stream
-	// hook records. Not rendered in production builds.
+	// Opt-in DEV perf HUD readout (`localStorage.lopPerfHud === "on"`). Avoids
+	// unbounded PerformanceTimeline growth and 1 Hz sorting/setState churn by default.
 	useEffect(() => {
-		if (!import.meta.env.DEV) return;
+		if (!perfHudEnabled) return;
 		const timer = window.setInterval(() => {
 			const flushes = performance
 				.getEntriesByName("lop:transcript:flush")
@@ -6902,9 +6913,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			setPerf(
 				`commits=${commits.current} rowRenders=${rowRenderCount.current} rows=${visible.length} flushes=${flushes.length} flushP50=${p50.toFixed(2)}ms flushMax=${max.toFixed(2)}ms settledUpdates=${streamDiagnostics.settledAssistantUpdate} seedDeltasWithheld=${streamDiagnostics.seededDeltaWithheld} staleUpdateFrameDropped=${streamDiagnostics.staleUpdateFrameDropped} idlessFrameRefused=${streamDiagnostics.idlessFrameRefused}`,
 			);
+			performance.clearMeasures("lop:transcript:flush");
 		}, 1000);
 		return () => window.clearInterval(timer);
-	}, [visible.length]);
+	}, [perfHudEnabled, visible.length]);
 
 	/*
 	 * What this view PAINTS: the pane's own line, unless a caller handed one in.
@@ -7417,6 +7429,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			"lop:transcript:plan:start",
 			"lop:transcript:plan:end",
 		);
+		performance.clearMarks("lop:transcript:plan:start");
+		performance.clearMarks("lop:transcript:plan:end");
+		performance.clearMeasures("lop:transcript:plan");
 		return plan;
 	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
@@ -9511,24 +9526,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 																)),
 													)
 												: [];
-											// Read only the changing span's OLD mounted boxes when a
-											// structural representation swap actually happens
-											// (`oldPieces` is empty on non-structural updates such as
-											// streaming prose tokens). When `domWindow.enabled`, use
-											// the window's exact spacer/prefix heights from `oldPlan`;
-											// when `!domWindow.enabled`, read the live mounted slot
-											// via O(1) `slotElementsRef` so slots that grew after
-											// initial mount supply accurate `fromHeight` without
-											// scanning the DOM.
+											// Read cached heights only during render (never call
+											// `getBoundingClientRect()` inside JSX `.map()`, which forces
+											// synchronous layout/reflow). `slotExtents` and `oldPlan.heights`
+											// are maintained asynchronously via layout effects and the
+											// persistent `ResizeObserver`.
 											const oldHeights = oldPieces.map((entry) => {
 												if (domWindow.enabled) {
 													const planned = oldPlan.heights.get(entry.key);
 													if (planned !== undefined) return planned;
-												} else {
-													const el = slotElementsRef.current.get(entry.key);
-													if (el?.isConnected) {
-														return el.getBoundingClientRect().height;
-													}
 												}
 												const extent = slotExtents.current.get(entry.key);
 												if (extent !== undefined)

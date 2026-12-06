@@ -1,12 +1,11 @@
 import { BrowserPane } from "@features/browser/components/browser-pane";
 import { useConversationApprovals } from "@features/browser/hooks/use-conversation-approvals";
 import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
-import {
-	attentionCause,
-	groupRows,
-} from "@features/code-review/code-review-model";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
-import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
+import {
+	summarizeCodeRequests,
+	useCodeRequests,
+} from "@features/code-review/hooks/use-code-requests";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
 import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
@@ -1852,21 +1851,26 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const openTabs = (canvasState ?? defaultCanvasState).openTabs;
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
-		// The one number the panel, the view switcher and the canvas button all
-		// state: how many files the agent has been seen to touch.
-		// One inventory owns both the rail and the open canvas. Reading a disabled
-		// legacy scanner here made the rail deny files the backend already listed.
-		const indexedFiles = useSessionFiles(sessionId, true, turnTerminal);
+		// Gate backend file-index pagination on the Files view being open so cold
+		// opens and rapid session switches do not fire eager `/files` scans for a
+		// closed drawer. Previously loaded sessions still paint immediately from
+		// the hook's 8-session LRU cache.
+		const indexedFiles = useSessionFiles(
+			sessionId,
+			filesViewOpen,
+			turnTerminal,
+		);
 		/*
-		 * The person's attachments, read ONCE here beside the file index: the live
-		 * records paint a new send immediately and the backend inventory supplies
-		 * the history that is not paged in. The rail, the Files segment and the
-		 * pinned Attachments section all read this one value.
+		 * The person's attachments, read ONCE here beside the file index and gated
+		 * on the canvas drawer being open so closed drawers skip eager inventory
+		 * reads on session switch. Loaded transcript rows still supply immediate
+		 * local items, and previously opened sessions paint from the 8-session LRU.
 		 */
 		const userAttachments = useUserAttachments(
 			sessionId,
 			canonical?.view.transcript.records ?? null,
 			turnTerminal,
+			isCanvasOpen,
 		);
 		/*
 		 * What the inventory refused to copy out (Q1), for the transcript's
@@ -2424,19 +2428,21 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const codeRequestsQuery = useCodeRequests(sessionId ?? null, {
 			/*
-			 * THE RAIL DOES NOT POLL. It is ambient chrome whose counts ride the feed
-			 * frame and the window-focus refetch (§D.5); `sessionLive` is irrelevant
-			 * with `visible: false`, so it is stated as the false it is rather than
-			 * read from the transport - "live" now means A TURN IS RUNNING (the
-			 * amended rule QA round 1's Q-2 forced), and only the pane's timer reads
-			 * it.
+			 * THE RAIL DOES NOT POLL. Request `summary_only=1` while the code-review
+			 * pane is closed so large ledgers (1,000+ refs) return counts and
+			 * attention cause without shipping every row on open; switch to the full
+			 * query key when the pane opens so both share one cache entry.
 			 */
 			visible: false,
 			sessionLive: false,
+			summaryOnly: !isCodeReviewPaneOpen,
 		});
-		const codeRows = codeRequestsQuery.data?.rows ?? EMPTY_CODE_ROWS;
-		const codeGroups = groupRows(codeRows);
-		const codeAttentionCause = attentionCause(codeRows);
+		const codeRequestsData = codeRequestsQuery.data;
+		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
+		const codeSummary = useMemo(
+			() => summarizeCodeRequests(codeRequestsData),
+			[codeRequestsData],
+		);
 
 		/*
 		 * How many approvals THIS conversation's agent is waiting on, for the header
@@ -4564,9 +4570,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						consoleUnseenPulsing={consoleUnseenPulsing}
 						consoleLiveCount={consoleLiveCount}
 						fileCount={mentionedFileCount}
-						codeOpened={codeGroups.opened.length}
-						codeMentioned={codeGroups.mentioned.length}
-						codeAttention={codeAttentionCause}
+						codeOpened={codeSummary.opened}
+						codeMentioned={codeSummary.mentioned}
+						codeAttention={codeSummary.cause}
 						canvasConversationId={conversationId}
 						linkedProjectCount={linkedProjectCount}
 					/>

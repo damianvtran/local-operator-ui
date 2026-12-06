@@ -232,7 +232,10 @@ import {
 } from "../session-status/session-model";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
-import { encodeAttachments } from "../utils/attachment-encode";
+import {
+	encodeAttachments,
+	setImageRefsSupported,
+} from "../utils/attachment-encode";
 import {
 	fileOverflowRefusal,
 	imageOverflowRefusal,
@@ -564,6 +567,9 @@ function SessionPanel({
 			.setDraftWarmable(
 				desktopFeatureEnabled(panelCapabilities.data, "session_draft_warm"),
 			);
+		setImageRefsSupported(
+			desktopFeatureEnabled(panelCapabilities.data, "image_refs"),
+		);
 		/*
 		 * The same publication for the draft dial (round 2's F1 follow-up). The
 		 * store builds the create and the warm-mint bodies and must not import this
@@ -2416,13 +2422,20 @@ function SessionPanel({
 				useCanonicalSessionsStore.getState().placementFacts,
 				sessionId ?? draft?.sessionId ?? "",
 			);
+			const imageRefs = desktopFeatureEnabled(
+				panelCapabilities.data,
+				"image_refs",
+			);
 			const {
 				images,
 				files,
 				failures,
 				overflow,
 				fileOverflow: fileOverflowCount,
-			} = await encodeAttachments(attachments, content, { remoteOwned });
+			} = await encodeAttachments(attachments, content, {
+				remoteOwned,
+				imageRefs,
+			});
 			/*
 			 * An attachment the send could not read, reported before admission for the
 			 * same reason as the budget refusal below: the file is not in the message

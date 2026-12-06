@@ -128,6 +128,10 @@ import {
 	type SettingsIntentsBand,
 } from "@features/chat/session-status/settings-intent-chips";
 import type { Message } from "@features/chat/types/message";
+import {
+	isImageRefsSupported,
+	stageImagePreviewUpload,
+} from "@features/chat/utils/attachment-encode";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
 	ComposerVoiceButton,
@@ -8744,6 +8748,13 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		};
 
 		const addFileBytes = async (target: string, file: File) => {
+			if (isImageRefsSupported() && file.type.startsWith("image/")) {
+				const previewUrl = stageImagePreviewUpload(file);
+				if (previewUrl) {
+					addAttachment(target, { id: uuidv4(), path: previewUrl });
+					return true;
+				}
+			}
 			const dataUrl = await readFileAsDataUrl(file);
 			if (!dataUrl) return false;
 			addAttachment(target, { id: uuidv4(), path: dataUrl });

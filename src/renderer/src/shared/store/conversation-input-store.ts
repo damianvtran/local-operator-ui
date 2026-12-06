@@ -1795,19 +1795,77 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 							next = { ...next, returned: { ...next.returned, text: "" } };
 						if (next.volatilePendingText)
 							next = { ...next, pendingText: undefined };
-						/*
-						 * AND THE DELIVERED TEXT, which is the same class of copy (review round 6,
-						 * M6-1). `lateDeliveredText` was added beside `lateDelivered` so the note
-						 * could be retired in the right company, and the raise sites clear
-						 * `returned` - the record whose `volatileText` flag is what blanks the
-						 * payload above. So without this line the delivered text outlives the gate
-						 * that was guarding it: measured A/B on one store sequence, the secret
-						 * present in this field and absent at the head before it. Dropping the text
-						 * leaves the note itself alone, and a note with no text to compare keeps
-						 * saying what it says - the conservative direction.
-						 */
 						if (next.volatilePendingText)
 							next = { ...next, lateDeliveredText: undefined };
+						/*
+						 * Strip inline `data:` URLs, `data_b64` blobs, and ephemeral `blob:`
+						 * object URLs BEFORE `quotaSafePersistStorage` calls `JSON.stringify`,
+						 * keeping disk file paths and uploaded `digest` references intact so
+						 * a multi-megabyte pasted screenshot never stalls typing or blows the
+						 * localStorage quota. In-memory state stays untouched.
+						 */
+						if (
+							next.attachments?.some((chip) => {
+								const rec = chip as unknown as {
+									path?: unknown;
+									digest?: unknown;
+									data_b64?: unknown;
+								};
+								if (typeof rec.digest === "string" && rec.digest.length > 0)
+									return typeof rec.data_b64 === "string";
+								return (
+									typeof rec.path === "string" &&
+									(rec.path.startsWith("data:") || rec.path.startsWith("blob:"))
+								);
+							})
+						) {
+							const stripped: Attachment[] = [];
+							for (const chip of next.attachments) {
+								const rec = chip as unknown as {
+									path?: unknown;
+									digest?: unknown;
+									data_b64?: unknown;
+								};
+								if (typeof rec.digest === "string" && rec.digest.length > 0) {
+									if (typeof rec.data_b64 === "string") {
+										const { data_b64: _drop, ...kept } = rec;
+										stripped.push(kept as unknown as Attachment);
+									} else {
+										stripped.push(chip);
+									}
+									continue;
+								}
+								if (
+									typeof rec.path === "string" &&
+									(rec.path.startsWith("data:") || rec.path.startsWith("blob:"))
+								) {
+									continue;
+								}
+								stripped.push(chip);
+							}
+							next = { ...next, attachments: stripped };
+						}
+						if (
+							next.inFlight?.attachments?.some(
+								(item) =>
+									typeof item === "string" &&
+									(item.startsWith("data:") || item.startsWith("blob:")),
+							)
+						) {
+							next = {
+								...next,
+								inFlight: {
+									...next.inFlight,
+									attachments: next.inFlight.attachments.filter(
+										(item) =>
+											!(
+												typeof item === "string" &&
+												(item.startsWith("data:") || item.startsWith("blob:"))
+											),
+									),
+								},
+							};
+						}
 						return [id, next];
 					}),
 				),

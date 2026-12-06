@@ -90,9 +90,45 @@ const desktopBackendOfflineMessage = () =>
 const desktopBackendCompatibilityMessage = () =>
 	t("ui.common.errors.desktop_backend_compatibility");
 
+export type DesktopRequestOptions = {
+	signal?: AbortSignal;
+};
+
+let abortSeq = 0;
+const abortNonce = Math.random().toString(36).slice(2, 10);
+
+function nextAbortId(): string {
+	abortSeq += 1;
+	return `req_${abortNonce}_${abortSeq}`; // i18n: ignore opaque IPC abort correlation id
+}
+
+function createAbortError(): Error {
+	const error = new Error("aborted");
+	error.name = "AbortError";
+	return error;
+}
+
+/** True when `error` originated from cancelling an in-flight desktop request. */
+export function isDesktopAbortError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		(error as { name?: unknown }).name === "AbortError"
+	);
+}
+
+function isAbortedResponse(response: DesktopResponse): boolean {
+	if (response.status !== 499) return false;
+	const detail = (response.body as { detail?: { code?: unknown } } | null)
+		?.detail;
+	return detail?.code === "request_aborted";
+}
+
 export async function desktopRequest(
 	request: DesktopRequest,
+	options?: DesktopRequestOptions,
 ): Promise<DesktopResponse> {
+	const signal = options?.signal;
 	const capabilities = recordedStreamCapabilityFlags();
 	const inlineUi = capabilities?.inlineUi === true;
 	if (
@@ -105,14 +141,19 @@ export async function desktopRequest(
 		const { inlineUi: wantsOverlay, ...base } = request;
 		return sendDesktopRequest(
 			inlineUi && wantsOverlay === true ? { ...base, inlineUi } : base,
+			signal,
 		);
 	}
-	if (request.op !== "sessions.message") return sendDesktopRequest(request);
+	if (request.op !== "sessions.message")
+		return sendDesktopRequest(request, signal);
 	// Presentation is negotiated against this backend, not part of the logical
 	// prompt intent or its receipt fingerprint. The caller still owns the id.
 	const { inlineUi: _inlineUi, ...base } = request;
-	if (!inlineUi) return sendDesktopRequest(base);
-	const response = await sendDesktopRequest({ ...base, inlineUi: true });
+	if (!inlineUi) return sendDesktopRequest(base, signal);
+	const response = await sendDesktopRequest(
+		{ ...base, inlineUi: true },
+		signal,
+	);
 	// A runtime can be downgraded between capability polls. Retry only the
 	// strict-schema refusal that proves admission was never attempted, with the
 	// exact same request id. A timeout or any other 422 stays the caller's error.
@@ -127,26 +168,28 @@ export async function desktopRequest(
 			issue.loc[0] === "body" &&
 			issue.loc[1] === "inline_ui"
 		)
-			return sendDesktopRequest(base);
+			return sendDesktopRequest(base, signal);
 	}
 	// Released Core redacts its validation issues to precisely this sentence.
 	// A direct capability round trip (not the positive cache) must establish
 	// that the answering desktop schema is legacy before stripping anything.
 	if (
 		detail === "The request has invalid fields." &&
-		(await confirmsLegacyInlineUiSchema())
+		(await confirmsLegacyInlineUiSchema(signal))
 	) {
 		if (capabilities && recordedStreamCapabilityFlags() === capabilities) {
 			recordStreamCapabilityFlags({ ...capabilities, inlineUi: false });
 		}
-		return sendDesktopRequest(base);
+		return sendDesktopRequest(base, signal);
 	}
 	return response;
 }
 
-async function confirmsLegacyInlineUiSchema(): Promise<boolean> {
+async function confirmsLegacyInlineUiSchema(
+	signal?: AbortSignal,
+): Promise<boolean> {
 	try {
-		const response = await sendDesktopRequest({ op: "capabilities" });
+		const response = await sendDesktopRequest({ op: "capabilities" }, signal);
 		const answer = (response.body as { result?: DesktopCapabilities } | null)
 			?.result;
 		if (
@@ -171,27 +214,47 @@ async function confirmsLegacyInlineUiSchema(): Promise<boolean> {
 
 async function sendDesktopRequest(
 	request: DesktopRequest,
+	signal?: AbortSignal,
 ): Promise<DesktopResponse> {
+	if (signal?.aborted) throw createAbortError();
 	// A rejected IPC call or a dead dev proxy means the request never reached a
 	// backend, so there is no HTTP status to report. That is `status: null` --
 	// stated here rather than left to fall out of a failed `instanceof` check in
 	// the banner, which is how it happened to work before.
 	if (window.api?.desktop) {
+		const desktop = window.api.desktop;
+		const abortId = signal ? nextAbortId() : undefined;
+		let onAbort: (() => void) | undefined;
 		try {
-			// `ipcRenderer.invoke` settles only when main replies. Main's own fetch
-			// deadline covers a backend that accepts and never answers, but nothing
-			// covers main never replying at all -- a handler that throws before
-			// responding, a crashed or unresponsive main process, or a renderer that
-			// outlives its backend service. A `file://` renderer has no network stack
-			// in this path either, so there is no ambient timeout to fall back on and
-			// the promise stays pending forever. React Query cannot help: `retry`
-			// needs a settled rejection, so a request that never settles never
-			// retries and never reaches an error state. Every caller then sits on
-			// `isLoading` permanently, which is what issue 89 saw as a Settings
-			// spinner that never resolves. Bound it here, once, so every desktop
-			// control fails honestly instead of hanging.
-			return await withDeadline(window.api.desktop.request(request), request);
+			const ipcPromise = abortId
+				? desktop.request(request, abortId)
+				: desktop.request(request);
+			const bounded = withDeadline(ipcPromise, request, signal);
+			let raced: Promise<DesktopResponse>;
+			if (signal) {
+				bounded.catch(() => {});
+				raced = Promise.race([
+					bounded,
+					new Promise<never>((_, reject) => {
+						onAbort = () => {
+							if (abortId) desktop.abortRequest?.(abortId);
+							reject(createAbortError());
+						};
+						if (signal.aborted) {
+							onAbort();
+							return;
+						}
+						signal.addEventListener("abort", onAbort, { once: true });
+					}),
+				]);
+			} else {
+				raced = bounded;
+			}
+			const result = await raced;
+			if (signal && isAbortedResponse(result)) throw createAbortError();
+			return result;
 		} catch (cause) {
+			if (isDesktopAbortError(cause)) throw cause;
 			if (cause instanceof DesktopControlError) throw cause;
 			/*
 			 * Main's own refusal, before the transport is blamed for it.
@@ -213,6 +276,8 @@ async function sendDesktopRequest(
 				desktopBackendOfflineMessage(),
 				cause,
 			);
+		} finally {
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 		}
 	}
 	// The development server implements the same operation vocabulary and keeps
@@ -223,8 +288,10 @@ async function sendDesktopRequest(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(request),
+			...(signal ? { signal } : {}),
 		});
 	} catch (cause) {
+		if (isDesktopAbortError(cause) || signal?.aborted) throw createAbortError();
 		throw new DesktopControlError(null, desktopBackendOfflineMessage(), cause);
 	}
 	if (!response.ok)
@@ -264,18 +331,12 @@ async function sendDesktopRequest(
 function withDeadline(
 	pending: Promise<DesktopResponse>,
 	request: DesktopRequest,
+	signal?: AbortSignal,
 ): Promise<DesktopResponse> {
-	/*
-	 * THE TIMEOUT, NOT THE DEADLINE, and the name says so (agent review round 2, NIT).
-	 * `desktopRequestTimeoutMs` is `desktopRequestDeadlineMs + DESKTOP_DEADLINE_MARGIN_MS`
-	 * (155 s offload becomes 160 s), and this value feeds BOTH the timer and the sentence
-	 * the give-up carries - so "the app waits up to 160 seconds" is what the process
-	 * actually did. Named `deadlineMs` it read as the smaller number while holding the
-	 * larger one, which is how the round-2 reading of line 145 concluded the copy and the
-	 * timer disagreed by the margin; they are the same value.
-	 */
 	const timeoutMs = desktopRequestTimeoutMs(request);
 	let timer: ReturnType<typeof setTimeout>;
+	const onAbort = () => clearTimeout(timer);
+	if (signal) signal.addEventListener("abort", onAbort, { once: true });
 	return Promise.race([
 		pending,
 		new Promise<never>((_, reject) => {
@@ -286,7 +347,10 @@ function withDeadline(
 				);
 			}, timeoutMs);
 		}),
-	]).finally(() => clearTimeout(timer));
+	]).finally(() => {
+		clearTimeout(timer);
+		if (signal) signal.removeEventListener("abort", onAbort);
+	});
 }
 
 /**
@@ -577,8 +641,11 @@ function receiptValidationMessage(
 	return null;
 }
 
-export async function desktopResult<T>(request: DesktopRequest): Promise<T> {
-	const response = await desktopRequest(request);
+export async function desktopResult<T>(
+	request: DesktopRequest,
+	options?: DesktopRequestOptions,
+): Promise<T> {
+	const response = await desktopRequest(request, options);
 	const envelope = response.body as {
 		result?: T;
 		detail?:
@@ -930,6 +997,7 @@ export function subscribeDesktopStream(
 	 * reaches this line.
 	 */
 	if (prewarmed) discardPrewarm();
+	if (hoverPrewarms.size > 0) discardAllHoverPrewarms();
 	onDecision?.("requested");
 	logPrewarmDecision(
 		args.sessionId,
@@ -1091,6 +1159,8 @@ function negotiationOf(args: DesktopStreamArgs): StreamNegotiation {
 type PrewarmedStream = {
 	sessionId: string;
 	negotiation: StreamNegotiation;
+	epoch?: string;
+	afterSeq?: number;
 	buffered: DesktopStreamEvent[];
 	/** Set once a subscriber adopts it; from then on events go straight through. */
 	live: ((event: DesktopStreamEvent) => void) | null;
@@ -1101,23 +1171,53 @@ type PrewarmedStream = {
 	 * here as a second line of defence.
 	 */
 	ended: boolean;
+	timer: ReturnType<typeof setTimeout> | null;
 	disposeTransport: () => void;
 };
 
-let prewarmed: PrewarmedStream | null = null;
-let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+/** Max simultaneous speculative hover prewarms held beside the click slot. */
+const HOVER_PREWARM_MAX_SLOTS = 2;
 
-function discardPrewarm(): void {
-	if (prewarmTimer !== null) {
-		clearTimeout(prewarmTimer);
-		prewarmTimer = null;
+let prewarmed: PrewarmedStream | null = null;
+const hoverPrewarms = new Map<string, PrewarmedStream>();
+
+function disposePrewarmRecord(record: PrewarmedStream): void {
+	if (record.timer !== null) {
+		clearTimeout(record.timer);
+		record.timer = null;
 	}
-	const record = prewarmed;
-	prewarmed = null;
-	if (!record) return;
 	record.live = null;
 	record.buffered = [];
 	record.disposeTransport();
+}
+
+function discardPrewarm(): void {
+	const record = prewarmed;
+	prewarmed = null;
+	if (!record) return;
+	disposePrewarmRecord(record);
+}
+
+function discardHoverPrewarm(sessionId: string): void {
+	const record = hoverPrewarms.get(sessionId);
+	if (!record) return;
+	hoverPrewarms.delete(sessionId);
+	disposePrewarmRecord(record);
+}
+
+function discardAllHoverPrewarms(): void {
+	for (const record of hoverPrewarms.values()) {
+		disposePrewarmRecord(record);
+	}
+	hoverPrewarms.clear();
+}
+
+function armPrewarmTimer(record: PrewarmedStream, onExpire: () => void): void {
+	if (record.timer !== null) clearTimeout(record.timer);
+	const timer = setTimeout(onExpire, PREWARM_TTL_MS);
+	if (typeof (timer as { unref?: () => void }).unref === "function")
+		(timer as unknown as { unref: () => void }).unref();
+	record.timer = timer;
 }
 
 /**
@@ -1140,8 +1240,15 @@ export function prewarmedSessionStreamId(): string | null {
  * connection. Anything not matching is someone else's intent and is left alone.
  */
 export function discardPrewarmedStream(sessionId: string): void {
-	if (!sessionId || prewarmed?.sessionId !== sessionId) return;
-	discardPrewarm();
+	if (!sessionId) return;
+	if (prewarmed?.sessionId === sessionId) discardPrewarm();
+	if (hoverPrewarms.has(sessionId)) discardHoverPrewarm(sessionId);
+}
+
+/** Retire only a speculative hover prewarm for `sessionId`, leaving click prewarms intact. */
+export function discardHoverPrewarmedStream(sessionId: string): void {
+	if (!sessionId) return;
+	if (hoverPrewarms.has(sessionId)) discardHoverPrewarm(sessionId);
 }
 
 /**
@@ -1180,11 +1287,63 @@ export function prewarmSessionStream(
 		displayMode?: DesktopDisplayMode;
 		/** Reader's current cross-session visibility filter for condensed parity. */
 		hideCrossSession?: boolean;
+		/** Optional delta-resume stream epoch read from the local paint cache. */
+		epoch?: string;
+		/** Optional delta-resume sequence cursor read from the local paint cache. */
+		afterSeq?: number;
+		/**
+		 * `"click"` (default) owns the single authoritative navigation slot and
+		 * disposes any prior click prewarm immediately. `"hover"` holds up to
+		 * `HOVER_PREWARM_MAX_SLOTS` (2) speculative connections from sidebar hover
+		 * or `pointerdown`, promoted without reopening when clicked.
+		 */
+		slot?: "click" | "hover";
 	},
 ): void {
 	if (!sessionId) return;
-	if (prewarmed?.sessionId === sessionId) return;
-	discardPrewarm();
+	const isHover = options?.slot === "hover";
+	const epoch = options?.epoch;
+	const afterSeq = options?.afterSeq;
+	if (
+		prewarmed?.sessionId === sessionId &&
+		prewarmed.epoch === epoch &&
+		prewarmed.afterSeq === afterSeq
+	) {
+		return;
+	}
+	const existingHover = hoverPrewarms.get(sessionId);
+	if (
+		existingHover &&
+		!existingHover.ended &&
+		existingHover.epoch === epoch &&
+		existingHover.afterSeq === afterSeq
+	) {
+		if (isHover) {
+			// Refresh insertion order for LRU eviction.
+			hoverPrewarms.delete(sessionId);
+			hoverPrewarms.set(sessionId, existingHover);
+			return;
+		}
+		// Promote matching hover prewarm directly into the authoritative click slot.
+		hoverPrewarms.delete(sessionId);
+		discardPrewarm();
+		prewarmed = existingHover;
+		armPrewarmTimer(existingHover, () => {
+			if (prewarmed === existingHover) discardPrewarm();
+		});
+		return;
+	}
+	if (!isHover) {
+		discardPrewarm();
+		if (existingHover) discardHoverPrewarm(sessionId);
+	} else {
+		if (existingHover) discardHoverPrewarm(sessionId);
+		while (hoverPrewarms.size >= HOVER_PREWARM_MAX_SLOTS) {
+			const oldest = hoverPrewarms.keys().next().value;
+			if (oldest === undefined) break;
+			discardHoverPrewarm(oldest);
+		}
+	}
 	/*
 	 * THE FLAGS ARE THE PANE'S OWN; ONLY THE DECLARATION IS THE TARGET'S.
 	 *
@@ -1222,14 +1381,26 @@ export function prewarmSessionStream(
 	const record: PrewarmedStream = {
 		sessionId,
 		negotiation,
+		...(epoch !== undefined ? { epoch } : {}),
+		...(afterSeq !== undefined ? { afterSeq } : {}),
 		buffered: [],
 		live: null,
 		ended: false,
+		timer: null,
 		disposeTransport: () => {},
+	};
+	const retireRecord = () => {
+		if (prewarmed === record) {
+			discardPrewarm();
+		} else if (hoverPrewarms.get(sessionId) === record) {
+			discardHoverPrewarm(sessionId);
+		}
 	};
 	record.disposeTransport = openStreamTransport(
 		{
 			sessionId,
+			...(epoch !== undefined ? { epoch } : {}),
+			...(afterSeq !== undefined ? { afterSeq } : {}),
 			...(negotiation.inlineUi ? { inlineUi: true } : {}),
 			...(negotiation.openFrame ? { openFrame: true } : {}),
 			...(negotiation.journalOrder ? { journalOrder: true } : {}),
@@ -1258,12 +1429,12 @@ export function prewarmSessionStream(
 			if (event.kind === "error" || event.kind === "end") {
 				record.ended = true;
 				retired = true;
-				discardPrewarm();
+				retireRecord();
 				return;
 			}
 			if (record.buffered.length >= PREWARM_MAX_EVENTS) {
 				retired = true;
-				discardPrewarm();
+				retireRecord();
 				return;
 			}
 			if (event.receipt) event.receipt.bufferedAt = performance.now();
@@ -1274,21 +1445,12 @@ export function prewarmSessionStream(
 		record.disposeTransport();
 		return;
 	}
-	prewarmed = record;
-	const timer = setTimeout(() => {
-		if (prewarmed === record) discardPrewarm();
-	}, PREWARM_TTL_MS);
-	/*
-	 * A DIAGNOSTIC TIMER MUST NOT OUTLIVE ITS HOST. In Electron's renderer this is
-	 * a DOM timer and `unref` does not exist; in the node test host it does, and a
-	 * 60 s timer that nothing else is waiting on keeps the process alive for a
-	 * minute after the last assertion (measured: one suite at 61.7 s, all of it
-	 * this timer). Guarded rather than assumed, because the two hosts spell their
-	 * timer handles differently.
-	 */
-	if (typeof (timer as { unref?: () => void }).unref === "function")
-		(timer as unknown as { unref: () => void }).unref();
-	prewarmTimer = timer;
+	if (isHover) {
+		hoverPrewarms.set(sessionId, record);
+	} else {
+		prewarmed = record;
+	}
+	armPrewarmTimer(record, retireRecord);
 }
 
 // Publish the real prewarmer to the relative leaf seam so store actions such as
@@ -1350,21 +1512,30 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 			 */
 			held: StreamNegotiation | null;
 	  } {
-	const record = prewarmed;
+	const fromClick = prewarmed?.sessionId === args.sessionId ? prewarmed : null;
+	const fromHover = fromClick
+		? null
+		: (hoverPrewarms.get(args.sessionId) ?? null);
+	const record = fromClick ?? fromHover ?? prewarmed;
 	if (!record) return { record: null, refusal: "none", held: null };
+	const dropThis = () => {
+		if (prewarmed === record) discardPrewarm();
+		else if (hoverPrewarms.get(record.sessionId) === record)
+			discardHoverPrewarm(record.sessionId);
+	};
 	if (record.ended) {
-		discardPrewarm();
+		dropThis();
 		return { record: null, refusal: "ended", held: record.negotiation };
 	}
 	if (record.sessionId !== args.sessionId)
 		return { record: null, refusal: "other-session", held: null };
 	const wanted = negotiationOf(args);
-	const resuming =
-		args.epoch !== undefined ||
-		args.afterSeq !== undefined ||
+	const cursorMismatch =
+		args.epoch !== record.epoch ||
+		args.afterSeq !== record.afterSeq ||
 		(args.orderIds?.length ?? 0) > 0;
-	if (resuming) {
-		discardPrewarm();
+	if (cursorMismatch) {
+		dropThis();
 		return { record: null, refusal: "resuming", held: record.negotiation };
 	}
 	if (
@@ -1377,7 +1548,7 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 			(wanted.displayMode !== record.negotiation.displayMode ||
 				wanted.hideCrossSession !== record.negotiation.hideCrossSession))
 	) {
-		discardPrewarm();
+		dropThis();
 		return { record: null, refusal: "negotiation", held: record.negotiation };
 	}
 	return { record, refusal: null, held: record.negotiation };
@@ -1487,11 +1658,13 @@ function adoptPrewarmedStream(
 	const buffered = record.buffered;
 	record.buffered = [];
 	record.live = onEvent;
-	if (prewarmTimer !== null) {
-		clearTimeout(prewarmTimer);
-		prewarmTimer = null;
+	if (record.timer !== null) {
+		clearTimeout(record.timer);
+		record.timer = null;
 	}
 	if (prewarmed === record) prewarmed = null;
+	if (hoverPrewarms.get(record.sessionId) === record)
+		hoverPrewarms.delete(record.sessionId);
 	let disposed = false;
 	queueMicrotask(() => {
 		if (disposed) return;

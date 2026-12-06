@@ -1710,10 +1710,218 @@ function sameImages(a: TranscriptImage[], b: TranscriptImage[]) {
 	return true;
 }
 
+const BUCKET_COUNT = 128;
+const BUCKET_MASK = BUCKET_COUNT - 1;
+
+function hashStringKey(key: string): number {
+	let hash = 2166136261;
+	for (let i = 0; i < key.length; i += 1) {
+		hash ^= key.charCodeAt(i);
+		hash = Math.imul(hash, 16777619);
+	}
+	return hash >>> 0;
+}
+
+/**
+ * Immutable 128-bucket persistent Map for `argsByCall` and `index`.
+ *
+ * Replaces per-event `new Map(state.argsByCall)` / `withIndex(records)` full
+ * clones (O(N^2) across thousands of tool calls) with single-bucket structural
+ * sharing (~N/128 per write) while keeping prior `TranscriptState` snapshots
+ * strictly immutable and preserving `instanceof Map` compatibility.
+ */
+class PersistentStringMap<V> extends Map<string, V> {
+	private readonly buckets: (Map<string, V> | null)[];
+	private readonly entryCount: number;
+
+	constructor(buckets?: (Map<string, V> | null)[], entryCount = 0) {
+		super();
+		this.buckets =
+			buckets ?? new Array<Map<string, V> | null>(BUCKET_COUNT).fill(null);
+		this.entryCount = entryCount;
+	}
+
+	static fromMap<V>(source: Map<string, V>): PersistentStringMap<V> {
+		if (source instanceof PersistentStringMap) return source;
+		if (source.size === 0) return new PersistentStringMap<V>();
+		const buckets = new Array<Map<string, V> | null>(BUCKET_COUNT).fill(null);
+		for (const [key, value] of source) {
+			const idx = hashStringKey(key) & BUCKET_MASK;
+			let bucket = buckets[idx];
+			if (!bucket) {
+				bucket = new Map<string, V>();
+				buckets[idx] = bucket;
+			}
+			bucket.set(key, value);
+		}
+		return new PersistentStringMap<V>(buckets, source.size);
+	}
+
+	override get size(): number {
+		return this.entryCount;
+	}
+
+	override get(key: string): V | undefined {
+		return this.buckets[hashStringKey(key) & BUCKET_MASK]?.get(key);
+	}
+
+	override has(key: string): boolean {
+		return this.buckets[hashStringKey(key) & BUCKET_MASK]?.has(key) === true;
+	}
+
+	withEntry(key: string, value: V): PersistentStringMap<V> {
+		const idx = hashStringKey(key) & BUCKET_MASK;
+		const existing = this.buckets[idx];
+		const had = existing?.has(key) === true;
+		const nextBucket = existing ? new Map(existing) : new Map<string, V>();
+		nextBucket.set(key, value);
+		const nextBuckets = this.buckets.slice();
+		nextBuckets[idx] = nextBucket;
+		return new PersistentStringMap<V>(
+			nextBuckets,
+			had ? this.entryCount : this.entryCount + 1,
+		);
+	}
+
+	withEntries(
+		entries: readonly (readonly [string, V])[],
+	): PersistentStringMap<V> {
+		if (entries.length === 0) return this;
+		const nextBuckets = this.buckets.slice();
+		const cloned = new Uint8Array(BUCKET_COUNT);
+		let count = this.entryCount;
+		for (let i = 0; i < entries.length; i += 1) {
+			const [key, value] = entries[i];
+			const idx = hashStringKey(key) & BUCKET_MASK;
+			let bucket = nextBuckets[idx];
+			if (cloned[idx] === 0) {
+				bucket = bucket ? new Map(bucket) : new Map<string, V>();
+				nextBuckets[idx] = bucket;
+				cloned[idx] = 1;
+			}
+			const target = bucket as Map<string, V>;
+			if (!target.has(key)) count += 1;
+			target.set(key, value);
+		}
+		return new PersistentStringMap<V>(nextBuckets, count);
+	}
+
+	override *entries(): ReturnType<Map<string, V>["entries"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.entries();
+		}
+	}
+
+	override *keys(): ReturnType<Map<string, V>["keys"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.keys();
+		}
+	}
+
+	override *values(): ReturnType<Map<string, V>["values"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.values();
+		}
+	}
+
+	override [Symbol.iterator](): ReturnType<
+		Map<string, V>[typeof Symbol.iterator]
+	> {
+		return this.entries();
+	}
+
+	override forEach(
+		callbackfn: (value: V, key: string, map: Map<string, V>) => void,
+		thisArg?: unknown,
+	): void {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			for (const [key, value] of bucket) {
+				callbackfn.call(thisArg, value, key, this);
+			}
+		}
+	}
+}
+
+function withStringMapEntry<V>(
+	source: Map<string, V>,
+	key: string,
+	value: V,
+): Map<string, V> {
+	return PersistentStringMap.fromMap(source).withEntry(key, value);
+}
+
+function withStringMapBatch<V>(
+	source: Map<string, V>,
+	entries: readonly (readonly [string, V])[],
+): Map<string, V> {
+	if (entries.length === 0) return source;
+	return PersistentStringMap.fromMap(source).withEntries(entries);
+}
+
 function withIndex(records: TranscriptRecord[]): TranscriptState["index"] {
-	const index = new Map<string, number>();
-	records.forEach((record, position) => index.set(record.id, position));
-	return index;
+	const buckets = new Array<Map<string, number> | null>(BUCKET_COUNT).fill(
+		null,
+	);
+	for (let position = 0; position < records.length; position += 1) {
+		const id = records[position].id;
+		const idx = hashStringKey(id) & BUCKET_MASK;
+		let bucket = buckets[idx];
+		if (!bucket) {
+			bucket = new Map<string, number>();
+			buckets[idx] = bucket;
+		}
+		bucket.set(id, position);
+	}
+	return new PersistentStringMap<number>(buckets, records.length);
+}
+
+/** Default high-water mark before auto-following transcripts trim oldest durable rows. */
+export const TRANSCRIPT_MAX_RETAINED_RECORDS = 600;
+
+/** Target retained tail length after trimming oldest off-screen records. */
+export const TRANSCRIPT_TRIM_TARGET_RECORDS = 400;
+
+/**
+ * Bound `state.records` when auto-following at the bottom so long-running
+ * streaming sessions do not accumulate unbounded in-memory rows. Only evicts
+ * from the front when older rows can be re-fetched via `hasMore = true` (i.e.
+ * a durable `oldestId` survives at the new front). Never drops in-flight rows.
+ */
+export function capRetainedRecords(
+	state: TranscriptState,
+	maxRecords = TRANSCRIPT_MAX_RETAINED_RECORDS,
+	keepRecords = TRANSCRIPT_TRIM_TARGET_RECORDS,
+): TranscriptState {
+	if (state.records.length <= maxRecords || keepRecords < 1) return state;
+	const targetStart = Math.max(0, state.records.length - keepRecords);
+	// Only trim when the kept window begins on a durable record whose id can
+	// act as the `before` paging cursor (`oldestId`).
+	let cut = targetStart;
+	while (cut > 0 && !isDurableOwnerRow(state.records[cut])) {
+		cut -= 1;
+	}
+	if (cut === 0) return state;
+	const kept = state.records.slice(cut);
+	const first = kept[0];
+	return {
+		...state,
+		records: kept,
+		index: withIndex(kept),
+		oldestId: first.id,
+		oldestTs: first.ts,
+		hasMore: true,
+		// Dropping leading rows may drop hydrated raw span rows; clear so a
+		// later scroll-up re-hydrates placeholders cleanly without gaps.
+		hydratedSpans: undefined,
+	};
 }
 
 /**
@@ -2373,10 +2581,14 @@ function upsert(
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
 	}
+	const appended = [...state.records, record];
 	const records = state.journalMode
-		? withTimeOrder([...state.records, record], NO_OWNER_IDS, state)
-		: [...state.records, record];
-	const index = withIndex(records);
+		? withTimeOrder(appended, NO_OWNER_IDS, state)
+		: appended;
+	const stayedAtTail = records === appended;
+	const index = stayedAtTail
+		? withStringMapEntry(state.index, record.id, records.length - 1)
+		: withIndex(records);
 	return { ...state, records, index };
 }
 
@@ -5564,37 +5776,22 @@ export function applyHistoryPage(
 	// and args onto the tool record. The map spans the SESSION, not this page —
 	// see `TranscriptState.argsByCall` for the two ways a call and its arguments
 	// end up on different pages.
-	let argsByCall = state.argsByCall;
-	let argsChanged = false;
+	const pendingArgs: [string, Record<string, unknown>][] = [];
+	const seenPendingArgs = new Set<string>();
 	for (const entry of page.entries) {
 		const calls = entry.payload?.tool_calls;
 		if (!Array.isArray(calls)) continue;
-		// The assistant row's own instant. The call it names was composed in THAT
-		// message, so this is the durable anchor a replayed settling frame for the
-		// call is placed at (`seededClock`) — read here because this loop is the
-		// only place the row and its calls are both in hand, and on the FIRST
-		// learn only: a call whose args a live frame already taught keeps that
-		// entry (the guard below), so it carries no `anchorId` and a seeded
-		// settle for it joins the block rather than lifting — conservative, it
-		// never mis-orders (review round 1, R2). Its ID is recorded beside the
-		// instant, because `seededLiftable` has to ask not only WHEN the compose
-		// happened but WHERE its row sits before a seeded settle may rank itself
-		// against a held send — and that question can only be answered by a row
-		// this loop can point at.
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (argsByCall.has(call.id)) continue;
-			// Copy-on-write: the common replayed page teaches nothing new, and
-			// rebuilding the map anyway would hand the identity gate a fresh object
-			// on every poll.
-			if (!argsChanged) {
-				argsByCall = new Map(argsByCall);
-				argsChanged = true;
-			}
-			argsByCall.set(call.id, { ...call, anchoredAt, anchorId: entry.id });
+			if (state.argsByCall.has(call.id) || seenPendingArgs.has(call.id))
+				continue;
+			seenPendingArgs.add(call.id);
+			pendingArgs.push([call.id, { ...call, anchoredAt, anchorId: entry.id }]);
 		}
 	}
+	const argsChanged = pendingArgs.length > 0;
+	const argsByCall = withStringMapBatch(state.argsByCall, pendingArgs);
 	for (let i = 0; i < incoming.length; i++) {
 		const record = incoming[i];
 		if (record.kind !== "tool") continue;
@@ -6162,22 +6359,24 @@ export function applyHistorySpan(
 		}
 		if (record) incoming.push(freezeRecordDeep(record));
 	}
-	let argsByCall = state.argsByCall;
-	let argsChanged = false;
+	const pendingSpanArgs: [string, Record<string, unknown>][] = [];
+	const seenSpanArgs = new Set<string>();
 	for (const entry of page.entries) {
 		const calls = entry.payload?.tool_calls;
 		if (!Array.isArray(calls)) continue;
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (argsByCall.has(call.id)) continue;
-			if (!argsChanged) {
-				argsByCall = new Map(argsByCall);
-				argsChanged = true;
-			}
-			argsByCall.set(call.id, { ...call, anchoredAt, anchorId: entry.id });
+			if (state.argsByCall.has(call.id) || seenSpanArgs.has(call.id)) continue;
+			seenSpanArgs.add(call.id);
+			pendingSpanArgs.push([
+				call.id,
+				{ ...call, anchoredAt, anchorId: entry.id },
+			]);
 		}
 	}
+	const argsChanged = pendingSpanArgs.length > 0;
+	const argsByCall = withStringMapBatch(state.argsByCall, pendingSpanArgs);
 	for (let i = 0; i < incoming.length; i += 1) {
 		const record = incoming[i];
 		if (record.kind !== "tool") continue;
@@ -7693,7 +7892,7 @@ export function applyEvent(
 			// page whose assistant row is not in the same page.
 			const learned =
 				args && !state.argsByCall.has(callId)
-					? new Map(state.argsByCall).set(callId, {
+					? withStringMapEntry(state.argsByCall, callId, {
 							arguments: args,
 							// The frame's own start when it states one, so a later replay of
 							// this call's settling frame lands where the call really ran rather
@@ -7898,7 +8097,7 @@ export function applyEvent(
 			// identical, which is what the view's memoisation depends on.
 			const learned =
 				args && !state.argsByCall.has(callId)
-					? new Map(state.argsByCall).set(callId, {
+					? withStringMapEntry(state.argsByCall, callId, {
 							arguments: args,
 							// A settling frame is the LAST moment this call is dated: it carries
 							// no start, so the arrival instant is all the session will ever know

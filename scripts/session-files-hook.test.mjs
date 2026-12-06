@@ -74,7 +74,9 @@ const { outputFiles } = await build({
 import { unlinkSync, writeFileSync } from "node:fs";
 const modulePath = new URL(`./_files-hook-${process.pid}.mjs`, import.meta.url);
 writeFileSync(modulePath, outputFiles[0].text);
-const { useSessionFiles } = await import(modulePath.href);
+const { useSessionFiles, __resetSessionFilesCache } = await import(
+	modulePath.href
+);
 unlinkSync(modulePath);
 const row = (i) => ({
 	id: String(i),
@@ -97,6 +99,7 @@ const page = (revision, count, status = "ready") => ({
 	},
 });
 async function rig(t) {
+	__resetSessionFilesCache();
 	const dom = new JSDOM('<div id="root"></div>');
 	const keys = [
 		"window",

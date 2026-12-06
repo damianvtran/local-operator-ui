@@ -466,6 +466,21 @@ const sessionImage = z
 	.strict();
 
 /**
+ * Digest reference to an image pre-uploaded via `POST /v1/desktop/attachments`
+ * (`kind="image"`), capability-gated by `features.image_refs >= 1`.
+ */
+const sessionImageRef = z
+	.object({
+		digest: z.string().regex(/^[0-9a-f]{32}$/),
+		mime_type: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+		bytes: z.number().int().min(0).optional(),
+		origin_path: z.string().max(4096).optional(),
+	})
+	.strict();
+
+const promptImage = z.union([sessionImage, sessionImageRef]);
+
+/**
  * One uploaded file the message references (contract v1 §1.2, `Prompt.files`).
  *
  * The BYTES are not here: they live in the daemon's attachment store under
@@ -2951,7 +2966,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			sessionId,
 			requestId,
 			text: z.string().max(DESKTOP_MESSAGE_MAX_CHARS),
-			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			images: z.array(promptImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
 			/**
 			 * Uploaded files this message references, bounded to the backend's
 			 * `Prompt.files` ceiling. Absent rather than empty when the send carries
@@ -6291,7 +6306,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	 * route's defaults, which is what the pane's untouched Refresh press wants.
 	 */
 	z
-		.object({ op: z.literal("code_requests.list"), sessionId })
+		.object({
+			op: z.literal("code_requests.list"),
+			sessionId,
+			/** Request a compact count/attention summary when the pane is closed. */
+			summaryOnly: z.boolean().optional(),
+		})
 		.strict(),
 	z
 		.object({
@@ -8320,6 +8340,16 @@ export type DesktopCodeRequestsList = {
 	 */
 	scan_state?: string;
 	updated_at?: number | null;
+	/**
+	 * Optional compact summary fields returned when `summary_only=1` is honoured
+	 * by the backend. Older backends ignore `summary_only=1` and return full
+	 * `rows` without these fields, so callers fall back to deriving from `rows`.
+	 */
+	summary_only?: boolean;
+	total_count?: number;
+	opened_count?: number;
+	mentioned_count?: number;
+	attention_cause?: string | null;
 };
 
 /**
@@ -10159,7 +10189,12 @@ export type QwenVoiceBridge = {
 };
 
 export type DesktopAPI = {
-	request: (request: DesktopRequest) => Promise<DesktopResponse>;
+	request: (
+		request: DesktopRequest,
+		abortId?: string,
+	) => Promise<DesktopResponse>;
+	/** Cancel an in-flight `request` identified by `abortId` (fire-and-forget). */
+	abortRequest?: (abortId: string) => void;
 	openAuthorization: (operationId: string, reopen?: boolean) => Promise<void>;
 	/** Binary/multipart relay; present only under the Electron preload. */
 	media?: (
@@ -14160,7 +14195,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 */
 		case "code_requests.list":
 			return {
-				path: `/v1/desktop/sessions/${request.sessionId}/code-requests`,
+				path: `/v1/desktop/sessions/${request.sessionId}/code-requests${request.summaryOnly === true ? "?summary_only=1" : ""}`,
 				method: "GET",
 			};
 		case "code_requests.refresh":

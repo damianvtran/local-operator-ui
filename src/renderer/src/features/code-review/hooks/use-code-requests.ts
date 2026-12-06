@@ -42,7 +42,7 @@ import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import type {
 	DesktopCodeRequestRefreshReceipt,
 	DesktopCodeRequestRow,
@@ -59,6 +59,9 @@ export const codeRequestsKeys = {
 	/** One session's ledger. The prefix the refresh and the feed drop. */
 	session: (sessionId: string) =>
 		["desktop", "code-requests", sessionId] as const,
+	/** Compact summary query sub-key used while the code-review pane is closed. */
+	sessionSummary: (sessionId: string) =>
+		["desktop", "code-requests", sessionId, "summary"] as const,
 };
 
 export type CodeRequestsPoll = {
@@ -81,6 +84,12 @@ export type CodeRequestsPoll = {
 	sessionLive: boolean;
 	/** The caller's own gate, beyond the session and the capability. */
 	enabled?: boolean;
+	/**
+	 * Ask the backend for `summary_only=1` (counts + attention cause + top rows).
+	 * Defaults to `!visible` so closed-drawer badge readers avoid pulling 1,000+
+	 * rows; older backends ignore `summary_only=1` and return full rows seamlessly.
+	 */
+	summaryOnly?: boolean;
 };
 
 /**
@@ -185,21 +194,28 @@ export function useCodeRequests(
 	const { client, provided } = useOptionalQueryClient();
 	const capabilities = useDesktopCapabilities();
 	const capable = desktopFeatureEnabled(capabilities.data, "code_requests");
+	const summaryOnly = poll.summaryOnly ?? !poll.visible;
 	useCodeRequestsFeedInvalidation(sessionId, provided);
 	return useQuery(
 		{
-			queryKey: codeRequestsKeys.session(sessionId ?? ""),
+			queryKey: summaryOnly
+				? codeRequestsKeys.sessionSummary(sessionId ?? "")
+				: codeRequestsKeys.session(sessionId ?? ""),
 			enabled: codeRequestsEnabled({
 				sessionId,
 				capable,
 				pollEnabled: poll.enabled ?? true,
 				provided,
 			}),
-			queryFn: () =>
-				desktopResult<DesktopCodeRequestsList>({
-					op: "code_requests.list",
-					sessionId: sessionId ?? "",
-				}),
+			queryFn: ({ signal }) =>
+				desktopResult<DesktopCodeRequestsList>(
+					{
+						op: "code_requests.list",
+						sessionId: sessionId ?? "",
+						...(summaryOnly ? { summaryOnly: true } : {}),
+					},
+					{ signal },
+				),
 			retry: retryDesktopQuery,
 			staleTime: 10_000,
 			refetchInterval: (query) =>
@@ -324,43 +340,96 @@ export function useCodeRequestsChip(sessionId: string | null, open = false) {
 		 */
 		enabled: hosted,
 	});
-	return chipState(hosted, query.data?.rows ?? [], open);
+	const data = query.data;
+	return useMemo(
+		() => chipState(hosted, data?.rows ?? [], open, data),
+		[hosted, data, open],
+	);
+}
+
+/**
+ * Derive total/opened/mentioned counts and attention cause from either a
+ * `summary_only=1` backend response or a full-row legacy response.
+ */
+export function summarizeCodeRequests(
+	data: DesktopCodeRequestsList | null | undefined,
+): {
+	total: number;
+	opened: number;
+	mentioned: number;
+	cause: string | null;
+} {
+	const rows = data?.rows ?? [];
+	const hasSummaryCounts =
+		data?.summary_only === true ||
+		typeof data?.opened_count === "number" ||
+		typeof data?.mentioned_count === "number" ||
+		typeof data?.total_count === "number";
+	if (hasSummaryCounts && data) {
+		const opened =
+			typeof data.opened_count === "number"
+				? data.opened_count
+				: groupRows(rows).opened.length;
+		const mentioned =
+			typeof data.mentioned_count === "number"
+				? data.mentioned_count
+				: groupRows(rows).mentioned.length;
+		const total =
+			typeof data.total_count === "number"
+				? data.total_count
+				: opened + mentioned;
+		const cause =
+			data.attention_cause !== undefined
+				? data.attention_cause
+				: attentionCause(rows);
+		return { total, opened, mentioned, cause };
+	}
+	const groups = groupRows(rows);
+	return {
+		total: rows.length,
+		opened: groups.opened.length,
+		mentioned: groups.mentioned.length,
+		cause: attentionCause(rows),
+	};
 }
 
 /**
  * The chip's whole derived state, pure (`useCodeRequestsChip` is the wrapper):
  * whether the chip shows, the counts that name it, and the one label its
  * tooltip and announced name share.
- *
- * SHOW = a slot to open into AND ≥1 VISIBLE ROW (manager decision 2): the
- * rows the backend collapsed into `tool_output_only_count` never arrive in
- * this list, so `rows.length` IS the count of visible rows - a `gh pr list`
- * dump does not raise the chip.
  */
 export function chipState(
 	hosted: boolean,
 	rows: DesktopCodeRequestRow[],
 	open = false,
+	summary?: DesktopCodeRequestsList | null,
 ) {
-	const groups = groupRows(rows);
+	const derived =
+		summary &&
+		(summary.summary_only === true ||
+			typeof summary.opened_count === "number" ||
+			typeof summary.mentioned_count === "number" ||
+			typeof summary.total_count === "number")
+			? summarizeCodeRequests({ ...summary, rows })
+			: null;
+	const groups = derived ? null : groupRows(rows);
+	const total = derived ? derived.total : rows.length;
+	const opened = derived ? derived.opened : (groups?.opened.length ?? 0);
+	const mentioned = derived
+		? derived.mentioned
+		: (groups?.mentioned.length ?? 0);
 	/*
 	 * THE CAUSE, not a boolean (D5/U6): "findings open" was stated when the only
 	 * cause was a red pipeline.
 	 */
-	const cause = attentionCause(rows);
+	const cause = derived ? derived.cause : attentionCause(rows);
 	return {
-		show: hosted && rows.length > 0,
-		count: rows.length,
-		opened: groups.opened.length,
-		mentioned: groups.mentioned.length,
+		show: hosted && total > 0,
+		count: total,
+		opened,
+		mentioned,
 		attention: cause !== null,
 		cause,
-		label: chipLabel(
-			rows.length,
-			groups.opened.length,
-			groups.mentioned.length,
-			cause,
-			open,
-		),
+		label: chipLabel(total, opened, mentioned, cause, open),
 	};
 }

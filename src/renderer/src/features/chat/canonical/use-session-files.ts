@@ -1,4 +1,9 @@
 import { desktopRequest } from "@shared/api/local-operator/desktop-api";
+
+const isAbortError = (error: unknown): boolean =>
+	typeof error === "object" &&
+	error !== null &&
+	(error as { name?: unknown }).name === "AbortError";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -43,6 +48,33 @@ const EMPTY: Omit<FileIndexState, "mode"> = {
 	pendingTotal: 0,
 };
 
+/** Bounded cross-session LRU so reopening the Files drawer paints immediately. */
+export const SESSION_FILES_CACHE_MAX = 8;
+const sessionFilesCache = new Map<string, Omit<FileIndexState, "mode">>();
+
+function readCachedSessionFiles(
+	key: string,
+): Omit<FileIndexState, "mode"> | undefined {
+	return sessionFilesCache.get(key);
+}
+
+function writeCachedSessionFiles(
+	key: string,
+	value: Omit<FileIndexState, "mode">,
+): void {
+	sessionFilesCache.delete(key);
+	sessionFilesCache.set(key, value);
+	while (sessionFilesCache.size > SESSION_FILES_CACHE_MAX) {
+		const oldest = sessionFilesCache.keys().next().value;
+		if (oldest === undefined) break;
+		sessionFilesCache.delete(oldest);
+	}
+}
+
+export function __resetSessionFilesCache(): void {
+	sessionFilesCache.clear();
+}
+
 /**
  * One service-owned index, one cancelable pagination/backfill loop.
  *
@@ -86,11 +118,16 @@ export function useSessionFiles(
 	const [ownedSnapshot, setOwnedSnapshot] = useState<{
 		key: string;
 		value: Omit<FileIndexState, "mode">;
-	}>({ key: sourceKey, value: EMPTY });
+	}>(() => ({
+		key: sourceKey,
+		value: readCachedSessionFiles(sourceKey) ?? EMPTY,
+	}));
 	// Effects run after paint. This render-phase owner fence prevents even one
 	// frame of the previous session's absolute paths from entering the new view.
 	const snapshot =
-		ownedSnapshot.key === sourceKey ? ownedSnapshot.value : EMPTY;
+		ownedSnapshot.key === sourceKey
+			? ownedSnapshot.value
+			: (readCachedSessionFiles(sourceKey) ?? EMPTY);
 	const [retry, setRetry] = useState(0);
 	const epoch = useRef(0);
 	const refresh = useCallback(() => setRetry((value) => value + 1), []);
@@ -102,31 +139,32 @@ export function useSessionFiles(
 						previous: Omit<FileIndexState, "mode">,
 				  ) => Omit<FileIndexState, "mode">),
 		) => {
-			setOwnedSnapshot((previous) => ({
-				key: sourceKey,
-				value:
-					typeof value === "function"
-						? value(previous.key === sourceKey ? previous.value : EMPTY)
-						: value,
-			}));
+			setOwnedSnapshot((previous) => {
+				const base =
+					previous.key === sourceKey
+						? previous.value
+						: (readCachedSessionFiles(sourceKey) ?? EMPTY);
+				const next = typeof value === "function" ? value(base) : value;
+				if (next.state === "ready" && sessionId) {
+					writeCachedSessionFiles(sourceKey, next);
+				}
+				return { key: sourceKey, value: next };
+			});
 		};
 		// Explicit invalidation inputs, not query fields: refresh/settled turns restart
 		// this inventory generation without changing the backend cursor query.
 		void retry;
 		void revisionHint;
 		const ticket = ++epoch.current;
+		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		let wake: (() => void) | undefined;
-		const live = () => epoch.current === ticket;
+		const live = () => epoch.current === ticket && !controller.signal.aborted;
 		const delay = (ms: number) =>
 			new Promise<void>((resolve) => {
 				wake = resolve;
 				timer = setTimeout(resolve, ms);
 			});
-		// Same-source refresh keeps the displayed generation until a complete pass
-		// can replace it. Painting EMPTY here loses focus and pins an empty list
-		// when the reader is hovering while a settled turn asks for a refresh.
-		setSnapshot((old) => ({ ...old, state: "loading", error: null }));
 		// An old daemon cannot give a peer index, and its transcript paths name the
 		// OTHER device. Hold the unsupported state instead of probing this disk.
 		if (remote && !remoteListing) {
@@ -141,7 +179,21 @@ export function useSessionFiles(
 			setSnapshot({ ...EMPTY, state: "ready" });
 			return;
 		}
-		if (!enabled || mode !== "index") return;
+		if (!enabled || mode !== "index") {
+			const cached = readCachedSessionFiles(sourceKey);
+			if (cached) {
+				setOwnedSnapshot((previous) =>
+					previous.key === sourceKey && previous.value === cached
+						? previous
+						: { key: sourceKey, value: cached },
+				);
+			}
+			return;
+		}
+		// Same-source refresh keeps the displayed generation until a complete pass
+		// can replace it. Painting EMPTY here loses focus and pins an empty list
+		// when the reader is hovering while a settled turn asks for a refresh.
+		setSnapshot((old) => ({ ...old, state: "loading", error: null }));
 		void (async () => {
 			let rows: SessionFile[] = [];
 			let revision: number | null = null;
@@ -150,15 +202,18 @@ export function useSessionFiles(
 			const cursors = new Set<string>();
 			try {
 				for (let poll = 0; poll < 60 && live(); ) {
-					const response = await desktopRequest({
-						op: "sessions.files",
-						sessionId,
-						scope: "family",
-						sort: "recent",
-						order: "desc",
-						limit: 200,
-						...(cursor ? { cursor } : {}),
-					});
+					const response = await desktopRequest(
+						{
+							op: "sessions.files",
+							sessionId,
+							scope: "family",
+							sort: "recent",
+							order: "desc",
+							limit: 200,
+							...(cursor ? { cursor } : {}),
+						},
+						{ signal: controller.signal },
+					);
 					if (!live()) return;
 					if (response.status === 404 || response.status === 409) {
 						setSnapshot({
@@ -259,19 +314,20 @@ export function useSessionFiles(
 							"The index is still building. Continue loading to check progress.",
 					}));
 			} catch (error) {
-				if (live())
-					setSnapshot((old) => ({
-						...old,
-						state: "error",
-						error:
-							error instanceof Error
-								? error.message
-								: "The file index could not be read.",
-					}));
+				if (isAbortError(error) || !live()) return;
+				setSnapshot((old) => ({
+					...old,
+					state: "error",
+					error:
+						error instanceof Error
+							? error.message
+							: "The file index could not be read.",
+				}));
 			}
 		})();
 		return () => {
 			++epoch.current;
+			controller.abort();
 			clearTimeout(timer);
 			wake?.();
 		};
