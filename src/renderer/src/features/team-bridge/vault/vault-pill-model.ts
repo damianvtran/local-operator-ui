@@ -13,6 +13,7 @@ import {
 import { t } from "@shared/i18n";
 import {
 	type DesktopVaultStatus,
+	VAULT_ITEM_ID_RE,
 	VAULT_ITEM_KINDS,
 	type VaultItemKind,
 	type VaultItemStatus,
@@ -78,10 +79,59 @@ export function normalizeVaultItemKind(
 		: "other";
 }
 
-function cleanOptionalName(name: string | null | undefined): string | null {
+/**
+ * Normalize an optional wire item/vault name: trims whitespace and collapses
+ * `null`, `undefined`, and blank strings to `null` so unnamed (agent-shared)
+ * items consistently route to the localized fallback.
+ */
+export function cleanOptionalVaultName(
+	name: string | null | undefined,
+): string | null {
 	if (typeof name !== "string") return null;
 	const trimmed = name.trim();
 	return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Format a short non-secret item ID suffix (`vit_…<last4>`) used to
+ * disambiguate multiple unnamed vault items without exposing plaintext.
+ * Fails closed to `null` if `itemId` does not match the closed `vit_` grammar.
+ */
+export function formatVaultShortItemId(
+	itemId: string | null | undefined,
+): string | null {
+	if (typeof itemId !== "string" || !VAULT_ITEM_ID_RE.test(itemId)) {
+		return null;
+	}
+	// i18n: ignore opaque non-secret vault item ID prefix and suffix, not prose
+	return `vit_…${itemId.slice(-4)}`;
+}
+
+/**
+ * Resolve the user-facing display name for a vault item across pills, share
+ * picker rows, and staged chips.
+ *
+ * Under Agent Delegate v2.1 §A4.2, agent-shared items seal their name inside
+ * the Authority so metadata responses carry `name: null` or omit it. Unnamed
+ * items fall back to `ui.teamBridge.vault.pill.fallback_name` and append a
+ * short non-secret ID suffix (`vit_…<last4>`) when `disambiguateUnnamed` is
+ * set so multiple unnamed items in the same vault remain distinguishable.
+ */
+export function formatVaultItemDisplayName(args: {
+	name?: string | null;
+	itemId?: string | null;
+	disambiguateUnnamed?: boolean;
+}): string {
+	const clean = cleanOptionalVaultName(args.name);
+	if (clean !== null) return clean;
+	const fallback = t("ui.teamBridge.vault.pill.fallback_name");
+	if (args.disambiguateUnnamed) {
+		const shortId = formatVaultShortItemId(args.itemId);
+		if (shortId !== null) {
+			return `${fallback} · ${shortId}`;
+		}
+	}
+	return fallback;
 }
 
 /**
@@ -97,7 +147,7 @@ export function resolveVaultPillStatus(
 	const href = vaultItemConsoleUrl(vaultId, itemId);
 	switch (status.state) {
 		case "available": {
-			const name = cleanOptionalName(status.name);
+			const name = cleanOptionalVaultName(status.name);
 			const expiresAt =
 				typeof status.expires_at === "string" && status.expires_at.length > 0
 					? status.expires_at
@@ -129,7 +179,7 @@ export function resolveVaultPillStatus(
 				state: "expired",
 				interactive: true,
 				href,
-				name: cleanOptionalName(status.name),
+				name: cleanOptionalVaultName(status.name),
 			};
 		case "frozen":
 			return { state: "frozen", interactive: true, href };

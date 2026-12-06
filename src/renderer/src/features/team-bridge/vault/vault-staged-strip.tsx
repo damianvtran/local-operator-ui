@@ -5,6 +5,11 @@ import { ChevronRight, FileText, KeyRound, Lock, X } from "lucide-react";
 import type { FC } from "react";
 import type { VaultItemKind } from "../../../../../shared/team-bridge-contract";
 import type { StagedVaultItem } from "./use-team-bridge-vault-items";
+import {
+	cleanOptionalVaultName,
+	formatVaultItemDisplayName,
+	normalizeVaultItemKind,
+} from "./vault-pill-model";
 
 function StagedKindIcon({ kind }: { kind?: VaultItemKind }) {
 	if (kind === "api_key" || kind === "token") {
@@ -35,6 +40,9 @@ export const TeamBridgeVaultStrip: FC<{
 }> = ({ items, onRemove, disabled = false }) => {
 	useI18nLocale();
 	if (items.length === 0) return null;
+	const disambiguateUnnamed =
+		items.filter((item) => cleanOptionalVaultName(item.name) === null).length >
+		1;
 	return (
 		<div className="px-3.5 pt-2">
 			<ul
@@ -43,15 +51,22 @@ export const TeamBridgeVaultStrip: FC<{
 				className="flex max-h-36 flex-wrap gap-2 overflow-y-auto p-0.5 -m-0.5"
 			>
 				{items.map((item) => {
-					const displayName =
-						item.name?.trim() || t("ui.teamBridge.vault.pill.fallback_name");
+					const displayName = formatVaultItemDisplayName({
+						name: item.name,
+						itemId: item.item_id,
+						disambiguateUnnamed,
+					});
+					const normalizedKind =
+						item.kind !== undefined
+							? normalizeVaultItemKind(item.kind)
+							: undefined;
 					return (
 						<li
 							key={item.key}
 							data-vault-staged-chip={item.item_id}
 							className="flex max-w-64 min-w-0 items-center gap-2 rounded-md border border-control bg-sunken px-2.5 py-1.5"
 						>
-							<StagedKindIcon kind={item.kind} />
+							<StagedKindIcon kind={normalizedKind} />
 							<div className="min-w-0 flex-1">
 								{/* Native disclosure + title so both pointer and keyboard readers
 								    can inspect long shared-prefix names before sending. */}
@@ -70,9 +85,11 @@ export const TeamBridgeVaultStrip: FC<{
 										</bdi>
 									</summary>
 								</details>
-								{item.kind && (
+								{normalizedKind && (
 									<span className="block truncate ps-4 text-meta-sm text-ink-muted leading-snug">
-										{t("ui.teamBridge.vault.pill.kind", { kind: item.kind })}
+										{t("ui.teamBridge.vault.pill.kind", {
+											kind: normalizedKind,
+										})}
 									</span>
 								)}
 							</div>

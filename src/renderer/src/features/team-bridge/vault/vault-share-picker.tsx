@@ -45,7 +45,9 @@ import {
 	type VaultPickerErrorKind,
 	classifyVaultOrgStatus,
 	classifyVaultPickerError,
+	cleanOptionalVaultName,
 	formatVaultExpiry,
+	formatVaultItemDisplayName,
 	normalizeVaultItemKind,
 } from "./vault-pill-model";
 
@@ -423,6 +425,10 @@ export const TeamBridgeVaultSharePicker: FC<{
 		selectedVault === null
 			? vaultsState.status === "ready"
 			: itemsState.status === "ready";
+	const disambiguateUnnamedItems =
+		itemsState.status === "ready" &&
+		itemsState.items.filter((row) => cleanOptionalVaultName(row.name) === null)
+			.length > 1;
 	const nowMs = Date.now();
 
 	return (
@@ -474,7 +480,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 						>
 							{selectedVault ? (
 								<bdi>
-									{selectedVault.name?.trim() ||
+									{cleanOptionalVaultName(selectedVault.name) ??
 										t("ui.teamBridge.vault.picker.unnamed_vault")}
 								</bdi>
 							) : (
@@ -510,6 +516,12 @@ export const TeamBridgeVaultSharePicker: FC<{
 									)}
 									<ul className="-m-1 flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1">
 										{itemsState.items.map((item) => {
+											const cleanName = cleanOptionalVaultName(item.name);
+											const displayName = formatVaultItemDisplayName({
+												name: cleanName,
+												itemId: item.id,
+												disambiguateUnnamed: disambiguateUnnamedItems,
+											});
 											const kind = normalizeVaultItemKind(item.kind);
 											const staged = isStaged(item.vault_id, item.id);
 											const expiredByClock =
@@ -545,7 +557,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 															onSelectItem({
 																vault_id: item.vault_id,
 																item_id: item.id,
-																name: item.name,
+																name: cleanName ?? undefined,
 																kind,
 															});
 															setOpen(false);
@@ -564,8 +576,11 @@ export const TeamBridgeVaultSharePicker: FC<{
 															className={iconToneClass}
 														/>
 														<span className="flex min-w-0 flex-1 flex-col">
-															<bdi className="truncate font-medium text-body-sm leading-snug">
-																{item.name}
+															<bdi
+																title={displayName}
+																className="truncate font-medium text-body-sm leading-snug"
+															>
+																{displayName}
 															</bdi>
 															<span
 																className={cn(
@@ -631,7 +646,7 @@ export const TeamBridgeVaultSharePicker: FC<{
 											/>
 											<span className="flex min-w-0 flex-1 flex-col">
 												<bdi className="truncate font-medium text-body-sm leading-snug">
-													{vault.name?.trim() ||
+													{cleanOptionalVaultName(vault.name) ??
 														t("ui.teamBridge.vault.picker.unnamed_vault")}
 												</bdi>
 												{typeof vault.item_count === "number" && (

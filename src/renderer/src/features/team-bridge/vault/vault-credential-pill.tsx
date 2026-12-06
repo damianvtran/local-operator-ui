@@ -25,6 +25,7 @@ import type {
 import {
 	type VaultPillView,
 	formatVaultExpiry,
+	formatVaultItemDisplayName,
 	resolveVaultPillError,
 	resolveVaultPillStatus,
 } from "./vault-pill-model";
@@ -37,6 +38,12 @@ export type VaultCredentialPillProps = {
 	 * the pill and re-fetches authorization for the new viewer immediately.
 	 */
 	accountId?: string;
+	/**
+	 * When true and the item has no unsealed name (Agent Delegate v2.1 §A4.2),
+	 * appends a short non-secret ID suffix (`vit_…<last4>`) so multiple unnamed
+	 * items in the same vault stay distinguishable without leaking plaintext.
+	 */
+	disambiguateUnnamed?: boolean;
 	/** Injectable status reader for tests/stories; defaults to `DesktopVaultApi.itemStatus`. */
 	fetchStatus?: (vaultId: string, itemId: string) => Promise<VaultItemStatus>;
 	/** Injectable external opener for tests/stories; defaults to `openConsolePage`. */
@@ -74,6 +81,7 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	vaultId,
 	itemId,
 	accountId,
+	disambiguateUnnamed = false,
 	fetchStatus = DesktopVaultApi.itemStatus,
 	openExternal = openConsolePage,
 	now = Date.now,
@@ -155,7 +163,11 @@ export const VaultCredentialPill: FC<VaultCredentialPillProps> = ({
 	}
 
 	if (view.state === "available") {
-		const itemName = view.name ?? t("ui.teamBridge.vault.pill.fallback_name");
+		const itemName = formatVaultItemDisplayName({
+			name: view.name,
+			itemId,
+			disambiguateUnnamed,
+		});
 		const kindLabel = t("ui.teamBridge.vault.pill.kind", { kind: view.kind });
 		const expiryLabel = formatVaultExpiry(view.expiresAt, now());
 		return (
@@ -344,6 +356,7 @@ export const TeamBridgeVaultPills: FC<{
 		seen.add(key);
 		uniqueItems.push(item);
 	}
+	const disambiguateUnnamed = uniqueItems.length > 1;
 	return (
 		<ul
 			aria-label={t("ui.teamBridge.vault.pill.list_label")}
@@ -359,6 +372,7 @@ export const TeamBridgeVaultPills: FC<{
 						vaultId={item.vault_id}
 						itemId={item.item_id}
 						accountId={accountId}
+						disambiguateUnnamed={disambiguateUnnamed}
 						fetchStatus={fetchStatus}
 						openExternal={openExternal}
 					/>
