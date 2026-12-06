@@ -327,6 +327,27 @@ export const sendUnsettledForSession = (
 ): boolean => draftRowForSession(drafts, identity)?.pending === true;
 
 /**
+ * True when an SSE `admission.accepted` frame has already unlocked a send for
+ * this conversation while its background HTTP `sessions.message` confirmation
+ * is still completing. Passed to `slotBRole({ admitted })` so the Stop button
+ * remains reachable instead of hiding behind an inert `connecting` spinner.
+ */
+export const sendAdmittedForSession = (
+	drafts: Record<string, ChatDraft>,
+	identity: string | undefined,
+): boolean => {
+	if (!identity) return false;
+	return Object.values(drafts).some(
+		(row) =>
+			(row.sessionId === identity ||
+				row.key === `send:${identity}` ||
+				row.key === identity) &&
+			row.earlyAdmitted === true &&
+			row.error === undefined,
+	);
+};
+
+/**
  * Whether the owner has ANSWERED a send that was admitted under `afterId`.
  *
  * Swept over every record after the anchor rather than over the tail alone, and

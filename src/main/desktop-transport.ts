@@ -117,7 +117,17 @@ export async function requestDesktopOutcome(
 	input: unknown,
 	backendUrl: string,
 	token: string | null,
+	signal?: AbortSignal,
 ): Promise<DesktopTransportOutcome> {
+	if (signal?.aborted) {
+		return {
+			response: {
+				status: 499,
+				body: { detail: { code: "request_aborted" } },
+			},
+			answered: false,
+		};
+	}
 	const parsed = desktopRequestSchema.safeParse(input);
 	if (!parsed.success) {
 		// Only the receipt arm's fixed-schema paths are safe to expose. In
@@ -228,7 +238,9 @@ export async function requestDesktopOutcome(
 			// A capabilities read can disambiguate a stale-schema 422; do not let
 			// an intermediary reuse the very advertisement we are rechecking.
 			...(request.op === "capabilities" ? { cache: "no-store" as const } : {}),
-			signal: AbortSignal.timeout(deadlineMs),
+			signal: signal
+				? AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])
+				: AbortSignal.timeout(deadlineMs),
 		});
 		answered = true;
 		const result = response.status === 204 ? null : await response.json();
@@ -260,6 +272,15 @@ export async function requestDesktopOutcome(
 		 * "unreachable" (`backendErrorKind`), which is true for a refused socket and
 		 * false for a slow read.
 		 */
+		if (signal?.aborted) {
+			return {
+				response: {
+					status: 499,
+					body: { detail: { code: "request_aborted" } },
+				},
+				answered,
+			};
+		}
 		if (deadlineExceeded(error)) {
 			return {
 				response: {
@@ -308,8 +329,10 @@ export async function requestDesktop(
 	input: unknown,
 	backendUrl: string,
 	token: string | null,
+	signal?: AbortSignal,
 ): Promise<DesktopResponse> {
-	return (await requestDesktopOutcome(input, backendUrl, token)).response;
+	return (await requestDesktopOutcome(input, backendUrl, token, signal))
+		.response;
 }
 
 /**

@@ -759,7 +759,9 @@ test("the cache is bounded in BYTES, per session and in total", () => {
 	assert.ok(heavy.transcript.records.length <= cache.PAINT_CACHE_MAX_ROWS);
 
 	// Many conversations: the total must hold, and eviction must actually happen.
-	for (let index = 0; index < 12; index += 1) {
+	// With PAINT_CACHE_TOTAL_BYTES raised to 16 MiB, 40 x ~480 KB (~19.2 MB)
+	// exceeds the total budget and must evict the oldest entries.
+	for (let index = 0; index < 40; index += 1) {
 		cache.writePaint(`session-${String(index).padStart(12, "0")}`, {
 			transcript: transcriptOf(
 				Array.from({ length: 120 }, (_, row) =>
@@ -773,14 +775,14 @@ test("the cache is bounded in BYTES, per session and in total", () => {
 		stats.bytes <= cache.PAINT_CACHE_TOTAL_BYTES,
 		`total bytes ${String(stats.bytes)} within the budget`,
 	);
-	assert.ok(stats.sessions < 13, "older conversations were evicted");
+	assert.ok(stats.sessions < 41, "older conversations were evicted");
 
 	// The oldest goes first, and the newest write survives — the conversation the
 	// user is about to click is the one that must have a paint.
-	assert.ok(cache.readPaint("session-000000000011") !== null);
+	assert.ok(cache.readPaint("session-000000000039") !== null);
 });
 
-test("a paint is stored without the paging cursor it cannot honour", () => {
+test("a paint preserves paging cursor when untrimmed and clears it when trimmed", () => {
 	cache.__resetPaintCache();
 	cache.writePaint(SESSION, {
 		transcript: {
@@ -789,13 +791,27 @@ test("a paint is stored without the paging cursor it cannot honour", () => {
 			hasMore: true,
 		},
 	});
-	const paint = cache.readPaint(SESSION);
-	// `oldestId`/`hasMore` describe the backend's page boundaries for the rows
-	// this cache happens to hold. A trimmed set makes them wrong in a way that is
-	// worse than absent: scrolling up during the stale window would splice the
-	// wrong range.
-	assert.equal(paint.transcript.oldestId, null);
-	assert.equal(paint.transcript.hasMore, false);
+	const untrimmed = cache.readPaint(SESSION);
+	// Untrimmed paints retain `oldestId`/`hasMore` so delta-resumed revisits keep
+	// a valid paging cursor.
+	assert.equal(untrimmed.transcript.oldestId, "a");
+	assert.equal(untrimmed.transcript.hasMore, true);
+	// Trimmed paints still clear `oldestId`/`hasMore` so scrolling up never
+	// splices against dropped leading rows.
+	const overCap = Array.from(
+		{ length: cache.PAINT_CACHE_MAX_ROWS + 5 },
+		(_, index) => durableRow(`row-${String(index)}`, 10),
+	);
+	cache.writePaint(SESSION, {
+		transcript: {
+			...transcriptOf(overCap),
+			oldestId: "row-0",
+			hasMore: false,
+		},
+	});
+	const trimmed = cache.readPaint(SESSION);
+	assert.equal(trimmed.transcript.oldestId, null);
+	assert.equal(trimmed.transcript.hasMore, false);
 	cache.dropPaint(SESSION);
 	assert.equal(cache.readPaint(SESSION), null);
 });
@@ -942,12 +958,14 @@ test("heavy public writePaint needs zero whole-array suffix serializations", () 
 		0,
 		`200 rows serialized ${arrays} whole suffixes; expected 0`,
 	);
+	// Under the 2 MiB per-session budget, 31 x 65 KiB rows fit and the 32nd row
+	// terminates the reverse scan without measuring the older 168 rows.
 	assert.ok(
-		records <= 16,
-		`200 rows serialized ${records} individual records; expected <=16`,
+		records <= 32,
+		`200 rows serialized ${records} individual records; expected <=32`,
 	);
 	const painted = cache.readPaint("heavy");
-	assert.equal(painted.transcript.records.length, 15);
+	assert.equal(painted.transcript.records.length, 31);
 	assert.ok(cache.__paintCacheStats().bytes <= cache.PAINT_CACHE_SESSION_BYTES);
 });
 
@@ -1023,8 +1041,15 @@ test("retained rows and exact byte count equal the longest legacy suffix", () =>
 				assert.equal(painted.transcript.records[i], record);
 				assert.equal(painted.transcript.index.get(record.id), i);
 			}
-			assert.equal(painted.transcript.oldestId, null);
-			assert.equal(painted.transcript.hasMore, false);
+			const wasTrimmed = expected.records.length < input.records.length;
+			assert.equal(
+				painted.transcript.oldestId,
+				wasTrimmed ? null : input.oldestId,
+			);
+			assert.equal(
+				painted.transcript.hasMore,
+				wasTrimmed ? false : input.hasMore,
+			);
 			assert.equal(painted.transcript.argsByCall.size, 0);
 		}
 	}

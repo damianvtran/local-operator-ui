@@ -40,9 +40,28 @@ export const DESKTOP_MESSAGE_MAX_FILES = 8;
  * is not about the user's file. `origin_path` is sent only for the path form,
  * because that is the only form that has one.
  */
+export type AttachmentUploadKind = "file" | "image";
+
 export type AttachmentUploadSource =
-	| { kind: "path"; path: string; name?: string }
-	| { kind: "dataUrl"; dataUrl: string; name: string };
+	| {
+			kind: "path";
+			path: string;
+			name?: string;
+			uploadKind?: AttachmentUploadKind;
+	  }
+	| {
+			kind: "dataUrl";
+			dataUrl: string;
+			name: string;
+			uploadKind?: AttachmentUploadKind;
+	  }
+	| {
+			kind: "bytes";
+			bytes: Uint8Array;
+			mimeType?: string;
+			name: string;
+			uploadKind?: AttachmentUploadKind;
+	  };
 
 /** One stored attachment, as the upload route answers it (v1 §1.1). */
 export type UploadedAttachment = {
@@ -57,6 +76,9 @@ export type UploadedAttachment = {
 	path: string | null;
 	/** Where the daemon's retained copy lives. */
 	stored_path: string | null;
+	/** Optional normalized pixel dimensions returned when `kind="image"`. */
+	width?: number | null;
+	height?: number | null;
 };
 
 /**

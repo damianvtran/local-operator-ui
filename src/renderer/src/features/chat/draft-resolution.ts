@@ -153,9 +153,9 @@ export function heldSendClaims(
 	const claims: HeldSendClaim[] = [];
 	for (const [key, draft] of Object.entries(drafts)) {
 		if (draft.admissionAttempted !== true) continue;
-		// An IN-FLIGHT attempt is not something a read should adjudicate; the
-		// pane's own settle owns it.
-		if (draft.pending === true) continue;
+		// An IN-FLIGHT attempt (including SSE early-admitted while background HTTP
+		// confirmation runs) is not something a read should adjudicate.
+		if (draft.pending === true || draft.earlyAdmitted === true) continue;
 		if (draft.submittedText === undefined) continue;
 		const sessionId = claimedSessionFor(key, draft);
 		if (!sessionId) continue;

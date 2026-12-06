@@ -2448,6 +2448,11 @@ export type DesktopSessionFrame =
 	 * (see `AsideStream`).
 	 */
 	| Receipt<"aside_delta", { aside_id: string; delta: string }>
+	| Receipt<"admission.accepted", { request_id: string }>
+	| Receipt<
+			"admission.failed",
+			{ request_id: string; code?: string; detail?: string }
+	  >
 	| { session_id: CanonicalSessionId; type: "heartbeat" | "gap" };
 
 /** The `team_bridge_authorize` frame's payload, as the daemon publishes it

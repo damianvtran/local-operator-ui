@@ -1630,11 +1630,15 @@ export class BackendServiceManager {
 		this.feedRelay?.watchState(stateObserver);
 	}
 
-	requestDesktop(input: unknown): Promise<DesktopResponse> {
+	requestDesktop(
+		input: unknown,
+		signal?: AbortSignal,
+	): Promise<DesktopResponse> {
 		return requestDesktopOutcome(
 			input,
 			this.backendUrl,
 			this.desktopToken,
+			signal,
 		).then(({ response, answered, serverUpdating }) => {
 			if (serverUpdating) {
 				// The fence is a refusal, never an admitted answer: liveness only, and

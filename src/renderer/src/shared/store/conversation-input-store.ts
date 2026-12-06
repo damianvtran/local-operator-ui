@@ -7,6 +7,10 @@
 
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
+import {
+	STAGED_IMAGE_REF_PREFIX,
+	releaseStagedImagePreview,
+} from "../../features/chat/utils/staged-image-meta";
 import { writeWithQuotaFallback } from "./quota-safe-storage";
 
 /**
@@ -20,6 +24,14 @@ export type Reply = {
 export type Attachment = {
 	id: string;
 	path: string;
+	/** Resolved daemon attachment digest for pre-uploaded `image_refs` images. */
+	digest?: string;
+	/** MIME type recorded for staged/reloaded image references. */
+	mimeType?: string;
+	/** Byte size recorded for staged/reloaded image references. */
+	bytes?: number;
+	/** Original user-supplied filename for named image drops/picks. */
+	name?: string;
 };
 
 /**
@@ -558,6 +570,12 @@ type ConversationInputStoreState = {
 	clearReplies: (conversationId: string) => void;
 
 	addAttachment: (conversationId: string, attachment: Attachment) => void;
+
+	updateAttachment: (
+		conversationId: string,
+		attachmentId: string,
+		patch: Partial<Omit<Attachment, "id">>,
+	) => void;
 
 	removeAttachment: (conversationId: string, attachmentId: string) => void;
 
@@ -1159,25 +1177,62 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
-			removeAttachment: (conversationId, attachmentId) => {
+			updateAttachment: (conversationId, attachmentId, patch) => {
 				const existing = get().inputByConversation[conversationId];
 				if (!existing) return;
+				let changed = false;
+				const nextAttachments = existing.attachments.map((a) => {
+					if (a.id !== attachmentId) return a;
+					changed = true;
+					return { ...a, ...patch };
+				});
+				if (!changed) return;
 				set({
 					inputByConversation: {
 						...get().inputByConversation,
 						[conversationId]: {
 							...existing,
-							attachments: existing.attachments.filter(
-								(a) => a.id !== attachmentId,
-							),
+							attachments: nextAttachments,
 						},
 					},
 				});
 			},
 
+			removeAttachment: (conversationId, attachmentId) => {
+				const existing = get().inputByConversation[conversationId];
+				if (!existing) return;
+				const removed = existing.attachments.filter(
+					(a) => a.id === attachmentId,
+				);
+				const remaining = existing.attachments.filter(
+					(a) => a.id !== attachmentId,
+				);
+				set({
+					inputByConversation: {
+						...get().inputByConversation,
+						[conversationId]: {
+							...existing,
+							attachments: remaining,
+						},
+					},
+				});
+				// Revoke staged `blob:` object URLs on chip removal unless another
+				// entry still references the exact same URL.
+				const stillReferenced = new Set<string>([
+					...remaining.map((a) => a.path),
+					...(existing.inFlight?.attachments ?? []),
+				]);
+				for (const chip of removed) {
+					if (!stillReferenced.has(chip.path)) {
+						releaseStagedImagePreview(chip.path);
+					}
+				}
+			},
+
 			clearAttachments: (conversationId) => {
 				const existing = get().inputByConversation[conversationId];
 				if (!existing) return;
+				const removed = existing.attachments;
 				set({
 					inputByConversation: {
 						...get().inputByConversation,
@@ -1187,6 +1242,12 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						},
 					},
 				});
+				const inFlightSet = new Set(existing.inFlight?.attachments ?? []);
+				for (const chip of removed) {
+					if (!inFlightSet.has(chip.path)) {
+						releaseStagedImagePreview(chip.path);
+					}
+				}
 			},
 
 			setCurrentInput: (
@@ -1437,14 +1498,24 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 
 			settleInFlight: (conversationIds) => {
 				const rows = { ...get().inputByConversation };
+				const toRelease: string[] = [];
 				let changed = false;
 				for (const id of conversationIds) {
 					const row = rows[id];
 					if (!row || (!row.inFlight && !row.returned)) continue;
+					const activePaths = new Set(row.attachments.map((a) => a.path));
+					for (const path of row.inFlight?.attachments ?? []) {
+						if (path.startsWith("blob:") && !activePaths.has(path)) {
+							toRelease.push(path);
+						}
+					}
 					rows[id] = { ...row, inFlight: undefined, returned: undefined };
 					changed = true;
 				}
 				if (changed) set({ inputByConversation: rows });
+				for (const path of toRelease) {
+					releaseStagedImagePreview(path);
+				}
 			},
 
 			returnInFlight: (from, to) => {
@@ -1795,19 +1866,92 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 							next = { ...next, returned: { ...next.returned, text: "" } };
 						if (next.volatilePendingText)
 							next = { ...next, pendingText: undefined };
-						/*
-						 * AND THE DELIVERED TEXT, which is the same class of copy (review round 6,
-						 * M6-1). `lateDeliveredText` was added beside `lateDelivered` so the note
-						 * could be retired in the right company, and the raise sites clear
-						 * `returned` - the record whose `volatileText` flag is what blanks the
-						 * payload above. So without this line the delivered text outlives the gate
-						 * that was guarding it: measured A/B on one store sequence, the secret
-						 * present in this field and absent at the head before it. Dropping the text
-						 * leaves the note itself alone, and a note with no text to compare keeps
-						 * saying what it says - the conservative direction.
-						 */
 						if (next.volatilePendingText)
 							next = { ...next, lateDeliveredText: undefined };
+						/*
+						 * Strip inline `data:` URLs, `data_b64` blobs, and ephemeral `blob:`
+						 * object URLs BEFORE `quotaSafePersistStorage` calls `JSON.stringify`,
+						 * keeping disk file paths and uploaded `digest` references intact
+						 * (rewriting a resolved `digest` chip's ephemeral `blob:`/`data:` path
+						 * to `artifact:<digest>` so it survives reload in ~120 B with zero
+						 * base64). Legacy failed-send returned payloads (`next.returned`) with
+						 * no resolved `digest` retain their single inline copy under quota so
+						 * an unsent image returned after send failure survives reload (B5/Q-6).
+						 * In-memory state stays untouched.
+						 */
+						const preserveReturnedInline = next.returned !== undefined;
+						if (
+							next.attachments?.some((chip) => {
+								const rec = chip as unknown as {
+									path?: unknown;
+									digest?: unknown;
+									data_b64?: unknown;
+								};
+								const hasDigest =
+									typeof rec.digest === "string" && rec.digest.length > 0;
+								if (hasDigest) {
+									return (
+										typeof rec.data_b64 === "string" ||
+										(typeof rec.path === "string" &&
+											(rec.path.startsWith("data:") ||
+												rec.path.startsWith("blob:")))
+									);
+								}
+								if (typeof rec.path !== "string") return false;
+								if (rec.path.startsWith("blob:")) return true;
+								return rec.path.startsWith("data:") && !preserveReturnedInline;
+							})
+						) {
+							const stripped: Attachment[] = [];
+							for (const chip of next.attachments) {
+								const rec = chip as unknown as {
+									path?: unknown;
+									digest?: unknown;
+									data_b64?: unknown;
+								};
+								if (typeof rec.digest === "string" && rec.digest.length > 0) {
+									const { data_b64: _drop, ...kept } = rec;
+									const rawPath = typeof rec.path === "string" ? rec.path : "";
+									const persistedPath =
+										rawPath.startsWith("data:") || rawPath.startsWith("blob:")
+											? `${STAGED_IMAGE_REF_PREFIX}${rec.digest}`
+											: rawPath;
+									stripped.push({
+										...kept,
+										path: persistedPath,
+									} as unknown as Attachment);
+									continue;
+								}
+								if (typeof rec.path === "string") {
+									if (rec.path.startsWith("blob:")) continue;
+									if (rec.path.startsWith("data:") && !preserveReturnedInline)
+										continue;
+								}
+								stripped.push(chip);
+							}
+							next = { ...next, attachments: stripped };
+						}
+						if (
+							next.inFlight?.attachments?.some(
+								(item) =>
+									typeof item === "string" &&
+									(item.startsWith("data:") || item.startsWith("blob:")),
+							)
+						) {
+							next = {
+								...next,
+								inFlight: {
+									...next.inFlight,
+									attachments: next.inFlight.attachments.filter(
+										(item) =>
+											!(
+												typeof item === "string" &&
+												(item.startsWith("data:") || item.startsWith("blob:"))
+											),
+									),
+								},
+							};
+						}
 						return [id, next];
 					}),
 				),

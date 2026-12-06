@@ -587,8 +587,8 @@ test("a seeded leave before the snapshot keeps the entry's coverage", async () =
 	const left = readPaint(SESSION);
 	assert.equal(
 		left.transcript.oldestId,
-		null,
-		"the stored copy carries no cursor, so the derivation alone would say incomplete",
+		ROW.id,
+		"an untrimmed stored paint preserves its oldestId cursor across rapid leave",
 	);
 	assert.equal(
 		left.complete,
@@ -776,7 +776,7 @@ test("cachedFrontend, cachedOpenFrame, and cachedHasMore seed Frame 1 while keep
 	assert.equal(
 		seeded.transcript.hasMore,
 		false,
-		"stored transcript paging cursor remains false while stale",
+		"display-only input.hasMore hint stays separate from transcript.hasMore when input transcript had hasMore=false",
 	);
 
 	// Initial cached-paint connect omits orderIds (empty array under journalOrder)

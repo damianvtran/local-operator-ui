@@ -403,8 +403,10 @@ import {
 	useStaleIndicatorHold,
 } from "./use-stale-indicator-hold";
 import {
+	TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	type TranscriptMountAdapter,
 	transcriptDomWindowEnabled,
+	transcriptDomWindowForced,
 	useTranscriptDomWindow,
 } from "./use-transcript-dom-window";
 import { useTurnAnswerRail } from "./use-turn-answer-rail";
@@ -4951,6 +4953,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	} | null>(null);
 	const missingNotice = missingSessionNotice(missingTemporary);
 	const [domWindowRequested] = useState(transcriptDomWindowEnabled);
+	const [domWindowForced] = useState(transcriptDomWindowForced);
 	const slotExtents = useRef(new Map<string, SlotExtent>());
 	const slotElementsRef = useRef(new Map<string, HTMLElement>());
 	const registerSlotElement = useCallback(
@@ -6253,6 +6256,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			);
 		}
 		performance.clearMarks("lop:open:requested");
+		performance.clearMarks("lop:open:first-row");
+		performance.clearMeasures("lop:open:to-first-row");
 	}, [visible.length, sessionId]);
 
 	/*
@@ -6880,18 +6885,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
 	);
+	const perfHudEnabled = (() => {
+		if (!import.meta.env?.DEV) return false;
+		try {
+			return window.localStorage.getItem("lopPerfHud") === "on";
+		} catch {
+			return false;
+		}
+	})();
 	useLayoutEffect(() => {
 		commits.current += 1;
+		// Keep one per-commit mark for load-sequence diagnostics (`session-load-sequence`),
+		// capped at 200 entries with zero `getEntriesByName()` calls per commit so
+		// `PerformanceTimeline` never grows unboundedly in long sessions.
+		if (commits.current > 200 && commits.current % 200 === 0) {
+			performance.clearMarks("lop:transcript:render");
+		}
 		performance.mark("lop:transcript:render", {
 			detail: { rows: visible.length, commit: commits.current },
 		});
 	});
-	// Development-only readout of the same numbers, exposed on the DOM so an
-	// automated browser (which cannot evaluate script) can read them: list
-	// commits, row renders, and the p50/max of the flush measure the stream
-	// hook records. Not rendered in production builds.
+	// Opt-in DEV perf HUD readout (`localStorage.lopPerfHud === "on"`). Avoids
+	// unbounded PerformanceTimeline growth and 1 Hz sorting/setState churn by default.
 	useEffect(() => {
-		if (!import.meta.env.DEV) return;
+		if (!perfHudEnabled) return;
 		const timer = window.setInterval(() => {
 			const flushes = performance
 				.getEntriesByName("lop:transcript:flush")
@@ -6902,9 +6919,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			setPerf(
 				`commits=${commits.current} rowRenders=${rowRenderCount.current} rows=${visible.length} flushes=${flushes.length} flushP50=${p50.toFixed(2)}ms flushMax=${max.toFixed(2)}ms settledUpdates=${streamDiagnostics.settledAssistantUpdate} seedDeltasWithheld=${streamDiagnostics.seededDeltaWithheld} staleUpdateFrameDropped=${streamDiagnostics.staleUpdateFrameDropped} idlessFrameRefused=${streamDiagnostics.idlessFrameRefused}`,
 			);
+			performance.clearMeasures("lop:transcript:flush");
 		}, 1000);
 		return () => window.clearInterval(timer);
-	}, [visible.length]);
+	}, [perfHudEnabled, visible.length]);
 
 	/*
 	 * What this view PAINTS: the pane's own line, unless a caller handed one in.
@@ -7417,6 +7435,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			"lop:transcript:plan:start",
 			"lop:transcript:plan:end",
 		);
+		performance.clearMarks("lop:transcript:plan:start");
+		performance.clearMarks("lop:transcript:plan:end");
+		performance.clearMeasures("lop:transcript:plan");
 		return plan;
 	}, [collapseKey, sessionId, transcript.viewEpoch, locale]);
 	collapseRef.current = collapse;
@@ -8315,13 +8336,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			};
 		});
 	}, [slots, entryFacts, isSmallView, domWindowRequested]);
+	const domWindowActive =
+		domWindowRequested &&
+		(domWindowForced || slots.length > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS);
 	const domWindow = useTranscriptDomWindow({
 		entries: descriptors,
 		regionRef: containerRef,
 		entriesRef,
 		layout: scrollLayout,
 		sessionKey: `${foldKey}:${transcript.viewEpoch}`,
-		requested: domWindowRequested,
+		requested: domWindowActive,
 		contentPresent: !holdPlaceholder && !collapsed,
 		slotElementsRef,
 	});
@@ -9515,11 +9539,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											// structural representation swap actually happens
 											// (`oldPieces` is empty on non-structural updates such as
 											// streaming prose tokens). When `domWindow.enabled`, use
-											// the window's exact spacer/prefix heights from `oldPlan`;
-											// when `!domWindow.enabled`, read the live mounted slot
-											// via O(1) `slotElementsRef` so slots that grew after
-											// initial mount supply accurate `fromHeight` without
-											// scanning the DOM.
+											// the window's cached heights from `oldPlan`; when
+											// `!domWindow.enabled`, read the live outgoing slot via O(1)
+											// `slotElementsRef` so slots that grew after initial mount
+											// collapse smoothly without DOM scans (R1-3 / U3 / D9).
 											const oldHeights = oldPieces.map((entry) => {
 												if (domWindow.enabled) {
 													const planned = oldPlan.heights.get(entry.key);

@@ -44,6 +44,7 @@ import {
 	type DesktopFeedFrame,
 	FEED_NOTIFIABLE_KINDS,
 } from "../shared/desktop-session-contract";
+import { SseRecordScanner } from "./desktop-stream";
 
 /** The backend's own beat, used until an `open` frame says otherwise. */
 const DEFAULT_HEARTBEAT_SECONDS = 15;
@@ -79,9 +80,6 @@ const PRESENCE_INTERVAL_MS = 15_000;
 
 /** Watchdog tick. Fine enough to bound detection, coarse enough to be free. */
 const WATCHDOG_TICK_MS = 1_000;
-
-/** `data:` lines carry one optional space after the colon, which SSE strips. */
-const SSE_DATA_PREFIX = /^ /;
 
 /** One relay frame's ceiling, matching the backend's per-frame bound. */
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
@@ -355,7 +353,7 @@ export class DesktopFeedRelay {
 			const reader = response.body.getReader();
 			this.reader = reader;
 			const decoder = new TextDecoder();
-			let buffer = "";
+			const scanner = new SseRecordScanner(MAX_FRAME_BYTES);
 			for (;;) {
 				// Reads are serial by nature; the watchdog is what bounds a stall.
 				const { done, value } = await reader.read();
@@ -364,22 +362,17 @@ export class DesktopFeedRelay {
 				// is alive by definition, and the heartbeat exists for the quiet
 				// case rather than as a cadence to be checked for its own sake.
 				this.lastFrameAt = Date.now();
-				buffer += decoder.decode(value, { stream: true });
-				for (;;) {
-					const boundary = buffer.indexOf("\n\n");
-					if (boundary < 0) {
-						if (buffer.length > MAX_FRAME_BYTES) {
-							reader.cancel().catch(() => undefined);
-							return;
+				const status = scanner.push(
+					decoder.decode(value, { stream: true }),
+					(dataLines) => {
+						for (const line of dataLines) {
+							this.dispatch(line);
 						}
-						break;
-					}
-					const record = buffer.slice(0, boundary);
-					buffer = buffer.slice(boundary + 2);
-					for (const line of record.split("\n")) {
-						if (!line.startsWith("data:")) continue;
-						this.dispatch(line.slice(5).replace(SSE_DATA_PREFIX, ""));
-					}
+					},
+				);
+				if (status === "overflow") {
+					reader.cancel().catch(() => undefined);
+					return;
 				}
 			}
 		} catch {

@@ -126,6 +126,10 @@ import { useAsideStore } from "@shared/store/aside-store";
  */
 import {
 	type CanonicalSessionRow,
+	confirmDurableAdmission,
+	hasActiveAdmissionTracking,
+	noteAdmissionAccepted,
+	noteAdmissionFailed,
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
@@ -133,6 +137,30 @@ import { dropPaint, readPaint, writePaint } from "@shared/store/paint-cache";
 import type { PaintedScroll } from "@shared/store/paint-cache";
 import { forgetTurnCollapseOpen } from "@shared/store/turn-collapse-open";
 import { forgetWatchedRun } from "@shared/store/turn-collapse-watched";
+
+function perfHudActive(): boolean {
+	if (!import.meta.env?.DEV) return false;
+	try {
+		return window.localStorage.getItem("lopPerfHud") === "on";
+	} catch {
+		return false;
+	}
+}
+
+function readPaintCursor(
+	sessionId: string | undefined,
+): { epoch: string; afterSeq: number } | null {
+	if (!sessionId) return null;
+	const cached = readPaint(sessionId);
+	if (
+		typeof cached?.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached?.lastSeq === "number"
+	) {
+		return { epoch: cached.streamEpoch, afterSeq: cached.lastSeq };
+	}
+	return null;
+}
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { desktopRequestTimeoutMs } from "../../../../shared/desktop-contract";
 import {
@@ -3324,7 +3352,19 @@ export function useCanonicalSessionStream(
 	 * bound.
 	 */
 	const receiptRef = useRef<{ epoch: string; seq: number } | null>(null);
-	const reconnectRef = useRef<{ epoch?: string; afterSeq?: number }>({});
+	const initialCursorRef = useRef<
+		{ epoch: string; afterSeq: number } | null | undefined
+	>(undefined);
+	if (initialCursorRef.current === undefined) {
+		initialCursorRef.current = readPaintCursor(sessionId);
+	}
+	const seedCursorRef = useRef<{ epoch: string; afterSeq: number } | null>(
+		initialCursorRef.current,
+	);
+	const reconnectRef = useRef<{ epoch?: string; afterSeq?: number }>(
+		initialCursorRef.current ?? {},
+	);
+	const sessionAbortRef = useRef<AbortController>(new AbortController());
 	/**
 	 * The user-visible Retry, owned by the effect that holds the stream.
 	 *
@@ -5395,6 +5435,9 @@ export function useCanonicalSessionStream(
 									"lop:open:history:start",
 									"lop:open:history:end",
 								);
+								performance.clearMarks("lop:open:history:start");
+								performance.clearMarks("lop:open:history:end");
+								performance.clearMeasures("lop:open:history");
 								// The page names these rows, so they are journal rows now.
 								forgetReplayBorn(
 									replayBornIds.current,
@@ -5455,6 +5498,9 @@ export function useCanonicalSessionStream(
 								"lop:open:seed:start",
 								"lop:open:seed:end",
 							);
+							performance.clearMarks("lop:open:seed:start");
+							performance.clearMarks("lop:open:seed:end");
+							performance.clearMeasures("lop:open:seed");
 							const carriedReading = subordinateOccupancy(
 								next.frontend ?? next.heldFrontend,
 								snapshot.frontend.snapshot,
@@ -5926,11 +5972,22 @@ export function useCanonicalSessionStream(
 					next = { ...next, transcript: replayTranscript };
 				}
 				performance.mark("lop:transcript:flush:end");
-				performance.measure(
-					"lop:transcript:flush",
-					"lop:transcript:flush:start",
-					"lop:transcript:flush:end",
-				);
+				if (perfHudActive()) {
+					performance.measure(
+						"lop:transcript:flush",
+						"lop:transcript:flush:start",
+						"lop:transcript:flush:end",
+					);
+					const measures = performance.getEntriesByName(
+						"lop:transcript:flush",
+						"measure",
+					);
+					if (measures.length > 200) {
+						performance.clearMeasures("lop:transcript:flush");
+					}
+				}
+				performance.clearMarks("lop:transcript:flush:start");
+				performance.clearMarks("lop:transcript:flush:end");
 				paintedIds.current = next.transcript.index;
 				/*
 				 * AN OFF-RECORD BATCH PAINTS NOTHING, so it must not repaint the pane
@@ -6278,16 +6335,18 @@ export function useCanonicalSessionStream(
 			 * instead of refusing it as `why=resuming`.
 			 */
 			const sameStreamSession = transcriptSession.current === sessionId;
-			const reconnect = sameStreamSession ? reconnectRef.current : {};
+			// On an in-place session switch Effect 1 runs before Effect 2 resets
+			// `reconnectRef`; read the new session's cached delta cursor directly so
+			// `takePrewarmedStream` adopts a cursor-tagged hover/click prewarm instead
+			// of rejecting it with `refusal: "resuming"`.
+			const reconnect = sameStreamSession
+				? reconnectRef.current
+				: (readPaintCursor(sessionId) ?? {});
 			const transcript = viewRef.current.transcript;
-			// On an initial cached-paint connect (`stale` with no resume cursor),
-			// omit `orderIds` so `takePrewarmedStream` adopts the prewarmed stream
-			// instead of discarding it as `why=resuming`. The authoritative snapshot
-			// and the post-snapshot `orderNeedsReconcile` sweep resolve any ordinals.
-			const isInitialCachedPaint =
-				viewRef.current.stale &&
-				reconnect.epoch === undefined &&
-				reconnect.afterSeq === undefined;
+			// On an initial cached-paint connect (`stale`), omit `orderIds` even when
+			// sending a cached `(epoch, afterSeq)` delta cursor so `takePrewarmedStream`
+			// adopts the click/hover prewarmed stream carrying the same cursor.
+			const isInitialCachedPaint = viewRef.current.stale;
 			const hasDurableJournalState =
 				sameStreamSession &&
 				!isInitialCachedPaint &&
@@ -6444,21 +6503,22 @@ export function useCanonicalSessionStream(
 								sessionId &&
 								useCanonicalSessionsStore.getState().temporaryChats
 							) {
-								void desktopResult({ op: "sessions.get", sessionId }).catch(
-									(error: unknown) => {
-										if (generationRef.current !== generation) return;
-										if (
-											!(error instanceof DesktopControlError) ||
-											!isTemporaryDeleted(error.code)
-										)
-											return;
-										commitView((current) =>
-											current.missing
-												? { ...current, temporaryDeleted: true }
-												: current,
-										);
-									},
-								);
+								void desktopResult(
+									{ op: "sessions.get", sessionId },
+									{ signal: sessionAbortRef.current.signal },
+								).catch((error: unknown) => {
+									if (generationRef.current !== generation) return;
+									if (
+										!(error instanceof DesktopControlError) ||
+										!isTemporaryDeleted(error.code)
+									)
+										return;
+									commitView((current) =>
+										current.missing
+											? { ...current, temporaryDeleted: true }
+											: current,
+									);
+								});
 							}
 							return;
 						}
@@ -6559,6 +6619,89 @@ export function useCanonicalSessionStream(
 								"lop:open:parse:start",
 								"lop:open:parse:end",
 							);
+							performance.clearMarks("lop:open:parse:start");
+							performance.clearMarks("lop:open:parse:end");
+							performance.clearMeasures("lop:open:parse");
+						}
+						// Early composer unlock on the exact microtask an admission
+						// signal, matching durable user row, or matching `message_start`
+						// arrives over SSE (never waiting on rAF or slow HTTP retries).
+						if (frame.type === "admission.accepted") {
+							const reqId = (frame.payload as { request_id?: unknown })
+								?.request_id;
+							if (typeof reqId === "string" && reqId.length > 0) {
+								noteAdmissionAccepted?.(sessionId, reqId);
+							}
+						} else if (frame.type === "admission.failed") {
+							const payload = frame.payload as {
+								request_id?: unknown;
+								detail?: unknown;
+								code?: unknown;
+							};
+							if (
+								typeof payload?.request_id === "string" &&
+								payload.request_id.length > 0
+							) {
+								noteAdmissionFailed?.(
+									sessionId,
+									payload.request_id,
+									typeof payload.detail === "string"
+										? payload.detail
+										: undefined,
+									typeof payload.code === "string" ? payload.code : undefined,
+								);
+							}
+						} else if (
+							frame.type === "snapshot" &&
+							hasActiveAdmissionTracking?.()
+						) {
+							const entries = frame.payload.history?.entries;
+							if (Array.isArray(entries)) {
+								for (let i = entries.length - 1; i >= 0; i -= 1) {
+									const entry = entries[i];
+									const role = (
+										entry?.payload as { role?: unknown } | undefined
+									)?.role;
+									if (role === "user" && typeof entry.id === "string") {
+										confirmDurableAdmission?.(entry.id);
+										noteAdmissionAccepted?.(sessionId, entry.id);
+									}
+								}
+							}
+						} else if (
+							frame.type === "event" &&
+							frame.payload &&
+							hasActiveAdmissionTracking?.()
+						) {
+							const ev = frame.payload as Record<string, unknown>;
+							const evType = ev.type;
+							const evMessage = ev.message as
+								| { id?: unknown; role?: unknown }
+								| undefined;
+							const reqId =
+								typeof ev.request_id === "string"
+									? ev.request_id
+									: typeof ev.entry_id === "string"
+										? ev.entry_id
+										: typeof ev.id === "string"
+											? ev.id
+											: typeof evMessage?.id === "string"
+												? evMessage.id
+												: null;
+							if (reqId) {
+								if (
+									evType === "message_start" &&
+									(evMessage?.role === undefined || evMessage.role === "user")
+								) {
+									noteAdmissionAccepted?.(sessionId, reqId);
+								} else if (
+									evType === "user_message" ||
+									(evType === "message_end" && evMessage?.role === "user")
+								) {
+									confirmDurableAdmission?.(reqId);
+									noteAdmissionAccepted?.(sessionId, reqId);
+								}
+							}
 						}
 						// Reaching a snapshot is the only proof the stream really works: an
 						// authenticated `open` can still be followed by an immediate close,
@@ -6949,7 +7092,9 @@ export function useCanonicalSessionStream(
 			}
 			return;
 		}
-		reconnectRef.current = {};
+		const nextSeedCursor = readPaintCursor(sessionId);
+		seedCursorRef.current = nextSeedCursor;
+		reconnectRef.current = nextSeedCursor ?? {};
 		receiptRef.current = null;
 		// The transcript is replaced below, so a previous session's anchors must
 		// not suppress the first reconcile of the new one.
@@ -7162,7 +7307,10 @@ export function useCanonicalSessionStream(
 	 */
 	useEffect(() => {
 		if (!sessionId) return;
+		const abortController = new AbortController();
+		sessionAbortRef.current = abortController;
 		return () => {
+			abortController.abort();
 			const painted = viewRef.current.transcript;
 			// Nothing to cache for a conversation this window never painted: an
 			// empty transcript would be a cache hit that correctly paints nothing.
@@ -7244,6 +7392,9 @@ export function useCanonicalSessionStream(
 						openFrameFacts(viewRef.current.history) ??
 						viewRef.current.cachedOpenFrame,
 					hasMore: painted.hasMore || viewRef.current.cachedHasMore,
+					streamEpoch:
+						receiptRef.current?.epoch ?? seedCursorRef.current?.epoch,
+					lastSeq: receiptRef.current?.seq ?? seedCursorRef.current?.afterSeq,
 				});
 			/*
 			 * AND THIS PANE'S OUTSTANDING READS GO WITH IT (agent review round 3, M2's
@@ -7779,33 +7930,39 @@ export function useCanonicalSessionStream(
 					 * generation, never bodies for another one.
 					 */
 					const generation = viewRef.current.transcript.journalGeneration;
-					const page = await desktopResult<DesktopHistoryPage>({
-						op: "sessions.history",
-						...(kind === "payload" ? { inlineUi: true } : {}),
-						sessionId: requested,
-						limit: 100,
-						journalOrder: true,
-						orderIds,
-						peerJournalSource: true,
-						sourceRead: kind === "payload" ? "payload" : "metadata",
-						...(typeof generation === "string" && generation.length > 0
-							? { expectedJournalGeneration: generation }
-							: {}),
-					});
+					const page = await desktopResult<DesktopHistoryPage>(
+						{
+							op: "sessions.history",
+							...(kind === "payload" ? { inlineUi: true } : {}),
+							sessionId: requested,
+							limit: 100,
+							journalOrder: true,
+							orderIds,
+							peerJournalSource: true,
+							sourceRead: kind === "payload" ? "payload" : "metadata",
+							...(typeof generation === "string" && generation.length > 0
+								? { expectedJournalGeneration: generation }
+								: {}),
+						},
+						{ signal: sessionAbortRef.current.signal },
+					);
 					return kind === "payload"
 						? { kind: "payload", page, peer, streamEpoch }
 						: { kind: "lookup", page, peer, streamEpoch };
 				}
 				const frame = await desktopResult<
 					Extract<DesktopSessionFrame, { type: "snapshot" }>
-				>({
-					op: "sessions.get",
-					inlineUi: true,
-					sessionId: requested,
-					journalOrder: true,
-					orderIds,
-					...(peer ? { peerJournalSource: true } : {}),
-				});
+				>(
+					{
+						op: "sessions.get",
+						inlineUi: true,
+						sessionId: requested,
+						journalOrder: true,
+						orderIds,
+						...(peer ? { peerJournalSource: true } : {}),
+					},
+					{ signal: sessionAbortRef.current.signal },
+				);
 				return { kind: "authority", frame, peer, streamEpoch };
 			},
 			page: (response) =>
@@ -8322,15 +8479,18 @@ export function useCanonicalSessionStream(
 			};
 			const task = (async (): Promise<DesktopHistorySpanPage | null> => {
 				try {
-					const page = await desktopResult<DesktopHistorySpanPage>({
-						op: "sessions.historySpan",
-						sessionId: requested,
-						fromId: spanStartId,
-						toId: spanEndId,
-						...(afterId ? { afterId } : {}),
-						inlineUi: inlineUiRef.current,
-						journalOrder: journalOrderRef.current,
-					});
+					const page = await desktopResult<DesktopHistorySpanPage>(
+						{
+							op: "sessions.historySpan",
+							sessionId: requested,
+							fromId: spanStartId,
+							toId: spanEndId,
+							...(afterId ? { afterId } : {}),
+							inlineUi: inlineUiRef.current,
+							journalOrder: journalOrderRef.current,
+						},
+						{ signal: sessionAbortRef.current.signal },
+					);
 					if (
 						epochRef.current.epoch !== epoch ||
 						sessionRef.current !== requested ||

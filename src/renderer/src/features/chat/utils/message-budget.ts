@@ -25,7 +25,7 @@ import {
 } from "../../../../../shared/desktop-contract";
 import { UserFacingError } from "../../../shared/api/local-operator/desktop-api";
 import { formatByteSize } from "../../../shared/lib/format-bytes";
-import type { WireImage } from "./bound-image";
+import type { PromptWireImage } from "./bound-image";
 
 /**
  * A session id that is only ever used to weigh a body.
@@ -51,13 +51,16 @@ const MEASUREMENT_REQUEST_ID = "00000000-0000-0000-0000-000000000000";
  */
 export const MESSAGE_ENVELOPE_BOUND_BYTES = 1024;
 
-export function messageBodyBytes(text: string, images: WireImage[]): number {
+export function messageBodyBytes(
+	text: string,
+	images: readonly PromptWireImage[],
+): number {
 	const target = desktopEndpoint({
 		op: "sessions.message",
 		sessionId: MEASUREMENT_SESSION_ID,
 		requestId: MEASUREMENT_REQUEST_ID,
 		text,
-		images,
+		images: [...images],
 		mode: "prompt",
 	});
 	return new TextEncoder().encode(JSON.stringify(target.body)).length;
@@ -266,7 +269,7 @@ export function forkBudgetRefusal(
  */
 export function messageBudgetRefusal(
 	text: string,
-	images: WireImage[],
+	images: readonly PromptWireImage[],
 	budget: number = DESKTOP_MESSAGE_BUDGET_BYTES,
 ): string | null {
 	// The CHARACTER ceiling is weighed first and separately, because it binds on
@@ -369,7 +372,7 @@ export const MESSAGE_BUDGET_CODE = "message_budget";
  */
 export function budgetCheckedSeam(
 	seam: AdmissionSeam | undefined,
-	images: readonly WireImage[],
+	images: readonly PromptWireImage[],
 ): AdmissionSeam | undefined {
 	if (!seam) return undefined;
 	return async (sessionId) => {

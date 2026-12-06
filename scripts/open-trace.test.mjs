@@ -1100,10 +1100,10 @@ test("a paint trimmed to nothing, and one evicted, each leave their reason", () 
 	paintCache.writePaint("gone", { transcript: stateOf([row("a", 10)]) });
 	assert.equal(paintCache.paintMissReason("gone"), null);
 	assert.notEqual(paintCache.readPaint("gone"), null);
-	// The byte bound evicts the oldest, and says which.
+	// The 16 MiB total byte bound evicts the oldest (~20 x 900 KB = ~18 MB), and says which.
 	paintCache.__resetPaintCache();
 	paintCache.writePaint("oldest", { transcript: stateOf([row("a", 900_000)]) });
-	for (let index = 0; index < 4; index += 1) {
+	for (let index = 0; index < 19; index += 1) {
 		paintCache.writePaint(`newer-${String(index)}`, {
 			transcript: stateOf([row("a", 900_000)]),
 		});

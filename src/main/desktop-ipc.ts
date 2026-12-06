@@ -1,5 +1,6 @@
 import {
 	type BrowserWindow,
+	type IpcMainEvent,
 	type IpcMainInvokeEvent,
 	ipcMain,
 	shell,
@@ -169,9 +170,9 @@ const isOperationUndo = (input: object): boolean =>
  */
 export function guardForegroundReceipts(
 	window: () => BrowserWindow | null,
-	send: (input: unknown) => Promise<DesktopResponse>,
-): (input: unknown) => Promise<DesktopResponse> {
-	return (input: unknown) => {
+	send: (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse>,
+): (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse> {
+	return (input: unknown, signal?: AbortSignal) => {
 		if (
 			input !== null &&
 			typeof input === "object" &&
@@ -200,7 +201,7 @@ export function guardForegroundReceipts(
 				return Promise.reject(new Error(DESKTOP_FOREGROUND_REQUIRED_MESSAGE));
 			}
 		}
-		return send(input);
+		return send(input, signal);
 	};
 }
 
@@ -258,10 +259,38 @@ export function isAdmittedSender(
 	);
 }
 
+const ABORT_ID_SHAPE = /^[a-zA-Z0-9_.:-]{1,128}$/;
+
+function extractAbortId(
+	rawInput: unknown,
+	rawAbortId: unknown,
+): { input: unknown; abortId: string | null } {
+	if (typeof rawAbortId === "string" && ABORT_ID_SHAPE.test(rawAbortId)) {
+		return { input: rawInput, abortId: rawAbortId };
+	}
+	if (
+		rawAbortId === undefined &&
+		rawInput !== null &&
+		typeof rawInput === "object" &&
+		!Array.isArray(rawInput) &&
+		"abortId" in rawInput
+	) {
+		const candidate = (rawInput as { abortId?: unknown }).abortId;
+		if (typeof candidate === "string" && ABORT_ID_SHAPE.test(candidate)) {
+			const { abortId: _dropped, ...rest } = rawInput as Record<
+				string,
+				unknown
+			>;
+			return { input: rest, abortId: candidate };
+		}
+	}
+	return { input: rawInput, abortId: null };
+}
+
 export function registerDesktopIPC(
 	window: () => BrowserWindow | null,
 	expectedUrl: string,
-	request: (input: unknown) => Promise<DesktopResponse>,
+	request: (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse>,
 	streams?: () => DesktopStreamRelay,
 	media?: (
 		input: unknown,
@@ -379,76 +408,189 @@ export function registerDesktopIPC(
 	) => Promise<DesktopResponse>,
 ): void {
 	const opened = new Map<string, string>();
-	function authorize(event: IpcMainInvokeEvent): void {
-		const admitted = [
+	const inFlight = new Map<
+		string,
+		{ controller: AbortController; sender: unknown }
+	>();
+	const watchedSenders = new WeakSet<object>();
+	const senderScope = (sender: unknown): string => {
+		const id = (sender as { id?: unknown } | null)?.id;
+		return typeof id === "number" || typeof id === "string" ? String(id) : "0";
+	};
+	const abortAllForSender = (sender: unknown): void => {
+		for (const [key, entry] of inFlight) {
+			if (entry.sender !== sender) continue;
+			inFlight.delete(key);
+			entry.controller.abort();
+		}
+	};
+	const watchSenderLifecycle = (sender: IpcMainInvokeEvent["sender"]): void => {
+		if (!sender || typeof sender !== "object" || watchedSenders.has(sender)) {
+			return;
+		}
+		watchedSenders.add(sender);
+		const onDestroyed = () => abortAllForSender(sender);
+		const onGone = () => abortAllForSender(sender);
+		const onNavigate = (
+			_navEvent: unknown,
+			_url?: unknown,
+			isInPlace?: unknown,
+			isMainFrame?: unknown,
+		) => {
+			// Skip SPA pushState/hash updates and subframe navigations; hooks abort
+			// session-scoped reads explicitly via `desktop-request-abort`.
+			if (isInPlace === true || isMainFrame === false) return;
+			abortAllForSender(sender);
+		};
+		if (typeof sender.once === "function") {
+			sender.once("destroyed", onDestroyed);
+		}
+		if (typeof sender.on === "function") {
+			sender.on("render-process-gone", onGone);
+			sender.on("did-start-navigation", onNavigate);
+		}
+	};
+	function admittedWindows() {
+		return [
 			{ window: window(), url: expectedUrl },
 			...(additionalWindows?.() ?? []),
 		];
-		if (!isAdmittedSender(event, admitted)) {
+	}
+	function authorize(event: IpcMainInvokeEvent): void {
+		if (!isAdmittedSender(event, admittedWindows())) {
 			throw new Error("This window cannot use desktop controls.");
 		}
+	}
+	if (typeof ipcMain.on === "function") {
+		ipcMain.on(
+			"desktop-request-abort",
+			(event: IpcMainEvent, rawAbortId: unknown) => {
+				if (
+					!event.senderFrame ||
+					!isAdmittedSender(
+						{ sender: event.sender, senderFrame: event.senderFrame },
+						admittedWindows(),
+					)
+				) {
+					return;
+				}
+				if (
+					typeof rawAbortId !== "string" ||
+					!ABORT_ID_SHAPE.test(rawAbortId)
+				) {
+					return;
+				}
+				const key = `${senderScope(event.sender)}:${rawAbortId}`;
+				const entry = inFlight.get(key);
+				if (!entry || entry.sender !== event.sender) return;
+				inFlight.delete(key);
+				entry.controller.abort();
+			},
+		);
 	}
 	// Guarded here as well as at the sender: `registerDesktopIPC` is called with
 	// the raw sender in some hosts (and in the contract tests), so the receipt
 	// gate must not depend on the caller having wrapped it. Double application is
 	// idempotent — the second check simply passes.
 	const guarded = guardForegroundReceipts(window, request);
-	ipcMain.handle("desktop-request", (event, input: unknown) => {
-		authorize(event);
-		if (isMeshPairingMainOp(input)) {
-			const parsed = desktopRequestSchema.safeParse(input);
-			// The transport's own refusal for a malformed op (no Zod text: it can
-			// carry user input), so this path answers like every other.
-			if (!parsed.success || !MESH_PAIRING_MAIN_OPS.has(parsed.data.op))
-				return Promise.resolve({
-					status: 422,
-					body: { detail: DESKTOP_CONTRACT_REFUSAL_DETAIL },
-				});
-			return meshPairing
-				? meshPairing(event, parsed.data as PairingMainRequest)
-				: Promise.resolve(pairingAttestRefusal("listener_unavailable"));
-		}
-		if (isAskAttestMainOp(input)) {
-			const parsed = desktopRequestSchema.safeParse(input);
-			if (!parsed.success || !ASK_ATTEST_MAIN_OPS.has(parsed.data.op))
-				return Promise.resolve({
-					status: 422,
-					body: { detail: "Invalid desktop operation." }, // i18n: ignore wire diagnostic, mirrors desktop-transport
-				});
-			return askAttest
-				? askAttest(event, parsed.data as AskAttestedAnswerRequest)
-				: Promise.resolve(askAttestRefusal("listener_unavailable"));
-		}
-		const refusal = admitDesktopRequest?.(input);
-		if (refusal !== null && refusal !== undefined) return refusal;
-		const outcome = guarded(input);
-		/*
-		 * The hotkey's fast path, and the ONE if §J.6 asks for: a keymap write
-		 * that the backend accepted re-applies the registration without waiting
-		 * for the poll. Attached rather than awaited — the renderer's reply must
-		 * not wait on our bookkeeping — and deliberately silent on failure: a
-		 * refused write changed nothing to re-read, and the refusal itself is
-		 * the renderer's to show.
-		 */
-		if (onKeymapSettingEdited) {
-			outcome.then(
-				(response) => {
-					if (isAcceptedKeymapEdit(input, response)) onKeymapSettingEdited();
-				},
-				() => {},
-			);
-		}
-		if (onLanguageSettingEdited) {
-			outcome.then(
-				(response) => {
-					if (isAcceptedLanguageEdit(input, response))
-						onLanguageSettingEdited();
-				},
-				() => {},
-			);
-		}
-		return outcome;
-	});
+	ipcMain.handle(
+		"desktop-request",
+		(event, rawInput: unknown, rawAbortId?: unknown) => {
+			authorize(event);
+			const { input, abortId } = extractAbortId(rawInput, rawAbortId);
+			if (isMeshPairingMainOp(input)) {
+				const parsed = desktopRequestSchema.safeParse(input);
+				// The transport's own refusal for a malformed op (no Zod text: it can
+				// carry user input), so this path answers like every other.
+				if (!parsed.success || !MESH_PAIRING_MAIN_OPS.has(parsed.data.op))
+					return Promise.resolve({
+						status: 422,
+						body: { detail: DESKTOP_CONTRACT_REFUSAL_DETAIL },
+					});
+				return meshPairing
+					? meshPairing(event, parsed.data as PairingMainRequest)
+					: Promise.resolve(pairingAttestRefusal("listener_unavailable"));
+			}
+			if (isAskAttestMainOp(input)) {
+				const parsed = desktopRequestSchema.safeParse(input);
+				if (!parsed.success || !ASK_ATTEST_MAIN_OPS.has(parsed.data.op))
+					return Promise.resolve({
+						status: 422,
+						body: { detail: "Invalid desktop operation." }, // i18n: ignore wire diagnostic, mirrors desktop-transport
+					});
+				return askAttest
+					? askAttest(event, parsed.data as AskAttestedAnswerRequest)
+					: Promise.resolve(askAttestRefusal("listener_unavailable"));
+			}
+			const refusal = admitDesktopRequest?.(input);
+			if (refusal !== null && refusal !== undefined) return refusal;
+			let controller: AbortController | undefined;
+			let abortKey: string | undefined;
+			if (abortId) {
+				watchSenderLifecycle(event.sender);
+				abortKey = `${senderScope(event.sender)}:${abortId}`;
+				const existing = inFlight.get(abortKey);
+				if (existing) {
+					inFlight.delete(abortKey);
+					existing.controller.abort();
+				}
+				controller = new AbortController();
+				inFlight.set(abortKey, { controller, sender: event.sender });
+			}
+			const cleanup =
+				abortKey && controller
+					? (() => {
+							const trackedKey = abortKey;
+							const trackedController = controller;
+							return () => {
+								if (
+									inFlight.get(trackedKey)?.controller === trackedController
+								) {
+									inFlight.delete(trackedKey);
+								}
+							};
+						})()
+					: undefined;
+			let outcome: ReturnType<typeof guarded>;
+			try {
+				outcome = controller
+					? guarded(input, controller.signal)
+					: guarded(input);
+			} catch (error) {
+				cleanup?.();
+				throw error;
+			}
+			if (cleanup) {
+				outcome.then(cleanup, cleanup);
+			}
+			/*
+			 * The hotkey's fast path, and the ONE if §J.6 asks for: a keymap write
+			 * that the backend accepted re-applies the registration without waiting
+			 * for the poll. Attached rather than awaited — the renderer's reply must
+			 * not wait on our bookkeeping — and deliberately silent on failure: a
+			 * refused write changed nothing to re-read, and the refusal itself is
+			 * the renderer's to show.
+			 */
+			if (onKeymapSettingEdited) {
+				outcome.then(
+					(response) => {
+						if (isAcceptedKeymapEdit(input, response)) onKeymapSettingEdited();
+					},
+					() => {},
+				);
+			}
+			if (onLanguageSettingEdited) {
+				outcome.then(
+					(response) => {
+						if (isAcceptedLanguageEdit(input, response))
+							onLanguageSettingEdited();
+					},
+					() => {},
+				);
+			}
+			return outcome;
+		},
+	);
 	/*
 	 * Arm one supplement-frame mount (turn-supplements memo §4.1, lane U-b).
 	 *

@@ -1,4 +1,10 @@
 import { dataUrlHeader, mimeTypeForPath } from "@features/chat/utils/file-kind";
+import {
+	isStagedImagePreviewUrl,
+	parseStagedImageRefPath,
+	stagedImagePreviewName,
+	stagedImagePreviewSize,
+} from "@features/chat/utils/staged-image-meta";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import {
 	Button,
@@ -166,8 +172,14 @@ const lowerTail = (path: string): string =>
 		: path.slice(-EXTENSION_TAIL_CHARS)
 	).toLowerCase();
 
-const isImage = (path: string): boolean => {
-	if (path.startsWith("data:image/")) {
+const isImage = (path: string, mimeType?: string): boolean => {
+	if (
+		path.startsWith("data:image/") ||
+		path.startsWith("blob:") ||
+		isStagedImagePreviewUrl(path) ||
+		parseStagedImageRefPath(path) !== null ||
+		mimeType?.startsWith("image/")
+	) {
 		return true;
 	}
 	const tail = lowerTail(path);
@@ -189,9 +201,14 @@ const isVideo = (path: string): boolean => {
  * name the file, and both regexes below used to walk megabytes of base64 on
  * every render to discover that.
  */
-const getFileName = (path: string): string => {
+const getFileName = (path: string, explicitName?: string): string => {
 	if (path.startsWith("data:image/")) {
 		return ""; // No name for pasted images
+	}
+	if (path.startsWith("blob:") || parseStagedImageRefPath(path) !== null) {
+		// Named dropped/picked files keep their real filename; unnamed clipboard
+		// pastes return "" just like `data:image/` so no raw UUID leaks.
+		return explicitName || stagedImagePreviewName(path) || "";
 	}
 	if (path.startsWith("data:")) {
 		// For other pasted files (non-image)
@@ -239,6 +256,14 @@ function useAttachmentSize(attachment: string): number | null {
 					(payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0)
 				: payload.length;
 			setSize(bytes);
+			return;
+		}
+		if (attachment.startsWith("blob:")) {
+			setSize(stagedImagePreviewSize(attachment));
+			return;
+		}
+		if (parseStagedImageRefPath(attachment) !== null) {
+			setSize(null);
 			return;
 		}
 		const probe = window.api?.probeFiles;
@@ -514,13 +539,13 @@ const AttachmentRow: FC<{
 	/* biome-ignore lint/correctness/useExhaustiveDependencies: `locale` is a deliberate rebuild trigger - `getFileName` resolves translated copy through `t()`, and the callback's parameter list cannot name the language, so the dependency list is the only place it can appear (the same shape as `settings-search.tsx`). */
 	const chips = useMemo(
 		() =>
-			attachments.map(({ id, path }) => ({
+			attachments.map(({ id, path, mimeType, name }) => ({
 				id,
 				path,
-				fileName: getFileName(path),
+				fileName: getFileName(path, name),
 				/* Once per chip, not twice per tile per render. */
-				mimeType: mimeTypeForPath(path),
-				image: isImage(path),
+				mimeType: mimeType ?? mimeTypeForPath(path),
+				image: isImage(path, mimeType),
 				video: isVideo(path),
 			})),
 		[attachments, locale],

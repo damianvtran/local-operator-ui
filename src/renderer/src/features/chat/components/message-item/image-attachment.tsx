@@ -295,7 +295,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 			const { setFiles, setOpenTabs, setSelectedTab } =
 				useCanvasStore.getState();
 
-			if (file.startsWith("data:")) {
+			if (file.startsWith("data:") || file.startsWith("blob:")) {
 				if (isCanvasSupported(title)) {
 					const docId = file;
 					const newDoc = {

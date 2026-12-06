@@ -62,6 +62,7 @@ export function useOpenPrefetch(
 	useEffect(() => {
 		if (!sessionId || warmed.current === sessionId) return;
 		warmed.current = sessionId;
+		const controller = new AbortController();
 		/*
 		 * `warmCheckpointManifest`, not `loadCheckpointManifest`: this call IS the
 		 * open's read, and the marker it leaves is what lets the pane's own first
@@ -70,7 +71,12 @@ export function useOpenPrefetch(
 		 * this read reports its own failures once per conversation, and a prefetch
 		 * that logged would make the same failure say the same thing twice.
 		 */
-		void warmCheckpointManifest(sessionId).catch(() => {});
+		void warmCheckpointManifest(sessionId, { signal: controller.signal }).catch(
+			() => {},
+		);
+		return () => {
+			controller.abort();
+		};
 	}, [sessionId]);
 	useEffect(() => {
 		/*

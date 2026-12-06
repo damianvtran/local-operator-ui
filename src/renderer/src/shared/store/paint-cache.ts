@@ -73,12 +73,11 @@ import type { CanonicalFrontendState } from "../../../../shared/desktop-session-
 /**
  * Total bytes across every cached conversation.
  *
- * An order of magnitude below the ~150 MB a resident renderer costs, which is
- * the trade this cache is on the right side of: it is only ever populated for
- * conversations the user has actually opened in THIS window, and a recreated
- * window starts empty.
+ * Sized for condensed tail rows (~12-20 warm conversations) while staying a
+ * small fraction of the resident renderer footprint; a recreated window starts
+ * empty.
  */
-export const PAINT_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
+export const PAINT_CACHE_TOTAL_BYTES = 16 * 1024 * 1024;
 
 /**
  * Bytes any ONE conversation may hold.
@@ -89,7 +88,7 @@ export const PAINT_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
  * which are the ones at the bottom of the scroller and the ones a click lands
  * looking at.
  */
-export const PAINT_CACHE_SESSION_BYTES = 1024 * 1024;
+export const PAINT_CACHE_SESSION_BYTES = 2 * 1024 * 1024;
 
 /**
  * Rows any one conversation may hold, as a second ceiling.
@@ -241,10 +240,18 @@ export type PaintedConversation = {
 	openFrame?: OpenFrameFacts | null;
 	/**
 	 * Display-only hint (`cachedOlderRowsExist`) that older rows exist above the
-	 * cached window. Kept outside `transcript.hasMore` (which stays `false` with
-	 * `oldestId: null`) so paging cursors still never fire against stale rows.
+	 * cached window. When rows were trimmed, `transcript.hasMore` and
+	 * `transcript.oldestId` are cleared while this hint stays `true`.
 	 */
 	hasMore?: boolean;
+	/**
+	 * Last SSE stream epoch observed for these durable rows, used to resume
+	 * revisits with `?epoch=...&after_seq=...` when neither trimmed nor missing
+	 * dropped in-flight rows.
+	 */
+	streamEpoch?: string;
+	/** Last SSE sequence number paired with `streamEpoch`. */
+	lastSeq?: number;
 };
 
 /**
@@ -502,6 +509,10 @@ export function writePaint(
 		openFrame?: OpenFrameFacts | null;
 		/** Display-only hint that older rows exist above the retained window. */
 		hasMore?: boolean;
+		/** SSE stream epoch at leave for cursor-resumable delta revisit. */
+		streamEpoch?: string;
+		/** SSE sequence cursor paired with `streamEpoch`. */
+		lastSeq?: number;
 	},
 ): void {
 	// In-flight rows are dropped HERE rather than asked of the caller. The
@@ -510,9 +521,9 @@ export function writePaint(
 	// because the deltas that would advance it were consumed by the previous
 	// mount. A caller that forgot would produce a permanently half-written row
 	// that no caption can make honest.
-	const { records, bytes, trimmed } = trimRecords(
-		dropLiveRecords(input.transcript).records,
-	);
+	const durable = dropLiveRecords(input.transcript);
+	const droppedLive = durable.records.length < input.transcript.records.length;
+	const { records, bytes, trimmed } = trimRecords(durable.records);
 	if (records.length === 0) {
 		noteMiss(sessionId, "empty-after-trim");
 		cache.delete(sessionId);
@@ -524,22 +535,25 @@ export function writePaint(
 	// `index` is rebuilt here rather than stored: it is a Map, so it cannot be
 	// measured or serialised, and a stale index beside trimmed rows would be an
 	// index into the old array — `removeRecord` would then delete the wrong row.
+	const canResumeCursor =
+		!trimmed &&
+		!droppedLive &&
+		typeof input.streamEpoch === "string" &&
+		input.streamEpoch.length > 0 &&
+		typeof input.lastSeq === "number" &&
+		Number.isInteger(input.lastSeq) &&
+		input.lastSeq >= 0;
 	const transcript: TranscriptState = {
 		...input.transcript,
 		records,
 		index: new Map(records.map((record, position) => [record.id, position])),
-		// The paging cursor is NOT cached. `oldestId`/`hasMore` describe the
-		// backend's page boundaries for the rows this cache happens to hold, and a
-		// trimmed or re-fetched set makes them wrong in a way that is worse than
-		// absent: scrolling up during the stale window would splice the wrong
-		// range. Cleared here and repopulated by the snapshot the paint is waiting
-		// for.
-		oldestId: null,
-		// The cursor's stored instant goes with it: an id with a stale instant would
-		// let a tail-type read "move" the cursor by comparing against a position
-		// this cache no longer holds.
-		oldestTs: 0,
-		hasMore: false,
+		// Preserve `oldestId`/`oldestTs`/`hasMore` ONLY when `!trimmed`, so an
+		// untrimmed cached revisit keeps a valid paging cursor across delta resume.
+		// When either ceiling trimmed leading rows, clear the cursor so scrolling
+		// up never splices against dropped front rows.
+		oldestId: trimmed ? null : input.transcript.oldestId,
+		oldestTs: trimmed ? 0 : input.transcript.oldestTs,
+		hasMore: trimmed ? false : input.transcript.hasMore,
 		argsByCall: new Map(),
 		// Keep `hydratedSpans` only when no records were trimmed from the front:
 		// trimming can drop hydrated raw rows, in which case keeping the span in
@@ -616,6 +630,9 @@ export function writePaint(
 		cachedFrontend: sanitizeCachedFrontend(input.cachedFrontend),
 		openFrame: input.openFrame ?? null,
 		hasMore: trimmed || Boolean(input.hasMore ?? input.transcript.hasMore),
+		...(canResumeCursor
+			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
+			: {}),
 	};
 	// The measurement belongs to THIS write; a later paint of this conversation
 	// measures its own.

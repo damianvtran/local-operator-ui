@@ -29,13 +29,203 @@ import {
 	DESKTOP_MESSAGE_BUDGET_BYTES,
 	DESKTOP_MESSAGE_MAX_IMAGES,
 } from "../../../../../shared/desktop-contract";
-import { boundImagesForBudget } from "./bound-image";
-import type { WireImage } from "./bound-image";
+import {
+	type PromptWireImage,
+	type WireImage,
+	type WireImageMime,
+	type WireImageRef,
+	boundImagesForBudget,
+	isWireImageMime,
+	isWireImageRef,
+} from "./bound-image";
 import { getFileName } from "./get-file-name";
 import { messageBodyBytes } from "./message-budget";
+import {
+	isStagedImagePreviewUrl,
+	parseStagedImageRefPath,
+	registerStagedImageMeta,
+	releaseStagedImagePreview,
+	stagedImagePreviewMimeType,
+	stagedImagePreviewName,
+	stagedImagePreviewSize,
+	unregisterStagedImageMeta,
+} from "./staged-image-meta";
+
+export {
+	isStagedImagePreviewUrl,
+	parseStagedImageRefPath,
+	releaseStagedImagePreview,
+	stagedImagePreviewMimeType,
+	stagedImagePreviewName,
+	stagedImagePreviewSize,
+};
 
 const IMAGE_DATA_URL = /^data:(image\/(png|jpeg|gif|webp));base64,(.+)$/;
 const FILE_SCHEME = /^file:\/\//;
+const STAGED_IMAGE_MAX = 32;
+
+type StagedImageEntry = {
+	name: string;
+	explicitName: string | null;
+	mimeType: WireImageMime;
+	file: File;
+	pending: Promise<WireImageRef | null>;
+	resolved?: WireImageRef | null;
+	/** True while still attached in a composer draft or in-flight send; never evicted while pinned. */
+	pinned: boolean;
+};
+
+const stagedImageRefs = new Map<string, StagedImageEntry>();
+const persistedDigestMeta = new Map<
+	string,
+	{ mimeType: WireImageMime; bytes?: number }
+>();
+let imageRefsCapability = false;
+
+/** Record whether the active backend advertises `features.image_refs >= 1`. */
+export function setImageRefsSupported(supported: boolean): void {
+	imageRefsCapability = supported;
+}
+
+/** Whether pasted/dropped images should pre-upload as multipart digest refs. */
+export function isImageRefsSupported(): boolean {
+	return imageRefsCapability;
+}
+
+/** Access the in-flight multipart upload promise for a staged `blob:` preview URL. */
+export function stagedImagePreviewPromise(
+	path: string,
+): Promise<WireImageRef | null> | null {
+	return stagedImageRefs.get(path)?.pending ?? null;
+}
+
+/** Record MIME/byte metadata for a persisted `artifact:<digest>` composer image chip. */
+export function rememberPersistedImageRefMeta(
+	digest: string,
+	mimeType: string | undefined,
+	bytes?: number,
+): void {
+	if (!mimeType || !isWireImageMime(mimeType)) return;
+	persistedDigestMeta.set(digest, { mimeType, bytes });
+	while (persistedDigestMeta.size > 64) {
+		const oldest = persistedDigestMeta.keys().next().value;
+		if (oldest === undefined) break;
+		persistedDigestMeta.delete(oldest);
+	}
+}
+
+/** Release multiple staged `blob:` preview URLs (best-effort no-op for non-`blob:` paths). */
+export function releaseStagedImagePreviews(paths: readonly string[]): void {
+	for (const path of paths) {
+		releaseStagedImagePreview(path);
+	}
+}
+
+/** Test helper: release and clear all staged image previews and persisted ref metadata. */
+export function __resetStagedImagePreviews(): void {
+	for (const url of [...stagedImageRefs.keys()]) {
+		releaseStagedImagePreview(url);
+	}
+	stagedImageRefs.clear();
+	persistedDigestMeta.clear();
+}
+
+/**
+ * Create a lightweight `blob:` object URL preview for a pasted/dropped image
+ * and start its multipart `POST /v1/desktop/attachments` (`kind="image"`) upload
+ * immediately so send only carries a ~120-byte digest reference.
+ */
+export function stageImagePreviewUpload(file: File): string | null {
+	if (!isWireImageMime(file.type)) return null;
+	const upload = window.api?.uploadAttachment;
+	if (!upload || typeof URL?.createObjectURL !== "function") return null;
+	const previewUrl = URL.createObjectURL(file);
+	const mimeType = file.type;
+	const ext =
+		mimeType.split("/")[1] === "jpeg" ? "jpg" : mimeType.split("/")[1];
+	const explicitName = file.name?.trim() || null;
+	const name = explicitName ?? `pasted-image.${ext}`;
+	const entry: StagedImageEntry = {
+		name,
+		explicitName,
+		mimeType,
+		file,
+		pending: Promise.resolve(null),
+		pinned: true,
+	};
+	entry.pending = file
+		.arrayBuffer()
+		.then((buf) =>
+			upload({
+				kind: "bytes",
+				bytes: new Uint8Array(buf),
+				mimeType,
+				name,
+				uploadKind: "image",
+			}),
+		)
+		.then((result): WireImageRef | null => {
+			if (!result.success) {
+				entry.resolved = null;
+				return null;
+			}
+			const stored = result.attachment;
+			const resolvedMime = isWireImageMime(stored.mime_type)
+				? stored.mime_type
+				: mimeType;
+			const ref: WireImageRef = {
+				digest: stored.digest,
+				mime_type: resolvedMime,
+				bytes: stored.bytes,
+			};
+			entry.resolved = ref;
+			rememberPersistedImageRefMeta(ref.digest, ref.mime_type, ref.bytes);
+			return ref;
+		})
+		.catch(() => {
+			entry.resolved = null;
+			return null;
+		});
+	stagedImageRefs.set(previewUrl, entry);
+	registerStagedImageMeta(previewUrl, {
+		explicitName,
+		mimeType,
+		sizeBytes: file.size,
+		onRelease: () => {
+			stagedImageRefs.delete(previewUrl);
+		},
+	});
+	// Only evict unpinned entries on cap overflow so an active staged chip in a
+	// composer draft is never revoked mid-composition or misrouted as a disk path.
+	if (stagedImageRefs.size > STAGED_IMAGE_MAX) {
+		for (const [url, candidate] of stagedImageRefs) {
+			if (stagedImageRefs.size <= STAGED_IMAGE_MAX) break;
+			if (candidate.pinned) continue;
+			stagedImageRefs.delete(url);
+			unregisterStagedImageMeta(url);
+			try {
+				URL.revokeObjectURL(url);
+			} catch {
+				// Best-effort cleanup in non-browser hosts.
+			}
+		}
+	}
+	return previewUrl;
+}
+
+async function fileToBase64(file: File): Promise<string | null> {
+	try {
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		let binary = "";
+		const chunk = 0x8000;
+		for (let i = 0; i < bytes.length; i += chunk) {
+			binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+		}
+		return btoa(binary);
+	} catch {
+		return null;
+	}
+}
 
 /**
  * One file the send could not carry, in the terms its refusal sentence needs.
@@ -84,12 +274,43 @@ const pathOf = (attachment: string): string =>
  * reference is a digest and a path, not bytes, so `messageBodyBytes` is not the
  * place they are weighed.
  */
+export type EncodeAttachmentsResult<
+	TImage extends PromptWireImage = WireImage,
+> = {
+	images: TImage[];
+	files: {
+		digest: string;
+		name?: string;
+		mime_type?: string;
+		bytes?: number;
+		path?: string;
+	}[];
+	failures: StagedAttachmentFailure[];
+	overflow: number;
+	fileOverflow: number;
+};
+
 export async function encodeAttachments(
 	attachments: string[],
 	text: string,
-	options?: { remoteOwned?: boolean },
-) {
-	const images: WireImage[] = [];
+	options: { remoteOwned?: boolean; imageRefs: true },
+): Promise<EncodeAttachmentsResult<PromptWireImage>>;
+export async function encodeAttachments(
+	attachments: string[],
+	text: string,
+	options?: { remoteOwned?: boolean; imageRefs?: false },
+): Promise<EncodeAttachmentsResult<WireImage>>;
+export async function encodeAttachments(
+	attachments: string[],
+	text: string,
+	options?: { remoteOwned?: boolean; imageRefs?: boolean },
+): Promise<EncodeAttachmentsResult<PromptWireImage>>;
+export async function encodeAttachments(
+	attachments: string[],
+	text: string,
+	options?: { remoteOwned?: boolean; imageRefs?: boolean },
+): Promise<EncodeAttachmentsResult<PromptWireImage>> {
+	const images: PromptWireImage[] = [];
 	const files: {
 		digest: string;
 		name?: string;
@@ -98,36 +319,145 @@ export async function encodeAttachments(
 		path?: string;
 	}[] = [];
 	const failures: StagedAttachmentFailure[] = [];
+	const useImageRefs =
+		options?.imageRefs === true &&
+		!options?.remoteOwned &&
+		typeof window.api?.uploadAttachment === "function";
+	const isImageAttachment = (attachment: string): boolean => {
+		if (attachment.startsWith("blob:") || stagedImageRefs.has(attachment))
+			return true;
+		if (parseStagedImageRefPath(attachment) !== null) return true;
+		if (IMAGE_DATA_URL.test(attachment)) return true;
+		const ext = attachment.split(".").pop()?.toLowerCase() ?? "";
+		return Boolean(IMAGE_MIME_BY_EXT[ext]);
+	};
 	/*
 	 * THE COUNT BEFORE THE COPIES. A draft with ten staged files must not upload
 	 * ten files (up to 32 MB each) and then refuse because eight is the cap: the
 	 * refusal is already decided by the staged list, so the upload loop is not
-	 * allowed to run for a send that cannot be admitted. Classifying here is the
-	 * same rule the loop applies below - a data-URL image or an image extension
-	 * stays inline, everything else is a file.
+	 * allowed to run for a send that cannot be admitted.
 	 */
-	const stagedFiles = attachments.filter((attachment) => {
-		if (IMAGE_DATA_URL.test(attachment)) return false;
-		const ext = attachment.split(".").pop()?.toLowerCase() ?? "";
-		return !IMAGE_MIME_BY_EXT[ext];
-	});
+	const stagedFiles = attachments.filter(
+		(attachment) => !isImageAttachment(attachment),
+	);
+	const stagedImageCount = attachments.length - stagedFiles.length;
 	const fileOverflow = Math.max(
 		0,
 		stagedFiles.length - DESKTOP_MESSAGE_MAX_FILES,
 	);
+	const imageOverflow = Math.max(
+		0,
+		stagedImageCount - DESKTOP_MESSAGE_MAX_IMAGES,
+	);
 	const uploadFiles = fileOverflow === 0;
+	const uploadImages = useImageRefs && imageOverflow === 0;
 	for (const attachment of attachments) {
+		const staged = stagedImageRefs.get(attachment);
+		if (staged) {
+			// Short-circuit overflowing staged images instead of encoding megabytes
+			// of base64 for a send already refused by `imageOverflow`.
+			if (imageOverflow > 0) continue;
+			if (uploadImages) {
+				const ref = await staged.pending;
+				if (ref) {
+					images.push(ref);
+					continue;
+				}
+			}
+			// Transparent fallback to inline base64 when backend lacks `image_refs`,
+			// conversation is remote-owned, or the pre-upload failed.
+			const b64 = await fileToBase64(staged.file);
+			if (b64) {
+				images.push({ data_b64: b64, mime_type: staged.mimeType });
+			} else {
+				failures.push({ name: staged.name, kind: "read" });
+			}
+			continue;
+		}
+		if (attachment.startsWith("blob:")) {
+			// Unknown or already-revoked `blob:` preview URL: fail explicitly as a
+			// read failure and NEVER fall through to `{ kind: "path", path: "blob:..." }`.
+			if (imageOverflow === 0) {
+				failures.push({ name: getFileName(attachment), kind: "read" });
+			}
+			continue;
+		}
+		const persistedDigest = parseStagedImageRefPath(attachment);
+		if (persistedDigest !== null) {
+			if (imageOverflow > 0) continue;
+			if (useImageRefs) {
+				const meta = persistedDigestMeta.get(persistedDigest);
+				images.push({
+					digest: persistedDigest,
+					mime_type: meta?.mimeType ?? "image/png",
+					...(typeof meta?.bytes === "number" ? { bytes: meta.bytes } : {}),
+				});
+			} else {
+				failures.push({
+					name: getFileName(attachment),
+					kind: options?.remoteOwned ? "remote" : "read",
+				});
+			}
+			continue;
+		}
 		const dataUrl = IMAGE_DATA_URL.exec(attachment);
 		if (dataUrl) {
+			const mime = dataUrl[1] as WireImageMime;
+			if (uploadImages && window.api?.uploadAttachment) {
+				const uploaded = await window.api.uploadAttachment({
+					kind: "dataUrl",
+					dataUrl: attachment,
+					name: getFileName(attachment),
+					uploadKind: "image",
+				});
+				if (uploaded.success) {
+					const stored = uploaded.attachment;
+					images.push({
+						digest: stored.digest,
+						mime_type: isWireImageMime(stored.mime_type)
+							? stored.mime_type
+							: mime,
+						bytes: stored.bytes,
+					});
+					continue;
+				}
+			}
 			images.push({
 				data_b64: dataUrl[3],
-				mime_type: dataUrl[1] as (typeof IMAGE_MIME_BY_EXT)[string],
+				mime_type: mime,
 			});
 			continue;
 		}
 		const ext = attachment.split(".").pop()?.toLowerCase() ?? "";
 		const mime = IMAGE_MIME_BY_EXT[ext];
 		if (mime) {
+			const resolvedPath = pathOf(attachment);
+			if (uploadImages && window.api?.uploadAttachment) {
+				const uploaded = await window.api.uploadAttachment({
+					kind: "path",
+					path: resolvedPath,
+					name: getFileName(attachment),
+					uploadKind: "image",
+				});
+				if (uploaded.success) {
+					const stored = uploaded.attachment;
+					images.push({
+						digest: stored.digest,
+						mime_type: isWireImageMime(stored.mime_type)
+							? stored.mime_type
+							: mime,
+						bytes: stored.bytes,
+						origin_path: resolvedPath,
+					});
+					continue;
+				}
+				if (uploaded.code === "not-found" || uploaded.code === "not-a-file") {
+					failures.push({ name: getFileName(attachment), kind: "read" });
+					continue;
+				}
+				// Fall back transparently to inline base64 if upload was refused or
+				// unsupported on an older backend.
+			}
 			/*
 			 * A renderer with no `window.api.readFile` bridge cannot read any file at
 			 * all, which is a fact about the context rather than about this
@@ -139,14 +469,14 @@ export async function encodeAttachments(
 				failures.push({ name: getFileName(attachment), kind: "read" });
 				continue;
 			}
-			const read = await window.api.readFile(pathOf(attachment), "base64");
+			const read = await window.api.readFile(resolvedPath, "base64");
 			if (read.success)
 				images.push({
 					data_b64: read.data,
 					mime_type: mime,
 					...(attachment.startsWith("data:")
 						? {}
-						: { origin_path: pathOf(attachment) }),
+						: { origin_path: resolvedPath }),
 				});
 			else failures.push({ name: getFileName(attachment), kind: "read" });
 			continue;
@@ -190,28 +520,35 @@ export async function encodeAttachments(
 			...(stored.path ? { path: stored.path } : {}),
 		});
 	}
-	/*
-	 * More images than the wire carries are REPORTED, not silently dropped: the
-	 * count the slice below leaves behind travels out as `overflow` so every
-	 * send can refuse before admission with a sentence that names it
-	 * (`imageOverflowRefusal`) - the same reason `failures` is a list rather
-	 * than a silent skip one arm up (design round 1 on issue #790, D1). The
-	 * slice still bounds the body to the schema for a caller that forgets to
-	 * read the report.
-	 */
-	const overflow = Math.max(0, images.length - DESKTOP_MESSAGE_MAX_IMAGES);
-	// `fileOverflow` is the pre-upload count above: a refused draft never
-	// uploaded, so deriving it again from `files` would always read zero.
-	// Bound per image first, then check the TOTAL and step the whole set down
-	// until the message fits. Several individually legal screenshots that do not
-	// collectively fit is the common case, and it is not visible to a per-image
-	// rule.
-	return {
-		images: await boundImagesForBudget(
-			images.slice(0, DESKTOP_MESSAGE_MAX_IMAGES),
+	const overflow = Math.max(
+		imageOverflow,
+		images.length - DESKTOP_MESSAGE_MAX_IMAGES,
+	);
+	const cappedImages = images.slice(0, DESKTOP_MESSAGE_MAX_IMAGES);
+	const inlineIndices: number[] = [];
+	const inlineImages: WireImage[] = [];
+	for (let i = 0; i < cappedImages.length; i += 1) {
+		const img = cappedImages[i];
+		if (!isWireImageRef(img)) {
+			inlineIndices.push(i);
+			inlineImages.push(img);
+		}
+	}
+	let finalImages: PromptWireImage[] = cappedImages;
+	if (inlineImages.length > 0) {
+		const refImages = cappedImages.filter(isWireImageRef);
+		const bounded = await boundImagesForBudget(
+			inlineImages,
 			DESKTOP_MESSAGE_BUDGET_BYTES,
-			(candidate) => messageBodyBytes(text, candidate),
-		),
+			(candidate) => messageBodyBytes(text, [...refImages, ...candidate]),
+		);
+		finalImages = cappedImages.slice();
+		for (let i = 0; i < inlineIndices.length; i += 1) {
+			finalImages[inlineIndices[i]] = bounded[i];
+		}
+	}
+	return {
+		images: finalImages,
 		files: files.slice(0, DESKTOP_MESSAGE_MAX_FILES),
 		failures,
 		overflow,

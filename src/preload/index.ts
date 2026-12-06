@@ -141,8 +141,15 @@ import { installDevDriverBridge } from "./dev-driver";
 // Custom APIs for renderer
 const api = {
 	desktop: {
-		request: (request: DesktopRequest) =>
-			ipcRenderer.invoke("desktop-request", request),
+		request: (request: DesktopRequest, abortId?: string) =>
+			abortId
+				? ipcRenderer.invoke("desktop-request", request, abortId)
+				: ipcRenderer.invoke("desktop-request", request),
+		abortRequest: (abortId: string) => {
+			if (typeof abortId === "string" && abortId.length > 0) {
+				ipcRenderer.send("desktop-request-abort", abortId);
+			}
+		},
 		openAuthorization: (operationId: string, reopen = false) =>
 			ipcRenderer.invoke("desktop-open-authorization", operationId, reopen),
 		media: (request: DesktopMediaRequest, bytes: Uint8Array | null) =>

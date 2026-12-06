@@ -803,6 +803,12 @@ export type DesktopFeature =
 	 * lazy span expansion via `GET .../{id}/history/span`.
 	 */
 	| "condensed_history"
+	/**
+	 * Multipart image attachment references (`features.image_refs >= 1`):
+	 * `POST /v1/desktop/attachments` with `kind="image"` returning a 32-hex
+	 * digest sent on `PromptImage` instead of inline `data_b64`.
+	 */
+	| "image_refs"
 	/** Verified journal-index order; absent keeps the explicit legacy lane. */
 	| "journal_order"
 	/**

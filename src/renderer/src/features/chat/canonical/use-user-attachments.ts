@@ -33,6 +33,12 @@ import {
 	mergeUserAttachments,
 } from "./user-attachments";
 
+// Kept local so minimal test stubs of `desktop-api` only need `desktopRequest`.
+const isAbortError = (error: unknown): boolean =>
+	typeof error === "object" &&
+	error !== null &&
+	(error as { name?: unknown }).name === "AbortError";
+
 export type UserAttachmentsState = UserAttachmentsView & {
 	state: "loading" | "ready" | "error";
 	/** The backend can materialise a retained copy (`session_attachments`). */
@@ -40,6 +46,26 @@ export type UserAttachmentsState = UserAttachmentsView & {
 	/** Retry a failed or stale inventory without remounting the canvas. */
 	retry: () => void;
 };
+
+export const USER_ATTACHMENTS_CACHE_MAX = 8;
+const userAttachmentsCache = new Map<string, UserAttachmentsListing>();
+
+function writeCachedUserAttachments(
+	key: string,
+	value: UserAttachmentsListing,
+): void {
+	userAttachmentsCache.delete(key);
+	userAttachmentsCache.set(key, value);
+	while (userAttachmentsCache.size > USER_ATTACHMENTS_CACHE_MAX) {
+		const oldest = userAttachmentsCache.keys().next().value;
+		if (oldest === undefined) break;
+		userAttachmentsCache.delete(oldest);
+	}
+}
+
+export function __resetUserAttachmentsCache(): void {
+	userAttachmentsCache.clear();
+}
 
 export function useUserAttachments(
 	sessionId: string | undefined,
@@ -63,12 +89,17 @@ export function useUserAttachments(
 	const signature = local
 		.map((item) => `${item.key}:${item.digest ?? ""}`)
 		.join("|");
+	const sourceKey = `${sessionId ?? "draft"}:${capable}`;
 	const [listing, setListing] = useState<{
 		key: string;
 		value: UserAttachmentsListing | null;
 		state: UserAttachmentsState["state"];
-	}>({ key: "", value: null, state: "loading" });
-	const sourceKey = `${sessionId ?? "draft"}:${capable}`;
+	}>(() => {
+		const cached = userAttachmentsCache.get(sourceKey);
+		return cached
+			? { key: sourceKey, value: cached, state: "ready" }
+			: { key: "", value: null, state: "loading" };
+	});
 	const [retryCount, setRetryCount] = useState(0);
 	/*
 	 * ECHO -> DURABLE (review R7-3). The echo's record and its durable twin
@@ -124,6 +155,7 @@ export function useUserAttachments(
 			return;
 		}
 		let live = true;
+		const controller = new AbortController();
 		const read = { durable: new Set(durableNow.current.split("\n")) };
 		inFlight.current = read;
 		// This read starts after every transition so far: it is the re-read.
@@ -135,19 +167,26 @@ export function useUserAttachments(
 			rereadQueued.current = false;
 			setDurableTick((tick) => tick + 1);
 		};
-		void desktopRequest({ op: "sessions.userAttachments", sessionId })
+		void desktopRequest(
+			{ op: "sessions.userAttachments", sessionId },
+			{ signal: controller.signal },
+		)
 			.then((response) => {
 				if (!live) return;
 				const body = (response.body as { result?: UserAttachmentsListing })
 					?.result;
 				if (response.status !== 200 || !body || !Array.isArray(body.items)) {
+					userAttachmentsCache.delete(sourceKey);
 					setListing({ key: sourceKey, value: null, state: "error" });
 					return;
 				}
+				writeCachedUserAttachments(sourceKey, body);
 				setListing({ key: sourceKey, value: body, state: "ready" });
 			})
-			.catch(() => {
-				if (live) setListing({ key: sourceKey, value: null, state: "error" });
+			.catch((error) => {
+				if (!live || isAbortError(error)) return;
+				userAttachmentsCache.delete(sourceKey);
+				setListing({ key: sourceKey, value: null, state: "error" });
 			})
 			// After the listing is set, so a queued re-read never cancels (via
 			// this effect's cleanup) the response it follows.
@@ -156,6 +195,7 @@ export function useUserAttachments(
 			});
 		return () => {
 			live = false;
+			controller.abort();
 			if (inFlight.current === read) inFlight.current = null;
 		};
 	}, [
@@ -190,7 +230,13 @@ export function useUserAttachments(
 		setDurableTick((tick) => tick + 1);
 	}, [echoIds, durableIds, known, enabled, sessionId, capable]);
 	// A previous session's listing never paints under the new one.
-	const owned = listing.key === sourceKey ? listing : null;
+	const cachedListing = userAttachmentsCache.get(sourceKey);
+	const owned =
+		listing.key === sourceKey
+			? listing
+			: cachedListing
+				? { key: sourceKey, value: cachedListing, state: "ready" as const }
+				: null;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `signature` stands for `records`' attachment content.
 	const view = useMemo(
 		() =>

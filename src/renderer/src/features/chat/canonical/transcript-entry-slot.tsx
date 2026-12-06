@@ -17,6 +17,31 @@ export type SlotExtent = {
 };
 
 /**
+ * Cache `getComputedStyle(container).font` once per container across all slot
+ * `useLayoutEffect` callbacks in the same synchronous React commit, then clear
+ * on the following microtask so theme/font changes are never stale.
+ */
+let commitFontCache: WeakMap<Element, string> | null = null;
+
+function readContainerFont(payload: HTMLElement): string {
+	const container =
+		payload.closest("[data-lo-entry-key]")?.parentElement ??
+		payload.parentElement ??
+		payload;
+	if (!commitFontCache) {
+		commitFontCache = new WeakMap();
+		queueMicrotask(() => {
+			commitFontCache = null;
+		});
+	}
+	const cached = commitFontCache.get(container);
+	if (cached !== undefined) return cached;
+	const font = window.getComputedStyle(container).font;
+	commitFontCache.set(container, font);
+	return font;
+}
+
+/**
  * The scalar extent, never an outgoing React tree, bridges structural swaps.
  * The gap is outside the interpolated shell; the sole new child supplies its
  * own natural target even while the shell is locked. Media always swaps once.
@@ -91,7 +116,7 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 				height: rect.height,
 				gap,
 				width: rect.width,
-				font: window.getComputedStyle(payload).font,
+				font: readContainerFont(payload),
 				representation,
 			});
 		};
@@ -212,7 +237,7 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 		const compatibleRegime =
 			cached !== undefined &&
 			Math.abs(cached.width - natural.width) <= 0.5 &&
-			cached.font === window.getComputedStyle(payload).font &&
+			cached.font === readContainerFont(payload) &&
 			cached.gap === gap;
 		const knownBefore = new Set(
 			[...extents.values()].flatMap((extent) => extent.recordIds),
@@ -337,7 +362,7 @@ export const TranscriptEntrySlot = memo(function TranscriptEntrySlot({
 			height: from,
 			gap,
 			width: natural.width,
-			font: window.getComputedStyle(payload).font,
+			font: readContainerFont(payload),
 			representation,
 		});
 		layout.commit(true);
