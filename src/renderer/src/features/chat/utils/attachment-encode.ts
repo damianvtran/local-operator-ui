@@ -520,7 +520,10 @@ export async function encodeAttachments(
 			...(stored.path ? { path: stored.path } : {}),
 		});
 	}
-	const overflow = Math.max(0, images.length - DESKTOP_MESSAGE_MAX_IMAGES);
+	const overflow = Math.max(
+		imageOverflow,
+		images.length - DESKTOP_MESSAGE_MAX_IMAGES,
+	);
 	const cappedImages = images.slice(0, DESKTOP_MESSAGE_MAX_IMAGES);
 	const inlineIndices: number[] = [];
 	const inlineImages: WireImage[] = [];

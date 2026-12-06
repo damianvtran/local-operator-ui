@@ -297,7 +297,12 @@ export function unsentSessionIds(
 ): Set<string> {
 	const out = new Set<string>();
 	for (const draft of Object.values(drafts))
-		if (draft.sessionId && draft.pending !== true) out.add(draft.sessionId);
+		if (
+			draft.sessionId &&
+			draft.pending !== true &&
+			draft.earlyAdmitted !== true
+		)
+			out.add(draft.sessionId);
 	return out;
 }
 

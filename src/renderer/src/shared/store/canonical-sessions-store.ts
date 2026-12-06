@@ -3121,10 +3121,10 @@ export function noteAdmissionFailed(
 		bg.retryAbort.abort();
 	}
 	const verdict: AdmissionVerdict = { kind: "failed", code, detail };
-	recordEarlyVerdict(requestId, verdict);
 	const waiter = admissionWaiters.get(requestId);
 	if (waiter) {
 		admissionWaiters.delete(requestId);
+		earlyAdmissionVerdicts.delete(requestId);
 		waiter.resolve(verdict);
 		return;
 	}
@@ -3171,6 +3171,7 @@ export function noteAdmissionFailed(
 		errorCause: copy.cause,
 	};
 	earlyAdmittedDrafts.delete(requestId);
+	let appliedToDraft = false;
 	useCanonicalSessionsStore.setState((current) => {
 		let existingKey: string | null = null;
 		for (const [key, draft] of Object.entries(current.drafts)) {
@@ -3181,6 +3182,7 @@ export function noteAdmissionFailed(
 		}
 		const baseDraft = existingKey ? current.drafts[existingKey] : saved?.draft;
 		if (!baseDraft) return current;
+		appliedToDraft = true;
 		const preferredKey = saved?.key ?? existingKey ?? baseDraft.key;
 		const preferredOwner = current.drafts[preferredKey];
 		const preferredFree =
@@ -3204,6 +3206,14 @@ export function noteAdmissionFailed(
 		};
 		return { drafts };
 	});
+	// Only cache the failure verdict when neither an active waiter nor a draft
+	// row existed yet (out-of-order early SSE frame). Once applied to a draft,
+	// clear any cached verdict so a subsequent user Retry (`replay`) dispatches.
+	if (appliedToDraft) {
+		earlyAdmissionVerdicts.delete(requestId);
+	} else {
+		recordEarlyVerdict(requestId, verdict);
+	}
 }
 
 /** O(1) check used on hot snapshot parsing paths to skip draft scans when idle. */
@@ -4064,6 +4074,9 @@ export async function admitChatDraft(
 			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
 		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
+		// Explicit retry reuses `admissionRequestId` for backend receipt dedup;
+		// drop any stale verdict left by the previous attempt so Retry #1 sends HTTP.
+		if (replay) earlyAdmissionVerdicts.delete(admissionRequestId);
 		const admitted = await messageWithBusyResend({
 			op: "sessions.message",
 			sessionId: id,
@@ -9766,6 +9779,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							draftBelongsToSession(draft, sessionId) &&
 							draft.admissionAttempted === true &&
 							draft.pending !== true &&
+							draft.earlyAdmitted !== true &&
 							draft.submittedText !== undefined
 						);
 					});

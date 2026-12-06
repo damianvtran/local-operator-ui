@@ -4643,7 +4643,7 @@ function SessionPanel({
 	 * line that the earlier message arrived (see `reconcileDelivered`).
 	 */
 	const unresolvedRequestId =
-		draft?.admissionAttempted && !draft.pending
+		draft?.admissionAttempted && !draft.pending && !draft.earlyAdmitted
 			? draft.admissionRequestId
 			: undefined;
 	const settledByOwner = unresolvedRequestId
@@ -4879,7 +4879,9 @@ function SessionPanel({
 	 * answered.
 	 */
 	const heldClaimLive =
-		draft?.admissionAttempted === true && draft.pending !== true;
+		draft?.admissionAttempted === true &&
+		draft.pending !== true &&
+		draft.earlyAdmitted !== true;
 	const heldClaimWasLive = useRef(heldClaimLive);
 	useEffect(() => {
 		if (heldClaimWasLive.current && !heldClaimLive) {

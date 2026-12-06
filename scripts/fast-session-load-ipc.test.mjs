@@ -984,17 +984,19 @@ test("B1/D3: admission.accepted preserves background retries, reports HTTP failu
 		assert.equal(afterReq2[perReqKey]?.submittedText, "First message");
 		assert.equal(mod.paneDraftKey(null, sid, afterReq2), perReqKey);
 
-		// Early prior admission.failed verdict fails message immediately.
+		// R2-M1: Late admission.failed settled on a draft must NOT leave a stale
+		// verdict that blocks Retry #1 (replay === true) from sending HTTP.
 		mod.__resetAdmissionSignals();
 		rejectMode = "ok";
 		attempts = 0;
-		const failReqId = "req-prior-fail";
+		const failReqId = "req-late-retry";
 		mod.useCanonicalSessionsStore.setState({
 			drafts: {
 				[key]: {
 					key,
 					sessionId: sid,
 					pending: false,
+					earlyAdmitted: true,
 					createRequestId: "c-1",
 					admissionRequestId: failReqId,
 					submittedText: "retry me",
@@ -1002,13 +1004,62 @@ test("B1/D3: admission.accepted preserves background retries, reports HTTP failu
 				},
 			},
 		});
-		mod.noteAdmissionFailed(sid, failReqId, "Refused early", "runtime_busy");
+		mod.noteAdmissionFailed(
+			sid,
+			failReqId,
+			"Temporary failure",
+			"runtime_busy",
+		);
+		assert.equal(
+			mod.useCanonicalSessionsStore.getState().drafts[key]?.error,
+			mod.SEND_FAILURE_COPY.busy,
+		);
+		assert.equal(
+			mod.useCanonicalSessionsStore.getState().drafts[key]?.errorRetry,
+			true,
+		);
+		const retryResult = await mod.admitChatDraft(
+			key,
+			{
+				text: "retry me",
+				attachments: [],
+				images: [],
+				mode: "prompt",
+				cwd: "/tmp",
+			},
+			sid,
+		);
+		assert.equal(retryResult, sid);
+		assert.equal(
+			attempts,
+			1,
+			"Retry #1 after late admission.failed must dispatch HTTP immediately",
+		);
+
+		// Out-of-order early admission.failed (no draft settled yet, replay === false)
+		// still fails immediately via prior verdict with zero HTTP attempts.
+		mod.__resetAdmissionSignals();
+		attempts = 0;
+		const earlyFailId = "req-prior-fail";
+		mod.useCanonicalSessionsStore.setState({ drafts: {} });
+		mod.noteAdmissionFailed(sid, earlyFailId, "Refused early", "runtime_busy");
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {
+				[key]: {
+					key,
+					sessionId: sid,
+					pending: false,
+					createRequestId: "c-2",
+					admissionRequestId: earlyFailId,
+				},
+			},
+		});
 		await assert.rejects(
 			() =>
 				mod.admitChatDraft(
 					key,
 					{
-						text: "retry me",
+						text: "fresh msg",
 						attachments: [],
 						images: [],
 						mode: "prompt",
@@ -1019,14 +1070,6 @@ test("B1/D3: admission.accepted preserves background retries, reports HTTP failu
 			REFUSED_EARLY_RE,
 		);
 		assert.equal(attempts, 0, "prior failed verdict must not dispatch HTTP");
-		assert.equal(
-			mod.useCanonicalSessionsStore.getState().drafts[key]?.error,
-			mod.SEND_FAILURE_COPY.busy,
-		);
-		assert.equal(
-			mod.useCanonicalSessionsStore.getState().drafts[key]?.errorRetry,
-			true,
-		);
 	} finally {
 		globalThis.window = prev.window;
 		globalThis.document = prev.document;
@@ -1451,5 +1494,161 @@ test("m5: desktop-ipc isolates abort requests across id-less senders by object i
 	} finally {
 		globalThis.__testHandlers = undefined;
 		globalThis.__testListeners = undefined;
+	}
+});
+
+test("R2-B1: encodeAttachments reports image overflow accurately when short-circuiting staged blob/artifact images", async () => {
+	const prev = {
+		window: globalThis.window,
+		createObjectURL: URL.createObjectURL,
+		revokeObjectURL: URL.revokeObjectURL,
+	};
+	let seq = 0;
+	URL.createObjectURL = () => `blob:file:///overflow-${++seq}`;
+	URL.revokeObjectURL = () => {};
+	globalThis.window = {
+		api: {
+			uploadAttachment: async () => ({
+				success: true,
+				attachment: {
+					digest: "0123456789abcdef0123456789abcdef",
+					name: "img.png",
+					mime_type: "image/png",
+					bytes: 3,
+					path: null,
+					stored_path: null,
+				},
+			}),
+		},
+	};
+	try {
+		const mod = await bundleAndImport(`
+			export {
+				stageImagePreviewUpload,
+				encodeAttachments,
+				__resetStagedImagePreviews,
+			} from "./src/renderer/src/features/chat/utils/attachment-encode.ts";
+			export { DESKTOP_MESSAGE_MAX_IMAGES } from "./src/shared/desktop-contract.ts";
+		`);
+		mod.__resetStagedImagePreviews();
+		const total = mod.DESKTOP_MESSAGE_MAX_IMAGES + 2;
+		const blobUrls = [];
+		for (let i = 0; i < total; i += 1) {
+			blobUrls.push(
+				mod.stageImagePreviewUpload(
+					new File([new Uint8Array([1, 2, i])], `shot-${i}.png`, {
+						type: "image/png",
+					}),
+				),
+			);
+		}
+		const blobResult = await mod.encodeAttachments(blobUrls, "too many", {
+			imageRefs: true,
+		});
+		assert.equal(blobResult.overflow, 2);
+
+		const artifactPaths = Array.from(
+			{ length: total },
+			(_, i) => `artifact:${String(i).padStart(32, "0")}`,
+		);
+		const artifactResult = await mod.encodeAttachments(
+			artifactPaths,
+			"too many refs",
+			{ imageRefs: true },
+		);
+		assert.equal(artifactResult.overflow, 2);
+		mod.__resetStagedImagePreviews();
+	} finally {
+		URL.createObjectURL = prev.createObjectURL;
+		URL.revokeObjectURL = prev.revokeObjectURL;
+		globalThis.window = prev.window;
+	}
+});
+
+test("D11: earlyAdmitted draft is excluded from unsent/held/unresolved status until a real failure clears earlyAdmitted", async () => {
+	const dom = new JSDOM("<!doctype html><body></body>", {
+		url: "http://localhost/",
+	});
+	const prev = {
+		window: globalThis.window,
+		document: globalThis.document,
+		localStorage: globalThis.localStorage,
+	};
+	globalThis.window = dom.window;
+	globalThis.document = dom.window.document;
+	globalThis.localStorage = dom.window.localStorage;
+	try {
+		const mod = await bundleAndImport(`
+			export {
+				useCanonicalSessionsStore,
+				noteAdmissionFailed,
+				__resetAdmissionSignals,
+			} from "./src/renderer/src/shared/store/canonical-sessions-store.ts";
+			export { unsentSessionIds } from "./src/renderer/src/features/chat/draft-rows.ts";
+			export { heldSendClaims } from "./src/renderer/src/features/chat/draft-resolution.ts";
+		`);
+		mod.__resetAdmissionSignals();
+		const sid = "aabbcc112233";
+		const reqId = "req-early-ok";
+		const earlyKey = `send:${sid}:${reqId}`;
+		mod.useCanonicalSessionsStore.setState({
+			drafts: {
+				[earlyKey]: {
+					key: earlyKey,
+					sessionId: sid,
+					createRequestId: "c-d11",
+					admissionRequestId: reqId,
+					pending: false,
+					earlyAdmitted: true,
+					admissionAttempted: true,
+					submittedText: "Test fast admission unlock message",
+					submittedAttachments: [],
+				},
+			},
+		});
+		const whileInFlight = mod.useCanonicalSessionsStore.getState().drafts;
+		assert.equal(mod.unsentSessionIds(whileInFlight).has(sid), false);
+		assert.equal(mod.heldSendClaims(whileInFlight).length, 0);
+
+		// A snapshot poll while background HTTP is still in flight must NOT mark
+		// the early-admitted draft undelivered.
+		mod.useCanonicalSessionsStore
+			.getState()
+			.resolveHeldFromServer(sid, [], true);
+		const afterPoll = mod.useCanonicalSessionsStore.getState().drafts[earlyKey];
+		assert.equal(afterPoll?.earlyAdmitted, true);
+		assert.equal(afterPoll?.undelivered, undefined);
+		assert.equal(afterPoll?.error, undefined);
+
+		// Verify chat-page.tsx guards both unresolvedRequestId and heldClaimLive.
+		const chatPageSrc = require("node:fs").readFileSync(
+			"src/renderer/src/features/chat/components/chat-page.tsx",
+			"utf8",
+		);
+		assert.ok(
+			chatPageSrc.includes(
+				"draft?.admissionAttempted && !draft.pending && !draft.earlyAdmitted",
+			),
+			"unresolvedRequestId must exclude earlyAdmitted drafts",
+		);
+		assert.ok(
+			chatPageSrc.includes(
+				"draft?.admissionAttempted === true &&\n\t\tdraft.pending !== true &&\n\t\tdraft.earlyAdmitted !== true",
+			),
+			"heldClaimLive must exclude earlyAdmitted drafts",
+		);
+
+		// Once a real unknown-outcome failure clears earlyAdmitted, the draft surfaces normally.
+		mod.noteAdmissionFailed(sid, reqId, "Lost connection", "timeout");
+		const afterFail = mod.useCanonicalSessionsStore.getState().drafts;
+		assert.equal(mod.unsentSessionIds(afterFail).has(sid), true);
+		assert.equal(mod.heldSendClaims(afterFail).length, 1);
+		assert.equal(afterFail[earlyKey]?.earlyAdmitted, false);
+		assert.ok(afterFail[earlyKey]?.error);
+	} finally {
+		globalThis.window = prev.window;
+		globalThis.document = prev.document;
+		globalThis.localStorage = prev.localStorage;
+		dom.window.close();
 	}
 });
