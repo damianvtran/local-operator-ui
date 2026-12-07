@@ -4218,3 +4218,97 @@ function planRun(
 		segments,
 	};
 }
+
+/**
+ * Trim a trailing replaced anchor row (`ask` tool call or `ask_relay` custom note)
+ * from a condensed `SegmentPlan` when its adjacent inline `AskCard` takes over that
+ * slot. Recomputes the bar's `segmentIds`, action count, intents, receipt sender,
+ * and collapsed-placeholder facts so the preceding bar never leaks the Ask's own
+ * intent/count or decrements actions for a non-tool `ask_relay` note.
+ *
+ * Returns `null` when removing the anchor leaves nothing for a bar to summarize
+ * (so the caller can drop an empty bar or paint remaining rows loose).
+ */
+export function trimSegmentReplacedRow(
+	segment: SegmentPlan,
+	anchorId: string,
+	hideCrossSession = false,
+): SegmentPlan | null {
+	const replacedRow = segment.rows.find((row) => row.record.id === anchorId);
+	const nextRows = segment.rows.filter((row) => row.record.id !== anchorId);
+	const nextSegmentIds = segment.segmentIds.filter((id) => id !== anchorId);
+	if (nextRows.length === 0) return null;
+
+	const replacedIsAction =
+		replacedRow?.record.kind === "tool" && !isQuietTurnCall(replacedRow.record);
+
+	let nextFacts: TurnSummaryFacts;
+	if (
+		nextRows.length === 1 &&
+		nextRows[0].record.kind === "collapsed_segment"
+	) {
+		const placeholderFacts = factsOfCollapsedSegment(
+			nextRows[0].record,
+			hideCrossSession,
+		);
+		const partial = segment.facts.partial || placeholderFacts.partial;
+		nextFacts = {
+			...placeholderFacts,
+			partial,
+			durationS: partial ? null : placeholderFacts.durationS,
+		};
+	} else {
+		const nextActions = Math.max(
+			0,
+			segment.facts.actions - (replacedIsAction ? 1 : 0),
+		);
+		const rawIntents: (string | null | undefined)[] = [];
+		for (const row of nextRows) {
+			if (row.record.kind === "collapsed_segment") {
+				for (const intent of row.record.intents ?? []) rawIntents.push(intent);
+			} else if (row.record.kind === "tool") {
+				const intent = row.record.intent;
+				if (!isQuietTurnCall(row.record)) rawIntents.push(intent);
+			}
+		}
+		const nextGroup = segment.facts.group
+			? {
+					...segment.facts.group,
+					actions: Math.max(
+						0,
+						segment.facts.group.actions - (replacedIsAction ? 1 : 0),
+					),
+				}
+			: null;
+		nextFacts = {
+			...segment.facts,
+			actions: nextActions,
+			intents: dedupeIntents(rawIntents),
+			latestIntent: latestToolIntent(rawIntents),
+			group: nextGroup,
+			receiptSender:
+				nextActions === 0 && nextGroup === null
+					? singleReceiptSenderOf(nextRows)
+					: null,
+		};
+	}
+
+	const hasNothingToShow =
+		segment.label === null &&
+		segment.internal === null &&
+		nextFacts.group === null &&
+		nextFacts.actions === 0 &&
+		nextFacts.durationS === null &&
+		nextFacts.intents.length === 0 &&
+		nextFacts.receiptSender === null &&
+		!nextFacts.partial &&
+		!(segment.condensedMediaCount && segment.condensedMediaCount > 0);
+	if (hasNothingToShow) return null;
+
+	return {
+		...segment,
+		rows: nextRows,
+		segmentIds: nextSegmentIds,
+		facts: nextFacts,
+	};
+}

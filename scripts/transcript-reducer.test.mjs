@@ -8790,6 +8790,71 @@ test("Ask result evidence distinguishes local enqueue, non-request, and legacy o
 	}
 });
 
+test("relayed Ask results record relayedAskId without polluting local queuedAskId, and ask_relay notes keep relayAskId", () => {
+	const relay = {
+		status: "queued",
+		ask_id: "a-relay-1",
+		relay: { session_id: "origin-sess", ask_id: "a-origin-1" },
+	};
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		askEnd({ result: { details: relay } }),
+		3,
+		ENGINE_LIVE,
+	);
+	assert.equal(toolRows(live)[0].queuedAskId, null);
+	assert.equal(toolRows(live)[0].relayedAskId, "a-relay-1");
+
+	const durable = applyHistoryPage(EMPTY_TRANSCRIPT, askPage(relay));
+	assert.equal(toolRows(durable)[0].queuedAskId, null);
+	assert.equal(toolRows(durable)[0].relayedAskId, "a-relay-1");
+
+	const preserved = applyHistoryPage(live, askPage({}));
+	assert.equal(toolRows(preserved)[0].queuedAskId, null);
+	assert.equal(
+		toolRows(preserved)[0].relayedAskId,
+		"a-relay-1",
+		"unclassified page preserves live relayedAskId",
+	);
+
+	const cleared = applyHistoryPage(
+		live,
+		askPage({ status: "queued", ask_id: "a-local-2" }),
+	);
+	assert.equal(toolRows(cleared)[0].queuedAskId, "a-local-2");
+	assert.equal(
+		toolRows(cleared)[0].relayedAskId,
+		null,
+		"explicit local verdict clears prior relayedAskId",
+	);
+
+	const notePage = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "ask-relay-a-relay-1",
+				ts: 12,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_relay",
+					details: {
+						ask_id: "a-relay-1",
+						status: "answered",
+						relay: { session_id: "origin-sess", ask_id: "a-origin-1" },
+						text: "relayed a-relay-1 from ask a-origin-1 in session origin-sess settled: answered",
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const note = notePage.records.find((r) => r.id === "ask-relay-a-relay-1");
+	assert.equal(note?.kind, "custom");
+	assert.equal(note?.customType, "ask_relay");
+	assert.equal(note?.relayAskId, "a-relay-1");
+});
+
 test("the durable fold drops a diverted ask's result row (child trajectories ride this)", () => {
 	const dropped = applyHistoryPage(
 		EMPTY_TRANSCRIPT,
