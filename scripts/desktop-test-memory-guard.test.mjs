@@ -579,6 +579,29 @@ function alive(pid) {
 	}
 }
 
+function readGrandchildPid(pidFile) {
+	try {
+		// The writer can create the file before writing the PID. An empty read
+		// becomes 0 under Number(), but must leave the waiter polling.
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+	} catch (error) {
+		if (error.code === "ENOENT") return null;
+		throw error;
+	}
+}
+
+test("the grandchild PID reader waits for a positive integer", () => {
+	const pidFile = join(scratch, "delayed-grandchild.pid");
+	assert.equal(readGrandchildPid(pidFile), null);
+	for (const contents of ["", " \n", "0", "-1", "1.5", "invalid"]) {
+		writeFileSync(pidFile, contents);
+		assert.equal(readGrandchildPid(pidFile), null, JSON.stringify(contents));
+	}
+	writeFileSync(pidFile, "4321");
+	assert.equal(readGrandchildPid(pidFile), 4321);
+});
+
 test("the real runner kills a runaway group, names it, and exits non-zero", () => {
 	const started = Date.now();
 	const diagnosticFile = join(scratch, "memory-trip.jsonl");
@@ -684,11 +707,7 @@ test("holds", async () => {
 	let grandchild = null;
 	for (let i = 0; i < 100 && grandchild === null; i++) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		try {
-			grandchild = Number(readFileSync(pidFile, "utf8"));
-		} catch {
-			grandchild = null;
-		}
+		grandchild = readGrandchildPid(pidFile);
 	}
 	assert.ok(grandchild, "the grandchild never started");
 	assert.ok(alive(grandchild));
@@ -947,11 +966,7 @@ test("holds", async () => {
 	let grandchild = null;
 	for (let i = 0; i < 100 && grandchild === null; i++) {
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		try {
-			grandchild = Number(readFileSync(pidFile, "utf8"));
-		} catch {
-			grandchild = null;
-		}
+		grandchild = readGrandchildPid(pidFile);
 	}
 	assert.ok(grandchild, "the grandchild never started");
 	process.kill(-runner.pid, "SIGKILL");
