@@ -4249,6 +4249,16 @@ function durableRecord(
 		if (!text.trim()) return null;
 		const music =
 			customType === "job_result" ? musicReceiptOf(details) : undefined;
+		const prevRelayAskId =
+			customType === ASK_RELAY_CUSTOM_TYPE && previous?.kind === "custom"
+				? previous.relayAskId
+				: undefined;
+		const relayAskId =
+			customType === ASK_RELAY_CUSTOM_TYPE
+				? typeof details.ask_id === "string" && details.ask_id.length > 0
+					? details.ask_id
+					: prevRelayAskId
+				: undefined;
 		return {
 			kind: "custom",
 			id: entry.id,
@@ -4263,11 +4273,7 @@ function durableRecord(
 			details.job_id.length > 0
 				? { jobId: details.job_id }
 				: {}),
-			...(customType === ASK_RELAY_CUSTOM_TYPE &&
-			typeof details.ask_id === "string" &&
-			details.ask_id.length > 0
-				? { relayAskId: details.ask_id }
-				: {}),
+			...(relayAskId ? { relayAskId } : {}),
 			...(customType === "team_bridge_message"
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),

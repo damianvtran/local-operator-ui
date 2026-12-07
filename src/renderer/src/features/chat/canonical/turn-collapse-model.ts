@@ -3722,37 +3722,7 @@ function planRun(
 					> => record.kind === "collapsed_segment",
 				);
 			if (placeholders.length > 0) {
-				// Only mark raw rows that belong to a partially-expanded placeholder
-				// (`hydratedIds`, or strictly inside `[firstSeq..lastSeq]` when
-				// `continuationAfterId` is present) as owned so unrelated sibling rows
-				// (narration, already-hydrated neighbor spans, or un-pinned failed rows)
-				// are never silently discarded from `facts` or `turnFacts`.
-				const ownedRawIds = new Set<string>();
-				for (const placeholder of placeholders) {
-					if (placeholder.hydratedIds && placeholder.hydratedIds.length > 0) {
-						for (const id of placeholder.hydratedIds) ownedRawIds.add(id);
-					} else if (placeholder.continuationAfterId !== undefined) {
-						const pFirst = placeholder.firstSeq;
-						const pLast = placeholder.lastSeq;
-						for (const row of segRows) {
-							if (row.record.kind === "collapsed_segment") continue;
-							const rec = row.record;
-							const seq = rec.journalSeq;
-							if (
-								rec.id === placeholder.firstId ||
-								rec.sourceEntryId === placeholder.spanStartId ||
-								rec.sourceEntryId === placeholder.spanEndId ||
-								(typeof seq === "number" &&
-									typeof pFirst === "number" &&
-									typeof pLast === "number" &&
-									seq >= pFirst &&
-									seq <= pLast)
-							) {
-								ownedRawIds.add(rec.id);
-							}
-						}
-					}
-				}
+				const ownedRawIds = ownedPlaceholderRawIds(segRows, placeholders);
 				for (const row of segRows) {
 					if (
 						row.record.kind !== "collapsed_segment" &&
@@ -4219,36 +4189,99 @@ function planRun(
 	};
 }
 
+function ownedPlaceholderRawIds(
+	rows: readonly Row[],
+	placeholders: readonly Extract<
+		TranscriptRecord,
+		{ kind: "collapsed_segment" }
+	>[],
+): Set<string> {
+	// Only mark raw rows that belong to a partially-expanded placeholder
+	// (`hydratedIds`, or strictly inside `[firstSeq..lastSeq]` when
+	// `continuationAfterId` is present) as owned so unrelated sibling rows
+	// (narration, already-hydrated neighbor spans, or un-pinned failed rows)
+	// are never silently discarded from `facts` or `turnFacts`.
+	const ownedRawIds = new Set<string>();
+	for (const placeholder of placeholders) {
+		if (placeholder.hydratedIds && placeholder.hydratedIds.length > 0) {
+			for (const id of placeholder.hydratedIds) ownedRawIds.add(id);
+		} else if (placeholder.continuationAfterId !== undefined) {
+			const pFirst = placeholder.firstSeq;
+			const pLast = placeholder.lastSeq;
+			for (const row of rows) {
+				if (row.record.kind === "collapsed_segment") continue;
+				const rec = row.record;
+				const seq = rec.journalSeq;
+				if (
+					rec.id === placeholder.firstId ||
+					rec.sourceEntryId === placeholder.spanStartId ||
+					rec.sourceEntryId === placeholder.spanEndId ||
+					(typeof seq === "number" &&
+						typeof pFirst === "number" &&
+						typeof pLast === "number" &&
+						seq >= pFirst &&
+						seq <= pLast)
+				) {
+					ownedRawIds.add(rec.id);
+				}
+			}
+		}
+	}
+	return ownedRawIds;
+}
+
 /**
- * Trim a trailing replaced anchor row (`ask` tool call or `ask_relay` custom note)
- * from a condensed `SegmentPlan` when its adjacent inline `AskCard` takes over that
- * slot. Recomputes the bar's `segmentIds`, action count, intents, receipt sender,
- * and collapsed-placeholder facts so the preceding bar never leaks the Ask's own
- * intent/count or decrements actions for a non-tool `ask_relay` note.
+ * Remove one or more replaced or suppressed rows (e.g. a trailing replaced `ask`
+ * tool call, a trailing `ask_relay` anchor, or a suppressed `ask_relay` note)
+ * from a condensed `SegmentPlan` and recompute its `rows`, `segmentIds`,
+ * `firstId`, quiet-group `rowIds`, and `TurnSummaryFacts` cleanly from the
+ * remaining rows.
  *
- * Returns `null` when removing the anchor leaves nothing for a bar to summarize
+ * Returns `null` when removing those rows leaves nothing for a bar to summarize
  * (so the caller can drop an empty bar or paint remaining rows loose).
  */
-export function trimSegmentReplacedRow(
+export function trimSegmentRows(
 	segment: SegmentPlan,
-	anchorId: string,
+	removeIds: ReadonlySet<string>,
 	hideCrossSession = false,
+	fallbackFirstId?: string,
 ): SegmentPlan | null {
-	const replacedRow = segment.rows.find((row) => row.record.id === anchorId);
-	const nextRows = segment.rows.filter((row) => row.record.id !== anchorId);
-	const nextSegmentIds = segment.segmentIds.filter((id) => id !== anchorId);
+	const nextRows = segment.rows.filter((row) => !removeIds.has(row.record.id));
+	const nextSegmentIds = segment.segmentIds.filter((id) => !removeIds.has(id));
 	if (nextRows.length === 0) return null;
 
-	const replacedIsAction =
-		replacedRow?.record.kind === "tool" && !isQuietTurnCall(replacedRow.record);
+	const nextFirstId = removeIds.has(segment.firstId)
+		? (fallbackFirstId ??
+			(nextRows[0].record.kind === "collapsed_segment"
+				? nextRows[0].record.firstId
+				: nextRows[0].record.id))
+		: segment.firstId;
+
+	const placeholders = nextRows
+		.map((row) => row.record)
+		.filter(
+			(
+				record,
+			): record is Extract<TranscriptRecord, { kind: "collapsed_segment" }> =>
+				record.kind === "collapsed_segment",
+		);
+	const ownedRawIds =
+		placeholders.length > 0
+			? ownedPlaceholderRawIds(nextRows, placeholders)
+			: null;
+	const effectiveNextRows =
+		ownedRawIds && ownedRawIds.size > 0
+			? nextRows.filter(
+					(row) =>
+						row.record.kind === "collapsed_segment" ||
+						!ownedRawIds.has(row.record.id),
+				)
+			: nextRows;
 
 	let nextFacts: TurnSummaryFacts;
-	if (
-		nextRows.length === 1 &&
-		nextRows[0].record.kind === "collapsed_segment"
-	) {
+	if (placeholders.length === 1 && effectiveNextRows.length === 1) {
 		const placeholderFacts = factsOfCollapsedSegment(
-			nextRows[0].record,
+			placeholders[0],
 			hideCrossSession,
 		);
 		const partial = segment.facts.partial || placeholderFacts.partial;
@@ -4258,39 +4291,50 @@ export function trimSegmentReplacedRow(
 			durationS: partial ? null : placeholderFacts.durationS,
 		};
 	} else {
-		const nextActions = Math.max(
-			0,
-			segment.facts.actions - (replacedIsAction ? 1 : 0),
-		);
-		const rawIntents: (string | null | undefined)[] = [];
-		for (const row of nextRows) {
-			if (row.record.kind === "collapsed_segment") {
-				for (const intent of row.record.intents ?? []) rawIntents.push(intent);
-			} else if (row.record.kind === "tool") {
-				const intent = row.record.intent;
-				if (!isQuietTurnCall(row.record)) rawIntents.push(intent);
+		let nextGroup: QuietGroup | null = null;
+		if (segment.facts.group !== null) {
+			const nextGroupRowIds = segment.facts.group.rowIds.filter(
+				(id) => !removeIds.has(id),
+			);
+			if (nextGroupRowIds.length > 0) {
+				if (placeholders.length === 0) {
+					const nextRecords = effectiveNextRows.map((row) => row.record);
+					nextGroup = quietGroupOfSegment(
+						nextRecords,
+						{ from: 0, to: nextRecords.length - 1 },
+						{
+							spanHeadLoaded: !segment.facts.partial,
+							open: segment.facts.group.open,
+						},
+					);
+				} else {
+					let removedActions = 0;
+					let removedFailed = 0;
+					for (const row of segment.rows) {
+						if (
+							removeIds.has(row.record.id) &&
+							row.record.kind === "tool" &&
+							!isQuietTurnCall(row.record)
+						) {
+							removedActions += 1;
+							if (isFailedCall(row.record)) removedFailed += 1;
+						}
+					}
+					nextGroup = {
+						...segment.facts.group,
+						actions: Math.max(0, segment.facts.group.actions - removedActions),
+						failed: Math.max(0, segment.facts.group.failed - removedFailed),
+						rowIds: nextGroupRowIds,
+					};
+				}
 			}
 		}
-		const nextGroup = segment.facts.group
-			? {
-					...segment.facts.group,
-					actions: Math.max(
-						0,
-						segment.facts.group.actions - (replacedIsAction ? 1 : 0),
-					),
-				}
-			: null;
-		nextFacts = {
-			...segment.facts,
-			actions: nextActions,
-			intents: dedupeIntents(rawIntents),
-			latestIntent: latestToolIntent(rawIntents),
+		nextFacts = factsOf(effectiveNextRows, {
+			partial: segment.facts.partial,
+			headLoaded: !segment.facts.partial,
 			group: nextGroup,
-			receiptSender:
-				nextActions === 0 && nextGroup === null
-					? singleReceiptSenderOf(nextRows)
-					: null,
-		};
+			hideCrossSession,
+		});
 	}
 
 	const hasNothingToShow =
@@ -4301,14 +4345,30 @@ export function trimSegmentReplacedRow(
 		nextFacts.durationS === null &&
 		nextFacts.intents.length === 0 &&
 		nextFacts.receiptSender === null &&
-		!nextFacts.partial &&
 		!(segment.condensedMediaCount && segment.condensedMediaCount > 0);
 	if (hasNothingToShow) return null;
 
 	return {
 		...segment,
 		rows: nextRows,
+		firstId: nextFirstId,
 		segmentIds: nextSegmentIds,
 		facts: nextFacts,
 	};
+}
+
+/**
+ * Trim a trailing replaced anchor row (`ask` tool call or `ask_relay` custom note)
+ * from a condensed `SegmentPlan` when its adjacent inline `AskCard` takes over that
+ * slot. Recomputes the bar's `segmentIds`, action count, duration, summary title,
+ * intents, quiet-group `rowIds`, receipt sender, and collapsed-placeholder facts so
+ * the preceding bar never leaks the Ask's own intent/duration/count or paints a
+ * phantom 0-action bar.
+ */
+export function trimSegmentReplacedRow(
+	segment: SegmentPlan,
+	anchorId: string,
+	hideCrossSession = false,
+): SegmentPlan | null {
+	return trimSegmentRows(segment, new Set([anchorId]), hideCrossSession);
 }

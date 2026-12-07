@@ -8853,6 +8853,34 @@ test("relayed Ask results record relayedAskId without polluting local queuedAskI
 	assert.equal(note?.kind, "custom");
 	assert.equal(note?.customType, "ask_relay");
 	assert.equal(note?.relayAskId, "a-relay-1");
+
+	const replayedNotePage = applyHistoryPage(notePage, {
+		entries: [
+			{
+				id: "ask-relay-a-relay-1",
+				ts: 12,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_relay",
+					details: {
+						status: "answered",
+						text: "relayed a-relay-1 from ask a-origin-1 in session origin-sess settled: answered",
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const preservedNote = replayedNotePage.records.find(
+		(r) => r.id === "ask-relay-a-relay-1",
+	);
+	assert.equal(
+		preservedNote?.relayAskId,
+		"a-relay-1",
+		"replayed ask_relay entry omitting details.ask_id preserves previous.relayAskId",
+	);
 });
 
 test("the durable fold drops a diverted ask's result row (child trajectories ride this)", () => {

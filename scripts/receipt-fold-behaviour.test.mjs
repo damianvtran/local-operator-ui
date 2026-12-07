@@ -1254,7 +1254,9 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 	assert.ok(tool.dataset.runIds.split(" ").includes(checksRequest));
 	assert.equal(checks.dataset.askRequestId, checksRequest);
 	const toggle = tool.querySelector("button[aria-expanded]");
-	assert.match(toggle.textContent, /1 step\b/);
+	// Trimming the replaced trailing ask recomputes `factsOf` over the sole
+	// remaining `bash` call (`tool:build-staging`), restoring its prose summary.
+	assert.match(toggle.textContent, /Ran 1 command/);
 	await click(toggle);
 	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
 	assert.equal(
@@ -2510,5 +2512,246 @@ test("parallel tool batch starting with ask and stopped relay trace preserve cle
 	assert.ok(
 		workBar.dataset.segmentIds.split(" ").includes("tool:stopped-ask"),
 		"interrupted relay trace stays preserved in the preceding bar instead of being hidden",
+	);
+});
+
+test("trimmed bars recompute duration/summary without phantom 0-action bars, and suppressed ask_relay notes never leak firstId or raw text across DOM window cuts", async (t) => {
+	__resetTurnCollapseOpen();
+
+	// Part A: [read(0.1s), ask(relay, 2.5s)] renders "Explored 1 file" (not "Worked for 3s")
+	// and [ask(relay), ask-relay-a-r1, read(b.ts)] advances the following bar's data-record-id
+	// past the suppressed ask-relay note.
+	const userA = userEntry();
+	const r1AskId = askId("trim-dur-relay");
+	const read1Call = namedCallEntry("trim-read-1", "read", {
+		path: "foo.ts",
+		i: "Reading foo",
+	});
+	const read1Res = {
+		...namedResultEntry("trim-read-1", "read", "const x = 1;"),
+		payload: {
+			...namedResultEntry("trim-read-1", "read", "const x = 1;").payload,
+			duration_s: 0.1,
+		},
+	};
+	const ask1Call = relayRequestEntry(
+		"trim-ask-1",
+		"origin-t/a-t1",
+		"Relaying approval",
+	);
+	const ask1ResBase = relayRequestResult(
+		"trim-ask-1",
+		r1AskId,
+		"origin-t",
+		"a-t1",
+	);
+	const ask1Res = {
+		...ask1ResBase,
+		payload: { ...ask1ResBase.payload, duration_s: 2.5 },
+	};
+	const note1 = relaySettledNote(r1AskId, "origin-t", "a-t1");
+	const read2Call = namedCallEntry("trim-read-2", "read", {
+		path: "bar.ts",
+		i: "Reading bar",
+	});
+	const read2Res = namedResultEntry("trim-read-2", "read", "const y = 2;");
+	const doneA = answerEntry();
+
+	const ask1 = {
+		...askRow("trim-dur-relay", ask1Call.ts * 1000 + 1, [
+			{ id: "q", question: "Approve trimmed bar test?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: note1.ts * 1000,
+		answers: { q: ["Yes"] },
+		relay: {
+			session_id: "origin-t",
+			ask_id: "a-t1",
+			origin_status: "answered",
+		},
+	};
+
+	const recordsA = replay([
+		userA,
+		read1Call,
+		read1Res,
+		ask1Call,
+		ask1Res,
+		note1,
+		read2Call,
+		read2Res,
+		doneA,
+	]).records;
+
+	const { container: containerA } = await mount(
+		t,
+		recordsA,
+		askOptions([ask1]),
+	);
+	const preBar = containerA.querySelector(
+		'[data-segment-ids~="tool:trim-read-1"]',
+	);
+	const postBar = containerA.querySelector(
+		'[data-segment-ids~="tool:trim-read-2"]',
+	);
+	assert.ok(preBar && postBar, "both surrounding bars rendered");
+	const preText =
+		preBar.querySelector("button[aria-expanded]")?.textContent ?? "";
+	assert.ok(
+		preText.includes("Explored 1 file"),
+		`preceding bar must summarize only read(0.1s), got: ${preText}`,
+	);
+	assert.ok(
+		!preText.includes("Worked for 3s") && !preText.includes("question"),
+		`preceding bar must not inherit ask duration or question count, got: ${preText}`,
+	);
+	assert.equal(
+		containerA.querySelector(`[data-record-id="${note1.id}"]`),
+		null,
+		"suppressed segment-head ask-relay note must not leak onto following bar's data-record-id",
+	);
+	assert.equal(
+		postBar.getAttribute("data-record-id"),
+		"tool:trim-read-2",
+		"following bar advances data-record-id to its first remaining painted row",
+	);
+
+	// Part B: [custom_note, ask(relay, 2.0s)] must NOT paint a phantom 0-action "Worked for 2s" bar.
+	const userB = userEntry();
+	const r2AskId = askId("phantom-bar-relay");
+	const customNote = entry({
+		kind: "custom",
+		custom_type: "system_notice",
+		details: { text: "Informational notice before ask." },
+	});
+	const ask2Call = relayRequestEntry(
+		"phantom-ask",
+		"origin-p2/a-p2",
+		"Relaying notice ask",
+	);
+	const ask2ResBase = relayRequestResult(
+		"phantom-ask",
+		r2AskId,
+		"origin-p2",
+		"a-p2",
+	);
+	const ask2Res = {
+		...ask2ResBase,
+		payload: { ...ask2ResBase.payload, duration_s: 2.0 },
+	};
+	const doneB = answerEntry();
+	const ask2 = {
+		...askRow("phantom-bar-relay", ask2Call.ts * 1000 + 1, [
+			{ id: "q", question: "No phantom bar?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: doneB.ts * 1000 - 1000,
+		answers: { q: ["Confirmed"] },
+		relay: {
+			session_id: "origin-p2",
+			ask_id: "a-p2",
+			origin_status: "answered",
+		},
+	};
+	const recordsB = replay([
+		userB,
+		customNote,
+		ask2Call,
+		ask2Res,
+		doneB,
+	]).records;
+	const { container: containerB } = await mount(
+		t,
+		recordsB,
+		askOptions([ask2]),
+	);
+	assert.equal(
+		containerB.querySelectorAll("button[aria-expanded]").length,
+		0,
+		"trimming ask after a lone non-receipt custom row paints zero phantom bars",
+	);
+	assert.ok(
+		!containerB.textContent.includes("Worked for 2s"),
+		"no phantom 'Worked for 2s' label painted",
+	);
+	assert.ok(
+		cardFor(containerB, "tool:phantom-ask"),
+		"inline AskCard still mounts cleanly",
+	);
+
+	// Part C: DOM window cut between ask(relay) (above painted `visible`) and
+	// ask-relay-<id> (inside painted `visible`) still suppresses raw note text.
+	const winAskId = askId("dom-cut-relay");
+	const winAskCall = relayRequestEntry(
+		"win-ask-call",
+		"origin-w/a-w1",
+		"Relaying early ask",
+	);
+	const winAskRes = relayRequestResult(
+		"win-ask-call",
+		winAskId,
+		"origin-w",
+		"a-w1",
+	);
+	const fillerTurns = [];
+	for (let i = 0; i < 40; i += 1) {
+		fillerTurns.push(userEntry(), answerEntry());
+	}
+	const winNote = relaySettledNote(winAskId, "origin-w", "a-w1");
+	const winTailUser = userEntry();
+	const winTailDone = answerEntry();
+	const winAsk = {
+		...askRow("dom-cut-relay", winAskCall.ts * 1000 + 1, [
+			{ id: "q", question: "Window-split relay question?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: winNote.ts * 1000,
+		answers: { q: ["Done"] },
+		relay: {
+			session_id: "origin-w",
+			ask_id: "a-w1",
+			origin_status: "answered",
+		},
+	};
+	const recordsC = replay([
+		userEntry(),
+		winAskCall,
+		winAskRes,
+		answerEntry(),
+		...fillerTurns,
+		winTailUser,
+		winNote,
+		winTailDone,
+	]).records;
+	const { container: containerC } = await mount(
+		t,
+		recordsC,
+		askOptions([winAsk]),
+	);
+	assert.equal(
+		containerC.querySelector('[data-record-id="tool:win-ask-call"]'),
+		null,
+		"precondition: ask(relay) tool row is scrolled above the initial DOM window",
+	);
+	assert.ok(
+		containerC.querySelector(`[data-record-id="${winTailDone.id}"]`),
+		"precondition: tail turn containing ask-relay note is inside the DOM window",
+	);
+	assert.equal(
+		containerC.querySelector(`[data-record-id="${winNote.id}"]`),
+		null,
+		"raw ask_relay note node is suppressed across DOM window cut",
+	);
+	assert.ok(
+		!containerC.textContent.includes(`relayed ${winAskId} from ask`),
+		"raw ask_relay text never leaks into DOM across window cut",
+	);
+	assert.equal(
+		tailCards(containerC).length,
+		0,
+		"settled relay anchored above DOM window does not dump into tail fallback",
 	);
 });

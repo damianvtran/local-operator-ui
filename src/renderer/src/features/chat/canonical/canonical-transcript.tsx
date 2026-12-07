@@ -393,6 +393,7 @@ import {
 	runIsCondensed,
 	snapWindowToRunBoundary,
 	trimSegmentReplacedRow,
+	trimSegmentRows,
 	widenTarget,
 	windowTopRun,
 } from "./turn-collapse-model";
@@ -8613,9 +8614,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			}
 		}
 		for (const [anchorId, cards] of askLayout.after) {
-			if (!indexOf.has(anchorId)) continue;
+			const anchorVisible = indexOf.has(anchorId);
 			for (const card of cards) {
-				if ("record" in card) hiddenReceipts.add(card.record.id);
+				// Durable local `ask_response` rows stay painted at their journal slot
+				// when their request is scrolled above the DOM window; bare `ask_relay`
+				// settlement notes are internal telemetry superseded by the mounted or
+				// off-window relay card anchored at `anchorId` in `shownRecords`.
+				if (anchorVisible && "record" in card)
+					hiddenReceipts.add(card.record.id);
 				if (card.suppressedNoteId && card.suppressedNoteId !== anchorId)
 					hiddenReceipts.add(card.suppressedNoteId);
 			}
@@ -8659,25 +8665,43 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				(segment) => segment.collapsed && segment.stampTs !== null,
 			);
 			const children = new Map<number, SectionGroup[]>();
+			const droppedSegments = new Set<number>();
 			let afterBar = false;
 			for (const group of groups) {
 				const index = segmentOf.get(group.row.record.id);
 				const segment = index === undefined ? null : plan.segments[index];
-				if (segment !== null && index !== undefined && segment.collapsed) {
+				if (
+					segment !== null &&
+					index !== undefined &&
+					segment.collapsed &&
+					!droppedSegments.has(index)
+				) {
 					let held = children.get(index);
 					if (held === undefined) {
+						const needsClean =
+							hiddenReceipts.size > 0 &&
+							(hiddenReceipts.has(segment.firstId) ||
+								segment.segmentIds.some((id) => hiddenReceipts.has(id)) ||
+								segment.rows.some((row) => hiddenReceipts.has(row.record.id)));
+						const firstPaintedId =
+							group.row.record.kind === "collapsed_segment"
+								? group.row.record.firstId
+								: group.row.record.id;
+						const cleanSegment = needsClean
+							? trimSegmentRows(segment, hiddenReceipts, hide, firstPaintedId)
+							: segment;
+						if (cleanSegment === null) {
+							droppedSegments.add(index);
+							entries.push({
+								kind: "group",
+								group,
+								suppressClosingLine: false,
+								afterBar,
+							});
+							continue;
+						}
 						held = [];
 						children.set(index, held);
-						const cleanSegment =
-							hiddenReceipts.size > 0 &&
-							segment.segmentIds.some((id) => hiddenReceipts.has(id))
-								? {
-										...segment,
-										segmentIds: segment.segmentIds.filter(
-											(id) => !hiddenReceipts.has(id),
-										),
-									}
-								: segment;
 						/* The bar sits where the segment's first hidden row did. */
 						entries.push({
 							kind: "bar",
@@ -8685,9 +8709,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 							runIds: plan.recordIds,
 							children: held,
 							images:
-								segment.condensedMedia && segment.condensedMedia.length > 0
-									? [...segment.condensedMedia]
-									: foldImages(segment.rows),
+								cleanSegment.condensedMedia &&
+								cleanSegment.condensedMedia.length > 0
+									? [...cleanSegment.condensedMedia]
+									: foldImages(cleanSegment.rows),
 						});
 						afterBar = true;
 					}
@@ -8884,8 +8909,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				return {
 					key: card.key,
 					firstId: card.key,
-					ids: [entry.requestId, record?.id].filter(
-						(id): id is string => id !== undefined,
+					ids: Array.from(
+						new Set(
+							[entry.requestId, record?.id, card.suppressedNoteId].filter(
+								(id): id is string => id !== undefined,
+							),
+						),
 					),
 					gap: "item",
 					type: "ask_response",
