@@ -48,7 +48,11 @@ export function useConversationRecents(): void {
 		displayedSessionId === null
 			? false
 			: temporaryInfo(
-					state.sessionsById[displayedSessionId],
+					state.sessionsById
+						? state.sessionsById[displayedSessionId]
+						: state.sessions?.find(
+								(row) => row.session_id === displayedSessionId,
+							),
 					state.temporaryChats,
 				) !== null,
 	);

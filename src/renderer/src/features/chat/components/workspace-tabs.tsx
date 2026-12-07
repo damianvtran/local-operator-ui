@@ -94,7 +94,20 @@ export const WorkspaceTabs = memo(function WorkspaceTabs({
 	onPin,
 	onMove,
 }: Props) {
-	const sessionsById = useCanonicalSessionsStore((state) => state.sessionsById);
+	const rawSessionsById = useCanonicalSessionsStore(
+		(state) => state.sessionsById,
+	);
+	// Minimal test stubs may mock only `{ sessions }` without `sessionsById`.
+	const fallbackSessions = useCanonicalSessionsStore((state) =>
+		state.sessionsById ? undefined : state.sessions,
+	);
+	const sessionsById = useMemo(() => {
+		if (rawSessionsById) return rawSessionsById;
+		const map: Record<string, NonNullable<typeof fallbackSessions>[number]> =
+			{};
+		for (const row of fallbackSessions ?? []) map[row.session_id] = row;
+		return map;
+	}, [rawSessionsById, fallbackSessions]);
 	const pinnedLane = useRef<HTMLDivElement>(null);
 	const regularLane = useRef<HTMLDivElement>(null);
 	const buttons = useRef(new Map<string, HTMLButtonElement>());

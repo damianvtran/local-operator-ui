@@ -232,7 +232,9 @@ export function useWorkspaceTabs(
 		for (const tab of tabs) {
 			if (tab.target.kind !== "session") continue;
 			const id = tab.target.id;
-			const row = state.sessionsById[id];
+			const row = state.sessionsById
+				? state.sessionsById[id]
+				: state.sessions?.find((candidate) => candidate.session_id === id);
 			key += `${id}\u0000${row ? (row.title ?? "") : "\u0001"}\u0002`;
 		}
 		return key;
@@ -240,11 +242,14 @@ export function useWorkspaceTabs(
 	const openTabRows = useMemo(() => {
 		void openTabTitlesKey;
 		const rows = new Map<string, string | null | undefined>();
-		const sessionsById = useCanonicalSessionsStore.getState().sessionsById;
+		const storeState = useCanonicalSessionsStore.getState();
+		const sessionsById = storeState.sessionsById;
 		for (const tab of tabs) {
 			if (tab.target.kind !== "session") continue;
 			const id = tab.target.id;
-			const row = sessionsById[id];
+			const row = sessionsById
+				? sessionsById[id]
+				: storeState.sessions?.find((candidate) => candidate.session_id === id);
 			if (row) rows.set(id, row.title);
 		}
 		return rows;

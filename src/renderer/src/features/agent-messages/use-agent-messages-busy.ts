@@ -39,7 +39,12 @@ export function useAgentMessagesBusy(input: {
 		if (state.activeDraftKey !== null) return true;
 		if (archiveEnabled && state.archiveCandidate !== null) return true;
 		if (!displayedSessionId) return false;
-		return state.sessionsById[displayedSessionId]?.status?.code === "busy";
+		const row = state.sessionsById
+			? state.sessionsById[displayedSessionId]
+			: state.sessions?.find(
+					(candidate) => candidate.session_id === displayedSessionId,
+				);
+		return row?.status?.code === "busy";
 	});
 	const composerBusy = useConversationInputStore((state) => {
 		if (!displayedSessionId) return false;

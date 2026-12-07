@@ -223,8 +223,10 @@ export function useChatTagAssignment({
 				 * revision and 409s forever; without re-seeding the selection, the retry
 				 * would write our pre-conflict tags over the other client's edit.
 				 */
-				const fresh =
-					useCanonicalSessionsStore.getState().sessionsById[sessionId];
+				const storeState = useCanonicalSessionsStore.getState();
+				const fresh = storeState.sessionsById
+					? storeState.sessionsById[sessionId]
+					: storeState.sessions?.find((row) => row.session_id === sessionId);
 				if (fresh) {
 					const freshIds = fresh.tags?.map((tag) => tag.id) ?? [];
 					if (fresh.tags_revision !== undefined)

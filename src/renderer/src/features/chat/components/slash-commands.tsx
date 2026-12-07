@@ -1013,7 +1013,10 @@ export function useSlashCompletion({
 	const openArchived = useCanonicalSessionsStore((state) =>
 		sessionId
 			? (state.archiveFacts[sessionId]?.archived ??
-				state.sessionsById[sessionId]?.archived)
+				(state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.archived)
 			: undefined,
 	);
 	const listId = useId();
@@ -1062,13 +1065,28 @@ export function useSlashCompletion({
 	// Subscribe only to tag slices via O(1) `sessionsById` so unrelated row
 	// updates (status, updated_at, preview) never re-render the composer.
 	const canonicalTags = useCanonicalSessionsStore((state) =>
-		sessionId ? state.sessionsById[sessionId]?.tags : undefined,
+		sessionId
+			? (state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.tags
+			: undefined,
 	);
 	const canonicalPrimary = useCanonicalSessionsStore((state) =>
-		sessionId ? (state.sessionsById[sessionId]?.primary ?? null) : null,
+		sessionId
+			? ((state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.primary ?? null)
+			: null,
 	);
 	const canonicalTagsRevision = useCanonicalSessionsStore((state) =>
-		sessionId ? (state.sessionsById[sessionId]?.tags_revision ?? null) : null,
+		sessionId
+			? ((state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((row) => row.session_id === sessionId)
+				)?.tags_revision ?? null)
+			: null,
 	);
 	const tagAssignment = useChatTagAssignment({
 		sessionId: sessionId ?? "",

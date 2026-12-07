@@ -1355,7 +1355,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const archived = useCanonicalSessionsStore((state) =>
 			sessionId
 				? (state.archiveFacts[sessionId]?.archived ??
-						state.sessionsById[sessionId]?.archived) === true
+						(state.sessionsById
+							? state.sessionsById[sessionId]
+							: state.sessions?.find((row) => row.session_id === sessionId)
+						)?.archived) === true
 				: false,
 		);
 		/*
@@ -1395,7 +1398,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * view is about the TRANSPORT and this is about membership.
 		 */
 		const listedNow = useCanonicalSessionsStore((state) =>
-			sessionId ? state.sessionsById[sessionId] !== undefined : false,
+			sessionId
+				? (state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)) !==
+					undefined
+				: false,
 		);
 		/*
 		 * THIS CONVERSATION'S AGENT PICTURE, for the header's mark (agent profile
@@ -1425,7 +1433,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const avatarTarget = (
 			state: ReturnType<typeof useCanonicalSessionsStore.getState>,
-		) => (sessionId ? sessionAgentTarget(state.sessionsById[sessionId]) : null);
+		) =>
+			sessionId
+				? sessionAgentTarget(
+						state.sessionsById
+							? state.sessionsById[sessionId]
+							: state.sessions?.find((row) => row.session_id === sessionId),
+					)
+				: null;
 		const avatarAgentId = useCanonicalSessionsStore(
 			(state) => avatarTarget(state)?.agentId ?? null,
 		);
@@ -1573,7 +1588,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const temporaryRow = useCanonicalSessionsStore((state) =>
 			temporaryEnabled && sessionId
-				? (state.sessionsById[sessionId]?.temporary ?? null)
+				? ((state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)
+					)?.temporary ?? null)
 				: null,
 		);
 		const temporaryInfoNow = temporaryInfo(
@@ -1782,7 +1800,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const remoteFiles = useCanonicalSessionsStore((state) =>
 			sessionId
 				? state.placementFacts[sessionId]?.locality === "remote" ||
-					state.sessionsById[sessionId]?.locality === "remote"
+					(state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)
+					)?.locality === "remote"
 				: false,
 		);
 		const allowLegacyFiles =

@@ -269,7 +269,12 @@ export function useAidaAutoGreetBusy(input: {
 	const canonicalBusy = useCanonicalSessionsStore((state) => {
 		if (archiveEnabled && state.archiveCandidate !== null) return true;
 		if (!displayedSessionId) return false;
-		return state.sessionsById[displayedSessionId]?.status?.code === "busy";
+		const row = state.sessionsById
+			? state.sessionsById[displayedSessionId]
+			: state.sessions?.find(
+					(candidate) => candidate.session_id === displayedSessionId,
+				);
+		return row?.status?.code === "busy";
 	});
 	// Avoid per-keystroke array allocation and `.trim()` string copies.
 	const composerBusy = useConversationInputStore((state) => {
