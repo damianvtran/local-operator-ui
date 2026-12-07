@@ -8,7 +8,7 @@ import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { readPaint } from "@shared/store/paint-cache";
+import { canDeltaResumePaint, readPaint } from "@shared/store/paint-cache";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import type { NavigateFunction } from "react-router-dom";
 import {
@@ -265,6 +265,7 @@ function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 		typeof cached?.streamEpoch === "string" &&
 		cached.streamEpoch.length > 0 &&
 		typeof cached?.lastSeq === "number";
+	const deltaResume = hasCursor && canDeltaResumePaint(cached);
 	return {
 		remoteOwned: remoteOwnedId(
 			before.sessions,
@@ -274,7 +275,11 @@ function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
 		displayMode: readCurrentTranscriptDisplayMode(),
 		hideCrossSession: readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
 		...(hasCursor
-			? { epoch: cached.streamEpoch, afterSeq: cached.lastSeq }
+			? {
+					epoch: cached.streamEpoch,
+					afterSeq: cached.lastSeq,
+					...(deltaResume ? { deltaResume: true } : {}),
+				}
 			: {}),
 		slot,
 	};

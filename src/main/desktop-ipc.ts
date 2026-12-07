@@ -833,6 +833,7 @@ export function registerDesktopIPC(
 				sessionId?: unknown;
 				epoch?: unknown;
 				afterSeq?: unknown;
+				deltaResume?: unknown;
 				openFrame?: unknown;
 				inlineUi?: unknown;
 				journalOrder?: unknown;
@@ -846,6 +847,8 @@ export function registerDesktopIPC(
 				typeof input?.sessionId !== "string" ||
 				(input.epoch !== undefined && typeof input.epoch !== "string") ||
 				(input.afterSeq !== undefined && typeof input.afterSeq !== "number") ||
+				(input.deltaResume !== undefined &&
+					typeof input.deltaResume !== "boolean") ||
 				(input.openFrame !== undefined &&
 					typeof input.openFrame !== "boolean") ||
 				(input.inlineUi !== undefined && typeof input.inlineUi !== "boolean") ||
@@ -877,6 +880,7 @@ export function registerDesktopIPC(
 					sessionId: input.sessionId,
 					epoch: input.epoch as string | undefined,
 					afterSeq: input.afterSeq as number | undefined,
+					deltaResume: input.deltaResume as boolean | undefined,
 					openFrame: input.openFrame as boolean | undefined,
 					inlineUi: input.inlineUi as boolean | undefined,
 					journalOrder: input.journalOrder as boolean | undefined,

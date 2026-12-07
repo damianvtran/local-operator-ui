@@ -5691,7 +5691,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					 * ticking up, then jumping to the snapshot's true age. The label stands
 					 * and only the number is withheld, the disputed idle's shape.
 					 */
-					clockWithheld: paintRunning && stale,
+					// Withhold an invented 0s clock both while painting from the cache
+					// (`stale`) and while carrying `paintRunning` across a cold/attaching
+					// snapshot before `frontend.streaming` (`waiting`) settles live.
+					clockWithheld: paintRunning && (stale || !waiting),
 					gate,
 					// The rung yields to a TERMINAL statement and not to a reconnect
 					// (operator incident, 2026-10-07): a receipt gap drops the
