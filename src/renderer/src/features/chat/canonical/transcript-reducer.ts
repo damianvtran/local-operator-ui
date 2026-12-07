@@ -458,6 +458,8 @@ type TranscriptPayloadRecord =
 			toolName: string;
 			/** Local queue id, null for a known non-request, absent for legacy results without a verdict. */
 			queuedAskId?: string | null;
+			/** Relayed queue id (`ask(relay=...)`), kept separate from local `queuedAskId`. */
+			relayedAskId?: string | null;
 			/** The model's own `i` narration, when it wrote one. */
 			intent: string | null;
 			args: Record<string, unknown> | null;
@@ -714,6 +716,8 @@ type TranscriptPayloadRecord =
 			 * rather than by order (`music-generating-model.ts`).
 			 */
 			jobId?: string;
+			/** Relayed ask id carried by an `ask_relay` settlement note (`details.ask_id`). */
+			relayAskId?: string;
 			images?: TranscriptImage[];
 			/** The row's rendered body, as persisted. */
 			text: string;
@@ -2970,6 +2974,7 @@ const PEER_MESSAGE_CUSTOM_TYPE = "peer_message";
  */
 const ASK_RESPONSE_CUSTOM_TYPE = "ask_response";
 const ASK_TIMEOUT_CUSTOM_TYPE = "ask_timeout";
+const ASK_RELAY_CUSTOM_TYPE = "ask_relay";
 
 /**
  * Parse `details.questions` defensively for both `ask_response` and
@@ -2993,7 +2998,8 @@ function parseAskQuestions(rawQuestions: unknown): AskResponseQuestion[] {
 
 // The ingest paths share the queue's structured verdict. Only an unclassified
 // legacy result can later borrow an explicit receipt call ID as proof. A relay
-// or another structured outcome must never be mistaken for such a result.
+// or another structured outcome must never be mistaken for such a result, while
+// a relayed enqueue still retains its own `relayedAskId` for inline relay cards.
 function queuedAskIdentity(
 	toolName: unknown,
 	details: unknown,
@@ -3004,24 +3010,49 @@ function queuedAskIdentity(
 		details && typeof details === "object"
 			? (details as Record<string, unknown>)
 			: {};
+	const hadRelayed =
+		previous?.kind === "tool" && previous.relayedAskId !== undefined;
 	if (
 		fields.status === "queued" &&
 		!fields.relay &&
 		typeof fields.ask_id === "string" &&
 		fields.ask_id
 	)
-		return { queuedAskId: fields.ask_id };
+		return {
+			queuedAskId: fields.ask_id,
+			...(hadRelayed ? { relayedAskId: null } : {}),
+		};
+	if (
+		fields.status === "queued" &&
+		fields.relay &&
+		typeof fields.ask_id === "string" &&
+		fields.ask_id
+	)
+		return { queuedAskId: null, relayedAskId: fields.ask_id };
 	if (
 		"status" in fields ||
 		"ask_id" in fields ||
 		"answers" in fields ||
 		"relay" in fields
 	)
-		return { queuedAskId: null };
+		return {
+			queuedAskId: null,
+			...(hadRelayed ? { relayedAskId: null } : {}),
+		};
 	// A history read may lack the live verdict. Absence is not a newer
 	// verdict, but any explicit incoming classification (including null) wins.
-	if (previous?.kind === "tool" && previous.queuedAskId !== undefined)
-		return { queuedAskId: previous.queuedAskId };
+	if (
+		previous?.kind === "tool" &&
+		(previous.queuedAskId !== undefined || previous.relayedAskId !== undefined)
+	)
+		return {
+			...(previous.queuedAskId !== undefined
+				? { queuedAskId: previous.queuedAskId }
+				: {}),
+			...(previous.relayedAskId !== undefined
+				? { relayedAskId: previous.relayedAskId }
+				: {}),
+		};
 }
 /**
  * The core's neutral closure copy (v2, 2026-09-29). A `closed` completion is a
@@ -4314,6 +4345,16 @@ function durableRecordBody(
 		if (!text.trim()) return null;
 		const music =
 			customType === "job_result" ? musicReceiptOf(details) : undefined;
+		const prevRelayAskId =
+			customType === ASK_RELAY_CUSTOM_TYPE && previous?.kind === "custom"
+				? previous.relayAskId
+				: undefined;
+		const relayAskId =
+			customType === ASK_RELAY_CUSTOM_TYPE
+				? typeof details.ask_id === "string" && details.ask_id.length > 0
+					? details.ask_id
+					: prevRelayAskId
+				: undefined;
 		return {
 			kind: "custom",
 			id: entry.id,
@@ -4328,6 +4369,7 @@ function durableRecordBody(
 			details.job_id.length > 0
 				? { jobId: details.job_id }
 				: {}),
+			...(relayAskId ? { relayAskId } : {}),
 			...(customType === "team_bridge_message"
 				? {
 						bridgeReceipt: bridgeReceiptOf(details, text),

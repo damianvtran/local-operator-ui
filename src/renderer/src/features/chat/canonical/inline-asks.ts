@@ -96,7 +96,16 @@ type AskJournalRow = Extract<
 >;
 
 type AskResponse = Extract<AskJournalRow, { kind: "ask_response" }>;
-type Position = { id: string; index: number; replaceablePrompt?: string };
+type Position = {
+	id: string;
+	index: number;
+	clipped?: boolean;
+	replaceablePrompt?: string;
+	/** Clean queued requests without prompt args (`ask(relay=...)`, condensed `ask`
+	 * without tool_calls args, or `ask_relay` settlement notes) can be replaced by
+	 * any linked card that renders non-empty questions. */
+	replaceableWithoutPrompt?: boolean;
+};
 
 /** Keep the card's question branch and the trace's replacement test in sync. */
 export function inlineAskQuestions(
@@ -108,10 +117,12 @@ export function inlineAskQuestions(
 		: (response?.questions ?? pending ?? []);
 }
 
-export type InlineAskCard = { key: string; replacesRequestId?: string } & (
-	| { ask: InlineAsk }
-	| { record: AskResponse }
-);
+export type InlineAskCard = {
+	key: string;
+	replacesRequestId?: string;
+	/** Durable `ask_relay` note row superseded when a settled relay mounts at its tool call. */
+	suppressedNoteId?: string;
+} & ({ ask: InlineAsk } | { record: AskResponse });
 
 type QueueCard = {
 	target: InlineAskTarget;
@@ -184,12 +195,16 @@ export function projectInlineAsks(
 		for (const id of row.hydratedIds ?? []) hydratedPrefixIds.add(id);
 	}
 	let latestTurnIndex = -1;
+	let maxRecordTs = 0;
 	const journal = new Map<string, { row: AskJournalRow; index: number }[]>();
 	type Request = Position & { askId?: string };
 	const calls = new Map<string, Request>();
 	const requests = new Map<string, Request | null>();
+	const relayRequests = new Map<string, Request | null>();
+	const relayNotes = new Map<string, Position | null>();
 	const responses: { row: AskResponse; index: number }[] = [];
 	for (const [index, row] of records.entries()) {
+		if (Number.isFinite(row.ts) && row.ts > maxRecordTs) maxRecordTs = row.ts;
 		if (row.kind === "user" || isFinalResponse(row)) latestTurnIndex = index;
 		if (
 			row.kind === "tool" &&
@@ -197,30 +212,74 @@ export function projectInlineAsks(
 			row.phase === "done" &&
 			!hydratedPrefixIds.has(row.id) &&
 			!row.isError &&
-			!row.neverSent &&
-			row.queuedAskId !== null &&
-			(row.queuedAskId !== undefined || !row.stopped)
+			!row.neverSent
 		) {
-			const request = {
-				id: row.id,
-				index,
-				askId: row.queuedAskId,
-				// An interrupted request can still anchor a card, but its trace also
-				// conveys the interruption. Only a clean request can be replaced.
-				replaceablePrompt:
-					!row.stopped &&
-					row.notRunReason == null &&
-					row.notRunKind == null &&
-					row.args
-						? summaryFromArgs("ask", row.args)
-						: undefined,
-			};
-			calls.set(row.toolCallId, request);
-			if (row.queuedAskId)
-				requests.set(
-					row.queuedAskId,
-					requests.has(row.queuedAskId) ? null : request,
+			const clean =
+				!row.stopped && row.notRunReason == null && row.notRunKind == null;
+			if (
+				row.queuedAskId !== null &&
+				(row.queuedAskId !== undefined || !row.stopped)
+			) {
+				const prompt =
+					clean && row.args ? summaryFromArgs("ask", row.args) : undefined;
+				const request: Request = {
+					id: row.id,
+					index,
+					clipped: !!row.clipped,
+					askId: row.queuedAskId,
+					// An interrupted request can still anchor a card, but its trace also
+					// conveys the interruption. Only a clean request can be replaced;
+					// when server condensation dropped the empty assistant `tool_calls`
+					// args from an explicitly queued request, the bare trace has no
+					// prompt to preserve either.
+					replaceablePrompt: prompt || undefined,
+					replaceableWithoutPrompt:
+						clean && Boolean(row.queuedAskId) && !row.args,
+				};
+				calls.set(row.toolCallId, request);
+				if (row.queuedAskId)
+					requests.set(
+						row.queuedAskId,
+						requests.has(row.queuedAskId) ? null : request,
+					);
+			} else if (
+				typeof row.relayedAskId === "string" &&
+				row.relayedAskId.length > 0
+			) {
+				const relayRequest: Request = {
+					id: row.id,
+					index,
+					clipped: !!row.clipped,
+					askId: row.relayedAskId,
+					// Relayed `ask(relay=...)` args carry only the target reference,
+					// never question text; the relayed card carries the questions.
+					replaceableWithoutPrompt: clean,
+				};
+				relayRequests.set(
+					row.relayedAskId,
+					relayRequests.has(row.relayedAskId) ? null : relayRequest,
 				);
+			}
+		}
+		if (
+			row.kind === "custom" &&
+			row.customType === "ask_relay" &&
+			!hydratedPrefixIds.has(row.id)
+		) {
+			const relayAskId =
+				row.relayAskId ||
+				(row.id.startsWith("ask-relay-")
+					? row.id.slice("ask-relay-".length)
+					: "");
+			if (relayAskId) {
+				const notePos: Position = {
+					id: row.id,
+					index,
+					clipped: !!row.clipped,
+					replaceableWithoutPrompt: true,
+				};
+				relayNotes.set(relayAskId, relayNotes.has(relayAskId) ? null : notePos);
+			}
 		}
 		if (row.kind !== "ask_response" && row.kind !== "ask_timeout") continue;
 		if (row.kind === "ask_response") responses.push({ row, index });
@@ -267,20 +326,69 @@ export function projectInlineAsks(
 					? inlineAskQuestions(card.record)
 					: inlineAskQuestions(card.ask.receipt, card.ask.questions);
 			const prompt = position.replaceablePrompt;
-			cards.push(
-				prompt &&
-					questions.some(
-						({ question }) => summaryFromArgs("ask", { question }) === prompt,
-					)
-					? { ...card, replacesRequestId: position.id }
-					: card,
-			);
+			// An Ask card can replace duplicate prompt ink, not the only door to
+			// the full journal row. The card still anchors at the clipped trace.
+			const replaces =
+				!position.clipped &&
+				(prompt
+					? questions.some(
+							({ question }) => summaryFromArgs("ask", { question }) === prompt,
+						)
+					: Boolean(
+							position.replaceableWithoutPrompt &&
+								questions.some(
+									({ question }) =>
+										summaryFromArgs("ask", { question }).length > 0,
+								),
+						));
+			cards.push(replaces ? { ...card, replacesRequestId: position.id } : card);
 			after.set(position.id, cards);
 		}
 		if ("record" in card) journalIds.add(card.record.id);
 	};
 	for (const [key, ask] of queue) {
 		const committed = prior.get(key);
+		const { createdAt, askId } = ask.target;
+		if (ask.relay) {
+			const relayRequest = relayRequests.get(askId) ?? undefined;
+			const relayNote = relayNotes.get(askId) ?? undefined;
+			let position: Position | undefined;
+			let suppressedNoteId: string | undefined;
+			if (relayRequest) {
+				position = relayRequest;
+				if (relayNote && !relayNote.clipped && relayNote.id !== relayRequest.id)
+					suppressedNoteId = relayNote.id;
+			} else if (ask.receipt && relayNote) {
+				position = relayNote;
+			}
+			if (position && hydratedPrefixIds.has(position.id)) {
+				position = undefined;
+				suppressedNoteId = undefined;
+			}
+			if (!position && ask.receipt) {
+				// Settled relays whose tool row and `ask_relay` note are scrolled above
+				// the loaded window (or inside an unhydrated condensed span) must not
+				// pile up in tail fallback — including on older cores that leave
+				// `delivered: false` on settled relay records.
+				if (ask.delivered && !committed) continue;
+				if (committed && committed.turn !== turn) continue;
+				if (!committed && maxRecordTs > 0) {
+					const relayTs =
+						ask.receipt.ts > 0 ? ask.receipt.ts : (createdAt ?? 0);
+					if (relayTs > 0 && relayTs <= maxRecordTs) continue;
+				}
+			}
+			place(
+				suppressedNoteId ? { key, ask, suppressedNoteId } : { key, ask },
+				position,
+			);
+			queueCards.set(key, {
+				target: ask.target,
+				relay: true,
+				turn: ask.receipt && committed ? committed.turn : turn,
+			});
+			continue;
+		}
 		if (ask.delivered && !committed) continue;
 		const facts = factsFor(ask.target);
 		if (facts.some(({ row }) => row.kind === "ask_response")) continue;
@@ -289,9 +397,8 @@ export function projectInlineAsks(
 			facts.some(({ row }) => row.kind === "ask_timeout")
 		)
 			continue;
-		const { createdAt, askId } = ask.target;
 		let position: Position | undefined;
-		if (ask.receipt?.status !== "late" && !ask.relay) {
+		if (ask.receipt?.status !== "late") {
 			const request = requests.get(askId);
 			const replaced =
 				request &&

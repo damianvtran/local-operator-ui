@@ -1254,7 +1254,9 @@ test("two Ask cards stay outside disclosures while their intervening work expand
 	assert.ok(tool.dataset.runIds.split(" ").includes(checksRequest));
 	assert.equal(checks.dataset.askRequestId, checksRequest);
 	const toggle = tool.querySelector("button[aria-expanded]");
-	assert.match(toggle.textContent, /1 step\b/);
+	// Trimming the replaced trailing ask recomputes `factsOf` over the sole
+	// remaining `bash` call (`tool:build-staging`), restoring its prose summary.
+	assert.match(toggle.textContent, /Ran 1 command/);
 	await click(toggle);
 	assert.ok(workRow() && before(note, workRow()) && before(workRow(), checks));
 	assert.equal(
@@ -1813,4 +1815,943 @@ test("the real journal slice (8c2ff1914f44) has no standalone job-result rows", 
 			/background job/,
 		);
 	}
+});
+
+const relayRequestEntry = (callId, relayRef, intent) =>
+	entry({
+		kind: "message",
+		role: "assistant",
+		tool_calls: [
+			{
+				id: callId,
+				name: "ask",
+				arguments: { relay: relayRef, ...(intent ? { i: intent } : {}) },
+			},
+		],
+		stop_reason: "toolUse",
+	});
+
+const relayRequestResult = (
+	callId,
+	relayAskId,
+	originSession,
+	originAskId,
+	extraDetails = {},
+) =>
+	entry({
+		kind: "message",
+		role: "tool",
+		tool_call_id: callId,
+		tool_name: "ask",
+		content: [{ text: `Relay ${relayAskId} created.` }],
+		provider_payload: {
+			details: {
+				ask_id: relayAskId,
+				status: "queued",
+				relay: {
+					session_id: originSession,
+					ask_id: originAskId,
+					origin_status: "open",
+				},
+				...extraDetails,
+			},
+		},
+	});
+
+const relaySettledNote = (
+	relayAskId,
+	originSession,
+	originAskId,
+	status = "answered",
+) => ({
+	...entry({
+		kind: "custom",
+		custom_type: "ask_relay",
+		details: {
+			ask_id: relayAskId,
+			status,
+			relay: {
+				session_id: originSession,
+				ask_id: originAskId,
+				origin_status: status,
+			},
+			text: `relayed ${relayAskId} from ask ${originAskId} in session ${originSession} settled: ${status}`,
+		},
+	}),
+	id: `ask-relay-${relayAskId}`,
+});
+
+const namedCallEntry = (callId, toolName, args) =>
+	entry({
+		kind: "message",
+		role: "assistant",
+		tool_calls: [{ id: callId, name: toolName, arguments: args }],
+		stop_reason: "toolUse",
+	});
+
+const namedResultEntry = (callId, toolName, text = "ok") =>
+	entry({
+		kind: "message",
+		role: "tool",
+		tool_call_id: callId,
+		tool_name: toolName,
+		content: [{ text }],
+		is_error: false,
+	});
+
+test("relayed Asks anchor inline at their ask(relay) tool rows, break up one long tool group, and suppress duplicate ask_relay notes", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const r1Call = namedCallEntry("rel-read-1", "read", {
+		path: "a.ts",
+		i: "Reading first file",
+	});
+	const r1Res = namedResultEntry("rel-read-1", "read");
+	const ask1Call = relayRequestEntry(
+		"rel-ask-1",
+		"origin-a/a-orig-1",
+		"Relaying first origin ask",
+	);
+	const ask1Id = askId("relay-one");
+	const ask1Res = relayRequestResult(
+		"rel-ask-1",
+		ask1Id,
+		"origin-a",
+		"a-orig-1",
+	);
+	const b1Call = namedCallEntry("rel-bash-1", "bash", {
+		command: "pnpm lint",
+		i: "Running lint check",
+	});
+	const b1Res = namedResultEntry("rel-bash-1", "bash");
+	const ask2Call = relayRequestEntry(
+		"rel-ask-2",
+		"origin-b/a-orig-2",
+		"Relaying second origin ask",
+	);
+	const ask2Id = askId("relay-two");
+	const ask2Res = relayRequestResult(
+		"rel-ask-2",
+		ask2Id,
+		"origin-b",
+		"a-orig-2",
+	);
+	const r2Call = namedCallEntry("rel-read-2", "read", {
+		path: "b.ts",
+		i: "Reading final file",
+	});
+	const r2Res = namedResultEntry("rel-read-2", "read");
+	const note1 = relaySettledNote(ask1Id, "origin-a", "a-orig-1");
+	const note2 = relaySettledNote(ask2Id, "origin-b", "a-orig-2");
+	const done = answerEntry();
+
+	const q1 = [{ id: "q1", question: "Approve relay one?" }];
+	const q2 = [
+		{ id: "q2a", question: "Approve relay two step A?" },
+		{ id: "q2b", question: "Approve relay two step B?" },
+	];
+	const openRelay1 = {
+		...askRow("relay-one", ask1Call.ts * 1000 + 1, q1),
+		relay: {
+			session_id: "origin-a",
+			ask_id: "a-orig-1",
+			origin_status: "open",
+		},
+	};
+	const openRelay2 = {
+		...askRow("relay-two", ask2Call.ts * 1000 + 1, q2),
+		relay: {
+			session_id: "origin-b",
+			ask_id: "a-orig-2",
+			origin_status: "open",
+		},
+	};
+
+	// Phase 1: both relayed asks open inside one long prose-free tool group.
+	const openRecords = replay([
+		user,
+		r1Call,
+		r1Res,
+		ask1Call,
+		ask1Res,
+		b1Call,
+		b1Res,
+		ask2Call,
+		ask2Res,
+		r2Call,
+		r2Res,
+		done,
+	]).records;
+	const { container, render } = await mount(
+		t,
+		openRecords,
+		askOptions([openRelay1, openRelay2]),
+	);
+	assert.equal(tailCards(container).length, 0, "no open relay in bottom tail");
+	const bar1 = container.querySelector('[data-segment-ids~="tool:rel-read-1"]');
+	const bar2 = container.querySelector('[data-segment-ids~="tool:rel-bash-1"]');
+	const bar3 = container.querySelector('[data-segment-ids~="tool:rel-read-2"]');
+	const card1 = openCard(container, ask1Id);
+	const card2 = openCard(container, ask2Id);
+	assert.ok(bar1 && bar2 && bar3 && card1 && card2);
+	assert.ok(
+		before(bar1, card1) &&
+			before(card1, bar2) &&
+			before(bar2, card2) &&
+			before(card2, bar3) &&
+			before(bar3, cardFor(container, done.id)),
+		"open relayed AskCards split the long tool group into Bar -> AskCard -> Bar -> AskCard -> Bar",
+	);
+	assert.equal(card1.dataset.askRequestId, "tool:rel-ask-1");
+	assert.equal(card2.dataset.askRequestId, "tool:rel-ask-2");
+	assert.equal(
+		container.querySelector('[data-segment-ids~="tool:rel-ask-1"]'),
+		null,
+		"first relay trace is cleanly replaced",
+	);
+	assert.equal(
+		container.querySelector('[data-segment-ids~="tool:rel-ask-2"]'),
+		null,
+		"second relay trace is cleanly replaced",
+	);
+	assert.ok(
+		!bar1.textContent.includes("Relaying first origin ask"),
+		"preceding bar does not leak the Ask's intent",
+	);
+	assert.ok(
+		!bar2.textContent.includes("Relaying second origin ask"),
+		"middle bar does not leak the second Ask's intent",
+	);
+
+	// Phase 2: both relays settle with durable ask_relay notes — verify BOTH
+	// old-core (`delivered: false`) and new-core (`delivered: true`)!
+	const settledRecords = replay([
+		user,
+		r1Call,
+		r1Res,
+		ask1Call,
+		ask1Res,
+		b1Call,
+		b1Res,
+		ask2Call,
+		ask2Res,
+		r2Call,
+		r2Res,
+		note1,
+		note2,
+		done,
+	]).records;
+	for (const delivered of [false, true]) {
+		const answered1 = {
+			...openRelay1,
+			status: "answered",
+			delivered,
+			answered_at: note1.ts * 1000,
+			answers: { q1: ["Approved one"] },
+			relay: { ...openRelay1.relay, origin_status: "answered" },
+		};
+		const answered2 = {
+			...openRelay2,
+			status: "answered",
+			delivered,
+			answered_at: note2.ts * 1000,
+			answers: { q2a: ["Yes A"], q2b: ["Yes B"] },
+			relay: { ...openRelay2.relay, origin_status: "answered" },
+		};
+		await render(
+			settledRecords,
+			askOptions([answered1, answered2], {
+				mountKey: `relay-settled-${delivered}`,
+			}),
+		);
+		assert.equal(
+			tailCards(container).length,
+			0,
+			`delivered=${delivered}: zero settled relays in bottom tail`,
+		);
+		const sBar1 = container.querySelector(
+			'[data-segment-ids~="tool:rel-read-1"]',
+		);
+		const sBar2 = container.querySelector(
+			'[data-segment-ids~="tool:rel-bash-1"]',
+		);
+		const sBar3 = container.querySelector(
+			'[data-segment-ids~="tool:rel-read-2"]',
+		);
+		const sCard1 = cardFor(container, "tool:rel-ask-1");
+		const sCard2 = cardFor(container, "tool:rel-ask-2");
+		assert.ok(sBar1 && sBar2 && sBar3 && sCard1 && sCard2);
+		assert.ok(sCard1.textContent.includes("Approved one"));
+		assert.ok(sCard2.textContent.includes("Yes A"));
+		assert.ok(sCard2.textContent.includes("Yes B"));
+		assert.ok(
+			before(sBar1, sCard1) &&
+				before(sCard1, sBar2) &&
+				before(sBar2, sCard2) &&
+				before(sCard2, sBar3) &&
+				before(sBar3, cardFor(container, done.id)),
+			`delivered=${delivered}: settled relays stay inline and split bars`,
+		);
+		assert.equal(
+			container.querySelector(`[data-record-id="${note1.id}"]`),
+			null,
+			`delivered=${delivered}: duplicate ask_relay note 1 is suppressed`,
+		);
+		assert.equal(
+			container.querySelector(`[data-record-id="${note2.id}"]`),
+			null,
+			`delivered=${delivered}: duplicate ask_relay note 2 is suppressed`,
+		);
+		assert.equal(
+			container.querySelector(`[data-segment-ids~="${note1.id}"]`),
+			null,
+			`delivered=${delivered}: suppressed ask_relay note 1 absent from bar segmentIds`,
+		);
+	}
+});
+
+test("settled relayed Asks scrolled above the window anchor at ask_relay when visible and never dump into bottom tail when absent", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const oldRelayId = askId("relay-scrolled-away");
+	const noteOnlyId = askId("relay-note-only");
+	const openUnanchoredId = askId("relay-open-unanchored");
+
+	const oldCreatedAt = (user.ts - 600) * 1000;
+	const noteOnlyCreatedAt = (user.ts - 300) * 1000;
+
+	const workBeforeCall = namedCallEntry("tail-read-1", "read", {
+		path: "before.ts",
+		i: "Reading before note",
+	});
+	const workBeforeRes = namedResultEntry("tail-read-1", "read");
+	const note = relaySettledNote(noteOnlyId, "origin-n", "a-orig-n");
+	const workAfterCall = namedCallEntry("tail-bash-1", "bash", {
+		command: "pnpm test",
+		i: "Running after note",
+	});
+	const workAfterRes = namedResultEntry("tail-bash-1", "bash");
+	const done = answerEntry();
+
+	const records = replay([
+		user,
+		workBeforeCall,
+		workBeforeRes,
+		note,
+		workAfterCall,
+		workAfterRes,
+		done,
+	]).records;
+
+	for (const delivered of [false, true]) {
+		const scrolledAway = {
+			ask_id: oldRelayId,
+			status: "answered",
+			delivered,
+			created_at: oldCreatedAt,
+			answered_at: oldCreatedAt + 5000,
+			questions: [{ id: "q", question: "Old settled relay above window?" }],
+			answers: { q: ["Historical choice"] },
+			relay: {
+				session_id: "origin-old",
+				ask_id: "a-orig-old",
+				origin_status: "answered",
+			},
+		};
+		const noteOnly = {
+			ask_id: noteOnlyId,
+			status: "answered",
+			delivered,
+			created_at: noteOnlyCreatedAt,
+			answered_at: note.ts * 1000,
+			questions: [{ id: "q", question: "Note-anchored relay question?" }],
+			answers: { q: ["Note-anchored answer"] },
+			relay: {
+				session_id: "origin-n",
+				ask_id: "a-orig-n",
+				origin_status: "answered",
+			},
+		};
+		const openUnanchored = {
+			ask_id: openUnanchoredId,
+			status: "open",
+			created_at: (done.ts + 10) * 1000,
+			questions: [{ id: "q", question: "Still-open uncorrelated relay?" }],
+			relay: {
+				session_id: "origin-open",
+				ask_id: "a-orig-open",
+				origin_status: "open",
+			},
+		};
+
+		const { container } = await mount(
+			t,
+			records,
+			askOptions([scrolledAway, noteOnly, openUnanchored], {
+				mountKey: `windowed-relay-${delivered}`,
+			}),
+		);
+
+		// Historical settled relay with neither tool row nor ask-relay row in view
+		// MUST NOT appear anywhere (especially not in bottom tail).
+		assert.ok(
+			!container.textContent.includes("Historical choice"),
+			`delivered=${delivered}: off-window settled relay does not bunch up at bottom`,
+		);
+
+		// Settled relay whose tool row is above the window but ask-relay-<id> IS in view
+		// anchors inline at ask-relay-<id>, splits surrounding bars, replaces bare text,
+		// and preserves the preceding bar's 1 action count (custom note is 0 actions).
+		const noteCard = cardFor(container, note.id);
+		assert.ok(noteCard, `delivered=${delivered}: card anchors at ask-relay id`);
+		assert.equal(
+			noteCard.closest("[data-inline-ask-tail]"),
+			null,
+			`delivered=${delivered}: note-anchored card is inline, not in tail`,
+		);
+		assert.ok(noteCard.textContent.includes("Note-anchored answer"));
+		assert.ok(
+			!container.textContent.includes(`relayed ${noteOnlyId} from ask`),
+			`delivered=${delivered}: bare ask_relay text is suppressed`,
+		);
+		const beforeBar = container.querySelector(
+			'[data-segment-ids~="tool:tail-read-1"]',
+		);
+		const afterBar = container.querySelector(
+			'[data-segment-ids~="tool:tail-bash-1"]',
+		);
+		assert.ok(beforeBar && afterBar);
+		assert.ok(
+			before(beforeBar, noteCard) && before(noteCard, afterBar),
+			`delivered=${delivered}: note-anchored relay card breaks up surrounding tool group`,
+		);
+		assert.match(
+			beforeBar.querySelector("button[aria-expanded]")?.textContent ?? "",
+			/1 file|1 step/,
+			`delivered=${delivered}: preceding bar retains its 1 action after trimming non-tool ask_relay`,
+		);
+
+		// Still-open uncorrelated relay stays in tail fallback so the user can answer it.
+		assert.equal(
+			tailCards(container).length,
+			1,
+			`delivered=${delivered}: only the still-open uncorrelated relay sits in tail fallback`,
+		);
+		assert.ok(
+			openCard(container, openUnanchoredId)?.closest("[data-inline-ask-tail]"),
+		);
+	}
+});
+
+test("server-condensed long tool group splits cleanly around queued local and relayed Asks without stray Ask traces or bottom tail pileup", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const localAskId = askId("condensed-local");
+	const relayAskId = askId("condensed-relay");
+	const localQuestions = [{ id: "q", question: "Ship condensed build?" }];
+	const relayQuestions = [{ id: "q", question: "Approve relayed release?" }];
+
+	// Note: local tool(ask) arrives WITHOUT its empty assistant tool_calls row
+	// (absorbed into the preceding collapsed_segment), so `row.args === null`.
+	const localResult = requestResult("cond-ask-local", localAskId);
+	const relayResult = relayRequestResult(
+		"cond-ask-relay",
+		relayAskId,
+		"origin-c",
+		"a-orig-c",
+	);
+	const localAsk = {
+		...askRow("condensed-local", localResult.ts * 1000, localQuestions),
+		status: "answered",
+		delivered: true,
+		answered_at: localResult.ts * 1000 + 5000,
+		answers: { q: ["Yes, ship it"] },
+	};
+	const relayAsk = {
+		...askRow("condensed-relay", relayResult.ts * 1000, relayQuestions),
+		status: "answered",
+		delivered: true,
+		answered_at: relayResult.ts * 1000 + 5000,
+		answers: { q: ["Approved release"] },
+		relay: {
+			session_id: "origin-c",
+			ask_id: "a-orig-c",
+			origin_status: "answered",
+		},
+	};
+	const localReceipt = durableAsk(localAsk, { tool_call_id: "cond-ask-local" });
+	const relayNote = relaySettledNote(relayAskId, "origin-c", "a-orig-c");
+	const done = answerEntry();
+
+	const seg1Id = collapsedSegmentId("span-pre-1");
+	const seg2Id = collapsedSegmentId("span-mid-2");
+	const seg3Id = collapsedSegmentId("span-post-3");
+
+	const makeSpan = (
+		id,
+		firstId,
+		spanStartId,
+		firstSeq,
+		lastSeq,
+		ts,
+		count,
+	) => ({
+		id,
+		run_key: done.id,
+		segment_key: `seg:${spanStartId}`,
+		first_id: firstId,
+		span_start_id: spanStartId,
+		span_end_id: `${spanStartId}-end`,
+		first_seq: firstSeq,
+		last_seq: lastSeq,
+		first_ts: ts,
+		last_ts: ts + 2,
+		row_count: count,
+		paintable_count: count,
+		saw_work: true,
+		is_step: true,
+		action_count: count,
+		action_buckets: [{ name: "read", count }],
+		failed_count: 0,
+		worked_seconds: 2,
+		complete: true,
+	});
+
+	const state = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		{
+			journal_generation: "cond-ask-split",
+			journal_order_state: "ready",
+			condensed: true,
+			entries: [
+				{ ...user, journal_seq: 0 },
+				{ ...localResult, journal_seq: 3 },
+				{ ...relayResult, journal_seq: 6 },
+				{ ...localReceipt, journal_seq: 9 },
+				{ ...relayNote, journal_seq: 10 },
+				{ ...done, journal_seq: 11 },
+			],
+			collapsed_segments: [
+				makeSpan(seg1Id, "tool:c-r1", "span-pre-1", 1, 2, user.ts + 1, 2),
+				makeSpan(
+					seg2Id,
+					"tool:c-b1",
+					"span-mid-2",
+					4,
+					5,
+					localResult.ts + 1,
+					2,
+				),
+				makeSpan(
+					seg3Id,
+					"tool:c-r3",
+					"span-post-3",
+					7,
+					8,
+					relayResult.ts + 1,
+					1,
+				),
+			],
+			has_more: false,
+		},
+		{ authoritative: true },
+	);
+
+	const { container } = await mount(t, state.records, askOptions([relayAsk]));
+
+	assert.equal(tailCards(container).length, 0, "zero cards bunched in tail");
+	const bar1 = container.querySelector(`[data-segment-ids~="${seg1Id}"]`);
+	const bar2 = container.querySelector(`[data-segment-ids~="${seg2Id}"]`);
+	const bar3 = container.querySelector(`[data-segment-ids~="${seg3Id}"]`);
+	const card1 = cardFor(container, localReceipt.id);
+	const card2 = cardFor(container, "tool:cond-ask-relay");
+	assert.ok(bar1 && bar2 && bar3 && card1 && card2);
+	assert.ok(card1.textContent.includes("Yes, ship it"));
+	assert.ok(card2.textContent.includes("Approved release"));
+	assert.ok(
+		before(bar1, card1) &&
+			before(card1, bar2) &&
+			before(bar2, card2) &&
+			before(card2, bar3) &&
+			before(bar3, cardFor(container, done.id)),
+		"server-condensed bars alternate cleanly around both inline AskCards",
+	);
+	assert.equal(card1.dataset.askRequestId, "tool:cond-ask-local");
+	assert.equal(card2.dataset.askRequestId, "tool:cond-ask-relay");
+	assert.equal(
+		container.querySelector('[data-segment-ids~="tool:cond-ask-local"]'),
+		null,
+		"local ask tool row replaced even when server condensation omitted its args",
+	);
+	assert.equal(
+		container.querySelector('[data-segment-ids~="tool:cond-ask-relay"]'),
+		null,
+		"relayed ask tool row cleanly replaced",
+	);
+	assert.equal(
+		container.querySelector(`[data-record-id="${relayNote.id}"]`),
+		null,
+		"duplicate ask_relay note suppressed",
+	);
+	assert.equal(
+		container.querySelectorAll('[data-ask-receipt="ask_response"]').length,
+		2,
+		"exactly two answered AskCards painted",
+	);
+});
+
+test("parallel tool batch starting with ask and stopped relay trace preserve clean group splitting and failure honesty", async (t) => {
+	__resetTurnCollapseOpen();
+	const user = userEntry();
+	const batchAskId = askId("batch-relay");
+	const stoppedAskId = askId("stopped-relay");
+
+	// Parallel batch where ask(relay) comes FIRST followed by project + todo.
+	const batchCall = entry({
+		kind: "message",
+		role: "assistant",
+		tool_calls: [
+			{
+				id: "batch-ask",
+				name: "ask",
+				arguments: { relay: "origin-p/a-p1", i: "Relaying parallel ask" },
+			},
+			{
+				id: "batch-proj",
+				name: "project",
+				arguments: { op: "update", name: "demo", i: "Updating project" },
+			},
+			{
+				id: "batch-todo",
+				name: "todo",
+				arguments: { op: "done", items: ["x"], i: "Marking todo" },
+			},
+		],
+		stop_reason: "toolUse",
+	});
+	const batchAskRes = relayRequestResult(
+		"batch-ask",
+		batchAskId,
+		"origin-p",
+		"a-p1",
+	);
+	const batchProjRes = namedResultEntry("batch-proj", "project");
+	const batchTodoRes = namedResultEntry("batch-todo", "todo");
+
+	// Negative case: a stopped relay ask still anchors its card but keeps its
+	// interrupted trace visible above the card (preserving 0fc7e2b5).
+	const stoppedCall = relayRequestEntry(
+		"stopped-ask",
+		"origin-s/a-s1",
+		"Relaying interrupted ask",
+	);
+	const stoppedRes = relayRequestResult(
+		"stopped-ask",
+		stoppedAskId,
+		"origin-s",
+		"a-s1",
+		{ __fault: "aborted" },
+	);
+	const done = answerEntry();
+
+	const batchAsk = {
+		...askRow("batch-relay", batchCall.ts * 1000 + 1, [
+			{ id: "q", question: "Parallel batch relay question?" },
+		]),
+		status: "answered",
+		answered_at: done.ts * 1000 - 1000,
+		answers: { q: ["Proceed"] },
+		relay: {
+			session_id: "origin-p",
+			ask_id: "a-p1",
+			origin_status: "answered",
+		},
+	};
+	const stoppedAsk = {
+		...askRow("stopped-relay", stoppedCall.ts * 1000 + 1, [
+			{ id: "q", question: "Interrupted relay question?" },
+		]),
+		relay: { session_id: "origin-s", ask_id: "a-s1", origin_status: "open" },
+	};
+
+	const records = replay([
+		user,
+		batchCall,
+		batchAskRes,
+		batchProjRes,
+		batchTodoRes,
+		stoppedCall,
+		stoppedRes,
+		done,
+	]).records;
+
+	const { container } = await mount(
+		t,
+		records,
+		askOptions([batchAsk, stoppedAsk]),
+	);
+
+	assert.equal(tailCards(container).length, 0);
+	const batchCard = cardFor(container, "tool:batch-ask");
+	const workBar = container.querySelector(
+		'[data-segment-ids~="tool:batch-proj"]',
+	);
+	const stoppedCard = openCard(container, stoppedAskId);
+	assert.ok(batchCard && workBar && stoppedCard);
+	assert.equal(
+		container.querySelector('[data-segment-ids~="tool:batch-ask"]'),
+		null,
+		"no 1-item Ask-only bar above the parallel-batch AskCard",
+	);
+	assert.ok(
+		before(batchCard, workBar) && before(workBar, stoppedCard),
+		"AskCard -> Bar(project, todo) -> stopped AskCard order preserved",
+	);
+	// Stopped relay keeps its trace visible (not replaced).
+	assert.equal(stoppedCard.dataset.askRequestId, undefined);
+	assert.ok(
+		workBar.dataset.segmentIds.split(" ").includes("tool:stopped-ask"),
+		"interrupted relay trace stays preserved in the preceding bar instead of being hidden",
+	);
+});
+
+test("trimmed bars recompute duration/summary without phantom 0-action bars, and suppressed ask_relay notes never leak firstId or raw text across DOM window cuts", async (t) => {
+	__resetTurnCollapseOpen();
+
+	// Part A: [read(0.1s), ask(relay, 2.5s)] renders "Explored 1 file" (not "Worked for 3s")
+	// and [ask(relay), ask-relay-a-r1, read(b.ts)] advances the following bar's data-record-id
+	// past the suppressed ask-relay note.
+	const userA = userEntry();
+	const r1AskId = askId("trim-dur-relay");
+	const read1Call = namedCallEntry("trim-read-1", "read", {
+		path: "foo.ts",
+		i: "Reading foo",
+	});
+	const read1Res = {
+		...namedResultEntry("trim-read-1", "read", "const x = 1;"),
+		payload: {
+			...namedResultEntry("trim-read-1", "read", "const x = 1;").payload,
+			duration_s: 0.1,
+		},
+	};
+	const ask1Call = relayRequestEntry(
+		"trim-ask-1",
+		"origin-t/a-t1",
+		"Relaying approval",
+	);
+	const ask1ResBase = relayRequestResult(
+		"trim-ask-1",
+		r1AskId,
+		"origin-t",
+		"a-t1",
+	);
+	const ask1Res = {
+		...ask1ResBase,
+		payload: { ...ask1ResBase.payload, duration_s: 2.5 },
+	};
+	const note1 = relaySettledNote(r1AskId, "origin-t", "a-t1");
+	const read2Call = namedCallEntry("trim-read-2", "read", {
+		path: "bar.ts",
+		i: "Reading bar",
+	});
+	const read2Res = namedResultEntry("trim-read-2", "read", "const y = 2;");
+	const doneA = answerEntry();
+
+	const ask1 = {
+		...askRow("trim-dur-relay", ask1Call.ts * 1000 + 1, [
+			{ id: "q", question: "Approve trimmed bar test?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: note1.ts * 1000,
+		answers: { q: ["Yes"] },
+		relay: {
+			session_id: "origin-t",
+			ask_id: "a-t1",
+			origin_status: "answered",
+		},
+	};
+
+	const recordsA = replay([
+		userA,
+		read1Call,
+		read1Res,
+		ask1Call,
+		ask1Res,
+		note1,
+		read2Call,
+		read2Res,
+		doneA,
+	]).records;
+
+	const { container: containerA } = await mount(
+		t,
+		recordsA,
+		askOptions([ask1]),
+	);
+	const preBar = containerA.querySelector(
+		'[data-segment-ids~="tool:trim-read-1"]',
+	);
+	const postBar = containerA.querySelector(
+		'[data-segment-ids~="tool:trim-read-2"]',
+	);
+	assert.ok(preBar && postBar, "both surrounding bars rendered");
+	const preText =
+		preBar.querySelector("button[aria-expanded]")?.textContent ?? "";
+	assert.ok(
+		preText.includes("Explored 1 file"),
+		`preceding bar must summarize only read(0.1s), got: ${preText}`,
+	);
+	assert.ok(
+		!preText.includes("Worked for 3s") && !preText.includes("question"),
+		`preceding bar must not inherit ask duration or question count, got: ${preText}`,
+	);
+	assert.equal(
+		containerA.querySelector(`[data-record-id="${note1.id}"]`),
+		null,
+		"suppressed segment-head ask-relay note must not leak onto following bar's data-record-id",
+	);
+	assert.equal(
+		postBar.getAttribute("data-record-id"),
+		"tool:trim-read-2",
+		"following bar advances data-record-id to its first remaining painted row",
+	);
+
+	// Part B: [custom_note, ask(relay, 2.0s)] must NOT paint a phantom 0-action "Worked for 2s" bar.
+	const userB = userEntry();
+	const r2AskId = askId("phantom-bar-relay");
+	const customNote = entry({
+		kind: "custom",
+		custom_type: "system_notice",
+		details: { text: "Informational notice before ask." },
+	});
+	const ask2Call = relayRequestEntry(
+		"phantom-ask",
+		"origin-p2/a-p2",
+		"Relaying notice ask",
+	);
+	const ask2ResBase = relayRequestResult(
+		"phantom-ask",
+		r2AskId,
+		"origin-p2",
+		"a-p2",
+	);
+	const ask2Res = {
+		...ask2ResBase,
+		payload: { ...ask2ResBase.payload, duration_s: 2.0 },
+	};
+	const doneB = answerEntry();
+	const ask2 = {
+		...askRow("phantom-bar-relay", ask2Call.ts * 1000 + 1, [
+			{ id: "q", question: "No phantom bar?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: doneB.ts * 1000 - 1000,
+		answers: { q: ["Confirmed"] },
+		relay: {
+			session_id: "origin-p2",
+			ask_id: "a-p2",
+			origin_status: "answered",
+		},
+	};
+	const recordsB = replay([
+		userB,
+		customNote,
+		ask2Call,
+		ask2Res,
+		doneB,
+	]).records;
+	const { container: containerB } = await mount(
+		t,
+		recordsB,
+		askOptions([ask2]),
+	);
+	assert.equal(
+		containerB.querySelectorAll("button[aria-expanded]").length,
+		0,
+		"trimming ask after a lone non-receipt custom row paints zero phantom bars",
+	);
+	assert.ok(
+		!containerB.textContent.includes("Worked for 2s"),
+		"no phantom 'Worked for 2s' label painted",
+	);
+	assert.ok(
+		cardFor(containerB, "tool:phantom-ask"),
+		"inline AskCard still mounts cleanly",
+	);
+
+	// Part C: DOM window cut between ask(relay) (above painted `visible`) and
+	// ask-relay-<id> (inside painted `visible`) still suppresses raw note text.
+	const winAskId = askId("dom-cut-relay");
+	const winAskCall = relayRequestEntry(
+		"win-ask-call",
+		"origin-w/a-w1",
+		"Relaying early ask",
+	);
+	const winAskRes = relayRequestResult(
+		"win-ask-call",
+		winAskId,
+		"origin-w",
+		"a-w1",
+	);
+	const fillerTurns = [];
+	for (let i = 0; i < 40; i += 1) {
+		fillerTurns.push(userEntry(), answerEntry());
+	}
+	const winNote = relaySettledNote(winAskId, "origin-w", "a-w1");
+	const winTailUser = userEntry();
+	const winTailDone = answerEntry();
+	const winAsk = {
+		...askRow("dom-cut-relay", winAskCall.ts * 1000 + 1, [
+			{ id: "q", question: "Window-split relay question?" },
+		]),
+		status: "answered",
+		delivered: true,
+		answered_at: winNote.ts * 1000,
+		answers: { q: ["Done"] },
+		relay: {
+			session_id: "origin-w",
+			ask_id: "a-w1",
+			origin_status: "answered",
+		},
+	};
+	const recordsC = replay([
+		userEntry(),
+		winAskCall,
+		winAskRes,
+		answerEntry(),
+		...fillerTurns,
+		winTailUser,
+		winNote,
+		winTailDone,
+	]).records;
+	const { container: containerC } = await mount(
+		t,
+		recordsC,
+		askOptions([winAsk]),
+	);
+	assert.equal(
+		containerC.querySelector('[data-record-id="tool:win-ask-call"]'),
+		null,
+		"precondition: ask(relay) tool row is scrolled above the initial DOM window",
+	);
+	assert.ok(
+		containerC.querySelector(`[data-record-id="${winTailDone.id}"]`),
+		"precondition: tail turn containing ask-relay note is inside the DOM window",
+	);
+	assert.equal(
+		containerC.querySelector(`[data-record-id="${winNote.id}"]`),
+		null,
+		"raw ask_relay note node is suppressed across DOM window cut",
+	);
+	assert.ok(
+		!containerC.textContent.includes(`relayed ${winAskId} from ask`),
+		"raw ask_relay text never leaks into DOM across window cut",
+	);
+	assert.equal(
+		tailCards(containerC).length,
+		0,
+		"settled relay anchored above DOM window does not dump into tail fallback",
+	);
 });

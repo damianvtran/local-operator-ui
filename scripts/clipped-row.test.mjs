@@ -70,6 +70,7 @@ const bundle = await build({
 		contents: [
 			'export * from "./src/renderer/src/features/chat/canonical/clipped-row";',
 			'export * from "./src/renderer/src/features/chat/canonical/clipped-row-model";',
+			'export { projectInlineAsks } from "./src/renderer/src/features/chat/canonical/inline-asks";',
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
 			'export { applyEvent, applyHistoryPage, applyHistorySpan, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n";',
@@ -830,6 +831,72 @@ for (const [label, event, options] of [
 		);
 	});
 }
+
+test("a relayed Ask card anchors inline without replacing a clipped journal row", () => {
+	const askId = "relay-one";
+	const noteId = `ask-relay-${askId}`;
+	const relay = { session_id: "other-session", ask_id: "origin" };
+	const result = {
+		id: "ask-result",
+		ts: 1,
+		type: "message",
+		payload: {
+			role: "tool",
+			tool_call_id: "relay-call",
+			tool_name: "ask",
+			content: [{ type: "text", text: "Relayed" }],
+			provider_payload: { details: { status: "queued", ask_id: askId, relay } },
+		},
+	};
+	const note = {
+		id: noteId,
+		ts: 2,
+		type: "message",
+		payload: {
+			kind: "custom",
+			custom_type: "ask_relay",
+			details: { ask_id: askId, text: "Relay settled" },
+		},
+	};
+	const questions = [{ id: "q", question: "Which option?" }];
+	const ask = {
+		target: { sessionId: SESSION, askId },
+		questions,
+		relay: true,
+		receipt: {
+			kind: "ask_response",
+			id: "receipt",
+			ts: 2000,
+			askId,
+			status: "answered",
+			questions,
+			answers: { q: ["A"] },
+			secretLost: false,
+		},
+	};
+	const cardAt = (id, ...entries) => {
+		const { records } = m.applyHistoryPage(
+			m.EMPTY_TRANSCRIPT,
+			historyPage(...entries),
+		);
+		const layout = m.projectInlineAsks([ask], records);
+		assert.equal(layout.fallback.length, 0);
+		const cards = layout.after.get(id);
+		assert.equal(cards?.length, 1, `exactly one card inline at ${id}`);
+		return cards[0];
+	};
+	const clippedResult = { ...result, truncated: marker() };
+	const clippedNote = { ...note, truncated: marker() };
+	const callId = "tool:relay-call";
+	const clipped = cardAt(callId, clippedResult, clippedNote);
+	assert.equal(clipped.replacesRequestId, undefined, "keep the clipped trace");
+	assert.equal(clipped.suppressedNoteId, undefined, "keep the clipped note");
+	assert.equal(cardAt(noteId, clippedNote).replacesRequestId, undefined);
+	const whole = cardAt(callId, result, note);
+	assert.equal(whole.replacesRequestId, callId);
+	assert.equal(whole.suppressedNoteId, noteId);
+	assert.equal(cardAt(noteId, note).replacesRequestId, noteId);
+});
 
 // ---- the bytes_total ceiling and the re-mint transport path ------------------
 
