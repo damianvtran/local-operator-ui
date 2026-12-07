@@ -2307,6 +2307,11 @@ export type DesktopSessionFrame =
 				 * Additive: older backends omit this field and always send `snapshot`.
 				 */
 				delta_resumed?: boolean;
+				/**
+				 * Additive attach flag echoed on `open` when `delta_resumed` resumes a
+				 * cold facade that is still binding to its live owner runtime.
+				 */
+				attaching?: boolean;
 			}
 	  >
 	| Receipt<"snapshot", DesktopSnapshot>

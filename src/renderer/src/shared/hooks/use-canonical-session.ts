@@ -139,7 +139,10 @@ import {
 	readPaint,
 	writePaint,
 } from "@shared/store/paint-cache";
-import type { PaintedScroll } from "@shared/store/paint-cache";
+import type {
+	DeltaResumeFrontendBaseline,
+	PaintedScroll,
+} from "@shared/store/paint-cache";
 import { forgetTurnCollapseOpen } from "@shared/store/turn-collapse-open";
 import { forgetWatchedRun } from "@shared/store/turn-collapse-watched";
 
@@ -2555,14 +2558,14 @@ const RUNNING_CATALOGUE_STATUS_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Catalogue status codes that positively mean a turn is actively running
- * (used to seed `paintBusy` on cold/attaching opens without a cached busy bit).
- * Deliberately excludes gate-parked (`approval`, `answer`, `waiting`), broken
+ * Catalogue status codes that positively mean the parent turn is actively
+ * running (used to seed `paintBusy` on cold/attaching opens without a cached
+ * busy bit). Deliberately excludes `delegating` (idle parent with background
+ * subagents), gate-parked (`approval`, `answer`, `waiting`), broken
  * (`wedged`, `error`), and unread/recent states.
  */
 const ACTIVE_BUSY_CATALOGUE_STATUS_CODES: ReadonlySet<string> = new Set([
 	"busy",
-	"delegating",
 	"running",
 	"streaming",
 ]);
@@ -2575,15 +2578,21 @@ const ACTIVE_BUSY_LIVE_STATES: ReadonlySet<string> = new Set([
 
 /**
  * Whether an in-memory sidebar catalogue row says `sessionId` is actively
- * running/streaming right now. Fails closed on absent, link-down, or
- * unreachable rows so stale/offline entries never raise a working spinner.
+ * running/streaming right now. Fails closed on absent, link-down, unreachable,
+ * or gate-parked (`row.pending`) rows. When `row.status.code` is present, its
+ * derived backend precedence is authoritative and never falls through to a
+ * possibly-stale `row.live_state` (e.g. after real-time `session_status` edge
+ * settlement before the next catalogue poll).
  */
 export function catalogueRowIndicatesBusy(
 	row: CanonicalSessionRow | undefined,
 ): boolean {
 	if (!row || row.link_down === true || row.reachable === false) return false;
+	if (row.pending) return false;
 	const code = row.status?.code;
-	if (code && ACTIVE_BUSY_CATALOGUE_STATUS_CODES.has(code)) return true;
+	if (typeof code === "string" && code.length > 0) {
+		return ACTIVE_BUSY_CATALOGUE_STATUS_CODES.has(code);
+	}
 	if (
 		typeof row.live_state === "string" &&
 		ACTIVE_BUSY_LIVE_STATES.has(row.live_state)
@@ -3486,6 +3495,9 @@ export function useCanonicalSessionStream(
 	} | null>(initialCursorRef.current);
 	const seedCachedColdRef = useRef<boolean>(
 		sessionId ? readPaint(sessionId)?.cachedCold === true : false,
+	);
+	const seedDeltaResumeBaselineRef = useRef<DeltaResumeFrontendBaseline | null>(
+		sessionId ? (readPaint(sessionId)?.deltaResumeBaseline ?? null) : null,
 	);
 	/**
 	 * Tracks whether the pane's current hydration originated from a `cold: true`
@@ -5393,8 +5405,26 @@ export function useCanonicalSessionStream(
 					 * subscription's frames can no longer arrive here, so a fresh
 					 * connection is free to restate the world from its own replay.
 					 */
+					const isDeltaResumeOpen =
+						frame.type === "open" &&
+						!frame.payload.gap &&
+						frame.payload.delta_resumed === true &&
+						next.frontend === null &&
+						next.cachedFrontend !== null &&
+						seedCursorRef.current !== null &&
+						seedCursorRef.current.deltaResume === true &&
+						reconnectRef.current.deltaResume === true &&
+						seedCursorRef.current.epoch === frame.epoch;
 					if (frame.type === "open") {
-						acceptedReceipt = null;
+						// On a verified zero-snapshot `delta_resume`, seed the high-water
+						// mark at the cached `afterSeq` (never the `open` frame's replay
+						// `cutoff`) so strictly-newer replayed frames `after_seq < seq <=
+						// cutoff` apply in order while duplicate `<= after_seq` frames are
+						// rejected.
+						acceptedReceipt =
+							isDeltaResumeOpen && seedCursorRef.current !== null
+								? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
+								: null;
 					} else if ("seq" in frame) {
 						// `"seq" in frame` is what narrows away the two cursor-less
 						// members (`gap`/`heartbeat`, both handled above); every remaining
@@ -5445,7 +5475,17 @@ export function useCanonicalSessionStream(
 						(frame.type === "open" || "seq" in frame) &&
 						!isJournalOrderCorrection(frame)
 					) {
-						receiptRef.current = { epoch: frame.epoch, seq: frame.seq };
+						// For zero-snapshot `delta_resume`, `open.seq` is the replay
+						// cutoff (`bridge.sequence`), NOT the applied state position (which
+						// is still `seedCursorRef.current.afterSeq`). Seeding `receiptRef`
+						// to `afterSeq` lets replayed `frontend.replace` frames (`after_seq
+						// < seq <= cutoff`) pass strict `frame.seq > priorCursor.seq` and
+						// ensures an unmount before replay drains never skips unreceived
+						// frames `afterSeq+1..cutoff`. Each replayed frame advances it.
+						receiptRef.current =
+							isDeltaResumeOpen && seedCursorRef.current !== null
+								? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
+								: { epoch: frame.epoch, seq: frame.seq };
 						next = { ...next, receipt: receiptRef.current };
 					}
 
@@ -5511,32 +5551,37 @@ export function useCanonicalSessionStream(
 							nextHydratedFromCold = false;
 							warmedFromCold = false;
 							snapshotted = false;
-						} else if (
-							frame.payload.delta_resumed === true &&
-							next.frontend === null &&
-							next.cachedFrontend !== null
-						) {
+						} else if (isDeltaResumeOpen && next.cachedFrontend !== null) {
 							/*
 							 * Zero-snapshot SSE delta resume (`delta_resume=1`): the server
-							 * verified cursor continuity (`gap === false`) and will deliver
-							 * only frames strictly after `after_seq` with no full `snapshot`.
-							 * Promote the eligible `cachedFrontend` into active state now so
-							 * replayed `event` and `frontend.update` frames immediately fold
-							 * on top of the exact cached transcript window.
+							 * verified cursor continuity (`gap === false`, matching `epoch`)
+							 * and will deliver only frames strictly after `after_seq` with no
+							 * full `snapshot`. Promote the eligible `cachedFrontend` plus its
+							 * non-display idle capability/receipt baseline into active state
+							 * so replayed `event`, `frontend.update`, and `frontend.replace`
+							 * frames immediately fold on top of the exact cached window.
 							 */
-							const promoted = next.cachedFrontend;
+							const baseline = seedDeltaResumeBaselineRef.current;
+							const promoted: CanonicalFrontendState = baseline
+								? { ...next.cachedFrontend, ...baseline }
+								: next.cachedFrontend;
 							const resumedCold = seedCachedColdRef.current;
+							const resumedAttaching =
+								resumedCold && frame.payload.attaching === true;
 							next = {
 								...next,
 								status: "live",
 								stale: false,
-								paintBusy: false,
+								paintBusy: resumedAttaching
+									? next.paintBusy ||
+										catalogueRowIndicatesBusy(catalogueRowFor(sessionId))
+									: false,
 								paintScroll: null,
-								cachedFrontend: null,
+								cachedFrontend: resumedAttaching ? next.cachedFrontend : null,
 								frontend: promoted,
 								ownerEpoch: promoted.epoch,
 								cold: resumedCold,
-								attaching: false,
+								attaching: resumedAttaching,
 								contextCarried: false,
 								failure: null,
 								hydrated: next.hydrated || next.transcript.records.length > 0,
@@ -6009,15 +6054,17 @@ export function useCanonicalSessionStream(
 									liveUpdatesReloadFailed: false,
 								};
 						} else if (
-							next.attaching &&
 							update.epoch === next.ownerEpoch &&
 							update.sequence === next.frontend.sequence &&
-							(update.cold === false || update.attaching === false)
+							((next.attaching &&
+								(update.cold === false || update.attaching === false)) ||
+								(next.cold && update.cold === false))
 						) {
-							// Attach settled at the same owner epoch and sequence without a
-							// field-delta advance (e.g. cold attach finished idle or gave up).
-							// Do not fold stale `changes`; only retire the envelope attach state
-							// so `paintBusy` can never stay stuck true.
+							// Envelope-only cold/attach settlement at the same owner epoch and
+							// sequence without a field-delta advance (e.g. cold attach finished
+							// idle or gave up, or a cold facade bound warm at equal sequence).
+							// Do not fold stale `changes`; only retire the envelope state so
+							// `paintBusy` never sticks and `cold: true -> false` reconciles.
 							next = {
 								...next,
 								...(typeof update.cold === "boolean"
@@ -7054,7 +7101,11 @@ export function useCanonicalSessionStream(
 							frame.payload.gap === false &&
 							frame.payload.delta_resumed === true &&
 							viewRef.current.frontend === null &&
-							viewRef.current.cachedFrontend !== null
+							viewRef.current.cachedFrontend !== null &&
+							seedCursorRef.current !== null &&
+							seedCursorRef.current.deltaResume === true &&
+							reconnectRef.current.deltaResume === true &&
+							seedCursorRef.current.epoch === frame.epoch
 						) {
 							openTrace.note(sessionId, "snapshot", openTraceToken);
 							attempt = 0;
@@ -7430,10 +7481,11 @@ export function useCanonicalSessionStream(
 			return;
 		}
 		const nextSeedCursor = readPaintCursor(sessionId);
+		const nextSeedPaint = sessionId ? readPaint(sessionId) : null;
 		seedCursorRef.current = nextSeedCursor;
-		seedCachedColdRef.current = sessionId
-			? readPaint(sessionId)?.cachedCold === true
-			: false;
+		seedCachedColdRef.current = nextSeedPaint?.cachedCold === true;
+		seedDeltaResumeBaselineRef.current =
+			nextSeedPaint?.deltaResumeBaseline ?? null;
 		reconnectRef.current = nextSeedCursor ?? {};
 		receiptRef.current = null;
 		// The transcript is replaced below, so a previous session's anchors must
@@ -7748,15 +7800,29 @@ export function useCanonicalSessionStream(
 					streamEpoch:
 						receiptRef.current?.epoch ?? seedCursorRef.current?.epoch,
 					lastSeq: receiptRef.current?.seq ?? seedCursorRef.current?.afterSeq,
+					// Gate `deltaResumeEligible` and `cachedCold` strictly on live
+					// `view.frontend` (NEVER `heldFrontend` after a `gap`/`open{gap}`
+					// where `receiptRef` may already hold a post-gap cursor over pre-gap
+					// rows), and require proven hydration with no `reconcileTail` read
+					// still in flight so unmounting mid-reconcile cannot strand durable
+					// rows behind a zero-snapshot resume.
 					deltaResumeEligible:
-						(viewRef.current.frontend ?? viewRef.current.heldFrontend) !== null
-							? !viewRef.current.attaching && !viewRef.current.liveUpdatesPaused
-							: seedCursorRef.current?.deltaResume === true &&
+						viewRef.current.frontend !== null
+							? !viewRef.current.attaching &&
+								!viewRef.current.liveUpdatesPaused &&
+								viewRef.current.hydrated &&
+								!viewRef.current.historyReadPending
+							: viewRef.current.heldFrontend === null &&
+								seedCursorRef.current?.deltaResume === true &&
 								receiptRef.current === null,
 					cachedCold:
-						(viewRef.current.frontend ?? viewRef.current.heldFrontend) !== null
+						viewRef.current.frontend !== null
 							? viewRef.current.cold
 							: seedCachedColdRef.current,
+					deltaResumeBaseline:
+						viewRef.current.frontend !== null
+							? undefined
+							: seedDeltaResumeBaselineRef.current,
 				});
 			/*
 			 * AND THIS PANE'S OUTSTANDING READS GO WITH IT (agent review round 3, M2's

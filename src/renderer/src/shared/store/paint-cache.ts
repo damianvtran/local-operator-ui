@@ -262,7 +262,69 @@ export type PaintedConversation = {
 	deltaResumeEligible?: boolean;
 	/** Whether the facade was `cold` when `cachedFrontend` was captured. */
 	cachedCold?: boolean;
+	/**
+	 * Non-display idle capability and completion-receipt fields stripped from
+	 * `cachedFrontend` by `sanitizeCachedFrontend`.
+	 *
+	 * Kept off `cachedFrontend` so Frame-1 display chrome never fires read
+	 * receipts or capability checks on unverified cache data. Restored ONLY when
+	 * `open{gap: false, delta_resumed: true}` promotes `cachedFrontend` to live
+	 * `view.frontend` without a snapshot.
+	 */
+	deltaResumeBaseline?: DeltaResumeFrontendBaseline | null;
 };
+
+/**
+ * Idle capability and completion-receipt fields preserved beside sanitized
+ * `cachedFrontend` solely for `open{gap: false, delta_resumed: true}` promotion.
+ */
+export type DeltaResumeFrontendBaseline = Pick<
+	CanonicalFrontendState,
+	"asks" | "asks_open" | "asks_truncated" | "attention"
+>;
+
+/**
+ * Copy own defined idle capability/receipt keys stripped by
+ * `sanitizeCachedFrontend`, preserving exact key presence so older backends
+ * that omit `asks` / `asks_open` never gain synthetic `undefined` properties.
+ */
+function extractDeltaResumeBaseline(
+	frontend: CanonicalFrontendState,
+): DeltaResumeFrontendBaseline | null {
+	const baseline: DeltaResumeFrontendBaseline = {};
+	let hasAny = false;
+	if ("asks" in frontend && frontend.asks !== undefined) {
+		baseline.asks = Array.isArray(frontend.asks)
+			? [...frontend.asks]
+			: frontend.asks;
+		hasAny = true;
+	}
+	if ("asks_open" in frontend && frontend.asks_open !== undefined) {
+		baseline.asks_open = frontend.asks_open;
+		hasAny = true;
+	}
+	if ("asks_truncated" in frontend && frontend.asks_truncated !== undefined) {
+		baseline.asks_truncated = frontend.asks_truncated;
+		hasAny = true;
+	}
+	if ("attention" in frontend && frontend.attention !== undefined) {
+		baseline.attention = frontend.attention
+			? {
+					...frontend.attention,
+					...(Array.isArray(frontend.attention.revision)
+						? {
+								revision: [
+									frontend.attention.revision[0],
+									frontend.attention.revision[1],
+								] as [number, number],
+							}
+						: {}),
+				}
+			: frontend.attention;
+		hasAny = true;
+	}
+	return hasAny ? baseline : null;
+}
 
 /**
  * Whether `sanitizeCachedFrontend` removes live/actionable fields that a
@@ -281,6 +343,10 @@ function frontendHasStrippedLiveState(
 		frontend.loop != null ||
 		frontend.goal_judge != null ||
 		frontend.model_access != null ||
+		frontend.activity_started_at != null ||
+		(typeof frontend.activity_phase === "string" &&
+			frontend.activity_phase.length > 0) ||
+		frontend.activity_phase_started_at != null ||
 		(frontend.asks?.length ?? 0) > 0 ||
 		(typeof frontend.asks_open === "number" && frontend.asks_open > 0) ||
 		frontend.asks_truncated === true ||
@@ -574,6 +640,11 @@ export function writePaint(
 		deltaResumeEligible?: boolean;
 		/** Whether the session facade was `cold` when this paint was captured. */
 		cachedCold?: boolean;
+		/**
+		 * Carried idle capability/receipt baseline when re-saving an already-
+		 * sanitized `cachedFrontend` on a rapid leave before any frame arrived.
+		 */
+		deltaResumeBaseline?: DeltaResumeFrontendBaseline | null;
 	},
 ): void {
 	// In-flight rows are dropped HERE rather than asked of the caller. The
@@ -622,6 +693,12 @@ export function writePaint(
 		typeof input.cachedFrontend.sequence === "number" &&
 		Number.isFinite(input.cachedFrontend.sequence) &&
 		!frontendHasStrippedLiveState(input.cachedFrontend);
+	const deltaResumeBaseline =
+		canDeltaResume && input.cachedFrontend != null
+			? (extractDeltaResumeBaseline(input.cachedFrontend) ??
+				input.deltaResumeBaseline ??
+				null)
+			: null;
 	const transcript: TranscriptState = {
 		...input.transcript,
 		records,
@@ -713,6 +790,7 @@ export function writePaint(
 			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
 			: {}),
 		...(canDeltaResume ? { deltaResumeEligible: true } : {}),
+		...(deltaResumeBaseline !== null ? { deltaResumeBaseline } : {}),
 		...(input.cachedCold === true ? { cachedCold: true } : {}),
 	};
 	// The measurement belongs to THIS write; a later paint of this conversation

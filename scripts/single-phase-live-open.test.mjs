@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -20,8 +19,6 @@ const ELECTRON_SPEC_RE = /^electron$/;
 const DESKTOP_API_RE = /local-operator\/desktop-api$/;
 const REACT_SPEC_RE = /^react$/;
 const ANY_RE = /.*/;
-const CLOCK_WITHHELD_RE =
-	/clockWithheld:\s*paintRunning\s*&&\s*\(stale\s*\|\|\s*!waiting\)/;
 
 const storageMap = new Map();
 globalThis.localStorage = {
@@ -106,6 +103,13 @@ const hookBundle = await build({
 				readPaint,
 				writePaint,
 			} from "./src/renderer/src/shared/store/paint-cache";
+			export { askQueuePublished } from "./src/renderer/src/features/chat/ask-queue";
+			export { queuedAskEngineLive } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+			export {
+				deriveWorkingLine,
+				workingLineInputFor,
+			} from "./src/renderer/src/features/chat/canonical/working-line-model";
+			export { mergeCompletionAttention } from "./src/shared/desktop-session-contract";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -134,6 +138,7 @@ const hookBundle = await build({
 					contents: `
 						export class DesktopControlError extends Error {}
 						export class UserFacingError extends Error {}
+						export const DESKTOP_REFUSAL_PLACEHOLDER = "";
 						export const userFacingMessage = (error) => String(error?.message ?? error);
 						export const desktopResult = (request) => globalThis.__spRequest(request);
 						export const subscribeDesktopStream = (args, onEvent) => globalThis.__spSubscribe(args, onEvent);
@@ -163,6 +168,11 @@ const {
 	canDeltaResumePaint,
 	readPaint,
 	writePaint,
+	askQueuePublished,
+	queuedAskEngineLive,
+	deriveWorkingLine,
+	workingLineInputFor,
+	mergeCompletionAttention,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(hookBundle.outputFiles[0].text).toString("base64")}`
 );
@@ -381,7 +391,7 @@ function makePaintedTranscript(ids = ["e1"]) {
 
 function openFrame(
 	seq,
-	{ gap = false, deltaResumed, epoch = "bridge-1" } = {},
+	{ gap = false, deltaResumed, attaching, epoch = "bridge-1" } = {},
 ) {
 	return {
 		session_id: SESSION,
@@ -393,6 +403,7 @@ function openFrame(
 			gap,
 			watch_ttl_seconds: 45,
 			...(deltaResumed !== undefined ? { delta_resumed: deltaResumed } : {}),
+			...(attaching !== undefined ? { attaching } : {}),
 		},
 	};
 }
@@ -670,7 +681,45 @@ test("first open without paint-cache of a sidebar-busy session stays busy during
 			session_id: SESSION,
 			status: { code: "delegating", label: "Delegating" },
 		}),
-		true,
+		false,
+		"delegating indicates an idle parent turn with background subagents",
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "approval", label: "Needs approval" },
+			live_state: "busy",
+			pending: "approval",
+		}),
+		false,
+		"gate-parked row with live_state busy must fail closed",
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "complete", label: "Done" },
+			live_state: "busy",
+		}),
+		false,
+		"session_status complete overrides stale live_state busy",
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			status: { code: "idle", label: "Idle" },
+			live_state: "busy",
+		}),
+		false,
+		"session_status idle overrides stale live_state busy",
+	);
+	assert.equal(
+		catalogueRowIndicatesBusy({
+			session_id: SESSION,
+			live_state: "busy",
+			pending: "answer",
+		}),
+		false,
+		"pending gate without status.code must fail closed",
 	);
 	assert.equal(
 		catalogueRowIndicatesBusy({
@@ -769,13 +818,47 @@ test("first open without paint-cache of a sidebar-busy session stays busy during
 	assert.equal(latest().paintBusy, false);
 	runtime.unmount();
 
-	// Clock-withhold guard in canonical-transcript.tsx prevents invented 0s timer
-	// while paintRunning survives across a non-stale cold/attaching snapshot.
-	const transcriptSrc = readFileSync(
-		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
-		"utf8",
+	// Behavioral check of the working-line clock rule mirrored in
+	// canonical-transcript.tsx (`clockWithheld: paintRunning && (stale || !waiting)`):
+	// withhold an invented 0s clock while only `paintRunning` is active (both on
+	// stale cache and across a non-stale cold/attaching snapshot), and show the
+	// live clock once `waiting` (`frontend.streaming`) is true and not stale.
+	const derivePaneClock = ({ paintRunning, stale, waiting }) =>
+		deriveWorkingLine(
+			workingLineInputFor({
+				waiting: waiting || paintRunning,
+				compacting: false,
+				compactingSince: null,
+				starting: false,
+				startingAfterId: null,
+				startingSession: false,
+				startingSince: null,
+				stopping: false,
+				idleDisputed: false,
+				clockWithheld: paintRunning && (stale || !waiting),
+				gate: null,
+				unavailable: false,
+				records: [],
+			}),
+		);
+	assert.equal(
+		derivePaneClock({ paintRunning: true, stale: true, waiting: false })?.clock,
+		false,
 	);
-	assert.match(transcriptSrc, CLOCK_WITHHELD_RE);
+	assert.equal(
+		derivePaneClock({ paintRunning: true, stale: false, waiting: false })
+			?.clock,
+		false,
+	);
+	assert.notEqual(
+		derivePaneClock({ paintRunning: false, stale: false, waiting: true })
+			?.clock,
+		false,
+	);
+	assert.notEqual(
+		derivePaneClock({ paintRunning: true, stale: false, waiting: true })?.clock,
+		false,
+	);
 });
 
 test("subordinateColdMetadata ignores incoming non-empty values and returns empty when not subordinate", () => {
@@ -1492,4 +1575,416 @@ test("openConversation prewarms with deltaResume=true when paint-cache entry is 
 		for (const handle of spawnedTimers) clearTimeout(handle);
 		globalThis.__spPrewarm = undefined;
 	}
+});
+
+test("BLOCKER-1: unmounting after gap or open{gap: true} never marks heldFrontend deltaResumeEligible", async () => {
+	resetHarness();
+	const e1 = makeDurableEntry("e1", "before-gap", 1_700_000_000_000);
+	const { runtime, latest } = mountStream();
+	deliver(openFrame(1, { gap: false, epoch: "bridge-1" }));
+	deliver(
+		snapshotFrame(50, {
+			cold: false,
+			coldReason: "live",
+			epoch: "bridge-1",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "owner-1",
+				sequence: 50,
+				goal: "PRE_GAP_GOAL",
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+	assert.equal(latest().status, "live");
+	assert.equal(latest().hydrated, true);
+
+	// open{gap: true} moves receiptRef to bridge-2@100 while leaving heldFrontend on pre-gap state.
+	deliver(openFrame(100, { gap: true, epoch: "bridge-2" }));
+	await pump();
+	assert.equal(latest().frontend, null);
+	assert.equal(latest().heldFrontend?.goal, "PRE_GAP_GOAL");
+	runtime.unmount();
+
+	const afterOpenGap = readPaint(SESSION);
+	assert.ok(afterOpenGap !== null);
+	assert.equal(canDeltaResumePaint(afterOpenGap), false);
+	assert.equal(afterOpenGap.deltaResumeEligible, undefined);
+
+	// Bare `gap` frame (without follow-up open) also disqualifies deltaResume.
+	resetHarness();
+	const second = mountStream();
+	deliver(openFrame(1, { gap: false, epoch: "bridge-1" }));
+	deliver(
+		snapshotFrame(50, {
+			cold: false,
+			coldReason: "live",
+			epoch: "bridge-1",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "owner-1",
+				sequence: 50,
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+	deliver({ session_id: SESSION, type: "gap" });
+	await pump();
+	second.runtime.unmount();
+	assert.equal(canDeltaResumePaint(readPaint(SESSION)), false);
+});
+
+test("BLOCKER-2: delta_resumed open seeds receipt at afterSeq (not cutoff), accepts replayed frontend.replace, preserves cursor on early unmount, and rejects epoch mismatch", async () => {
+	// (a) Replayed frontend.replace at seq === cutoff (21 > afterSeq 20) is accepted and reconciles cold->warm.
+	resetHarness();
+	const e1 = makeDurableEntry("e1", "cached-row", 1_700_000_000_000);
+	const e2 = makeDurableEntry("e2", "mid-gap-row", 1_700_000_001_000);
+	historyResponder = async () => ({
+		entries: [e1, e2],
+		has_more: false,
+		cursor_missing: false,
+	});
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({
+			epoch: "cold-ep",
+			sequence: 10,
+			cwd: "/old",
+		}),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+		cachedCold: true,
+	});
+	const a = mountStream();
+	deliver(openFrame(21, { gap: false, deltaResumed: true, epoch: "bridge-1" }));
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 21,
+		type: "frontend.replace",
+		payload: {
+			cold: false,
+			attaching: false,
+			frontend: {
+				state_version: 1,
+				epoch: "live-ep",
+				sequence: 11,
+				live_cursor: "",
+				snapshot: makeFrontend({
+					epoch: "live-ep",
+					sequence: 11,
+					cwd: "/new-moved",
+				}),
+			},
+		},
+	});
+	await pump();
+	assert.equal(a.latest().frontend?.cwd, "/new-moved");
+	assert.equal(a.latest().cold, false);
+	assert.equal(a.latest().receipt?.seq, 21);
+	assert.equal(historyRequests.length, 1);
+	assert.deepEqual(
+		a.latest().transcript.records.map((r) => r.id),
+		["e1", "e2"],
+	);
+	a.runtime.unmount();
+
+	// (b) Unmounting after open{seq: 23, delta_resumed: true} flushes before replay 21..23 arrives keeps lastSeq=20.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({
+			epoch: "owner-1",
+			sequence: 10,
+			goal: "at-seq-20",
+		}),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const b = mountStream();
+	deliver(openFrame(23, { gap: false, deltaResumed: true, epoch: "bridge-1" }));
+	await pump();
+	assert.equal(b.latest().status, "live");
+	assert.equal(b.latest().receipt?.seq, 20);
+	// Duplicate frame at seq === afterSeq (20) is rejected.
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 20,
+		type: "frontend.update",
+		payload: {
+			epoch: "owner-1",
+			sequence: 11,
+			changes: { goal: "stale-duplicate" },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(b.latest().frontend?.goal, "at-seq-20");
+	b.runtime.unmount();
+	const savedB = readPaint(SESSION);
+	assert.equal(savedB?.lastSeq, 20);
+	assert.equal(savedB?.cachedFrontend?.goal, "at-seq-20");
+	assert.equal(canDeltaResumePaint(savedB), true);
+
+	// (c) Epoch mismatch on open{gap: false, delta_resumed: true} does NOT promote or clear snapshot timer.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({ epoch: "owner-1", sequence: 10 }),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const c = mountStream();
+	deliver(openFrame(21, { gap: false, deltaResumed: true, epoch: "bridge-2" }));
+	await pump();
+	assert.equal(c.latest().frontend, null);
+	assert.equal(c.latest().status, "connecting");
+	assert.ok(activeTimers.size >= 1, "snapshot deadline stays armed");
+	c.runtime.unmount();
+});
+
+test("MAJOR-1: delta_resume restores idle ask capability and attention baseline without unsanitizing cachedFrontend, and disqualifies activity_* fields", async () => {
+	resetHarness();
+	const idleAttention = {
+		conversation_id: `session/${SESSION}`,
+		completion_token: "tok-1",
+		anchor_id: "e1",
+		kind: "complete",
+		unseen: false,
+		supported: true,
+		revision: [2, 10],
+	};
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({
+			epoch: "owner-1",
+			sequence: 10,
+			asks: [],
+			asks_open: 0,
+			asks_truncated: false,
+			attention: idleAttention,
+		}),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const entry = readPaint(SESSION);
+	assert.equal(canDeltaResumePaint(entry), true);
+	// Display-only cachedFrontend stays strictly sanitized.
+	assert.equal("asks" in entry.cachedFrontend, false);
+	assert.equal("asks_open" in entry.cachedFrontend, false);
+	assert.equal("asks_truncated" in entry.cachedFrontend, false);
+	assert.equal("attention" in entry.cachedFrontend, false);
+
+	// Rapid leave before any frame lands carries the baseline forward intact.
+	const quick = mountStream();
+	quick.runtime.unmount();
+	assert.equal(canDeltaResumePaint(readPaint(SESSION)), true);
+
+	const resumed = mountStream();
+	deliver(openFrame(20, { gap: false, deltaResumed: true, epoch: "bridge-1" }));
+	await pump();
+	const live = resumed.latest().frontend;
+	assert.ok(live !== null);
+	assert.equal(askQueuePublished(live), true);
+	assert.equal(queuedAskEngineLive(live), true);
+	assert.equal(live.asks_open, 0);
+	assert.equal(live.asks_truncated, false);
+	assert.deepEqual(live.asks, []);
+	const merged = mergeCompletionAttention(
+		live.attention,
+		{
+			conversation_id: `session/${SESSION}`,
+			completion_token: "tok-2",
+			anchor_id: "e2",
+			kind: "complete",
+			unseen: true,
+			revision: [2, 11],
+		},
+		SESSION,
+	);
+	assert.equal(merged?.supported, true);
+	assert.deepEqual(merged?.revision, [2, 11]);
+	// Stale lower revision is rejected because restored baseline preserved [2, 10].
+	const stale = mergeCompletionAttention(
+		live.attention,
+		{
+			conversation_id: `session/${SESSION}`,
+			completion_token: "tok-0",
+			anchor_id: "e0",
+			kind: "complete",
+			unseen: true,
+			revision: [2, 9],
+		},
+		SESSION,
+	);
+	assert.deepEqual(stale?.revision, [2, 10]);
+	resumed.runtime.unmount();
+
+	// Older backend omitting asks/asks_open must NOT gain synthetic undefined keys on resume.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({ epoch: "owner-1", sequence: 10 }),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+	});
+	const legacyCaps = mountStream();
+	deliver(openFrame(20, { gap: false, deltaResumed: true, epoch: "bridge-1" }));
+	await pump();
+	assert.equal("asks" in legacyCaps.latest().frontend, false);
+	assert.equal("asks_open" in legacyCaps.latest().frontend, false);
+	assert.equal(askQueuePublished(legacyCaps.latest().frontend), false);
+	legacyCaps.runtime.unmount();
+
+	// Non-empty activity clock/phase fields disqualify zero-snapshot delta_resume.
+	for (const [label, overrides] of [
+		["activity_started_at", { activity_started_at: 1_700_000_000 }],
+		["activity_phase", { activity_phase: "thinking" }],
+		["activity_phase_started_at", { activity_phase_started_at: 1_700_000_001 }],
+	]) {
+		writePaint(SESSION, {
+			transcript: makePaintedTranscript(["e1"]),
+			cachedFrontend: makeFrontend(overrides),
+			streamEpoch: "bridge-1",
+			lastSeq: 20,
+		});
+		assert.equal(
+			canDeltaResumePaint(readPaint(SESSION)),
+			false,
+			`${label} must disqualify delta_resume`,
+		);
+	}
+});
+
+test("MAJOR-2: unmounting while reconcileTail is in flight disqualifies deltaResumeEligible", async () => {
+	resetHarness();
+	const e1 = makeDurableEntry("e1", "before-cold", 1_700_000_000_000);
+	let resolveHistory;
+	historyResponder = () =>
+		new Promise((resolve) => {
+			resolveHistory = resolve;
+		});
+
+	const { runtime, latest } = mountStream();
+	deliver(openFrame(1, { gap: false, epoch: "bridge-1" }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: true,
+			coldReason: "attaching",
+			epoch: "bridge-1",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 1,
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "live-ep",
+			sequence: 2,
+			cold: false,
+			attaching: false,
+			changes: { epoch: "live-ep", streaming: false },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(latest().historyReadPending, true);
+	runtime.unmount();
+	resolveHistory?.({ entries: [e1], has_more: false, cursor_missing: false });
+
+	const saved = readPaint(SESSION);
+	assert.ok(saved !== null);
+	assert.equal(canDeltaResumePaint(saved), false);
+});
+
+test("MINOR-2 & MINOR-4: same-sequence cold->warm update reconciles when !attaching, and delta_resumed open honors attaching on cold resume", async () => {
+	// MINOR-2: non-attaching cold snapshot followed by same-epoch/same-seq cold:false update.
+	resetHarness();
+	const e1 = makeDurableEntry("e1", "cold-row", 1_700_000_000_000);
+	const e2 = makeDurableEntry("e2", "warm-gap-row", 1_700_000_001_000);
+	historyResponder = async () => ({
+		entries: [e1, e2],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const coldView = mountStream();
+	deliver(openFrame(1, { gap: false, epoch: "bridge-1" }));
+	deliver(
+		snapshotFrame(2, {
+			cold: true,
+			attaching: false,
+			coldReason: "no-runtime",
+			epoch: "bridge-1",
+			entries: [e1],
+			frontendOverrides: {
+				epoch: "cold-ep",
+				sequence: 5,
+				goal: "original-goal",
+				history_cursor: null,
+			},
+		}),
+	);
+	await pump();
+	assert.equal(coldView.latest().cold, true);
+	assert.equal(coldView.latest().attaching, false);
+	const readsBefore = historyRequests.length;
+
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "cold-ep",
+			sequence: 5,
+			cold: false,
+			changes: { goal: "stale-must-not-fold" },
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.equal(coldView.latest().cold, false);
+	assert.equal(coldView.latest().frontend?.goal, "original-goal");
+	assert.equal(historyRequests.length, readsBefore + 1);
+	coldView.runtime.unmount();
+
+	// MINOR-4: delta_resumed open carrying attaching:true over cachedCold:true sets attaching:true.
+	resetHarness();
+	writePaint(SESSION, {
+		transcript: makePaintedTranscript(["e1"]),
+		cachedFrontend: makeFrontend({ epoch: "cold-ep", sequence: 10 }),
+		streamEpoch: "bridge-1",
+		lastSeq: 20,
+		cachedCold: true,
+	});
+	const coldResumed = mountStream();
+	deliver(
+		openFrame(20, {
+			gap: false,
+			deltaResumed: true,
+			attaching: true,
+			epoch: "bridge-1",
+		}),
+	);
+	await pump();
+	assert.equal(coldResumed.latest().cold, true);
+	assert.equal(coldResumed.latest().attaching, true);
+	coldResumed.runtime.unmount();
+	// Leaving while still attaching disqualifies deltaResume.
+	assert.equal(canDeltaResumePaint(readPaint(SESSION)), false);
 });
