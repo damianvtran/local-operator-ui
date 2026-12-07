@@ -1,0 +1,14 @@
+{
+  "seed_sha256": "b271ec2c29cac563e90b472d9d53c20c4e1627edbe3443a37f356990cf1b537f",
+  "text_bytes": 4396842,
+  "history": {
+    "bytes_total": 4416207,
+    "shown_bytes": 1572715,
+    "reason": "history_cap"
+  },
+  "open_frame": {
+    "bytes_total": 4416207,
+    "shown_bytes": 1572712,
+    "reason": "open_frame_cap"
+  }
+}

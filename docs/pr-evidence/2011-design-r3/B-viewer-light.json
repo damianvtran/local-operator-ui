@@ -1,0 +1,288 @@
+{
+  "mode": "D",
+  "state": "viewer",
+  "dpr": 1,
+  "viewport": [
+    1380,
+    900
+  ],
+  "theme": "localOperatorLight",
+  "pendingText": null,
+  "cancel": null,
+  "root": {
+    "client": [
+      1380,
+      900
+    ],
+    "scroll": [
+      1380,
+      900
+    ]
+  },
+  "body": {
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 1380,
+      "height": 900
+    },
+    "client": [
+      1380,
+      900
+    ],
+    "scroll": [
+      1380,
+      900
+    ],
+    "overflow": [
+      "hidden",
+      "hidden"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)"
+    ],
+    "font": "14px"
+  },
+  "transcript": {
+    "rect": {
+      "x": 268,
+      "y": 80,
+      "width": 1060,
+      "height": 603.3125
+    },
+    "client": [
+      1044,
+      603
+    ],
+    "scroll": [
+      1044,
+      333707
+    ],
+    "overflow": [
+      "auto",
+      "auto"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "14px"
+  },
+  "record": {
+    "rect": {
+      "x": 393,
+      "y": -332964.25,
+      "width": 810,
+      "height": 333586.5625
+    },
+    "client": [
+      810,
+      333587
+    ],
+    "scroll": [
+      810,
+      333587
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "14px"
+  },
+  "rowStart": "DESIGN-EVIDENCE-START\nRecorded synthetic diagnostic: cache shard 04 returned a consistent result. Recorded synthetic diagnostic: cache shard 04 returned a consistent result. Record",
+  "marker": {
+    "rect": {
+      "x": 393,
+      "y": 604.9375,
+      "width": 810,
+      "height": 17.390625
+    },
+    "client": [
+      810,
+      17
+    ],
+    "scroll": [
+      810,
+      17
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(78, 73, 64)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "12px"
+  },
+  "label": {
+    "rect": {
+      "x": 393,
+      "y": 604.9375,
+      "width": 262.46875,
+      "height": 17.390625
+    },
+    "client": [
+      262,
+      17
+    ],
+    "scroll": [
+      262,
+      17
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(78, 73, 64)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "12px"
+  },
+  "markerText": "Output truncated — showing 1.6 MB of 4.4 MBOpen full output",
+  "action": {
+    "rect": {
+      "x": 663.46875,
+      "y": 604.9375,
+      "width": 94.96875,
+      "height": 17.390625
+    },
+    "client": [
+      95,
+      17
+    ],
+    "scroll": [
+      95,
+      17
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(19, 119, 66)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "12px"
+  },
+  "markerHit": false,
+  "dialog": {
+    "rect": {
+      "x": 306,
+      "y": 90,
+      "width": 768,
+      "height": 720
+    },
+    "client": [
+      768,
+      720
+    ],
+    "scroll": [
+      768,
+      720
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(254, 253, 250)",
+      "rgb(242, 237, 227)"
+    ],
+    "font": "14px"
+  },
+  "title": {
+    "rect": {
+      "x": 330,
+      "y": 114,
+      "width": 688,
+      "height": 22.390625
+    },
+    "client": [
+      688,
+      22
+    ],
+    "scroll": [
+      688,
+      22
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(254, 253, 250)",
+      "rgb(242, 237, 227)"
+    ],
+    "font": "16px"
+  },
+  "titleText": "Full output",
+  "pre": {
+    "rect": {
+      "x": 330,
+      "y": 177.890625,
+      "width": 720,
+      "height": 560.109375
+    },
+    "client": [
+      712,
+      560
+    ],
+    "scroll": [
+      712,
+      1310483
+    ],
+    "overflow": [
+      "auto",
+      "auto"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(236, 230, 216)",
+      "rgb(254, 253, 250)",
+      "rgb(242, 237, 227)"
+    ],
+    "font": "13px"
+  },
+  "preLength": 4396842,
+  "preStarts": "DESIGN-EVIDENCE-START\n\nRecorded synthetic diagnostic: cache shard 04 returned a consistent result. R",
+  "preEnds": "t. Recorded synthetic diagnostic: cache shard 04 returned a consistent result. \n\nDESIGN-EVIDENCE-END",
+  "failure": null,
+  "failureText": null,
+  "retry": null,
+  "retryText": null,
+  "contrast": {
+    "title": {
+      "fg": "#211e18",
+      "bg": "#fefdfa",
+      "ratio": 16.34,
+      "exactPixelCounts": {
+        "#211e18": 156,
+        "#fefdfa": 14603
+      }
+    },
+    "pre": {
+      "fg": "#211e18",
+      "bg": "#ece6d8",
+      "ratio": 13.36,
+      "exactPixelCounts": {
+        "#211e18": 5575,
+        "#ece6d8": 347260
+      }
+    }
+  },
+  "shutterSamples": 2
+}

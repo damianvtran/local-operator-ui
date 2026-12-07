@@ -1,0 +1,72 @@
+{
+  "core": "v0.118.22",
+  "renderer": "Electron 45.1.0 / Linux Xvfb",
+  "viewport": [
+    1380,
+    900
+  ],
+  "scale": 1,
+  "nativeLaunches": {
+    "A": {
+      "profileAndTmpSocketBytes": [
+        100,
+        100
+      ],
+      "windowEvidence": [
+        "[window-mode] window mode headless: 1380x900, window created and never shown, page throttling off",
+        "[window-mode] state: visible=false focused=false focusable=false size=1380x900 content=1380x900"
+      ],
+      "exit": 0
+    },
+    "B": {
+      "profileAndTmpSocketBytes": [
+        100,
+        100
+      ],
+      "windowEvidence": [
+        "[window-mode] window mode headless: 1380x900, window created and never shown, page throttling off",
+        "[window-mode] state: visible=false focused=false focusable=false size=1380x900 content=1380x900"
+      ],
+      "exit": 0
+    },
+    "C": {
+      "profileAndTmpSocketBytes": [
+        100,
+        100
+      ],
+      "windowEvidence": [
+        "[window-mode] window mode headless: 1380x900, window created and never shown, page throttling off",
+        "[window-mode] state: visible=false focused=false focusable=false size=1380x900 content=1380x900"
+      ],
+      "exit": 0
+    },
+    "D": {
+      "profileAndTmpSocketBytes": [
+        100,
+        100
+      ],
+      "windowEvidence": [
+        "[window-mode] window mode headless: 1380x900, window created and never shown, page throttling off",
+        "[window-mode] state: visible=false focused=false focusable=false size=1380x900 content=1380x900"
+      ],
+      "exit": 0
+    }
+  },
+  "socketLengthObservedOnLiveD1": 100,
+  "exactGroupReapReceipts": [
+    "reap A1-capture PGID 291539 remaining []",
+    "reap B1-capture PGID 292453 remaining []",
+    "reap C1-capture PGID 293559 remaining []",
+    "reap D1-capture PGID 294248 remaining []",
+    "reap xvfb PGID 291537 remaining []",
+    "reap core PGID 291378 remaining []"
+  ],
+  "boundedRunnerReceipt": [
+    "[run_bounded] memory budget 8000 MiB (explicit, capped by inherited); sampled owned child group only",
+    "[run_bounded] python rc=0 wall=205.0s"
+  ],
+  "nativeCleanupReceipt": [
+    "cleanup finalized; zero live registered groups; 8 short directories removed; peak aggregate RSS MiB 2900.1"
+  ],
+  "sameJournalAtFinish": true
+}

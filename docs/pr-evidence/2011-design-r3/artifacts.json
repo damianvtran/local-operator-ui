@@ -1,0 +1,14 @@
+{
+  "head": {
+    "commit": "94f56286efd18b104bd738fd7c01a8cad45d9262",
+    "srcTree": "833a777e206640ea0fccee4a8126c7f7dc20f00d",
+    "filesVerified": 244,
+    "receiptSha256": "f86777d018675899f3d0904e1df9b2fdb630002902d34526dcbefd17180527de"
+  },
+  "main": {
+    "commit": "e7b5a8651716be099a255822d2340ca5e377340d",
+    "srcTree": "6a332387e9c43445187f63505659fa495348b1ca",
+    "filesVerified": 244,
+    "receiptSha256": "34fa8fdbc842165a607433db5d3e317e31a462b4773e6b630b13f483ca0021fe"
+  }
+}

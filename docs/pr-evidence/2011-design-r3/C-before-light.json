@@ -1,0 +1,117 @@
+{
+  "mode": "C",
+  "state": "base",
+  "dpr": 1,
+  "viewport": [
+    1380,
+    900
+  ],
+  "theme": "localOperatorLight",
+  "pendingText": null,
+  "cancel": null,
+  "root": {
+    "client": [
+      1380,
+      900
+    ],
+    "scroll": [
+      1380,
+      900
+    ]
+  },
+  "body": {
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 1380,
+      "height": 900
+    },
+    "client": [
+      1380,
+      900
+    ],
+    "scroll": [
+      1380,
+      900
+    ],
+    "overflow": [
+      "hidden",
+      "hidden"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)"
+    ],
+    "font": "14px"
+  },
+  "transcript": {
+    "rect": {
+      "x": 268,
+      "y": 80,
+      "width": 1060,
+      "height": 603.3125
+    },
+    "client": [
+      1044,
+      603
+    ],
+    "scroll": [
+      1044,
+      333685
+    ],
+    "overflow": [
+      "auto",
+      "auto"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "14px"
+  },
+  "record": {
+    "rect": {
+      "x": 393,
+      "y": -332942.875,
+      "width": 810,
+      "height": 333565.1875
+    },
+    "client": [
+      810,
+      333565
+    ],
+    "scroll": [
+      810,
+      333569
+    ],
+    "overflow": [
+      "visible",
+      "visible"
+    ],
+    "fg": "rgb(33, 30, 24)",
+    "bgs": [
+      "rgb(242, 237, 227)",
+      "rgb(247, 245, 238)"
+    ],
+    "font": "14px"
+  },
+  "rowStart": "DESIGN-EVIDENCE-START\nRecorded synthetic diagnostic: cache shard 04 returned a consistent result. Recorded synthetic diagnostic: cache shard 04 returned a consistent result. Record",
+  "marker": null,
+  "label": null,
+  "markerText": null,
+  "action": null,
+  "markerHit": null,
+  "dialog": null,
+  "title": null,
+  "titleText": null,
+  "pre": null,
+  "preLength": null,
+  "preStarts": null,
+  "preEnds": null,
+  "failure": null,
+  "failureText": null,
+  "retry": null,
+  "retryText": null,
+  "contrast": {}
+}
