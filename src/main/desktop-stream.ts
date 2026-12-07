@@ -210,6 +210,13 @@ export type RelaySubscribeArgs = {
 	epoch?: string;
 	afterSeq?: number;
 	/**
+	 * Opt-in zero-snapshot SSE resume (`delta_resume=1`). Forwarded only when
+	 * BOTH `epoch` and `afterSeq` are supplied AND the renderer holds a valid
+	 * `cachedFrontend` to promote on `open{gap: false, delta_resumed: true}`.
+	 * Older backends ignore unknown query parameters and still emit `snapshot`.
+	 */
+	deltaResume?: boolean;
+	/**
 	 * The renderer's open-frame negotiation (`docs/DESKTOP_API.md`, "The open
 	 * frame"). FORWARDED, never invented: this relay is one build relaying to
 	 * possibly-older backends, and what the flag claims is a fact about the
@@ -350,6 +357,8 @@ export class DesktopStreamRelay {
 		if (args.epoch) query.set("epoch", args.epoch);
 		if (args.afterSeq !== undefined)
 			query.set("after_seq", String(args.afterSeq));
+		if (args.deltaResume === true && args.epoch && args.afterSeq !== undefined)
+			query.set("delta_resume", "1");
 		/*
 		 * The additive `frontend_replace=1` negotiation (remediation contract § C).
 		 *

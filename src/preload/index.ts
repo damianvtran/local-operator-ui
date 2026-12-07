@@ -490,6 +490,7 @@ const api = {
 					sessionId: string;
 					epoch?: string;
 					afterSeq?: number;
+					deltaResume?: boolean;
 					openFrame?: boolean;
 					inlineUi?: boolean;
 					journalOrder?: boolean;

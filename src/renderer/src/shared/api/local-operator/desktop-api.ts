@@ -1052,6 +1052,8 @@ export type DesktopStreamArgs = {
 	sessionId: string;
 	epoch?: string;
 	afterSeq?: number;
+	/** Opt-in zero-snapshot SSE resume (`delta_resume=1`) paired with `(epoch, afterSeq)`. */
+	deltaResume?: boolean;
 	/**
 	 * The open-frame negotiation (`docs/DESKTOP_API.md`, "The open frame").
 	 * This renderer sends it only once it has read the capability, and the
@@ -1172,6 +1174,7 @@ type PrewarmedStream = {
 	negotiation: StreamNegotiation;
 	epoch?: string;
 	afterSeq?: number;
+	deltaResume?: boolean;
 	buffered: DesktopStreamEvent[];
 	/** Set once a subscriber adopts it; from then on events go straight through. */
 	live: ((event: DesktopStreamEvent) => void) | null;
@@ -1302,6 +1305,8 @@ export function prewarmSessionStream(
 		epoch?: string;
 		/** Optional delta-resume sequence cursor read from the local paint cache. */
 		afterSeq?: number;
+		/** Opt-in zero-snapshot SSE resume (`delta_resume=1`) when `cachedFrontend` is eligible. */
+		deltaResume?: boolean;
 		/**
 		 * `"click"` (default) owns the single authoritative navigation slot and
 		 * disposes any prior click prewarm immediately. `"hover"` holds up to
@@ -1315,10 +1320,16 @@ export function prewarmSessionStream(
 	const isHover = options?.slot === "hover";
 	const epoch = options?.epoch;
 	const afterSeq = options?.afterSeq;
+	const deltaResume =
+		options?.deltaResume === true &&
+		typeof epoch === "string" &&
+		epoch.length > 0 &&
+		afterSeq !== undefined;
 	if (
 		prewarmed?.sessionId === sessionId &&
 		prewarmed.epoch === epoch &&
-		prewarmed.afterSeq === afterSeq
+		prewarmed.afterSeq === afterSeq &&
+		(prewarmed.deltaResume === true) === deltaResume
 	) {
 		return;
 	}
@@ -1327,7 +1338,8 @@ export function prewarmSessionStream(
 		existingHover &&
 		!existingHover.ended &&
 		existingHover.epoch === epoch &&
-		existingHover.afterSeq === afterSeq
+		existingHover.afterSeq === afterSeq &&
+		(existingHover.deltaResume === true) === deltaResume
 	) {
 		if (isHover) {
 			// Refresh insertion order for LRU eviction.
@@ -1394,6 +1406,7 @@ export function prewarmSessionStream(
 		negotiation,
 		...(epoch !== undefined ? { epoch } : {}),
 		...(afterSeq !== undefined ? { afterSeq } : {}),
+		...(deltaResume ? { deltaResume: true } : {}),
 		buffered: [],
 		live: null,
 		ended: false,
@@ -1412,6 +1425,7 @@ export function prewarmSessionStream(
 			sessionId,
 			...(epoch !== undefined ? { epoch } : {}),
 			...(afterSeq !== undefined ? { afterSeq } : {}),
+			...(deltaResume ? { deltaResume: true } : {}),
 			...(negotiation.inlineUi ? { inlineUi: true } : {}),
 			...(negotiation.openFrame ? { openFrame: true } : {}),
 			...(negotiation.journalOrder ? { journalOrder: true } : {}),
@@ -1544,6 +1558,7 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 	const cursorMismatch =
 		args.epoch !== record.epoch ||
 		args.afterSeq !== record.afterSeq ||
+		(args.deltaResume === true) !== (record.deltaResume === true) ||
 		(args.orderIds?.length ?? 0) > 0;
 	if (cursorMismatch) {
 		dropThis();
@@ -1725,6 +1740,8 @@ function openStreamTransport(
 	if (args.epoch) query.set("epoch", args.epoch);
 	if (args.afterSeq !== undefined)
 		query.set("after_seq", String(args.afterSeq));
+	if (args.deltaResume === true && args.epoch && args.afterSeq !== undefined)
+		query.set("delta_resume", "1");
 	/*
 	 * The additive `frontend_replace=1` negotiation, the same one main's relay
 	 * sends (remediation contract § C): this renderer's reducer consumes the
