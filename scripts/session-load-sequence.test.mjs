@@ -444,7 +444,11 @@ const bundle = await build({
 							// The PR's two new exports, in the same "everything is up"
 							// reading: the transcript's offline observer and the send
 							// recovery's one-shot health read (onboarding friction 2026-11).
+							export const useServerHealthSelector = (select) =>
+								select({ online: true, snapshot: null });
 							export const useServerOffline = () => false;
+							export const useServerUpdating = () => false;
+							export const useServerPairingCause = () => null;
 							export const readServerHealthNow = async () => ({ online: true, snapshot: null });
 							export const useInternetConnectivity = () => ({
 								data: true,

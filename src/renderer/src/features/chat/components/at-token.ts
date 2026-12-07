@@ -288,7 +288,12 @@ export function insideBlock(
  * The scan skips such a token entirely rather than decorating it differently: the
  * chip layer has exactly two grounds and both of them mean “this resolves”.
  */
+// Shared empty result so plain-text keystrokes without `@` keep referential
+// stability and skip downstream overlay/memo churn. Callers must not mutate.
+const EMPTY_AT_SPANS = Object.freeze([]) as unknown as AtSpan[];
+
 export function atTokenSpans(text: string): AtSpan[] {
+	if (!text.includes("@")) return EMPTY_AT_SPANS;
 	const spans: AtSpan[] = [];
 	const blocks = referenceBlockSpans(text);
 	const resolved = alreadyExpandedTokens(text, blocks);
@@ -308,7 +313,7 @@ export function atTokenSpans(text: string): AtSpan[] {
 			spans.push({ start: index, end: index + end, typed, path: query });
 		index += Math.max(end, 1);
 	}
-	return spans;
+	return spans.length === 0 ? EMPTY_AT_SPANS : spans;
 }
 
 /**

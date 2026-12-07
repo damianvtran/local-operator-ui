@@ -322,7 +322,7 @@ export const useTeams = () => ({ data: [], error: null, isLoading: false, refetc
 	 * a build failure rather than a failing assertion.
 	 */
 	"@shared/hooks/use-connectivity-status":
-		"export const useServerHealth = () => ({ data: { online: true, snapshot: null } });",
+		"const __health = { online: true, snapshot: null }; export const useServerHealth = () => ({ data: __health }); export const useServerHealthSelector = (select) => select(__health); export const useServerOffline = () => false; export const useServerUpdating = () => false; export const useServerPairingCause = () => null;",
 	/*
 	 * `backendLoadErrorMessage` joined this list with the sidebar's remote rows:
 	 * their hover sentence resolves the network name through

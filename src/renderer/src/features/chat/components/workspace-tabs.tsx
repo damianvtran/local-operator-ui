@@ -24,7 +24,9 @@ import {
 	Fragment,
 	type KeyboardEvent,
 	type ReactNode,
+	memo,
 	useLayoutEffect,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
@@ -75,7 +77,7 @@ function startsGroup(entries: readonly { group: string }[], index: number) {
 	return index > 0 && entries[index - 1].group !== entries[index].group;
 }
 
-export function WorkspaceTabs({
+export const WorkspaceTabs = memo(function WorkspaceTabs({
 	viewport,
 	activeKey,
 	activeTitle,
@@ -92,7 +94,7 @@ export function WorkspaceTabs({
 	onPin,
 	onMove,
 }: Props) {
-	const sessions = useCanonicalSessionsStore((state) => state.sessions);
+	const sessionsById = useCanonicalSessionsStore((state) => state.sessionsById);
 	const pinnedLane = useRef<HTMLDivElement>(null);
 	const regularLane = useRef<HTMLDivElement>(null);
 	const buttons = useRef(new Map<string, HTMLButtonElement>());
@@ -113,6 +115,10 @@ export function WorkspaceTabs({
 	const [regularOverflow, setRegularOverflow] = useState(false);
 	const overflow = pinnedOverflow || regularOverflow;
 	const savedTabs = useUiPreferencesStore((state) => state.workspaceTabs);
+	const savedById = useMemo(
+		() => new Map(savedTabs.map((row) => [row.id, row.title])),
+		[savedTabs],
+	);
 	/*
 	 * The catalogue has SETTLED once a head answer landed (`head.at` is its
 	 * stamp) or the read failed (`error`). Until then a tab with no known name
@@ -127,14 +133,10 @@ export function WorkspaceTabs({
 			target,
 			activeTitle: key === activeKey ? activeTitle : undefined,
 			catalogueTitle:
-				target.kind === "session"
-					? sessions.find((row) => row.session_id === target.id)?.title
-					: undefined,
+				target.kind === "session" ? sessionsById[target.id]?.title : undefined,
 			sessionTitle: titles[key],
 			savedTitle:
-				target.kind === "session"
-					? savedTabs.find((row) => row.id === target.id)?.title
-					: undefined,
+				target.kind === "session" ? savedById.get(target.id) : undefined,
 			catalogueSettled,
 		});
 	/** Plain text for labels; a loading tab reads "Loading conversation". */
@@ -189,12 +191,9 @@ export function WorkspaceTabs({
 		for (const tab of tabs) {
 			if (tab.target.kind !== "session") continue;
 			const id = tab.target.id;
-			onTitleSeen(
-				tab.key,
-				sessions.find((row) => row.session_id === id)?.title ?? null,
-			);
+			onTitleSeen(tab.key, sessionsById[id]?.title ?? null);
 		}
-	}, [tabs, sessions, onTitleSeen]);
+	}, [tabs, sessionsById, onTitleSeen]);
 
 	useLayoutEffect(() => {
 		if (!strip.current) return;
@@ -711,4 +710,4 @@ export function WorkspaceTabs({
 			/>
 		</nav>
 	);
-}
+});

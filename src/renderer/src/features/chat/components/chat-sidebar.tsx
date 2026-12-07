@@ -9,6 +9,7 @@ import {
 	chatTagBucket,
 } from "@features/chat/chat-tag-drag";
 import {
+	type TagGroup,
 	type TagModeGroup,
 	groupChatsByTag,
 	tagBucketRowIds,
@@ -30,7 +31,9 @@ import { tagHeaderAt, useChatTagDrag } from "@features/chat/use-chat-tag-drag";
  * device half rides the row itself (`chat-remote.ts`).
  */
 import { useMeshNetworks } from "@features/mesh/mesh-store";
+import { useVoiceCapability } from "@features/voice/use-voice-status";
 import { VoiceRowMarker } from "@features/voice/voice-indicator";
+import { useVoiceStore } from "@features/voice/voice-store";
 import { useAgentAvatar } from "@shared/agent-avatar/agent-avatar";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { compatibilityBannerShown } from "@shared/api/local-operator/backend-error";
@@ -92,7 +95,12 @@ import {
 	PopoverTrigger,
 } from "@shared/components/ui/popover";
 import { Tooltip, TooltipProvider } from "@shared/components/ui/tooltip";
-import { useServerHealth } from "@shared/hooks/use-connectivity-status";
+import {
+	type ServerHealthSignal,
+	useServerHealthSelector,
+	useServerOffline,
+	useServerUpdating,
+} from "@shared/hooks/use-connectivity-status";
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -1164,7 +1172,9 @@ type MemoizedSessionRowProps = {
 	moveKey: string;
 	remoteNetworkName: string;
 	teamDisplayLabel: string;
-	listNow: number;
+	relativeTimeLabel: string;
+	peerLinkLabel: string;
+	voiceActive: boolean;
 	basis: string;
 	groupBy: string;
 	chatSidebarView: unknown;
@@ -1191,7 +1201,22 @@ export const MemoizedSessionRow = memo(function MemoizedSessionRow({
 	return <>{renderRef.current(row, nested, tagDraggable, openAsks)}</>;
 });
 
-export function ChatSidebar({
+const CHAT_SIDEBAR_FEED_PICK = [
+	"available",
+	"reported",
+	"connected",
+	"catalogueRevision",
+	"activityRevision",
+] as const;
+
+const ACTIVITY_REFRESH_DEBOUNCE_MS = 400;
+
+const selectSidebarPairingCause = (signal: ServerHealthSignal | undefined) =>
+	signal?.snapshot && !signal.snapshot.pairing.available
+		? (signal.snapshot.pairing.cause ?? "unpaired")
+		: null;
+
+export const ChatSidebar = memo(function ChatSidebar({
 	selectedConversation,
 	onSelectConversation,
 	onStageDraft,
@@ -1203,7 +1228,15 @@ export function ChatSidebar({
 	const location = useLocation();
 	const requestPanel = usePanelPresentationStore((state) => state.requestPanel);
 	const capabilities = useDesktopCapabilities();
-	const feed = useDesktopFeed();
+	// Only subscribe to the feed fields the sidebar actually reads; the shared
+	// singleton still merges every frame into the sessions store.
+	const feed = useDesktopFeed({ pick: CHAT_SIDEBAR_FEED_PICK });
+	// Hoist voice slot read once per sidebar render instead of mounting a
+	// capabilities + store observer inside every session row.
+	const voiceEnabled = useVoiceCapability();
+	const activeVoiceSessionId = useVoiceStore(
+		(s) => s.active?.session_id ?? null,
+	);
 	/*
 	 * THE PER-CONVERSATION ASK COUNTS (operator ask, 2026-10-04).
 	 *
@@ -1270,7 +1303,12 @@ export function ChatSidebar({
 	 * for an unavailable plane comes from the one shared table, selected by the cause
 	 * main published (design § 5.2, § 11.1).
 	 */
-	const { data: serverHealth } = useServerHealth();
+	// Narrow passive selectors so the 5 s health poll's fresh snapshot object
+	// does not re-render the entire sidebar when status booleans/cause match.
+	const serverOffline = useServerOffline();
+	const serverUpdating = useServerUpdating();
+	const pairingCause =
+		useServerHealthSelector(selectSidebarPairingCause) ?? null;
 	/*
 	 * WHETHER THE STRIP OWNS THE CONNECTION VOICE RIGHT NOW (agent review round 2,
 	 * R11), and why this needs two terms. The strip lives in the conversation pane,
@@ -1298,14 +1336,9 @@ export function ChatSidebar({
 	 * restated, because its sentence is about a withdrawn gate read off the same
 	 * fenced answer, not a fact of its own (review round 1, n2).
 	 */
-	const serverUpdating = serverHealth?.snapshot?.updating === true;
 	const stripSpeaksConnection = useStripSpeaksConnection(
-		serverHealth?.online === false || serverUpdating,
+		serverOffline || serverUpdating,
 	);
-	const pairingCause =
-		serverHealth?.snapshot && !serverHealth.snapshot.pairing.available
-			? (serverHealth.snapshot.pairing.cause ?? "unpaired")
-			: null;
 	/*
 	 * THE BANNER'S OWN CONDITION, read once through the banner's own predicate
 	 * (design round 1's D3; QA round 1's Q-1): the gate's withdrawn notice has
@@ -2566,7 +2599,12 @@ export function ChatSidebar({
 			),
 		[fetchSessions, pageable],
 	);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: catalogueRevision is a trigger, not a read
+	const activityRefreshTimerRef = useRef<number | null>(null);
+	const lastCatalogueRevRef = useRef(feed.catalogueRevision);
+	const lastActivityRevRef = useRef(feed.activityRevision);
+
+	// Decouple mount fetch, safety poll, and focus listener from revision edges
+	// so every frame does not tear down and recreate the interval and listener.
 	useEffect(() => {
 		if (!ready) return;
 		void refreshCatalogue();
@@ -2606,21 +2644,43 @@ export function ChatSidebar({
 			window.clearInterval(timer);
 			window.removeEventListener("focus", onFocus);
 		};
-		// `feed.catalogueRevision` and `feed.activityRevision` are DEPENDENCIES so each
-		// invalidation re-runs this effect body once — exactly one refetch per
-		// `catalogue` frame and per completion edge, with the safety timer restarted
-		// from the event rather than from a clock. Neither is READ in the body: their
-		// only job is to be the trigger, which is what the suppression on the hook
-		// itself covers. The second trigger exists because a completion that moves no
-		// order key publishes no `catalogue` frame while still advancing the clock
-		// the bins read (see `activityRevision` in `use-desktop-feed.ts`).
-	}, [
-		ready,
-		refreshCatalogue,
-		feed.available,
-		feed.catalogueRevision,
-		feed.activityRevision,
-	]);
+	}, [ready, refreshCatalogue, feed.available]);
+
+	// Structural catalogue invalidations refresh immediately and supersede any
+	// queued trailing activity refresh.
+	useEffect(() => {
+		const prev = lastCatalogueRevRef.current;
+		lastCatalogueRevRef.current = feed.catalogueRevision;
+		if (!ready || !feed.available) return;
+		if (feed.catalogueRevision === prev) return;
+		if (activityRefreshTimerRef.current !== null) {
+			window.clearTimeout(activityRefreshTimerRef.current);
+			activityRefreshTimerRef.current = null;
+		}
+		void refreshCatalogue();
+	}, [ready, feed.available, feed.catalogueRevision, refreshCatalogue]);
+
+	// Coalesce bursty completion/status activity edges onto a 400 ms trailing
+	// refresh so multi-session activity spikes do not hammer `sessions.list`.
+	useEffect(() => {
+		const prev = lastActivityRevRef.current;
+		lastActivityRevRef.current = feed.activityRevision;
+		if (!ready || !feed.available) return;
+		if (feed.activityRevision === prev) return;
+		if (activityRefreshTimerRef.current !== null) {
+			window.clearTimeout(activityRefreshTimerRef.current);
+		}
+		activityRefreshTimerRef.current = window.setTimeout(() => {
+			activityRefreshTimerRef.current = null;
+			void refreshCatalogue();
+		}, ACTIVITY_REFRESH_DEBOUNCE_MS);
+		return () => {
+			if (activityRefreshTimerRef.current !== null) {
+				window.clearTimeout(activityRefreshTimerRef.current);
+				activityRefreshTimerRef.current = null;
+			}
+		};
+	}, [ready, feed.available, feed.activityRevision, refreshCatalogue]);
 	/*
 	 * A GROUP'S OWN READ, on the expansion that asks for it.
 	 *
@@ -2987,14 +3047,17 @@ export function ChatSidebar({
 	 * any group under a query - is the filter of the one list the panel holds:
 	 * today's render, unchanged.
 	 */
+	const matchingById = useMemo(
+		() => new Map(matching.map((row) => [row.session_id, row])),
+		[matching],
+	);
 	const scopeRows = (kind: ChatTarget["kind"], name: string) => {
 		if (!groupPaging) return children(kind, name);
 		const ids = catalogueScopes[catalogueScopeKey(kind, name)]?.ids;
 		if (ids === undefined) return [];
-		const byId = new Map(matching.map((row) => [row.session_id, row]));
 		const rows: CanonicalSessionRow[] = [];
 		for (const id of ids) {
-			const row = byId.get(id);
+			const row = matchingById.get(id);
 			if (row !== undefined) rows.push(row);
 		}
 		return rows;
@@ -3440,8 +3503,14 @@ export function ChatSidebar({
 	 * Lifting a pinned row out of its group would also move the group's own count
 	 * badge, which is `children().length`.
 	 */
-	const pinned = pinnedRows(matching, pinsEnabled);
-	const rest = unpinnedRows(matching, pinsEnabled);
+	const pinned = useMemo(
+		() => pinnedRows(matching, pinsEnabled),
+		[matching, pinsEnabled],
+	);
+	const rest = useMemo(
+		() => unpinnedRows(matching, pinsEnabled),
+		[matching, pinsEnabled],
+	);
 	/*
 	 * THE PAGE, and it is where the operator's three invariants live
 	 * (`chat-sidebar-view.ts` carries the rules and the reasons):
@@ -3474,7 +3543,10 @@ export function ChatSidebar({
 	 * the arrangement is the DEFAULT list's, and the sections and groups below
 	 * still read the same basis for their bins and labels.
 	 */
-	const view = parseSidebarView(chatSidebarView);
+	const view = useMemo(
+		() => parseSidebarView(chatSidebarView),
+		[chatSidebarView],
+	);
 	/*
 	 * THE GROUPING THIS RENDER DRAWS, read instead of `view.groupBy` everywhere the
 	 * list is arranged (issue #1733). A stored `tag` on a backend without the tag
@@ -3555,13 +3627,18 @@ export function ChatSidebar({
 	 * (round 2, M2). The fallback is the row render's own ("Untitled chat").
 	 */
 	const rowLabel = (id: string): string =>
-		conversationTitleForDisplay(
-			matching.find((row) => row.session_id === id)?.title,
-		);
-	const orderedPinned = orderPinnedRows(pinned, view.pins);
-	const pinnedDrawnIds = orderedPinned.map((row) => row.session_id);
-	const pinnedIndex = new Map(
-		pinnedDrawnIds.map((id, index) => [id, index] as const),
+		conversationTitleForDisplay(matchingById.get(id)?.title);
+	const orderedPinned = useMemo(
+		() => orderPinnedRows(pinned, view.pins),
+		[pinned, view.pins],
+	);
+	const pinnedDrawnIds = useMemo(
+		() => orderedPinned.map((row) => row.session_id),
+		[orderedPinned],
+	);
+	const pinnedIndex = useMemo(
+		() => new Map(pinnedDrawnIds.map((id, index) => [id, index] as const)),
+		[pinnedDrawnIds],
 	);
 	/**
 	 * The move a menu item or the chord performs (issue #693).
@@ -4826,12 +4903,57 @@ export function ChatSidebar({
 	 * The fold key is the tag's own (`tag:<id>`), whatever the scope, which is
 	 * what makes folding Review here leave it folded in Time section.
 	 */
+	// Pre-compute tag buckets in `useMemo` so selection switches or unrelated
+	// renders do not re-bucket every section via `groupChatsByTag`.
+	const tagModeRows = useMemo(
+		() => (groupBy === "tag" ? [...orderedPinned, ...pagedRows] : []),
+		[groupBy, orderedPinned, pagedRows],
+	);
+	const tagModeGroups = useMemo(
+		() =>
+			groupBy === "tag"
+				? groupChatsByTag(tagModeRows, tagCategories, tagRowsGrouped)
+				: null,
+		[groupBy, tagModeRows, tagCategories, tagRowsGrouped],
+	);
+	const pinnedTagGroups = useMemo(
+		() =>
+			pinnedShown && groupBy === "section" && pinned.length > 0
+				? groupChatsByTag(orderedPinned, tagCategories, tagRowsGrouped)
+				: null,
+		[
+			pinnedShown,
+			groupBy,
+			pinned.length,
+			orderedPinned,
+			tagCategories,
+			tagRowsGrouped,
+		],
+	);
+	const sectionTagGroups = useMemo(() => {
+		if (groupBy !== "section" || !tagRowsGrouped) return null;
+		const map: Partial<
+			Record<ChatListSection, TagGroup<CanonicalSessionRow>[] | null>
+		> = {};
+		for (const key of Object.keys(sectioned) as ChatListSection[]) {
+			const bucket = sectioned[key];
+			if (bucket.length > 0) {
+				map[key] = groupChatsByTag(bucket, tagCategories, true);
+			}
+		}
+		return map;
+	}, [groupBy, tagRowsGrouped, sectioned, tagCategories]);
+
 	const taggedRows = (
 		rows: CanonicalSessionRow[],
 		scope: string,
 		topLevel = false,
+		pregrouped?: TagGroup<CanonicalSessionRow>[] | null,
 	) => {
-		const loaded = groupChatsByTag(rows, tagCategories, tagRowsGrouped);
+		const loaded =
+			pregrouped !== undefined
+				? pregrouped
+				: groupChatsByTag(rows, tagCategories, tagRowsGrouped);
 		if (!loaded) return rows.map((row) => sessionRow(row));
 		/*
 		 * Tag mode also draws the tags whose chats are all past the loaded page
@@ -4987,6 +5109,9 @@ export function ChatSidebar({
 		const teamDisplayLabel = row.binding?.team
 			? teamLabelFor(row.binding.team)
 			: "";
+		const relativeTimeLabel = relativeTime(row, listNow, view.basis) ?? "";
+		const peerLinkLabel =
+			row.link_down === true ? peerLinkDownLabel(row, listNow / 1000) : "";
 		return (
 			<MemoizedSessionRow
 				key={id}
@@ -5013,7 +5138,9 @@ export function ChatSidebar({
 				moveKey={moveKey}
 				remoteNetworkName={remoteNetworkName}
 				teamDisplayLabel={teamDisplayLabel}
-				listNow={listNow}
+				relativeTimeLabel={relativeTimeLabel}
+				peerLinkLabel={peerLinkLabel}
+				voiceActive={voiceEnabled && activeVoiceSessionId === id}
 				basis={view.basis}
 				groupBy={groupBy}
 				chatSidebarView={chatSidebarView}
@@ -5688,7 +5815,9 @@ export function ChatSidebar({
 				 * machine-wide slot, so a switch visibly moves it off the old row.
 				 * `shrink-0`: the title's clip pays for it.
 				 */}
-				<VoiceRowMarker sessionId={row.session_id} />
+				{voiceEnabled && activeVoiceSessionId === row.session_id && (
+					<VoiceRowMarker sessionId={row.session_id} />
+				)}
 				{/* In a flat list nothing else names the profile answering, so two
 			    untitled chats on different agents were indistinguishable. Nested
 			    rows already inherit the identity from their parent, and a row that
@@ -10548,7 +10677,7 @@ export function ChatSidebar({
 			 */}
 			{groupBy === "tag" && (
 				<div data-chat-section="tag">
-					{taggedRows([...orderedPinned, ...pagedRows], "tag", true)}
+					{taggedRows(tagModeRows, "tag", true, tagModeGroups)}
 				</div>
 			)}
 			{pinnedShown && groupBy === "section" && pinned.length > 0 && (
@@ -10565,7 +10694,7 @@ export function ChatSidebar({
 					className="relative"
 				>
 					{sectionLabel(t(SIDEBAR_SECTION_LABEL.pinned))}
-					{taggedRows(orderedPinned, "pinned")}
+					{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
 					 * the gap the row would land in, `bg-accent`'s colour step and nothing else -
@@ -10621,7 +10750,12 @@ export function ChatSidebar({
 								 */
 								key === firstSection ? markAllReadControl : undefined,
 							)}
-							{taggedRows(rows, key)}
+							{taggedRows(
+								rows,
+								key,
+								false,
+								sectionTagGroups ? (sectionTagGroups[key] ?? null) : null,
+							)}
 						</section>
 					);
 				})}
@@ -11410,4 +11544,4 @@ export function ChatSidebar({
 			</TooltipProvider>
 		</nav>
 	);
-}
+});

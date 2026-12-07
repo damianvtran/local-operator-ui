@@ -48,7 +48,7 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 		// which is specific to this component's interaction, not the passive metadata collection.
 		// addMentionedFile is removed as its functionality is centralized.
 
-		const { setViewMode } = useCanvasStore(); // Add setViewMode from canvas store
+		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleSpreadsheetClick = useCallback(
 			async (file: string) => {

@@ -315,20 +315,45 @@ export const ResizableDivider = ({
 		document.body.style.userSelect = "none";
 		addResizeCursorOverlay(horizontal ? "row-resize" : "col-resize");
 
+		let pendingWidth: number | null = null;
+		let rafId: number | null = null;
+		const flushWidth = () => {
+			rafId = null;
+			if (pendingWidth === null) return;
+			const nextWidth = pendingWidth;
+			pendingWidth = null;
+			onSidebarWidthChange(nextWidth);
+		};
+
+		// Coalesce high-frequency mousemove events onto one rAF per frame so
+		// dragging never drives multiple React/layout passes inside a single frame.
 		const onMouseMove = (moveEvent: MouseEvent) => {
 			if (!draggingRef.current) return;
 			/* The pointer's travel ALONG THE SEPARATOR'S AXIS. */
 			const delta = horizontal
 				? moveEvent.clientY - startY
 				: inlineDragDelta(moveEvent.clientX - startX, rtl ? "rtl" : "ltr");
-			onSidebarWidthChange(
-				dragTarget(startWidth, delta, side, minWidth, maxWidth),
-			);
+			pendingWidth = dragTarget(startWidth, delta, side, minWidth, maxWidth);
+			if (rafId === null) {
+				rafId = window.requestAnimationFrame(flushWidth);
+			}
 		};
 
 		const endDrag = (updateState: boolean) => {
 			if (!draggingRef.current) return;
 			draggingRef.current = false;
+			if (rafId !== null) {
+				window.cancelAnimationFrame(rafId);
+				rafId = null;
+			}
+			// Flush the latest pointer position on normal release; discard on unmount.
+			if (updateState && pendingWidth !== null) {
+				const finalWidth = pendingWidth;
+				pendingWidth = null;
+				onSidebarWidthChange(finalWidth);
+			} else {
+				pendingWidth = null;
+			}
 			if (updateState) {
 				setDragging(false);
 				setHovering(false);

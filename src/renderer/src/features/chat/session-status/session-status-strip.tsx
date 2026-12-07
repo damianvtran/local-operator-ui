@@ -14,6 +14,7 @@ import {
 import {
 	type FC,
 	type ReactNode,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -515,25 +516,92 @@ const CLOCK_MS = 1000;
  * tick, so attaching mid-turn cannot double-count and nothing is optimistically
  * written.
  */
-function useActiveSeconds(banked: number, startedAt: number | null): number {
-	const read = () =>
+function readFormattedDuration(
+	banked: number,
+	startedAt: number | null,
+): string {
+	const seconds =
 		startedAt === null
 			? banked
 			: banked + Math.max(0, (Date.now() - startedAt) / 1000);
-	const [seconds, setSeconds] = useState(read);
+	return formatDuration(seconds);
+}
+
+/**
+ * Isolated 1 Hz active-time cell storing the formatted string so ticks only
+ * re-render this leaf (and bail out when the formatted label is unchanged)
+ * instead of re-rendering the entire 1,200-line `SessionStatusStrip`.
+ */
+const LiveDurationText: FC<{
+	banked: number;
+	startedAt: number | null;
+	isJobDuration: boolean;
+	held: boolean;
+	onTextChange?: () => void;
+}> = memo(({ banked, startedAt, isJobDuration, held, onTextChange }) => {
+	useI18nLocale();
+	const [durationText, setDurationText] = useState(() =>
+		readFormattedDuration(banked, startedAt),
+	);
 	useEffect(() => {
 		if (startedAt === null) {
-			setSeconds(banked);
+			const next = readFormattedDuration(banked, null);
+			setDurationText((prev) => (prev === next ? prev : next));
 			return;
 		}
-		const tick = () =>
-			setSeconds(banked + Math.max(0, (Date.now() - startedAt) / 1000));
+		const tick = () => {
+			const next = readFormattedDuration(banked, startedAt);
+			setDurationText((prev) => (prev === next ? prev : next));
+		};
 		tick();
 		const timer = window.setInterval(tick, CLOCK_MS);
 		return () => window.clearInterval(timer);
 	}, [banked, startedAt]);
-	return seconds;
-}
+
+	// Re-check duration fit before paint when the formatted label changes width.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `durationText` is the trigger so width changes re-measure before paint.
+	useLayoutEffect(() => {
+		onTextChange?.();
+	}, [durationText, onTextChange]);
+
+	return (
+		<Reading
+			label={
+				isJobDuration
+					? durationText
+					: t("ui.chat.session_status.active_time_aria", {
+							duration: durationText,
+							explanation: t("ui.chat.session_status.duration_explanation"),
+						})
+			}
+			tooltip={
+				<TooltipLines
+					lines={
+						isJobDuration
+							? [durationText]
+							: [durationText, durationExplanation()]
+					}
+				/>
+			}
+			// Inert, like the spend beside it and like the band's own: it
+			// opens nothing, and this is the reading the band ranks least
+			// actionable. A readout rather than a disabled button for the
+			// same reason the cost is one - there is no picker for it to be
+			// unavailable FOR.
+			readout
+			held={held}
+		>
+			{/*
+			 * `tabular-nums`: the digits change once a second, and a
+			 * proportional `1` would shift the reading's width under the
+			 * reader as the number ticks.
+			 */}
+			<span className="font-mono text-mono-sm tabular-nums">
+				{durationText}
+			</span>
+		</Reading>
+	);
+});
 
 /**
  * What a reading says when it is drawn from the HELD snapshot rather than from
@@ -1180,7 +1248,7 @@ const draftEffortLine = () => t("ui.chat.session_status.conversation_starting");
  * ResizeObserver rather than leaving a clock running for an absent snapshot.
  * The boundary adds no DOM and changes none of the duration inputs/readings.
  */
-export const SessionStatusStrip: FC<SessionStatusStripProps> = (props) => {
+export const SessionStatusStrip: FC<SessionStatusStripProps> = memo((props) => {
 	const {
 		frontend,
 		draft = false,
@@ -1227,7 +1295,7 @@ export const SessionStatusStrip: FC<SessionStatusStripProps> = (props) => {
 	}
 
 	return <SessionStatusReadings {...props} />;
-};
+});
 
 const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	composerPickerHost,
@@ -1364,11 +1432,6 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					frontend?.activity_started_at,
 				)
 			: jobDuration;
-	const activeSeconds = useActiveSeconds(
-		duration?.banked ?? 0,
-		duration?.startedAt ?? null,
-	);
-	const durationText = duration ? formatDuration(activeSeconds) : "";
 	/*
 	 * THE DURATION'S FIT IS MEASURED FROM THE ROW, not declared from a width or a
 	 * state.
@@ -1505,15 +1568,28 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			gapFitsDuration(gap, element.getBoundingClientRect().width),
 		);
 	}, []);
-	/*
-	 * NO DEPENDENCY ARRAY, deliberately: this runs after every render, which is what
-	 * makes a 1Hz tick or a value that changes width re-measure before the frame is
-	 * painted. `setDurationFits` is a no-op when the boolean did not change, so the
-	 * extra renders settle here rather than looping.
-	 */
+	const hasDuration = duration !== null;
+	// Guard on active non-docked duration and explicit deps so keystrokes or
+	// docked-composer renders skip `getComputedStyle` / `getBoundingClientRect`.
+	// 1 Hz ticks re-measure via `LiveDurationText`'s own `onTextChange` hook.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: explicit content deps re-run before paint whenever strip readings change.
 	useLayoutEffect(() => {
+		if (!hasDuration || isComposerDock) return;
 		measureDurationFit();
-	});
+	}, [
+		hasDuration,
+		isComposerDock,
+		measureDurationFit,
+		frontend,
+		duration?.banked,
+		duration?.startedAt,
+		held,
+		costChannels,
+		pendingModel,
+		pendingEffort,
+		draftResolution,
+		controlsThirdBox,
+	]);
 	/*
 	 * The observers cover the changes no render inside this component can see: the
 	 * ROW (a dragged `--lo-chat-measure` changes its width while the column stays
@@ -1522,7 +1598,6 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * the DURATION itself (its text or the face it is set in). Installed only when
 	 * there is a duration to measure, and reinstalled when that changes.
 	 */
-	const hasDuration = duration !== null;
 	useEffect(() => {
 		if (!hasDuration || isComposerDock) return;
 		const strip = stripRef.current;
@@ -2341,43 +2416,13 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 								}
 					}
 				>
-					<Reading
-						label={
-							jobDuration
-								? durationText
-								: t("ui.chat.session_status.active_time_aria", {
-										duration: durationText,
-										explanation: t(
-											"ui.chat.session_status.duration_explanation",
-										),
-									})
-						}
-						tooltip={
-							<TooltipLines
-								lines={
-									jobDuration
-										? [durationText]
-										: [durationText, durationExplanation()]
-								}
-							/>
-						}
-						// Inert, like the spend beside it and like the band's own: it
-						// opens nothing, and this is the reading the band ranks least
-						// actionable. A readout rather than a disabled button for the
-						// same reason the cost is one - there is no picker for it to be
-						// unavailable FOR.
-						readout
-						held={held}
-					>
-						{/*
-						 * `tabular-nums`: the digits change once a second, and a
-						 * proportional `1` would shift the reading's width under the
-						 * reader as the number ticks.
-						 */}
-						<span className="font-mono text-mono-sm tabular-nums">
-							{durationText}
-						</span>
-					</Reading>
+					<LiveDurationText
+						banked={duration.banked}
+						startedAt={duration.startedAt}
+						isJobDuration={Boolean(jobDuration)}
+						held={Boolean(held)}
+						onTextChange={isComposerDock ? undefined : measureDurationFit}
+					/>
 				</span>
 			)}
 		</div>

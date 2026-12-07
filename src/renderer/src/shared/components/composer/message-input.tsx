@@ -3855,15 +3855,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * before and after that Enter, so both take the caller's answer.
 		 */
 		const paneHasSession = propPaneHasSession ?? false;
+		const activeTeam = sessionStatus?.frontend?.active_team;
+		const activeAgent = sessionStatus?.frontend?.active_agent;
+		const activeProfile = useMemo(
+			() => ({
+				team: activeTeam,
+				agent: activeAgent,
+			}),
+			[activeTeam, activeAgent],
+		);
 		const slash = useSlashCompletion({
 			inputValue: newMessage,
 			selectionStart: caret,
 			sessionId: slashSessionId,
 			paneHasSession,
-			activeProfile: {
-				team: sessionStatus?.frontend?.active_team,
-				agent: sessionStatus?.frontend?.active_agent,
-			},
+			activeProfile,
 			activeModel: activeModelForDefault(
 				sessionStatus?.frontend?.effective_model ??
 					sessionStatus?.frontend?.selected_model,
@@ -4343,8 +4349,12 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const storedUnredactedChars = useConversationInputStore((s) =>
 			conversationId ? s.getUnredactedChars(conversationId) : 0,
 		);
+		// Only read the raw draft string when this conversation actually carries
+		// unredacted characters so ordinary keystrokes keep a stable `""` slice.
 		const storedDraftText = useConversationInputStore((s) =>
-			conversationId ? s.getCurrentInput(conversationId) : "",
+			conversationId && s.getUnredactedChars(conversationId) > 0
+				? s.getCurrentInput(conversationId)
+				: "",
 		);
 		useEffect(() => {
 			if (storedUnredactedChars <= 0) return;
@@ -7124,6 +7134,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * one press cost two height changes (design round 3, D14).
 		 */
 		const hasMeasuredNonEmpty = useRef(false);
+		const prevAutosizeRef = useRef<{
+			conversationId: string | undefined;
+			len: number;
+			newlines: number;
+			recording: boolean;
+			transcribing: boolean;
+			preparing: boolean;
+		}>({
+			conversationId,
+			len: 0,
+			newlines: 0,
+			recording: false,
+			transcribing: false,
+			preparing: false,
+		});
 		useEffect(() => {
 			const el = textareaRef.current;
 			if (!el) return;
@@ -7134,11 +7159,49 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			// dedicated `gatedEmpty` layout effect below.
 			const emptyIdle =
 				newMessage === "" && !isRecording && !isTranscribing && !isPreparing;
+			const prev = prevAutosizeRef.current;
+			let newlines = 0;
+			for (let i = 0; i < newMessage.length; i += 1) {
+				if (newMessage.charCodeAt(i) === 10) newlines += 1;
+			}
+			const next = {
+				conversationId,
+				len: newMessage.length,
+				newlines,
+				recording: isRecording,
+				transcribing: isTranscribing,
+				preparing: isPreparing,
+			};
+			prevAutosizeRef.current = next;
 			if (emptyIdle && !hasMeasuredNonEmpty.current) return;
 			if (!emptyIdle) hasMeasuredNonEmpty.current = true;
+			// When text grows (or keeps length) inside the same conversation without
+			// losing line breaks or toggling voice state and does not overflow its
+			// current height, skip the synchronous `height = "auto"` collapse reflow.
+			// Deletes, clears, conversation switches, and pastes that shrink lines
+			// still fall through to `height = "auto"`.
+			if (
+				prev.conversationId === next.conversationId &&
+				prev.recording === next.recording &&
+				prev.transcribing === next.transcribing &&
+				prev.preparing === next.preparing &&
+				next.len >= prev.len &&
+				next.newlines >= prev.newlines &&
+				el.clientHeight > 0 &&
+				el.scrollHeight <= el.clientHeight
+			) {
+				return;
+			}
 			el.style.height = "auto";
 			el.style.height = `${el.scrollHeight}px`;
-		}, [newMessage, textareaRef, isRecording, isTranscribing, isPreparing]);
+		}, [
+			conversationId,
+			newMessage,
+			textareaRef,
+			isRecording,
+			isTranscribing,
+			isPreparing,
+		]);
 
 		/*
 		 * A HOST-GATED EMPTY BOX FITS ITS SENTENCE (#1458 design r1 D3 / UX U9).

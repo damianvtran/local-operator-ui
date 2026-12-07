@@ -64,11 +64,15 @@ export type McpListEnvelope = DesktopControlResult<DesktopMcpState>;
  */
 export const fetchMcpList = async (
 	sessionId: string,
+	options?: { signal?: AbortSignal },
 ): Promise<DesktopMcpState> => {
-	const envelope = await desktopResult<McpListEnvelope>({
-		op: "mcp.list",
-		sessionId,
-	});
+	const envelope = await desktopResult<McpListEnvelope>(
+		{
+			op: "mcp.list",
+			sessionId,
+		},
+		options,
+	);
 	return envelope.data;
 };
 

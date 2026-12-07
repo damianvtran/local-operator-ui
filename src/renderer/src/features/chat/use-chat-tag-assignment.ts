@@ -13,7 +13,7 @@ import {
 	isTagsConflict,
 	useSessionTagsStore,
 } from "@shared/store/session-tags-store";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TagCategory, TagRef } from "../../../../shared/desktop-contract";
 
 export type TagCommitFailure = "failed" | "conflict" | "remote" | "full";
@@ -58,14 +58,17 @@ export function useChatTagAssignment({
 	primary: string | null;
 	revision?: string | null;
 }) {
-	const {
-		categories,
-		loading,
-		error: loadError,
-		fetchCategories,
-		replaceCategories,
-		assignSessionTags,
-	} = useSessionTagsStore();
+	// Atomic selectors keep unrelated tag-store mutations from re-rendering the composer.
+	const categories = useSessionTagsStore((state) => state.categories);
+	const loading = useSessionTagsStore((state) => state.loading);
+	const loadError = useSessionTagsStore((state) => state.error);
+	const fetchCategories = useSessionTagsStore((state) => state.fetchCategories);
+	const replaceCategories = useSessionTagsStore(
+		(state) => state.replaceCategories,
+	);
+	const assignSessionTags = useSessionTagsStore(
+		(state) => state.assignSessionTags,
+	);
 	const [ids, setIds] = useState(() => tags?.map((tag) => tag.id) ?? []);
 	const [held, setHeld] = useState(primary);
 	const [pending, setPending] = useState(false);
@@ -76,10 +79,13 @@ export function useChatTagAssignment({
 	const currentRevision = useRef(revision ?? null);
 	// Deleted categories cannot be resubmitted from a stale selection. Preserve
 	// the assignment order so removing the primary previews server fallback.
-	const selected =
-		loading || loadError !== null
-			? ids
-			: ids.filter((id) => categories.some((tag) => tag.id === id));
+	const selected = useMemo(
+		() =>
+			loading || loadError !== null
+				? ids
+				: ids.filter((id) => categories.some((tag) => tag.id === id)),
+		[loading, loadError, ids, categories],
+	);
 	const effectivePrimary = draftPrimary(selected, held);
 	useEffect(() => {
 		if (loading || loadError) return;
@@ -217,9 +223,8 @@ export function useChatTagAssignment({
 				 * revision and 409s forever; without re-seeding the selection, the retry
 				 * would write our pre-conflict tags over the other client's edit.
 				 */
-				const fresh = useCanonicalSessionsStore
-					.getState()
-					.sessions.find((row) => row.session_id === sessionId);
+				const fresh =
+					useCanonicalSessionsStore.getState().sessionsById[sessionId];
 				if (fresh) {
 					const freshIds = fresh.tags?.map((tag) => tag.id) ?? [];
 					if (fresh.tags_revision !== undefined)

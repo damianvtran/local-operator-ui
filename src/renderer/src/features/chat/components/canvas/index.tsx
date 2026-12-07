@@ -535,8 +535,10 @@ const CanvasComponent: FC<CanvasProps> = ({
 		getPlatform();
 	}, []);
 
-	const { addFileAndSelect, setViewMode, addMentionedFile } = useCanvasStore();
-	const { removeManager } = useUndoManagerStore();
+	const addFileAndSelect = useCanvasStore((s) => s.addFileAndSelect);
+	const setViewMode = useCanvasStore((s) => s.setViewMode);
+	const addMentionedFile = useCanvasStore((s) => s.addMentionedFile);
+	const removeManager = useUndoManagerStore((s) => s.removeManager);
 
 	const handleOpenFile = useCallback(async () => {
 		if (conversationId) {

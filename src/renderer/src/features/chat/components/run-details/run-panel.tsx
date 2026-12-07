@@ -59,8 +59,8 @@ import {
 	Columns2,
 	PanelRightClose,
 } from "lucide-react";
-import type { RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FC, RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
 import type { DeliveryMode } from "../../composer-send-key";
 import { RunChildReader } from "./run-child-reader";
@@ -180,7 +180,7 @@ const siblingsOf = (
 ): SubagentRow[] =>
 	rows.filter((candidate) => candidate.parentJobId === row.parentJobId);
 
-export const RunPanel = ({
+const RunPanelBase: FC<RunPanelProps> = ({
 	details,
 	mcpServers,
 	mcpGrantRunning,
@@ -1179,3 +1179,6 @@ export const RunPanel = ({
 		</section>
 	);
 };
+
+export const RunPanel = memo(RunPanelBase);
+RunPanel.displayName = "RunPanel";

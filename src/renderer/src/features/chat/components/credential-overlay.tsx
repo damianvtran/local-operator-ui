@@ -177,6 +177,7 @@ export const CredentialOverlay = ({
 	const ownRef = useRef<HTMLDivElement | null>(null);
 	const overlayRef = mirrorRef ?? ownRef;
 	const plan = paintPlan(text, payloads.values(), capture);
+	const hasSpans = planPaintsAnything(plan);
 
 	/*
 	 * Geometry, re-measured on every change rather than assumed from the classes.
@@ -201,8 +202,10 @@ export const CredentialOverlay = ({
 	 * the same subscription is registered here, beside the scroll listener, rather
 	 * than left as a property the chip layer inherits.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the sync must re-run after EVERY render that changes the text or the rung, because the textarea's own height (and therefore its clientWidth once its scrollbar appears) is a function of the text; the body reads only refs, which is why the list has to be carried by hand.
+	// Keep scroll + ResizeObserver mounted stably while credential spans exist
+	// instead of tearing down and reconstructing on every keystroke.
 	useLayoutEffect(() => {
+		if (!hasSpans) return;
 		const field = fieldRef.current;
 		const overlay = overlayRef.current;
 		if (!field || !overlay) return;
@@ -212,22 +215,33 @@ export const CredentialOverlay = ({
 			overlay.scrollTop = field.scrollTop;
 			overlay.scrollLeft = field.scrollLeft;
 		};
-		sync();
-		field.addEventListener("scroll", sync);
+		field.addEventListener("scroll", sync, { passive: true });
 		const observer = new ResizeObserver(sync);
 		observer.observe(field);
 		return () => {
 			field.removeEventListener("scroll", sync);
 			observer.disconnect();
 		};
-	}, [fieldRef, text, isSmallView]);
+	}, [fieldRef, overlayRef, hasSpans]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the sync must re-run after EVERY render that changes the text or the rung while credential spans are painted, because the textarea's own height (and therefore its clientWidth once its scrollbar appears) is a function of the text; the body reads only refs, which is why the list has to be carried by hand.
+	useLayoutEffect(() => {
+		if (!hasSpans) return;
+		const field = fieldRef.current;
+		const overlay = overlayRef.current;
+		if (!field || !overlay) return;
+		overlay.style.width = `${field.clientWidth}px`;
+		overlay.style.height = `${field.clientHeight}px`;
+		overlay.scrollTop = field.scrollTop;
+		overlay.scrollLeft = field.scrollLeft;
+	}, [fieldRef, overlayRef, hasSpans, text, isSmallView]);
 
 	/*
 	 * MOUNTED ONLY WHILE IT HAS SOMETHING TO PAINT (§7.1). The ordinary composer —
 	 * no marker, no open capture — keeps exactly the render path it had, and pays
 	 * nothing for this feature beyond one predicate. See `planPaintsAnything`.
 	 */
-	if (!planPaintsAnything(plan)) return null;
+	if (!hasSpans) return null;
 
 	return (
 		<div

@@ -3,6 +3,7 @@ import { TOOLTIP_DELAY_MS } from "@shared/components/ui/tooltip";
 import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { cn } from "@shared/lib/utils";
 import {
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -90,7 +91,7 @@ const FADE_PX = 12;
 /** The machine's own preference, read once per row by the app's shared hook. */
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
-export function ChatRowTitle({
+export const ChatRowTitle = memo(function ChatRowTitle({
 	text,
 	variant = "sidebar",
 }: { text: string; variant?: "sidebar" | "workspace-tab" }) {
@@ -343,4 +344,4 @@ export function ChatRowTitle({
 			)}
 		</span>
 	);
-}
+});

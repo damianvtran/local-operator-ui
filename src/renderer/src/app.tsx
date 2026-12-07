@@ -6,7 +6,7 @@ import {
 import { WorkspaceFrame } from "@shared/components/common/workspace-frame";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { FC } from "react";
-import { Suspense, lazy, useEffect } from "react";
+import { Suspense, lazy, memo, useEffect, useMemo } from "react";
 import {
 	Navigate,
 	Route,
@@ -203,6 +203,113 @@ const BrowserWebauthnPrompt = lazy(() =>
 	})),
 );
 
+// Leaf null-rendering hosts isolate feed, attention, and busy-rule subscriptions
+// so their updates never re-render the entire <App /> router subtree.
+const I18nLocaleSyncHost: FC = memo(() => {
+	useI18nLocaleSync();
+	return null;
+});
+
+const SettingsIntentsSyncHost: FC = memo(() => {
+	useSettingsIntentsSync();
+	return null;
+});
+
+const QueuedAskAttentionHost: FC = memo(() => {
+	useQueuedAskAttention();
+	return null;
+});
+
+const AgentMessagesOnboardingHost: FC<{
+	displayedSessionId: string | undefined;
+	archiveEnabled: boolean;
+	baseBlocked: boolean;
+	sessionId: string | null;
+}> = memo(({ displayedSessionId, archiveEnabled, baseBlocked, sessionId }) => {
+	/*
+	 * The §5.3 busy rule (staged draft, unsent composer text, turn in flight,
+	 * archive confirmation, passkey chooser) lives in the feature's own hook so
+	 * its terms and their tests stay in one place. The hook only reports the
+	 * fact; WHEN the on-ramp may present is the model's boundary-latched
+	 * decision (`armBoundary`).
+	 */
+	const agentMessagesBusy = useAgentMessagesBusy({
+		displayedSessionId,
+		archiveEnabled,
+	});
+	return (
+		<AgentMessagesOnboarding
+			blocked={baseBlocked || agentMessagesBusy}
+			sessionId={sessionId}
+		/>
+	);
+});
+
+const AidaFirstRunAutoGreetHost: FC<{
+	aidaCapable: boolean;
+	aidaState: ReturnType<typeof useAidaTarget>["data"];
+	statusUpdatedAt: number;
+	onboardingSettled: boolean;
+	onboardingActive: boolean;
+	baseModalOpen: boolean;
+	pathname: string;
+	displayedSessionId: string | undefined;
+	archiveEnabled: boolean;
+	navigate: ReturnType<typeof useNavigate>;
+}> = memo(
+	({
+		aidaCapable,
+		aidaState,
+		statusUpdatedAt,
+		onboardingSettled,
+		onboardingActive,
+		baseModalOpen,
+		pathname,
+		displayedSessionId,
+		archiveEnabled,
+		navigate,
+	}) => {
+		const connectDialogOpen = useConnectProviderStore((state) => state.open);
+		const settingsDialogOpen = useSettingsDialogStore((state) => state.open);
+		const languageDialogOpen = useLanguageDialogStore((state) => state.open);
+		const declinedMeetAida = useOnboardingStore(
+			(state) => state.declinedMeetAida,
+		);
+		/*
+		 * Proactively hand a fresh install over to Aida once a provider/subscription/
+		 * Radient/API key is available, first-time-user onboarding has settled as
+		 * `"returning"`, and setup/overlay dialogs are closed. Uses
+		 * `useAidaAutoGreetBusy` (which allows an untouched launch-seeded empty draft
+		 * while blocking on actual typed input, active turns, archive confirmation,
+		 * or WebAuthn prompts) and `isEmptyChatLanding` (`displayedSessionId == null`
+		 * handles `undefined` from `panelSessionIdOfView`).
+		 */
+		const aidaAutoGreetBusy = useAidaAutoGreetBusy({
+			displayedSessionId,
+			archiveEnabled,
+		});
+		useAidaFirstRunAutoGreet({
+			aidaCapable,
+			aidaState,
+			statusUpdatedAt,
+			onboardingSettled,
+			onboardingActive,
+			connectDialogOpen,
+			settingsDialogOpen,
+			otherModalOpen: baseModalOpen || languageDialogOpen,
+			declinedInSession: declinedMeetAida,
+			onEmptyChatLanding: isEmptyChatLanding({
+				pathname,
+				displayedSessionId,
+				aidaSessionId: aidaState?.session_id,
+			}),
+			busy: aidaAutoGreetBusy,
+			navigate,
+		});
+		return null;
+	},
+);
+
 /**
  * Main application component
  *
@@ -228,20 +335,6 @@ const App: FC = () => {
 	 */
 	const backgroundLocation = useSettingsUrlBridge();
 	/*
-	 * The i18n locale store's writer: mirrors the capabilities answer into it —
-	 * the device locale before any answer, the backend's resolved language
-	 * after (RFC §2.5). Mounted once, beside the window chrome, for the same
-	 * one-value reason; it renders nothing.
-	 */
-	useI18nLocaleSync();
-	/*
-	 * The settings-intent mirror's baselines (boot + every feed reconnect) and
-	 * the model picker's warm catalogue. Mounted once: it holds no state of its
-	 * own, and a second mount would only repeat the same reads. Inert unless the
-	 * backend advertises `settings_intents`.
-	 */
-	useSettingsIntentsSync();
-	/*
 	 * The document root's `dir`/`lang`, derived from the locale manifest and
 	 * re-written whenever the store moves. Mounted here, once, for the same
 	 * reason as the writer above: one document has one direction, and a second
@@ -257,12 +350,20 @@ const App: FC = () => {
 		openRadientConsole,
 		onLowCreditsDialogClose,
 	} = useLowCreditsDialog();
-	const {
-		isCommandPaletteOpen,
-		isCreateAgentDialogOpen,
-		isSidebarCollapsed,
-		closeCreateAgentDialog,
-	} = useUiPreferencesStore();
+	// Atomic selectors so unrelated preference updates (e.g. sidebar resize,
+	// tab switches, pane widths) never re-render the root <App /> shell.
+	const isCommandPaletteOpen = useUiPreferencesStore(
+		(state) => state.isCommandPaletteOpen,
+	);
+	const isCreateAgentDialogOpen = useUiPreferencesStore(
+		(state) => state.isCreateAgentDialogOpen,
+	);
+	const isSidebarCollapsed = useUiPreferencesStore(
+		(state) => state.isSidebarCollapsed,
+	);
+	const closeCreateAgentDialog = useUiPreferencesStore(
+		(state) => state.closeCreateAgentDialog,
+	);
 
 	/*
 	 * The browser view's overlay policy (design 11.3), registered where the
@@ -387,69 +488,80 @@ const App: FC = () => {
 		[bridgeState],
 	);
 
-	const routes = createRoutesFromElements(
-		<>
-			<Route
-				path="/"
-				handle="redirect"
-				element={<Navigate to="/chat" replace />}
-			/>
-			<Route path="/chat" handle="chat" element={<ChatPage />} />
-			<Route path="/chat/:agentId" handle="chat" element={<ChatPage />} />
-			<Route path="/agents" handle="full-height" element={<AgentsPage />} />
-			<Route
-				path="/agents/:agentId"
-				handle="full-height"
-				element={<AgentsPage />}
-			/>
-			<Route path="/agent-hub" element={<AgentHubPage />} />
-			<Route path="/agent-hub/:agentId" element={<AgentDetailsPage />} />
-			<Route path="/schedules" element={<SchedulesPage />} />
-			<Route path="/projects" element={<ProjectsPage />} />
-			<Route path="/projects/:projectId" element={<ProjectsPage />} />
-			<Route path="/browser" handle="chrome" element={<BrowserPage />} />
-			{/* Mounted only with `features.library`: without it `/library`
-		    falls through to the catch-all, like any unknown path. */}
-			{/* `features.notifications`: below it `/notifications`
-		    falls through to the catch-all, like `/library`. */}
-			{notificationsState === "enabled" && (
+	const notificationsEnabled = notificationsState === "enabled";
+	const libraryEnabled = libraryState === "enabled";
+	const bridgeEnabled = bridgeState === "enabled";
+	const meshEnabled = meshState === "enabled";
+	const routes = useMemo(
+		() =>
+			createRoutesFromElements(
 				<>
-					<Route path="/notifications" element={<NotificationsPage />} />
 					<Route
-						path="/notifications/:notificationId"
-						element={<NotificationsPage />}
+						path="/"
+						handle="redirect"
+						element={<Navigate to="/chat" replace />}
 					/>
-				</>
-			)}
-			{libraryState === "enabled" && (
-				<>
-					<Route path="/library" element={<LibraryPage />} />
-					<Route path="/library/assets/:assetId" element={<LibraryPage />} />
-				</>
-			)}
-			{/* The Team Bridge page. The SIDEBAR row is the Library lane's
-		    overflow group (one nav file, one owner); this route makes the
-		    page reachable by URL and by that row the moment it lands.
-		    Mounted only with `features.team_bridge_conversations`:
-		    `team_bridge` alone is the pair lane, whose backends do
-		    not have these routes. */}
-			{bridgeState === "enabled" && (
-				<Route
-					path="/team-bridge"
-					handle="bridge"
-					element={<TeamBridgePage />}
-				/>
-			)}
-			{/* Mounted only with `features.peers`: without it `/mesh` falls through
-		    to the catch-all like any unknown path, rather than rendering a tab
-		    for a feature this backend does not have. */}
-			{meshState === "enabled" && <Route path="/mesh" element={<MeshPage />} />}
-			<Route
-				path="*"
-				handle="redirect"
-				element={<Navigate to="/chat" replace />}
-			/>
-		</>,
+					<Route path="/chat" handle="chat" element={<ChatPage />} />
+					<Route path="/chat/:agentId" handle="chat" element={<ChatPage />} />
+					<Route path="/agents" handle="full-height" element={<AgentsPage />} />
+					<Route
+						path="/agents/:agentId"
+						handle="full-height"
+						element={<AgentsPage />}
+					/>
+					<Route path="/agent-hub" element={<AgentHubPage />} />
+					<Route path="/agent-hub/:agentId" element={<AgentDetailsPage />} />
+					<Route path="/schedules" element={<SchedulesPage />} />
+					<Route path="/projects" element={<ProjectsPage />} />
+					<Route path="/projects/:projectId" element={<ProjectsPage />} />
+					<Route path="/browser" handle="chrome" element={<BrowserPage />} />
+					{/* Mounted only with `features.library`: without it `/library`
+				    falls through to the catch-all, like any unknown path. */}
+					{/* `features.notifications`: below it `/notifications`
+				    falls through to the catch-all, like `/library`. */}
+					{notificationsEnabled && (
+						<>
+							<Route path="/notifications" element={<NotificationsPage />} />
+							<Route
+								path="/notifications/:notificationId"
+								element={<NotificationsPage />}
+							/>
+						</>
+					)}
+					{libraryEnabled && (
+						<>
+							<Route path="/library" element={<LibraryPage />} />
+							<Route
+								path="/library/assets/:assetId"
+								element={<LibraryPage />}
+							/>
+						</>
+					)}
+					{/* The Team Bridge page. The SIDEBAR row is the Library lane's
+				    overflow group (one nav file, one owner); this route makes the
+				    page reachable by URL and by that row the moment it lands.
+				    Mounted only with `features.team_bridge_conversations`:
+				    `team_bridge` alone is the pair lane, whose backends do
+				    not have these routes. */}
+					{bridgeEnabled && (
+						<Route
+							path="/team-bridge"
+							handle="bridge"
+							element={<TeamBridgePage />}
+						/>
+					)}
+					{/* Mounted only with `features.peers`: without it `/mesh` falls through
+				    to the catch-all like any unknown path, rather than rendering a tab
+				    for a feature this backend does not have. */}
+					{meshEnabled && <Route path="/mesh" element={<MeshPage />} />}
+					<Route
+						path="*"
+						handle="redirect"
+						element={<Navigate to="/chat" replace />}
+					/>
+				</>,
+			),
+		[notificationsEnabled, libraryEnabled, bridgeEnabled, meshEnabled],
 	);
 	// Use the enabled router table itself for frame placement. Prefixes like
 	// /browser-old or an unmatched detail must take the real redirect, not a
@@ -567,14 +679,6 @@ const App: FC = () => {
 	 */
 	useConsoleAttention();
 
-	/*
-	 * The window's claim about conversations holding an open queued ask, pushed to
-	 * app-main so the dock/tray badge counts a queued ask once instead of as a
-	 * blocking question (`shared/app-attention-queued-asks.ts`). Mounted here, once,
-	 * because it speaks for the whole window rather than for a row.
-	 */
-	useQueuedAskAttention();
-
 	// A notification click names a canonical conversation; opening it is the
 	// whole effect. Any pending gate stays pending until an explicit in-app
 	// answer, so a stray click can never approve anything.
@@ -600,15 +704,9 @@ const App: FC = () => {
 	 * here rather than re-derived (design §10.4's "the pane opens only if the app
 	 * is displaying that session").
 	 */
-	const aidaCapabilities = useDesktopCapabilities();
-	const aidaCapable = desktopFeatureEnabled(aidaCapabilities.data, "aida", 1);
+	// Reuse `capabilities` read above rather than mounting a second observer.
+	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const durableAida = useAidaTarget(aidaCapable);
-	const connectDialogOpen = useConnectProviderStore((state) => state.open);
-	const settingsDialogOpen = useSettingsDialogStore((state) => state.open);
-	const languageDialogOpen = useLanguageDialogStore((state) => state.open);
-	const declinedMeetAida = useOnboardingStore(
-		(state) => state.declinedMeetAida,
-	);
 	const displayedSessionId = useCanonicalSessionsStore((state) => {
 		const draft = state.activeDraftKey
 			? state.drafts[state.activeDraftKey]
@@ -618,52 +716,6 @@ const App: FC = () => {
 			draft?.sessionId,
 			state.activeSessionId,
 		);
-	});
-	/*
-	 * The §5.3 busy rule (staged draft, unsent composer text, turn in flight,
-	 * archive confirmation, passkey chooser) lives in the feature's own hook so
-	 * its terms and their tests stay in one place. The hook only reports the
-	 * fact; WHEN the on-ramp may present is the model's boundary-latched
-	 * decision (`armBoundary`).
-	 */
-	const agentMessagesBusy = useAgentMessagesBusy({
-		displayedSessionId,
-		archiveEnabled,
-	});
-	/*
-	 * Proactively hand a fresh install over to Aida once a provider/subscription/
-	 * Radient/API key is available, first-time-user onboarding has settled as
-	 * `"returning"`, and setup/overlay dialogs are closed. Uses
-	 * `useAidaAutoGreetBusy` (which allows an untouched launch-seeded empty draft
-	 * while blocking on actual typed input, active turns, archive confirmation,
-	 * or WebAuthn prompts) and `isEmptyChatLanding` (`displayedSessionId == null`
-	 * handles `undefined` from `panelSessionIdOfView`).
-	 */
-	const aidaAutoGreetBusy = useAidaAutoGreetBusy({
-		displayedSessionId,
-		archiveEnabled,
-	});
-	useAidaFirstRunAutoGreet({
-		aidaCapable,
-		aidaState: durableAida.data,
-		statusUpdatedAt: durableAida.dataUpdatedAt,
-		onboardingSettled: onboardingDecision === "returning",
-		onboardingActive: isOnboardingActive,
-		connectDialogOpen,
-		settingsDialogOpen,
-		otherModalOpen:
-			isCommandPaletteOpen ||
-			isCreateAgentDialogOpen ||
-			isLowCreditsDialogOpen ||
-			languageDialogOpen,
-		declinedInSession: declinedMeetAida,
-		onEmptyChatLanding: isEmptyChatLanding({
-			pathname,
-			displayedSessionId,
-			aidaSessionId: durableAida.data?.session_id,
-		}),
-		busy: aidaAutoGreetBusy,
-		navigate,
 	});
 	/* The console pane's slot claim, for a banner click that names a surface (design
 	 * 12.3): the click lands the conversation AND the pane that shows it. */
@@ -987,6 +1039,29 @@ const App: FC = () => {
 	return (
 		<OnboardingProvider>
 			{/*
+			 * Isolated null-rendering sync hosts: keep desktop-feed, queued-ask
+			 * attention, and auto-greet busy hooks from re-rendering <App />.
+			 */}
+			<I18nLocaleSyncHost />
+			<SettingsIntentsSyncHost />
+			<QueuedAskAttentionHost />
+			<AidaFirstRunAutoGreetHost
+				aidaCapable={aidaCapable}
+				aidaState={durableAida.data}
+				statusUpdatedAt={durableAida.dataUpdatedAt}
+				onboardingSettled={onboardingDecision === "returning"}
+				onboardingActive={isOnboardingActive}
+				baseModalOpen={
+					isCommandPaletteOpen ||
+					isCreateAgentDialogOpen ||
+					isLowCreditsDialogOpen
+				}
+				pathname={pathname}
+				displayedSessionId={displayedSessionId}
+				archiveEnabled={archiveEnabled}
+				navigate={navigate}
+			/>
+			{/*
 			 * SESSION VOICE'S CONTROLLER, at the root rather than in the chat page, so
 			 * an exchange survives navigation: words sent from one route are answered
 			 * aloud on any other. It renders nothing (`features/voice`).
@@ -1221,13 +1296,14 @@ const App: FC = () => {
 					    onboarding, credits, palette or agent-creation consent, and it
 					    waits while the displayed conversation is streaming or a composer
 					    draft is staged (§5.3's busy rule). */}
-					<AgentMessagesOnboarding
-						blocked={
+					<AgentMessagesOnboardingHost
+						displayedSessionId={displayedSessionId}
+						archiveEnabled={archiveEnabled}
+						baseBlocked={
 							isOnboardingActive ||
 							isLowCreditsDialogOpen ||
 							isCommandPaletteOpen ||
-							isCreateAgentDialogOpen ||
-							agentMessagesBusy
+							isCreateAgentDialogOpen
 						}
 						sessionId={durableAida.data?.session_id ?? null}
 					/>

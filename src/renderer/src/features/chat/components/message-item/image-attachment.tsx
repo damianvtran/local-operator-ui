@@ -269,7 +269,7 @@ export const ImageAttachment: FC<ImageAttachmentProps> = memo(
 		const [expanded, setExpanded] = useState(false);
 		const pictureRef = useRef<HTMLButtonElement>(null);
 		const setCanvasOpen = useUiPreferencesStore((s) => s.setCanvasOpen);
-		const { setViewMode } = useCanvasStore();
+		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleShowInCanvas = useCallback(async () => {
 			const title = getFileName(file);

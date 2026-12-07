@@ -66,7 +66,7 @@ export const MessageControls: FC<MessageControlsProps> = ({
 }) => {
 	useI18nLocale();
 	const [copied, setCopied] = useState(false);
-	const { playSpeech } = useSpeechStore();
+	const playSpeech = useSpeechStore((s) => s.playSpeech);
 	/*
 	 * THE TARGET IS THE CONVERSATION'S ROLE AGENT, not the identity this strip is
 	 * handed (`@shared/lib/speech-target` carries the argument). What is read here
