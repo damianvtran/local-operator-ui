@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	mkdirSync,
@@ -22,6 +23,7 @@ import {
 	refusesLocalRosettaExec,
 	runChecks,
 	seedVersionCheck,
+	verifyArtifactsParallel,
 } from "./verify-macos-artifacts.mjs";
 
 /*
@@ -608,4 +610,210 @@ test("an x64 node on Apple silicon counts as an arm64 host", () => {
 	assert.equal(ask("x64", "darwin", false), "x64");
 	assert.equal(ask("arm64", "darwin", new Error("never asked")), "arm64");
 	assert.equal(ask("x64", "linux", new Error("never asked")), "x64");
+});
+
+test("verifyArtifactsParallel preserves canonical order and fails closed on worker error", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lo-verify-parallel-test-"));
+	try {
+		const dist = join(root, "dist");
+		mkdirSync(join(dist, "mac-arm64", "Local Operator.app"), {
+			recursive: true,
+		});
+		mkdirSync(join(dist, "mac", "Local Operator.app"), { recursive: true });
+		writeFileSync(join(dist, "app-arm64.dmg"), "dmg-arm64");
+		writeFileSync(join(dist, "app-x64.dmg"), "dmg-x64");
+		writeFileSync(join(dist, "app-arm64-mac.zip"), "zip-arm64");
+		writeFileSync(join(dist, "app-x64-mac.zip"), "zip-x64");
+
+		// Fake worker script that sleeps longer for earlier items so out-of-order
+		// completion proves canonical reassembly order.
+		const fakeWorker = join(root, "fake-worker.mjs");
+		writeFileSync(
+			fakeWorker,
+			`import { writeFileSync } from "node:fs";
+import { basename } from "node:path";
+const argv = process.argv.slice(2);
+const kind = argv[argv.indexOf("--worker-kind") + 1];
+const p = argv[argv.indexOf("--worker-path") + 1];
+const out = argv[argv.indexOf("--json-out") + 1];
+const delay = kind === "app" ? 60 : kind === "dmg" ? 30 : 5;
+setTimeout(() => {
+  if (process.env.FAKE_CRASH_KIND === kind) process.exit(2);
+  writeFileSync(out, JSON.stringify({
+    missing: false,
+    logs: [\`log:\${kind}:\${basename(p)}\`],
+    results: [{ id: \`chk-\${kind}-\${basename(p)}\`, passed: true, description: "ok", output: "" }],
+  }));
+}, delay);
+`,
+		);
+
+		const logs = [];
+		const res = await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			scriptPath: fakeWorker,
+			log: (line) => logs.push(String(line)),
+		});
+		const itemIds = res.results
+			.map((r) => r.id)
+			.filter((id) => id.startsWith("chk-"));
+		assert.equal(itemIds.length, 6);
+		// Apps come first, then DMGs, then ZIPs — canonical order regardless of delay.
+		assert.ok(itemIds[0].startsWith("chk-app-"));
+		assert.ok(itemIds[1].startsWith("chk-app-"));
+		assert.ok(itemIds[2].startsWith("chk-dmg-"));
+		assert.ok(itemIds[3].startsWith("chk-dmg-"));
+		assert.ok(itemIds[4].startsWith("chk-zip-"));
+		assert.ok(itemIds[5].startsWith("chk-zip-"));
+
+		// Fail closed when a worker crashes without writing output.
+		process.env.FAKE_CRASH_KIND = "dmg";
+		try {
+			const crashed = await verifyArtifactsParallel({
+				dist,
+				jobs: 4,
+				scriptPath: fakeWorker,
+				log: () => {},
+			});
+			assert.equal(crashed.ok, false);
+			assert.ok(
+				crashed.results.some((r) => !r.passed && r.id === "worker-dmg"),
+			);
+		} finally {
+			Reflect.deleteProperty(process.env, "FAKE_CRASH_KIND");
+		}
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("verifyArtifactsParallel fails closed on non-zero exit with output, invalid schemas, and drains >128KB stdout", async () => {
+	const root = mkdtempSync(join(tmpdir(), "lo-verify-parallel-edge-"));
+	try {
+		const dist = join(root, "dist");
+		mkdirSync(join(dist, "mac-arm64", "Local Operator.app"), {
+			recursive: true,
+		});
+		writeFileSync(join(dist, "app-arm64.dmg"), "dmg-arm64");
+		writeFileSync(join(dist, "app-arm64-mac.zip"), "zip-arm64");
+
+		const edgeWorker = join(root, "edge-worker.mjs");
+		writeFileSync(
+			edgeWorker,
+			`import { writeFileSync } from "node:fs";
+import { basename } from "node:path";
+const argv = process.argv.slice(2);
+const kind = argv[argv.indexOf("--worker-kind") + 1];
+const p = argv[argv.indexOf("--worker-path") + 1];
+const out = argv[argv.indexOf("--json-out") + 1];
+const mode = process.env.EDGE_MODE || "";
+const okPayload = {
+  missing: false,
+  logs: [\`log:\${kind}:\${basename(p)}\`],
+  results: [{ id: \`chk-\${kind}-\${basename(p)}\`, passed: true, description: "ok", output: "" }],
+};
+if (mode === "loud-stdout") {
+  process.stdout.write("x".repeat(200 * 1024));
+  writeFileSync(out, JSON.stringify(okPayload));
+  process.exit(0);
+}
+if (kind === "dmg" && mode === "write-then-exit-2") {
+  writeFileSync(out, JSON.stringify(okPayload));
+  process.exit(2);
+}
+if (kind === "dmg" && mode.startsWith("schema:")) {
+  writeFileSync(out, mode.slice("schema:".length));
+  process.exit(0);
+}
+writeFileSync(out, JSON.stringify(okPayload));
+`,
+		);
+
+		// 1. Verbose >128KB worker stdout must be drained without deadlocking.
+		process.env.EDGE_MODE = "loud-stdout";
+		try {
+			const loud = await verifyArtifactsParallel({
+				dist,
+				jobs: 3,
+				scriptPath: edgeWorker,
+				log: () => {},
+			});
+			const itemIds = loud.results
+				.map((r) => r.id)
+				.filter((id) => id.startsWith("chk-"));
+			assert.equal(itemIds.length, 3);
+		} finally {
+			Reflect.deleteProperty(process.env, "EDGE_MODE");
+		}
+
+		// 2. Writing a green jsonOut and then exiting non-zero MUST fail closed.
+		process.env.EDGE_MODE = "write-then-exit-2";
+		try {
+			const badExit = await verifyArtifactsParallel({
+				dist,
+				jobs: 3,
+				scriptPath: edgeWorker,
+				log: () => {},
+			});
+			assert.equal(badExit.ok, false);
+			assert.ok(
+				badExit.results.some(
+					(r) =>
+						!r.passed && r.id === "worker-dmg" && r.output.includes("exited 2"),
+				),
+			);
+		} finally {
+			Reflect.deleteProperty(process.env, "EDGE_MODE");
+		}
+
+		// 3. Malformed / empty / null JSON payloads on exit 0 MUST fail closed.
+		for (const payload of [
+			"null",
+			"{}",
+			JSON.stringify({ missing: false, logs: [], results: [] }),
+			JSON.stringify({
+				missing: false,
+				logs: [],
+				results: [{ id: "x", passed: "yes", description: "bad" }],
+			}),
+		]) {
+			process.env.EDGE_MODE = `schema:${payload}`;
+			try {
+				const badSchema = await verifyArtifactsParallel({
+					dist,
+					jobs: 3,
+					scriptPath: edgeWorker,
+					log: () => {},
+				});
+				assert.equal(badSchema.ok, false, `expected failure for ${payload}`);
+				assert.ok(
+					badSchema.results.some(
+						(r) =>
+							!r.passed &&
+							r.id === "worker-dmg" &&
+							r.output.includes("invalid worker output"),
+					),
+					`expected schema error for ${payload}`,
+				);
+			} finally {
+				Reflect.deleteProperty(process.env, "EDGE_MODE");
+			}
+		}
+
+		// 4. Partial --worker-* CLI invocation fails loudly instead of falling through.
+		const partial = spawnSync(
+			process.execPath,
+			[
+				join(import.meta.dirname, "verify-macos-artifacts.mjs"),
+				"--worker-kind",
+				"dmg",
+			],
+			{ encoding: "utf8" },
+		);
+		assert.equal(partial.status, 2);
+		assert.match(partial.stderr, /must all be provided together/);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });

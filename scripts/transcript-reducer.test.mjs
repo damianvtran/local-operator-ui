@@ -10,8 +10,10 @@ import { build } from "esbuild";
 // idempotent reconnect replay.
 const bundle = await build({
 	stdin: {
-		contents:
+		contents: [
 			'export * from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { hubFields, hubIdentity } from "./src/renderer/src/features/chat/components/trace/receipt-row-model";',
+		].join("\n"),
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -28,8 +30,11 @@ const reducer = await import(
 );
 const {
 	EMPTY_TRANSCRIPT,
+	hubFields,
+	hubIdentity,
 	applyEvent,
 	applyHistoryPage,
+	applyHistorySpan,
 	loadOlderStep,
 	reanchorAfterCursorMiss,
 	reanchorCandidate,
@@ -8107,6 +8112,279 @@ test("the live marker arm projects the receipt under the row's own id", () => {
 });
 
 /*
+ * --- the OPERATOR's rows on a child (docs/SUBAGENT_COMPOSER.md § 3.2) --------
+ *
+ * A message the human sent to a subagent from a composer persists as a user-row
+ * whose text is the `<operator-message>` envelope and whose marker carries
+ * `actor: "operator"` (+ `surface`). Before agent review round 1's M1 the
+ * reducer dropped both advisories and the child reader painted the human's own
+ * words as "Parent · Steered". A child the operator RESUMED is relaunched with
+ * the envelope as its prompt — a bare user row with NO marker — and that row is
+ * folded the same way, on the exact instruction match only.
+ */
+
+const OPERATOR_INSTRUCTION =
+	"The operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.";
+const operatorEnvelope = (body) =>
+	`<operator-message>\n${OPERATOR_INSTRUCTION}\n\n${body}\n</operator-message>`;
+/*
+ * The row the core ACTUALLY writes for a composer resume: `run_subagent`
+ * prepends `_resume_context` (`harness/subagent.py`) to the prompt, so the
+ * durable launch row is `prefix + envelope`, never the bare envelope (agent
+ * review round 2, M1b). Wording copied from the live row the reviewer pulled
+ * from `GET …/children/<id>/transcript`.
+ */
+const RESUME_PREFIX =
+	"[resume context — the previous attempt ended: the child stopped. Last completed step: bash.]\nContinue from there; do not repeat completed steps.";
+const resumedLaunchText = (body) =>
+	`${RESUME_PREFIX}\n${operatorEnvelope(body)}`;
+const operatorRow = (id, body, marker = {}) => ({
+	role: "user",
+	content: [{ type: "text", text: operatorEnvelope(body) }],
+	tool_calls: [],
+	id,
+	provider_payload: {
+		hub_receipt: {
+			direction: "to_child",
+			expects_reply: false,
+			steer: true,
+			body,
+			actor: "operator",
+			surface: "desktop",
+			...marker,
+		},
+	},
+});
+const operatorPage = (id, payload, ts = 20) => ({
+	entries: [
+		{ id, ts, type: "message", payload: { kind: "message", ...payload } },
+	],
+	has_more: false,
+	cursor_missing: false,
+});
+
+test("an operator row carries actor and surface off the marker, body without the instruction", () => {
+	const page = operatorPage("op1", operatorRow("op1", "Skip Fabrikam for now"));
+	const durable = applyHistoryPage(EMPTY_TRANSCRIPT, page).records[0];
+	assert.equal(durable.kind, "custom");
+	assert.equal(durable.customType, "hub_message");
+	assert.equal(durable.receipt.actor, "operator");
+	assert.equal(durable.receipt.surface, "desktop");
+	assert.equal(durable.receipt.direction, "to_child");
+	assert.equal(durable.receipt.body, "Skip Fabrikam for now");
+	assert.doesNotMatch(durable.receipt.body, /operator — the human/);
+	// The live arm reads the same facts.
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "message_start", message: operatorRow("op2", "Then stop") },
+		21,
+	).records[0];
+	assert.equal(live.kind, "custom");
+	assert.equal(live.receipt.actor, "operator");
+	assert.equal(live.receipt.surface, "desktop");
+	assert.equal(live.receipt.body, "Then stop");
+	// A non-string advisory drops rather than renders (the core helper's rule):
+	// `surface` is gone, and `actor` is never the string "7" — the exact
+	// envelope on the same row still names the operator, which is the
+	// positive fact the reader wants.
+	const typed = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		operatorPage(
+			"op3",
+			operatorRow("op3", "x", { actor: 7, surface: ["tui"] }),
+		),
+	).records[0];
+	assert.equal(typed.kind, "custom");
+	assert.notEqual(typed.receipt.actor, "7");
+	assert.equal(typed.receipt.actor, "operator");
+	assert.equal(typed.receipt.surface, "");
+	// With a plain-text body (no envelope) the dropped actor leaves "".
+	const plain = operatorRow("op3b", "plain", { actor: 7 });
+	plain.content = [{ type: "text", text: "plain" }];
+	assert.equal(
+		applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage("op3b", plain)).records[0]
+			.receipt.actor,
+		"",
+	);
+	// With no `body` on the details, `operator-message` is read like the two
+	// agent envelopes: the body is the text after the (exact) instruction.
+	assert.equal(
+		hubFields({
+			text: operatorEnvelope("From the envelope"),
+			direction: "to_child",
+			actor: "operator",
+		}).body,
+		"From the envelope",
+	);
+});
+
+test("the operator-resumed launch row (no marker) folds as the operator's receipt on the exact instruction only", () => {
+	const launch = user(
+		"launch1",
+		operatorEnvelope("Pick it back up and finish the ledger"),
+	);
+	const durable = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		operatorPage("launch1", launch),
+	).records[0];
+	assert.equal(durable.kind, "custom", "the launch row is a receipt");
+	assert.equal(durable.customType, "hub_message");
+	assert.equal(durable.receipt.actor, "operator");
+	assert.equal(durable.receipt.direction, "to_child");
+	assert.equal(durable.receipt.steer, true);
+	assert.equal(durable.receipt.body, "Pick it back up and finish the ledger");
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "message_start",
+			message: user("launch2", operatorEnvelope("Go on")),
+		},
+		22,
+	).records[0];
+	assert.equal(live.kind, "custom");
+	assert.equal(live.receipt.actor, "operator");
+	assert.equal(live.receipt.body, "Go on");
+	// A lookalike with a different instruction line is a human quoting the tag.
+	const lookalike = user(
+		"q1",
+		"<operator-message>\nnot the instruction\n\nquoted\n</operator-message>",
+	);
+	assert.equal(
+		applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage("q1", lookalike)).records[0]
+			.kind,
+		"user",
+	);
+	// A STAMPED but invalid marker on the envelope is the producer's claim and is
+	// never re-guessed from the body (R3-1): the row stays a user row.
+	const stamped = user("q2", operatorEnvelope("stamped badly"));
+	stamped.provider_payload = { hub_receipt: { body: "" } };
+	assert.equal(
+		applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage("q2", stamped)).records[0]
+			.kind,
+		"user",
+	);
+});
+
+test("the REAL resumed launch row (resume-context prefix + envelope) folds as the operator's receipt; mentions of the tag do not (M1b)", () => {
+	// Durable arm: the row `GET …/transcript` returns after a composer resume.
+	const durable = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		operatorPage("r1", user("r1", resumedLaunchText("resume please"))),
+	).records[0];
+	assert.equal(durable.kind, "custom", "the prefixed launch row is a receipt");
+	assert.equal(durable.customType, "hub_message");
+	assert.equal(durable.receipt.actor, "operator");
+	assert.equal(durable.receipt.direction, "to_child");
+	assert.equal(durable.receipt.steer, true);
+	assert.equal(durable.receipt.body, "resume please");
+	for (const leak of [
+		"operator-message",
+		"resume context",
+		OPERATOR_INSTRUCTION,
+	])
+		assert.equal(
+			durable.receipt.body.includes(leak),
+			false,
+			`the body carries no "${leak.slice(0, 24)}"`,
+		);
+	// Live arm: the same row arriving as `message_start`.
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "message_start",
+			message: user("r2", resumedLaunchText("carry on")),
+		},
+		22,
+	).records[0];
+	assert.equal(live.kind, "custom");
+	assert.equal(live.receipt.actor, "operator");
+	assert.equal(live.receipt.body, "carry on");
+	// Marker-stamped row with NO `body` and the prefixed text: `hubFields` reads
+	// it through the same end-anchored rule.
+	const fields = hubFields({
+		text: resumedLaunchText("from the envelope"),
+		direction: "to_child",
+		actor: "operator",
+	});
+	assert.equal(fields.body, "from the envelope");
+	// Negative controls (the core's `extract_operator_message` cases): each of
+	// these stays an ordinary user row.
+	const stillUser = (id, text) =>
+		assert.equal(
+			applyHistoryPage(EMPTY_TRANSCRIPT, operatorPage(id, user(id, text)))
+				.records[0].kind,
+			"user",
+			`${id}: ${text.slice(0, 40)}`,
+		);
+	// 1. The prefix and an open envelope with no close tag.
+	stillUser(
+		"n1",
+		`${RESUME_PREFIX}\n<operator-message>\n${OPERATOR_INSTRUCTION}\n\ndangling`,
+	);
+	// 2. A child's own text that merely mentions the tag, even quoting the
+	// instruction, with the close tag somewhere other than the end.
+	stillUser(
+		"n2",
+		`The brief said the row is an <operator-message> with "${OPERATOR_INSTRUCTION}" inside, closed by </operator-message> and then more words.`,
+	);
+	// 3. The bare tag as a header (no instruction line) ending in the close tag.
+	stillUser(
+		"n3",
+		"Earlier I saw <operator-message>\nsomething\n\nquoted\n</operator-message>",
+	);
+	// 4. The prefix alone with a lookalike instruction.
+	stillUser(
+		"n4",
+		`${RESUME_PREFIX}\n<operator-message>\nnot the instruction\n\nquoted\n</operator-message>`,
+	);
+	// 5. A header with an EMPTY body is not an operator row (nothing to show).
+	stillUser("n5", `${RESUME_PREFIX}\n${operatorEnvelope("")}`);
+	// First header wins: a body that itself contains a second header keeps
+	// everything after the first one, as the core does.
+	assert.equal(
+		hubFields({
+			text: resumedLaunchText(`outer\n${operatorEnvelope("inner")}`),
+			direction: "to_child",
+			actor: "operator",
+		}).body,
+		`outer\n${operatorEnvelope("inner")}`,
+	);
+});
+
+test("hubIdentity: the operator is 'You', a bare to_child row is the parent agent, in the host's words", () => {
+	const labels = { operator: "You", parent: "Parent agent" };
+	const operator = hubFields({
+		text: operatorEnvelope("hi"),
+		direction: "to_child",
+		steer: true,
+		body: "hi",
+		actor: "operator",
+		surface: "desktop",
+	});
+	assert.equal(hubIdentity(operator, labels), "You");
+	// No "· Steered" suffix on the human's own row: how the wire delivered it is
+	// not something the reader needs told.
+	assert.doesNotMatch(hubIdentity(operator, labels), /Steered/);
+	const parent = hubFields({
+		text: "<parent-message>\nThis changes your instructions. Apply it from now on, and drop work it makes pointless.\n\nretry\n</parent-message>",
+		direction: "to_child",
+		steer: true,
+		body: "retry",
+	});
+	assert.equal(hubIdentity(parent, labels), "Parent agent · Steered");
+	// Without labels (a caller outside the chat) the legacy words stand.
+	assert.equal(hubIdentity(parent), "Parent · Steered");
+	// An advisory label still outranks the generic parent word.
+	const labelled = hubFields({
+		direction: "to_child",
+		steer: true,
+		body: "retry",
+		label: "reviewer",
+	});
+	assert.equal(hubIdentity(labelled, labels), "reviewer · Steered");
+});
+
+/*
  * `record-immutability.ts` freezes a record where the reducer EMITS it - `upsert`
  * (which every live caller, `markLiveRecordsTruncated` and `appendPendingUser`
  * funnel through) and the page/merge paths - in a DEVELOPMENT build only, so an
@@ -8456,6 +8734,60 @@ const askPage = (details) => ({
 	entries: [askAssistantEntry, askResultEntry(details)],
 	has_more: false,
 	cursor_missing: false,
+});
+
+test("Ask result evidence distinguishes local enqueue, non-request, and legacy on both ingest paths", () => {
+	const local = { status: "queued", ask_id: "a-local" };
+	const relay = {
+		...local,
+		relay: { session_id: "foreign", ask_id: "origin" },
+	};
+	for (const [details, expected] of [
+		[local, "a-local"],
+		[relay, null],
+		[{ answers: { q: ["yes"] } }, null],
+		[{ status: "blocking" }, null],
+		[{ status: "queued" }, null],
+		[{}, undefined],
+	]) {
+		const live = applyEvent(
+			EMPTY_TRANSCRIPT,
+			askEnd({ result: { details } }),
+			3,
+			ENGINE_LIVE,
+		);
+		const verdict = (state) => {
+			const rows = toolRows(state);
+			assert.equal(rows.length, 1, "the result still paints as one tool");
+			return rows[0].queuedAskId;
+		};
+		assert.equal(verdict(live), expected, "live settle");
+		assert.equal(
+			verdict(applyHistoryPage(EMPTY_TRANSCRIPT, askPage(details))),
+			expected,
+			"cold history",
+		);
+		assert.equal(
+			verdict(applyHistoryPage(live, askPage({}))),
+			expected,
+			"unclassified page cannot erase evidence",
+		);
+		assert.equal(
+			verdict(
+				applyHistorySpan(live, "r-ask", {
+					entries: [askResultEntry({})],
+					has_more_in_span: false,
+				}),
+			),
+			expected,
+			"unclassified span cannot erase evidence",
+		);
+		assert.equal(
+			verdict(applyHistoryPage(live, askPage(relay))),
+			null,
+			"durable non-request supersedes live evidence",
+		);
+	}
 });
 
 test("the durable fold drops a diverted ask's result row (child trajectories ride this)", () => {
@@ -9005,4 +9337,82 @@ test("a bridge row carries bridgeLabel and its facts on the live and durable pat
 	assert.equal(otherRow.bridgeLabel, null);
 	assert.equal(otherRow.bridge, null);
 	assert.equal(otherRow.delivery, null);
+});
+
+test("durable ask_timeout parses details.questions and lapsed_while_stopped and defaults cleanly on legacy rows", () => {
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "ask-timeout-a-85c1",
+				ts: 1_760_000_000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-85c1",
+						waited_s: 2700,
+						urgent: true,
+						lapsed_while_stopped: true,
+						questions: [
+							{
+								id: "env",
+								question: "Which environment should I deploy to?",
+								secret: false,
+							},
+							null,
+							"malformed-entry",
+							{
+								id: "token",
+								question: "Paste the deploy token.",
+								secret: true,
+							},
+						],
+					},
+				},
+			},
+			{
+				id: "ask-timeout-legacy",
+				ts: 1_760_000_100,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-old",
+						waited_s: -5,
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const modern = page.records.find((r) => r.id === "ask-timeout-a-85c1");
+	assert.equal(modern?.kind, "ask_timeout");
+	assert.equal(modern.askId, "a-85c1");
+	assert.equal(modern.waitedS, 2700);
+	assert.equal(modern.urgent, true);
+	assert.equal(modern.lapsedWhileStopped, true);
+	assert.deepEqual(modern.questions, [
+		{
+			id: "env",
+			question: "Which environment should I deploy to?",
+			secret: false,
+		},
+		{
+			id: "token",
+			question: "Paste the deploy token.",
+			secret: true,
+		},
+	]);
+
+	const legacy = page.records.find((r) => r.id === "ask-timeout-legacy");
+	assert.equal(legacy?.kind, "ask_timeout");
+	assert.equal(legacy.askId, "a-old");
+	assert.equal(legacy.waitedS, 0);
+	assert.equal(legacy.urgent, false);
+	assert.deepEqual(legacy.questions, []);
+	assert.equal(legacy.lapsedWhileStopped, undefined);
 });

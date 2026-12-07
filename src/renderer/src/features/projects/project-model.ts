@@ -1,8 +1,12 @@
 import { t } from "@shared/i18n";
-// Exported source-copy constants remain byte-stable for existing model consumers.
-// Product reads resolve their catalogue key at use time, so changing language
-// does not leave module-initialized labels frozen in the previous locale.
-import { bundledEnglish } from "../../../../i18n/keys.gen";
+/*
+ * NO MODULE-LEVEL COPY HERE (i18n slice a, 2026-11-25). A label evaluated at
+ * import time is evaluated BEFORE the backend's language is negotiated, so it
+ * freezes in English for the life of the renderer (the status-options bug, E1).
+ * Every label this module exports is therefore a function that calls `t()` when
+ * it is read; callers read it during render in a component subscribed through
+ * `useI18nLocale()`, so a language switch re-spells it.
+ */
 /**
  * The Projects tab's pure model: every label, tone and derivation the list and
  * the detail read, as functions of the wire DTOs and nothing else.
@@ -134,12 +138,14 @@ const PROJECT_STATUS_META: Record<string, ChipMeta> = {
 export const PROJECT_STATUS_ORDER: string[] = Object.keys(PROJECT_STATUS_META);
 
 export function projectStatusMeta(status: string): ChipMeta {
-	return (
-		PROJECT_STATUS_META[status] ?? {
-			label: status || t("ui.projects.project_model.unknown"),
-			variant: "neutral",
-		}
-	);
+	// The status vocabulary is open: inherited names are opaque wire data too.
+	if (Object.prototype.hasOwnProperty.call(PROJECT_STATUS_META, status)) {
+		return PROJECT_STATUS_META[status];
+	}
+	return {
+		label: status || t("ui.projects.project_model.unknown"),
+		variant: "neutral",
+	};
 }
 
 /**
@@ -149,11 +155,16 @@ export function projectStatusMeta(status: string): ChipMeta {
  * spell a state differently. The sequence is the lifecycle order `PROJECT_STATUSES`
  * declares in the wire contract - planning -> active -> qa -> validation ->
  * done, then the two side states - written once here rather than per list.
+ *
+ * A FUNCTION, NOT A CONSTANT (i18n E1). This used to be an exported array whose
+ * labels were resolved by `.map()` at module load - before the backend's
+ * language was negotiated - so the menu stayed English while the chips beside
+ * it (whose `label` getters read `t()` on access) followed the locale. Call it
+ * during render in a component that subscribes via `useI18nLocale()`, so a
+ * language switch repaints the menu with fresh labels. Only the value list is
+ * kept at module scope: values are wire data and never localized.
  */
-export const PROJECT_STATUS_OPTIONS: ReadonlyArray<{
-	value: string;
-	label: string;
-}> = [
+const PROJECT_STATUS_OPTION_VALUES = [
 	"planning",
 	"active",
 	"qa",
@@ -161,7 +172,17 @@ export const PROJECT_STATUS_OPTIONS: ReadonlyArray<{
 	"done",
 	"paused",
 	"archived",
-].map((value) => ({ value, label: projectStatusMeta(value).label }));
+] as const;
+
+export function projectStatusOptions(): ReadonlyArray<{
+	value: string;
+	label: string;
+}> {
+	return PROJECT_STATUS_OPTION_VALUES.map((value) => ({
+		value,
+		label: projectStatusMeta(value).label,
+	}));
+}
 
 /**
  * Whether the status's chip carries a check BESIDE its colour.
@@ -206,17 +227,24 @@ const MILESTONE_STATUS_META: Record<DesktopMilestoneStatus, ChipMeta> = {
 };
 
 export function milestoneStatusMeta(status: DesktopMilestoneStatus): ChipMeta {
-	return (
-		MILESTONE_STATUS_META[status] ?? {
-			label: String(status),
-			variant: "neutral",
-		}
-	);
+	// Own keys only, like `projectStatusMeta`: the status is wire data, and an
+	// inherited name (`__proto__`, `constructor`) would otherwise yield a
+	// prototype object with no `label` - a blank chip instead of the raw word.
+	if (Object.prototype.hasOwnProperty.call(MILESTONE_STATUS_META, status)) {
+		return MILESTONE_STATUS_META[status];
+	}
+	return { label: String(status), variant: "neutral" };
 }
 
-/** The stale badge's one label. Its presence is `progress_stale`, not a derivation here. */
-export const PROGRESS_STALE_LABEL =
-	bundledEnglish["ui.projects.project_model.stale"];
+/**
+ * The stale badge's one label. Its presence is `progress_stale`, not a
+ * derivation here. A FUNCTION, NOT A CONSTANT: this was
+ * `PROGRESS_STALE_LABEL`, read from the bundled English at import, so any
+ * consumer saw "Stale" in every language (see the note at the top).
+ */
+export function progressStaleLabel(): string {
+	return t("ui.projects.project_model.stale");
+}
 
 /** One ISO day, `YYYY-MM-DD`, as the wire carries it. */
 const PROJECT_DAY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -1092,9 +1120,13 @@ export function managedByLine(
 
 /* --------------------------------------------- slice 3: team grouping -- */
 
-/** The bucket a project with no team or owner files under. */
-export const NO_TEAM_LABEL =
-	bundledEnglish["ui.projects.project_model.no_team"];
+/**
+ * The bucket a project with no team or owner files under. A FUNCTION, NOT A
+ * CONSTANT: the former `NO_TEAM_LABEL` froze "No team" at import time.
+ */
+export function noTeamLabel(): string {
+	return t("ui.projects.project_model.no_team");
+}
 
 /**
  * The team a project groups under: `team` first, `owner` as the fallback, and
@@ -1705,8 +1737,13 @@ export function forcedCloseToastText(
 	return t("ui.projects.count.moved_open", { status: statusLabel, open });
 }
 
-/** The sentence shown when a refused move arrives with no message at all. */
-export const PROJECT_NOT_MOVED_COPY =
-	bundledEnglish[
-		"ui.projects.project_model.the_project_was_not_moved_try_again_or_open_it_to_change_its_stat"
-	];
+/**
+ * The sentence shown when a refused move arrives with no message at all. A
+ * FUNCTION, NOT A CONSTANT: the former `PROJECT_NOT_MOVED_COPY` froze the
+ * English sentence at import time.
+ */
+export function projectNotMovedCopy(): string {
+	return t(
+		"ui.projects.project_model.the_project_was_not_moved_try_again_or_open_it_to_change_its_stat",
+	);
+}

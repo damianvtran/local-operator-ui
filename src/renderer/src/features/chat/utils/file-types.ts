@@ -15,7 +15,8 @@ import { fileKind } from "@features/chat/utils/file-kind";
 export const getFileTypeFromPath = (
 	filePath: string,
 ): CanvasDocument["type"] => {
-	if (filePath.startsWith("data:image/")) return "image";
+	if (filePath.startsWith("data:image/") || filePath.startsWith("blob:"))
+		return "image";
 	if (filePath.startsWith("data:video/")) return "video";
 	if (filePath.startsWith("data:audio/")) return "audio";
 	if (filePath.startsWith("data:application/pdf")) return "pdf";

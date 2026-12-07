@@ -606,8 +606,8 @@ async function fixture({ startedAt, now }, run) {
 		},
 		/** The row's clock slot: the second of the two agent-hidden spans. */
 		label: () =>
-			window.document.querySelectorAll("[data-lo-working-line] span")[2]
-				?.textContent,
+			window.document.querySelector("[data-working-elapsed]")?.textContent ??
+			"",
 		/**
 		 * Render the row again, optionally MOVING or WITHDRAWING its anchor, or
 		 * changing its PHASE.
@@ -1002,8 +1002,8 @@ async function paneFixture(now, run) {
 	const api = {
 		/** The band's clock slot: the second of its two agent-hidden spans. */
 		label: () =>
-			window.document.querySelectorAll("[data-lo-working-line] span")[2]
-				?.textContent,
+			window.document.querySelector("[data-working-elapsed]")?.textContent ??
+			"",
 		/** The working line itself, when the pane claims one. */
 		line: () => window.document.querySelector("[data-lo-working-line]"),
 		render: async (frontend, over = {}) => {
@@ -1054,6 +1054,17 @@ test("the pane's own call site hands the fold's zero to the band", async () => {
 			api.label(),
 			"1m32s",
 			"the resumed snapshot's own phase zero reaches the band through the pane",
+		);
+		const line = api.line();
+		assert.ok(line.textContent.startsWith("Thinking "));
+		assert.equal(
+			line.querySelectorAll(".lo-intent-shimmer-wave[data-run]").length,
+			1,
+		);
+		assert.equal(line.querySelector("[data-chevron], svg, button"), null);
+		assert.equal(
+			line.querySelector("[data-working-elapsed]").getAttribute("aria-hidden"),
+			"true",
 		);
 	});
 });
@@ -1109,6 +1120,14 @@ test("a reconnecting pane keeps its working line, and a terminal statement takes
 		assert.ok(
 			api.line(),
 			"a reconnecting pane with a streaming last reading keeps its working line",
+		);
+		assert.equal(
+			api.line().querySelector(".lo-intent-shimmer-base")?.textContent,
+			"Thinking",
+		);
+		assert.equal(
+			api.line().querySelectorAll(".lo-intent-shimmer-wave[data-run]").length,
+			1,
 		);
 		await api.render(null, {
 			status: "unavailable",
@@ -1192,10 +1211,16 @@ test("R2-5: the wait clock's anchor survives a remount, through the retained ent
 	)
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+	// Hoisted to `const startingSince = ...` right above memoized `canonicalProp`.
 	assert.match(
 		chatPage,
-		/startingSince:\s*\n\s*draft\?\.submittedAt \?\?\s*\n\s*pendingNow\?\.submittedAt \?\?\s*\n\s*admitted\.current\?\.submittedAt \?\?\s*\n\s*null,/,
+		/(?:startingSince:|const startingSince =)\s*\n\s*draft\?\.submittedAt \?\?\s*\n\s*pendingNow\?\.submittedAt \?\?\s*\n\s*admitted\.current\?\.submittedAt \?\?\s*\n\s*null[,;]/,
 		"the pane reads the entry before the per-mount latch",
+	);
+	assert.match(
+		chatPage,
+		/\bstartingSince,/,
+		"the memoized canonical prop forwards startingSince",
 	);
 	assert.match(
 		chatPage,

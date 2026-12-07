@@ -10,9 +10,15 @@ import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { useDesktopCapabilities } from "@shared/api/local-operator/desktop-hooks";
 import { TeamBridgeHoldsApi } from "@shared/api/local-operator/team-bridge-holds-api";
 import { TeamBridgeOwnerAuditApi } from "@shared/api/local-operator/team-bridge-owner-audit-api";
+import { observedRadientAuthority } from "@shared/hooks/radient-account-authority";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerAuditMessage } from "../../../../shared/team-bridge-owner-audit-contract";
+import {
+	type DiscardBatchResult,
+	discardSnapshot,
+} from "./team-bridge-discard-batch";
+import { heldHidePreference } from "./team-bridge-held-hide-preference";
 import {
 	holdBindingKey,
 	holdDetailKey,
@@ -21,12 +27,19 @@ import {
 } from "./team-bridge-holds-keys";
 import {
 	type HoldItem,
+	type HoldProof,
+	type HoldReceipt,
 	type HoldWord,
 	type JoinedDetail,
+	addLocalHoldRevisions,
 	bindShownBody,
+	findHeldMessage,
+	holdFromReceipt,
+	holdLookupRead,
 	holdRefusalLabel,
 	resolveHoldDetail,
 } from "./team-bridge-holds-model";
+import type { DiscardSnapshotEntry } from "./team-bridge-holds-model";
 import { teamBridgeKeys } from "./team-bridge-keys";
 import { readForBridgeOwner, useTeamBridgeAccount } from "./team-bridge-owner";
 import {
@@ -67,10 +80,18 @@ export function useHeldMessages(
 	const { accountId } = useTeamBridgeAccount();
 	return useQuery({
 		queryKey: holdsKey(accountId),
-		queryFn: () =>
-			readForBridgeOwner(client, accountId, () =>
-				TeamBridgeHoldsApi.list(accountId as string),
-			),
+		queryFn: async () => {
+			const page = await readForBridgeOwner(client, accountId, async () =>
+				addLocalHoldRevisions(
+					accountId as string,
+					await TeamBridgeHoldsApi.list(accountId as string),
+				),
+			);
+			// Reuse the ordinary list poll even when Approvals is closed; a render
+			// or a refused read must not spin on an unavailable preference store.
+			heldHidePreference.flushRecovery();
+			return page;
+		},
 		enabled: enabled && supported && Boolean(accountId),
 		staleTime: 30_000,
 		refetchInterval: pollInterval,
@@ -151,16 +172,35 @@ export function useHeldMessageDetails(
 			queryFn: async () => {
 				for (const tenantId of tenantIds) {
 					try {
-						const page = await readForBridgeOwner(client, accountId, () =>
-							TeamBridgeOwnerAuditApi.messages(
-								{ accountId: accountId as string, tenantId },
-								item.conversation_id,
-								item.seq !== null && item.seq >= 0 ? item.seq + 1 : undefined,
-							),
-						);
-						const message = page.messages.find(
-							(row) => row.id === item.message_id,
-						);
+						const scope = { accountId: accountId as string, tenantId };
+						// A held reply is read from its thread (`holdLookupRead`).
+						const plan = holdLookupRead(item);
+						const rows =
+							plan.read === "replies"
+								? await readForBridgeOwner(client, accountId, async () => {
+										const thread = await TeamBridgeOwnerAuditApi.replies(
+											scope,
+											item.conversation_id,
+											plan.rootId,
+											undefined,
+											{
+												order: "desc",
+												limit: 50,
+												beforeSeq: plan.beforeSeq,
+											},
+										);
+										return [thread.root, ...thread.replies];
+									})
+								: (
+										await readForBridgeOwner(client, accountId, () =>
+											TeamBridgeOwnerAuditApi.messages(
+												scope,
+												item.conversation_id,
+												plan.beforeSeq,
+											),
+										)
+									).messages;
+						const message = findHeldMessage(item, rows);
 						if (message) return { message, tenantId };
 						// The conversation is here but the message is not: it is in
 						// no other org either.
@@ -199,6 +239,8 @@ export function useHeldMessageDetails(
 	return (item) => {
 		const lookup = lookupById.get(item.message_id);
 		const binding = bindingById.get(item.message_id);
+		if (item.conversation_id && capabilities.isPending)
+			return { state: "loading" };
 		return resolveHoldDetail(item, {
 			auditSupported,
 			lookup: lookup && {
@@ -231,33 +273,192 @@ export function useRetryHeldDetails() {
 	);
 }
 
-/** One Deliver / Discard at a time; the refusal is fixed copy by code. */
+type DecisionAuthority = { accountId: string | undefined; epoch: number };
+type DecisionState = {
+	authority: DecisionAuthority;
+	busy: { id: string; word: HoldWord } | null;
+	refusals: Record<string, string>;
+	recorded: readonly HoldItem[];
+};
+
+function emptyDecisions(authority: DecisionAuthority): DecisionState {
+	return { authority, busy: null, refusals: {}, recorded: [] };
+}
+
+/** One Deliver / Discard per currently observed authority. */
 export function useHoldDecide() {
 	const client = useQueryClient();
-	const { accountId } = useTeamBridgeAccount();
-	/* The word too, so the pressed button can say "Delivering..." (UX U4). */
-	const [busy, setBusy] = useState<{ id: string; word: HoldWord } | null>(null);
-	const [refusals, setRefusals] = useState<Record<string, string>>({});
+	const { accountId, epoch } = useTeamBridgeAccount();
+	const owner = useRef<DecisionAuthority>({ accountId, epoch });
+	if (owner.current.accountId !== accountId || owner.current.epoch !== epoch)
+		owner.current = { accountId, epoch };
+	const authority = owner.current;
+	const mounted = useRef(true);
+	const locked = useRef<DecisionAuthority | null>(null);
+	const [state, setState] = useState(() => emptyDecisions(authority));
+	const isCurrent = useCallback(
+		(captured: DecisionAuthority) => {
+			const observed = observedRadientAuthority(client);
+			// An OAuth refetch can replace the account without advancing the epoch.
+			// Compare both with the captured owner, not a current-render account ref.
+			return (
+				mounted.current &&
+				owner.current === captured &&
+				observed.accountId === captured.accountId &&
+				observed.epoch === captured.epoch
+			);
+		},
+		[client],
+	);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	const update = useCallback(
+		(
+			captured: DecisionAuthority,
+			change: (previous: DecisionState) => DecisionState,
+		) => {
+			if (isCurrent(captured))
+				setState((previous) =>
+					change(
+						previous.authority === captured
+							? previous
+							: emptyDecisions(captured),
+					),
+				);
+		},
+		[isCurrent],
+	);
+	const record = useCallback(
+		(
+			captured: DecisionAuthority,
+			item: HoldItem,
+			word: HoldWord,
+			receipt: HoldReceipt,
+		) => {
+			const decided = holdFromReceipt(item, word, receipt);
+			if (!decided) return;
+			update(captured, (previous) => ({
+				...previous,
+				recorded: [
+					decided,
+					...previous.recorded.filter(
+						(row) => row.message_id !== decided.message_id,
+					),
+				],
+			}));
+		},
+		[update],
+	);
 	const run = useCallback(
-		async (item: HoldItem, word: HoldWord, bodySha256: string) => {
-			if (!accountId || busy) return;
-			setBusy({ id: item.message_id, word });
-			setRefusals(({ [item.message_id]: _, ...rest }) => rest);
+		async (item: HoldItem, word: HoldWord, proof: HoldProof) => {
+			const captured = authority;
+			if (!accountId || locked.current === captured || !isCurrent(captured))
+				return;
+			// Take the authority's lock synchronously; two clicks in one render
+			// must not send two signatures. A stale request cannot release a new lock.
+			locked.current = captured;
+			update(
+				captured,
+				({ refusals: { [item.message_id]: _, ...rest }, ...previous }) => ({
+					...previous,
+					busy: { id: item.message_id, word },
+					refusals: rest,
+				}),
+			);
 			try {
-				await TeamBridgeHoldsApi.decide(accountId, word, item, bodySha256);
+				const receipt = await TeamBridgeHoldsApi.decide(
+					accountId,
+					word,
+					item,
+					proof,
+				);
+				record(captured, item, word, receipt);
 			} catch (error) {
 				const code =
 					error instanceof DesktopControlError ? (error.code ?? null) : null;
-				setRefusals((current) => ({
-					...current,
-					[item.message_id]: holdRefusalLabel(code),
+				update(captured, (previous) => ({
+					...previous,
+					refusals: {
+						...previous.refusals,
+						[item.message_id]: holdRefusalLabel(code, "hold_receipt" in proof),
+					},
 				}));
 			} finally {
-				setBusy(null);
-				void invalidateAfterDecision(client, accountId, item.message_id);
+				if (locked.current === captured) locked.current = null;
+				if (isCurrent(captured)) {
+					update(captured, (previous) => ({ ...previous, busy: null }));
+					void invalidateAfterDecision(client, accountId, item.message_id);
+				}
 			}
 		},
-		[accountId, busy, client],
+		[accountId, authority, client, isCurrent, record, update],
 	);
-	return { busy, refusals, run };
+	const runBatch = useCallback(
+		async (
+			entries: readonly DiscardSnapshotEntry[],
+			onResult: (result: DiscardBatchResult) => void,
+		) => {
+			const captured = authority;
+			const isCurrentOwner = () => isCurrent(captured);
+			if (!accountId || !isCurrentOwner() || entries.length === 0) return;
+			if (locked.current === captured) {
+				for (const entry of entries)
+					onResult({ entry, recorded: false, error: holdRefusalLabel(null) });
+				return;
+			}
+			locked.current = captured;
+			update(captured, (previous) => ({
+				...previous,
+				busy: { id: "__batch_discard__", word: "discard" },
+			}));
+			try {
+				await discardSnapshot(
+					entries,
+					async (entry) => {
+						const receipt = await TeamBridgeHoldsApi.decide(
+							accountId,
+							"discard",
+							entry.item,
+							entry.proof,
+						);
+						record(captured, entry.item, "discard", receipt);
+						return receipt;
+					},
+					isCurrentOwner,
+					(error, entry) =>
+						holdRefusalLabel(
+							error instanceof DesktopControlError ? error.code : null,
+							"hold_receipt" in entry.proof,
+						),
+					(result) => {
+						if (!isCurrentOwner()) return;
+						onResult(result);
+						update(captured, (previous) => ({
+							...previous,
+							refusals: {
+								...previous.refusals,
+								[result.entry.item.message_id]: result.error ?? "",
+							},
+						}));
+						void invalidateAfterDecision(
+							client,
+							accountId,
+							result.entry.item.message_id,
+						);
+					},
+				);
+			} finally {
+				if (locked.current === captured) locked.current = null;
+				update(captured, (previous) => ({ ...previous, busy: null }));
+			}
+		},
+		[accountId, authority, client, isCurrent, record, update],
+	);
+	const { busy, refusals, recorded } =
+		state.authority === authority ? state : emptyDecisions(authority);
+	return { busy, refusals, run, runBatch, recorded };
 }

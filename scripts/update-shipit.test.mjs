@@ -1444,16 +1444,26 @@ async function loadUpdateServiceModule() {
 					builder.onLoad({ filter: /.*/, namespace: "fixture" }, (args) => {
 						if (args.path === "electron") {
 							return fixture(`
+								import { EventEmitter } from "node:events";
 								const paths = globalThis.__loTestPaths;
+								const appEvents = new EventEmitter();
+								export const autoUpdater = new EventEmitter();
+								autoUpdater.getFeedURL = () => "http://127.0.0.1:1";
+								autoUpdater.checkForUpdates = () => {
+									autoUpdater.emit("update-downloaded");
+									appEvents.emit("quit");
+								};
 								export const app = {
 									get isPackaged() { return globalThis.__loTestAppIsPackaged ?? true; },
+									isInApplicationsFolder: () => true,
 									getPath: (name) => paths[name] ?? paths.userData,
 									getVersion: () => "0.0.0-test",
 									getName: () => "Local Operator",
 									getAppPath: () => process.cwd(),
 									whenReady: async () => {},
 									on: () => app,
-									once: () => app,
+									once: (...args) => appEvents.once(...args),
+									removeListener: (...args) => appEvents.removeListener(...args),
 									quit: () => { (globalThis.__loQuits ??= []).push("quit"); },
 									relaunch: () => {},
 									exit: () => { (globalThis.__loQuits ??= []).push("exit"); },
@@ -1485,7 +1495,7 @@ async function loadUpdateServiceModule() {
 								export const Menu = { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) };
 								export const session = { defaultSession: { webRequest: { onHeadersReceived: () => {} } } };
 								export const net = { isOnline: () => true };
-								export const powerMonitor = { on: () => powerMonitor };
+								export const powerMonitor = { on: () => powerMonitor, removeListener: () => powerMonitor };
 							`);
 						}
 						if (args.path === "electron-updater") {
@@ -1498,6 +1508,10 @@ async function loadUpdateServiceModule() {
 								export const autoUpdater = {
 									on: (event, handler) => register(event, handler),
 									once: (event, handler) => register(event, handler),
+									removeListener: (event, handler) => {
+										listeners.set(event, (listeners.get(event) ?? []).filter((fn) => fn !== handler));
+										return autoUpdater;
+									},
 									removeAllListeners: (event) => {
 										if (event === undefined) listeners.clear();
 										else listeners.delete(event);
@@ -1701,6 +1715,8 @@ function writeBundleFixture(
 		// broken, are the cases Squirrel's own path cannot do better on.
 		bundleId = FIXTURE_BUNDLE_ID,
 		tamper = false,
+		designated,
+		signingIdentifier,
 	},
 ) {
 	const contents = join(appPath, "Contents");
@@ -1756,9 +1772,9 @@ function writeBundleFixture(
 		"Versions/Current/Resources",
 		join(framework, "Resources"),
 	]);
-	// Ad-hoc, because a test has no Developer ID: the seal is real, the identity
-	// is not, and nothing here cares which - every path under test reads the
-	// verdict of `codesign --verify`, which an ad-hoc signature satisfies.
+	// Ad-hoc: the seals and requirement checks are real, but no test needs a
+	// Developer ID. The combined fixture can vary the signing identity without
+	// changing the bundle ID that the staged plist pre-flight already verifies.
 	execFileSync("/usr/bin/codesign", [
 		"--force",
 		"--deep",
@@ -1766,6 +1782,18 @@ function writeBundleFixture(
 		"-",
 		appPath,
 	]);
+	if (designated || signingIdentifier) {
+		// --deep signing would stamp the top-level requirement onto the nested
+		// framework too. Change only the outer signature in these controls.
+		execFileSync("/usr/bin/codesign", [
+			"--force",
+			"--sign",
+			"-",
+			...(designated ? ["-r", `=designated => ${designated}`] : []),
+			...(signingIdentifier ? ["--identifier", signingIdentifier] : []),
+			appPath,
+		]);
+	}
 	if (tamper) {
 		/*
 		 * A file added to a SEALED bundle: `codesign --verify` reports it as a sealed
@@ -1793,16 +1821,11 @@ function writeBundleFixture(
 }
 
 /** The update artifact: the same app at `version`, zipped the way Squirrel zips. */
-function writeUpdateZip(dir, { version, shipItLog, bundleId, tamper = false }) {
+function writeUpdateZip(dir, options) {
 	const staged = join(dir, "update-tree");
 	mkdirSync(staged, { recursive: true });
-	writeBundleFixture(join(staged, `${FIXTURE_APP_NAME}.app`), {
-		version,
-		shipItLog,
-		bundleId,
-		tamper,
-	});
-	const zipPath = join(dir, `local-operator-ui-${version}-arm64.zip`);
+	writeBundleFixture(join(staged, `${FIXTURE_APP_NAME}.app`), options);
+	const zipPath = join(dir, `local-operator-ui-${options.version}-arm64.zip`);
 	execFileSync("/usr/bin/ditto", [
 		"-c",
 		"-k",
@@ -2037,6 +2060,299 @@ test(
 	},
 );
 
+test(
+	"the combined IPC requires a staged seal and the incumbent designated requirement before moving the server",
+	{ skip: process.platform !== "darwin" },
+	async (t) => {
+		const dir = scratchDir("combined-strict");
+		const shipItLog = join(dir, "shipit-argv.log");
+		const designated = `identifier "${FIXTURE_BUNDLE_ID}"`;
+		const runningBundle = writeBundleFixture(
+			join(dir, "tree", `${FIXTURE_APP_NAME}.app`),
+			{ version: "0.0.1", shipItLog, designated },
+		);
+		const zipPath = writeUpdateZip(dir, { version: "0.0.2", shipItLog });
+		const other = join(dir, "other");
+		const mismatchZip = writeUpdateZip(other, {
+			version: "0.0.2",
+			shipItLog,
+			signingIdentifier: `${FIXTURE_BUNDLE_ID}.other`,
+		});
+		const tamperedDir = join(dir, "tampered");
+		const tamperedZip = writeUpdateZip(tamperedDir, {
+			version: "0.0.2",
+			shipItLog,
+			tamper: true,
+		});
+		const mismatched = join(other, "update-tree", `${FIXTURE_APP_NAME}.app`);
+		const verify = (path, requirement) =>
+			spawnSync("/usr/bin/codesign", [
+				"--verify",
+				"--deep",
+				"--verbose=2",
+				...(requirement ? [`-R=${requirement}`] : []),
+				path,
+			]);
+		const controls = {
+			candidateOwnSeal: verify(mismatched).status,
+			incumbentRequirementOnIncumbent: verify(runningBundle, designated).status,
+			incumbentRequirementOnCandidate: verify(mismatched, designated).status,
+			incumbentRequirementOnMatchingCandidate: verify(
+				join(dir, "update-tree", `${FIXTURE_APP_NAME}.app`),
+				designated,
+			).status,
+		};
+		assert.deepEqual(controls, {
+			candidateOwnSeal: 0,
+			incumbentRequirementOnIncumbent: 0,
+			incumbentRequirementOnCandidate: 3,
+			incumbentRequirementOnMatchingCandidate: 0,
+		});
+		t.diagnostic(JSON.stringify({ codesign: controls }));
+		await withUpdateService(async ({ updateService, userData }) => {
+			const serverActions = [];
+			let held = false;
+			updateService.backendService = {
+				isUsingExternalBackend: () => false,
+				checkIsAutoUpdating: () => held,
+				setAutoUpdating: (value) => {
+					held = value;
+				},
+				stop: async (strict) => {
+					serverActions.push(["stop", strict]);
+				},
+				start: async () => {
+					serverActions.push(["restore"]);
+					return true;
+				},
+			};
+			updateService.quietReason = null;
+			const webContents = updateService.mainWindow.webContents;
+			webContents.mainFrame = {};
+			const owner = { sender: webContents, senderFrame: webContents.mainFrame };
+			const targets = { app: "0.0.2", server: "0.69.5" };
+			updateService.runningBundleProbe = () => runningBundle;
+			updateService.downloadedArtifactPath = zipPath;
+			updateService.lastUpdateInfo = releaseMetadata(zipPath, targets.app);
+			updateService.downloadAppUpdate = async () => [
+				updateService.downloadedArtifactPath,
+			];
+			updateService.combinedAppOfferVersion = targets.app;
+			updateService.combinedServerOfferVersion = targets.server;
+			updateService.runBackendUpdate = async (target) => {
+				serverActions.push(["update", target]);
+				return true;
+			};
+			updateService.proveCombinedBackend = async () => true;
+			const readSeal = updateService.readBundleSeal.bind(updateService);
+			let stagedProbeUnavailable = true;
+			let stagedSealProbes = 0;
+			updateService.readBundleSeal = async (path, requirement) => {
+				if (path.startsWith(updateStagingRoot(userData))) {
+					stagedSealProbes += 1;
+					if (stagedProbeUnavailable)
+						return {
+							seal: {
+								kind: "unavailable",
+								detail: "synthetic codesign refusal",
+							},
+						};
+				}
+				return readSeal(path, requirement);
+			};
+			const handler = globalThis.__loIpcHandlers["install-combined-update"];
+			assert.deepEqual(await handler(owner, targets), {
+				status: "app_preparation_failed",
+			});
+			assert.equal(stagedSealProbes, 1);
+			assert.deepEqual(
+				serverActions,
+				[],
+				"no publish, stop or restart without a staged seal",
+			);
+			assert.equal(install.readPendingInstallMarker(userData), null);
+			assert.equal(held, false);
+
+			stagedProbeUnavailable = false;
+			updateService.startInstaller = () => null;
+			updateService.downloadedArtifactPath = mismatchZip;
+			updateService.lastUpdateInfo = releaseMetadata(mismatchZip, targets.app);
+			const refused = await handler(owner, targets);
+			const installBlocks = () =>
+				globalThis.__loSent.filter(
+					({ channel }) => channel === "update-install-blocked",
+				);
+			t.diagnostic(
+				JSON.stringify({
+					mismatch: refused,
+					serverActions,
+					standaloneBlocks: installBlocks().length,
+				}),
+			);
+			assert.deepEqual(refused, { status: "app_preparation_failed" });
+			assert.deepEqual(serverActions, []);
+			assert.deepEqual(installBlocks(), []);
+			assert.equal(held, false);
+			assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+			assert.equal(install.readPendingInstallMarker(userData), null);
+
+			updateService.downloadedArtifactPath = zipPath;
+			updateService.lastUpdateInfo = releaseMetadata(zipPath, targets.app);
+			const readRequirement =
+				updateService.readInstalledDesignatedRequirement.bind(updateService);
+			let requirementUnreadable = true;
+			let requirementReads = 0;
+			updateService.readInstalledDesignatedRequirement = async (path) => {
+				assert.equal(path, runningBundle);
+				requirementReads += 1;
+				// Model an unreadable requirement independently of the installed-bundle
+				// preflight; the actual bounded codesign display still supplies the error.
+				return readRequirement(
+					requirementUnreadable ? join(dir, "not-found.app") : path,
+				);
+			};
+			const unknown = await handler(owner, targets);
+			t.diagnostic(
+				JSON.stringify({ unknownRequirement: unknown, serverActions }),
+			);
+			assert.deepEqual(unknown, { status: "app_preparation_failed" });
+			assert.deepEqual(serverActions, []);
+			assert.equal(requirementReads, 1);
+			assert.deepEqual(installBlocks(), []);
+			assert.equal(held, false);
+			assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+			assert.equal(install.readPendingInstallMarker(userData), null);
+
+			requirementUnreadable = false;
+			const matched = await handler(owner, targets);
+			t.diagnostic(
+				JSON.stringify({
+					matchWithDeliberateSpawnRefusal: matched,
+					serverActions,
+				}),
+			);
+			assert.deepEqual(matched, { status: "app_install_failed" });
+			assert.equal(requirementReads, 2);
+			assert.equal(stagedSealProbes, 3);
+			assert.deepEqual(serverActions, [
+				["update", targets.server],
+				["stop", true],
+				["restore"],
+			]);
+			assert.deepEqual(
+				globalThis.__loQuitAndInstall,
+				[],
+				"never enters the asynchronous Squirrel path",
+			);
+			assert.deepEqual(globalThis.__loQuits, []);
+			assert.equal(install.readPendingInstallMarker(userData), null);
+			assert.equal(held, false);
+
+			// Run the automatic stay-closed path on the same real, ad-hoc signed
+			// fixtures: mismatch (exit 3), tampered seal, and matching bundle.
+			const electron = Object.getOwnPropertyDescriptor(
+				process.versions,
+				"electron",
+			);
+			Object.defineProperty(process.versions, "electron", {
+				value: "45.1.0",
+				configurable: true,
+			});
+			try {
+				serverActions.length = 0;
+				globalThis.__loSent.length = 0;
+				let zip = mismatchZip;
+				updateService.downloadAppUpdate = async () => [zip];
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoMismatch = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(autoMismatch, null);
+				assert.equal(
+					requirementReads,
+					3,
+					"automatic refusal must reach the shared signer check",
+				);
+				assert.equal(stagedSealProbes, 4);
+				assert.deepEqual(serverActions, []);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+				assert.equal(install.readPendingInstallMarker(userData), null);
+
+				// Real tampered seal inside stay-closed staging: refused cleanly,
+				// staging cleaned, zero install-block emitted to renderer.
+				zip = tamperedZip;
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoTampered = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(autoTampered, null);
+				assert.equal(requirementReads, 4);
+				assert.equal(stagedSealProbes, 5);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(readdirSync(updateStagingRoot(userData)), []);
+				assert.equal(install.readPendingInstallMarker(userData), null);
+
+				// Matching real ad-hoc signed bundle produces stay-closed ShipIt state.
+				zip = zipPath;
+				updateService.lastUpdateInfo = releaseMetadata(zip, targets.app);
+				const autoMatch = await updateService.prepareOvernightApp(
+					updateService.lastUpdateInfo,
+					() => true,
+				);
+				assert.equal(requirementReads, 5);
+				assert.equal(stagedSealProbes, 6);
+				assert.equal(autoMatch.targetVersion, targets.app);
+				assert.equal(autoMatch.intent, "stay-closed");
+				const state = JSON.parse(
+					readFileSync(autoMatch.handoff.statePath, "utf8"),
+				);
+				assert.equal(state.launchAfterInstallation, false);
+				assert.deepEqual(serverActions, []);
+				assert.deepEqual(installBlocks(), []);
+				assert.deepEqual(globalThis.__loQuitAndInstall, []);
+				assert.deepEqual(globalThis.__loQuits, []);
+				updateService.discardPreparedApp(autoMatch.handoff);
+				t.diagnostic(
+					JSON.stringify({
+						autoMismatch,
+						autoTampered,
+						sharedRequirementReads: requirementReads,
+						stagedSealProbes,
+						autoMatchingVersion: autoMatch.targetVersion,
+						launchAfterInstallation: state.launchAfterInstallation,
+						serverActions,
+					}),
+				);
+			} finally {
+				if (electron)
+					Object.defineProperty(process.versions, "electron", electron);
+				else Reflect.deleteProperty(process.versions, "electron");
+			}
+
+			// Standalone, with the same unspawnable installer, can still use the
+			// native fallback without the combined-only requirement probe.
+			requirementUnreadable = true;
+			const standalone = await globalThis.__loIpcHandlers["quit-and-install"]();
+			t.diagnostic(
+				JSON.stringify({
+					standalone,
+					nativeCalls: globalThis.__loQuitAndInstall,
+				}),
+			);
+			assert.equal(standalone, true);
+			assert.equal(requirementReads, 5);
+			assert.deepEqual(globalThis.__loQuitAndInstall, [[false, true]]);
+			assert.equal(
+				install.readPendingInstallMarker(userData)?.installerPid,
+				null,
+			);
+		});
+	},
+);
+
 /**
  * With the installer missing, the handler falls back to Squirrel's own path.
  *
@@ -2227,6 +2543,56 @@ test(
 				}
 				assert.equal(gone, true, "the wedged extraction outlived its bound");
 			}
+
+			// 4. AbortSignal kills a running extraction tree immediately so manual
+			//    IPC or Quit can preempt background pre-staging without waiting for
+			//    the extraction timeout.
+			const abortScript = join(dir, "abortable.sh");
+			const abortPidFile = join(dir, "abortable.pid");
+			writeFileSync(
+				abortScript,
+				`#!/bin/sh\necho $$ > "${abortPidFile}"\nsleep 300\n`,
+			);
+			execFileSync("/bin/chmod", ["+x", abortScript]);
+			const controller = new AbortController();
+			const abortStart = Date.now();
+			const abortPromise = module.runExtraction(zipPath, join(dir, "aborted"), {
+				command: abortScript,
+				timeoutMs: 60_000,
+				signal: controller.signal,
+			});
+			for (
+				let attempt = 0;
+				attempt < 80 && !existsSync(abortPidFile);
+				attempt++
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 25));
+			}
+			controller.abort();
+			const aborted = await abortPromise;
+			assert.deepEqual(aborted, { ok: false, reason: "extraction aborted" });
+			assert.ok(
+				Date.now() - abortStart < 15_000,
+				"AbortSignal must cancel extraction promptly rather than waiting for timeoutMs",
+			);
+			let abortSurvivors = processList().filter((line) =>
+				line.includes(abortScript),
+			);
+			for (
+				let attempt = 0;
+				attempt < 80 && abortSurvivors.length > 0;
+				attempt++
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				abortSurvivors = processList().filter((line) =>
+					line.includes(abortScript),
+				);
+			}
+			assert.deepEqual(
+				abortSurvivors,
+				[],
+				"an aborted extraction must reap its process group",
+			);
 		});
 	},
 );

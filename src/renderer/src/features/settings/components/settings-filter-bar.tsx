@@ -109,19 +109,27 @@ export const SettingsFilterBar: FC<SettingsFilterBarProps> = ({
 						onKeyDown={(event) => {
 							if (event.key === "Escape" && query) onQueryChange("");
 						}}
+						/*
+						 * "Filter this list…", not "Search settings…": in the settings
+						 * dialog this field sits a few rows under the rail's global
+						 * "Search settings" box, and two near-identical placeholders
+						 * stacked on the Advanced panel read as one control drawn twice
+						 * (design review round 1, D8). The verb says what differs — this
+						 * one narrows the list in place; the rail's one jumps anywhere.
+						 */
 						placeholder={t(
-							"ui.settings.configuration.settings_filter_bar.search_settings_by_name_description_or_key",
+							"ui.settings.navigation.settings_dialog.registry_filter.placeholder",
 						)}
 						/*
-						 * This field and the page header's search are two different
-						 * things, and they shared one accessible name: a screen-reader
+						 * This field and the rail's search are two different things,
+						 * and they once shared one accessible name: a screen-reader
 						 * user could not tell which "Search settings" they had landed
 						 * on (UX round 1, U3). The placeholder already describes THIS
 						 * field — it filters the list in place — so its catalogue
 						 * string is the name.
 						 */
 						aria-label={t(
-							"ui.settings.configuration.settings_filter_bar.search_settings_by_name_description_or_key",
+							"ui.settings.navigation.settings_dialog.registry_filter.placeholder",
 						)}
 						className="ps-9"
 					/>

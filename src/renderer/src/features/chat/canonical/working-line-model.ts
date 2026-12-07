@@ -327,6 +327,27 @@ export const sendUnsettledForSession = (
 ): boolean => draftRowForSession(drafts, identity)?.pending === true;
 
 /**
+ * True when an SSE `admission.accepted` frame has already unlocked a send for
+ * this conversation while its background HTTP `sessions.message` confirmation
+ * is still completing. Passed to `slotBRole({ admitted })` so the Stop button
+ * remains reachable instead of hiding behind an inert `connecting` spinner.
+ */
+export const sendAdmittedForSession = (
+	drafts: Record<string, ChatDraft>,
+	identity: string | undefined,
+): boolean => {
+	if (!identity) return false;
+	return Object.values(drafts).some(
+		(row) =>
+			(row.sessionId === identity ||
+				row.key === `send:${identity}` ||
+				row.key === identity) &&
+			row.earlyAdmitted === true &&
+			row.error === undefined,
+	);
+};
+
+/**
  * Whether the owner has ANSWERED a send that was admitted under `afterId`.
  *
  * Swept over every record after the anchor rather than over the tail alone, and
@@ -354,6 +375,26 @@ export function ownerAnswered(
 		(record.kind === "tool" || record.kind === "assistant") &&
 		paintsSomething(record);
 	return recordsAfter(records, afterId).some(ownerPainted);
+}
+
+/**
+ * Whether an in-flight owner record (a streaming assistant message or a
+ * non-done tool call) has already landed after `afterId`.
+ *
+ * Bridges the 1-frame handoff gap where the owner's first live event makes
+ * `ownerAnswered` true before `frontend.streaming` (`turnAlive`) flips true,
+ * preventing `paneIsLive` from dipping to `false` and wiping `foldLatch` or
+ * momentarily condensing an active run.
+ */
+export function ownerInFlight(
+	records: TranscriptRecord[],
+	afterId: string | null | undefined,
+): boolean {
+	return recordsAfter(records, afterId).some(
+		(record) =>
+			(record.kind === "assistant" && record.streaming) ||
+			(record.kind === "tool" && record.phase !== "done"),
+	);
 }
 
 /**

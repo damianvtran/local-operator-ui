@@ -2,6 +2,11 @@ import {
 	type BridgeReceipt,
 	bridgeReceiptOf,
 } from "../components/trace/bridge-receipt-model";
+import {
+	type InlineUiOverlay,
+	inlineUiForRow,
+	readInlineUi,
+} from "./inline-ui-parts";
 
 /**
  * Canonical transcript reducer.
@@ -36,10 +41,13 @@ import {
 	type CanonicalContentBlock,
 	type CanonicalFrontendState,
 	type DesktopClippedRow,
+	type DesktopCollapsedSegment,
 	type DesktopHistoryPage,
+	type DesktopHistorySpanPage,
 	type DesktopStreamCursor,
 	epochMsFromSeconds,
 } from "../../../../../shared/desktop-session-contract";
+import { askPaintableAnswers } from "../ask-public-answers";
 import {
 	type BridgeResultFacts,
 	preferBridgeFacts,
@@ -54,10 +62,13 @@ import {
 } from "../components/trace/diff-history-model";
 import {
 	type HubReceipt,
+	OPERATOR_ACTOR,
 	type PeerSender,
 	hubFields,
+	operatorEnvelopeBody,
 	peerFields,
 	sameSender,
+	senderField,
 	wakeIsCatchup,
 	wakeIsHidden,
 } from "../components/trace/receipt-row-model";
@@ -82,6 +93,7 @@ import {
 	type JournalPosition,
 	type SourceCoordinate,
 	journalOrderedRecords,
+	preserveJournalOrderMeta,
 	receiveJournalOrder,
 	rememberJournalCalls,
 } from "./journal-order";
@@ -92,7 +104,10 @@ import {
 	profileHistoryReplacements,
 	retainAppliedProfileReplacement,
 } from "./profile-history-replacement";
-import { freezeRecordDeep } from "./record-immutability";
+import {
+	RECORD_IMMUTABILITY_ENFORCED,
+	freezeRecordDeep,
+} from "./record-immutability";
 import { type SkillRow, skillOf } from "./skill-row";
 import {
 	SUPPLEMENT_CUSTOM_TYPE,
@@ -107,6 +122,8 @@ import {
 	supplementRecordFromDetails,
 	supplementRecordKey,
 } from "./supplement-model";
+import type { InternalEpisodeFacts, QuietGroup } from "./turn-collapse-model";
+import type { QuietGroupFamily, SegmentLabelKind } from "./turn-segments";
 
 /**
  * One image on a transcript row.
@@ -298,6 +315,8 @@ type TranscriptPayloadRecord =
 			id: string;
 			ts: number;
 			text: string;
+			/** View-only placement, verified against this exact text. */
+			inlineUi?: InlineUiOverlay;
 			/** Still receiving deltas; the view shows the text without a cursor. */
 			streaming: boolean;
 			/**
@@ -427,9 +446,18 @@ type TranscriptPayloadRecord =
 	| {
 			kind: "tool";
 			id: string;
+			/**
+			 * Original React mount identity preserved across `supersedes_tool_call_id`
+			 * rekey (`tool:compose:0` -> `tool:call_xyz`). Keeping the initial key on
+			 * the record lets the transcript preserve the exact DOM instance across
+			 * promotion without remounting `ToolRow` or replaying `.lo-transcript-arrival`.
+			 */
+			mountKey?: string;
 			ts: number;
 			toolCallId: string;
 			toolName: string;
+			/** Local queue id, null for a known non-request, absent for legacy results without a verdict. */
+			queuedAskId?: string | null;
 			/** The model's own `i` narration, when it wrote one. */
 			intent: string | null;
 			args: Record<string, unknown> | null;
@@ -798,6 +826,8 @@ type TranscriptPayloadRecord =
 			id: string;
 			ts: number;
 			askId: string;
+			/** Core's original request call id, not the call that answered it. */
+			toolCallId?: string;
 			/** `answered` | `late` | `declined` | `dismissed`. Read as a string, for the usual skew reason. */
 			status: string;
 			/**
@@ -820,7 +850,7 @@ type TranscriptPayloadRecord =
 			 * queue would paint an empty receipt for exactly the answers a user most
 			 * wants to find again.
 			 */
-			questions: { id: string; question: string; secret?: boolean }[];
+			questions: AskResponseQuestion[];
 			/** The answers, keyed by question id. A secret answer is `[<key>]`. */
 			answers: Record<string, string[]>;
 			/**
@@ -848,6 +878,15 @@ type TranscriptPayloadRecord =
 			/** The wait that actually happened, in seconds, as the queue measured it. */
 			waitedS: number;
 			urgent: boolean;
+			/**
+			 * The ask's questions persisted by core alongside the timeout receipt
+			 * (`asks/queue.py` writes `details.questions`), so the timed-out card keeps
+			 * the prompt visible without consulting the live queue. Empty on legacy
+			 * journals written before the backend carried questions on `ask_timeout`.
+			 */
+			questions: readonly AskResponseQuestion[];
+			/** Whether the deadline elapsed while the session runtime was stopped. */
+			lapsedWhileStopped?: boolean;
 	  }
 	| {
 			kind: "compaction";
@@ -942,6 +981,64 @@ type TranscriptPayloadRecord =
 			 * paints `cancelled · Retry` instead of spinning forever (§2.4/§2.8).
 			 */
 			live: boolean;
+	  }
+	| {
+			/**
+			 * Server-projected placeholder for one contiguous collapsed span inside a
+			 * condensed history page (`features.condensed_history >= 1`). Carries the
+			 * exact structural bits needed for `walkTurns`, `cyclesOf`, `visibleRecords`,
+			 * and `planRun` parity without transferring raw tool payloads before expand.
+			 */
+			kind: "collapsed_segment";
+			id: string;
+			ts: number;
+			segmentKey: string;
+			firstId: string;
+			spanStartId: string;
+			spanEndId: string;
+			firstSeq?: number;
+			lastSeq?: number;
+			rowCount: number;
+			paintableCount: number;
+			sawWork: boolean;
+			isStep: boolean;
+			closesQuietly: boolean;
+			quietCloseId: string | null;
+			afterAnswer: boolean;
+			completed: boolean;
+			hasNarrationRows: boolean;
+			allCrossSession: boolean;
+			labelKind: SegmentLabelKind | null;
+			actionCount: number;
+			failedCount: number;
+			workedSeconds: number | null;
+			partial: boolean;
+			complete: boolean;
+			crossSessionActionCount: number;
+			crossSessionWorkedSeconds: number | null;
+			actionBuckets: readonly { name: string; op?: string; count: number }[];
+			/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
+			intents?: readonly string[];
+			/** Sanitised display name for a single incoming peer/hub/bridge receipt (optional on older cores). */
+			receiptSender?: string | null;
+			group: Omit<QuietGroup, "rowIds"> | null;
+			internal: InternalEpisodeFacts | null;
+			/** Preserved only when stated by Core; omitted falls back to `internal !== null`. */
+			hasInternalOrigin?: boolean;
+			exitsReceiptContext?: boolean;
+			media: readonly TranscriptImage[];
+			mediaCount: number;
+			stampTs: number | null;
+			carriesTurnHead: boolean;
+			/** Present after partial expansion of a >400-row / >1.5 MiB segment. */
+			continuationAfterId?: string;
+			remainingRows?: number | null;
+			/**
+			 * Record ids already hydrated from this partially-expanded placeholder so
+			 * `planRun` excludes only this placeholder's own hydrated chunks (never
+			 * unrelated sibling rows) when avoiding double-counting.
+			 */
+			hydratedIds?: readonly string[];
 	  };
 
 /**
@@ -963,7 +1060,20 @@ export type TranscriptRecord = TranscriptPayloadRecord &
 	JournalPosition &
 	ClippedStamp;
 
+export type AskResponseQuestion = {
+	id: string;
+	question: string;
+	secret?: boolean;
+};
+
 export type TranscriptState = {
+	/**
+	 * `spanStartId`s already hydrated via `applyHistorySpan` in the current
+	 * `journalGeneration`. Enforces the hydrated-wins invariant: a later
+	 * reconnect snapshot or `refreshTail` carrying condensed placeholders must
+	 * never re-collapse a span the reader has already expanded.
+	 */
+	hydratedSpans?: ReadonlySet<string>;
 	/** Non-rendered, bounded profile prunes awaiting their older native target. */
 	profileHistoryPending?: readonly PendingProfileHistoryReplacement[];
 	/** Order revision is independent of turn generation, view epoch and planner facts. */
@@ -1248,6 +1358,16 @@ function knownArgs(
 		(current?.kind === "tool" ? current.args : null) ??
 		frameArgs(state.argsByCall.get(callId)?.arguments)
 	);
+}
+
+/**
+ * Returns a non-blank intent string from an untrusted wire/args slot, or null.
+ * Keeps later frames that omit or blank `intent` from erasing an intent that an
+ * earlier compose/start frame (or recovered `args.i`) already established.
+ */
+function nonEmptyIntent(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	return value.trim().length > 0 ? value : null;
 }
 
 /*
@@ -1613,10 +1733,191 @@ function sameImages(a: TranscriptImage[], b: TranscriptImage[]) {
 	return true;
 }
 
+const BUCKET_COUNT = 128;
+const BUCKET_MASK = BUCKET_COUNT - 1;
+
+function hashStringKey(key: string): number {
+	let hash = 2166136261;
+	for (let i = 0; i < key.length; i += 1) {
+		hash ^= key.charCodeAt(i);
+		hash = Math.imul(hash, 16777619);
+	}
+	return hash >>> 0;
+}
+
+/**
+ * Immutable 128-bucket persistent Map for `argsByCall` and `index`.
+ *
+ * Replaces per-event `new Map(state.argsByCall)` / `withIndex(records)` full
+ * clones (O(N^2) across thousands of tool calls) with single-bucket structural
+ * sharing (~N/128 per write) while keeping prior `TranscriptState` snapshots
+ * strictly immutable and preserving `instanceof Map` compatibility.
+ */
+class PersistentStringMap<V> extends Map<string, V> {
+	private readonly buckets: (Map<string, V> | null)[];
+	private readonly entryCount: number;
+
+	constructor(buckets?: (Map<string, V> | null)[], entryCount = 0) {
+		super();
+		this.buckets =
+			buckets ?? new Array<Map<string, V> | null>(BUCKET_COUNT).fill(null);
+		this.entryCount = entryCount;
+	}
+
+	static fromMap<V>(source: Map<string, V>): PersistentStringMap<V> {
+		if (source instanceof PersistentStringMap) return source;
+		if (source.size === 0) return new PersistentStringMap<V>();
+		const buckets = new Array<Map<string, V> | null>(BUCKET_COUNT).fill(null);
+		for (const [key, value] of source) {
+			const idx = hashStringKey(key) & BUCKET_MASK;
+			let bucket = buckets[idx];
+			if (!bucket) {
+				bucket = new Map<string, V>();
+				buckets[idx] = bucket;
+			}
+			bucket.set(key, value);
+		}
+		return new PersistentStringMap<V>(buckets, source.size);
+	}
+
+	override get size(): number {
+		return this.entryCount;
+	}
+
+	override get(key: string): V | undefined {
+		return this.buckets[hashStringKey(key) & BUCKET_MASK]?.get(key);
+	}
+
+	override has(key: string): boolean {
+		return this.buckets[hashStringKey(key) & BUCKET_MASK]?.has(key) === true;
+	}
+
+	withEntry(key: string, value: V): PersistentStringMap<V> {
+		const idx = hashStringKey(key) & BUCKET_MASK;
+		const existing = this.buckets[idx];
+		const had = existing?.has(key) === true;
+		const nextBucket = existing ? new Map(existing) : new Map<string, V>();
+		nextBucket.set(key, value);
+		const nextBuckets = this.buckets.slice();
+		nextBuckets[idx] = nextBucket;
+		return new PersistentStringMap<V>(
+			nextBuckets,
+			had ? this.entryCount : this.entryCount + 1,
+		);
+	}
+
+	withEntries(
+		entries: readonly (readonly [string, V])[],
+	): PersistentStringMap<V> {
+		if (entries.length === 0) return this;
+		const nextBuckets = this.buckets.slice();
+		const cloned = new Uint8Array(BUCKET_COUNT);
+		let count = this.entryCount;
+		for (let i = 0; i < entries.length; i += 1) {
+			const [key, value] = entries[i];
+			const idx = hashStringKey(key) & BUCKET_MASK;
+			let bucket = nextBuckets[idx];
+			if (cloned[idx] === 0) {
+				bucket = bucket ? new Map(bucket) : new Map<string, V>();
+				nextBuckets[idx] = bucket;
+				cloned[idx] = 1;
+			}
+			const target = bucket as Map<string, V>;
+			if (!target.has(key)) count += 1;
+			target.set(key, value);
+		}
+		return new PersistentStringMap<V>(nextBuckets, count);
+	}
+
+	override *entries(): ReturnType<Map<string, V>["entries"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.entries();
+		}
+	}
+
+	override *keys(): ReturnType<Map<string, V>["keys"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.keys();
+		}
+	}
+
+	override *values(): ReturnType<Map<string, V>["values"]> {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			yield* bucket.values();
+		}
+	}
+
+	override [Symbol.iterator](): ReturnType<
+		Map<string, V>[typeof Symbol.iterator]
+	> {
+		return this.entries();
+	}
+
+	override set(_key: string, _value: V): this {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
+	override delete(_key: string): boolean {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
+	override clear(): void {
+		throw new TypeError("PersistentStringMap is immutable");
+	}
+
+	override forEach(
+		callbackfn: (value: V, key: string, map: Map<string, V>) => void,
+		thisArg?: unknown,
+	): void {
+		for (let i = 0; i < this.buckets.length; i += 1) {
+			const bucket = this.buckets[i];
+			if (!bucket) continue;
+			for (const [key, value] of bucket) {
+				callbackfn.call(thisArg, value, key, this);
+			}
+		}
+	}
+}
+
+function withStringMapEntry<V>(
+	source: Map<string, V>,
+	key: string,
+	value: V,
+): Map<string, V> {
+	return PersistentStringMap.fromMap(source).withEntry(key, value);
+}
+
+function withStringMapBatch<V>(
+	source: Map<string, V>,
+	entries: readonly (readonly [string, V])[],
+): Map<string, V> {
+	if (entries.length === 0) return source;
+	return PersistentStringMap.fromMap(source).withEntries(entries);
+}
+
 function withIndex(records: TranscriptRecord[]): TranscriptState["index"] {
-	const index = new Map<string, number>();
-	records.forEach((record, position) => index.set(record.id, position));
-	return index;
+	const buckets = new Array<Map<string, number> | null>(BUCKET_COUNT).fill(
+		null,
+	);
+	let uniqueCount = 0;
+	for (let position = 0; position < records.length; position += 1) {
+		const id = records[position].id;
+		const idx = hashStringKey(id) & BUCKET_MASK;
+		let bucket = buckets[idx];
+		if (!bucket) {
+			bucket = new Map<string, number>();
+			buckets[idx] = bucket;
+		}
+		if (!bucket.has(id)) uniqueCount += 1;
+		bucket.set(id, position);
+	}
+	return new PersistentStringMap<number>(buckets, uniqueCount);
 }
 
 /**
@@ -1814,6 +2115,49 @@ function isPendingEcho(record: TranscriptRecord): boolean {
 }
 
 /**
+ * The request ids of every send whose row is still this pane's own echo — held
+ * in the tail block (`provisional`) or discharged from it but not yet replaced
+ * by the owner's record (`local`) — the ids an id-anchored owner read
+ * (`sessions.history` with `aroundId`) can settle by carriage.
+ *
+ * WHY THE PANE HAS TO ASK (operator report, 2026-11-30, session
+ * `727c04e9a051`): a message sent while the owner was busy is SPOOLED and
+ * recorded minutes later, when the owner's drain runs it. By then the pane
+ * holds rows newer than the press, and nothing it already reads carries the
+ * send's own durable row: a delta excludes rows it streamed, a tail read stops
+ * short of it once the reply turn has produced enough rows, and the discharge
+ * (`releasedEchoes`) needs a window whose OLDEST row is newer than the press.
+ * So the echo stayed tail-pinned with its press-time label, BELOW the user's
+ * later message that a tail read had placed. The owner's record for the id is
+ * the only authority for the row's slot and instant; this names which ids to
+ * ask it about, and carriage (`applyHistoryPage` replacing the record) does
+ * the rest.
+ *
+ * A DISCHARGED ECHO IS INCLUDED: the discharge fixes the RANKING only, by the
+ * press-time stamp, so without the owner's record the row would keep the
+ * press time as its label for good — and for a spooled send that is minutes
+ * before the instant the owner actually delivered it. A failed send's echo is
+ * included too, harmlessly: the owner has no row for it, and a read that does
+ * not name the id merges nothing.
+ *
+ * EMPTY IN THE JOURNAL LANE: there the held ids already ride every read as
+ * `orderIds` and the source position places them (`journalOrderedRecords`),
+ * so a second mechanism for the same question would be two answers.
+ */
+export function unsettledEchoIds(state: TranscriptState): string[] {
+	if (state.journalMode) return [];
+	const ids: string[] = [];
+	for (const record of state.records) {
+		if (
+			record.kind === "user" &&
+			(record.provisional === true || record.local === true)
+		)
+			ids.push(record.id);
+	}
+	return ids;
+}
+
+/**
  * The position of the earliest pending echo in `records`, or `Infinity` when
  * none is held.
  *
@@ -1844,11 +2188,22 @@ function withTimeOrder(
 	 */
 	ownerIds: ReadonlySet<string> = NO_OWNER_IDS,
 	orderState?: TranscriptState,
+	tailAppended = false,
 ): TranscriptRecord[] {
 	// The doctrine below is the explicit OLD-backend fallback. Negotiated
 	// source positions have their own transitive policy; no ts hybrid/guess.
-	if (orderState?.journalMode)
-		return journalOrderedRecords(orderState, records).map(freezeRecordDeep);
+	if (orderState?.journalMode) {
+		const ordered = journalOrderedRecords(orderState, records, tailAppended);
+		// Freeze in place only when dev immutability checks are enabled; avoiding
+		// `.map(freezeRecordDeep)` preserves `ordered === records` identity so tail
+		// appends take the O(1) `withStringMapEntry` index update.
+		if (RECORD_IMMUTABILITY_ENFORCED) {
+			for (let i = 0; i < ordered.length; i += 1) {
+				freezeRecordDeep(ordered[i]);
+			}
+		}
+		return ordered;
+	}
 	/*
 	 * `provisional` is the hold; `appendPendingUser` sets it on every echo and
 	 * the owner's stamped row is what clears it — `isPendingEcho` is the one
@@ -2021,6 +2376,26 @@ function releaseHeldPosition(record: TranscriptRecord): TranscriptRecord {
 }
 
 function shallowEqual(a: TranscriptRecord, b: TranscriptRecord) {
+	if (a === b) return true;
+	if (a.kind === "collapsed_segment" && b.kind === "collapsed_segment") {
+		const left = a as unknown as Record<string, unknown>;
+		const right = b as unknown as Record<string, unknown>;
+		const keysA = Object.keys(left);
+		if (keysA.length !== Object.keys(right).length) return false;
+		for (const key of keysA) {
+			if (left[key] === right[key]) continue;
+			if (
+				typeof left[key] === "object" &&
+				left[key] !== null &&
+				typeof right[key] === "object" &&
+				right[key] !== null
+			) {
+				if (JSON.stringify(left[key]) === JSON.stringify(right[key])) continue;
+			}
+			return false;
+		}
+		return true;
+	}
 	// `Record<string, unknown>` rather than the union's own key type: the union
 	// narrows `keyof` to the fields COMMON to every variant, so indexing it
 	// cannot see `images` at all and the comparison below would be typed as
@@ -2109,7 +2484,11 @@ function sameSkill(a: SkillRow, b: SkillRow): boolean {
  * Upsert one record. Returns the same state when the record is unchanged
  * (by shallow field equality), so the caller's identity gate holds.
  */
-function upsert(state: TranscriptState, record: TranscriptRecord) {
+function upsert(
+	state: TranscriptState,
+	record: TranscriptRecord,
+	forceReorder = false,
+) {
 	// Freeze at emit, in development only: this is the reducer's one choke point
 	// for live records (every `upsert` caller, `markLiveRecordsTruncated` and
 	// `appendPendingUser` included), and the frozen record is what makes a later
@@ -2120,42 +2499,122 @@ function upsert(state: TranscriptState, record: TranscriptRecord) {
 	const position = state.index.get(record.id);
 	if (position !== undefined) {
 		const current = state.records[position];
-		if (shallowEqual(current, record)) return state;
+		// Preserve the stable mount identity across every live update once a tool
+		// record was promoted via `supersedesRekey`, so later start/update/end
+		// frames never drop `mountKey` and trigger a DOM remount.
+		const mergedRecord =
+			current.kind === "tool" &&
+			current.mountKey !== undefined &&
+			record.kind === "tool" &&
+			record.mountKey === undefined
+				? freezeRecordDeep({ ...record, mountKey: current.mountKey })
+				: record;
+		if (shallowEqual(current, mergedRecord)) {
+			if (!forceReorder || !state.journalMode) return state;
+			const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+			return ordered === state.records
+				? state
+				: { ...state, records: ordered, index: withIndex(ordered) };
+		}
 		const records = state.records.slice();
 		records[position] = state.journalMode
 			? freezeRecordDeep({
-					...record,
+					...mergedRecord,
 					...(current.sourceEntryId
-						? { sourceEntryId: record.sourceEntryId ?? current.sourceEntryId }
+						? {
+								sourceEntryId:
+									mergedRecord.sourceEntryId ?? current.sourceEntryId,
+							}
 						: {}),
 					// The arrival slot is the ROW's, not the frame's: every live frame
 					// rebuilds the record, and a rebuild that dropped the stamp would
 					// have `stampArrival` re-derive it against a list that has moved
 					// since (the hop `scripts/stream-order-live.test.mjs` pins).
-					...(current.sourceAdmissionAnchor && !record.sourceAdmissionAnchor
+					...(current.sourceAdmissionAnchor &&
+					!mergedRecord.sourceAdmissionAnchor
 						? { sourceAdmissionAnchor: current.sourceAdmissionAnchor }
 						: {}),
 					// The continuation stamp is the row's for the same reason.
-					...(current.sourcePrecedes && !record.sourcePrecedes
+					...(current.sourcePrecedes && !mergedRecord.sourcePrecedes
 						? { sourcePrecedes: current.sourcePrecedes }
 						: {}),
 					...(current.journalGeneration
 						? {
 								journalGeneration:
-									record.journalGeneration ?? current.journalGeneration,
-								journalSeq: record.journalSeq ?? current.journalSeq,
+									mergedRecord.journalGeneration ?? current.journalGeneration,
+								journalSeq: mergedRecord.journalSeq ?? current.journalSeq,
 							}
 						: {}),
 				})
-			: record;
+			: mergedRecord;
 		if (!state.journalMode) return { ...state, records };
+		const next = records[position];
+		const orderUnchanged =
+			!forceReorder &&
+			current.kind === next.kind &&
+			(current.kind !== "user" ||
+				(next.kind === "user" && current.provisional === next.provisional)) &&
+			current.journalGeneration === next.journalGeneration &&
+			current.journalSeq === next.journalSeq &&
+			current.sourceEntryId === next.sourceEntryId &&
+			current.sourceAdmissionAnchor === next.sourceAdmissionAnchor &&
+			current.sourcePrecedes === next.sourcePrecedes &&
+			(current.kind !== "assistant" ||
+				(next.kind === "assistant" && current.streaming === next.streaming)) &&
+			(current.kind !== "tool" ||
+				(next.kind === "tool" &&
+					current.toolCallId === next.toolCallId &&
+					current.phase === next.phase)) &&
+			(current.kind !== "supplement" ||
+				(next.kind === "supplement" && current.anchor === next.anchor));
+		const alreadyStampedOrPlaced =
+			position === 0 ||
+			(next.kind === "user" && next.provisional === true) ||
+			next.sourcePrecedes !== undefined ||
+			(next.sourceAdmissionAnchor !== undefined &&
+				state.index.has(next.sourceAdmissionAnchor)) ||
+			(next.journalGeneration === state.journalGeneration &&
+				typeof next.journalSeq === "number" &&
+				Number.isInteger(next.journalSeq) &&
+				next.journalSeq >= 0);
+		// Fast path for in-place live updates (e.g. every streamed `message_update`
+		// delta): when no ordering-relevant field (or call ownership/slot map)
+		// changed and the row already has a valid placement or live arrival stamp,
+		// `journalOrderedRecords` cannot reorder or mutate `records`, so skip
+		// O(N log N) sorting and index rebuilding.
+		if (orderUnchanged && alreadyStampedOrPlaced) {
+			if (
+				current.kind !== "assistant" ||
+				(next.kind === "assistant" && current.streaming === next.streaming)
+			) {
+				preserveJournalOrderMeta(state.records, records);
+			}
+			return { ...state, records };
+		}
 		const ordered = withTimeOrder(records, NO_OWNER_IDS, state);
 		return { ...state, records: ordered, index: withIndex(ordered) };
 	}
+	const appended = [...state.records, record];
 	const records = state.journalMode
-		? withTimeOrder([...state.records, record], NO_OWNER_IDS, state)
-		: [...state.records, record];
-	const index = withIndex(records);
+		? withTimeOrder(appended, NO_OWNER_IDS, state, true)
+		: appended;
+	let stayedAtTail = records === appended;
+	if (
+		!stayedAtTail &&
+		records.length === state.records.length + 1 &&
+		records[records.length - 1].id === record.id
+	) {
+		stayedAtTail = true;
+		for (let i = 0; i < state.records.length; i += 1) {
+			if (records[i].id !== state.records[i].id) {
+				stayedAtTail = false;
+				break;
+			}
+		}
+	}
+	const index = stayedAtTail
+		? withStringMapEntry(state.index, record.id, records.length - 1)
+		: withIndex(records);
 	return { ...state, records, index };
 }
 
@@ -2216,6 +2675,24 @@ function supersedesRetire(
  * one that has already settled — which is half of what makes the repeat
  * announcement a no-op (the caller's equality gate is the other half).
  */
+/**
+ * Monotonic per-instance mount identity for live `tool_call_compose` rows.
+ *
+ * Placeholders repeat across turns and steps (`compose:0`, `compose:1`, ...).
+ * Minting a unique mount key per live compose row ensures promoting step 1
+ * (`compose:0 -> call_1`) and then starting/promoting step 2 (`compose:0 -> call_2`)
+ * never collides React keys, DOM-window slots, extents, or arrival ledgers.
+ *
+ * Minted ONLY for live `tool_call_compose` records when no announced row exists
+ * yet (never for durable history rows) so `condense.parity.json` stays
+ * deterministic.
+ */
+let nextToolMountSeq = 0;
+function mintToolMountKey(): string {
+	nextToolMountSeq += 1;
+	return `tool-mount:${nextToolMountSeq}`; // i18n: ignore internal React mount key; never rendered
+}
+
 function supersedesRekey(
 	state: TranscriptState,
 	placeholderCallId: string,
@@ -2232,7 +2709,14 @@ function supersedesRekey(
 	)
 		return state;
 	const records = state.records.slice();
-	records[at] = freezeRecordDeep(record);
+	// Keep the placeholder's original monotonic mount identity on the promoted
+	// record so React preserves the mounted `ToolRow` DOM instance across the id
+	// change without colliding with future `compose:0` rows.
+	const promoted =
+		record.kind === "tool"
+			? { ...record, mountKey: announcing.mountKey ?? mintToolMountKey() }
+			: record;
+	records[at] = freezeRecordDeep(promoted);
 	return { ...state, records, index: withIndex(records) };
 }
 
@@ -2486,6 +2970,59 @@ const PEER_MESSAGE_CUSTOM_TYPE = "peer_message";
  */
 const ASK_RESPONSE_CUSTOM_TYPE = "ask_response";
 const ASK_TIMEOUT_CUSTOM_TYPE = "ask_timeout";
+
+/**
+ * Parse `details.questions` defensively for both `ask_response` and
+ * `ask_timeout` durable rows so malformed wire elements are ignored and legacy
+ * `ask_timeout` rows without `questions` default cleanly to `[]`.
+ */
+function parseAskQuestions(rawQuestions: unknown): AskResponseQuestion[] {
+	if (!Array.isArray(rawQuestions)) return [];
+	return rawQuestions.flatMap((entry) => {
+		if (!entry || typeof entry !== "object") return [];
+		const question = entry as Record<string, unknown>;
+		return [
+			{
+				id: String(question.id ?? ""),
+				question: String(question.question ?? ""),
+				secret: question.secret === true,
+			},
+		];
+	});
+}
+
+// The ingest paths share the queue's structured verdict. Only an unclassified
+// legacy result can later borrow an explicit receipt call ID as proof. A relay
+// or another structured outcome must never be mistaken for such a result.
+function queuedAskIdentity(
+	toolName: unknown,
+	details: unknown,
+	previous: TranscriptRecord | undefined,
+) {
+	if (toolName !== "ask") return;
+	const fields =
+		details && typeof details === "object"
+			? (details as Record<string, unknown>)
+			: {};
+	if (
+		fields.status === "queued" &&
+		!fields.relay &&
+		typeof fields.ask_id === "string" &&
+		fields.ask_id
+	)
+		return { queuedAskId: fields.ask_id };
+	if (
+		"status" in fields ||
+		"ask_id" in fields ||
+		"answers" in fields ||
+		"relay" in fields
+	)
+		return { queuedAskId: null };
+	// A history read may lack the live verdict. Absence is not a newer
+	// verdict, but any explicit incoming classification (including null) wins.
+	if (previous?.kind === "tool" && previous.queuedAskId !== undefined)
+		return { queuedAskId: previous.queuedAskId };
+}
 /**
  * The core's neutral closure copy (v2, 2026-09-29). A `closed` completion is a
  * disposal that caught a run which spent no provider round-trip: a receipt,
@@ -2996,12 +3533,53 @@ function hubReceiptMarker(
 	for (const flag of ["expects_reply", "steer"] as const) {
 		if (typeof normalized[flag] !== "boolean") normalized[flag] = null;
 	}
-	for (const advisory of ["label", "job_id"] as const) {
+	/*
+	 * `actor`/`surface` are the operator composer's additive advisories
+	 * (`docs/SUBAGENT_COMPOSER.md` § 3.2; `hub_receipts.py` validates the same
+	 * four): `actor: "operator"` is what lets the child reader label the row
+	 * "You" instead of as the parent's words (agent review round 1, M1). Same
+	 * rule as label/job_id — a non-string value is dropped, never rendered.
+	 */
+	for (const advisory of ["label", "job_id", "actor", "surface"] as const) {
 		if (advisory in normalized && typeof normalized[advisory] !== "string") {
 			delete normalized[advisory];
 		}
 	}
 	return normalized;
+}
+
+/**
+ * The synthetic marker for a user row the OPERATOR'S RESUME launched.
+ *
+ * A child resumed from a composer is relaunched with the `<operator-message>`
+ * envelope as its prompt (`comms._operator_resume`), and a launch prompt is
+ * a bare user row the launcher never stamps. Without this it paints as the
+ * operator's raw XML. The TUI folds that row as the same "You" receipt
+ * (`subagent_view.py`); this is the desktop's half. Two guards keep it
+ * positive: the payload must carry NO `hub_receipt` key at all (a stamped but
+ * invalid marker is the producer's claim on the row and is never re-guessed
+ * from the body — R3-1), and the envelope's instruction line must match the
+ * core's byte for byte (`operatorEnvelopeBody`).
+ */
+function operatorLaunchMarker(
+	providerPayload: unknown,
+	text: string,
+): Record<string, unknown> | null {
+	if (
+		typeof providerPayload === "object" &&
+		providerPayload !== null &&
+		"hub_receipt" in providerPayload
+	)
+		return null;
+	const body = operatorEnvelopeBody(text);
+	if (body === null) return null;
+	return {
+		direction: "to_child",
+		expects_reply: false,
+		steer: true,
+		body,
+		actor: OPERATOR_ACTOR,
+	};
 }
 
 function relayRow(
@@ -3357,16 +3935,18 @@ function entryCallKey(entry: DesktopHistoryPage["entries"][number]): string {
 
 /**
  * `durableRecordBody` plus the clipped-row marker. The marker is stamped here,
- * once, so both page paths (`applyHistoryPage`, the peer payload lane) carry it
- * and no record kind's builder has to know about it.
+ * once, so full pages, peer payloads and hydrated spans carry it without
+ * teaching every record builder about clipping. Keep the page's inline UI
+ * envelope on all three paths.
  */
 function durableRecord(
 	entry: DesktopHistoryPage["entries"][number],
 	previous?: TranscriptRecord,
+	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
 	const marker = parseClippedMarker(entry.truncated);
 	const record =
-		durableRecordBody(entry, previous) ??
+		durableRecordBody(entry, previous, inlineUiEnvelope) ??
 		(marker?.omitted ? withheldRecord(entry) : null);
 	if (!record) return record;
 	if (marker) {
@@ -3446,6 +4026,7 @@ function durableRecordBody(
 	 *   idempotent.
 	 */
 	previous?: TranscriptRecord,
+	inlineUiEnvelope?: unknown,
 ): TranscriptRecord | null {
 	const payload = entry.payload ?? {};
 	const ts = Math.round((entry.ts ?? 0) * 1000);
@@ -3666,25 +4247,15 @@ function durableRecordBody(
 					answers[String(key)] = Array.isArray(values)
 						? values.map((value) => String(value))
 						: [];
-			const rawQuestions = details.questions;
-			const questions = Array.isArray(rawQuestions)
-				? rawQuestions.flatMap((entry) => {
-						if (!entry || typeof entry !== "object") return [];
-						const question = entry as Record<string, unknown>;
-						return [
-							{
-								id: String(question.id ?? ""),
-								question: String(question.question ?? ""),
-								secret: question.secret === true,
-							},
-						];
-					})
-				: [];
+			const questions = parseAskQuestions(details.questions);
 			return {
 				kind: "ask_response",
 				id: entry.id,
 				ts,
 				askId: String(details.ask_id ?? ""),
+				...(typeof details.tool_call_id === "string" && details.tool_call_id
+					? { toolCallId: details.tool_call_id }
+					: {}),
 				status: String(details.status ?? "answered"),
 				/*
 				 * THE DISMISSAL'S ATTRIBUTION (harness PR #2833). Passed through as the
@@ -3697,7 +4268,9 @@ function durableRecordBody(
 						: null,
 				reason: typeof details.reason === "string" ? details.reason : null,
 				questions,
-				answers,
+				// The durable contract is public-only. Do not retain unexpected raw
+				// secret cells in the transcript model, even on a skewed writer.
+				answers: askPaintableAnswers(questions, answers),
 				secretLost: details.secret_lost === true,
 			};
 		}
@@ -3713,6 +4286,10 @@ function durableRecordBody(
 				// substantiate - the whole reason that helper refuses to guess.
 				waitedS: Number.isFinite(waited) && waited > 0 ? waited : 0,
 				urgent: details.urgent === true,
+				questions: parseAskQuestions(details.questions),
+				...(typeof details.lapsed_while_stopped === "boolean"
+					? { lapsedWhileStopped: details.lapsed_while_stopped }
+					: {}),
 			};
 		}
 		// The MESSAGE-row spelling of a supplement (a `history_delta` replay folds
@@ -3753,7 +4330,7 @@ function durableRecordBody(
 				: {}),
 			...(customType === "team_bridge_message"
 				? {
-						bridgeReceipt: bridgeReceiptOf(details),
+						bridgeReceipt: bridgeReceiptOf(details, text),
 					}
 				: {}),
 			attribution:
@@ -3772,7 +4349,9 @@ function durableRecordBody(
 		 * turn, never the envelope. Rows without the marker keep their
 		 * existing treatment.
 		 */
-		const hub = hubReceiptMarker(payload.provider_payload);
+		const hub =
+			hubReceiptMarker(payload.provider_payload) ??
+			operatorLaunchMarker(payload.provider_payload, messageText(payload));
 		if (hub) {
 			const receipt = hubFields({ ...hub, text: messageText(payload) });
 			if (receipt.body.trim()) {
@@ -3867,10 +4446,15 @@ function durableRecordBody(
 			? (payload.tool_calls as Record<string, unknown>[])
 			: [];
 		const text = messageText(payload);
+		const inlineUi = readInlineUi(
+			inlineUiForRow(inlineUiEnvelope, entry.id),
+			text,
+			previous?.kind === "assistant" ? previous.inlineUi : undefined,
+		);
 		// An assistant row that only carried tool calls has no prose to show;
 		// its tool rows are painted from the paired `tool` results. It still
 		// occupies its id so a live echo of it coalesces instead of duplicating.
-		if (!text && toolCalls.length > 0) {
+		if (!text && !inlineUi && toolCalls.length > 0) {
 			return {
 				kind: "assistant",
 				id: entry.id,
@@ -3888,6 +4472,7 @@ function durableRecordBody(
 			id: entry.id,
 			ts,
 			text,
+			...(inlineUi ? { inlineUi } : {}),
 			complete: true,
 			streaming: false,
 			/* The final-response fact, read from the journal row's own payload. */
@@ -3953,6 +4538,7 @@ function durableRecordBody(
 			ts,
 			toolCallId,
 			toolName: String(payload.tool_name ?? ""),
+			...queuedAskIdentity(payload.tool_name, details, previous),
 			intent: null,
 			args: null,
 			phase: "done",
@@ -4121,6 +4707,10 @@ export function reanchorCandidate(
 	state: Pick<TranscriptState, "records">,
 ): string | null {
 	for (const record of state.records) {
+		if (record.kind === "collapsed_segment") {
+			if (!NON_ENTRY_ID.test(record.spanStartId)) return record.spanStartId;
+			continue;
+		}
 		switch (record.kind) {
 			case "user":
 			case "assistant":
@@ -4681,7 +5271,7 @@ export function applyPeerSourcePayload(
 			const position = index.get(entry.id) ?? index.get(toolKey);
 			const current = position === undefined ? undefined : records[position];
 			if (!current) continue;
-			let record = durableRecord(entry, current);
+			let record = durableRecord(entry, current, page.inline_ui);
 			if (!record) continue;
 			/*
 			 * The continuation stamp is the ROW's, not the read's (the rule
@@ -4759,11 +5349,273 @@ export function markSourceUnavailable(
 	return { ...state, journalSourceUnavailable: unavailable };
 }
 
+const QUIET_GROUP_FAMILIES = new Set<QuietGroupFamily>([
+	"peer",
+	"wake",
+	"monitor",
+	"job",
+	"mixed",
+]);
+
+/** Stable placeholder record id for a server-projected collapsed span. */
+export function collapsedSegmentId(spanStartId: string): string {
+	return `seg-span:${spanStartId}`; // i18n: ignore synthetic internal record identifier
+}
+
+function parseCollapsedLabelKind(
+	raw: Record<string, string> | null | undefined,
+): SegmentLabelKind | null {
+	if (!raw || typeof raw.kind !== "string") return null;
+	switch (raw.kind) {
+		case "steered":
+		case "wake":
+		case "peer":
+		case "job":
+		case "ask":
+			return { kind: raw.kind };
+		case "group":
+			if (
+				typeof raw.family === "string" &&
+				QUIET_GROUP_FAMILIES.has(raw.family as QuietGroupFamily)
+			) {
+				return { kind: "group", family: raw.family as QuietGroupFamily };
+			}
+			return null;
+		default:
+			return null;
+	}
+}
+
+function projectCollapsedSegment(
+	seg: DesktopCollapsedSegment,
+	journalMode: boolean | undefined,
+	journalGeneration: string | undefined,
+	sourcePrecedes: string | undefined,
+): TranscriptRecord {
+	const ts = Math.round((seg.first_ts ?? 0) * 1000);
+	const firstSeq =
+		typeof seg.first_seq === "number" &&
+		Number.isSafeInteger(seg.first_seq) &&
+		seg.first_seq >= 0
+			? seg.first_seq
+			: undefined;
+	const lastSeq =
+		typeof seg.last_seq === "number" &&
+		Number.isSafeInteger(seg.last_seq) &&
+		seg.last_seq >= 0
+			? seg.last_seq
+			: undefined;
+	const media: TranscriptImage[] = (seg.media ?? []).map((item) => ({
+		id: item.id,
+		data: null,
+		attachment: item.attachment ?? null,
+		mimeType: item.mime_type,
+		...(item.kind === "image" || item.kind === "video" || item.kind === "audio"
+			? { kind: item.kind }
+			: {}),
+		...(item.width !== undefined ? { width: item.width } : {}),
+		...(item.height !== undefined ? { height: item.height } : {}),
+		...(item.size_bytes !== undefined ? { sizeBytes: item.size_bytes } : {}),
+		...(item.duration_s !== undefined ? { durationS: item.duration_s } : {}),
+		...(item.name !== undefined ? { name: item.name } : {}),
+		...(item.source_url !== undefined ? { sourceUrl: item.source_url } : {}),
+	}));
+	const group: Omit<QuietGroup, "rowIds"> | null =
+		seg.group && QUIET_GROUP_FAMILIES.has(seg.group.family)
+			? {
+					key: seg.group.key,
+					family: seg.group.family,
+					count: seg.group.count,
+					firstTs:
+						seg.group.first_ts != null
+							? Math.round(seg.group.first_ts * 1000)
+							: null,
+					lastTs:
+						seg.group.last_ts != null
+							? Math.round(seg.group.last_ts * 1000)
+							: null,
+					senders: (seg.group.senders ?? []).map((s) => ({
+						label: s.label,
+						count: s.count,
+					})),
+					actions: seg.group.actions,
+					failed: seg.group.failed,
+					open: seg.group.open === true,
+					...(seg.group.reply_requested != null
+						? { replyRequested: seg.group.reply_requested }
+						: {}),
+					...(seg.group.steered != null ? { steered: seg.group.steered } : {}),
+				}
+			: null;
+	const internal: InternalEpisodeFacts | null = seg.internal
+		? {
+				receipts: seg.internal.receipts,
+				firstTs:
+					seg.internal.first_ts != null
+						? Math.round(seg.internal.first_ts * 1000)
+						: null,
+				live: seg.internal.live === true,
+				unsettled: seg.internal.unsettled === true,
+			}
+		: null;
+	const actionBuckets = (seg.action_buckets ?? []).map((bucket) => ({
+		name: bucket.name,
+		...(typeof bucket.op === "string" && bucket.op.length > 0
+			? { op: bucket.op }
+			: {}),
+		count: bucket.count,
+	}));
+	const intents = Array.isArray(seg.intents)
+		? seg.intents
+				.filter((item): item is string => typeof item === "string")
+				.map((item) => item.trim())
+				.filter((item) => item.length > 0)
+		: undefined;
+	const receiptSender =
+		typeof seg.receipt_sender === "string"
+			? senderField(seg.receipt_sender) || undefined
+			: undefined;
+	const record: TranscriptRecord = {
+		kind: "collapsed_segment",
+		id: seg.id || collapsedSegmentId(seg.span_start_id),
+		ts,
+		segmentKey: seg.segment_key,
+		firstId: seg.first_id,
+		spanStartId: seg.span_start_id,
+		spanEndId: seg.span_end_id,
+		...(firstSeq !== undefined ? { firstSeq } : {}),
+		...(lastSeq !== undefined ? { lastSeq } : {}),
+		rowCount: seg.row_count,
+		paintableCount: seg.paintable_count,
+		sawWork: seg.saw_work === true,
+		isStep: seg.is_step === true,
+		closesQuietly: seg.closes_quietly === true,
+		quietCloseId: seg.quiet_close_id ?? null,
+		afterAnswer: seg.after_answer === true,
+		completed: seg.completed === true,
+		hasNarrationRows: seg.has_narration_rows === true,
+		allCrossSession: seg.all_cross_session === true,
+		labelKind: parseCollapsedLabelKind(seg.label_kind),
+		actionCount: seg.action_count,
+		failedCount: seg.failed_count,
+		workedSeconds: seg.worked_seconds ?? null,
+		partial: seg.partial === true,
+		complete: seg.complete !== false,
+		crossSessionActionCount: seg.cross_session_action_count ?? 0,
+		crossSessionWorkedSeconds: seg.cross_session_worked_seconds ?? null,
+		actionBuckets,
+		...(intents && intents.length > 0 ? { intents } : {}),
+		...(receiptSender ? { receiptSender } : {}),
+		group,
+		internal,
+		...(typeof seg.has_internal_origin === "boolean"
+			? { hasInternalOrigin: seg.has_internal_origin }
+			: {}),
+		...(typeof seg.exits_receipt_context === "boolean"
+			? { exitsReceiptContext: seg.exits_receipt_context }
+			: {}),
+		media,
+		mediaCount: seg.media_count ?? media.length,
+		stampTs: seg.stamp_ts != null ? Math.round(seg.stamp_ts * 1000) : null,
+		carriesTurnHead: seg.carries_turn_head === true,
+		...(journalMode ? { sourceEntryId: seg.id } : {}),
+		...(journalMode && firstSeq !== undefined && journalGeneration
+			? { journalSeq: firstSeq, journalGeneration }
+			: {}),
+		...(journalMode && sourcePrecedes !== undefined ? { sourcePrecedes } : {}),
+	};
+	return freezeRecordDeep(record);
+}
+
+/**
+ * Interleave projected raw entries and condensed segment placeholders in journal
+ * order. When indexed `journal_seq` is present, sequence numbers govern; in
+ * cold-streaming mode (no `journal_seq`), timestamps govern with deterministic
+ * structural tie-breaking so same-millisecond `[user, collapsed_segment, answer]`
+ * triples stay in exact journal order.
+ */
+function mergeIncomingWithSegments(
+	entries: TranscriptRecord[],
+	segments: TranscriptRecord[],
+	positions: ReadonlyMap<string, SourceCoordinate> | undefined,
+	runKeyBySegId?: ReadonlyMap<string, string>,
+): TranscriptRecord[] {
+	if (segments.length === 0) return entries;
+	const entryIndex = new Map<string, number>();
+	for (let i = 0; i < entries.length; i += 1) {
+		entryIndex.set(entries[i].id, i);
+	}
+	const anchorSlotFor = (
+		record: TranscriptRecord,
+		fallback: number,
+	): number => {
+		if (record.kind !== "collapsed_segment") return fallback;
+		if (record.segmentKey.startsWith("seg:")) {
+			const idx = entryIndex.get(record.segmentKey.slice(4));
+			if (idx !== undefined) {
+				return record.afterAnswer ? idx + 0.5 : idx - 0.5;
+			}
+		}
+		const runKey = runKeyBySegId?.get(record.id);
+		if (runKey) {
+			const idx = entryIndex.get(runKey);
+			if (idx !== undefined) {
+				return record.afterAnswer ? idx + 0.5 : idx - 0.5;
+			}
+		}
+		return fallback;
+	};
+	const combined = [
+		...entries.map((record, order) => ({
+			record,
+			order,
+			anchorSlot: order,
+		})),
+		...segments.map((record, idx) => ({
+			record,
+			order: entries.length + idx,
+			anchorSlot: anchorSlotFor(record, entries.length + idx),
+		})),
+	];
+	const seqOf = (record: TranscriptRecord): number | undefined => {
+		if (typeof record.journalSeq === "number") return record.journalSeq;
+		if (record.kind === "collapsed_segment" && record.firstSeq !== undefined) {
+			return record.firstSeq;
+		}
+		return (
+			positions?.get(record.sourceEntryId ?? record.id)?.seq ??
+			positions?.get(record.id)?.seq
+		);
+	};
+	combined.sort((left, right) => {
+		const aSeq = seqOf(left.record);
+		const bSeq = seqOf(right.record);
+		if (aSeq !== undefined && bSeq !== undefined && aSeq !== bSeq) {
+			return aSeq - bSeq;
+		}
+		if (left.record.ts !== right.record.ts) {
+			return left.record.ts - right.record.ts;
+		}
+		if (left.anchorSlot !== right.anchorSlot) {
+			return left.anchorSlot - right.anchorSlot;
+		}
+		return left.order - right.order;
+	});
+	return combined.map((item) => item.record);
+}
+
 export function applyHistoryPage(
 	initialState: TranscriptState,
 	page: DesktopHistoryPage,
 	options: {
 		replace?: boolean;
+		/**
+		 * Replace unhydrated `collapsed_segment` placeholders with this page's
+		 * projection while keeping already-hydrated spans and raw records intact.
+		 * Used when toggling `by-turn -> by-response` so wide bars containing
+		 * mid-turn narration split cleanly around the newly returned prose rows.
+		 */
+		replaceCollapsed?: boolean;
 		keepPaging?: boolean;
 		/**
 		 * The receipt high-water mark the pane had when THIS read was dispatched.
@@ -4839,15 +5691,26 @@ export function applyHistoryPage(
 			),
 			options.peerSource === true,
 		);
+	const collapsedSegments = page.collapsed_segments ?? [];
 	state = receiveJournalOrder(
 		state,
 		page,
-		page.entries.map((entry) => ({
-			id: entry.id,
-			journal_seq: entry.journal_seq,
-			role: entry.payload?.role,
-			tool_call_id: entry.payload?.tool_call_id,
-		})),
+		[
+			...page.entries.map((entry) => ({
+				id: entry.id,
+				journal_seq: entry.journal_seq,
+				role: entry.payload?.role,
+				tool_call_id: entry.payload?.tool_call_id,
+			})),
+			...collapsedSegments.flatMap((seg) =>
+				typeof seg.first_seq === "number"
+					? [
+							{ id: seg.id, journal_seq: seg.first_seq },
+							{ id: seg.span_start_id, journal_seq: seg.first_seq },
+						]
+					: [],
+			),
+		],
 		options.authoritative === true,
 		options.orderRead,
 		{ peer: options.peerSource === true },
@@ -4936,7 +5799,7 @@ export function applyHistoryPage(
 			state.records[state.index.get(entry.id) ?? -1] ??
 			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
 			previousRecordForSupplement(state, entry);
-		let record = durableRecord(entry, previous);
+		let record = durableRecord(entry, previous, page.inline_ui);
 		// A continuation page may contain only the immutable queued original, not
 		// its later prune. Keep the already correlated applied overlay rather than
 		// rolling a signed completion back to a proposal on that partial read.
@@ -5016,37 +5879,22 @@ export function applyHistoryPage(
 	// and args onto the tool record. The map spans the SESSION, not this page —
 	// see `TranscriptState.argsByCall` for the two ways a call and its arguments
 	// end up on different pages.
-	let argsByCall = state.argsByCall;
-	let argsChanged = false;
+	const pendingArgs: [string, Record<string, unknown>][] = [];
+	const seenPendingArgs = new Set<string>();
 	for (const entry of page.entries) {
 		const calls = entry.payload?.tool_calls;
 		if (!Array.isArray(calls)) continue;
-		// The assistant row's own instant. The call it names was composed in THAT
-		// message, so this is the durable anchor a replayed settling frame for the
-		// call is placed at (`seededClock`) — read here because this loop is the
-		// only place the row and its calls are both in hand, and on the FIRST
-		// learn only: a call whose args a live frame already taught keeps that
-		// entry (the guard below), so it carries no `anchorId` and a seeded
-		// settle for it joins the block rather than lifting — conservative, it
-		// never mis-orders (review round 1, R2). Its ID is recorded beside the
-		// instant, because `seededLiftable` has to ask not only WHEN the compose
-		// happened but WHERE its row sits before a seeded settle may rank itself
-		// against a held send — and that question can only be answered by a row
-		// this loop can point at.
 		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
 		for (const call of calls as Record<string, unknown>[]) {
 			if (!call || typeof call.id !== "string") continue;
-			if (argsByCall.has(call.id)) continue;
-			// Copy-on-write: the common replayed page teaches nothing new, and
-			// rebuilding the map anyway would hand the identity gate a fresh object
-			// on every poll.
-			if (!argsChanged) {
-				argsByCall = new Map(argsByCall);
-				argsChanged = true;
-			}
-			argsByCall.set(call.id, { ...call, anchoredAt, anchorId: entry.id });
+			if (state.argsByCall.has(call.id) || seenPendingArgs.has(call.id))
+				continue;
+			seenPendingArgs.add(call.id);
+			pendingArgs.push([call.id, { ...call, anchoredAt, anchorId: entry.id }]);
 		}
 	}
+	const argsChanged = pendingArgs.length > 0;
+	const argsByCall = withStringMapBatch(state.argsByCall, pendingArgs);
 	for (let i = 0; i < incoming.length; i++) {
 		const record = incoming[i];
 		if (record.kind !== "tool") continue;
@@ -5100,6 +5948,110 @@ export function applyHistoryPage(
 						!incomingIds.has(record.id),
 				)
 			: [];
+	const generationRotated =
+		previousOrder.journalGeneration !== undefined &&
+		previousOrder.journalGeneration !== state.journalGeneration;
+	let hydratedSpans =
+		options.replace || generationRotated ? undefined : state.hydratedSpans;
+	const residentRawIds = new Set<string>();
+	const residentRawSeqs: number[] = [];
+	if (!options.replace) {
+		for (const record of backfilled) {
+			if (record.kind === "collapsed_segment") continue;
+			residentRawIds.add(record.id);
+			if (record.sourceEntryId) residentRawIds.add(record.sourceEntryId);
+			const seq =
+				typeof record.journalSeq === "number"
+					? record.journalSeq
+					: (state.journalPositions?.get(record.sourceEntryId ?? record.id)
+							?.seq ?? state.journalPositions?.get(record.id)?.seq);
+			if (typeof seq === "number") residentRawSeqs.push(seq);
+		}
+	}
+	const incomingSegments: TranscriptRecord[] = [];
+	const incomingSegmentIds = new Set<string>();
+	const runKeyBySegId = new Map<string, string>();
+	if (!clearedView && collapsedSegments.length > 0) {
+		for (const seg of collapsedSegments) {
+			// Hydrated-wins invariant: once the reader expanded this span (or raw
+			// rows from a live settled turn / split hydrated span already cover its
+			// range under the same journal generation), a later reconnect snapshot or
+			// tail refresh must never re-insert a duplicate collapsed placeholder.
+			if (hydratedSpans?.has(seg.span_start_id)) continue;
+			const previous = state.records[state.index.get(seg.id) ?? -1];
+			if (
+				!options.replace &&
+				previous?.kind === "collapsed_segment" &&
+				previous.continuationAfterId !== undefined
+			) {
+				// Preserve partial hydration progress untouched.
+				continue;
+			}
+			if (!options.replace) {
+				const segFirstSeq = seg.first_seq;
+				const segLastSeq = seg.last_seq;
+				const coveredByResidentRaw =
+					residentRawIds.has(seg.span_start_id) ||
+					residentRawIds.has(seg.span_end_id) ||
+					residentRawIds.has(seg.first_id) ||
+					(typeof segFirstSeq === "number" &&
+						typeof segLastSeq === "number" &&
+						residentRawSeqs.some(
+							(seq) => seq >= segFirstSeq && seq <= segLastSeq,
+						));
+				if (coveredByResidentRaw) continue;
+			}
+			const precedes =
+				previous?.sourcePrecedes ??
+				(options.pagedBefore !== undefined && !previous
+					? continuationTop
+					: undefined);
+			const projected = projectCollapsedSegment(
+				seg,
+				state.journalMode,
+				state.journalGeneration,
+				precedes,
+			);
+			incomingSegments.push(projected);
+			incomingSegmentIds.add(projected.id);
+			if (seg.run_key) runKeyBySegId.set(projected.id, seg.run_key);
+		}
+	}
+	const incomingAll = mergeIncomingWithSegments(
+		incoming,
+		incomingSegments,
+		state.journalPositions,
+		runKeyBySegId,
+	);
+	const incomingEntrySeqs: number[] = [];
+	let pageMinSeq: number | undefined;
+	let pageMinTs: number | undefined;
+	const notePageSeq = (seq: number | null | undefined) => {
+		if (typeof seq !== "number") return;
+		if (pageMinSeq === undefined || seq < pageMinSeq) pageMinSeq = seq;
+	};
+	const notePageTs = (tsSec: number | null | undefined) => {
+		const ms = Math.round((tsSec ?? 0) * 1000);
+		if (ms > 0 && (pageMinTs === undefined || ms < pageMinTs)) pageMinTs = ms;
+	};
+	for (const entry of page.entries) {
+		if (typeof entry.journal_seq === "number") {
+			incomingEntrySeqs.push(entry.journal_seq);
+			notePageSeq(entry.journal_seq);
+		}
+		notePageTs(entry.ts);
+	}
+	for (const seg of collapsedSegments) {
+		notePageSeq(seg.first_seq);
+		notePageTs(seg.first_ts);
+	}
+	if (
+		typeof page.next_before_id === "string" &&
+		page.next_before_id.length > 0
+	) {
+		notePageSeq(state.journalPositions?.get(page.next_before_id)?.seq);
+	}
+	const incomingRecordIds = new Set(incoming.map((record) => record.id));
 	const base = options.replace
 		? preservedHolds.length > 0
 			? {
@@ -5113,20 +6065,115 @@ export function applyHistoryPage(
 	let changed =
 		state !== previousOrder ||
 		options.replace ||
-		(!options.replace && backfilled !== state.records);
-	for (const record of incoming) {
+		(!options.replace && backfilled !== state.records) ||
+		hydratedSpans !== state.hydratedSpans;
+	if (!options.replace) {
+		const hasReloadContent =
+			page.entries.length > 0 || collapsedSegments.length > 0;
+		let baseIndexById: Map<string, number> | undefined;
+		let reloadStartIndex: number | undefined;
+		if (options.replaceCollapsed === true && hasReloadContent) {
+			baseIndexById = new Map<string, number>();
+			const baseIndexBySpanStart = new Map<string, number>();
+			for (let idx = 0; idx < base.records.length; idx += 1) {
+				const rec = base.records[idx];
+				baseIndexById.set(rec.id, idx);
+				if (rec.kind === "collapsed_segment") {
+					baseIndexBySpanStart.set(rec.spanStartId, idx);
+				}
+			}
+			if (
+				typeof page.next_before_id === "string" &&
+				page.next_before_id.length > 0
+			) {
+				reloadStartIndex =
+					baseIndexById.get(page.next_before_id) ??
+					baseIndexBySpanStart.get(page.next_before_id);
+			}
+			if (reloadStartIndex === undefined) {
+				for (const rec of incomingAll) {
+					const idx = baseIndexById.get(rec.id);
+					if (
+						idx !== undefined &&
+						(reloadStartIndex === undefined || idx < reloadStartIndex)
+					) {
+						reloadStartIndex = idx;
+					}
+				}
+			}
+		}
+		for (const [key, current] of byId) {
+			if (current.kind !== "collapsed_segment") continue;
+			if (current.continuationAfterId !== undefined) continue;
+			if (incomingSegmentIds.has(key)) continue;
+			if (
+				options.replaceCollapsed === true &&
+				hasReloadContent &&
+				!hydratedSpans?.has(current.spanStartId)
+			) {
+				// Bound replacement strictly to the reloaded page window so older turns
+				// above the reload tail are never wiped when reloading `by-turn ->
+				// by-response` or toggling `hideCrossSession`.
+				const inReloadedWindow =
+					current.firstSeq !== undefined && pageMinSeq !== undefined
+						? current.firstSeq >= pageMinSeq
+						: reloadStartIndex !== undefined && baseIndexById !== undefined
+							? (baseIndexById.get(key) ?? -1) >= reloadStartIndex
+							: pageMinTs !== undefined
+								? current.ts >= pageMinTs
+								: false;
+				if (inReloadedWindow) {
+					byId.delete(key);
+					changed = true;
+					continue;
+				}
+			}
+			const firstSeq = current.firstSeq;
+			const lastSeq = current.lastSeq;
+			const overlappedByRaw =
+				incomingIds.has(current.spanStartId) ||
+				incomingRecordIds.has(current.firstId) ||
+				(firstSeq !== undefined &&
+					lastSeq !== undefined &&
+					incomingEntrySeqs.some((seq) => seq >= firstSeq && seq <= lastSeq));
+			if (overlappedByRaw) {
+				byId.delete(key);
+				if (!hydratedSpans?.has(current.spanStartId)) {
+					const nextSet = new Set(hydratedSpans);
+					nextSet.add(current.spanStartId);
+					hydratedSpans = nextSet;
+				}
+				changed = true;
+			}
+		}
+	}
+	for (const record of incomingAll) {
 		const current = byId.get(record.id);
 		if (!current) {
 			changed = true;
 			byId.set(record.id, record);
 			continue;
 		}
+		if (
+			current.kind === "collapsed_segment" &&
+			record.kind === "collapsed_segment" &&
+			current.continuationAfterId !== undefined
+		) {
+			// Preserve partial hydration progress when a reconnect snapshot re-sends
+			// the unexpanded placeholder for the same span.
+			continue;
+		}
 		// Durable rows are authoritative over live projections of the same
 		// message, but a durable tool row lacks the args the live start
-		// carried, so keep those.
+		// carried — and lacks the live `mountKey` that keeps promoted rows
+		// mounted across turn settle — so preserve both.
 		if (current.kind === "tool" && record.kind === "tool") {
+			const preservedMountKey = record.mountKey ?? current.mountKey;
 			const merged: TranscriptRecord = freezeRecordDeep({
 				...record,
+				...(preservedMountKey !== undefined
+					? { mountKey: preservedMountKey }
+					: {}),
 				args: record.args ?? current.args,
 				intent: record.intent ?? current.intent,
 				// A durable row has DIGESTS, a live row has BYTES, and the bytes are
@@ -5203,8 +6250,22 @@ export function applyHistoryPage(
 	 *     re-applied newest page used to replace the cursor with its own first
 	 *     entry and flip a fully loaded conversation's `hasMore` back to true.
 	 */
-	const first = page.entries[0];
-	const firstTs = first ? Math.round((first.ts ?? 0) * 1000) : 0;
+	const firstEntry = page.entries[0];
+	const firstSegment = collapsedSegments[0];
+	const oldestPageId =
+		(typeof page.next_before_id === "string" && page.next_before_id.length > 0
+			? page.next_before_id
+			: undefined) ??
+		firstEntry?.id ??
+		firstSegment?.span_start_id;
+	const firstEntryTs = firstEntry ? Math.round((firstEntry.ts ?? 0) * 1000) : 0;
+	const firstSegmentTs = firstSegment
+		? Math.round((firstSegment.first_ts ?? 0) * 1000)
+		: 0;
+	const firstTs =
+		firstEntryTs > 0 && firstSegmentTs > 0
+			? Math.min(firstEntryTs, firstSegmentTs)
+			: firstEntryTs || firstSegmentTs;
 	/*
 	 * THE DISCHARGE (see `releasedEchoes`), computed BEFORE the no-change early
 	 * return below because releasing a hold is itself a change. A window is a
@@ -5224,28 +6285,28 @@ export function applyHistoryPage(
 		// `has_more` describes the session, not this reader's position (review
 		// round 3, R3-5).
 	} else if (options.replace || state.oldestId === null) {
-		if (first) {
-			oldestId = first.id;
+		if (oldestPageId) {
+			oldestId = oldestPageId;
 			oldestTs = firstTs;
 		}
 		hasMore = page.has_more;
 	} else if (options.pagedBefore !== undefined) {
-		if (first) {
-			oldestId = first.id;
+		if (oldestPageId) {
+			oldestId = oldestPageId;
 			oldestTs = firstTs;
 			hasMore = page.has_more;
 		} else {
 			hasMore = false;
 		}
 	} else if (
-		first &&
+		oldestPageId &&
 		(state.journalMode
-			? (state.journalPositions?.get(first.id)?.seq ??
+			? (state.journalPositions?.get(oldestPageId)?.seq ??
 					Number.POSITIVE_INFINITY) <
 				(state.journalPositions?.get(state.oldestId ?? "")?.seq ?? -1)
 			: firstTs > 0 && firstTs < state.oldestTs)
 	) {
-		oldestId = first.id;
+		oldestId = oldestPageId;
 		oldestTs = firstTs;
 		hasMore = page.has_more;
 	}
@@ -5287,7 +6348,7 @@ export function applyHistoryPage(
 			// block instead.
 			options.statedByOwner === false
 				? NO_OWNER_IDS
-				: new Set(incoming.map((record) => record.id)),
+				: new Set(incomingAll.map((record) => record.id)),
 			state,
 		),
 	);
@@ -5299,7 +6360,13 @@ export function applyHistoryPage(
 		 * earlier" affordance back on a transcript that already held everything —
 		 * and resumed the mentioned-files scan's paging (review round 3, R3-5).
 		 */
-		return finish({ ...state, records, index: withIndex(records), argsByCall });
+		return finish({
+			...state,
+			records,
+			index: withIndex(records),
+			argsByCall,
+			hydratedSpans,
+		});
 	}
 	return finish({
 		...state,
@@ -5312,6 +6379,7 @@ export function applyHistoryPage(
 		// unlearn which arguments a call was made with, and the reseed is exactly
 		// the path whose own events no longer carry them.
 		argsByCall,
+		hydratedSpans,
 		/*
 		 * A durable compaction outcome retires the claim its live frames would
 		 * have. A REFUSAL emits no events at all (`serving.py::
@@ -5323,6 +6391,244 @@ export function applyHistoryPage(
 		compacting: retiresPass ? false : state.compacting,
 		compactingSince: retiresPass ? 0 : state.compactingSince,
 	});
+}
+
+/**
+ * Atomically splice a chunk of raw entries hydrated from
+ * `GET /v1/desktop/sessions/{id}/history/span` into `state` in place of the
+ * `collapsed_segment` placeholder for `spanStartId`.
+ *
+ * Restores `argsByCall` via `rememberJournalCalls` + assistant `tool_calls`
+ * extraction so tool rows inside the expanded span carry their exact command /
+ * path labels identically to a raw history load. When `page.has_more_in_span`
+ * is false, removes `seg-span:<spanStartId>` and records `spanStartId` in
+ * `hydratedSpans` (hydrated-wins invariant); when true, advances the remaining
+ * placeholder's `continuationAfterId`, `remainingRows`, and ordering coordinate
+ * behind the newly hydrated chunk so the inline "Show N more steps" control
+ * sits at the bottom of the open bar.
+ */
+export function applyHistorySpan(
+	initialState: TranscriptState,
+	spanStartId: string,
+	page: DesktopHistorySpanPage,
+): TranscriptState {
+	let state = initialState;
+	state = receiveJournalOrder(
+		state,
+		page,
+		page.entries.map((entry) => ({
+			id: entry.id,
+			journal_seq: entry.journal_seq,
+			role: entry.payload?.role,
+			tool_call_id: entry.payload?.tool_call_id,
+		})),
+		false,
+	);
+	if (
+		page.journal_generation &&
+		state.journalGeneration &&
+		page.journal_generation !== state.journalGeneration
+	) {
+		return state;
+	}
+	for (const entry of page.entries) {
+		state = rememberJournalCalls(state, { ...entry.payload, id: entry.id });
+	}
+	const profileHistory = profileHistoryReplacements(
+		page.entries,
+		state.records,
+		state.profileHistoryPending,
+	);
+	const pendingProfiles = profileHistory.pending.length
+		? profileHistory.pending
+		: undefined;
+	const incoming: TranscriptRecord[] = [];
+	for (const entry of profileHistory.entries) {
+		const previous =
+			state.records[state.index.get(entry.id) ?? -1] ??
+			state.records[state.index.get(entryCallKey(entry)) ?? -1] ??
+			previousRecordForSupplement(state, entry);
+		let record = durableRecord(entry, previous, page.inline_ui);
+		if (retainAppliedProfileReplacement(entry, previous) && previous) {
+			record = previous;
+		}
+		if (
+			record &&
+			(state.journalMode ||
+				(record.kind === "tool" &&
+					profileWriteDetails(record.toolName, record.details)))
+		) {
+			record = { ...record, sourceEntryId: entry.id };
+		}
+		if (record) incoming.push(freezeRecordDeep(record));
+	}
+	const pendingSpanArgs: [string, Record<string, unknown>][] = [];
+	const seenSpanArgs = new Set<string>();
+	for (const entry of page.entries) {
+		const calls = entry.payload?.tool_calls;
+		if (!Array.isArray(calls)) continue;
+		const anchoredAt = Math.round((entry.ts ?? 0) * 1000);
+		for (const call of calls as Record<string, unknown>[]) {
+			if (!call || typeof call.id !== "string") continue;
+			if (state.argsByCall.has(call.id) || seenSpanArgs.has(call.id)) continue;
+			seenSpanArgs.add(call.id);
+			pendingSpanArgs.push([
+				call.id,
+				{ ...call, anchoredAt, anchorId: entry.id },
+			]);
+		}
+	}
+	const argsChanged = pendingSpanArgs.length > 0;
+	const argsByCall = withStringMapBatch(state.argsByCall, pendingSpanArgs);
+	for (let i = 0; i < incoming.length; i += 1) {
+		const record = incoming[i];
+		if (record.kind !== "tool") continue;
+		const call = argsByCall.get(record.toolCallId);
+		if (!call) continue;
+		const args = (call.arguments ?? null) as Record<string, unknown> | null;
+		incoming[i] = freezeRecordDeep({
+			...record,
+			args,
+			intent: typeof args?.i === "string" ? args.i : null,
+		});
+	}
+	const backfilled: TranscriptRecord[] = argsChanged
+		? state.records.map((record) => {
+				if (record.kind !== "tool" || record.args) return record;
+				const call = argsByCall.get(record.toolCallId);
+				const args = (call?.arguments ?? null) as Record<
+					string,
+					unknown
+				> | null;
+				if (!args) return record;
+				return freezeRecordDeep({
+					...record,
+					args,
+					intent: record.intent ?? (typeof args.i === "string" ? args.i : null),
+				});
+			})
+		: state.records;
+
+	const placeholderId = collapsedSegmentId(spanStartId);
+	const existingById = new Map(backfilled.map((record) => [record.id, record]));
+	const existingPlaceholder = existingById.get(placeholderId);
+	const updatedById = new Map<string, TranscriptRecord>();
+	const newIncoming: TranscriptRecord[] = [];
+	const newIncomingIndex = new Map<string, number>();
+	for (const record of incoming) {
+		const current = existingById.get(record.id);
+		if (!current) {
+			const existingNewIdx = newIncomingIndex.get(record.id);
+			if (existingNewIdx === undefined) {
+				newIncomingIndex.set(record.id, newIncoming.length);
+				newIncoming.push(record);
+			} else {
+				newIncoming[existingNewIdx] = record;
+			}
+			continue;
+		}
+		if (current.kind === "tool" && record.kind === "tool") {
+			updatedById.set(
+				record.id,
+				freezeRecordDeep({
+					...record,
+					args: record.args ?? current.args,
+					intent: record.intent ?? current.intent,
+					images: pickImages(record.images, current.images, "current"),
+				}),
+			);
+			continue;
+		}
+		if (!shallowEqual(current, record)) {
+			updatedById.set(record.id, record);
+		}
+	}
+
+	let hydratedSpans = state.hydratedSpans;
+	let updatedPlaceholder: TranscriptRecord | undefined;
+	if (!page.has_more_in_span) {
+		if (!hydratedSpans?.has(spanStartId)) {
+			const nextSet = new Set(hydratedSpans);
+			nextSet.add(spanStartId);
+			hydratedSpans = nextSet;
+		}
+	} else if (existingPlaceholder?.kind === "collapsed_segment") {
+		const lastEntry = page.entries.at(-1);
+		const lastEntryTs = lastEntry
+			? Math.round((lastEntry.ts ?? 0) * 1000)
+			: existingPlaceholder.ts;
+		const lastEntrySeq =
+			typeof lastEntry?.journal_seq === "number"
+				? lastEntry.journal_seq
+				: undefined;
+		const nextSeq =
+			lastEntrySeq !== undefined
+				? existingPlaceholder.lastSeq !== undefined
+					? Math.min(lastEntrySeq + 1, existingPlaceholder.lastSeq)
+					: lastEntrySeq + 1
+				: existingPlaceholder.firstSeq;
+		if (state.journalMode && nextSeq !== undefined) {
+			const nextPositions = new Map(state.journalPositions);
+			nextPositions.set(placeholderId, {
+				entryId: placeholderId,
+				seq: nextSeq,
+			});
+			state = { ...state, journalPositions: nextPositions };
+		}
+		const nextHydratedIds = Array.from(
+			new Set([
+				...(existingPlaceholder.hydratedIds ?? []),
+				...incoming.map((record) => record.id),
+			]),
+		);
+		updatedPlaceholder = freezeRecordDeep({
+			...existingPlaceholder,
+			ts: Math.max(existingPlaceholder.ts, lastEntryTs),
+			...(nextSeq !== undefined ? { firstSeq: nextSeq } : {}),
+			...(state.journalMode && nextSeq !== undefined && state.journalGeneration
+				? { journalSeq: nextSeq, journalGeneration: state.journalGeneration }
+				: {}),
+			continuationAfterId: page.next_after_id ?? undefined,
+			remainingRows:
+				typeof page.remaining_rows === "number"
+					? Math.max(0, page.remaining_rows)
+					: null,
+			hydratedIds: nextHydratedIds,
+		});
+	}
+
+	// Splice `newIncoming` (and `updatedPlaceholder` when chunked) IN PLACE at
+	// the exact slot of `placeholderId` before `withTimeOrder`. In cold-streaming
+	// (`journal_order_state: "building"`, no `journal_seq`) and same-millisecond
+	// timestamp ties, `withTimeOrder` breaks ties by array position, so in-place
+	// splicing keeps Turn 1's hydrated rows inside Turn 1 instead of teleporting
+	// them to the tail past later turns.
+	const ordered: TranscriptRecord[] = [];
+	let spliced = false;
+	for (const record of backfilled) {
+		if (record.id === placeholderId) {
+			spliced = true;
+			for (const item of newIncoming) ordered.push(item);
+			if (updatedPlaceholder) ordered.push(updatedPlaceholder);
+			continue;
+		}
+		ordered.push(updatedById.get(record.id) ?? record);
+	}
+	if (!spliced) {
+		for (const item of newIncoming) ordered.push(item);
+	}
+
+	const records = collapseSettledCompactions(
+		withTimeOrder(ordered, new Set(incoming.map((record) => record.id)), state),
+	);
+	return {
+		...state,
+		records,
+		index: withIndex(records),
+		argsByCall,
+		hydratedSpans,
+		profileHistoryPending: pendingProfiles,
+	};
 }
 
 // ------------------------------------------------------------------- seal
@@ -5615,7 +6921,9 @@ export function applyEvent(
 			? state
 			: { ...next, records, index: withIndex(records) };
 	}
+	const stateBeforeCalls = state;
 	if (message) state = rememberJournalCalls(state, message);
+	const journalCallsChanged = state !== stateBeforeCalls;
 	const incoming = options.frame;
 	/*
 	 * The settle-only ask mode (see the option's own doc), bound once per fold
@@ -5651,6 +6959,15 @@ export function applyEvent(
 			let next = state;
 			for (const record of state.records) {
 				if (record.kind === "assistant" && record.streaming) {
+					// If message_end never arrived, only the agent-end's exact row
+					// projection can seal a provisional widget. A tombstone or a
+					// missing/mismatched projection leaves the same prose-only row.
+					const { inlineUi: priorInlineUi, ...base } = record;
+					const inlineUi = readInlineUi(
+						inlineUiForRow(event.inline_ui, record.id),
+						record.text,
+						priorInlineUi,
+					);
 					/*
 					 * The settle stamp rides the same sweep that clears `streaming`: a
 					 * record the turn end settles (an aborted stream is the one this arm
@@ -5658,7 +6975,8 @@ export function applyEvent(
 					 * the span composition reads as `settledAt ?? ts`.
 					 */
 					next = upsert(next, {
-						...record,
+						...base,
+						...(inlineUi ? { inlineUi } : {}),
 						streaming: false,
 						settledAt: now,
 						/*
@@ -5736,9 +7054,11 @@ export function applyEvent(
 				 * upsert merges in place, keeping the echo's position; the
 				 * timestamp discipline below is the user arm's own.
 				 */
-				const hub = hubReceiptMarker(message.provider_payload);
+				const receiptText = messageText(message);
+				const hub =
+					hubReceiptMarker(message.provider_payload) ??
+					operatorLaunchMarker(message.provider_payload, receiptText);
 				if (hub) {
-					const receiptText = messageText(message);
 					const receipt = hubFields({ ...hub, text: receiptText });
 					if (receipt.body.trim()) {
 						const keepsHold =
@@ -5829,10 +7149,10 @@ export function applyEvent(
 				return upsert(state, {
 					kind: "user",
 					id: messageId,
-					// `monotonicStamp`, not `now`, mirrors #534's doctrine: a
-					// locally-derived time may never lift the row above what is
-					// already painted.
-					ts: keepsHold ? monotonicStamp(state, now) : now,
+					// `monotonicStamp` on live frames (and held echoes) ensures a lagging
+					// client clock never lifts a newly started row above earlier history,
+					// while seeded replays keep their historical `seededClock`.
+					ts: keepsHold || !options.seed ? monotonicStamp(state, now) : now,
 					text,
 					images: extractImages(
 						message,
@@ -5846,11 +7166,17 @@ export function applyEvent(
 			}
 			if (message.role !== "assistant") return state;
 			// A durable row already painted for this id outranks a replayed start.
-			if (current) return state;
+			if (current) {
+				if (!journalCallsChanged || !state.journalMode) return state;
+				const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+				return ordered === state.records
+					? state
+					: { ...state, records: ordered, index: withIndex(ordered) };
+			}
 			return upsert(state, {
 				kind: "assistant",
 				id: messageId,
-				ts: now,
+				ts: options.seed ? now : monotonicStamp(state, now),
 				text: "",
 				streaming: true,
 				...(incoming ? { frame: incoming } : {}),
@@ -5865,6 +7191,10 @@ export function applyEvent(
 				return state;
 			}
 			const position = state.index.get(messageId);
+			const overlay =
+				message.role === "assistant"
+					? inlineUiForRow(event.inline_ui, messageId)
+					: undefined;
 			const delta = String(event.delta ?? "");
 			// The event's OWN text is the whole text this case may use. The
 			// producer assembles `message.content` once, at the END of the call, for
@@ -5894,18 +7224,27 @@ export function applyEvent(
 				 * shape the old branch was written against, and it stays correct for
 				 * any producer that sends one.
 				 */
-				if (!body && !delta) return state;
-				return upsert(state, {
-					kind: "assistant",
-					id: messageId,
-					ts: now,
-					text: body ? body + delta : delta,
-					streaming: true,
-					truncated: body === "" ? "prefix" : undefined,
-					...(incoming ? { frame: incoming } : {}),
-					stopReason: null,
-					error: false,
-				});
+				const text = body + delta;
+				const attested = readInlineUi(overlay, text, undefined, options.seed);
+				const inlineUi = attested?.widgets.length ? attested : undefined;
+				if (!text && !inlineUi) return state;
+				return upsert(
+					state,
+					{
+						kind: "assistant",
+						id: messageId,
+						ts: now,
+						text,
+						...(inlineUi ? { inlineUi } : {}),
+						streaming: true,
+						truncated:
+							!body && !(options.seed && attested) ? "prefix" : undefined,
+						...(incoming ? { frame: incoming } : {}),
+						stopReason: null,
+						error: false,
+					},
+					journalCallsChanged,
+				);
 			}
 			const current = state.records[position];
 			if (current.kind !== "assistant") return state;
@@ -5981,6 +7320,31 @@ export function applyEvent(
 			// branches below stamp it.
 			const nextFrame = advancedFrame(current.frame, incoming);
 			if (options.seed === true && !body) {
+				// For a marked message the reconnect update carries all projected
+				// prose as delta. A validated sidecar whose basis equals that delta
+				// is proof of a full snapshot, not a chunk. Never replace a prefix
+				// we already saw with a divergent or shorter snapshot.
+				const seedIsCurrent = !incoming || nextFrame === incoming;
+				const seededInlineUi = seedIsCurrent
+					? readInlineUi(overlay, delta, current.inlineUi, true)
+					: undefined;
+				if (seededInlineUi && delta.startsWith(current.text)) {
+					return upsert(
+						state,
+						{
+							...current,
+							text: delta,
+							// Empty is wire provenance, not a figure or a way to erase an
+							// already painted valid figure on an overlapping seed.
+							inlineUi: seededInlineUi.widgets.length
+								? seededInlineUi
+								: current.inlineUi && { ...current.inlineUi, text: delta },
+							truncated: undefined,
+							...(nextFrame ? { frame: nextFrame } : {}),
+						},
+						journalCallsChanged,
+					);
+				}
 				/*
 				 * A SEEDED DELTA-ONLY frame, against a row already on screen.
 				 *
@@ -6013,23 +7377,33 @@ export function applyEvent(
 				 * is a running snapshot of the whole message, so the append path below is
 				 * exactly right for it and is left to handle it — seeded or live alike.
 				 */
-				if (!current.text && !delta) return state;
+				const text = current.text || delta;
+				const inlineUi = seedIsCurrent
+					? readInlineUi(overlay, text, current.inlineUi)
+					: current.inlineUi;
+				if (!text && !inlineUi) return state;
+				const { inlineUi: _previousOverlay, ...base } = current;
 				streamDiagnostics.seededDeltaWithheld += current.text ? 1 : 0;
-				return upsert(state, {
-					...current,
-					text: current.text || delta,
-					// The seed states the row as of the snapshot, so the snapshot's
-					// own cursor is the position this text belongs to — advanced,
-					// never regressed (see `advancedFrame`).
-					...(nextFrame ? { frame: nextFrame } : {}),
-					/*
-					 * Which claim depends on the SAME fact the counter reads: a row that already
-					 * had text had a chunk withheld from the middle of what it holds, while a
-					 * row with none takes this delta as its first text and holds nothing
-					 * before it — the join's own state, minted one branch up.
-					 */
-					truncated: current.text ? "interrupted" : "prefix",
-				});
+				return upsert(
+					state,
+					{
+						...base,
+						text,
+						...(inlineUi ? { inlineUi } : {}),
+						// The seed states the row as of the snapshot, so the snapshot's
+						// own cursor is the position this text belongs to — advanced,
+						// never regressed (see `advancedFrame`).
+						...(nextFrame ? { frame: nextFrame } : {}),
+						/*
+						 * Which claim depends on the SAME fact the counter reads: a row that already
+						 * had text had a chunk withheld from the middle of what it holds, while a
+						 * row with none takes this delta as its first text and holds nothing
+						 * before it — the join's own state, minted one branch up.
+						 */
+						truncated: current.text ? "interrupted" : "prefix",
+					},
+					journalCallsChanged,
+				);
 			}
 			// Append-only contract: each update carries its own delta and the
 			// loop only assembles `message.content` at the END of the stream, so
@@ -6046,32 +7420,55 @@ export function applyEvent(
 			let next: string;
 			if (body) {
 				next = body + delta;
-				if (next.length <= current.text.length) return state;
+				if (
+					next.length < current.text.length ||
+					(next.length === current.text.length &&
+						(!overlay || next !== current.text))
+				)
+					return state;
 			} else {
-				if (!delta) return state;
 				next = current.text + delta;
 			}
-			return upsert(state, {
-				...current,
-				text: next,
-				// The frame that carried this text IS the row's new position: a later
-				// re-delivery of the same frame (or an interleave from the
-				// predecessor stream) is refused by the gate above rather than
-				// appended. Without a frame in hand the previous cursor is kept, and
-				// it is only ever ADVANCED — a snapshot's older cursor cannot pull
-				// the row's position backwards (see `advancedFrame`).
-				...(nextFrame ? { frame: nextFrame } : {}),
-				/*
-				 * A frame with a body supplies the whole running text, so the row stops
-				 * being missing anything and the mark goes on the SAME frame that
-				 * supplies it (code review round 1, R1-2: keeping it here left the
-				 * caption outliving the text it qualifies until `message_end`, which is a
-				 * false claim for as long as it lasts). The delta-only frame is the
-				 * shipped producer's shape and says nothing about the row's continuity,
-				 * so there the mark is carried unchanged.
-				 */
-				truncated: body ? undefined : current.truncated,
-			});
+			const inlineUi = readInlineUi(overlay, next, current.inlineUi);
+			// A widget can complete without a prose delta. Still require the
+			// exact basis and the normal cursor/order checks above.
+			if (
+				next === current.text &&
+				(!inlineUi || inlineUi === current.inlineUi)
+			) {
+				if (!journalCallsChanged) return state;
+				const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
+				return ordered === state.records
+					? state
+					: { ...state, records: ordered, index: withIndex(ordered) };
+			}
+			const { inlineUi: _previousOverlay, ...base } = current;
+			return upsert(
+				state,
+				{
+					...base,
+					text: next,
+					...(inlineUi ? { inlineUi } : {}),
+					// The frame that carried this text IS the row's new position: a later
+					// re-delivery of the same frame (or an interleave from the
+					// predecessor stream) is refused by the gate above rather than
+					// appended. Without a frame in hand the previous cursor is kept, and
+					// it is only ever ADVANCED — a snapshot's older cursor cannot pull
+					// the row's position backwards (see `advancedFrame`).
+					...(nextFrame ? { frame: nextFrame } : {}),
+					/*
+					 * A frame with a body supplies the whole running text, so the row stops
+					 * being missing anything and the mark goes on the SAME frame that
+					 * supplies it (code review round 1, R1-2: keeping it here left the
+					 * caption outliving the text it qualifies until `message_end`, which is a
+					 * false claim for as long as it lasts). The delta-only frame is the
+					 * shipped producer's shape and says nothing about the row's continuity,
+					 * so there the mark is carried unchanged.
+					 */
+					truncated: body ? undefined : current.truncated,
+				},
+				journalCallsChanged,
+			);
 		}
 		case "message_end": {
 			const messageId = liveMessageId(message);
@@ -6154,7 +7551,7 @@ export function applyEvent(
 						? { complete: true }
 						: {}),
 				};
-				return upsert(state, settled);
+				return upsert(state, settled, journalCallsChanged);
 			}
 			if (message.role !== "assistant") return state;
 			const position = state.index.get(messageId);
@@ -6169,6 +7566,11 @@ export function applyEvent(
 			 */
 			const previous =
 				position === undefined ? undefined : state.records[position];
+			const inlineUi = readInlineUi(
+				inlineUiForRow(event.inline_ui, messageId),
+				text,
+				previous?.kind === "assistant" ? previous.inlineUi : undefined,
+			);
 			/*
 			 * THE SAME COMPLETION MARK THE DURABLE READ GIVES THE SAME FACT.
 			 *
@@ -6193,7 +7595,10 @@ export function applyEvent(
 				id: messageId,
 				ts: position === undefined ? now : state.records[position].ts,
 				text,
-				...(text || toolCalls.length === 0 ? { complete: true } : {}),
+				...(inlineUi ? { inlineUi } : {}),
+				...(text || inlineUi || toolCalls.length === 0
+					? { complete: true }
+					: {}),
 				streaming: false,
 				/**
 				 * THE FINAL-RESPONSE FACT, recorded at the one moment the frame states it
@@ -6219,7 +7624,7 @@ export function applyEvent(
 				 */
 				...(incoming ? { frame: incoming } : {}),
 			};
-			return upsert(state, settled);
+			return upsert(state, settled, journalCallsChanged);
 		}
 		case "history_delta": {
 			// Settled rows that were never streamed here: same projection as a
@@ -6318,6 +7723,9 @@ export function applyEvent(
 				}),
 				has_more: state.hasMore,
 				cursor_missing: false,
+				// Catch-up is another history producer; the same row validator must
+				// see its overlay on both the merge and replacement paths.
+				inline_ui: event.inline_ui,
 				...(acceptedDomain ? { journal_generation: familyGeneration } : {}),
 			};
 			// `reset` is the producer stating that this replay REPLACES the viewport
@@ -6497,13 +7905,16 @@ export function applyEvent(
 			const record: TranscriptRecord = {
 				kind: "tool",
 				id,
+				// Unique monotonic mount identity per live compose row so repeated
+				// `compose:{index}` placeholders across steps/turns never collide.
+				mountKey: announced?.mountKey ?? mintToolMountKey(),
 				// The row's own time survives: it was ANNOUNCED then, and the identity
 				// arriving now does not move it — the same reason the TUI carries the
 				// card's navigation anchor over when it moves the card's id.
-				ts: announced?.ts ?? now,
+				ts: announced?.ts ?? (options.seed ? now : monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
-				intent: (event.intent as string | null) ?? null,
+				intent: nonEmptyIntent(event.intent) ?? announced?.intent ?? null,
 				args: null,
 				phase: notRun
 					? "done"
@@ -6584,7 +7995,7 @@ export function applyEvent(
 			// page whose assistant row is not in the same page.
 			const learned =
 				args && !state.argsByCall.has(callId)
-					? new Map(state.argsByCall).set(callId, {
+					? withStringMapEntry(state.argsByCall, callId, {
 							arguments: args,
 							// The frame's own start when it states one, so a later replay of
 							// this call's settling frame lands where the call really ran rather
@@ -6612,12 +8023,20 @@ export function applyEvent(
 			return upsert(seeded, {
 				kind: "tool",
 				id,
-				ts: current?.ts ?? now,
+				...(current?.kind === "tool" && current.mountKey !== undefined
+					? { mountKey: current.mountKey }
+					: {}),
+				ts:
+					current?.ts ??
+					(options.seed || epochMs(event) !== null
+						? now
+						: monotonicStamp(state, now)),
 				toolCallId: callId,
 				toolName: String(event.tool_name ?? ""),
 				intent:
-					(event.intent as string | null) ??
-					(typeof args?.i === "string" ? args.i : null),
+					nonEmptyIntent(event.intent) ??
+					nonEmptyIntent(args?.i) ??
+					(current?.kind === "tool" ? current.intent : null),
 				args,
 				phase: "running",
 				// A call that is running has outgrown the announcement, so any never-run
@@ -6737,16 +8156,23 @@ export function applyEvent(
 			// session-wide map the durable assistant rows fill) rather than settling
 			// the row with an empty object column.
 			const args = knownArgs(state, callId, event, current);
+			const resolvedIntent =
+				nonEmptyIntent(event.intent) ??
+				nonEmptyIntent(args?.i) ??
+				(current?.kind === "tool" ? current.intent : null);
 			const base =
 				current && current.kind === "tool"
 					? current
 					: {
 							kind: "tool" as const,
 							id,
-							ts: now,
+							ts:
+								options.seed || epochMs(event) !== null
+									? now
+									: monotonicStamp(state, now),
 							toolCallId: callId,
 							toolName: String(event.tool_name ?? ""),
-							intent: null,
+							intent: resolvedIntent,
 							args: null,
 							phase: "done" as const,
 							argumentBytes: 0,
@@ -6774,7 +8200,7 @@ export function applyEvent(
 			// identical, which is what the view's memoisation depends on.
 			const learned =
 				args && !state.argsByCall.has(callId)
-					? new Map(state.argsByCall).set(callId, {
+					? withStringMapEntry(state.argsByCall, callId, {
 							arguments: args,
 							// A settling frame is the LAST moment this call is dated: it carries
 							// no start, so the arrival instant is all the session will ever know
@@ -6839,6 +8265,12 @@ export function applyEvent(
 				 * text, so it survives; the cost is at most a redundant "showing X of Y".
 				 */
 				...base,
+				...queuedAskIdentity(
+					event.tool_name ?? base.toolName,
+					result.details,
+					current,
+				),
+				intent: resolvedIntent,
 				args,
 				phase: "done",
 				// A call that REPORTED a result demonstrably ran, so a never-run verdict

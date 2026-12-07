@@ -26,6 +26,7 @@
  * wants is the worse failure).
  */
 
+import { aidaStatusKey } from "@features/aida/use-aida-target";
 import { ConfigApi } from "@shared/api/local-operator/config-api";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
@@ -65,6 +66,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, Search, X } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { voiceKeys } from "../voice/use-voice-status";
 import {
 	FEATURED_PROVIDER_IDS,
 	GROUP_HEADINGS,
@@ -280,6 +282,22 @@ type ProviderGridProps = {
 	featuredOnly?: boolean;
 	/** Open the "More providers" disclosure on this group, e.g. `local`. */
 	focusGroup?: ProviderGroup | null;
+	/**
+	 * The first-run stage's shape (with `featuredOnly`): ONLY the rest of the
+	 * registry - the search field, the grouped rows and any connected row among
+	 * them - with no suggested block, no Connected block for the excluded rows and
+	 * no disclosure of its own. The stage draws Radient, ChatGPT and Claude as its
+	 * own buttons and wraps this in its "Other ways to connect" disclosure, so the
+	 * grid must neither repeat those rows nor nest a second "More providers"
+	 * fold inside the first.
+	 */
+	restOnly?: boolean;
+	/**
+	 * The provider ids the caller renders itself (with `restOnly`). They replace
+	 * `FEATURED_PROVIDER_IDS` as the set the rest excludes, so Google - featured
+	 * on the old dialog - lands in its API-key group here.
+	 */
+	exclude?: readonly string[];
 	/** Called from a success state's action ("Continue" / "Done"). */
 	onDone?: () => void;
 	/** Opens the model picker from a receipt's "Change". */
@@ -292,6 +310,8 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	context = "settings",
 	featuredOnly = false,
 	focusGroup = null,
+	restOnly = false,
+	exclude,
 	onDone,
 	onChangeModel,
 }) => {
@@ -433,13 +453,25 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	 * panel was to navigate away and back, and Escape did nothing at all (UX round 4,
 	 * U15). Events that a menu, dialog or popover already handled are left alone, so
 	 * Escape inside the overflow menu or a confirm still belongs to that surface.
+	 *
+	 * INSIDE THE SETTINGS DIALOG that test inverts: every press there is inside a
+	 * `role="dialog"`, and Radix's capture-phase handler has already called
+	 * `preventDefault` on the press (it keeps the dialog open because the open
+	 * panel is marked as the Escape owner). So the settings dialog itself is not
+	 * an owner, and its `preventDefault` does not count as "handled".
 	 */
 	useEffect(() => {
 		if (selectedId === null) return undefined;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape" || event.defaultPrevented) return;
+			if (event.key !== "Escape") return;
 			const target = event.target as HTMLElement | null;
-			if (target?.closest('[role="menu"], [role="dialog"], [role="listbox"]')) {
+			const inSettingsDialog =
+				target?.closest("[data-settings-dialog]") != null;
+			if (event.defaultPrevented && !inSettingsDialog) return;
+			const owner = target?.closest(
+				'[role="menu"], [role="dialog"], [role="listbox"]',
+			);
+			if (owner && !owner.hasAttribute("data-settings-dialog")) {
 				return;
 			}
 			collapse();
@@ -451,6 +483,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 	const refresh = () => {
 		void queryClient.invalidateQueries({ queryKey: desktopKeys.providers });
 		void queryClient.invalidateQueries({ queryKey: CONFIG_QUERY_KEY });
+		void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 	};
 
 	const makeDefault = async (provider: DesktopProvider) => {
@@ -485,6 +518,9 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 			await queryClient.invalidateQueries({
 				queryKey: desktopKeys.providers,
 			});
+			// A removed credential changes whether a speech provider is ready.
+			void queryClient.invalidateQueries({ queryKey: voiceKeys.status });
+			void queryClient.invalidateQueries({ queryKey: aidaStatusKey });
 			onConnected?.();
 		} catch (error) {
 			showErrorToast(
@@ -557,7 +593,14 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 		readiness?: ProviderReadiness | null,
 	) =>
 		selectedId === provider.id ? (
-			<div className="border-hairline border-t bg-surface px-4 py-4">
+			<div
+				/*
+				 * While a panel is open, Escape collapses it rather than closing the
+				 * settings dialog around it (`settings-escape.ts` reads this marker).
+				 */
+				data-settings-escape-owner=""
+				className="border-hairline border-t bg-surface px-4 py-4"
+			>
 				<ProviderDetail
 					provider={provider}
 					onConnected={onConnected}
@@ -1071,7 +1114,7 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 				matched.has(provider.id),
 		);
 		const featuredIds: Set<string> = new Set(
-			FEATURED_PROVIDER_IDS.filter((id) =>
+			(exclude ?? FEATURED_PROVIDER_IDS).filter((id) =>
 				rows.some((provider) => provider.id === id),
 			),
 		);
@@ -1132,6 +1175,35 @@ export const ProviderGrid: FC<ProviderGridProps> = ({
 						: MATCHES_CONNECTED_ABOVE_SENTENCE
 					: null
 			: null;
+		if (restOnly) {
+			/*
+			 * The excluded rows are the caller's to draw, connected or not; the
+			 * connected rows that remain (an xAI key, a local default) are shown here,
+			 * above the field, because this disclosure is where the user added them.
+			 */
+			const restConnected = connected.filter((row) => !featuredIds.has(row.id));
+			return (
+				<div
+					ref={gridRef}
+					tabIndex={-1}
+					className="flex flex-col gap-4 outline-none!"
+					data-provider-grid=""
+				>
+					{restConnected.length > 0 ? (
+						<RowList label={t("ui.providers.provider_grid.connected")}>
+							{restConnected.map(connectedRow)}
+						</RowList>
+					) : null}
+					{searchField}
+					{blocksFor(
+						rest,
+						// The excluded rows are drawn above this disclosure, so a query that
+						// matches only them has matched nothing HERE.
+						searching && restCount === 0 ? NO_MATCH_SENTENCE : null,
+					)}
+				</div>
+			);
+		}
 		return (
 			<div
 				ref={gridRef}

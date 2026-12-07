@@ -422,6 +422,12 @@ export type SubagentRow = {
 	 */
 	startSeconds: number | null;
 	settledSeconds: number | null;
+	/** The child's point-in-time occupancy, not the accumulated input-token bill. */
+	contextTokens: number | null;
+	contextWindow: number | null;
+	/** The runtime's own whole-subtree spend and its provenance. */
+	subtreeCost: number | null;
+	subtreeCostKnowledge: "unknown" | "exact" | "partial" | "floor";
 	/** `46%`, or `null` when either half of the fraction is unknown. */
 	contextLabel: string | null;
 	/** `$0.31`, or `null` when no cost has been reported. */
@@ -542,6 +548,23 @@ export type SubagentRow = {
 	 * (`CANCELLED_BEFORE_START`).
 	 */
 	stateWord: string;
+	/**
+	 * The child's LIVE input facts (`docs/SUBAGENT_COMPOSER.md` § 3.5), read off
+	 * the additive `JobState` fields a messaging-capable runtime publishes:
+	 * `streaming` (the child's model is mid-call — the composer's `isLoading`),
+	 * `paused`, `input_ready` (live and taking a message without a resume) and
+	 * `queued_steers` (how many steers wait on it).
+	 *
+	 * ALL OPTIONAL, and `undefined` means "this runtime did not say": an older
+	 * runtime publishes none of them, and the composer then falls back to the
+	 * folded `status` alone. They are not folded into `status` because a child
+	 * that is `running` and one that is `running` with its model mid-call are
+	 * the same roster row and two different composer states.
+	 */
+	streaming?: boolean;
+	paused?: boolean;
+	inputReady?: boolean;
+	queuedSteers?: number;
 };
 
 /**
@@ -1427,8 +1450,18 @@ const deriveChild = (
 	// `input_tokens` — a running sum, so only an approximation of occupancy, used
 	// because a provider that reports no context size still reports what it was
 	// billed for. Same precedence the parent's band uses.
-	const tokens =
-		wireNumber(usage?.context_tokens) ?? wireNumber(usage?.input_tokens);
+	const contextTokens = wireNumber(usage?.context_tokens);
+	const contextWindow = wireNumber(job.context_window);
+	const subtreeCost = wireNumber(job.direct_cost);
+	const knowledge = job.direct_cost_knowledge;
+	const subtreeCostKnowledge =
+		knowledge === "exact" || knowledge === "partial" || knowledge === "floor"
+			? knowledge
+			: knowledge == null && subtreeCost !== null
+				? // Older rosters published the figure without a provenance field.
+					"exact"
+				: "unknown";
+	const tokens = contextTokens ?? wireNumber(usage?.input_tokens);
 	// The first line first, THEN flattened: `oneLine` collapses newlines, so
 	// taking the line after it would return a "first line" that is the whole
 	// error stuffed onto one row.
@@ -1500,8 +1533,19 @@ const deriveChild = (
 		elapsedLabel: clockLabel(clock, nowSeconds),
 		startSeconds: clock.startSeconds,
 		settledSeconds: clock.settledSeconds,
-		contextLabel: formatContext(tokens, wireNumber(job.context_window)),
-		costLabel: formatCost(wireNumber(job.direct_cost)),
+		contextTokens:
+			contextTokens !== null && contextTokens >= 0 ? contextTokens : null,
+		contextWindow:
+			contextWindow !== null && contextWindow > 0 ? contextWindow : null,
+		subtreeCost:
+			subtreeCostKnowledge !== "unknown" &&
+			subtreeCost !== null &&
+			subtreeCost >= 0
+				? subtreeCost
+				: null,
+		subtreeCostKnowledge,
+		contextLabel: formatContext(tokens, contextWindow),
+		costLabel: formatCost(subtreeCost),
 		// Line 2 belongs to live work: a settled row's activity was blanked by the
 		// TUI (`:653-660`) to keep the settled tail of the list quiet, and the
 		// failure case takes its own field instead.
@@ -1524,6 +1568,16 @@ const deriveChild = (
 		// whole roster: a row cannot count its own children.
 		childCount: 0,
 		modelLabel: wireText(job.model_label) || null,
+		// § 3.5's additive live-input fields: carried only when the wire states
+		// them, so an older runtime's row reads `undefined` and not `false`.
+		...(typeof job.streaming === "boolean" ? { streaming: job.streaming } : {}),
+		...(typeof job.paused === "boolean" ? { paused: job.paused } : {}),
+		...(typeof job.input_ready === "boolean"
+			? { inputReady: job.input_ready }
+			: {}),
+		...(typeof job.queued_steers === "number"
+			? { queuedSteers: job.queued_steers }
+			: {}),
 		// `frontend_state.py:1413`, `:1461-1486`: the authoured prompt of the
 		// CURRENT launch when the map carries it, else the row's own `prompt`.
 		// The brief is ABSENT rather than empty when the wire reported neither: an

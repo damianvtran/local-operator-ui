@@ -42,7 +42,9 @@ import {
 	focusBrowserChordTarget,
 	presentPopupWindow,
 } from "../window-raise";
-import { discardRecordingForCustody } from "./actions/recording";
+import { providerFrameFocused } from "./actions/auth-prompt-input";
+import { ISOLATED_WORLD_ID } from "./actions/page";
+import { discardRecordingForAuthPrompt } from "./actions/recording";
 import {
 	createRecordingEncoderService,
 	disposeAllRecordingEncoders,
@@ -74,19 +76,16 @@ import { DownloadArmer } from "./downloads";
 import type { DriveableView } from "./electron-types";
 import { BrowserHostError } from "./errors";
 import { extensionIdOfUrl, extensionsAdapter } from "./extensions/adapter";
+import { AuthRequests, passkeyPromptProvider } from "./extensions/auth-request";
 import webStorePreload from "./extensions/chrome-web-store/chrome-web-store.preload.js?asset";
 import { installExtensionDialogs } from "./extensions/dialogs";
 import { ExtensionManager } from "./extensions/manager";
-import {
-	PASSKEY_CUSTODY_ENDED_CHANNEL,
-	PasskeyCustody,
-	passkeyPromptProvider,
-} from "./extensions/passkey-custody";
 import {
 	isExtensionDocumentUrl,
 	mustReloadOnOwnerChange,
 	refusesExtensionSubframe,
 } from "./extensions/subframe-policy";
+import { TabEngagement } from "./extensions/tab-engagement";
 import {
 	WEBSTORE_ORIGIN,
 	WEB_STORE_PRELOAD_ID,
@@ -116,10 +115,20 @@ import {
 	SYSTEM_SETTINGS_URL,
 	type SystemMediaAccess,
 } from "./media-permissions";
+import {
+	type NativeAuthSource,
+	NativePasskeyNotice,
+	dismissNativePasskeyNoticeOnEscape,
+	dismissPasskeyNotice,
+	passkeyNoticeFor,
+} from "./native-passkey-notice";
 import { paneNavigationDirection } from "./navigation-chord";
 import { OwnershipLedger } from "./ownership";
 import { buildPageContextMenuItems } from "./page-context-menu";
+import { keepPageOutOfWindowDragRegions } from "./page-drag-regions";
 import {
+	PASSKEY_PENDING_MS,
+	PASSKEY_PENDING_WITH_PLATFORM_MS,
 	PasskeyNotices,
 	type PasskeyOpenOutcome,
 	continuePasskeyNoticeInUserTab,
@@ -133,6 +142,7 @@ import {
 	linkLoadLeftNoPage,
 	routePopup,
 } from "./popups";
+import { feedInputEvent, feedMouseEvent } from "./presence/input-feed";
 import {
 	BROWSER_PARTITION,
 	type ClearWhat,
@@ -169,6 +179,7 @@ import {
 	SESSION_FILENAME,
 	captureTabs,
 	readSession,
+	scrubSessionFileCallbacks,
 } from "./session-store";
 import { permittedScheme } from "./settle";
 import {
@@ -176,12 +187,7 @@ import {
 	mintSessionKey,
 	stateFilePath,
 } from "./state-file";
-import {
-	HeldPopups,
-	type UserAttentionEntry,
-	createCustodyAttention,
-	holdsPopup,
-} from "./user-attention";
+import { HeldPopups, holdsPopup } from "./user-attention";
 import {
 	configurePslRules,
 	domainScopeAvailable,
@@ -352,6 +358,9 @@ export interface StartBrowserHostOptions {
 		preloadPath: string;
 	};
 	log: (message: string) => void;
+	/** Debug-level log: the human/agent arbiter's observed hold durations
+	 * (counts and milliseconds only). Falls back to `log`. */
+	debug?: (message: string) => void;
 }
 
 export interface BrowserHostHandle {
@@ -552,6 +561,7 @@ export function startBrowserHost(
 			Promise.resolve({ extensions: [], ok: false }),
 		expectedUrl: options.expectedUrl,
 		host: () => bindings.host?.() ?? null,
+		onTrustedTabSelection: (tabId) => bindings.onTrustedTabSelection?.(tabId),
 		webauthn: () => bindings.webauthn?.() ?? null,
 		// Read through `bindings` per call like every other slot: a retried start
 		// replaces the slot, and a handler must never hold a stale attempt's notices.
@@ -567,13 +577,6 @@ export function startBrowserHost(
 				bindings.passkeyNotice?.continueInUserTab?.(tabId, at) ?? {
 					ok: false,
 					reason: t("ui.browser.browser_passkey_notice.continue_unavailable"),
-				},
-		},
-		passkeyCustody: {
-			release: (tabId, at, trusted) =>
-				bindings.passkeyCustody?.release(tabId, at, trusted) ?? {
-					ok: false,
-					reason: "not_held",
 				},
 		},
 		userAttention: {
@@ -937,15 +940,128 @@ async function initializeBrowserHost(
 				: record.view.webContents.getTitle();
 			// A page that has not been titled yet reports its URL as its title; both are
 			// honest, and an empty string is not a title at all.
-			return { tabId: record.tabId, pageTitle: title || null };
+			return {
+				tabId: record.tabId,
+				pageTitle: title || null,
+				documentEpoch: record.documentEpoch,
+			};
 		};
+		const engagement = new TabEngagement();
+		const nativePasskeyNotice = new NativePasskeyNotice();
+		/*
+		 * PENDING PASSKEY REQUESTS (`extensions/auth-request.ts` has the why and the
+		 * full model). Two sources, one projection:
+		 *
+		 *   - a provider DOCUMENT a person's own engagement let into an agent tab
+		 *     (`will-frame-navigate` below), which is a request only when the document
+		 *     is one only a ceremony uses or the tab's own signal corroborates it;
+		 *   - a NATIVE request this tab's document started (Electron's own chooser,
+		 *     which is how Apple platform passkeys arrive).
+		 *
+		 * Neither holds the tab. A REQUEST refuses only the three actions that would
+		 * destroy it (`close`, `navigate`, and driving the provider's own prompt
+		 * document). A provider frame PRESENT in the tab — a passive card too —
+		 * additionally refuses capture, positional input inside its rect and
+		 * targetless keys while it has focus (`AuthRequests.quarantine`). A passive
+		 * card is still never recorded or projected: no notice, no WAITING row.
+		 */
+		let authSweepTimer: ReturnType<typeof setInterval> | null = null;
+		const syncAuthSweep = (): void => {
+			if (authRequests.hasRequests()) {
+				authSweepTimer ??= setInterval(() => authRequests.sweepAll(), 1_000);
+				return;
+			}
+			if (authSweepTimer) clearInterval(authSweepTimer);
+			authSweepTimer = null;
+		};
+		rollback.add(() => {
+			if (authSweepTimer) clearInterval(authSweepTimer);
+			authSweepTimer = null;
+		});
+		const authRequests = new AuthRequests({
+			log,
+			onBegin: () => {
+				syncAuthSweep();
+				notifyChanged();
+			},
+			onChange: () => notifyChanged(),
+			onEnd: () => {
+				syncAuthSweep();
+				notifyChanged();
+			},
+			// The committed frame tree of the view still holds an extension document.
+			// A view that is gone holds nothing.
+			hasProviderFrame: (webContentsId) => {
+				const record = registry.byWebContentsId(webContentsId);
+				const contents = record?.view.webContents as unknown as
+					| Electron.WebContents
+					| undefined;
+				if (!contents || contents.isDestroyed()) return false;
+				const frame = contents.mainFrame;
+				return frame.framesInSubtree.some(
+					(child) => child !== frame && isExtensionDocumentUrl(child.url),
+				);
+			},
+		});
 		const webauthn = new WebauthnChooser({
-			notify: (request) => {
+			notify: (request, frame) => {
 				// A window torn down while a chooser was open is the ordinary race: the
 				// request has nowhere to go, and the chooser's own timeout settles the
 				// page rather than leaving it hanging.
 				if (options.window.isDestroyed()) return;
 				options.window.webContents.send("browser-webauthn-request", request);
+				const source =
+					request.tabId === null ? undefined : registry.get(request.tabId);
+				let authSource: NativeAuthSource | undefined;
+				if (source && !source.view.webContents.isDestroyed()) {
+					try {
+						const contents = source.view
+							.webContents as unknown as Electron.WebContents;
+						// A top-document action must not project a cross-origin child
+						// frame's authentication. The existing human chooser is unchanged.
+						const url =
+							frame === contents.mainFrame
+								? new URL(contents.mainFrame.url)
+								: null;
+						if (url?.protocol === "https:" || url?.protocol === "http:")
+							authSource = {
+								owner: source.owner,
+								documentEpoch: source.documentEpoch,
+								origin: url.origin,
+							};
+					} catch {
+						// An unresolvable source must not become an attributed auth request.
+					}
+				}
+				if (
+					nativePasskeyNotice.started(
+						request,
+						registry.activeTab ?? null,
+						engagement,
+						authSource,
+					)
+				)
+					syncPasskeyNotice();
+				/*
+				 * A native request on an AGENT tab a PERSON engages is a ceremony: the
+				 * person must answer a system sheet that only this document's promise
+				 * is waiting for, so `close` and `navigate` on that tab are the two
+				 * actions that must not happen. Apple platform passkeys arrive exactly
+				 * here. The tab keeps serving everything else. Unengaged, nothing is
+				 * recorded or refused (review R8/U6/Q4): nobody is completing it, and
+				 * the host's own chooser above still shows it.
+				 */
+				if (authSource?.owner === "agent" && request.tabId !== null) {
+					const record = registry.get(request.tabId);
+					if (record && !record.view.webContents.isDestroyed()) {
+						authRequests.beginNative({
+							webContentsId: record.view.webContents.id,
+							tabId: record.tabId,
+							requestId: request.requestId,
+							engaged: engagement.has(record.tabId),
+						});
+					}
+				}
 			},
 			/*
 			 * AND THE OTHER DIRECTION: every settle is pushed, not only every arrival.
@@ -958,6 +1074,9 @@ async function initializeBrowserHost(
 			 * already off the screen, an expiry has to be explained.
 			 */
 			onSettled: (requestId, outcome) => {
+				if (nativePasskeyNotice.settled(requestId)) syncPasskeyNotice();
+				// The request is over: the tab's `close`/`navigate` work again.
+				if (authRequests.settleByRequestId(requestId)) syncPasskeyNotice();
 				if (options.window.isDestroyed()) return;
 				options.window.webContents.send("browser-webauthn-settled", {
 					requestId,
@@ -1067,59 +1186,10 @@ async function initializeBrowserHost(
 		const cdp = new CdpPool({ log });
 		rollback.add(() => cdp.close());
 		/**
-		 * Passkey custody (`extensions/passkey-custody.ts`): a password manager's
-		 * passkey prompt in an AGENT tab is admitted only with the agent locked out
-		 * of that tab, and the agent waits there until a person answers it.
-		 *
-		 * NOTHING IS BROUGHT TO THE USER (operator report 2026-11-15, "the browser is
-		 * stealing the view"). This used to activate the held tab, raise the window
-		 * (`raiseWindow`, trigger `passkey-custody`) and push an attention event the
-		 * shell answered with a navigation — from wherever the operator was. The hold
-		 * is now only PROJECTED (`waitingOnUser`), drawn as the Browser row's badge
-		 * and a sidebar notification row, and the tab comes forward only when the user
-		 * clicks that row (`userAttention.open` below). The hold has no timer, so the
-		 * agent simply keeps waiting. `user-attention.ts` owns the rule and its test.
-		 *
-		 * `registry` is declared further down; every callback runs only once a tab
-		 * exists, so the forward reference is safe (the `passkeyNotices` pattern).
-		 */
-		const custodyAttention = createCustodyAttention({
-			registry: {
-				exists: (tabId) => registry.get(tabId) !== undefined,
-				activeTabId: () => registry.activeTab?.tabId ?? null,
-				activate: (tabId) => registry.activate(tabId),
-			},
-			clearNotice: (tabId) => passkeyNotices.clearNotice(tabId),
-			notifyChanged: () => notifyChanged(),
-			// The renderer half of the give-back: route, conversation and pane return
-			// only if the user opened the hold from its notification and is still
-			// where that click put them (`passkey-custody-handoff.ts`).
-			sendEnded: (view) => {
-				if (!options.window.isDestroyed())
-					options.window.webContents.send(PASSKEY_CUSTODY_ENDED_CHANNEL, {
-						tabId: view.tabId,
-						at: view.at,
-					});
-			},
-		});
-		const passkeyCustody = new PasskeyCustody({
-			log,
-			// A recording would keep encoding the prompt underneath the hold and hand
-			// it to the agent at `record_stop`: discard it the moment the hold begins
-			// (review R1/R2; `discardRecordingForCustody` has the why).
-			onHold: (webContentsId) => discardRecordingForCustody(webContentsId),
-			onBegin: (view) => {
-				if (!registry.get(view.tabId)) return;
-				custodyAttention.onBegin(view);
-			},
-			onEnd: (view) => custodyAttention.onEnd(view),
-		});
-		/**
 		 * Popup windows an agent's page opened, held hidden until the user clicks
 		 * their notification row (`user-attention.ts`'s `HeldPopups` has the why).
 		 */
 		const heldPopups = new HeldPopups<BrowserWindow>();
-		cdp.setCustodyGate(passkeyCustody);
 		/** Child views by tab id, so close and quit can release each one, and a
 		 * webContents that dies on its own can be matched back to its tab. */
 		const views = new Map<number, WebContentsView>();
@@ -1199,6 +1269,17 @@ async function initializeBrowserHost(
 						// The projection is the renderer's only view of the shield; a
 						// dismissal from the card itself must push it (F1).
 						onChanged: () => notifyChanged(),
+						// The card is informational: close it without answering the chooser.
+						// The same slot carries a native request and a provider-document
+						// ceremony, one identity per request (`passkeyNoticeFor`, review
+						// Q3). Dismissal is presentation only: it never settles, reloads or
+						// cancels the request it describes.
+						onNoticeDismiss: (notice) => {
+							if (
+								dismissPasskeyNotice(notice, authRequests, nativePasskeyNotice)
+							)
+								syncPasskeyNotice();
+						},
 						log,
 						respond: (entryId, decision) => {
 							if (!respondToConsent) {
@@ -1297,7 +1378,26 @@ async function initializeBrowserHost(
 			);
 		};
 
+		// The notice follows the presented agent tab without projecting a WAITING
+		// entry or changing what any tool is allowed to do.
+		const syncPasskeyNotice = (): void => {
+			// A presentation failure must not escape the chooser's notify callback:
+			// that would turn a cosmetic failure into a cancelled WebAuthn request.
+			try {
+				const active = registryForDownloads?.activeTab ?? null;
+				// One card, two sources, ONE identity per request
+				// (`native-passkey-notice.ts` `passkeyNoticeFor`). A passive autofill
+				// card never reaches this function — nothing is recorded for it
+				// (`extensions/auth-request.ts`).
+				approvalsOverlay?.setNotice(
+					passkeyNoticeFor(active, authRequests, nativePasskeyNotice),
+				);
+			} catch (error) {
+				log(`[browser] passkey notice presentation failed: ${String(error)}`);
+			}
+		};
 		const notifyChanged = (): void => {
+			syncPasskeyNotice();
 			stateWriter?.publishNow();
 			// A WINDOW CLOSE DESTROYS ITS WEB CONTENTS BEFORE `closed` REACHES THIS
 			// HOST. `stop()` then tears tabs down, and each teardown notifies; reading
@@ -1320,6 +1420,13 @@ async function initializeBrowserHost(
 		// Assigned right after the registry exists; the registry calls back into it
 		// only from layout passes, none of which run during construction.
 		let compositeBridge: CompositeBridge | null = null;
+		// The agent presence overlay lives on the host, which is built AFTER the
+		// registry it needs; the registry's own callbacks reach it through these two,
+		// which do nothing until it exists.
+		let presenceLayoutChanged: () => void = () => {};
+		let forgetPresence: (tabId: number) => void = () => {};
+		// Same late binding, for what a tab's page opened (`opened_tabs`).
+		let forgetOpenedTabs: (tabId: number) => void = () => {};
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1330,9 +1437,9 @@ async function initializeBrowserHost(
 				// tabs too, and Electron cannot scope them per webContents. What CAN
 				// be refused is an extension's own UI frame (a password manager's
 				// inline menu is a chrome-extension:// subframe) inside a tab an
-				// agent owns, so CDP can neither drive nor read it (design §4.4).
-				// Re-evaluated per navigation; a hand-over reloads a tab holding
-				// one (registry.ownerChanged below). Rule: subframe-policy.ts.
+				// agent owns (design §4.4). Re-evaluated per navigation; a hand-over
+				// reloads a tab holding one (registry.ownerChanged below). Rule:
+				// subframe-policy.ts — with ONE exception, decided here.
 				view.webContents.on("will-frame-navigate", (event) => {
 					if (
 						!refusesExtensionSubframe({
@@ -1342,35 +1449,82 @@ async function initializeBrowserHost(
 						})
 					)
 						return;
-					// The one exception: a known password manager's passkey prompt,
-					// admitted ONLY with the agent already locked out of this tab
-					// (`admit` puts the hold in place before it returns true, and this
-					// handler runs before the frame's document exists).
+					/*
+					 * THE DELIBERATE HUMAN ROUTE, restored (review R5 BLOCKER). A real
+					 * 1Password passkey sign-in starts in the page and shows its prompt in
+					 * this subframe; refusing it outright told the person to open a
+					 * human-owned tab, so a request could not complete where it started.
+					 *
+					 * It is admitted only when EVERY lock holds:
+					 *   - the document is one of the measured prompt documents of a known
+					 *     provider (`passkeyPromptProvider`), never the autofill menu;
+					 *   - that provider is installed, enabled and loaded (`isActive`);
+					 *   - a person has engaged THIS tab with a trusted chrome or page
+					 *     click (`tab-engagement.ts`), which CDP cannot imitate;
+					 *   - the frame is a SUBframe: a provider document as a tab's own
+					 *     document is still refused (it is vault UI, `extension_page`).
+					 * Before that engagement nothing is admitted, so the agent can neither
+					 * read nor drive provider UI it did not cause to exist.
+					 *
+					 * A passive autofill card passes the same locks and is STILL a
+					 * non-event: `admit` records nothing for the generic host document
+					 * that is not corroborated, so it raises no notice, no WAITING row and
+					 * no refusal — the reported bug.
+					 */
 					if (
-						passkeyCustody.admit({
+						!event.isMainFrame &&
+						passkeyPromptProvider(event.url) &&
+						authRequests.admit({
 							webContentsId: view.webContents.id,
 							tabId,
 							url: event.url,
+							// The person's own engagement of THIS tab: the lock on the
+							// ambiguous document, checked inside `admit` so nothing loads
+							// without it.
+							engaged: engagement.has(tabId),
 							isInstalled: (id) => extensions.isActive(id),
-							// Tracked so a Return that races this navigation's commit
-							// reloads instead of unlocking (review R3).
+							// Tracked so a request cannot end while this frame is still on
+							// its way to committing (review R3).
 							frame: (event as { frame?: Electron.WebFrameMain | null }).frame,
+							// The tab's own passkey signal makes the generic host document
+							// a real ceremony; only a still-PENDING signal counts, never a
+							// retained NotAllowedError notice (review B5). A signal that
+							// arrives after this admission reclassifies it
+							// (`authRequests.corroborate`, console-message below).
+							corroborated: passkeyNotices.pendingFor(tabId) !== null,
 						})
-					)
+					) {
+						// A clip running now may already carry the prompt: discarded
+						// (`actions/recording.ts`). New captures are refused while the
+						// frame is present (`AuthRequests.quarantine`); reads and input
+						// outside the prompt continue — the tab is the agent's.
+						discardRecordingForAuthPrompt(view.webContents.id);
 						return;
+					}
+					event.preventDefault();
 					if (passkeyPromptProvider(event.url))
 						log(
-							`[browser] tab ${tabId}: refused a password manager prompt frame (extension not active)`,
+							`[browser] tab ${tabId}: refused a password-manager prompt frame (${
+								engagement.has(tabId)
+									? "its extension is not installed and loaded"
+									: "no person has engaged this tab"
+							}); the agent keeps working`,
 						);
-					event.preventDefault();
 				});
 				return view as unknown as DriveableView;
 			},
 			releaseTab,
 			notifyChanged,
 			(snapshot) => {
+				// Engagement belongs to the tab a person selected; activating any other
+				// tab ends it (`tab-engagement.ts`).
+				engagement.activated(snapshot.activeTabId);
 				addressOverlay?.onLayout(snapshot);
 				approvalsOverlay?.onLayout(snapshot);
+				// A tab that just became the presented one gets its agent pointer, in
+				// place; one that just stopped being presented has it taken off.
+				presenceLayoutChanged();
+				syncPasskeyNotice();
 				// addTab marks even a background tab active inside the adapter. Reassert
 				// the registry's user-selected tab after EVERY layout, including when an
 				// agent created a hidden view without changing activeTabId.
@@ -1397,6 +1551,21 @@ async function initializeBrowserHost(
 			// still-attached page (composite-bridge.ts, "SUBSCRIBE BEFORE DETACH").
 			() => compositeBridge?.sync(),
 		);
+		/*
+		 * THE TWO ENFORCEMENT POINTS, installed together because they must agree:
+		 * `registry` refuses the actions that would destroy a pending request
+		 * (`close`, `navigate`, the provider's own prompt document) and, while a
+		 * provider frame is present, the captures and prompt-bound input; `cdp`
+		 * refuses the document-replacing and capture commands that would reach the
+		 * page another way. Reads, scroll and input outside the prompt pass, and
+		 * neither one holds a tab.
+		 */
+		registry.setAuthRequestGate(authRequests);
+		cdp.setAuthRequestGate(authRequests);
+		// An agent navigation ends the person's engagement of that tab (review
+		// R11, `extensions/tab-engagement.ts`).
+		registry.setAgentNavigationListener((tabId) => engagement.clear(tabId));
+
 		/*
 		 * The live picture of an overlay-suppressed page (composite-bridge.ts). Only
 		 * the ACTIVE tab, only while an APP OVERLAY is the reason it is hidden —
@@ -1459,7 +1628,6 @@ async function initializeBrowserHost(
 		};
 		rollback.add(disposeComposite);
 		registryForDownloads = registry;
-		registry.setCustodyGate(passkeyCustody);
 		const userTabFocused = (contents?: Electron.WebContents) => {
 			const active = registry.activeTab;
 			return (
@@ -1592,7 +1760,31 @@ async function initializeBrowserHost(
 		};
 		// R1-4: a hand-over away from the user re-applies the subframe rule to
 		// frames that loaded while the tab was the user's, by reloading it.
-		registry.ownerChanged = (record) => {
+		registry.ownerChanged = (record, departedDocumentEpoch) => {
+			// What the tab's page opened was the departing driver's news; whoever
+			// holds it now did not cause it. Unconditional: there is no later
+			// transition that would make the old counts true of the new owner.
+			forgetOpenedTabs(record.tabId);
+			const isCurrent = () =>
+				registry.get(record.tabId) === record &&
+				record.documentEpoch === departedDocumentEpoch + 1;
+			// Engagement belongs to the old authority. Don't clear newer engagement
+			// if an epoch listener has already made another transition.
+			if (isCurrent()) engagement.clear(record.tabId);
+			// A pending request belonged to the authority that was answering it. The
+			// new owner starts from nothing, so no stale projection and no refusal
+			// outlives the hand-over (auth-request.ts item 5).
+			if (isCurrent())
+				authRequests.forget(
+					record.view.webContents.id,
+					"the tab changed hands",
+				);
+			// Settlement also removes that request's notice via onSettled. A bulk
+			// clear here could hide new requests opened by epoch or settle callbacks.
+			webauthn.cancelForTab(record.tabId, departedDocumentEpoch);
+			// A callback may have closed or changed ownership again. Only the
+			// current agent generation may need the subframe policy re-applied.
+			if (!isCurrent() || record.owner === "user") return;
 			const contents = record.view
 				.webContents as unknown as Electron.WebContents;
 			if (contents.isDestroyed()) return;
@@ -1640,9 +1832,27 @@ async function initializeBrowserHost(
 		 * per-tab ring buffer until host stop while the ordinary close released all
 		 * three (R5).
 		 */
+		// Assigned once `host` exists (below). `releaseTab` is hoisted above the
+		// host's `const`, so reading `host` from it before that line would be a
+		// temporal-dead-zone throw that skips the rest of the release; before the
+		// host exists there are no links to forget, so the no-op is exact.
+		let forgetPasskeyContinue: (tabId: number) => void = () => {};
 		function releaseTab(tabId: number, webContentsId: number): void {
-			// A closed tab's hold ends with it; nothing is left to protect.
-			passkeyCustody.forget(webContentsId);
+			webauthn.cancelForTab(tabId);
+			if (nativePasskeyNotice.clearTab(tabId)) syncPasskeyNotice();
+			// A closed tab has no request: the projection and the sweeper go with it,
+			// so a stale notice cannot outlive the tab it described.
+			authRequests.forget(webContentsId);
+			engagement.clear(tabId);
+			// A closed tab has no pointer, no takeover and no pending hold.
+			forgetPresence(tabId);
+			// Nor anything left to say about what its page opened: its unadopted link
+			// tabs are destroyed just below and its popup windows close with it.
+			forgetOpenedTabs(tabId);
+			// Either end of a passkey-continue link closing ends the link: a copy
+			// closed before its sign-in finished must never refresh the agent tab,
+			// and a closed agent tab has nothing to refresh.
+			forgetPasskeyContinue(tabId);
 			// Link tabs this tab's page opened die with it unless a session adopted
 			// them (R1-1): an agent's unadopted link tab is counted against
 			// MAX_AGENT_TABS and no scope will ever close it. `destroy` re-enters this
@@ -1687,16 +1897,10 @@ async function initializeBrowserHost(
 						registry.destroy(spawned.tabId);
 				}
 			},
-			closeTab: async (token) => {
-				try {
-					const record = registry.requireSurface(token);
-					approvals.forgetDocument(token);
-					registry.destroy(record.tabId);
-				} catch {
-					// Already gone is the finished state, not a pending obligation.
-				}
-				return true;
-			},
+			closeTab: async (token) =>
+				registry.closeOwnedSurface(token, () =>
+					approvals.forgetDocument(token),
+				),
 			isLive: (token) => {
 				try {
 					registry.requireSurface(token);
@@ -1790,6 +1994,7 @@ async function initializeBrowserHost(
 					})
 				: undefined,
 			log,
+			debug: options.debug,
 			onChanged: notifyChanged,
 			facts: () => facts,
 			forgetSiteData: (origin) => {
@@ -1809,18 +2014,12 @@ async function initializeBrowserHost(
 									: "platform",
 						},
 			passkeyNotice: (tabId) => passkeyNotices.viewFor(tabId),
-			passkeyCustody: (tabId) => passkeyCustody.viewForTab(tabId),
-			// Every wait an agent tab has on a PERSON, for the sidebar's rows and the
-			// Browser badge (`user-attention.ts`). All tabs, not only the active one:
-			// the whole point is a wait the user is not looking at.
-			waitingOnUser: (): UserAttentionEntry[] => [
-				...passkeyCustody.views().map((view) => ({
-					kind: "passkey" as const,
-					tabId: view.tabId,
-					at: view.at,
-				})),
-				...heldPopups.entries(),
-			],
+			// A live passkey request on the tab: the chrome suppresses the page
+			// shim's "could not complete" band while a real prompt is on screen, and
+			// a passive autofill card never appears here at all.
+			pendingAuthRequest: (tabId) => authRequests.viewForTab(tabId),
+			nativeAuth: nativePasskeyNotice,
+			waitingOnUser: () => heldPopups.entries(),
 			mediaPermission: (tabId) => mediaPermissions.viewFor(tabId),
 			approvalsCard: approvalsOverlay
 				? {
@@ -1831,6 +2030,11 @@ async function initializeBrowserHost(
 					}
 				: undefined,
 		});
+		presenceLayoutChanged = () => host.presenceController.renderingChanged();
+		forgetPresence = (tabId) => host.presenceController.forget(tabId);
+		forgetOpenedTabs = (tabId) => host.forgetOpenedTabs(tabId);
+		forgetPasskeyContinue = (tabId) =>
+			host.passkeyContinueLinks.forgetTab(tabId);
 		// Main can resolve language after renderer renegotiation. Publish from the
 		// actual locale owner, not from the renderer's earlier request or a timer.
 		const stopLocaleUpdates = observeBrowserLocale(options.window);
@@ -1915,6 +2119,8 @@ async function initializeBrowserHost(
 		};
 		const resetPageFocus = (): void => {
 			host.clearPageFocus();
+			// The person is in the app's chrome or chat, not in an agent tab.
+			engagement.clearAll();
 		};
 		const resetMenuShortcutSuppression = () => {
 			// `webContents` itself throws on a destroyed window (see `notifyChanged`).
@@ -1934,6 +2140,16 @@ async function initializeBrowserHost(
 		// above refuse inactive windows; retaining the logical owner removes the
 		// reactivation/menu race against an asynchronous renderer focus report.
 		options.window.on("blur", resetMenuShortcutSuppression);
+		// Engagement is a LIVE signal (review B3): a person who left the app is not
+		// engaging any tab, so a provider document cannot load on the strength of
+		// a selection made before they left (`tab-engagement.ts`).
+		const endEngagementOnBlur = (): void => {
+			engagement.windowBlurred();
+			// A button held when the window lost focus will not report its release
+			// to this page; do not leave the agent waiting on it.
+			host.presenceController.arbiter.pointerLostEverywhere();
+		};
+		options.window.on("blur", endEngagementOnBlur);
 		options.window.on("closed", resetChordFocus);
 		// A renderer that reloads (HMR, Cmd+R on a non-browser route) or crashes runs
 		// no unmount cleanup, so its `focusout`/`report(false)` never arrives and the
@@ -1963,6 +2179,7 @@ async function initializeBrowserHost(
 			);
 			options.window.webContents.removeListener("focus", resetPageFocus);
 			options.window.removeListener("blur", resetMenuShortcutSuppression);
+			options.window.removeListener("blur", endEngagementOnBlur);
 			options.window.removeListener("closed", resetChordFocus);
 			options.window.webContents.removeListener(
 				"did-start-navigation",
@@ -1995,6 +2212,10 @@ async function initializeBrowserHost(
 		// under the host's own bounded background budget, which is what stops a file full
 		// of rows — or one page that never answers — from withholding the browser until
 		// the RPC server exists (review round 1, R5).
+		// Old files can hold a sign-in callback (`?code=…`) written before captures
+		// scrubbed them; rewrite the file without those entries before anything
+		// reads it, so the secret leaves the disk on this launch.
+		scrubSessionFileCallbacks(sessionStore.filePath, log);
 		const recorded = readSession(sessionStore.filePath, log);
 		host.restoreTabs(recorded);
 		if (recorded.length) {
@@ -2162,6 +2383,14 @@ async function initializeBrowserHost(
 			window: () => options.window,
 			expectedUrl: options.expectedUrl,
 			host: () => host,
+			onTrustedTabSelection: (tabId) => {
+				if (registry.activeTab?.tabId === tabId)
+					engagement.selected(
+						tabId,
+						true,
+						!options.window.isDestroyed() && options.window.isFocused(),
+					);
+			},
 			webauthn: () => webauthn,
 			composite: {
 				ack: (payload) => liveComposite.ack(payload),
@@ -2196,65 +2425,16 @@ async function initializeBrowserHost(
 						tabId,
 						at,
 						ownerOf: (id) => registry.get(id)?.owner ?? null,
+						// Copying a URL neither moves nor settles a native chooser request
+						// in the original tab, including one that starts during the copy.
 						openUserTab: (id) => host.continueAgentTabInUserTab(id),
 						log,
 					}),
 			},
-			/*
-			 * "Return to agent" on a passkey custody notice: the ONLY way a hold ends
-			 * short of closing the tab. Human-only twice over: the IPC is
-			 * sender-checked (no RPC method reaches it) and the click must be a trusted
-			 * event. If a provider frame is still in the tab, the page reloads first
-			 * and the agent gets it back only once that new document has committed.
-			 */
-			passkeyCustody: {
-				release: (tabId, at, trusted) => {
-					if (!trusted) return { ok: false, reason: "not_trusted" };
-					const outcome = passkeyCustody.release({
-						tabId,
-						at,
-						hasProviderFrame: (webContentsId) => {
-							const record = registry.byWebContentsId(webContentsId);
-							const frame = (
-								record?.view.webContents as unknown as
-									| Electron.WebContents
-									| undefined
-							)?.mainFrame;
-							if (!frame) return false;
-							return frame.framesInSubtree.some(
-								(child) => child !== frame && isExtensionDocumentUrl(child.url),
-							);
-						},
-						reload: (webContentsId) => {
-							const record = registry.byWebContentsId(webContentsId);
-							if (!record) throw new Error("the tab is gone");
-							(
-								record.view.webContents as unknown as Electron.WebContents
-							).reload();
-						},
-					});
-					notifyChanged();
-					// `reloaded` tells the band to stay busy until the hold actually
-					// lifts on the reload's commit (review U2).
-					return outcome.ok
-						? { ok: true, reloaded: outcome.reloaded }
-						: { ok: false, reason: outcome.reason };
-				},
-			},
-			/*
-			 * The user clicked a sidebar notification row for this tab: the ONE moment
-			 * a held wait comes forward (`user-attention.ts`). The tab becomes the
-			 * active one (remembering, for a custody hold, the tab it displaced so
-			 * "Return to agent" can give it back) and every popup held for it is
-			 * presented under the launch plan — a person's click inside the app is
-			 * what `popup-attention-open` names, so `window-raise.ts` still decides.
-			 */
 			userAttention: {
 				open: (tabId) => {
 					if (!registry.get(tabId)) return false;
-					if (passkeyCustody.viewForTab(tabId))
-						custodyAttention.userOpened(tabId);
-					else registry.activate(tabId);
+					registry.activate(tabId);
 					for (const popup of heldPopups.take(tabId))
 						presentPopupWindow(popup, options.windowShow, {
 							trigger: "popup-attention-open",
@@ -2451,6 +2631,15 @@ async function initializeBrowserHost(
 			// default. Cookies/policy still use the same persistent partition.
 			view.webContents.setZoomMode("isolated");
 			view.webContents.setZoomFactor(1);
+			// A page's own `app-region: drag` would make that part of OUR window
+			// title bar the moment this view is presented: the person's click is
+			// swallowed as a window drag and a double-click zooms the window, while
+			// the agent's CDP input keeps working (operator report, 0.67.0). And
+			// Electron keeps that region for the life of the tab, across every
+			// later navigation, unless a document reports an empty one. Armed
+			// here, before the view can be attached, so no tab view exists without
+			// it; `page-drag-regions.ts` has the mechanism and the measurements.
+			keepPageOutOfWindowDragRegions(view.webContents, ISOLATED_WORLD_ID);
 			window.contentView.addChildView(view);
 			// SIZED BEFORE THE FIRST HIDE, and the order is load-bearing: measured on
 			// Electron 44, a WebContentsView that is hidden first and sized afterwards
@@ -2506,7 +2695,12 @@ async function initializeBrowserHost(
 								tabId,
 								`${frame.processId}:${frame.routingId}`,
 							),
-							!webauthnInstall.configured,
+							// Pending is observed in BOTH gate states: a configured
+							// Touch ID authenticator does not serve every request
+							// (usb/hybrid-only allowCredentials never reach it).
+							webauthnInstall.configured
+								? PASSKEY_PENDING_WITH_PLATFORM_MS
+								: PASSKEY_PENDING_MS,
 						),
 					)
 					.catch(() => {
@@ -2524,23 +2718,35 @@ async function initializeBrowserHost(
 					_isMainFrame,
 					frameProcessId,
 					frameRoutingId,
-				) =>
+				) => {
 					injectPasskeyShim(
 						webFrameMain.fromId(frameProcessId, frameRoutingId),
-					),
+					);
+					// A frame navigating away may be the prompt closing.
+				},
 			);
 			contents.on(
 				"did-frame-finish-load",
-				(_event, _isMainFrame, frameProcessId, frameRoutingId) =>
+				(_event, _isMainFrame, frameProcessId, frameRoutingId) => {
 					injectPasskeyShim(
 						webFrameMain.fromId(frameProcessId, frameRoutingId),
-					),
+					);
+				},
 			);
 			contents.on("console-message", (event) => {
 				// ONLY the message is used: the event's `frame` is the top frame even for a
 				// child's line (measured), so the frame is resolved from the nonce instead.
 				const { message } = event as unknown as { message: string };
-				if (passkeyNotices.observe(tabId, message)) notifyChanged();
+				if (passkeyNotices.observe(tabId, message)) {
+					// LATE CORROBORATION (review B5): 1Password's generic host document
+					// is admitted before the page's pending `credentials.get()` is
+					// observed, so it went in as a passive card. A pending signal now
+					// makes the still-present frame the ceremony it is (notice, and
+					// close/navigate refused). A NotAllowedError notice does not.
+					if (passkeyNotices.pendingFor(tabId))
+						authRequests.corroborate(contents.id);
+					notifyChanged();
+				}
 			});
 			/*
 			 * A PAGE PRESS IS A DISMISSAL EVEN WHEN THE PAGE ALREADY HAS FOCUS
@@ -2558,9 +2764,62 @@ async function initializeBrowserHost(
 			 * suggestion child's row-commit observer is a different WebContents
 			 * and is not involved.
 			 */
+			// A document that just became ready has no agent pointer in it; if one
+			// is showing on this tab, put it back in place.
+			contents.on("dom-ready", () =>
+				host.presenceController.documentChanged(tabId),
+			);
 			contents.on("before-mouse-event", (_event, mouse) => {
+				// THE HUMAN/AGENT ARBITER'S FEED FOR THE BUTTONS, and it is first
+				// because the return below drops everything but the two button
+				// edges. A person's press, release, move and leave on this page are
+				// recorded as booleans and counts - never coordinates - so an agent
+				// command arriving mid-gesture waits for them instead of acting
+				// under their hand. The host's own CDP input reaches this same
+				// event, so it is fenced the way the engagement gesture below is.
+				// THE WHEEL IS NOT SEEN HERE: this event never fires for it; see
+				// the `input-event` listener below.
+				feedMouseEvent(
+					host.presenceController.arbiter,
+					tabId,
+					mouse,
+					cdp.isDispatchingInput(contents.id),
+				);
+				if (mouse.type === "mouseLeave") {
+					engagement.pagePointerLeft(tabId);
+					return;
+				}
+				if (mouse.type !== "mouseDown" && mouse.type !== "mouseUp") return;
 				if (mouse.type === "mouseDown")
 					addressOverlay?.dismissForTab(tabId, "page_pointer");
+				// Chromium can deliver a primary press before window focus, then
+				// deliver its release (and run the page's click handler) after focus.
+				// Observe both edges here, before the page can request a prompt, and
+				// fence BOTH against CDP input. Never infer authority from DOM events.
+				const gesture = {
+					synthetic: cdp.isDispatchingInput(contents.id),
+					primary: mouse.button === "left",
+					windowFocused:
+						!options.window.isDestroyed() && options.window.isFocused(),
+					active: registry.activeTab?.tabId === tabId,
+				};
+				if (mouse.type === "mouseDown") engagement.pagePressed(tabId, gesture);
+				else engagement.pageReleased(tabId, gesture);
+			});
+			// THE ARBITER'S FEED FOR SCROLLING. `before-mouse-event` reports button
+			// edges and moves but not the wheel (measured on Electron 45.1.0: a
+			// wheel that scrolled the page by 120 px raised nothing there), so a
+			// person's scrolling is read from the event that does carry it. Only
+			// THAT it happened is kept, and the host's own CDP input is fenced
+			// out; the agent's `scroll` verb is a page expression, not input, and
+			// never arrives here at all.
+			contents.on("input-event", (_event, input) => {
+				feedInputEvent(
+					host.presenceController.arbiter,
+					tabId,
+					input,
+					cdp.isDispatchingInput(contents.id),
+				);
 			});
 			// The user's own navigation starts here; a page/agent-initiated one shares
 			// the event, which is why the design scopes "navigating dismisses" to the
@@ -2638,6 +2897,9 @@ async function initializeBrowserHost(
 					// downloads through `window.open` never reaches `will-download`, so
 					// without this the call waits out its budget and claims nothing started.
 					downloads.noteRefusedPopup(tabId, decision.reason);
+					// And an answer to the click that asked for it: nothing on the page
+					// changed, which reads to an agent as a click that missed.
+					host.notePageOpenRefused(tabId);
 					return { action: "deny" };
 				}
 				pendingOpens.push({
@@ -2755,6 +3017,9 @@ async function initializeBrowserHost(
 					popupOpener.set(childId, contents.id);
 					child.on("closed", () => popupOpener.delete(childId));
 					wirePopup(child, popupChildren, routed.presentation, tabId);
+					// A window the agent cannot list, read or drive (`held`): the probe is
+					// the window's own liveness, so one the page closed again is not news.
+					host.notePageOpened(tabId, "held", () => !child.isDestroyed());
 					return;
 				}
 				// A refused route (the per-opener bound, an opener that died between the
@@ -2769,6 +3034,7 @@ async function initializeBrowserHost(
 					tabId,
 					routed.route === "deny" ? routed.reason : "opener_gone",
 				);
+				host.notePageOpenRefused(tabId);
 				child.destroy();
 			});
 
@@ -2857,10 +3123,32 @@ async function initializeBrowserHost(
 			 * renderer.
 			 */
 			contents.on("before-input-event", (event, input) => {
+				// The arbiter's key feed: THAT a key went down, never which one - the
+				// person may be typing a password. An agent's own `press` arrives here
+				// too and is fenced by the CDP key counter.
+				if (input.type === "keyDown") {
+					host.presenceController.arbiter.keyDown(
+						tabId,
+						cdp.isDispatchingKey(contents.id),
+					);
+				}
 				const record = registry.get(tabId);
 				const owns =
 					record === registry.activeTab && record?.presented === true;
-				const handled = chords.input(event, input, "page", owns);
+				const handled =
+					dismissNativePasskeyNoticeOnEscape({
+						event,
+						input,
+						ownsFocusedPage:
+							owns &&
+							host.focusedPageTabId === tabId &&
+							!options.window.isDestroyed() &&
+							options.window.isFocused(),
+						agentKey: cdp.isDispatchingKey(contents.id),
+						providerFocused: providerFrameFocused(contents),
+						dismiss: () =>
+							approvalsOverlay?.dismissVisibleNotice(tabId) ?? false,
+					}) || chords.input(event, input, "page", owns);
 				contents.setIgnoreMenuShortcuts(handled);
 			});
 
@@ -2943,10 +3231,12 @@ async function initializeBrowserHost(
 				// The tab is on a document now, so whatever the last navigation was refused
 				// for no longer describes what is on screen.
 				host.clearLoadFailure(tabId);
-				// A release waiting for its reload lifts here: the document that held
-				// the provider's frame is gone. A hold the user has NOT returned stays
-				// across the sign-in's own redirects.
-				passkeyCustody.committed(contents.id);
+				webauthn.cancelForTab(tabId);
+				nativePasskeyNotice.clearTab(tabId);
+				// Every frame of the old document is gone, including a provider frame
+				// admitted without a handle; nothing else ends such a request (review
+				// R10/Q5: no production caller reached `committed` before).
+				authRequests.committed(contents.id);
 				// Returning to an approved site must not expose logs buffered while
 				// an autonomous unapproved document occupied this same WebContents.
 				stopLogCapture(contents.id);
@@ -3039,6 +3329,29 @@ async function initializeBrowserHost(
 			popupChildren.add(child);
 			child.on("closed", () => popupChildren.delete(child));
 			const childContents = child.webContents;
+			/**
+			 * Whether this popup has been presented, for the count a refusal raised
+			 * INSIDE it goes on (`opened_tabs.refused`).
+			 *
+			 * Such a refusal is counted against the tab the agent drives: the popup
+			 * is not one it can see, and that tab's results are the only ones the
+			 * refusal can reach. UNLESS THE POPUP IS ON SCREEN (agent review round 1,
+			 * F2). Whose doing a refusal was is read from the OPENER tab's presses,
+			 * and a press inside a popup window never reaches that arbiter (only tab
+			 * views feed it). An agent cannot act in a popup at all, so once one has
+			 * been presented - the person opened it from its sidebar row, and is the
+			 * only one who can press in it - what its page is refused is theirs, and
+			 * "1 popup was refused" on the agent's next result would describe
+			 * something the agent did not do and cannot see. A popup still hidden
+			 * (held, or any popup in a headless app) has nobody in it: that refusal
+			 * is the page's own doing after the agent's action, and is counted.
+			 *
+			 * The armed `download` call is told either way (`noteRefusedPopup`):
+			 * that answer is about a download that did not start, not about whose
+			 * press it was.
+			 */
+			const popupOnScreen = (): boolean =>
+				!child.isDestroyed() && child.isVisible();
 			childContents.setWindowOpenHandler(() => {
 				log("[browser] refused a popup from a popup: [URL omitted]");
 				// A GRANDCHILD POPUP IS A DENIAL LIKE THE OTHER TWO (agent review round 1,
@@ -3047,6 +3360,7 @@ async function initializeBrowserHost(
 				// the operator reported. The token is this host's own label, and the url
 				// stays out of the sentence for the reason `noteRefusedPopup` states.
 				downloads.noteRefusedPopup(tabId, "popup_from_popup");
+				if (!popupOnScreen()) host.notePageOpenRefused(tabId);
 				return { action: "deny" };
 			});
 			const onWillNavigate = (event: Event, rawUrl: string): void => {
@@ -3155,8 +3469,19 @@ async function initializeBrowserHost(
 				log(
 					`[browser] refused a popup tab from tab ${opener.tabId}: [URL omitted] (${error instanceof BrowserHostError ? error.code : "create_failed"})`,
 				);
+				// Until now this refusal reached the log and nobody else: the link's
+				// window was already destroyed, so the click simply did nothing.
+				host.notePageOpenRefused(opener.tabId);
 				return;
 			}
+			// A real tab the opening session's `tabs` lists (`opened`). The probe is
+			// the registry's record identity: a link that turns out to be a download
+			// has its blank tab destroyed below, and that must stop being counted.
+			host.notePageOpened(
+				opener.tabId,
+				"opened",
+				() => registry.get(created.tabId) === created,
+			);
 			const contents = created.view.webContents;
 			// `createUserTab`'s order: load, then attach, then tell the chrome. The
 			// referrer is the opener's, as a browser sends it (R1-3).

@@ -1,11 +1,13 @@
 import {
 	type BrowserWindow,
+	type IpcMainEvent,
 	type IpcMainInvokeEvent,
 	ipcMain,
 	shell,
 } from "electron";
 import { LANGUAGE_SETTING_KEY } from "../i18n/locale";
 import {
+	DESKTOP_CONTRACT_REFUSAL_DETAIL,
 	type DesktopResponse,
 	desktopRequestSchema,
 } from "../shared/desktop-contract";
@@ -18,9 +20,15 @@ import {
 	LINK_PREVIEW_RESOLVE_CHANNEL,
 } from "../shared/link-preview";
 import { stampSnapshotSend } from "../shared/snapshot-receipt";
+import {
+	ASK_ATTEST_MAIN_OPS,
+	type AskAttestedAnswerRequest,
+	askAttestRefusal,
+	isAskAttestMainOp,
+} from "./ask-attest";
 import type { DesktopMediaResponse } from "./desktop-media";
 import type { DesktopNotifier } from "./desktop-notifier";
-import type { DesktopStreamRelay } from "./desktop-stream";
+import type { DesktopStreamRelay, RelayEvent } from "./desktop-stream";
 import { trustedDesktopFrame } from "./desktop-transport";
 import type { LinkPreviewService } from "./link-preview/service";
 import {
@@ -162,9 +170,9 @@ const isOperationUndo = (input: object): boolean =>
  */
 export function guardForegroundReceipts(
 	window: () => BrowserWindow | null,
-	send: (input: unknown) => Promise<DesktopResponse>,
-): (input: unknown) => Promise<DesktopResponse> {
-	return (input: unknown) => {
+	send: (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse>,
+): (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse> {
+	return (input: unknown, signal?: AbortSignal) => {
 		if (
 			input !== null &&
 			typeof input === "object" &&
@@ -193,7 +201,7 @@ export function guardForegroundReceipts(
 				return Promise.reject(new Error(DESKTOP_FOREGROUND_REQUIRED_MESSAGE));
 			}
 		}
-		return send(input);
+		return send(input, signal);
 	};
 }
 
@@ -251,10 +259,165 @@ export function isAdmittedSender(
 	);
 }
 
+function skipJsonWs(data: string, start: number): number {
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (c !== 32 && c !== 9 && c !== 10 && c !== 13) break;
+		i += 1;
+	}
+	return i;
+}
+
+function scanJsonStringEnd(data: string, openQuote: number): number {
+	let i = openQuote + 1;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (c === 92 /* \\ */) {
+			i += 2;
+			continue;
+		}
+		if (c === 34 /* " */) return i;
+		i += 1;
+	}
+	return -1;
+}
+
+function skipJsonValue(data: string, start: number): number {
+	if (start >= data.length) return -1;
+	const ch = data.charCodeAt(start);
+	if (ch === 34 /* " */) {
+		const end = scanJsonStringEnd(data, start);
+		return end >= 0 ? end + 1 : -1;
+	}
+	if (ch === 123 /* { */ || ch === 91 /* [ */) {
+		const stack: number[] = [ch === 123 ? 125 : 93];
+		let i = start + 1;
+		while (i < data.length) {
+			const c = data.charCodeAt(i);
+			if (c === 34 /* " */) {
+				const end = scanJsonStringEnd(data, i);
+				if (end < 0) return -1;
+				i = end + 1;
+				continue;
+			}
+			if (c === 123 /* { */) {
+				stack.push(125);
+			} else if (c === 91 /* [ */) {
+				stack.push(93);
+			} else if (c === 125 /* } */ || c === 93 /* ] */) {
+				if (stack.pop() !== c) return -1;
+				if (stack.length === 0) return i + 1;
+			}
+			i += 1;
+		}
+		return -1;
+	}
+	let i = start;
+	while (i < data.length) {
+		const c = data.charCodeAt(i);
+		if (
+			c === 44 /* , */ ||
+			c === 125 /* } */ ||
+			c === 93 /* ] */ ||
+			c === 32 ||
+			c === 9 ||
+			c === 10 ||
+			c === 13
+		) {
+			break;
+		}
+		i += 1;
+	}
+	return i > start ? i : -1;
+}
+
+// Local direct-key scanner kept free of `desktop-notifier` runtime imports so
+// IPC-only test bundles with minimal `electron` stubs (no `Notification`) build.
+function detectTopLevelFrameType(data: string): string | null {
+	let pos = skipJsonWs(data, 0);
+	if (pos >= data.length || data.charCodeAt(pos) !== 123 /* { */) return null;
+	pos = skipJsonWs(data, pos + 1);
+	if (pos >= data.length || data.charCodeAt(pos) === 125 /* } */) return null;
+	while (pos < data.length) {
+		if (data.charCodeAt(pos) !== 34 /* " */) return null;
+		const keyEnd = scanJsonStringEnd(data, pos);
+		if (keyEnd < 0) return null;
+		const rawKey = data.slice(pos + 1, keyEnd);
+		if (rawKey.includes("\\")) return null;
+		pos = skipJsonWs(data, keyEnd + 1);
+		if (data.charCodeAt(pos) !== 58 /* : */) return null;
+		const valueStart = skipJsonWs(data, pos + 1);
+		if (valueStart >= data.length) return null;
+		if (rawKey === "type") {
+			if (data.charCodeAt(valueStart) !== 34 /* " */) return null;
+			const valEnd = scanJsonStringEnd(data, valueStart);
+			if (valEnd < 0) return null;
+			const rawVal = data.slice(valueStart + 1, valEnd);
+			return rawVal.includes("\\") ? null : rawVal;
+		}
+		const valueEnd = skipJsonValue(data, valueStart);
+		if (valueEnd < 0) return null;
+		pos = skipJsonWs(data, valueEnd);
+		const sep = data.charCodeAt(pos);
+		if (sep === 44 /* , */) {
+			pos = skipJsonWs(data, pos + 1);
+			continue;
+		}
+		return null;
+	}
+	return null;
+}
+
+const STREAM_COALESCE_MS = 4;
+const STREAM_COALESCE_MAX_FRAMES = 64;
+const STREAM_COALESCE_MAX_BYTES = 256 * 1024;
+
+function isImmediateStreamFrame(frame: RelayEvent): boolean {
+	if (frame.kind !== "data") return true;
+	if (frame.receipt !== undefined) return true;
+	const frameType = detectTopLevelFrameType(frame.data);
+	if (frameType === null) return true;
+	return (
+		frameType === "open" ||
+		frameType === "snapshot" ||
+		frameType === "gap" ||
+		frameType.startsWith("admission.")
+	);
+}
+
+const ABORT_ID_SHAPE = /^[a-zA-Z0-9_.:-]{1,128}$/;
+
+function extractAbortId(
+	rawInput: unknown,
+	rawAbortId: unknown,
+): { input: unknown; abortId: string | null } {
+	if (typeof rawAbortId === "string" && ABORT_ID_SHAPE.test(rawAbortId)) {
+		return { input: rawInput, abortId: rawAbortId };
+	}
+	if (
+		rawAbortId === undefined &&
+		rawInput !== null &&
+		typeof rawInput === "object" &&
+		!Array.isArray(rawInput) &&
+		"abortId" in rawInput
+	) {
+		const candidate = (rawInput as { abortId?: unknown }).abortId;
+		if (typeof candidate === "string" && ABORT_ID_SHAPE.test(candidate)) {
+			const { abortId: _dropped, ...rest } = rawInput as Record<
+				string,
+				unknown
+			>;
+			return { input: rest, abortId: candidate };
+		}
+	}
+	return { input: rawInput, abortId: null };
+}
+
 export function registerDesktopIPC(
 	window: () => BrowserWindow | null,
 	expectedUrl: string,
-	request: (input: unknown) => Promise<DesktopResponse>,
+	request: (input: unknown, signal?: AbortSignal) => Promise<DesktopResponse>,
 	streams?: () => DesktopStreamRelay,
 	media?: (
 		input: unknown,
@@ -356,67 +519,214 @@ export function registerDesktopIPC(
 		event: IpcMainInvokeEvent,
 		request: PairingMainRequest,
 	) => Promise<DesktopResponse>,
+	/**
+	 * Main's own attested ask answer (`ask-attest.ts` ASK_ATTEST_MAIN_OPS): the
+	 * native-sheet ceremony that attests an answer to the session's runtime and
+	 * then forwards it as an ordinary `sessions.answer`. Never forwarded as sent -
+	 * that would skip the sheet. Absent (a harness, an older wiring) means it is
+	 * refused here with the same 403 an unreachable listener answers, so the card
+	 * offers the unconfirmed send instead.
+	 *
+	 * APPENDED LAST for the reason `teamBridgeNotifier` gives.
+	 */
+	askAttest?: (
+		event: IpcMainInvokeEvent,
+		request: AskAttestedAnswerRequest,
+	) => Promise<DesktopResponse>,
 ): void {
 	const opened = new Map<string, string>();
-	function authorize(event: IpcMainInvokeEvent): void {
-		const admitted = [
+	const inFlight = new Map<
+		string,
+		{ controller: AbortController; sender: unknown }
+	>();
+	const activeStreams = new Map<
+		string,
+		{ sender: unknown; close: () => void }
+	>();
+	const watchedSenders = new WeakSet<object>();
+	const senderScope = (sender: unknown): string => {
+		const id = (sender as { id?: unknown } | null)?.id;
+		return typeof id === "number" || typeof id === "string" ? String(id) : "0";
+	};
+	const abortAllForSender = (sender: unknown): void => {
+		for (const [key, entry] of inFlight) {
+			if (entry.sender !== sender) continue;
+			inFlight.delete(key);
+			entry.controller.abort();
+		}
+		for (const [streamId, entry] of activeStreams) {
+			if (entry.sender !== sender) continue;
+			activeStreams.delete(streamId);
+			entry.close();
+		}
+	};
+	const watchSenderLifecycle = (sender: IpcMainInvokeEvent["sender"]): void => {
+		if (!sender || typeof sender !== "object" || watchedSenders.has(sender)) {
+			return;
+		}
+		watchedSenders.add(sender);
+		const onDestroyed = () => abortAllForSender(sender);
+		const onGone = () => abortAllForSender(sender);
+		const onNavigate = (
+			_navEvent: unknown,
+			_url?: unknown,
+			isInPlace?: unknown,
+			isMainFrame?: unknown,
+		) => {
+			// Skip SPA pushState/hash updates and subframe navigations; hooks abort
+			// session-scoped reads explicitly via `desktop-request-abort`.
+			if (isInPlace === true || isMainFrame === false) return;
+			abortAllForSender(sender);
+		};
+		if (typeof sender.once === "function") {
+			sender.once("destroyed", onDestroyed);
+		}
+		if (typeof sender.on === "function") {
+			sender.on("render-process-gone", onGone);
+			sender.on("did-start-navigation", onNavigate);
+		}
+	};
+	function admittedWindows() {
+		return [
 			{ window: window(), url: expectedUrl },
 			...(additionalWindows?.() ?? []),
 		];
-		if (!isAdmittedSender(event, admitted)) {
+	}
+	function authorize(event: IpcMainInvokeEvent): void {
+		if (!isAdmittedSender(event, admittedWindows())) {
 			throw new Error("This window cannot use desktop controls.");
 		}
+	}
+	if (typeof ipcMain.on === "function") {
+		ipcMain.on(
+			"desktop-request-abort",
+			(event: IpcMainEvent, rawAbortId: unknown) => {
+				if (
+					!event.senderFrame ||
+					!isAdmittedSender(
+						{ sender: event.sender, senderFrame: event.senderFrame },
+						admittedWindows(),
+					)
+				) {
+					return;
+				}
+				if (
+					typeof rawAbortId !== "string" ||
+					!ABORT_ID_SHAPE.test(rawAbortId)
+				) {
+					return;
+				}
+				const key = `${senderScope(event.sender)}:${rawAbortId}`;
+				const entry = inFlight.get(key);
+				if (!entry || entry.sender !== event.sender) return;
+				inFlight.delete(key);
+				entry.controller.abort();
+			},
+		);
 	}
 	// Guarded here as well as at the sender: `registerDesktopIPC` is called with
 	// the raw sender in some hosts (and in the contract tests), so the receipt
 	// gate must not depend on the caller having wrapped it. Double application is
 	// idempotent — the second check simply passes.
 	const guarded = guardForegroundReceipts(window, request);
-	ipcMain.handle("desktop-request", (event, input: unknown) => {
-		authorize(event);
-		if (isMeshPairingMainOp(input)) {
-			const parsed = desktopRequestSchema.safeParse(input);
-			// The transport's own refusal for a malformed op (no Zod text: it can
-			// carry user input), so this path answers like every other.
-			if (!parsed.success || !MESH_PAIRING_MAIN_OPS.has(parsed.data.op))
-				return Promise.resolve({
-					status: 422,
-					body: { detail: "Invalid desktop operation." }, // i18n: ignore wire diagnostic, mirrors desktop-transport
-				});
-			return meshPairing
-				? meshPairing(event, parsed.data as PairingMainRequest)
-				: Promise.resolve(pairingAttestRefusal("listener_unavailable"));
-		}
-		const refusal = admitDesktopRequest?.(input);
-		if (refusal !== null && refusal !== undefined) return refusal;
-		const outcome = guarded(input);
-		/*
-		 * The hotkey's fast path, and the ONE if §J.6 asks for: a keymap write
-		 * that the backend accepted re-applies the registration without waiting
-		 * for the poll. Attached rather than awaited — the renderer's reply must
-		 * not wait on our bookkeeping — and deliberately silent on failure: a
-		 * refused write changed nothing to re-read, and the refusal itself is
-		 * the renderer's to show.
-		 */
-		if (onKeymapSettingEdited) {
-			outcome.then(
-				(response) => {
-					if (isAcceptedKeymapEdit(input, response)) onKeymapSettingEdited();
-				},
-				() => {},
-			);
-		}
-		if (onLanguageSettingEdited) {
-			outcome.then(
-				(response) => {
-					if (isAcceptedLanguageEdit(input, response))
-						onLanguageSettingEdited();
-				},
-				() => {},
-			);
-		}
-		return outcome;
-	});
+	ipcMain.handle(
+		"desktop-request",
+		(event, rawInput: unknown, rawAbortId?: unknown) => {
+			authorize(event);
+			const { input, abortId } = extractAbortId(rawInput, rawAbortId);
+			if (isMeshPairingMainOp(input)) {
+				const parsed = desktopRequestSchema.safeParse(input);
+				// The transport's own refusal for a malformed op (no Zod text: it can
+				// carry user input), so this path answers like every other.
+				if (!parsed.success || !MESH_PAIRING_MAIN_OPS.has(parsed.data.op))
+					return Promise.resolve({
+						status: 422,
+						body: { detail: DESKTOP_CONTRACT_REFUSAL_DETAIL },
+					});
+				return meshPairing
+					? meshPairing(event, parsed.data as PairingMainRequest)
+					: Promise.resolve(pairingAttestRefusal("listener_unavailable"));
+			}
+			if (isAskAttestMainOp(input)) {
+				const parsed = desktopRequestSchema.safeParse(input);
+				if (!parsed.success || !ASK_ATTEST_MAIN_OPS.has(parsed.data.op))
+					return Promise.resolve({
+						status: 422,
+						body: { detail: "Invalid desktop operation." }, // i18n: ignore wire diagnostic, mirrors desktop-transport
+					});
+				return askAttest
+					? askAttest(event, parsed.data as AskAttestedAnswerRequest)
+					: Promise.resolve(askAttestRefusal("listener_unavailable"));
+			}
+			const refusal = admitDesktopRequest?.(input);
+			if (refusal !== null && refusal !== undefined) return refusal;
+			let controller: AbortController | undefined;
+			let abortKey: string | undefined;
+			if (abortId) {
+				watchSenderLifecycle(event.sender);
+				abortKey = `${senderScope(event.sender)}:${abortId}`;
+				const existing = inFlight.get(abortKey);
+				if (existing) {
+					inFlight.delete(abortKey);
+					existing.controller.abort();
+				}
+				controller = new AbortController();
+				inFlight.set(abortKey, { controller, sender: event.sender });
+			}
+			const cleanup =
+				abortKey && controller
+					? (() => {
+							const trackedKey = abortKey;
+							const trackedController = controller;
+							return () => {
+								if (
+									inFlight.get(trackedKey)?.controller === trackedController
+								) {
+									inFlight.delete(trackedKey);
+								}
+							};
+						})()
+					: undefined;
+			let outcome: ReturnType<typeof guarded>;
+			try {
+				outcome = controller
+					? guarded(input, controller.signal)
+					: guarded(input);
+			} catch (error) {
+				cleanup?.();
+				throw error;
+			}
+			if (cleanup) {
+				outcome.then(cleanup, cleanup);
+			}
+			/*
+			 * The hotkey's fast path, and the ONE if §J.6 asks for: a keymap write
+			 * that the backend accepted re-applies the registration without waiting
+			 * for the poll. Attached rather than awaited — the renderer's reply must
+			 * not wait on our bookkeeping — and deliberately silent on failure: a
+			 * refused write changed nothing to re-read, and the refusal itself is
+			 * the renderer's to show.
+			 */
+			if (onKeymapSettingEdited) {
+				outcome.then(
+					(response) => {
+						if (isAcceptedKeymapEdit(input, response)) onKeymapSettingEdited();
+					},
+					() => {},
+				);
+			}
+			if (onLanguageSettingEdited) {
+				outcome.then(
+					(response) => {
+						if (isAcceptedLanguageEdit(input, response))
+							onLanguageSettingEdited();
+					},
+					() => {},
+				);
+			}
+			return outcome;
+		},
+	);
 	/*
 	 * Arm one supplement-frame mount (turn-supplements memo §4.1, lane U-b).
 	 *
@@ -659,21 +969,36 @@ export function registerDesktopIPC(
 				sessionId?: unknown;
 				epoch?: unknown;
 				afterSeq?: unknown;
+				deltaResume?: unknown;
 				openFrame?: unknown;
+				inlineUi?: unknown;
 				journalOrder?: unknown;
 				orderIds?: unknown;
 				peerJournalSource?: unknown;
+				condensed?: unknown;
+				displayMode?: unknown;
+				hideCrossSession?: unknown;
 			};
 			if (
 				typeof input?.sessionId !== "string" ||
 				(input.epoch !== undefined && typeof input.epoch !== "string") ||
 				(input.afterSeq !== undefined && typeof input.afterSeq !== "number") ||
+				(input.deltaResume !== undefined &&
+					typeof input.deltaResume !== "boolean") ||
 				(input.openFrame !== undefined &&
 					typeof input.openFrame !== "boolean") ||
+				(input.inlineUi !== undefined && typeof input.inlineUi !== "boolean") ||
 				(input.journalOrder !== undefined &&
 					typeof input.journalOrder !== "boolean") ||
 				(input.peerJournalSource !== undefined &&
 					typeof input.peerJournalSource !== "boolean") ||
+				(input.condensed !== undefined &&
+					typeof input.condensed !== "boolean") ||
+				(input.displayMode !== undefined &&
+					input.displayMode !== "by-turn" &&
+					input.displayMode !== "by-response") ||
+				(input.hideCrossSession !== undefined &&
+					typeof input.hideCrossSession !== "boolean") ||
 				(input.orderIds !== undefined &&
 					(!Array.isArray(input.orderIds) ||
 						input.orderIds.length > 512 ||
@@ -685,31 +1010,200 @@ export function registerDesktopIPC(
 				throw new Error("Invalid stream subscription.");
 			}
 			const sender = event.sender;
+			watchSenderLifecycle(sender);
 			const relay = streams();
+			let pending: RelayEvent[] = [];
+			let pendingBytes = 0;
+			let flushTimer: ReturnType<typeof setTimeout> | null = null;
+			let closed = false;
+			let subscribedStreamId = "";
+			const clearFlushTimer = () => {
+				if (flushTimer !== null) {
+					clearTimeout(flushTimer);
+					flushTimer = null;
+				}
+			};
+			const closeStream = () => {
+				if (closed) return;
+				closed = true;
+				clearFlushTimer();
+				pending = [];
+				pendingBytes = 0;
+				if (subscribedStreamId) {
+					activeStreams.delete(subscribedStreamId);
+					relay.unsubscribe(subscribedStreamId);
+				}
+			};
+			// Drain coalesced streaming delta frames in strict FIFO order. Single
+			// frames stay on `desktop-stream-event` for test compatibility; batches
+			// of >=2 use `desktop-stream-batch` to cut IPC serialization wakeups.
+			const flushPending = () => {
+				clearFlushTimer();
+				if (pending.length === 0) return;
+				if (closed || sender.isDestroyed()) {
+					closeStream();
+					return;
+				}
+				const batch = pending;
+				pending = [];
+				pendingBytes = 0;
+				if (batch.length === 1) {
+					sender.send("desktop-stream-event", batch[0]);
+				} else {
+					sender.send("desktop-stream-batch", batch);
+				}
+			};
 			const handle = relay.subscribe(
 				{
 					sessionId: input.sessionId,
 					epoch: input.epoch as string | undefined,
 					afterSeq: input.afterSeq as number | undefined,
+					deltaResume: input.deltaResume as boolean | undefined,
 					openFrame: input.openFrame as boolean | undefined,
+					inlineUi: input.inlineUi as boolean | undefined,
 					journalOrder: input.journalOrder as boolean | undefined,
 					orderIds: input.orderIds as string[] | undefined,
 					peerJournalSource: input.peerJournalSource as boolean | undefined,
+					condensed: input.condensed as boolean | undefined,
+					displayMode: input.displayMode as
+						| "by-turn"
+						| "by-response"
+						| undefined,
+					hideCrossSession: input.hideCrossSession as boolean | undefined,
 				},
 				(frame) => {
+					if (closed) return;
 					if (sender.isDestroyed()) {
-						relay.unsubscribe(handle.streamId);
+						subscribedStreamId ||= frame.streamId;
+						closeStream();
 						return;
 					}
-					stampSnapshotSend(frame.kind === "data" ? frame.receipt : undefined);
-					sender.send("desktop-stream-event", frame);
+					if (isImmediateStreamFrame(frame)) {
+						flushPending();
+						if (closed) return;
+						stampSnapshotSend(
+							frame.kind === "data" ? frame.receipt : undefined,
+						);
+						sender.send("desktop-stream-event", frame);
+						if (frame.kind === "end" || frame.kind === "error") {
+							closed = true;
+							clearFlushTimer();
+							activeStreams.delete(subscribedStreamId || frame.streamId);
+						}
+						return;
+					}
+					pending.push(frame);
+					if (frame.kind === "data") pendingBytes += frame.data.length;
+					if (
+						pending.length >= STREAM_COALESCE_MAX_FRAMES ||
+						pendingBytes >= STREAM_COALESCE_MAX_BYTES
+					) {
+						flushPending();
+						return;
+					}
+					if (flushTimer === null) {
+						flushTimer = setTimeout(flushPending, STREAM_COALESCE_MS);
+						flushTimer.unref?.();
+					}
 				},
 			);
+			subscribedStreamId = handle.streamId;
+			if (!closed) {
+				activeStreams.set(handle.streamId, { sender, close: closeStream });
+			}
 			return handle;
 		});
 		ipcMain.handle("desktop-stream-unsubscribe", (event, streamId: unknown) => {
 			authorize(event);
-			if (typeof streamId === "string") streams().unsubscribe(streamId);
+			if (typeof streamId !== "string") return;
+			const tracked = activeStreams.get(streamId);
+			if (tracked) {
+				tracked.close();
+				return;
+			}
+			streams().unsubscribe(streamId);
 		});
 	}
+}
+
+/**
+ * THE QWEN VOICE CHANNELS (`src/main/voice/qwen-voice.ts`; the main <-> renderer
+ * contract in `shared/desktop-contract.ts`, `QwenVoiceBridge`). Admitted for the
+ * MAIN window's own document only - the mini view has no voice - by the same
+ * frame check every desktop channel uses. The renderer's values are untrusted:
+ * `QwenVoice` validates each one, and `speak` is honoured only for a text main
+ * relayed itself.
+ */
+export function registerQwenVoiceIPC(
+	window: () => BrowserWindow | null,
+	expectedUrl: string,
+	voice: {
+		/** The person's switch (default off); see `qwen-voice-setting.ts`. */
+		getEnabled: () => boolean;
+		setEnabled: (on: boolean) => Promise<boolean>;
+		result: (input: unknown) => boolean;
+		speak: (input: unknown) => { spoken: boolean; reason?: string };
+		start: (reason: "renderer") => Promise<unknown>;
+		getStatus: () => unknown;
+		/** Open the OS microphone pane (macOS); a fixed main-only URL. */
+		openMicSettings: () => void;
+		/**
+		 * The strip's two controls. Pause closes the hidden page (releasing the
+		 * microphone) and keeps the models warm; mute silences the page's own
+		 * playback. Both answer the new status, which is what the strip paints.
+		 */
+		pause: () => unknown;
+		resume: () => unknown;
+		setMuted: (muted: boolean) => unknown;
+	},
+): void {
+	const authorize = (event: IpcMainInvokeEvent): void => {
+		if (!isAdmittedSender(event, [{ window: window(), url: expectedUrl }])) {
+			throw new Error("This window cannot use desktop controls.");
+		}
+	};
+	ipcMain.handle("voice.qwen.enabled.get", (event) => {
+		authorize(event);
+		return voice.getEnabled();
+	});
+	ipcMain.handle("voice.qwen.enabled.set", (event, on: unknown) => {
+		authorize(event);
+		return voice.setEnabled(on === true);
+	});
+	ipcMain.handle("voice.qwen.result", (event, input: unknown) => {
+		authorize(event);
+		return voice.result(input);
+	});
+	ipcMain.handle("voice.qwen.speak", (event, input: unknown) => {
+		authorize(event);
+		return voice.speak(input);
+	});
+	ipcMain.handle("voice.qwen.start", (event) => {
+		authorize(event);
+		return voice.start("renderer");
+	});
+	ipcMain.handle("voice.qwen.status.get", (event) => {
+		authorize(event);
+		return voice.getStatus();
+	});
+	ipcMain.handle("voice.qwen.open-mic-settings", (event) => {
+		authorize(event);
+		voice.openMicSettings();
+	});
+	ipcMain.handle("voice.qwen.pause", (event) => {
+		authorize(event);
+		return voice.pause();
+	});
+	ipcMain.handle("voice.qwen.resume", (event) => {
+		authorize(event);
+		return voice.resume();
+	});
+	/**
+	 * MUTE IS TYPED, not passed through: the renderer's value is untrusted, and
+	 * the only two meanings here are "muted" and "not muted".
+	 */
+	ipcMain.handle("voice.qwen.mute", (event, muted: unknown) => {
+		authorize(event);
+		return voice.setMuted(muted === true);
+	});
 }

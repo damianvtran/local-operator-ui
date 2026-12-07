@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit, round 2 (post-merge union re-audit), PR #2225",
+  "locale": "fr",
+  "namespace": "ui.teamBridge",
+  "pr": 2225,
+  "date": "2026-12-05",
+  "head": "88d1a59e894d8066f7e345bf3fa4edfe650f86c1",
+  "instance": "pr2225-r2-fr-teambridge",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "independent i18n auditor (reviewer role); did not translate or author these strings",
+    "model": "google-vertex/gemini-4-neon",
+    "independence": "Reviewer session adbc8a1dc3be, delegated by manager for PR #2225 round 2 post-merge union re-audit; independent of both PR #2225 translator and upstream main translator (designer). Served model google-vertex/gemini-4-neon per this session's harness system prompt, no fallback. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "pr2225-r2-fr-teambridge"
+  },
+  "model": "google-vertex/gemini-4-neon",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/fr.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.teamBridge.nav.invitations",
+      "status": "deferred",
+      "file": "src/i18n/catalogues/fr/ui.teamBridge.json",
+      "line": 55,
+      "value": "Team Bridge, {count, plural, one {{count} invitation en attente} many {{count} d’invitations en attente} other {{count} invitations en attente}}",
+      "suggested": "Team Bridge, {count, plural, one {# invitation en attente} many {# d’invitations en attente} other {# invitations en attente}}",
+      "note": "Uses bare {count} inside plural branches instead of ICU # (fr.md: '# renders the formatted number'), bypassing locale-aware U+202F grouping on large counts (mirrors sibling ui.teamBridge.nav.unread)."
+    },
+    {
+      "severity": "INFO",
+      "key": "*",
+      "note": "Audited all 14 union delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) and verified full 457-key union integrity: 0 missing/extra keys, 0 accidental overwrites vs 2c5cc669ad30/9d2818780d/01b3ebcd25e7, 0 ICU errors, 100% NFC, 0 manual bidi controls. Professional French (lowercase vous), gender-neutral invitation phrasing ('Vous avez reçu une invitation à rejoindre…'), U+2019 apostrophe in d’invitations, fr CLDR plural categories (one/many/other), MCP and Team Bridge kept verbatim."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "via {client}",
+    "ui.teamBridge.sender.via_mcp_role": "via {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "via MCP non vérifié",
+    "ui.teamBridge.sender.via_mcp_tooltip": "Envoyé via {client} par MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "Envoyé via {client} par MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "Envoyé via {client} ({host}) par MCP",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "Envoyé via {client} ({host}) par MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "Envoyé via un assistant MCP non vérifié",
+    "ui.teamBridge.nav.invitations": "Team Bridge, {count, plural, one {{count} invitation en attente} many {{count} d’invitations en attente} other {{count} invitations en attente}}",
+    "ui.teamBridge.invitations.for_you": "Invitations pour vous",
+    "ui.teamBridge.invitations.none_waiting": "Aucune invitation en attente.",
+    "ui.teamBridge.invitations.desktop_body": "Vous avez reçu une invitation à rejoindre {conversation}.",
+    "ui.teamBridge.invitations.human_pending": "Vous avez reçu une invitation à rejoindre cette conversation. Rejoignez-la pour voir ses messages et recevoir des notifications.",
+    "ui.teamBridge.invitations.human_join_error": "Impossible de rejoindre cette conversation. Réessayez."
+  },
+  "scope": "PR #2225 round 2 post-merge union re-audit (2c5cc669ad30..88d1a59e894d): 14 combined delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) in merged 457-key ui.teamBridge; remaining 443 base keys verified byte-identical to merge-base 01b3ebcd25e7",
+  "binding": "Verified read-only on committed tree at 88d1a59e894d8066f7e345bf3fa4edfe650f86c1 (worktree .worktrees/feat-bridge-mcp-attribution): target src/i18n/catalogues/fr/ui.teamBridge.json sha256 a453b25a2dc5b339a8ecae7c28c34353f1670e0a78346640ab5109af87c128d8; English sha256 7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3; context sha256 d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e.",
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "context_sha256": "d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e",
+  "target_sha256": "a453b25a2dc5b339a8ecae7c28c34353f1670e0a78346640ab5109af87c128d8",
+  "sha256": {
+    "fr": "a453b25a2dc5b339a8ecae7c28c34353f1670e0a78346640ab5109af87c128d8",
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3"
+  }
+}

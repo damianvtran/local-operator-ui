@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { unlink, writeFile } from "node:fs/promises";
-import { after, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -111,6 +111,30 @@ const bundle = await build({
 	},
 	define: { "import.meta.env": "globalThis.__RIG_ENV__" },
 	jsx: "automatic",
+	plugins: [
+		{
+			// `use-message-input` reads `shortcutBindings` off the preferences store
+			// (the send chords). Its theme import pulls in MUI, whose directory import
+			// Node's ESM loader refuses from a bundle that leaves packages external;
+			// the shipped initial state is empty, so every action dispatches on its
+			// registry default. Same stub as echo-delivery.test.mjs.
+			name: "ui-preferences-stub",
+			setup(builder) {
+				builder.onResolve(
+					{ filter: /^@shared\/store\/ui-preferences-store$/ },
+					() => ({ path: "ui-preferences", namespace: "ui-preferences-stub" }),
+				);
+				builder.onLoad(
+					{ filter: /.*/, namespace: "ui-preferences-stub" },
+					() => ({
+						contents: `const state = { shortcutBindings: {} };
+export const useUiPreferencesStore = { getState: () => state, subscribe: () => () => {} };`,
+						loader: "js",
+					}),
+				);
+			},
+		},
+	],
 	write: false,
 });
 
@@ -150,11 +174,31 @@ const ACCOUNT = {
 
 const CLAIM_URL = "https://console.radienthq.com/dashboard/verification";
 
+/** Track every QueryClient created by tests so per-hook `gcTime` timers (e.g.
+ * `useDesktopCapabilities`'s 600s GC timeout) are cancelled immediately after
+ * each test instead of holding the Node event loop open for 10 minutes. */
+const activeClients = new Set();
+function clearActiveClients() {
+	for (const client of activeClients) {
+		for (const mutation of client.getMutationCache().getAll()) {
+			mutation.destroy?.();
+		}
+		client.clear();
+	}
+	activeClients.clear();
+}
+afterEach(clearActiveClients);
+after(clearActiveClients);
+
 /** The client every case renders against: the section's reads all seeded. */
 function seededClient({ verification, prices } = {}) {
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
+	activeClients.add(client);
 	client.setQueryData(desktopKeys.capabilities, {
 		desktop_available: true,
 		features: { radient: 1 },

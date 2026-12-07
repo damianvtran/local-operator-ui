@@ -107,7 +107,13 @@ import {
 	Quote,
 } from "lucide-react";
 import type { FC } from "react";
-import { Fragment, useCallback, useEffect, useState } from "react";
+import {
+	Fragment,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useState,
+} from "react";
 import { useCanvasPane } from "../utils/canvas-pane";
 import {
 	LINK_TARGET_PATH_ATTR,
@@ -131,6 +137,8 @@ import { useFloatingControl } from "./use-floating-control";
 import { useHighlightText } from "./use-highlight-text";
 import { LINK_TOOLBAR_ATTR } from "./use-link-subject";
 import { useQuotePress } from "./use-quote-press";
+
+const linkLiveCounts = new WeakMap<Element, number>();
 
 type LinkToolkitProps = {
 	/** The conversation the staged quote is filed under; see `quote-toolkit.tsx`. */
@@ -183,7 +191,7 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 	 * press re-reads the highlight (`getText`), keeping a re-drag honest.
 	 */
 	const { text: highlight } = useHighlightText(turnRef);
-	const { speak } = useSpeechStore();
+	const speak = useSpeechStore((state) => state.speak);
 	/*
 	 * THE SCOPE IS NOT THE TARGET. `conversationId` keys the cache; the daemon
 	 * synthesises against the conversation's ROLE AGENT, and it reaches that
@@ -311,6 +319,27 @@ export const LinkToolkit: FC<LinkToolkitProps> = ({
 		quotable: quoteAvailable,
 		canOpenInCanvas,
 	});
+	const rendersToolbar = Boolean(model && target);
+	// Publish a direct attribute on `[data-lo-transcript-content]` before paint
+	// only when a toolbar will actually render, so `styles/index.css` hides
+	// fallback/row toolbars without ancestor `:has()` subtree invalidation.
+	useLayoutEffect(() => {
+		if (!rendersToolbar) return;
+		const content = turnRef.current?.closest("[data-lo-transcript-content]");
+		if (!content) return;
+		const next = (linkLiveCounts.get(content) ?? 0) + 1;
+		linkLiveCounts.set(content, next);
+		if (next === 1) content.setAttribute("data-lo-link-toolbar-live", "");
+		return () => {
+			const remaining = (linkLiveCounts.get(content) ?? 1) - 1;
+			if (remaining <= 0) {
+				linkLiveCounts.delete(content);
+				content.removeAttribute("data-lo-link-toolbar-live");
+			} else {
+				linkLiveCounts.set(content, remaining);
+			}
+		};
+	}, [turnRef, rendersToolbar]);
 	/*
 	 * Nothing to offer means nothing on screen. `linkToolbarModel` answers `null`
 	 * for a target this app does not open, and the row's own subject rule means

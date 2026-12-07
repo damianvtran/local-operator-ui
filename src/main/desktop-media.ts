@@ -27,9 +27,12 @@ import {
 	DESKTOP_MACHINE_DETAIL,
 	DESKTOP_REFUSAL_CODE,
 	type DesktopRefusalCode,
+	REQUEST_ID_PATTERN,
+	type VoiceRefusalCode,
 	desktopRefusalCodeForStatus,
 	isDesktopRefusalCode,
 	isServeReloadFence,
+	isVoiceRefusalCode,
 } from "../shared/desktop-contract";
 import { LINK_PREVIEW_ARTIFACT_ID } from "../shared/link-preview";
 
@@ -251,6 +254,61 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			digest: z.string().regex(/^[a-f0-9]{32}$/),
 		})
 		.strict(),
+	// SESSION VOICE'S UTTERANCE DOOR (the frozen contract), in two shapes that
+	// differ by what accompanies the request: TEXT (the Qwen rig's transcript,
+	// form-encoded) or a RECORDING's bytes (bring-your-own-key voice, multipart;
+	// the server transcribes). Exactly one of the two is required - checked where
+	// the bytes are known, below, because the bytes are not part of this schema.
+	// The fields are NAMED rather than a free record, and the object is strict, so
+	// renderer code cannot add a field the route might one day read as authority
+	// (no `file`/`fileName`/`mimeType`: the route sniffs the audio itself). The
+	// route admits the words as an ordinary prompt/steer and has no path to a gate
+	// answer (V7).
+	z
+		.object({
+			op: z.literal("voice.utterance"),
+			sessionId: z.string().regex(/^[a-f0-9]{12}$/),
+			// The route's own `RequestID`; refused here rather than as its 422.
+			requestId: z.string().regex(REQUEST_ID_PATTERN),
+			text: z.string().min(1).max(16_000).optional(),
+			textOrigin: z.literal("qwen_s2s").optional(),
+			// Pins the STT to one provider (a recording only). Closed: a new provider
+			// is a new literal here, in the contract type and in the route.
+			provider: z.literal("elevenlabs").optional(),
+		})
+		.strict(),
+	// ONE SEGMENT of a spoken reply: a source REFERENCE and an index, never text
+	// (V8) - the server re-resolves and re-segments the source. Answers audio
+	// bytes whose format is the response's `mimeType` (ElevenLabs answers MP3), so
+	// the caller must not assume WAV.
+	z
+		.object({
+			op: z.literal("voice.speech"),
+			sessionId: z.string().regex(/^[a-f0-9]{12}$/),
+			source: z.discriminatedUnion("kind", [
+				z
+					.object({
+						kind: z.literal("message"),
+						messageId: z.string().min(1).max(128),
+					})
+					.strict(),
+				z
+					.object({
+						kind: z.literal("gate"),
+						requestId: z.string().min(1).max(128),
+					})
+					.strict(),
+				z
+					.object({
+						kind: z.literal("phrase"),
+						key: z.string().min(1).max(64),
+					})
+					.strict(),
+			]),
+			segment: z.number().int().min(0).max(1000),
+			provider: z.literal("elevenlabs").optional(),
+		})
+		.strict(),
 	/*
 	 * Team Bridge image attachments (image-attachments contract §3). Upload and
 	 * fetch ride THIS relay rather than the JSON transport for the reason every
@@ -360,6 +418,25 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * The OS banner picture for one session: its bound agent's own stored
+	 * picture with the Local Operator mark badged in the corner (core
+	 * `GET /v1/desktop/sessions/{id}/notification-avatar`, capability
+	 * `desktop_session_notification_avatar`). Main-only by intent - the
+	 * notifier asks for it and hands the decoded image to `Notification`, so the
+	 * OS is never given a URL and the bearer never leaves main. The query is
+	 * core's closed vocabulary (it refuses any other name with 422), so only
+	 * these two typed fields can reach it. A 404 means "no agent or no picture":
+	 * the banner keeps the app icon.
+	 */
+	z
+		.object({
+			op: z.literal("sessions.notification_avatar"),
+			sessionId: z.string().regex(/^[a-f0-9]{12}$/),
+			theme: z.enum(["light", "dark"]),
+			size: z.union([z.literal(64), z.literal(256)]),
+		})
+		.strict(),
+	/*
 	 * The Library's content and thumbnail bytes. The asset id is shape-checked
 	 * here as well as by the backend route: this relay's premise is that
 	 * renderer code cannot pick a URL, and an unvalidated id would become a path
@@ -463,6 +540,15 @@ export type DesktopMediaResponse =
 			 * composite only for its failure TTL (code review round 1, F1).
 			 */
 			fallback?: true;
+			/**
+			 * The composite's validator, forwarded ONLY for
+			 * `sessions.notification_avatar` and only when it is a well-formed
+			 * entity tag. Core derives it from the agent picture's sha256 + size +
+			 * theme, so main keys its in-memory banner image by it: two sessions
+			 * bound to one agent share one decoded image, and a changed picture is a
+			 * different key rather than a stale hit.
+			 */
+			etag?: string;
 	  }
 	| { status: number; kind: "json"; body: unknown }
 	| {
@@ -491,6 +577,8 @@ export type DesktopMediaResponse =
 			 * switches on them (see the relay's error branch).
 			 */
 			refusal?: { code: string; params?: Record<string, unknown> };
+			/** A voice route's declared refusal (see `VOICE_REFUSAL_CODES`). */
+			voiceCode?: VoiceRefusalCode;
 	  };
 
 function endpoint(request: DesktopMediaRequest): {
@@ -565,6 +653,10 @@ function endpoint(request: DesktopMediaRequest): {
 				path: `/v1/desktop/sessions/${request.sessionId}/supplements/${request.digest}/document`,
 				method: "GET",
 			};
+		case "voice.utterance":
+			return { path: "/v1/desktop/voice/utterance", method: "POST" };
+		case "voice.speech":
+			return { path: "/v1/desktop/voice/speech", method: "POST" };
 		case "library.content":
 			return {
 				path: `/v1/desktop/library/assets/${request.assetId}/content${request.download ? "?download=1" : ""}`,
@@ -628,6 +720,11 @@ function endpoint(request: DesktopMediaRequest): {
 				method: "GET",
 			};
 		}
+		case "sessions.notification_avatar":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/notification-avatar?${new URLSearchParams({ size: String(request.size), theme: request.theme })}`,
+				method: "GET",
+			};
 		case "team_bridge.endpoint_avatar":
 			return {
 				path: `/v1/desktop/team-bridge/endpoints/${request.endpointId}/avatar?${new URLSearchParams({ v: request.hash, size: String(request.size), expected_account_id: request.expectedAccountId })}`,
@@ -674,6 +771,19 @@ export type DesktopMediaOutcome = {
 	 */
 	serverUpdating?: boolean;
 };
+
+/**
+ * An RFC 9110 entity tag (strong or weak), at most 128 characters of opaque
+ * data. Core's is a quoted sha256-derived token, far shorter; the ceiling only
+ * stops a misbehaving peer from turning a header into an unbounded map key.
+ */
+const ENTITY_TAG = /^(?:W\/)?"[\x21\x23-\x7e]{1,128}"$/;
+
+/** The session banner composite's ETag, when present and well formed. */
+function notificationEtag(headers: Headers): { etag?: string } {
+	const etag = headers.get("etag");
+	return etag && ENTITY_TAG.test(etag) ? { etag } : {};
+}
 
 /**
  * A refusal's `params`, kept only as SHORT SCALARS (review round 1, n2): the
@@ -890,7 +1000,8 @@ export async function requestDesktopMediaOutcome(
 		request.op === "team_bridge.avatar" ||
 		request.op === "team_bridge.endpoint_avatar" ||
 		request.op === "team_bridge.link_preview.artifact" ||
-		request.op === "team_bridge.notification_avatar"
+		request.op === "team_bridge.notification_avatar" ||
+		request.op === "sessions.notification_avatar"
 	) {
 		// A GET carries no body; `fetch` rejects one outright.
 		body = undefined;
@@ -922,6 +1033,89 @@ export async function requestDesktopMediaOutcome(
 	} else if (request.op === "speech.create" || request.op === "speech.agent") {
 		body = JSON.stringify(request.request);
 		contentType = "application/json";
+	} else if (request.op === "voice.speech") {
+		if (bytes) {
+			// Never sent: speech takes a source reference, not an upload.
+			return {
+				response: {
+					status: 422,
+					kind: "error",
+					detail: "A voice speech request carries no file.",
+				},
+				answered: false,
+			};
+		}
+		const { source } = request;
+		body = JSON.stringify({
+			session_id: request.sessionId,
+			source:
+				source.kind === "message"
+					? { kind: "message", message_id: source.messageId }
+					: source.kind === "gate"
+						? { kind: "gate", request_id: source.requestId }
+						: { kind: "phrase", key: source.key },
+			segment: request.segment,
+			...(request.provider ? { provider: request.provider } : {}),
+		});
+		contentType = "application/json";
+	} else if (request.op === "voice.utterance") {
+		// Exactly one of text | a recording, as the route itself requires; a recording
+		// also takes no `text_origin` (the route refuses that pairing), and a pinned
+		// provider means nothing without one.
+		if ((bytes === null) === (request.text === undefined)) {
+			return {
+				response: {
+					status: 422,
+					kind: "error",
+					detail: "A voice utterance carries text or a recording, not both.",
+				},
+				answered: false,
+			};
+		}
+		if (bytes && request.textOrigin !== undefined) {
+			return {
+				response: {
+					status: 422,
+					kind: "error",
+					detail: "A recording carries no text origin.",
+				},
+				answered: false,
+			};
+		}
+		if (!bytes && request.provider !== undefined) {
+			return {
+				response: {
+					status: 422,
+					kind: "error",
+					detail: "A provider applies to a recording only.",
+				},
+				answered: false,
+			};
+		}
+		if (bytes) {
+			// The route's own field names; it sniffs the audio, so the part's type and
+			// filename are labels only.
+			const form = new FormData();
+			form.append("session_id", request.sessionId);
+			form.append("request_id", request.requestId);
+			if (request.provider) form.append("provider", request.provider);
+			form.append(
+				"file",
+				new Blob([bytes], { type: "audio/wav" }),
+				"utterance.wav",
+			);
+			body = form;
+			// fetch sets the multipart boundary itself; forcing the header breaks it.
+		} else {
+			// `URLSearchParams` is the form encoding FastAPI's `Form(...)` reads; the
+			// text door has no file part to carry.
+			const form = new URLSearchParams();
+			form.append("session_id", request.sessionId);
+			form.append("request_id", request.requestId);
+			form.append("text", request.text as string);
+			if (request.textOrigin) form.append("text_origin", request.textOrigin);
+			body = form;
+		}
 	} else {
 		if (!bytes) {
 			return {
@@ -989,12 +1183,20 @@ export async function requestDesktopMediaOutcome(
 			fileLane ||
 			request.op === "team_bridge.avatar" ||
 			request.op === "team_bridge.endpoint_avatar" ||
-			request.op === "team_bridge.notification_avatar"
+			request.op === "team_bridge.notification_avatar" ||
+			// A session banner's picture lives in main's own memory lease, keyed
+			// by core's ETag; Electron's HTTP cache would only be a second copy.
+			request.op === "sessions.notification_avatar"
 				? { cache: "no-store" as const }
 				: {}),
 			redirect: "error",
+			// Banner composites share one short ceiling: the post path gives up at
+			// 250 ms anyway, and a late answer only warms the next banner.
 			signal: AbortSignal.timeout(
-				request.op === "team_bridge.notification_avatar" ? 1500 : 120000,
+				request.op === "team_bridge.notification_avatar" ||
+					request.op === "sessions.notification_avatar"
+					? 1500
+					: 120000,
 			),
 		});
 		answered = true;
@@ -1023,9 +1225,14 @@ export async function requestDesktopMediaOutcome(
 		if (
 			request.op === "team_bridge.avatar" ||
 			request.op === "team_bridge.endpoint_avatar" ||
-			request.op === "team_bridge.notification_avatar"
+			request.op === "team_bridge.notification_avatar" ||
+			request.op === "sessions.notification_avatar"
 		) {
-			const composite = request.op === "team_bridge.notification_avatar";
+			// Both banner composites are core-rendered PNGs under the same 256 KiB
+			// encode cap and the same `renderer_busy` refusal.
+			const sessionBanner = request.op === "sessions.notification_avatar";
+			const composite =
+				request.op === "team_bridge.notification_avatar" || sessionBanner;
 			const mime = responseType.split(";")[0].trim().toLowerCase();
 			const refuse = (
 				status: number,
@@ -1128,6 +1335,7 @@ export async function requestDesktopMediaOutcome(
 					...(composite && response.headers.get("x-avatar-fallback") === "glyph"
 						? { fallback: true as const }
 						: {}),
+					...(sessionBanner ? notificationEtag(response.headers) : {}),
 				},
 				answered: true,
 			};
@@ -1212,6 +1420,12 @@ export async function requestDesktopMediaOutcome(
 						declaredCode !== undefined && isDesktopRefusalCode(declaredCode)
 							? declaredCode
 							: desktopRefusalCodeForStatus(target.path, response.status),
+					// The voice routes' declared words, op-scoped, so the controller can
+					// act on "the slot moved" rather than parse a sentence.
+					...(request.op.startsWith("voice.") &&
+					isVoiceRefusalCode(declaredCode)
+						? { voiceCode: declaredCode }
+						: {}),
 					/*
 					 * A notification-sound upload's refusal is about the FILE (`too_long`,
 					 * `unsupported_format` with `params.format`, ...), and the settings

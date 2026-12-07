@@ -20,5 +20,16 @@
 	"ui.settings.navigation.settings_sidebar.backend_settings": "Ajustes del backend",
 	"ui.settings.navigation.settings_sidebar.application_updates": "Actualizaciones de la app",
 	"ui.settings.navigation.settings_sidebar.account": "Cuenta",
-	"ui.settings.navigation.settings_page.retrying": "Reintentando"
+	"ui.settings.navigation.settings_page.retrying": "Reintentando",
+	"ui.settings.navigation.settings_page.close_settings": "Cerrar ajustes",
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "Cerrar (Esc)",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "General",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "Idioma, tu perfil y el recorrido de la app.",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "Modelos",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "El modelo predeterminado de las conversaciones nuevas y los proveedores en los que inician sesión tus agentes.",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Avanzado",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "Acerca de",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "Actualizaciones de la app y detalles de esta instalación.",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "Modelos y agentes",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "Filtrar esta lista por nombre, descripción o clave"
 }

@@ -56,7 +56,9 @@ const createEmptyUpdaterMethods = () => {
 			updateBackend: async () => Promise.resolve(true),
 			downloadUpdate: async () => Promise.resolve([]),
 			quitAndInstall: async () => true,
+			installCombinedUpdate: async () => ({ status: "offer_changed" as const }),
 			quitForUpdateInstall: async () => true,
+			moveToApplications: async () => ({ ok: true as const }),
 			onUpdateDevMode: () => () => {},
 			onUpdateNpxAvailable: () => () => {},
 			onBackendUpdateAvailable: () => () => {},
@@ -107,7 +109,9 @@ const mockUpdaterApi = () => {
 		updateBackend: async () => Promise.resolve(true),
 		downloadUpdate: async () => Promise.resolve([]),
 		quitAndInstall: async () => true,
+		installCombinedUpdate: async () => ({ status: "offer_changed" as const }),
 		quitForUpdateInstall: async () => true,
+		moveToApplications: async () => ({ ok: true as const }),
 		onUpdateDevMode: (callback: (message: string) => void) => {
 			// For stories that need to trigger this callback
 			if (window.triggerUpdateDevMode) {

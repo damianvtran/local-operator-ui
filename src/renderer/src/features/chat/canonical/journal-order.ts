@@ -299,11 +299,29 @@ function stampArrival(
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
 	let previous: TranscriptRecord | undefined;
+	let priorTurnInFlight = false;
 	for (let i = 0; i < records.length; i++) {
 		const record = records[i];
 		if (record.kind === "user" && record.provisional === true) {
-			previous = record;
+			// When a user queues or steers a message while the preceding turn is
+			// still actively running (streaming assistant prose or an in-flight tool
+			// call), keep `previous` pointing at the active turn's last row so
+			// continuation rows from that turn anchor onto their own turn instead of
+			// getting trapped behind the provisional echo. Once the prior turn is
+			// idle, the provisional echo becomes `previous` so replies to it stay
+			// behind it.
+			if (!priorTurnInFlight) {
+				previous = record;
+			}
 			continue;
+		}
+		if (record.kind === "user") {
+			priorTurnInFlight = false;
+		} else if (
+			(record.kind === "assistant" && record.streaming) ||
+			(record.kind === "tool" && record.phase !== "done")
+		) {
+			priorTurnInFlight = true;
 		}
 		// A LOADED row is not an arrival (`JournalPosition.sourcePrecedes`): it
 		// never takes an arrival anchor, and one it already carries is dropped, so
@@ -676,6 +694,209 @@ function siblingSlotOrder(
 	return result;
 }
 
+type TailOrderMeta = {
+	generation: string | undefined;
+	positions: TranscriptState["journalPositions"];
+	callOwners: TranscriptState["journalCallOwners"];
+	callSlots: TranscriptState["journalCallSlots"];
+	argsByCall: TranscriptState["argsByCall"];
+	priorTurnInFlight: boolean;
+	lastArrivalPrevId: string | undefined;
+	lastArrivalPrevSeq: number | undefined;
+	maxRankGroup: number;
+	maxRankPlacement: number;
+	maxRankSlot: number;
+	hasDanglingAnchor: boolean;
+};
+
+/**
+ * Per-array ordering metadata for the local (non-peer) lane so a single live
+ * tail append stays O(1) instead of re-sorting the entire transcript.
+ */
+const tailOrderMeta = new WeakMap<readonly TranscriptRecord[], TailOrderMeta>();
+
+/** Carry verified ordering metadata across an O(1) in-place update in `upsert`. */
+export function preserveJournalOrderMeta(
+	previous: readonly TranscriptRecord[],
+	next: readonly TranscriptRecord[],
+): void {
+	const meta = tailOrderMeta.get(previous);
+	if (meta) tailOrderMeta.set(next, meta);
+}
+
+function resolveLocalFact(
+	record: TranscriptRecord,
+	generation: string | undefined,
+	positions: TranscriptState["journalPositions"],
+): TranscriptRecord {
+	const a = positions?.get(record.sourceEntryId ?? record.id);
+	const b = positions?.get(record.id);
+	let fact: SourceCoordinate | undefined =
+		a && b ? (a.seq >= b.seq ? a : b) : (a ?? b);
+	if (
+		record.journalGeneration === generation &&
+		ordinal(record.journalSeq) &&
+		(!fact || record.journalSeq > fact.seq)
+	) {
+		fact = {
+			entryId: record.sourceEntryId ?? record.id,
+			seq: record.journalSeq,
+		};
+	}
+	if (!fact || !generation) return record;
+	const delivered =
+		record.kind === "user" &&
+		(record.provisional === true || record.local === true);
+	if (
+		!delivered &&
+		record.sourceEntryId === fact.entryId &&
+		record.journalSeq === fact.seq &&
+		record.journalGeneration === generation
+	) {
+		return record;
+	}
+	let next: TranscriptRecord = {
+		...record,
+		sourceEntryId: fact.entryId,
+		journalSeq: fact.seq,
+		journalGeneration: generation,
+	};
+	if (next.kind === "user") {
+		// Index truth is stronger than an RPC failure/streamed settle. Keep the
+		// user's message protected, but no longer retract it as a local echo.
+		const { provisional: _held, local: _echo, ...durable } = next;
+		next = durable;
+		// The source lane never seals rows using a clock cutoff.
+	}
+	return next;
+}
+
+function tryTailAppendFastPath(
+	state: TranscriptState,
+	input: TranscriptRecord[],
+	tailAppended: boolean,
+): TranscriptRecord[] | null {
+	const prevLen = state.records.length;
+	if (!tailAppended || prevLen === 0 || input.length !== prevLen + 1)
+		return null;
+	const meta = tailOrderMeta.get(state.records);
+	if (!meta || meta.hasDanglingAnchor) return null;
+	if (
+		meta.generation !== state.journalGeneration ||
+		meta.positions !== state.journalPositions ||
+		meta.callOwners !== state.journalCallOwners ||
+		meta.callSlots !== state.journalCallSlots ||
+		meta.argsByCall !== state.argsByCall
+	) {
+		return null;
+	}
+	const tail = input[prevLen];
+	if (state.index.has(tail.id) || tail.sourcePrecedes !== undefined)
+		return null;
+	if (tail.kind === "supplement") return null;
+	if (
+		tail.kind === "tool" &&
+		(state.journalCallOwners?.has(tail.toolCallId) ||
+			state.argsByCall.get(tail.toolCallId)?.anchorId !== undefined)
+	) {
+		return null;
+	}
+	const generation = state.journalGeneration;
+	let nextTail = resolveLocalFact(tail, generation, state.journalPositions);
+	const placed =
+		nextTail.journalGeneration === generation && ordinal(nextTail.journalSeq);
+	const nextPriorTurnInFlight =
+		nextTail.kind === "user" && nextTail.provisional === true
+			? meta.priorTurnInFlight
+			: nextTail.kind === "user"
+				? false
+				: (nextTail.kind === "assistant" && nextTail.streaming) ||
+						(nextTail.kind === "tool" && nextTail.phase !== "done")
+					? true
+					: meta.priorTurnInFlight;
+
+	let maxRankGroup: number;
+	let maxRankPlacement: number;
+	let maxRankSlot: number;
+	let lastArrivalPrevId: string | undefined;
+	let lastArrivalPrevSeq: number | undefined;
+
+	if (!placed && nextTail.kind === "user" && nextTail.provisional === true) {
+		// Unplaced provisional echo sits in the suffix at `index = prevLen`.
+		maxRankGroup = 1;
+		maxRankPlacement = prevLen;
+		maxRankSlot = 0;
+		lastArrivalPrevId = meta.priorTurnInFlight
+			? meta.lastArrivalPrevId
+			: nextTail.id;
+		lastArrivalPrevSeq = meta.priorTurnInFlight
+			? meta.lastArrivalPrevSeq
+			: undefined;
+	} else if (!placed) {
+		if (
+			nextTail.sourceAdmissionAnchor === undefined ||
+			!state.index.has(nextTail.sourceAdmissionAnchor)
+		) {
+			if (meta.lastArrivalPrevId !== undefined) {
+				nextTail = {
+					...nextTail,
+					sourceAdmissionAnchor: meta.lastArrivalPrevId,
+				};
+			}
+		} else if (nextTail.sourceAdmissionAnchor !== meta.lastArrivalPrevId) {
+			// Explicit anchor onto an earlier row may place this row before the tail.
+			return null;
+		}
+		const admitted = meta.lastArrivalPrevSeq;
+		if (admitted === undefined) {
+			maxRankGroup = 1;
+			maxRankPlacement = prevLen;
+			maxRankSlot = 0;
+		} else {
+			if (
+				meta.maxRankGroup !== 0 ||
+				admitted < meta.maxRankPlacement ||
+				(admitted === meta.maxRankPlacement && meta.maxRankSlot > 2)
+			) {
+				return null;
+			}
+			maxRankGroup = 0;
+			maxRankPlacement = admitted;
+			maxRankSlot = 2;
+		}
+		lastArrivalPrevId = nextTail.id;
+		lastArrivalPrevSeq = admitted;
+	} else {
+		// Placed tail row with no arrival chain strictly beyond the prior max seq.
+		if (nextTail.sourceAdmissionAnchor !== undefined) return null;
+		const seq = nextTail.journalSeq as number;
+		if (meta.maxRankGroup !== 0 || seq <= meta.maxRankPlacement) return null;
+		maxRankGroup = 0;
+		maxRankPlacement = seq;
+		maxRankSlot = 0;
+		lastArrivalPrevId = nextTail.id;
+		lastArrivalPrevSeq = seq;
+	}
+
+	// `tailAppended` callers (`upsert`) pass a freshly allocated `[...prev, tail]`.
+	input[prevLen] = nextTail;
+	tailOrderMeta.set(input, {
+		generation: meta.generation,
+		positions: meta.positions,
+		callOwners: meta.callOwners,
+		callSlots: meta.callSlots,
+		argsByCall: meta.argsByCall,
+		priorTurnInFlight: nextPriorTurnInFlight,
+		lastArrivalPrevId,
+		lastArrivalPrevSeq,
+		maxRankGroup,
+		maxRankPlacement,
+		maxRankSlot,
+		hasDanglingAnchor: false,
+	});
+	return input;
+}
+
 /**
  * One transitive tuple policy, never an ordinal/time pairwise hybrid. Confirmed
  * rows use same-domain source positions; causal children use their verified
@@ -687,10 +908,13 @@ function siblingSlotOrder(
 export function journalOrderedRecords(
 	state: TranscriptState,
 	input: TranscriptRecord[],
+	tailAppended = false,
 ): TranscriptRecord[] {
 	if (!state.journalMode) return input;
 	if (state.journalPeerSource === true)
 		return journalOrderedPeerRecords(state, input);
+	const fast = tryTailAppendFastPath(state, input, tailAppended);
+	if (fast !== null) return fast;
 	const generation = state.journalGeneration;
 	const positions = state.journalPositions;
 	let changed = false;
@@ -699,47 +923,8 @@ export function journalOrderedRecords(
 	let anyLoaded = false;
 	const records = input.map((record) => {
 		if (record.sourcePrecedes !== undefined) anyLoaded = true;
-		const candidates = [
-			positions?.get(record.sourceEntryId ?? record.id),
-			positions?.get(record.id),
-		];
-		let fact = candidates
-			.filter((value): value is SourceCoordinate => value !== undefined)
-			.sort((a, b) => b.seq - a.seq)[0];
-		if (
-			record.journalGeneration === generation &&
-			ordinal(record.journalSeq) &&
-			(!fact || record.journalSeq > fact.seq)
-		)
-			fact = {
-				entryId: record.sourceEntryId ?? record.id,
-				seq: record.journalSeq,
-			};
-		if (!fact || !generation) return record;
-		const delivered =
-			record.kind === "user" &&
-			(record.provisional === true || record.local === true);
-		if (
-			!delivered &&
-			record.sourceEntryId === fact.entryId &&
-			record.journalSeq === fact.seq &&
-			record.journalGeneration === generation
-		)
-			return record;
-		changed = true;
-		let next: TranscriptRecord = {
-			...record,
-			sourceEntryId: fact.entryId,
-			journalSeq: fact.seq,
-			journalGeneration: generation,
-		};
-		if (next.kind === "user") {
-			// Index truth is stronger than an RPC failure/streamed settle. Keep the
-			// user's message protected, but no longer retract it as a local echo.
-			const { provisional: _held, local: _echo, ...durable } = next;
-			next = durable;
-			// The source lane never seals rows using a clock cutoff.
-		}
+		const next = resolveLocalFact(record, generation, positions);
+		if (next !== record) changed = true;
 		return next;
 	});
 	// An unplaced row keeps the slot its ARRIVAL gave it; see `stampArrival`.
@@ -764,7 +949,10 @@ export function journalOrderedRecords(
 			record.provisional === true &&
 			own === undefined
 		)
-			return [1, 0, 0, 0, index];
+			// Preserve arrival order (`index`) among unplaced rows so an optimistic
+			// user send never leaps ahead of earlier unplaced live rows or prior
+			// replies while waiting for its `journal_seq`.
+			return [1, index, 0, 0, index];
 		const anchor =
 			record.kind === "supplement"
 				? record.anchor
@@ -821,12 +1009,72 @@ export function journalOrderedRecords(
 		}
 		return 0;
 	});
-	if (!changed && ranked.every((row, index) => row.index === index))
-		return siblingSlotOrder(state, input);
-	return siblingSlotOrder(
-		state,
-		ranked.map((row) => row.record),
-	);
+	const result =
+		!changed && ranked.every((row, index) => row.index === index)
+			? siblingSlotOrder(state, input)
+			: siblingSlotOrder(
+					state,
+					ranked.map((row) => row.record),
+				);
+	if (!anyLoaded && result.length > 0 && ranked.length > 0) {
+		let priorTurnInFlight = false;
+		let lastArrivalPrev: TranscriptRecord | undefined;
+		let hasDanglingAnchor = false;
+		for (let i = 0; i < result.length; i += 1) {
+			const record = result[i];
+			if (
+				record.sourceAdmissionAnchor !== undefined &&
+				!byId.has(record.sourceAdmissionAnchor)
+			) {
+				hasDanglingAnchor = true;
+			}
+			if (
+				record.kind === "supplement" &&
+				typeof record.anchor === "string" &&
+				!byId.has(record.anchor)
+			) {
+				hasDanglingAnchor = true;
+			} else if (record.kind === "tool") {
+				const ownerAnchor =
+					state.journalCallOwners?.get(record.toolCallId) ??
+					state.argsByCall.get(record.toolCallId)?.anchorId;
+				if (typeof ownerAnchor === "string" && !byId.has(ownerAnchor)) {
+					hasDanglingAnchor = true;
+				}
+			}
+			if (record.kind === "user" && record.provisional === true) {
+				if (!priorTurnInFlight) lastArrivalPrev = record;
+				continue;
+			}
+			if (record.kind === "user") {
+				priorTurnInFlight = false;
+			} else if (
+				(record.kind === "assistant" && record.streaming) ||
+				(record.kind === "tool" && record.phase !== "done")
+			) {
+				priorTurnInFlight = true;
+			}
+			lastArrivalPrev = record;
+		}
+		const maxRank = ranked[ranked.length - 1].rank;
+		tailOrderMeta.set(result, {
+			generation,
+			positions,
+			callOwners: state.journalCallOwners,
+			callSlots: state.journalCallSlots,
+			argsByCall: state.argsByCall,
+			priorTurnInFlight,
+			lastArrivalPrevId: lastArrivalPrev?.id,
+			lastArrivalPrevSeq: lastArrivalPrev
+				? arrivalPlacement(lastArrivalPrev, byId, rankPlaced, seqOf, chain)
+				: undefined,
+			maxRankGroup: maxRank[0],
+			maxRankPlacement: maxRank[1],
+			maxRankSlot: maxRank[2],
+			hasDanglingAnchor,
+		});
+	}
+	return result;
 }
 
 /**
@@ -936,7 +1184,10 @@ function journalOrderedPeerRecords(
 			record.provisional === true &&
 			own === undefined
 		)
-			return [1, 0, 0, 0, index];
+			// Preserve arrival order (`index`) among unplaced rows so an optimistic
+			// user send never leaps ahead of earlier unplaced live rows or prior
+			// replies while waiting for its `journal_seq`.
+			return [1, index, 0, 0, index];
 		const anchor =
 			record.kind === "supplement"
 				? record.anchor

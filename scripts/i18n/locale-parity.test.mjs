@@ -42,6 +42,30 @@ const SOURCE_LOCALE = "en";
  */
 const IDENTICAL_OK = new Map([
 	[
+		"ui.guard.screen_title",
+		"Product name (Radient Guard), kept as the brand in every locale; the Guard section's title in Settings. Byte-identical to the already-audited `tui.guard.screen_title` in local-operator (local-operator-ui #2156).",
+	],
+	[
+		"fr:ui.teamBridge.edit.topic",
+		"French cognate « Description », the native label, not an English stub; independently audited in i18n/receipts/d76a8497b66e-tb-edit-fr.json (all 70 target values read across seven locales). Scoped to this locale/key only.",
+	],
+	[
+		"ui.teamBridge.alerts.more_labels",
+		// `+{count, number}`: the alert card's label-overflow chip, one sign and a
+		// locale-formatted number, no words. The number is localized by ICU; the
+		// `+` is the same in every shipped locale. Audited in local-operator-ui
+		// #2027 round 1 (receipts i18n/receipts/82b84532d1e1-alerts-r1-*.json).
+		"language-neutral format string: a plus sign and a localized number, no words",
+	],
+	[
+		"fr:ui.projects.project_sheet_model.template_notes",
+		"French cognate « Notes », the native heading for the seeded project description's notes section, not an English stub; independently audited in i18n/receipts/audit-i18n-psopt-fr.json (\"'Notes' is the native French word, not an untranslated leftover\"). Scoped to this locale/key only.",
+	],
+	[
+		"fr:ui.teamBridge.alerts.test_badge",
+		"French noun: « Test » is the normal spelling for a test alert badge (audited in #2027 round 1).",
+	],
+	[
 		"ui.phone_pairing.platform.ios",
 		"Product name (Apple's iPhone), kept as the brand in every locale; the phone-pairing card labels the phone type with it (local-operator-ui #1912).",
 	],
@@ -251,6 +275,10 @@ const IDENTICAL_OK = new Map([
 		"French glossary term for agent is « agent » — same spelling as English; scoped to fr so other locales still translate it",
 	],
 	[
+		"fr:ui.agents.pending.kind.agent",
+		"French glossary term for agent is « Agent » — the kind word on an Agents-page pending-approval row, same spelling as English; scoped to fr so other locales still translate it (local-operator-ui #2026)",
+	],
+	[
 		"fr:ui.community.message.agent_badge",
 		"French glossary term for agent is « Agent » — the community badge mirrors fr:ui.teamBridge.profile.agent_badge (exempted above); scoped to fr so other locales still translate it",
 	],
@@ -265,6 +293,14 @@ const IDENTICAL_OK = new Map([
 		// note requires every locale to keep it identical, so a differing value
 		// would be invented punctuation rather than a translation.
 		"language-neutral counter: only '×' and a placeholder, no words",
+	],
+	[
+		"ui.agents.pending.tab_title",
+		// `{tab} · {waiting}`: an Agents-page tab's tooltip, two placeholders (each
+		// already translated) and the middle dot the catalogue uses as a list
+		// separator elsewhere. Keyed so a locale MAY reorder or swap the separator
+		// (local-operator-ui #2026, R6/Q1), but no word in it needs translating.
+		"language-neutral layout: two placeholders and a middle dot, no words",
 	],
 	[
 		"ui.notifications.filter.chip",
@@ -569,11 +605,13 @@ const IDENTICAL_OK = new Map([
 	 * wire.login.bedrock in all seven locales. A locale-scoped row would leave
 	 * the other six free to ship an untranslated badge, which is the stub this
 	 * guard exists to catch; the brand claim is the same in every locale.
+	 *
+	 * `ui.providers.bedrock.kind_login` is deliberately NOT listed any more: PR
+	 * #2095 translated it in all seven locales (only the brand "AWS" stays), so
+	 * its "kept verbatim" reason became false. Leaving the row would let the
+	 * badge silently revert to "AWS login" with this guard still green; a guard
+	 * that cannot fail is not a guard.
 	 */
-	[
-		"ui.providers.bedrock.kind_login",
-		"AWS brand label, not UI copy: the kind badge names AWS's own sign-in method ('AWS login'), which the key's context sidecar requires untranslated in every locale. Kept verbatim for cross-surface parity with the TUI's bedrock method badge; audited in PR #1987 remediation round (receipts 350ecfa493e1-pr1987-bedrock-*, 0 blocker/major in all seven locales).",
-	],
 	[
 		"ui.providers.bedrock.kind_sso",
 		"AWS acronym, not UI copy: the kind badge names the profile type by AWS's own initialism ('SSO'), which the key's context sidecar requires kept as the acronym in every locale. Kept verbatim for cross-surface parity with the TUI's bedrock method badge; audited in PR #1987 remediation round (receipts 350ecfa493e1-pr1987-bedrock-*, 0 blocker/major in all seven locales).",
@@ -696,6 +734,10 @@ const IDENTICAL_OK = new Map([
 		"Spanish cognate: «General» has the same spelling.",
 	],
 	[
+		"ui.settings.navigation.settings_dialog.panel.general.label",
+		"Spanish cognate: «General» has the same spelling.",
+	],
+	[
 		"ui.settings.navigation.settings_sidebar.backend",
 		"Established es loanword: the audited house voice uses «backend» throughout.",
 	],
@@ -772,6 +814,14 @@ const IDENTICAL_OK = new Map([
 		"French preposition « via » has the same spelling; {transport} is preserved.",
 	],
 	[
+		"ui.teamBridge.sender.via_mcp",
+		"French preposition « via » has the same spelling; {client} is preserved.",
+	],
+	[
+		"ui.teamBridge.sender.via_mcp_role",
+		"French preposition « via » has the same spelling; {client} and {role} are preserved.",
+	],
+	[
 		"ui.mesh.mesh_approvals.session_suffix",
 		"French cognate plus placeholder: « session » is unchanged.",
 	],
@@ -842,6 +892,10 @@ const IDENTICAL_OK = new Map([
 	[
 		"ui.projects.project_model.count_live",
 		"Placeholders and a middle dot only ({count} · {live}); no words to translate.",
+	],
+	[
+		"ui.browser.presence.intent_elapsed",
+		"Placeholders and a middle dot only ({intent} · {duration}); no words to translate. The intent is the model's own sentence and the page formats the duration.",
 	],
 	[
 		"ui.projects.project_model.qa",
@@ -934,14 +988,12 @@ const IDENTICAL_OK = new Map([
 		"ui.agents.settings.chat.seed",
 		"Model sampling parameter name kept English by the vi style guide: it names the API parameter `seed` verbatim.",
 	],
-	[
-		"ui.agents.settings.chat.frequency_penalty",
-		"Model sampling parameter name kept English by the vi style guide: it names the API parameter `frequency_penalty` verbatim.",
-	],
-	[
-		"ui.agents.settings.chat.presence_penalty",
-		"Model sampling parameter name kept English by the vi style guide: it names the API parameter `presence_penalty` verbatim.",
-	],
+	/*
+	 * No rows for `ui.agents.settings.chat.frequency_penalty` /
+	 * `presence_penalty`: PR #2095 translated the vi labels (every other locale
+	 * already had), so the "kept English" exemption was stale and would have
+	 * hidden a revert to English.
+	 */
 	[
 		"ui.settings.account.radient_account_section.email",
 		"Vietnamese uses the standard loanword «Email» for the address field; every diacritic alternative is unidiomatic.",
@@ -1419,10 +1471,6 @@ const IDENTICAL_OK = new Map([
 		"French cognate: « conversation » has the same spelling",
 	],
 	[
-		"ui.chat.pickers.session_report_model.images_est",
-		"French cognate: « Images » and the « est. » abbreviation are unchanged",
-	],
-	[
 		"ui.chat.pickers.session_report_model.tokens",
 		"kept-English technical term: the style guides keep « token » in English",
 	],
@@ -1565,6 +1613,10 @@ const IDENTICAL_OK = new Map([
 	[
 		"fr:ui.agents.teams.section.description",
 		"French noun « description » has the same spelling; section heading",
+	],
+	[
+		"fr:ui.agents.teams.group.agents",
+		"French plural of « agent » is « agents »; picker group heading paired with « Équipes », matching the shipped fr ui.agents.pages.tab.agents and ui.agents.navigation.sidebar.title",
 	],
 	// The Skills tab's read-only details (#1443). Each row below is scoped to ONE
 	// locale and cites the shipped, audited value it matches, so none of them
@@ -1949,6 +2001,74 @@ const IDENTICAL_OK = new Map([
 		"French 'Code' is the same word as English; the S18b audit (s18b-fr-chat-6fdeef7b) checked it against shipped neighbours (ui.code_review.code_review_model.code and ui.library.kind.code are both 'Code'). Scoped to French only.",
 	],
 	[
+		"ui.chat.remote_compute.row.name",
+		"The provider's own product name, Radient, printed verbatim in every locale: the row says which service the rented capacity comes from, and a translated brand would name a service that does not exist (local-operator-ui #1971).",
+	],
+	[
+		"es:ui.chat.remote_compute.sheet.prompt.label",
+		"The es style guide keeps `prompt` in English (its kept-English list, alongside endpoint and script), and the shipped corpus uses it that way; the label over the run's prompt summary. Audited with the #1971 catalogues. Scoped to Spanish only.",
+	],
+	[
+		"fr:ui.chat.remote_compute.sheet.prompt.label",
+		"The fr style guide keeps `prompt` in English (its kept-English list, alongside script), and the shipped corpus uses it that way; the label over the run's prompt summary. Audited with the #1971 catalogues. Scoped to French only.",
+	],
+	[
+		"vi:ui.chat.remote_compute.sheet.prompt.label",
+		"The vi style guide keeps `prompt` in English (its kept-English list, alongside script and deploy), and the shipped corpus uses it that way; the label over the run's prompt summary. Audited with the #1971 catalogues. Scoped to Vietnamese only.",
+	],
+	[
+		"es:ui.chat.remote_compute.sheet.tier.dedicated.spot.title",
+		"The cheaper interruptible option's own name, Spot, kept as the product's term: no es guide entry settles a rendering, and a per-locale invention would split one product concept across the tier list. Scoped to Spanish only.",
+	],
+	[
+		"fr:ui.chat.remote_compute.sheet.tier.dedicated.spot.title",
+		"The cheaper interruptible option's own name, Spot, kept as the product's term: no fr guide entry settles a rendering, and a per-locale invention would split one product concept across the tier list. Scoped to French only.",
+	],
+	[
+		"vi:ui.chat.remote_compute.sheet.tier.dedicated.spot.title",
+		"The cheaper interruptible option's own name, Spot, kept as the product's term: no vi guide entry settles a rendering, and a per-locale invention would split one product concept across the tier list. Scoped to Vietnamese only.",
+	],
+	[
+		"es:ui.chat.canonical.condense.sentence",
+		"Pure joiner `{lead}: {parts}.` for the screen-reader sentence of a condensed turn (never painted); this locale uses the same colon and full stop as English, so there is no lexical English; independently audited in W2 B3 (a9ee8572dff0). Scoped to this locale/key only.",
+	],
+	[
+		"es:ui.chat.canonical.condense.sentence_bare",
+		"Pure joiner `{lead}.` that only adds sentence-final punctuation to an already translated lead (never painted); this locale's full stop is the same as English; independently audited in W2 B3 (a9ee8572dff0). Scoped to this locale/key only.",
+	],
+	[
+		"fr:ui.canvas.artifact.fallback_name.image",
+		"French « Image » has the same spelling as English (a common noun), followed by the untranslatable digest; not skipped copy; independently audited in W2 B3 round 2 (16655c1d1913). Scoped to French only.",
+	],
+	[
+		"fr:ui.chat.canonical.segment.group.mixed",
+		"French « Messages » has the same spelling as English (plural common noun), not skipped copy; independently audited in W2 B3 round 2 (16655c1d1913). Scoped to French only.",
+	],
+	[
+		"fr:ui.chat.canonical.condense.sentence_bare",
+		"Pure joiner `{lead}.` that only adds sentence-final punctuation to an already translated lead (never painted); this locale's full stop is the same as English; independently audited in W2 B3 (16655c1d1913). Scoped to this locale/key only.",
+	],
+	[
+		"ru:ui.chat.canonical.condense.sentence",
+		"Pure joiner `{lead}: {parts}.` for the screen-reader sentence of a condensed turn (never painted); this locale uses the same colon and full stop as English, so there is no lexical English; independently audited in W2 B3 (2c6807f03acd). Scoped to this locale/key only.",
+	],
+	[
+		"ru:ui.chat.canonical.condense.sentence_bare",
+		"Pure joiner `{lead}.` that only adds sentence-final punctuation to an already translated lead (never painted); this locale's full stop is the same as English; independently audited in W2 B3 (2c6807f03acd). Scoped to this locale/key only.",
+	],
+	[
+		"vi:ui.canvas.artifact.fallback_name.video",
+		"Vietnamese « Video » is the standard loanword for a video file (same spelling as English), followed by the untranslatable digest; not skipped copy; independently audited in W2 B3 (38831ad85d10). Scoped to Vietnamese only.",
+	],
+	[
+		"vi:ui.chat.canonical.condense.sentence",
+		"Pure joiner `{lead}: {parts}.` for the screen-reader sentence of a condensed turn (never painted); this locale uses the same colon and full stop as English, so there is no lexical English; independently audited in W2 B3 (38831ad85d10). Scoped to this locale/key only.",
+	],
+	[
+		"vi:ui.chat.canonical.condense.sentence_bare",
+		"Pure joiner `{lead}.` that only adds sentence-final punctuation to an already translated lead (never painted); this locale's full stop is the same as English; independently audited in W2 B3 (38831ad85d10). Scoped to this locale/key only.",
+	],
+	[
 		"es:ui.chat.run_details.tally.unrecognised",
 		"Pure ICU joiner `{count, number} {word}` for a run state the UI does not recognise: the word is the raw state passed through and the number is locale-formatted, so there is no lexical English; independently audited in W2 C3 (a9ee8572dff0). Scoped to this locale/key only.",
 	],
@@ -2067,6 +2187,53 @@ const IDENTICAL_OK = new Map([
 	[
 		"zh-CN:ui.common.time.duration.over_cap",
 		"Pure symbol wrapper `{duration}+`: the duration is formatted by Intl in this locale and « + » is a mathematical sign, so there is no lexical English; independently audited in W2 C3 (70198a03162c). Scoped to this locale/key only.",
+	],
+	// Ask attestation sheet (local-operator-ui #2073). Both values are layout, not
+	// copy: the words come from the interpolated question/answer, which are the
+	// user's and the agent's text and are never translated here.
+	[
+		"ui.chat.ask_attest.sheet.answer_line",
+		// `{question}\n→ {answer}`: two placeholders, a line break and an arrow.
+		// Identical in all seven shipped locales by design; audited in #2073
+		// round 2 (receipts i18n/receipts/323eaab3890c-askattest-*.json).
+		"language-neutral format string: two placeholders joined by a newline and an arrow, no words",
+	],
+	[
+		"es:ui.chat.ask_attest.sheet.typed_value",
+		"Pure quotation wrapper “{value}”: curly double quotes are this locale's quotation marks (fr and ru use guillemets and differ), around the user's own typed text, so there is no lexical English; independently audited in #2073 round 2 (i18n/receipts/323eaab3890c-askattest-es.json). Scoped to this locale/key only.",
+	],
+	[
+		"hi:ui.chat.ask_attest.sheet.typed_value",
+		"Pure quotation wrapper “{value}”: curly double quotes are this locale's quotation marks (fr and ru use guillemets and differ), around the user's own typed text, so there is no lexical English; independently audited in #2073 round 2 (i18n/receipts/323eaab3890c-askattest-hi.json). Scoped to this locale/key only.",
+	],
+	[
+		"ur:ui.chat.ask_attest.sheet.typed_value",
+		"Pure quotation wrapper “{value}”: curly double quotes are this locale's quotation marks (fr and ru use guillemets and differ), around the user's own typed text, so there is no lexical English; independently audited in #2073 round 2 (i18n/receipts/323eaab3890c-askattest-ur.json). Scoped to this locale/key only.",
+	],
+	[
+		"vi:ui.chat.ask_attest.sheet.typed_value",
+		"Pure quotation wrapper “{value}”: curly double quotes are this locale's quotation marks (fr and ru use guillemets and differ), around the user's own typed text, so there is no lexical English; independently audited in #2073 round 2 (i18n/receipts/323eaab3890c-askattest-vi.json). Scoped to this locale/key only.",
+	],
+	[
+		"zh-CN:ui.chat.ask_attest.sheet.typed_value",
+		"Pure quotation wrapper “{value}”: curly double quotes are this locale's quotation marks (fr and ru use guillemets and differ), around the user's own typed text, so there is no lexical English; independently audited in #2073 round 2 (i18n/receipts/323eaab3890c-askattest-zh-cn.json). Scoped to this locale/key only.",
+	],
+	[
+		"ui.chat.inline_chart.pair",
+		// `{label}: {value}`: the scatter readout's axis-name/value pair, two
+		// ICU arguments and a colon, no words. es, hi, ru, ur and vi use the
+		// same ASCII colon; zh-CN uses its fullwidth colon and fr its spaced one,
+		// so those differ. Audited in local-operator-ui #2137 (receipts
+		// i18n/receipts/4294254e545e-inlinechart-*.json).
+		"language-neutral format string: two ICU arguments joined by a colon, no words",
+	],
+	[
+		"es:ui.chat.inline_chart.total",
+		"Spanish noun « Total » is spelled the same as English: the stacked tooltip's sum row and the donut's centre caption; audited in local-operator-ui #2137 (i18n/receipts/4294254e545e-inlinechart-es.json). Scoped to this locale/key only.",
+	],
+	[
+		"fr:ui.chat.inline_chart.total",
+		"French noun « Total » is spelled the same as English: the stacked tooltip's sum row and the donut's centre caption; audited in local-operator-ui #2137 (i18n/receipts/4294254e545e-inlinechart-fr.json). Scoped to this locale/key only.",
 	],
 ]);
 
@@ -2298,6 +2465,21 @@ for (const locale of localeDirs().filter((name) => name !== SOURCE_LOCALE)) {
  * hole this form was added to close — so the property is asserted rather than
  * assumed from the production table.
  */
+test("the audited French metadata label exemption stays locale- and key-scoped", () => {
+	assert.equal(allowsIdenticalValue("fr", "ui.teamBridge.edit.topic"), true);
+	for (const locale of localeDirs().filter((locale) => locale !== "fr")) {
+		assert.equal(
+			allowsIdenticalValue(locale, "ui.teamBridge.edit.topic"),
+			false,
+			`${locale} must not inherit the French cognate exemption`,
+		);
+	}
+	assert.equal(
+		allowsIdenticalValue("fr", "ui.teamBridge.edit.description"),
+		false,
+	);
+});
+
 test("a locale-scoped identical-value exemption does not exempt another locale", () => {
 	const table = new Map([
 		["fr:ui.example.cognate", "French cognate: same spelling"],

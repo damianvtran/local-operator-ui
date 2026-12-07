@@ -197,13 +197,16 @@ export function useSpeakControl({
 	play,
 	available = true,
 }: SpeakControlOptions): SpeakControl {
-	const { dismiss, stopSpeech, loadingKey, playingKey, audioCache, heardKeys } =
-		useSpeechStore();
+	// Narrow per-key boolean and action selectors so speech activity on one
+	// message does not re-render every other mounted SpeakControl button.
+	const dismiss = useSpeechStore((s) => s.dismiss);
+	const stopSpeech = useSpeechStore((s) => s.stopSpeech);
+	const isPlaying = useSpeechStore((s) => key !== null && s.playingKey === key);
+	const isLoading = useSpeechStore((s) => key !== null && s.loadingKey === key);
+	const hasAudio = useSpeechStore((s) => key !== null && s.audioCache.has(key));
+	const isHeard = useSpeechStore((s) => key !== null && s.heardKeys.has(key));
 	const { canUseRadientSpeech, speechBlock } = useSpeechGate();
 
-	const isPlaying = key !== null && playingKey === key;
-	const isLoading = key !== null && loadingKey === key;
-	const hasAudio = key !== null && audioCache.has(key);
 	/*
 	 * `Replay speech` is a claim about the reader's experience, and the claim is
 	 * only true for audio this session actually played (UX round 2, U-r2-3): a
@@ -211,7 +214,7 @@ export function useSpeakControl({
 	 * never heard, so its resting control still offers `Speak aloud` - pressing
 	 * it is a cache hit, not a second billed call either way.
 	 */
-	const canReplay = hasAudio && key !== null && heardKeys.has(key);
+	const canReplay = hasAudio && isHeard;
 	const reason = canUseRadientSpeech
 		? null
 		: speechUnavailableReason("speaking-aloud", speechBlock);
@@ -345,6 +348,8 @@ export type SpeakButtonProps = {
 	control: SpeakControl;
 	/** Tooltip side, for a strip placed below its subject. */
 	side?: "top" | "bottom";
+	/** When inside a popover, let that panel own Escape even with a tip open. */
+	onTooltipEscape?: () => void;
 	/**
 	 * Extra classes for the button, merged over the shared ink step.
 	 *
@@ -374,6 +379,7 @@ export type SpeakButtonProps = {
 export const SpeakButton = ({
 	control,
 	side = "top",
+	onTooltipEscape,
 	className,
 }: SpeakButtonProps) => {
 	/*
@@ -391,7 +397,11 @@ export const SpeakButton = ({
 	const reasonId = useId();
 	const described = control.disabled && control.reason !== null;
 	return (
-		<Tooltip content={control.tooltip} side={side}>
+		<Tooltip
+			content={control.tooltip}
+			side={side}
+			onEscapeKeyDown={onTooltipEscape}
+		>
 			<span
 				className={cn("flex")}
 				tabIndex={described ? 0 : undefined}

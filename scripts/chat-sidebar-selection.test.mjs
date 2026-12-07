@@ -339,7 +339,17 @@ const merged = (file, expression, stubs) => {
 	 * expressions, and the held state is the one where every predicate this helper merges for
 	 * is live.
 	 */
-	const withDefaults = { menuOpen: true, pinned: true, ...stubs };
+	/*
+	 * `USER_CONTENT_CLASS` is the analytics region mark the row boxes carry
+	 * (`autocapture-privacy.ts`): a constant, not a predicate, so it is bound to
+	 * its real value. It paints nothing; PostHog reads it.
+	 */
+	const withDefaults = {
+		menuOpen: true,
+		pinned: true,
+		USER_CONTENT_CLASS: "ph-sensitive ph-mask",
+		...stubs,
+	};
 	const names = Object.keys(withDefaults);
 	// biome-ignore lint/security/noGlobalEval: the evaluated text is this repository's own source, read two assertions above, and the sandbox is a `new Function` over stub predicates.
 	const call = new Function("cn", ...names, `return cn(${expression});`);
@@ -495,7 +505,7 @@ const CURRENT = [
 		what: "the entity row's disclosure control",
 		file: SIDEBAR,
 		expression: () =>
-			expressionAfterWithin(SIDEBAR, "data-entity>", "data-disclosure"),
+			expressionAfterWithin(SIDEBAR, "const history = (", "data-disclosure"),
 		stubs: { revealArmed: true, staged: true },
 		ground: false,
 		notCurrent: { revealArmed: true, staged: false },
@@ -1031,7 +1041,10 @@ test("the file accounts for every hover ground the two panels declare", () => {
 				// EIGHTEEN (PR #1828): the entity row's profile-proposal badge, a
 				// control inside the row's box guarded `!staged` and resolved by its own
 				// `CURRENT` entry above, exactly like the pin control beside it.
-				"hover:bg-row-hover": 18,
+				// MINUS ONE (design round 7, D1): the legacy Agents/Teams disclosure
+				// heading (`heading()`) is gone - the sidebar draws the shared
+				// `sectionLabel` on every route - and its toggle carried one.
+				"hover:bg-row-hover": 17,
 				// `rowCurrent` (1), the ground that beats the step above by merge order.
 				// PLUS ONE: the band's view-options button paints `row-selected` while the
 				// view differs from the default (`viewIsCustom`) - the mode's own
@@ -1404,6 +1417,8 @@ const AGENTS_PAGE =
 	"src/renderer/src/features/agents/components/agents-page.tsx";
 const SKILLS_LIBRARY =
 	"src/renderer/src/features/agents/components/skills-library.tsx";
+const PENDING_APPROVALS =
+	"src/renderer/src/features/agents/components/pending-approvals.tsx";
 const PROPOSED_NEW =
 	"src/renderer/src/features/agents/components/proposed-new-profiles.tsx";
 const CANVAS_SECTION =
@@ -1742,6 +1757,22 @@ const ROW_STATE_GROUNDS = [
 		groundFile: AGENTS_PAGE,
 	},
 	{
+		// The list, not the surrounding sunken panel or the roster aside,
+		// supplies the ground for the approval rows.
+		what: "the Agents pending approvals summary row",
+		rowFile: PENDING_APPROVALS,
+		expression: () =>
+			expressionAfter(PENDING_APPROVALS, "aria-current={current"),
+		stubs: { current: true, rowCurrent },
+		ground: () =>
+			literalClassAt(
+				PENDING_APPROVALS,
+				'data-testid="pending-approvals-list"',
+				"after",
+			),
+		groundFile: PENDING_APPROVALS,
+	},
+	{
 		/* The retained FileRowItem module still names/paints rowCurrent, so the
 		 * tree census must not silently exempt it. It has no current runtime
 		 * importer: this entry preserves its row-style contract against the
@@ -1973,13 +2004,15 @@ test("settings destinations share a resting ground and hover in both layouts", (
 test("settings current-page cue occupies the gutter without changing accessible names", () => {
 	const rail = sourceOf(SETTINGS_RAIL);
 	assert.match(rail, /aria-current=\{isActive \? "page" : undefined\}/);
-	assert.match(rail, /aria-label=\{labelled \? undefined : section\.label\}/);
+	// Always labelled in the settings dialog: the visible label is the name,
+	// so no row carries an `aria-label` or a name-bearing tooltip.
+	assert.doesNotMatch(rail, /aria-label=\{labelled/);
+	assert.match(rail, /<span className="truncate">\{panel\.label\}<\/span>/);
 	assert.match(
 		rail,
 		/isActive && \(\s*<span\s+aria-hidden="true"\s+className="absolute start-1 top-1\/2 size-1 -translate-y-1\/2 rounded-full bg-accent"/,
 	);
 	assert.match(rail, /isActive \? "text-accent" : "text-ink-dim"/);
-	assert.match(rail, /<Tooltip content=\{section\.label\} side="right">/);
 });
 
 test("the settings rail's group lists carry no ground of their own", () => {

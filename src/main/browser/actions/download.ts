@@ -66,7 +66,15 @@ export async function download(
 	// rather than an untyped escape — cannot leave a capture nobody will release.
 	try {
 		const arm = ctx.downloads.arm(record.tabId, dir, timeoutS * 1000);
-		if (selector) await click(ctx, params);
+		if (selector) {
+			try {
+				await click(ctx, params);
+			} finally {
+				// The click may open a child while its dispatch settles; the rest of
+				// the arm is only waiting and must not override a person's press.
+				ctx.presence?.finishActuation(params);
+			}
+		}
 		const result = await arm.done();
 		ctx.registry.touch(record);
 		return {

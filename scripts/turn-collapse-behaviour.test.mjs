@@ -57,22 +57,23 @@ const NEGATIVE_MARGIN_13PX_RE = /-ml-\[13px\]/;
 const ONE_ACTION_RE = /1 action/;
 const PEER_MESSAGE_RE = /Peer message/;
 const PEER_NOTE_RE = /Peer note/;
-const PLUS_ACTIONS_RE = /\+ actions/;
+const PLUS_STEPS_RE = /\+ steps/;
 const PL_3_RE = /\bpl-3\b/;
 const RETIRED_RULE_CLASSES_RE = /border-l-2|border-ink-dim|pl-1\.5/;
 const THREE_IMAGES_RE = /3 images/;
-const TOOK_3S_RE = /Took 3s/;
-const TOOK_4S_RE = /Took 4s/;
-const TOOK_6S_RE = /Took 6s/;
+const WORKED_FOR_3S_RE = /Worked for 3s/;
+const WORKED_FOR_4S_RE = /Worked for 4s/;
+const WORKED_FOR_6S_RE = /Worked for 6s/;
 const TOOK_RE = /Took/;
-const TURN_CONDENSED_RE = /Turn condensed: took 3s, 1 action\./;
+const TURN_CONDENSED_RE = /^Worked for 3s\.$/;
 const TWO_IMAGES_RE = /2 images/;
-const TWO_PLUS_ACTIONS_RE = /2\+ actions/;
+const TWO_PLUS_STEPS_RE = /2\+ steps/;
 const WORKED_RE = /Worked/;
 
 /** The frames the app queued but the test has not run yet. */
 const rafQueue = [];
 const scrollCalls = [];
+let reduceMotion = false;
 const shims = {
 	window,
 	document: window.document,
@@ -120,7 +121,7 @@ const shims = {
 		}
 	},
 	matchMedia: (query) => ({
-		matches: false,
+		matches: query === "(prefers-reduced-motion: reduce)" && reduceMotion,
 		media: query,
 		onchange: null,
 		addEventListener() {},
@@ -168,14 +169,19 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
+			'export { CanonicalTranscript, dbgRowGroupsRebuilds } from "./src/renderer/src/features/chat/canonical/canonical-transcript";',
 			'export { __resetTurnCollapseOpen, writeRunExpanded, expandedRunsOf, forgetTurnCollapseOpen, __turnCollapseOpenStats } from "./src/renderer/src/shared/store/turn-collapse-open";',
 			/* The settle latch's store: the per-test reset the latch cases below owe, exactly as the expansions' is owed. */
 			'export { __resetWatchedRuns, watchedRunOf, writeWatchedRun } from "./src/renderer/src/shared/store/turn-collapse-watched";',
 			/* The gap tiers as VALUES, so the report's spacing asserts against the shipped table rather than a retyped class. */
 			'export { GAP } from "./src/renderer/src/features/chat/canonical/transcript-rows";',
-			/* The walk's bound, so the assertion below names the shipped number. */
-			'export { ALIGN_WALK_MAX_PAGES } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
+			/* The walk's bound and plan counter, so the assertions below name the shipped module. */
+			'export { ALIGN_WALK_MAX_PAGES, dbgCollapsePlanCalls } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
+			'export { deriveWorkingLine, ownerInFlight } from "./src/renderer/src/features/chat/canonical/working-line-model";',
+			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
+			'export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";',
+			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
+			'export { TranscriptEntrySlot } from "./src/renderer/src/features/chat/canonical/transcript-entry-slot";',
 			/* The settle cadence the walk's wake arms on, so the counter below reads the
 			 * module's own number rather than a retyped one. */
 			'export { SETTLE_MS } from "./src/renderer/src/features/chat/canonical/scroll-paging";',
@@ -186,6 +192,8 @@ const bundle = await build({
 			 */
 			'export { backendSettingsKeys } from "./src/renderer/src/features/settings/components/backend-settings-section";',
 			'export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
+			/* The i18n instance the bar reads, for the locale-switch and plural cases. */
+			'export { clearRegisteredCatalogues, registerCatalogue, setLocale, t as translate } from "./src/renderer/src/shared/i18n";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -228,10 +236,15 @@ const bundlePath = new URL(
 );
 await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
+	clearRegisteredCatalogues,
+	registerCatalogue,
+	setLocale,
+	translate,
 	applyEvent,
 	applyHistoryPage,
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
+	dbgRowGroupsRebuilds,
 	__resetTurnCollapseOpen,
 	writeRunExpanded,
 	expandedRunsOf,
@@ -242,6 +255,13 @@ const {
 	writeWatchedRun,
 	GAP,
 	ALIGN_WALK_MAX_PAGES,
+	dbgCollapsePlanCalls,
+	deriveWorkingLine,
+	ownerInFlight,
+	ToolRow,
+	TraceFold,
+	TurnSummary,
+	TranscriptEntrySlot,
 	SETTLE_MS,
 	backendSettingsKeys,
 	desktopKeys,
@@ -445,13 +465,24 @@ const bar = (mounted) => mounted.container.querySelector("[data-turn-summary]");
 const rowBox = (mounted, id) =>
 	mounted.container.querySelector(`[data-record-id="${id}"][data-record-kind]`);
 const barTrigger = (mounted) => bar(mounted)?.querySelector("button");
-const click = async (element) => {
+const finishExit = async (root, propertyName = "grid-template-rows") => {
+	const scope = root?.closest?.("[data-turn-summary]") ?? root;
+	const body = scope?.querySelector?.("[data-disclosure-body]");
+	if (!body) return;
+	const event = new window.Event("transitionend", { bubbles: true });
+	Object.defineProperty(event, "propertyName", { value: propertyName });
+	await act(async () => body.dispatchEvent(event));
+};
+const click = async (element, finish = true) => {
 	assert.ok(element, "the control exists");
 	await act(async () => {
 		element.dispatchEvent(
 			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
 		);
 	});
+	if (finish && element.getAttribute("aria-expanded") === "false") {
+		await finishExit(element);
+	}
 };
 /** Run the queued animation frames, inside `act` so the commits they trigger settle. */
 const flushFrames = async () => {
@@ -461,6 +492,29 @@ const flushFrames = async () => {
 			for (const callback of queued) callback(0);
 		});
 	}
+};
+/**
+ * Give the transcript scroller a laid-out, underfilled viewport in jsdom so
+ * Clause L's opening fill can fire on `flushFrames()`. `useScrollPaging`
+ * requires `clientHeight > 0` so an unlaid-out or hidden 0px pane never spends
+ * its opening fill on zero geometry; jsdom has no layout engine and leaves
+ * every element at 0x0 unless stubbed (matching `stubGeometry` below and
+ * `transcript-paging-hook.test.mjs`).
+ */
+const stubUnderfilledViewport = (mounted, height = 800) => {
+	const scroller = mounted.container.querySelector(
+		"[data-lo-canonical-transcript]",
+	);
+	assert.ok(scroller, "transcript scroller is mounted");
+	Object.defineProperty(scroller, "clientHeight", {
+		configurable: true,
+		value: height,
+	});
+	Object.defineProperty(scroller, "scrollHeight", {
+		configurable: true,
+		value: height,
+	});
+	return scroller;
 };
 
 test("a completed run arrives collapsed: one bar, the work unmounted, the answer in place", async (t) => {
@@ -488,10 +542,14 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 	);
 	assert.match(
 		summary.textContent,
-		TOOK_3S_RE,
-		"the call's own reported seconds - the foot's quantity, not a wall span",
+		WORKED_FOR_3S_RE,
+		"the call's own reported seconds - clean settled fallback when no intents exist",
 	);
-	assert.match(summary.textContent, ONE_ACTION_RE);
+	assert.doesNotMatch(
+		summary.textContent,
+		ONE_ACTION_RE,
+		"no step/action count clutter beside Worked for <duration>",
+	);
 	assert.ok(
 		rowBox(mounted, "tool:1") === null,
 		"the hidden row is unmounted, not merely hidden",
@@ -499,16 +557,15 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 	assert.ok(rowBox(mounted, "user:1"), "the opening message stays put");
 	assert.ok(rowBox(mounted, "answer:1"), "and so does the answer");
 	assert.doesNotMatch(
-		mounted.container.textContent,
+		rowBox(mounted, "answer:1")?.textContent ?? "",
 		WORKED_RE,
-		"the foot line yields to the bar: one summary per turn",
+		"the answer's foot line yields to the bar: one summary per turn",
 	);
 	/*
-	 * TWO STAMPS, per message (operator, 2026-10-20): the reader's own message
-	 * keeps its time on its action line, and the closing answer's re-homes to the
-	 * bar with the foot it replaces. The answer-side count is what this test is
-	 * about - one per turn, on the bar - and the reader's stamp is a different
-	 * carrier with a different name.
+	 * TWO STAMPS, per message (operator, 2026-10-20; revised 2026-11-30): the
+	 * reader's own message keeps its time on its action line, and the closing
+	 * final agent answer always keeps its own time beside Copy/Speak/Fork — never
+	 * moved onto the condensed tool group bar above it.
 	 */
 	const userStamps = mounted.container.querySelectorAll(
 		'time[data-stamp="turn"]',
@@ -518,9 +575,14 @@ test("a completed run arrives collapsed: one bar, the work unmounted, the answer
 		'time[data-stamp="answer"]',
 	);
 	assert.equal(answerStamps.length, 1, "one answer stamp for the turn");
-	assert.ok(
+	assert.equal(
 		summary.contains(answerStamps[0]),
-		"and it lives on the bar rather than on the answer it closed",
+		false,
+		"the condensed tool group bar carries no wall-clock timestamp",
+	);
+	assert.ok(
+		rowBox(mounted, "answer:1")?.contains(answerStamps[0]),
+		"and the closing answer carries its own timestamp",
 	);
 });
 
@@ -642,7 +704,7 @@ test("no failure tally renders: the bar stands in for the failing run, the row i
 	);
 });
 
-test("a live run renders as today, and the finished run above it still condenses", async (t) => {
+test("a live run condenses immediately as an active bar, and the finished run above it stays settled", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(
 		t,
@@ -655,35 +717,37 @@ test("a live run renders as today, and the finished run above it still condenses
 		],
 		{ waiting: true },
 	);
-	assert.ok(bar(mounted), "the finished turn above condenses");
+	const bars = barsOf(mounted);
 	assert.equal(
-		bar(mounted).getAttribute("data-run-ids"),
-		"user:1 tool:1 answer:1",
+		bars.length,
+		2,
+		"both the settled turn above and the active live turn render a bar",
 	);
-	assert.ok(
-		rowBox(mounted, "tool:2") ===
-			[...mounted.container.querySelectorAll("[data-record-kind]")].find(
-				(node) => node.getAttribute("data-record-id") === "tool:2",
-			),
-		"the running turn keeps every row: nothing condenses while it is in flight",
+	assert.equal(bars[0].getAttribute("data-run-ids"), "user:1 tool:1 answer:1");
+	assert.equal(
+		bars[0].getAttribute("data-segment-active"),
+		null,
+		"finished turn above stays settled",
 	);
 	assert.equal(
-		mounted.container.querySelectorAll("[data-turn-summary]").length,
-		1,
-		"and it has no bar of its own",
+		bars[1].getAttribute("data-segment-ids"),
+		"tool:2",
+		"live turn condenses immediately from row #1",
+	);
+	assert.equal(
+		bars[1].getAttribute("data-segment-active"),
+		"true",
+		"live turn bar shimmers as active",
+	);
+	assert.equal(
+		rowBox(mounted, "tool:2"),
+		null,
+		"live tool row stays condensed until expanded",
 	);
 });
 
 test("a run the window edge cut only at its opening row aligns and condenses on open", async (t) => {
 	__resetTurnCollapseOpen();
-	/*
-	 * 61 rows, one over the mount window: the raw leading edge would cut the
-	 * first row, the opening user message. THE ON-LOAD FIX (operator report,
-	 * 2026-09-28): the window's top edge snaps onto the run boundary it lands
-	 * in, so the opening row is inside the list the plan sees, the run is whole,
-	 * and it condenses on the first paint — the reader no longer has to scroll
-	 * the head in before a bar appears.
-	 */
 	const records = [
 		userRecord("user:1"),
 		...Array.from({ length: 59 }, (_, index) =>
@@ -697,14 +761,14 @@ test("a run the window edge cut only at its opening row aligns and condenses on 
 		"the aligned window holds the opening row, so the run condenses",
 	);
 	assert.doesNotMatch(
-		mounted.container.textContent,
+		rowBox(mounted, "answer:1")?.textContent ?? "",
 		WORKED_RE,
-		"the bar replaces the foot line, as on any completed run",
+		"the bar replaces the answer's foot line, as on any completed run",
 	);
 	assert.doesNotMatch(
 		bar(mounted)?.textContent ?? "",
-		PLUS_ACTIONS_RE,
-		"and a COMPLETE run carries no marker: its count is a total",
+		PLUS_STEPS_RE,
+		"and a COMPLETE run carries no partial marker",
 	);
 });
 
@@ -1006,8 +1070,8 @@ test("a run whose head the LOADED rows cut off condenses from the loaded span: c
 	 */
 	assert.match(
 		summary.textContent ?? "",
-		TWO_PLUS_ACTIONS_RE,
-		"a partial count is marked: `2+ actions`",
+		TWO_PLUS_STEPS_RE,
+		"a partial count is marked: `2+ steps`",
 	);
 	assert.doesNotMatch(
 		summary.textContent ?? "",
@@ -1023,9 +1087,9 @@ test("a run whose head the LOADED rows cut off condenses from the loaded span: c
 		"and the same claim is stated in words",
 	);
 	assert.doesNotMatch(
-		mounted.container.textContent ?? "",
+		rowBox(mounted, "answer:1")?.textContent ?? "",
 		WORKED_RE,
-		"the bar replaces the foot line, as on any completed run",
+		"the bar replaces the answer's foot line, as on any completed run",
 	);
 });
 
@@ -1057,21 +1121,22 @@ test("the head arriving later keeps the cut run's expansion: its key does not mo
 	assert.ok(bar(mounted), "the bar is still the run's summary");
 });
 
-test("a settle does not fold the run out from under the reader's focus", async (t) => {
+test("a settle does not collapse an expanded bar out from under the reader's focus", async (t) => {
 	__resetTurnCollapseOpen();
 	/*
-	 * The collapse UNMOUNTS rows; a reader whose keyboard focus sits in one of
-	 * them would lose focus to the body. The guard holds that run open until the
-	 * focus moves on — and it is invisible to a reader who is not focused in a
-	 * row (the pointer case: no focus event, no hold).
+	 * Expanding the live bar mounts its tool row; a reader whose keyboard focus
+	 * sits in that row must keep focus intact across the turn settling.
 	 */
 	const running = [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
 	];
 	const mounted = await mount(t, running, { waiting: true });
+	const initialBar = bar(mounted);
+	assert.ok(initialBar, "live run starts condensed as an active bar");
+	await click(barTrigger(mounted));
 	const trigger = rowBox(mounted, "tool:1")?.querySelector("button");
-	assert.ok(trigger, "the running row has a focusable control");
+	assert.ok(trigger, "the expanded running row has a focusable control");
 	await act(async () => {
 		trigger.focus();
 	});
@@ -1085,19 +1150,35 @@ test("a settle does not fold the run out from under the reader's focus", async (
 	];
 	await mounted.render(settled, {});
 	assert.ok(
-		bar(mounted) === null,
-		"the settle does not fold the run out from under the focus",
+		bar(mounted) === initialBar,
+		"the settle keeps the exact bar mounted",
 	);
 	assert.ok(rowBox(mounted, "tool:1"), "the focused row stays mounted");
 	assert.ok(document.activeElement === trigger, "and the focus is intact");
-	await act(async () => {
-		trigger.blur();
-	});
-	assert.ok(bar(mounted), "once the focus leaves, the run folds");
+	assert.equal(
+		barTrigger(mounted)?.getAttribute("aria-expanded"),
+		"true",
+		"bar remains open",
+	);
 });
 
 test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	__resetTurnCollapseOpen();
+	// Exercise `useScrollPaging` render-window widening directly without
+	// default-on DOM virtualization (>40 slots) hiding newly widened off-screen bars.
+	const prevDomWindow = window.localStorage.getItem(
+		"canonicalTranscriptDomWindow",
+	);
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => {
+		if (prevDomWindow === null)
+			window.localStorage.removeItem("canonicalTranscriptDomWindow");
+		else
+			window.localStorage.setItem(
+				"canonicalTranscriptDomWindow",
+				prevDomWindow,
+			);
+	});
 	/*
 	 * AGENT REVIEW ROUND 1, MAJOR-1. The window only ever GROWS, so a widen
 	 * (the reader's scroll-up, the open's snap, a jump's mount) presents bars
@@ -1126,6 +1207,7 @@ test("a widen announces nothing: a reveal is not a settle", async (t) => {
 	assert.ok(bars() > 0, "the loaded window arrives folded");
 	assert.equal(region(), "", "a load announces nothing");
 	const before = bars();
+	stubUnderfilledViewport(mounted);
 	await flushFrames();
 	assert.ok(
 		bars() > before,
@@ -1168,6 +1250,47 @@ test("a settle announces the new bar politely, in the bar's own words", async (t
 		TURN_CONDENSED_RE,
 		"the settle states the bar's own facts",
 	);
+});
+
+/*
+ * Code review R2 (UI #1992): the condensed sentence's clauses are joined by the
+ * locale's own list punctuation (`formatList`), not a Latin ", " inside a
+ * zh-CN sentence. English stays byte-identical (`TURN_CONDENSED_RE` above).
+ */
+test("the settle sentence joins its clauses with the locale's list separator", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	registerCatalogue("zh-CN", {
+		"ui.chat.canonical.segment.group.peer": "⟦zh⟧ peers",
+		"ui.chat.canonical.condense.sentence": "{lead}⟦zh⟧：{parts}⟦zh⟧。",
+	});
+	setLocale("zh-CN");
+	t.after(() => {
+		setLocale("en");
+		clearRegisteredCatalogues();
+	});
+	const running = [
+		userRecord("zh-user:1"),
+		peerRecord("zh-peer:1", { ts: TS + 1_000 }),
+		peerRecord("zh-peer:2", { ts: TS + 121_000 }),
+		toolRecord("zh-tool:1", { ts: TS + 122_000, durationS: 3 }),
+	];
+	const mounted = await mount(t, running, { waiting: true });
+	await mounted.render(
+		[
+			...running,
+			answerRecord("zh-answer:1", {
+				ts: TS + 125_000,
+				settledAt: TS + 125_000,
+			}),
+		],
+		{},
+	);
+	const said =
+		mounted.container.querySelector("[data-condense-announcement]")
+			?.textContent ?? "";
+	assert.match(said, /^⟦zh⟧ peers⟦zh⟧：2、[^,、]+⟦zh⟧。$/, said);
+	assert.ok(!said.includes(", "), said);
 });
 
 test("the store's caps evict and forget clears — the delete path's two halves", () => {
@@ -1249,63 +1372,39 @@ test("pinned statements never hide: the notice stays mounted, after the bar", as
 	);
 });
 
-test("the row under the bar takes the block step, and the chevron reaches the rule (operator report, 2026-09-29)", async (t) => {
-	/*
-	 * THE REPORTED STATE: "the condensed row ('Context compacted') hugs the
-	 * summary row's rule too closely ... wants more breathing room between the
-	 * horizontal line and the row beneath it" and "the chevron ('>') doesn't
-	 * reach the right end of the rule". jsdom has no layout engine, so this pins
-	 * the MECHANISM per class - the pixels are the frames' claim
-	 * (`docs/evidence/chat-turn-collapse/pinned-compaction/`, and the pair in
-	 * `docs/evidence/condensed-bar-spacing/`).
-	 *
-	 * The row's gap: a pinned statement is BUILT against its original neighbour -
-	 * here a hidden tool row, which gives it the trace tier's 2px - so when the
-	 * collapse leaves it directly under the bar, the render pass re-tiers the
-	 * row to the item step: the same 12px the closing answer already sits below
-	 * the rule. The chevron: the trigger ends 16px short of the row on the right
-	 * (the disclosure's documented left-only bleed) and the slot's `-mr-4`
-	 * reclaims exactly that, so the row's right edge lands on the rule's end.
-	 */
+test("the row under the bar takes the block step, and the bar is borderless with an inline chevron", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1"),
-		compactionRecord("compaction:1"),
+		incidentRecord("incident:1"),
 		toolRecord("tool:2"),
 		answerRecord("answer:1", { settledAt: TS + 70_000 }),
 	]);
 	assert.ok(bar(mounted), "the run collapsed");
-	const row = rowBox(mounted, "compaction:1");
-	assert.ok(row, "the compaction row is pinned below the bar");
+	const row = rowBox(mounted, "incident:1");
+	assert.ok(row, "the incident row is pinned below the bar");
 	assert.ok(
 		row.classList.contains(GAP.item[0]),
 		`the first row under the bar renders at the item tier (${GAP.item[0]}), not the trace tier it was built with`,
 	);
 	assert.ok(
 		!row.classList.contains(GAP.trace[0]),
-		"the 2px ledger hug is not painted on the row beneath the rule",
+		"the 2px ledger hug is not painted on the row beneath the bar",
 	);
-	const chevron = barTrigger(mounted)?.querySelector("svg")?.closest("span");
-	assert.ok(chevron, "the bar's chevron slot exists");
-	assert.ok(
+	const trigger = barTrigger(mounted);
+	const chevron = trigger?.querySelector("svg")?.closest("span");
+	assert.ok(chevron, "the bar's inline chevron slot exists");
+	assert.equal(
 		chevron.classList.contains("-mr-6"),
-		"the chevron slot's 24px pull lands the glyph's leading edge on the rule's endpoint (the alignment datum)",
+		false,
+		"inline chevron sits right beside the phrase instead of pulling to a hairline edge",
 	);
-	/*
-	 * The rule's own two sides (second round): the bar block carries 12px of air
-	 * above the rule (`pb-3`) - the SAME step the row below sits at, so the rule
-	 * divides 12px of box either side - and the row below keeps the item step the
-	 * walk re-tiers it to. jsdom has no layout engine; the pair the frames show
-	 * is 17px of ink above against 15px below (ink-edge to rule-edge, text
-	 * register, both palettes - the settled reading after the first 16px pass
-	 * measured 21 against 15 and the design round flagged it).
-	 */
 	const summary = bar(mounted);
-	assert.ok(
-		summary.classList.contains("border-b") &&
-			summary.className.includes("pb-3"),
-		"the bar block carries its own 12px of air above the rule",
+	assert.equal(
+		summary.classList.contains("border-b"),
+		false,
+		"unified bar is borderless with no divider rule",
 	);
 });
 
@@ -1530,14 +1629,7 @@ test("pressing the bar's count hands focus to the bar's trigger, not to <body> (
 	);
 });
 
-test("the group's clause drops only when it repeats the bar's number (D3/U6)", async (t) => {
-	/*
-	 * The drop branch of `soleImageGroup`, pinned rather than left to the
-	 * re-shot frame alone: a span whose ONLY image-bearing run is the whole
-	 * story (its count equals the bar's) does not print the same number twice
-	 * one line apart - the bar keeps the aggregate, the group row omits the
-	 * duplicate.
-	 */
+test("expanding a media-bearing bar reveals flat tool rows with zero nested TraceFolds (D3/U6)", async (t) => {
 	__resetTurnCollapseOpen();
 	const images = Array.from({ length: 3 }, (_, index) =>
 		shotImage("tool:1", index),
@@ -1549,35 +1641,23 @@ test("the group's clause drops only when it repeats the bar's number (D3/U6)", a
 		toolRecord("tool:3"),
 		answerRecord("answer:1", { settledAt: TS + 70_000 }),
 	]);
-	await click(barTrigger(mounted));
-	const group = bar(mounted)?.querySelector("[data-fold-ids]");
-	assert.ok(group, "the run's own fold mounts under the bar");
 	assert.match(
 		bar(mounted)?.textContent ?? "",
 		THREE_IMAGES_RE,
-		"the bar states the span's count",
+		"the bar states the span's image count",
 	);
-	assert.doesNotMatch(
-		group.textContent ?? "",
-		IMAGE_COUNT_RE,
-		"and the group does not repeat the same number one line below",
+	await click(barTrigger(mounted));
+	assert.equal(
+		bar(mounted)?.querySelector("[data-fold-ids]"),
+		null,
+		"single-tier expansion renders flat tool rows with zero nested TraceFolds",
 	);
+	assert.ok(rowBox(mounted, "tool:1"), "first tool row mounted directly");
+	assert.ok(rowBox(mounted, "tool:2"), "second tool row mounted directly");
+	assert.ok(rowBox(mounted, "tool:3"), "third tool row mounted directly");
 });
 
-test("a group holding only part of the span keeps its own clause (D3/U6, keep branch)", async (t) => {
-	/*
-	 * The keep branch: two image-bearing folds under one bar, neither carrying
-	 * the whole set - the numbers differ, so both levels state their own and
-	 * the suppression must NOT fire. The notice between the two runs is what
-	 * splits them (`foldRuns`: a non-call row breaks a run).
-	 *
-	 * THE SPLITTER IS AN UNPINNED (info) NOTICE, since the segments change: a
-	 * `complete` marker is pinned, so it now ends one bar and opens another
-	 * instead of sitting between two runs of the same bar - which is the reorder
-	 * fix, and is asserted where it belongs (the segments suite). This test is
-	 * about the D3/U6 clause rule inside ONE bar, so its fixture must keep the
-	 * two folds in one.
-	 */
+test("expanding a multi-part span with an inline notice renders flat rows directly under one bar (D3/U6)", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
 		userRecord("user:1"),
@@ -1595,23 +1675,25 @@ test("a group holding only part of the span keeps its own clause (D3/U6, keep br
 		answerRecord("answer:1", { settledAt: TS + 70_000 }),
 	]);
 	await click(barTrigger(mounted));
-	const groups = [...(bar(mounted)?.querySelectorAll("[data-fold-ids]") ?? [])];
-	assert.equal(groups.length, 2, "two runs sit under the bar");
-	assert.deepEqual(
-		groups.map((node) => (node.textContent ?? "").match(IMAGE_COUNT_RE)?.[0]),
-		["2 images", "2 images"],
-		"each group keeps its own count: neither repeats the bar's 4",
+	assert.equal(
+		bar(mounted)?.querySelectorAll("[data-fold-ids]").length ?? 0,
+		0,
+		"no nested TraceFolds render inside the expanded bar",
 	);
+	for (const id of [
+		"tool:1",
+		"tool:2",
+		"tool:3",
+		"notice:1",
+		"tool:4",
+		"tool:5",
+		"tool:6",
+	]) {
+		assert.ok(rowBox(mounted, id), `${id} renders flat inside expanded bar`);
+	}
 });
 
-test("one press on the bar's count reaches the whole set (U8)", async (t) => {
-	/*
-	 * The round-2 UX finding: pressing the bar's `+N` on the bar opened the
-	 * bar, but the sole run inside drew the SAME capped strip, so pictures 5-8
-	 * cost a second press. The group that IS the span's whole image story now
-	 * renders `uncapped`, so the one press the reader made reaches every
-	 * picture - and no second count control is left to press.
-	 */
+test("one press on the bar's count reaches the whole set directly with zero nested fold (U8)", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
 		userRecord("user:1"),
@@ -1634,15 +1716,15 @@ test("one press on the bar's count reaches the whole set (U8)", async (t) => {
 	);
 	assert.ok(more, "the collapsed bar shows four tiles and the count control");
 	await click(more);
-	const groupStrip = bar(mounted)?.querySelector("[data-fold-media]");
-	assert.ok(groupStrip, "the press opened the bar onto its group's strip");
 	assert.equal(
-		groupStrip.querySelectorAll("li").length,
-		8,
-		"and the group shows its WHOLE set: one press reached the rest",
+		bar(mounted)?.querySelector("[data-fold-ids]"),
+		null,
+		"expanding reveals flat rows directly with no nested fold",
 	);
+	assert.ok(rowBox(mounted, "tool:1"), "tool:1 mounted with its images");
+	assert.ok(rowBox(mounted, "tool:2"), "tool:2 mounted with its images");
 	assert.equal(
-		[...groupStrip.querySelectorAll("button")].filter((control) =>
+		[...(bar(mounted)?.querySelectorAll("button") ?? [])].filter((control) =>
 			MORE_IMAGES_RE.test(control.getAttribute("aria-label") ?? ""),
 		).length,
 		0,
@@ -1650,20 +1732,7 @@ test("one press on the bar's count reaches the whole set (U8)", async (t) => {
 	);
 });
 
-test("a parked turn does not condense: the gate is half of the liveness", async (t) => {
-	/*
-	 * DESIGN ROUND 1, D3. The working line deliberately stands down while a
-	 * question holds the stage, so the newest run's unsettledness cannot be
-	 * read from the working line alone — the call site composes it from
-	 * `working !== null || gate !== null`. This is the transcript half of the
-	 * composition, in two halves: nothing condenses while the gate is set, and
-	 * the cleared gate alone does not fold the run either - the flip moves
-	 * nothing for a run the pane has watched (the settle latch, operator report
-	 * 2026-10-16; the assertion that used to sit here pinned the pre-latch
-	 * reading, a bare flip folding the run and the resume unfolding it again).
-	 * A structural end - the stopped notice - still condenses it, which is what
-	 * keeps the latch from meaning "never fold".
-	 */
+test("a parked turn condenses quietly without active shimmer while the gate holds, resumes when cleared, and settles on a terminal notice", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const parked = [
@@ -1687,61 +1756,47 @@ test("a parked turn does not condense: the gate is half of the liveness", async 
 		question_total: 1,
 	};
 	const mounted = await mount(t, parked, { gate });
-	assert.ok(
-		bar(mounted) === null,
-		"nothing condenses while the turn waits on the gate",
+	const initialBar = bar(mounted);
+	assert.ok(initialBar !== null, "parked turn condenses into a bar");
+	assert.equal(
+		initialBar.getAttribute("data-segment-active"),
+		null,
+		"parked gate suppresses active shimmer above the approval dock",
 	);
 	await mounted.render(parked, { gate: null });
-	/*
-	 * THE GATE-CLEAR BEAT IS THE SAME TRANSIENT CLASS (operator report,
-	 * 2026-10-16). The assertion this replaces pinned a bare liveness flip as
-	 * enough to condense - gate cleared, nothing running - and the resume then
-	 * unfolded the run again: exactly the "condensed a parked turn and
-	 * un-condensed it when the call resumed, with no reader action" pair D3's own
-	 * story describes, minus the parked half. The settle latch (the model's
-	 * `watchedRunId`) refuses that pair for a run the pane has watched being
-	 * written, so the flip now moves nothing and only a STRUCTURAL end folds the
-	 * run - here the stopped notice a gate abandonment actually lands with.
-	 */
 	assert.equal(
-		bar(mounted),
-		null,
-		"the cleared gate alone does not fold a run the pane has watched",
+		bar(mounted) === initialBar,
+		true,
+		"clearing the gate preserves the exact bar DOM node",
 	);
-	assert.ok(
-		rowBox(mounted, "tool:1"),
-		"and its running row stays on screen through the beat",
+	assert.equal(
+		initialBar.getAttribute("data-segment-active"),
+		"true",
+		"clearing the gate while the tool is still running resumes active shimmer",
 	);
 	await mounted.render(
-		[...parked, noticeRecord("notice:1", { text: "Interrupted" })],
+		[
+			userRecord("user:1"),
+			toolRecord("tool:1", {
+				phase: "done",
+				output: null,
+				durationS: null,
+				endedAt: TS + 3_000,
+				startedAt: TS + 2_000,
+			}),
+			noticeRecord("notice:1", { text: "Interrupted" }),
+		],
 		{ gate: null },
 	);
-	assert.ok(
-		bar(mounted),
-		"a real end (the stopped notice) still condenses the run",
+	assert.ok(bar(mounted), "stopped notice keeps the bar condensed");
+	assert.equal(
+		bar(mounted).getAttribute("data-segment-active"),
+		null,
+		"a real terminal notice settles the bar",
 	);
 });
 
-test("the settle latch: a steering re-entry cannot move a watched run's hides (operator report, 2026-10-16)", async (t) => {
-	/*
-	 * THE MOUNTED REPRO. The operator: "when I send a steering message, it
-	 * alternates between condensing the messages before it and expanding them".
-	 * The model half is pinned in `turn-collapse-model.test.mjs`; this is the
-	 * shipped transcript, driven through the real render path, standing in for
-	 * the live send the mock backend cannot hold.
-	 *
-	 * THE SEQUENCE: a turn whose first cycle settled (`answer:1`), mid-work
-	 * after it, the reader's steer on screen, more work after it - the shape a
-	 * steer actually lands in (`steering is NOT marked on the durable wire`,
-	 * `transcript-rows.ts`): the steer folds INTO the run while its tail is
-	 * mid-work, and it is visible at its arrival slot (V3, `partitionRun`).
-	 * Then the liveness flag dips - the runtime's `frontend.streaming` reads
-	 * false for a beat at a tool-segment boundary (`scripts/stt-dictation-proof.mjs`
-	 * sampled exactly that through a real steer send) - and comes back, twice.
-	 * No reader action, no row change: the plan must not move, and the same
-	 * sequence without the latch is what the fix removes (the dip used to bar
-	 * t2/t3 and the re-entry handed them back).
-	 */
+test("the settle latch: a steering re-entry keeps a watched run's bars stable while active shimmer tracks live execution (operator report, 2026-10-16)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-steer" };
@@ -1760,40 +1815,45 @@ test("the settle latch: a steering re-entry cannot move a watched run's hides (o
 	const mounted = await mount(t, steered, { frontend, waiting: true });
 	const barIds = () =>
 		barsOf(mounted).map((element) => element.getAttribute("data-record-id"));
+	const activeFlags = () =>
+		barsOf(mounted).map(
+			(element) => element.getAttribute("data-segment-active") === "true",
+		);
 	assert.deepEqual(
 		barIds(),
-		["tool:1"],
-		"the settled span wears its bar; the work around the steer draws in place",
+		["tool:1", "tool:2", "tool:3"],
+		"all three tool spans condense cleanly around the steer",
 	);
-	assert.ok(
-		rowBox(mounted, "tool:2"),
-		"the work before the steer is on screen",
+	assert.deepEqual(
+		activeFlags(),
+		[false, false, true],
+		"only the live post-steer tail bar shimmers as active",
 	);
-	assert.ok(rowBox(mounted, "user:2"), "the steer itself is on screen");
-	assert.ok(rowBox(mounted, "tool:3"), "and the work after it");
-	/*
-	 * The latch's own write, pinned where it is owed: the live pass armed the
-	 * latch for THIS conversation, naming the watched run by its opening row id.
-	 */
+	assert.ok(rowBox(mounted, "user:2"), "the steer itself stays on screen");
 	assert.equal(
 		watchedRunOf("chat-steer"),
 		"user:1",
 		"the live pass latched the watched run, by its opening row id",
 	);
-	// THE DIP, THE RE-ENTRY, A SECOND DIP: one plan throughout.
+	// THE DIP, THE RE-ENTRY, A SECOND DIP: bars never move, and shimmer follows
+	// real live execution rather than staying stuck on an answerless turn end.
 	await mounted.render(steered, { frontend, waiting: false });
+	assert.deepEqual(barIds(), ["tool:1", "tool:2", "tool:3"]);
 	assert.deepEqual(
-		barIds(),
-		["tool:1"],
-		"the dip adds no bar: nothing the reader was watching folds",
+		activeFlags(),
+		[false, false, false],
+		"dropping waiting with all tools done dims shimmer cleanly",
 	);
-	assert.ok(rowBox(mounted, "tool:2"), "t2 stays mounted through the dip");
-	assert.ok(rowBox(mounted, "tool:3"), "t3 stays mounted through the dip");
 	await mounted.render(steered, { frontend, waiting: true });
+	assert.deepEqual(activeFlags(), [false, false, true]);
 	await mounted.render(steered, { frontend, waiting: false });
-	assert.deepEqual(barIds(), ["tool:1"], "a second dip reaches the same plan");
-	assert.ok(rowBox(mounted, "tool:2"), "and nothing was handed back or taken");
-	// A STRUCTURAL END STILL FOLDS: the turn's answer lands.
+	assert.deepEqual(barIds(), ["tool:1", "tool:2", "tool:3"]);
+	assert.deepEqual(
+		activeFlags(),
+		[false, false, false],
+		"a second dip reaches the same quiet settled state",
+	);
+	// A STRUCTURAL END STILL SETTLES: the turn's answer lands.
 	const delivered = [
 		...steered,
 		answerRecord("answer:2", {
@@ -1803,33 +1863,15 @@ test("the settle latch: a steering re-entry cannot move a watched run's hides (o
 		}),
 	];
 	await mounted.render(delivered, { frontend, waiting: false });
+	assert.deepEqual(barIds(), ["tool:1", "tool:2", "tool:3"]);
 	assert.deepEqual(
-		barIds(),
-		["tool:1", "tool:2", "tool:3"],
-		"the answer - a row the run itself states - condenses the work it settles",
-	);
-	assert.equal(
-		rowBox(mounted, "tool:2"),
-		null,
-		"and the rows move behind their bars once",
+		activeFlags(),
+		[false, false, false],
+		"the closing answer settles the tail bar cleanly",
 	);
 });
 
-test("a fresh pane's first pass cannot fold a run whose rows say it is still writing (operator report, 2026-10-21)", async (t) => {
-	/*
-	 * THE OTHER HALF OF THE SAME FLICKER. The latch above is written by a LIVE
-	 * pass, in an effect, after a paint. A pane whose first pass is not live -
-	 * a first open before the runtime publishes `streaming`, or the reconnect
-	 * arm's `frontend: null`, which drops `working` AND the latch's own store
-	 * key - has no latch to protect it, and the 2026-10-16 fix could not reach
-	 * it. What is left is the rows, and they state it plainly: a streaming
-	 * assistant row and an unfinished call cannot be a finished turn's last
-	 * word.
-	 *
-	 * THE SEQUENCE: the dip FIRST (the state the flicker is painted in), then
-	 * the live flag arriving. The plan must already be the correct one on the
-	 * dip, so the live pass adds nothing and takes nothing.
-	 */
+test("a fresh pane's first pass keeps running tool bar active and streaming prose visible (operator report, 2026-10-21)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-fresh-dip" };
@@ -1851,27 +1893,34 @@ test("a fresh pane's first pass cannot fold a run whose rows say it is still wri
 	const mounted = await mount(t, rows, { frontend, waiting: false });
 	const barIds = () =>
 		barsOf(mounted).map((element) => element.getAttribute("data-record-id"));
+	const activeFlags = () =>
+		barsOf(mounted).map(
+			(element) => element.getAttribute("data-segment-active") === "true",
+		);
 	assert.equal(
 		watchedRunOf("chat-fresh-dip"),
 		null,
 		"this pane has no latch: the first pass is not live",
 	);
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(
-		barIds(),
-		["tool:1"],
-		"only the settled span is barred; the run in flight draws in place",
+		activeFlags(),
+		[false, true],
+		"settled bar stays settled; running tool bar stays active on a dip",
 	);
-	assert.ok(rowBox(mounted, "tool:2"), "the running call is on screen");
-	assert.ok(rowBox(mounted, "answer:2"), "and so is the text being written");
+	assert.ok(
+		rowBox(mounted, "answer:2"),
+		"streaming assistant prose stays visibly pinned outside collapsed bars",
+	);
 	// The live flag arrives: the same plan, so nothing repaints.
 	await mounted.render(rows, { frontend, waiting: true });
-	assert.deepEqual(barIds(), ["tool:1"], "the live pass moves nothing");
-	assert.ok(rowBox(mounted, "tool:2"), "t2 was never handed to a bar");
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
+	assert.deepEqual(activeFlags(), [false, true]);
 	assert.ok(
 		rowBox(mounted, "answer:2"),
 		"and the streaming row never vanished",
 	);
-	// THE ROWS SETTLE: the turn condenses once, because its data changed.
+	// THE ROWS SETTLE: active flips false cleanly.
 	const settled = rows.map((record) =>
 		record.id === "answer:2"
 			? { ...record, streaming: false }
@@ -1880,10 +1929,11 @@ test("a fresh pane's first pass cannot fold a run whose rows say it is still wri
 				: record,
 	);
 	await mounted.render(settled, { frontend, waiting: false });
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(
-		barIds(),
-		["tool:1", "tool:2"],
-		"the settled run condenses once, on the pass that settles it",
+		activeFlags(),
+		[false, false],
+		"the settled run dims both bars cleanly",
 	);
 });
 
@@ -1981,26 +2031,31 @@ test("a turn that GROWS while the live flag is down stops condensing (operator f
 	const mounted = await mount(t, records, over);
 	assert.ok(
 		bar(mounted) !== null,
-		"the baseline pass paints the turn's bar (no latch before growth)",
+		"the baseline pass paints the turn's settled bar",
 	);
+	assert.equal(bar(mounted).getAttribute("data-segment-active"), null);
 	await mounted.render(
-		[...records, prose("grow-p2"), toolRecord("grow-t2")],
+		[
+			...records,
+			prose("grow-p2"),
+			toolRecord("grow-t2", {
+				phase: "running",
+				durationS: null,
+				endedAt: null,
+			}),
+		],
 		over,
 	);
-	assert.ok(
-		bar(mounted) === null,
-		"a run that gained a row is being written: no bar while the flag is down",
+	assert.ok(bar(mounted) !== null, "growing turn stays condensed in bars");
+	assert.equal(
+		barsOf(mounted).at(-1)?.getAttribute("data-segment-active"),
+		"true",
+		"a run that gained a running tool latches watchedRun and marks its tail bar active",
 	);
-	assert.ok(
-		rowBox(mounted, "grow-t2") !== null,
-		"the new row is painted in place",
-	);
+	assert.equal(watchedRunOf("synthetic-grow"), "grow-user");
 
 	/*
-	 * AND A PAGE LANDING ABOVE IS NOT GROWTH (QA round 1, Q-F1). Loading older
-	 * history lengthens a head-cut run too, but the reader asked for it and no
-	 * turn is being written; only a row appended at the TAIL moves the run's last
-	 * id, which is the append this arm is about.
+	 * AND A PAGE LANDING ABOVE IS NOT GROWTH (QA round 1, Q-F1).
 	 */
 	__resetWatchedRuns();
 	const page = await mount(
@@ -2029,20 +2084,10 @@ test("a turn that GROWS while the live flag is down stops condensing (operator f
 		bar(page) !== null,
 		"older rows landing above a finished run do not arm the latch",
 	);
+	assert.equal(watchedRunOf("synthetic-page"), null);
 });
 
-test("a job response cannot reopen a tool group the pane has already folded (operator report, 2026-10-21)", async (t) => {
-	/*
-	 * THE REPORT: "some of the job messages/responses will alternate between
-	 * forcing the tool group open and then closing it back again".
-	 *
-	 * The licensing rule is positional - a run folds on its TRAILING receipt
-	 * stretch - so one continuous run changed shape on every job response:
-	 * `[t1, j1, j2]` folds, the next call ends the stretch and the rows paint
-	 * loose, two more receipts fold it again. This drives the SHIPPED transcript
-	 * and asserts the reader-visible consequence: the tool rows stay unmounted
-	 * while the turn is live, and the group's header carries the new call.
-	 */
+test("a job response cannot reopen a tool group the pane has already condensed (operator report, 2026-10-21)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const job = (id) => ({
@@ -2061,69 +2106,41 @@ test("a job response cannot reopen a tool group the pane has already folded (ope
 		job("job:2"),
 	];
 	const mounted = await mount(t, first, { frontend, waiting: true });
+	const initialBar = bar(mounted);
+	assert.ok(initialBar, "live turn condenses immediately into unified bar");
 	const folded = () =>
 		rowBox(mounted, "tool:1") === null && rowBox(mounted, "tool:2") === null;
-	assert.equal(
-		rowBox(mounted, "tool:1"),
-		null,
-		"the wall folds on its trailing receipts",
-	);
-	// The next call arrives: the run's trailing stretch ends, and the group used
-	// to open here.
+	assert.equal(rowBox(mounted, "tool:1"), null);
+	// The next call arrives: stays condensed inside the exact same bar.
 	const withCall = [
 		...first,
 		toolRecord("tool:2", { ts: TS + 2_000, durationS: 4 }),
 	];
 	await mounted.render(withCall, { frontend, waiting: true });
-	assert.ok(folded(), "the new call did not reopen the fold");
-	assert.ok(
-		mounted.container.textContent?.includes("2 shell"),
-		"and the header counts it instead",
-	);
-	// Two more job responses: still one group, still closed.
+	assert.ok(folded(), "the new call did not reopen the condensed bar");
+	assert.equal(bar(mounted) === initialBar, true, "same TurnSummary DOM node");
+	// Two more job responses: still one bar, still closed.
 	await mounted.render([...withCall, job("job:3"), job("job:4")], {
 		frontend,
 		waiting: true,
 	});
-	assert.ok(folded(), "a further receipt pair did not refold from scratch");
-	/*
-	 * A RECONNECT GAP IS NOT A SETTLE (design review round 1, U1). With no
-	 * snapshot the pane has observed nothing about the turn, so the latch is
-	 * retained and the group stays closed; the clear used to run here and the
-	 * return pass folded it again - the same open/close for a reader who only
-	 * watched the connection blink.
-	 */
+	assert.ok(folded(), "a further receipt pair did not reopen or refold");
 	await mounted.render(withCall, {
 		frontend: null,
 		waiting: false,
 		status: "reconnecting",
 	});
-	assert.ok(folded(), "the group stayed folded through the gap");
+	assert.ok(folded(), "the bar stayed condensed through the reconnect gap");
 	await mounted.render([...withCall, job("job:5")], {
 		frontend,
 		waiting: true,
 	});
 	assert.ok(folded(), "and the return pass did not refold from scratch");
-	// THE LATCH IS LIVE-ONLY: on the settled list the final rows decide, so the
-	// run with no trailing receipts paints its rows again - one transition, at
-	// the turn's end, not on every response.
 	await mounted.render(withCall, { frontend, waiting: false });
-	assert.ok(
-		rowBox(mounted, "tool:1") !== null,
-		"settled, the same rows paint as ordinary rows",
-	);
+	assert.ok(folded(), "stays cleanly condensed as a single bar");
 });
 
-test("a child reader's null snapshot is not a gap: its settle releases the fold (agent review round 4)", async (t) => {
-	/*
-	 * THE RUN PANEL'S CHILD READER passes `frontend: null` for its whole life
-	 * with `status: "live"`. Reading the gap off the SNAPSHOT therefore held its
-	 * fold across the settle, and a finished child turn never painted its rows;
-	 * the pane's own `status` is the signal. This case mounts the reader's exact
-	 * prop shape and drives its live frame and its settle, so a revert of the
-	 * status reading fails HERE - the earlier assertion in the job-fold case runs
-	 * after a connected settle has already spent the latch and cannot see it.
-	 */
+test("a child reader's null snapshot is not a gap: its settle dims the active bar (agent review round 4)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const job = (id) => ({
@@ -2149,36 +2166,31 @@ test("a child reader's null snapshot is not a gap: its settle releases the fold 
 		},
 	};
 	const child = await mount(t, records, live);
-	assert.ok(
-		rowBox(child, "child:1") === null,
-		"the child's live frame folds the wall",
+	assert.ok(rowBox(child, "child:1") === null, "live child turn condenses");
+	assert.equal(
+		bar(child)?.getAttribute("data-segment-active"),
+		"true",
+		"active while child workingLine is live",
 	);
-	/*
-	 * The settle frame ends the receipt stretch with a call (`[t1, j1, j2, t2]`):
-	 * two actions, no trailing receipt pair, so the rows only stay folded if the
-	 * latch is still consulted - which is what a snapshot-derived gap did.
-	 */
-	await child.render([...records, toolRecord("child:2", { ts: TS + 2_000 })], {
-		frontend: null,
-		status: "live",
-	});
-	assert.ok(
-		rowBox(child, "child:1") !== null,
-		"and its settle paints the rows",
+	await child.render(
+		[
+			...records,
+			toolRecord("child:2", { ts: TS + 2_000 }),
+			answerRecord("child:a", { ts: TS + 3_000, stopReason: "stop" }),
+		],
+		{
+			frontend: null,
+			status: "live",
+		},
+	);
+	assert.equal(
+		bar(child)?.getAttribute("data-segment-active"),
+		null,
+		"and its settle dims the bar cleanly",
 	);
 });
 
-test("a reconnect gap cannot fold a run the pane was watching (operator report, 2026-10-21)", async (t) => {
-	/*
-	 * THE LATCH HALF, MEASURED WHERE IT IS PAINTED (review round 2, M1). The
-	 * previous case proves the reader's EXPANSIONS survive a `frontend: null`
-	 * pass - which the store held even on the base, so it does not discriminate.
-	 * This one does: a run mid-flight after its first settled cycle has no
-	 * live-phase row (every call reported, no answer yet), so only the settle
-	 * latch can keep it open. The pane arms it on the live pass; the gap must not
-	 * drop it, or the work after the settled answer folds behind a bar and comes
-	 * back with the snapshot.
-	 */
+test("a reconnect gap cannot settle an active bar the pane was watching (operator report, 2026-10-21)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-gap-latch" };
@@ -2195,36 +2207,33 @@ test("a reconnect gap cannot fold a run the pane was watching (operator report, 
 	const mounted = await mount(t, rows, { frontend, waiting: true });
 	const barIds = () =>
 		barsOf(mounted).map((element) => element.getAttribute("data-record-id"));
+	const activeFlags = () =>
+		barsOf(mounted).map(
+			(element) => element.getAttribute("data-segment-active") === "true",
+		);
 	assert.equal(
 		watchedRunOf("chat-gap-latch"),
 		"user:1",
 		"the live pass latched the run it is watching",
 	);
-	assert.deepEqual(barIds(), ["tool:1"], "only the settled span is barred");
-	assert.ok(rowBox(mounted, "tool:2"), "the work after the answer is in place");
-	// THE GAP: frontend goes away, so the pane reads not-live.
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
+	assert.deepEqual(activeFlags(), [false, true]);
+	// THE GAP: frontend goes away, so the pane reads not-live. Bars stay mounted
+	// in place, while shimmer dims honestly when waiting drops and no tool is running.
 	await mounted.render(rows, { frontend: null, waiting: false });
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
 	assert.deepEqual(
-		barIds(),
-		["tool:1"],
-		"the dip does not add a bar over the work being watched",
+		activeFlags(),
+		[false, false],
+		"bars stay in place without shimmer when waiting drops and tools are done",
 	);
-	assert.ok(
-		rowBox(mounted, "tool:2"),
-		"and the work after the answer stays on screen through the gap",
-	);
-	// The snapshot returns: same plan, nothing handed back or taken.
-	await mounted.render(rows, { frontend, waiting: false });
-	assert.deepEqual(barIds(), ["tool:1"], "the re-entry reaches the same plan");
+	// The snapshot returns live: shimmer resumes cleanly without moving bars.
+	await mounted.render(rows, { frontend, waiting: true });
+	assert.deepEqual(barIds(), ["tool:1", "tool:2"]);
+	assert.deepEqual(activeFlags(), [false, true]);
 });
 
-test("a steer before its lead-in's calls report does not condense the turn (operator report, 2026-10-21)", async (t) => {
-	/*
-	 * THE MOUNTED HALF OF THE LEAD-IN FIX (agent review round 1, U3): the model
-	 * test says the run does not split, this says what the reader sees - the turn
-	 * stays whole and drawn in place while it is being steered, and its steer row
-	 * survives the condense when the closing answer lands.
-	 */
+test("a steer before its lead-in's calls report keeps the turn active and keeps the steer visible (operator report, 2026-10-21)", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-lead-in" };
@@ -2246,16 +2255,16 @@ test("a steer before its lead-in's calls report does not condense the turn (oper
 		barsOf(mounted).map((element) => element.getAttribute("data-record-id"));
 	assert.deepEqual(
 		barIds(),
-		[],
-		"the steer did not condense the turn it interrupted",
+		["tool:1", "tool:2"],
+		"pre-steer and post-steer tool spans condense cleanly around the steer",
 	);
-	assert.ok(
-		rowBox(mounted, "tool:1"),
-		"the work before the steer is on screen",
+	assert.equal(
+		barsOf(mounted)[1].getAttribute("data-segment-active"),
+		"true",
+		"post-steer tail bar stays active",
 	);
-	assert.ok(rowBox(mounted, "user:2"), "and the steer itself");
-	assert.ok(rowBox(mounted, "tool:2"), "and the work after it");
-	// The closing answer lands: the turn condenses ONCE, and keeps its steer.
+	assert.ok(rowBox(mounted, "user:2"), "the steer itself stays visible");
+	// The closing answer lands: the tail bar settles cleanly, and keeps its steer.
 	await mounted.render(
 		[
 			...rows,
@@ -2268,6 +2277,11 @@ test("a steer before its lead-in's calls report does not condense the turn (oper
 		{ frontend, waiting: false },
 	);
 	assert.ok(barIds().length > 0, "the finished turn wears its bar");
+	assert.equal(
+		barsOf(mounted).at(-1)?.getAttribute("data-segment-active"),
+		null,
+		"closing answer settles the bar",
+	);
 	assert.ok(
 		rowBox(mounted, "user:2"),
 		"and the steer stays on screen under it (V3)",
@@ -2441,16 +2455,16 @@ test("the incident row under the bar takes the block step too (operator report, 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1"),
-		compactionRecord("compaction:1"),
+		noticeRecord("marker:1"),
 		toolRecord("tool:2"),
 		incidentRecord("incident:1"),
 	]);
 	assert.ok(bar(mounted), "the run collapsed");
-	const statement = rowBox(mounted, "compaction:1");
-	assert.ok(statement, "the memory statement is pinned below the bar");
+	const statement = rowBox(mounted, "marker:1");
+	assert.ok(statement, "the terminal notice is pinned below the bar");
 	assert.ok(
 		statement.classList.contains(GAP.item[0]),
-		`the memory statement renders at the item tier (${GAP.item[0]})`,
+		`the terminal notice renders at the item tier (${GAP.item[0]})`,
 	);
 	const incident = rowBox(mounted, "incident:1");
 	assert.ok(incident, "the incident reason is pinned below the bar");
@@ -2486,21 +2500,21 @@ const barsOf = (mounted) => [
 test("a pinned row between two hidden spans stays BETWEEN their bars, before and after a press", async (t) => {
 	/*
 	 * The E8 reorder, as a rendered assertion. One bar at the first hidden row's
-	 * slot used to put the compaction AFTER a bar that preceded it - and moved it
+	 * slot used to put a pinned row AFTER a bar that preceded it - and moved it
 	 * when the bar opened. Each span is its own bar now, so the order is fixed.
 	 */
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		incidentRecord("incident:1", { ts: TS + 2_000 }),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
 	const expected = [
 		"user:1",
 		"bar:tool:1",
-		"compaction:1",
+		"incident:1",
 		"bar:tool:2",
 		"answer:1",
 	];
@@ -2529,7 +2543,12 @@ test("one answer stamp per turn with several bars: the answer's foot keeps it", 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Checking the remaining invoices.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
@@ -2580,7 +2599,6 @@ test("a post-terminal reply is a follow-up bar AFTER the answer, with the comple
 		"true",
 		"only the follow-up is marked complete",
 	);
-	assert.match(bars[1].textContent, PEER_MESSAGE_RE);
 	assert.doesNotMatch(bars[1].textContent, PEER_NOTE_RE, "the retired word");
 	assert.ok(rowBox(mounted, "answer:1"), "the ANSWER stays mounted");
 	assert.ok(
@@ -2716,7 +2734,12 @@ test("a reveal names the bar that holds the row: data-segment-ids decides among 
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Moving to the second check.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 	]);
@@ -2781,19 +2804,29 @@ test("U1: opening a bar moves the scroller by exactly how far the bar moved, and
 
 /* -------- a live ladder: bars above, the running turn untouched (D5) ------- */
 
-test("D5: a turn still running keeps every row while the turns above it wear their ladders", async (t) => {
+test("D5: a turn still running condenses immediately while the turns above it wear their settled bars", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(
 		t,
 		[
 			userRecord("user:1"),
 			toolRecord("tool:1", { ts: TS + 1_000, durationS: 4 }),
-			compactionRecord("compaction:1", { ts: TS + 2_000 }),
+			answerRecord("mid:1", {
+				ts: TS + 2_000,
+				callsTools: true,
+				stopReason: "toolUse",
+				text: "First half done.",
+			}),
 			toolRecord("tool:2", { ts: TS + 3_000, durationS: 6 }),
 			answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 			userRecord("user:2", { ts: TS + 5_000 }),
 			toolRecord("tool:3", { ts: TS + 6_000, durationS: 2 }),
-			compactionRecord("compaction:2", { ts: TS + 7_000 }),
+			answerRecord("mid:2", {
+				ts: TS + 7_000,
+				callsTools: true,
+				stopReason: "toolUse",
+				text: "Checking the live branch.",
+			}),
 			toolRecord("tool:4", { ts: TS + 8_000, durationS: 2 }),
 		],
 		{ waiting: true },
@@ -2801,18 +2834,22 @@ test("D5: a turn still running keeps every row while the turns above it wear the
 	const bars = barsOf(mounted);
 	assert.equal(
 		bars.length,
-		2,
-		"the settled turn's two bars, none for the live one",
+		4,
+		"the settled turn's two bars plus the live turn's two condensed spans",
 	);
 	assert.deepEqual(
 		bars.map((node) => node.getAttribute("data-segment-ids")),
-		["tool:1", "tool:2"],
+		["tool:1", "tool:2", "tool:3", "tool:4"],
 	);
-	assert.match(bars[0].textContent, TOOK_4S_RE);
-	assert.match(bars[1].textContent, TOOK_6S_RE);
-	for (const id of ["tool:3", "compaction:2", "tool:4"]) {
-		assert.ok(rowBox(mounted, id), `${id} stays mounted while the turn runs`);
-	}
+	assert.match(bars[0].textContent, WORKED_FOR_4S_RE);
+	assert.match(bars[1].textContent, WORKED_FOR_6S_RE);
+	assert.equal(bars[0].getAttribute("data-segment-active"), null);
+	assert.equal(bars[1].getAttribute("data-segment-active"), null);
+	assert.equal(bars[3].getAttribute("data-segment-active"), "true");
+	assert.ok(
+		rowBox(mounted, "mid:2"),
+		"mid-turn narration stays visible between bars",
+	);
 });
 
 /* --------------- the mark's name, and the close's compensation -------------- */
@@ -2859,7 +2896,12 @@ test("QA-1/QA-3: the completion word ends the bar's accessible name, and only wh
 	const mounted = await mount(t, [
 		userRecord("user:1"),
 		toolRecord("tool:1", { ts: TS + 1_000, durationS: 1 }),
-		compactionRecord("compaction:1", { ts: TS + 2_000 }),
+		answerRecord("mid:1", {
+			ts: TS + 2_000,
+			callsTools: true,
+			stopReason: "toolUse",
+			text: "Continuing to second step.",
+		}),
 		toolRecord("tool:2", { ts: TS + 3_000, durationS: 2 }),
 		answerRecord("answer:1", { ts: TS + 4_000, settledAt: TS + 4_000 }),
 		noticeRecord("marker:1", {
@@ -2886,11 +2928,7 @@ test("QA-1/QA-3: the completion word ends the bar's accessible name, and only wh
 	const names = parts.map((list) => list.join(" "));
 	assert.deepEqual(
 		names,
-		[
-			"Took 1s 1 action",
-			"Took 2s 1 action",
-			"Peer message Took 1s 1 action completed",
-		],
+		["Worked for 1s", "Worked for 2s", "Worked for 1s completed"],
 		"the unmarked bars claim nothing; the marked one names its completion last",
 	);
 	const [first, second, marked] = parts;
@@ -2904,11 +2942,11 @@ test("QA-1/QA-3: the completion word ends the bar's accessible name, and only wh
 	assert.equal(
 		marked.at(-1),
 		"completed",
-		"and it ends the name, which is what makes an unlabelled marked bar read `Took 9s 8 actions completed`",
+		"and it ends the accessible name cleanly",
 	);
 	assert.ok(
-		marked.indexOf("completed") > marked.indexOf("1 action"),
-		"the word follows the facts, not the label",
+		marked.indexOf("completed") > marked.indexOf("Worked for 1s"),
+		"the word follows the bar's summary text",
 	);
 });
 
@@ -3042,11 +3080,19 @@ test("PR-4: a wake re-opening a settled turn keeps its bar - the same element, s
 			`state ${i}: nothing is announced while the cycle runs`,
 		);
 	}
-	// The in-flight cycle's own rows draw in place, below the bar.
-	assert.ok(rowBox(mounted, "tool:2"), "the running call draws in place");
+	// The in-flight cycle condenses immediately as an active tail bar below the settled bar.
+	const allBars = barsOf(mounted);
+	assert.equal(allBars.length, 2);
+	assert.equal(allBars[0] === first, true, "settled bar above untouched");
+	assert.equal(allBars[0].getAttribute("data-segment-active"), null);
+	assert.equal(
+		allBars[1].getAttribute("data-segment-active"),
+		"true",
+		"in-flight wake cycle shimmers as active",
+	);
 });
 
-test("PR-4: the cycle settling adds ONE bar at the tail, announces once, and moves nothing above it", async (t) => {
+test("PR-4: the cycle settling dims the tail bar in place, announces once, and moves nothing above it", async (t) => {
 	__resetTurnCollapseOpen();
 	const mounted = await mount(t, settledTurn);
 	const first = bar(mounted);
@@ -3058,7 +3104,9 @@ test("PR-4: the cycle settling adds ONE bar at the tail, announces once, and mov
 	const region = () =>
 		mounted.container.querySelector("[data-condense-announcement]")
 			?.textContent ?? "";
-	assert.equal(barsOf(mounted).length, 1, "one bar while the cycle runs");
+	assert.equal(barsOf(mounted).length, 2, "settled bar + active tail bar");
+	const liveTailBar = barsOf(mounted)[1];
+	assert.equal(liveTailBar.getAttribute("data-segment-active"), "true");
 	const settled = [
 		...running,
 		answerRecord("answer:2", {
@@ -3068,34 +3116,29 @@ test("PR-4: the cycle settling adds ONE bar at the tail, announces once, and mov
 		}),
 	];
 	await mounted.render(settled, { waiting: false });
-	assert.equal(barsOf(mounted).length, 2, "the settled cycle is now a bar");
+	assert.equal(barsOf(mounted).length, 2, "still two bars once settled");
 	assert.ok(barsOf(mounted)[0] === first, "the first bar is the same element");
+	assert.ok(
+		barsOf(mounted)[1] === liveTailBar,
+		"the tail bar settles in place without remounting",
+	);
 	assert.equal(
 		barsOf(mounted)[1].getAttribute("data-record-id"),
 		"wake:1",
-		"the new bar sits at the tail, in the cycle's own first slot",
+		"the bar sits at the tail, in the cycle's own first slot",
 	);
+	assert.equal(barsOf(mounted)[1].getAttribute("data-segment-active"), null);
 	assert.equal(
 		region(),
-		"Wake: took 4s, 1 action.",
-		"exactly one sentence, for the one new bar, in its own words (a labelled bar does not say 'Turn condensed' again)",
+		"Worked for 4s.",
+		"exactly one polite settle sentence for the newly settled bar",
 	);
 	// Another token-less commit changes nothing.
 	await mounted.render([...settled], { waiting: false });
 	assert.equal(barsOf(mounted).length, 2);
 });
 
-test("the settle latch: a dip in a watched episode's cycle moves nothing, and the settle still adds its one bar and sentence", async (t) => {
-	/*
-	 * THE F2 DIP, MOUNTED (convergence round, 2026-10-17; the model half is
-	 * `turn-collapse-model.test.mjs`'s dip-invariance case). Mid-cycle the
-	 * runtime's `frontend.streaming` dips - measured through a real steer send,
-	 * `scripts/stt-dictation-proof.mjs` - and the one-bar gate used to pause on
-	 * the dip: a second bar flashed in and the re-entry took it back. The run is
-	 * one the pane has WATCHED (the latch arms on the live pass below), so the
-	 * dip must reach the plan the reader already has; the settle - a row that
-	 * lands, not a flag that flaps - still adds the bar and its one sentence.
-	 */
+test("the settle latch: a dip in a watched episode's cycle moves nothing, and the settle still dims and announces once", async (t) => {
 	__resetTurnCollapseOpen();
 	__resetWatchedRuns();
 	const frontend = { session_id: "chat-f2-dip" };
@@ -3105,7 +3148,9 @@ test("the settle latch: a dip in a watched episode's cycle moves nothing, and th
 	];
 	const mounted = await mount(t, running, { frontend, waiting: true });
 	const first = bar(mounted);
-	assert.equal(barsOf(mounted).length, 1, "one bar while the cycle runs");
+	const second = barsOf(mounted)[1];
+	assert.equal(barsOf(mounted).length, 2, "settled bar + active tail bar");
+	assert.equal(second.getAttribute("data-segment-active"), "true");
 	assert.equal(
 		watchedRunOf("chat-f2-dip"),
 		"user:1",
@@ -3114,18 +3159,25 @@ test("the settle latch: a dip in a watched episode's cycle moves nothing, and th
 	const region = () =>
 		mounted.container.querySelector("[data-condense-announcement]")
 			?.textContent ?? "";
-	// THE DIP: one bar, the same element, the episode's row in place, silence.
+	// THE DIP: same two bars, same DOM nodes, silence (no early announce),
+	// while shimmer dims honestly when waiting drops with no running tool.
 	await mounted.render(running, { frontend, waiting: false });
-	assert.equal(barsOf(mounted).length, 1, "the dip adds no bar");
-	assert.ok(bar(mounted) === first, "the standing bar is the same element");
-	assert.ok(rowBox(mounted, "tool:2"), "the episode's row stays in place");
+	assert.equal(barsOf(mounted).length, 2, "the dip adds no bar");
+	assert.ok(barsOf(mounted)[0] === first, "standing bar is the same element");
+	assert.ok(barsOf(mounted)[1] === second, "tail bar is the same element");
+	assert.equal(
+		second.getAttribute("data-segment-active"),
+		null,
+		"shimmer dims cleanly when waiting drops and tools are done",
+	);
 	assert.equal(region(), "", "nothing is announced while the cycle runs");
-	// THE RE-ENTRY reaches the same plan again.
+	// THE RE-ENTRY reaches the same plan again and resumes shimmer cleanly.
 	await mounted.render(running, { frontend, waiting: true });
-	assert.equal(barsOf(mounted).length, 1, "the re-entry reaches the same bar");
-	assert.ok(bar(mounted) === first);
-	// THE SETTLE: the row that ends the cycle adds the second bar, and the one
-	// sentence lands HERE, not at a dip.
+	assert.equal(barsOf(mounted).length, 2);
+	assert.ok(barsOf(mounted)[0] === first);
+	assert.ok(barsOf(mounted)[1] === second);
+	assert.equal(second.getAttribute("data-segment-active"), "true");
+	// THE SETTLE: the tail bar dims in place and announces once.
 	const settled = [
 		...running,
 		answerRecord("answer:2", {
@@ -3135,19 +3187,18 @@ test("the settle latch: a dip in a watched episode's cycle moves nothing, and th
 		}),
 	];
 	await mounted.render(settled, { frontend, waiting: false });
-	assert.equal(barsOf(mounted).length, 2, "the settled cycle is now a bar");
-	assert.ok(
-		barsOf(mounted)[0] === first,
-		"the standing bar is still the same element",
-	);
+	assert.equal(barsOf(mounted).length, 2);
+	assert.ok(barsOf(mounted)[0] === first);
+	assert.ok(barsOf(mounted)[1] === second);
+	assert.equal(second.getAttribute("data-segment-active"), null);
 	assert.equal(
 		barsOf(mounted)[1].getAttribute("data-record-id"),
 		"wake:1",
-		"the new bar sits at the tail, in the cycle's own first slot",
+		"the bar sits at the tail, in the cycle's own first slot",
 	);
 	assert.equal(
 		region(),
-		"Wake: took 4s, 1 action.",
+		"Worked for 4s.",
 		"exactly one sentence, and it arrives at the settle",
 	);
 });
@@ -3192,7 +3243,7 @@ test("the settle latch: a dip cannot speak a watched episode's sentence early - 
 		"true",
 		"while live it reads active",
 	);
-	// THE DIP: silent, same bar, same element, still active.
+	// THE DIP: silent, same bar, same element; shimmer dims without speaking early.
 	await mounted.render(rows, { frontend, waiting: false });
 	assert.equal(
 		region(),
@@ -3203,11 +3254,12 @@ test("the settle latch: a dip cannot speak a watched episode's sentence early - 
 	assert.ok(bar(mounted) === first, "the bar is the same element");
 	assert.equal(
 		bar(mounted).getAttribute("data-segment-active"),
-		"true",
-		"and it still reads active: the cycle still runs",
+		null,
+		"shimmer dims while waiting is false and no tool is running",
 	);
-	// THE RE-ENTRY: silent again.
+	// THE RE-ENTRY: silent again, shimmer resumes.
 	await mounted.render(rows, { frontend, waiting: true });
+	assert.equal(bar(mounted).getAttribute("data-segment-active"), "true");
 	assert.equal(region(), "", "nor the re-entry");
 	// THE CLOSE LANDS: the one sentence, here.
 	const settled = [
@@ -3221,16 +3273,12 @@ test("the settle latch: a dip cannot speak a watched episode's sentence early - 
 	await mounted.render(settled, { frontend, waiting: false });
 	assert.equal(
 		region(),
-		"Peer message: took 4s, 1 action.",
+		"Worked for 4s.",
 		"the sentence lands once, at the close",
 	);
 	// AND NOT AGAIN: a further pass holds the same one sentence.
 	await mounted.render(settled, { frontend, waiting: false });
-	assert.equal(
-		region(),
-		"Peer message: took 4s, 1 action.",
-		"the sentence does not repeat",
-	);
+	assert.equal(region(), "Worked for 4s.", "the sentence does not repeat");
 	assert.equal(
 		barsOf(mounted).length,
 		1,
@@ -3526,13 +3574,20 @@ test("PR-4: a turn closed by a terminal marker stays condensed when a wake re-op
 	);
 	assert.ok(bar(mounted) === first, "the same bar element");
 	assert.ok(rowBox(mounted, "tool:1") === null, "still condensed");
-	assert.ok(
-		rowBox(mounted, "tool:3"),
-		"only the cycle being written draws in place",
+	assert.equal(
+		barsOf(mounted).length,
+		2,
+		"new wake cycle condenses as tail bar",
+	);
+	assert.equal(barsOf(mounted)[0].getAttribute("data-segment-active"), null);
+	assert.equal(
+		barsOf(mounted)[1].getAttribute("data-segment-active"),
+		"true",
+		"only the cycle being written is marked active",
 	);
 });
 
-test("PR-4: a lead-in (stopReason toolUse) is not a settle: nothing condenses while it waits for its call, nor when the call arrives", async (t) => {
+test("PR-4: a lead-in (stopReason toolUse) merges cleanly into one active bar once its call arrives", async (t) => {
 	__resetTurnCollapseOpen();
 	const turn = [
 		userRecord("user:1"),
@@ -3546,8 +3601,7 @@ test("PR-4: a lead-in (stopReason toolUse) is not a settle: nothing condenses wh
 		}),
 	];
 	const mounted = await mount(t, turn, { waiting: true });
-	assert.ok(bar(mounted) === null, "no bar around a lead-in");
-	assert.ok(rowBox(mounted, "tool:1"), "the work is drawn in place");
+	assert.ok(bar(mounted) !== null, "pre-lead-in work condenses cleanly");
 	await mounted.render(
 		[
 			...turn,
@@ -3555,8 +3609,11 @@ test("PR-4: a lead-in (stopReason toolUse) is not a settle: nothing condenses wh
 		],
 		{ waiting: true },
 	);
-	assert.ok(bar(mounted) === null, "and the call's arrival changes nothing");
-	assert.ok(rowBox(mounted, "tool:1"), "the work never flipped");
+	assert.equal(
+		barsOf(mounted).at(-1)?.getAttribute("data-segment-active"),
+		"true",
+		"follow-up tool after lead-in condenses as an active bar",
+	);
 });
 
 /* -------- case 2: the expanded bar survives a wake re-closing the run ------- */
@@ -3647,12 +3704,7 @@ test("the quiet close: the bar stands in, the row never paints, and the copy is 
 	);
 	assert.match(
 		summary.textContent,
-		/Peer message/,
-		"the opener's label survives below the group minimum",
-	);
-	assert.match(
-		summary.textContent,
-		/1\+ action/,
+		/1\+ step/,
 		"actions=1: only the work tool; head-cut states the minimum",
 	);
 	assert.doesNotMatch(
@@ -3664,9 +3716,9 @@ test("the quiet close: the bar stands in, the row never paints, and the copy is 
 		rowBox(mounted, "quiet:1") === null,
 		"the quiet row paints nothing (hidden at paint, not by the bar)",
 	);
-	assert.doesNotMatch(
-		mounted.container.textContent,
-		/Worked/,
+	assert.equal(
+		mounted.container.querySelector("[data-turn-foot]"),
+		null,
 		"no foot: nothing carries closesTurn on a quiet turn",
 	);
 	await click(barTrigger(mounted));
@@ -3831,10 +3883,14 @@ for (const isSmallView of [false, true])
 		assert.equal(first.getAttribute("data-segment-active"), "true");
 		assert.equal(first.getAttribute("data-segment-complete"), null);
 		assert.doesNotMatch(first.textContent, /Took/);
-		assert.match(first.textContent, /thinking/);
+		assert.ok(
+			first.textContent.trim().length > 0,
+			"active bar displays current tool/phase headline",
+		);
 		assert.equal(
 			mounted.container.querySelectorAll("[data-lo-working-line]").length,
-			1,
+			0,
+			"WorkingLine yields while the active tool-group bar owns liveness",
 		);
 		await click(first.querySelector("button"));
 		assert.ok(rowBox(mounted, "active-p"));
@@ -3870,7 +3926,7 @@ for (const isSmallView of [false, true])
 		assert.ok(rowBox(mounted, "active-material"));
 	});
 
-test("active summary keeps legacy unanchored clock at footer; known current phase survives a head cut", async (t) => {
+test("active summary yields WorkingLine while active bar shimmers; head cut keeps active bar", async (t) => {
 	__resetTurnCollapseOpen();
 	const rows = activeSourceRows();
 	const mounted = await mount(t, rows, {
@@ -3882,20 +3938,14 @@ test("active summary keeps legacy unanchored clock at footer; known current phas
 		},
 	});
 	assert.ok(bar(mounted).querySelector("[data-lo-working-line]") === null);
-	assert.ok(
+	assert.equal(
 		mounted.container.querySelector(
 			"[data-lo-transcript-foot] [data-lo-working-line]",
 		),
+		null,
+		"WorkingLine yields in footer while active tool-group bar shimmers",
 	);
 	const since = Date.now() - 8000;
-	/*
-	 * `hasMore: true` is the FIXTURE's honest statement of what a head cut is: an
-	 * older page exists and has not landed, so the dropped answer is off-page, not
-	 * absent. Without it `rows.slice(2)` is a conversation that genuinely OPENS
-	 * with a receipt, which paints loose (QA Q1/Q2) - and the original fixture,
-	 * which never said older rows existed, failed with `bar(mounted)` null for
-	 * exactly that reason. The expectations below are unchanged.
-	 */
 	await mounted.render(rows.slice(2), {
 		waiting: true,
 		hasMore: true,
@@ -3906,10 +3956,11 @@ test("active summary keeps legacy unanchored clock at footer; known current phas
 			startedAt: since,
 		},
 	});
-	assert.ok(bar(mounted).querySelector("[data-lo-working-line]"));
+	assert.ok(bar(mounted) !== null);
+	assert.equal(bar(mounted).getAttribute("data-segment-active"), "true");
 	assert.equal(
 		mounted.container.querySelectorAll("[data-lo-working-line]").length,
-		1,
+		0,
 	);
 	assert.doesNotMatch(bar(mounted).textContent, /Took/);
 });
@@ -4047,7 +4098,7 @@ test("v2 expanded disclosure counts exactly its own receipt and spawn, never wir
 	const theBar = bar(mounted);
 	assert.ok(theBar);
 	const button = barTrigger(mounted);
-	assert.match(button.textContent, /1\+? action/);
+	assert.match(button.textContent, /1\+ step/);
 	assert.doesNotMatch(button.textContent, /113319|13h59|Took/);
 	await click(button);
 	assert.ok(rowBox(mounted, "count-peer"));
@@ -4182,14 +4233,24 @@ test("U1: a head-cut group's sentence carries the bar's minimum marker", async (
 		toolRecord("hc-tool", { ts: TS + 3_000, durationS: 1, phase: "running" }),
 	];
 	const mounted = await mount(t, cut, { waiting: true, hasMore: true });
+	assert.equal(
+		bar(mounted)?.getAttribute("data-segment-active"),
+		"true",
+		"while running, bar is active",
+	);
+	await mounted.render(
+		[
+			peerRecord("hc-p1", { ts: TS + 1_000 }),
+			peerRecord("hc-p2", { ts: TS + 2_000 }),
+			toolRecord("hc-tool", { ts: TS + 3_000, durationS: 1, phase: "done" }),
+			answerRecord("hc-final", { ts: TS + 5_000, stopReason: "stop" }),
+		],
+		{ hasMore: true, waiting: false },
+	);
 	assert.match(
 		bar(mounted)?.textContent ?? "",
 		/2\+/,
-		"the bar paints the count with its minimum marker",
-	);
-	await mounted.render(
-		[...cut, answerRecord("hc-final", { ts: TS + 5_000, stopReason: "stop" })],
-		{ hasMore: true, waiting: false },
+		"once settled, the head-cut group bar paints its minimum marker",
 	);
 	const region = () =>
 		mounted.container.querySelector("[data-condense-announcement]")
@@ -4201,23 +4262,30 @@ test("U1: a head-cut group's sentence carries the bar's minimum marker", async (
 	);
 });
 
-test("a head cut with older rows keeps its live episode condensed; with none it paints", async (t) => {
+test("a lone opening receipt with 0 tools stays loose; once a tool runs it condenses immediately", async (t) => {
 	__resetTurnCollapseOpen();
-	/*
-	 * The architect's resolution of the head-cut contradiction, caller arm 1
-	 * (`hasMore`). `[peer, running tool]` at the loaded edge: if an older page is
-	 * still to come the answer this episode continues is off-page, so it condenses;
-	 * if nothing is older the receipt genuinely opens the conversation and paints.
-	 */
-	const cut = [
+	const lone = await mount(t, [peerRecord("hm-peer")], {
+		waiting: true,
+		hasMore: false,
+	});
+	assert.ok(
+		bar(lone) === null,
+		"lone opening receipt with 0 tools stays loose",
+	);
+	assert.ok(rowBox(lone, "hm-peer"), "and its content is mounted");
+	const withTool = [
 		peerRecord("hm-peer"),
 		toolRecord("hm-tool", { toolName: "eval", phase: "running" }),
 	];
-	const more = await mount(t, cut, { waiting: true, hasMore: true });
-	assert.ok(bar(more), "older rows exist: the episode condenses");
-	const none = await mount(t, cut, { waiting: true, hasMore: false });
-	assert.ok(bar(none) === null, "nothing older: the receipt paints loose");
-	assert.ok(rowBox(none, "hm-peer"), "and its content is mounted");
+	const more = await mount(t, withTool, { waiting: true, hasMore: true });
+	assert.ok(bar(more), "running tool condenses immediately as active bar");
+	assert.equal(bar(more).getAttribute("data-segment-active"), "true");
+	const none = await mount(t, withTool, { waiting: true, hasMore: false });
+	assert.ok(
+		bar(none),
+		"running tool condenses immediately even with hasMore=false",
+	);
+	assert.equal(bar(none).getAttribute("data-segment-active"), "true");
 });
 
 test("rows hidden by the render window count as older rows (hidden > 0 arm)", async (t) => {
@@ -4354,7 +4422,7 @@ test("R3: a closed appendable episode announces once - at its close, not at a qu
 	];
 	await mounted.render(closed, { waiting: false });
 	const first = region();
-	assert.equal(first, "Peer message: 2 actions.", "the close announces once");
+	assert.equal(first, "Ran 2 commands.", "the close announces once");
 	await mounted.render(closed, { waiting: false });
 	assert.equal(region(), first, "and never twice");
 	assert.ok(rowBox(mounted, "ak-final") !== null, "first final stays outside");
@@ -4691,11 +4759,18 @@ test("Bridge incoming action fold retains both receipts through live settle and 
 		}),
 	];
 	const mounted = await mount(t, records, { waiting: true });
-	const fold = mounted.container.querySelector("[data-fold-ids]");
-	assert.ok(fold, "ordinary action aggregation exists while the turn is live");
-	assert.match(fold.dataset.foldIds, /bridge-receipt-1/);
-	assert.match(fold.dataset.foldIds, /bridge-receipt-2/);
-	assert.match(fold.textContent, /2 incoming messages/);
+	const summary = bar(mounted);
+	assert.ok(
+		summary,
+		"unified active TurnSummary exists while the turn is live",
+	);
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"zero TraceFolds render in unified transcript flow",
+	);
+	assert.match(summary.dataset.segmentIds ?? "", /bridge-receipt-1/);
+	assert.match(summary.dataset.segmentIds ?? "", /bridge-receipt-2/);
 	assert.equal(rowBox(mounted, "bridge-receipt-1"), null);
 	const settled = [
 		...records,
@@ -4796,7 +4871,7 @@ test("Bridge current and legacy metadata agree across live delta, lazy history a
 	);
 });
 
-test("Bridge admitted history media retains its own row while nearby incoming receipts fold", async (t) => {
+test("Bridge admitted history media rolls into the receipt episode and surfaces via FoldMedia collage", async (t) => {
 	__resetTurnCollapseOpen();
 	const fixture = JSON.parse(
 		await readFile(
@@ -4822,13 +4897,974 @@ test("Bridge admitted history media retains its own row while nearby incoming re
 		receipts[1],
 		toolRecord("bridge-media-quiet", { toolName: "no_reply" }),
 	]);
-	assert.ok(
+	assert.equal(
 		rowBox(mounted, "bridge-media-history"),
-		"admitted screenshot owner stays inline outside the collapsed episode",
+		null,
+		"picture-only bridge history call rolls into the collapsed episode instead of splitting it",
 	);
-	assert.equal(mounted.container.querySelectorAll("img").length, 1);
+	assert.equal(
+		mounted.container.querySelectorAll("[data-turn-summary]").length,
+		1,
+		"incoming receipts and picture-only tool stay unified in ONE tool group",
+	);
+	assert.equal(
+		mounted.container.querySelectorAll("img").length,
+		1,
+		"FoldMedia renders the picture collage thumbnail beneath the collapsed bar",
+	);
 	assert.ok(
 		rowBox(mounted, "bridge-media-final"),
 		"real final answer remains outside receipt condensation",
+	);
+});
+
+/*
+ * B3b: the head-cut bar's words were template English (the "At least ..." titles,
+ * the group label, the settle sentence's frame and its "at least" marker), so a
+ * French reader heard and hovered English. All of it now reads `t()` at render.
+ */
+test("the head-cut bar's titles plural by count in English", () => {
+	const actions = (count) =>
+		translate("ui.chat.canonical.turn_summary.actions_at_least", { count });
+	const messages = (count) =>
+		translate("ui.chat.canonical.turn_summary.messages_at_least", { count });
+	assert.equal(
+		actions(1),
+		"At least 1 action — earlier rows of this turn are not loaded",
+	);
+	assert.equal(
+		actions(2),
+		"At least 2 actions — earlier rows of this turn are not loaded",
+	);
+	assert.equal(
+		actions(1200),
+		"At least 1200 actions — earlier rows of this turn are not loaded",
+	);
+	assert.equal(messages(1), "At least 1 message — earlier rows are not loaded");
+	assert.equal(
+		messages(2),
+		"At least 2 messages — earlier rows are not loaded",
+	);
+});
+
+test("a head-cut group bar speaks and titles itself in the active locale", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	registerCatalogue("fr", {
+		"ui.chat.canonical.segment.group.peer": "⟦fr⟧ pairs",
+		"ui.chat.canonical.turn_summary.messages_at_least":
+			"{count, plural, one {⟦fr⟧ au moins # message} other {⟦fr⟧ au moins # messages}}",
+		"ui.chat.canonical.condense.at_least": "⟦fr⟧ au moins {stated}",
+		"ui.chat.canonical.condense.sentence": "{lead} ⟦fr⟧: {parts} ⟦fr⟧.",
+	});
+	setLocale("fr");
+	t.after(() => {
+		setLocale("en");
+		clearRegisteredCatalogues();
+	});
+	const cut = [
+		peerRecord("fr-p1", { ts: TS + 1_000 }),
+		peerRecord("fr-p2", { ts: TS + 2_000 }),
+		toolRecord("fr-tool", { ts: TS + 3_000, durationS: 1, phase: "running" }),
+	];
+	const mounted = await mount(t, cut, { waiting: true, hasMore: true });
+	await mounted.render(
+		[...cut, answerRecord("fr-final", { ts: TS + 5_000, stopReason: "stop" })],
+		{ hasMore: true, waiting: false },
+	);
+	assert.match(
+		bar(mounted)?.textContent ?? "",
+		/⟦fr⟧ pairs/,
+		"the bar's label",
+	);
+	const titles = [...bar(mounted).querySelectorAll("[title]")].map((node) =>
+		node.getAttribute("title"),
+	);
+	assert.ok(titles.includes("⟦fr⟧ au moins 2 messages"), titles.join("|"));
+	assert.ok(!titles.some((title) => /At least/.test(title)), titles.join("|"));
+	assert.equal(
+		mounted.container.querySelector("[data-condense-announcement]")
+			?.textContent,
+		"⟦fr⟧ pairs ⟦fr⟧: ⟦fr⟧ au moins 2 ⟦fr⟧.",
+	);
+});
+
+test("text-only turn summary retains exit body inert until grid-template-rows transitionend, then unmounts", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:anim-1"),
+		toolRecord("tool:anim-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:anim-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed turn bar mounts zero animated disclosure wrapper DOM at rest",
+	);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:anim-1"), "opening reveals the hidden row");
+	await click(barTrigger(mounted), false);
+	const body = bar(mounted)?.querySelector("[data-disclosure-body]");
+	assert.ok(body, "closing retains the animated body while height collapses");
+	assert.ok(rowBox(mounted, "tool:anim-1"), "row survives during height exit");
+	assert.equal(body.getAttribute("aria-hidden"), "true");
+	assert.equal(body.hasAttribute("inert"), true);
+	await finishExit(bar(mounted), "opacity");
+	assert.ok(
+		rowBox(mounted, "tool:anim-1"),
+		"opacity transitionend must not cut off grid-template-rows exit",
+	);
+	await finishExit(bar(mounted), "grid-template-rows");
+	assert.equal(
+		rowBox(mounted, "tool:anim-1"),
+		null,
+		"row unmounts once grid-template-rows finishes",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"animated wrapper unmounts completely at closed steady state",
+	);
+});
+
+test("turn summary closes immediately without exit retention under prefers-reduced-motion", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	reduceMotion = true;
+	t.after(() => {
+		reduceMotion = false;
+	});
+	const mounted = await mount(t, [
+		userRecord("user:rm-1"),
+		toolRecord("tool:rm-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+		}),
+		answerRecord("answer:rm-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	await click(barTrigger(mounted));
+	assert.ok(rowBox(mounted, "tool:rm-1"));
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:rm-1"),
+		null,
+		"reduced motion unmounts the closed body immediately",
+	);
+	assert.equal(bar(mounted)?.querySelector("[data-disclosure-body]"), null);
+});
+
+test("media-bearing turn summary swaps atomically without exit retention or duplicate images", async (t) => {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const mounted = await mount(t, [
+		userRecord("user:media-1"),
+		toolRecord("tool:media-1", {
+			ts: TS + 1_000,
+			endedAt: TS + 2_000,
+			durationS: 1,
+			images: [shotImage("tool:media-1", 0)],
+		}),
+		answerRecord("answer:media-1", { ts: TS + 3_000, settledAt: TS + 3_000 }),
+	]);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"closed media bar has no animated body",
+	);
+	await click(barTrigger(mounted), false);
+	assert.ok(rowBox(mounted, "tool:media-1"), "opening reveals the media row");
+	await click(barTrigger(mounted), false);
+	assert.equal(
+		rowBox(mounted, "tool:media-1"),
+		null,
+		"closing a media-bearing bar unmounts immediately without exit retention",
+	);
+	assert.equal(
+		bar(mounted)?.querySelector("[data-disclosure-body]"),
+		null,
+		"no exit-retained disclosure body beside the condensed media strip",
+	);
+});
+
+/* -------- Condensing continuity & streaming performance regressions ------ */
+
+const PERF_TS = 1_760_000_000_000;
+
+const perfUserRec = (id, text = "hello", ts = PERF_TS) => ({
+	kind: "user",
+	id,
+	ts,
+	text,
+	images: [],
+});
+
+const perfAssistantRec = (id, text = "answer", extra = {}) => ({
+	kind: "assistant",
+	id,
+	ts: PERF_TS + 1000,
+	text,
+	streaming: false,
+	stopReason: "stop",
+	error: false,
+	...extra,
+});
+
+const perfToolRec = (id, extra = {}) => ({
+	kind: "tool",
+	id: `tool:${id}`,
+	toolCallId: id,
+	toolName: "read",
+	intent: null,
+	args: { path: `file-${id}.ts` },
+	phase: "done",
+	argumentBytes: 0,
+	output: "ok",
+	isError: false,
+	durationS: 0.2,
+	startedAt: PERF_TS + 200,
+	endedAt: PERF_TS + 400,
+	ts: PERF_TS + 200,
+	images: [],
+	added: 0,
+	removed: 0,
+	diff: null,
+	diffTruncatedRows: 0,
+	diffFull: null,
+	stopped: false,
+	notRunReason: null,
+	notRunKind: null,
+	neverSent: false,
+	...extra,
+});
+
+const perfBuildState = (records, extra = {}) => ({
+	...EMPTY_TRANSCRIPT,
+	records,
+	index: new Map(records.map((record, idx) => [record.id, idx])),
+	...extra,
+});
+
+async function mountPerfTranscript(t, initialRecords, initialProps = {}) {
+	__resetTurnCollapseOpen();
+	__resetWatchedRuns();
+	const container = window.document.createElement("div");
+	window.document.body.appendChild(container);
+	const containerRef = { current: container };
+	const root = createRoot(container);
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+		});
+		container.remove();
+	});
+	let currentRecords = initialRecords;
+	let currentProps = initialProps;
+	const renderNow = async (
+		nextRecords = currentRecords,
+		nextProps = currentProps,
+	) => {
+		currentRecords = nextRecords;
+		currentProps = nextProps;
+		const transcript = perfBuildState(nextRecords, nextProps.transcriptExtra);
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client: queryClient },
+					h(CanonicalTranscript, {
+						transcript,
+						frontend: nextProps.frontend ?? {
+							session_id: nextProps.sessionId ?? "perf-session",
+							streaming: Boolean(nextProps.waiting),
+							cwd: "/tmp",
+						},
+						status: nextProps.status ?? "live",
+						waiting: Boolean(nextProps.waiting),
+						starting: Boolean(nextProps.starting),
+						startingAfterId: nextProps.startingAfterId ?? null,
+						startingSession: false,
+						gate: null,
+						loadingOlder: false,
+						onLoadOlder: async () => false,
+						containerRef,
+						isSmallView: false,
+						failure: null,
+						awaitingHydration: false,
+						onReconnect: () => {},
+						...nextProps.extra,
+					}),
+				),
+			);
+		});
+	};
+	await renderNow(initialRecords, initialProps);
+	return { container, render: renderNow };
+}
+
+test("A3: ownerInFlight bridges the 1-frame admitted->turnAlive handoff gap without altering deriveWorkingLine", async (t) => {
+	const echo = perfUserRec("req-1", "run checks", PERF_TS);
+	const running = perfToolRec("c1", { phase: "running", ts: PERF_TS + 100 });
+	const settled = perfToolRec("c1", { phase: "done", ts: PERF_TS + 100 });
+	const streaming = perfAssistantRec("a1", "working...", {
+		streaming: true,
+		stopReason: null,
+		ts: PERF_TS + 200,
+	});
+	const finished = perfAssistantRec("a1", "all done", {
+		streaming: false,
+		stopReason: "stop",
+		ts: PERF_TS + 300,
+	});
+
+	assert.equal(ownerInFlight([echo], "req-1"), false);
+	assert.equal(ownerInFlight([echo, running], "req-1"), true);
+	assert.equal(ownerInFlight([echo, streaming], "req-1"), true);
+	assert.equal(ownerInFlight([echo, settled], "req-1"), false);
+	assert.equal(ownerInFlight([echo, settled, finished], "req-1"), false);
+	// Existing deriveWorkingLine unit contract remains unchanged.
+	assert.equal(
+		deriveWorkingLine({
+			waiting: false,
+			compacting: false,
+			starting: true,
+			startingAfterId: "req-1",
+			gate: false,
+			unavailable: false,
+			records: [echo, running],
+		}),
+		null,
+	);
+
+	// Mounted transcript: starting=true, waiting=false (frontend.streaming lagging 1 frame)
+	// with a running tool keeps paneIsLive=true so the active run renders as an active bar
+	// (`data-segment-active="true"`) and latches watchedRun.
+	const mounted = await mountPerfTranscript(
+		t,
+		[
+			echo,
+			perfToolRec("done-1", { ts: PERF_TS + 10 }),
+			perfToolRec("done-2", { ts: PERF_TS + 20 }),
+			perfToolRec("done-3", { ts: PERF_TS + 30 }),
+			running,
+		],
+		{ waiting: false, starting: true, startingAfterId: "req-1" },
+	);
+	const activeBar = mounted.container.querySelector("[data-turn-summary]");
+	assert.ok(activeBar !== null, "active run condenses immediately into a bar");
+	assert.equal(
+		activeBar.getAttribute("data-segment-active"),
+		"true",
+		"active run stays marked active during 1-frame admitted->turnAlive handoff",
+	);
+	assert.equal(
+		watchedRunOf("perf-session"),
+		"req-1",
+		"live handoff latches watchedRun because paneIsLive is true",
+	);
+
+	// R1-7 / U5: once the stream is terminally unavailable, `hasStartingInFlight`
+	// must NOT keep `paneIsLive = true` stuck (tested on a fresh mount without a
+	// prior live watchedRun latch).
+	await mountPerfTranscript(
+		t,
+		[
+			echo,
+			perfToolRec("done-1", { ts: PERF_TS + 10 }),
+			perfToolRec("done-2", { ts: PERF_TS + 20 }),
+			perfToolRec("done-3", { ts: PERF_TS + 30 }),
+			running,
+		],
+		{
+			sessionId: "a3-unavailable",
+			waiting: false,
+			starting: true,
+			startingAfterId: "req-1",
+			status: "unavailable",
+			extra: { failure: { kind: "network", message: "disconnected" } },
+		},
+	);
+	assert.equal(
+		watchedRunOf("a3-unavailable"),
+		null,
+		"terminal unavailable stream must gate hasStartingInFlight so paneIsLive does not stick true",
+	);
+});
+
+test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when newest answerless run grows", async (t) => {
+	const base = [
+		perfUserRec("u1", "start", PERF_TS),
+		perfToolRec("t1", { ts: PERF_TS + 100 }),
+		perfToolRec("t2", { ts: PERF_TS + 200 }),
+		perfToolRec("t3", { ts: PERF_TS + 300 }),
+	];
+	// Initial idle open: arrives collapsed and settled (baseline).
+	const mounted = await mountPerfTranscript(t, base, {
+		sessionId: "a4-session",
+		waiting: false,
+	});
+	const barBefore = mounted.container.querySelector("[data-turn-summary]");
+	assert.ok(barBefore !== null, "initial idle mount arrives collapsed");
+	assert.equal(
+		barBefore.getAttribute("data-segment-active"),
+		null,
+		"initial idle mount arrives settled",
+	);
+	// Now a new running tool row appends to the tail of the newest answerless run
+	// while `waiting` is still false: synchronous latching marks the bar active
+	// on the SAME commit without remounting it.
+	await mounted.render(
+		[
+			...base,
+			perfToolRec("t4", {
+				ts: PERF_TS + 400,
+				phase: "running",
+				durationS: null,
+				endedAt: null,
+			}),
+		],
+		{
+			sessionId: "a4-session",
+			waiting: false,
+		},
+	);
+	const barAfter = mounted.container.querySelector("[data-turn-summary]");
+	assert.equal(
+		barAfter === barBefore,
+		true,
+		"tail growth preserves exact TurnSummary DOM identity",
+	);
+	assert.equal(
+		barAfter?.getAttribute("data-segment-active"),
+		"true",
+		"tail growth with a running tool latches watchedRun synchronously and marks bar active",
+	);
+	assert.equal(
+		watchedRunOf("a4-session"),
+		"u1",
+		"watchedRun persists to the conversation store",
+	);
+});
+
+test("A5: opening a new run preserves prior tail TurnSummary DOM identity and expanded state", async (t) => {
+	// A settled run closing quietly (`no_reply`) with a non-internal tail
+	// segment (`t4`, `t5`): while it is the newest run, `appendable === true`
+	// gives that tail bar `qg:tool:t4`; when `u2` opens a new run below,
+	// `appendable` flips `true -> false` (`qg:tool:t4` -> `seg:tool:t5`).
+	const tailRun = [
+		perfUserRec("u1", "first task", PERF_TS),
+		perfAssistantRec("a1", "primary answer", { ts: PERF_TS + 100 }),
+		perfToolRec("t4", { ts: PERF_TS + 200 }),
+		perfToolRec("t5", { toolName: "no_reply", args: {}, ts: PERF_TS + 300 }),
+	];
+	// Case 1: reader expands the non-internal tail bar, then sends a new message.
+	const mountedOpen = await mountPerfTranscript(t, tailRun, {
+		sessionId: "a5-open",
+		waiting: false,
+	});
+	const barBeforeOpen = mountedOpen.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.ok(barBeforeOpen !== null, "tail bar renders");
+	const trigger = barBeforeOpen.querySelector("button[aria-expanded]");
+	assert.ok(trigger !== null);
+	await act(async () => {
+		trigger.click();
+	});
+	assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+	await mountedOpen.render(
+		[...tailRun, perfUserRec("u2", "second task", PERF_TS + 5000)],
+		{ sessionId: "a5-open", waiting: true },
+	);
+	const barAfterOpen = mountedOpen.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.equal(
+		barAfterOpen,
+		barBeforeOpen,
+		"expanded tail TurnSummary DOM node must not remount when a new run opens",
+	);
+	assert.equal(
+		barAfterOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"expanded non-internal tail bar must stay expanded when a new run opens",
+	);
+
+	// U1: focusing/selecting a child inside the expanded non-internal `qg:` tail
+	// bar and then blurring/clearing must NOT vanish the bar into loose rows or
+	// evict its `qg:` key and snap it shut on blur.
+	const childRow = barAfterOpen.querySelector('[data-record-id="tool:t4"]');
+	assert.ok(childRow !== null, "expanded tail bar mounts its child row");
+	const childButton = childRow.querySelector("button");
+	assert.ok(
+		childButton !== null,
+		"expanded tail bar child row mounts a focusable button",
+	);
+	await act(async () => {
+		childButton.focus();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusin", { bubbles: true }),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusing a child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusing a child inside expanded non-internal qg: bar keeps aria-expanded='true'",
+	);
+	await act(async () => {
+		childButton.blur();
+		childButton.dispatchEvent(
+			new window.FocusEvent("focusout", {
+				bubbles: true,
+				relatedTarget: null,
+			}),
+		);
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"blurring child inside expanded non-internal qg: bar keeps bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"blurring child inside expanded non-internal qg: bar keeps it open",
+	);
+	// Also exercise `focusHold` via `selectedRecordId` (text selection inside
+	// `[data-record-id="tool:t4"]`), which directly flips `turn-collapse-model`'s
+	// pre-transfer focus hold on the `seg:` key.
+	const origGetSelection = window.getSelection.bind(window);
+	let activeSelectionText = "file-t4.ts";
+	let activeSelectionNode = childRow;
+	window.getSelection = () => ({
+		rangeCount: activeSelectionText ? 1 : 0,
+		anchorNode: activeSelectionText ? activeSelectionNode : null,
+		focusNode: activeSelectionText ? activeSelectionNode : null,
+		toString: () => activeSelectionText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(activeSelectionText && node.contains(activeSelectionNode)),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"focusHold/selection inside expanded non-internal qg: bar must keep bar open",
+	);
+	activeSelectionText = "";
+	activeSelectionNode = null;
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+	assert.equal(
+		mountedOpen.container.querySelector("[data-turn-summary]"),
+		barBeforeOpen,
+		"clearing focusHold/selection inside expanded non-internal qg: bar must keep bar mounted",
+	);
+	assert.equal(
+		barBeforeOpen
+			.querySelector("button[aria-expanded]")
+			?.getAttribute("aria-expanded"),
+		"true",
+		"clearing focusHold/selection must NOT snap expanded non-internal qg: bar shut",
+	);
+
+	// Case 2: collapsed tail bar also keeps the exact same DOM node (no remount).
+	const mountedClosed = await mountPerfTranscript(t, tailRun, {
+		sessionId: "a5-closed",
+		waiting: false,
+	});
+	const barBeforeClosed = mountedClosed.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.ok(barBeforeClosed !== null);
+	await mountedClosed.render(
+		[...tailRun, perfUserRec("u2", "second task", PERF_TS + 5000)],
+		{ sessionId: "a5-closed", waiting: true },
+	);
+	const barAfterClosed = mountedClosed.container.querySelector(
+		"[data-turn-summary]",
+	);
+	assert.equal(
+		barAfterClosed,
+		barBeforeClosed,
+		"collapsed tail TurnSummary DOM node must not remount when a new run opens",
+	);
+});
+
+test("B1/B2/B4/B5/B6: streaming deltas do zero render-time DOM scans/reflows, zero collapsePlan re-runs, and memoized trace components", async (t) => {
+	// Keep all 15 settled turns (47 slots) mounted so the assertion measures
+	// memoization across every mounted turn bar rather than default-on virtualization.
+	const prevDomWindow = window.localStorage.getItem(
+		"canonicalTranscriptDomWindow",
+	);
+	window.localStorage.setItem("canonicalTranscriptDomWindow", "off");
+	t.after(() => {
+		if (prevDomWindow === null)
+			window.localStorage.removeItem("canonicalTranscriptDomWindow");
+		else
+			window.localStorage.setItem(
+				"canonicalTranscriptDomWindow",
+				prevDomWindow,
+			);
+	});
+	// Verify TraceFold, TurnSummary, ToolRow, and TranscriptEntrySlot are all React.memo wrapped.
+	const MEMO_TYPE = Symbol.for("react.memo");
+	assert.equal(ToolRow.$$typeof, MEMO_TYPE, "ToolRow is memoized");
+	assert.equal(TraceFold.$$typeof, MEMO_TYPE, "TraceFold is memoized");
+	assert.equal(TurnSummary.$$typeof, MEMO_TYPE, "TurnSummary is memoized");
+	assert.equal(
+		TranscriptEntrySlot.$$typeof,
+		MEMO_TYPE,
+		"TranscriptEntrySlot is memoized",
+	);
+
+	// Build a realistic 15-turn transcript with tool runs + a streaming tail answer.
+	const records = [];
+	for (let turn = 0; turn < 15; turn++) {
+		const baseTs = PERF_TS + turn * 10_000;
+		records.push(perfUserRec(`u-${turn}`, `Question ${turn}`, baseTs));
+		for (let j = 0; j < 4; j++) {
+			records.push(
+				perfToolRec(`t-${turn}-${j}`, { ts: baseTs + 100 + j * 50 }),
+			);
+		}
+		records.push(
+			perfAssistantRec(`a-${turn}`, `Settled answer ${turn}`, {
+				ts: baseTs + 5000,
+			}),
+		);
+	}
+	const streamBase = PERF_TS + 200_000;
+	records.push(perfUserRec("u-live", "Stream me a response", streamBase));
+	records.push(
+		perfAssistantRec("a-live", "Initial ", {
+			streaming: true,
+			stopReason: null,
+			ts: streamBase + 100,
+		}),
+	);
+
+	const mounted = await mountPerfTranscript(t, records, {
+		sessionId: "b-perf-session",
+		waiting: true,
+	});
+	// Drain queued rAFs so the initial render window widens to mount all 15
+	// settled turns before measuring per-token streaming work.
+	stubUnderfilledViewport(mounted);
+	await flushFrames();
+
+	// Spy on querySelectorAll("[data-lo-entry-key]") and getBoundingClientRect
+	// across 30 streamed prose tokens.
+	let entryKeyQueries = 0;
+	let rectReads = 0;
+	const origQsa = mounted.container.querySelectorAll.bind(mounted.container);
+	mounted.container.querySelectorAll = (selector) => {
+		if (String(selector).includes("data-lo-entry-key")) entryKeyQueries += 1;
+		return origQsa(selector);
+	};
+	const origRect = window.HTMLElement.prototype.getBoundingClientRect;
+	window.HTMLElement.prototype.getBoundingClientRect = function (...args) {
+		rectReads += 1;
+		return origRect.apply(this, args);
+	};
+	t.after(() => {
+		window.HTMLElement.prototype.getBoundingClientRect = origRect;
+	});
+
+	const planBefore = dbgCollapsePlanCalls.count;
+	const rowGroupsBefore = dbgRowGroupsRebuilds.count;
+	const settledBarsBefore = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.ok(settledBarsBefore.length >= 15, "settled turn bars mounted");
+
+	let accumulated = "Initial ";
+	for (let token = 0; token < 30; token++) {
+		accumulated += `word${token} `;
+		const nextRecords = records.slice();
+		// Advance `frame` on every delta just like live `transcript-reducer.ts`
+		// so `isPureAssistantProseDelta` is exercised under real streaming frames.
+		nextRecords[nextRecords.length - 1] = {
+			...nextRecords[nextRecords.length - 1],
+			text: accumulated,
+			frame: { epoch: 1, seq: token + 1 },
+		};
+		await mounted.render(nextRecords, {
+			sessionId: "b-perf-session",
+			waiting: true,
+		});
+	}
+
+	const planDelta = dbgCollapsePlanCalls.count - planBefore;
+	const rowGroupsDelta = dbgRowGroupsRebuilds.count - rowGroupsBefore;
+	assert.equal(
+		planDelta,
+		0,
+		"prose-only streaming tokens must trigger 0 collapsePlan recomputations",
+	);
+	assert.equal(
+		rowGroupsDelta,
+		0,
+		"prose-only streaming tokens with advancing frame must trigger 0 rowGroups/foldRuns rebuilds",
+	);
+	assert.equal(
+		entryKeyQueries,
+		0,
+		"streaming commits must perform 0 querySelectorAll('[data-lo-entry-key]') scans",
+	);
+	assert.equal(
+		rectReads,
+		0,
+		"streaming commits must perform 0 getBoundingClientRect() layout reflow reads",
+	);
+
+	const settledBarsAfter = Array.from(
+		mounted.container.querySelectorAll("[data-turn-summary]"),
+	);
+	assert.equal(settledBarsAfter.length, settledBarsBefore.length);
+	for (let i = 0; i < settledBarsBefore.length; i++) {
+		assert.equal(
+			settledBarsAfter[i],
+			settledBarsBefore[i],
+			`settled bar ${i} must never remount during streaming`,
+		);
+	}
+});
+
+test("R1-5 / U2: selection holds expanded bar open via focusHold and arriving clears on unchanged rows", async (t) => {
+	// Part 1: live tools condense immediately into a unified TurnSummary with
+	// zero TraceFolds; expanding it and selecting text inside keeps it open,
+	// and clearing selection without changing rows releases focusHold cleanly.
+	const initial = [
+		perfUserRec("u1", "inspect", PERF_TS),
+		perfToolRec("t1", { ts: PERF_TS + 100 }),
+		perfToolRec("t2", { ts: PERF_TS + 200 }),
+	];
+	const mounted = await mountPerfTranscript(t, initial, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	assert.equal(
+		mounted.container.querySelector("[data-fold-ids]"),
+		null,
+		"TraceFold is retired in unified condensing",
+	);
+	const barEl = mounted.container.querySelector("[data-turn-summary]");
+	assert.ok(barEl !== null, "live 2-tool run mounts unified TurnSummary");
+	const trigger = barEl.querySelector("button[aria-expanded]");
+	await act(async () => {
+		trigger.click();
+	});
+	const firstRow = barEl.querySelector(
+		'[data-record-kind="tool"][data-record-id="tool:t1"]',
+	);
+	assert.ok(firstRow !== null, "expanding bar mounts child tool row");
+
+	const origGetSelection = window.getSelection.bind(window);
+	let selectedText = "file-t1.ts";
+	window.getSelection = () => ({
+		rangeCount: selectedText ? 1 : 0,
+		anchorNode: selectedText ? firstRow : null,
+		focusNode: selectedText ? firstRow : null,
+		toString: () => selectedText,
+		getRangeAt: () => ({
+			intersectsNode: (node) =>
+				Boolean(selectedText && (node === firstRow || node.contains(firstRow))),
+		}),
+	});
+	t.after(() => {
+		window.getSelection = origGetSelection;
+	});
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	const threeTools = [...initial, perfToolRec("t3", { ts: PERF_TS + 300 })];
+	await mounted.render(threeTools, {
+		sessionId: "r15-deferred-session",
+		waiting: true,
+	});
+	assert.equal(
+		mounted.container.querySelector("[data-turn-summary]") === barEl,
+		true,
+		"appending a 3rd tool preserves exact TurnSummary DOM node",
+	);
+	assert.equal(
+		trigger.getAttribute("aria-expanded"),
+		"true",
+		"expanded bar stays open with active selection",
+	);
+	selectedText = "";
+	await act(async () => {
+		window.document.dispatchEvent(new window.Event("selectionchange"));
+	});
+	window.getSelection = origGetSelection;
+
+	// Part 2: `arriving` becomes empty on the next render with unchanged `rows`.
+	// Mount a live transcript, append a 3-tool unified bar, then expand it with
+	// UNCHANGED `rows`: its newly mounted child rows must NOT receive stale
+	// `.lo-transcript-arrival`.
+	const arrivalBase = [perfUserRec("u-arr", "go", PERF_TS)];
+	const arrivalMounted = await mountPerfTranscript(t, arrivalBase, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const withTools = [
+		...arrivalBase,
+		perfToolRec("af1", { ts: PERF_TS + 100 }),
+		perfToolRec("af2", { ts: PERF_TS + 200 }),
+		perfToolRec("af3", { ts: PERF_TS + 300 }),
+	];
+	await arrivalMounted.render(withTools, {
+		sessionId: "r15-arriving-session",
+		waiting: true,
+	});
+	const barTriggerEl = arrivalMounted.container.querySelector(
+		"[data-turn-summary] button[aria-expanded]",
+	);
+	assert.ok(
+		barTriggerEl !== null,
+		"live 3-tool run arrives as collapsed TurnSummary",
+	);
+	// Click trigger to expand while `rows` is unchanged: `arriving` must now be
+	// empty (ledger.ids already recorded the rows in the prior layout effect).
+	await act(async () => {
+		barTriggerEl.click();
+	});
+	const childToolRow = arrivalMounted.container.querySelector(
+		'[data-record-kind="tool"][data-record-id="tool:af1"]',
+	);
+	assert.ok(childToolRow !== null, "expanding TurnSummary mounts child rows");
+	assert.equal(
+		childToolRow.classList.contains("lo-transcript-arrival"),
+		false,
+		"re-render with unchanged rows must not serve stale arriving IDs",
+	);
+});
+
+test("R1-3 / U3: structural swap with !domWindow.enabled reads live grown slot height via slotElementsRef (0 DOM scans)", async (t) => {
+	// Initial mount: lone opening peer receipt stays inline (lone opening receipt
+	// safety rule), then receives a tool call to trigger a genuine `inline` ->
+	// `turn` structural representation swap.
+	const initial = [peerRecord("p-g1", { ts: PERF_TS + 100 })];
+	const origRect = window.HTMLElement.prototype.getBoundingClientRect;
+	let slotHeight = 24;
+	const rectReadsByKey = new Map();
+	window.HTMLElement.prototype.getBoundingClientRect = function () {
+		const key = this.dataset?.loEntryKey;
+		if (key) {
+			rectReadsByKey.set(key, (rectReadsByKey.get(key) ?? 0) + 1);
+			return {
+				top: 100,
+				bottom: 100 + slotHeight,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: slotHeight,
+				x: 0,
+				y: 100,
+			};
+		}
+		if (this.hasAttribute?.("data-lo-transcript-scroll")) {
+			return {
+				top: 0,
+				bottom: 800,
+				left: 0,
+				right: 600,
+				width: 600,
+				height: 800,
+				x: 0,
+				y: 0,
+			};
+		}
+		return {
+			top: 100,
+			bottom: 100 + slotHeight,
+			left: 0,
+			right: 600,
+			width: 600,
+			height: slotHeight,
+			x: 0,
+			y: 100,
+		};
+	};
+	t.after(() => {
+		window.HTMLElement.prototype.getBoundingClientRect = origRect;
+	});
+
+	const mounted = await mountPerfTranscript(t, initial, {
+		sessionId: "r13-grown-slot",
+		waiting: true,
+	});
+	// Simulate the inline slot growing from 24px (cached at initial mount in
+	// `slotExtents`) to 180px before collapsing into a unified TurnSummary.
+	slotHeight = 180;
+	rectReadsByKey.clear();
+	let entryKeyQueries = 0;
+	const origQsa = mounted.container.querySelectorAll.bind(mounted.container);
+	mounted.container.querySelectorAll = (selector) => {
+		if (String(selector).includes("data-lo-entry-key")) entryKeyQueries += 1;
+		return origQsa(selector);
+	};
+
+	// Trigger structural representation swap (`inline` -> `turn`) by appending a
+	// second receipt so the lone opening receipt joins a condensed receipt group.
+	await mounted.render(
+		[...initial, peerRecord("p-g2", { ts: PERF_TS + 300 })],
+		{
+			sessionId: "r13-grown-slot",
+			waiting: true,
+		},
+	);
+
+	assert.equal(
+		entryKeyQueries,
+		0,
+		"structural swap must read outgoing slot via slotElementsRef with 0 querySelectorAll scans",
+	);
+	assert.ok(
+		(rectReadsByKey.get("p-g1") ?? 0) > 0,
+		"structural swap with !domWindow.enabled must read live outgoing slot height via getBoundingClientRect",
+	);
+	const barSlotShell = mounted.container.querySelector(
+		'[data-lo-entry-key="p-g1"] [data-lo-transition-phase]',
+	);
+	assert.ok(
+		barSlotShell !== null,
+		"TurnSummary slot mounted with transition shell",
 	);
 });

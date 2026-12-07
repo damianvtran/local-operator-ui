@@ -3178,8 +3178,11 @@ test("the real page/content/composer wires the tested serving context and decisi
 	assert.ok(page.includes("modelAccessLocality(state.sessions, sessionId)"));
 	assert.ok(
 		page.includes(
-			"frontend: canonical.frontend ?? canonical.heldFrontend,\n\t\t\t\t\t\tservingLocality,",
+			"const displayFrontend =\n\t\tcanonical.frontend ?? canonical.heldFrontend ?? canonical.cachedFrontend;",
 		),
+	);
+	assert.ok(
+		page.includes("frontend: displayFrontend,\n\t\t\t\t\t\tservingLocality,"),
 	);
 	assert.ok(content.includes('servingLocality?: "local" | "remote"'));
 	assert.ok(content.includes("sessionStatus={sessionStatus}"));

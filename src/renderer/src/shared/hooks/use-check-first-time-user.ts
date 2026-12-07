@@ -56,13 +56,17 @@ export const useCheckFirstTimeUser = () => {
 		staleTime: 5000,
 		retry: false,
 	});
-	const {
-		isModalComplete: isOnboardingComplete,
-		isModalActive: isOnboardingActive,
-		activateModalOnboarding: activateOnboarding,
-		deactivateModalOnboarding: deactivateOnboarding,
-		resetOnboarding,
-	} = useOnboardingStore();
+	const isOnboardingComplete = useOnboardingStore(
+		(state) => state.isModalComplete,
+	);
+	const isOnboardingActive = useOnboardingStore((state) => state.isModalActive);
+	const activateOnboarding = useOnboardingStore(
+		(state) => state.activateModalOnboarding,
+	);
+	const deactivateOnboarding = useOnboardingStore(
+		(state) => state.deactivateModalOnboarding,
+	);
+	const resetOnboarding = useOnboardingStore((state) => state.resetOnboarding);
 
 	let census: CensusInput;
 	if (capabilities.isPending) {
@@ -108,6 +112,7 @@ export const useCheckFirstTimeUser = () => {
 
 	return {
 		isFirstTimeUser,
+		onboardingDecision: decision,
 		isOnboardingActive,
 		activateOnboarding,
 		deactivateOnboarding,

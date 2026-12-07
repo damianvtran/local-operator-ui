@@ -1577,9 +1577,10 @@ test("the picker lists the providers by itself, on the backend's cadence", () =>
 		"Checking…",
 		"and the automatic label fits INSIDE the reserved width (design D1)",
 	);
-	assert.ok(
-		picker.includes('className="min-w-[149px]"'),
-		"the refresh slot reserves the IDLE label's own box (149px, read off the DOM), so the narrower busy labels swap inside a slot whose edges do not move and the controls beside it do not slide (design D1: 38px, twice per open and again on every cadence tick)",
+	assert.match(
+		picker,
+		/className="[^"]*min-w-\[172px\][^"]*"/,
+		"the tonal refresh slot reserves the IDLE icon+label's own box (172px), so the narrower busy labels swap inside a slot whose edges do not move and the controls beside it do not slide (design D1: 38px, twice per open and again on every cadence tick)",
 	);
 	assert.match(
 		picker,
@@ -2168,7 +2169,11 @@ test("the handle reconciles the paint against the owner's own frames", () => {
 	// Under `features.settings_intents` a durable intent's target outranks the
 	// handle's paint (PR #1823: the pickers no longer arm the paint there); the
 	// handle's paint is still what the strip draws everywhere else.
-	assert.match(page, /pendingModel: intentModel \?\? canonical\.pendingModel/);
+	// Hoisted into `effectivePendingModel` so `liveSessionStatus` memoizes on the resolved value.
+	assert.match(
+		page,
+		/const effectivePendingModel = intentModel \?\? canonical\.pendingModel;[\s\S]*?pendingModel: effectivePendingModel,/,
+	);
 	const strip = source("features/chat/session-status/session-status-strip.tsx");
 	/*
 	 * Reviewer round 1, major 1: the paint outranks the IDENTITY reading only.

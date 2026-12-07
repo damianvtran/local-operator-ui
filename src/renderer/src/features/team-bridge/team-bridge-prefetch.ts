@@ -57,7 +57,7 @@ import {
 import { teamBridgeKeys } from "./team-bridge-keys";
 import {
 	isNotAMemberRefusal,
-	isPreviewConversation,
+	isTeamBridgeMetadataOnly,
 } from "./team-bridge-model";
 import { teamBridgeMessagesQueryOptions } from "./use-team-bridge";
 
@@ -190,17 +190,19 @@ function intentBudgetLeft(scheduler: Scheduler): boolean {
 /**
  * Which rows to warm, in order: every unread conversation first (the reader is
  * most likely to open those), then the most recently active. Preview rows
- * (a discoverable channel the reader is not in) and archived rows are skipped:
- * their history read is refused or rare.
+ * and pending human invitations are metadata-only; archived rows are rarely
+ * opened. None should spend a history warm.
  */
 export function teamBridgePrefetchCandidates(
 	rows: readonly TeamBridgeConversation[],
-	limits: { recent?: number; max?: number } = {},
+	limits: { recent?: number; max?: number; accountId?: string } = {},
 ): TeamBridgeConversation[] {
 	const recent = limits.recent ?? TEAM_BRIDGE_PREFETCH_RECENT;
 	const max = limits.max ?? TEAM_BRIDGE_PREFETCH_MAX;
 	const readable = rows.filter(
-		(row) => row.status !== "archived" && !isPreviewConversation(row),
+		(row) =>
+			row.status !== "archived" &&
+			!isTeamBridgeMetadataOnly(row, limits.accountId),
 	);
 	// `?? ""`: the contract requires the field, but a cache entry seeded by hand
 	// (a story, a test fixture) may lack it, and a sort must not throw in a
@@ -295,7 +297,7 @@ function drain(client: QueryClient, scheduler: Scheduler): void {
 export function prefetchTeamBridgeConversations(
 	client: QueryClient,
 	accountId: string | undefined,
-	rows: readonly Pick<TeamBridgeConversation, "id" | "tenant_id">[],
+	rows: readonly TeamBridgeConversation[],
 ): void {
 	if (!accountId) return;
 	const scheduler = schedulerFor(client);
@@ -305,6 +307,7 @@ export function prefetchTeamBridgeConversations(
 		scheduler.queue.filter((job) => job.kind === "plan").length;
 	for (const row of rows) {
 		if (room <= 0) break;
+		if (isTeamBridgeMetadataOnly(row, accountId)) continue;
 		const options = teamBridgeMessagesQueryOptions(
 			client,
 			row.id,
@@ -348,7 +351,11 @@ export function prefetchTeamBridgeConversationNow(
 	row: TeamBridgeConversation,
 	intent: TeamBridgePrefetchIntent = "hover",
 ): void {
-	if (!accountId || isPreviewConversation(row) || row.status === "archived")
+	if (
+		!accountId ||
+		isTeamBridgeMetadataOnly(row, accountId) ||
+		row.status === "archived"
+	)
 		return;
 	const scheduler = schedulerFor(client);
 	if (isHeld(scheduler, accountId)) return;

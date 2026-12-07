@@ -1,46 +1,38 @@
 name: Pre-Release CI Testing
 
+# Consolidated 2-job Linux PR CI (Option 2B):
+#  - `CI Gate` (`ci-gate`, ubuntu-latest): single checkout + single
+#    `pnpm install --frozen-lockfile --ignore-scripts`, runs base-ref
+#    `ci-scope.mjs`, `version-bump-guard` on PRs, and every scope-flagged static
+#    check (`runtime-deps`, `lint`, `i18n-coverage`, `locale-activation`,
+#    `condense-parity`, `evidence`, `audit`, `check-types`, path-scoped
+#    `release-contracts`, `guards`, `browser-owner-finish`). Exits in ~20s with
+#    zero install on 1-line `chore(release)` version bumps and docs-only PRs.
+#  - `Bytecode Build Check` (`bytecode-build`, ubuntu-latest, literal
+#    matrix-free required check): runs base-ref `ci-scope.mjs` and compiles ONLY
+#    `main` (+ `preload`) to V8 bytecode (`LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm
+#    build`) without compiling the 7,600+ module renderer, then asserts
+#    `out/main/index.jsc`. Fast green no-op when `bytecode == 'false'`.
+#  - Zero macOS jobs on PR pushes: `bytecode-build-macos`, `qa-bundle`, and
+#    `music-acceptance` are opt-in `workflow_dispatch` only, and macOS `npx`
+#    smoke + `Native App Proofs (macOS)` run nightly in `full-suite.yml`.
+#  - No `push: main` trigger: branch ruleset enforces `CI Gate`, `Bytecode Build
+#    Check`, and `Merge gate (full suite)` with zero bypasses on every PR before
+#    merge, and nightly `full-suite.yml` covers `main` drift.
 on:
-  push:
-    branches:
-      # ONLY `main` here, deliberately, and for the same reason the backend
-      # repository dropped `dev-*` from its own push list in 6f8cae2e35bc
-      # ("ci: stop the queue eating itself on a 20-job concurrency cap").
-      #
-      # `dev-*` used to be in this list as well, which double-billed every
-      # feature branch: a `dev-*` branch with an open PR fired a `push` run AND
-      # a `pull_request` run for the SAME commit, two identical sets of jobs
-      # whose results nobody read twice. The `pull_request` trigger below
-      # already covers feature branches, so dropping `dev-*` here halves the
-      # per-commit cost without reducing what is actually tested.
-      #
-      # Measured on 2026-10-19, the account-wide runner pool was saturated:
-      # 26-28 runs in flight across three repositories, 53-118 jobs queued, a
-      # median pending-job age of 25.8 minutes, and a four-minute sample in
-      # which zero jobs started. Every job that gates nothing is a job that
-      # makes a release gate wait.
-      #
-      # FIVE `dev-*` branches exist here and NOT ONE of them has an open pull
-      # request, so every push to any of them ran this whole job set to gate
-      # nothing at all. A `dev-*` branch with NO open PR now gets no CI until
-      # the PR is opened. That is the intended trade: CI exists to gate review
-      # and merge, and an un-PR'd branch is gating nothing -- and the manual
-      # dispatch trigger further down this block is the escape hatch for
-      # exactly that case.
-      - main
-  # Pull requests run this workflow so the runtime-dependency guard below fires
-  # before the merge: GitHub cannot run a single job from a workflow whose
-  # trigger excludes the event, and a guard that only fires on `push` fires
-  # after the merge, which is too late to stop an unvetted dependency shipping.
-  # The rest of the job set riding along is the cost of that, not the reason.
   pull_request:
-  # The manual escape hatch, and it is a REQUIREMENT rather than a nicety now
-  # that `dev-*` has left the push list above: a branch with no open pull
-  # request gets no CI at all, so this is the only way to run the job set
-  # against such a branch by hand. The backend repository has the same
-  # trigger for the same reason.
   workflow_dispatch:
     inputs:
+      qa_bundle:
+        description: 'Build and upload isolated plain-JS QA bundle artifact'
+        type: boolean
+        required: false
+        default: false
+      bytecode_macos:
+        description: 'Build and upload macOS arm64 native bytecode artifact'
+        type: boolean
+        required: false
+        default: false
       music_acceptance_mode:
         description: 'off; Core preflight only; or explicitly admitted single native acceptance'
         type: choice
@@ -48,33 +40,8 @@ on:
         required: false
         default: 'off'
 
-# Cancellation exists for SUPERSEDED PR COMMITS; `main` coalesces instead.
-#
-# `cancel-in-progress` is keyed on `pull_request` `synchronize` ONLY, so a
-# force-push or follow-up commit on a pull request cancels an in-progress run
-# on a head nobody is waiting for, while `opened`, `reopened`,
-# `workflow_dispatch` and `push` to `main` never kill a running suite.
-#
-# NON-RELEASE `main` PUSHES COALESCE INTO `'ci-main'` (one running + newest
-# pending, matching `full-suite.yml`), rather than giving every merge commit
-# its own per-SHA group. Measured on 2026-10-19..11-18, giving each `main`
-# merge its own `github.sha` group started N parallel job sets across a shared
-# runner pool (40 standard / 5 macOS slots account-wide), turning bursts of
-# merges into multi-minute queues for active PRs even though every merged PR
-# already ran `ci.yml` and `full-suite.yml` on its head. With `cancel-in-progress`
-# false on `main`, the run already building finishes undisturbed and any burst
-# while it runs collapses to the newest `main` tip waiting behind it.
-#
-# RELEASE COMMITS (`chore(release)...`) AND `workflow_dispatch` ON `main` KEEP
-# THEIR OWN PER-SHA GROUP (`ci-main-release-<event>-<sha>`): a release bump is
-# the tagged commit `publish.yml` ships, so its record must never be evicted
-# from the pending slot by a later merge, and an explicit dispatch on `main`
-# must run the exact SHA asked for rather than coalesce into the push slot.
-#
-# MEASURED ON 2026-10-20: if a job reports `cancelled` without a superseding
-# `synchronize` push, read the closest job annotation before blaming this block:
-# GitHub also reports a job that exceeded `timeout-minutes` as `cancelled`
-# (e.g. runs 39489336612, 39489768296, 39491353371 hit the 50m0s ceiling).
+# Cancel superseded PR synchronize runs; coalesce non-release main dispatches
+# while preserving per-SHA records for release commits and explicit dispatches.
 concurrency:
   group: >-
     ${{ github.ref == 'refs/heads/main'
@@ -85,104 +52,38 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
 
 jobs:
-  # Classifies this diff and exposes one flag per job, so a pull request that
-  # cannot affect a job does not pay for it. The module is
-  # `scripts/ci-scope.mjs`, which is ALSO what `pnpm check-changed` runs, so the
-  # local gate and CI cannot drift into two opinions about which gates apply.
-  #
-  # WHY THIS JOB CAN NEVER BE GATED ON THE EVENT: every gated job below
-  # `needs:` it, and `needs:` skips a dependent when a needed job was skipped,
-  # so an `if: github.event_name == 'pull_request'` here would skip the ENTIRE
-  # workflow on a push to `main`. The event-conditional behaviour lives inside
-  # the module, which returns every flag TRUE for anything that is not a
-  # `pull_request`: `main` is the safety net for the narrowed pull-request
-  # matrix, and it is the one place a misclassification is ever contradicted.
-  #
-  # The diff is `git diff <HEAD^1> HEAD` - the RECOMPUTED `refs/pull/N/merge`'s
-  # first parent - NOT `github.event.pull_request.base.sha`, for the reason
-  # measured in the `scripts`-scope step in the `lint` job: a frozen base goes
-  # stale the moment `main` moves and sweeps in commits this PR never wrote.
-  # NOT `github.event.before` either: the zero SHA on a new branch, unreachable
-  # after a force push.
-  #
-  # It reads the classifier from the BASE revision, never from this PR's copy: a
-  # PR that edits the classifier must not be able to disarm the gates that
-  # classify it. A base copy that is absent is not an error - the fallback runs
-  # the checked-in copy in `--all` mode and warns.
-  #
-  # The three files it copies are the module's transitive relative-import
-  # closure, and `scripts/ci-scope.test.mjs` derives that closure from the source
-  # and fails if this list drifts from it. A missing sibling makes node exit
-  # before a single output is written, and because every gate reads
-  # `<flag> != 'false'` that failure is SILENT: every job runs on every pull
-  # request forever, which looks exactly like the design working. The backend
-  # repository shipped precisely that defect first - correct classifier, dead
-  # gate, and a green run of its own - so the copy list is asserted rather than
-  # remembered, and each copy is guarded so a base revision that predates one of
-  # them takes the warn-and-run-everything path instead of failing the step.
-  #
-  # `--root` is passed EXPLICITLY even though the module resolves the repository
-  # from its invocation directory on its own. That redundancy is the point: two
-  # independent fixes beat one clever default, and the copy runs from outside the
-  # checkout, which is exactly where a module trusting its own path resolves
-  # nothing.
-  #
-  # The flags are the strings 'true'/'false', and every gate below reads
-  # `!= 'false'` rather than `== 'true'`. That is load-bearing: an output that
-  # was never written is EMPTY, `'' == 'true'` is false, and a classifier that
-  # died would therefore produce a fully green pull request that ran nothing.
-  changes:
-    name: Change Scope
+  # ONE stable required check name (`CI Gate`), consolidated into one Linux VM
+  # instead of 11-14 tiny VMs so each PR push pays one checkout, one cached
+  # `--ignore-scripts` install (zero on release bumps / docs), and 1 billed VM.
+  ci-gate:
+    name: CI Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      lint: ${{ steps.classify.outputs.lint }}
-      types: ${{ steps.classify.outputs.types }}
-      unit: ${{ steps.classify.outputs.unit }}
-      bytecode: ${{ steps.classify.outputs.bytecode }}
-      evidence: ${{ steps.classify.outputs.evidence }}
-      i18n: ${{ steps.classify.outputs.i18n }}
-      runtime_deps: ${{ steps.classify.outputs.runtime_deps }}
-      audit: ${{ steps.classify.outputs.audit }}
-      pack: ${{ steps.classify.outputs.pack }}
-      parity: ${{ steps.classify.outputs.parity }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-        # Two commits, which is the whole requirement: `HEAD^1` has to be in the
-        # clone. Same shape as version-bump-guard.yml.
         with:
+          # Depth 2 puts `HEAD^1` (base of the recomputed PR merge ref) and
+          # `HEAD^2` (exact PR head) in the clone without unshallowing.
           fetch-depth: 2
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      # No pnpm, no `pnpm install`, and nothing to keep in step with the pnpm
-      # pin below: the classifier is node builtins plus the two files it
-      # imports, so a broken dependency resolution can never decide what runs.
-      # Same argument as version-bump-guard.mjs's "a guard that needs an install
-      # is a guard that goes red for reasons unrelated to versions".
+      # Read the classifier from the BASE revision (`HEAD^1`) into $RUNNER_TEMP
+      # so a PR cannot disarm the checks that classify it. Fails open (`--all`)
+      # if the base copy or any of its transitive imports is absent.
       - name: Classify the change
         id: classify
         run: |
           set -uo pipefail
           base="$(git rev-parse HEAD^1 2>/dev/null || true)"
-          # ONE `git show` PER FILE the module imports, INTO $RUNNER_TEMP, and each
-          # one guarded. The guard is not decoration: GitHub runs a `run:` block
-          # under `bash -e` (this repository's job logs print
-          # `shell: /usr/bin/bash -e {0}`), so an unguarded
-          # `git show "$base:<path>"` for a file the base revision does not have -
-          # the ordinary state of a PR that ADDS an import - aborts the step before
-          # it writes a single output, i.e. a RED `Change Scope` on a legitimate PR.
-          # The contract is the opposite of that: a base this step cannot read from
-          # is a warn-and-run-everything, because a gate that reds an honest PR is
-          # a gate people learn to route around. `scripts/ci-scope.test.mjs`
-          # derives this list from the module's own imports, fails if it drifts, and
-          # drives both branches below against real scratch repositories - including
-          # that the file executed really is the base revision's.
           copied=false
           if [ -n "$base" ] && git cat-file -e "$base:scripts/ci-scope.mjs" 2>/dev/null; then
             copied=true
@@ -196,73 +97,19 @@ jobs:
               --root "$GITHUB_WORKSPACE" \
               --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
           else
-            echo "::warning title=Change classification unavailable::no complete classifier at the base commit, so this diff cannot be classified. Running every job rather than guessing."
+            echo "::warning title=Change classification unavailable::no complete classifier at the base commit, so this diff cannot be classified. Running every check rather than guessing."
             node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
               --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
           fi
 
-  # Rejects a `package.json` version bump outside a `chore(release):` pull
-  # request (and rejects a `chore(release):` PR whose diff does NOT bump the
-  # version). Folded from the standalone `version-bump-guard.yml` workflow into
-  # `ci.yml` behind `CI Gate` (matching core `ci.yml`), so:
-  #  1. one fewer workflow/runner spin-up fires on every PR push, and
-  #  2. a red guard now fails `CI Gate`, making an unauthorized bump
-  #     mechanically fatal under branch protection rather than advisory.
-  #
-  # Gated on the EVENT (`pull_request`) rather than on a `changes` scope flag:
-  # a PR must never influence whether the guard that reads its own version line
-  # runs, and on a version-only release PR where every scope flag is `false`,
-  # this job and `changes` are the exact checks that run. `CI Gate` accepts
-  # `skipped` for this job ONLY when `github.event_name != 'pull_request'`.
-  version-bump-guard:
-    name: Version Bump Guard
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    # Generous against the ~15-30 s this takes. It exists so a wedged step cannot
-    # hold a runner for the 360-minute default.
-    timeout-minutes: 5
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          # Two commits is all the diff below needs, but the checkout is the
-          # `refs/pull/N/merge` commit, so HEAD^1 (the base side) and HEAD^2
-          # (the PR side) must both be present. `fetch-tags` stays off on
-          # purpose — the tag list comes from `git ls-remote`, and tags this
-          # shallow are unreachable anyway (see scripts/version-bump-guard.mjs).
-          fetch-depth: 2
-
-      # No `pnpm install`: the guard imports node builtins only, so this job is
-      # a checkout and one node process. A guard that needs a dependency
-      # install is a guard that goes red for reasons unrelated to versions.
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
+      # Event-gated on `pull_request` (never scope-flagged): a PR must never
+      # influence whether the guard reading its own version line runs. Node
+      # builtins only, so release-bump PRs finish in ~20s with zero install.
       - name: Reject a version bump outside a release PR
+        if: github.event_name == 'pull_request'
         env:
-          # Read through the environment rather than interpolated into the
-          # script: a PR title is attacker-controlled text, and inlining it
-          # directly would let a crafted title inject shell.
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          # The verdict IS the output: every path that decides anything prints at
-          # least one line, and the guard exits on the verdict. So an exit of 0 with
-          # NOTHING printed is not a pass - it is the shape a guard that never ran
-          # takes, which is exactly what reaching the script through a symlinked
-          # directory used to produce (`scripts/entry-point.mjs` fixes that at the
-          # source: nothing was printed and the status was 0, so this job went green
-          # having checked nothing). The status is captured rather than left to
-          # `set -e` because the two facts have to be told apart: a refusal prints
-          # its reason, a silence does not.
-          #
-          # `|| status=$?` and not `verdict="$(...)"` followed by `status=$?` on the
-          # next line: this step's shell is `bash -e {0}` (no `defaults.run.shell`
-          # anywhere in this directory), so a bare substitution that FAILS aborts the
-          # step AT that line and the annotation below - the refusal's own reason,
-          # which is the product of this job - never prints. `-e` does not fire on a
-          # command in a `||` list, so the code is recorded and the reason survives.
           set -uo pipefail
           status=0
           verdict="$(node scripts/version-bump-guard.mjs)" || status=$?
@@ -273,480 +120,176 @@ jobs:
           fi
           exit "$status"
 
-  lint:
-    name: Lint
-    needs: [changes]
-    # `!cancelled()` is required here rather than decorative: GitHub applies an
-    # implicit `success()` to any `if:` that contains no status-check function,
-    # and `needs:` skips a job when a needed job was SKIPPED - so without it a
-    # deliberate skip would collateral-skip every dependent. Every gate reads
-    # `!= 'false'` and never `== 'true'`: an output that was never written is
-    # EMPTY, and `'' == 'true'` is false, so a classifier that died would
-    # otherwise produce a fully green pull request that ran nothing.
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.lint != 'false'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        # Two commits rather than the default one: the scripts-scope step below
-        # diffs this change against the FIRST PARENT of the merge commit that
-        # `pull_request` checks out - the base branch as of this run - so depth 2 is
-        # what puts that parent, and the merge base with it, in the clone. The
-        # alternative - unshallowing - pulls this repository's whole pack, measured
-        # at ~835 MB in this clone.
-        with:
-          fetch-depth: 2
-
-      # pnpm is pinned here, and the pin is load-bearing rather than a preference:
-      # pnpm 10.29.3 through at least 10.34.x drops dependency edges from
-      # `pnpm list --prod --json --depth Infinity` - the command electron-builder
-      # runs to decide what to copy into app.asar - so the packaged app can ship
-      # without a module it needs. Measured on this repo, same tree, only pnpm
-      # changed: 10.30.3 reports the `debug` node reached through
-      # electron-updater -> builder-util-runtime without its `ms` dependency, so
-      # the packager copies 43 packages / 5.2 MB and the built app dies at
-      # launch with `Cannot find module 'ms'` from
-      # app.asar/node_modules/debug/src/common.js; 10.29.2 reports that edge,
-      # copies 96 packages / 6.0 MB, and the app starts.
-      # Upstream: pnpm/pnpm#10601 (last known good 10.29.2). Do not raise this
-      # pin without re-measuring that command; see the pnpm section in AGENTS.md.
-      - name: Install pnpm
-        # pinned: see the pnpm note above this step
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run Biome lint
-        run: pnpm lint
-
-      # `pnpm lint` names the paths it checks by hand, and `scripts/` - where this
-      # repository keeps its proof harnesses, evidence rigs and release gates - was
-      # not among them, so a formatter error introduced by a merged pull request
-      # rode through this job green. This step checks the files THIS change touches
-      # under `scripts/`, against the base commit it was built on.
-      #
-      # It runs through `pnpm lint:scripts` rather than spelling `biome check
-      # scripts/` here so the scope lives in one place: the same command is what a
-      # developer runs before pushing, and the base ref is the only thing CI adds.
-      # It checks the files a change touches rather than the whole tree because
-      # `scripts/` carries 245 pre-existing errors across 106 files (88 formatter,
-      # 18 organizeImports, 139 lint rules, measured on main) - a burn-down of its
-      # own, and one that would red this job for files the change never opened.
-      # Widening `pnpm lint` to name `scripts/` outright is the follow-up once that
-      # backlog is gone; `scripts/check-scripts-lint.mjs` documents the whole shape.
-      #
-      # `pull_request` only, deliberately: the gate compares against a base commit,
-      # which a push does not carry (`github.event.before` is the zero SHA on a new
-      # branch and can be unreachable after a force push), and every change on
-      # `main` arrives through a pull request that already ran this. A base the gate
-      # cannot resolve is FAILED, never "nothing changed".
-      #
-      # THAT BASE IS `HEAD^1`, NOT `github.event.pull_request.base.sha`. Actions
-      # checks out the RECOMPUTED `refs/pull/N/merge`, whose first parent is the base
-      # branch as of this run, while the payload's `base.sha` is frozen when the
-      # event fires. Once the base branch moves - which is what the release window
-      # this repository works in does continuously - that frozen commit is a strict
-      # ancestor of `HEAD^1`, `merge-base` returns it unchanged, and the diff from it
-      # charges this change for commits the base itself landed: rehearsed against
-      # this pull request's own head with `--since <base>~15`, 122 files, more than
-      # 20 of them carrying dirt the change never opened. `git rev-parse HEAD^1`
-      # cannot silently degrade either: an empty `LINT_SINCE` is a refusal in
-      # `scripts/check-scripts-lint.mjs`, not a fall back to `origin/main`.
-      # `scripts/version-bump-guard.mjs` reads its diff the same way, for the same
-      # event shape and the same reason.
-      - name: Check the scripts tree's lint scope over this change
-        if: github.event_name == 'pull_request'
-        run: LINT_SINCE="$(git rev-parse HEAD^1)" pnpm lint:scripts
-
-      # A gate whose contract is asserted nowhere is how this one's hole appeared in
-      # the first place, so the cases that decide its verdict are driven here too,
-      # against real scratch repositories and the same biome.
-      - name: Check the scripts scope gate's own cases
-        run: node --test scripts/check-scripts-lint.test.mjs
-
-  # `i18n/languages.json` promises every shipped language carries every English
-  # key, and `i18n/coverage-allowance.json` is only shrink-only if something
-  # CHECKS it at merge time. Before this job the whole policy was a `package.json`
-  # script nothing invoked, so the promise was documentation. The job runs the
-  # same catalogue and coverage gates a developer runs through `pnpm check-i18n`,
-  # plus the base-aware added-literal guard. Both diff-aware halves receive the
-  # base ref their comparisons need.
-  #
-  # THAT BASE IS `HEAD^1`, NOT `github.event.pull_request.base.sha`, for the
-  # reason the `lint:scripts` step above records: Actions checks out the
-  # recomputed `refs/pull/N/merge`, whose first parent is the base branch as of
-  # this run, while the payload's SHA is frozen when the event fires. So
-  # `fetch-depth: 2` is all this job needs - and on a push to `main`, `HEAD^1` is
-  # the commit before the merge, so the comparison still runs there rather than
-  # degrading to `origin/main` (which a push checkout may not carry at all).
-  #
-  # The classifier selects catalogue changes through `i18n`; `types` also turns
-  # this job on for renderer/source diffs so the added-literal guard sees them.
-  # Both flags use the workflow's fail-closed empty-output convention.
-  i18n-coverage:
-    name: Language Coverage
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      (needs.changes.outputs.i18n != 'false' ||
-      needs.changes.outputs.types != 'false')
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Check the catalogues, the scanner, the ledger and context parity
-        run: pnpm check-i18n:catalogues
-
-      - name: Check newly added literal copy against the pull request base
-        run: pnpm check-i18n:added-strings --base "$(git rev-parse HEAD^1)"
-
-      - name: Check language coverage against the pull request base
-        run: pnpm check-i18n:coverage --allowance-base "$(git rev-parse HEAD^1)"
-
-  runtime-deps:
-    # What the packaged app ships as node_modules is decided entirely by
-    # package.json `dependencies`: electron-vite's externalizeDepsPlugin()
-    # externalises exactly that set and electron-builder copies it wholesale into
-    # Resources/app.asar, while Vite has already bundled the renderer into
-    # out/renderer. A renderer-only or build-only package that sits in that
-    # section therefore ships to every user - at v0.19.6 the 65 declared
-    # production dependencies put ~470 MB of never-loaded node_modules into a
-    # 1.0 GB install. This job fails on any production dependency the allowlist
-    # in scripts/check-runtime-deps.mjs has not vetted. It deliberately has no
-    # install step: the check reads package.json and nothing else.
-    name: Runtime Dependencies
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.runtime_deps != 'false'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
+      # Node builtins only: verify declared production dependencies against the
+      # allowlist before spending any install time.
       - name: Check the runtime dependency allowlist
-        # Wrapped in `scripts/require-report.sh` because this step reads an exit
-        # status and nothing else: reached through a path spelling the script could
-        # not resolve it exited 0 having printed nothing, and the job went green
-        # having checked nothing. The helper refuses an empty success instead.
-        # `check-runtime-deps.test.mjs` drives that case for real.
+        id: check_runtime_deps
+        if: steps.classify.outputs.runtime_deps != 'false'
         run: bash scripts/require-report.sh "Runtime dependency allowlist" node scripts/check-runtime-deps.mjs
 
-  check-types:
-    name: Type Checking
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.types != 'false'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
+      # Skip pnpm setup and install completely on 1-line release bumps and
+      # docs-only PRs where every remaining scope flag is `false`.
       - name: Install pnpm
+        if: >-
+          steps.classify.outputs.lint != 'false' ||
+          steps.classify.outputs.types != 'false' ||
+          steps.classify.outputs.unit != 'false' ||
+          steps.classify.outputs.evidence != 'false' ||
+          steps.classify.outputs.i18n != 'false' ||
+          steps.classify.outputs.audit != 'false' ||
+          steps.classify.outputs.parity != 'false' ||
+          steps.classify.outputs.release_contracts != 'false'
+        # Pinned to 10.29.2: pnpm 10.29.3+ drops dependency edges in
+        # `pnpm list --prod --json` (pnpm/pnpm#10601). See AGENTS.md.
         uses: pnpm/action-setup@v4
         with:
           version: '10.29.2'
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
+      - name: Restore shared pnpm store cache
+        if: >-
+          steps.classify.outputs.lint != 'false' ||
+          steps.classify.outputs.types != 'false' ||
+          steps.classify.outputs.unit != 'false' ||
+          steps.classify.outputs.evidence != 'false' ||
+          steps.classify.outputs.i18n != 'false' ||
+          steps.classify.outputs.audit != 'false' ||
+          steps.classify.outputs.parity != 'false' ||
+          steps.classify.outputs.release_contracts != 'false'
+        uses: ./.github/actions/pnpm-store-cache
 
+      # `--ignore-scripts` skips Electron runtime download (`bin/postinstall.js`):
+      # none of the static, lint, type, i18n, or guard checks in `CI Gate` boot
+      # Electron.
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        if: >-
+          steps.classify.outputs.lint != 'false' ||
+          steps.classify.outputs.types != 'false' ||
+          steps.classify.outputs.unit != 'false' ||
+          steps.classify.outputs.evidence != 'false' ||
+          steps.classify.outputs.i18n != 'false' ||
+          steps.classify.outputs.audit != 'false' ||
+          steps.classify.outputs.parity != 'false' ||
+          steps.classify.outputs.release_contracts != 'false'
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
-      - name: Check TypeScript types
-        run: pnpm check-types
-
-      - name: Check CodeMirror insertion previews
-        run: pnpm check-edit-diffs
-
-      # The release-contract scripts: the immutable-recovery pair, the publish
-      # workflow's trigger set, graph and inline gates, the pre-release window's
-      # writeup gate, and the version-bump guard that keeps a feature PR from
-      # consuming a version number nobody released. A guard nothing runs is
-      # indistinguishable from no guard, which is why the last of those is
-      # executed here as well as in its own PR-triggered workflow. The automatic
-      # release's own contracts went with the workflow: a derivation and a push
-      # guard existed because nobody chose the bump.
-      #
-      # The window's own tools are here for the same reason. Releasing is a
-      # decision a person makes now: the owner derives the release from the
-      # window's commits, tags it and publishes a Release, and that Release is the
-      # only trigger the pipeline has. The events a release can arrive by are
-      # asserted rather than described, and the anchors that decision rests on
-      # (`release-baseline.mjs`), the incumbent a signed update upgrades from
-      # (`release-candidate.mjs`) and the writeup the Release is announced with
-      # are rules rather than habits, so these run with the rest of the contracts
-      # rather than only when somebody remembers them.
-      #
-      # `entry-point.test.mjs` and `require-report.test.mjs` are the two halves of the
-      # same guarantee, listed on the third line of the step below: every gate script
-      # resolves its own entry point physically, and every step that reads nothing but
-      # a gate's exit status runs it through `scripts/require-report.sh`, so a gate
-      # that exits 0 without printing is refused rather than read as a pass. A release
-      # script that resolved its own path lexically did nothing at all through a
-      # symlinked directory - no output, exit 0 - and every consumer in these workflows
-      # reads an exit status as "it ran".
-      - name: Check release contracts
+      - name: Run Biome lint and scripts lint scope
+        id: check_lint
+        if: steps.classify.outputs.lint != 'false'
         run: |
-          node scripts/test-validate-release.mjs
-          node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs
-          # The per-architecture contract, over EVERY workflow that packages macOS
-          # rather than over the one that was fixed first. `publish.yml` was fixed
-          # for the v0.30.10 brick and `signed-update-candidate.yml` was not, so its
-          # bytecode check failed on the x64 candidate of every release and the only
-          # workflow that verifies a release shipped read as permanently red.
-          node --test scripts/mac-build-arch.test.mjs
-          # The AppImage update information: the ELF64 `.upd_info` patch and
-          # readback, the `.zsync` header checks and the `latest-linux.yml`
-          # entry check, over synthetic fixtures. Hermetic by design - the real
-          # download, `7z` and `zsyncmake` are exercised by the Linux build
-          # job's own steps in publish.yml.
-          node --test scripts/appimage-update-info.test.mjs
-          node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs
-          # The attach path's recovery branches, against a local stub upload endpoint: a
-          # stalled attempt retried, a `starter` record repaired, a same-size asset
-          # skipped and a same-name/different-size asset refused. They run here because
-          # they are release contracts, and they carry their own stub because this path
-          # cannot be exercised against GitHub without cutting a real release -- which
-          # is exactly what three sessions could not do on 2026-09-16.
-          node --test scripts/upload-release.test.mjs
-          # A build step that omits one of the variables the build's vite plugins
-          # (`scripts/vite-plugins/`, as `electron.vite.config.js` wires them) refuse
-          # to build without fails with nothing but "VITE_GOOGLE_CLIENT_ID is not set"
-          # in its log, so nobody notices until somebody reads one - which is how
-          # `signed-update-candidate.yml`'s build job failed on EVERY one of the
-          # dispatches it has ever had, seven at the time of writing and all of them
-          # on `main`, leaving the `exact-update` job it exists to feed unexercised
-          # for the workflow's whole life. The check derives the variable
-          # names from those plugins rather than holding its own copy, fails a binding
-          # whose `secrets.*` name disagrees with the rest of the tree, and fails an
-          # invocation it cannot resolve rather than dropping it; this step is where
-          # it runs: through `require-report.sh`, because the step below reads
-          # its exit status and nothing else.
-          bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs
-
-  # THE UNIT SUITE LEFT PULL-REQUEST CI ON 2026-11-07 (POC). Measured over
-  # 2026-10-24..11-07, the four `Desktop Tests shard` jobs were ~80% of this
-  # workflow's runner time (9.6 min mean each) on a runner pool whose job queue
-  # had a 15.6 min median. They now run in `full-suite.yml` - every push to
-  # `main`, nightly, and on demand - whose red `main` run is the signal (no issue is filed) instead of
-  # blocking a pull request. A pull request carries TARGETED local evidence
-  # instead: `pnpm test:affected --run --evidence` selects the files a diff can
-  # reach (scripts/affected-tests.mjs) and prints the block the PR body records.
-  #
-  # What stays here is the class a targeted run is blind to: tree-wide guards
-  # that assert something about the WHOLE repository (every test file is run
-  # somewhere, every lane is registered, the runner and its memory guard behave)
-  # rather than about the code a diff touched. The release contracts already run
-  # in `check-types` above. The list lives in ONE place, `GUARD_TESTS` in
-  # scripts/affected-tests.mjs, so this job and the local helper cannot drift
-  # into two opinions about what a guard is.
-  # A GENERATED FIXTURE GOES STALE IN A PULL REQUEST, NOT IN A RELEASE. #1758 is
-  # the measured case: a pull request edited
-  # `src/renderer/src/features/chat/canonical/trace-fold-model.ts`, which is one
-  # of the pin's 35 declared `modelSources`, without regenerating
-  # `scripts/fixtures/condense.parity.json`. Nothing on the pull request read the
-  # fixture, so the stale bytes reached `main` and reded the desktop suite there
-  # - a fix-forward for a defect a one-second comparison would have stopped.
-  #
-  # WHY THE FILTER IS THIS NARROW, AND WHY IT CANNOT DRIFT SILENTLY. `esbuild`'s
-  # own `metafile.inputs` decides what the pin covers, so the covered set is
-  # those 35 files plus the generator's own inputs; the list lives in
-  # `scripts/ci-scope.mjs` (`PARITY_MODEL_SOURCES`) and
-  # `scripts/ci-scope.test.mjs` asserts it EQUALS the fixture's
-  # `desktop.modelSources`. A regenerated pin that names a file the filter does
-  # not is therefore a FAILING TEST, not a pull request that quietly skips this
-  # job. The model's own directory is in the filter as well: a module ADDED
-  # beside the model is a source the next regeneration names, and the change that
-  # adds it is the change that must run the pin.
-  condense-parity:
-    name: Condense Parity Fixture
-    needs: [changes]
-    # Same `!= 'false'` spelling as every other gate: an output that was never
-    # written is EMPTY, so a classifier that died runs this job rather than
-    # skipping it.
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.parity != 'false'
-    runs-on: ubuntu-latest
-    # The comparison is ~1 s; this bound is for the install, not the check.
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      # THE INSTALL IS GENUINE AND MINIMAL: the generator bundles the shipped
-      # model with `esbuild`, a devDependency, so it cannot run without the
-      # lockfile's tree. Nothing here builds the app - measured locally on
-      # 2026-11-08, `--check` is 1.0 s once node_modules exists.
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # The generator already says the fixture is STALE and names the command
-      # that rewrites it. The annotation adds WHICH FILES to commit: a
-      # regeneration writes the manifest beside the fixture, and committing only
-      # one of the two fails the next run for a different-looking reason.
-      - name: Check the condense parity fixture is current
-        run: |
-          if ! node scripts/generate-condense-parity.mjs --check; then
-            echo "::error title=Condense parity fixture is STALE::scripts/fixtures/condense.parity.json no longer matches the model it pins. Run node scripts/generate-condense-parity.mjs and commit BOTH scripts/fixtures/condense.parity.json and scripts/fixtures/condense.parity.manifest.json."
-            exit 1
+          pnpm lint
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            LINT_SINCE="$(git rev-parse HEAD^1)" pnpm lint:scripts
           fi
+          node --test scripts/check-scripts-lint.test.mjs
 
-  # THE CATALOGUE VALIDATORS ARE NOT THE GAP - the locale BUNDLE tests are. The
-  # `Language Coverage` job above already runs `pnpm check-i18n:catalogues`
-  # (`generate --check`, `check-duplicates`, `check-strings`, `ledger-check`,
-  # `context-parity`), `check-i18n:added-strings` and `check-i18n:coverage` on
-  # every pull request, so this job deliberately does NOT repeat them: five
-  # validators already ran and passed, and duplicating them would buy nothing and
-  # pay twice.
-  #
-  # What no pull-request job ran is the ten `node --test` files the desktop suite
-  # owns, and #1762 is the measured cost: a manual bidi control (U+200E)
-  # committed into `src/i18n/catalogues/ur/ui.updates.service.json` passed every
-  # catalogue validator above and reded the desktop suite on `main`. The desktop
-  # suite left pull-request CI for full-suite.yml, so nothing compared the
-  # SHIPPED CATALOGUE BUNDLE against the locale rules before the merge.
-  #
-  # Each file bundles the real catalogues through esbuild and asserts over the
-  # BUNDLE rather than over fixtures - that is why the install is required and a
-  # fixture-only pass would not do (the argument `ur-activation.test.mjs` makes in
-  # its own header, after a forgotten generated import shipped once). Measured
-  # locally on 2026-11-08: all ten files, 2.5 s once node_modules exists.
-  locale-activation:
-    name: Locale Activation
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.i18n != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+      - name: Check language coverage, catalogues and added strings
+        id: check_i18n_coverage
+        if: >-
+          steps.classify.outputs.i18n != 'false' ||
+          steps.classify.outputs.types != 'false'
+        run: |
+          pnpm check-i18n:catalogues
+          pnpm check-i18n:added-strings --base "$(git rev-parse HEAD^1)"
+          pnpm check-i18n:coverage --allowance-base "$(git rev-parse HEAD^1)"
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # The failing file's own output already names the locale, the key and the
-      # rule; the annotation says what a reader has to know to act on it, which
-      # is that the fix is a CATALOGUE byte change and that the ledger gates will
-      # ask for a re-audit of the value they changed.
       - name: Check the shipped catalogue bundles against the locale rules
+        id: check_locale_activation
+        if: steps.classify.outputs.i18n != 'false'
         run: |
           if ! node --test scripts/i18n/activation.test.mjs scripts/i18n/absent-locale.test.mjs scripts/i18n/device-tag-activation.test.mjs scripts/i18n/es-activation.test.mjs scripts/i18n/hi-activation.test.mjs scripts/i18n/ru-activation.test.mjs scripts/i18n/ur-activation.test.mjs scripts/i18n/vi-activation.test.mjs scripts/i18n/zh-CN-activation.test.mjs scripts/i18n/locale-parity.test.mjs; then
             echo "::error title=Locale activation failed::a shipped catalogue violates the locale rules above (manual bidi control, forbidden script, an English value left in a non-English catalogue, or a missing locale). The failing test names the locale and the key; the same node --test command runs it locally, and the fix is a catalogue byte change that pnpm check-i18n:catalogues will then ask you to re-ledger."
             exit 1
           fi
 
-  guards:
-    name: Guards
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.unit != 'false'
-    runs-on: ubuntu-latest
-    # A bound, not an expectation: the guard set runs in well under a minute
-    # locally. A guard that needs ten minutes has stopped being a guard.
-    timeout-minutes: 10
+      - name: Check the condense parity fixture is current
+        id: check_condense_parity
+        if: steps.classify.outputs.parity != 'false'
+        run: |
+          if ! node scripts/generate-condense-parity.mjs --check; then
+            echo "::error title=Condense parity fixture is STALE::scripts/fixtures/condense.parity.json no longer matches the model it pins. Run node scripts/generate-condense-parity.mjs and commit BOTH scripts/fixtures/condense.parity.json and scripts/fixtures/condense.parity.manifest.json."
+            exit 1
+          fi
 
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
+      - name: Assert the tracked evidence structure (the pixel sweep runs at release)
+        id: check_evidence
+        if: steps.classify.outputs.evidence != 'false'
+        run: node scripts/check-evidence-structure.mjs
 
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
+      - name: Run pnpm audit
+        id: check_audit
+        if: steps.classify.outputs.audit != 'false'
+        run: |
+          if [[ $(pnpm audit --json | grep '"severity":"critical"' | wc -l | tr -d ' ') -gt 0 ]]; then
+            echo "Critical vulnerability found"
+            exit 1
+          else
+            echo "No critical vulnerabilities"
+            exit 0
+          fi
+
+      - name: Restore TypeScript incremental build-info cache
+        if: steps.classify.outputs.types != 'false'
+        uses: actions/cache@v4
         with:
-          version: '10.29.2'
+          path: .cache/typecheck
+          key: tsbuildinfo-v1-${{ hashFiles('tsconfig*.json', 'pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-v1-${{ hashFiles('tsconfig*.json', 'pnpm-lock.yaml') }}-
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
+      - name: Check TypeScript types and CodeMirror insertion previews
+        id: check_types
+        if: steps.classify.outputs.types != 'false'
+        run: |
+          pnpm check-types
+          pnpm check-edit-diffs
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+      # Path-scoped behind `release_contracts` (~60s): only runs when workflows,
+      # manifests, build config, or release/CI scripts change (fail-open).
+      - name: Check release contracts
+        id: check_release_contracts
+        if: steps.classify.outputs.release_contracts != 'false'
+        run: |
+          node scripts/test-validate-release.mjs
+          node --test scripts/test-release-safety.mjs scripts/test-publish-workflow.mjs scripts/test-version-bump-guard.mjs scripts/ci-scope.test.mjs scripts/native-bytecode-artifact.test.mjs
+          node --test scripts/mac-build-arch.test.mjs
+          node --test scripts/appimage-update-info.test.mjs
+          node --test scripts/release-baseline.test.mjs scripts/release-candidate.test.mjs scripts/entry-point.test.mjs scripts/require-report.test.mjs scripts/desktop-suite-checkpoints.test.mjs
+          node --test scripts/upload-release.test.mjs
+          bash scripts/require-report.sh "Build environment contracts" node scripts/check-build-env.mjs
 
       - name: Run the tree-wide guard tests
+        id: check_guards
+        if: steps.classify.outputs.unit != 'false'
         run: pnpm test:guards
 
-  # The plain-JS bundle isolated native QA downloads. It used to ride on Desktop
-  # Tests shard 0; the shard left pull-request CI, the artifact did not - QA
-  # agents fetch it by name (`ui-qa-bundle-<pr>-<run>`), so the name is kept.
-  # Pull requests only: nothing consumes it for a `main` push.
+      - name: Verify the exact owner-finish regression
+        id: check_browser_owner_finish
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.classify.outputs.unit != 'false'
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          head="$(git rev-parse HEAD^2)"
+          test "$head" = "$PR_HEAD" || {
+            echo "::error::merge ref does not carry PR head $PR_HEAD (found $head); push a new commit so the merge ref is rebuilt"
+            exit 1
+          }
+          printf 'Browser owner-finish merge ref built from PR head: %s\n' "$head"
+          node scripts/check-named-test.mjs \
+            --file scripts/browser-host.test.mjs \
+            --name 'owner_finish stays pending during a passkey prompt and retries the exact allocation' \
+            --timeout-ms 300000
+
+  # Opt-in plain-JS bundle for isolated local QA (`workflow_dispatch` with
+  # `qa_bundle=true`). Removed from per-push PR CI to avoid compiling the 7,694-
+  # module renderer on every push when no QA consumer downloads the artifact.
+  # Kept directly above `bytecode-build:` so `music-storybook-evidence.test.mjs`
+  # locates the job slice cleanly without editing feature tests.
   qa-bundle:
     name: QA Bundle
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      github.event_name == 'pull_request' &&
-      needs.changes.outputs.unit != 'false'
+    if: github.event_name == 'workflow_dispatch' && inputs.qa_bundle == true
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -765,16 +308,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # Native QA on the shared development host must not require another local
-      # whole-renderer build. Like the shard it came from, this job does not
-      # depend on typecheck succeeding. The artifact is
-      # evidence input, NOT approval to merge a red build. No credentials/native
-      # dependencies are included; OAuth placeholders deliberately cannot log in.
       - name: Build plain-JS bundle for isolated native QA
         id: qa_bundle
         timeout-minutes: 10
@@ -788,9 +328,9 @@ jobs:
           VITE_GOOGLE_CLIENT_SECRET: 'qa-not-configured'
           VITE_MICROSOFT_CLIENT_ID: '00000000-0000-0000-0000-000000000000'
           VITE_MICROSOFT_TENANT_ID: '00000000-0000-0000-0000-000000000000'
-          QA_REQUESTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          QA_REQUESTED_HEAD: ${{ github.sha }}
         run: |
-          pnpm build
+          pnpm build:npm
           node --input-type=module <<'NODE'
           import { execFileSync } from 'node:child_process';
           import { createHash } from 'node:crypto';
@@ -829,14 +369,14 @@ jobs:
       - name: Upload isolated native QA bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ui-qa-bundle-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          name: ui-qa-bundle-dispatch-${{ github.run_id }}
           path: out/
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
-      # Same changed-path inventory as ci-scope; no PR-number/branch exception.
-      # Hosted compilation avoids another whole-renderer build on the shared
-      # development host. Static files remain separate from out/'s closed manifest.
+      # Same changed-path inventory as ci-scope; static files remain separate
+      # from out/'s closed manifest.
       - name: Classify scoped music evidence
         id: music_evidence
         run: node scripts/music-storybook-evidence.mjs scope
@@ -855,7 +395,7 @@ jobs:
           VITE_GOOGLE_CLIENT_SECRET: 'qa-not-configured'
           VITE_MICROSOFT_CLIENT_ID: '00000000-0000-0000-0000-000000000000'
           VITE_MICROSOFT_TENANT_ID: '00000000-0000-0000-0000-000000000000'
-          QA_REQUESTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          QA_REQUESTED_HEAD: ${{ github.sha }}
         run: |
           pnpm build-storybook --output-dir "$RUNNER_TEMP/music-storybook"
           node scripts/music-storybook-evidence.mjs manifest "$RUNNER_TEMP/music-storybook"
@@ -864,82 +404,101 @@ jobs:
         if: steps.music_evidence.outputs.music == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: ui-music-storybook-${{ github.event.pull_request.number }}-${{ github.run_id }}
+          name: ui-music-storybook-dispatch-${{ github.run_id }}
           path: ${{ runner.temp }}/music-storybook/
           include-hidden-files: true
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
 
-  # The check that would have stopped v0.35.0 at the pull request.
-  #
-  # The publish path compiles the MAIN bundle to V8 bytecode, and electron-vite's
-  # `vite:bytecode` transform refuses an arrow function inside a class property:
-  # `[vite:bytecode] unknown file: Unable to transform arrow inside class
-  # property`. PR CI only ever built the npm bundle, which sets
-  # LOCAL_OPERATOR_UI_NO_BYTECODE=true and therefore never runs that transform,
-  # so `src/main/browser/host.ts:339` (`readonly tabAudio = new
-  # TabAudioTracker(() => this.onChanged())`) passed every pull request and then
-  # failed all three platform builds at publish on 2026-10-18. A whole release
-  # was spent before anything noticed.
-  #
-  # `pnpm build` IS the bytecode build: it is what the installers ship, and it is
-  # deliberately not `build:npm`, the plain-JS path that let the defect through.
-  # No signing and no repository secrets are involved. The four VITE_* values are
-  # required by `replace-backend-config` before any bundle is emitted; they are
-  # placeholders for this check only and are never uploaded. MEASURED COST on a
-  # hosted runner: ~34s of bundling (main 5s, preload 178ms, renderer 29s) and
-  # 6s of install; the job ran 78s end to end. The 20-minute ceiling is a bound,
-  # not an expectation.
+  # Required literal, matrix-free check (`Bytecode Build Check`).
+  # Runs `LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build` so V8 bytecode
+  # compilation (`out/main/index.jsc`) is verified in ~5-10s without compiling
+  # the 7,600+ module renderer, and exits green in ~15s with zero install when
+  # `bytecode == 'false'` (renderer-only, docs-only, or release-bump PRs).
   bytecode-build:
     name: Bytecode Build Check
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.bytecode != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
         with:
-          version: '10.29.2'
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Classify the change
+        id: classify
+        run: |
+          set -uo pipefail
+          base="$(git rev-parse HEAD^1 2>/dev/null || true)"
+          copied=false
+          if [ -n "$base" ] && git cat-file -e "$base:scripts/ci-scope.mjs" 2>/dev/null; then
+            copied=true
+            git show "$base:scripts/ci-scope.mjs" > "$RUNNER_TEMP/ci-scope.mjs" || copied=false
+            git show "$base:scripts/version-bump-guard.mjs" > "$RUNNER_TEMP/version-bump-guard.mjs" || copied=false
+            git show "$base:scripts/entry-point.mjs" > "$RUNNER_TEMP/entry-point.mjs" || copied=false
+          fi
+          if [ "$copied" = true ]; then
+            node "$RUNNER_TEMP/ci-scope.mjs" \
+              --event "$GITHUB_EVENT_NAME" --base "$base" \
+              --root "$GITHUB_WORKSPACE" \
+              --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Change classification unavailable::no complete classifier at the base commit, so this diff cannot be classified. Running bytecode check rather than guessing."
+            node scripts/ci-scope.mjs --all --root "$GITHUB_WORKSPACE" \
+              --github-output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Skip bytecode build when no main-bundle input changed
+        if: steps.classify.outputs.bytecode == 'false'
+        run: echo 'No main-bundle inputs changed (bytecode=false); main V8 bytecode build skipped.'
+
+      - name: Install pnpm
+        if: steps.classify.outputs.bytecode != 'false'
+        uses: pnpm/action-setup@v4
+        with:
+          version: '10.29.2'
+
+      - name: Restore shared pnpm store cache
+        if: steps.classify.outputs.bytecode != 'false'
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
+        if: steps.classify.outputs.bytecode != 'false'
         uses: ./.github/actions/electron-runtime
         with:
           phase: prepare
 
       - name: Install dependencies
+        if: steps.classify.outputs.bytecode != 'false'
         run: pnpm install --frozen-lockfile
 
       - name: Assert the Electron runtime is installed
+        if: steps.classify.outputs.bytecode != 'false'
         uses: ./.github/actions/electron-runtime
         with:
           phase: assert
 
       - name: Build main with V8 bytecode
+        if: steps.classify.outputs.bytecode != 'false'
         env:
           VITE_GOOGLE_CLIENT_ID: ci-bytecode-check
           VITE_GOOGLE_CLIENT_SECRET: ci-bytecode-check
           VITE_MICROSOFT_CLIENT_ID: ci-bytecode-check
           VITE_MICROSOFT_TENANT_ID: ci-bytecode-check
-        run: pnpm build
+        run: LOCAL_OPERATOR_UI_MAIN_ONLY=true pnpm build
 
-      # A green build is not enough. If the bytecode plugin were dropped from
-      # `electron.vite.config.js`, `pnpm build` would emit plain JS, pass, and
-      # verify nothing - the shape of absence this repository treats as worse
-      # than no gate. The `.jsc` is the artifact this job exists to produce.
       - name: Assert the main bundle really is bytecode
+        if: steps.classify.outputs.bytecode != 'false'
         run: |
           if [ ! -f out/main/index.jsc ]; then
             echo 'out/main/index.jsc is missing: the main bundle was not compiled to V8 bytecode, so this check verified nothing.'
@@ -948,42 +507,14 @@ jobs:
           fi
           echo 'Main bundle compiled to V8 bytecode.'
 
-  # The Mac arm64 native bytecode artifact native QA downloads, built by its own
-  # job rather than as a matrix leg of `bytecode-build`. V8 cached data cannot
-  # cross CPU architectures, so the Linux gate's `.jsc` is useless on a Mac and a
-  # second native build is necessary; macos-15 is GitHub's arm64 image. This adds
-  # hosted CI cost, NOT another local build or packaging pass.
-  #
-  # WHY TWO JOBS, NOT A MATRIX. The branch ruleset requires a check NAMED exactly
-  # `Bytecode Build Check`, and required status checks are keyed by the job's
-  # display name, not its id. Every way of carrying that name through a matrix
-  # fails:
-  #   - a literal `name:` under a matrix gains a suffix
-  #     (`Bytecode Build Check (ubuntu-latest)`), so the required name never
-  #     reports and merge is refused ("Required status check "Bytecode Build
-  #     Check" is expected");
-  #   - an expression `name:` renders correctly while the job RUNS, but a job
-  #     skipped by its `if:` posts ONE check under the raw, unevaluated string -
-  #     main commit 92984394 shows a check literally named
-  #     `NPX Sanity Check (${{ matrix.os }})` - and the `changes` classifier
-  #     skips this job routinely, so the required check would go missing on
-  #     every such PR.
-  # So `bytecode-build` keeps its literal required name and no matrix, and this
-  # job carries the Mac-only build heap, runtime record, staging and upload.
-  # scripts/native-bytecode-artifact.test.mjs pins both shapes. It shares the
-  # gate's `needs`/`if:` and is listed in `ci-gate.needs`, so a red Mac build
-  # reds CI Gate without being a required check of its own.
+  # Opt-in Mac arm64 native bytecode artifact (`workflow_dispatch` with
+  # `bytecode_macos=true`). Removed from per-push PR CI (previously burned
+  # 83.6 macOS min/day = 836 weighted min/day on a 5-slot macOS cap).
   bytecode-build-macos:
     name: Bytecode Build Check (macos-15)
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.bytecode != 'false'
+    if: github.event_name == 'workflow_dispatch' && inputs.bytecode_macos == true
     runs-on: macos-15
     timeout-minutes: 20
-    # Renderer bindings are inlined by Vite: runtime env cannot repair an
-    # artifact pointing at the operator's backend. Port 9 is deliberately inert;
-    # a consumer must own an isolated fixture there before exercising API flows.
     env:
       VITE_LOCAL_OPERATOR_API_URL: http://127.0.0.1:9
       VITE_DISABLE_BACKEND_MANAGER: 'true'
@@ -995,8 +526,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          # The reusable Mac artifact compiles the exact immutable source head
-          # requested by native QA, not the PR merge commit the Linux gate builds.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install pnpm
@@ -1008,7 +537,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
+
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -1025,11 +556,6 @@ jobs:
 
       - name: Build main with V8 bytecode
         env:
-          # Run 43319106365 hit Node's ~2 GiB heap limit while bundling the
-          # renderer. Match publish's 4 GiB old-space budget on the 7 GB Mac
-          # runner, leaving headroom for native allocations and the OS. This is
-          # CI build-only: scoped to this step so Node flags never leak into the
-          # later Electron runtime probe or the shipped app.
           NODE_OPTIONS: --max-old-space-size=4096
           VITE_GOOGLE_CLIENT_ID: ci-bytecode-check
           VITE_GOOGLE_CLIENT_SECRET: ci-bytecode-check
@@ -1037,10 +563,6 @@ jobs:
           VITE_MICROSOFT_TENANT_ID: ci-bytecode-check
         run: pnpm build
 
-      # A green build is not enough. If the bytecode plugin were dropped from
-      # `electron.vite.config.js`, `pnpm build` would emit plain JS, pass, and
-      # verify nothing - the shape of absence this repository treats as worse
-      # than no gate. The `.jsc` is the artifact this job exists to produce.
       - name: Assert the main bundle really is bytecode
         run: |
           if [ ! -f out/main/index.jsc ]; then
@@ -1050,9 +572,6 @@ jobs:
           fi
           echo 'Main bundle compiled to V8 bytecode.'
 
-      # Reuse this leg's production output, never the NO_BYTECODE QA bundle.
-      # Only compiled UI assets + public package metadata leave the runner:
-      # no dependency tree, seeds, source checkout, profile or environment files.
       - name: Record native bytecode runtime
         env:
           ELECTRON_RUN_AS_NODE: '1'
@@ -1111,15 +630,11 @@ jobs:
               'VITE_LOCAL_OPERATOR_API_URL', 'VITE_DISABLE_BACKEND_MANAGER',
               'VITE_RADIENT_SERVER_BASE_URL', 'VITE_PUBLIC_POSTHOG_HOST', 'VITE_PUBLIC_POSTHOG_KEY'
             ].map(key => [key, process.env[key]])),
-            // Main's backend config also reads runtime env. The consumer must
-            // preserve these bindings and isolate HOME/config; this is not a
-            // self-contained executable or proof that backend discovery is safe.
             requiredRuntimeBindings: {
               VITE_LOCAL_OPERATOR_API_URL: process.env.VITE_LOCAL_OPERATOR_API_URL,
               VITE_DISABLE_BACKEND_MANAGER: 'true'
             },
             build: 'pnpm build', configuration: 'ci-bytecode-check placeholders; no signing or repository secrets',
-            // Matching provenance is a prerequisite, not proof of native behavior.
             requires: 'Exact Electron/platform/arch; compatible V8 cached data; separately supplied dependencies; disposable profile; native smoke test',
             files
           }, null, 2) + '\n');
@@ -1133,50 +648,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # THE TRACKED EVIDENCE STRUCTURE - the half of the evidence gate a fresh
-  # checkout can still answer.
-  #
-  # WHAT IT ASSERTS: no frame container is committed under `docs/evidence/`, and
-  # nothing at all is tracked in the ignored `docs/evidence-frames/` (the split's
-  # invariant); `manifest.json` parses, every `supplementary` set carries its
-  # provenance, a repository-relative path, no duplicate and non-negative integer
-  # counts; the proof artefacts the runbook names are still tracked; and the
-  # counts that need no pixels - `surfaces`/`themes` against
-  # `HEAD:scripts/capture-evidence.mjs` and the `partialCapture` tallies -
-  # through `stampFailures` itself.
-  #
-  # WHAT ACTUALLY CATCHES A RIG THAT DEFAULTS BACK: this gate catches a COMMITTED
-  # frame, on the PR that commits it. A regressed rig writes an UNTRACKED file
-  # into an ignored path, and no diff - so no job - ever sees an untracked write;
-  # the net there is the `.gitignore` leftover rules, which keep an unforced
-  # `git add -A` from adding it, plus this assertion refusing the commit if one is
-  # force-added. Do not read this job as watching the working tree.
-  #
-  # WHAT IT DOES NOT ASSERT: that a frame is a picture of its theme. That is the
-  # pixel sweep, `pnpm check-evidence`, and it MOVED to the release path when the
-  # frames became rig output: a fresh runner checks out no frames at all, so a
-  # job decoding them here would either fail on every evidence-touching PR or
-  # pass over zero frames - the green-by-absence its predecessor existed to
-  # remove. The release owner runs the sweep on a captured checkout before the
-  # tag and records the verdict (AGENTS.md, "the window, and the release owner's
-  # procedure", step 2b).
-  #
-  # THIS IS A TRADE, NOT A COVERAGE CLAIM. Pixel verification used to run on
-  # every evidence-touching PR and now runs once per release, on one captured
-  # machine. The structural gate is what CI keeps; do not read its green as the
-  # sweep's green.
-  #
-  # WHY THE NAME CHANGED: "Evidence Frames" described a job that decoded frames.
-  # This one never does, and a name that says Frames while checking structure is
-  # the misleading-absence this repository keeps having to close.
-  evidence:
-    name: Evidence Structure
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.evidence != 'false'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  # Manual-only music acceptance lease (`workflow_dispatch` with
+  # `music_acceptance_mode != 'off'`). Never runs on PR pushes.
+  music-acceptance:
+    name: Music Acceptance (macos-latest)
+    if: github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
+    runs-on: macos-latest
+    timeout-minutes: 35
 
     steps:
       - name: Checkout code
@@ -1191,129 +669,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'pnpm'
 
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      # The gate's exit status is the verdict; every assertion prints one `FAIL`
-      # line naming the path. `stampFailures` is asked with its frames tree
-      # absent, so it stands down from the pixel half - the release step owns
-      # that - rather than reporting a clean tree it never read.
-      - name: Assert the tracked evidence structure (the pixel sweep runs at release)
-        run: node scripts/check-evidence-structure.mjs
-
-  audit:
-    name: Security Audit
-    needs: [changes]
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.audit != 'false'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'pnpm'
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run pnpm audit
-        run: |
-          if [[ $(pnpm audit --json | grep '"severity":"critical"' | wc -l | tr -d ' ') -gt 0 ]]; then
-            echo "Critical vulnerability found"
-            exit 1
-          else
-            echo "No critical vulnerabilities"
-            exit 0
-          fi
-
-  npx-sanity-check:
-    # Packs and asserts on both runners; only macOS LAUNCHES the app.
-    #
-    # Issue #88 only reproduced on macOS ARM, because the failure depends on
-    # which Electron the consuming environment resolves and on the arch of the
-    # bytecode we shipped; the previous Linux-only check never saw it.
-    #
-    # The launch step stays macOS-only, and issue #91 did NOT change that. The
-    # reason is specific and worth stating, because #91 does fix the Linux npm
-    # channel for the way users actually install it.
-    #
-    # #91 restores the setuid bit on Electron's chrome-sandbox helper from the
-    # package's postinstall, which works whenever the install has the privilege
-    # to do it -- i.e. the ordinary `sudo npm install -g`. Verified end to end in
-    # node:22-bookworm: helper lands root:root 4755 and the app reaches
-    # LOCAL_OPERATOR_UI_READY as a non-root user with the sandbox ENABLED.
-    #
-    # This job does not install that way. scripts/npx-smoke-test.mjs runs `npx`
-    # as the unprivileged runner user, so the postinstall's chown/chmod is
-    # correctly refused and the helper stays 0755 -- the one case #91 explicitly
-    # cannot repair. Measured on that exact path: the launcher now exits non-zero
-    # with the chown/chmod commands instead of a Chromium FATAL, which is the
-    # intended behaviour and still a failed launch. Whether it could launch
-    # anyway depends on the runner kernel permitting the unprivileged
-    # user-namespace sandbox, which Ubuntu 24.04 restricts by default via
-    # AppArmor and which was not verifiable from this machine.
-    #
-    # So enabling this leg would assert one of two dishonest things: that an
-    # unprivileged npx install is the supported Linux path (it is not -- the
-    # supported path is a privileged global install), or a green light bought
-    # with --no-sandbox / ELECTRON_DISABLE_SANDBOX. The second is the vacuous
-    # check this whole job exists to undo, and turning the Chromium sandbox off
-    # is a security-posture decision we do not make for users.
-    #
-    # To cover Linux honestly this leg would need to install the tarball with
-    # sudo and launch as a non-root user under xvfb, which is a different shape
-    # from `npx` and is left as follow-up work rather than bolted on here.
-    name: NPX Sanity Check (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    needs:
-      - changes
-      - lint
-      - check-types
-      - audit
-    # `audit` is the one PERMISSIVE dependency in this workflow, and the module
-    # carries that fact in PERMISSIVE_DEPS with this reason: a `src/**` change
-    # must run the pack and macOS-launch legs without paying for an audit of a
-    # lockfile that did not move, and an audit that was deliberately skipped
-    # carries no signal about whether the tarball launches. A FAILED audit still
-    # blocks the pack, and `lint`/`check-types` stay strict because every
-    # `pack`-setting diff sets their flags too (one predicate, three flags).
-    if: >-
-      !cancelled() &&
-      needs.changes.outputs.pack != 'false' &&
-      needs.lint.result == 'success' &&
-      needs.check-types.result == 'success' &&
-      (needs.audit.result == 'success' || needs.audit.result == 'skipped')
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: '10.29.2'
+      - name: Restore shared pnpm store cache
+        uses: ./.github/actions/pnpm-store-cache
 
       - name: Prepare the Electron runtime cache
         uses: ./.github/actions/electron-runtime
@@ -1328,95 +686,20 @@ jobs:
         with:
           phase: assert
 
-      - name: Build and pack
-        # Fork pull_request jobs cannot read repository secrets. This disposable
-        # tarball proves packaging and launch, not OAuth authentication, so use
-        # explicit non-secret fixtures on every CI run rather than giving untrusted
-        # code credentials or weakening the build's required-variable guards.
-        # publish.yml and signed-update-candidate.yml retain the real bindings;
-        # this job never publishes its fixture-configured package.
+      - name: Build plain-JS app for music acceptance
         env:
           VITE_LOCAL_OPERATOR_API_URL: 'http://127.0.0.1:8080'
           VITE_DISABLE_BACKEND_MANAGER: 'true'
           VITE_GOOGLE_CLIENT_ID: ci-fixture.apps.googleusercontent.com
-          VITE_GOOGLE_CLIENT_SECRET: "ci-fixture-unused"
+          VITE_GOOGLE_CLIENT_SECRET: 'ci-fixture-unused'
           VITE_MICROSOFT_CLIENT_ID: 00000000-0000-4000-8000-000000000001
           VITE_MICROSOFT_TENANT_ID: 00000000-0000-4000-8000-000000000002
-
-          # THE HEAP CEILING `publish.yml` ALREADY CARRIES, for the same build.
-          # `npm pack` runs the prepack script (`pnpm run build:npm` ->
-          # `electron-vite build`), and on Node 22's default ~2 GB heap the renderer
-          # pass aborts on macos-latest: run 40628162002 (8c5c5b23, 2026-10-28
-          # 03:41Z), job 122634096939, logged `7694 modules transformed`, then
-          # `rendering chunks...` and `Mark-Compact 1961.6 (2075.3) -> 1930.9
-          # (2050.0) MB`, `FATAL ERROR: Ineffective mark-compacts near heap limit
-          # Allocation failed - JavaScript heap out of memory`, `Abort trap: 6` on
-          # `npm pack`, exit 134. Same signature in runs 40625952174 (a22fd4bf, job
-          # 122625611670) and 40567859580 (cbc7ddbe, job 122430145666), on Node
-          # 22.23.4 and 22.23.3 respectively.
-          #
-          # The cause is not proven: the last green main run of this same job
-          # (40594559669, 1a707a36) packed a 36.3 MB unpacked tarball through this
-          # same path, so either the renderer's growth erodes the default heap's
-          # headroom or the runner draw varies. 4096 MB is a CEILING, not an
-          # allocation: it sits inside the ~7 GB macOS runner and only stops the
-          # default limit aborting a build that would otherwise fit.
-          #
-          # Bound on this step, not the job, because only this step builds: the npx
-          # launch and asks-regression steps below run the packed app and keep a
-          # user's environment. The ubuntu leg shares the step and stays under the
-          # default 2 GB (job 122634096771 succeeded in that run), so the ceiling
-          # only widens headroom there. This workflow sets no other NODE_OPTIONS
-          # for this to overwrite.
           NODE_OPTIONS: '--max-old-space-size=4096'
+        run: pnpm build:npm
 
-        # npm pack triggers the prepack script, which builds the npm-channel
-        # bundle (plain JS, no V8 bytecode). Do not add a separate pnpm build
-        # here: it would emit bytecode that prepack then overwrites, which is
-        # exactly the ambiguity that let the broken artifact ship.
-        run: |
-          npm pack
-
-      # Inspects the tarball only, so it is platform-independent and stays on
-      # both legs even though only macOS launches the app.
-      - name: Assert the tarball ships no V8 bytecode
-        run: |
-          if tar tzf local-operator-ui-*.tgz | grep -q '\.jsc$'; then
-            echo 'Tarball contains .jsc bytecode, which only loads under the exact Electron that built it.'
-            tar tzf local-operator-ui-*.tgz | grep '\.jsc$'
-            exit 1
-          fi
-          echo 'No .jsc files in the npm tarball.'
-
-      # macOS only: see the note on this job for why the Linux launch is still
-      # excluded after #91 rather than forced green with --no-sandbox.
-      #
-      # Telemetry off: this step LAUNCHES the packed app, which carries the live
-      # PostHog project key in both of its processes, so without the switch every
-      # run of this job is a user in the product's own analytics and a session
-      # replay beside it. The switch is set INSIDE the script
-      # (`withTelemetryOff`, see scripts/telemetry-off.mjs) rather than in the
-      # step's environment, so this step cannot forget it and the pin below cannot
-      # go stale. What that buys is the script setting it, NOT this YAML surviving
-      # any edit: `withTelemetryOff` passes a value the caller set through
-      # untouched, so a `LOCAL_OPERATOR_UI_TELEMETRY: on` added to this step's
-      # `env:` would still be obeyed, exactly as an operator's export is by
-      # design. scripts/telemetry-spawn-sites.test.mjs pins the call.
-      - name: Install and run with npx
-        if: runner.os == 'macOS'
-        run: |
-          TARBALL=$(ls local-operator-ui-*.tgz)
-          node scripts/npx-smoke-test.mjs "$TARBALL"
-
-      # Manual-only evidence lease: push/PR events can never consume this boot.
-      # Reuse this job's actual packed App and normal Core server extras. Setup
-      # runs before HOME isolation; fixture workers never invoke git/gh/keychains.
       - name: Initialize owned music acceptance receipts
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
         run: |
           set -euo pipefail
-          # Failure artifacts must exist even if Python, Homebrew or pip fails.
-          # These exports are paths only; never copy a credential/profile store.
           mkdir -p "$RUNNER_TEMP/music-acceptance" "$RUNNER_TEMP/music-acceptance-artifacts"
           echo "LOCAL_OPERATOR_CORE_BIN=$RUNNER_TEMP/music-core-venv/bin/local-operator" >> "$GITHUB_ENV"
           echo "LOCAL_OPERATOR_CORE_PYTHON=$RUNNER_TEMP/music-core-venv/bin/python" >> "$GITHUB_ENV"
@@ -1427,34 +710,22 @@ jobs:
           shasum -a 256 out/main/index.js out/preload/index.js > "$RUNNER_TEMP/music-acceptance/app-source-sha256.txt"
 
       - name: Set up supported music acceptance Python
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
         uses: actions/setup-python@v7
         with:
-          # Pinned Core requires >=3.12; use the harness-tested interpreter,
-          # not an unversioned runner image's incidental python3 installation.
           python-version: '3.14'
 
       - name: Checkout pinned music Core source
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
         uses: actions/checkout@v4
         with:
           repository: damianvtran/local-operator
-          # Core PR damianvtran/local-operator#3780 final head (0.101.44 base):
-          # the actual_same_turn_highlight stage needs music tracks in turn
-          # highlights, which Core never emitted before #3780. #3780 lands with
-          # a merge commit, so this SHA stays reachable from Core main; no
-          # further repin needed. Keep the rev-parse check below in sync.
           ref: 57d2fb95862a523f603cd999512056da9064a23a
           path: .music-core-source
           persist-credentials: false
 
       - name: Prepare isolated music acceptance dependencies
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
         timeout-minutes: 10
         run: |
           set -euo pipefail
-          # Hosted ephemeral runner only, before HOME isolation. Real MP3
-          # generation/peaks need ffmpeg; absence must acquire it, not skip proof.
           if ! command -v ffmpeg; then
             brew install ffmpeg
           fi
@@ -1467,18 +738,16 @@ jobs:
 
       - name: Execute serving music Core preflight and prove rollback
         id: music_core_preflight
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
         timeout-minutes: 10
         run: |
           python3 .github/harness/music/check_capacity.py "$LOCAL_OPERATOR_SCRATCHPAD/resource-admission-${{ github.action }}.json" --grant-mib 1536
-          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py             --contract command-status --timeout 600 --memory-mb 1536 --             "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease
+          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py --contract command-status --timeout 600 --memory-mb 1536 -- "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease
 
       - name: Execute one native music acceptance on the same serving graph
         id: music_native_acceptance
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode == 'native' && steps.music_core_preflight.outcome == 'success'
+        if: github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode == 'native' && steps.music_core_preflight.outcome == 'success'
         timeout-minutes: 10
         env:
-          # Never inherited by automatic, off, or preflight-only executions.
           MUSIC_NATIVE_LEASE: '1'
           LOCAL_OPERATOR_UI_NO_BYTECODE: 'true'
           LOCAL_OPERATOR_UI_TELEMETRY: 'off'
@@ -1486,80 +755,18 @@ jobs:
           LOCAL_OPERATOR_UI_WINDOW_MODE: headless
         run: |
           python3 .github/harness/music/check_capacity.py "$LOCAL_OPERATOR_SCRATCHPAD/resource-admission-${{ github.action }}.json" --grant-mib 2560
-          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py             --contract command-status --timeout 600 --memory-mb 2560 --             "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease --native-after-preflight
+          "$LOCAL_OPERATOR_CORE_PYTHON" .music-core-source/scripts/run_bounded.py --contract command-status --timeout 600 --memory-mb 2560 -- "$LOCAL_OPERATOR_CORE_PYTHON" .github/harness/music/music-serving-core-preflight.py --resource-lease --native-after-preflight
 
       - name: Collect sanitized music receipts without credential databases
-        if: always() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
+        if: always()
         run: python3 .github/harness/music/collect_artifacts.py "$RUNNER_TEMP/music-acceptance" "$RUNNER_TEMP/music-acceptance-artifacts"
 
       - name: Upload owned music acceptance receipts and native frames
-        if: always() && runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && inputs.music_acceptance_mode != 'off'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: music-native-acceptance-${{ github.sha }}-${{ github.run_id }}
           path: ${{ runner.temp }}/music-acceptance-artifacts/
-          # Core's logs (runtime.log, runtime-stall-*.log) sit under the serving
-          # home's `.local-operator/` directory; upload-artifact@v4 drops hidden
-          # paths by default, so files artifact-index.json lists went missing (Q4).
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
-
-  # ONE stable check name to require, whatever the job set becomes. Requiring
-  # individual jobs makes every rename or removal a ruleset edit that strands
-  # in-flight pull requests on a check that will never report; requiring this
-  # aggregate does not. `always()` because a failed dependency must still
-  # produce a RED gate rather than a skipped (and, to a ruleset, passing-ish)
-  # one. A deliberately SKIPPED scope-flagged job is a pass: the classifier
-  # decided this diff cannot affect it. `version-bump-guard` has no scope flag
-  # and may be `skipped` ONLY outside `pull_request` (`push` / `workflow_dispatch`);
-  # `changes` is never gated and may never skip. Anything else (`failure`,
-  # `cancelled`, `abandoned`, empty) fails closed. `Bytecode Build Check` stays
-  # required under its own name until the ruleset moves to this gate; its Mac
-  # artifact twin, `bytecode-build-macos`, is not required and is gated only
-  # here, like every other listed job.
-  ci-gate:
-    name: CI Gate
-    needs:
-      - changes
-      - version-bump-guard
-      - lint
-      - condense-parity
-      - locale-activation
-      - i18n-coverage
-      - runtime-deps
-      - check-types
-      - guards
-      - qa-bundle
-      - bytecode-build
-      - bytecode-build-macos
-      - evidence
-      - audit
-      - npx-sanity-check
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Fail on any failed or cancelled job
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          node --input-type=module <<'NODE'
-          const needs = JSON.parse(process.env.NEEDS);
-          const eventName = process.env.EVENT_NAME;
-          const bad = Object.entries(needs).filter(([job, v]) => {
-            if (v.result === 'success') return false;
-            if (v.result === 'skipped') {
-              if (job === 'changes') return true;
-              if (job === 'version-bump-guard') return eventName === 'pull_request';
-              return false;
-            }
-            return true;
-          });
-          for (const [job, v] of Object.entries(needs)) console.log(`${job}: ${v.result}`);
-          if (bad.length) {
-            console.log(`::error title=CI Gate::${bad.map(([job, v]) => `${job}=${v.result}`).join(', ')}`);
-            process.exit(1);
-          }
-          NODE

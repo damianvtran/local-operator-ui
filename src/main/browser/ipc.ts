@@ -79,6 +79,7 @@ export interface RegisterBrowserIpcOptions {
 	 * `index.html` otherwise. Same value the desktop transport is given. */
 	expectedUrl: string;
 	host: () => BrowserHost | null;
+	onTrustedTabSelection?: (tabId: number) => void;
 	availability?: () => BrowserAvailability;
 	/**
 	 * The passkey chooser, which is what `browser-webauthn-respond` answers.
@@ -106,20 +107,6 @@ export interface RegisterBrowserIpcOptions {
 			tabId: number,
 			at: number,
 		) => Promise<{ ok: true } | { ok: false; reason: string }>;
-	};
-	/**
-	 * Passkey custody's one user action, "Return to agent"
-	 * (`extensions/passkey-custody.ts`). `trusted` is the click's `isTrusted`;
-	 * main refuses anything else, as for the media prompt.
-	 */
-	passkeyCustody?: {
-		/** `reloaded`: the hold lifts only once the reload commits, so the band
-		 * stays busy until it disappears. */
-		release: (
-			tabId: number,
-			at: number,
-			trusted: boolean,
-		) => { ok: true; reloaded?: boolean } | { ok: false; reason: string };
 	};
 	/**
 	 * The sidebar notification row's click (`user-attention.ts`): the ONLY way
@@ -255,6 +242,10 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-set-visible",
 	"browser-hand-over",
 	"browser-revoke-hand-over",
+	// Listed here, like every channel this module registers, so a second start
+	// (the retry after an exhausted startup) can remove and re-register them.
+	"browser-take-over",
+	"browser-resume-agent",
 	"browser-consent-respond",
 	"browser-revoke-approval",
 	"browser-revoke-all-approvals",
@@ -266,7 +257,7 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-passkey-notice-dismiss",
 	"browser-passkey-notice-open",
 	"browser-passkey-notice-continue",
-	"browser-passkey-custody-release",
+	"browser-passkey-continued-dismiss",
 	"browser-open-user-attention",
 	"browser-media-permission-decide",
 	"browser-media-permission-open-settings",
@@ -448,10 +439,16 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 		return host.closeTabs(closeTabsIntentOrThrow(intent));
 	});
 
-	ipcMain.handle("browser-activate-tab", (event, tabId: unknown) => {
-		const host = authorize(event);
-		return host.activateTab(numberOrThrow(tabId, "tabId"));
-	});
+	ipcMain.handle(
+		"browser-activate-tab",
+		(event, tabId: unknown, trusted?: unknown) => {
+			const host = authorize(event);
+			const id = numberOrThrow(tabId, "tabId");
+			const state = host.activateTab(id);
+			if (trusted === true) options.onTrustedTabSelection?.(id);
+			return state;
+		},
+	);
 
 	ipcMain.handle(
 		"browser-navigate",
@@ -636,6 +633,23 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 	});
 
 	/*
+	 * Take over / Resume agent: the person's pause on an agent's ACTUATION of one
+	 * tab. Sender-checked like every channel here. Neither is an authority
+	 * transfer - ownership, the hand-over and the capability are untouched - and
+	 * the host refuses both for a tab no agent may drive, so a renderer cannot
+	 * plant a pause on a tab that has nothing to pause.
+	 */
+	ipcMain.handle("browser-take-over", (event, tabId: unknown) => {
+		const host = authorize(event);
+		return host.takeOver(numberOrThrow(tabId, "tabId"));
+	});
+
+	ipcMain.handle("browser-resume-agent", (event, tabId: unknown) => {
+		const host = authorize(event);
+		return host.resumeAgent(numberOrThrow(tabId, "tabId"));
+	});
+
+	/*
 	 * The passkey chooser's answer.
 	 *
 	 * Sender-checked like every channel here, and addressed by a REQUEST ID main
@@ -748,21 +762,13 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 	);
 
 	/*
-	 * "Return to agent" on a passkey custody notice: the only way an agent gets a
-	 * held tab back. Sender-checked here and trusted-click-checked in main, so
-	 * neither an agent (no RPC method) nor a page can end a hold.
+	 * Dismiss on the strip a passkey-continue copy shows ("Finish signing in
+	 * here. Keep the agent's tab open…", `passkey-continue-link.ts`). Takes a tab
+	 * id only and can only hide that strip: the link and its one refresh are
+	 * untouched, so nothing a renderer sends here moves authority.
 	 */
-	ipcMain.handle(
-		"browser-passkey-custody-release",
-		(event, tabId: unknown, at: unknown, trusted: unknown) => {
-			authorize(event);
-			if (!options.passkeyCustody) return { ok: false, reason: "not_held" };
-			return options.passkeyCustody.release(
-				numberOrThrow(tabId, "tabId"),
-				numberOrThrow(at, "at"),
-				trusted === true,
-			);
-		},
+	ipcMain.handle("browser-passkey-continued-dismiss", (event, tabId: unknown) =>
+		authorize(event).dismissPasskeyContinued(tabIdOrThrow(tabId, "tabId")),
 	);
 
 	// A sidebar notification row's click: see `userAttention` above.

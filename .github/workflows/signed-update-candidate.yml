@@ -66,6 +66,16 @@ on:
         required: true
         default: 'v0.22.2'
         type: string
+      use_release_assets:
+        description: 'Download already-signed macOS assets from release_tag instead of rebuilding/re-signing macOS from scratch (default on repository_dispatch)'
+        required: false
+        default: false
+        type: boolean
+      release_tag:
+        description: 'Published release tag (vX.Y.Z) to download assets from when use_release_assets is true'
+        required: false
+        default: ''
+        type: string
   # The automated publication: `publish.yml` sends this once a release's assets
   # are attached, naming the Release. See the header comment.
   repository_dispatch:
@@ -137,6 +147,8 @@ jobs:
       source_sha: ${{ steps.derive.outputs.source_sha }}
       incumbent_tag: ${{ steps.derive.outputs.incumbent_tag }}
       origin: ${{ steps.derive.outputs.origin }}
+      release_tag: ${{ steps.derive.outputs.release_tag }}
+      use_release_assets: ${{ steps.derive.outputs.use_release_assets }}
     steps:
       - name: Checkout the derivation scripts
         uses: actions/checkout@v4
@@ -160,16 +172,27 @@ jobs:
           EVENT: ${{ github.event_name }}
           INPUT_SHA: ${{ inputs.expected_source_sha }}
           INPUT_TAG: ${{ inputs.incumbent_tag }}
+          INPUT_USE_RELEASE_ASSETS: ${{ inputs.use_release_assets }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_TAG: ${{ github.event.client_payload.release_tag }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = 'workflow_dispatch' ]; then
             [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]]
             [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            use_release_assets=false
+            resolved_release_tag=""
+            if [ "${INPUT_USE_RELEASE_ASSETS:-false}" = 'true' ]; then
+              [[ "$INPUT_RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              use_release_assets=true
+              resolved_release_tag="$INPUT_RELEASE_TAG"
+            fi
             {
               echo "source_sha=$INPUT_SHA"
               echo "incumbent_tag=$INPUT_TAG"
               echo "origin=manual dispatch"
+              echo "release_tag=$resolved_release_tag"
+              echo "use_release_assets=$use_release_assets"
             } >> "$GITHUB_OUTPUT"
           else
             # Refused here rather than resolved to something empty: a malformed
@@ -177,14 +200,6 @@ jobs:
             # return first.
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
             node scripts/release-candidate.mjs --release-tag "$RELEASE_TAG" > candidate.json
-            # The refusal every consumer of a derived document has to make for
-            # itself: `jq -r` on an EMPTY file prints nothing and exits 0, so a
-            # candidate that was never resolved writes a `candidate.json` this step
-            # then reads as an answer - an empty `source_sha` in `$GITHUB_OUTPUT`,
-            # which is what `actions/checkout` falls back to the event ref for. The
-            # jobs downstream refuse a candidate that is not a 40-character SHA, so
-            # nothing is built from it; this refuses where the emptiness is produced
-            # and names it, rather than leaving a `Candidate commit | |` row behind.
             if ! jq -e '(.source_sha | type) == "string" and (.incumbent_tag | type) == "string"' candidate.json > /dev/null 2>&1; then
               echo "::error title=Candidate produced no answer::candidate.json is empty or malformed, so no candidate commit was ever resolved. Refusing to carry an empty pin into the signing jobs."
               exit 1
@@ -192,6 +207,11 @@ jobs:
             {
               jq -r '"source_sha=\(.source_sha)", "incumbent_tag=\(.incumbent_tag)"' candidate.json
               echo "origin=release $RELEASE_TAG"
+              echo "release_tag=$RELEASE_TAG"
+              # Default on `repository_dispatch`: reuse the already-signed and
+              # notarized GitHub Release assets that `publish.yml` just attached
+              # instead of spending 25.3 macOS minutes rebuilding from scratch.
+              echo "use_release_assets=true"
             } >> "$GITHUB_OUTPUT"
           fi
           {
@@ -262,7 +282,11 @@ jobs:
     # - never that anyone reviewed that commit. An ancestor-of-`main` check would
     # be the wrong control for the same reason in reverse: the intended first
     # candidate for a manual dispatch is unmerged work on another branch.
-    if: (github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/main') && needs.provenance.result == 'success'
+    # Skipped when `use_release_assets == 'true'` (default on
+    # `repository_dispatch`), where `exact-update` downloads the already-signed
+    # and notarized GitHub Release assets directly instead of spending 25.3
+    # macOS minutes rebuilding both architectures from scratch.
+    if: (github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/main') && needs.provenance.result == 'success' && needs.derive.outputs.use_release_assets != 'true'
     # `derive` is a direct dependency as well as a transitive one: a `needs`
     # expression can only read the jobs a job declares, and this one reads the
     # pinned commit and the incumbent from it.
@@ -637,23 +661,20 @@ jobs:
         run: rm -rf "$RUNNER_TEMP/notary" "$RUNNER_TEMP/embedded.provisionprofile" "$RUNNER_TEMP/entitlements.mac.rendered.plist"
 
   exact-update:
-    needs: [derive, build]
-    # The guard is repeated here rather than left to `needs:` alone: `always()` -
-    # the obvious thing to reach for when the proof artifact should upload after a
-    # failed build - is a status-check function, and including one of those in an
-    # `if` replaces the default `success()` check that a plain condition keeps. So
-    # `always()` would be enough to run candidate code on a dispatch this workflow
-    # does not serve, and the build result is asserted here explicitly to keep the
-    # guard meaning what it reads as even then. A fresh hosted VM: no signing
-    # keychain, Apple/API secrets, live installation or user sessions. The harness
-    # refuses self-hosted and local execution.
-    if: (github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/main') && needs.build.result == 'success'
+    needs: [derive, provenance, build]
+    # Run only after `provenance` succeeds AND either `build` succeeds (manual
+    # unmerged candidate) or `use_release_assets == 'true'` (published Release
+    # path, where `build` legitimately skips and we download the signed Release
+    # assets directly). Requiring `needs.provenance.result == 'success'` keeps a
+    # failed `provenance` (which also causes `build` to skip) from executing
+    # against an unverified candidate SHA.
+    if: >-
+      !cancelled() &&
+      (github.event_name == 'repository_dispatch' || github.ref == 'refs/heads/main') &&
+      needs.provenance.result == 'success' &&
+      ((needs.derive.outputs.use_release_assets == 'true' && needs.build.result == 'skipped') ||
+       (needs.derive.outputs.use_release_assets != 'true' && needs.build.result == 'success'))
     runs-on: macos-latest
-    # 35 min: downloads a ~350 MB incumbent, installs it into VM-local state with
-    # a synthetic legacy venv, drives the unmodified incumbent's electron-updater
-    # singleton to install the candidate, then relaunches and health-checks it.
-    # The harness bounds each phase and reports BLOCKED rather than approximating,
-    # so this only has to bound a phase that wedges.
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -666,11 +687,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.13.1'
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v4
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Download built candidate artifact
+        if: needs.derive.outputs.use_release_assets != 'true'
+        uses: actions/download-artifact@v4
         with:
           name: signed-update-candidate-${{ needs.derive.outputs.source_sha }}
           path: candidate
+      - name: Download already-signed candidate assets from published GitHub Release
+        if: needs.derive.outputs.use_release_assets == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.derive.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p candidate
+          gh release download "$RELEASE_TAG" --dir candidate \
+            --pattern '*.zip' \
+            --pattern '*.dmg' \
+            --pattern '*.blockmap' \
+            --pattern '*-mac*.yml'
+          ls -la candidate
       - name: Refuse a malformed incumbent tag
         env:
           INCUMBENT_TAG: ${{ needs.derive.outputs.incumbent_tag }}
@@ -686,52 +724,11 @@ jobs:
         env:
           INCUMBENT_TAG: ${{ needs.derive.outputs.incumbent_tag }}
         run: |
-          # The three outcomes the harness distinguishes, and what each does to
-          # this job.
-          #
-          # Exit 0 is PASS. Exit 2 is BLOCKED - the exercise did not run, the
-          # verdict the harness prefers over a surrogate result - and it does NOT
-          # fail the job. Exit 1 is the harness's own FAIL, a candidate failing a
-          # check about what was assembled. FAIL keeps failing the job.
-          #
-          # WHAT EXIT 2 ACTUALLY COVERS, because "a capability this runner lacks"
-          # is far too narrow for it - the harness uses 2 for at least six
-          # conditions that are not a capability gap at all. `blocked()` fires on
-          # its own refusals as well as on missing capabilities: a malformed
-          # `--incumbent-tag`, or a `--candidate-dir` that is not a directory
-          # (`verify-signed-update.mjs:124-125`); a host that is not a fresh
-          # GitHub-hosted macOS VM, where the harness refuses to run at all
-          # (`:126`); signing or API credentials that reached the VM (`:130` - a
-          # misconfigured runner, not a candidate problem); no native GUI launchd
-          # session (`:131`, the one this workflow actually hits); a runner home
-          # that is not pristine (`:133`); a candidate carrying no `.zip`/`.dmg`
-          # to exercise (`:139`); a candidate whose signature/notarization checks
-          # fail on a host that cannot sign one itself (`:114`); a main process
-          # exposing no Node inspector (`:76`, `:185`); an incumbent release
-          # missing its `latest-mac.yml` or its native-architecture ZIP (`:157`,
-          # `:162`); and an incumbent that does not support the option the
-          # exercise needs (`:186`). Several of those are facts about the run
-          # rather than about the candidate, and every one of them means "not
-          # checked" - which is what this path reports, in those words.
-          #
-          # WHY BLOCKED STOPPED FAILING, reversing the earlier policy recorded
-          # here. That policy failed both outcomes, on the argument that "a
-          # verification that reports success without running is the one outcome
-          # worth failing for". The argument was sound and the outcome was not:
-          # `publish.yml` dispatches this workflow after EVERY release, and this
-          # VM has no native GUI launchd session, so the exercise is BLOCKED every
-          # time - a permanent red on `main` that teaches everyone to ignore the
-          # workflow instead of reading it, which is how a real FAIL gets missed.
-          #
-          # The gap is real and is not being hidden: it is reported as a
-          # `::warning::` annotation AND in the step summary, in words that say the
-          # exercise did not run, name what the harness said was missing, and say
-          # plainly that this is therefore no evidence about the candidate. What
-          # must never collapse is the pair this workflow exists to keep apart:
-          # "we could not check" (BLOCKED - exit 0, a warning, no PASS heading) and
-          # "we checked and it passed" (PASS - exit 0, no warning) stay different
-          # verdicts, and a candidate that genuinely fails a check still reddens
-          # this pipeline.
+          # The harness still exits 0 for PASS, 1 for FAIL, and 2 for BLOCKED
+          # (no exact exercise, for example missing incumbent metadata or a GUI
+          # session). This job records exit 2 as a warning and summary, not a
+          # candidate failure. Separately, proof-gate reads the uploaded matrix
+          # and makes a non-PASS proof red at the run level with a typed reason.
           #
           # The absent-harness case below is deliberately NOT routed through this
           # policy and still exits 2: the harness is a file at the candidate's own
@@ -817,3 +814,43 @@ jobs:
           path: signed-update-evidence
           if-no-files-found: warn
           retention-days: 14
+
+  proof-gate:
+    needs: [derive, provenance, build, exact-update]
+    if: >-
+      always() &&
+      needs.provenance.result == 'success' &&
+      ((needs.derive.outputs.use_release_assets == 'true' && needs.build.result == 'skipped') ||
+       (needs.derive.outputs.use_release_assets != 'true' && needs.build.result == 'success'))
+    runs-on: ubuntu-latest
+    # Same budget as provenance: sparse checkout, small evidence download, no build.
+    timeout-minutes: 5
+    steps:
+      - name: Check out the workflow's verdict tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/entry-point.mjs
+            scripts/signed-update-verdict.mjs
+          sparse-checkout-cone-mode: false
+      - name: Download this run's proof matrix
+        id: proof
+        uses: actions/download-artifact@v4
+        # A download error must reach the verdict step as typed missing proof,
+        # not skip it. Never judge files left by a partial download.
+        continue-on-error: true
+        with:
+          name: signed-update-proof-${{ needs.derive.outputs.source_sha }}
+          path: ${{ runner.temp }}/signed-update-proof
+      - name: Require a PASS proof
+        env:
+          EXACT_UPDATE_RESULT: ${{ needs.exact-update.result }}
+          PROOF_DOWNLOAD: ${{ steps.proof.outcome }}
+          PROOF_DIR: ${{ runner.temp }}/signed-update-proof
+        run: |
+          if [ "$PROOF_DOWNLOAD" != success ]; then
+            PROOF_DIR=''
+          fi
+          node scripts/signed-update-verdict.mjs "$PROOF_DIR"

@@ -1,6 +1,26 @@
 import { cn } from "@shared/lib/utils";
 import type { LucideIcon } from "lucide-react";
+import { createContext, useContext } from "react";
 import type { FC, ReactNode, RefObject } from "react";
+
+/**
+ * How a `SettingsSection` heading reads inside the settings dialog.
+ *
+ * - `lead`: the section is the only block of a single-block panel, so its
+ *   title and description become the panel's header (the reference design's
+ *   "General / one-line description" head) instead of a second "Appearance"
+ *   under an "Appearance" panel title.
+ * - `block`: one of several blocks under a panel header (`SettingsPanel`
+ *   renders the `h2`), so the section steps down to `h3`.
+ *
+ * A context rather than a prop because the single-block sections
+ * (notifications, speech, MCP, privacy, imports, updates…) each render their
+ * own `SettingsSection` deep inside their own component; threading a prop
+ * through every one would touch all of them for a heading level.
+ */
+export type SettingsHeadingRole = "lead" | "block" | undefined;
+export const SettingsHeadingRoleContext =
+	createContext<SettingsHeadingRole>(undefined);
 
 /**
  * A grouping on the settings page.
@@ -20,11 +40,9 @@ import type { FC, ReactNode, RefObject } from "react";
  * a nested list of credentials, a callout — reaches for `Card` explicitly, and
  * that panel is then the only edge in view.
  *
- * Rendered as a `div` rather than a `section` on purpose: the onboarding tour
- * matches `div[data-tour-tag="settings-general-section"]` with the element name
- * in the selector, and `sectionRefs` in the page are `RefObject<HTMLDivElement>`.
- * Changing the tag breaks the tour silently, which is the worst way for it to
- * break.
+ * Rendered as a `div`: refs to it are `RefObject<HTMLDivElement>`. (The tour's
+ * General anchor is the settings dialog's General PANEL now, a `section`, and
+ * its selector no longer names an element.)
  */
 type SettingsSectionProps = {
 	title: string;
@@ -67,32 +85,49 @@ export const SettingsSection: FC<SettingsSectionProps> = ({
 	searchSection,
 	searchSectionLabel,
 	searchIgnore,
-}) => (
-	<div
-		ref={sectionRef}
-		id={id}
-		data-search-section={searchSection}
-		data-search-section-label={searchSectionLabel}
-		data-search-ignore={searchIgnore}
-		// Focusable so a jump can LAND here without adding a tab stop to the page.
-		tabIndex={id ? -1 : undefined}
-		data-tour-tag={dataTourTag}
-		className={cn("w-full", className)}
-	>
-		{titleComponent ?? (
-			<h2 className="flex items-center gap-2 text-heading text-ink">
-				{Icon && <Icon size={16} className="shrink-0 text-ink-dim" />}
-				{title}
-			</h2>
-		)}
-		{description && (
-			<p className="mt-1 max-w-2xl text-body-sm text-ink-muted">
-				{description}
-			</p>
-		)}
-		<div className="mt-4">{children}</div>
-	</div>
-);
+}) => {
+	const role = useContext(SettingsHeadingRoleContext);
+	const lead = role === "lead";
+	/*
+	 * A lead section's heading IS its panel's title (`text-title`, no glyph,
+	 * like the reference); a block inside a multi-block panel steps down to
+	 * `h3` under the panel's own `h2`. Outside the dialog (stories, the
+	 * language dialog) neither applies and the route-era `h2` renders.
+	 */
+	const Heading = role === "block" ? "h3" : "h2";
+	return (
+		<div
+			ref={sectionRef}
+			id={id}
+			data-search-section={searchSection}
+			data-search-section-label={searchSectionLabel}
+			data-search-ignore={searchIgnore}
+			// Focusable so a jump can LAND here without adding a tab stop to the page.
+			tabIndex={id ? -1 : undefined}
+			data-tour-tag={dataTourTag}
+			className={cn("w-full", className)}
+		>
+			{titleComponent ??
+				(lead ? (
+					<Heading className="text-title text-ink">{title}</Heading>
+				) : (
+					<Heading className="flex items-center gap-2 text-heading text-ink">
+						{Icon && <Icon size={16} className="shrink-0 text-ink-dim" />}
+						{title}
+					</Heading>
+				))}
+			{description && (
+				<p className="mt-1 max-w-2xl text-body-sm text-ink-muted">
+					{description}
+				</p>
+			)}
+			{/* Sections nested inside a lead render as blocks, never as a second title. */}
+			<SettingsHeadingRoleContext.Provider value={lead ? "block" : role}>
+				<div className={lead ? "mt-6" : "mt-4"}>{children}</div>
+			</SettingsHeadingRoleContext.Provider>
+		</div>
+	);
+};
 
 /**
  * A read-only label/value pair.

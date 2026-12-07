@@ -1,65 +1,8 @@
 /**
- * The row of actions under a turn: Copy, Speak on an answer with a speech
- * target, and Fork on any message that is a point a fork can be cut at.
- *
- * THE FORK PRESS ASKS THE PANE TO PRESENT THE PICKER, it does not open one
- * itself: the pane owns the presentation slot and the picker's adapter needs
- * the pane's canonical handle, command catalogue and rebind path
- * (`panel-presentation-store.ts` carries the argument for a request over a
- * function call). What this row contributes is what only it holds - which
- * conversation, which transcript entry, and the words to name that entry back
- * to the reader - and they ride the request. The control it hands over as the
- * request's invoker is the BUTTON it pressed, not this row's box: the pane
- * restores focus by calling `focus()`, and only a focusable node makes that
- * real (UX round 1, U2).
- *
- * WHY THIS IS NOT THE LINK TOOLBAR'S COMPONENT. That strip floats over what the
- * pointer is on, takes the elevated ground and the one overlay shadow, and
- * lives inside its subject's box. This row is IN THE FLOW, permanently, on one
- * of the transcript's own lines - a bordered ground here would read as a card
- * around a meta line (branding §7: a completed action is one quiet line, not a
- * card), so it takes no ground at rest and the only colour it owns is the ink
- * step on hover. It shares the toolbar ROLE and the button anatomy with that
- * strip rather than its register.
- *
- * THE ROW FADES AT REST, and the reason is the operator's ask on the
- * speak-aloud round: a permanent control under every turn reads as chrome on
- * every turn. The reveal is opacity-only (`message-actions.ts` carries the
- * class set and its why), so the row keeps its place and revealing it moves
- * nothing - and a press that is loading, playing or showing `Copied` PINS it
- * visible, because a state must not fade out from under the reader who caused
- * it.
- *
- * A NEW ARRIVAL SHOWS ITSELF ONCE. A row mounting for a message that just
- * arrived (inside `ROW_ARRIVAL_RECENT_MS`) wears `data-lo-arrive` for one
- * animation - fade in, hold, fade out; the keyframe and its media gates are in
- * `styles/index.css` - so the control is discoverable without a hover (UX
- * review round 1, U4 - the operator's item). It is silenced when the turn is
- * already hovered or focused, runs at most once per record id per session
- * (`ARRIVED`), and its resting state is where it ends: nothing here can leave
- * the row permanently visible.
- *
- * ONE COMPONENT, FOUR KINDS. `kind` decides what the row offers
- * (`answerActionsFor`), which marker it carries and what its accessible name
- * is. An `answer` row is the turn-closing handover (Copy + Speak + Fork); a
- * `response` row is every OTHER final response in the turn, with the same full
- * set; a `commentary` row is the in-between status text (Copy alone); a `user`
- * row is the reader's own message (Copy + Fork). The four roles exist because
- * the operator's rule distinguishes them by WHAT THE MESSAGE IS - a handover
- * gets the real bar wherever it sits, narration gets a hover-only control, and
- * the reader's own turn gets a reserved row of its own - and a role is the only
- * place that fact can live without the view re-deriving it from position.
- *
- * NO CONTAINER, ON ANY OF THE FOUR. This row is the transcript's own line, and
- * the design contract's §7 rule is that a completed action is one quiet line,
- * not a card: a ground, edge, radius or padding box around these buttons reads
- * as a card around a meta line (the operator's 2026-10-20 report, twice: "the
- * previous bar was SMALL BARE ICONS - no boxes, no borders, no container, no
- * background surface, no divider"). The buttons are ghost icons with an ink
- * step on hover and NO hover ground; the reveal is opacity-only, so the same
- * row keeps its box in the flow and moves nothing when the pointer arrives.
- * The overlay placement is bare too - a container that only appears on hover is
- * still a container.
+ * The transcript's message controls, using the same model and press handlers
+ * whether a response has an actual metadata line or needs a gutter popover.
+ * User turns and tool narration keep their own existing action placements.
+ * Bare controls reveal without moving prose; only an open popover has chrome.
  *
  * WHAT IT IS GIVEN, AND WHY THAT IS THE WHOLE CONTRACT. `bodyText` is the
  * answer's VISIBLE text - `parseReplies(record.text).remainingContent`, exactly
@@ -87,14 +30,20 @@ import {
 	SpeakButton,
 	useSpeakControl,
 } from "@shared/components/common/speak-control";
-import { Button, Tooltip } from "@shared/components/ui";
+import {
+	Button,
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+	Tooltip,
+} from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useSpeechBindingFor } from "@shared/lib/speech-target";
 import { cn } from "@shared/lib/utils";
 import { usePanelPresentationStore } from "@shared/store/panel-presentation-store";
 import { messageSpeechKey, useSpeechStore } from "@shared/store/speech-store";
-import { Check, Copy, GitFork } from "lucide-react";
+import { Check, Copy, Ellipsis, GitFork } from "lucide-react";
 import {
 	Fragment,
 	type ReactNode,
@@ -103,6 +52,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { AbsoluteAnswerTime } from "../components/message-item/turn-timestamp";
 import { copyTarget } from "../utils/link-open";
 import {
 	type ActionRowRole,
@@ -160,31 +110,14 @@ export type AnswerActionRowProps = {
 	 * surface with no transcript behind it), and the row offers no Fork for it.
 	 */
 	entryId?: string;
-	/**
-	 * Draw the row as a FLOATING control rather than a line in the flow.
-	 *
-	 * THIS IS THE IN-BETWEEN STATUS CLASS'S PLACEMENT, and the only class that
-	 * takes it. A final response and the reader's own turn both keep a row of
-	 * their own (the operator's rule: the user row "should be a row under the
-	 * user's message that takes up space"; a final response rides its meta row);
-	 * mid-turn narration must not reserve space it does not need, so `overlay`
-	 * takes it out of the flow entirely (`absolute`) and it costs zero layout at
-	 * rest AND when shown.
-	 *
-	 * The overlay is BARE - no ground, no edge, no radius, no shadow - for the
-	 * header's reason: the container was the operator's reported regression, and
-	 * a container that only appears on hover is still a container. An ungrounded
-	 * icon row over prose is legible because the icons sit in the record's own
-	 * gutter and fade in on the row's hover, which is the interaction the
-	 * operator asked for rather than a surface anyone has to read.
-	 *
-	 * `overlayClassName` exists for the one placement the caller owns: a prose
-	 * row's control sits in the column's gutter (`@min-[900px]/chatcol:-right-10`)
-	 * rather than over the words.
-	 */
+	/** Overlay the narration Copy control in its reserved logical gutter. */
 	overlay?: boolean;
-	/** Placement for the `overlay` variant; merged after the default inset. */
+	/** Logical trailing inset for either gutter placement. */
 	overlayClassName?: string;
+	/** A caption sets the line height; an uncaptioned final uses a gutter menu. */
+	compact?: "line" | "menu";
+	/** A suppressed response's clock, read only in its open menu. */
+	answerTimestamp?: number;
 };
 
 /**
@@ -242,9 +175,14 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	entryId,
 	overlay = false,
 	overlayClassName,
+	compact,
+	answerTimestamp,
 }: AnswerActionRowProps) {
 	const [copied, setCopied] = useState(false);
 	const [arriving, setArriving] = useState(false);
+	const [menuOpen, setMenuOpen] = useState(false);
+	const menuTriggerRef = useRef<HTMLButtonElement | null>(null);
+	const suppressMenuFocusRestore = useRef(false);
 	/*
 	 * The reset timer is held in a ref rather than in state: the button is
 	 * re-rendered per delta on a live row, and a timer id in state would re-render
@@ -256,7 +194,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	const forkButtonRef = useRef<HTMLButtonElement | null>(null);
 	const arrivalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const { playSpeech } = useSpeechStore();
+	const playSpeech = useSpeechStore((state) => state.playSpeech);
 	/*
 	 * THE TARGET IS THE CONVERSATION'S ROLE AGENT, not the id this row is handed
 	 * (`@shared/lib/speech-target` carries the whole argument): `agentId` here is
@@ -276,6 +214,25 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	});
 
 	const requestPanel = usePanelPresentationStore((state) => state.requestPanel);
+
+	useEffect(() => {
+		if (!menuOpen) return;
+		const trigger = menuTriggerRef.current;
+		const column = trigger?.closest("[data-lo-transcript-content]");
+		if (!column) return;
+		const doc = column.ownerDocument;
+		const closeOnSelection = () => {
+			const selection = doc.defaultView?.getSelection();
+			if (!selection?.rangeCount || !selection.toString().trim()) return;
+			if (!selection.getRangeAt(0).intersectsNode(column)) return;
+			// The popover is portalled beyond the existing selection sweep.
+			// Stand down without stealing focus from the reader's new highlight.
+			suppressMenuFocusRestore.current = true;
+			setMenuOpen(false);
+		};
+		doc.addEventListener("selectionchange", closeOnSelection);
+		return () => doc.removeEventListener("selectionchange", closeOnSelection);
+	}, [menuOpen]);
 
 	/*
 	 * A fork needs BOTH halves to be offered at all: the conversation it would
@@ -404,7 +361,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	const handleFork = () => {
 		if (!conversationId || !entryId) return;
 		/*
-		 * THE INVOKER IS THE BUTTON, not the row's toolbar box, and the difference
+		 * THE INVOKER IS A BUTTON, not the row's toolbar box, and the difference
 		 * is measured rather than stylistic (UX round 1, U2): the pane restores
 		 * focus by calling `origin.focus()` (`slash-dispatch.ts`'s `closePicker`),
 		 * and a `role="toolbar"` div with no `tabindex` is not focusable, so the
@@ -412,16 +369,27 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 		 * A `<button>` is focusable by construction, which is what makes the row's
 		 * "Escape comes back to the control that opened it" true.
 		 */
-		requestPanel("session.fork", forkButtonRef.current, conversationId, {
-			id: entryId,
-			/*
-			 * The reader's own words, so the picker can name the cut point back to
-			 * them (UX round 1, U1): the row is a hover-revealed surface and the
-			 * picker covers the transcript, so an excerpt is the only thing that can
-			 * answer "did I point at the right message?" before the fork is taken.
-			 */
-			excerpt: forkExcerpt(bodyText),
-		});
+		requestPanel(
+			"session.fork",
+			menuTriggerRef.current ?? forkButtonRef.current,
+			conversationId,
+			{
+				id: entryId,
+				/*
+				 * The reader's own words, so the picker can name the cut point back to
+				 * them (UX round 1, U1): the row is a hover-revealed surface and the
+				 * picker covers the transcript, so an excerpt is the only thing that can
+				 * answer "did I point at the right message?" before the fork is taken.
+				 */
+				excerpt: forkExcerpt(bodyText),
+			},
+		);
+		if (compact === "menu") {
+			// The picker now owns focus. Its Escape returns to the surviving
+			// trigger, not the Fork button the popover just unmounted.
+			suppressMenuFocusRestore.current = true;
+			setMenuOpen(false);
+		}
 	};
 
 	/*
@@ -437,6 +405,15 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 	 * added to the union fails the typecheck here rather than rendering nothing,
 	 * which is how a withdrawn action stays a decision rather than an omission.
 	 */
+	const buttonClass = cn(
+		"text-ink-dim hover:bg-transparent hover:text-ink",
+		compact === "line" && "size-6",
+	);
+	// A deliberately opened tip below the action would obscure the time in
+	// the popover. Its Escape also belongs to that popover, not a second layer.
+	const tooltipSide = compact === "menu" ? "top" : "bottom";
+	const closeFromTooltip =
+		compact === "menu" ? () => setMenuOpen(false) : undefined;
 	const controls: Record<AnswerActionId, ReactNode> = {
 		copy: (
 			/*
@@ -452,7 +429,8 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 						? t("ui.chat.response_actions.copied")
 						: t("ui.chat.response_actions.copy")
 				}
-				side="bottom"
+				side={tooltipSide}
+				onEscapeKeyDown={closeFromTooltip}
 			>
 				<Button
 					variant="ghost"
@@ -462,17 +440,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 							? t("ui.chat.response_actions.copied")
 							: t("ui.chat.response_actions.copy")
 					}
-					className={cn(
-						/*
-						 * NO HOVER GROUND. `ghost`'s shipped default paints `bg-accent-wash`
-						 * on hover, and a wash under one icon is a background surface - the
-						 * operator's "no background surface" rule applies to the button as
-						 * much as to the row. What is left is the ink step
-						 * (`ink-dim -> ink`), which is the one affordance a bare icon can own
-						 * on a prose ground without drawing a box.
-						 */
-						"text-ink-dim hover:bg-transparent hover:text-ink",
-					)}
+					className={buttonClass}
 					onClick={handleCopy}
 				>
 					{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
@@ -482,8 +450,9 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 		speak: (
 			<SpeakButton
 				control={speechControl}
-				side="bottom"
-				className={cn("text-ink-dim hover:bg-transparent hover:text-ink")}
+				side={tooltipSide}
+				onTooltipEscape={closeFromTooltip}
+				className={buttonClass}
 			/>
 		),
 		fork: (
@@ -498,7 +467,8 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 				content={t(
 					"ui.chat.pickers.destination_pickers.fork_from_this_message",
 				)}
-				side="bottom"
+				side={tooltipSide}
+				onEscapeKeyDown={closeFromTooltip}
 			>
 				<Button
 					variant="ghost"
@@ -507,7 +477,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 						"ui.chat.pickers.destination_pickers.fork_from_this_message",
 					)}
 					ref={forkButtonRef}
-					className={cn("text-ink-dim hover:bg-transparent hover:text-ink")}
+					className={buttonClass}
 					onClick={handleFork}
 				>
 					<GitFork aria-hidden="true" />
@@ -516,24 +486,93 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 		),
 	};
 
+	const label =
+		kind === "user"
+			? userActionsLabel()
+			: kind === "commentary"
+				? t("ui.chat.commentary_actions.label")
+				: kind === "response"
+					? t("ui.chat.response_actions.label")
+					: answerActionsLabel();
+	// The selection sweeps target these roles independent of their placement.
+	const marker =
+		kind === "user"
+			? { "data-lo-user-actions": "" }
+			: kind === "commentary"
+				? { "data-lo-gutter-actions": "" }
+				: kind === "response"
+					? { "data-lo-response-actions": "" }
+					: { "data-lo-answer-actions": "" };
+	const buttons = actions.map((action) => (
+		<Fragment key={action}>{controls[action]}</Fragment>
+	));
+	if (compact === "menu") {
+		return (
+			<Popover
+				open={menuOpen}
+				onOpenChange={(open) => {
+					if (open) suppressMenuFocusRestore.current = false;
+					setMenuOpen(open);
+				}}
+			>
+				<div
+					ref={revealRef}
+					{...marker}
+					className={cn(
+						"absolute end-0 top-0 z-10",
+						actionRowVisibility(pinned || menuOpen),
+						overlayClassName,
+					)}
+				>
+					<PopoverTrigger asChild>
+						<Button
+							ref={menuTriggerRef}
+							aria-label={label}
+							variant="ghost"
+							size="icon-sm"
+							className={cn(buttonClass, "size-6")}
+						>
+							<Ellipsis aria-hidden="true" />
+						</Button>
+					</PopoverTrigger>
+				</div>
+				<PopoverContent
+					aria-label={label}
+					align="end"
+					className="flex w-auto max-w-[min(18rem,calc(100vw-2rem))] flex-col gap-1 p-2"
+					data-lo-response-action-menu=""
+					onOpenAutoFocus={(event) => {
+						// Focus the panel, not Copy's tooltip. Tab enters the
+						// controls; the exact time is readable immediately.
+						const panel = event.currentTarget;
+						if (!(panel instanceof HTMLElement)) return;
+						event.preventDefault();
+						panel.focus({ preventScroll: true });
+					}}
+					onCloseAutoFocus={(event) => {
+						if (!suppressMenuFocusRestore.current) return;
+						suppressMenuFocusRestore.current = false;
+						event.preventDefault();
+					}}
+				>
+					<div
+						role="toolbar"
+						aria-label={label}
+						className="flex items-center gap-1"
+					>
+						{buttons}
+					</div>
+					{answerTimestamp !== undefined && (
+						<AbsoluteAnswerTime timestamp={answerTimestamp} />
+					)}
+				</PopoverContent>
+			</Popover>
+		);
+	}
 	return (
 		<div
 			role="toolbar"
-			/*
-			 * The name follows the role, as the marker below does: a turn with a
-			 * non-closing final response must not announce two identical "Answer
-			 * actions" toolbars, and the commentary overlay must not borrow the
-			 * response row's name once that row exists again.
-			 */
-			aria-label={
-				kind === "user"
-					? userActionsLabel()
-					: kind === "commentary"
-						? t("ui.chat.commentary_actions.label")
-						: kind === "response"
-							? t("ui.chat.response_actions.label")
-							: answerActionsLabel()
-			}
+			aria-label={label}
 			ref={revealRef}
 			onAnimationEnd={(event) => {
 				/*
@@ -547,21 +586,7 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 				setArriving(false);
 			}}
 			{...(arriving ? { "data-lo-arrive": "" } : {})}
-			/*
-			 * The marker names the ROLE, not the component and not the placement: the
-			 * transcript's own tests and rigs count rows by class, so an answer, a
-			 * non-closing final response, a commentary overlay and a user row each keep
-			 * their own attribute. The gutter marker belongs to the overlay now rather
-			 * than to "a response", because a response is an IN-FLOW row again and a
-			 * rig asking "did a hover-only control appear?" must not count it.
-			 */
-			{...(kind === "user"
-				? { "data-lo-user-actions": "" }
-				: kind === "commentary"
-					? { "data-lo-gutter-actions": "" }
-					: kind === "response"
-						? { "data-lo-response-actions": "" }
-						: { "data-lo-answer-actions": "" })}
+			{...marker}
 			/*
 			 * `shrink-0` and one line at every width (memo (c)): the buttons are the
 			 * row's fixed part and the caption beside them is the part that truncates,
@@ -601,19 +626,15 @@ export const AnswerActionRow = memo(function AnswerActionRow({
 							 * a bare `shrink-0 gap-1` is a block box with no flex context, so
 							 * `gap` would do nothing and the icons would sit on the baseline.
 							 */
-							"flex h-8 shrink-0 items-center gap-1",
+							"flex shrink-0 items-center gap-1",
+							// The foot line is as tall as its actual text. Center the
+							// compact buttons without setting an invisible height.
+							compact === "line" ? "h-0" : "h-8",
 							actionRowVisibility(pinned),
 						),
 			)}
 		>
-			{actions.map((action) => (
-				/*
-				 * A `Fragment` per action keeps the DOM identical to the flat list the
-				 * row rendered before the map existed: no wrapper element is added
-				 * between the toolbar and its buttons.
-				 */
-				<Fragment key={action}>{controls[action]}</Fragment>
-			))}
+			{buttons}
 		</div>
 	);
 });

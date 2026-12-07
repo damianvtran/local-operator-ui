@@ -73,6 +73,18 @@ export class WebContentsView {
   this.setBackgroundColor = () => {};
   this.getBounds = () => ({ x: 0, y: 0, width: 0, height: 0 });
   wc.executeJavaScript = async () => 0;
+  // The native surface buildView arms on every TAB view before it can be
+  // attached (page-drag-regions.ts): a user-origin sheet, then one re-style
+  // in the host's isolated world. RECORDED rather than swallowed, so a
+  // startup test can prove each restored view was armed and this fake is
+  // never a silent no-op. insertCSS resolves a key, as Electron's does.
+  // Note the arming runs at CONSTRUCTION here, where production waits for
+  // the first commit: this fake's fresh view reports 'about:blank' and a
+  // real one reports '', so it takes the arming's document-already-present
+  // branch.
+  wc.insertedCSS = []; wc.isolatedWorldRuns = [];
+  wc.insertCSS = async (css, options) => { wc.insertedCSS.push({ css, options }); return 'css-' + wc.insertedCSS.length; };
+  wc.executeJavaScriptInIsolatedWorld = async (worldId, sources) => { wc.isolatedWorldRuns.push({ worldId, sources }); return undefined; };
   f().views.add(wc.id); f().liveViews.set(wc.id, this); f().peak = Math.max(f().peak, f().views.size);
  }
 }
@@ -139,7 +151,7 @@ export class ElectronChromeExtensions {
 				b.onLoad({ filter: /main\/webauthn(?:\/index)?\.ts$/ }, () => ({
 					contents: `
 export async function installWebauthn() { const f = globalThis.__browserStartupFixture; f.installs++; return { configured: !!f.touchIdConfigured }; }
-export class WebauthnChooser { dispose() {} state() { return null; } }
+export class WebauthnChooser { dispose() {} state() { return null; } cancelForTab() {} }
 export function attachWebauthnChooser() { return () => {}; }
 `,
 					loader: "ts",
@@ -527,6 +539,28 @@ test("production shared browser serves seven restored user-owned tabs even when 
 		assert.equal(projection.tabs.length, 7);
 		assert.equal(f.session.listenerCount("will-download"), 1);
 		assert.ok(projection.tabs.every((tab) => tab.owner === "user"));
+		// Every restored TAB view left `buildView` armed against a page's own
+		// `app-region: drag` (page-drag-regions.ts): exactly one user-origin
+		// sheet each, followed by exactly one isolated-world re-style. The user
+		// origin is the load-bearing part - it is what outranks an author
+		// `!important` - and the count is what keeps the fake's `insertCSS`
+		// from being a method nothing calls. Tab views are told from the
+		// cookie target and the card child by the restored URL.
+		const tabContents = [...f.liveViews.values()]
+			.map((view) => view.webContents)
+			.filter((contents) =>
+				contents.getURL().startsWith("https://example.test/"),
+			);
+		assert.equal(tabContents.length, 7);
+		for (const contents of tabContents) {
+			assert.equal(contents.insertedCSS.length, 1, contents.getURL());
+			assert.ok(contents.insertedCSS[0].css.includes("app-region"));
+			assert.deepEqual(contents.insertedCSS[0].options, {
+				cssOrigin: "user",
+			});
+			assert.equal(contents.isolatedWorldRuns.length, 1, contents.getURL());
+			assert.equal(contents.isolatedWorldRuns[0].sources.length, 1);
+		}
 	} finally {
 		await stopBrowserHost();
 		assert.equal(f.views.size, 0);

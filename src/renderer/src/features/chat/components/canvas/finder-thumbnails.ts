@@ -1,6 +1,10 @@
 import { t } from "@shared/i18n";
 import { createBlobUrl, revokeBlobUrl } from "@shared/lib/blob-url-cache";
 import { useEffect, useState } from "react";
+import {
+	type HeifPreviewSize,
+	isHeifPath,
+} from "../../../../../../shared/heif-preview";
 import { fetchRemoteFileBlob } from "../../canonical/remote-file-transfer";
 import { fetchAttachmentBlob } from "../../canonical/use-attachment-url";
 import type { CanvasDocument } from "../../types/canvas";
@@ -75,6 +79,31 @@ export async function finderOriginal(document: CanvasDocument): Promise<Blob> {
 	});
 }
 
+/** Finder actions keep using finderOriginal, never this display derivative. */
+export async function finderImageForDisplay(
+	document: CanvasDocument,
+	size: HeifPreviewSize,
+): Promise<Blob> {
+	if (
+		!document.remote &&
+		!document.artifact &&
+		!document.path.startsWith("data:") &&
+		isHeifPath(document.path) &&
+		window.api?.readHeifPreview
+	) {
+		const answer = await window.api.readHeifPreview(
+			document.path,
+			size,
+			READ_CAP,
+		);
+		if (!answer.success) throw new Error(answer.error ?? "Could not be read");
+		return new Blob([answer.data as BlobPart], {
+			type: answer.previewMimeType ?? mimeTypeForPath(document.path),
+		});
+	}
+	return finderOriginal(document);
+}
+
 function evict() {
 	for (const [key, entry] of cache) {
 		if (cache.size <= LIMIT) return;
@@ -102,7 +131,7 @@ function drain() {
 			try {
 				if ((entry.document.sizeBytes ?? 0) > READ_CAP)
 					throw new Error("Too large to preview");
-				const bytes = await finderOriginal(entry.document);
+				const bytes = await finderImageForDisplay(entry.document, "thumbnail");
 				if (bytes.size > READ_CAP) throw new Error("Too large to preview");
 				const width = entry.document.artifact?.width;
 				const height = entry.document.artifact?.height;
@@ -145,7 +174,16 @@ function drain() {
 					vector.height = Math.max(1, Math.round(vector.naturalHeight * ratio));
 					image = vector;
 				} else {
-					image = await createImageBitmap(bytes, options);
+					// The native thumbnail already fits the edge and can be smaller.
+					const nativeThumbnail =
+						isHeifPath(entry.document.path) &&
+						bytes.type === "image/png" &&
+						!entry.document.remote &&
+						!entry.document.artifact;
+					image = await createImageBitmap(
+						bytes,
+						nativeThumbnail ? undefined : options,
+					);
 				}
 				decodes++;
 				try {

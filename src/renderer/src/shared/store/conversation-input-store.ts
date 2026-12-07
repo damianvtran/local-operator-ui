@@ -7,6 +7,10 @@
 
 import { create } from "zustand";
 import { type PersistStorage, persist } from "zustand/middleware";
+import {
+	STAGED_IMAGE_REF_PREFIX,
+	releaseStagedImagePreview,
+} from "../../features/chat/utils/staged-image-meta";
 import { writeWithQuotaFallback } from "./quota-safe-storage";
 
 /**
@@ -20,6 +24,14 @@ export type Reply = {
 export type Attachment = {
 	id: string;
 	path: string;
+	/** Resolved daemon attachment digest for pre-uploaded `image_refs` images. */
+	digest?: string;
+	/** MIME type recorded for staged/reloaded image references. */
+	mimeType?: string;
+	/** Byte size recorded for staged/reloaded image references. */
+	bytes?: number;
+	/** Original user-supplied filename for named image drops/picks. */
+	name?: string;
 };
 
 /**
@@ -437,6 +449,49 @@ function effectivePayload(row: ConversationInputState) {
 	};
 }
 
+/** Text waiting to be adopted is still unsent, even after its delivery claim settles. */
+export function composerHasUnsentPayload(
+	row: ConversationInputState | undefined,
+) {
+	if (!row) return false;
+	const { text, attachments, replies } = effectivePayload(row);
+	return !!(
+		text ||
+		attachments.length ||
+		replies.length ||
+		row.inFlight ||
+		row.returned
+	);
+}
+
+// File reads and the picker can finish after their composer leaves. Until the
+// write, the draft row has no chip to keep its tab reachable. Track that gap
+// outside persisted state: only the live renderer can still finish the work.
+const pendingAttachmentIntakes = new Map<string, number>();
+
+export function hasPendingAttachmentIntake(conversationId: string): boolean {
+	return pendingAttachmentIntakes.has(conversationId);
+}
+
+export async function withAttachmentIntake(
+	conversationId: string,
+	intake: () => Promise<void>,
+): Promise<void> {
+	pendingAttachmentIntakes.set(
+		conversationId,
+		(pendingAttachmentIntakes.get(conversationId) ?? 0) + 1,
+	);
+	try {
+		// Run immediately and keep the reservation through the store write, not
+		// just the byte read. A concurrent intake can still own this same draft.
+		await intake();
+	} finally {
+		const remaining = (pendingAttachmentIntakes.get(conversationId) ?? 1) - 1;
+		if (remaining === 0) pendingAttachmentIntakes.delete(conversationId);
+		else pendingAttachmentIntakes.set(conversationId, remaining);
+	}
+}
+
 /**
  * Whether the composer row still holds exactly the message it was given back.
  *
@@ -515,6 +570,12 @@ type ConversationInputStoreState = {
 	clearReplies: (conversationId: string) => void;
 
 	addAttachment: (conversationId: string, attachment: Attachment) => void;
+
+	updateAttachment: (
+		conversationId: string,
+		attachmentId: string,
+		patch: Partial<Omit<Attachment, "id">>,
+	) => void;
 
 	removeAttachment: (conversationId: string, attachmentId: string) => void;
 
@@ -818,6 +879,172 @@ type PersistedDraftRows = {
 
 const DRAFT_PERSIST_KEY = "conversation-input-store";
 
+type CachedSanitizedRow = {
+	inFlight: SentPayload | undefined;
+	inFlightVolatile: boolean | undefined;
+	inFlightAttachments: string[] | undefined;
+	returned: ReturnedPayload | undefined;
+	returnedVolatile: boolean | undefined;
+	volatilePendingText: boolean | undefined;
+	attachments: Attachment[] | undefined;
+	result: ConversationInputState;
+};
+
+// Incremental per-row cache for `partialize`: typing one keystroke in one
+// conversation replaces only that row's identity, so the other N-1 rows hit
+// this WeakMap in O(1) without rescanning attachment arrays or cloning objects.
+// Sub-field guards protect against hypothetical in-place mutation in tests.
+const sanitizedRowCache = new WeakMap<
+	ConversationInputState,
+	CachedSanitizedRow
+>();
+let lastPartializedSource: Record<string, ConversationInputState> | null = null;
+let lastPartializedOutput: PersistedDraftRows | null = null;
+
+function sanitizeInputRow(row: ConversationInputState): ConversationInputState {
+	const cached = sanitizedRowCache.get(row);
+	if (
+		cached &&
+		cached.inFlight === row.inFlight &&
+		cached.inFlightVolatile === row.inFlight?.volatileText &&
+		cached.inFlightAttachments === row.inFlight?.attachments &&
+		cached.returned === row.returned &&
+		cached.returnedVolatile === row.returned?.volatileText &&
+		cached.volatilePendingText === row.volatilePendingText &&
+		cached.attachments === row.attachments
+	) {
+		return cached.result;
+	}
+	let next = row;
+	/*
+	 * A CREDENTIAL IS NEVER WRITTEN, on any of the three paths a payload's
+	 * text can be on: in flight, handed back, or waiting to be adopted.
+	 * The capture's own text can BE the secret the user was mid-way
+	 * through entering, so all three are blanked rather than left to the
+	 * one gate the keystroke path has (review round 1, m1).
+	 */
+	if (next.inFlight?.volatileText)
+		next = { ...next, inFlight: { ...next.inFlight, text: "" } };
+	if (next.returned?.volatileText)
+		next = { ...next, returned: { ...next.returned, text: "" } };
+	if (next.volatilePendingText)
+		next = {
+			...next,
+			pendingText: undefined,
+			lateDeliveredText: undefined,
+		};
+	/*
+	 * Strip inline `data:` URLs, `data_b64` blobs, and ephemeral `blob:`
+	 * object URLs BEFORE `quotaSafePersistStorage` calls `JSON.stringify`,
+	 * keeping disk file paths and uploaded `digest` references intact
+	 * (rewriting a resolved `digest` chip's ephemeral `blob:`/`data:` path
+	 * to `artifact:<digest>` so it survives reload in ~120 B with zero
+	 * base64). Legacy failed-send returned payloads (`next.returned`) with
+	 * no resolved `digest` retain their single inline copy under quota so
+	 * an unsent image returned after send failure survives reload (B5/Q-6).
+	 * In-memory state stays untouched.
+	 */
+	const preserveReturnedInline = next.returned !== undefined;
+	if (
+		next.attachments?.some((chip) => {
+			const rec = chip as unknown as {
+				path?: unknown;
+				digest?: unknown;
+				data_b64?: unknown;
+			};
+			const hasDigest = typeof rec.digest === "string" && rec.digest.length > 0;
+			if (hasDigest) {
+				return (
+					typeof rec.data_b64 === "string" ||
+					(typeof rec.path === "string" &&
+						(rec.path.startsWith("data:") || rec.path.startsWith("blob:")))
+				);
+			}
+			if (typeof rec.path !== "string") return false;
+			if (rec.path.startsWith("blob:")) return true;
+			return rec.path.startsWith("data:") && !preserveReturnedInline;
+		})
+	) {
+		const stripped: Attachment[] = [];
+		for (const chip of next.attachments) {
+			const rec = chip as unknown as {
+				path?: unknown;
+				digest?: unknown;
+				data_b64?: unknown;
+			};
+			if (typeof rec.digest === "string" && rec.digest.length > 0) {
+				const { data_b64: _drop, ...kept } = rec;
+				const rawPath = typeof rec.path === "string" ? rec.path : "";
+				const persistedPath =
+					rawPath.startsWith("data:") || rawPath.startsWith("blob:")
+						? `${STAGED_IMAGE_REF_PREFIX}${rec.digest}`
+						: rawPath;
+				stripped.push({
+					...kept,
+					path: persistedPath,
+				} as unknown as Attachment);
+				continue;
+			}
+			if (typeof rec.path === "string") {
+				if (rec.path.startsWith("blob:")) continue;
+				if (rec.path.startsWith("data:") && !preserveReturnedInline) continue;
+			}
+			stripped.push(chip);
+		}
+		next = { ...next, attachments: stripped };
+	}
+	if (
+		next.inFlight?.attachments?.some(
+			(item) =>
+				typeof item === "string" &&
+				(item.startsWith("data:") || item.startsWith("blob:")),
+		)
+	) {
+		next = {
+			...next,
+			inFlight: {
+				...next.inFlight,
+				attachments: next.inFlight.attachments.filter(
+					(item) =>
+						!(
+							typeof item === "string" &&
+							(item.startsWith("data:") || item.startsWith("blob:"))
+						),
+				),
+			},
+		};
+	}
+	sanitizedRowCache.set(row, {
+		inFlight: row.inFlight,
+		inFlightVolatile: row.inFlight?.volatileText,
+		inFlightAttachments: row.inFlight?.attachments,
+		returned: row.returned,
+		returnedVolatile: row.returned?.volatileText,
+		volatilePendingText: row.volatilePendingText,
+		attachments: row.attachments,
+		result: next,
+	});
+	return next;
+}
+
+function partializeConversationInputs(
+	state: ConversationInputStoreState,
+): PersistedDraftRows {
+	const source = state.inputByConversation;
+	if (source === lastPartializedSource && lastPartializedOutput !== null) {
+		return lastPartializedOutput;
+	}
+	const out: Record<string, ConversationInputState> = {};
+	for (const id in source) {
+		if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
+		out[id] = sanitizeInputRow(source[id]);
+	}
+	const result: PersistedDraftRows = { inputByConversation: out };
+	lastPartializedSource = source;
+	lastPartializedOutput = result;
+	return result;
+}
+
 /**
  * Step 3 of the quota fallback for drafts: keep only rows that still hold
  * typed text. An empty row persists nothing a reload needs.
@@ -1116,25 +1343,62 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
-			removeAttachment: (conversationId, attachmentId) => {
+			updateAttachment: (conversationId, attachmentId, patch) => {
 				const existing = get().inputByConversation[conversationId];
 				if (!existing) return;
+				let changed = false;
+				const nextAttachments = existing.attachments.map((a) => {
+					if (a.id !== attachmentId) return a;
+					changed = true;
+					return { ...a, ...patch };
+				});
+				if (!changed) return;
 				set({
 					inputByConversation: {
 						...get().inputByConversation,
 						[conversationId]: {
 							...existing,
-							attachments: existing.attachments.filter(
-								(a) => a.id !== attachmentId,
-							),
+							attachments: nextAttachments,
 						},
 					},
 				});
 			},
 
+			removeAttachment: (conversationId, attachmentId) => {
+				const existing = get().inputByConversation[conversationId];
+				if (!existing) return;
+				const removed = existing.attachments.filter(
+					(a) => a.id === attachmentId,
+				);
+				const remaining = existing.attachments.filter(
+					(a) => a.id !== attachmentId,
+				);
+				set({
+					inputByConversation: {
+						...get().inputByConversation,
+						[conversationId]: {
+							...existing,
+							attachments: remaining,
+						},
+					},
+				});
+				// Revoke staged `blob:` object URLs on chip removal unless another
+				// entry still references the exact same URL.
+				const stillReferenced = new Set<string>([
+					...remaining.map((a) => a.path),
+					...(existing.inFlight?.attachments ?? []),
+				]);
+				for (const chip of removed) {
+					if (!stillReferenced.has(chip.path)) {
+						releaseStagedImagePreview(chip.path);
+					}
+				}
+			},
+
 			clearAttachments: (conversationId) => {
 				const existing = get().inputByConversation[conversationId];
 				if (!existing) return;
+				const removed = existing.attachments;
 				set({
 					inputByConversation: {
 						...get().inputByConversation,
@@ -1144,6 +1408,12 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						},
 					},
 				});
+				const inFlightSet = new Set(existing.inFlight?.attachments ?? []);
+				for (const chip of removed) {
+					if (!inFlightSet.has(chip.path)) {
+						releaseStagedImagePreview(chip.path);
+					}
+				}
 			},
 
 			setCurrentInput: (
@@ -1394,14 +1664,24 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 
 			settleInFlight: (conversationIds) => {
 				const rows = { ...get().inputByConversation };
+				const toRelease: string[] = [];
 				let changed = false;
 				for (const id of conversationIds) {
 					const row = rows[id];
 					if (!row || (!row.inFlight && !row.returned)) continue;
+					const activePaths = new Set(row.attachments.map((a) => a.path));
+					for (const path of row.inFlight?.attachments ?? []) {
+						if (path.startsWith("blob:") && !activePaths.has(path)) {
+							toRelease.push(path);
+						}
+					}
 					rows[id] = { ...row, inFlight: undefined, returned: undefined };
 					changed = true;
 				}
 				if (changed) set({ inputByConversation: rows });
+				for (const path of toRelease) {
+					releaseStagedImagePreview(path);
+				}
 			},
 
 			returnInFlight: (from, to) => {
@@ -1735,40 +2015,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 			 * follows (`draftHeld`). `pendingText` is derived from a payload that
 			 * already passed this gate, so it needs no second one.
 			 */
-			partialize: (state) => ({
-				inputByConversation: Object.fromEntries(
-					Object.entries(state.inputByConversation).map(([id, row]) => {
-						let next = row;
-						/*
-						 * A CREDENTIAL IS NEVER WRITTEN, on any of the three paths a payload's
-						 * text can be on: in flight, handed back, or waiting to be adopted.
-						 * The capture's own text can BE the secret the user was mid-way
-						 * through entering, so all three are blanked rather than left to the
-						 * one gate the keystroke path has (review round 1, m1).
-						 */
-						if (next.inFlight?.volatileText)
-							next = { ...next, inFlight: { ...next.inFlight, text: "" } };
-						if (next.returned?.volatileText)
-							next = { ...next, returned: { ...next.returned, text: "" } };
-						if (next.volatilePendingText)
-							next = { ...next, pendingText: undefined };
-						/*
-						 * AND THE DELIVERED TEXT, which is the same class of copy (review round 6,
-						 * M6-1). `lateDeliveredText` was added beside `lateDelivered` so the note
-						 * could be retired in the right company, and the raise sites clear
-						 * `returned` - the record whose `volatileText` flag is what blanks the
-						 * payload above. So without this line the delivered text outlives the gate
-						 * that was guarding it: measured A/B on one store sequence, the secret
-						 * present in this field and absent at the head before it. Dropping the text
-						 * leaves the note itself alone, and a note with no text to compare keeps
-						 * saying what it says - the conservative direction.
-						 */
-						if (next.volatilePendingText)
-							next = { ...next, lateDeliveredText: undefined };
-						return [id, next];
-					}),
-				),
-			}),
+			partialize: partializeConversationInputs,
 			// Every hydrate is a fresh process: see `rehydrateInputRows`.
 			merge: (persisted, current) => ({
 				...current,

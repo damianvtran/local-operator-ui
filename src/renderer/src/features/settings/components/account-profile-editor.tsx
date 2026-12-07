@@ -442,7 +442,14 @@ export function AccountProfileEditor({
 						: null}
 			</output>
 			{source && (
-				<div onKeyDown={onEscape(cancelCrop, photoBusy)}>
+				/* `data-settings-escape-owner`: inside the settings dialog, Escape
+				   backs out of this moment instead of closing the dialog
+				   (`settings-escape.ts`); the same marker sits on the two
+				   questions below. */
+				<div
+					data-settings-escape-owner=""
+					onKeyDown={onEscape(cancelCrop, photoBusy)}
+				>
 					<AvatarCropper
 						source={source}
 						outputEdge={256}
@@ -484,6 +491,7 @@ export function AccountProfileEditor({
 				<fieldset
 					className="flex flex-col gap-2"
 					aria-label={t("ui.settings.personal_profile.remove")}
+					data-settings-escape-owner=""
 					onKeyDown={onEscape(cancelRemove, photoBusy)}
 				>
 					<p className="text-body-sm text-ink">
@@ -605,6 +613,7 @@ export function AccountProfileEditor({
 					   not grow when it swaps in (design round 1, D4). */
 					<div
 						className="flex flex-col gap-2"
+						data-settings-escape-owner=""
 						onKeyDown={onEscape(keepEditing)}
 					>
 						<p role="alert" className="text-body-sm text-ink">

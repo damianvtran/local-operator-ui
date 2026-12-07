@@ -944,6 +944,36 @@ function sessionsSummary(args: Record<string, unknown>): string | null {
 	return null;
 }
 
+const ASK_WHITESPACE_RUN = /\s+/g;
+
+function cleanAskQuestion(value: unknown): string {
+	if (typeof value !== "string") return "";
+	return value.replace(ASK_WHITESPACE_RUN, " ").trim();
+}
+
+/**
+ * One-line summary for an `ask` tool call: the first non-empty question prompt
+ * from `args.questions` (or legacy scalar `args.question`), collapsed to a
+ * single trimmed line. Returns `""` rather than falling through to the generic
+ * scalar scan so transport metadata like `timeout: "45m"` never masquerades as
+ * the question subject.
+ */
+function askSummary(args: Record<string, unknown>): string {
+	const rawQuestions = args.questions;
+	if (Array.isArray(rawQuestions)) {
+		for (const item of rawQuestions) {
+			const text =
+				typeof item === "string"
+					? cleanAskQuestion(item)
+					: item && typeof item === "object"
+						? cleanAskQuestion((item as Record<string, unknown>).question)
+						: "";
+			if (text) return text;
+		}
+	}
+	return cleanAskQuestion(args.question);
+}
+
 /**
  * One-line summary of WHAT the call is acting on.
  *
@@ -979,6 +1009,7 @@ export function summaryFromArgs(
 		);
 	}
 	if (!args) return name;
+	if (name.toLowerCase() === "ask") return askSummary(args);
 	if (name === "send") return sendSummary(args) || name;
 	// Case-folded like every other lookup in this module: the name is
 	// model-controlled, and `Sessions` must not lose its discriminator to the

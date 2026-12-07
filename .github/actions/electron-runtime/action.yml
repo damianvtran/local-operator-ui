@@ -4,6 +4,10 @@ inputs:
   phase:
     description: prepare before dependency installation, assert before using the runtime
     required: true
+  key-suffix:
+    description: optional suffix appended to the cache key (e.g. -dual-arch for macOS arm64+x64 release jobs)
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -32,7 +36,8 @@ runs:
             // The RESOLVED lockfile entry is what the installer fetches. The
             // declared pin (optionalDependencies.electron) is exact today;
             // reading the resolved entry is what keeps that true of a range.
-            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+            // Normalize CRLF checkouts on windows-latest before line-anchored matching.
+            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8").replace(/\r\n?/g, "\n");
             const entry = /^ {6}electron:\n {8}specifier: \S+\n {8}version: (\S+)$/m.exec(lock);
             if (!entry) {
               console.error("local-operator-ui: no resolved electron entry in pnpm-lock.yaml. The download cache key cannot be built, and guessing one would cache a runtime the installer will not use.");
@@ -44,14 +49,24 @@ runs:
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "Electron runtime the download cache is keyed on: $version"
 
-    - name: Restore the Electron runtime download cache
-      if: inputs.phase == 'prepare'
+    # Save only on `refs/heads/main` so every PR and every release tag shares
+    # the exact same default-branch archive without writing private 115-234 MB
+    # tag/PR copies that cannot be read by subsequent runs.
+    - name: Restore and save the Electron runtime download cache (main)
+      if: inputs.phase == 'prepare' && github.ref == 'refs/heads/main'
       uses: actions/cache@v4
       with:
         # Outside the checkout so archive restoration never dirties the tree.
         # GITHUB_ENV below shares it with the install's postinstall hook.
         path: ${{ runner.temp }}/electron-runtime-downloads
-        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}
+        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
+
+    - name: Restore the Electron runtime download cache (read-only)
+      if: inputs.phase == 'prepare' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/electron-runtime-downloads
+        key: electron-runtime-${{ runner.os }}-${{ runner.arch }}-${{ steps.electron_runtime.outputs.version }}${{ inputs.key-suffix }}
 
     - name: Share the archive location with installation and assertion
       if: inputs.phase == 'prepare'

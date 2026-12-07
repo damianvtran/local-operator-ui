@@ -143,6 +143,7 @@ import {
 } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type { Meta, StoryObj } from "@storybook/react";
+import { userEvent, waitFor } from "@storybook/test";
 import { type FC, useEffect, useState } from "react";
 import type { DesktopResponse } from "../../../../../shared/desktop-contract";
 import { ChatSidebar } from "./chat-sidebar";
@@ -824,6 +825,41 @@ export const AgentOpenedTeamLess: Story = {
  *  back to `opened by an agent`. */
 export const AgentOpenedUnnamed: Story = {
 	render: ({ width }) => <Page rows={ROSTER_UNNAMED} width={width} />,
+};
+
+const ANONYMOUS_IN_ROW = "Synthetic handoff";
+const ANONYMOUS_IN_LABEL = "Fixture Atlas";
+
+/** A label without an agent exercises the flyout's anonymous-with-label clause. */
+export const AgentOpenedAnonymousIn: Story = {
+	render: ({ width }) => (
+		<Page
+			rows={[
+				row("701a71a50001", ANONYMOUS_IN_ROW, 1_760_001_100, {
+					opened_by: { agent: null, label: ANONYMOUS_IN_LABEL, session: null },
+				}),
+			]}
+			width={width}
+		/>
+	),
+	play: async () => {
+		const target = await waitFor(() => {
+			const title = [...document.querySelectorAll("[data-session-title]")].find(
+				(node) => node.textContent === ANONYMOUS_IN_ROW,
+			);
+			const target = title?.closest<HTMLElement>("[data-chat-row]");
+			if (!target) throw new Error("Expected the synthetic handoff row");
+			return target;
+		});
+		await userEvent.hover(target);
+		// The source label only appears in the flyout, never in the row's name.
+		await waitFor(() => {
+			const panel = document.querySelector("[data-lo-tooltip-panel]");
+			if (!panel?.textContent?.includes(ANONYMOUS_IN_LABEL)) {
+				throw new Error("Expected the source label in the real row flyout");
+			}
+		});
+	},
 };
 
 /** The row is agent-opened AND matched by its CONVERSATION: `marked` outranks

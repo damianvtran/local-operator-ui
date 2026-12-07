@@ -103,6 +103,7 @@ import {
 import { PanelRightClose } from "lucide-react";
 import {
 	type ReactNode,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -122,6 +123,7 @@ import {
 	ASK_RAIL_ITEM_SELECTOR,
 	EMPTY_DRAFTS,
 	askAttentionCount,
+	askDrawerCountClause,
 	askDrawerUnavailableLine,
 	askDrawerUnreadLine,
 	askQueueView,
@@ -129,10 +131,19 @@ import {
 	askScopeSubject,
 	noopDraftChange,
 } from "../../ask-queue";
+import {
+	type InlineAskReveal,
+	matchesInlineAsk,
+} from "../../canonical/inline-asks";
 import { handCaretToComposer } from "../../composer-caret";
 import { useAskClock } from "../../use-ask-clock";
-import { useAskActionsHeight } from "./ask-bounds";
+import {
+	ASK_SCROLL_ATTR,
+	revealInlineAskLanding,
+	useAskActionsHeight,
+} from "./ask-bounds";
 import { AskPanel, type AskPanelProps } from "./ask-panel";
+import { AsksScopeIcon } from "./asks-scope-icon";
 
 /**
  * What "the drawer's first control" means when focus enters it.
@@ -178,14 +189,13 @@ const ASK_PANEL_SELECTOR = "[data-lo-ask-panel]";
 const ASK_LANDING_TARGET = "[data-lo-ask-row], [data-lo-ask-settled]";
 
 /**
- * THE SUGGESTED-COMMAND ROW IS NEVER THE LANDING (UX round 1, U2). The row sits
- * under the question prose, ABOVE the answer options, so a bare "first
- * focusable in the row" walk put the entry focus on its Copy — the action the
- * card is least about, where Enter only copies — instead of the answer control
- * it landed on before the row existed. The walk skips the row's subtree; the row
- * stays in the Tab order right where it is drawn.
+ * THE QUESTION BODY AND SUGGESTED COMMAND ARE NEVER THE LANDING. Links, the
+ * body scroller and Copy sit above the answers, but none answers the ask.
+ * Skip those subtrees for automatic entry only; their ordinary Tab order stays
+ * intact so the reader can still inspect the question and suggested command.
  */
-const ASK_LANDING_SKIP = "[data-ask-command]";
+// i18n: ignore CSS attribute selectors passed to Element.closest(), not display copy
+const ASK_LANDING_SKIP = `[data-ask-command], [${ASK_SCROLL_ATTR}]`;
 
 /** The first control in `root` the entry move may land on (see above). */
 const firstLandingControl = (root: HTMLElement | null | undefined) =>
@@ -323,6 +333,15 @@ export type AskDrawerProps = {
 	 */
 	onRevise?: (askId: string, answers: Record<string, string[]>) => void;
 	/**
+	 * Send an answer AS THE OPERATOR after main's native confirmation sheet
+	 * (`AskPanelProps.onConfirm`), addressed by ask id like the doors above.
+	 */
+	onConfirm?: (
+		askId: string,
+		answers: Record<string, string[]>,
+		revise: boolean,
+	) => void;
+	/**
 	 * PUT AN OPEN ASK AWAY (harness PR #2833, SA-D5), addressed by ask id for the
 	 * same reason the three doors above are. Absent where the backend does not
 	 * advertise `features.ask_dismiss`, so the panel draws no button — the gate is
@@ -360,6 +379,8 @@ export type AskDrawerProps = {
 	 */
 	onCommand?: AskPanelProps["onCommand"];
 	commandPlacementOf?: AskPanelProps["commandPlacementOf"];
+	approvalSessionIdOf?: AskPanelProps["approvalSessionIdOf"];
+	approvalPlacement?: AskPanelProps["approvalPlacement"];
 	/** A story pins the clock so its frames are reproducible. */
 	nowMs?: number;
 	/**
@@ -371,6 +392,12 @@ export type AskDrawerProps = {
 	 * back-to-top chip lives there so it costs the list none of its height.
 	 */
 	tabs?: { strip: ReactNode; body: ReactNode | null; action?: ReactNode };
+	/** An explicit transcript press, independent of the ordinary queue door. */
+	inlineAnswer?: {
+		sessionId: string;
+		request: InlineAskReveal;
+		handled: (request: InlineAskReveal) => void;
+	};
 };
 
 /**
@@ -379,7 +406,7 @@ export type AskDrawerProps = {
  * countdown on its collapsed face) reads the SAME one: two intervals would let the
  * chip and the drawer it opens disagree about one deadline for up to a tick.
  */
-export const AskDrawer = ({
+const AskDrawerBase = ({
 	frontend,
 	scope,
 	ground = "glass",
@@ -389,6 +416,7 @@ export const AskDrawer = ({
 	onDecline,
 	onRevise,
 	onDismiss,
+	onConfirm,
 	answering = false,
 	outcomes,
 	drafts,
@@ -396,8 +424,11 @@ export const AskDrawer = ({
 	conversationOf,
 	onCommand,
 	commandPlacementOf,
+	approvalSessionIdOf,
+	approvalPlacement,
 	nowMs,
 	tabs,
+	inlineAnswer,
 }: AskDrawerProps) => {
 	useI18nLocale();
 	/*
@@ -410,6 +441,18 @@ export const AskDrawer = ({
 	 * (`AskOutcome.refusedByOwner`).
 	 */
 	const view = askQueueView(frontend, outcomes);
+	const inlineRow =
+		scope === "session" && inlineAnswer
+			? view.rows.find(
+					(row) =>
+						row.canAnswer &&
+						matchesInlineAsk(
+							inlineAnswer.request.target,
+							inlineAnswer.sessionId,
+							row.ask,
+						),
+				)
+			: undefined;
 	const now = useAskClock(view.open > 0, nowMs);
 	const rootRef = useRef<HTMLElement | null>(null);
 	const listRef = useRef<HTMLDivElement | null>(null);
@@ -440,6 +483,13 @@ export const AskDrawer = ({
 	 * chord, because this box answers none of its own.
 	 */
 	const waiting = askAttentionCount(view);
+	/*
+	 * THE BAR'S COUNT HALF, as its own value (design spec S4). `askScopeLine` joined
+	 * the subject and the clause into one string, which cannot yield at a narrow
+	 * drawer without cutting a word - so the bar composes the two here, and the
+	 * subject is what leaves first (see the bar's own note).
+	 */
+	const scopeClause = askDrawerCountClause(view);
 	const regionName =
 		waiting > 0
 			? t("ui.shell.rail.ask.aria_count", {
@@ -836,6 +886,7 @@ export const AskDrawer = ({
 
 	const wasBootstrapped = useRef(false);
 	const doorRef = useRef<Element | null>(null);
+	const inlineDoorRef = useRef<InlineAskReveal | null>(null);
 	/* The press itself, latched before the unread wait (see the entry effect). */
 	const pressedDoorRef = useRef<Element | null>(null);
 	useLayoutEffect(() => {
@@ -845,6 +896,35 @@ export const AskDrawer = ({
 		 * this check sits ABOVE the bootstrap guard rather than inside the
 		 * consumption branch.
 		 */
+		if (scope === "session" && inlineAnswer) {
+			const root = rootRef.current;
+			if (!root) return;
+			const { request, handled } = inlineAnswer;
+			// This also runs on an already-open drawer (e.g. from the Updates tab).
+			// The panel reveals Pending before this layout pass. No exact match means
+			// no answer landing: it must never fall through to the generic first row.
+			const card =
+				inlineRow &&
+				Array.from(
+					root.querySelectorAll<HTMLElement>("[data-lo-ask-row]"),
+				).find(
+					(node) =>
+						node.dataset.loAskRow === inlineRow.ask.ask_id &&
+						node.dataset.loAskStatus === "open",
+				);
+			if (inlineDoorRef.current !== request) {
+				inlineDoorRef.current = request;
+				doorRef.current = request.origin;
+				openedByDoor.current = true;
+				wasBootstrapped.current = true;
+				disarmMenuClaim();
+				const landing = firstLandingControl(card || null) ?? card ?? root;
+				landing.focus({ preventScroll: true });
+				if (listRef.current) revealInlineAskLanding(listRef.current, landing);
+				handled(request);
+			}
+			return;
+		}
 		if (requestedOpen.current && viaMenu.current) armMenuClaim();
 		if (wasBootstrapped.current) return;
 		const active = document.activeElement;
@@ -1115,8 +1195,12 @@ export const AskDrawer = ({
 				if (active !== null && active !== document.body) return;
 				const door = doorRef.current as HTMLButtonElement | null;
 				if (door !== null) {
-					if (door.isConnected) door.focus();
-					return;
+					if (door.isConnected) {
+						door.focus();
+						return;
+					}
+					// Settlement removes the inline CTA; use the existing composer fallback.
+					if (inlineDoorRef.current === null) return;
 				}
 				/*
 				 * NO DOOR WAS RECORDED, so there is none to go back to: this drawer was
@@ -1203,7 +1287,9 @@ export const AskDrawer = ({
 			data-glass-region={ground === "glass" ? "pane" : undefined}
 			data-ask-drawer={scope}
 			tabIndex={-1}
-			className={cn("panel-top-pad flex h-full flex-col bg-elevated")}
+			className={cn(
+				"panel-top-pad flex h-full flex-col bg-elevated @container/asks",
+			)}
 			/*
 			 * Esc closes rather than declines (see the module note). Claimed with
 			 * `preventDefault` so the app-wide interrupt ladder does not also treat it as
@@ -1244,16 +1330,49 @@ export const AskDrawer = ({
 				)}
 			>
 				<span
-					className="truncate text-ink-muted text-xs"
+					className="flex min-w-0 flex-1 items-center gap-1.5 text-ink-muted text-meta"
 					/*
 					 * The scope line is the surface's own name, so a reader who arrives by
 					 * keyboard hears which queue this is rather than only "Asks". It is the
 					 * BAR's reading and not the list region's name (see the region's own note);
 					 * the two say the same scope and count different things on purpose.
+					 *
+					 * TWO REGISTERS, ONE LINE (design spec S4). At 520px of drawer and up the bar
+					 * carries the locale-owned whole (`askScopeLine`, one keyed phrase so a
+					 * language can order the two halves its own way) and truncates it as a unit;
+					 * below that the subject would eat the count, which is the half that changes
+					 * with the queue, so only the clause is drawn and the SCOPE GLYPH carries the
+					 * subject (agent review round 1, m2): the bar used to read `3 outstanding`
+					 * for both scopes, and 496px is the common width at a 1280 window. The glyph
+					 * is the app's own mark for this pair (`AsksScopeIcon`, the rail door's) and
+					 * a compact marker rather than copy, so no new key was needed.
 					 */
 					data-ask-scope=""
 				>
-					{askScopeLine(scope, view)}
+					{scopeClause === "" ? (
+						<span className="truncate">{askScopeSubject(scope)}</span>
+					) : (
+						<>
+							<AsksScopeIcon
+								scope={scope}
+								aria-hidden="true"
+								size={14}
+								className="shrink-0 @min-[520px]/asks:hidden"
+							/>
+							<span
+								data-ask-scope-line=""
+								className="hidden min-w-0 truncate @min-[520px]/asks:inline"
+							>
+								{askScopeLine(scope, view)}
+							</span>
+							<span
+								data-ask-scope-clause=""
+								className="min-w-0 truncate @min-[520px]/asks:hidden"
+							>
+								{scopeClause}
+							</span>
+						</>
+					)}
 				</span>
 				{tabs?.action}
 				<Tooltip content={t("ui.chat.asks.close_asks")}>
@@ -1377,6 +1496,7 @@ export const AskDrawer = ({
 					{view.published ? (
 						<AskPanel
 							view={view}
+							revealPending={inlineRow !== undefined}
 							nowMs={now}
 							answering={answering}
 							outcomes={outcomes}
@@ -1388,6 +1508,12 @@ export const AskDrawer = ({
 								onRevise === undefined
 									? undefined
 									: (task, answers) => onRevise(task.ask_id, answers)
+							}
+							onConfirm={
+								onConfirm === undefined
+									? undefined
+									: (task, answers, revise) =>
+											onConfirm(task.ask_id, answers, revise)
 							}
 							onDismiss={
 								onDismiss === undefined
@@ -1404,6 +1530,8 @@ export const AskDrawer = ({
 							conversationOf={conversationOf}
 							onCommand={onCommand}
 							commandPlacementOf={commandPlacementOf}
+							approvalSessionIdOf={approvalSessionIdOf}
+							approvalPlacement={approvalPlacement}
 						/>
 					) : (
 						/*
@@ -1419,3 +1547,6 @@ export const AskDrawer = ({
 		</section>
 	);
 };
+
+export const AskDrawer = memo(AskDrawerBase);
+AskDrawer.displayName = "AskDrawer";

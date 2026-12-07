@@ -241,6 +241,7 @@ export function useDesktopCapabilities() {
 }
 
 export type DesktopFeature =
+	| "inline_ui"
 	| "session_tags"
 	/**
 	 * The closed human Radient profile/photo relay (`/v1/desktop/account/
@@ -404,6 +405,15 @@ export type DesktopFeature =
 	 * row (`leaveWithAgentCascade` in `team-bridge-conversation-menu-model.ts`).
 	 */
 	| "team_bridge_leave_withdraws_agent"
+	/**
+	 * RENAME a channel or group: core's `POST .../conversations/{id}/rename`
+	 * desktop route over the hub's rename. Absent: the conversation menu draws
+	 * no Rename item, because every save would be refused by a runtime that has
+	 * no route for it.
+	 */
+	| "team_bridge_conversation_rename"
+	/** Atomic name/topic PATCH; deploy the upstream route before this capability. */
+	| "team_bridge_conversation_update"
 	/**
 	 * An agent's OWN published picture through core's closed endpoint relay
 	 * (local-operator #3228). Absent: agent plates keep the glyph and send no
@@ -638,6 +648,19 @@ export type DesktopFeature =
 	 * reader that fails silently when a row is clicked.
 	 */
 	| "subagent_transcript"
+	/**
+	 * Messaging a child from its reader (`docs/SUBAGENT_COMPOSER.md` § 3.6):
+	 * the five `…/children/{child_id}/{messages,model,recall,pause,status}`
+	 * routes behind `subagents.message` and its siblings.
+	 *
+	 * ITS OWN KEY rather than a bump of `subagent_transcript`, on this union's
+	 * standing rule: the reader is a working surface on every backend that can
+	 * serve a child's page, and it must keep working — read-only, with its foot
+	 * line saying so — against a backend that cannot take a message for one.
+	 * Absent here means the reader mounts the read-only foot with the
+	 * `unsupported` sentence instead of a composer whose every send would 404.
+	 */
+	| "subagent_messaging"
 	| "radient"
 	/*
 	 * The two diagnostics reads (`info.get`, `sessions.report`). A SEPARATE key
@@ -732,6 +755,17 @@ export type DesktopFeature =
 	 */
 	| "input_mode"
 	/**
+	 * `delivery` on `sessions.message`: how a message sent while the session is
+	 * busy reaches the running turn (`steer` / `queue` / `both`).
+	 *
+	 * ITS OWN KEY for the same reason `input_mode` has one: the field rides a
+	 * body an older harness validates with `extra="forbid"`, so a renderer
+	 * must ASK before sending it. Absent means the legacy body (field absent,
+	 * which the wire reads as steer), and a resolved queue/both without the key
+	 * is refused rather than sent as steer (see `composer-send-key.ts`).
+	 */
+	| "busy_delivery"
+	/**
 	 * `frontend.replace`: the desktop-only replacement frame that carries an
 	 * accepted move's directory to an already-mounted viewer.
 	 *
@@ -763,6 +797,18 @@ export type DesktopFeature =
 	 * post-paint align walk that the facts retire.
 	 */
 	| "open_frame"
+	/**
+	 * CONDENSED HISTORY PROJECTION (`features.condensed_history >= 1`):
+	 * `condensed=1` on `/events`, `GET .../{id}`, `GET .../{id}/history`, plus
+	 * lazy span expansion via `GET .../{id}/history/span`.
+	 */
+	| "condensed_history"
+	/**
+	 * Multipart image attachment references (`features.image_refs >= 1`):
+	 * `POST /v1/desktop/attachments` with `kind="image"` returning a 32-hex
+	 * digest sent on `PromptImage` instead of inline `data_b64`.
+	 */
+	| "image_refs"
 	/** Verified journal-index order; absent keeps the explicit legacy lane. */
 	| "journal_order"
 	/**
@@ -1108,6 +1154,17 @@ export type DesktopFeature =
 	 */
 	| "phone_pairing"
 	/**
+	 * RADIENT GUARD (`features.guard`, core `desktop_guard.py`, desktop-only): the
+	 * status/indicator read, the non-Team card read, stop sharing and share again
+	 * under `/v1/desktop/guard`. A grant is NOT in this family - it is the
+	 * `guard_consent` approvals card.
+	 *
+	 * ITS OWN KEY because a backend without it has no such routes. Absent ⇒ the
+	 * Settings section draws the calm "unavailable" line and sends nothing, and the
+	 * pending-prompt entry (which rides `features.approvals`) still works.
+	 */
+	| "guard"
+	/**
 	 * MESH PAIRING CARDS (`features.mesh_pairing`, core PR #4259):
 	 * `GET /v1/desktop/mesh/pairings`, the attested
 	 * `POST .../mesh/pairings/{side}/{invite_id}/answer`, and the feed's
@@ -1151,6 +1208,14 @@ export type DesktopFeature =
 	 * exactly as it did before.
 	 */
 	| "aida"
+	/*
+	 * PER-SESSION VOICE (`features.voice`; `docs/design/session-voice.md`): the slot
+	 * read/control, the utterance upload, the speech download and the feed's
+	 * `voice` frame. ITS OWN KEY: absent means no toggle, no sidebar marker, no
+	 * voice push-to-talk handler and no call to any `/v1/desktop/voice` route -
+	 * the app is exactly the pre-voice one.
+	 */
+	| "voice"
 	/**
 	 * THE VOICING SURFACE (`features.tts`): `GET /v1/tts/paths`, the synthesis
 	 * availability report a speak control asks before it offers itself.
@@ -1334,6 +1399,8 @@ function streamCapabilityFlags(
 ): StreamCapabilityFlags {
 	return {
 		openFrame: desktopFeatureEnabled(capabilities, "open_frame"),
+		condensedHistory: desktopFeatureEnabled(capabilities, "condensed_history"),
+		inlineUi: desktopFeatureEnabled(capabilities, "inline_ui"),
 		journalOrder: desktopFeatureEnabled(capabilities, "journal_order"),
 		peerJournalSource: desktopFeatureEnabled(
 			capabilities,

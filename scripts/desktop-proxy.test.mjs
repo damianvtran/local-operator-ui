@@ -314,3 +314,33 @@ test("source stream proxy preserves old/off/on shapes and rejects unbounded cach
 	assert.equal(forwarded.length, 5);
 	assert.deepEqual(rejections, []);
 });
+
+test("stream proxy forwards condensed, display_mode, hide_cross_session, and diff_bindings even without open_frame (R1-9)", async () => {
+	const forwarded = [];
+	const stub = await upstream((req, res) => {
+		forwarded.push(new URL(req.url, "http://fixture"));
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end('data: {"type":"heartbeat"}\n\n');
+	});
+	const { port, rejections } = await proxy(stub.url);
+
+	const ok = await read(
+		port,
+		`/__desktop/stream?session=${SESSION}&condensed=1&display_mode=by-response&hide_cross_session=1&diff_bindings=1`,
+	);
+	assert.equal(ok.status, 200);
+	assert.equal(forwarded.length, 1);
+	assert.equal(forwarded[0].searchParams.get("condensed"), "1");
+	assert.equal(forwarded[0].searchParams.get("display_mode"), "by-response");
+	assert.equal(forwarded[0].searchParams.get("hide_cross_session"), "1");
+	assert.equal(forwarded[0].searchParams.get("diff_bindings"), "1");
+	assert.equal(forwarded[0].searchParams.has("open_frame"), false);
+
+	const bad = await read(
+		port,
+		`/__desktop/stream?session=${SESSION}&condensed=1&display_mode=invalid`,
+	);
+	assert.equal(bad.status, 422);
+	assert.equal(forwarded.length, 1);
+	assert.deepEqual(rejections, []);
+});

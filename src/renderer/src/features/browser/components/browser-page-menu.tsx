@@ -18,6 +18,8 @@ import {
 	FolderOpen,
 	Home,
 	MoreHorizontal,
+	Pause,
+	Play,
 	Printer,
 	Search,
 	ShieldCheck,
@@ -86,6 +88,14 @@ export interface BrowserPageMenuProps {
 	/** Approvals is folded into this menu at narrow widths; carry its count on the
 	 * trigger so the signal is not lost with the row control (round-2 U12). */
 	showApprovalsFolded: boolean;
+	/** The agent presence control, folded into this menu at the width Approvals
+	 * folds (below a 300px row): one item, Take over or Resume agent. Null when
+	 * the control is in the row, or the tab is not an agent's. */
+	presenceControl?: {
+		control: "agent" | "user";
+		onTakeOver: () => void;
+		onResume: () => void;
+	} | null;
 	/** True when a page control here can run. False on the start/failure page,
 	 * where main refuses them; the items are disabled rather than painting the
 	 * refusal sentence (round-4 Q4-3). */
@@ -112,6 +122,7 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 	onDockOpened,
 	triggerRef,
 	showApprovalsFolded,
+	presenceControl = null,
 	canControlPage,
 	onManageExtensions,
 }) => {
@@ -245,6 +256,30 @@ export const BrowserPageMenu: FC<BrowserPageMenuProps> = ({
 									{t("ui.browser.browser_url_bar.home")}
 								</DropdownMenuItem>
 							)}
+							<DropdownMenuSeparator />
+						</>
+					)}
+					{presenceControl && (
+						<>
+							<DropdownMenuItem
+								onSelect={
+									presenceControl.control === "user"
+										? presenceControl.onResume
+										: presenceControl.onTakeOver
+								}
+								data-tour-tag="browser-page-menu-presence"
+							>
+								{presenceControl.control === "user" ? (
+									<Play aria-hidden className="size-4" />
+								) : (
+									<Pause aria-hidden className="size-4" />
+								)}
+								{t(
+									presenceControl.control === "user"
+										? "ui.browser.presence.bar.resume_agent"
+										: "ui.browser.presence.bar.take_over",
+								)}
+							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 						</>
 					)}

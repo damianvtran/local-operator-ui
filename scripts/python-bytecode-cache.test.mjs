@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { build, transformSync } from "esbuild";
 import {
 	isInsideAppBundle,
 	pythonChildEnv,
@@ -495,6 +495,8 @@ async function loadMainProcess() {
 					loadFile() {}
 					setMenuBarVisibility() {}
 					show() {}
+					showInactive() {}
+					isMinimized() { return false; }
 					focus() {}
 					close() {}
 					destroy() {}
@@ -569,7 +571,7 @@ async function loadMainProcess() {
 			const bundle = await build({
 				stdin: {
 					contents:
-						'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/backend-installer"; export * from "./src/main/update-service";',
+						'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/backend-installer"; export * from "./src/main/update-service"; export { LAUNCHER_EXIT_DEADLINE_MS, createHeadlessFirstRunSetup, runHeadlessFirstRunAttempt } from "./src/main/window-mode"; export { LAUNCHER_PROBE_WORST_MS, INTERPRETER_RESOLUTION_WORST_MS } from "./src/main/backend/owned-serve-launch"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path";',
 					resolveDir: process.cwd(),
 				},
 				bundle: true,
@@ -586,7 +588,9 @@ async function loadMainProcess() {
 						setup(builder) {
 							// Launch identity has real-child coverage in owned-serve-lifecycle;
 							// this fixture measures the spawn environment, not installation.
-							builder.onResolve({ filter: /owned-serve-launch$/ }, () => ({
+							// A direct test export of the real timing constants is safe; only
+							// the service's launch commands use this fake.
+							builder.onResolve({ filter: /^\.\/owned-serve-launch$/ }, () => ({
 								path: "launch",
 								namespace: "owned-launch-fixture",
 							}));
@@ -1479,28 +1483,61 @@ test("every python-running runCommand call site in the update service passes the
 	// ships, either by path or through the pip command builder - or, for the global
 	// install's own `lop update` child, the resolved console script, which is that
 	// install's interpreter by a shebang. `codesign` is the file's other call site
-	// and wants the inherited environment, not this one.
-	const pythonCalls = calls.filter(({ text }) =>
-		/pythonPath|pip\.command|consolePath/.test(text),
+	// and wants the inherited environment, not this one. `verifyInstalledEnvironment`
+	// runs `pythonPath` in isolated mode (`-I -B`) with its own clean allowlist env
+	// wrapped directly in `withPythonBytecodeCache(..., home)`, so it is classified
+	// and asserted separately below.
+	const pythonCalls = calls.filter(
+		({ text }) =>
+			/pythonPath|pip\.command|consolePath/.test(text) &&
+			!/probeScript/.test(text),
 	);
 
 	// Asserted rather than assumed, so a reorganisation cannot make this pass by
-	// finding nothing: the probe, the pip install, the global install's update child
-	// and the update path's own `python -m venv` are the ones that run python, beside
-	// `codesign` and the installer list probe below.
+	// finding nothing: the probe, the pip install, the isolated verification probe,
+	// the global install's update child and the update path's own `python -m venv`
+	// are the ones that run python, beside the macOS `codesign`/`unzip` probes and
+	// the installer list probe below.
 	/*
-	 * EIGHT since the staged-artifact signature probe: two `unzip` calls (the
-	 * archive's listing and the one member it extracts) and the `codesign -d` that
-	 * reads that member's entitlements. None of the three runs python — they are the
-	 * same kind of macOS tool this file already spawns for the seal probe — so they
-	 * carry no guard, and they are asserted by name below rather than left to hide
-	 * inside a total that grew by three.
+	 * TEN total `runCommand` call sites:
+	 * - 2 macOS bundle seal / designated-requirement probes (`SEAL_PROBE_TIMEOUT_MS`:
+	 *   `readBundleSeal`'s `codesign --verify` and `readInstalledDesignatedRequirement`'s
+	 *   `codesign --display -r-`)
+	 * - 3 staged-artifact signature probes (`STAGED_SIGNATURE_PROBE_TIMEOUT_MS`:
+	 *   two `unzip` calls and `codesign -d --entitlements`)
+	 * - 5 Python-running sites (`probeInstallerList`, `installEnvironmentInto`'s
+	 *   `python -m venv`, `verifyInstalledEnvironment`'s isolated `-I -B` probe,
+	 *   `readBundledBackendVersion`'s `pip show`, and `runPipInstallCommand`'s pip
+	 *   upgrade) — plus `runInOwnProcessGroup` below.
+	 * None of the five macOS tool probes runs python, so they carry no `env:` guard
+	 * and are asserted by name below rather than hiding inside a grown total.
 	 */
 	assert.equal(
 		calls.length,
-		8,
-		`expected the file's eight runCommand call sites, found ${calls.length}`,
+		10,
+		`expected the file's ten runCommand call sites, found ${calls.length}`,
 	);
+	const sealProbeCalls = calls.filter(
+		({ text }) =>
+			/\/usr\/bin\/codesign/.test(text) &&
+			/timeoutMs:\s*SEAL_PROBE_TIMEOUT_MS/.test(text),
+	);
+	assert.equal(
+		sealProbeCalls.length,
+		2,
+		`expected the bundle seal and designated-requirement probes' two /usr/bin/codesign runCommand call sites, found ${sealProbeCalls.length}`,
+	);
+	assert.ok(
+		sealProbeCalls.some(({ text }) => /"--verify"/.test(text)) &&
+			sealProbeCalls.some(({ text }) => /"--display",\s*"-r-"/.test(text)),
+		"expected both readBundleSeal (codesign --verify) and readInstalledDesignatedRequirement (codesign --display -r-) seal probes",
+	);
+	for (const call of sealProbeCalls)
+		assert.doesNotMatch(
+			call.text,
+			/env:/,
+			`the codesign seal and requirement probes spawn a macOS tool rather than python, so they inherit the environment: ${call.text.replace(/\s+/g, " ")}`,
+		);
 	const stagedSignatureCalls = calls.filter(({ text }) =>
 		/STAGED_SIGNATURE_PROBE_TIMEOUT_MS/.test(text),
 	);
@@ -1516,7 +1553,7 @@ test("every python-running runCommand call site in the update service passes the
 			`the archive and signature probes spawn macOS tools rather than python, so they inherit the environment: ${call.text.replace(/\s+/g, " ")}`,
 		);
 	/*
-	 * The fifth is `probeInstallerList`, and it runs python too - `uv` and `pipx`
+	 * The installer list probe (`probeInstallerList`) runs python too - `uv` and `pipx`
 	 * are python programs - but its command is a PARAMETER, so the text test above
 	 * cannot classify it. It is asserted by name instead, and it carries the same
 	 * guard for the same reason: the bytecode those tools write must not land in
@@ -1536,7 +1573,7 @@ test("every python-running runCommand call site in the update service passes the
 		`the installer list probe must pass the guarded environment: ${probeCalls[0].text.replace(/\s+/g, " ")}`,
 	);
 	/*
-	 * THE SIXTH RUNS PYTHON WITH A COMMAND THE TEXT TEST CANNOT CLASSIFY, exactly
+	 * `python -m venv` also runs python with a command the text test cannot classify,
 	 * like the probe above and for the same structural reason: `python -m venv` is
 	 * handed the interpreter by `publishGeneration`, which is the only thing that
 	 * knows the managed runtime it has just resolved. It is the app-owned update
@@ -1579,10 +1616,69 @@ test("every python-running runCommand call site in the update service passes the
 		/env:\s*\{\s*\.\.\.this\.pythonSpawnEnv\(\),\s*PATH:\s*updatePath\s*\}/,
 		"the global install's update child must pass the guarded environment plus the installer PATH",
 	);
+	/*
+	 * `verifyInstalledEnvironment` runs `pythonPath` in isolated mode (`-I -B`)
+	 * against a freshly installed update environment before handing off to the
+	 * full server smoke check. Unlike the other Python call sites here, it builds
+	 * a clean allowlist environment (zero ambient `process.env` spread) and wraps
+	 * it directly with `withPythonBytecodeCache(..., home)` right above
+	 * `runCommand`. Assert the `-I -B` flags, the `env: isolatedEnv` hand-off,
+	 * the `withPythonBytecodeCache(..., home)` binding, and the absence of any
+	 * ambient `...process.env` spread.
+	 */
+	const verifyAt = source.indexOf("private async verifyInstalledEnvironment(");
+	assert.ok(
+		verifyAt >= 0,
+		"expected `private async verifyInstalledEnvironment(` in src/main/update-service.ts",
+	);
+	const verifyProbeCalls = calls.filter(({ text }) => /probeScript/.test(text));
+	assert.equal(
+		verifyProbeCalls.length,
+		1,
+		`expected verifyInstalledEnvironment's one runCommand call site, found ${verifyProbeCalls.length}`,
+	);
+	assert.ok(
+		verifyProbeCalls[0].at > verifyAt,
+		"verifyInstalledEnvironment's runCommand call site must appear after its method declaration",
+	);
+	assert.match(
+		verifyProbeCalls[0].text,
+		/\[\s*"-I",\s*"-B",\s*"-c",\s*probeScript\s*\]/,
+		`verifyInstalledEnvironment must run with ["-I", "-B", "-c", probeScript]: ${verifyProbeCalls[0].text.replace(/\s+/g, " ")}`,
+	);
+	assert.match(
+		verifyProbeCalls[0].text,
+		/env:\s*isolatedEnv\b/,
+		`verifyInstalledEnvironment must pass its isolated bytecode-guarded environment: ${verifyProbeCalls[0].text.replace(/\s+/g, " ")}`,
+	);
+	const verifyPreamble = source.slice(verifyAt, verifyProbeCalls[0].at);
+	assert.match(
+		verifyPreamble,
+		/const isolatedEnv = withPythonBytecodeCache\([\s\S]*?,\s*home,?\s*\);/,
+		"verifyInstalledEnvironment must build isolatedEnv via withPythonBytecodeCache(..., home)",
+	);
+	assert.doesNotMatch(
+		verifyPreamble,
+		/\.\.\.process\.env/,
+		"verifyInstalledEnvironment must not spread ambient process.env into isolatedEnv",
+	);
 	assert.equal(
 		pythonCalls.length,
 		2,
 		`expected two python-running call sites, found ${pythonCalls.length}`,
+	);
+	const classifiedCalls = new Set([
+		...sealProbeCalls,
+		...stagedSignatureCalls,
+		...probeCalls,
+		...venvCalls,
+		...verifyProbeCalls,
+		...pythonCalls,
+	]);
+	assert.equal(
+		classifiedCalls.size,
+		calls.length,
+		`expected all ${calls.length} runCommand call sites to be uniquely classified, classified ${classifiedCalls.size}`,
 	);
 	for (const { line, text } of pythonCalls) {
 		/*
@@ -2286,6 +2382,13 @@ const SPAWN_SITES = [
 		/"\/bin\/ps"/,
 		"reads one pid's PROCESS STATE (`ps -o state= -p <pid>`) to tell a zombie from a live daemon, which signal 0 cannot; `/bin/ps` is that tool and starts no interpreter",
 	),
+	runsCommand(
+		"src/main/heif-preview.ts",
+		"execFile",
+		1,
+		/^\s*"\/usr\/bin\/sips",\s*args,/,
+		"queries dimensions and converts the private HEIF snapshot using macOS's native sips binary; execFile starts that literal executable directly, with no shell or Python interpreter",
+	),
 	// `index.ts` has no child-process site left: #180 removed every name and image
 	// sweep (`pkill`, `killall`, `taskkill /im`, `xargs -r kill`, a `ps | grep`
 	// pipeline) and replaced them with cleanup scoped to the child this app
@@ -2373,6 +2476,20 @@ const SPAWN_SITES = [
 		"execFile",
 		1,
 		"the console host's native-capacity probe: the executable is `readNumber`'s parameter, and the app's own callers pass `/usr/sbin/sysctl` (its one real call site). A caller MAY hand it a caller-verified python (`nativeCapacityProbe(trustedPython)`), so this is a pass-through rather than a no-interpreter command — and it needs no bytecode guard because it never inherits an environment: its `env` is a FIXED minimal allowlist (`PATH`, `LANG`, `LC_ALL`), so no ambient `PYTHON*` variable can reach the child, and the python form runs `-I -S -c` (isolated, which also ignores `PYTHON*`) importing only the C extension `resource`, so it writes no `.pyc` anywhere",
+	),
+	runsCommand(
+		"src/main/voice/qwen-rig.ts",
+		"execFileSync",
+		1,
+		/"ps"/,
+		"reads one recorded pid's process group and command line (`ps -o pgid=,command= -p <pid>`) so the voice rig reaps a leftover s2s group only when it is still the s2s this app started from this rig, not a recycled pid; `ps` is that tool and starts no interpreter",
+	),
+	runsCommand(
+		"src/main/voice/qwen-rig.ts",
+		"execFile",
+		1,
+		/^\s*file,\s*args,/,
+		"the ONE async helper (`capture`) behind the footprint guard (§9 layer 3): it enumerates the s2s group with `ps -o pid= -g <pgid>` and sums it with `footprint -f bytes --noCategories <pids>`, the only reading that counts Metal/GPU buffers - `ps` RSS reports the CPU side only and the leak the budget guard exists for is Metal. ASYNC on purpose (review M4): the 5 s poll runs on the main thread. Neither tool starts an interpreter",
 	),
 ];
 
@@ -2920,6 +3037,69 @@ const HARNESS_PYTHON_SPAWN_SITES = [
 		index: 2,
 		env: /env:\s*pythonChildEnv\(\)/,
 		why: "reads the version an installed build generation carries by running that generation's own interpreter; it is a REAL install tree under the operator's home rather than a fixture, so the environment is stated rather than inherited",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 5,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "probes whether a host python3 interpreter is available before parsing and executing the install scripts' embedded verification probe",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 6,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "syntax-checks the embedded verification Python probe extracted from the macOS, Linux, and Windows install scripts via ast.parse",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 7,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "creates a scratch --without-pip venv for the real-path isolated-mode (-I -B) verification probe test",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 8,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "queries sysconfig purelib inside the scratch venv with -I -B so the test writes its stub app and packaging shim into the right site-packages",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 9,
+		env: /env:\s*pythonChildEnv\(\{\s*extra:\s*\{\s*PYTHONPATH:\s*poisonDir\s*\}\s*\}\)/,
+		why: "negative control running the extracted probe with -B (no -I) and an explicit poisoned PYTHONPATH to prove unisolated runs observe external .dist-info",
+	},
+	{
+		file: "scripts/install-scripts-network.test.mjs",
+		name: "spawnSync",
+		index: 10,
+		env: /env:\s*pythonChildEnv\(\{\s*extra:\s*\{\s*PYTHONPATH:\s*poisonDir\s*\}\s*\}\)/,
+		why: "shipped -I -B invocation of the extracted probe under the same poisoned PYTHONPATH and CWD to prove isolated mode ignores external .dist-info",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 4,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "probes whether a host python3 interpreter is available before syntax-checking and running DEPENDENCY_PROBE",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 5,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "syntax-checks the shipped DEPENDENCY_PROBE Python source via ast.parse",
+	},
+	{
+		file: "scripts/managed-python.test.mjs",
+		name: "execFileSync",
+		index: 6,
+		env: /env:\s*pythonChildEnv\(\)/,
+		why: "runs the shipped DEPENDENCY_PROBE against a scratch fake site-packages directory with broken and optional requirements",
 	},
 	{
 		file: "scripts/submit-latency.test.mjs",
@@ -3506,7 +3686,7 @@ test("a failure parks on a decision the window's Retry actually answers", async 
 		resetInstallerFixture();
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		const finished = installer.install("never");
+		const finished = installer.install("inactive");
 
 		const first = await waitForSpawn();
 		// The script's own milestones, as the pipe delivers them: the phase the
@@ -3607,7 +3787,7 @@ test("closing the window with a failure unanswered exits instead of parking the 
 		resetInstallerFixture();
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		void installer.install("never");
+		void installer.install("inactive");
 
 		const first = await waitForSpawn();
 		first.child.stdout.emit("data", "|LO1:environment\n");
@@ -3650,7 +3830,7 @@ test("closing the window mid-run asks the same question Cancel does", async () =
 		resetInstallerFixture(0); // "Keep setting up"
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		void installer.install("never");
+		void installer.install("inactive");
 		await waitForSpawn();
 
 		const window = globalThis.__loWindows.at(-1);
@@ -3707,7 +3887,7 @@ test("a declined quit confirmation releases the app's quit state; a proceeding o
 			onQuitCancelled: () => released.push(true),
 		});
 		installer.pythonPath = join(PATHS.home, "external-python");
-		void installer.install("never");
+		void installer.install("inactive");
 		await waitForSpawn();
 
 		const window = globalThis.__loWindows.at(-1);
@@ -3744,7 +3924,7 @@ test("a declined quit confirmation releases the app's quit state; a proceeding o
 			onQuitCancelled: () => releasedOnAccept.push(true),
 		});
 		leaving.pythonPath = join(PATHS.home, "external-python");
-		void leaving.install("never");
+		void leaving.install("inactive");
 		await waitForSpawn();
 		globalThis.__loDialogResponse = 1;
 		const kills = [];
@@ -3793,7 +3973,7 @@ test("the click is authorised by the hold, not by the report flag", async () => 
 		resetInstallerFixture();
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		const finished = installer.install("never");
+		const finished = installer.install("inactive");
 
 		const first = await waitForSpawn();
 		first.child.stdout.emit("data", "|LO1:environment\n|LO1:components\n");
@@ -3818,6 +3998,310 @@ test("the click is authorised by the hold, not by the report flag", async () => 
 	});
 });
 
+function firstRunFragment(start, end) {
+	const source = readFileSync("src/main/index.ts", "utf8");
+	const from = source.indexOf(start);
+	const to = source.indexOf(end, from);
+	assert.ok(from >= 0 && to > from, `startup fixture needs ${start}`);
+	return source.slice(from, to);
+}
+
+// Keep both fixtures on the shipped cleanup decision: neither has opened a
+// preview, so only the idle cleanup result is stubbed, not the quit guard.
+function firstRunWillQuitFragment(end) {
+	return `const stopHeifPreviews = () => null;
+		${firstRunFragment("\n\tconst previewCleanup =", end)}`;
+}
+
+// Keep startup and both quit deadlines under one clock. Stub the Electron
+// boundary and backend promises, not the transitions that decide exit status.
+async function driveFirstRunStart(t, start, launcherGone = false) {
+	const fixture = await loadMainProcess();
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const deadline = firstRunFragment(
+		"const QUIT_FAILSAFE_MARGIN_MS =",
+		"const headlessFirstRunSetup =",
+	);
+	const retry = `${firstRunFragment("let startAttempts = 0;", "startAttempts++;")}startAttempts++; }`;
+	const events = [];
+	const code = transformSync(
+		`
+		const {
+			LAUNCHER_EXIT_DEADLINE_MS, createHeadlessFirstRunSetup, runHeadlessFirstRunAttempt,
+			LAUNCHER_PROBE_WORST_MS, INTERPRETER_RESOLUTION_WORST_MS, OWNED_STOP_WORST_MS,
+			READINESS_POLL_INTERVAL_MS, READINESS_WALL_WORST_MS,
+			SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS, OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS,
+		} = fixture;
+		${deadline}
+		const windowLaunch = { mode: "headless" };
+		const quitEvents = [];
+		const quitState = { isQuitting: () => backendQuitPending };
+		const backendService = {
+			start, isOwnedCleanupComplete: () => false,
+			stop: (restart) => {
+				quitEvents.push(["stop", restart]);
+				return new Promise(() => {});
+			},
+		};
+		const logger = {
+			info: (line) => {
+				if (line.includes("deferring last-window quit")) events.push("deferred");
+			},
+			error() {},
+		};
+		const LogFileType = { BACKEND: "backend", INSTALLER: "installer" };
+		const console = { log: (line) => quitEvents.push(line) };
+		const scheduleReopenAtQuitTerminal = () => {};
+		const app = {
+			quit: () => {
+				const event = { preventDefault: () => quitEvents.push("quit prevented") };
+				${firstRunWillQuitFragment("\n});\n\n// Handle before-quit event")}
+			},
+			exit: (code) => quitEvents.push(["exit", code]),
+		};
+		${firstRunFragment("let headlessExitDeadline:", "/** The launcher watch,")}
+		${firstRunFragment("const headlessFirstRunSetup =", "/*\n * REVIEW F3:")}
+		const done = (async () => {
+			if (launcherGone) {
+				endHeadlessRun("launcher gone");
+				return;
+			}
+			headlessFirstRunSetup.begin();
+			headlessFirstRunSetup.windowClosed(false, false);
+			${retry}
+			if (backendStarted) headlessFirstRunSetup.settle("reachable");
+			return backendStarted;
+		})();
+		return { done, events, quitEvents, attemptMs: HEADLESS_FIRST_RUN_ATTEMPT_MS,
+			backoffMs: FIRST_RUN_START_BACKOFF_MS, timeoutMs: HEADLESS_FIRST_RUN_DEADLINE_MS,
+			exitMs: LAUNCHER_EXIT_DEADLINE_MS };
+	`,
+		{ loader: "ts" },
+	).code;
+	return new Function("fixture", "start", "events", "launcherGone", code)(
+		fixture,
+		start,
+		events,
+		launcherGone,
+	);
+}
+
+test("first-run watchdog leaves a permitted third backend start alive", async (t) => {
+	let resolveAttempt;
+	let attempts = 0;
+	const fixture = await driveFirstRunStart(t, () => {
+		attempts++;
+		return new Promise((resolve) => {
+			resolveAttempt = resolve;
+		});
+	});
+	for (let i = 0; i < 2; i++) {
+		// 29 s interpreter proof, 30 s readiness waits, then the loop's 2 s backoff.
+		t.mock.timers.tick(59_000);
+		resolveAttempt(false);
+		await new Promise(setImmediate);
+		t.mock.timers.tick(2_000);
+		await new Promise(setImmediate);
+	}
+	assert.equal(attempts, 3);
+	t.mock.timers.tick(26_000);
+	assert.deepEqual(
+		fixture.events,
+		["deferred"],
+		"third attempt still starting at 148 s",
+	);
+	resolveAttempt(true);
+	assert.equal(await fixture.done, true);
+	t.mock.timers.tick(fixture.timeoutMs);
+	assert.deepEqual(
+		fixture.events,
+		["deferred"],
+		"readiness disarmed the watchdog",
+	);
+});
+
+test("all three slots can spend their full startup budget before the watchdog", async (t) => {
+	let resolveAttempt;
+	let attempts = 0;
+	const { done, events, attemptMs, backoffMs, timeoutMs } =
+		await driveFirstRunStart(t, () => {
+			attempts++;
+			return new Promise((resolve) => {
+				resolveAttempt = resolve;
+			});
+		});
+	t.diagnostic(
+		`shipped timing: attempt=${attemptMs} ms, backoff=${backoffMs} ms, watchdog=${timeoutMs} ms`,
+	);
+	for (let i = 0; i < 3; i++) {
+		assert.equal(attempts, i + 1);
+		t.mock.timers.tick(attemptMs - 1);
+		assert.deepEqual(events, ["deferred"]);
+		resolveAttempt(i === 2);
+		await new Promise(setImmediate);
+		if (i < 2) {
+			t.mock.timers.tick(backoffMs);
+			await new Promise(setImmediate);
+		}
+	}
+	assert.equal(await done, true);
+	t.mock.timers.tick(timeoutMs);
+	assert.deepEqual(events, ["deferred"]);
+});
+
+for (const launcherGone of [false, true]) {
+	const reason = launcherGone
+		? "launcher gone"
+		: "headless first-run setup failed (start-failed)";
+	const exitCode = launcherGone ? 0 : 1;
+	test(`${reason}: stuck cleanup hard-exits once with status ${exitCode}`, async (t) => {
+		let attempts = 0;
+		const { done, events, quitEvents, attemptMs, exitMs } =
+			await driveFirstRunStart(
+				t,
+				() => {
+					attempts++;
+					return new Promise(() => {});
+				},
+				launcherGone,
+			);
+		if (!launcherGone) {
+			t.mock.timers.tick(attemptMs - 1);
+			assert.deepEqual(events, ["deferred"]);
+			assert.deepEqual(quitEvents, []);
+			t.mock.timers.tick(1);
+		}
+		await done;
+		assert.equal(attempts, launcherGone ? 0 : 1);
+		const stalled = [
+			`[window-mode] ${reason}; quitting`,
+			"quit prevented",
+			["stop", false],
+		];
+		assert.equal(exitMs, 10_000);
+		t.mock.timers.tick(exitMs - 1);
+		assert.deepEqual(quitEvents, stalled);
+		t.mock.timers.tick(1);
+		assert.deepEqual(quitEvents, [
+			...stalled,
+			`[window-mode] ${reason}; the quit did not finish within ${exitMs} ms, exiting`,
+			["exit", exitCode],
+		]);
+	});
+}
+
+test("a failed hidden installer child settles without a Retry/Quit decision", async () => {
+	const { BackendInstaller } = await loadMainProcess();
+	await onPlatform("linux", async () => {
+		resetInstallerFixture();
+		const installer = new BackendInstaller();
+		installer.pythonPath = join(PATHS.home, "external-python");
+		let result;
+		const finished = installer.install("never").then((value) => {
+			result = value;
+		});
+		const first = await waitForSpawn();
+		first.child.stdout.emit("data", "|LO1:components\n");
+		first.child.emit("exit", 1);
+		// Drain the failure continuation without ever sending renderer input.
+		await new Promise(setImmediate);
+		assert.equal(
+			result,
+			false,
+			`failure must settle (decisionPending=${installer.decisionPending})`,
+		);
+		await finished;
+		assert.equal(globalThis.__loDialogs.length, 0);
+		assert.equal(installer.decisionPending, false);
+		assert.equal(installer.preparationWindow, null);
+		assert.equal(globalThis.__loExitCode, undefined, "the caller owns exit");
+	});
+});
+
+test("a rejected macOS headless preparation reaches the app failure terminal", async () => {
+	const { BackendInstaller, createHeadlessFirstRunSetup } =
+		await loadMainProcess();
+	await onPlatform("darwin", async () => {
+		resetInstallerFixture();
+		const installer = new BackendInstaller();
+		// No seed exists in these scratch resources. The real prepareManagedPython
+		// rejects after install() has created a live but invisible setup window.
+		installer.managedOptions = () => ({
+			support: join(PATHS.home, "missing-seed-support"),
+			resources: join(PATHS.home, "missing-seed-resources"),
+			packaged: true,
+			arch: "arm64",
+		});
+
+		// Execute the shipped installer call, onFailure and cleanup-complete
+		// terminal with fake Electron. Loading the whole index starts the app.
+		const code = transformSync(
+			`
+			const windowLaunch = { mode: "headless", show: "never" };
+			const HEADLESS_FIRST_RUN_DEADLINE_MS = 20_000;
+			const quitState = { isQuitting: () => false };
+			const LogFileType = { BACKEND: "backend", INSTALLER: "installer" };
+			const logger = { info: (line) => events.push(line), error() {} };
+			const console = { log() {} };
+			const armHeadlessExitDeadline = () => {};
+			const app = {
+				quit: () => {
+					const backendService = { isOwnedCleanupComplete: () => true };
+					const event = { preventDefault() {} };
+					${firstRunWillQuitFragment("\n\tevent.preventDefault();")}
+				},
+				exit: (code) => events.push(code),
+			};
+			${firstRunFragment("function endHeadlessRun(", "/** The launcher watch,")}
+			${firstRunFragment("const headlessFirstRunSetup =", "let backendQuitPending")}
+			return (async () => {
+				${firstRunFragment("headlessFirstRunSetup.begin();", "// After successful installation,")}
+				assert.fail("the backend must not start after a failed install");
+			})();
+		`,
+			{ loader: "ts" },
+		).code;
+		const events = [];
+		const run = new Function(
+			"backendInstaller",
+			"createHeadlessFirstRunSetup",
+			"events",
+			"assert",
+			code,
+		);
+		let finished = false;
+		const startup = run(
+			installer,
+			createHeadlessFirstRunSetup,
+			events,
+			assert,
+		).then(() => {
+			finished = true;
+		});
+		await waitFor(
+			() => finished || installer.decisionPending,
+			"the installer failure to settle or wait for input",
+		);
+		assert.equal(
+			finished,
+			true,
+			`setup must settle (decisionPending=${installer.decisionPending})`,
+		);
+		await startup;
+		assert.equal(
+			globalThis.__loWindows.length,
+			1,
+			"preparation rejected after creating the hidden window",
+		);
+		assert.equal(globalThis.__loDialogs.length, 0);
+		assert.equal(globalThis.__loErrorBoxes.length, 0);
+		assert.deepEqual(events, [
+			"[window-mode] headless first-run setup failed (install-failed); quitting",
+			1,
+		]);
+	});
+});
+
 test("a retry runs the same attempt the first run does", async () => {
 	/*
 	 * Review R3-1/R3-2 and UX U17, measured through the shipped graph: a retry used
@@ -3834,7 +4318,7 @@ test("a retry runs the same attempt the first run does", async () => {
 		resetInstallerFixture();
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		const finished = installer.install("never");
+		const finished = installer.install("inactive");
 
 		const first = await waitForSpawn();
 		first.child.stdout.emit("data", "|LO1:environment\n");
@@ -3911,7 +4395,7 @@ test("a successful retry holds its finished state and does not ask to quit over 
 		resetInstallerFixture();
 		const installer = new BackendInstaller();
 		installer.pythonPath = join(PATHS.home, "external-python");
-		const finished = installer.install("never");
+		const finished = installer.install("inactive");
 
 		const first = await waitForSpawn();
 		first.child.stdout.emit("data", "|LO1:components\n");

@@ -62,20 +62,22 @@
  * bound is asserted in (`TextEncoder` bytes of the retained rows).
  */
 
+import type { OpenFrameFacts } from "@features/chat/canonical/open-frame";
 import {
+	type TranscriptRecord,
 	type TranscriptState,
 	dropLiveRecords,
 } from "@features/chat/canonical/transcript-reducer";
+import type { CanonicalFrontendState } from "../../../../shared/desktop-session-contract";
 
 /**
  * Total bytes across every cached conversation.
  *
- * An order of magnitude below the ~150 MB a resident renderer costs, which is
- * the trade this cache is on the right side of: it is only ever populated for
- * conversations the user has actually opened in THIS window, and a recreated
- * window starts empty.
+ * Sized for condensed tail rows (~12-20 warm conversations) while staying a
+ * small fraction of the resident renderer footprint; a recreated window starts
+ * empty.
  */
-export const PAINT_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
+export const PAINT_CACHE_TOTAL_BYTES = 16 * 1024 * 1024;
 
 /**
  * Bytes any ONE conversation may hold.
@@ -86,7 +88,7 @@ export const PAINT_CACHE_TOTAL_BYTES = 4 * 1024 * 1024;
  * which are the ones at the bottom of the scroller and the ones a click lands
  * looking at.
  */
-export const PAINT_CACHE_SESSION_BYTES = 1024 * 1024;
+export const PAINT_CACHE_SESSION_BYTES = 2 * 1024 * 1024;
 
 /**
  * Rows any one conversation may hold, as a second ceiling.
@@ -213,11 +215,204 @@ export type PaintedConversation = {
 	 *
 	 * A CLAIM ABOUT COVERAGE, NOT FRESHNESS: `stale` says these rows may be
 	 * behind; this says they are not merely the tail of the conversation. The pane
-	 * reads the two separately, and the layout takes completeness into account
-	 * only while `stale` holds.
+	 * reads the two separately: a metadata-only snapshot can end `stale` without
+	 * replacing the cached rows' coverage.
 	 */
 	complete: boolean;
+	/**
+	 * Display-only snapshot readings for Frame-1 chrome on revisits.
+	 *
+	 * Sanitized by `sanitizeCachedFrontend`: `attention`, `asks`, `asks_open`,
+	 * and `asks_truncated` are omitted (so read receipts and ask-queue
+	 * capability/counts can never act on cached state), and live/actionable
+	 * fields (`live_events`, `pending_gate`, `streaming`, live activity clocks,
+	 * `model_access`, `loop`, `goal_judge`, `queued_steering`, and `jobs`) are
+	 * cleared so finished subagents/loops/banners never flash falsely while the
+	 * live snapshot is in flight. Kept beside the rows rather than as
+	 * `view.frontend` so live-epoch invariants stay untouched until the
+	 * authoritative snapshot lands.
+	 */
+	cachedFrontend?: CanonicalFrontendState | null;
+	/**
+	 * Lightweight open-frame run facts (`runs` + `page`) so condensed
+	 * `<TurnSummary>` bars paint exact counts and `partial` status on Frame 1.
+	 */
+	openFrame?: OpenFrameFacts | null;
+	/**
+	 * Display-only hint (`cachedOlderRowsExist`) that older rows exist above the
+	 * cached window. When rows were trimmed, `transcript.hasMore` and
+	 * `transcript.oldestId` are cleared while this hint stays `true`.
+	 */
+	hasMore?: boolean;
+	/**
+	 * Last SSE stream epoch observed for these durable rows, used to resume
+	 * revisits with `?epoch=...&after_seq=...` when neither trimmed nor missing
+	 * dropped in-flight rows.
+	 */
+	streamEpoch?: string;
+	/** Last SSE sequence number paired with `streamEpoch`. */
+	lastSeq?: number;
+	/**
+	 * True when this paint cache entry has an exact durable+event cursor AND a
+	 * complete `cachedFrontend` (no trimmed rows, no dropped in-flight rows, no
+	 * live/actionable fields stripped by `sanitizeCachedFrontend`), so the caller
+	 * may opt into `delta_resume=1` and promote `cachedFrontend` directly on
+	 * `open{gap: false, delta_resumed: true}` without waiting for a full snapshot.
+	 */
+	deltaResumeEligible?: boolean;
+	/** Whether the facade was `cold` when `cachedFrontend` was captured. */
+	cachedCold?: boolean;
+	/**
+	 * Non-display idle capability and completion-receipt fields stripped from
+	 * `cachedFrontend` by `sanitizeCachedFrontend`.
+	 *
+	 * Kept off `cachedFrontend` so Frame-1 display chrome never fires read
+	 * receipts or capability checks on unverified cache data. Restored ONLY when
+	 * `open{gap: false, delta_resumed: true}` promotes `cachedFrontend` to live
+	 * `view.frontend` without a snapshot.
+	 */
+	deltaResumeBaseline?: DeltaResumeFrontendBaseline | null;
 };
+
+/**
+ * Idle capability and completion-receipt fields preserved beside sanitized
+ * `cachedFrontend` solely for `open{gap: false, delta_resumed: true}` promotion.
+ */
+export type DeltaResumeFrontendBaseline = Pick<
+	CanonicalFrontendState,
+	"asks" | "asks_open" | "asks_truncated" | "attention"
+>;
+
+/**
+ * Copy own defined idle capability/receipt keys stripped by
+ * `sanitizeCachedFrontend`, preserving exact key presence so older backends
+ * that omit `asks` / `asks_open` never gain synthetic `undefined` properties.
+ */
+function extractDeltaResumeBaseline(
+	frontend: CanonicalFrontendState,
+): DeltaResumeFrontendBaseline | null {
+	const baseline: DeltaResumeFrontendBaseline = {};
+	let hasAny = false;
+	if ("asks" in frontend && frontend.asks !== undefined) {
+		baseline.asks = Array.isArray(frontend.asks)
+			? [...frontend.asks]
+			: frontend.asks;
+		hasAny = true;
+	}
+	if ("asks_open" in frontend && frontend.asks_open !== undefined) {
+		baseline.asks_open = frontend.asks_open;
+		hasAny = true;
+	}
+	if ("asks_truncated" in frontend && frontend.asks_truncated !== undefined) {
+		baseline.asks_truncated = frontend.asks_truncated;
+		hasAny = true;
+	}
+	if ("attention" in frontend && frontend.attention !== undefined) {
+		baseline.attention = frontend.attention
+			? {
+					...frontend.attention,
+					...(Array.isArray(frontend.attention.revision)
+						? {
+								revision: [
+									frontend.attention.revision[0],
+									frontend.attention.revision[1],
+								] as [number, number],
+							}
+						: {}),
+				}
+			: frontend.attention;
+		hasAny = true;
+	}
+	return hasAny ? baseline : null;
+}
+
+/**
+ * Whether `sanitizeCachedFrontend` removes live/actionable fields that a
+ * zero-snapshot `delta_resume=1` open cannot reconstruct when zero new frames
+ * were published while away.
+ */
+function frontendHasStrippedLiveState(
+	frontend: CanonicalFrontendState,
+): boolean {
+	return (
+		frontend.streaming === true ||
+		frontend.pending_gate != null ||
+		(frontend.live_events?.length ?? 0) > 0 ||
+		(frontend.queued_steering?.length ?? 0) > 0 ||
+		(frontend.jobs?.length ?? 0) > 0 ||
+		frontend.loop != null ||
+		frontend.goal_judge != null ||
+		frontend.model_access != null ||
+		frontend.activity_started_at != null ||
+		(typeof frontend.activity_phase === "string" &&
+			frontend.activity_phase.length > 0) ||
+		frontend.activity_phase_started_at != null ||
+		(frontend.asks?.length ?? 0) > 0 ||
+		(typeof frontend.asks_open === "number" && frontend.asks_open > 0) ||
+		frontend.asks_truncated === true ||
+		frontend.attention?.unseen === true
+	);
+}
+
+/**
+ * Whether a paint-cache entry is safe to resume with `delta_resume=1` (both
+ * cursor parts present, sanitized `cachedFrontend` present, and no trimmed or
+ * dropped live/actionable state).
+ */
+export function canDeltaResumePaint(
+	cached: PaintedConversation | null | undefined,
+): boolean {
+	return (
+		cached != null &&
+		cached.deltaResumeEligible === true &&
+		cached.cachedFrontend != null &&
+		typeof cached.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached.lastSeq === "number" &&
+		Number.isInteger(cached.lastSeq) &&
+		cached.lastSeq >= 0
+	);
+}
+
+/**
+ * Strip live/interactive/attention/actionable state from a frontend snapshot
+ * before storing it in the in-memory paint cache for display-only revisit
+ * chrome (round 4, M2a + D2a).
+ *
+ * - `attention`, `asks`, `asks_open`, and `asks_truncated` are omitted rather
+ *   than nulled so presence-based capability checks and read receipts never
+ *   read stale claims.
+ * - `jobs` is cleared so a subagent or tool job that finished while the user
+ *   was away cannot flash a false "1 subagent running" chip or spinner before
+ *   the authoritative snapshot lands; the reserved activity slot holds layout
+ *   height cleanly while the live snapshot is in flight.
+ */
+export function sanitizeCachedFrontend(
+	frontend: CanonicalFrontendState | null | undefined,
+): CanonicalFrontendState | null {
+	if (!frontend) return null;
+	const {
+		attention: _attention,
+		asks: _asks,
+		asks_open: _asksOpen,
+		asks_truncated: _asksTruncated,
+		...rest
+	} = frontend;
+	return {
+		...rest,
+		live_events: [],
+		pending_gate: null,
+		streaming: false,
+		activity_started_at: null,
+		activity_phase: "",
+		activity_phase_started_at: null,
+		model_access: null,
+		loop: null,
+		goal_judge: null,
+		queued_steering: [],
+		jobs: [],
+	};
+}
 
 type Entry = PaintedConversation;
 
@@ -294,27 +489,182 @@ function noteMiss(sessionId: string, reason: PaintMiss): void {
 	}
 }
 
+const utf8Encoder = new TextEncoder();
+const recordByteCache = new WeakMap<TranscriptRecord, number>();
+const FALLBACK_TO_STRINGIFY = -1;
+const measureAncestors: object[] = [];
+
+// Matches only code units whose `JSON.stringify` UTF-8 output differs from 1
+// byte per UTF-16 code unit (control chars `< 0x20`, `"`, `\`, and non-ASCII).
+// biome-ignore lint/suspicious/noControlCharactersInRegex: matching ECMA-262 QuoteJSONString control-escape range U+0000..U+001F is the point
+const JSON_SPECIAL_OR_NON_ASCII_RE = /[\u0000-\u001f"\\\u0080-\uffff]/g;
+
+// Beyond this many escaped/non-ASCII matches in a single string, per-match
+// `RegExpExecArray` allocation loses to V8's native `JSON.stringify` + UTF-8 encoder.
+const JSON_REGEX_MATCH_FALLBACK = 16;
+
 /**
- * UTF-8 bytes of the retained rows, which is the unit the bounds are stated in.
- *
- * Only the ROWS: the anchor and the liveness flag beside them are one id and one
- * boolean against transcripts that bound in megabytes, and counting them would
- * make the retained suffix and the budget disagree about what a row costs.
+ * Exact UTF-8 byte length of a JS string formatted per ECMA-262
+ * `QuoteJSONString` (including opening/closing double quotes, control escapes,
+ * UTF-8 multibyte code points, astral surrogate pairs, and ES2019 `\udxxx`
+ * escaping for lone surrogates). Uses a native regex scan so plain ASCII and
+ * lightly-escaped strings skip per-char JS loops without allocating a serialized
+ * copy or `Uint8Array`, falling back to native `JSON.stringify` + `TextEncoder`
+ * only on densely escaped or heavily non-ASCII strings.
  */
-function measure(records: TranscriptState["records"]): number {
-	if (records.length === 0) return 0;
-	try {
-		// `TextEncoder` counts BYTES; `JSON.stringify(...).length` counts UTF-16
-		// code units and undercounts every non-ASCII character — and this app is
-		// used by people whose transcripts are full of them, so a bound stated in
-		// code units would be a bound that silently does not hold.
-		return new TextEncoder().encode(JSON.stringify(records)).length;
-	} catch {
-		// A cyclic or otherwise unserialisable record means this conversation
-		// cannot be cached at a known size, and an unknown size is not something
-		// a byte bound can admit.
+export function jsonQuotedStringUtf8Bytes(value: string): number {
+	const len = value.length;
+	if (len === 0) return 2;
+	JSON_SPECIAL_OR_NON_ASCII_RE.lastIndex = 0;
+	let match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+	if (match === null) return len + 2;
+	// Baseline counts opening/closing quotes plus 1 byte per UTF-16 code unit;
+	// each matched code unit adds only its byte delta above that baseline.
+	let bytes = len + 2;
+	let matches = 0;
+	while (match !== null) {
+		matches += 1;
+		if (matches > JSON_REGEX_MATCH_FALLBACK) {
+			return utf8Encoder.encode(JSON.stringify(value)).length;
+		}
+		const idx = match.index;
+		const code = value.charCodeAt(idx);
+		if (code === 0x22 || code === 0x5c) {
+			bytes += 1;
+		} else if (code < 0x20) {
+			bytes +=
+				code === 0x08 ||
+				code === 0x09 ||
+				code === 0x0a ||
+				code === 0x0c ||
+				code === 0x0d
+					? 1
+					: 5;
+		} else if (code <= 0x7ff) {
+			bytes += 1;
+		} else if (code >= 0xd800 && code <= 0xdfff) {
+			if (code <= 0xdbff && idx + 1 < len) {
+				const next = value.charCodeAt(idx + 1);
+				if (next >= 0xdc00 && next <= 0xdfff) {
+					// Surrogate pair: 4 UTF-8 bytes minus 2 UTF-16 code units already counted.
+					bytes += 2;
+					JSON_SPECIAL_OR_NON_ASCII_RE.lastIndex = idx + 2;
+					match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+					continue;
+				}
+			}
+			// Lone surrogate: JSON.stringify emits `\udxxx` (6 ASCII bytes minus 1).
+			bytes += 5;
+		} else {
+			// Other BMP code point `0x800..0xffff`: 3 UTF-8 bytes minus 1.
+			bytes += 2;
+		}
+		match = JSON_SPECIAL_OR_NON_ASCII_RE.exec(value);
+	}
+	return bytes;
+}
+
+/**
+ * Zero-allocation recursive JSON UTF-8 byte length.
+ * Returns `Infinity` on cyclic/BigInt values and `FALLBACK_TO_STRINGIFY` (`-1`)
+ * when an object defines custom `toJSON` or is a boxed primitive so the caller
+ * falls back to `JSON.stringify` for exact parity.
+ */
+function measureJsonValueBytes(value: unknown, inArray: boolean): number {
+	if (value === null) return 4;
+	const kind = typeof value;
+	if (kind === "string") return jsonQuotedStringUtf8Bytes(value as string);
+	if (kind === "number") {
+		return Number.isFinite(value as number) ? String(value).length : 4;
+	}
+	if (kind === "boolean") return value ? 4 : 5;
+	if (kind === "undefined" || kind === "function" || kind === "symbol") {
+		return inArray ? 4 : 0;
+	}
+	if (kind === "bigint") return Number.POSITIVE_INFINITY;
+
+	const obj = value as object;
+	if (
+		typeof (obj as { toJSON?: unknown }).toJSON === "function" ||
+		obj instanceof String ||
+		obj instanceof Number ||
+		obj instanceof Boolean
+	) {
+		return FALLBACK_TO_STRINGIFY;
+	}
+	if (measureAncestors.includes(obj)) {
 		return Number.POSITIVE_INFINITY;
 	}
+	measureAncestors.push(obj);
+	try {
+		if (Array.isArray(obj)) {
+			let bytes = 2; // []
+			for (let i = 0; i < obj.length; i += 1) {
+				if (i > 0) bytes += 1; // ,
+				const itemBytes = measureJsonValueBytes(obj[i], true);
+				if (itemBytes === FALLBACK_TO_STRINGIFY) return FALLBACK_TO_STRINGIFY;
+				if (!Number.isFinite(itemBytes)) return Number.POSITIVE_INFINITY;
+				bytes += itemBytes;
+			}
+			return bytes;
+		}
+		let bytes = 2; // {}
+		let first = true;
+		const record = obj as Record<string, unknown>;
+		for (const key in record) {
+			if (!Object.prototype.hasOwnProperty.call(record, key)) continue;
+			const prop = record[key];
+			const propKind = typeof prop;
+			if (
+				propKind === "undefined" ||
+				propKind === "function" ||
+				propKind === "symbol"
+			) {
+				continue;
+			}
+			const propBytes = measureJsonValueBytes(prop, false);
+			if (propBytes === FALLBACK_TO_STRINGIFY) return FALLBACK_TO_STRINGIFY;
+			if (!Number.isFinite(propBytes)) return Number.POSITIVE_INFINITY;
+			if (!first) bytes += 1; // ,
+			first = false;
+			bytes += jsonQuotedStringUtf8Bytes(key) + 1 + propBytes; // "key":value
+		}
+		return bytes;
+	} finally {
+		measureAncestors.pop();
+	}
+}
+
+/**
+ * Exact UTF-8 bytes of ONE record as serialized inside a JSON array, cached per
+ * immutable `TranscriptRecord` object identity.
+ *
+ * `JSON.stringify` turns `undefined` array elements into `"null"` (4 bytes) and
+ * throws on cyclic/unserializable values (`Infinity`, never admitted).
+ */
+function measureRecord(record: TranscriptRecord): number {
+	if (record !== null && typeof record === "object") {
+		const cached = recordByteCache.get(record);
+		if (cached !== undefined) return cached;
+	}
+	let size: number;
+	try {
+		const fastSize = measureJsonValueBytes(record, true);
+		if (fastSize === FALLBACK_TO_STRINGIFY) {
+			const serialized = JSON.stringify(record);
+			size =
+				serialized === undefined ? 4 : utf8Encoder.encode(serialized).length;
+		} else {
+			size = fastSize;
+		}
+	} catch {
+		return Number.POSITIVE_INFINITY;
+	}
+	if (!Number.isFinite(size)) return Number.POSITIVE_INFINITY;
+	if (record !== null && typeof record === "object") {
+		recordByteCache.set(record, size);
+	}
+	return size;
 }
 
 /**
@@ -322,6 +672,10 @@ function measure(records: TranscriptState["records"]): number {
  *
  * Trimmed from the FRONT: the newest rows are what the reader is looking at,
  * and the reconcile page that follows is authoritative for everything older.
+ *
+ * Single O(N) reverse accumulation using exact per-record UTF-8 byte lengths
+ * (`[r0,r1,...,rk-1]` = `2 + sum(bytes(r_i)) + (k - 1)` for `k > 0`), avoiding
+ * repeated whole-array `JSON.stringify` + `TextEncoder` passes during unmount.
  */
 function trimRecords(records: TranscriptState["records"]): {
 	records: TranscriptState["records"];
@@ -331,35 +685,23 @@ function trimRecords(records: TranscriptState["records"]): {
 } {
 	const capped = records.slice(-PAINT_CACHE_MAX_ROWS);
 	const trimmedByRows = capped.length < records.length;
-	const bytes = measure(capped);
-	if (bytes <= PAINT_CACHE_SESSION_BYTES)
-		return { records: capped, bytes, trimmed: trimmedByRows };
-	/*
-	 * This write runs synchronously in the old pane's unmount cleanup and can
-	 * block renderer work during a switch. Measuring every shrinking suffix encodes
-	 * the same large rows: 200 heavy rows can encode over a gigabyte just to keep
-	 * 1 MiB. Suffix sizes only decrease as rows are removed (an unserialisable
-	 * row keeps the size infinite until it is removed), so search the first FIT
-	 * using the SAME exact UTF-8 measure, not per-row estimates. The empty suffix
-	 * is the known fitting endpoint, even when the newest row cannot be cached.
-	 * At the 200-row ceiling this costs at most nine measurements, and small
-	 * paints above still cost one. Keep the fitting size with its endpoint so
-	 * the byte budget and retained suffix cannot disagree.
-	 */
-	let nonFit = 0;
-	let fit = capped.length;
-	let fitBytes = 0;
-	while (fit - nonFit > 1) {
-		const middle = Math.floor((nonFit + fit) / 2);
-		const middleBytes = measure(capped.slice(middle));
-		if (middleBytes > PAINT_CACHE_SESSION_BYTES) {
-			nonFit = middle;
-		} else {
-			fit = middle;
-			fitBytes = middleBytes;
-		}
+	if (capped.length === 0) {
+		return { records: capped, bytes: 0, trimmed: trimmedByRows };
 	}
-	return { records: capped.slice(fit), bytes: fitBytes, trimmed: true };
+	let keptStart = capped.length;
+	let keptBytes = 0;
+	for (let index = capped.length - 1; index >= 0; index -= 1) {
+		const rowBytes = measureRecord(capped[index]);
+		if (!Number.isFinite(rowBytes)) break;
+		const nextBytes = keptBytes === 0 ? 2 + rowBytes : keptBytes + 1 + rowBytes;
+		if (nextBytes > PAINT_CACHE_SESSION_BYTES) break;
+		keptBytes = nextBytes;
+		keptStart = index;
+	}
+	if (keptStart === 0) {
+		return { records: capped, bytes: keptBytes, trimmed: trimmedByRows };
+	}
+	return { records: capped.slice(keptStart), bytes: keptBytes, trimmed: true };
 }
 
 /**
@@ -427,11 +769,32 @@ export function writePaint(
 		 * (`oldestId` is cleared on the way in), so re-deriving would demote a
 		 * complete short conversation to incomplete and the NEXT return would
 		 * bottom-align it, then jump up when its page landed (agent review F1 / QA Q1,
-		 * measured 253.1 px on a one-turn session). Supplied only while the pane is
-		 * stale - the snapshot's page is the authority once it lands - and a trim
-		 * still decides first (see `complete` below).
+		 * measured 253.1 px on a one-turn session). Supplied until a usable history
+		 * page takes over; a trim still decides first (see `complete` below).
 		 */
 		complete?: boolean;
+		/** Display-only frontend snapshot sanitized before storage. */
+		cachedFrontend?: CanonicalFrontendState | null;
+		/** Lightweight open-frame run facts for Frame-1 `<TurnSummary>` parity. */
+		openFrame?: OpenFrameFacts | null;
+		/** Display-only hint that older rows exist above the retained window. */
+		hasMore?: boolean;
+		/** SSE stream epoch at leave for cursor-resumable delta revisit. */
+		streamEpoch?: string;
+		/** SSE sequence cursor paired with `streamEpoch`. */
+		lastSeq?: number;
+		/**
+		 * Optional caller override to disqualify zero-snapshot `delta_resume=1`
+		 * (e.g. leaving mid-attach or while the stream's live updates are paused).
+		 */
+		deltaResumeEligible?: boolean;
+		/** Whether the session facade was `cold` when this paint was captured. */
+		cachedCold?: boolean;
+		/**
+		 * Carried idle capability/receipt baseline when re-saving an already-
+		 * sanitized `cachedFrontend` on a rapid leave before any frame arrived.
+		 */
+		deltaResumeBaseline?: DeltaResumeFrontendBaseline | null;
 	},
 ): void {
 	// In-flight rows are dropped HERE rather than asked of the caller. The
@@ -440,9 +803,9 @@ export function writePaint(
 	// because the deltas that would advance it were consumed by the previous
 	// mount. A caller that forgot would produce a permanently half-written row
 	// that no caption can make honest.
-	const { records, bytes, trimmed } = trimRecords(
-		dropLiveRecords(input.transcript).records,
-	);
+	const durable = dropLiveRecords(input.transcript);
+	const droppedLive = durable.records.length < input.transcript.records.length;
+	const { records, bytes, trimmed } = trimRecords(durable.records);
 	if (records.length === 0) {
 		noteMiss(sessionId, "empty-after-trim");
 		cache.delete(sessionId);
@@ -454,23 +817,58 @@ export function writePaint(
 	// `index` is rebuilt here rather than stored: it is a Map, so it cannot be
 	// measured or serialised, and a stale index beside trimmed rows would be an
 	// index into the old array — `removeRecord` would then delete the wrong row.
+	//
+	// Keep BOTH `!trimmed` and `!droppedLive` strictly required for cursor resume
+	// (and therefore for `delta_resume=1`): dropping in-flight rows discards
+	// mid-turn chunks whose SSE sequence numbers are at or below `lastSeq`, so
+	// resuming from `lastSeq` without a full snapshot would leave a missing
+	// in-flight delta prefix.
+	const canResumeCursor =
+		!trimmed &&
+		!droppedLive &&
+		typeof input.streamEpoch === "string" &&
+		input.streamEpoch.length > 0 &&
+		typeof input.lastSeq === "number" &&
+		Number.isInteger(input.lastSeq) &&
+		input.lastSeq >= 0;
+	const sanitizedFrontend = sanitizeCachedFrontend(input.cachedFrontend);
+	const canDeltaResume =
+		canResumeCursor &&
+		sanitizedFrontend !== null &&
+		input.cachedFrontend != null &&
+		input.busy !== true &&
+		input.deltaResumeEligible !== false &&
+		typeof input.cachedFrontend.epoch === "string" &&
+		input.cachedFrontend.epoch.length > 0 &&
+		typeof input.cachedFrontend.sequence === "number" &&
+		Number.isFinite(input.cachedFrontend.sequence) &&
+		!frontendHasStrippedLiveState(input.cachedFrontend);
+	const deltaResumeBaseline =
+		canDeltaResume && input.cachedFrontend != null
+			? (extractDeltaResumeBaseline(input.cachedFrontend) ??
+				input.deltaResumeBaseline ??
+				null)
+			: null;
 	const transcript: TranscriptState = {
 		...input.transcript,
 		records,
 		index: new Map(records.map((record, position) => [record.id, position])),
-		// The paging cursor is NOT cached. `oldestId`/`hasMore` describe the
-		// backend's page boundaries for the rows this cache happens to hold, and a
-		// trimmed or re-fetched set makes them wrong in a way that is worse than
-		// absent: scrolling up during the stale window would splice the wrong
-		// range. Cleared here and repopulated by the snapshot the paint is waiting
-		// for.
-		oldestId: null,
-		// The cursor's stored instant goes with it: an id with a stale instant would
-		// let a tail-type read "move" the cursor by comparing against a position
-		// this cache no longer holds.
-		oldestTs: 0,
-		hasMore: false,
+		// Preserve `oldestId`/`oldestTs`/`hasMore` ONLY when `!trimmed`, so an
+		// untrimmed cached revisit keeps a valid paging cursor across delta resume.
+		// When either ceiling trimmed leading rows, clear the cursor so scrolling
+		// up never splices against dropped front rows.
+		oldestId: trimmed ? null : input.transcript.oldestId,
+		oldestTs: trimmed ? 0 : input.transcript.oldestTs,
+		hasMore: trimmed ? false : input.transcript.hasMore,
 		argsByCall: new Map(),
+		// Keep `hydratedSpans` only when no records were trimmed from the front:
+		// trimming can drop hydrated raw rows, in which case keeping the span in
+		// `hydratedSpans` would cause the reconcile snapshot to skip its
+		// placeholder and leave a gap.
+		hydratedSpans:
+			!trimmed && input.transcript.hydratedSpans?.size
+				? new Set(input.transcript.hydratedSpans)
+				: undefined,
 	};
 	const entry: Entry = {
 		transcript,
@@ -516,6 +914,7 @@ export function writePaint(
 				cache.get(sessionId)?.scroll ??
 				PINNED_SCROLL,
 			transcript.index,
+			transcript.records,
 		),
 		busy: input.busy === true,
 		/*
@@ -525,15 +924,24 @@ export function writePaint(
 		 * can only add below what this paint shows - the direction new rows are
 		 * allowed to arrive in.
 		 *
-		 * A CARRIED claim (a pane still stale at the write) is taken as-is rather
+		 * A CARRIED claim (a pane still using cached coverage) is taken as-is rather
 		 * than OR-ed with the derivation: the cache cleared that transcript's cursor
 		 * on the way in, so the derivation can only ever say "incomplete" there and
 		 * the seed's answer is the only coverage this paint ever had. The trim still
-		 * wins: rows that arrived live during the stale window can push the paint
+		 * wins: rows that arrived before usable history can push the paint
 		 * over a ceiling, and what survives is then a suffix whatever the entry said.
 		 */
 		complete:
 			!trimmed && (input.complete ?? coversWholeConversation(input.transcript)),
+		cachedFrontend: sanitizedFrontend,
+		openFrame: input.openFrame ?? null,
+		hasMore: trimmed || Boolean(input.hasMore ?? input.transcript.hasMore),
+		...(canResumeCursor
+			? { streamEpoch: input.streamEpoch, lastSeq: input.lastSeq }
+			: {}),
+		...(canDeltaResume ? { deltaResumeEligible: true } : {}),
+		...(deltaResumeBaseline !== null ? { deltaResumeBaseline } : {}),
+		...(input.cachedCold === true ? { cachedCold: true } : {}),
 	};
 	// The measurement belongs to THIS write; a later paint of this conversation
 	// measures its own.
@@ -587,9 +995,22 @@ const EMPTY_OWED: ReadonlySet<string> = new Set();
 function retainedScroll(
 	scroll: PaintedScroll,
 	index: ReadonlyMap<string, number>,
+	records: TranscriptState["records"],
 ): PaintedScroll {
 	if (scroll.pinned) return PINNED_SCROLL;
-	return index.has(scroll.id) ? scroll : PINNED_SCROLL;
+	if (index.has(scroll.id)) return scroll;
+	// A condensed `<TurnSummary>` bar mounts `data-record-id={firstId}` while its
+	// placeholder record is keyed by `"seg-span:<spanStartId>"`; retain anchors
+	// pointing at a surviving collapsed segment's `firstId`.
+	if (
+		records.some(
+			(record) =>
+				record.kind === "collapsed_segment" && record.firstId === scroll.id,
+		)
+	) {
+		return scroll;
+	}
+	return PINNED_SCROLL;
 }
 
 /** The cached paint for `sessionId`, or null. Does not change eviction order. */

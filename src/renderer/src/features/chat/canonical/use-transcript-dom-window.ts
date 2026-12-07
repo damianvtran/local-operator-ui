@@ -6,7 +6,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { flushSync } from "react-dom";
 import {
 	type EntryDescriptor,
 	type EntryMeasurement,
@@ -22,17 +21,123 @@ export type TranscriptMountAdapter = {
 	acquire: (id: string) => () => void;
 };
 
-/** Resolved once per transcript mount; an explicit off always beats the build opt-in. */
-export function transcriptDomWindowEnabled(): boolean {
+/** Default slot count above which transcript DOM virtualization activates. */
+export const TRANSCRIPT_DOM_WINDOW_MIN_SLOTS = 40;
+
+/** Default vertical overscan in CSS pixels when virtualizing long transcripts. */
+export const TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX = 600;
+
+/** Max slots covered by a scoped text-selection lease before failing open. */
+const MAX_SELECTION_LEASE_SLOTS = 64;
+
+/**
+ * Fixed allowlist of typography/spacing custom properties whose changes can
+ * alter omitted entry heights. Avoids enumerating all ~400+ computed style
+ * entries synchronously on every ancestor attribute mutation.
+ */
+const TYPOGRAPHY_REGIME_VARS = [
+	"--spacing",
+	"--font-sans",
+	"--font-mono",
+	"--text-body",
+	"--text-body--line-height",
+	"--text-body-sm",
+	"--text-body-sm--line-height",
+	"--text-meta",
+	"--text-meta--line-height",
+	"--text-meta-sm",
+	"--text-meta-sm--line-height",
+	"--text-mono",
+	"--text-mono--line-height",
+	"--text-mono-sm",
+	"--text-mono-sm--line-height",
+	"--text-heading",
+	"--text-heading--line-height",
+	"--text-heading--font-weight",
+	"--text-heading--letter-spacing",
+	"--text-title",
+	"--text-title--line-height",
+	"--text-title--font-weight",
+	"--text-title--letter-spacing",
+	"--text-display",
+	"--text-display--line-height",
+	"--text-display--font-weight",
+	"--text-display--letter-spacing",
+	"--lo-display-scale",
+	"--lo-display-font",
+] as const;
+
+function lowerBound(values: readonly number[], target: number): number {
+	let lo = 0;
+	let hi = values.length;
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		if (values[mid] < target) lo = mid + 1;
+		else hi = mid;
+	}
+	return lo;
+}
+
+/** Exact contiguous `[lo, hi)` viewport-plus-overscan slice mirrored from `windowSegments`. */
+function viewportSliceRange(
+	prefix: readonly number[],
+	top: number,
+	bottom: number,
+	overscan: number,
+): readonly [number, number] {
+	const count = prefix.length - 1;
+	if (count <= 0) return [0, 0];
+	const low = top - overscan;
+	const high = bottom + overscan;
+	let lo = Math.max(0, lowerBound(prefix, low) - 1);
+	let hi = Math.min(count, lowerBound(prefix, high));
+	while (lo < hi && prefix[lo + 1] <= low) lo += 1;
+	while (hi > lo && prefix[hi - 1] >= high) hi -= 1;
+	return [lo, hi];
+}
+
+function entryKeyForNode(node: Node | null | undefined): string | null {
+	if (!node) return null;
+	const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+	return (
+		el?.closest<HTMLElement>("[data-lo-entry-key]")?.dataset.loEntryKey ?? null
+	);
+}
+
+/** True when virtualization is explicitly forced on regardless of slot count. */
+export function transcriptDomWindowForced(): boolean {
+	try {
+		return (
+			window.localStorage.getItem("canonicalTranscriptDomWindow") === "on" ||
+			import.meta.env?.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1"
+		);
+	} catch {
+		return import.meta.env?.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1";
+	}
+}
+
+/**
+ * Resolved once per transcript mount; an explicit `"off"` always disables
+ * virtualization (for tests/debugging). Otherwise virtualization is enabled by
+ * default for transcripts above `TRANSCRIPT_DOM_WINDOW_MIN_SLOTS` (40 slots).
+ */
+export function transcriptDomWindowEnabled(slotCount?: number): boolean {
 	try {
 		const local = window.localStorage.getItem("canonicalTranscriptDomWindow");
 		if (local === "off") return false;
-		return (
+		if (
 			local === "on" ||
-			import.meta.env.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1"
-		);
+			import.meta.env?.VITE_CANONICAL_TRANSCRIPT_DOM_WINDOW === "1"
+		) {
+			return true;
+		}
+		return slotCount === undefined
+			? true
+			: slotCount > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS;
 	} catch {
-		return false;
+		return slotCount === undefined
+			? true
+			: slotCount > TRANSCRIPT_DOM_WINDOW_MIN_SLOTS;
 	}
 }
 
@@ -49,7 +154,9 @@ export function useTranscriptDomWindow({
 	layout,
 	sessionKey,
 	requested,
+	minSlots = TRANSCRIPT_DOM_WINDOW_MIN_SLOTS,
 	contentPresent = true,
+	slotElementsRef,
 }: {
 	entries: readonly EntryDescriptor[];
 	regionRef: RefObject<HTMLElement | null>;
@@ -57,25 +164,47 @@ export function useTranscriptDomWindow({
 	layout: ScrollLayoutCoordinator;
 	sessionKey: string;
 	requested: boolean;
+	/** Optional lower slot threshold (e.g. short transcripts with huge char count). */
+	minSlots?: number;
 	contentPresent?: boolean;
+	slotElementsRef?: RefObject<ReadonlyMap<string, HTMLElement>>;
 }) {
 	const cache = useRef(new Map<string, EntryMeasurement>());
 	const estimates = useRef(new Map<string, EntryMeasurement>());
 	const navigation = useRef(new Map<symbol, string>());
 	const editorPins = useRef(new Set<string>());
+	const disclosurePins = useRef(new Set<string>());
+	const pendingDisclosureSync = useRef(new Set<string>());
 	const [revision, setRevision] = useState(0);
 	const [viewport, setViewport] = useState({ top: 0, bottom: 0, width: 0 });
+	const viewportRef = useRef(viewport);
+	viewportRef.current = viewport;
 	const [interaction, setInteraction] = useState<string | null>(null);
 	const [selection, setSelection] = useState(false);
+	const [selectionKeys, setSelectionKeys] = useState<
+		readonly [string, string] | null
+	>(null);
 	const [fault, setFault] = useState<string | null>(null);
+	const faultRef = useRef(fault);
+	faultRef.current = fault;
 	const generation = useRef(sessionKey);
 	const committedSession = useRef(sessionKey);
-	const descriptors = useMemo(
-		() => new Map(entries.map((entry) => [entry.key, entry])),
-		[entries],
-	);
-	const latest = useRef(descriptors);
-	latest.current = descriptors;
+	const descriptorIndex = useMemo(() => {
+		const map = new Map<
+			string,
+			{ descriptor: EntryDescriptor; index: number }
+		>();
+		for (let i = 0; i < entries.length; i += 1) {
+			const descriptor = entries[i];
+			map.set(descriptor.key, { descriptor, index: i });
+		}
+		return map;
+	}, [entries]);
+	const latest = useRef(descriptorIndex);
+	latest.current = descriptorIndex;
+	const prefixRef = useRef<readonly number[]>([0]);
+	const overscanRef = useRef(0);
+	const enabledRef = useRef(false);
 	const generationChanged = generation.current !== sessionKey;
 	if (generationChanged) {
 		generation.current = sessionKey;
@@ -83,27 +212,72 @@ export function useTranscriptDomWindow({
 		estimates.current.clear();
 		navigation.current.clear();
 		editorPins.current.clear();
+		disclosurePins.current.clear();
+		pendingDisclosureSync.current.clear();
 		layout.cancel();
+		faultRef.current = null;
 		setFault(null);
 		setInteraction(null);
 		setSelection(false);
-		setViewport({ top: 0, bottom: 0, width: 0 });
+		setSelectionKeys(null);
+		const emptyViewport = { top: 0, bottom: 0, width: 0 };
+		viewportRef.current = emptyViewport;
+		setViewport(emptyViewport);
 	}
-	const refresh = useCallback(() => {
-		const region = regionRef.current;
-		const area = entriesRef.current;
-		if (!region || !area) return;
-		const box = area.getBoundingClientRect();
-		const top = region.getBoundingClientRect().top + region.clientTop - box.top;
-		const next = { top, bottom: top + region.clientHeight, width: box.width };
-		setViewport((previous) =>
-			previous.top === next.top &&
-			previous.bottom === next.bottom &&
-			previous.width === next.width
-				? previous
-				: next,
-		);
-	}, [regionRef, entriesRef]);
+	const refresh = useCallback(
+		(beginLayoutOnCommit = false) => {
+			const region = regionRef.current;
+			const area = entriesRef.current;
+			if (!region || !area) return;
+			const box = area.getBoundingClientRect();
+			const top =
+				region.getBoundingClientRect().top + region.clientTop - box.top;
+			const clientHeight = region.clientHeight;
+			const next = { top, bottom: top + clientHeight, width: box.width };
+			const previous = viewportRef.current;
+			if (
+				previous.top === next.top &&
+				previous.bottom === next.bottom &&
+				previous.width === next.width
+			) {
+				return;
+			}
+			const prevHeight = previous.bottom - previous.top;
+			const sizeChanged =
+				previous.width !== next.width ||
+				Math.abs(prevHeight - clientHeight) > 0.5 ||
+				prevHeight === 0;
+			if (!sizeChanged && enabledRef.current) {
+				// Avoid per-scroll-frame React re-renders while the mounted `[lo, hi)`
+				// viewport + overscan slice is completely unchanged.
+				const currentPrefix = prefixRef.current;
+				const overscan = overscanRef.current;
+				const [prevLo, prevHi] = viewportSliceRange(
+					currentPrefix,
+					previous.top,
+					previous.bottom,
+					overscan,
+				);
+				const [nextLo, nextHi] = viewportSliceRange(
+					currentPrefix,
+					next.top,
+					next.bottom,
+					overscan,
+				);
+				if (prevLo === nextLo && prevHi === nextHi) {
+					return;
+				}
+			}
+			if (!sizeChanged && !enabledRef.current && beginLayoutOnCommit) {
+				// Non-windowed scroll frames mount every entry regardless of `top`.
+				return;
+			}
+			if (beginLayoutOnCommit) layout.begin();
+			viewportRef.current = next;
+			setViewport(next);
+		},
+		[regionRef, entriesRef, layout],
+	);
 	const recordToEntry = useMemo(() => {
 		const map = new Map<string, number>();
 		entries.forEach((entry, index) => {
@@ -129,7 +303,10 @@ export function useTranscriptDomWindow({
 	}
 	const missingLease = held !== null && !recordToEntry.has(held);
 	const statePins = entries.flatMap((entry, index) =>
-		entry.unsafe || entry.active || editorPins.current.has(entry.key)
+		entry.unsafe ||
+		entry.active ||
+		editorPins.current.has(entry.key) ||
+		disclosurePins.current.has(entry.key)
 			? [index]
 			: [],
 	);
@@ -146,24 +323,30 @@ export function useTranscriptDomWindow({
 					: missingLease
 						? "missing-anchor-entry"
 						: null));
-	const prefix = requested
-		? buildHeightIndex(
-				seedEntryEstimates(
-					entries,
-					cache.current,
-					estimates.current,
-					viewport.width,
-				),
-				cache.current,
-				viewport.width,
-			)
-		: [0];
-	// Tiny conversations stay intrinsic; estimates must not defeat mb-auto.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `revision` is the explicit version counter bumped whenever `cache.current` or `estimates.current` changes.
+	const prefix = useMemo(
+		() =>
+			requested
+				? buildHeightIndex(
+						seedEntryEstimates(
+							entries,
+							cache.current,
+							estimates.current,
+							viewport.width,
+						),
+						cache.current,
+						viewport.width,
+					)
+				: [0],
+		[requested, entries, viewport.width, revision, sessionKey],
+	);
+	// Small/medium conversations stay intrinsic; estimates must not defeat mb-auto.
+	const viewportHeight = viewport.bottom - viewport.top;
 	const enabled =
 		reason === null &&
-		entries.length > 20 &&
-		viewport.bottom > viewport.top &&
-		prefix[prefix.length - 1] > (viewport.bottom - viewport.top) * 3;
+		entries.length > minSlots &&
+		viewportHeight > 0 &&
+		prefix[prefix.length - 1] > viewportHeight * 3;
 	// Unsafe local state is an exceptional disjoint lease, not a reason that
 	// one picture or code answer disables the rest of a long conversation.
 	const leases = [...statePins];
@@ -172,48 +355,164 @@ export function useTranscriptDomWindow({
 		if (index !== undefined) leases.push(index);
 	}
 	if (interaction) {
-		const index = entries.findIndex((entry) => entry.key === interaction);
-		if (index >= 0) leases.push(index);
+		const found = descriptorIndex.get(interaction);
+		if (found !== undefined) leases.push(found.index);
 	}
+	if (selectionKeys !== null) {
+		const a = descriptorIndex.get(selectionKeys[0])?.index;
+		const b = descriptorIndex.get(selectionKeys[1])?.index;
+		if (a !== undefined && b !== undefined) {
+			const start = Math.min(a, b);
+			const end = Math.max(a, b);
+			for (let i = start; i <= end; i += 1) leases.push(i);
+		}
+	}
+	const overscanPx =
+		viewportHeight >= 300
+			? Math.max(TRANSCRIPT_DOM_WINDOW_OVERSCAN_PX, viewportHeight)
+			: viewportHeight;
+	prefixRef.current = prefix;
+	overscanRef.current = overscanPx;
+	enabledRef.current = enabled;
 	const pieces = enabled
-		? windowSegments(
-				prefix,
-				viewport.top,
-				viewport.bottom,
-				viewport.bottom - viewport.top,
-				leases,
-			)
+		? windowSegments(prefix, viewport.top, viewport.bottom, overscanPx, leases)
 		: entries.map((_, index) => ({ kind: "entry" as const, index }));
-	const mountedKeysKey = JSON.stringify(
-		pieces.flatMap((piece) =>
-			piece.kind === "entry" ? [entries[piece.index].key] : [],
-		),
+	const entriesKey = useMemo(
+		() => (enabled ? entries.map((entry) => entry.key).join(",") : ""),
+		[enabled, entries],
 	);
+	const prefixKey = useMemo(
+		() => (enabled ? prefix.join(",") : ""),
+		[enabled, prefix],
+	);
+	const { mountedKeys, mountedKeysKey } = useMemo(() => {
+		const set = new Set<string>();
+		let key = "";
+		for (let i = 0; i < pieces.length; i += 1) {
+			const piece = pieces[i];
+			if (piece.kind !== "entry") continue;
+			const entryKey = entries[piece.index].key;
+			set.add(entryKey);
+			key = key.length === 0 ? entryKey : `${key}\u0000${entryKey}`;
+		}
+		return { mountedKeys: set, mountedKeysKey: key };
+	}, [pieces, entries]);
+	const observerRef = useRef<ResizeObserver | null>(null);
+	const observedNodesRef = useRef(new Set<HTMLElement>());
+	const mountedKeysRef = useRef(mountedKeys);
+	mountedKeysRef.current = mountedKeys;
+	const syncObserved = useCallback(() => {
+		const observer = observerRef.current;
+		const area = entriesRef.current;
+		if (!observer || !area) return;
+		const nextObserved = new Set<HTMLElement>();
+		const slotElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of slotElements) {
+			if (
+				element.isConnected &&
+				mountedKeysRef.current.has(element.dataset.loEntryKey ?? "")
+			) {
+				nextObserved.add(element);
+			}
+		}
+		const prevObserved = observedNodesRef.current;
+		for (const element of prevObserved) {
+			if (!nextObserved.has(element)) {
+				observer.unobserve?.(element);
+				prevObserved.delete(element);
+			}
+		}
+		for (const element of nextObserved) {
+			if (!prevObserved.has(element)) {
+				observer.observe(element);
+				prevObserved.add(element);
+			}
+		}
+	}, [entriesRef, slotElementsRef]);
 	const cueGeometry = useRef("");
 	// React's layout phase cannot capture removed DOM; the transaction above
 	// already sampled the old committed tree and included its exact lease.
-
+	// Keep `layout.commit()` ungated so every render that called `layout.begin()`
+	// balances 1:1 even when the 16-dep measurement effect below skips.
 	useLayoutEffect(() => {
 		committedSession.current = sessionKey;
 		if (requested && contentPresent) {
 			// A vanished row is a transient fail-open, not a session-long opt-out.
-			setFault(layout.commit() ? null : "missing-held-node");
+			const nextFault = layout.commit() ? null : "missing-held-node";
+			if (faultRef.current !== nextFault) {
+				faultRef.current = nextFault;
+				setFault(nextFault);
+			}
 		}
+	});
+
+	useLayoutEffect(() => {
 		const area = entriesRef.current;
 		if (!area || !requested || !contentPresent) return;
+		// When disabled by dense pins, wide selection, or a transient anchor fault,
+		// skip layout measurement rather than forcing per-row `getBoundingClientRect`.
+		if (reason !== null) {
+			if (cueGeometry.current !== "") {
+				cueGeometry.current = "";
+				regionRef.current?.dispatchEvent(new Event("lo:transcript-layout"));
+			}
+			return;
+		}
 		const width = area.getBoundingClientRect().width;
-		const keys = new Set(entries.map((entry) => entry.key));
 		for (const key of cache.current.keys())
-			if (!keys.has(key)) cache.current.delete(key);
+			if (!descriptorIndex.has(key)) cache.current.delete(key);
 		for (const key of estimates.current.keys())
-			if (!keys.has(key)) estimates.current.delete(key);
+			if (!descriptorIndex.has(key)) estimates.current.delete(key);
+		for (const key of disclosurePins.current)
+			if (!descriptorIndex.has(key)) disclosurePins.current.delete(key);
+		for (const key of pendingDisclosureSync.current)
+			if (!descriptorIndex.has(key)) pendingDisclosureSync.current.delete(key);
 		let changed = false;
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		)) {
-			const descriptor = descriptors.get(element.dataset.loEntryKey ?? "");
+		// Reconcile any slot whose uncontrolled Disclosure trigger was clicked,
+		// now that React has committed the updated `data-lo-uncontrolled-disclosure`
+		// attribute (handles open, close-back-to-default, and selection guards with
+		// zero DOM queries during ordinary streaming flushes).
+		if (pendingDisclosureSync.current.size > 0) {
+			for (const key of pendingDisclosureSync.current) {
+				let slotEl = slotElementsRef?.current?.get(key) ?? null;
+				if (!slotEl) {
+					for (const candidate of area.querySelectorAll<HTMLElement>(
+						"[data-lo-entry-key]",
+					)) {
+						if (candidate.dataset.loEntryKey === key) {
+							slotEl = candidate;
+							break;
+						}
+					}
+				}
+				if (!slotEl?.isConnected) continue;
+				const hasToggled =
+					slotEl.querySelector(
+						'button[data-lo-uncontrolled-disclosure="toggled"]',
+					) !== null;
+				const pinned = disclosurePins.current.has(key);
+				if (hasToggled && !pinned) {
+					disclosurePins.current.add(key);
+					changed = true;
+				} else if (!hasToggled && pinned) {
+					disclosurePins.current.delete(key);
+					changed = true;
+				}
+			}
+			pendingDisclosureSync.current.clear();
+		}
+		const slotElements =
+			slotElementsRef?.current && slotElementsRef.current.size > 0
+				? slotElementsRef.current.values()
+				: area.querySelectorAll<HTMLElement>("[data-lo-entry-key]");
+		for (const element of slotElements) {
+			const found = descriptorIndex.get(element.dataset.loEntryKey ?? "");
+			if (!found) continue;
+			const { descriptor, index: entryIndex } = found;
 			if (
-				!descriptor ||
 				!element.isConnected ||
 				(element.dataset.loEntrySignature !== undefined &&
 					element.dataset.loEntrySignature !== descriptor.signature)
@@ -222,12 +521,20 @@ export function useTranscriptDomWindow({
 			const old = cache.current.get(descriptor.key);
 			if (old?.signature === descriptor.signature && old.width === width)
 				continue;
-			const height = element.getBoundingClientRect().height;
-			if (
-				old?.signature !== descriptor.signature ||
+			const height = Math.max(0, element.getBoundingClientRect().height);
+			// Skip 0-height readings from hidden / unlaid-out containers (width === 0)
+			// so display:none snapshots never poison entry estimates.
+			if (width <= 0 && height === 0) continue;
+			const renderedHeight =
+				entryIndex + 1 < prefix.length
+					? prefix[entryIndex + 1] - prefix[entryIndex]
+					: Number.NaN;
+			const geometryChanged =
+				old === undefined ||
 				old.width !== width ||
-				Math.abs(old.height - height) > 0.01
-			) {
+				Math.abs(old.height - height) > 0.01 ||
+				Math.abs(renderedHeight - height) > 0.01;
+			if (old?.signature !== descriptor.signature || geometryChanged) {
 				cache.current.set(descriptor.key, {
 					signature: descriptor.signature,
 					width,
@@ -239,22 +546,45 @@ export function useTranscriptDomWindow({
 							: descriptor.estimateKind,
 					gap: descriptor.gapPx,
 				});
-				changed = true;
+				// Signature-only streaming deltas whose measured height did not change
+				// (and already match `prefix`) update `cache` silently to prevent a
+				// synchronous second render on every token flush.
+				if (geometryChanged) changed = true;
 			}
 		}
 		if (changed && requested) {
 			layout.begin();
 			setRevision((value) => value + 1);
 		}
-		refresh();
+		refresh(false);
+		// Omit `viewport.top` so `lo:transcript-layout` fires only when mounted
+		// keys, slot list, container dimensions, or measured heights actually move
+		// (`useActiveCheckpoint` already observes scrolling directly).
 		const cueKey = enabled
-			? `${entries.map((entry) => entry.key).join(",")}:${mountedKeysKey}:${viewport.top}:${viewport.width}:${viewport.bottom - viewport.top}:${prefix.join(",")}`
+			? `${entriesKey}:${mountedKeysKey}:${viewport.width}:${viewportHeight}:${prefixKey}`
 			: "";
 		if (cueGeometry.current !== cueKey) {
 			cueGeometry.current = cueKey;
 			regionRef.current?.dispatchEvent(new Event("lo:transcript-layout"));
 		}
-	});
+	}, [
+		requested,
+		reason,
+		contentPresent,
+		descriptorIndex,
+		entriesKey,
+		prefixKey,
+		enabled,
+		mountedKeysKey,
+		viewportHeight,
+		viewport.width,
+		prefix,
+		layout,
+		refresh,
+		regionRef,
+		entriesRef,
+		slotElementsRef,
+	]);
 
 	useLayoutEffect(() => {
 		if (!requested || !contentPresent) return;
@@ -262,61 +592,114 @@ export function useTranscriptDomWindow({
 		const area = entriesRef.current;
 		if (!region || !area) return;
 		const capturedGeneration = sessionKey;
-		const mountedKeys = new Set<string>(JSON.parse(mountedKeysKey));
-		const observer = new ResizeObserver((observations) => {
-			if (generation.current !== capturedGeneration) return;
-			let changed = false;
-			const width = area.getBoundingClientRect().width;
-			for (const observation of observations) {
-				const element = observation.target as HTMLElement;
-				if (!element.isConnected) continue;
-				const descriptor = latest.current.get(element.dataset.loEntryKey ?? "");
-				if (
-					!descriptor ||
-					!element.isConnected ||
-					(element.dataset.loEntrySignature !== undefined &&
-						element.dataset.loEntrySignature !== descriptor.signature)
-				)
-					continue;
-				const height = element.getBoundingClientRect().height;
-				const previous = cache.current.get(descriptor.key);
-				if (
-					previous?.signature === descriptor.signature &&
-					previous.width === width &&
-					Math.abs(previous.height - height) < 0.01
-				)
-					continue;
-				cache.current.set(descriptor.key, {
-					signature: descriptor.signature,
-					width,
-					height,
-					kind:
-						element.querySelector<HTMLElement>("[data-lo-transition-phase]")
-							?.dataset.loTransitionPhase === "interpolating"
-							? undefined
-							: descriptor.estimateKind,
-					gap: descriptor.gapPx,
-				});
-				changed = true;
-			}
-			if (changed) {
+		let resizeRaf = 0;
+		let scrollRaf = 0;
+		const scheduleResizeCommit = () => {
+			if (resizeRaf !== 0) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				if (generation.current !== capturedGeneration) return;
 				layout.begin();
-				flushSync(() => setRevision((value) => value + 1));
-			}
-		});
-		observer.observe(region);
-		observer.observe(area);
-		for (const element of area.querySelectorAll<HTMLElement>(
-			"[data-lo-entry-key]",
-		))
-			if (mountedKeys.has(element.dataset.loEntryKey ?? ""))
-				observer.observe(element);
-		// Commit synchronously on scroll: a scrollbar teleport must not paint an
-		// empty estimated canvas while a rAF-delayed range catches up.
-		const scroll = () => {
-			layout.begin();
-			flushSync(refresh);
+				setRevision((value) => value + 1);
+			});
 		};
+		const scheduleViewportRefresh = () => {
+			if (scrollRaf !== 0) return;
+			scrollRaf = requestAnimationFrame(() => {
+				scrollRaf = 0;
+				if (generation.current !== capturedGeneration) return;
+				refresh(true);
+			});
+		};
+		// Single persistent ResizeObserver across window shifts; delta slot
+		// observe/unobserve runs in `syncObserved` so scrolling never disconnects
+		// and rebuilds the observer. Guard availability for minimal DOM hosts.
+		const observer =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver((observations) => {
+						if (generation.current !== capturedGeneration) return;
+						let changed = false;
+						let viewportResized = false;
+						let areaWidth: number | null = null;
+						for (const observation of observations) {
+							const element = observation.target as HTMLElement;
+							if (!element.isConnected) continue;
+							if (element === region) {
+								viewportResized = true;
+								continue;
+							}
+							if (element === area) {
+								// Ignore height-only streaming line wraps on `area`; only
+								// width changes alter wrapping / viewport width.
+								const inlineSize =
+									observation.contentBoxSize?.[0]?.inlineSize ??
+									area.getBoundingClientRect().width;
+								if (Math.abs(inlineSize - viewportRef.current.width) > 0.5) {
+									viewportResized = true;
+								}
+								continue;
+							}
+							const found = latest.current.get(
+								element.dataset.loEntryKey ?? "",
+							);
+							if (!found) continue;
+							const { descriptor } = found;
+							if (
+								element.dataset.loEntrySignature !== undefined &&
+								element.dataset.loEntrySignature !== descriptor.signature
+							)
+								continue;
+							if (areaWidth === null) {
+								areaWidth = area.getBoundingClientRect().width;
+							}
+							const width = areaWidth;
+							const height = Math.max(
+								0,
+								observation.borderBoxSize?.[0]?.blockSize ??
+									element.getBoundingClientRect().height,
+							);
+							if (width <= 0 && height === 0) continue;
+							const previous = cache.current.get(descriptor.key);
+							if (
+								previous?.signature === descriptor.signature &&
+								previous.width === width &&
+								Math.abs(previous.height - height) < 0.01
+							)
+								continue;
+							cache.current.set(descriptor.key, {
+								signature: descriptor.signature,
+								width,
+								height,
+								kind:
+									element.querySelector<HTMLElement>(
+										"[data-lo-transition-phase]",
+									)?.dataset.loTransitionPhase === "interpolating"
+										? undefined
+										: descriptor.estimateKind,
+								gap: descriptor.gapPx,
+							});
+							changed = true;
+						}
+						if (viewportResized) {
+							scheduleViewportRefresh();
+						}
+						if (changed) {
+							scheduleResizeCommit();
+						}
+					})
+				: null;
+		if (observer) {
+			observer.observe(region);
+			observer.observe(area);
+			observerRef.current = observer;
+			observedNodesRef.current.clear();
+			syncObserved();
+		}
+		// Coalesce scroll viewport updates onto requestAnimationFrame rather than
+		// blocking passive scroll handlers with synchronous layout flushes.
+		// `layout.begin()` runs inside `refresh(true)` only when `setViewport` will
+		// actually fire, preventing unbalanced open transactions on no-op scrolls.
+		const scroll = scheduleViewportRefresh;
 		const focus = () =>
 			setInteraction(
 				document.activeElement?.closest<HTMLElement>("[data-lo-entry-key]")
@@ -324,13 +707,43 @@ export function useTranscriptDomWindow({
 			);
 		const select = () => {
 			const range = window.getSelection();
-			setSelection(
+			const inside =
 				Boolean(range?.toString()) &&
-					Boolean(
-						(range?.anchorNode && region.contains(range.anchorNode)) ||
-							(range?.focusNode && region.contains(range.focusNode)),
-					),
-			);
+				Boolean(
+					(range?.anchorNode && region.contains(range.anchorNode)) ||
+						(range?.focusNode && region.contains(range.focusNode)),
+				);
+			if (!inside || !range) {
+				setSelection((prev) => (prev ? false : prev));
+				setSelectionKeys((prev) => (prev === null ? prev : null));
+				return;
+			}
+			// Lease only the selected slots instead of un-virtualizing the whole
+			// transcript when highlighting prose in a few rows; fail open only for
+			// very wide or unowned selections (e.g. Select All).
+			const anchorKey = entryKeyForNode(range.anchorNode);
+			const focusKey = entryKeyForNode(range.focusNode);
+			const anchorIdx =
+				anchorKey !== null ? latest.current.get(anchorKey)?.index : undefined;
+			const focusIdx =
+				focusKey !== null ? latest.current.get(focusKey)?.index : undefined;
+			if (
+				anchorKey !== null &&
+				focusKey !== null &&
+				anchorIdx !== undefined &&
+				focusIdx !== undefined &&
+				Math.abs(anchorIdx - focusIdx) <= MAX_SELECTION_LEASE_SLOTS
+			) {
+				setSelection((prev) => (prev ? false : prev));
+				setSelectionKeys((prev) =>
+					prev && prev[0] === anchorKey && prev[1] === focusKey
+						? prev
+						: [anchorKey, focusKey],
+				);
+				return;
+			}
+			setSelectionKeys((prev) => (prev === null ? prev : null));
+			setSelection((prev) => (prev ? prev : true));
 		};
 		const edit = (event: Event) => {
 			const target = event.target as HTMLElement;
@@ -345,18 +758,45 @@ export function useTranscriptDomWindow({
 				setRevision((value) => value + 1);
 			}
 		};
+		const onDisclosureClick = (event: Event) => {
+			const target = event.target as Element | null;
+			const trigger = target?.closest?.(
+				"button[data-lo-uncontrolled-disclosure]",
+			);
+			if (!trigger) return;
+			const slotEl = trigger.closest<HTMLElement>("[data-lo-entry-key]");
+			const key = slotEl?.dataset.loEntryKey;
+			if (!key || !slotEl) return;
+			// Lease eagerly when toggling a default-state disclosure and reconcile in
+			// the committed `useLayoutEffect` once React finishes applying the toggle.
+			if (
+				!disclosurePins.current.has(key) &&
+				trigger.getAttribute("data-lo-uncontrolled-disclosure") === ""
+			) {
+				disclosurePins.current.add(key);
+			}
+			pendingDisclosureSync.current.add(key);
+			setRevision((value) => value + 1);
+		};
 		region.addEventListener("scroll", scroll, { passive: true });
 		region.addEventListener("focusin", focus);
 		region.addEventListener("focusout", focus);
 		document.addEventListener("selectionchange", select);
 		region.addEventListener("input", edit);
+		region.addEventListener("click", onDisclosureClick);
 		return () => {
-			observer.disconnect();
+			if (resizeRaf !== 0) cancelAnimationFrame(resizeRaf);
+			if (scrollRaf !== 0) cancelAnimationFrame(scrollRaf);
+			observer?.disconnect();
+			if (observer && observerRef.current === observer)
+				observerRef.current = null;
+			observedNodesRef.current.clear();
 			region.removeEventListener("scroll", scroll);
 			region.removeEventListener("focusin", focus);
 			region.removeEventListener("focusout", focus);
 			document.removeEventListener("selectionchange", select);
 			region.removeEventListener("input", edit);
+			region.removeEventListener("click", onDisclosureClick);
 		};
 	}, [
 		requested,
@@ -364,10 +804,18 @@ export function useTranscriptDomWindow({
 		entriesRef,
 		layout,
 		refresh,
-		mountedKeysKey,
 		contentPresent,
 		sessionKey,
+		syncObserved,
 	]);
+
+	// Maintain exact delta observations on the persistent ResizeObserver whenever
+	// the mounted slot set changes.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `mountedKeysKey` tracks membership changes of `mountedKeys`.
+	useLayoutEffect(() => {
+		if (!requested || !contentPresent) return;
+		syncObserved();
+	}, [requested, contentPresent, sessionKey, mountedKeysKey, syncObserved]);
 
 	useLayoutEffect(() => {
 		if (!requested || !contentPresent) return;
@@ -380,41 +828,52 @@ export function useTranscriptDomWindow({
 		};
 		const regime = () => {
 			const style = window.getComputedStyle(area);
-			const typography = Array.from({ length: style.length }, (_, index) =>
-				style.item(index),
-			).filter(
-				(name) =>
-					name.startsWith("--font-") ||
-					name.startsWith("--text-") ||
-					name.startsWith("--lo-display-") ||
-					name === "--spacing",
-			);
-			return `${style.font}:${window.getComputedStyle(document.documentElement).fontSize}:${typography.map((name) => `${name}=${style.getPropertyValue(name)}`).join(";")}`;
+			const rootFontSize = window.getComputedStyle(
+				document.documentElement,
+			).fontSize;
+			let out = `${style.font}|${style.fontSize}|${style.lineHeight}|${style.fontFamily}|${style.letterSpacing}|${rootFontSize}`;
+			for (let i = 0; i < TYPOGRAPHY_REGIME_VARS.length; i += 1) {
+				const name = TYPOGRAPHY_REGIME_VARS[i];
+				out += `;${name}=${style.getPropertyValue(name)}`;
+			}
+			return out;
 		};
 		let previousRegime = regime();
+		let regimeRaf = 0;
 		const changedRegime = () => {
-			const next = regime();
-			if (next !== previousRegime) {
-				previousRegime = next;
-				invalidate();
-			}
+			if (regimeRaf !== 0) return;
+			regimeRaf = requestAnimationFrame(() => {
+				regimeRaf = 0;
+				if (!area.isConnected || generation.current !== sessionKey) return;
+				const next = regime();
+				if (next !== previousRegime) {
+					previousRegime = next;
+					invalidate();
+				}
+			});
 		};
 		// Paint-only palette/mask changes must not resize omitted history. Font
 		// loading is different: CSS names stay identical while glyph metrics change.
 		document.fonts?.addEventListener("loadingdone", invalidate);
-		const theme = new MutationObserver(changedRegime);
-		for (
-			let ancestor = area.parentElement;
-			ancestor;
-			ancestor = ancestor.parentElement
-		)
-			theme.observe(ancestor, {
-				attributes: true,
-				attributeFilter: ["class", "style", "data-theme"],
-			});
+		const theme =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(changedRegime)
+				: null;
+		if (theme) {
+			for (
+				let ancestor = area.parentElement;
+				ancestor;
+				ancestor = ancestor.parentElement
+			)
+				theme.observe(ancestor, {
+					attributes: true,
+					attributeFilter: ["class", "style", "data-theme"],
+				});
+		}
 		return () => {
+			if (regimeRaf !== 0) cancelAnimationFrame(regimeRaf);
 			document.fonts?.removeEventListener("loadingdone", invalidate);
-			theme.disconnect();
+			theme?.disconnect();
 		};
 	}, [requested, layout, contentPresent, entriesRef, sessionKey]);
 

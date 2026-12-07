@@ -14,6 +14,10 @@ import { z } from "zod";
 import type { WithoutParams } from "../i18n";
 import { agentMessagesBoundarySchema } from "./agent-messages-contract";
 import { DESKTOP_MESSAGE_MAX_FILES } from "./attachment-upload";
+import type {
+	SpeechProvider,
+	SpeechProviderReadiness,
+} from "./desktop-control-contract";
 // The sidebar's destination vocabulary is the same list the route validates
 // against, so the request schema below and the renderer's pure model cannot
 // disagree about what an id is.
@@ -22,6 +26,7 @@ import { DESKTOP_DIFF_PAGE_MAX_ROWS } from "./desktop-diff-page";
 // The feed's frame family lives beside the session stream's, so the two cannot
 // drift into disagreeing about the envelope they deliberately share.
 import type { DesktopFeedFrame } from "./desktop-session-contract";
+import { GUARD_REPORT_KINDS } from "./guard-work-scope";
 import { appendJournalOrderIds } from "./journal-order-query";
 import {
 	LINK_PREVIEW_MAX_URL_CHARS,
@@ -57,6 +62,55 @@ const id = z
 	.min(1)
 	.max(128)
 	.regex(/^[a-zA-Z0-9_-]+$/);
+
+/**
+ * The detail main answers when ITS OWN schema refuses a request: a 422 that
+ * never left this app (`desktop-transport.ts`, `desktop-ipc.ts`).
+ *
+ * One exported spelling, because the renderer has to recognise exactly this
+ * refusal - a never-sent body - and tell it apart from a backend 422 whose words
+ * are the route's own. Matching a second copy of the string is how the two
+ * would drift and the bare diagnostic would reach a user again. It is a wire
+ * diagnostic, not copy: surfaces that can receive it translate it into a
+ * sentence about their own act (see `unsentAnswerMessage`).
+ */
+export const DESKTOP_CONTRACT_REFUSAL_DETAIL = "Invalid desktop operation."; // i18n: ignore wire diagnostic, translated by its readers
+
+/**
+ * Core's LEGACY MIRROR request id for one question of a queued ask:
+ * `<ask_id>.<question_index>`, e.g. `a-06d8.0`.
+ *
+ * WHY IT EXISTS. For one release core still mirrors the head queued ask as an
+ * ask-kind `pending_gate` (core `local_operator/asks/store.py`
+ * `mirror_request_id` / `parse_mirror_request_id`, ~L430-457), so a reader that
+ * draws the mirror - the inline QuestionDock - answers it through the GATE
+ * shape of `sessions.answer`, and core's runtime routes a parsed mirror id to
+ * the ask queue (`session/runtime/server.py`, ~L9905-9928). The generic `id`
+ * grammar refused the dot, so main answered 422 before sending and the user
+ * read "Your answer was not sent. Invalid desktop operation." (operator report,
+ * 2026-11-23, a remote session's ask).
+ *
+ * WHY THIS EXACT GRAMMAR AND NOT "ANY STRING". Core accepts any request id up
+ * to 128 characters, but this field is also the app's own guard on what a
+ * renderer may put in a body; the widening is therefore exactly the mirror
+ * grammar core emits and parses: the `a-` prefix `parse_mirror_request_id`
+ * requires, the lowercase-hex alphabet `new_ask_id` mints from
+ * (`secrets.token_hex(2)`: 4 characters today, the floor; up to 32 so a longer mint
+ * does not reopen this refusal), ONE `.` separator (`MIRROR_REQUEST_SEPARATOR`)
+ * and an all-digit question index (bounded to 4 digits - an ask with 10,000
+ * questions is not a shape any surface draws).
+ *
+ * LIFETIME: delete this, and its use in `sessions.answer`, when core retires
+ * the legacy mirror (the release after every supported backend publishes
+ * `asks`; see `ask-queue.ts` "Presence of `asks` retires the legacy mirror").
+ */
+export const ASK_MIRROR_REQUEST_ID_PATTERN = /^a-[0-9a-f]{4,32}\.[0-9]{1,4}$/;
+
+/** A gate answer's `request_id`: the ordinary `id`, or a legacy ask mirror's. */
+const answerRequestId = z.union([
+	id,
+	z.string().regex(ASK_MIRROR_REQUEST_ID_PATTERN),
+]);
 
 /**
  * The Team Bridge approvals selection: 1..50 `{message_id, decision}` pairs.
@@ -190,6 +244,10 @@ export type BedrockConnectionInput = z.infer<typeof bedrockConnectionSchema>;
  * the two answers would drift (PR #726, QA Q-1).
  */
 export const sessionIdPattern = /^[a-f0-9]{12}$/;
+// The catalogue also discovers persisted full-hex directory names. Match core's
+// bulk receipt contract without widening the ID grammar of unrelated operations.
+export const bulkReceiptSessionIdPattern = /^(?:[a-f0-9]{12}|[a-f0-9]{32})$/;
+export const DESKTOP_SESSION_PAGE_LIMIT = 500;
 const sessionId = z.string().regex(sessionIdPattern);
 /*
  * THE SESSION IDS THE NOTIFICATIONS INBOX FILES ROWS UNDER.
@@ -282,9 +340,15 @@ const mcpCatalogCwd = z.string().min(1).max(4096).regex(mcpCatalogCwdPattern);
  * at every hop instead of being assumed from the id's presence.
  */
 export const SUBSCRIPTION_ID_PATTERN = /^[a-f0-9]{32}$/;
-const requestId = z
-	.string()
-	.regex(/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/);
+/**
+ * The backend's `RequestID` (`desktop_sessions.py`): a dashed lowercase UUID, the
+ * shape `crypto.randomUUID()` returns. Exported so the media relay validates the
+ * voice utterance's id against the SAME pattern rather than a second spelling of
+ * it - a dashless id passes a looser local check and is refused 422 by the route.
+ */
+export const REQUEST_ID_PATTERN =
+	/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const requestId = z.string().regex(REQUEST_ID_PATTERN);
 /**
  * An OPAQUE definition-revision token, echoed verbatim on a definition write.
  *
@@ -310,6 +374,26 @@ const definitionRevision = z.string().min(1).max(512).nullish();
  */
 const meshId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
 /**
+ * A remote run's id (`remote_compute.*`), on its way into a URL path.
+ *
+ * The same PATH-SAFETY property `meshId` above is built for, and the same reason:
+ * the id reaches `/v1/desktop/remote-compute/runs/{id}`, so what must be
+ * impossible is `/`, `.` and `%` — which is also why the endpoint builder still
+ * `encodeURIComponent`s it. Deliberately wider than today's lowercase-hex mint so
+ * the server may lengthen its ids without a renderer release, and narrow enough
+ * that a client bug is refused HERE by name rather than by the daemon's generic
+ * 422.
+ */
+const remoteRunId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
+/**
+ * The directory a remote run starts in.
+ *
+ * BOUNDED, NOT PATTERN-CHECKED: the value is expanded and resolved on the machine
+ * that runs it, and this app's drafts stage the literal `~`. See the family's own
+ * comment on the request schemas below.
+ */
+const remoteRunDirectory = z.string().min(1).max(4096);
+/**
  * An onboarding approval's id (`ap_` + Crockford base32), on its way into a URL path.
  *
  * MIRRORS the mint in `local_operator/network/approvals.py` (`new_approval_id`:
@@ -322,6 +406,15 @@ const meshId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/);
  * is refused HERE, by name, rather than by the daemon's generic 422.
  */
 const approvalId = z.string().regex(/^ap_[0-9a-hjkmnp-tv-z]{1,64}$/);
+/** A Guard org id: the agent-server tenant id, opaque, never a path fragment. */
+const guardTenant = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+/** A Guard work-scope team id (org team id or local team slug), never a path fragment. */
+const guardTeamId = z
+	.string()
+	.regex(/^[A-Za-z0-9_.:-]{1,160}$/)
+	.refine((value) => value !== "." && value !== ".." && !value.includes(".."));
+/** Closed report-kind enum for deliberate Guard reports (zero free text). */
+const guardReportKind = z.enum(GUARD_REPORT_KINDS);
 /** Core's pairing id/nonce grammar (`network/pairing_attest.py` `_ID`). */
 export const MESH_PAIRING_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 /**
@@ -377,6 +470,21 @@ const sessionImage = z
 		origin_path: z.string().max(4096).optional(),
 	})
 	.strict();
+
+/**
+ * Digest reference to an image pre-uploaded via `POST /v1/desktop/attachments`
+ * (`kind="image"`), capability-gated by `features.image_refs >= 1`.
+ */
+const sessionImageRef = z
+	.object({
+		digest: z.string().regex(/^[0-9a-f]{32}$/),
+		mime_type: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]),
+		bytes: z.number().int().min(0).optional(),
+		origin_path: z.string().max(4096).optional(),
+	})
+	.strict();
+
+const promptImage = z.union([sessionImage, sessionImageRef]);
 
 /**
  * One uploaded file the message references (contract v1 §1.2, `Prompt.files`).
@@ -725,6 +833,31 @@ export const teamBridgeMentionsSchema = z
 				),
 			).size === rows.length,
 		"Duplicate mention",
+	);
+/*
+ * RADIENT VAULT PILL REFS on a Team Bridge send (VAULT.md §10.1, C4 Spec §5.2):
+ * strict `{vault_id, item_id}` pairs matching `^vlt_[0-9a-f]{24}$` and
+ * `^vit_[0-9a-f]{24}$`, max 10 and distinct — never names, labels, or secret
+ * values. Omitted when empty so non-Vault sends remain byte-identical.
+ */
+const vaultId = z.string().regex(/^vlt_[0-9a-f]{24}$/);
+const vaultItemId = z.string().regex(/^vit_[0-9a-f]{24}$/);
+export const teamBridgeVaultItemsSchema = z
+	.array(
+		z
+			.object({
+				vault_id: vaultId,
+				item_id: vaultItemId,
+			})
+			.strict(),
+	)
+	.min(1)
+	.max(10)
+	.refine(
+		(rows) =>
+			new Set(rows.map((row) => `${row.vault_id}:${row.item_id}`)).size ===
+			rows.length,
+		"Duplicate vault item", // i18n: ignore request-schema diagnostic
 	);
 // Mirrors ScheduleUnit in the renderer's api/local-operator/types.ts and the
 // backend's ScheduleUnit enum. Enumerated rather than free text so the value
@@ -1408,28 +1541,38 @@ export const PROJECTS_SEARCH_MAX_LIMIT = 200;
 export const PROJECT_TAG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,23}$/;
 
 /**
- * The name check as a DIALOG needs it: a sentence for the user, or null.
+ * The name check as a DIALOG needs it: the copy KEY of the user's sentence, or
+ * null when the name is valid.
  *
  * The same pattern the schema validates with, exposed so an inline refusal
  * under the field and the 422 the wire would answer cannot say two different
  * things about one name. The empty case gets its own sentence rather than the
  * grammar's, because "give it a name" is a different mistake from "this name
  * has a space in it".
+ *
+ * A KEY, NOT A SENTENCE (i18n N1): these used to return English prose, so a
+ * Urdu or Chinese title - which derives an empty key by design - showed
+ * "Give the project a key." in an otherwise translated sheet. This module is
+ * shared with the main process, which must not bundle the runtime `t()` and
+ * its catalogues, so the rule names the message and the renderer edge
+ * (`projectNameRule` in `features/projects/project-edit-model.ts`) resolves it
+ * in the active locale at call time - the `DESKTOP_REFUSAL_COPY_KEY` pattern.
  */
-export function projectNameRule(name: string): string | null {
-	if (!name) return "Give the project a name.";
+export function projectNameRuleKey(name: string): WithoutParams | null {
+	if (!name) return "ui.projects.project_edit_model.name_required";
 	if (!PROJECT_NAME_PATTERN.test(name))
-		return "Names start with a letter or digit and may use letters, digits, dot, underscore or dash.";
+		return "ui.projects.project_edit_model.name_grammar";
 	return null;
 }
 
 /**
  * The tag grammar, one tag at a time (`PROJECT_TAG_PATTERN` — the store's own
- * `_TAG_RE`), as a dialog sentence or null.
+ * `_TAG_RE`), as the copy KEY of a dialog sentence or null. Resolved by the
+ * renderer's `projectTagRule`, for the reason `projectNameRuleKey` gives.
  */
-export function projectTagRule(tag: string): string | null {
+export function projectTagRuleKey(tag: string): WithoutParams | null {
 	if (!PROJECT_TAG_PATTERN.test(tag))
-		return "Tags are 1-24 characters of lowercase letters, digits, underscore or dash.";
+		return "ui.projects.project_edit_model.tag_grammar";
 	return null;
 }
 
@@ -2053,7 +2196,13 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("sessions.list"),
-			limit: z.number().int().min(1).max(500).optional(),
+			limit: z.number().int().min(1).max(DESKTOP_SESSION_PAGE_LIMIT).optional(),
+			// Workspace cleanup alone opts in, with the Core page's existing bound.
+			// These IDs request evidence on page rows; they do not select membership.
+			workspace_rest_id: z
+				.array(z.string().regex(bulkReceiptSessionIdPattern))
+				.max(DESKTOP_SESSION_PAGE_LIMIT)
+				.optional(),
 			/*
 			 * Whether ARCHIVED conversations belong in the answer.
 			 *
@@ -2404,6 +2553,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("sessions.get"),
 			sessionId,
+			inlineUi: z.boolean().optional(),
 			journalOrder: z.boolean().optional(),
 			orderIds: z.array(z.string().min(1).max(128)).max(512).optional(),
 			/*
@@ -2421,6 +2571,14 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * gate the answer stays byte-for-byte today's.
 			 */
 			peerJournalSource: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * Sent only when negotiated for local sessions; omitted otherwise so
+			 * older cores and peer sessions keep their legacy GET shape byte-for-byte.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 		})
 		.strict(),
 	// The inventory belongs to the backend, not to a renderer filesystem walk.
@@ -2485,7 +2643,9 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("sessions.history"),
 			sessionId,
+			inlineUi: z.boolean().optional(),
 			beforeId: id.optional(),
+			aroundId: id.optional(),
 			limit: z.number().int().min(1).max(500).optional(),
 			/*
 			 * THE OPEN-FRAME NEGOTIATION (`docs/DESKTOP_API.md`, "The open frame").
@@ -2502,6 +2662,15 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * every request this app made before the capability existed - is unchanged.
 			 */
 			openFrame: z.boolean().optional(),
+			/*
+			 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+			 * When `condensed: true`, the backend projects visible turns +
+			 * `collapsed_segments` placeholders and interprets `limit` as a target
+			 * turn count (clamped server-side). Omitted when unnegotiated.
+			 */
+			condensed: z.boolean().optional(),
+			displayMode: z.enum(["by-turn", "by-response"]).optional(),
+			hideCrossSession: z.boolean().optional(),
 			// The viewer consumes journal positions, not publication seq. These
 			// bounded raw IDs let an off-page cached send learn its exact slot.
 			journalOrder: z.boolean().optional(),
@@ -2563,6 +2732,26 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("sessions.historyRowRef"),
 			sessionId,
 			rowId: id,
+		})
+		.strict(),
+	/*
+	 * LAZY SPAN EXPAND (`GET /v1/desktop/sessions/{id}/history/span`): hydrates
+	 * the raw stripped journal entries for one collapsed segment `[fromId..toId]`
+	 * on demand when the reader opens its summary bar or jumps to a buried hit.
+	 * Bounded to 1..500 rows and 64 KiB..4 MiB per chunk so mega-runs paginate
+	 * safely under the IPC frame budget.
+	 */
+	z
+		.object({
+			op: z.literal("sessions.historySpan"),
+			sessionId,
+			fromId: id,
+			toId: id,
+			afterId: id.optional(),
+			limit: z.number().int().min(1).max(500).optional(),
+			maxBytes: z.number().int().min(65_536).max(4_194_304).optional(),
+			inlineUi: z.boolean().optional(),
+			journalOrder: z.boolean().optional(),
 		})
 		.strict(),
 	/*
@@ -2667,6 +2856,104 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * MESSAGING A CHILD (`docs/SUBAGENT_COMPOSER.md` § 3.6): the reader's composer
+	 * addresses one subagent of THIS session with the parent composer's own body.
+	 *
+	 * `childId` here is the child's JOB id (the `job_id` the control ops take and
+	 * the roster row carries), not its session id: the runtime resolves the job
+	 * through its own record and alias map, which is what makes the id returned
+	 * by a `resumed` outcome keep answering under the old one. It shares the
+	 * `sessionId` shape — twelve hex characters, never a path — so the URL is as
+	 * contained as `subagents.transcript`'s.
+	 *
+	 * The body is `sessions.message`'s verbatim (text, images, uploaded `files`,
+	 * `inputMode`, `delivery`) plus two child-only fields: `resume`, which the
+	 * client sets ONLY when its snapshot shows the child settled or paused (a
+	 * settled target without it answers `409 child_not_live (resumable: true)`, so a
+	 * race between paint and press never spends a relaunch the user did not see
+	 * coming), and `model`, the spec a resume relaunches under. There is no `mode`:
+	 * a live child is always mid-turn, so every send is a steer and `delivery`
+	 * says how it joins the turn.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.message"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			text: z.string().max(DESKTOP_MESSAGE_MAX_CHARS),
+			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			files: z.array(sessionFile).max(DESKTOP_MESSAGE_MAX_FILES).optional(),
+			inputMode: z.enum(["typed", "dictated", "mixed"]).optional(),
+			inputPath: z.string().max(1024).optional(),
+			delivery: z.enum(["steer", "queue", "both"]).optional(),
+			resume: z.boolean().optional(),
+			/*
+			 * `provider/model_id` or `inherit`; only read on a resume. Bounded like a
+			 * command argument rather than a message: it is a selector, not prose.
+			 */
+			model: z.string().min(1).max(256).optional(),
+			inlineUi: z.boolean().optional(),
+		})
+		.strict(),
+	/*
+	 * The child's model and effort, set by the OPERATOR (`child_set_model`): at
+	 * least one of the model pair or `effort`, exactly as the control frame
+	 * validates. The schema admits either alone and the route refuses the empty
+	 * body, so the one rule lives on the backend.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.set_model"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			provider: z.string().min(1).max(128).optional(),
+			modelId: z.string().min(1).max(256).optional(),
+			effort: z.string().min(1).max(64).optional(),
+		})
+		.strict(),
+	/*
+	 * Take back a steer this composer queued on the child (`child_recall`), by
+	 * the `requestId` that message was sent under — the composer's Esc.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.recall"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			commandId: requestId,
+		})
+		.strict(),
+	/*
+	 * Pause a LIVE child (`child_pause`) — the reader composer's Stop. A pause is
+	 * resumable (the next send with `resume: true` relaunches it), which is why
+	 * the control is not `job_cancel`.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.pause"),
+			sessionId,
+			childId: sessionId,
+			requestId,
+			reason: z.string().max(512).optional(),
+		})
+		.strict(),
+	/*
+	 * One child's live readings for the composer's strip (`child_status`, § 3.5):
+	 * model, effort and the per-model effort rungs, which are deliberately NOT on
+	 * every `JobState` row. Read on demand — when the reader opens, and after a
+	 * `subagents.set_model` ack.
+	 */
+	z
+		.object({
+			op: z.literal("subagents.status"),
+			sessionId,
+			childId: sessionId,
+		})
+		.strict(),
+	/*
 	 * One page of a write/edit call's FULL historical diff: the redacted,
 	 * immutable artifact the core archived when the call ran, beyond the 200-row
 	 * inline preview its transcript row carries.
@@ -2718,10 +3005,11 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("sessions.message"),
+			inlineUi: z.boolean().optional(),
 			sessionId,
 			requestId,
 			text: z.string().max(DESKTOP_MESSAGE_MAX_CHARS),
-			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			images: z.array(promptImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
 			/**
 			 * Uploaded files this message references, bounded to the backend's
 			 * `Prompt.files` ceiling. Absent rather than empty when the send carries
@@ -2742,6 +3030,16 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 */
 			inputMode: z.enum(["typed", "dictated", "mixed"]).optional(),
 			inputPath: z.string().max(1024).optional(),
+			/*
+			 * HOW A BUSY-SEND MESSAGE REACHES THE RUNNING TURN (`steer`, `queue`,
+			 * `both`), and the harness gate is what keeps this `optional`:
+			 * `features.busy_delivery`. Absent means steer — the same answer a
+			 * body from an older build gets — so an older harness's own `.strict()`
+			 * schema never sees the key at all. Only ever set on a busy send whose
+			 * resolved mode is not `steer` (the renderer gates it, like
+			 * `inputMode`); `prompt` sends ignore it.
+			 */
+			delivery: z.enum(["steer", "queue", "both"]).optional(),
 		})
 		.strict(),
 	z
@@ -2755,6 +3053,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.max(64),
 			args: z.string().max(DESKTOP_MESSAGE_MAX_CHARS).optional(),
 			images: z.array(sessionImage).max(DESKTOP_MESSAGE_MAX_IMAGES).optional(),
+			// Capability marker for an explicit session Auto press; core owns authority.
+			bridgeAck: z.literal(true).optional(),
 		})
 		.strict(),
 	/*
@@ -2876,7 +3176,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * below require exactly one of the pair.
 			 */
 			epoch: id.optional(),
-			requestId: id.optional(),
+			/** `id`, or a legacy queued-ask mirror id; see `ASK_MIRROR_REQUEST_ID_PATTERN`. */
+			requestId: answerRequestId.optional(),
 			value: z.string().max(32768).optional(),
 			approved: z.boolean().optional(),
 			questionIndex: z.number().int().min(0).optional(),
@@ -2944,6 +3245,34 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		 * `desktopRequestSchema`, and the member form does not compile.
 		 */
 		.strict(),
+	/*
+	 * ANSWER A QUEUED ASK AS THE OPERATOR (`src/main/ask-attest.ts`). MAIN-ONLY:
+	 * `desktop-ipc.ts` answers it itself and never forwards it. Main freezes this
+	 * exact answer, reads the ask itself, shows a window-modal native sheet built
+	 * from that read, and only on the sheet's confirm button attests the content
+	 * to the session's runtime (`<config>/run/attest/<sid>.sock`, core
+	 * `asks/app_attest.py`) and forwards the SAME content as an ordinary
+	 * `sessions.answer`. That is what lets core stamp the answer `desktop` instead
+	 * of `unverified`, so the dangerous-delete guard can count it as consent.
+	 *
+	 * Only `respond` (no `revise`) and `revise: true` exist here: a decline or a
+	 * dismissal approves nothing, so it keeps the plain route and this arm cannot
+	 * express it (`.strict()`). No labels travel: every word on the sheet is
+	 * main's own read. The value grammar is `sessions.answer`'s own.
+	 */
+	z
+		.object({
+			op: z.literal("asks.attestedAnswer"),
+			sessionId,
+			askId: id,
+			answers: z
+				.record(z.string(), z.array(z.string().max(32768)))
+				.refine((answers) => Object.keys(answers).length > 0, {
+					message: "answers must name at least one question", // i18n: ignore wire validation diagnostic
+				}),
+			revise: z.literal(true).optional(),
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("sessions.seen"),
@@ -2978,7 +3307,9 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.array(
 					z
 						.object({
-							sessionId,
+							sessionId: z.string().regex(bulkReceiptSessionIdPattern, {
+								message: `String should match pattern '${bulkReceiptSessionIdPattern.source}'`, // i18n: ignore wire validation diagnostic; the regex describes the accepted request format
+							}),
 							// A REAL uuid, like `sessions.seen`: a token that is not one cannot
 							// name a completion, so it is refused here rather than round-tripped
 							// to answer `unknown` for an item the client should not have sent.
@@ -4516,6 +4847,55 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * RENAME a channel or group (agent-server POST
+	 * /messaging/conversations/{id}/rename; operator 2026-11-20: "There doesn't
+	 * seem to be a way to rename a channel in team bridge"). Its own op, not a
+	 * `lifecycle` action, because it carries a VALUE (the new name) where every
+	 * lifecycle action is a bare verb. Because it carries a body, the owner
+	 * receipt (`tenant_id`, `expected_account_id`) rides IN THE BODY beside
+	 * `name`, as create and send do — not the query string the bodyless
+	 * `lifecycle`/`delete` use. The daemon's `ConversationRenameIn`
+	 * (local-operator #4368) reads it only from the body and refuses a query
+	 * copy with 422, so a receipt in the wrong place can never be silently
+	 * dropped and rename without the owner guard. The hub sanitises the name and answers the
+	 * canonical one; it refuses with 400 `invalid_request` + `details.rule`, which
+	 * core passes through unchanged. The server alone decides
+	 * who may rename (owner, or an org owner/admin on a channel); the UI offers it
+	 * only where it offers archive (`can_administer`), and only when the daemon
+	 * advertises `team_bridge_conversation_rename`.
+	 */
+	// Partial metadata is not a rename fallback: omission preserves stored data,
+	// empty topic clears it, and the captured owner+tenant always ride the body.
+	z
+		.object({
+			op: z.literal("team_bridge.conversations.update"),
+			expected_account_id: id,
+			tenant_id: id,
+			conversation_id: id,
+			name: z.string().optional(),
+			topic: z.string().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("team_bridge.conversations.rename"),
+			expected_account_id: id.optional(),
+			tenant_id: id.optional(),
+			conversation_id: id,
+			// The hub's bound is 64 CODE POINTS (its rename sanitiser); `max` counts
+			// UTF-16 units, so the check here is by code point too. Everything else
+			// (control, invisible, unusual spaces) is the hub's to refuse, with a
+			// `details.rule` the dialog words.
+			name: z
+				.string()
+				.trim()
+				.min(1)
+				.refine((value) => [...value].length <= 64, {
+					message: "name is longer than 64 characters", // i18n: ignore wire validation diagnostic
+				}),
+		})
+		.strict(),
+	/*
 	 * Self-join and the notification preference are their own ops rather than
 	 * `lifecycle` actions: the tenant is part of the request (a merge-view row
 	 * can name a channel the caller has not joined, and the default tenant
@@ -4780,6 +5160,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.max(10)
 				.refine((ids) => new Set(ids).size === ids.length, "Duplicate file")
 				.optional(),
+			vault_items: teamBridgeVaultItemsSchema.optional(),
 			mentions: teamBridgeMentionsSchema.optional(),
 		})
 		.strict(),
@@ -4835,6 +5216,51 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			 * device's change. Absent = the hub checks only its own read.
 			 */
 			expected_version: z.number().int().nonnegative().optional(),
+		})
+		.strict(),
+	/*
+	 * SESSION VOICE'S SLOT AND TEXT (the frozen contract in the backend's
+	 * `desktop_voice.py`): one read and one control on `/v1/desktop/voice`,
+	 * mirroring Aida's pair above and gated the same way, on its OWN key
+	 * (`features.voice`), plus `/voice/text`.
+	 *
+	 * The control names its session even for `disable`: a disable from a session
+	 * that does not hold the slot is a no-op that answers the current slot
+	 * unchanged, so a stale window cannot turn off a slot another window moved.
+	 *
+	 * `voice.text` names a SOURCE REFERENCE and never text: the server resolves the
+	 * words from its own journal or pending card, so no renderer bug can make the
+	 * rig say words the agent never wrote. The utterance is NOT here: the route
+	 * takes a form, so it rides `desktop-media.ts`'s relay.
+	 */
+	z
+		.object({ op: z.literal("voice.status") })
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice.control"),
+			action: z.enum(["enable", "disable"]),
+			sessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("voice.text"),
+			sessionId,
+			source: z.discriminatedUnion("kind", [
+				z
+					.object({
+						kind: z.literal("message"),
+						messageId: z.string().min(1).max(128),
+					})
+					.strict(),
+				z
+					.object({
+						kind: z.literal("gate"),
+						requestId: z.string().min(1).max(128),
+					})
+					.strict(),
+			]),
 		})
 		.strict(),
 	/*
@@ -4912,11 +5338,36 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.strict(),
 	z
 		.object({
-			op: z.enum(["team_bridge.holds.deliver", "team_bridge.holds.discard"]),
+			op: z.literal("team_bridge.holds.deliver"),
 			expected_account_id: id,
 			message_id: id,
 			conversation_id: id,
 			body_sha256: z.string().regex(/^[0-9a-f]{64}$/),
+		})
+		.strict(),
+	/*
+	 * Discard binds EXACTLY ONE of `body_sha256` (the body on screen) or
+	 * `hold_receipt` (local-operator #4358): the list's `discard_receipt` for a
+	 * hold whose body can no longer be loaded (expired at the hub, owner-audit
+	 * unavailable). The receipt names the local hold RECORD, not bytes anyone
+	 * read, so Deliver has no receipt field at all (S-11): a Deliver always
+	 * proves the shown body. "Exactly one" is enforced in the union's
+	 * `superRefine` below, mirroring the route's own 422.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.holds.discard"),
+			expected_account_id: id,
+			message_id: id,
+			conversation_id: id,
+			body_sha256: z
+				.string()
+				.regex(/^[0-9a-f]{64}$/)
+				.optional(),
+			hold_receipt: z
+				.string()
+				.regex(/^[0-9a-f]{64}$/)
+				.optional(),
 		})
 		.strict(),
 	/*
@@ -5002,6 +5453,36 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("team_bridge.status"),
 			boundary: agentMessagesBoundarySchema.optional(),
+		})
+		.strict(),
+	/*
+	 * RADIENT VAULT METADATA-ONLY DESKTOP READS (C4 Spec §5.2, VAULT.md §6.3-6.5, §6.12).
+	 * Strictly read-only status/listing proxies; reveal and Put are NEVER exposed
+	 * to Electron renderer or main process so plaintext secrets never cross IPC.
+	 */
+	z
+		.object({
+			op: z.literal("vault.status"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.item.status"),
+			vault_id: vaultId,
+			item_id: vaultItemId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vaults.list"),
+			tenant_id: id,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("vault.vault.items"),
+			vault_id: vaultId,
 		})
 		.strict(),
 	/*
@@ -5223,6 +5704,103 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * REMOTE COMPUTE (Radient), the family behind the chat's device picker group.
+	 *
+	 * WHY IT IS NOT A MESH OP. A mesh peer is a DEVICE this app reaches through its
+	 * own relay: it has a device id, a membership, a presence probe and sessions.
+	 * Remote compute is capacity that is RENTED: it has no device id, no membership
+	 * and no sessions, and its runs are records on the provider's side. The two
+	 * therefore travel different routes and are read by different surfaces - the
+	 * picker draws them as two groups for exactly this reason.
+	 *
+	 * THE SWITCH IS THE SERVER'S. `GET /v1/desktop/remote-compute` answers
+	 * `{enabled: false}` when this daemon does not carry the feature at all, and the
+	 * group does not exist for that answer. Everything below is only reachable once
+	 * that read has said the family is on, which is why these ops have no feature
+	 * key of their own in `capabilities`: the read IS the gate, and a capability
+	 * the backend answers per request cannot go stale between a capabilities poll
+	 * and a press.
+	 *
+	 * `directory` IS THE CALLER'S STRING, NOT A PATH THIS LAYER VALIDATES. A remote
+	 * run starts in a directory on the machine that runs it, and this app's draft
+	 * panes stage the literal `"~"` (the daemon expands it) - so the transport
+	 * bounds the string and the route decides whether the directory exists, which is
+	 * the same split `skillCwd` records above. Refusing `"~"` here would refuse the
+	 * one value every new conversation starts from.
+	 */
+	z
+		.object({ op: z.literal("remote_compute.read") })
+		.strict(),
+	z.object({ op: z.literal("remote_compute.runs") }).strict(),
+	z
+		.object({
+			op: z.literal("remote_compute.run"),
+			runId: remoteRunId,
+		})
+		.strict(),
+	/*
+	 * `tier` is a CLOSED set and `cloud_run` is the only one v1 offers. The second
+	 * choice the picker draws ("Dedicated") is refused by this schema ON PURPOSE:
+	 * the surface renders it disabled, so a request naming it is a client bug rather
+	 * than a wire the server has to absorb - and the day v1.1 offers it, one literal
+	 * joins this enum beside the surface that enables the row.
+	 */
+	z
+		.object({
+			op: z.literal("remote_compute.start"),
+			directory: remoteRunDirectory,
+			prompt: z.string().min(1).max(32000),
+			tier: z.literal("cloud_run"),
+			/* A resource class the server maps to its own sizes; opaque here. */
+			size: z.string().min(1).max(64).optional(),
+			maxHours: z.number().min(0).max(8).optional(),
+			networkId: meshId.optional(),
+			/*
+			 * Minted by the CALLER so a retry replays the recorded outcome instead of
+			 * starting a second run, which is the same rule `sessions.transfer` carries
+			 * above - a run spends money, so a duplicate is worse there than a move.
+			 *
+			 * A LOST RESPONSE IS THE CASE THIS EXISTS FOR: a start that timed out may
+			 * have created a run, so the retry must carry the SAME key rather than a
+			 * fresh one. The sheet mints once and resends it; see
+			 * `remote-compute-sheet.tsx`.
+			 */
+			idempotencyKey: requestId.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("remote_compute.cancel"),
+			runId: remoteRunId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("remote_compute.delete"),
+			runId: remoteRunId,
+		})
+		.strict(),
+	/*
+	 * THE TWO ARTIFACT READS LAND IN A FOLLOW-UP RELEASE. They are declared here
+	 * because the run card asks each of them ONCE to decide whether the answering
+	 * server has the routes at all (`remote-compute-artifacts.ts`): a UI that drew
+	 * `Logs` on a server without the route would offer a press that 404s. Nothing in
+	 * v1 renders their payload - the affordance is the whole of their use - so the
+	 * request is a probe and its answer is a boolean.
+	 */
+	z
+		.object({
+			op: z.literal("remote_compute.logs"),
+			runId: remoteRunId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("remote_compute.results"),
+			runId: remoteRunId,
+		})
+		.strict(),
+	/*
 	 * THE ONBOARDING APPROVALS (`features.approvals`), the third mesh-adjacent
 	 * family: one durable, signed record per remote-onboarding request, kept
 	 * DEVICE-LOCALLY under `<config>/network/approvals/` (remote-onboarding
@@ -5290,6 +5868,63 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	z.object({ op: z.literal("approvals.list") }).strict(),
+	/*
+	 * RADIENT GUARD (`features.guard`, core `server/routes/desktop_guard.py`, design
+	 * `docs/design/guard-desktop-routes.md`). Reads and the two SAFE-DIRECTION writes
+	 * the terminal's /guard screen also has: stop sharing, and lift a sticky answer.
+	 * THERE IS NO GRANT OP HERE, deliberately: a grant is answered only by the typed
+	 * `guard_consent` approval card (`approvals.approveOperation`), so nothing in this
+	 * family can carry a scope, a digest or a signature. `tenant` is an org id the
+	 * backend gave this app; it is pattern-bounded and `encodeURIComponent`ed into
+	 * the path, never composed into a fragment.
+	 */
+	z
+		.object({ op: z.literal("guard.status") })
+		.strict(),
+	z.object({ op: z.literal("guard.nonTeamCard") }).strict(),
+	z.object({ op: z.literal("guard.revoke"), tenant: guardTenant }).strict(),
+	z.object({ op: z.literal("guard.shareAgain"), tenant: guardTenant }).strict(),
+	/*
+	 * RADIENT GUARD C4 WORK-ONLY SHARING: per-org work team selection, work
+	 * pause/resume, deliberate enum-only reports, and per-session bind/private/
+	 * finish controls. Still zero grant or scope-widening ops here, and
+	 * `guard.reports.send` accepts ONLY the closed `kind` enum (zero session
+	 * prefills or free text).
+	 */
+	z
+		.object({ op: z.literal("guard.workScope.get"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.workScope.save"),
+			tenantId: guardTenant,
+			teamIds: z.array(guardTeamId).max(256),
+		})
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.pause"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({ op: z.literal("guard.workScope.resume"), tenantId: guardTenant })
+		.strict(),
+	z
+		.object({
+			op: z.literal("guard.reports.send"),
+			tenantId: guardTenant,
+			kind: guardReportKind,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.get"), sessionId }).strict(),
+	z
+		.object({
+			op: z.literal("guard.sessions.bind"),
+			sessionId,
+			tenantId: guardTenant,
+			teamId: guardTeamId,
+		})
+		.strict(),
+	z.object({ op: z.literal("guard.sessions.private"), sessionId }).strict(),
+	z.object({ op: z.literal("guard.sessions.finish"), sessionId }).strict(),
 	z.object({ op: z.literal("approvals.approve"), approvalId }).strict(),
 	z.object({ op: z.literal("approvals.deny"), approvalId }).strict(),
 	// Profile writes echo the reviewed commitments, never a model-authored command.
@@ -5302,7 +5937,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.object({
 					op: z.literal(op),
 					approvalId,
-					operation: z.enum(["profile_save", "pair_phone"]),
+					operation: z.enum(["profile_save", "pair_phone", "guard_consent"]),
 					requestDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 					disclosureDigest: z.string().regex(CREDENTIAL_APPROVAL_DIGEST),
 				})
@@ -5714,7 +6349,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	 * route's defaults, which is what the pane's untouched Refresh press wants.
 	 */
 	z
-		.object({ op: z.literal("code_requests.list"), sessionId })
+		.object({
+			op: z.literal("code_requests.list"),
+			sessionId,
+			/** Request a compact count/attention summary when the pane is closed. */
+			summaryOnly: z.boolean().optional(),
+		})
 		.strict(),
 	z
 		.object({
@@ -6039,6 +6679,17 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
  */
 export const desktopRequestSchema = desktopRequestUnion.superRefine(
 	(request, ctx) => {
+		if (
+			request.op === "team_bridge.conversations.update" &&
+			request.name === undefined &&
+			request.topic === undefined
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["topic"],
+				message: "metadata update needs a supplied field", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
 		/*
 		 * A USAGE RESET MUST NAME ITS ACCOUNT, and this is the cross-field rule
 		 * rather than a `.refine()` on the member: the union is DISCRIMINATED on
@@ -6050,6 +6701,21 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 		 * body-shaped mistake, and the view would paint that as a failure of a spend
 		 * that was never attempted. Refusing here means it is never sent.
 		 */
+		/* A held-message Discard binds exactly one proof (#4358 route grammar):
+		   both or neither is a body-shaped mistake the daemon answers 422, so it
+		   is refused before IPC rather than painted as a failed decision. */
+		if (
+			request.op === "team_bridge.holds.discard" &&
+			(request.body_sha256 === undefined) ===
+				(request.hold_receipt === undefined)
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message:
+					"A held-message discard binds exactly one of `body_sha256` or `hold_receipt`.", // i18n: ignore wire validation diagnostic
+				path: ["body_sha256"],
+			});
+		}
 		if (
 			request.op === "usage.reset" &&
 			!request.credentialRef &&
@@ -6141,7 +6807,10 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 			if (
 				request.body?.trim() === "" &&
 				(request.attachment_ids?.length ?? 0) === 0 &&
-				!(request.op === "team_bridge.messages.send" && request.files?.length)
+				!(
+					request.op === "team_bridge.messages.send" &&
+					(request.files?.length || request.vault_items?.length)
+				)
 			) {
 				ctx.addIssue({
 					code: z.ZodIssueCode.custom,
@@ -7564,6 +8233,37 @@ export type DesktopCodeRequestSummary = {
 	 * rather than omitting it (`service.py`'s summary projection).
 	 */
 	comments?: number | null;
+	/**
+	 * Source branch ref (e.g. `feat/code-request-pills`), when the forge reported
+	 * it. Optional and nullable so older backends omitting the field remain
+	 * wire-compatible and the hover preview omits the Branch row cleanly.
+	 */
+	head_ref?: string | null;
+	/**
+	 * Target branch ref (e.g. `main`), paired with `head_ref` in the hover card.
+	 * Optional and nullable for backward compatibility with older backends.
+	 */
+	base_ref?: string | null;
+	/**
+	 * Forge author handle/login (without leading `@`, though callers normalize
+	 * defensively). Optional and nullable for older backends.
+	 */
+	author?: string | null;
+	/**
+	 * Plain-text excerpt of the PR/MR description sent by the backend for inline
+	 * hover previews. Optional and nullable so older backends omit it cleanly.
+	 */
+	body_excerpt?: string | null;
+	/**
+	 * Epoch seconds when the PR/MR was created, when reported by the forge.
+	 * Optional and nullable for older backends.
+	 */
+	created_at?: number | null;
+	/**
+	 * Canonical forge URL mirrored on the summary payload, when reported.
+	 * Optional and nullable for older backends.
+	 */
+	url?: string | null;
 };
 
 /**
@@ -7683,6 +8383,31 @@ export type DesktopCodeRequestsList = {
 	 */
 	scan_state?: string;
 	updated_at?: number | null;
+	/**
+	 * Optional compact summary fields returned when `summary_only=1` is honoured
+	 * by the backend (`local-operator#4897`). Older backends ignore
+	 * `summary_only=1` and return full `rows` without these fields, so callers
+	 * fall back to deriving from `rows`.
+	 */
+	summary_only?: boolean;
+	total_count?: number;
+	opened_count?: number;
+	mentioned_count?: number;
+	counts?: {
+		total?: number;
+		open?: number;
+		merged?: number;
+		closed?: number;
+		draft?: number;
+		link_only?: number;
+		ci_failed?: number;
+		changes_requested?: number;
+		unresolved_threads?: number;
+		findings_open?: number;
+		needs_attention?: number;
+	};
+	/** Non-English technical code: "ci_failed" | "findings_open" | "open" | null (plus defensive aliases). */
+	attention_cause?: string | null;
 };
 
 /**
@@ -7982,6 +8707,9 @@ const IMPORT_OPS: ReadonlySet<string> = new Set([
 
 const MESSAGE_OPS: ReadonlySet<string> = new Set([
 	"sessions.message",
+	// A child's message carries the SAME body as the parent's (text, inline
+	// images, file refs) to the same 900 kB wall, so it sits on the same tier.
+	"subagents.message",
 	"sessions.command",
 	// `sessions.fork` declares the SAME 200,000-character text field as
 	// `sessions.message` and carries it to the same session, so it belongs in the
@@ -8217,6 +8945,10 @@ const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	...MESH_READ_OPS,
 	...PROVIDER_WRITE_OPS,
 	...MESH_WRITE_OPS,
+	// Finishing a work session seals it and runs a zero-egress local check
+	// (which may invoke a local LLM classifier), so it needs the long budget.
+	// Deliberately NOT in READ_ONLY_OPS: it mutates session state.
+	"guard.sessions.finish",
 ]);
 
 /*
@@ -8429,6 +9161,21 @@ export function desktopRequestDeadlineMs(
 		request.operation === "pair_phone"
 	)
 		return APPROVAL_APPROVE_DEADLINE_MS;
+	/*
+	 * A GUARD CONSENT'S ACCEPT SIGNS THEN SENDS (security review U1 r1, S-4). The host
+	 * signs with the same presence-gated key (`guard/consent_op.py`: "A presence key
+	 * signs as well", so an OS prompt can outlive the 20 s control budget) and then
+	 * POSTs the grant to Radient inside the same request. A client that gave up at 20 s
+	 * while the host went on to sign and send would tell the member "nothing changed"
+	 * about a grant that then landed. The retry (`applyOperation`) never signs and keeps
+	 * the control budget, exactly like every other typed op.
+	 */
+	if (
+		typeof request !== "string" &&
+		request.op === "approvals.approveOperation" &&
+		request.operation === "guard_consent"
+	)
+		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "devices.remove" || op === "operator.setup.run")
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_DEADLINE_MS;
@@ -8554,6 +9301,10 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.directory",
 	"team_bridge.status",
+	"vault.status",
+	"vault.item.status",
+	"vault.vaults.list",
+	"vault.vault.items",
 	"community.communities.list",
 	"community.bootstrap",
 	"community.channels",
@@ -8564,6 +9315,10 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"analytics.get",
 	"analytics.models",
 	"approvals.list",
+	"guard.status",
+	"guard.nonTeamCard",
+	"guard.workScope.get",
+	"guard.sessions.get",
 	"profileProposals.list",
 	"profileProposals.get",
 	"commands.entities",
@@ -8591,6 +9346,16 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"models.catalogue",
 	"networks.list",
 	"peers.list",
+	/*
+	 * The remote-compute reads. `read` and `runs` answer from the provider's own
+	 * records (a cache or a live read, never a write), and the two artifact probes
+	 * are reads by construction: they are asked for a boolean.
+	 */
+	"remote_compute.read",
+	"remote_compute.run",
+	"remote_compute.logs",
+	"remote_compute.results",
+	"remote_compute.runs",
 	"profiles.get",
 	"profiles.list",
 	// A ranked read over the same store the listing reads: it changes nothing, so
@@ -8616,6 +9381,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	// The clipped-row read-back and its ref re-mint: reads of the journal.
 	"sessions.historyRow",
 	"sessions.historyRowRef",
+	"sessions.historySpan",
 	"sessions.files",
 	"sessions.userAttachments",
 	"sessions.list",
@@ -8627,6 +9393,9 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"sessions.variables.list",
 	"skills.list",
 	"subagents.transcript",
+	// The child's live readings for the reader's composer strip: a read of the
+	// runtime's own record, and the pane re-reads it rather than caching.
+	"subagents.status",
 	// The full-diff pages: reads of an immutable archived artifact.
 	"sessions.diff",
 	"subagents.diff",
@@ -8644,6 +9413,8 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	// Reads the phone password and changes nothing; a timeout gets the read sentence.
 	"mobile.password",
 	"usage.get",
+	// The voice slot's read: which session holds it.
+	"voice.status",
 ]);
 
 /**
@@ -8927,7 +9698,11 @@ export type DesktopStreamEvent = {
  * RENDERER-visible shape: the sidebar renders the disconnected line from it, so
  * it travels over IPC and belongs with the other wire types.
  */
-export type DesktopFeedState = { connected: boolean };
+export type DesktopFeedState = {
+	connected: boolean;
+	/** Set on an explicit watch request, only after this connection's open frame. */
+	workspaceEpoch?: string;
+};
 
 export type DesktopStreamSubscription = {
 	streamId: Promise<string>;
@@ -9173,7 +9948,133 @@ export type DesktopMediaRequest =
 			op: "sessions.supplementDocument";
 			sessionId: string;
 			digest: string;
+	  }
+	/*
+	 * SESSION VOICE'S UTTERANCE DOOR (the frozen contract): the person's words as
+	 * TEXT (the Qwen rig's transcript, form-encoded) or as a RECORDING's bytes
+	 * (bring-your-own-key voice; the server transcribes, multipart). Exactly one of
+	 * `text` | the bytes argument; the bytes are never a field of the request.
+	 */
+	| {
+			op: "voice.utterance";
+			sessionId: string;
+			requestId: string;
+			text?: string;
+			textOrigin?: "qwen_s2s";
+			/** Pins the transcription to one provider; a recording only. */
+			provider?: "elevenlabs";
+	  }
+	/*
+	 * ONE SEGMENT of a spoken reply, by source reference and index (V8: never
+	 * text). Answers `kind: "bytes"` whose `mimeType` is the audio's real format.
+	 */
+	| {
+			op: "voice.speech";
+			sessionId: string;
+			source:
+				| { kind: "message"; messageId: string }
+				| { kind: "gate"; requestId: string }
+				| { kind: "phrase"; key: string };
+			segment: number;
+			provider?: "elevenlabs";
 	  };
+
+/**
+ * The refusal codes the voice routes declare (the frozen contract). Carried to
+ * the renderer as `voiceCode` - only for `voice.*` ops, and only these words -
+ * because the controller ACTS on them: `voice_not_enabled` means the slot moved
+ * away under this window and the exchange must stop, which a sentence cannot
+ * tell it. Every other declared code is still dropped, as before.
+ */
+export const VOICE_REFUSAL_CODES = [
+	"voice_not_enabled",
+	"voice_store_busy",
+	"unknown_session",
+	"unknown_source",
+	"invalid_voice_request",
+	// The take held no words: nothing was admitted.
+	"empty_transcript",
+	// A card is pending on the session (backend V13): words are refused, not
+	// admitted as a steer, so they cannot cancel the card. Answered on screen.
+	"approval_pending",
+	// Bring-your-own-key voice: the provider's own limits and failures, which the
+	// strip names rather than showing as "failed".
+	"voice_rate_limited",
+	"stt_unavailable",
+	"voice_unavailable",
+	"voice_upload_too_large",
+	"unknown_segment",
+	// No speech provider is chosen (backend `speech.provider`): the recording and
+	// the reply are refused before anything is sent anywhere. Its sentence names
+	// both choices, so it travels as the refusal's own text.
+	"voice_provider_unset",
+] as const;
+export type VoiceRefusalCode = (typeof VOICE_REFUSAL_CODES)[number];
+
+export function isVoiceRefusalCode(
+	code: string | undefined,
+): code is VoiceRefusalCode {
+	return (
+		code !== undefined &&
+		(VOICE_REFUSAL_CODES as readonly string[]).includes(code)
+	);
+}
+
+/** The speech providers, in the order Settings lists them. */
+export const SPEECH_PROVIDERS = ["radient", "elevenlabs"] as const;
+
+export function isSpeechProvider(value: unknown): value is SpeechProvider {
+	return (
+		typeof value === "string" &&
+		(SPEECH_PROVIDERS as readonly string[]).includes(value)
+	);
+}
+
+/** What a `voice.status` answer says about the one speech provider. */
+export type VoiceProviderStatus = {
+	/** The chosen provider; null when none is chosen OR the value is not one of ours. */
+	provider: SpeechProvider | null;
+	/** Each provider's readiness; null when the backend sent none (an older one). */
+	providers: Record<SpeechProvider, SpeechProviderReadiness> | null;
+};
+
+function readReadiness(value: unknown): SpeechProviderReadiness {
+	const entry = value as { ready?: unknown; reason?: unknown } | null;
+	return {
+		ready: entry?.ready === true,
+		reason:
+			typeof entry?.reason === "string" && entry.reason.trim()
+				? entry.reason
+				: null,
+	};
+}
+
+/**
+ * The provider half of a `voice.status` result, tolerant of every shape it has
+ * had. An older backend sends neither field; a value left behind by an earlier
+ * build of this app (an engine word) or by a hand edit is not one of the two
+ * providers. All of those read as "none chosen", which is the one reading that
+ * starts nothing: hands-free voice only ever starts for a provider this function
+ * names.
+ */
+export function readVoiceProviderStatus(result: unknown): VoiceProviderStatus {
+	const value = result as {
+		provider?: unknown;
+		providers?: unknown;
+	} | null;
+	const provider = isSpeechProvider(value?.provider) ? value.provider : null;
+	const raw = value?.providers;
+	const providers =
+		typeof raw === "object" && raw !== null
+			? {
+					radient: readReadiness((raw as Record<string, unknown>).radient),
+					elevenlabs: readReadiness(
+						(raw as Record<string, unknown>).elevenlabs,
+					),
+				}
+			: null;
+	return { provider, providers };
+}
 
 export type DesktopMediaResponse =
 	| { status: number; kind: "bytes"; mimeType: string; data: Uint8Array }
@@ -9192,6 +10093,8 @@ export type DesktopMediaResponse =
 			 * exactly as the JSON transport's refusals are (design § 3.5, § 5.1).
 			 */
 			code?: DesktopRefusalCode;
+			/** A voice route's declared refusal (see `VOICE_REFUSAL_CODES`). */
+			voiceCode?: VoiceRefusalCode;
 			/**
 			 * The daemon's own refusal code and params, forwarded only for
 			 * `notification_sounds.upload` and `sessions.files.content` (main
@@ -9202,8 +10105,157 @@ export type DesktopMediaResponse =
 			refusal?: { code: string; params?: Record<string, unknown> };
 	  };
 
+/**
+ * THE MAIN <-> RENDERER VOICE CONTRACT (the backend's docs/design/qwen-voice.md,
+ * "Frozen contract delta"), plus `start`, which the manager approved for the
+ * relaunch case: an app restarted while the slot is still held does NOT start
+ * the rig by itself (it loads gigabytes of models), and the indicator offers
+ * "Start voice", which calls this.
+ *
+ * - event `voice.qwen.take {taskId, text}`: the rig heard a take (`onTake`).
+ * - invoke `voice.qwen.result {taskId, ok | code}`: the take's admission.
+ * - invoke `voice.qwen.speak {text, kind}`: speak a reply or gate text. Main
+ *   honours it ONLY for a text it relayed itself as a 200 `/voice/text` answer in
+ *   the last 10 minutes; anything else answers `{spoken: false}`.
+ * - status `voice.qwen.status {rig, webui_url, reason?, clients?, cause?, mic?, paused?, muted?}`
+ *   (`onStatus`, `getStatus`). `mic` is additive: the macOS microphone verdict,
+ *   which is what turns "unheard" into "Microphone blocked" (plan §2/§4).
+ *   `paused` and `muted` are additive too, and they are MAIN's: the hidden page
+ *   is main's, so a renderer that reloaded cannot paint a stale answer over it.
+ * - invoke `voice.qwen.pause` / `voice.qwen.resume`: close the hidden page (the
+ *   microphone is released; the models stay loaded) and recreate it. Both answer
+ *   the new status.
+ * - invoke `voice.qwen.mute {muted}`: `webContents.setAudioMuted` on the page,
+ *   which silences Qwen's own speech and nothing else. Remembered across a
+ *   recreate and answered with the new status.
+ * - invoke `voice.qwen.start`: start the rig for the slot already held; on a
+ *   rig that is already ready, recreate the hidden voice page instead.
+ * - invoke `voice.qwen.open-mic-settings`: open the OS microphone pane. Main's
+ *   own fixed URL, never a renderer-supplied one.
+ * - event `voice.qwen.event {type, at, reason?}` (plan §10): one allowlisted
+ *   thing the voice did - the rig hearing, the rig speaking, a response
+ *   finishing, a task moving. A type, a Gateway time and at most a one-word
+ *   reason; no message text crosses.
+ */
+export type QwenRigState = "stopped" | "starting" | "ready" | "error";
+export type QwenVoiceStatus = {
+	rig: QwenRigState;
+	webui_url: string | null;
+	reason?: string | null;
+	/**
+	 * The provider a `provider_not_ready` error is about, so the strip can send the
+	 * person to that provider's own page. Null/absent for every other state.
+	 */
+	provider?: SpeechProvider | null;
+	/**
+	 * Voice pages connected to the Gateway (the launcher's `client_attached` /
+	 * `client_detached`). "Listening" is true only with one or more: a ready rig
+	 * with no page open hears nothing.
+	 */
+	clients?: number;
+	/**
+	 * Why the rig is in `error` when it was not a start failure.
+	 * `provider_unset`: no speech provider is chosen, so nothing listens.
+	 * `provider_not_ready`: the chosen provider cannot hear and speak yet; `reason`
+	 * is the backend's own sentence (absent when it sent none) and `provider`
+	 * names it.
+	 * `page_failed` / `no_window`: the app's own voice page stopped, or this run
+	 * has no window to hear with. Main's `reason` for these is a log line in
+	 * English; the strip shows its own translated words for the cause.
+	 */
+	cause?:
+		| "unexpected_exit"
+		| "provider_unset"
+		| "provider_not_ready"
+		| "page_failed"
+		| "no_window"
+		| null;
+	/**
+	 * The macOS microphone verdict for this app's identity. `prompting` is the
+	 * bounded wait: the OS dialog is up and unanswered.
+	 */
+	mic?: "granted" | "denied" | "prompting" | "unknown";
+	/**
+	 * PAUSED: the hidden page is closed, so the microphone is released and
+	 * dictation may use it, while the Gateway and the speech models stay warm.
+	 * Main owns it because the page is main's.
+	 */
+	paused?: boolean;
+	/** The page's own playback silenced (`webContents.setAudioMuted`). */
+	muted?: boolean;
+};
+export type QwenVoiceTake = { taskId: string; text: string };
+export type QwenVoiceEvent = {
+	type: string;
+	/** ISO-8601, the Gateway's own clock. */
+	at: string;
+	reason?: string;
+	/** The Gateway's playback receipt: `false` means it was not this page's. */
+	accepted?: boolean;
+};
+export type QwenVoiceResult =
+	| { taskId: string; ok: true }
+	| { taskId: string; ok: false; code: string };
+/**
+ * What main pushes about a take or a reply on the app-owned voice page
+ * (`voice.qwen.byok`). Main hears and uploads the recording itself, so the
+ * renderer is TOLD about a take rather than sending it: `take_start` BEFORE the
+ * upload (so the V14 binding is armed first), then `take_done` with the words the
+ * server heard or `take_failed` with the route's declared word.
+ */
+export type QwenByokMessage =
+	| { kind: "take_start"; sessionId: string; requestId: string }
+	| { kind: "take_done"; sessionId: string; requestId: string; text: string }
+	| {
+			kind: "take_failed";
+			sessionId: string;
+			requestId: string;
+			status: number;
+			code: string;
+			/** The provider's own sentence, when the refusal carried one. */
+			detail?: string;
+	  }
+	| {
+			kind: "speech_failed";
+			sessionId: string;
+			code: string;
+			/** The provider's own sentence, when the refusal carried one. */
+			detail?: string;
+	  };
+
+export type QwenVoiceBridge = {
+	/** The person's voice switch (default OFF), owned by main. */
+	getEnabled: () => Promise<boolean>;
+	setEnabled: (on: boolean) => Promise<boolean>;
+	onEnabled: (listener: (enabled: boolean) => void) => () => void;
+	onTake: (listener: (take: QwenVoiceTake) => void) => () => void;
+	result: (result: QwenVoiceResult) => Promise<boolean>;
+	speak: (input: {
+		text: string;
+		kind: "reply" | "gate";
+	}) => Promise<{ spoken: boolean; reason?: string }>;
+	start: () => Promise<QwenVoiceStatus>;
+	getStatus: () => Promise<QwenVoiceStatus>;
+	onStatus: (listener: (status: QwenVoiceStatus) => void) => () => void;
+	openMicrophoneSettings: () => Promise<void>;
+	/** Close the hidden page (releasing the microphone), keeping the rig warm. */
+	pause: () => Promise<QwenVoiceStatus>;
+	/** Recreate the hidden page, re-applying the remembered mute. */
+	resume: () => Promise<QwenVoiceStatus>;
+	/** Silence the page's own speech; remembered across a recreate. */
+	setMuted: (muted: boolean) => Promise<QwenVoiceStatus>;
+	onEvent: (listener: (event: QwenVoiceEvent) => void) => () => void;
+	/** The app-owned page's takes and reply failures, pushed by main. */
+	onByok: (listener: (message: QwenByokMessage) => void) => () => void;
+};
+
 export type DesktopAPI = {
-	request: (request: DesktopRequest) => Promise<DesktopResponse>;
+	request: (
+		request: DesktopRequest,
+		abortId?: string,
+	) => Promise<DesktopResponse>;
+	/** Cancel an in-flight `request` identified by `abortId` (fire-and-forget). */
+	abortRequest?: (abortId: string) => void;
 	openAuthorization: (operationId: string, reopen?: boolean) => Promise<void>;
 	/** Binary/multipart relay; present only under the Electron preload. */
 	media?: (
@@ -9308,6 +10360,7 @@ export type DesktopAPI = {
 				sessionId: string;
 				epoch?: string;
 				afterSeq?: number;
+				deltaResume?: boolean;
 				/**
 				 * The open-frame negotiation (`docs/DESKTOP_API.md`), on the subscription
 				 * that carries the snapshot page. Sent by the caller rather than fixed in
@@ -9317,8 +10370,13 @@ export type DesktopAPI = {
 				 * and absent means the backend answers today's page byte for byte.
 				 */
 				openFrame?: boolean;
+				inlineUi?: boolean;
 				journalOrder?: boolean;
 				orderIds?: string[];
+				peerJournalSource?: boolean;
+				condensed?: boolean;
+				displayMode?: "by-turn" | "by-response";
+				hideCrossSession?: boolean;
 			},
 			onEvent: (event: DesktopStreamEvent) => void,
 		) => DesktopStreamSubscription;
@@ -9337,8 +10395,17 @@ export type DesktopAPI = {
 	 */
 	feed?: {
 		subscribe: (onFrame: (frame: DesktopFeedFrame) => void) => () => void;
-		watchState: (onState: (state: DesktopFeedState) => void) => () => void;
+		watchState: (
+			onState: (state: DesktopFeedState) => void,
+			includeWorkspaceEpoch?: boolean,
+		) => () => void;
 	};
+	/**
+	 * THE QWEN VOICE RIG, owned by main (`src/main/voice/qwen-voice.ts`). Absent in
+	 * browser development, where there is no rig: the toggle still drives the slot
+	 * and nothing is heard. See `QwenVoiceBridge` for the verbs.
+	 */
+	qwenVoice?: QwenVoiceBridge;
 	/**
 	 * The conversation main was launched to display, or null.
 	 *
@@ -10144,6 +11211,65 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "networks.list":
 			return { path: "/v1/desktop/networks", method: "GET" };
 		/*
+		 * THE REMOTE-COMPUTE FAMILY, all off one prefix. Every id segment is
+		 * `encodeURIComponent`ed although `remoteRunId` already refuses `/`, `.` and
+		 * `%`: the schema is this client's check, and a redirect or a hand-built
+		 * request must not be able to turn a run id into a path fragment.
+		 *
+		 * THE START OMITS ABSENT FIELDS rather than sending nulls: the route's own
+		 * defaults (its cap and deadline, no size, no binding) are the answer for a
+		 * caller that named none, and `network_id` in particular must be absent when
+		 * the picker could not name one - a null there would say "bound to nothing"
+		 * where the truth is "nobody chose".
+		 */
+		case "remote_compute.read":
+			return { path: "/v1/desktop/remote-compute", method: "GET" };
+		case "remote_compute.runs":
+			return { path: "/v1/desktop/remote-compute/runs", method: "GET" };
+		case "remote_compute.run":
+			return {
+				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}`,
+				method: "GET",
+			};
+		case "remote_compute.start":
+			return {
+				path: "/v1/desktop/remote-compute/runs",
+				method: "POST",
+				body: {
+					directory: request.directory,
+					prompt: request.prompt,
+					tier: request.tier,
+					...(request.size ? { size: request.size } : {}),
+					...(request.maxHours !== undefined
+						? { max_hours: request.maxHours }
+						: {}),
+					...(request.networkId ? { network_id: request.networkId } : {}),
+					...(request.idempotencyKey
+						? { idempotency_key: request.idempotencyKey }
+						: {}),
+				},
+			};
+		case "remote_compute.cancel":
+			return {
+				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}/cancel`,
+				method: "POST",
+			};
+		case "remote_compute.delete":
+			return {
+				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}`,
+				method: "DELETE",
+			};
+		case "remote_compute.logs":
+			return {
+				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}/logs`,
+				method: "GET",
+			};
+		case "remote_compute.results":
+			return {
+				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}/results`,
+				method: "GET",
+			};
+		/*
 		 * The fleet read, and the path is the DESKTOP plane's rather than the relay's
 		 * (`/api/asks`): the two answer the same rows today, but this client reaches
 		 * the daemon it is paired with, not the phone relay, and the desktop route is
@@ -10244,6 +11370,75 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * client's check, and a hand-built request must not be able to turn an id
 		 * into a path fragment (the same rule the mesh writes state).
 		 */
+		case "guard.status":
+			return { path: "/v1/desktop/guard", method: "GET" };
+		case "guard.nonTeamCard":
+			return { path: "/v1/desktop/guard/non-team-card", method: "GET" };
+		case "guard.revoke":
+		case "guard.shareAgain":
+			return {
+				path: `/v1/desktop/guard/orgs/${encodeURIComponent(request.tenant)}/${request.op === "guard.revoke" ? "revoke" : "share-again"}`,
+				method: "POST",
+			};
+		case "guard.workScope.get":
+			return {
+				path: `/v1/desktop/guard/work-scope?tenant_id=${encodeURIComponent(request.tenantId)}`,
+				method: "GET",
+			};
+		case "guard.workScope.save":
+			return {
+				path: "/v1/desktop/guard/work-scope",
+				method: "PUT",
+				body: {
+					tenant_id: request.tenantId,
+					team_ids: request.teamIds,
+				},
+			};
+		case "guard.workScope.pause":
+			return {
+				path: "/v1/desktop/guard/work-scope/pause",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.workScope.resume":
+			return {
+				path: "/v1/desktop/guard/work-scope/resume",
+				method: "POST",
+				body: { tenant_id: request.tenantId },
+			};
+		case "guard.reports.send":
+			return {
+				path: "/v1/desktop/guard/reports/send",
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					kind: request.kind,
+				},
+			};
+		case "guard.sessions.get":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}`,
+				method: "GET",
+			};
+		case "guard.sessions.bind":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/bind`,
+				method: "POST",
+				body: {
+					tenant_id: request.tenantId,
+					team_id: request.teamId,
+				},
+			};
+		case "guard.sessions.private":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/private`,
+				method: "POST",
+			};
+		case "guard.sessions.finish":
+			return {
+				path: `/v1/desktop/guard/sessions/${encodeURIComponent(request.sessionId)}/finish`,
+				method: "POST",
+			};
 		case "approvals.approve":
 			return {
 				path: `/v1/desktop/approvals/${encodeURIComponent(request.approvalId)}/approve`,
@@ -10292,6 +11487,13 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 */
 		case "pairings.eligibility":
 			return { path: "app:mesh-pairing/eligibility", method: "GET" };
+		/*
+		 * MAIN-ONLY, like the two pairing ops above: `desktop-ipc.ts` answers it and
+		 * core has no such route. Main forwards an ordinary `sessions.answer` after
+		 * the native sheet and the attestation (`src/main/ask-attest.ts`).
+		 */
+		case "asks.attestedAnswer":
+			return { path: "app:ask-attest/answer", method: "POST" };
 		case "pairings.confirm":
 			return { path: "app:mesh-pairing/confirm", method: "POST" };
 		/*
@@ -10682,10 +11884,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 			// newest member of the query string, and nothing that never asks for it
 			// may move.
 			if (request.sort) params.set("sort", request.sort);
-			// LAST, and omitted when false, for the same byte-order promise: it is the
-			// newest parameter, and an older core's closed query model must never see
-			// it (the caller sends it only under `features.temporary_chats`).
+			// Omitted when false: the caller sends it only under `features.temporary_chats`.
 			if (request.include_temporary) params.set("include_temporary", "true");
+			// Keep ordinary catalogue requests byte-identical, including on old Core.
+			for (const id of request.workspace_rest_id ?? [])
+				params.append("workspace_rest_id", id);
 			return {
 				path: `/v1/desktop/sessions?${params}`,
 				method: "GET",
@@ -10807,6 +12010,13 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "sessions.get": {
 			const query = new URLSearchParams();
+			if (request.inlineUi === true) query.set("inline_ui", "1");
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
+			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
 				/*
@@ -10872,10 +12082,14 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 
 		case "sessions.history": {
-			const query = new URLSearchParams({
-				limit: String(request.limit ?? 100),
-			});
+			const query = new URLSearchParams();
+			if (request.inlineUi === true) query.set("inline_ui", "1");
+			query.set(
+				"limit",
+				String(request.limit ?? (request.condensed ? 12 : 100)),
+			);
 			if (request.beforeId) query.set("before_id", request.beforeId);
+			if (request.aroundId) query.set("around_id", request.aroundId);
 			/*
 			 * `open_frame=1` only when the caller negotiated it (see the request
 			 * schema): the unit of `limit` changes with the flag, so a page served a
@@ -10896,6 +12110,14 @@ export function desktopEndpoint(request: DesktopRequest): {
 				 * backend ignores the unknown parameter and keeps dropping the rows.
 				 */
 				query.set("diff_bindings", "1");
+			}
+			if (request.condensed === true) {
+				query.set("condensed", "1");
+				query.set("supplements", "1");
+				query.set("diff_bindings", "1");
+				if (request.displayMode) query.set("display_mode", request.displayMode);
+				if (request.hideCrossSession === true)
+					query.set("hide_cross_session", "1");
 			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
@@ -10961,6 +12183,23 @@ export function desktopEndpoint(request: DesktopRequest): {
 			});
 			return {
 				path: `/v1/desktop/sessions/${encodeURIComponent(request.sessionId)}/history?${query}`,
+				method: "GET",
+			};
+		}
+		case "sessions.historySpan": {
+			const query = new URLSearchParams();
+			query.set("from_id", request.fromId);
+			query.set("to_id", request.toId);
+			if (request.afterId) query.set("after_id", request.afterId);
+			query.set("limit", String(request.limit ?? 400));
+			query.set("max_bytes", String(request.maxBytes ?? 1_572_864));
+			query.set("entry_ts", "1");
+			if (request.journalOrder !== false) query.set("journal_order", "1");
+			query.set("supplements", "1");
+			query.set("diff_bindings", "1");
+			if (request.inlineUi === true) query.set("inline_ui", "1");
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/history/span?${query}`,
 				method: "GET",
 			};
 		}
@@ -11031,6 +12270,65 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "GET",
 			};
 		}
+		case "subagents.message":
+			/*
+			 * The parent's `messages` body, verbatim, on the child route (§ 3.6): the
+			 * same conditional spreads for the same `extra="forbid"` reason, and no
+			 * `mode` — a live child is always mid-turn, so the route always steers
+			 * and only `delivery` says how. `resume` rides only when true, so an
+			 * ordinary send to a live child is byte-identical to the parent's steer
+			 * body plus nothing; a `false` on the wire would read as a statement.
+			 */
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/messages`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					text: request.text,
+					images: request.images ?? [],
+					...(request.files?.length ? { files: request.files } : {}),
+					...(request.inlineUi === true ? { inline_ui: true } : {}),
+					...(request.inputMode ? { input_mode: request.inputMode } : {}),
+					...(request.inputPath ? { input_path: request.inputPath } : {}),
+					...(request.delivery ? { delivery: request.delivery } : {}),
+					...(request.resume === true ? { resume: true } : {}),
+					...(request.model ? { model: request.model } : {}),
+				},
+			};
+		case "subagents.set_model":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/model`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.provider ? { provider: request.provider } : {}),
+					...(request.modelId ? { model_id: request.modelId } : {}),
+					...(request.effort ? { effort: request.effort } : {}),
+				},
+			};
+		case "subagents.recall":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/recall`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					command_id: request.commandId,
+				},
+			};
+		case "subagents.pause":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/pause`,
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					...(request.reason ? { reason: request.reason } : {}),
+				},
+			};
+		case "subagents.status":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/children/${request.childId}/status`,
+				method: "GET",
+			};
 		case "sessions.message":
 			return {
 				path: `/v1/desktop/sessions/${request.sessionId}/messages`,
@@ -11041,6 +12339,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 					images: request.images ?? [],
 					...(request.files?.length ? { files: request.files } : {}),
 					mode: request.mode ?? "prompt",
+					...(request.inlineUi === true ? { inline_ui: true } : {}),
 					/*
 					 * ABSENT, not empty, when the app has nothing to say: an older harness
 					 * validates this body with `extra="forbid"`, so a key present-but-null
@@ -11052,6 +12351,15 @@ export function desktopEndpoint(request: DesktopRequest): {
 					 */
 					...(request.inputMode ? { input_mode: request.inputMode } : {}),
 					...(request.inputPath ? { input_path: request.inputPath } : {}),
+					/*
+					 * ABSENT, not empty, when the send has no delivery to name: an
+					 * older harness validates this body with `extra="forbid"`, so a
+					 * key present-but-null would be refused where a missing one is
+					 * simply a legacy body. The gate (`features.busy_delivery` and a
+					 * busy, non-steer send) is applied by the caller before this key
+					 * is ever set.
+					 */
+					...(request.delivery ? { delivery: request.delivery } : {}),
 				},
 			};
 		case "sessions.command":
@@ -11063,6 +12371,11 @@ export function desktopEndpoint(request: DesktopRequest): {
 					command: request.command,
 					args: request.args ?? "",
 					images: request.images ?? [],
+					...(request.bridgeAck === true &&
+					request.command === "approvals" &&
+					request.args === "auto"
+						? { bridge_ack: true }
+						: {}),
 				},
 			};
 		case "sessions.profileActionStatus":
@@ -12123,6 +13436,31 @@ export function desktopEndpoint(request: DesktopRequest): {
 						}
 					: {}),
 			};
+		case "team_bridge.conversations.update":
+			return {
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}`,
+				method: "PATCH",
+				body: {
+					tenant_id: request.tenant_id,
+					expected_account_id: request.expected_account_id,
+					...(request.name !== undefined ? { name: request.name } : {}),
+					...(request.topic !== undefined ? { topic: request.topic } : {}),
+				},
+			};
+		case "team_bridge.conversations.rename":
+			return {
+				// No `conversationOwnerQuery` here: the daemon refuses a query receipt
+				// on this route (see the op's schema comment); the body carries it.
+				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/rename`,
+				method: "POST",
+				body: {
+					name: request.name,
+					...(request.tenant_id ? { tenant_id: request.tenant_id } : {}),
+					...(request.expected_account_id
+						? { expected_account_id: request.expected_account_id }
+						: {}),
+				},
+			};
 		case "team_bridge.conversations.join":
 			return {
 				path: `/v1/desktop/team-bridge/conversations/${encodeURIComponent(request.conversation_id)}/join`,
@@ -12338,6 +13676,9 @@ export function desktopEndpoint(request: DesktopRequest): {
 						? { attachment_ids: request.attachment_ids }
 						: {}),
 					...(request.files?.length ? { files: request.files } : {}),
+					...(request.vault_items?.length
+						? { vault_items: request.vault_items }
+						: {}),
 					// Omitted (never `[]`) when empty: the pre-mention wire, byte for byte.
 					...(request.mentions?.length ? { mentions: request.mentions } : {}),
 				},
@@ -12474,10 +13815,15 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/team-bridge/holds/${encodeURIComponent(request.message_id)}/${request.op === "team_bridge.holds.deliver" ? "deliver" : "discard"}`,
 				method: "POST",
+				/* Only the proof the request carries: the route's strict body
+				   refuses both, and a `null` key would read as "present". */
 				body: {
 					expected_account_id: request.expected_account_id,
 					conversation_id: request.conversation_id,
-					body_sha256: request.body_sha256,
+					...(request.op === "team_bridge.holds.discard" &&
+					request.hold_receipt !== undefined
+						? { hold_receipt: request.hold_receipt }
+						: { body_sha256: request.body_sha256 }),
 				},
 			};
 		case "team_bridge.requests.authorize":
@@ -12522,6 +13868,32 @@ export function desktopEndpoint(request: DesktopRequest): {
 		case "team_bridge.directory":
 			return {
 				path: `/v1/desktop/team-bridge/directory?tenant_id=${encodeURIComponent(request.tenant_id)}`,
+				method: "GET",
+			};
+		/*
+		 * RADIENT VAULT METADATA-ONLY DESKTOP PROXIES (C4 Spec §5.2).
+		 * Path segments are pre-validated against `^vlt_[0-9a-f]{24}$` /
+		 * `^vit_[0-9a-f]{24}$` and still encoded; query values go through
+		 * URLSearchParams. Reveal/Put routes are intentionally absent.
+		 */
+		case "vault.status":
+			return {
+				path: `/v1/desktop/vault/status?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.item.status":
+			return {
+				path: `/v1/desktop/vault/items/${encodeURIComponent(request.vault_id)}/${encodeURIComponent(request.item_id)}/status`,
+				method: "GET",
+			};
+		case "vault.vaults.list":
+			return {
+				path: `/v1/desktop/vault/vaults?${new URLSearchParams({ tenant_id: request.tenant_id })}`,
+				method: "GET",
+			};
+		case "vault.vault.items":
+			return {
+				path: `/v1/desktop/vault/vaults/${encodeURIComponent(request.vault_id)}/items`,
 				method: "GET",
 			};
 		/*
@@ -12865,6 +14237,27 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "GET",
 			};
 		}
+		case "voice.status":
+			return { path: "/v1/desktop/voice", method: "GET" };
+		case "voice.control":
+			return {
+				path: "/v1/desktop/voice",
+				method: "POST",
+				// The route's own field names (`op`, `session_id`), as `aida.control` does.
+				body: { op: request.action, session_id: request.sessionId },
+			};
+		case "voice.text":
+			return {
+				path: "/v1/desktop/voice/text",
+				method: "POST",
+				body: {
+					session_id: request.sessionId,
+					source:
+						request.source.kind === "message"
+							? { kind: "message", message_id: request.source.messageId }
+							: { kind: "gate", request_id: request.source.requestId },
+				},
+			};
 		case "aida.status":
 			return { path: "/v1/desktop/aida", method: "GET" };
 		case "aida.control":
@@ -12887,7 +14280,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 */
 		case "code_requests.list":
 			return {
-				path: `/v1/desktop/sessions/${request.sessionId}/code-requests`,
+				path: `/v1/desktop/sessions/${request.sessionId}/code-requests${request.summaryOnly === true ? "?summary_only=1" : ""}`,
 				method: "GET",
 			};
 		case "code_requests.refresh":
@@ -13245,7 +14638,13 @@ export type ReadFileBytesFailure =
 	| "unreadable";
 
 export type ReadFileBytesResponse =
-	| { success: true; data: Uint8Array; sizeBytes: number }
+	| {
+			success: true;
+			data: Uint8Array;
+			sizeBytes: number;
+			/** Present only when an explicit preview request produced a derivative. */
+			previewMimeType?: "image/png";
+	  }
 	| {
 			success: false;
 			code: ReadFileBytesFailure;

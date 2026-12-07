@@ -6,15 +6,20 @@ import type {
 import { isExtensionId } from "../../shared/browser-extensions";
 import type { MediaPermissionView } from "../../shared/browser-media-permission";
 import type {
-	PasskeyCustodyView,
 	PasskeyNoticeView,
+	PendingAuthRequestView,
 } from "../../shared/browser-passkey-notice";
 import type {
 	HumanTabAction,
 	HumanTabActionOutcome,
 } from "../../shared/browser-tab-action";
 import { parseInternalUrl } from "../../shared/internal-pages";
-import type { BrowserActionContext, HostFacts } from "./actions/context";
+import type { ArmedWindows } from "./actions/armed-window";
+import type {
+	ActionPresence,
+	BrowserActionContext,
+	HostFacts,
+} from "./actions/context";
 import { requesterOf, sessionIdOf } from "./actions/context";
 import * as downloadActions from "./actions/download";
 import { withOriginGate } from "./actions/gate";
@@ -22,6 +27,7 @@ import * as geometryActions from "./actions/geometry";
 import * as inputActions from "./actions/input";
 import * as networkActions from "./actions/network";
 import * as pageActions from "./actions/page";
+import { PRESENCE_PAGE_SOURCE } from "./actions/page-programs.gen";
 import * as queryActions from "./actions/query";
 import * as recordingActions from "./actions/recording";
 import * as selectActions from "./actions/select";
@@ -43,7 +49,15 @@ import {
 	internalDocumentUrl,
 	internalPageOf,
 } from "./internal-pages";
+import { logsLevelAdmitsErrors, takeConsoleErrorCounts } from "./log-capture";
+import { type OpenedChildKind, OpenedTabsLedger } from "./opened-tabs";
 import { PageControls, type PageZoomCommand } from "./page-controls";
+import { PasskeyContinueLinks } from "./passkey-continue-link";
+import { createActionPresence } from "./presence/action-presence";
+import { type ArbiterClock, HumanArbiter, actuates } from "./presence/arbiter";
+import { PresenceController } from "./presence/controller";
+import { presenceTexts } from "./presence/labels";
+import { PRESENCE_PAGE_CONFIG } from "./presence/page-config";
 import { COMMAND_TIMEOUTS_S, type Method, PROTO_VERSION } from "./protocol";
 import type { ContentRect, TabRecord } from "./registry";
 import { redactToken, surfaceToken } from "./registry";
@@ -52,6 +66,7 @@ import { permittedScheme } from "./settle";
 import { TabAudioTracker } from "./tab-audio";
 import type { UserAttentionEntry } from "./user-attention";
 import { ACCESS_RESULT_TTL_MS } from "./vendor/driver/access-queue";
+import { SCRIPTING_DEADLINE_MS, deadline } from "./vendor/driver/deadline";
 import { safeHttpUrl } from "./vendor/driver/origin-policy";
 
 const DUPLICATABLE_WEB_URL = /^https?:\/\//i;
@@ -240,6 +255,59 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+]);
+
+/**
+ * The verbs that WAIT for a tab's protection window to end before they start.
+ *
+ * A click or key press leaves the per-hop origin gate armed on its tab until
+ * 1200 ms after the dispatch (`actions/armed-window.ts`), and nothing a later
+ * command does ends that early. These two are the verbs whose own navigation
+ * that gate must not decide — see the notes on NAVIGATION_ACTIONS above: a
+ * `download` may legitimately leave for an unapproved CDN, an `upload`'s
+ * auto-submitting form performs the page's own POST — and neither is told apart
+ * from the page's timer hop by anything the gate can see. So rather than
+ * shorten the window for them (review round 1, B1: that is how a hop got
+ * through) or fail their navigation, they start after it. That is where they
+ * started on `main` too: the click held the tab's lane for the same 1200 ms.
+ */
+const WAITS_OUT_THE_WINDOW: ReadonlySet<string> = new Set([
+	"download",
+	"upload",
+]);
+
+/**
+ * The methods whose results the session appends the host's cooperation notes to
+ * (`human_activity`, `console_errors`, `opened_tabs`, `control`): the verbs that answer about
+ * ONE tab's page. `open`, `upload`, `download`, the recording and the network
+ * verbs are rendered on their own paths, so the counters wait for the next
+ * result listed here.
+ */
+const NOTED_METHODS: ReadonlySet<string> = new Set([
+	"goto",
+	"read",
+	"snapshot",
+	"query",
+	"copy",
+	"click",
+	"type",
+	"press",
+	"select",
+	"setvalue",
+	"hover",
+	"scroll",
+	"logs",
+	"styles",
+	"hit_test",
+	"ancestors",
+	"screenshot",
+]);
+
+/** A recording starting or stopping changes whether an unwatched tab's overlay
+ * is rendered at all. */
+const RECORDING_BOUNDARY: ReadonlySet<string> = new Set([
+	"record_start",
+	"record_stop",
 ]);
 
 /** The methods that address one tab and therefore take that tab's command lane. */
@@ -468,6 +536,13 @@ export interface BrowserHostOptions {
 	 * (`actions/recording-encoder-host.ts`). Absent in a test or a story: `high` is
 	 * then refused `record_quality_unavailable` and `standard` is unaffected. */
 	recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	/** The clock and timer behind the agent presence overlay and the human/agent
+	 * arbiter. Defaults to the real ones; a test hands in a fake to drive holds
+	 * and idle timeouts without waiting for them. */
+	presenceClock?: ArbiterClock;
+	/** Debug-level log for the arbiter's observed hold durations (counts and
+	 * milliseconds only). Falls back to `log`. */
+	debug?: (message: string) => void;
 	log: (message: string) => void;
 	onChanged: () => void;
 	facts: () => HostFacts;
@@ -478,9 +553,22 @@ export interface BrowserHostOptions {
 	/** The active tab's passkey notice, from the wiring that owns the shim's state
 	 * (`passkey-notice.ts`). Absent means none: the projection then carries null. */
 	passkeyNotice?: (tabId: number) => PasskeyNoticeView | null;
-	/** The active tab's passkey custody (`extensions/passkey-custody.ts`). Absent
-	 * means none: the projection then carries null. */
-	passkeyCustody?: (tabId: number) => PasskeyCustodyView | null;
+	/** The active tab's pending passkey request (`extensions/auth-request.ts`).
+	 * Absent means none: the projection then carries null. */
+	pendingAuthRequest?: (tabId: number) => PendingAuthRequestView | null;
+	/** Informational host-auth state only, never an ownership or CDP gate. An
+	 * overlapping human request cannot be attributed to an agent's input. */
+	nativeAuth?: {
+		pendingFor(
+			tabId: number,
+			documentEpoch: number,
+		): {
+			status: "pending-auth";
+			blocking: false;
+			requestId: string;
+			tabId: number;
+		}[];
+	};
 	/** Every wait an agent tab has on a person, across ALL tabs
 	 * (`user-attention.ts`). Absent means none: the projection carries `[]`. */
 	waitingOnUser?: () => UserAttentionEntry[];
@@ -550,11 +638,31 @@ export class BrowserHost implements BrowserActionContext {
 	 * (`new X(() => ...)`) or sitting inside an object/array literal value is
 	 * refused by the same rule (2026-10-18). */
 	readonly tabAudio: TabAudioTracker;
+	/** Agent tab -> the user's passkey-continue copy, and the one safe refresh
+	 * the copy's finished sign-in earns the agent's tab
+	 * (`passkey-continue-link.ts`). Constructed in the constructor for the
+	 * `vite:bytecode` reason above. */
+	readonly passkeyContinueLinks: PasskeyContinueLinks;
 	readonly cdp: BrowserActionContext["cdp"];
 	readonly approvals: BrowserActionContext["approvals"];
 	readonly ownership: BrowserActionContext["ownership"];
 	readonly downloads: BrowserActionContext["downloads"];
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
+	readonly presence: ActionPresence;
+	/** The per-tab protection windows; the registry owns them because the registry
+	 * is what knows a tab is gone. */
+	get windows(): ArmedWindows {
+		return this.registry.windows;
+	}
+	/** The overlay's state per tab and the human/agent arbiter behind it
+	 * (`presence/controller.ts`). The window's input listeners feed
+	 * `presenceController.arbiter`; the chrome reads its coarse state. */
+	readonly presenceController: PresenceController;
+	/** What each driven tab's page opened (or was refused) since its driving
+	 * session was last told (`opened-tabs.ts`). Written only through
+	 * `notePageOpened` / `notePageOpenRefused`, which decide whose doing it was. */
+	private readonly openedTabs = new OpenedTabsLedger();
 	readonly log: (message: string) => void;
 	readonly onChanged: () => void;
 	readonly facts: () => HostFacts;
@@ -565,7 +673,8 @@ export class BrowserHost implements BrowserActionContext {
 	/** Constructor-assigned, not a field initialiser: see `tabAudio` above. */
 	private readonly passkeyNotice: BrowserHostOptions["passkeyNotice"];
 	private readonly waitingOnUser: BrowserHostOptions["waitingOnUser"];
-	private readonly passkeyCustody: BrowserHostOptions["passkeyCustody"];
+	private readonly pendingAuthRequest: BrowserHostOptions["pendingAuthRequest"];
+	private readonly nativeAuth: BrowserHostOptions["nativeAuth"];
 	private readonly mediaPermission: BrowserHostOptions["mediaPermission"];
 	private readonly isActiveExtension: BrowserHostOptions["isActiveExtension"];
 	/** S4b's popout health, read from the controller (or the launch's platform
@@ -612,12 +721,105 @@ export class BrowserHost implements BrowserActionContext {
 		// See the field's doc comment: an arrow in a class-property initialiser is
 		// the one shape `vite:bytecode` cannot transform (v0.35.0 publish failure).
 		this.tabAudio = new TabAudioTracker(() => this.onChanged());
+		// Every answer is read live from the registry when the copy commits, never
+		// captured at continue time: the agent tab may have closed, changed owner
+		// or started a command since.
+		this.passkeyContinueLinks = new PasskeyContinueLinks({
+			source: (tabId) => {
+				const record = this.registry.get(tabId);
+				return record
+					? { owner: record.owner, contents: record.view.webContents }
+					: null;
+			},
+			copy: (tabId) => {
+				const record = this.registry.get(tabId);
+				return record
+					? {
+							userOwned:
+								record.owner === "user" &&
+								record.handedTo === null &&
+								record.nonce === null,
+						}
+					: null;
+			},
+			busy: (tabId) => this.registry.isBusy(tabId),
+			authPromptPresent: (webContentsId) =>
+				this.registry.authPromptPresent(webContentsId),
+			active: (tabId) => this.registry.activeTab?.tabId === tabId,
+			log: (message) => this.log(message),
+		});
 		this.facts = options.facts;
+		const presenceClock: ArbiterClock = options.presenceClock ?? {
+			now: () => Date.now(),
+			setTimer: (fn, ms) => {
+				const handle = setTimeout(fn, ms);
+				return () => clearTimeout(handle);
+			},
+		};
+		const evaluateInHostWorld = (
+			tab: { tabId: number },
+			code: string,
+		): Promise<unknown> => {
+			const record = this.registry.get(tab.tabId);
+			const contents = record?.view.webContents;
+			if (!contents || contents.isDestroyed())
+				return Promise.reject(new Error("the tab is gone"));
+			// The same isolated world and the same deadline `read` uses: the overlay
+			// is one more fixed program run there, with data and never page-supplied
+			// source.
+			return deadline(
+				contents.executeJavaScriptInIsolatedWorld(
+					pageActions.ISOLATED_WORLD_ID,
+					[{ code }],
+				),
+				SCRIPTING_DEADLINE_MS,
+				"presence",
+			);
+		};
+		this.presenceController = new PresenceController({
+			arbiter: new HumanArbiter(
+				presenceClock,
+				(tabId) => this.registry.get(tabId)?.nonce ?? null,
+			),
+			now: presenceClock.now,
+			setTimer: presenceClock.setTimer,
+			rendering: (tab) => {
+				const record = this.registry.get(tab.tabId);
+				if (!record || record.view.webContents.isDestroyed()) return false;
+				return (
+					record.presented === true ||
+					recordingActions.recordingActive(record.view.webContents.id)
+				);
+			},
+			zoomOf: (tab) =>
+				this.registry.get(tab.tabId)?.view.webContents.getZoomFactor?.() ?? 1,
+			run: evaluateInHostWorld,
+			tab: (tabId) => this.registry.get(tabId) ?? null,
+			texts: presenceTexts,
+			program: {
+				source: PRESENCE_PAGE_SOURCE,
+				config: JSON.stringify(PRESENCE_PAGE_CONFIG),
+			},
+			onChanged: () => this.onChanged(),
+			debug: options.debug ?? options.log,
+		});
+		this.presence = createActionPresence(
+			this.presenceController,
+			this.cdp,
+			evaluateInHostWorld,
+		);
+		// A new document has no overlay. If the pointer is showing, the next push
+		// re-installs it; this asks for that push rather than waiting for the
+		// agent's next command.
+		this.registry.onEpoch((tabId) =>
+			this.presenceController.documentChanged(tabId),
+		);
 		this.forgetSiteData = options.forgetSiteData;
 		this.approvalsCard = options.approvalsCard;
 		this.passkeyNotice = options.passkeyNotice;
 		this.waitingOnUser = options.waitingOnUser;
-		this.passkeyCustody = options.passkeyCustody;
+		this.pendingAuthRequest = options.pendingAuthRequest;
+		this.nativeAuth = options.nativeAuth;
 		this.mediaPermission = options.mediaPermission;
 		this.isActiveExtension = options.isActiveExtension;
 		this.addressOverlayMode =
@@ -646,12 +848,293 @@ export class BrowserHost implements BrowserActionContext {
 			// Resolve the tab FIRST so the lane is keyed on the real tab and a bad
 			// handle is refused by the same code path as any other action.
 			const record = this.registry.requireSurface(params.tab);
-			return this.registry.lane(record.tabId, run);
+			// THE COOPERATION GATE, AND WHY IT IS OUTSIDE THE LANE. A person using
+			// this tab is never made to wait for an agent; the agent waits for them.
+			// An acting command arriving mid-gesture holds here (bounded), and one
+			// arriving after the person pressed Take over is refused here. The lane
+			// is also what the person's own find-in-page takes, so an agent command
+			// that held INSIDE it would turn "the agent is waiting for you" into
+			// "your find was refused because an agent is waiting" - the opposite of
+			// the contract. Reads pass straight through: they are never held or
+			// refused, only told (`control`).
+			// Only for the session that drives this tab: any other caller is on its
+			// way to an ownership refusal and must get THAT answer, not be held (or
+			// told whether a person is at the keyboard) first.
+			const driving = this.drives(record, params, requestId);
+			const generation = record.nonce;
+			if (driving) await this.presenceController.admit(record, method, params);
+			// Outside the lane, like the hold above: a person's own find-in-page
+			// is not refused `busy` because an agent verb is waiting its turn.
+			if (driving && WAITS_OUT_THE_WINDOW.has(method))
+				await this.registry.windows.ended(record.tabId);
+			const result = await this.registry.lane(record.tabId, run);
+			if (RECORDING_BOUNDARY.has(method))
+				this.presenceController.renderingChanged();
+			return this.withCooperationNotes(
+				record,
+				method,
+				params,
+				result,
+				driving,
+				generation,
+			);
 		}
-		return run();
+		// `open` IS NOT TAB-SCOPED (it usually creates the tab it answers about,
+		// and it does not take a lane), BUT WITH A HANDLE AND A URL IT NAVIGATES
+		// AN EXISTING TAB exactly as `goto` does - and that is what a session
+		// sends for the model's `open <url>` whenever it already holds a tab. So
+		// that one shape goes through the same gate: held while a person is
+		// mid-gesture, refused under Take over (agent review round 1, B1; before
+		// this it navigated a page the person had claimed). A handle that does
+		// not resolve is left to `open` itself, which refuses it after the
+		// ownership check as it always has. The lane is deliberately still not
+		// taken: that is `open`'s existing contract and not this gate's to
+		// change.
+		const opened = this.existingTabOf(method, params);
+		if (!opened || !this.drives(opened, params, requestId)) return run();
+		await this.presenceController.admit(opened, method, params);
+		const result = await run();
+		// A url-less `open` under Take over is a read and succeeds; like every
+		// read it says who has control, so the session learns the tab is paused
+		// from the resume itself instead of from its first refused action. The
+		// activity counters are NOT drained here (`NOTED_METHODS`).
+		return this.registry.get(opened.tabId) &&
+			this.presenceController.takenOver(opened)
+			? { ...result, control: "user" }
+			: result;
+	}
+
+	/** Whether this request comes from the session that drives the tab - the
+	 * only caller the cooperation gate holds, the only one whose `turn` can end
+	 * a person's pause, and the only one told what the person did. */
+	private drives(
+		record: TabRecord,
+		params: Record<string, unknown>,
+		requestId: string,
+	): boolean {
+		return this.registry.mayDrive(
+			record,
+			sessionIdOf(requesterOf(params, requestId)),
+		);
+	}
+
+	/**
+	 * The EXISTING tab a command is about, for the presence overlay and the
+	 * cooperation gate: every tab-scoped method's `tab`, and `open`'s when it
+	 * names one that resolves. Null for everything else, including an `open`
+	 * that is creating its tab and one whose handle is refused (the action
+	 * reports that itself).
+	 */
+	private existingTabOf(
+		method: string,
+		params: Record<string, unknown>,
+	): TabRecord | null {
+		if (typeof params.tab !== "string" || !params.tab) return null;
+		if (TAB_SCOPED.has(method)) return this.registry.requireSurface(params.tab);
+		if (method !== "open") return null;
+		try {
+			return this.registry.requireSurface(params.tab);
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * Whether a tab or popup the page of `openerTabId` opens right now is the
+	 * DRIVING SESSION's to be told about.
+	 *
+	 * Two conditions, both the host's own facts:
+	 * - the opener is an agent's tab. A user's tab has no driving session, so
+	 *   there is nobody the count could be for; counted anyway, it would be
+	 *   handed to whichever session the tab is later given to as if that session
+	 *   had caused it.
+	 * - it is not the person's doing (`PresenceController.personActedLast`): they have
+	 *   not taken the tab over, and either the current driver has dispatched
+	 *   an action whose result is pending or the person did not press last.
+	 *   Take over always wins, even after an agent dispatch.
+	 */
+	private pageOpenIsTheAgents(openerTabId: number): boolean {
+		const record = this.registry.get(openerTabId);
+		return (
+			record?.owner === "agent" &&
+			!this.presenceController.personActedLast(record)
+		);
+	}
+
+	/**
+	 * The page of `openerTabId` opened a child the host routed: a link TAB
+	 * (`opened`) or a popup WINDOW (`held`). `stillExists` is the host's own
+	 * liveness probe for it. NOTHING ELSE IS ACCEPTED — no URL, no title, no frame
+	 * name: this is the door page-controlled text would have to come through to
+	 * reach a result, and it has no parameter that could carry any.
+	 */
+	notePageOpened(
+		openerTabId: number,
+		kind: OpenedChildKind,
+		stillExists: () => boolean,
+	): void {
+		if (!this.pageOpenIsTheAgents(openerTabId)) return;
+		this.openedTabs.noteChild(openerTabId, kind, stillExists);
+	}
+
+	/** The host denied an open from the page of `openerTabId` (the scheme, a cap,
+	 * the link depth, a popup from a popup, the agent-tab limit). The reason
+	 * stays in the log line its caller writes; the result gets a count. */
+	notePageOpenRefused(openerTabId: number): void {
+		if (!this.pageOpenIsTheAgents(openerTabId)) return;
+		this.openedTabs.noteRefused(openerTabId);
+	}
+
+	/** The tab closed or changed hands: what its page opened is nobody's news
+	 * any more (a closed opener takes its children with it; a new driver did
+	 * not cause what the old one's click opened). NOT called on a navigation —
+	 * `opened-tabs.ts` says why a child outlives the opener's document. */
+	forgetOpenedTabs(openerTabId: number): void {
+		this.openedTabs.forget(openerTabId);
+	}
+
+	/**
+	 * Tell the agent what a person did on this tab since it was last told,
+	 * whether they have taken control, how many errors the page logged, and
+	 * whether the page opened a tab or popup somewhere the agent is not looking.
+	 *
+	 * ADDITIVE keys on results the session renders notes for (`NOTED_METHODS`);
+	 * an older session ignores them. `human_activity` is COUNTS ONLY - never
+	 * which keys or where - and it is drained by being reported, so the counters
+	 * of a result that cannot carry it (an `open`, a download, a recording) wait
+	 * for the next one that can.
+	 *
+	 * `console_errors` follows the same rule for the same reason, one step
+	 * stricter: `{ errors, exceptions }`, two integers capped at 99, omitted at
+	 * 0/0, and NEVER the messages. Console text is page-controlled; putting it
+	 * on every result would let any page write into the agent's context unasked.
+	 * The count is the nudge, `logs` is the deliberate read (`log-capture.ts`
+	 * `ConsoleErrorCounts` holds the no-strings argument).
+	 *
+	 * `opened_tabs` is the third of the kind: `{ opened, held, refused }`, three
+	 * integers capped at 9, omitted when all are 0, and NEVER the child's URL or
+	 * title — those are the page's text too. `opened` is a link tab the session's
+	 * own `tabs` listing shows (the deliberate read, as `logs` is for errors);
+	 * `held` is a popup window only the person can open; `refused` is an open
+	 * the host denied. It is NOT acknowledged by a method the way `logs`
+	 * acknowledges errors: `tabs` is not a noted method, so the count never
+	 * rides on the listing it points at, and `tabs` shows neither a held window
+	 * nor a refusal — draining there would lose two of the three.
+	 *
+	 * `driving`: the counters go ONLY to the session that drives the tab.
+	 * Because reporting drains them, any other caller reading them would take
+	 * them from the session they are for. Who has control is not drained by
+	 * being said, so every caller that got a result is told that.
+	 */
+	private withCooperationNotes(
+		record: TabRecord,
+		method: string,
+		params: Record<string, unknown>,
+		result: Record<string, unknown>,
+		driving: boolean,
+		generation: string | null,
+	): Record<string, unknown> {
+		if (!NOTED_METHODS.has(method) || !this.registry.get(record.tabId))
+			return result;
+		const activity = driving ? this.presenceController.drain(record) : null;
+		const taken = driving
+			? takeConsoleErrorCounts(record.view.webContents.id)
+			: null;
+		// A `logs` read that could show the errors IS the agent acknowledging
+		// them: the entries are in the very result this note would ride on, so
+		// the count is cleared without being said ("2 errors - read the logs" on
+		// the logs themselves is noise, and left undrained it would repeat on the
+		// next result for errors already read). One that filtered them OUT
+		// (`level='warning'`) showed the agent none of them, so it is told like
+		// any other result.
+		const consoleErrors =
+			taken && !(method === "logs" && logsLevelAdmitsErrors(params.level))
+				? taken
+				: null;
+		// Read LAST of the three and after the action answered, so a child the
+		// click's own handler opened is on this click's result; one a timer opens
+		// later waits in the ledger for the next result that can carry it.
+		// A late answer must not consume the next owner's opens.
+		const openedTabs =
+			driving &&
+			this.registry.get(record.tabId) === record &&
+			record.nonce === generation
+				? this.openedTabs.take(record.tabId)
+				: null;
+		const userControl = this.presenceController.takenOver(record);
+		if (!activity && !consoleErrors && !openedTabs && !userControl)
+			return result;
+		return {
+			...result,
+			...(activity ? { human_activity: activity } : {}),
+			...(consoleErrors ? { console_errors: consoleErrors } : {}),
+			...(openedTabs ? { opened_tabs: openedTabs } : {}),
+			...(userControl ? { control: "user" } : {}),
+		};
 	}
 
 	private async authorizedPerform(
+		method: string,
+		params: Record<string, unknown>,
+		requestId: string,
+	): Promise<Record<string, unknown>> {
+		if (!this.nativeAuth || !["click", "press", "type"].includes(method))
+			return this.performOnAuthorizedDocument(method, params, requestId);
+		const record = this.registry.requireSurface(params.tab);
+		const epoch = record.documentEpoch;
+		// Await the original operation under its original tab lane. Racing a
+		// pending-auth notification would release the lane while input still ran.
+		const result = await this.performOnAuthorizedDocument(
+			method,
+			params,
+			requestId,
+		);
+		if (record.documentEpoch !== epoch) return result;
+		const pending = this.nativeAuth.pendingFor(record.tabId, epoch);
+		// This is concurrent state, not proof this action caused a ceremony. Keep
+		// the real success/error, and never turn an unrelated human click into a
+		// refusal of otherwise permitted agent work.
+		return pending.length ? { ...result, auth_pending: pending } : result;
+	}
+
+	/** One authorized command, with the presence overlay told when it starts and
+	 * when it ends. `begin` reads the model's `intent` for this action from the
+	 * params; `end` runs whether the command succeeded or threw, so the pointer
+	 * never stays in an action's glyph after the action is over. */
+	private async performOnAuthorizedDocument(
+		method: string,
+		params: Record<string, unknown>,
+		requestId: string,
+	): Promise<Record<string, unknown>> {
+		const tab = this.existingTabOf(method, params);
+		// The ownership gate has run by here (`withOwnership` wraps this call),
+		// so this is where the command's `turn` may be recorded and may end a
+		// takeover - for the tab's DRIVING SESSION only. The gate proves less
+		// than that for a caller with no owner proof, which passes it on the
+		// handle alone; `authorized` treats every other caller as carrying no
+		// turn, and refuses its acting commands under a takeover all the same.
+		if (tab)
+			this.presenceController.authorized(
+				tab,
+				method,
+				params,
+				this.drives(tab, params, requestId),
+			);
+		// A url-less `open` resumes a tab where it stands: nothing happens on the
+		// page, so there is nothing to present.
+		const presented =
+			tab && (method !== "open" || actuates(method, params))
+				? this.presenceController.begin(tab, method, params)
+				: false;
+		try {
+			return await this.performAuthorized(method, params, requestId);
+		} finally {
+			this.presenceController.finishActuation(params);
+			if (tab && presented) this.presenceController.end(tab);
+		}
+	}
+
+	private async performAuthorized(
 		method: string,
 		params: Record<string, unknown>,
 		requestId: string,
@@ -803,6 +1286,9 @@ export class BrowserHost implements BrowserActionContext {
 					record.documentEpoch,
 				),
 			operation,
+			// Its gate outlives its answer for the rest of the tab's window, and a
+			// hop refused then is put back the way one refused in-command is.
+			{ restore: (url) => this.restoreApprovedDocument(record, url) },
 		);
 	}
 
@@ -1181,6 +1667,18 @@ export class BrowserHost implements BrowserActionContext {
 							? this.tabAudio.stateFor(record).muted
 							: false;
 					})(),
+					// WHAT THE AGENT IS DOING ON THIS TAB, coarsely, and who has control.
+					// Present only on a tab an agent may drive. Two enums and nothing
+					// else: the pointer's position and the model's intent never enter
+					// this projection, and it is re-published only when one of the two
+					// values changes - never per pointer move.
+					...(() => {
+						const record = this.registry.get(entry.tabId);
+						const presence = record
+							? this.presenceController.chromeState(record)
+							: null;
+						return presence ? { presence } : {};
+					})(),
 				})),
 			activeTabId: activeRecord?.tabId ?? null,
 			// The download surface's facts (§16.4): what is in flight, where it went and
@@ -1195,19 +1693,25 @@ export class BrowserHost implements BrowserActionContext {
 			// the same way: a background (often agent-driven) tab's request must not
 			// narrate itself into the page the user is looking at. It is shown when the
 			// user activates that tab, if it has not aged out.
-			// Suppressed while the tab is in passkey custody: the user is looking at
-			// the real prompt then, and a "could not complete" band beside it would
-			// contradict it.
+			// Suppressed while a real request is live on the tab: the user may be
+			// looking at the actual prompt, and a "could not complete" band beside it
+			// would contradict it. A passive autofill card is NOT a request, so this
+			// never suppresses anything for it (the reported bug).
 			passkeyNotice:
-				active && !this.passkeyCustody?.(active.tabId)
+				active && !this.pendingAuthRequest?.(active.tabId)
 					? (this.passkeyNotice?.(active.tabId) ?? null)
 					: null,
-			// Active tab only, like the notice: a hold brings its tab to the front
-			// when it begins, and a tab the user switched away from shows it again
-			// when they come back.
-			passkeyCustody: active
-				? (this.passkeyCustody?.(active.tabId) ?? null)
-				: null,
+			// The ACTIVE tab's "finish signing in here, keep the agent's tab open"
+			// strip, when it is a passkey-continue copy that is still the user's
+			// (`passkey-continue-link.ts`, "THE COPY'S STRIP"). Scoped to the active
+			// tab like the notice: it describes the page the user is looking at.
+			passkeyContinued:
+				active &&
+				active.owner === "user" &&
+				active.handedTo === null &&
+				this.passkeyContinueLinks.stripFor(active.tabId)
+					? { tabId: active.tabId }
+					: null,
 			// The ACTIVE tab's camera/microphone prompt only, scoped like the passkey
 			// notice: a background tab's request waits (its callback held) until the
 			// user switches to it, rather than asking about a page they cannot see.
@@ -1314,6 +1818,12 @@ export class BrowserHost implements BrowserActionContext {
 	 * or read them. So an agent tab can never finish a 1Password passkey sign-in.
 	 * A user tab can, and every tab shares the one persistent profile, so the
 	 * cookies the sign-in sets are the agent tab's cookies too once it reloads.
+	 * That reload is `passkeyContinueLinks`' job: the copy is linked to this tab
+	 * here, in main, and only a finished sign-in in the copy (a same-site,
+	 * non-auth 2xx commit) refreshes this tab with a background GET of its own
+	 * URL — never activated, never closed, never while it is busy. Before that
+	 * link, nothing reloaded it (incident a-7942: the agent later reopened the
+	 * stale login and the user's signed-in tab was orphaned).
 	 *
 	 * THE URL IS READ HERE from the tab's own top-level webContents: never a
 	 * renderer-supplied value, never the requesting iframe's URL (an embedded
@@ -1363,6 +1873,7 @@ export class BrowserHost implements BrowserActionContext {
 					created.tabId = record.tabId;
 				},
 			);
+			this.linkPasskeyContinue(record, copy.tabId, url, true);
 			return { ok: true, tabId: copy.tabId };
 		} catch {
 			if (created.tabId === null)
@@ -1370,6 +1881,11 @@ export class BrowserHost implements BrowserActionContext {
 					ok: false,
 					reason: t("ui.browser.browser_passkey_notice.continue_unavailable"),
 				};
+			// Linked on this path too: the user can retry the sign-in in the tab
+			// that shows its own failure, and that retry finishing is the same signal.
+			// No strip here (review R3): "finish signing in here" over a failure page
+			// would contradict what the tab shows.
+			this.linkPasskeyContinue(record, created.tabId, url, false);
 			// The tab exists, is active and is the user's: that is the success the
 			// user asked for (review U3). Same as `duplicate`, the load failure stays
 			// in the tab for them to see, rather than a toast saying the tab they
@@ -1382,6 +1898,45 @@ export class BrowserHost implements BrowserActionContext {
 			this.onChanged();
 			return { ok: true, tabId: created.tabId };
 		}
+	}
+
+	/** Armed after the copy's own load, so that load's commit never counts as
+	 * the end of the sign-in. A copy already gone by now links nothing, and
+	 * neither does an agent tab that closed during that load (review R4): its
+	 * `releaseTab` has already run, so a link made now would wait for nothing,
+	 * and the copy's strip would ask the user to keep a tab that is gone. */
+	private linkPasskeyContinue(
+		source: TabRecord,
+		copyTabId: number,
+		signInUrl: string,
+		strip: boolean,
+	): void {
+		const copy = this.registry.get(copyTabId);
+		if (!copy || copy.view.webContents.isDestroyed()) return;
+		const live = this.registry.get(source.tabId);
+		if (
+			!live ||
+			live.view.webContents.isDestroyed() ||
+			live.view.webContents.id !== source.view.webContents.id
+		)
+			return;
+		this.passkeyContinueLinks.link({
+			strip,
+			sourceTabId: source.tabId,
+			sourceWebContentsId: source.view.webContents.id,
+			signInUrl,
+			copyTabId,
+			copyContents: copy.view.webContents,
+		});
+		if (strip) this.onChanged();
+	}
+
+	/** The copy strip's Dismiss (`browser-passkey-continued-dismiss`). Takes only
+	 * a tab id; a tab with no strip is a no-op answering false. */
+	dismissPasskeyContinued(tabId: number): boolean {
+		const dismissed = this.passkeyContinueLinks.dismissStrip(tabId);
+		if (dismissed) this.onChanged();
+		return dismissed;
 	}
 
 	/** Human duplicates copy URL ONLY. Session attribution is not a capability,
@@ -2309,6 +2864,40 @@ export class BrowserHost implements BrowserActionContext {
 		// rather than by every token a tab has ever had.
 		this.dropReceipt(tabId);
 		this.registry.handOver(tabId, sessionId);
+		this.onChanged();
+		return this.chromeState();
+	}
+
+	/**
+	 * A person pressed Take over on an agent-drivable tab: the agent stops ACTING
+	 * on it until they resume (or speak to the agent again), and can still read
+	 * it. This is a pause on actuation, held in memory; it changes nothing about
+	 * who owns the tab - `owner`, `sessionId`, the nonce and the ledger are not
+	 * touched, and revoking a hand-over stays the only way to remove an agent's
+	 * authority. Refused for a tab no agent may drive, where it would mean
+	 * nothing.
+	 */
+	takeOver(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
+		if (!record || !this.presenceController.takeOver(record))
+			throw new Error("Only a tab an agent is using can be taken over.");
+		// THE PERSON IS SOVEREIGN IN A TAB THEY CLAIMED. An agent's click leaves
+		// the per-hop gate armed for 1200 ms, and that gate does not know who is
+		// navigating: left armed, it would refuse the person's own link click to
+		// an origin the AGENT was never approved for (review round 1, m3: 3 of 3
+		// at ~500 ms). Taking over ends the window now. An agent command already
+		// in flight keeps its own gate until it returns, as it always did.
+		void this.registry.windows.end(tabId);
+		this.onChanged();
+		return this.chromeState();
+	}
+
+	/** The person handed the tab back to the agent. Nothing is drawn until the
+	 * agent's next command. */
+	resumeAgent(tabId: number): Record<string, unknown> {
+		const record = this.registry.get(tabId);
+		if (!record || !this.presenceController.resume(record))
+			throw new Error("Only a tab an agent is using can be resumed.");
 		this.onChanged();
 		return this.chromeState();
 	}

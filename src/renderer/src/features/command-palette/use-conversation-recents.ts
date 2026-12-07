@@ -1,5 +1,5 @@
 import { answeredArchiveRows, visibleRows } from "@features/chat/chat-archived";
-import { partition } from "@features/chat/chat-temporary";
+import { temporaryInfo } from "@features/chat/chat-temporary";
 import {
 	panelSessionIdOfView,
 	useCanonicalSessionsStore,
@@ -47,10 +47,14 @@ export function useConversationRecents(): void {
 	const displayedTemporary = useCanonicalSessionsStore((state) =>
 		displayedSessionId === null
 			? false
-			: partition(
-					state.sessions.filter((row) => row.session_id === displayedSessionId),
+			: temporaryInfo(
+					state.sessionsById
+						? state.sessionsById[displayedSessionId]
+						: state.sessions?.find(
+								(row) => row.session_id === displayedSessionId,
+							),
 					state.temporaryChats,
-				).temporary.length > 0,
+				) !== null,
 	);
 	const rememberConversation = useUiPreferencesStore(
 		(state) => state.rememberConversation,

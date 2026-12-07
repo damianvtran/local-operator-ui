@@ -17,8 +17,10 @@ import {
 	gray,
 	ratio,
 } from "../src/shared/glass-derivation.mjs";
+import { applyAccent } from "../src/shared/theme-engine/accent.mjs";
 import { deltaE } from "../src/shared/theme-engine/color.mjs";
 import { composeTheme } from "../src/shared/theme-engine/compose.mjs";
+import { applyContrast } from "../src/shared/theme-engine/contrast.mjs";
 import { loadPalettes } from "./palette-source.mjs";
 const bundled = await build({
 	stdin: {
@@ -36,6 +38,37 @@ const { glassPaintFor } = await import(
 const byId = Object.fromEntries(
 	loadPalettes().map(({ id, palette }) => [id, palette]),
 );
+
+/*
+ * `applyContrast(base, contrast)` is pure and independent of the accent layer
+ * (compose.mjs applies THEME -> CONTRAST -> ACCENT in fixed order). Caching
+ * the contrast-stage palette per `(id, contrast)` eliminates ~85 redundant
+ * `applyContrast` runs across the borrowed-accent loop (59 accents over the
+ * exact same `localOperatorLight @ 100`), the 3-accent neighbor matrix, and
+ * repeated presets across tests while keeping every `applyAccent` and
+ * `verifyGlassPaint` assertion bit-identical to `composeTheme`.
+ */
+const contrastCache = new Map();
+const paletteAccentLookup = (accentId) => byId[accentId]?.accent;
+function contrastedPalette(id, contrast) {
+	const key = `${id}:${contrast}`;
+	let cached = contrastCache.get(key);
+	if (cached === undefined) {
+		cached =
+			contrast === 0 ? byId[id] : applyContrast(byId[id], contrast).palette;
+		contrastCache.set(key, cached);
+	}
+	return cached;
+}
+function composedPalette(id, contrast, accent = { kind: "theme" }) {
+	const base = byId[id];
+	const contrasted = contrastedPalette(id, contrast);
+	if (!accent || accent.kind === "theme") return contrasted;
+	return applyAccent(contrasted, accent, {
+		authored: base,
+		paletteAccent: paletteAccentLookup,
+	}).palette;
+}
 
 /** Exercise the actual renderer paint, including the whole dependent stack.
  * Keep failures enumerated by input: a first throw must not hide later cases. */
@@ -138,14 +171,27 @@ function verifyGlassPaint(palette, label) {
 for (const id of ["localOperatorDark", "localOperatorLight", "dracula"]) {
 	test(`${id}: all contrast presets, continuous values and custom accents keep measured glass`, () => {
 		for (const contrast of [-100, -50, 0, 50, 100, -73, 31]) {
-			const palette = composeTheme(byId[id], {
-				contrast,
-				accent: { kind: "custom", hex: "#ff6644" },
-			}).palette;
+			const palette = composedPalette(id, contrast, {
+				kind: "custom",
+				hex: "#ff6644",
+			});
 			verifyGlassPaint(palette, `${id}/${contrast}/custom`);
 		}
 	});
 }
+
+test("hoisted contrast+accent composition matches composeTheme bit-for-bit", () => {
+	const direct = composeTheme(byId.localOperatorLight, {
+		contrast: 100,
+		accent: { kind: "palette", id: "radient" },
+		paletteAccent: paletteAccentLookup,
+	}).palette;
+	const hoisted = composedPalette("localOperatorLight", 100, {
+		kind: "palette",
+		id: "radient",
+	});
+	assert.deepEqual(hoisted, direct);
+});
 
 const PRESETS = [-100, -50, 0, 50, 100];
 test("complete supported glass matrix: 295 authored compositions plus borrowed/custom accents and failing neighbors", () => {
@@ -185,11 +231,7 @@ test("complete supported glass matrix: 295 authored compositions plus borrowed/c
 		const label = `${id}/${contrast}/${JSON.stringify(accent)}`;
 		counts[group] = (counts[group] ?? 0) + 1;
 		try {
-			const palette = composeTheme(byId[id], {
-				contrast,
-				accent,
-				paletteAccent: (id) => byId[id]?.accent,
-			}).palette;
+			const palette = composedPalette(id, contrast, accent);
 			verifyGlassPaint(palette, label);
 		} catch (error) {
 			failures.push(`${label}: ${error.message}`);
@@ -207,7 +249,7 @@ test("complete supported glass matrix: 295 authored compositions plus borrowed/c
 });
 
 test("Mint Light Soft re-solves the canvas when its text-only floor cannot support a lane", () => {
-	const palette = composeTheme(byId.mintLight, { contrast: -100 }).palette;
+	const palette = composedPalette("mintLight", -100);
 	const oldGround = composite(
 		palette.canvas,
 		0.22,
@@ -225,7 +267,7 @@ test("Mint Light Soft re-solves the canvas when its text-only floor cannot suppo
 });
 
 test("Dracula Soft repairs the impossible authored selection rather than disabling glass", () => {
-	const palette = composeTheme(byId.dracula, { contrast: -100 }).palette;
+	const palette = composedPalette("dracula", -100);
 	assert.ok(
 		ratio(palette.inkMuted, composite(palette.ink, 0.08, palette.elevated)) <
 			4.5,
@@ -236,21 +278,44 @@ test("Dracula Soft repairs the impossible authored selection rather than disabli
 	assert.ok(floors.alphaFloor.popover.dark.elevated < 1);
 });
 
-/* Source pins complement, not replace, the real Storybook alpha readbacks. The
- * duplicate opaque header and unmarked composer are the regressions they catch. */
-const READING_COLUMN =
-	/<section[\s\S]{0,300}data-glass-region="canvas-content"/;
+/* Source pins complement, not replace, the real Storybook alpha readbacks.
+ * In audit, only the timeline paints canvas; stacking it under the sibling
+ * reader would change the sidebar's effective alpha. */
+const MEMBER_READING_COLUMN =
+	/<section\b[^>]*data-glass-region=\{\s*ownerAudit\?\.active \? undefined : "canvas-content"\s*\}[^>]*!ownerAudit\?\.active && "bg-canvas"/;
+const AUDIT_TRANSCRIPT =
+	/const transcript = \(\s*<section\s+data-glass-region="canvas-content"[\s\S]*?<\/section>\s*\);/;
+const AUDIT_READER_SIBLING =
+	/\{transcript\}\s*\{readScope && rootId && \(\s*<TeamBridgeThreadDock>\s*<TeamBridgeThreadReader\b/;
+const THREAD_READER = /<TeamBridgeThreadReader\b/;
+const READER_SIDEBAR = /<aside\s+data-glass-region="page-sidebar"/;
+const GLASS_REGION_MARKER = /data-glass-region\s*=/g;
+const SIDEBAR_MARKER = /data-glass-region="page-sidebar"/;
 const SPLIT_MARKER = /data-glass-split=/;
 const HEADER_FILL = /<header[^>]*className="[^"]*bg-canvas/;
 test("Bridge assigns the shared alpha owners without a second opaque header", () => {
 	const base = "src/renderer/src/features/team-bridge/";
 	const page = readFileSync(`${base}team-bridge-page.tsx`, "utf8");
+	const audit = readFileSync(`${base}team-bridge-owner-audit.tsx`, "utf8");
+	const reader = readFileSync(`${base}team-bridge-thread-reader.tsx`, "utf8");
 	const thread = readFileSync(`${base}team-bridge-thread-pane.tsx`, "utf8");
 	const composer = readFileSync(`${base}team-bridge-composer.tsx`, "utf8");
 	assert.ok(page.includes('data-glass-split=""'));
-	assert.match(page, READING_COLUMN);
+	assert.match(page, MEMBER_READING_COLUMN, "the outer canvas is off in audit");
 	assert.doesNotMatch(page, HEADER_FILL);
-	assert.ok(thread.includes('data-glass-region="page-sidebar"'));
+	const transcript = audit.match(AUDIT_TRANSCRIPT);
+	assert.ok(transcript, "audit's timeline owns its canvas");
+	assert.doesNotMatch(transcript[0], THREAD_READER);
+	assert.equal((audit.match(GLASS_REGION_MARKER) ?? []).length, 1);
+	assert.match(
+		audit,
+		AUDIT_READER_SIBLING,
+		"audit's reader is beside the canvas",
+	);
+	assert.match(thread, THREAD_READER);
+	assert.match(reader, READER_SIDEBAR);
+	assert.equal((reader.match(GLASS_REGION_MARKER) ?? []).length, 1);
+	assert.doesNotMatch(thread, SIDEBAR_MARKER);
 	assert.ok(thread.includes('data-glass-region="composer"'));
 	assert.ok(composer.includes('data-glass-region="composer"'));
 	assert.doesNotMatch(
@@ -258,12 +323,24 @@ test("Bridge assigns the shared alpha owners without a second opaque header", ()
 		SPLIT_MARKER,
 		"negative control: removing the split loses the single-alpha owner",
 	);
+	assert.doesNotMatch(
+		page.replace(
+			'data-glass-region={ownerAudit?.active ? undefined : "canvas-content"}',
+			'data-glass-region="canvas-content"',
+		),
+		MEMBER_READING_COLUMN,
+		"negative control: an unconditional outer canvas backs the audit reader",
+	);
 });
 
 /* The Agents dock must not paint its own ground: under Full app glass the
  * `canvas-content` column is translucent, and an opaque `bg-*` on the wrapper
  * around the docked composer stood out as a flat block (operator report,
  * 2026-11-20). Source pin; the alpha itself is the CDP guard's to read. */
+const AGENTS_FRAME_DOCK =
+	/<WorkspaceFrame\s+variant="full-height">\s*<main\b[\s\S]*?<ConfigComposer\b[\s\S]*?<\/main>\s*<\/WorkspaceFrame>/;
+const FULL_HEIGHT_CANVAS_CONTENT =
+	/data-glass-region=\{\s*inset\s*\?\s*variant === "chat" \|\| variant === "full-height"\s*\?\s*"canvas-content"/;
 const DOCK_WRAPPER = /<div className="([^"]*)">\s*<ConfigComposer\b/;
 const OWN_GROUND = /(^|\s)bg-/;
 test("Agents docked composer inherits the canvas-content ground", () => {
@@ -271,7 +348,20 @@ test("Agents docked composer inherits the canvas-content ground", () => {
 		"src/renderer/src/features/agents/components/agents-page.tsx",
 		"utf8",
 	);
-	assert.ok(page.includes('data-glass-region="canvas-content"'));
+	const frame = readFileSync(
+		"src/renderer/src/shared/components/common/workspace-frame.tsx",
+		"utf8",
+	);
+	assert.match(
+		page,
+		AGENTS_FRAME_DOCK,
+		'AgentsPage wraps <main> and the docked <ConfigComposer> in <WorkspaceFrame variant="full-height">',
+	);
+	assert.match(
+		frame,
+		FULL_HEIGHT_CANVAS_CONTENT,
+		'WorkspaceFrame assigns data-glass-region="canvas-content" for variant="full-height"',
+	);
 	const dock = page.match(DOCK_WRAPPER);
 	assert.ok(dock, "the docked ConfigComposer wrapper is found");
 	assert.doesNotMatch(dock[1], OWN_GROUND, `dock wrapper: "${dock[1]}"`);

@@ -213,6 +213,15 @@ async function mount() {
 							namespace: "preview-fixture",
 						}),
 					);
+					/* The panel opens Settings through the dialog store; its real module
+					   reaches the whole settings graph, which this suite does not drive. */
+					b.onResolve(
+						{ filter: /^@features\/settings\/settings-dialog-store$/ },
+						() => ({
+							path: "settings-dialog-store",
+							namespace: "preview-fixture",
+						}),
+					);
 					b.onResolve({ filter: /^\.\/hub-link-policy-controls$/ }, () => ({
 						path: "policy-controls",
 						namespace: "preview-fixture",
@@ -295,16 +304,19 @@ async function mount() {
 																									: args.path ===
 																											"@shared/api/local-operator/hub-link-hooks"
 																										? 'export const useHubLinks = () => ({}); export const hubLinksKey = ["hub", "links"];'
-																										: args.path === "router"
-																											? "export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];"
-																											: args.path === "icons"
-																												? `import { createElement } from "react";
+																										: args.path ===
+																												"settings-dialog-store"
+																											? "export const openSettings = () => {};"
+																											: args.path === "router"
+																												? "export const useNavigate = () => () => {}; export const useSearchParams = () => [new URLSearchParams(), () => {}];"
+																												: args.path === "icons"
+																													? `import { createElement } from "react";
 												   export default new Proxy({}, { get: () => () => createElement("span", null) });
 												   export const Check = () => null; export const CircleAlert = () => null;
 												   export const CircleArrowDown = () => null; export const CircleHelp = () => null;
 												   export const Link2 = () => null; export const LoaderCircle = () => null;
 												   export const TriangleAlert = () => null;`
-																												: "export {};";
+																													: "export {};";
 						return { contents, loader: "js" };
 					});
 				},

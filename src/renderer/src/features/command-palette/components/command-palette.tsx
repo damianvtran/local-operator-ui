@@ -48,17 +48,25 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
 import { SESSION_SEARCH_MAX_CHARS } from "../../../../../shared/desktop-contract";
+import { navigateOrOpenSettings } from "../../settings/settings-dialog-store";
 import {
+	DEFAULT_PALETTE_SORT,
 	PALETTE_SECTION_TITLES,
 	type PaletteItem,
 	type PaletteMatch,
+	type PaletteScope,
+	type PaletteSort,
 	SCOPE_LEGEND,
 	WORD_ONLY_SCOPES,
+	paletteAgeLabel,
 	paletteEmptyStateCopy,
 	searchPalette,
+	selectionIndexOf,
+	sortAppliesTo,
 } from "../palette-search";
 import {
 	paletteReachableStepCaps,
+	paletteSortIntent,
 	paletteStepIndex,
 	paletteStepIntent,
 } from "../palette-shortcut";
@@ -137,7 +145,9 @@ const QUERY_WRITE_BACK_MS = 200;
  * ship at — putting the cap a step UP at `ink-muted` made the legend outrank the
  * labels it annotates, 6.76-6.83:1 against 4.55:1 and 3.87:1, measured in the
  * committed pairs as design round 1's D2), and the cap carries no ground of its
- * own, so the footer's `elevated` shows through instead of a `sunken` box.
+ * own, so the footer's own ground shows through instead of a `sunken` box -
+ * the neutral paper the panel paints, not the raw `elevated` plate it used to
+ * (design round 1, D2).
  */
 /**
  * The command palette.
@@ -195,6 +205,10 @@ export const CommandPalette: FC = () => {
 	const setCommandPaletteQuery = useUiPreferencesStore(
 		(state) => state.setCommandPaletteQuery,
 	);
+	/* The palette's row order and its setter: read here, toggled by `ctrl s`
+	 * inside the palette, persisted by the store. */
+	const paletteSort = useUiPreferencesStore((state) => state.paletteSort);
+	const setPaletteSort = useUiPreferencesStore((state) => state.setPaletteSort);
 	const isCanvasOpen = useUiPreferencesStore((state) => state.isCanvasOpen);
 	const setCanvasOpen = useUiPreferencesStore((state) => state.setCanvasOpen);
 	const isCreateAgentDialogOpen = useUiPreferencesStore(
@@ -209,7 +223,40 @@ export const CommandPalette: FC = () => {
 	const clearConversationMutation = useClearAgentConversation();
 
 	const [localQuery, setLocalQuery] = useState(commandPaletteQuery);
-	const [selectedIndex, setSelectedIndex] = useState(0);
+	/*
+	 * THE SELECTION IS THE ROW'S ID, not an index into the array the last render
+	 * produced. Rows re-sort under the reader for reasons that are not theirs: a
+	 * catalogue refetch, a `ctrl s` order swap, a page turn. An index would point
+	 * at a DIFFERENT row after any of those and Enter would run the wrong one; the
+	 * id keeps the selection on the row it was on, which is the promise the list
+	 * makes. `null` means "nothing chosen yet" — the first row, which is what a
+	 * fresh query means.
+	 */
+	const [selectedId, setSelectedId] = useState<string | null>(null);
+	/*
+	 * The scoped list's page, and what a page change should select once the new
+	 * rows exist: the row the reader was reaching for is the FIRST row of the next
+	 * page (paging down) or the LAST of the previous one (paging up).
+	 *
+	 * THE PAGE IS KEYED BY THE QUESTION, not reset by an effect (agent review
+	 * round 1, R-minor4). An effect runs after the render that drew the new query,
+	 * so one frame showed the OLD page over the NEW query's rows — a flash on any
+	 * list longer than a page. Deriving it makes the wrong page unrepresentable:
+	 * a page recorded against another query or another order simply is not this
+	 * list's page.
+	 */
+	const [paged, setPaged] = useState<{
+		query: string;
+		sort: PaletteSort;
+		page: number;
+	}>({ query: "", sort: DEFAULT_PALETTE_SORT, page: 0 });
+	const [pendingEdge, setPendingEdge] = useState<"first" | "last" | null>(null);
+	/*
+	 * The clock the age column reads. One tick a minute while the palette is open,
+	 * so a row that read `now` becomes `1m` without a keystroke — the ages are
+	 * relative to the moment of reading, not to the moment the palette opened.
+	 */
+	const [nowMs, setNowMs] = useState(() => Date.now());
 	/*
 	 * Whether the LIST overflows its viewport — a different question from whether
 	 * the RESULT was capped, and the reason the fold's fade is measured rather
@@ -237,6 +284,35 @@ export const CommandPalette: FC = () => {
 	 * stays cheap no matter how many rows a previous query produced.
 	 */
 	const deferredQuery = useDeferredValue(localQuery);
+
+	/*
+	 * A NEW QUESTION DROPS THE RECORD rather than merely failing to match it
+	 * (agent review round 2, R2-3): comparing alone let a page 2 come BACK when
+	 * `ctrl s` was pressed twice, or when a character was typed and deleted —
+	 * the question matched the old record again and the stale page returned.
+	 *
+	 * The reset happens during the render that sees the change, which is not an
+	 * effect: React re-renders with the new state before committing, so no frame
+	 * draws the old page over the new question (round 1, R-minor4's requirement,
+	 * kept).
+	 */
+	const question = `${deferredQuery}\u0000${paletteSort}`;
+	const [questionAt, setQuestionAt] = useState(question);
+	if (questionAt !== question) {
+		setQuestionAt(question);
+		setPaged({ query: "", sort: DEFAULT_PALETTE_SORT, page: 0 });
+	}
+	/* This list's page: the recorded one only while the recorded question is
+	 * still the one on screen. */
+	const page =
+		paged.query === deferredQuery && paged.sort === paletteSort
+			? paged.page
+			: 0;
+	const setPage = useCallback(
+		(next: number) =>
+			setPaged({ query: deferredQuery, sort: paletteSort, page: next }),
+		[deferredQuery, paletteSort],
+	);
 
 	// The store's copy is the persisted one, so it settles rather than
 	// following every character.
@@ -269,8 +345,10 @@ export const CommandPalette: FC = () => {
 				raw: deferredQuery,
 				bridgeScope,
 				chatsAwaiting: chats.awaiting,
+				sort: paletteSort,
+				page,
 			}),
-		[items, deferredQuery, bridgeScope, chats.awaiting],
+		[items, deferredQuery, bridgeScope, chats.awaiting, paletteSort, page],
 	);
 
 	/*
@@ -283,6 +361,14 @@ export const CommandPalette: FC = () => {
 		[outcome],
 	);
 	const matchCount = matches.length;
+	/* The index the walk, the scroll and Enter read, DERIVED from the id. A row
+	 * that left the list (a filter change, a deletion, the other order hiding it)
+	 * falls back to the head, which is the nearest thing to "where I was" the list
+	 * still has. */
+	const selectedIndex = useMemo(
+		() => selectionIndexOf(matches, selectedId),
+		[matches, selectedId],
+	);
 
 	const activeMatch = matches[selectedIndex];
 	const hasTerms = outcome.terms.length > 0;
@@ -294,6 +380,27 @@ export const CommandPalette: FC = () => {
 	 * under it both read the same table the parser does, so a scope cannot
 	 * describe itself one way in the legend and another in the field.
 	 */
+	/*
+	 * WHERE THE ORDER CAN ACTUALLY ACT, read off the ANSWER rather than the
+	 * scope: a typed question that left at least one conversation on screen
+	 * (`sortAppliesTo`). A scope-shaped flag was not enough — `settings` and a
+	 * query that found nothing are unscoped and have no clock in them, so they
+	 * still claimed `· Most recent` and taught `Ctrl S` over a list that could
+	 * not move (agent review round 2 R2-2, design D11, QA Q-5). The chip, the
+	 * footer legend and the `ctrl s` handler read this one flag.
+	 */
+	const sortApplies = sortAppliesTo(outcome);
+	/*
+	 * WHEN THE LEGEND GIVES WAY. The `Ctrl S` group is this PR's addition, and
+	 * with it a long language's footer ran past the 640 px dialog on an ordinary
+	 * short result (`ru` 756 px of content in a 640 box, `hi` 664, `ur` 651 — the
+	 * `esc` label cut) even though nothing was clipped (design round 4, D16). So
+	 * the compact legend is driven by EITHER reason it can be needed: the Sort
+	 * group is drawn, or the count is.
+	 */
+	const compactLegend = sortApplies || outcome.clipped;
+	/* The palette's order is not the default AND it can act here, so the chip says so. */
+	const sortIsRecent = sortApplies && paletteSort === "recent";
 	const scopeLegend =
 		outcome.scope === null
 			? null
@@ -478,7 +585,9 @@ export const CommandPalette: FC = () => {
 			switch (item.target.type) {
 				case "path":
 					closeCommandPalette();
-					navigate(item.target.path);
+					// A settings row opens the dialog over the current view; any
+					// other path navigates.
+					navigateOrOpenSettings(navigate, item.target.path);
 					return;
 				case "bridge": {
 					/*
@@ -588,6 +697,16 @@ export const CommandPalette: FC = () => {
 		identityAtOpen.current = currentPanelIdentity();
 		bridgePicked.current = false;
 		clearTeamBridgeComposerFocusRequest();
+		/*
+		 * A reopen is a fresh reading of the list, so it drops the page (agent
+		 * review round 3, M2) — and it belongs in THIS effect, which runs on the
+		 * open transition alone. As its own effect keyed on the query as well, it
+		 * also fired on the 200 ms write-back after every keystroke, so a page
+		 * reached inside that window snapped back to page 1 under the reader's
+		 * hands (round 4, R4-1/Q-6). The dependency list here is the open flag,
+		 * which is what makes that impossible.
+		 */
+		setPaged({ query: "", sort: DEFAULT_PALETTE_SORT, page: 0 });
 	}, [isCommandPaletteOpen]);
 
 	/*
@@ -677,7 +796,7 @@ export const CommandPalette: FC = () => {
 	 */
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the deps are the triggers, not values the body reads
 	useEffect(() => {
-		setSelectedIndex(0);
+		setSelectedId(null);
 	}, [deferredQuery, isCommandPaletteOpen]);
 
 	/*
@@ -718,15 +837,26 @@ export const CommandPalette: FC = () => {
 	}, []);
 
 	/*
-	 * Keep the index inside the list. The list can shrink without the query
-	 * changing — a chat is deleted, a chat-only action disappears when the route
-	 * changes — and an index past the end selects nothing at all.
+	 * A page change lands the selection on the edge the reader was walking to,
+	 * once the new page's rows exist. Not inside the key handler, because the rows
+	 * it is selecting from are the ones the next render produces.
 	 */
 	useEffect(() => {
-		setSelectedIndex((current) =>
-			current >= matchCount ? Math.max(matchCount - 1, 0) : current,
-		);
-	}, [matchCount]);
+		if (pendingEdge === null) return;
+		const edge =
+			pendingEdge === "first"
+				? matches[0]
+				: matches[Math.max(matchCount - 1, 0)];
+		setSelectedId(edge?.item.id ?? null);
+		setPendingEdge(null);
+	}, [pendingEdge, matches, matchCount]);
+
+	useEffect(() => {
+		if (!isCommandPaletteOpen) return;
+		setNowMs(Date.now());
+		const tick = setInterval(() => setNowMs(Date.now()), 60_000);
+		return () => clearInterval(tick);
+	}, [isCommandPaletteOpen]);
 
 	/* ------------------------------------------------------------- keyboard */
 
@@ -763,10 +893,58 @@ export const CommandPalette: FC = () => {
 			 */
 			const count = matches.length;
 			const step = paletteStepIntent(event);
-			if (step !== null) {
+			if (paletteSortIntent(event)) {
+				/*
+				 * `ctrl s` swaps the order under the same query, so the reader keeps
+				 * their place by ROW rather than by index: the selection follows the id
+				 * it was on (`selectedId`).
+				 *
+				 * IT IS REFUSED WHERE IT CANNOT ACT (`sortApplies`): a list with no
+				 * conversation in it has no clock to sort by, so flipping the stored
+				 * preference there would change the next `#` search while changing nothing
+				 * on screen — a key that appears to do nothing and in fact did something
+				 * later (UX round 1, U2). The press is simply not consumed.
+				 *
+				 * WHAT IT DOES NOT DO (UX round 1, U4, measured rather than implied): a
+				 * row the other order pushes PAST the page boundary falls back to the head
+				 * of the page. The id-follow promise holds for every row still on the page;
+				 * carrying a selection across a page boundary would need the full ranked
+				 * list of the OTHER order in the handler, which is a scan this list does not
+				 * keep. `scripts/palette-search.test.mjs` pins the paging it falls back to.
+				 */
+				if (!sortApplies) return;
 				event.preventDefault();
-				setSelectedIndex(
-					(current) => paletteStepIndex(current, count, step) ?? current,
+				setSelectedId(matches[selectedIndex]?.item.id ?? null);
+				setPaletteSort(paletteSort === "recent" ? "best" : "recent");
+			} else if (step !== null) {
+				event.preventDefault();
+				/*
+				 * The walk's ENDS are the pager, in a scoped list. Down on the last row
+				 * of page 1 reaches the first row of page 2 (the next 24 answers to the
+				 * same question) instead of wrapping to the top; Up on the first row
+				 * goes back a page. Unscoped lists have no pages (`more` is false by
+				 * construction), so their ends wrap exactly as before — the wrap is the
+				 * behaviour every walk of this list has had, and a reader with no page
+				 * to reach must not lose it.
+				 */
+				if (step === "next" && count > 0 && selectedIndex >= count - 1) {
+					if (outcome.more) {
+						setPendingEdge("first");
+						setPage(outcome.page + 1);
+						return;
+					}
+				} else if (
+					step === "previous" &&
+					selectedIndex <= 0 &&
+					outcome.page > 0
+				) {
+					setPendingEdge("last");
+					setPage(outcome.page - 1);
+					return;
+				}
+				setSelectedId(
+					matches[paletteStepIndex(selectedIndex, count, step) ?? selectedIndex]
+						?.item.id ?? null,
 				);
 			} else if (event.key === "Enter") {
 				event.preventDefault();
@@ -792,6 +970,12 @@ export const CommandPalette: FC = () => {
 		isCreateAgentDialogOpen,
 		matches,
 		selectedIndex,
+		paletteSort,
+		sortApplies,
+		setPaletteSort,
+		setPage,
+		outcome.more,
+		outcome.page,
 		runItem,
 		closeCommandPalette,
 	]);
@@ -812,12 +996,48 @@ export const CommandPalette: FC = () => {
 			?.scrollIntoView({ block: "nearest", behavior: "auto" });
 	}, [isCommandPaletteOpen, matches, selectedIndex]);
 
+	/*
+	 * Clickable footer scope pills toggle or switch the active scope prefix while
+	 * keeping typed terms intact and keeping focus seated in the search field so
+	 * the user can keep typing immediately after clicking.
+	 */
+	const handleToggleScopePill = useCallback(
+		(scope: PaletteScope, glyph: string) => {
+			const next =
+				outcome.scope === scope
+					? outcome.terms
+					: outcome.terms
+						? `${glyph}${outcome.terms}`
+						: glyph;
+			setLocalQuery(next);
+			const field = document.getElementById(INPUT_ID);
+			if (field instanceof HTMLInputElement) {
+				field.focus();
+				field.setSelectionRange(next.length, next.length);
+				requestAnimationFrame(() => {
+					const current = document.getElementById(INPUT_ID);
+					if (current instanceof HTMLInputElement && current.value === next) {
+						current.focus();
+						current.setSelectionRange(next.length, next.length);
+					}
+				});
+			}
+		},
+		[outcome.scope, outcome.terms],
+	);
+
 	// The dialog is unmounted while closed: there is nothing to draw, and every
 	// listener above is registered only for as long as it is open.
 	if (!isCommandPaletteOpen) return null;
 
 	const activeItem = activeMatch?.item;
 	const showScopeLegend = !hasTerms || !hasResults;
+	const showAwaitingNotice = hasResults && hasTerms && chats.awaiting;
+	const showOverLongNotice = hasTerms && chats.overLong;
+	const showUnavailableNotice =
+		hasTerms && !chats.overLong && chats.unavailable && !chats.pending;
+	const hasStatusNotice =
+		showAwaitingNotice || showOverLongNotice || showUnavailableNotice;
 	/*
 	 * The walk's caps as the footer draws them (issues #761, #850): the REACHABLE
 	 * set, which is a PLATFORM question since #850. `Ctrl+P` steps wherever it
@@ -842,6 +1062,13 @@ export const CommandPalette: FC = () => {
 			>
 				<DialogContent
 					data-tour-tag="command-palette-dialog"
+					/*
+					 * Two-tier Composer Sibling material (`styles/index.css`): opaque
+					 * `--lo-surface` outer shell with specular ridge and bottom depth
+					 * wrapping one gleaming `[data-palette-well]` inset well (`--lo-elevated`),
+					 * while the footer tray sits directly on the outer shell below.
+					 */
+					data-command-palette=""
 					showClose={false}
 					/*
 					 * `z-[2300]`, and the reason is the scrim as much as the panel: a modal
@@ -858,7 +1085,7 @@ export const CommandPalette: FC = () => {
 					 * `scripts/palette-contract.test.mjs`: a band declares no stacking level
 					 * of its own, and this does.
 					 */
-					className="z-[2300] w-160 max-w-[90vw] gap-0 overflow-hidden p-0"
+					className="z-[2300] w-160 max-w-[90vw] gap-0 overflow-hidden rounded-frame p-0"
 					overlayClassName="z-[2300]"
 					/*
 					 * Focus goes to the query field and stays there. The rows are
@@ -907,265 +1134,324 @@ export const CommandPalette: FC = () => {
 					</DialogTitle>
 
 					{/*
-					 * The query field is drawn from parts rather than from `Input`: a
-					 * bordered control immediately inside a bordered panel is two boxes
-					 * for one thing, so the panel's own edge is the field's edge — the
-					 * pattern Raycast, Linear and Spotlight all use. The glyph is a flex
-					 * sibling rather than an absolutely positioned overlay, which is what
-					 * keeps it on the same 16px left margin as every row icon below it.
+					 * Unified gleaming inset well: 10px radius (`rounded-md`) nested 6px
+					 * (`mx-1.5 mt-1.5`) inside the 16px (`rounded-frame`) outer shell so
+					 * the corners stay concentric. Holds the search row, inset divider,
+					 * results list / empty state, and any status notices.
 					 */}
-					<div className="flex h-13 shrink-0 items-center gap-3 border-hairline border-b px-4">
-						<LucideSearch
-							size={16}
-							aria-hidden="true"
-							className="shrink-0 text-ink-dim"
-						/>
-						<input
-							id={INPUT_ID}
-							type="text"
-							role="combobox"
-							aria-expanded={hasResults}
-							aria-controls={hasResults ? LIST_ID : undefined}
-							aria-activedescendant={activeItem?.id}
-							aria-autocomplete="list"
-							autoComplete="off"
-							placeholder={t(
-								"ui.command_palette.command_palette.search_chats_settings_pages_and_actions",
-							)}
-							value={localQuery}
-							onChange={(event) => setLocalQuery(event.target.value)}
-							/*
-							 * No focus ring on this one field. Focus is placed here when
-							 * the palette opens and never leaves it, so the ring would be
-							 * a permanent 2px rectangle drawn around a borderless input,
-							 * marking the one thing on screen that could not be anywhere
-							 * else. The caret and the active row carry the state instead.
-							 * The Clear button beside it keeps its ring.
-							 *
-							 * `!` is load-bearing and not laziness: the app's ring is
-							 * re-asserted by an Emotion-injected `html :focus-visible`
-							 * rule from the MUI baseline, which is unlayered and so beats
-							 * every Tailwind utility in `@layer utilities` regardless of
-							 * specificity. An important declaration inside a layer is the
-							 * only thing that outranks an unlayered normal one. See
-							 * docs/branding.md § 8, "MUI wins specificity fights".
-							 */
-							className="min-w-0 flex-1 bg-transparent text-body text-ink outline-none! placeholder:text-ink-dim"
-						/>
-						{scopeLegend && (
-							/*
-							 * The scope chip (design round 2, D3/U3; this prose corrected in the
-							 * round-2 disposal, R2-1/D2-2): a bare `#` needs a word beside it once
-							 * the reader is inside a scope, and the chip draws whenever a scope IS
-							 * applied (`scope !== null`) — the same states the field shows the
-							 * glyph in. The footer's legend is a separate teaching surface with
-							 * its own swap rule (`showScopeLegend = !hasTerms || !hasResults`): it
-							 * draws on every browse, alongside this chip, and steps aside only for
-							 * a typed search that found rows — so it cannot be the word this slot
-							 * relies on. Built from `SCOPE_LEGEND`, the table the parser and the
-							 * legend already share — `gap-0` for the same reason the legend uses
-							 * it: these are typed prefixes, and the glyph reads as the head of
-							 * its own token rather than as stray punctuation.
-							 */
-							<span className="flex shrink-0 items-center gap-0 text-ink-dim text-meta">
-								<KeyboardShortcut shortcut={scopeLegend.glyph} />
-								{scopeLegend.label}
-							</span>
-						)}
-						{wordScope && (
-							<span className="flex shrink-0 items-center text-ink-dim text-meta">
-								{wordScope.label}
-							</span>
-						)}
-						{localQuery && (
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								aria-label={t(
-									"ui.command_palette.command_palette.clear_search",
+					<div
+						data-palette-well=""
+						className="mx-1.5 mt-1.5 overflow-hidden rounded-md"
+					>
+						{/*
+						 * The query field is drawn from parts rather than from `Input`: a
+						 * bordered control immediately inside a floating panel is two boxes
+						 * for one thing, so the well's own edge is the field's edge. The
+						 * glyph sits at `px-3.5` (14px), aligned on the same optical axis as
+						 * every section header and row icon below (`p-1` + `px-2.5` = 14px).
+						 */}
+						<div className="flex h-12 shrink-0 items-center gap-2.5 px-3.5">
+							<LucideSearch
+								size={16}
+								aria-hidden="true"
+								className="shrink-0 text-ink-dim"
+							/>
+							<input
+								id={INPUT_ID}
+								type="text"
+								role="combobox"
+								aria-expanded={hasResults}
+								aria-controls={hasResults ? LIST_ID : undefined}
+								aria-activedescendant={activeItem?.id}
+								aria-autocomplete="list"
+								autoComplete="off"
+								placeholder={t(
+									"ui.command_palette.command_palette.search_chats_settings_pages_and_actions",
 								)}
-								onClick={() => {
-									setLocalQuery("");
-									// Focus stays in the field: clearing is an edit, not a
-									// navigation, and a mouse user who clears the box must
-									// not have to click it to type the next query.
-									document.getElementById(INPUT_ID)?.focus();
-								}}
-							>
-								<X aria-hidden="true" />
-							</Button>
+								value={localQuery}
+								onChange={(event) => setLocalQuery(event.target.value)}
+								/*
+								 * No focus ring on this one field. Focus is placed here when
+								 * the palette opens and never leaves it, so the ring would be
+								 * a permanent 2px rectangle drawn around a borderless input,
+								 * marking the one thing on screen that could not be anywhere
+								 * else. The caret and the active row carry the state instead.
+								 * The Clear button beside it keeps its ring.
+								 *
+								 * `!` is load-bearing and not laziness: the app's ring is
+								 * re-asserted by an Emotion-injected `html :focus-visible`
+								 * rule from the MUI baseline, which is unlayered and so beats
+								 * every Tailwind utility in `@layer utilities` regardless of
+								 * specificity. An important declaration inside a layer is the
+								 * only thing that outranks an unlayered normal one. See
+								 * docs/branding.md § 8, "MUI wins specificity fights".
+								 */
+								className="min-w-0 flex-1 bg-transparent text-body text-ink outline-none! placeholder:text-ink-dim"
+							/>
+							{scopeLegend && (
+								/*
+								 * The scope chip (design round 2, D3/U3; this prose corrected in the
+								 * round-2 disposal, R2-1/D2-2): a bare `#` needs a word beside it once
+								 * the reader is inside a scope, and the chip draws whenever a scope IS
+								 * applied (`scope !== null`) — the same states the field shows the
+								 * glyph in. Styled as a compact tinted badge (`[data-palette-scope-chip]`)
+								 * with `text-ink-muted` so the active filter reads clearly without
+								 * competing with the typed query. Built from `SCOPE_LEGEND`, the table
+								 * the parser and legend share — `gap-0` binds prefix glyph to label.
+								 *
+								 * THE ORDER RIDES IN THE SAME CHIP when it is not the default, so a
+								 * reader sees `# Chats · Most recent` and knows the list below is
+								 * ordered rather than ranked.
+								 */
+								<span
+									data-palette-scope-chip=""
+									className="inline-flex h-6 shrink-0 items-center gap-0 rounded-sm px-2 font-medium text-ink-muted text-meta"
+								>
+									<KeyboardShortcut shortcut={scopeLegend.glyph} />
+									{scopeLegend.label}
+									{sortIsRecent && <SortChipSuffix />}
+								</span>
+							)}
+							{wordScope && (
+								<span
+									data-palette-scope-chip=""
+									className="inline-flex h-6 shrink-0 items-center gap-0 rounded-sm px-2 font-medium text-ink-muted text-meta"
+								>
+									{wordScope.label}
+									{sortIsRecent && <SortChipSuffix />}
+								</span>
+							)}
+							{/*
+							 * No scope at all, but a chosen order: the chip still has to say
+							 * WHICH rows the order applies to, because in the unscoped list it is
+							 * the conversations that have a clock. That is the same sentence the
+							 * scoped chip spells with its section name.
+							 */}
+							{sortIsRecent && !scopeLegend && !wordScope && (
+								<span
+									data-palette-scope-chip=""
+									className="inline-flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 font-medium text-ink-muted text-meta"
+								>
+									{PALETTE_SECTION_TITLES.chats}
+									<span aria-hidden="true">·</span>
+									{t("ui.chat.sidebar_view.most_recent")}
+								</span>
+							)}
+							{localQuery && (
+								<Button
+									variant="ghost"
+									size="icon-sm"
+									data-palette-control=""
+									aria-label={t(
+										"ui.command_palette.command_palette.clear_search",
+									)}
+									title={t("ui.command_palette.command_palette.clear_search")}
+									onClick={() => {
+										setLocalQuery("");
+										// Focus stays in the field: clearing is an edit, not a
+										// navigation, and a mouse user who clears the box must
+										// not have to click it to type the next query.
+										document.getElementById(INPUT_ID)?.focus();
+									}}
+								>
+									<X aria-hidden="true" />
+								</Button>
+							)}
+						</div>
+
+						{/* Inset separator aligned inside the well so no rule touches the rounded well edges. */}
+						<div aria-hidden="true" className="mx-3 h-px divider-inset" />
+
+						{/*
+						 * The list, and the fold.
+						 *
+						 * The wrapper is `relative` so the fold's fade can be an OVERLAY rather
+						 * than something in the flow: `sticky` was the first cut of this, and a
+						 * sticky element OCCUPIES LAYOUT, so every list that fitted its content
+						 * came out 24px taller with a dead band above the footer (design round 2,
+						 * D7). The overlay is painted over the scroll viewport's bottom edge
+						 * instead, and both it and the end spacer inside are rendered only when
+						 * rows were actually dropped — a list that fits is exactly as tall as its
+						 * content, and a cut line has a cue rather than a hard edge (design round
+						 * 1, D1).
+						 */}
+						{hasResults ? (
+							<div className="relative">
+								{/*
+								 * The fade ramps to `--palette-paper`, declared on
+								 * `[data-command-palette]` and painted on `[data-palette-well]`,
+								 * so the scroll fade and the well's ground cannot drift across
+								 * themes or composed contrast presets.
+								 * `scripts/palette-contract.test.mjs` pins the pairing.
+								 */}
+								{listOverflows && (
+									<div
+										aria-hidden="true"
+										className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-7 bg-gradient-to-t from-[var(--palette-paper)] to-transparent"
+									/>
+								)}
+								<div
+									// biome-ignore lint/a11y/useSemanticElements: `select`/`option` is a native popup control, not a listbox whose rows are browsed by aria-activedescendant while focus stays in a text field.
+									role="listbox"
+									id={LIST_ID}
+									aria-label={t("ui.command_palette.command_palette.results")}
+									/* Focusable only programmatically: the query field keeps focus,
+									   and this is here so the container can be scrolled into view. */
+									tabIndex={-1}
+									className="max-h-96 overflow-y-auto p-1"
+								>
+									{/* The measured half: everything the scrollbar actually scrolls. */}
+									<div ref={observeList}>
+										{outcome.sections.map((section, sectionIndex) => (
+											<Fragment key={section.group}>
+												<div
+													role="presentation"
+													className={cn(
+														"px-2.5 pb-1 font-medium text-ink-dim text-meta",
+														sectionIndex === 0 ? "pt-1.5" : "pt-3",
+													)}
+												>
+													{PALETTE_SECTION_TITLES[section.group]}
+												</div>
+												{section.items.map((match) => (
+													<PaletteRow
+														key={match.item.id}
+														match={match}
+														isActive={match.item.id === activeItem?.id}
+														now={nowMs}
+														onHover={() => setSelectedId(match.item.id)}
+														onRun={() => runItem(match.item)}
+													/>
+												))}
+											</Fragment>
+										))}
+									</div>
+									{/*
+									 * The end spacer: room to scroll the last row clear of the fade.
+									 * Only when the list overflows, and OUTSIDE the measured wrapper,
+									 * so its own height cannot feed back into that answer.
+									 */}
+									{listOverflows && <div aria-hidden="true" className="h-6" />}
+								</div>
+							</div>
+						) : (
+							/*
+							 * An empty state that says what to do next, and that does not
+							 * claim to know more than it does: while the conversation
+							 * search is still out, "no matches" is a statement the palette
+							 * cannot yet make, so it says what it is doing instead.
+							 *
+							 * WHAT IT SAYS is a TABLE (`paletteEmptyStateCopy`, design
+							 * round 2, D2/U4), not a JSX condition: the sentences depend on
+							 * the scope, whether terms remain, and what the catalogue is
+							 * doing — and a rule like "inside a chats scope name
+							 * conversations, not agents and settings" is worth a unit test
+							 * rather than a branch no test can reach.
+							 */
+							<div className="flex flex-col items-center gap-1 px-6 py-10 text-center">
+								<p className="text-body-sm text-ink">{emptyCopy.line}</p>
+								{emptyCopy.hint !== null && (
+									<p className="text-ink-dim text-meta">{emptyCopy.hint}</p>
+								)}
+							</div>
+						)}
+
+						{/*
+						 * What the conversation search is doing, when it is not simply
+						 * answering. Every one of these is a state a user would otherwise
+						 * read as "the palette cannot find my chat": a request in flight, a
+						 * backend without the route, and a query the store refuses are
+						 * three different facts and only one of them is about the query.
+						 */}
+						{hasStatusNotice && (
+							<>
+								{hasResults && (
+									<div aria-hidden="true" className="mx-3 h-px divider-inset" />
+								)}
+								{showAwaitingNotice && (
+									<p className="px-3.5 py-2 text-ink-dim text-meta">
+										{t(
+											"ui.command_palette.command_palette.searching_conversations",
+										)}
+									</p>
+								)}
+								{showOverLongNotice && (
+									<p className="px-3.5 py-2 text-ink-dim text-meta">
+										{/* The two catalogue fragments already carry the spaces around the
+										    count ("...limited to " / " characters, ..."), so composing
+										    them around the bare number restores the single space the
+										    pre-extraction literal had. A JSX {" "} here would add a
+										    second one. */}
+										{t(
+											"ui.command_palette.command_palette.search_terms_are_limited_to",
+										)}
+										{SESSION_SEARCH_MAX_CHARS}
+										{t(
+											"ui.command_palette.command_palette.characters_so_chats_are_matched_by_name",
+										)}
+									</p>
+								)}
+								{showUnavailableNotice && (
+									<p className="px-3.5 py-2 text-ink-dim text-meta">
+										{chats.unreachable
+											? t(
+													"ui.command_palette.command_palette.conversation_search_is_unavailable_while_the_backend_is_unreachab",
+												)
+											: t(
+													"ui.command_palette.command_palette.chats_are_matched_by_name_update_local_operator_to_search_inside_",
+												)}
+									</p>
+								)}
+							</>
 						)}
 					</div>
 
 					{/*
-					 * The list, and the fold.
-					 *
-					 * The wrapper is `relative` so the fold's fade can be an OVERLAY rather
-					 * than something in the flow: `sticky` was the first cut of this, and a
-					 * sticky element OCCUPIES LAYOUT, so every list that fitted its content
-					 * came out 24px taller with a dead band above the footer (design round 2,
-					 * D7). The overlay is painted over the scroll viewport's bottom edge
-					 * instead, and both it and the end spacer inside are rendered only when
-					 * rows were actually dropped — a list that fits is exactly as tall as its
-					 * content, and a cut line has a cue rather than a hard edge (design round
-					 * 1, D1).
+					 * The footer tray sits directly on the `--lo-surface` outer shell
+					 * below the inset well, with no hairline border. What it shows swaps
+					 * with the state: browse or empty queries show clickable scope pills,
+					 * while typed searches with results show movement/sort/count cues.
+					 * Both states end with the clickable `esc to close` control.
 					 */}
-					{hasResults ? (
-						<div className="relative">
-							{listOverflows && (
-								<div
-									aria-hidden="true"
-									className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-6 bg-gradient-to-t from-elevated to-transparent"
-								/>
-							)}
-							<div
-								// biome-ignore lint/a11y/useSemanticElements: `select`/`option` is a native popup control, not a listbox whose rows are browsed by aria-activedescendant while focus stays in a text field.
-								role="listbox"
-								id={LIST_ID}
-								aria-label={t("ui.command_palette.command_palette.results")}
-								/* Focusable only programmatically: the query field keeps focus,
-								   and this is here so the container can be scrolled into view. */
-								tabIndex={-1}
-								className="max-h-96 overflow-y-auto p-2"
-							>
-								{/* The measured half: everything the scrollbar actually scrolls. */}
-								<div ref={observeList}>
-									{outcome.sections.map((section, sectionIndex) => (
-										<Fragment key={section.group}>
-											<div
-												role="presentation"
-												className={cn(
-													"px-2 pb-1 text-ink-dim text-meta",
-													sectionIndex === 0 ? "pt-1" : "pt-3",
-												)}
-											>
-												{PALETTE_SECTION_TITLES[section.group]}
-											</div>
-											{section.items.map((match) => (
-												<PaletteRow
-													key={match.item.id}
-													match={match}
-													isActive={match.item.id === activeItem?.id}
-													onHover={() =>
-														setSelectedIndex(matches.indexOf(match))
-													}
-													onRun={() => runItem(match.item)}
-												/>
-											))}
-										</Fragment>
-									))}
-								</div>
-								{/*
-								 * The end spacer: room to scroll the last row clear of the fade.
-								 * Only when the list overflows, and OUTSIDE the measured wrapper,
-								 * so its own height cannot feed back into that answer.
-								 */}
-								{listOverflows && <div aria-hidden="true" className="h-6" />}
-							</div>
-						</div>
-					) : (
-						/*
-						 * An empty state that says what to do next, and that does not
-						 * claim to know more than it does: while the conversation
-						 * search is still out, "no matches" is a statement the palette
-						 * cannot yet make, so it says what it is doing instead.
-						 *
-						 * WHAT IT SAYS is a TABLE (`paletteEmptyStateCopy`, design
-						 * round 2, D2/U4), not a JSX condition: the sentences depend on
-						 * the scope, whether terms remain, and what the catalogue is
-						 * doing — and a rule like "inside a chats scope name
-						 * conversations, not agents and settings" is worth a unit test
-						 * rather than a branch no test can reach.
-						 */
-						<div className="flex flex-col items-center gap-1 px-6 py-10 text-center">
-							<p className="text-body-sm text-ink">{emptyCopy.line}</p>
-							{emptyCopy.hint !== null && (
-								<p className="text-ink-dim text-meta">{emptyCopy.hint}</p>
-							)}
-						</div>
-					)}
-
-					{/*
-					 * What the conversation search is doing, when it is not simply
-					 * answering. Every one of these is a state a user would otherwise
-					 * read as "the palette cannot find my chat": a request in flight, a
-					 * backend without the route, and a query the store refuses are
-					 * three different facts and only one of them is about the query.
-					 */}
-					{hasResults && hasTerms && chats.awaiting && (
-						<p className="px-4 pt-2 text-ink-dim text-meta">
-							{t("ui.command_palette.command_palette.searching_conversations")}
-						</p>
-					)}
-					{hasTerms && chats.overLong && (
-						<p className="px-4 pt-2 text-ink-dim text-meta">
-							{/* The two catalogue fragments already carry the spaces around the
-							    count ("...limited to " / " characters, ..."), so composing
-							    them around the bare number restores the single space the
-							    pre-extraction literal had. A JSX {" "} here would add a
-							    second one. */}
-							{t(
-								"ui.command_palette.command_palette.search_terms_are_limited_to",
-							)}
-							{SESSION_SEARCH_MAX_CHARS}
-							{t(
-								"ui.command_palette.command_palette.characters_so_chats_are_matched_by_name",
-							)}
-						</p>
-					)}
-					{hasTerms &&
-						!chats.overLong &&
-						chats.unavailable &&
-						!chats.pending && (
-							<p className="px-4 pt-2 text-ink-dim text-meta">
-								{chats.unreachable
-									? t(
-											"ui.command_palette.command_palette.conversation_search_is_unavailable_while_the_backend_is_unreachab",
-										)
-									: t(
-											"ui.command_palette.command_palette.chats_are_matched_by_name_update_local_operator_to_search_inside_",
-										)}
-							</p>
-						)}
-
-					{/*
-					 * The legend bar. What it teaches swaps with the state, because the
-					 * two states need different things: a query that names no terms —
-					 * the browse, whether its list is empty or full — is where the
-					 * prefixes are worth saying out loud, and a TYPED search that found
-					 * rows is where the keys are (`showScopeLegend = !hasTerms ||
-					 * !hasResults`; a typed search that found nothing keeps the
-					 * prefixes, which is the state that needs them most).
-					 */}
-					<div className="flex shrink-0 items-center gap-4 border-hairline border-t px-4 py-2 text-ink-dim text-meta">
+					<div className="flex shrink-0 items-center gap-2 px-3 pt-2 pb-2.5 text-ink-dim text-meta">
 						{showScopeLegend ? (
-							<>
+							<div className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
 								{SCOPE_LEGEND.map((entry) => (
 									/*
-									 * `gap-0`, not the `gap-1.5` the key legend beside it uses, and the
-									 * difference is what the glyph is: these four are TYPED PREFIXES, and a
-									 * prefix has to read as the head of its own token rather than as a mark
-									 * beside a word. Measured in the bar, the comma's ink is 2px wide and
-									 * centred in a 20px box, so at `gap-1.5` it sat 16px from "Settings"
-									 * and 25px from "Agents" — nearer its left neighbour than its own label,
-									 * which is exactly how a glyph reads as stray punctuation (design
-									 * round 1, D4). At `gap-0` the same distance is 10px against 25px: the
-									 * glyph binds to the word it introduces while every cap keeps the one
-									 * uniform box.
+									 * Clickable scope pill (`tabIndex={-1}` + `onMouseDown`
+									 * preventDefault so focus stays in the search field).
+									 * `gap-0` binds the prefix glyph tightly to its label.
 									 */
-									<span key={entry.scope} className="flex items-center gap-0">
+									<button
+										key={entry.scope}
+										type="button"
+										tabIndex={-1}
+										data-palette-scope-pill=""
+										aria-pressed={outcome.scope === entry.scope}
+										onMouseDown={(event) => event.preventDefault()}
+										onClick={() =>
+											handleToggleScopePill(entry.scope, entry.glyph)
+										}
+										className="inline-flex shrink-0 items-center gap-0 whitespace-nowrap rounded-sm px-1.5 py-0.5 transition-colors duration-fast ease-out-quart"
+									>
 										<KeyboardShortcut shortcut={entry.glyph} />
 										{entry.label}
-									</span>
+									</button>
 								))}
-								<span className="ml-auto flex items-center gap-1.5">
-									<KeyboardShortcut shortcut="esc" />
-									{t("ui.command_palette.command_palette.to_close")}
-								</span>
-							</>
+							</div>
 						) : (
 							<>
-								<span className="flex items-center gap-1.5">
+								{/*
+								 * ONE ROW, NEVER TWO, at every width the dialog takes
+								 * (design round 1, D2). Every group is `whitespace-nowrap`
+								 * and `shrink-0`; the count is the elastic one, truncated
+								 * before anything else gives (`min-w-0` + `truncate`); and
+								 * below 560 px the two longest TEACHING groups drop to their
+								 * keys, which is where the wrap and the clipped `esc to close`
+								 * came from. The keys stay taught at every width; only the
+								 * verb beside them goes.
+								 */}
+								<span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
 									<KeyboardShortcut shortcut="↑" />
 									<KeyboardShortcut shortcut="↓" />
 									{/*
@@ -1173,52 +1459,129 @@ export const CommandPalette: FC = () => {
 									 * the rail's chords draw — no spaced `+` between the caps, the
 									 * three-marks reading design round 1 fixed for ⌘K.
 									 */}
-									{stepCaps.map((cap) => (
-										<KeyboardShortcut key={cap} shortcut={cap} joined />
-									))}
-									{t("ui.command_palette.command_palette.to_move")}
+									{/*
+									 * THE ALIAS PAIR YIELDS TO THE COUNT. The dialog stops growing
+									 * at 640 px and the app's minimum window is 800, so the count's
+									 * box is what pays for every fixed group beside it: with the
+									 * caps drawn it was 97 px against a ~135 px sentence, and the
+									 * total and the page cue — the only paging cue this PR has — were
+									 * exactly what got cut (design round 2 D9, QA Q-3). Arrows still
+									 * teach the walk; `Ctrl N`/`Ctrl P` are the alias.
+									 */}
+									<span
+										className={cn(
+											"flex items-center gap-1 max-[783px]:hidden",
+											compactLegend && "hidden",
+										)}
+									>
+										{stepCaps.map((cap) => (
+											<KeyboardShortcut key={cap} shortcut={cap} joined />
+										))}
+									</span>
+									{/*
+									 * `sr-only`, not `hidden`: a screen reader keeps the words for
+									 * `↑↓` while sighted readers get the glyphs (design round 4,
+									 * NIT-1).
+									 */}
+									<span className={cn(compactLegend && "sr-only")}>
+										{t("ui.command_palette.command_palette.to_move")}
+									</span>
 								</span>
-								<span className="flex items-center gap-1.5">
+								<span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
 									<KeyboardShortcut shortcut="↵" />
-									{t("ui.command_palette.command_palette.to_run")}
+									{/*
+									 * The verbs yield before the count does — the `↑↓` and `↵`
+									 * glyphs already say what the words said, while the count is the
+									 * only place the total and the page cue exist. `Sort` is the ONE
+									 * label kept, because `Ctrl S` alone reads as Save.
+									 */}
+									<span
+										className={cn(
+											"max-[783px]:hidden",
+											compactLegend && "sr-only",
+										)}
+									>
+										{t("ui.command_palette.command_palette.to_run")}
+									</span>
 								</span>
-								<span className="flex items-center gap-1.5">
+								{/*
+								 * The order toggle, taught where the other keys are taught, and only
+								 * where it can act (`sortApplies`): the browse list is the store's own
+								 * newest-first order and has no ranking to swap, and neither does an
+								 * `@` roster or a `>` command list — teaching a key over a list it
+								 * cannot move is what UX round 1 U2/U5 measured.
+								 *
+								 * The verb is the one word every surface already uses for this
+								 * action (`ui.library.page.sort`), reused rather than re-spelled:
+								 * a second word for "sort" beside the library's would be the same
+								 * action described twice. `joined` like the walk's chords beside
+								 * it, so the bar does not spell one Control chord two ways (design
+								 * round 1, D5).
+								 */}
+								{sortApplies && (
+									<span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+										<KeyboardShortcut shortcut="Ctrl+S" joined />
+										<span className="max-[783px]:hidden">
+											{t("ui.library.page.sort")}
+										</span>
+									</span>
+								)}
+								{/*
+								 * THE COUNT HAS PRIORITY (design round 3, D14). It was the elastic
+								 * item, so every language's longer legend ate it: at the 640 px
+								 * dialog `ru` left it 0 px wide, and `es`/`fr`/`hi`/`ur` cut the
+								 * total or the `1/2` cue — the only paging cue this PR has. It now
+								 * keeps its own width (`shrink-0`) and the legend's verbs yield
+								 * first (below); the caps already yield when the count is drawn.
+								 */}
+								<span
+									className={cn(
+										"flex items-center gap-1.5 whitespace-nowrap max-[559px]:hidden",
+										outcome.clipped ? "shrink-0" : "min-w-0 flex-1",
+									)}
+								>
 									{outcome.clipped && (
 										/*
-										 * "Best" and "matches" are the SEARCH's words (review round 1,
-										 * D1): they hold under terms, where the list is ranked and every
-										 * row answered the query, and both are wrong for a browse list,
-										 * which is the store's own unranked order — a switcher's five
-										 * visible rows out of forty are not "the best" five of
-										 * anything, they are the newest five. The scoped count keeps
-										 * the noun; the browse count states the rows it dropped.
+										 * THE COUNT AGREES WITH THE MODE. It said "showing the best 24 of
+										 * 33" under an order that shows the newest 24 (design round 1, D6;
+										 * UX round 1, U3) — `matches.showing` states the same count without
+										 * claiming a ranking, and it is the same sentence the browse list
+										 * already used. The page cue beside it is numerals only, so it
+										 * needs no new copy: `2/2` says the list has pages and which one
+										 * this is, which is also the only on-screen sign that another
+										 * page exists (U1's continuation, as far as a footer can carry it).
 										 */
-										<span>
-											{hasTerms
-												? t("ui.command_palette.matches.best", {
-														countText: String(matchCount),
-														total: outcome.total,
-														totalText: String(outcome.total),
-													})
-												: t("ui.command_palette.matches.showing", {
-														count: String(matchCount),
-														total: String(outcome.total),
-													})}
+										<span className="truncate">
+											{t("ui.command_palette.matches.showing", {
+												count: String(matchCount),
+												total: String(outcome.total),
+											})}
+											{outcome.pages > 1 && (
+												<span className="ml-1 tabular-nums">
+													{`${outcome.page + 1}/${outcome.pages}`}
+												</span>
+											)}
 										</span>
 									)}
 								</span>
-								{/*
-								 * `ml-auto` is on the escape affordance, not on the count: the count
-								 * belongs beside the movement keys it qualifies, and two unrelated
-								 * statements sharing one right-aligned slot read as one sentence
-								 * (design round 1, D5).
-								 */}
-								<span className="ml-auto flex items-center gap-1.5">
-									<KeyboardShortcut shortcut="esc" />
-									{t("ui.command_palette.command_palette.to_close")}
-								</span>
 							</>
 						)}
+						{/*
+						 * `ml-auto` keeps the clickable escape affordance right-aligned in
+						 * both footer modes without adding a second i18n key or disturbing
+						 * input focus before closing.
+						 */}
+						<button
+							type="button"
+							tabIndex={-1}
+							data-palette-footer-btn=""
+							onMouseDown={(event) => event.preventDefault()}
+							onClick={closeCommandPalette}
+							className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-sm px-1.5 py-0.5 transition-colors duration-fast ease-out-quart"
+						>
+							<KeyboardShortcut shortcut="esc" />
+							{t("ui.command_palette.command_palette.to_close")}
+						</button>
 					</div>
 				</DialogContent>
 			</Dialog>
@@ -1248,12 +1611,30 @@ export const CommandPalette: FC = () => {
  * stationary pointer as the user walks it with the arrows — and a row that
  * selected itself on the way past would fight the keyboard.
  */
+/**
+ * The `· Most recent` half of the field's chip, when the order is not the default.
+ *
+ * `ml-1` and not the parent's `gap-0`: the scoped chip joins the GLYPH to its word
+ * (`#` + `Chats`) with no gap on purpose, and that is also what left the dotted
+ * suffix touching the word — `# Chats· Most recent` (design round 1 D3, QA round 1
+ * Q-1). The margin spaces this suffix from whatever precedes it without touching
+ * the glyph's own join.
+ */
+const SortChipSuffix: FC = () => (
+	<span className="ml-1 flex items-center gap-1">
+		<span aria-hidden="true">·</span>
+		{t("ui.chat.sidebar_view.most_recent")}
+	</span>
+);
+
 const PaletteRow: FC<{
 	match: PaletteMatch;
 	isActive: boolean;
+	/** The reading clock the age column measures against; see `nowMs` above. */
+	now: number;
 	onHover: () => void;
 	onRun: () => void;
-}> = ({ match, isActive, onHover, onRun }) => {
+}> = ({ match, isActive, now, onHover, onRun }) => {
 	const { item, soft } = match;
 	const verb = item.verb ?? KIND_VERBS[item.kind];
 	return (
@@ -1263,40 +1644,24 @@ const PaletteRow: FC<{
 			// biome-ignore lint/a11y/useSemanticElements: an `option` element is only valid inside `select`/`datalist`; these rows carry an icon, a name, a hint and a key legend.
 			role="option"
 			aria-selected={isActive}
+			data-destructive={item.destructive ? "true" : undefined}
 			/* Out of the tab order on purpose: focus belongs to the query field, and
 			   Up and Down walk the list. */
 			tabIndex={-1}
 			onClick={onRun}
 			onMouseMove={onHover}
 			className={cn(
-				"flex h-9 w-full items-center gap-3 rounded-sm px-2 text-left",
-				"transition-colors duration-fast ease-out-quart",
 				/*
-				 * The active row is a GROUND step with its own edge, not an accent tint.
-				 *
-				 * The wash is what this row painted, and it is the operator's report: on
-				 * the default palette it measured ΔE00 7.14 against the dialog's own
-				 * ground while reading 1.003:1 - the whole difference was hue, so no
-				 * contrast assertion could see it - and in obsidian it measured ΔE00 0.77,
-				 * i.e. no mark at all. A selection has to be findable while scanning a
-				 * list, which is a different question from whether two panels are
-				 * distinguishable, so it needs a ground of its own AND a non-colour half.
-				 *
-				 * `sunken` is the repo's own answer for this exact shape of row: the
-				 * picker popup's keyboard row takes it for the same gesture on the same
-				 * kind of dialog, because it is the one ground that steps perceptibly away
-				 * from `elevated` in every palette (re-measured here: ΔE00 6.07-16.18
-				 * across all 59 on the grounds this branch ships). The `outline-control`
-				 * ring is the half the wash could never carry:
-				 * the pointer's tint is deliberately kept off this state, so the only
-				 * colour left is the row's own ink and the accent spent once, on the edge.
-				 * Both are asserted - the ground by the contract's selection row, the edge
-				 * by the call-site pin `palette active row mark` - because a palette
-				 * assertion cannot see a class that was dropped here.
+				 * Active row fill is painted by `[data-command-palette]` in
+				 * `styles/index.css`: 11% theme ink over `--palette-paper` for standard
+				 * rows (clearing ΔE00 >= 3.0 and |ΔL*| >= 2.0 across all 59 palettes x
+				 * 5 presets), and `--lo-danger-wash` plus a 2px leading `--lo-danger`
+				 * pill for destructive rows. `px-2.5` inside the `p-1` listbox keeps
+				 * every row icon aligned on the search icon's 14px optical axis.
 				 */
-				isActive
-					? "bg-sunken outline-solid outline-1 -outline-offset-1 outline-control"
-					: "bg-transparent",
+				"relative flex h-9 w-full items-center gap-3 rounded-sm px-2.5 text-left",
+				"transition-colors duration-fast ease-out-quart",
+				!isActive && "bg-transparent",
 			)}
 		>
 			<span
@@ -1304,14 +1669,26 @@ const PaletteRow: FC<{
 					"flex size-4 shrink-0 items-center justify-center",
 					/* The only colour in the list. Red on the one row that destroys
 					   something is information; a hue per group taught the eye nothing. */
-					item.destructive ? "text-danger" : "text-ink-dim",
+					item.destructive
+						? "text-danger"
+						: isActive
+							? "text-ink"
+							: "text-ink-dim",
 				)}
 			>
 				<PaletteIcon name={item.icon} />
 			</span>
 			<span
 				className={cn(
-					"shrink-0 truncate text-body-sm",
+					/*
+					 * SHRINKABLE, or the truncation never happens: `shrink-0` held the
+					 * title at its natural width, so a long one pushed the age, the hint
+					 * and the verb out of the row and grew a horizontal scrollbar
+					 * (design round 1, D1). The age and the verb are `shrink-0`; the
+					 * hint is the elastic slot that gives way FIRST.
+					 */
+					"min-w-0 shrink truncate text-body-sm",
+					isActive && "font-medium",
 					item.destructive
 						? "text-danger"
 						: /* A loose match is dimmed rather than hidden: the row is a guess
@@ -1331,6 +1708,24 @@ const PaletteRow: FC<{
 			)}
 			{!item.hint && <span className="flex-1" />}
 			{/*
+			 * WHEN THE CONVERSATION LAST MOVED, on every chat row — the fact the
+			 * ranking's second key reads, drawn so the order is legible rather than
+			 * merely obeyed: a reader who sees `2h` above `3d` has the reason on screen.
+			 * A fixed width, right-aligned and tabular, so the column is a column: `Mar 4`
+			 * and `5m` are different lengths in the same slot, and the titles beside them
+			 * do not shift between rows. One `text-meta` line inside the row's own `h-9`,
+			 * so no row grows.
+			 *
+			 * It sits AFTER the binding hint and BEFORE the unread badge, so the mark the
+			 * rail also draws keeps the trailing edge of the row's qualifiers and the age
+			 * stays next to the tag it dates.
+			 */}
+			{item.updatedAt !== undefined && (
+				<span className="min-w-12 shrink-0 whitespace-nowrap text-right text-ink-dim text-meta tabular-nums">
+					{paletteAgeLabel(item.updatedAt, now)}
+				</span>
+			)}
+			{/*
 			 * The rail's unread mark, on Team Bridge rows only (the only rows that
 			 * carry `attention`), and in the rail's own register: the shared
 			 * attention badge, so the palette and the rail show one mark for one
@@ -1346,13 +1741,24 @@ const PaletteRow: FC<{
 					})}
 				/>
 			)}
-			{/* What Enter does, on the active row only. */}
-			{isActive && (
-				<span className="flex shrink-0 items-center gap-1.5 text-ink-dim text-meta">
-					{verb}
-					<KeyboardShortcut shortcut="↵" />
-				</span>
-			)}
+			{/*
+			 * What Enter does, on the active row only — but its SLOT is reserved on
+			 * every row (`invisible`, not conditional), so the age column keeps its x
+			 * position when the selection moves. Drawing it only on the active row put
+			 * its width INSIDE the row when selected and outside it otherwise, which
+			 * shifted the age by the verb's width on every Up/Down press (design round
+			 * 1, D4: measured 68 px).
+			 */}
+			<span
+				className={cn(
+					"flex shrink-0 items-center gap-1.5 text-ink-dim text-meta",
+					!isActive && "invisible",
+				)}
+				aria-hidden={!isActive}
+			>
+				{verb}
+				<KeyboardShortcut shortcut="↵" />
+			</span>
 		</button>
 	);
 };

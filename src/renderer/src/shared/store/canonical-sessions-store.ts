@@ -28,8 +28,8 @@ import {
 	type ConversationInputState,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { type StateCreator, create } from "zustand";
+import { type PersistStorage, persist } from "zustand/middleware";
 import { t } from "../../../../i18n/messages";
 import {
 	type UnreadCompletionKind,
@@ -52,6 +52,7 @@ import {
 	type DesktopRequest,
 	RUNTIME_BUSY_CODE,
 	RUNTIME_RETIRING_CODE,
+	bulkReceiptSessionIdPattern,
 	isDesktopRefusalCode,
 } from "../../../../shared/desktop-contract";
 import {
@@ -71,6 +72,16 @@ import type { LaunchTarget } from "../../../../shared/open-session";
  * follow-up). A pure function with no React or store dependency, which is why
  * the direction is safe: this store is below it, and nothing there reads state.
  */
+/*
+ * `pageFrontierMs` is a pure function over rows (no React, no store read), so
+ * importing it here keeps the direction above: the store captures the sidebar's
+ * local horizon at the moment each page arrives (`head.frontierMs`).
+ */
+import {
+	HIDE_CROSS_SESSION_KEY,
+	readDisplaySeed,
+} from "../../features/chat/canonical/display-settings";
+import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
@@ -98,6 +109,128 @@ import { desktopRefusalSentence } from "../api/local-operator/desktop-refusal-co
 // `@shared` alias and resolve only the `@shared` paths they stub, so a new
 // `@shared/...` import is unresolvable there (merge-gate run 42679243544).
 import { isServerUpdatingError } from "../api/local-operator/server-updating-error";
+import {
+	invokePrewarmSessionStream,
+	readPrewarmDisplayMode,
+} from "../api/local-operator/stream-prewarm-seam";
+
+/**
+ * WHETHER THIS ACCEPTED SEND IS THE ONE THAT HANDS A DRAFT'S CONSOLE OVER.
+ *
+ * The pending local console belongs to a `draft:` row and is adopted by the
+ * conversation that row's first accepted message created
+ * (`adoptPendingConsole`). EVERY other accepted send must leave the pending
+ * shells alone, and the ways one could look like a handoff are exactly what this
+ * predicate excludes (agent review round 1, R1 and R3):
+ *
+ *  - a send INTO an existing conversation is a `send:<id>` row — the pane's
+ *    fallback identity for a session (`paneDraftKey`) — and its key is not a
+ *    staged draft's. Adopting on it moved every surface a New chat pane had
+ *    opened onto whatever conversation the user happened to type in, which is
+ *    the “steal” the requirement forbids;
+ *  - a draft whose conversation was placed on a PEER (`draft.peer`) has no
+ *    surfaces on this device's host: main would move nothing and the shells the
+ *    user opened here would be stranded under the pending owner with a
+ *    conversation on another machine claiming them in the UI. The placement fact
+ *    is checked too, because a late reconcile can arrive after the catalogue has
+ *    learned the conversation is remote;
+ *  - the row must still EXIST and point at the id the message landed on. That
+ *    is what makes a retry after a refused send adopt — the create succeeded,
+ *    the row carries its id, and the row has not retired because no message was
+ *    ever accepted under it — while a second successful send from an already
+ *    retired draft (or from any later pane) finds no row and adopts nothing.
+ *
+ * A DRAFT'S FIRST SEND IS THE ONLY SOURCE, so the claim cannot be consumed
+ * twice: the first acceptance retires the row (`finishDraft`) and every later
+ * reconciliation for that conversation sees no draft to claim with.
+ */
+export function draftConsoleHandoffTarget(
+	state: Pick<CanonicalSessionsState, "sessions" | "placementFacts" | "drafts">,
+	draftKey: string | null | undefined,
+	sessionId: string | null | undefined,
+): boolean {
+	if (!draftKey || !sessionId) return false;
+	if (!draftKey.startsWith("draft:")) return false;
+	const draft = state.drafts[draftKey];
+	if (!draft || draft.sessionId !== sessionId) return false;
+	if (draft.peer) return false;
+	return !remoteOwnedId(state.sessions, state.placementFacts, sessionId);
+}
+
+/**
+ * Conversations whose pending console this window has already handed over.
+ *
+ * ONE SHOT, because two paths can reach the same acceptance: the send's own
+ * success arm and the pane's late-reconcile effect, which runs on the frame the
+ * message is already visible. The durable predicate above already excludes a
+ * second claim once the row retires, but the two can interleave on the row's last
+ * frame — and a second move would hand a LATER draft's shells to this
+ * conversation. In-memory is enough for that: it is a guard against one window
+ * calling twice, not a fact the next launch needs (after a reload the predicate
+ * alone decides, and the pending surfaces are still main's own records).
+ */
+const handedOverConsoles = new Set<string>();
+
+/**
+ * ATTACH THE PENDING LOCAL CONSOLE TO THE CONVERSATION THIS SEND CREATED.
+ *
+ * A New Conversation's console pane runs its shells under
+ * `DRAFT_CONSOLE_OWNER` (`src/shared/console-owner.ts`), because a draft has no
+ * session id yet. The moment a message is ACCEPTED the conversation exists, and
+ * the surfaces should belong to it: main moves them without touching the pty, so
+ * the pane of the conversation the user lands in is showing the terminal they were
+ * typing into.
+ *
+ * CALLED AT THE MOMENT THE DRAFT RETIRES (`finishDraft`), from the acknowledged
+ * arm, the late-delivered arm and the pane's reconciliation — all three are the
+ * store's own answer to "did the send succeed", and no failure path reaches
+ * them. The draft key is the caller's because the ROW is the claim
+ * (`draftConsoleHandoffTarget`); a call with a session but no live draft row is a
+ * no-op rather than a move.
+ *
+ * NEVER THROWS. It runs inside a send that has just succeeded, and a console that
+ * failed to move must not turn a delivered message into a reported failure or a
+ * reported rejection; the surfaces then stay pending — visible and usable on the
+ * next New chat press — which is the honest outcome rather than a lie about the
+ * send.
+ */
+export async function adoptPendingConsole(
+	draftKey: string | null | undefined,
+	sessionId: string | null | undefined,
+): Promise<void> {
+	if (!sessionId) return;
+	if (
+		!draftConsoleHandoffTarget(
+			useCanonicalSessionsStore.getState(),
+			draftKey,
+			sessionId,
+		)
+	)
+		return;
+	if (handedOverConsoles.has(sessionId)) return;
+	/*
+	 * `typeof window` rather than the optional chain alone: this store is bundled by
+	 * Node suites with no DOM (the send path's own suites among them), and a bare
+	 * `window.api?` there is a ReferenceError — thrown from inside a send that has
+	 * already succeeded, which would report a delivered message as a failure. Absent
+	 * renderer, nothing to adopt.
+	 */
+	if (typeof window === "undefined") return;
+	const adopt = window.api?.console?.adoptPending;
+	if (!adopt) return;
+	handedOverConsoles.add(sessionId);
+	try {
+		await adopt(sessionId);
+	} catch {
+		/*
+		 * The shells remain under the pending owner; nothing else is lost. The claim
+		 * is released so a retry (the row is still live, the message still unsent on
+		 * the wire) can hand them over — one attempt's failure is not a verdict about
+		 * the conversation.
+		 */
+		handedOverConsoles.delete(sessionId);
+	}
+}
 /** Canonical sessions are the only conversation identities. Profile names stage
  * drafts; the legacy agent mapping is retained only to resolve old deep links.
  *
@@ -775,6 +908,12 @@ export type ChatDraft = {
 	 */
 	temporary?: boolean;
 	pending?: boolean;
+	/**
+	 * True after SSE `admission.accepted` unlocked the composer while the
+	 * background HTTP `sessions.message` confirmation (`withBusyResends`) is
+	 * still in flight. Cleared on durable confirmation or late failure.
+	 */
+	earlyAdmitted?: boolean;
 	error?: string;
 	errorCode?: string;
 	submittedText?: string;
@@ -790,6 +929,15 @@ export type ChatDraft = {
 	 */
 	submittedFiles?: ChatFile[];
 	submittedMode?: "prompt" | "steer";
+	/**
+	 * The busy-send delivery the FIRST attempt carried (`queue` / `both`), pinned
+	 * beside `submittedMode` for the same reason: the receipt hashes the whole
+	 * body, so a retry must resend the same body, not re-derive delivery from a
+	 * composer whose settings read has moved since. Like `submittedInputMode`,
+	 * a previous attempt's ABSENCE is replayed verbatim. Absent means the legacy
+	 * body (steer, or idle), exactly as the first attempt sent it.
+	 */
+	submittedDelivery?: "steer" | "queue" | "both";
 	/**
 	 * The provenance the FIRST attempt of the current message carried (arch
 	 * §4.2). Pinned beside `submittedMode` and for the same reason: the server
@@ -909,12 +1057,25 @@ export type ChatDraft = {
 	 */
 	admissionAttempted?: boolean;
 };
-export type ChatImage = {
-	data_b64: string;
-	mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-	/** Origin path when the image was read from disk (contract v1 §1.3). */
-	origin_path?: string;
-};
+export type ChatImage =
+	| {
+			data_b64: string;
+			mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+			/** Origin path when the image was read from disk (contract v1 §1.3). */
+			origin_path?: string;
+	  }
+	| {
+			digest: string;
+			mime_type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+			bytes?: number;
+			origin_path?: string;
+	  };
+
+function isChatImageRef(
+	image: ChatImage,
+): image is Extract<ChatImage, { digest: string }> {
+	return "digest" in image && typeof image.digest === "string";
+}
 
 /**
  * One uploaded file a message references (contract v1 §1.2).
@@ -1593,6 +1754,17 @@ export const SEND_FAILURE_COPY = {
 	get lateDeliveryOverlap() {
 		return t("ui.chat.canonical.send_failure.late_delivery_overlap");
 	},
+	/*
+	 * THE BUSY-SEND REFUSAL (architect D11). Raised by the page, not the store:
+	 * a busy send whose resolved mode is `queue`/`both` while the backend does
+	 * not advertise `features.busy_delivery`. The draft is kept and nothing is
+	 * sent as steer (which would claim the user meant that mode), so the
+	 * sentence states the version fact and the remedy. `false` keeps the text
+	 * with the user.
+	 */
+	get deliveryUnsupported() {
+		return t("ui.chat.canonical.send_failure.delivery_unsupported");
+	},
 } as const;
 
 /**
@@ -1889,7 +2061,10 @@ export function buildSendPayload(
  * stayed held through a live reconnect because the draft the send wrote was keyed
  * `send:<id>` and carried no `sessionId` at all.
  */
-function draftBelongsToSession(draft: ChatDraft, sessionId: string): boolean {
+export function draftBelongsToSession(
+	draft: Pick<ChatDraft, "key" | "sessionId">,
+	sessionId: string,
+): boolean {
 	return (
 		draft.sessionId === sessionId ||
 		draft.key === sessionId ||
@@ -2005,47 +2180,24 @@ export function paneDraftKey(
 	const owned = Object.entries(drafts).filter(([, draft]) =>
 		draftBelongsToSession(draft, sessionId),
 	);
-	const carrying = owned.find(
-		([, draft]) =>
-			draft.submittedText !== undefined ||
-			draft.undelivered !== undefined ||
-			draft.error !== undefined ||
-			draft.admissionAttempted === true ||
-			draft.pending === true,
-	);
+	const carrying =
+		owned.find(
+			([, draft]) =>
+				draft.error !== undefined ||
+				draft.pending === true ||
+				(!draft.earlyAdmitted &&
+					(draft.submittedText !== undefined ||
+						draft.undelivered !== undefined ||
+						draft.admissionAttempted === true)),
+		) ?? owned.find(([, draft]) => draft.earlyAdmitted === true);
 	return (carrying ?? owned[0])?.[0] ?? `send:${sessionId}`;
 }
 
 /**
- * What React keys the chat panel on, and therefore what makes it remount.
- *
- * The precedence is `id ?? draftKey` and NOT the reverse, because the two name
- * the same conversation from either side of admission and the SESSION id is the
- * durable one: a pane keyed by the session is the pane the stream, the composer
- * and the echo registry all address, whether the reader reached it from the
- * sidebar or staged it as a draft.
- *
- * THE FLIP IS A REMOUNT, and that is load-bearing rather than incidental. A
- * draft learns its session id mid-send (the store patches it before the message
- * POST), so the key moves `draft:<uuid>` -> `<sessionId>` and the panel is
- * unmounted and mounted again at exactly the moment the user is waiting for the
- * message they just sent. The optimistic echo is therefore seeded into the NEW
- * panel's first frame (`seedPendingEchoes` in `use-canonical-session.ts`): the
- * delivery that follows arrives through a mount effect, one commit too late, and
- * that gap is the one that file documents at length.
- *
- * AN EARLIER REVISION OF THIS COMMENT CLAIMED THE FLIP WAS A NO-OP. It is not,
- * and the seeding above exists because of it: an answer that reads as "nothing
- * happens here" is how a reader concludes the echo registry has no draft-path
- * case to fix (review rounds 1 R6 and 2 R2-1, which is why the sentence is
- * stated rather than removed).
- *
- * The reverse direction remounts as well, and correctly: "New chat" stages a
- * draft with no session id, so `id` is undefined and the draft key wins. That IS
- * a different conversation and must not inherit the previous transcript.
- *
- * Extracted rather than inlined in the component for the same reason
- * `draftIdentityFor` was: the rule is then exercised by the store tests.
+ * The pane's address for composer and echo state, not necessarily its React
+ * mount key (`panelMountKeyFor`). Once the draft learns a session id, this
+ * address follows the session even if the pane stays mounted. A later mount
+ * can then seed the same send from the registry under that durable address.
  */
 export function panelIdentityFor(
 	draftKey: string | null,
@@ -2082,13 +2234,9 @@ export function panelSessionIdOfView(
 /**
  * The pane's own IDENTITY - `panelIdentityFor` applied to the session id above.
  *
- * The pane's view is this identity (its panel MOUNTS under `panelMountKeyFor`,
- * which differs only across a draft's own admission - the same view), which is
- * what makes it the right answer to "did the flow move the view": a surface that is not the pane (the command
- * palette's close-time restore, which yields when a pick moved the view) can ask
- * for it without keeping a second copy of the expression that computes it - and
- * a second copy is how the two sides of that comparison come to describe
- * different panes.
+ * Surfaces outside the pane (such as the command palette's focus restore)
+ * use this address to detect navigation without re-deriving it or depending on
+ * the React key `panelMountKeyFor` uses to retain a mount through admission.
  */
 export function panelIdentityOfView(
 	activeDraftKey: string | null,
@@ -2109,8 +2257,8 @@ export type PanelMount = {
 };
 
 /**
- * The React key the pane mounts its panel under - `panelIdentityFor`, EXCEPT
- * across a draft's admission, where the previous key is kept.
+ * The React key the panel mounts under, based on `panelIdentityFor` but kept
+ * only for the same conversation.
  *
  * WHY (operator report, 2026-11-11: "appears, flickers blank for a few frames,
  * appears again"). `panelIdentityFor` flips `draft:<uuid>` -> `<sessionId>` at
@@ -2123,9 +2271,8 @@ export type PanelMount = {
  * session, as a prop.
  *
  * SAME CONVERSATION means: the same draft learning its session id, or the same
- * session id as before (the draft row retiring into it). Anything else - New chat, a sidebar
- * pick, a different draft - is a different conversation and remounts, which is
- * the reverse direction `panelIdentityFor` documents and still needs.
+ * session id as before (the draft row retiring into it). A different
+ * conversation or a fresh draft must remount, even if its address is reused.
  */
 export function panelMountKeyFor(
 	previous: PanelMount | null,
@@ -2137,23 +2284,6 @@ export function panelMountKeyFor(
 	// Nothing moved: the key is whatever this mount already holds.
 	if (draftKey === previous.draftKey && sessionId === previous.sessionId)
 		return previous.key;
-	/*
-	 * THE DRAFT LOST ITS SESSION (agent review round 1, F1). A failed first send
-	 * leaves the draft bound `(D, S)`; S's stream answering 404, or S being
-	 * deleted, unbinds it to `(D, undefined)`. Base remounted there because the
-	 * identity flipped `S -> D`, and the 404 arm relies on it
-	 * (`use-canonical-session`: "the pane re-keys onto the draft and its first
-	 * frame is a working composer instead of 'This conversation is gone'"). The
-	 * held key would be `D` again here, so derive a distinct one from the held
-	 * key: the pane resets, and later renders hold it like any other.
-	 */
-	if (
-		previous.sessionId !== undefined &&
-		sessionId === undefined &&
-		draftKey !== null &&
-		draftKey === previous.draftKey
-	)
-		return `${previous.key}#unbound`; // i18n: ignore React mount key suffix, never rendered
 	const admitted =
 		previous.draftKey !== null &&
 		previous.sessionId === undefined &&
@@ -2164,7 +2294,16 @@ export function panelMountKeyFor(
 	// pane's own identity has become the bare session id.
 	const sameSession =
 		previous.sessionId !== undefined && sessionId === previous.sessionId;
-	return admitted || sameSession ? previous.key : identity;
+	if (admitted || sameSession) return previous.key;
+	/*
+	 * A real switch must remount even if its address equals the outgoing key.
+	 * A team draft's key survives admission and retirement on its conversation;
+	 * pressing New chat for the same team reuses that address for a fresh draft,
+	 * not the old pane. The same collision is possible when a bound draft loses
+	 * its session (404/delete). Without a new key the stream hook keeps the old
+	 * transcript, which then carries its rows into the next first send.
+	 */
+	return identity === previous.key ? `${identity}#remount` : identity; // i18n: ignore React mount key suffix, never rendered
 }
 
 /**
@@ -2639,8 +2778,8 @@ export function resynthesisePendingSend(
 		// this id coalesces with it rather than sitting beside it.
 		images: (draft.submittedImages ?? []).map((image, index) => ({
 			id: `${id}:${index}`,
-			data: image.data_b64,
-			attachment: null,
+			data: isChatImageRef(image) ? null : image.data_b64,
+			attachment: isChatImageRef(image) ? image.digest : null,
 			mimeType: image.mime_type,
 		})),
 		documents: documentsOf(draft.submittedFiles ?? [], id),
@@ -2819,12 +2958,364 @@ const BUSY_RESEND_DEFAULT_WAIT_MS = 2_000;
  * while the app's own retry still has a chance" (arm 1a) a property of this
  * loop rather than a rule each surface has to remember.
  */
-export async function withBusyResends<T>(run: () => Promise<T>): Promise<T> {
+type AdmissionVerdict =
+	| { kind: "accepted" }
+	| { kind: "failed"; code?: string; detail?: string };
+
+type EarlyAdmittedSnapshot = {
+	key: string;
+	earlyKey?: string;
+	sessionId: string;
+	draft: ChatDraft;
+	replay: boolean;
+	attempted: boolean;
+	text: string;
+};
+
+type BackgroundAdmission = EarlyAdmittedSnapshot & {
+	requestId: string;
+	retryAbort: AbortController;
+	settled: boolean;
+};
+
+const admissionWaiters = new Map<
+	string,
+	{ resolve: (verdict: AdmissionVerdict) => void }
+>();
+const earlyAdmissionVerdicts = new Map<string, AdmissionVerdict>();
+const EARLY_ADMITTED_DRAFTS_MAX = 8;
+const CONFIRMED_ADMISSIONS_MAX = 64;
+const earlyAdmittedDrafts = new Map<string, EarlyAdmittedSnapshot>();
+const backgroundAdmissions = new Map<string, BackgroundAdmission>();
+const confirmedAdmissions = new Set<string>();
+
+function perRequestDraftKey(sessionId: string, requestId: string): string {
+	return `send:${sessionId}:${requestId}`; // i18n: ignore opaque internal draft store key
+}
+
+function recordConfirmedAdmission(requestId: string): void {
+	confirmedAdmissions.delete(requestId);
+	confirmedAdmissions.add(requestId);
+	while (confirmedAdmissions.size > CONFIRMED_ADMISSIONS_MAX) {
+		const oldest = confirmedAdmissions.values().next().value;
+		if (oldest === undefined) break;
+		confirmedAdmissions.delete(oldest);
+	}
+}
+
+function statusForAdmissionCode(code: string | undefined): number {
+	if (
+		code === RUNTIME_BUSY_CODE ||
+		code === RUNTIME_RETIRING_CODE ||
+		code === DESKTOP_REFUSAL_CODE.serverUpdating
+	) {
+		return 503;
+	}
+	if (code === "session_not_found" || code === "not_found") {
+		return 404;
+	}
+	if (
+		code === DESKTOP_REFUSAL_CODE.transportFailed ||
+		code === "timeout" ||
+		code === "internal_error"
+	) {
+		return 500;
+	}
+	return 422;
+}
+
+function recordEarlyVerdict(
+	requestId: string,
+	verdict: AdmissionVerdict,
+): void {
+	earlyAdmissionVerdicts.delete(requestId);
+	earlyAdmissionVerdicts.set(requestId, verdict);
+	while (earlyAdmissionVerdicts.size > 32) {
+		const oldest = earlyAdmissionVerdicts.keys().next().value;
+		if (oldest === undefined) break;
+		earlyAdmissionVerdicts.delete(oldest);
+	}
+}
+
+function rememberEarlyAdmittedDraft(
+	requestId: string,
+	entry: EarlyAdmittedSnapshot,
+): void {
+	earlyAdmittedDrafts.delete(requestId);
+	earlyAdmittedDrafts.set(requestId, entry);
+	while (earlyAdmittedDrafts.size > EARLY_ADMITTED_DRAFTS_MAX) {
+		const oldest = earlyAdmittedDrafts.keys().next().value;
+		if (oldest === undefined) break;
+		earlyAdmittedDrafts.delete(oldest);
+	}
+}
+
+/**
+ * Signal that SSE observed `admission.accepted` (or a matching durable owner
+ * row / `message_start`) for `requestId`. Clears `draft.pending` and marks
+ * `earlyAdmitted: true` so the composer unlocks without cancelling the
+ * background `withBusyResends` confirmation loop.
+ */
+export function noteAdmissionAccepted(
+	sessionId: string,
+	requestId: string,
+): void {
+	if (!requestId) return;
+	const waiter = admissionWaiters.get(requestId);
+	if (waiter) {
+		admissionWaiters.delete(requestId);
+		waiter.resolve({ kind: "accepted" });
+	}
+	if (confirmedAdmissions.has(requestId)) return;
+	recordEarlyVerdict(requestId, { kind: "accepted" });
+	const state = useCanonicalSessionsStore.getState();
+	let matchedKey: string | null = null;
+	for (const [key, draft] of Object.entries(state.drafts)) {
+		if (draft.admissionRequestId !== requestId) continue;
+		if (
+			sessionId &&
+			draft.sessionId &&
+			draft.sessionId !== sessionId &&
+			draft.warmId !== sessionId &&
+			key !== sessionId
+		) {
+			continue;
+		}
+		matchedKey = key;
+		break;
+	}
+	if (!matchedKey) return;
+	const draft = state.drafts[matchedKey];
+	if (!draft || !draft.pending) return;
+	const resolvedSessionId = sessionId || draft.sessionId || matchedKey;
+	rememberEarlyAdmittedDraft(requestId, {
+		key: matchedKey,
+		sessionId: resolvedSessionId,
+		draft: { ...draft, pending: false, earlyAdmitted: false },
+		replay: false,
+		attempted: draft.admissionAttempted ?? true,
+		text: draft.submittedText ?? "",
+	});
+	state.updateDraft(matchedKey, { pending: false, earlyAdmitted: true });
+}
+
+/**
+ * Signal that SSE observed `admission.failed` (or a background HTTP retry loop
+ * ended in terminal failure) for `requestId`. Stops background retries, routes
+ * copy/retryability through `sendFailureCopy`, and stores late failures under a
+ * per-request key whenever a newer follow-up draft owns `send:<sessionId>`.
+ */
+export function noteAdmissionFailed(
+	sessionId: string,
+	requestId: string,
+	detail?: string,
+	code?: string,
+	rawError?: unknown,
+): void {
+	if (!requestId) return;
+	if (confirmedAdmissions.has(requestId)) return;
+	const bg = backgroundAdmissions.get(requestId);
+	if (bg) {
+		bg.settled = true;
+		backgroundAdmissions.delete(requestId);
+		bg.retryAbort.abort();
+	}
+	const verdict: AdmissionVerdict = { kind: "failed", code, detail };
+	const waiter = admissionWaiters.get(requestId);
+	if (waiter) {
+		admissionWaiters.delete(requestId);
+		earlyAdmissionVerdicts.delete(requestId);
+		waiter.resolve(verdict);
+		return;
+	}
+	const saved = earlyAdmittedDrafts.get(requestId) ?? bg;
+	if (saved && sessionId && saved.sessionId && saved.sessionId !== sessionId) {
+		return;
+	}
+	const err =
+		rawError ??
+		new DesktopControlError(
+			statusForAdmissionCode(code),
+			typeof detail === "string" && detail.trim().length > 0
+				? detail
+				: SEND_FAILURE_COPY.generic,
+			undefined,
+			code,
+		);
+	const replayedAttempt = saved?.replay === true;
+	const attempted = saved?.attempted ?? true;
+	const sourceText = saved?.text ?? "";
+	const leadingSlash = isLeadingSlashRefusal(err, sourceText);
+	const failureCode = leadingSlash
+		? LEADING_SLASH_CODE
+		: (code ?? sendFailureCode(err));
+	const klass = sendFailureClass(err, replayedAttempt);
+	const copy = sendFailureCopy(err, failureCode, replayedAttempt);
+	const rowIdentity = sessionId || saved?.sessionId;
+	if (
+		rowIdentity &&
+		klass === "unknown" &&
+		attempted &&
+		peekLocalEcho(rowIdentity, requestId) === "owner"
+	) {
+		confirmDurableAdmission(requestId);
+		return;
+	}
+	const patch: Partial<ChatDraft> = {
+		pending: false,
+		earlyAdmitted: false,
+		admissionAttempted: klass === "unknown" && attempted,
+		error: copy.message,
+		errorCode: copy.code ?? failureCode,
+		errorRetry: copy.retry,
+		errorCause: copy.cause,
+	};
+	earlyAdmittedDrafts.delete(requestId);
+	let appliedToDraft = false;
+	useCanonicalSessionsStore.setState((current) => {
+		let existingKey: string | null = null;
+		for (const [key, draft] of Object.entries(current.drafts)) {
+			if (draft.admissionRequestId === requestId) {
+				existingKey = key;
+				break;
+			}
+		}
+		const baseDraft = existingKey ? current.drafts[existingKey] : saved?.draft;
+		if (!baseDraft) return current;
+		appliedToDraft = true;
+		const preferredKey = saved?.key ?? existingKey ?? baseDraft.key;
+		const preferredOwner = current.drafts[preferredKey];
+		const preferredFree =
+			!preferredOwner || preferredOwner.admissionRequestId === requestId;
+		const resolvedSession =
+			sessionId || saved?.sessionId || baseDraft.sessionId || preferredKey;
+		const targetKey = preferredFree
+			? preferredKey
+			: existingKey && existingKey !== preferredKey
+				? existingKey
+				: perRequestDraftKey(resolvedSession, requestId);
+		const drafts = { ...current.drafts };
+		if (existingKey && existingKey !== targetKey) {
+			delete drafts[existingKey];
+		}
+		drafts[targetKey] = {
+			...baseDraft,
+			key: targetKey,
+			sessionId: baseDraft.sessionId ?? (sessionId || saved?.sessionId),
+			...patch,
+		};
+		return { drafts };
+	});
+	// Only cache the failure verdict when neither an active waiter nor a draft
+	// row existed yet (out-of-order early SSE frame). Once applied to a draft,
+	// clear any cached verdict so a subsequent user Retry (`replay`) dispatches.
+	if (appliedToDraft) {
+		earlyAdmissionVerdicts.delete(requestId);
+	} else {
+		recordEarlyVerdict(requestId, verdict);
+	}
+}
+
+/** O(1) check used on hot snapshot parsing paths to skip draft scans when idle. */
+export function hasActiveAdmissionTracking(): boolean {
+	return (
+		admissionWaiters.size > 0 ||
+		earlyAdmittedDrafts.size > 0 ||
+		backgroundAdmissions.size > 0
+	);
+}
+
+/**
+ * O(1) check for whether `requestId` is currently tracked as an in-flight or
+ * early-admitted send. Prevents snapshot hydration loops from passing every
+ * historical user row into `confirmDurableAdmission` and evicting real entries
+ * from `confirmedAdmissions`.
+ */
+export function isTrackedAdmissionId(requestId: string): boolean {
+	return (
+		admissionWaiters.has(requestId) ||
+		earlyAdmittedDrafts.has(requestId) ||
+		backgroundAdmissions.has(requestId)
+	);
+}
+
+/**
+ * Retire an early-admission rollback snapshot and parked `earlyAdmitted` draft
+ * once HTTP succeeds or the owner's durable user row lands. Never deletes a
+ * newer concurrent follow-up draft sharing `send:<sessionId>`.
+ */
+export function confirmDurableAdmission(requestId: string): void {
+	if (!requestId) return;
+	recordConfirmedAdmission(requestId);
+	const bg = backgroundAdmissions.get(requestId);
+	if (bg) {
+		bg.settled = true;
+		backgroundAdmissions.delete(requestId);
+		bg.retryAbort.abort();
+	}
+	const saved = earlyAdmittedDrafts.get(requestId) ?? bg;
+	earlyAdmittedDrafts.delete(requestId);
+	earlyAdmissionVerdicts.delete(requestId);
+	const current = useCanonicalSessionsStore.getState();
+	let removeKey: string | null = null;
+	let hasOtherPending = false;
+	for (const [key, draft] of Object.entries(current.drafts)) {
+		if (
+			draft.admissionRequestId === requestId &&
+			draft.earlyAdmitted === true &&
+			draft.error === undefined
+		) {
+			removeKey = key;
+		} else if (
+			saved &&
+			draft.pending === true &&
+			(key === saved.key || draft.sessionId === saved.sessionId)
+		) {
+			hasOtherPending = true;
+		}
+	}
+	if (saved && !hasOtherPending) {
+		settleSendComposerRecords(saved.key, saved.sessionId);
+	}
+	if (removeKey) {
+		useCanonicalSessionsStore.setState((state) => {
+			const row = state.drafts[removeKey as string];
+			if (
+				!row ||
+				row.admissionRequestId !== requestId ||
+				row.error !== undefined
+			)
+				return state;
+			const drafts = { ...state.drafts };
+			delete drafts[removeKey as string];
+			return { drafts };
+		});
+	}
+}
+
+/** Test helper to clear pending early-admission tracking maps between runs. */
+export function __resetAdmissionSignals(): void {
+	for (const bg of backgroundAdmissions.values()) {
+		bg.settled = true;
+		bg.retryAbort.abort();
+	}
+	backgroundAdmissions.clear();
+	admissionWaiters.clear();
+	earlyAdmissionVerdicts.clear();
+	earlyAdmittedDrafts.clear();
+	confirmedAdmissions.clear();
+}
+
+export async function withBusyResends<T>(
+	run: () => Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		try {
 			return await run();
 		} catch (error) {
 			if (
+				signal?.aborted ||
 				attempt >= BUSY_RESENDS ||
 				!(error instanceof DesktopControlError) ||
 				error.code !== RUNTIME_BUSY_CODE
@@ -2834,20 +3325,101 @@ export async function withBusyResends<T>(run: () => Promise<T>): Promise<T> {
 				Math.max(0, error.retryAfterMs ?? BUSY_RESEND_DEFAULT_WAIT_MS),
 				BUSY_RESEND_MAX_WAIT_MS,
 			);
-			await new Promise((resolve) => setTimeout(resolve, wait));
+			await new Promise<void>((resolve) => {
+				if (signal?.aborted) {
+					resolve();
+					return;
+				}
+				const onAbort = () => {
+					clearTimeout(timer);
+					resolve();
+				};
+				const timer = setTimeout(() => {
+					signal?.removeEventListener("abort", onAbort);
+					resolve();
+				}, wait);
+				signal?.addEventListener("abort", onAbort, { once: true });
+			});
+			if (signal?.aborted) throw error;
 		}
 	}
 }
 
+type BusyResendOutcome =
+	| { via: "http" }
+	| {
+			via: "early-accepted";
+			httpPromise: Promise<void> | null;
+			retryAbort: AbortController;
+	  };
+
 /**
- * `sessions.message`, under that policy.
+ * `sessions.message`, under `withBusyResends`, racing against SSE
+ * `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
+ * instead of staying frozen across slow replies or busy-resend backoffs.
+ *
+ * When `admission.accepted` wins the race, `withBusyResends` stays ALIVE in the
+ * background (the backend emits `admission.accepted` before engaging the
+ * runtime) so `503 runtime_busy` retries continue and terminal HTTP failures
+ * surface even if no SSE `admission.failed` frame arrives.
  */
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
-): Promise<void> {
-	await withBusyResends(async () => {
-		await desktopResult(request);
+): Promise<BusyResendOutcome> {
+	const prior = earlyAdmissionVerdicts.get(request.requestId);
+	if (prior?.kind === "failed") {
+		earlyAdmissionVerdicts.delete(request.requestId);
+		throw new DesktopControlError(
+			statusForAdmissionCode(prior.code),
+			prior.detail ?? SEND_FAILURE_COPY.generic,
+			undefined,
+			prior.code,
+		);
+	}
+	if (prior?.kind === "accepted") {
+		earlyAdmissionVerdicts.delete(request.requestId);
+		return {
+			via: "early-accepted",
+			httpPromise: null,
+			retryAbort: new AbortController(),
+		};
+	}
+	const retryAbort = new AbortController();
+	let keepBackgroundAlive = false;
+	const verdictPromise = new Promise<AdmissionVerdict>((resolve) => {
+		admissionWaiters.set(request.requestId, { resolve });
 	});
+	const httpPromise = withBusyResends(async () => {
+		await desktopResult(request);
+	}, retryAbort.signal);
+	try {
+		const outcome = await Promise.race<
+			{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
+		>([
+			httpPromise.then(() => ({ via: "http" as const })),
+			verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
+		]);
+		if (outcome.via === "http") {
+			return { via: "http" };
+		}
+		if (outcome.verdict.kind === "accepted") {
+			// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
+			// attaches durable confirmation and terminal-failure reporting.
+			keepBackgroundAlive = true;
+			return { via: "early-accepted", httpPromise, retryAbort };
+		}
+		retryAbort.abort();
+		httpPromise.catch(() => {});
+		throw new DesktopControlError(
+			statusForAdmissionCode(outcome.verdict.code),
+			outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
+			undefined,
+			outcome.verdict.code,
+		);
+	} finally {
+		if (!keepBackgroundAlive) retryAbort.abort();
+		admissionWaiters.delete(request.requestId);
+	}
 }
 
 /*
@@ -2874,6 +3446,81 @@ async function messageWithBusyResend(
  */
 const lastAdmissionSeam = new Map<string, AdmissionSeam>();
 
+/**
+ * In-flight `sessions.draft` mint requests, keyed by draft key -> `requestId`.
+ *
+ * `onComposerInput` now fires on every non-empty edit so draft warming re-arms
+ * cleanly after a model/cwd/peer change, `restageDraft`, `retireDraftWarm`, or
+ * transient mint failure. Tracking the active mint's `requestId` keeps repeat
+ * keystrokes while a mint is in flight to an O(1) synchronous no-op, while a
+ * selection change that rotates `draftRequestId` can immediately issue a fresh
+ * mint and a transient failure clears the entry so the next keystroke retries
+ * under the same receipt key.
+ */
+const draftWarmInFlight = new Map<string, string>();
+
+/**
+ * Semantic equality for two draft model selections (`setDraftModel` guard).
+ *
+ * Mirrors `draftPreviewKey` and `desktop-contract.ts` (`null` and `undefined`
+ * both spell "no choice" for the selection, `reasoning_effort`, and
+ * `fast_mode`), so re-picking the same model/effort/fast_mode leaves
+ * `createRequestId`, `draftRequestId`, and any already-warmed `warmId` intact.
+ */
+function draftModelsEqual(
+	a: DesktopModelSelection | null | undefined,
+	b: DesktopModelSelection | null | undefined,
+): boolean {
+	if (a === b) return true;
+	if (!a && !b) return true;
+	if (!a || !b) return false;
+	return (
+		a.provider === b.provider &&
+		a.model_id === b.model_id &&
+		(a.reasoning_effort ?? null) === (b.reasoning_effort ?? null) &&
+		(a.fast_mode ?? null) === (b.fast_mode ?? null)
+	);
+}
+
+/**
+ * The delivery mode each busy send was pressed with, by request id.
+ *
+ * THE ONE CLIENT-SIDE SOURCE THE WAITING LABEL NEEDS. The backend publishes
+ * WHICH messages wait (`frontend.queued_steering[]`, whose `id` is this same
+ * request id) but not HOW each one will reach the turn, so the mode is
+ * remembered here at the press and joined to the queue by id in
+ * `busy-wait.ts`. It is client-local by design (spec §C): a reload loses the
+ * entries and the row loses its label rather than mislabelling it.
+ *
+ * BOUNDED AT 100, oldest out first: an entry is dead the moment its id leaves
+ * the queue, but nothing tells this module when that happens (the queue is read
+ * by the transcript, not written by this store), so the bound is what keeps a
+ * long session's map from growing without one. 100 is larger than the queue any
+ * turn holds in practice and small enough to stay a rounding error.
+ */
+const BUSY_SEND_MODES_LIMIT = 100;
+const busySendModeById = new Map<string, "steer" | "queue" | "both">();
+
+/** Record the mode a busy send was pressed with, for the transcript's label. */
+export function noteBusySend(
+	requestId: string,
+	mode: "steer" | "queue" | "both" | undefined,
+): void {
+	if (mode === undefined) return;
+	busySendModeById.set(requestId, mode);
+	// A `Map` iterates in insertion order, so the first key is the oldest.
+	while (busySendModeById.size > BUSY_SEND_MODES_LIMIT) {
+		const oldest = busySendModeById.keys().next().value;
+		if (oldest === undefined) break;
+		busySendModeById.delete(oldest);
+	}
+}
+
+/** The modes recorded so far, for `busyWaitLabels`. Read-only to callers. */
+export function busySendModes(): ReadonlyMap<string, string> {
+	return busySendModeById;
+}
+
 /** Create and admission are intentionally separate receipts. A response lost
  * between them retains its exact IDs and payload; retry never reallocates or
  * deletes work that may already have been admitted by the owner. */
@@ -2891,6 +3538,19 @@ export async function admitChatDraft(
 		files?: ChatFile[];
 		mode: "prompt" | "steer";
 		cwd: string;
+		/**
+		 * How a busy send reaches the running turn (see `submittedDelivery`). The
+		 * gate (`features.busy_delivery`, busy, non-steer) is applied by the
+		 * caller; the store only pins it so a replay resends the same body.
+		 */
+		delivery?: "steer" | "queue" | "both";
+		/**
+		 * The same press's mode even when `delivery` does not ride the body (a
+		 * plain-Enter steer send is the legacy body). Recorded with
+		 * `noteBusySend` for the transcript's waiting label only: it never
+		 * reaches the wire.
+		 */
+		busyMode?: "steer" | "queue" | "both";
 		/**
 		 * How the message was produced (arch §4.2): `typed`, `dictated`, or
 		 * `mixed` since the box last emptied. Carriage only.
@@ -2973,6 +3633,18 @@ export async function admitChatDraft(
 	// anywhere below would reopen the gap between what the guard enforces and
 	// what the composer says about it.
 	const text = normalizeSendText(input.text);
+	// Guard against accidental duplicate submission of an early-admitted message
+	// whose background HTTP confirmation has not settled yet, while allowing a
+	// different follow-up message immediately on the unlocked composer.
+	for (const bg of backgroundAdmissions.values()) {
+		if (
+			!bg.settled &&
+			(bg.key === key || (sessionId && bg.sessionId === sessionId)) &&
+			payloadMatchesClaim(bg.draft, text, input.attachments)
+		) {
+			return null;
+		}
+	}
 	/*
 	 * ONE SEND IN FLIGHT, AND ONE COMPARISON - the two facts this function's exit
 	 * rests on, which is why they are stated together.
@@ -3060,6 +3732,16 @@ export async function admitChatDraft(
 	const inputPath =
 		replay && previous ? previous.submittedInputPath : input.inputPath;
 	/*
+	 * THE SAME PINNING RULE GOVERNS `delivery`, FOR THE SAME REASON: it is part
+	 * of the hashed body, so the lost-response case must replay the value the
+	 * FIRST attempt sent. Replay verbatim INCLUDING ABSENCE, exactly like
+	 * `inputMode` above: on replay a turn that has since gone idle recomputes
+	 * to no delivery, and re-deriving would hash a different body for the same
+	 * request id — the one thing the pin exists to prevent.
+	 */
+	const delivery =
+		replay && previous ? previous.submittedDelivery : input.delivery;
+	/*
 	 * And the id follows the same rule: the last attempt's id when this is the same
 	 * message, a fresh one when it is not. A first send has no previous payload, so it
 	 * keeps the id the draft was staged with (`stageDraft`'s own mint) - that is the id
@@ -3095,6 +3777,7 @@ export async function admitChatDraft(
 		submittedImages: images,
 		submittedFiles: files,
 		submittedMode: mode,
+		submittedDelivery: delivery,
 		submittedInputMode: inputMode,
 		submittedInputPath: inputPath,
 		/*
@@ -3147,8 +3830,8 @@ export async function admitChatDraft(
 			// record keeps its image keys across the swap.
 			images: images.map((image, index) => ({
 				id: `${admissionRequestId}:${index}`,
-				data: image.data_b64,
-				attachment: null,
+				data: isChatImageRef(image) ? null : image.data_b64,
+				attachment: isChatImageRef(image) ? image.digest : null,
 				mimeType: image.mime_type,
 			})),
 			documents: documentsOf(files ?? [], admissionRequestId),
@@ -3241,6 +3924,44 @@ export async function admitChatDraft(
 			 * that can await.
 			 */
 			if (paintIdentity) movePendingSendIdentity(paintIdentity, id);
+			/*
+			 * PREWARM THE NEW SESSION'S `/events` STREAM IMMEDIATELY ON COLD /
+			 * UNADOPTED CREATE (Fix U4): when `id === liveDraft.warmId`, the pane's
+			 * live draft SSE stream is already open and preserved in place by
+			 * `useCanonicalSessionStream`, so opening a second stream would be pure
+			 * waste. When this send did not adopt an already-open draft stream
+			 * (cold/fast send before mint, older daemon, or backend fallback to a
+			 * fresh id), start the SSE request right here — before `await seam(id)`,
+			 * `sessions.message`, and React passive effects — so the stream opens in
+			 * parallel with message admission and `useCanonicalSessionStream` adopts
+			 * it on commit.
+			 */
+			const liveAfterCreate = useCanonicalSessionsStore.getState();
+			const liveDraft = liveAfterCreate.drafts[key];
+			// Gate on `activeDraftKey === key` so a background draft whose create
+			// resolves after the user switched to another conversation/draft does
+			// not evict the active navigation's prewarm or leak an unclaimed stream.
+			if (
+				liveAfterCreate.activeDraftKey === key &&
+				liveDraft &&
+				liveDraft.warmId !== id
+			) {
+				try {
+					invokePrewarmSessionStream(id, {
+						remoteOwned: remoteOwnedId(
+							liveAfterCreate.sessions,
+							liveAfterCreate.placementFacts,
+							id,
+						),
+						displayMode: readPrewarmDisplayMode(),
+						hideCrossSession:
+							readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
+					});
+				} catch {
+					// Best-effort optimisation: a failed or unavailable prewarm simply
+					// lets `useCanonicalSessionStream` open its own subscription.
+				}
+			}
 			/*
 			 * AND THE CATALOGUE IS RE-READ HERE (S5), on the create's OWN answer
 			 * rather than after the send resolves. The sidebar's draft row drops the
@@ -3340,8 +4061,37 @@ export async function admitChatDraft(
 		 * for the create hop, and this only settles its final text.
 		 */
 		if (id) replacePendingSendText(id, admissionRequestId, rendered);
+		/*
+		 * THE LABEL'S MODE IS THE BODY'S MODE, NOT THIS PRESS'S (agent review
+		 * round 1, R-1). On a replay `delivery` above is the FIRST attempt's pinned
+		 * value - the receipt hash demands it - while `input.busyMode` is whatever
+		 * THIS retry pressed. A lost-response retry of a queued message sent with
+		 * plain Enter (the default steer) would otherwise record `steer` for a body
+		 * the owner holds as `queue`, and the row would claim a steer that never
+		 * happened; a queue chord over a pinned steer body would claim the reverse.
+		 * So the entry is read off the body actually sent: the effective `delivery`,
+		 * whose absence already means steer.
+		 *
+		 * ONLY A BUSY SEND EARNS AN ENTRY. A first attempt's busy-ness is the
+		 * press's own (`busyMode` is present exactly when the page decided the turn
+		 * was running); a replay's is pinned with its body, where `mode` is `steer`
+		 * for a busy send and `prompt` for an idle one. Deriving on a replay also
+		 * repairs an entry the 100-entry bound evicted between attempts, or one a
+		 * first attempt never wrote. A press the gate refused has no entry and no replay:
+		 * nothing was admitted.
+		 *
+		 * Recorded just before the request, as before: an entry no queue will ever
+		 * name draws nothing, so a failed attempt costs a slot and nothing else.
+		 */
+		const bodyMode = delivery ?? "steer";
+		const busySend =
+			replay && previous ? mode !== "prompt" : input.busyMode !== undefined;
+		noteBusySend(admissionRequestId, busySend ? bodyMode : undefined);
 		inFlight = "sessions.message";
-		await messageWithBusyResend({
+		// Explicit retry reuses `admissionRequestId` for backend receipt dedup;
+		// drop any stale verdict left by the previous attempt so Retry #1 sends HTTP.
+		if (replay) earlyAdmissionVerdicts.delete(admissionRequestId);
+		const admitted = await messageWithBusyResend({
 			op: "sessions.message",
 			sessionId: id,
 			requestId: admissionRequestId,
@@ -3349,9 +4099,127 @@ export async function admitChatDraft(
 			images: images.length ? images : undefined,
 			...(files?.length ? { files } : {}),
 			mode,
+			delivery,
 			inputMode,
 			inputPath,
 		});
+		if (admitted.via === "early-accepted") {
+			const settledSessionId = id;
+			const snapshotDraft = useCanonicalSessionsStore.getState().drafts[key];
+			const baseDraft: ChatDraft = snapshotDraft
+				? { ...snapshotDraft, sessionId: settledSessionId, pending: false }
+				: {
+						...draft,
+						key,
+						sessionId: settledSessionId,
+						pending: false,
+						submittedText: text,
+						submittedAttachments: input.attachments,
+					};
+			const earlyKey = perRequestDraftKey(settledSessionId, admissionRequestId);
+			const replayedAttempt = replay && previous?.admissionAttempted === true;
+			const entry: EarlyAdmittedSnapshot = {
+				key,
+				earlyKey,
+				sessionId: settledSessionId,
+				draft: { ...baseDraft, earlyAdmitted: false },
+				replay: replayedAttempt,
+				attempted,
+				text,
+			};
+			// Register and attach `.then` handlers BEFORE awaiting `adoptPendingConsole`
+			// so a background HTTP rejection during that microtask is never unhandled.
+			let bg: BackgroundAdmission | null = null;
+			if (!confirmedAdmissions.has(admissionRequestId)) {
+				rememberEarlyAdmittedDraft(admissionRequestId, entry);
+				if (admitted.httpPromise) {
+					bg = {
+						...entry,
+						requestId: admissionRequestId,
+						retryAbort: admitted.retryAbort,
+						settled: false,
+					};
+					backgroundAdmissions.set(admissionRequestId, bg);
+					const trackedBg = bg;
+					admitted.httpPromise.then(
+						() => {
+							if (trackedBg.settled) return;
+							trackedBg.settled = true;
+							backgroundAdmissions.delete(admissionRequestId);
+							confirmDurableAdmission(admissionRequestId);
+						},
+						(bgError: unknown) => {
+							if (trackedBg.settled) return;
+							trackedBg.settled = true;
+							backgroundAdmissions.delete(admissionRequestId);
+							noteAdmissionFailed(
+								settledSessionId,
+								admissionRequestId,
+								bgError instanceof Error ? bgError.message : undefined,
+								sendFailureCode(bgError),
+								bgError,
+							);
+						},
+					);
+				}
+			}
+			await adoptPendingConsole(key, id);
+			if (confirmedAdmissions.has(admissionRequestId)) {
+				if (bg) {
+					bg.settled = true;
+					backgroundAdmissions.delete(admissionRequestId);
+				}
+				store.finishDraft(key, id);
+				useCanonicalSessionsStore.setState({ error: null });
+			} else if (bg?.settled) {
+				// Background HTTP already rejected while awaiting `adoptPendingConsole`;
+				// `noteAdmissionFailed` placed the classified error row, just flip nav if needed.
+				useCanonicalSessionsStore.setState((state) => ({
+					error: null,
+					...(state.activeDraftKey === key
+						? { activeDraftKey: null, activeSessionId: id }
+						: {}),
+				}));
+			} else {
+				// Park the unconfirmed draft under its per-request key instead of
+				// retiring it immediately so `send:<id>` is free for a follow-up send
+				// without losing duplicate-send/switch-away safety or clobbering.
+				lastAdmissionSeam.delete(key);
+				draftWarmInFlight.delete(key);
+				useCanonicalSessionsStore.setState((state) => {
+					const drafts = { ...state.drafts };
+					if (drafts[key]?.admissionRequestId === admissionRequestId) {
+						delete drafts[key];
+					}
+					drafts[earlyKey] = {
+						...baseDraft,
+						key: earlyKey,
+						sessionId: id,
+						pending: false,
+						earlyAdmitted: true,
+					};
+					return {
+						drafts,
+						error: null,
+						...(state.activeDraftKey === key
+							? { activeDraftKey: null, activeSessionId: id }
+							: {}),
+					};
+				});
+			}
+			return id;
+		}
+		confirmDurableAdmission(admissionRequestId);
+		/*
+		 * THE DRAFT'S CONSOLE, HANDED OVER BEFORE THE ROW RETIRES.
+		 *
+		 * Order matters: `finishDraft` is what moves the UI to the conversation, and
+		 * the pane that mounts there reads the listing immediately. Adopting first
+		 * means that read already finds the surfaces; the other order would paint the
+		 * new conversation's empty console for the round trip and offer a `+` beside
+		 * a shell that exists. The call cannot fail the send (see its own note).
+		 */
+		await adoptPendingConsole(key, id);
 		store.finishDraft(key, id);
 		// A send that landed retires every message about the send that did not.
 		// `createSession` records its failure page-level and only `fetchSessions`/
@@ -3496,6 +4364,12 @@ export async function admitChatDraft(
 				// press touched (`settleSendComposerRecords`), so the extra settle
 				// this arm used to perform on the post-flip identity alone is gone
 				// with it.
+				//
+				// AND THE DRAFT'S CONSOLE MOVES WITH IT, before the retire for the
+				// reason the other arm states: the pane of the conversation this send
+				// created must find its terminals on the first read, not one round trip
+				// later.
+				await adoptPendingConsole(key, id);
 				store.finishDraft(key, id);
 				return id;
 			}
@@ -3860,6 +4734,22 @@ export type CatalogueHeadState = {
 	tailCursor: string | null;
 	/** Whether an extension has ever been requested; see `tailCursor`. */
 	tailStarted: boolean;
+	/**
+	 * The listing's FRONTIER CLOCK (ms): the mtime of the last idle local row the
+	 * deepest page read so far carried, captured WHEN that page arrived
+	 * (`pageFrontierMs`), or null when no page carried one. The sidebar withholds
+	 * non-running remote rows at or below it (`localHorizonMs`).
+	 *
+	 * WHY CAPTURED AND NOT READ LIVE (agent review round 1, R2): the bound holds
+	 * for that row's mtime at read time. Touching the conversation later moves
+	 * its live clock to now, and a live read then hid every remote row. It moves
+	 * with `tailCursor`'s rule: page-one answers seed it until an extension is
+	 * requested, then only extensions move it (deeper pages, older clocks).
+	 *
+	 * Optional because fixtures and states written before it existed read as
+	 * "no frontier", which withholds more rather than less.
+	 */
+	frontierMs?: number | null;
 	/** True once an answer said this is the whole catalogue. */
 	complete: boolean;
 	/** Single flight for the tail extension. */
@@ -4135,6 +5025,11 @@ export function scopeAnswerRows(args: {
 type CanonicalSessionsState = {
 	sessions: CanonicalSessionRow[];
 	/**
+	 * O(1) id -> row lookup kept in lockstep with `sessions` on every state write.
+	 * Derived and never persisted (excluded by `partialize`).
+	 */
+	sessionsById: Readonly<Record<string, CanonicalSessionRow>>;
+	/**
 	 * The server's durable settings intents, mirrored (`features.settings_intents`).
 	 *
 	 * NOT PERSISTED - `partialize` names its keys and this is not one - because
@@ -4278,6 +5173,8 @@ type CanonicalSessionsState = {
 	 * field too), so that shape is closed in the same commit.
 	 */
 	validatingSessionId: string | null;
+	/** A close handoff needs positive proof for its own switch, not a cleared gate. */
+	sessionValidationReceipt: { ticket: object; confirmed: boolean } | null;
 	/**
 	 * A pin press that did not survive, held until the user presses again.
 	 *
@@ -4959,6 +5856,8 @@ type CanonicalSessionsState = {
 		superseded: number;
 		unknown: number;
 		deferred: number;
+		/** Drawn, token-bearing marks the client could not name in the request. */
+		unsupported: number;
 	}>;
 	/**
 	 * Apply one `session_status` frame to its row, and retire a dead epoch's stamps.
@@ -5018,7 +5917,10 @@ type CanonicalSessionsState = {
 		 */
 		counts?: SessionStatusFrameCounts,
 	) => void;
-	openSession: (sessionId: string) => Promise<boolean>;
+	openSession: (
+		sessionId: string,
+		validationTicket?: object,
+	) => Promise<boolean>;
 	stageDraft: (target?: ChatTarget, fresh?: boolean) => string;
 	/**
 	 * Re-stage the pane's ACTIVE draft under a picked identity, carrying the
@@ -5366,9 +6268,21 @@ export const unreadMarkKind = unreadCompletionKind;
  * it: sending that would only inflate the batch, and counting it would put a
  * number in the label that no click can honour.
  */
-export const unreadAckableRows = (
-	rows: CanonicalSessionRow[],
-): CanonicalSessionRow[] => rows.filter(isUnreadAckableCompletion);
+export const classifyUnreadAckableRows = (rows: CanonicalSessionRow[]) => {
+	const ackable: CanonicalSessionRow[] = [];
+	let unsupported = 0;
+	for (const row of rows) {
+		if (!isUnreadAckableCompletion(row)) continue;
+		// Discovery can draw these marks, but naming one would refuse the entire
+		// batch. Report them separately from both eligibility and backend outcomes.
+		if (bulkReceiptSessionIdPattern.test(row.session_id)) ackable.push(row);
+		else unsupported++;
+	}
+	return { ackable, unsupported };
+};
+
+export const unreadAckableRows = (rows: CanonicalSessionRow[]) =>
+	classifyUnreadAckableRows(rows).ackable;
 
 /** How many rows a click would name; zero hides the control entirely. */
 export const unreadAckableCount = (rows: CanonicalSessionRow[]): number =>
@@ -5694,6 +6608,7 @@ function unboundDraftRow(draft: ChatDraft): ChatDraft {
 		submittedAttachments: undefined,
 		submittedImages: undefined,
 		submittedMode: undefined,
+		submittedDelivery: undefined,
 		submittedInputMode: undefined,
 		submittedInputPath: undefined,
 		submittedAt: undefined,
@@ -6220,10 +7135,247 @@ export function mergePersistedSession(
 	return next;
 }
 
+const EMPTY_SESSIONS_BY_ID: Readonly<Record<string, CanonicalSessionRow>> =
+	Object.freeze(Object.create(null) as Record<string, CanonicalSessionRow>);
+
+function buildSessionsById(
+	sessions: readonly CanonicalSessionRow[],
+): Readonly<Record<string, CanonicalSessionRow>> {
+	if (sessions.length === 0) return EMPTY_SESSIONS_BY_ID;
+	const map: Record<string, CanonicalSessionRow> = Object.create(null);
+	for (let i = 0; i < sessions.length; i += 1) {
+		const row = sessions[i];
+		map[row.session_id] = row;
+	}
+	return map;
+}
+
+function withSyncedSessionsById(
+	state: CanonicalSessionsState,
+	patch: unknown,
+): unknown {
+	if (patch === state || patch === null || typeof patch !== "object") {
+		return patch;
+	}
+	const record = patch as Partial<CanonicalSessionsState>;
+	if (
+		"sessions" in record &&
+		Array.isArray(record.sessions) &&
+		record.sessions !== state.sessions &&
+		!(
+			"sessionsById" in record &&
+			record.sessionsById !== undefined &&
+			record.sessionsById !== state.sessionsById
+		)
+	) {
+		return { ...record, sessionsById: buildSessionsById(record.sessions) };
+	}
+	return patch;
+}
+
+type PersistedCanonicalSessions = Partial<CanonicalSessionsState>;
+
+let lastForgottenSource: CanonicalSessionsState["forgotten"] | null = null;
+let lastForgottenPersisted: CanonicalSessionsState["forgotten"] = {};
+let lastDraftsSource: CanonicalSessionsState["drafts"] | null = null;
+let lastDraftsPersisted: CanonicalSessionsState["drafts"] = {};
+let lastCanonicalPartialTuple: {
+	activeSessionId: string | null;
+	activeDraftKey: string | null;
+	cwd: string;
+	forgotten: CanonicalSessionsState["forgotten"];
+	drafts: CanonicalSessionsState["drafts"];
+	result: PersistedCanonicalSessions;
+} | null = null;
+let lastCanonicalWrittenStorage: Storage | null = null;
+let lastCanonicalWrittenState: PersistedCanonicalSessions | null = null;
+let lastCanonicalWrittenVersion: number | undefined;
+
+function resetCanonicalPersistCache(): void {
+	lastCanonicalPartialTuple = null;
+	lastCanonicalWrittenStorage = null;
+	lastCanonicalWrittenState = null;
+	lastCanonicalWrittenVersion = undefined;
+}
+
+function partializeCanonicalSessions(
+	state: CanonicalSessionsState,
+): PersistedCanonicalSessions {
+	if (
+		lastCanonicalPartialTuple !== null &&
+		state.activeSessionId === lastCanonicalPartialTuple.activeSessionId &&
+		state.activeDraftKey === lastCanonicalPartialTuple.activeDraftKey &&
+		state.cwd === lastCanonicalPartialTuple.cwd &&
+		state.forgotten === lastCanonicalPartialTuple.forgotten &&
+		state.drafts === lastCanonicalPartialTuple.drafts
+	) {
+		return lastCanonicalPartialTuple.result;
+	}
+	if (state.forgotten !== lastForgottenSource) {
+		lastForgottenSource = state.forgotten;
+		lastForgottenPersisted = Object.fromEntries(
+			Object.entries(state.forgotten).map(([id, fact]) => [
+				id,
+				{ at: 0, title: fact.title },
+			]),
+		);
+	}
+	if (state.drafts !== lastDraftsSource) {
+		lastDraftsSource = state.drafts;
+		lastDraftsPersisted = Object.fromEntries(
+			Object.entries(state.drafts).map(([key, draft]) => [
+				key,
+				{
+					...draft,
+					pending: false,
+					earlyAdmitted: undefined,
+					warmId: undefined,
+					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
+					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
+					// preserving lightweight `digest` image refs and disk file paths.
+					...(draft.submittedImages
+						? {
+								submittedImages: draft.submittedImages.filter(isChatImageRef),
+							}
+						: {}),
+					...(draft.submittedAttachments
+						? {
+								submittedAttachments: draft.submittedAttachments.filter(
+									(item) =>
+										!(
+											typeof item === "string" &&
+											(item.startsWith("data:") || item.startsWith("blob:"))
+										),
+								),
+							}
+						: {}),
+					...(draft.undelivered
+						? {
+								undelivered: {
+									...draft.undelivered,
+									attachments: draft.undelivered.attachments.filter(
+										(item) =>
+											!(
+												typeof item === "string" &&
+												(item.startsWith("data:") || item.startsWith("blob:"))
+											),
+									),
+								},
+							}
+						: {}),
+				},
+			]),
+		);
+	}
+	const result: PersistedCanonicalSessions = {
+		activeSessionId: state.activeSessionId,
+		activeDraftKey: state.activeDraftKey,
+		cwd: state.cwd,
+		forgotten: lastForgottenPersisted,
+		drafts: lastDraftsPersisted,
+	};
+	lastCanonicalPartialTuple = {
+		activeSessionId: state.activeSessionId,
+		activeDraftKey: state.activeDraftKey,
+		cwd: state.cwd,
+		forgotten: state.forgotten,
+		drafts: state.drafts,
+		result,
+	};
+	return result;
+}
+
+const canonicalSessionsRawStorage =
+	quotaSafePersistStorage<PersistedCanonicalSessions>({
+		storeName: "canonical-sessions-storage",
+		lastResort: shrinkPersistedSessions,
+	});
+
+// Skip `JSON.stringify` + `localStorage.setItem` completely when Zustand's
+// persist wrapper fires for non-persisted fields (`sessions`, `loading`,
+// `error`, `answerSeq`, `settingsIntents`). `partializeCanonicalSessions`
+// returns the exact cached object ref whenever the 5 persisted field refs match.
+const canonicalSessionsPersistStorage: PersistStorage<PersistedCanonicalSessions> =
+	{
+		getItem: (name) => {
+			resetCanonicalPersistCache();
+			return canonicalSessionsRawStorage.getItem(name);
+		},
+		setItem: (name, value) => {
+			let currentStorage: Storage | null = null;
+			try {
+				currentStorage = globalThis.localStorage ?? null;
+			} catch {
+				currentStorage = null;
+			}
+			if (
+				currentStorage !== null &&
+				currentStorage === lastCanonicalWrittenStorage &&
+				value.state === lastCanonicalWrittenState &&
+				value.version === lastCanonicalWrittenVersion
+			) {
+				return;
+			}
+			canonicalSessionsRawStorage.setItem(name, value);
+			lastCanonicalWrittenStorage = currentStorage;
+			lastCanonicalWrittenState = value.state;
+			lastCanonicalWrittenVersion = value.version;
+		},
+		removeItem: (name) => {
+			resetCanonicalPersistCache();
+			canonicalSessionsRawStorage.removeItem(name);
+		},
+	};
+
+type CanonicalSessionsCreator = StateCreator<
+	CanonicalSessionsState,
+	[["zustand/persist", unknown]],
+	[]
+>;
+
+function createWithSessionsById(
+	creator: (
+		set: Parameters<CanonicalSessionsCreator>[0],
+		get: Parameters<CanonicalSessionsCreator>[1],
+	) => CanonicalSessionsState,
+): CanonicalSessionsCreator {
+	return (rawSet, get, api) => {
+		const wrapPartial = (partial: unknown): unknown =>
+			typeof partial === "function"
+				? (state: CanonicalSessionsState) =>
+						withSyncedSessionsById(
+							state,
+							(partial as (s: CanonicalSessionsState) => unknown)(state),
+						)
+				: withSyncedSessionsById(get(), partial);
+		const set: Parameters<CanonicalSessionsCreator>[0] = (
+			partial: unknown,
+			replace?: boolean,
+		) => {
+			if (replace === true) {
+				rawSet(wrapPartial(partial) as never, true);
+				return;
+			}
+			rawSet(wrapPartial(partial) as never, replace);
+		};
+		const origApiSetState = api.setState;
+		// Keep `sessionsById` synchronized for direct external `setState` calls too.
+		api.setState = (partial: unknown, replace?: boolean) => {
+			if (replace === true) {
+				origApiSetState(wrapPartial(partial) as never, true);
+				return;
+			}
+			origApiSetState(wrapPartial(partial) as never, replace);
+		};
+		return creator(set, get);
+	};
+}
+
 export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 	persist(
-		(set, get) => ({
+		createWithSessionsById((set, get) => ({
 			sessions: [],
+			sessionsById: EMPTY_SESSIONS_BY_ID,
 			settingsIntents: EMPTY_SETTINGS_INTENTS,
 			/*
 			 * Each writer commits only when the transition returned a NEW mirror: the
@@ -6245,16 +7397,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				});
 			},
 			applySettingsIntentFrame: (sessionId, kind, intent) => {
+				const current = get().settingsIntents;
+				const next = applyIntentFrame(current, sessionId, kind, intent);
+				if (next === current) return;
 				set((state) => {
-					const next = applyIntentFrame(
-						state.settingsIntents,
-						sessionId,
-						kind,
-						intent,
-					);
-					return next === state.settingsIntents
+					const updated =
+						state.settingsIntents === current
+							? next
+							: applyIntentFrame(
+									state.settingsIntents,
+									sessionId,
+									kind,
+									intent,
+								);
+					return updated === state.settingsIntents
 						? state
-						: { settingsIntents: next };
+						: { settingsIntents: updated };
 				});
 			},
 			applySettingsIntentSlots: (sessionId, slots) => {
@@ -6321,6 +7479,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			activeDraftKey: null,
 			drafts: {},
 			validatingSessionId: null,
+			sessionValidationReceipt: null,
 			pinFailure: null,
 			pinFacts: {},
 			answerSeq: 0,
@@ -6342,6 +7501,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				nextCursor: null,
 				tailCursor: null,
 				tailStarted: false,
+				frontierMs: null,
 				complete: false,
 				loading: false,
 				error: null,
@@ -6385,6 +7545,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 */
 			setCwd: (cwd) =>
 				set((state) => {
+					// Re-selecting the identical directory must not wipe `warmId` and
+					// throw away an already-warmed runtime.
+					if (state.cwd === cwd) return {};
 					const rows = Object.entries(state.drafts);
 					if (!rows.some(([, draft]) => !draft.sessionId)) return { cwd };
 					return {
@@ -6420,9 +7583,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * across a press cannot supersede that press - the pin's (`PinFact`) or
 				 * the archive's (`archiveFacts`).
 				 */
-				const answerAt = get().answerSeq + 1;
-				set({ answerSeq: answerAt });
-				set({ loading: true, error: null });
+				const currentState = get();
+				const answerAt = currentState.answerSeq + 1;
+				// Fold answerSeq and loading/error into a single transition (skipping
+				// redundant loading/error writes when already loading with no error).
+				set(
+					currentState.loading && currentState.error === null
+						? { answerSeq: answerAt }
+						: { answerSeq: answerAt, loading: true, error: null },
+				);
 				try {
 					const result = await coalesceSessionCatalogueRequest(
 						limit,
@@ -6791,6 +7960,12 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 										? state.head.tailCursor
 										: answerCursor,
 								tailStarted: state.head.tailStarted,
+								// Same seeding rule as `tailCursor`, for the same reason.
+								frontierMs: answerComplete
+									? null
+									: state.head.tailStarted
+										? (state.head.frontierMs ?? null)
+										: pageFrontierMs(page),
 								complete: answerComplete,
 								loading: false,
 								error: null,
@@ -6938,6 +8113,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								 * extension has said nothing about the head page (QA round 2, Q2).
 								 */
 								tailCursor: nextCursor,
+								/*
+								 * The frontier moves with the cursor. A page with no idle local row
+								 * (all active band) keeps the previous one: core sorts that band
+								 * first, so idle rows below it are bounded by no newer clock.
+								 */
+								frontierMs:
+									pageFrontierMs(page) ?? state.head.frontierMs ?? null,
 								// The tail reached the end only when it says so. `head.at`
 								// is deliberately NOT advanced: it stamps the answer that
 								// is allowed to settle FACTS, and an extension must never be
@@ -7717,6 +8899,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					activeSessionId,
 					activeDraftKey: null,
 					validatingSessionId: null,
+					sessionValidationReceipt: null,
 				});
 			},
 			/*
@@ -7763,6 +8946,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					activeDraftKey: key,
 					activeSessionId: null,
 					validatingSessionId: null,
+					sessionValidationReceipt: null,
 					error: null,
 				});
 			},
@@ -7773,13 +8957,19 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * for a window the user is no longer waiting in.
 			 */
 			confirmSessionLive: (sessionId) => {
-				if (sessionId && get().validatingSessionId === sessionId)
-					set({ validatingSessionId: null });
+				const state = get();
+				if (!sessionId || state.validatingSessionId !== sessionId) return;
+				const receipt = state.sessionValidationReceipt;
+				set({
+					validatingSessionId: null,
+					sessionValidationReceipt: receipt && { ...receipt, confirmed: true },
+				});
 			},
 			confirmSessionMissing: (sessionId) => {
 				if (!sessionId || get().validatingSessionId !== sessionId) return;
 				set({
 					validatingSessionId: null,
+					sessionValidationReceipt: null,
 					...forgetSession(get(), sessionId),
 				});
 				/*
@@ -7821,20 +9011,36 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				);
 			},
 			applyAttention: (sessionId, attention) => {
+				const current = get();
+				const merged = mergeAttentionInto(
+					current.sessions,
+					sessionId,
+					attention,
+				);
+				// Pre-`set` identity guard avoids invoking Zustand's persist wrapper on
+				// unchanged frames.
+				if (merged === current.sessions) return;
 				set((state) => {
-					const sessions = mergeAttentionInto(
-						state.sessions,
-						sessionId,
-						attention,
+					const sessions =
+						state.sessions === current.sessions
+							? merged
+							: mergeAttentionInto(state.sessions, sessionId, attention);
+					if (sessions === state.sessions) return state;
+					const updatedRow = sessions.find(
+						(row) => row.session_id === sessionId,
 					);
-					// Identity, not equality: an unchanged merge must not re-render every
-					// row of a 500-row sidebar for a beat that carried nothing new.
-					return sessions === state.sessions ? state : { ...state, sessions };
+					const sessionsById: Record<string, CanonicalSessionRow> = updatedRow
+						? Object.assign(Object.create(null), state.sessionsById, {
+								[sessionId]: updatedRow,
+							})
+						: buildSessionsById(sessions);
+					return { ...state, sessions, sessionsById };
 				});
 			},
 			applyAttentionMany: (states) => {
-				set((state) => {
-					let sessions = state.sessions;
+				if (states.length === 0) return;
+				const applyBatch = (base: CanonicalSessionRow[]) => {
+					let sessions = base;
 					for (const attention of states) {
 						/*
 						 * The identity is DERIVED from the state's own namespaced
@@ -7861,6 +9067,16 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							attention,
 						);
 					}
+					return sessions;
+				};
+				const current = get();
+				const merged = applyBatch(current.sessions);
+				if (merged === current.sessions) return;
+				set((state) => {
+					const sessions =
+						state.sessions === current.sessions
+							? merged
+							: applyBatch(state.sessions);
 					return sessions === state.sessions ? state : { ...state, sessions };
 				});
 			},
@@ -7869,11 +9085,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * Enumerated from the STORE rather than from the rendered list, which is
 				 * what makes the control's own count and this batch the same fact: a
 				 * search filter over the sidebar cannot make a visible count disagree
-				 * with the set that is sent. The predicate itself is `unreadAckableRows`
-				 * — the ONE home of that rule, so the surface's label and this request
-				 * cannot drift apart.
+				 * with the set that is sent. The same classification drives the sidebar
+				 * explanation, so skipped marks cannot drift into the count or batch.
 				 */
-				const items = unreadAckableRows(get().sessions).map((row) => ({
+				const { ackable, unsupported } = classifyUnreadAckableRows(
+					get().sessions,
+				);
+				const items = ackable.map((row) => ({
 					sessionId: row.session_id,
 					completionToken: row.attention?.completion_token as string,
 				}));
@@ -7890,6 +9108,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						superseded: 0,
 						unknown: 0,
 						deferred: 0,
+						unsupported,
 					};
 				const receipt = await desktopResult<CompletionAttentionAckReceipt>({
 					op: "attention.seen",
@@ -7910,13 +9129,55 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					superseded: receipt.superseded.length,
 					unknown: receipt.unknown.length,
 					deferred,
+					unsupported,
 				};
 			},
 			applySessionStatus: (sessionId, status, revision, epoch, counts) => {
+				// Scan before calling `set()` or cloning `state.sessions` so no-op
+				// status frames allocate nothing and skip Zustand's persist wrapper.
+				const inspect = (list: readonly CanonicalSessionRow[]) => {
+					let index = -1;
+					let hasForeignEpoch = false;
+					for (let i = 0; i < list.length; i += 1) {
+						const row = list[i];
+						if (row.session_id === sessionId) index = i;
+						if (
+							!hasForeignEpoch &&
+							(row.status_epoch !== undefined ||
+								row.status_revision !== undefined) &&
+							row.status_epoch !== epoch
+						) {
+							hasForeignEpoch = true;
+						}
+					}
+					let targetUnchanged = true;
+					if (index >= 0) {
+						const row = list[index];
+						const countsMoved =
+							counts !== undefined &&
+							(Object.keys(counts) as (keyof SessionStatusFrameCounts)[]).some(
+								(key) => row[key] !== counts[key],
+							);
+						targetUnchanged =
+							!countsMoved &&
+							row.status?.code === status.code &&
+							row.status?.label === status.label &&
+							row.status_revision === revision &&
+							row.status_epoch === epoch;
+					}
+					return { index, hasForeignEpoch, targetUnchanged };
+				};
+				const pre = inspect(get().sessions);
+				if (!pre.hasForeignEpoch && (pre.index < 0 || pre.targetUnchanged)) {
+					return;
+				}
 				set((state) => {
-					const index = state.sessions.findIndex(
-						(row) => row.session_id === sessionId,
+					const { index, hasForeignEpoch, targetUnchanged } = inspect(
+						state.sessions,
 					);
+					if (!hasForeignEpoch && (index < 0 || targetUnchanged)) {
+						return state;
+					}
 					/*
 					 * EVERY STAMP FROM ANOTHER EPOCH IS RETIRED, not every stamp when the
 					 * epoch merely moved: a row stamped with THIS epoch (a list response
@@ -7924,7 +9185,26 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * first frame of its epoch) holds a live counter, and dropping it would
 					 * hand a later, staler list the win it is being denied.
 					 */
-					let retired = false;
+					if (!hasForeignEpoch) {
+						const sessions = state.sessions.slice();
+						const updatedRow: CanonicalSessionRow = {
+							...sessions[index],
+							...counts,
+							status,
+							status_revision: revision,
+							status_epoch: epoch,
+						};
+						sessions[index] = updatedRow;
+						return {
+							...state,
+							sessions,
+							sessionsById: Object.assign(
+								Object.create(null),
+								state.sessionsById,
+								{ [sessionId]: updatedRow },
+							) as Record<string, CanonicalSessionRow>,
+						};
+					}
 					const sessions = state.sessions.map((row) => {
 						if (
 							(row.status_epoch === undefined &&
@@ -7932,7 +9212,6 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							row.status_epoch === epoch
 						)
 							return row;
-						retired = true;
 						// Omitted rather than set to `undefined`: "no stamp" is an absent key,
 						// which is what the list merge and the wire both read.
 						const {
@@ -7942,34 +9221,19 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						} = row;
 						return rest;
 					});
-					if (index < 0) return retired ? { ...state, sessions } : state;
-					const row = sessions[index];
-					// Identity, not equality: an unchanged frame must not re-render every
-					// row of a 500-row sidebar for a level that carried nothing new.
-					const countsMoved =
-						counts !== undefined &&
-						(Object.keys(counts) as (keyof SessionStatusFrameCounts)[]).some(
-							(key) => row[key] !== counts[key],
-						);
-					const unchanged =
-						!countsMoved &&
-						row.status?.code === status.code &&
-						row.status?.label === status.label &&
-						row.status_revision === revision &&
-						row.status_epoch === epoch;
-					if (unchanged && !retired) return state;
-					if (!unchanged)
+					if (index >= 0 && !targetUnchanged) {
 						sessions[index] = {
-							...row,
+							...sessions[index],
 							...counts,
 							status,
 							status_revision: revision,
 							status_epoch: epoch,
 						};
+					}
 					return { ...state, sessions };
 				});
 			},
-			openSession: async (sessionId) => {
+			openSession: async (sessionId, validationTicket) => {
 				/*
 				 * RE-SELECTING THE ROW THE VIEW IS ALREADY ON IS A NO-OP.
 				 *
@@ -8001,6 +9265,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * a log; `useCompletionView` is the only reader.
 				 */
 				if (get().activeSessionId === sessionId && !get().activeDraftKey) {
+					// An explicit repeat selection replaces a close intent even though it
+					// does not reopen the send gate or restart the stream.
+					if (get().sessionValidationReceipt)
+						set({ sessionValidationReceipt: null });
 					get().rearmReadAck(sessionId);
 					return true;
 				}
@@ -8048,15 +9316,18 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * check, and with no read in flight there is nothing for a newer
 				 * navigation to supersede. Latest-wins is now the plain `set` below.
 				 */
-				set({
+				// Fold the read-ack rearm into the same store update so opening a
+				// conversation triggers one state transition and one persist write.
+				set((state) => ({
 					activeSessionId: sessionId,
 					activeDraftKey: null,
 					validatingSessionId: sessionId,
+					sessionValidationReceipt: validationTicket
+						? { ticket: validationTicket, confirmed: false }
+						: null,
 					error: null,
-				});
-				// The same stamp as the no-op arm above, for the same reason: this press is
-				// the operator's statement that they are looking at this conversation now.
-				get().rearmReadAck(sessionId);
+					readAckRearm: rearmedReadAck(state.readAckRearm, sessionId),
+				}));
 				return true;
 			},
 			stageDraft: (target, fresh = false) => {
@@ -8131,6 +9402,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				set((state) => ({
 					activeDraftKey: key,
 					validatingSessionId: null,
+					sessionValidationReceipt: null,
 					error: null,
 					drafts: {
 						...state.drafts,
@@ -8201,7 +9473,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				 * pair written here is the one `openDraft` leaves: a staged draft and no
 				 * selected conversation.
 				 */
-				set({ activeSessionId: null, validatingSessionId: null });
+				set({
+					activeSessionId: null,
+					validatingSessionId: null,
+					sessionValidationReceipt: null,
+				});
 				if (from) {
 					/*
 					 * THE WORDS THAT HAVE NOT BEEN ADOPTED YET GO FIRST (agent review round 2,
@@ -8318,6 +9594,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 */
 					const present = state.drafts[key];
 					if (!present) return {};
+					// Re-selecting the identical model/effort/fast_mode must not rotate
+					// request keys or drop an already-warmed runtime (`setDraftPeer`
+					// enforces the same invariant directly above).
+					if (draftModelsEqual(present.model, model)) return {};
 					return {
 						drafts: {
 							...state.drafts,
@@ -8386,7 +9666,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const state = get();
 				if (!state.draftWarmable) return;
 				const draft = state.drafts[key];
-				if (!draft || draft.sessionId || draft.warmId || !state.cwd) return;
+				if (
+					!draft ||
+					draft.pending ||
+					draft.sessionId ||
+					draft.warmId ||
+					!state.cwd
+				)
+					return;
 				/*
 				 * A DRAFT DESTINED FOR A PEER IS NOT WARMED HERE, and there would be nothing to
 				 * warm: `sessions.draft` registers an id on THIS daemon's registry while the
@@ -8405,6 +9692,16 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				const requestId = draft.draftRequestId ?? crypto.randomUUID();
 				if (!draft.draftRequestId)
 					get().updateDraft(key, { draftRequestId: requestId });
+				// Synchronous O(1) dedup while this exact mint request is already in
+				// flight: repeat keystrokes wait for the active mint instead of firing
+				// duplicate `sessions.draft` calls, while a rotated `draftRequestId`
+				// (from a selection change) still proceeds immediately.
+				if (draftWarmInFlight.get(key) === requestId) return;
+				draftWarmInFlight.set(key, requestId);
+				const clearInFlight = () => {
+					if (draftWarmInFlight.get(key) === requestId)
+						draftWarmInFlight.delete(key);
+				};
 				/*
 				 * Omitted when nothing was picked, exactly as `sessions.create` and the
 				 * preview omit it: the configured default is the backend's to resolve.
@@ -8424,17 +9721,22 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					...(wireModel ? { model: wireModel } : {}),
 				})
 					.then((result) => {
+						clearInFlight();
 						/*
 						 * Adopt the id only if this row is still the draft that asked and is
-						 * still waiting for it. A discarded row is gone; a selection change
-						 * regenerated the request id, so this answer names a superseded
+						 * still waiting for it. A discarded row is gone; a row whose send is
+						 * already in flight (`row.pending`) has already issued `sessions.create`
+						 * without this id, so stamping `warmId` here would open `/events` and
+						 * fire `sessions.warm` for a throwaway ~283 MB runtime; a selection
+						 * change regenerated the request id, so this answer names a superseded
 						 * draft; a row that already has an id, or a session, is past this
-						 * question. Stamping any of those would warm the wrong thing or
-						 * leak an id nothing consumes.
+						 * question. Stamping any of those would warm the wrong thing or leak
+						 * an id nothing consumes.
 						 */
 						const row = get().drafts[key];
 						if (
 							row &&
+							!row.pending &&
 							!row.warmId &&
 							!row.sessionId &&
 							row.draftRequestId === requestId
@@ -8442,9 +9744,11 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							get().updateDraft(key, { warmId: result.draft_id });
 					})
 					.catch(() => {
+						clearInFlight();
 						// Silent, precisely like the session warm: this fires from TYPING, it
-						// gates nothing, and the next keystroke retries under the SAME
-						// request id — so a lost response heals instead of leaking a draft.
+						// gates nothing, and clearing in-flight tracking lets the next
+						// keystroke retry under the SAME request id — so a lost response heals
+						// instead of leaking a draft.
 					});
 			},
 			finishDraft: (key, sessionId) =>
@@ -8456,6 +9760,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * the last message's composition.
 					 */
 					lastAdmissionSeam.delete(key);
+					draftWarmInFlight.delete(key);
 					/*
 					 * The message is on the owner, so nothing about it is in flight
 					 * or waiting to be reconciled any more. Done here rather than by
@@ -8592,6 +9897,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * memory this action owns (`discardPendingSends`).
 					 */
 					lastAdmissionSeam.delete(key);
+					draftWarmInFlight.delete(key);
 					/*
 					 * A LIVE SEND HOP IS WITHHELD FROM THE ACTS, NOT REFUSED HERE (UX round 1's
 					 * U2, remediation, 2026-09-27): the sidebar disables the discard control for
@@ -8738,6 +10044,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							useConversationInputStore.getState().inputByConversation[key];
 						if (composerRow) removedComposer[key] = composerRow;
 						delete drafts[key];
+						draftWarmInFlight.delete(key);
 						useConversationInputStore.getState().clearAll(key);
 						if (state.activeDraftKey === key) activeCleared = true;
 					}
@@ -8810,6 +10117,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							draftBelongsToSession(draft, sessionId) &&
 							draft.admissionAttempted === true &&
 							draft.pending !== true &&
+							draft.earlyAdmitted !== true &&
 							draft.submittedText !== undefined
 						);
 					});
@@ -8868,6 +10176,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						submittedAttachments: _attachments,
 						submittedImages: _images,
 						submittedMode: _mode,
+						submittedDelivery: _delivery,
 						submittedInputMode: _inputMode,
 						submittedInputPath: _inputPath,
 						heldClaimCode: _claimCode,
@@ -9530,7 +10839,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						Object.keys(deviceFacts).length === 0 &&
 						peerSnapshotAt === undefined
 					)
-						return {};
+						return state;
 					return {
 						sessions,
 						placementFacts: facts,
@@ -9542,7 +10851,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					};
 				});
 			},
-		}),
+		})),
 		{
 			name: "canonical-sessions-storage",
 			/*
@@ -9552,64 +10861,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * text, and trims `forgotten` to its newest entries - it only ever runs
 			 * once the platform has refused the full and the image-free copies.
 			 */
-			storage: quotaSafePersistStorage<Partial<CanonicalSessionsState>>({
-				storeName: "canonical-sessions-storage",
-				lastResort: shrinkPersistedSessions,
-			}),
+			storage: canonicalSessionsPersistStorage,
 			merge: mergePersistedSession,
-			partialize: (state) => ({
-				activeSessionId: state.activeSessionId,
-				activeDraftKey: state.activeDraftKey,
-				cwd: state.cwd,
-				/*
-				 * THE TOMBSTONES GO WITH IT, SO THE UI'S OWN GONE-STATE SURVIVES A
-				 * RELOAD (QA round 2's Q1, second half).
-				 *
-				 * A daemon that keeps answering 200 for a conversation it has just been
-				 * told to delete - which is what QA measured, and what the round sent to
-				 * the backend - leaves the client nothing to read the deletion from after
-				 * a reload: the stream opens, the transcript hydrates, and the pane
-				 * offers a writable composer over a conversation the user removed. What
-				 * THIS window did, it knows, and that is a durable fact about its own act
-				 * rather than a claim about the store: persisting it is what lets the pane
-				 * land on the missing-session notice on the first paint after a reload.
-				 *
-				 * `at` IS DELIBERATELY NOT PERSISTED, and 0 is the correct value for a
-				 * restored one: the stamp orders a tombstone against reads that were in
-				 * flight INSIDE one process, and a reload has none. Written as 0, any page
-				 * the fresh process asks for outranks the record, so the resurrection rule
-				 * still revives a conversation the store really does carry again - a
-				 * restored tombstone self-heals on the first page that lists the id, while
-				 * a page that omits it leaves the id hidden, which is the same rule the
-				 * live process applies one second earlier.
-				 */
-				forgotten: Object.fromEntries(
-					Object.entries(state.forgotten).map(([id, fact]) => [
-						id,
-						{ at: 0, title: fact.title },
-					]),
-				),
-				drafts: Object.fromEntries(
-					Object.entries(state.drafts).map(([key, draft]) => [
-						key,
-						{
-							...draft,
-							pending: false,
-							/*
-							 * `warmId` is the one row field that must NOT survive a reload: it
-							 * names a registry entry in a daemon this process cannot make claims
-							 * about, and a reload cannot know whether that daemon restarted in
-							 * between. The next keystroke re-mints instead — `draftRequestId`
-							 * DOES persist, so on a daemon that still holds the draft the
-							 * receipt replays the SAME id, and on one that does not the mint
-							 * is simply fresh. Either way the pane never carries an id it has
-							 * not just proved its daemon answers for.
-							 */
-							warmId: undefined,
-						},
-					]),
-				),
-			}),
+			partialize: partializeCanonicalSessions,
 		},
 	),
 );

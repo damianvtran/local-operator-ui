@@ -83,9 +83,8 @@
  *    demand has been spent at the hard top only a DELIBERATE act re-arms it —
  *    clicking the affordance, or a keystroke that means "start of
  *    conversation". This is the clause that stops a resting finger from
- *    walking the whole conversation into memory. (The affordance is a control
- *    only while the slot is `idle` or `failed`; while it is `windowed` the row
- *    is a statement and the keystroke — Home — is the deliberate route.)
+ *    walking the whole conversation into memory. The load affordance also works
+ *    for already-fetched rows held back by the render window.
  * 5. LOCAL GROWTH BEFORE NETWORK GROWTH. Rows already fetched but not mounted
  *    (the render window) are free to reveal; a durable page is a round trip.
  *    Revealing both for one gesture would show the reader two reveals stacked,
@@ -319,7 +318,7 @@ export type PagingState = {
 	 * clicked "Load earlier messages" is not making a prediction about where
 	 * they are, they are stating what they want.
 	 */
-	deliberate: boolean;
+	deliberate: boolean | "history-control";
 	/** One follow-up demand held while a reveal is in flight. */
 	retained: boolean;
 	/** A reveal is in flight; nothing else may be spent. */
@@ -470,7 +469,7 @@ export type PagingInput = {
 	 */
 	continuous: boolean;
 	/** An explicit ask: the affordance, or a start-of-conversation keystroke. */
-	deliberate: boolean;
+	deliberate: PagingState["deliberate"];
 	/** Whether the content was already against its top edge when this arrived. */
 	atHardTop: boolean;
 	/**
@@ -643,6 +642,8 @@ export const noteInput = (
 			? input.travelledPx >= TRAVEL_MIN_PX
 			: state.actTravelled || input.travelledPx >= TRAVEL_MIN_PX,
 		continuation: false,
+		// Only the press (not a subsequent ordinary input) gets the tail exception.
+		deliberate: Boolean(state.deliberate),
 		turnedAround: false,
 		chainFetch: 0,
 		chainInvisible: 0,
@@ -657,7 +658,7 @@ export const noteInput = (
 			...base,
 			clampLatched: false,
 			failures: 0,
-			deliberate: true,
+			deliberate: input.deliberate,
 			// An explicit ask is its own act: whatever the previous gesture spent
 			// says nothing about the click the reader just made.
 			actFetchSpent: false,
@@ -946,6 +947,18 @@ export function spendWindows(
 	return { inZone: geo.distanceFromTopPx <= zonePx };
 }
 
+const retirePending = (state: PagingState): PagingState =>
+	state.armed || state.continuation || state.pageWidenOwed
+		? {
+				...state,
+				armed: false,
+				deliberate: false,
+				pressDemand: false,
+				continuation: false,
+				pageWidenOwed: false,
+			}
+		: state;
+
 /**
  * Decide whether to spend a demand now, and on what.
  *
@@ -970,13 +983,7 @@ export const decide = (
 		// Nothing left to reveal. Disarm rather than hold a demand that a later
 		// page arriving from elsewhere (a live turn, a session reload) would let
 		// fire without the reader having asked for anything.
-		return {
-			action: "none",
-			state:
-				state.armed || state.continuation
-					? { ...state, armed: false, deliberate: false, continuation: false }
-					: state,
-		};
+		return { action: "none", state: retirePending(state) };
 	}
 
 	// A reader pinned to the newest row is reading the present. Growing the past
@@ -1005,10 +1012,29 @@ export const decide = (
 	// and the demand is spent as before, and a reader who leaves the tail gives a
 	// fresh gesture that arms a fresh demand — the retained one was never what
 	// delivered their page.
-	if (geo.followingTail && geo.scrollable) {
-		return state.armed
-			? { action: "none", state: { ...state, armed: false } }
-			: { action: "none", state };
+	// Rule 6 and ordinary continuations share the act's reveal ceiling. A debt
+	// bypasses the tail only if the debt door below can pay it with a local widen.
+	const revealsLeft = state.revealsThisAct < MAX_CHAIN_REVEALS;
+	const canPayWiden =
+		state.pageWidenOwed &&
+		growth === "widen" &&
+		state.chainWiden < MAX_CHAIN_WIDEN &&
+		revealsLeft;
+	// A short range can put the older edge within the tail tolerance. Only the
+	// control's press or an already-owed local widen gets through there, not an
+	// ordinary gesture or a continuation that would fetch another page.
+	const nearOlderEdge = geo.distanceFromTopPx <= TAIL_EPS_PX;
+	const pressedNearTop =
+		state.armed && state.deliberate === "history-control" && nearOlderEdge;
+	if (
+		geo.followingTail &&
+		geo.scrollable &&
+		!pressedNearTop &&
+		!(canPayWiden && nearOlderEdge)
+	) {
+		// A refused debt is no more spendable than a refused demand. Drop both
+		// here so the slot stops claiming a load and the pump stops retrying it.
+		return { action: "none", state: retirePending(state) };
 	}
 
 	const zonePx = prefetchZonePx(geo.clientHeight);
@@ -1044,18 +1070,6 @@ export const decide = (
 	const settled =
 		now - state.lastInputAt >= SETTLE_MS ||
 		geo.distanceFromTopPx <= HARD_TOP_PX;
-	/*
-	 * The ACT's cross-door reveal ceiling, computed here because EVERY door that
-	 * can spend without fresh input has to consult it: the rule-6 debt door below
-	 * and the continuation guard further down. The doors share the act, so a chain
-	 * that alternates them would satisfy each door's own bound (MAX_CHAIN_WIDEN,
-	 * MAX_CHAIN_FETCH, MAX_CHAIN_INVISIBLE) while exceeding the act's — those
-	 * per-door bounds are deliberately independent of this one, which is exactly
-	 * why a door that tested only its own bound is not enough. Reading this at
-	 * every such door is what keeps the two from drifting; the equality of the
-	 * constants below is a fact about today's numbers, never a guarantee.
-	 */
-	const revealsLeft = state.revealsThisAct < MAX_CHAIN_REVEALS;
 
 	/*
 	 * Rule 6's debt is paid FIRST, ahead of every prediction about where the
@@ -1085,17 +1099,12 @@ export const decide = (
 	 * reader asked — rule 2's one reveal per act, delivered late rather than
 	 * never.
 	 */
-	if (
-		state.pageWidenOwed &&
-		growth === "widen" &&
-		state.chainWiden < MAX_CHAIN_WIDEN &&
-		revealsLeft
-	) {
+	if (canPayWiden) {
 		// The debt waits for the reader to stop, like every other reveal (rule 3):
 		// it is a fact about rows they cannot see yet, not a licence to mount
 		// under motion. The debt itself survives the wait — `pageWidenOwed` is
-		// cleared only by the spend, a turn-around, or a session change — and the
-		// pump re-runs this on the settle that follows.
+		// cleared by the spend or when it is no longer wanted or payable — and
+		// the pump re-runs this on the settle that follows.
 		if (!settled) return { action: "none", state };
 		return spend(
 			{
@@ -1106,7 +1115,7 @@ export const decide = (
 				retained: false,
 				deliberate: false,
 			},
-			growth,
+			"widen",
 			geo,
 		);
 	}
@@ -1410,6 +1419,10 @@ export const noteSettled = (
 			);
 	const invisible =
 		paintedInvisible || (network && newRecords === 0) || pxInvisible;
+	// Newer-directed input voids the rest of the in-flight act, even if its
+	// result is invisible or left a durable page behind the window. A fresh
+	// older request clears turnedAround and can still be retained during flight.
+	const pageWidenOwed = !state.turnedAround && network && hiddenRowsAfter > 0;
 	return {
 		...state,
 		busy: false,
@@ -1419,7 +1432,7 @@ export const noteSettled = (
 		deliberate: state.retained ? state.deliberate : false,
 		retained: false,
 		turnedAround: false,
-		pageWidenOwed: network && hiddenRowsAfter > 0,
+		pageWidenOwed,
 		/*
 		 * Rule 6 needs the CONTINUATION, not just the flag, and this is the half the
 		 * first cut got wrong — measured on the real surface, not reasoned: a page
@@ -1430,9 +1443,9 @@ export const noteSettled = (
 		 * scroll up for content a widen would show, and the widen never came until
 		 * their NEXT act re-armed a demand — which is the stuck-then-jiggle report.
 		 *
-		 * A landed page that owes a widen therefore earns the continuation whatever
-		 * the reader was doing while it was in flight. The bound is unchanged where it
-		 * matters: `continuation` is spent by that one widen, the door in `decide`
+		 * A landed page that owes a widen therefore earns the continuation even if
+		 * the reader kept pushing while it was in flight. The bound is unchanged:
+		 * `continuation` is spent by that one widen, the door in `decide`
 		 * closes with it, and a page with nothing hidden (`hiddenRowsAfter === 0`)
 		 * still gets the old rule — so the 200-clamped-notches bound and the round-1
 		 * chain it was written against both stand.
@@ -1442,17 +1455,19 @@ export const noteSettled = (
 		 * `MAX_CHAIN_INVISIBLE`: a reveal the reader cannot see is not an answer, so
 		 * the act's round trip is REFUNDED (`actFetchSpent: false` - the next ask is
 		 * the same act continuing, not a second gesture) and the continuation is
-		 * armed whatever the reader was doing, bounded by the counter. A VISIBLE
+		 * armed within the counter's bound, unless the reader turned away. A VISIBLE
 		 * reveal resets the counter to zero, and that reset is what ends the chain.
 		 */
-		actFetchSpent: invisible ? false : state.actFetchSpent,
+		actFetchSpent:
+			invisible && !state.turnedAround ? false : state.actFetchSpent,
 		chainInvisible: invisible
 			? Math.min(state.chainInvisible + 1, MAX_CHAIN_INVISIBLE)
 			: 0,
 		continuation:
-			(network && hiddenRowsAfter > 0) ||
-			(invisible && state.chainInvisible + 1 < MAX_CHAIN_INVISIBLE) ||
-			(!state.retained && !state.turnedAround),
+			!state.turnedAround &&
+			(pageWidenOwed ||
+				(invisible && state.chainInvisible + 1 < MAX_CHAIN_INVISIBLE) ||
+				!state.retained),
 	};
 };
 

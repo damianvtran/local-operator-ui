@@ -219,7 +219,7 @@ const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
 const ANY_PATH = /.*/;
 
 const STUB_CONTENTS = {
-	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError} from ${JSON.stringify(
+	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError, discardHoverPrewarmedStream, discardPrewarmedStream, prewarmSessionStream, prewarmedSessionStreamId} from ${JSON.stringify(
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
 	)}
 export {DESKTOP_FOREGROUND_REQUIRED_CODE, DESKTOP_FOREGROUND_REQUIRED_MESSAGE} from ${JSON.stringify(
@@ -260,7 +260,7 @@ export const useTeams = () => ({ data: [], error: null, isLoading: false, refetc
 	"@shared/hooks/use-desktop-feed":
 		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
 	"@shared/hooks/use-connectivity-status":
-		"export const useServerHealth = () => ({ data: { online: true, snapshot: null } });",
+		"const __health = { online: true, snapshot: null }; export const useServerHealth = () => ({ data: __health }); export const useServerHealthSelector = (select) => select(__health); export const useServerOffline = () => false; export const useServerUpdating = () => false; export const useServerPairingCause = () => null;",
 	/*
 	 * `backendLoadErrorMessage` joined this list with the sidebar's remote rows:
 	 * their hover sentence resolves the network name through

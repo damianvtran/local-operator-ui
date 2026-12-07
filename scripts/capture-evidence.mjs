@@ -915,6 +915,14 @@ export const STORIES = [
 	["chat-message-input--secret-ask-refused", 1280, 620],
 	["chat-message-input--secret-ask-multi", 1280, 620],
 	["chat-message-input--blocking-secret-gate", 1280, 620],
+	/*
+	 * The jump-to-latest control's two label states. Registered so the sweep
+	 * photographs them at the shipped window's chat width: the control is one
+	 * disc above the composer, and its claim is which words it carries when
+	 * output arrived under a scrolled-up reader.
+	 */
+	["chat-scroll-to-bottom--idle", 900, 620],
+	["chat-scroll-to-bottom--new-activity", 900, 620],
 	["chat-trace--conversation", 1280, 1409],
 	["chat-trace--conversation-reasoning-open", 1280, 3327],
 	["chat-trace--question-callout", 1280, 900],
@@ -3848,6 +3856,14 @@ export const STORIES = [
 	   (design round 1, D3), and `§ 5.8`'s recorded divergence from the parent's
 	   own foot is pictured rather than only described. */
 	["chat-run-panel--reader-live-floor", 800, 700],
+	/* The reader's COMPOSER (`docs/SUBAGENT_COMPOSER.md` § 5): `reader-live`'s page
+	   with `subagent_messaging` negotiated, so the foot is the parent's own
+	   `MessageInput` addressed at the child; `reader-live` is the before half.
+	   `-split` is the "Split evenly" preset at 1280 (a 640px pane); `-resume` is a
+	   settled child, whose box says a send resumes it and offers no Stop. */
+	["chat-run-panel--reader-composer", 1280, 900],
+	["chat-run-panel--reader-composer-split", 1280, 900],
+	["chat-run-panel--reader-composer-resume", 1280, 900],
 	["chat-run-panel--reader-settled", 1280, 900],
 	["chat-run-panel--reader-failed", 1280, 900],
 	["chat-run-panel--reader-nested", 1280, 900],
@@ -4683,6 +4699,79 @@ export const STORIES = [
 					return true;
 				})()`,
 				message: "the cleared row is back to No shortcut with its Reset gone",
+			},
+		},
+	],
+	[
+		"settings-keyboard-shortcuts--sending-empty",
+		1024,
+		640,
+		{
+			expect: {
+				pollMs: 30000,
+				expression: `(() => {
+					const field = document.querySelector('input[data-shortcut-action="composer.send_queue"]');
+					if (!field) return "the send queue row is not rendered";
+					if (field.value !== "No shortcut") return "an unbound send row must read No shortcut, read " + JSON.stringify(field.value);
+					return true;
+				})()`,
+				message: "the Sending group shows three unbound send rows",
+			},
+		},
+	],
+	[
+		"settings-keyboard-shortcuts--sending-assigned",
+		1024,
+		640,
+		{
+			expect: {
+				pollMs: 30000,
+				expression: `(() => {
+					const field = document.querySelector('input[data-shortcut-action="composer.send_queue"]');
+					if (!field) return "the send queue row is not rendered";
+					if (field.value === "No shortcut") return "the captured chord did not take";
+					return true;
+				})()`,
+				message: "a captured primary+enter press is shown on the send row",
+			},
+		},
+	],
+	[
+		"settings-keyboard-shortcuts--sending-recording",
+		1024,
+		640,
+		{
+			expect: {
+				pollMs: 30000,
+				expression: `(() => {
+					const active = document.activeElement;
+					if (!active || active.getAttribute("data-shortcut-action") !== "composer.send_steer") return "the send steer field does not hold focus, so the frame is not the recording state";
+					return true;
+				})()`,
+				message: "the send recording state is the focused send field",
+			},
+		},
+	],
+	[
+		"settings-keyboard-shortcuts--sending-refused",
+		1024,
+		640,
+		{
+			expect: {
+				pollMs: 30000,
+				expression: `(() => {
+					const field = document.querySelector('input[data-shortcut-action="panel.console"]');
+					if (!field) return "the console row is not rendered";
+					const refusal = document.querySelector("output");
+					if (!refusal) return "the refusal line is not rendered";
+					return true;
+				})()`,
+				message:
+					"the console row and its refusal line are drawn before the sentence is read",
+			},
+			expectSentence: {
+				selector: "output",
+				includes: "Reserved: sends the message from the composer.",
 			},
 		},
 	],

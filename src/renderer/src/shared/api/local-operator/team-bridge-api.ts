@@ -35,6 +35,7 @@ import {
 	type TeamBridgeThreadPage,
 	type TeamBridgeThreadReadState,
 	type TeamBridgeUnread,
+	type TeamBridgeVaultItemRef,
 	teamBridgeAttachmentUploadSchema,
 	teamBridgeConversationListSchema,
 	teamBridgeConversationSchema,
@@ -421,6 +422,9 @@ export const TeamBridgeApi = {
 			   so a text-only send stays byte-identical for an older hub. */
 			attachmentIds?: readonly string[];
 			files?: readonly string[];
+			/* Vault credential pill refs (`{vault_id, item_id}` only, max 10). Omitted
+			   when empty so non-Vault sends remain byte-identical for older hubs. */
+			vaultItems?: readonly TeamBridgeVaultItemRef[];
 			/* Structured @-mentions (`team_bridge_send_mentions`). The caller
 			   gates on the capability; omitted when empty, like the images. */
 			mentions?: readonly TeamBridgeMentionRow[];
@@ -450,6 +454,14 @@ export const TeamBridgeApi = {
 				? { attachment_ids: [...input.attachmentIds] }
 				: {}),
 			...(input.files?.length ? { files: [...input.files] } : {}),
+			...(input.vaultItems?.length
+				? {
+						vault_items: input.vaultItems.map(({ vault_id, item_id }) => ({
+							vault_id,
+							item_id,
+						})),
+					}
+				: {}),
 			...(input.mentions?.length ? { mentions: [...input.mentions] } : {}),
 		});
 	},
@@ -757,6 +769,50 @@ export const TeamBridgeApi = {
 			op: "team_bridge.conversations.lifecycle",
 			conversation_id: conversationId,
 			action: archive ? "archive" : "unarchive",
+			...(await teamBridgeWriteOwner(expectedAccountId, tenantId)),
+		});
+	},
+
+	/**
+	 * Rename a channel or group. Answers the updated conversation (the hub's
+	 * GET-conversation shape); the same name is a 200 no-op. The refusals the
+	 * rename dialog names come back as `DesktopControlError` codes:
+	 * `conversation_name_taken` (409, `details.name`), `conversation_archived`
+	 * (409), 403, and 400 `field=name`. Carries the captured-owner receipt like
+	 * every conversation write; the contract route puts it in the request BODY
+	 * beside `name` (the daemon refuses a query receipt on rename).
+	 */
+	/** One atomic metadata edit; never route a topic through legacy rename. */
+	async update(
+		conversationId: string,
+		patch: { name?: string; topic?: string },
+		tenantId: string,
+		expectedAccountId: string,
+	): Promise<TeamBridgeConversation> {
+		const answer = await desktopResult<unknown>({
+			op: "team_bridge.conversations.update",
+			conversation_id: conversationId,
+			...patch,
+			...(await teamBridgeWriteOwner(expectedAccountId, tenantId)),
+			tenant_id: tenantId,
+			expected_account_id: expectedAccountId,
+		});
+		const served = teamBridgeConversationSchema.parse(answer);
+		if (served.id !== conversationId || served.tenant_id !== tenantId)
+			throw new Error("Team Bridge metadata response target mismatch");
+		return served;
+	},
+
+	async rename(
+		conversationId: string,
+		name: string,
+		tenantId?: string,
+		expectedAccountId?: string,
+	): Promise<unknown> {
+		return desktopResult<unknown>({
+			op: "team_bridge.conversations.rename",
+			conversation_id: conversationId,
+			name,
 			...(await teamBridgeWriteOwner(expectedAccountId, tenantId)),
 		});
 	},

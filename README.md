@@ -21,12 +21,12 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./resources/readme/app-shell-chat-dark.webp">
-    <source media="(prefers-color-scheme: light)" srcset="./resources/readme/app-shell-chat-light.webp">
-    <img alt="The app's chat view: an agent's reply, the run details panel with two subagents running, and their shared to-do list." src="./resources/readme/app-shell-chat-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="./resources/readme/team-run-hero-2x-dark.webp">
+    <source media="(prefers-color-scheme: light)" srcset="./resources/readme/team-run-hero-2x-light.webp">
+    <img alt="Local Operator showing the Product team in the sidebar, the manager dividing checkout recovery work among three agents, and the message composer below." src="./resources/readme/team-run-hero-2x-light.webp" width="840">
   </picture>
   <br />
-  <sub><code>the app at work</code> — a conversation with an agent, two subagents running beside it, and the to-do list they share.</sub>
+  <sub>Staged Local Operator demo: the Product team splits checkout recovery across three agents.</sub>
 </p>
 
 <br />
@@ -258,6 +258,13 @@ If you encounter issues not covered here, please:
 ## Credits
 
 Some general style and interaction UX here is inspired by [deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`).
+
+Session voice began as a local rig built around [qwen-audio-agent](https://github.com/QwenAudio/qwen-audio-agent) (QwenAudio) and
+[speech-to-speech](https://github.com/huggingface/speech-to-speech) (Hugging Face), with the Qwen3-TTS, Parakeet and Smart Turn models;
+not reviewed or endorsed by them. The voice that ships today does not run that rig. It listens with
+[Silero VAD](https://github.com/snakers4/silero-vad) (Silero Team) through [vad-web](https://github.com/ricky0123/vad) (ricky0123) on
+[ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (Microsoft), and speaks through Radient or your own ElevenLabs key.
+Licence texts for what the app redistributes are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 

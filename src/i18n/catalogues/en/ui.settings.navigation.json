@@ -20,5 +20,16 @@
 	"ui.settings.navigation.settings_sidebar.backend_settings": "Backend settings",
 	"ui.settings.navigation.settings_sidebar.application_updates": "Application updates",
 	"ui.settings.navigation.settings_sidebar.account": "Account",
-	"ui.settings.navigation.settings_page.retrying": "Retrying"
+	"ui.settings.navigation.settings_page.retrying": "Retrying",
+	"ui.settings.navigation.settings_page.close_settings": "Close settings",
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "Close (Esc)",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "General",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "Language, your profile and the application tour.",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "Models",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "The default model new chats use, and the providers your agents sign in to.",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Advanced",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "About",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "Application updates and details about this installation.",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "Models & agents",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "Filter this list by name, description or key"
 }

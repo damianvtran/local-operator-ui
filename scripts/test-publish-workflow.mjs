@@ -152,9 +152,7 @@ for (const [event, prerelease] of [
 	});
 	for (const failed of [
 		"validate-release",
-		"preflight-macos",
 		"npm-publish",
-		"open-release-window",
 		"build-macos",
 		"build-windows",
 		"build-linux",
@@ -162,7 +160,7 @@ for (const [event, prerelease] of [
 		for (const status of ["failure", "cancelled", "skipped"]) {
 			test(`${event} prerelease=${prerelease}: ${failed} ${status} blocks upload`, () => {
 				assert.equal(
-					graph(event, prerelease, { [failed]: status })["attach-to-release"],
+					graph(event, prerelease, { [failed]: status })["finalize-release"],
 					"skipped",
 				);
 			});
@@ -170,7 +168,7 @@ for (const [event, prerelease] of [
 	}
 }
 test("upload requires all platform jobs; no status-function bypass", () => {
-	assert.deepEqual(needsOf("attach-to-release").sort(), [
+	assert.deepEqual(needsOf("finalize-release").sort(), [
 		"build-linux",
 		"build-macos",
 		"build-windows",
@@ -179,21 +177,33 @@ test("upload requires all platform jobs; no status-function bypass", () => {
 	for (const job of Object.values(jobs))
 		assert.doesNotMatch(job.if || "", /always\(|failure\(|cancelled\(/);
 });
-// The pre-release window. A release is published and then built for 25-35
-// minutes; for that whole window /releases/latest answers with it while no
-// latest*.yml exists, so every running app filters the 404 into "no updates
-// available" (v0.17.2, v0.19.1, v0.19.2). The window has to open before the
-// first build and close only once the assets are attached and verified.
-const windowJobs = [
-	["open-release-window", "open"],
-	["finalize-release", "finalize"],
+// The pre-release window opens inside `validate-release` (before any publish
+// or platform build starts) and closes inside `finalize-release` (only after
+// all platform artifacts are attached).
+const windowSteps = [
+	[
+		"validate-release",
+		"Hold the release as a pre-release while it is built",
+		"open",
+		{
+			RELEASE_TAG: "${{ steps.validate.outputs.release_tag }}",
+			EXPECTED_SOURCE_SHA: "${{ steps.validate.outputs.source_sha }}",
+			EXPECTED_RELEASE_ID: "${{ steps.validate.outputs.release_id }}",
+			IS_MANUAL_DISPATCH: "${{ github.event_name == 'workflow_dispatch' }}",
+		},
+	],
+	[
+		"finalize-release",
+		"Promote the release once its assets are attached",
+		"finalize",
+		{
+			RELEASE_TAG: "${{ needs.validate-release.outputs.release_tag }}",
+			EXPECTED_SOURCE_SHA: "${{ needs.validate-release.outputs.source_sha }}",
+			EXPECTED_RELEASE_ID: "${{ needs.validate-release.outputs.release_id }}",
+			IS_MANUAL_DISPATCH: "${{ github.event_name == 'workflow_dispatch' }}",
+		},
+	],
 ];
-const WINDOW_PINS = {
-	RELEASE_TAG: "${{ needs.validate-release.outputs.release_tag }}",
-	EXPECTED_SOURCE_SHA: "${{ needs.validate-release.outputs.source_sha }}",
-	EXPECTED_RELEASE_ID: "${{ needs.validate-release.outputs.release_id }}",
-	IS_MANUAL_DISPATCH: "${{ github.event_name == 'workflow_dispatch' }}",
-};
 function localImports(file, seen = new Set()) {
 	// The sparse checkout lists modules by hand, so a module the script imports --
 	// directly, or through another module that it imports -- but the checkout omits
@@ -245,20 +255,17 @@ test("every scripts checkout in this workflow carries the whole import closure",
 				);
 		}
 	}
-	// The count is the point of the assertion: a fifth checkout is a new list this
-	// test has just started covering, and a missing one would mean this test stopped
-	// looking at a job without saying so.
 	assert.ok(
-		checkouts >= 4,
+		checkouts >= 2,
 		`only ${checkouts} scripts checkouts found in publish.yml`,
 	);
 });
-for (const [job, mode] of windowJobs) {
+for (const [job, stepName, mode, pins] of windowSteps) {
 	test(`${job} runs ${mode} with both pins and its imports checked out`, () => {
-		const run = steps(job).find((step) => step.run);
+		const run = step(job, stepName);
 		assert.equal(run.run, `node workflow/scripts/release-state.mjs ${mode}`);
 		assert.deepEqual(run.env, {
-			...WINDOW_PINS,
+			...pins,
 			GH_TOKEN: "${{ secrets.GITHUB_TOKEN }}",
 		});
 		const checkout = step(job, "Checkout workflow scripts");
@@ -270,19 +277,12 @@ for (const [job, mode] of windowJobs) {
 				new RegExp(`^\\s*${module.replace(/\./g, "\\.")}\\s*$`, "m"),
 				`${module} missing from ${job}'s checkout`,
 			);
-		// Both mutations need contents: write. A read-only override here would
-		// fail the PATCH, which is the whole point of the job.
+		// Both mutations need workflow-level contents: write.
 		assert.ok(!("permissions" in jobs[job]));
 	});
 }
-// A refused writeup (the window job failing) has to stop everything that can
-// ship something, and `npm-publish` is the one that does not look like shipping:
-// it is a sibling of the window job rather than a descendant of it, and Actions
-// only gates a job on its own `needs`, never on a sibling's failure. With the
-// edge absent, a Release whose notes were refused published to npm while every
-// installer was skipped. This case is the assertion that keeps the edge there.
 for (const [label, forced] of [
-	["cannot be held", { "open-release-window": "failure" }],
+	["cannot be validated/held/preflighted", { "validate-release": "failure" }],
 ]) {
 	test(`a release that ${label} stops every build and the npm publish`, () => {
 		const result = graph("release", false, forced);
@@ -291,43 +291,62 @@ for (const [label, forced] of [
 			"build-macos",
 			"build-windows",
 			"build-linux",
-			"attach-to-release",
 			"finalize-release",
 		])
 			assert.equal(result[job], "skipped", job);
 	});
 }
 test("the window opens before every build and closes only after attach", () => {
-	assert.deepEqual(needsOf("open-release-window"), ["validate-release"]);
+	const validateStepNames = steps("validate-release").map((s) => s.name);
+	assert.ok(
+		validateStepNames.indexOf("Validate release target") <
+			validateStepNames.indexOf(
+				"Hold the release as a pre-release while it is built",
+			),
+	);
+	assert.ok(
+		validateStepNames.indexOf(
+			"Hold the release as a pre-release while it is built",
+		) < validateStepNames.indexOf("Check required secrets"),
+	);
 	for (const job of [
 		"npm-publish",
 		"build-macos",
 		"build-windows",
 		"build-linux",
 	]) {
-		assert.ok(needsOf(job).includes("open-release-window"), job);
+		assert.ok(needsOf(job).includes("validate-release"), job);
 		assert.match(
 			jobs[job].if,
-			/needs\.open-release-window\.result == 'success'/,
+			/needs\.validate-release\.result == 'success'/,
 			job,
 		);
 	}
 	assert.deepEqual(needsOf("finalize-release").sort(), [
-		"attach-to-release",
+		"build-linux",
+		"build-macos",
+		"build-windows",
 		"validate-release",
 	]);
-	assert.match(
-		jobs["finalize-release"].if,
-		/needs\.attach-to-release\.result == 'success'/,
+	const finalizeStepNames = steps("finalize-release").map((s) => s.name);
+	assert.ok(
+		finalizeStepNames.indexOf(
+			"Revalidate and attach artifacts to existing release",
+		) <
+			finalizeStepNames.indexOf(
+				"Promote the release once its assets are attached",
+			),
+	);
+	// `finalize-release` downloads ONLY `*-artifacts`, never the intermediate
+	// `release-renderer-*` artifact built by `npm-publish`.
+	assert.equal(
+		step("finalize-release", "Download all platform artifacts").with.pattern,
+		"*-artifacts",
 	);
 });
 test("window scoping is the event variable, never a job that a repair skips", () => {
-	// A repair has to keep running the builds and the attach, so scoping the
-	// mutation with `if: github.event_name == 'release'` would either skip the
-	// repair or hold a build behind a job that never ran. The scoping is the
-	// script's IS_MANUAL_DISPATCH refusal, and both jobs stay reachable.
 	const dispatch = graph("workflow_dispatch", false);
-	for (const [job] of windowJobs) {
+	for (const [job] of windowSteps) {
 		assert.doesNotMatch(jobs[job].if || "", /event_name/);
 		assert.equal(dispatch[job], "success", job);
 	}
@@ -336,11 +355,31 @@ test("window scoping is the event variable, never a job that a repair skips", ()
 			graph(event, event === "release")["finalize-release"],
 			"success",
 		);
-	// The window is a dependency of `npm-publish` too, so the dispatch path is the
-	// case worth pinning: a repair must still REACH the npm job (the window job
-	// returns success there, having only refused to mutate), and the registry write
-	// stays skipped by that job's own event guard rather than by this edge.
 	assert.equal(graph("workflow_dispatch", false)["npm-publish"], "success");
+});
+test("shared renderer is built once on Ubuntu and reused by all platform builds with MAIN_ONLY", () => {
+	assert.equal(
+		step("npm-publish", "Upload OS-independent renderer bundle").with.name,
+		"release-renderer-${{ needs.validate-release.outputs.source_sha }}",
+	);
+	for (const job of ["build-macos", "build-windows", "build-linux"]) {
+		const dl = step(job, "Download shared Linux renderer bundle");
+		assert.ok(dl, `${job} must download shared Linux renderer bundle`);
+		assert.equal(dl.with.path, "out/renderer");
+	}
+	for (const mac of macBuildSteps()) {
+		assert.equal(mac.env.LOCAL_OPERATOR_UI_MAIN_ONLY, "true", mac.name);
+	}
+	assert.equal(
+		step("build-windows", "Build Windows app").env.LOCAL_OPERATOR_UI_MAIN_ONLY,
+		"true",
+	);
+	assert.equal(
+		step("build-linux", "Build Linux app").env.LOCAL_OPERATOR_UI_MAIN_ONLY,
+		"true",
+	);
+	// Broken signed-update auto-dispatch stays paused until INCUP_UPDATE_CONTROL is resolved.
+	assert.equal(jobs["dispatch-signed-verification"], undefined);
 });
 test("a failed promotion is terminal and cannot cascade", () => {
 	// The promotion is the last job and nothing needs it, so a failed PATCH (the
@@ -378,14 +417,14 @@ test("payload checkouts use validated source, helper checkouts use workflow SHA"
 			"${{ needs.validate-release.outputs.source_sha }}",
 		);
 	}
-	for (const job of ["validate-release", "attach-to-release"]) {
+	for (const job of ["validate-release", "finalize-release"]) {
 		assert.equal(
 			step(job, "Checkout workflow scripts").with.ref,
 			"${{ github.workflow_sha }}",
 		);
 	}
 	const upload = step(
-		"attach-to-release",
+		"finalize-release",
 		"Revalidate and attach artifacts to existing release",
 	);
 	assert.equal(upload.run, "node workflow/scripts/upload-release.mjs");
@@ -398,13 +437,13 @@ test("payload checkouts use validated source, helper checkouts use workflow SHA"
 		"${{ needs.validate-release.outputs.release_id }}",
 	);
 	assert.match(
-		step("attach-to-release", "Checkout workflow scripts").with[
+		step("finalize-release", "Checkout workflow scripts").with[
 			"sparse-checkout"
 		],
 		/scripts\/upload-release.mjs/,
 	);
 	assert.equal(
-		step("attach-to-release", "Checkout workflow scripts").with.path,
+		step("finalize-release", "Checkout workflow scripts").with.path,
 		"workflow",
 	);
 });
@@ -553,7 +592,7 @@ test("electron pins move together across the npm and installer channels", () => 
 	);
 });
 
-const preflight = step("preflight-macos", "Check required secrets");
+const preflight = step("validate-release", "Check required secrets");
 const signingEnv = {
 	NOTARIZE: workflow.env.NOTARIZE,
 	...Object.fromEntries(
@@ -1125,4 +1164,90 @@ test("the Linux build prepares the AppImage toolset before packaging and finaliz
 		step("build-linux", "Upload Linux artifacts").with.path,
 		/dist\/\*\.AppImage\.zsync/,
 	);
+});
+
+test("shared OS-independent renderer upload supports re-runs without 409 Conflict", () => {
+	// Defect (PR #2181 round 1, MAJOR-2): fixed artifact name without
+	// `overwrite: true` fails with HTTP 409 on "Re-run all jobs". Keeping the
+	// stable SHA-based name + `overwrite: true` lets both "Re-run all jobs"
+	// overwrite cleanly and "Re-run failed jobs" resolve attempt 1's bundle.
+	const upload = step("npm-publish", "Upload OS-independent renderer bundle");
+	assert.ok(upload, "npm-publish must upload the shared renderer bundle");
+	assert.equal(
+		upload.with.name,
+		"release-renderer-${{ needs.validate-release.outputs.source_sha }}",
+	);
+	assert.equal(upload.with.overwrite, true);
+	for (const job of ["build-macos", "build-windows", "build-linux"]) {
+		const dl = step(job, "Download shared Linux renderer bundle");
+		assert.ok(dl, `${job} must download the shared renderer bundle`);
+		assert.equal(dl.with.name, upload.with.name);
+	}
+});
+
+test("release builds restore shared main caches read-only (zero dead tag-scoped writes) and parallelize macOS verification", () => {
+	const macRuntimeCache = step(
+		"build-macos",
+		"Restore cached bundled Python & uv (macOS)",
+	);
+	assert.ok(macRuntimeCache);
+	assert.equal(
+		macRuntimeCache.uses,
+		"actions/cache/restore@v4",
+		"release tags must restore read-only from main instead of writing tag-scoped duplicates",
+	);
+	assert.match(
+		macRuntimeCache.with.key,
+		/bundled-runtime-layout\.json/,
+		"macOS runtime cache must key on bundled-runtime-layout.json",
+	);
+	assert.match(
+		macRuntimeCache.with.key,
+		/prune-python-seed\.mjs/,
+		"macOS runtime cache must key on prune-python-seed.mjs",
+	);
+	const macSetup = step("build-macos", "Setup python distributable");
+	assert.match(macSetup.run, /resources\/python\/bin\/python3/);
+	assert.match(macSetup.run, /resources\/python_aarch64\/bin\/python3/);
+	assert.match(macSetup.run, /resources\/uv\/uv/);
+	assert.match(macSetup.run, /resources\/uv_aarch64\/uv/);
+
+	const winUvCache = step(
+		"build-windows",
+		"Restore cached bundled uv (Windows)",
+	);
+	assert.ok(winUvCache);
+	assert.equal(winUvCache.uses, "actions/cache/restore@v4");
+	assert.match(winUvCache.with.key, /setup-python-resource\.ps1/);
+	const linUvCache = step("build-linux", "Restore cached bundled uv (Linux)");
+	assert.ok(linUvCache);
+	assert.equal(linUvCache.uses, "actions/cache/restore@v4");
+	assert.match(linUvCache.with.key, /setup-python-resource\.sh/);
+
+	// No job in publish.yml may write tag-scoped pnpm or actions/cache entries,
+	// nor restore dead `*-electron-builder-v1-*` caches that have no main writer.
+	for (const [jobId, job] of Object.entries(workflow.jobs)) {
+		for (const s of job.steps ?? []) {
+			assert.notEqual(
+				s.uses,
+				"actions/cache@v4",
+				`${jobId} step '${s.name}' must use actions/cache/restore@v4 on release tags`,
+			);
+			assert.doesNotMatch(
+				String(s.with?.key || ""),
+				/electron-builder-v1-/,
+				`${jobId} must not restore dead electron-builder caches with no main writer`,
+			);
+			if (s.uses?.startsWith("actions/setup-node")) {
+				assert.equal(
+					s.with?.cache,
+					undefined,
+					`${jobId} setup-node must not use built-in cache: pnpm on release tags`,
+				);
+			}
+		}
+	}
+
+	const verifyMac = step("build-macos", "Verify macOS artifacts");
+	assert.equal(verifyMac.env?.LOCAL_OPERATOR_UI_VERIFY_JOBS, "4");
 });

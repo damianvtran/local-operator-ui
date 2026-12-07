@@ -6,12 +6,26 @@ import {
 	webUtils,
 } from "electron";
 import type { ProgressInfo, UpdateInfo } from "electron-updater";
-import { readTelemetryArgument } from "../main/telemetry-launch";
+import {
+	TELEMETRY_CONSENT_CHANGED_CHANNEL,
+	TELEMETRY_CONSENT_GET_CHANNEL,
+	TELEMETRY_CONSENT_SET_CHANNEL,
+	type TelemetryConsentState,
+} from "../main/telemetry-consent";
+import {
+	readAppVersionArgument,
+	readTelemetryArgument,
+} from "../main/telemetry-launch";
 import type {
 	BackendUpdateCompletion,
 	BackendUpdateErrorReport,
 	BackendUpdateInfo,
+	BackendUpdateStatus,
 } from "../main/update-service";
+import {
+	APP_ATTENTION_QUEUED_ASKS_CHANNEL,
+	APP_ATTENTION_QUEUED_ASKS_RESYNC_CHANNEL,
+} from "../shared/app-attention-queued-asks";
 import type {
 	AttachmentUploadResult,
 	AttachmentUploadSource,
@@ -36,6 +50,10 @@ import type {
 	TabActionsMenuRequest,
 	TabActionsMenuSelection,
 } from "../shared/browser-tab-actions-menu";
+import type {
+	CombinedUpdateResult,
+	CombinedUpdateTargets,
+} from "../shared/combined-update";
 import {
 	type DesktopMediaRequest,
 	type DesktopRequest,
@@ -44,9 +62,16 @@ import {
 	type ExternalOpenOutcome,
 	type ExternalOpenRefusedPayload,
 	type FileActionOutcome,
+	type QwenByokMessage,
+	type QwenVoiceEvent,
+	type QwenVoiceResult,
+	type QwenVoiceStatus,
+	type QwenVoiceTake,
 } from "../shared/desktop-contract";
+import type { DesktopFeedState } from "../shared/desktop-contract";
 import type { DesktopFeedFrame } from "../shared/desktop-session-contract";
 import { DESKTOP_STREAM_DETAIL } from "../shared/desktop-stream-notice";
+import type { HeifPreviewSize } from "../shared/heif-preview";
 import {
 	LINK_PREVIEW_ARTIFACT_CHANNEL,
 	LINK_PREVIEW_RESOLVE_CHANNEL,
@@ -113,11 +138,105 @@ import {
 } from "../shared/window-glass";
 import { installDevDriverBridge } from "./dev-driver";
 
+type BufferedStreamFrame = {
+	frame: DesktopStreamEvent;
+	receivedAt: number;
+	receivedEpochMs: number;
+};
+
+type StreamSubscription = {
+	streamId: string | null;
+	onEvent: (event: DesktopStreamEvent) => void;
+	pending: BufferedStreamFrame[] | null;
+	disposed: boolean;
+	detached: boolean;
+};
+
+// Ref-counted single IPC multiplexer for `desktop-stream-event` and
+// `desktop-stream-batch`. Avoids per-stream IPC listeners and per-frame
+// `settled.then(...)` Promise allocations once a stream's `streamId` resolves,
+// while buffering frames received before the initial `invoke` settles.
+const resolvedStreamSubs = new Map<string, StreamSubscription>();
+const pendingStreamSubs = new Set<StreamSubscription>();
+let activeStreamSubCount = 0;
+
+function deliverStreamFrame(
+	sub: StreamSubscription,
+	frame: DesktopStreamEvent,
+	receivedAt: number,
+	receivedEpochMs: number,
+): void {
+	if (sub.disposed) return;
+	if (frame.receipt) {
+		// Clone receipt per delivered subscription so unrelated listeners never
+		// mutate a shared IPC object.
+		const receipt = {
+			...frame.receipt,
+			preloadReceiptEpochMs: receivedEpochMs,
+			preloadReadyMs: performance.now() - receivedAt,
+		};
+		sub.onEvent({ ...frame, receipt });
+		return;
+	}
+	sub.onEvent(frame);
+}
+
+function dispatchStreamFrame(frame: DesktopStreamEvent): void {
+	const receivedAt = frame.receipt ? performance.now() : 0;
+	const receivedEpochMs = frame.receipt ? receiptEpochMs() : 0;
+	const direct = resolvedStreamSubs.get(frame.streamId);
+	if (direct) {
+		deliverStreamFrame(direct, frame, receivedAt, receivedEpochMs);
+		return;
+	}
+	if (pendingStreamSubs.size === 0) return;
+	for (const sub of pendingStreamSubs) {
+		if (sub.pending === null) sub.pending = [];
+		sub.pending.push({ frame, receivedAt, receivedEpochMs });
+	}
+}
+
+const onStreamEventIpc = (_event: unknown, frame: DesktopStreamEvent) => {
+	dispatchStreamFrame(frame);
+};
+
+const onStreamBatchIpc = (_event: unknown, frames: DesktopStreamEvent[]) => {
+	if (!Array.isArray(frames)) return;
+	for (let i = 0; i < frames.length; i += 1) {
+		dispatchStreamFrame(frames[i]);
+	}
+};
+
+function attachStreamMultiplexer(): void {
+	if (activeStreamSubCount === 0) {
+		ipcRenderer.on("desktop-stream-event", onStreamEventIpc);
+		ipcRenderer.on("desktop-stream-batch", onStreamBatchIpc);
+	}
+	activeStreamSubCount += 1;
+}
+
+function detachStreamMultiplexer(sub: StreamSubscription): void {
+	if (sub.detached) return;
+	sub.detached = true;
+	activeStreamSubCount = Math.max(0, activeStreamSubCount - 1);
+	if (activeStreamSubCount === 0) {
+		ipcRenderer.removeListener("desktop-stream-event", onStreamEventIpc);
+		ipcRenderer.removeListener("desktop-stream-batch", onStreamBatchIpc);
+	}
+}
+
 // Custom APIs for renderer
 const api = {
 	desktop: {
-		request: (request: DesktopRequest) =>
-			ipcRenderer.invoke("desktop-request", request),
+		request: (request: DesktopRequest, abortId?: string) =>
+			abortId
+				? ipcRenderer.invoke("desktop-request", request, abortId)
+				: ipcRenderer.invoke("desktop-request", request),
+		abortRequest: (abortId: string) => {
+			if (typeof abortId === "string" && abortId.length > 0) {
+				ipcRenderer.send("desktop-request-abort", abortId);
+			}
+		},
 		openAuthorization: (operationId: string, reopen = false) =>
 			ipcRenderer.invoke("desktop-open-authorization", operationId, reopen),
 		media: (request: DesktopMediaRequest, bytes: Uint8Array | null) =>
@@ -242,16 +361,94 @@ const api = {
 					ipcRenderer.removeListener("desktop-feed-frame", handler);
 				};
 			},
-			watchState: (onState: (state: { connected: boolean }) => void) => {
-				const handler = (_event: unknown, state: { connected: boolean }) =>
+			watchState: (
+				onState: (state: DesktopFeedState) => void,
+				includeWorkspaceEpoch?: boolean,
+			) => {
+				const handler = (_event: unknown, state: DesktopFeedState) =>
 					onState(state);
 				ipcRenderer.on("desktop-feed-state", handler);
 				// Ask for the CURRENT state as well as every transition: a subscriber
 				// that mounts after a reconnect would otherwise render "disconnected"
 				// until the next transition, which may never come on a healthy feed.
-				ipcRenderer.send("desktop-feed-watch");
+				ipcRenderer.send("desktop-feed-watch", includeWorkspaceEpoch === true);
 				return () => {
 					ipcRenderer.removeListener("desktop-feed-state", handler);
+				};
+			},
+		},
+		/*
+		 * THE QWEN VOICE RIG (`src/main/voice/qwen-voice.ts`). Every value crosses as
+		 * data; main validates it, and `speak` is honoured only for a text main
+		 * relayed itself (`QwenVoiceBridge` in the contract).
+		 */
+		qwenVoice: {
+			getEnabled: (): Promise<boolean> =>
+				ipcRenderer.invoke("voice.qwen.enabled.get"),
+			setEnabled: (on: boolean): Promise<boolean> =>
+				ipcRenderer.invoke("voice.qwen.enabled.set", on === true),
+			onEnabled: (listener: (enabled: boolean) => void) => {
+				const handler = (_event: unknown, enabled: boolean) =>
+					listener(enabled === true);
+				ipcRenderer.on("voice.qwen.enabled", handler);
+				return () => {
+					ipcRenderer.removeListener("voice.qwen.enabled", handler);
+				};
+			},
+			onTake: (listener: (take: QwenVoiceTake) => void) => {
+				const handler = (_event: unknown, take: QwenVoiceTake) =>
+					listener(take);
+				ipcRenderer.on("voice.qwen.take", handler);
+				return () => {
+					ipcRenderer.removeListener("voice.qwen.take", handler);
+				};
+			},
+			result: (result: QwenVoiceResult): Promise<boolean> =>
+				ipcRenderer.invoke("voice.qwen.result", result),
+			speak: (input: {
+				text: string;
+				kind: "reply" | "gate";
+			}): Promise<{ spoken: boolean; reason?: string }> =>
+				ipcRenderer.invoke("voice.qwen.speak", input),
+			start: (): Promise<QwenVoiceStatus> =>
+				ipcRenderer.invoke("voice.qwen.start"),
+			getStatus: (): Promise<QwenVoiceStatus> =>
+				ipcRenderer.invoke("voice.qwen.status.get"),
+			openMicrophoneSettings: (): Promise<void> =>
+				ipcRenderer.invoke("voice.qwen.open-mic-settings"),
+			/*
+			 * THE STRIP'S TWO CONTROLS. Both answer the new status, which is what
+			 * the strip paints; mute is coerced here as well as in main because this
+			 * object is the boundary a renderer value crosses.
+			 */
+			pause: (): Promise<QwenVoiceStatus> =>
+				ipcRenderer.invoke("voice.qwen.pause"),
+			resume: (): Promise<QwenVoiceStatus> =>
+				ipcRenderer.invoke("voice.qwen.resume"),
+			setMuted: (muted: boolean): Promise<QwenVoiceStatus> =>
+				ipcRenderer.invoke("voice.qwen.mute", muted === true),
+			onStatus: (listener: (status: QwenVoiceStatus) => void) => {
+				const handler = (_event: unknown, status: QwenVoiceStatus) =>
+					listener(status);
+				ipcRenderer.on("voice.qwen.status", handler);
+				return () => {
+					ipcRenderer.removeListener("voice.qwen.status", handler);
+				};
+			},
+			onEvent: (listener: (event: QwenVoiceEvent) => void) => {
+				const handler = (_event: unknown, event: QwenVoiceEvent) =>
+					listener(event);
+				ipcRenderer.on("voice.qwen.event", handler);
+				return () => {
+					ipcRenderer.removeListener("voice.qwen.event", handler);
+				};
+			},
+			onByok: (listener: (message: QwenByokMessage) => void) => {
+				const handler = (_event: unknown, message: QwenByokMessage) =>
+					listener(message);
+				ipcRenderer.on("voice.qwen.byok", handler);
+				return () => {
+					ipcRenderer.removeListener("voice.qwen.byok", handler);
 				};
 			},
 		},
@@ -289,7 +486,20 @@ const api = {
 		},
 		stream: {
 			subscribe: (
-				args: { sessionId: string; epoch?: string; afterSeq?: number },
+				args: {
+					sessionId: string;
+					epoch?: string;
+					afterSeq?: number;
+					deltaResume?: boolean;
+					openFrame?: boolean;
+					inlineUi?: boolean;
+					journalOrder?: boolean;
+					orderIds?: string[];
+					peerJournalSource?: boolean;
+					condensed?: boolean;
+					displayMode?: "by-turn" | "by-response";
+					hideCrossSession?: boolean;
+				},
 				// The contract's own type rather than a fourth transcription of the
 				// frame: a local copy is where a new field (here `status`, which
 				// carries a 404) gets dropped silently between main and the renderer.
@@ -314,44 +524,77 @@ const api = {
 				 * for the same reason the relay's is fixed - an arbitrary exception
 				 * string can carry a URL.
 				 */
+				const sub: StreamSubscription = {
+					streamId: null,
+					onEvent,
+					pending: null,
+					disposed: false,
+					detached: false,
+				};
+				pendingStreamSubs.add(sub);
+				attachStreamMultiplexer();
 				const settled = ipcRenderer
 					.invoke("desktop-stream-subscribe", args)
-					.then((handle: { streamId: string }) => handle.streamId)
-					.catch(() => {
-						onEvent({
-							streamId: "",
-							kind: "error",
-							detail: DESKTOP_STREAM_DETAIL.openFailed,
-						});
-						return null;
-					});
-				const handler = (_event: unknown, frame: DesktopStreamEvent) => {
-					// Stamp at listener entry, NOT after the subscription-id promise.
-					const receivedAt = frame.receipt ? performance.now() : 0;
-					// Each subscription listener sees this IPC object. Clone metadata so
-					// unrelated listeners cannot overwrite the matched stream's clocks.
-					const receipt = frame.receipt
-						? { ...frame.receipt, preloadReceiptEpochMs: receiptEpochMs() }
-						: undefined;
-					// Frames are scoped to their own subscription: a late frame from
-					// a dead stream must not land on a new one's consumer.
-					void settled.then((streamId) => {
-						if (streamId !== null && frame.streamId === streamId) {
-							if (receipt)
-								receipt.preloadReadyMs = performance.now() - receivedAt;
-							onEvent(receipt ? { ...frame, receipt } : frame);
-						}
-					});
-				};
-				ipcRenderer.on("desktop-stream-event", handler);
+					.then(
+						(handle: { streamId: string }) => {
+							const streamId = handle.streamId;
+							pendingStreamSubs.delete(sub);
+							const buffered = sub.pending;
+							sub.pending = null;
+							if (sub.disposed) {
+								void ipcRenderer.invoke("desktop-stream-unsubscribe", streamId);
+								return streamId;
+							}
+							sub.streamId = streamId;
+							resolvedStreamSubs.set(streamId, sub);
+							if (buffered) {
+								for (let i = 0; i < buffered.length; i += 1) {
+									if (sub.disposed) break;
+									const entry = buffered[i];
+									if (entry.frame.streamId === streamId) {
+										deliverStreamFrame(
+											sub,
+											entry.frame,
+											entry.receivedAt,
+											entry.receivedEpochMs,
+										);
+									}
+								}
+							}
+							return streamId;
+						},
+						() => {
+							// Two-arg `.then(onFulfilled, onRejected)` isolates IPC subscribe
+							// rejections from synchronous throws inside `onEvent` during
+							// buffered frame replay so the multiplexer refcount stays intact.
+							pendingStreamSubs.delete(sub);
+							sub.pending = null;
+							detachStreamMultiplexer(sub);
+							if (!sub.disposed) {
+								onEvent({
+									streamId: "",
+									kind: "error",
+									detail: DESKTOP_STREAM_DETAIL.openFailed,
+								});
+							}
+							return null;
+						},
+					);
 				return {
 					streamId: settled.then((streamId) => streamId ?? ""),
 					dispose: () => {
-						ipcRenderer.removeListener("desktop-stream-event", handler);
-						void settled.then((streamId) => {
-							if (streamId !== null)
-								ipcRenderer.invoke("desktop-stream-unsubscribe", streamId);
-						});
+						if (sub.disposed) return;
+						sub.disposed = true;
+						pendingStreamSubs.delete(sub);
+						sub.pending = null;
+						if (sub.streamId !== null) {
+							resolvedStreamSubs.delete(sub.streamId);
+							void ipcRenderer.invoke(
+								"desktop-stream-unsubscribe",
+								sub.streamId,
+							);
+						}
+						detachStreamMultiplexer(sub);
 					},
 				};
 			},
@@ -376,6 +619,59 @@ const api = {
 	 * `shared/config/telemetry.ts`, which holds the same rule.
 	 */
 	telemetryEnabled: readTelemetryArgument(process.argv)?.enabled ?? false,
+	/*
+	 * THE USER'S OPT-IN (2026-11-24, `src/main/telemetry-consent.ts`). Main owns
+	 * the persisted choice; `telemetryEnabled` above is only the answer at window
+	 * creation. `set` persists and main broadcasts the new state to every window,
+	 * which is how analytics start or stop LIVE without a restart. Only the main
+	 * window's trusted frame is admitted by main; elsewhere the calls reject.
+	 */
+	telemetryConsent: {
+		get: (): Promise<TelemetryConsentState> =>
+			ipcRenderer.invoke(TELEMETRY_CONSENT_GET_CHANNEL),
+		set: (optedIn: boolean): Promise<TelemetryConsentState> =>
+			ipcRenderer.invoke(TELEMETRY_CONSENT_SET_CHANNEL, optedIn === true),
+		onChange: (listener: (state: TelemetryConsentState) => void) => {
+			const handler = (_event: unknown, state: TelemetryConsentState) =>
+				listener(state);
+			ipcRenderer.on(TELEMETRY_CONSENT_CHANGED_CHANNEL, handler);
+			return () => {
+				ipcRenderer.removeListener(TELEMETRY_CONSENT_CHANGED_CHANNEL, handler);
+			};
+		},
+	},
+	/*
+	 * The installed app's version (`app.getVersion()` in main), read from the
+	 * same argv and for the same reason: the renderer registers it as PostHog's
+	 * `app_version` super property inside `init`, before its first event, and
+	 * only a synchronous source can be there in time (`APP_VERSION_ARG` in
+	 * `src/main/telemetry-launch.ts`). `null` when absent or malformed, and the
+	 * renderer then registers nothing.
+	 */
+	appVersion: readAppVersionArgument(process.argv),
+	/*
+	 * WHICH CONVERSATIONS HOLD AN OPEN QUEUED ASK (`shared/app-attention-queued-asks.ts`).
+	 *
+	 * The window is the only reader of the queued-ask index, and the feed frame for a
+	 * conversation carries no ask count, so the dock/tray projection can only know
+	 * this if the window says it. `report` is a claim, sent on change; `onResync` is
+	 * main asking for it again after a reset it could not let the window see.
+	 */
+	appAttention: {
+		reportQueuedAskSessions: (ids: readonly string[]): void => {
+			ipcRenderer.send(APP_ATTENTION_QUEUED_ASKS_CHANNEL, [...ids]);
+		},
+		onQueuedAskSessionsResync: (callback: () => void): (() => void) => {
+			const handler = () => callback();
+			ipcRenderer.on(APP_ATTENTION_QUEUED_ASKS_RESYNC_CHANNEL, handler);
+			return () => {
+				ipcRenderer.removeListener(
+					APP_ATTENTION_QUEUED_ASKS_RESYNC_CHANNEL,
+					handler,
+				);
+			};
+		},
+	},
 	/**
 	 * The window chrome: the synchronous facts the shell lays out from, the report
 	 * the renderer sends back on every theme change, and the state main pushes.
@@ -512,6 +808,12 @@ const api = {
 	 */
 	readFileBytes: (filePath: string, maxBytes?: number) =>
 		ipcRenderer.invoke("read-file-bytes", filePath, maxBytes),
+	// Display bytes only; open, upload and save continue using the raw path.
+	readHeifPreview: (
+		filePath: string,
+		size: HeifPreviewSize,
+		maxBytes?: number,
+	) => ipcRenderer.invoke("read-file-bytes", filePath, maxBytes, size),
 	// No script or path input: main inspects only this window's existing PDF guest.
 	pdfViewerStatus: (blobUrl: string) =>
 		ipcRenderer.invoke("pdf-viewer-status", blobUrl),
@@ -642,6 +944,12 @@ const api = {
 	},
 
 	// Add methods for auto-updater
+	// Local desktop preferences aren't install operations and are optional in
+	// web-only/settings fixtures, even when those fixtures emulate the updater.
+	preferences: {
+		overnightUpdates: (value?: boolean) =>
+			ipcRenderer.invoke("overnight-update-preference", value),
+	},
 	updater: {
 		/**
 		 * Check for a UI update.
@@ -677,6 +985,10 @@ const api = {
 			ipcRenderer.invoke("update-backend", targetVersion),
 		downloadUpdate: () => ipcRenderer.invoke("download-update"),
 		quitAndInstall: () => ipcRenderer.invoke("quit-and-install"),
+		installCombinedUpdate: (
+			targets: CombinedUpdateTargets,
+		): Promise<CombinedUpdateResult> =>
+			ipcRenderer.invoke("install-combined-update", targets),
 		/**
 		 * Quit so an install that is already running can finish.
 		 *
@@ -686,6 +998,13 @@ const api = {
 		 * app is running.
 		 */
 		quitForUpdateInstall: () => ipcRenderer.invoke("quit-for-update-install"),
+		/**
+		 * Move a copy running from the installer disk image into Applications and
+		 * relaunch from there (the `running-from-disk-image` refusal's action).
+		 * Resolves `{ ok: true }` just before the app relaunches, else the reason
+		 * and a localized sentence for the panel.
+		 */
+		moveToApplications: () => ipcRenderer.invoke("move-to-applications"),
 		onUpdateAvailable: (callback: (info: UpdateInfo) => void) => {
 			const handler = (_event, info) => callback(info);
 			ipcRenderer.on("update-available", handler);
@@ -729,26 +1048,7 @@ const api = {
 			};
 		},
 		onBackendUpdateNotAvailable: (
-			callback: (info: {
-				version: string;
-				runningVersion?: string | null;
-				restartable?: boolean;
-				/**
-				 * False when the check that sent this pair never READ the published release, so
-				 * the notice may state the two readings without calling the install current.
-				 * Absent means the release was read. Only the network-unavailable pass sends
-				 * false (QA round 3, Q3-1).
-				 */
-				releaseRead?: boolean;
-				/**
-				 * Whether the INSTALL this check read is the app's own environment.
-				 *
-				 * The second ownership reading, and the one the skew panel's control needs:
-				 * `restartable` is true on a global install too, where the press behind that
-				 * control runs the install's own updater rather than a restart (design D5).
-				 */
-				appOwnedEnvironment?: boolean;
-			}) => void,
+			callback: (info: BackendUpdateStatus) => void,
 		) => {
 			const handler = (_event, info) => callback(info);
 			ipcRenderer.on("backend-update-not-available", handler);
@@ -1111,8 +1411,8 @@ const api = {
 		 * while the band was open). Main validates the shape rather than trusting it. */
 		closeTabs: (intent: unknown): Promise<unknown> =>
 			ipcRenderer.invoke("browser-close-tabs", intent),
-		activateTab: (tabId: number): Promise<unknown> =>
-			ipcRenderer.invoke("browser-activate-tab", tabId),
+		activateTab: (tabId: number, trusted?: boolean): Promise<unknown> =>
+			ipcRenderer.invoke("browser-activate-tab", tabId, trusted),
 		addressHistory: (
 			request: AddressHistoryRequest,
 		): Promise<AddressHistoryResponse> =>
@@ -1138,6 +1438,12 @@ const api = {
 			ipcRenderer.invoke("browser-hand-over", tabId, sessionId),
 		revokeHandOver: (tabId: number): Promise<unknown> =>
 			ipcRenderer.invoke("browser-revoke-hand-over", tabId),
+		// Take over / Resume agent: a pause on the agent's ACTIONS on one tab.
+		// Not an authority transfer; main refuses both for a tab no agent drives.
+		takeOver: (tabId: number): Promise<unknown> =>
+			ipcRenderer.invoke("browser-take-over", tabId),
+		resumeAgent: (tabId: number): Promise<unknown> =>
+			ipcRenderer.invoke("browser-resume-agent", tabId),
 		respondToConsent: (
 			entryId: string,
 			decision: "once" | "session" | "site" | "domain" | "deny",
@@ -1256,38 +1562,14 @@ const api = {
 			at: number,
 		): Promise<unknown> =>
 			ipcRenderer.invoke("browser-passkey-notice-continue", tabId, at),
-		/** "Return to agent" on a passkey custody notice (see
-		 * `extensions/passkey-custody.ts`). Ids and the click's `isTrusted` only. */
-		releasePasskeyCustody: (
-			tabId: number,
-			at: number,
-			trusted: boolean,
-		): Promise<unknown> =>
-			ipcRenderer.invoke("browser-passkey-custody-release", tabId, at, trusted),
+		/** Dismiss the strip a passkey-continue copy shows. Tab id only. */
+		dismissPasskeyContinued: (tabId: number): Promise<unknown> =>
+			ipcRenderer.invoke("browser-passkey-continued-dismiss", tabId),
 		/** A sidebar notification row's click: bring the tab an agent is waiting
 		 * on the user in forward, with its held popups (`user-attention.ts`). The
 		 * ONLY path that does; `false` when the tab is gone. */
 		openUserAttention: (tabId: number): Promise<unknown> =>
 			ipcRenderer.invoke("browser-open-user-attention", tabId),
-		/** The hold `{tabId, at}` ended: the renderer may give the user back the
-		 * view it saved when they opened that hold from its notification
-		 * (`passkey-custody-handoff.ts`). */
-		onPasskeyCustodyEnded: (
-			callback: (payload: { tabId: number; at: number }) => void,
-		): (() => void) => {
-			const handler = (
-				_event: unknown,
-				payload: { tabId?: unknown; at?: unknown },
-			) => {
-				if (typeof payload?.tabId !== "number") return;
-				if (typeof payload.at !== "number") return;
-				callback({ tabId: payload.tabId, at: payload.at });
-			};
-			ipcRenderer.on("browser-passkey-custody-ended", handler);
-			return () => {
-				ipcRenderer.removeListener("browser-passkey-custody-ended", handler);
-			};
-		},
 		/**
 		 * Answer the camera/microphone prompt. `trusted` is the click's
 		 * `event.isTrusted`; main refuses a decision without it, and the id is the
@@ -1426,6 +1708,11 @@ const api = {
 		/** Completed agent surfaces only; retained history stays on disk. */
 		cleanupOwner: (sessionId: string): Promise<unknown> =>
 			ipcRenderer.invoke("console-cleanup-owner", sessionId),
+		/** Attach the pending local draft's console surfaces to the conversation a
+		 * successful first send created (same handle, same pty, same history). A no-op
+		 * when the draft never opened one. */
+		adoptPending: (sessionId: string): Promise<unknown> =>
+			ipcRenderer.invoke("console-adopt-pending", { sessionId }),
 		/** Create a surface the USER asked for. Main sets the origin to `user`; the
 		 * renderer cannot name it, because provenance is not a renderer's to claim. */
 		createSurface: (request: {

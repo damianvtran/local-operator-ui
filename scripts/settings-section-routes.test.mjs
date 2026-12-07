@@ -4,31 +4,44 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 /*
- * Every `/settings?section=<id>` this tree can emit names a section that
- * actually EXISTS on the settings page.
+ * Every `/settings?section=<id>` this tree can emit names a section the
+ * settings dialog can actually land on.
  *
- * WHY THIS IS A FILE AND A SOURCE SCAN. `settings-page.tsx` resolves a deep
- * link against its own `sectionRefs` seed and, when the key is absent, returns
- * early — so the page silently stays at the top on `general` with no rail row
- * highlighted. Nothing throws, nothing logs, and the user asked for one section
- * and got another. That is exactly what `/accounts` did once this branch
- * deleted the `credentials` section: the route in `picker-registry.tsx` still
- * said `?section=credentials`, and the deep-link effect's `if (!targetSection ||
- * !ref) return undefined;` turned a live command's destination into a no-op
- * (review round 2 R6 / design D2). A green suite said nothing about it, because
- * no test joined a ROUTE to the REF it resolves against.
+ * WHY THIS IS A FILE AND A SOURCE SCAN. A deep link that names an unknown
+ * section silently lands on General: nothing throws, nothing logs, and the
+ * user asked for one place and got another. That is what `/accounts` did once
+ * the `credentials` section was deleted (review round 2 R6 / design D2), and no
+ * test joined a ROUTE to what it resolves against.
  *
- * The two halves are therefore both read from the SHIPPED source rather than
- * restated here: the live key set is the page's own `sectionRefs` seed, and the
- * routes are every literal `/settings?section=<id>` in `src/`. A route added
- * later is admitted by the scan without anyone remembering this file exists.
- *
- * WHAT IT DOES NOT COVER. The palette's `?section=${section.id}` is dynamic, so
- * no literal regex sees it; its source (`DEFAULT_SETTINGS_SECTIONS`) is checked
- * against the same key set instead, and any OTHER dynamic spelling is refused
- * outright — a `?section=` built from a variable is precisely the shape that
- * would re-open this defect while the literal scan stayed green.
+ * Settings is a dialog of panels now. The live key set is the alias table
+ * that resolves a route's `?section=` (`LEGACY_SECTION_PANEL` in
+ * `settings-target.ts`: every panel id plus every route-era section id), read
+ * from the SHIPPED module; the routes are every literal
+ * `/settings?section=<id>` in `src/`. The palette's `?section=${section.id}`
+ * is dynamic and is bound to the rail's panel table instead; any OTHER dynamic
+ * spelling is refused outright.
  */
+
+import { build } from "esbuild";
+
+const targetBundle = await build({
+	stdin: {
+		contents: `export { LEGACY_SECTION_PANEL, SETTINGS_PANEL_IDS } from "./src/renderer/src/features/settings/settings-target";`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	alias: {
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+	},
+	define: { "import.meta.env": "{}" },
+	write: false,
+});
+const { LEGACY_SECTION_PANEL, SETTINGS_PANEL_IDS } = await import(
+	`data:text/javascript;base64,${Buffer.from(targetBundle.outputFiles[0].text).toString("base64")}`
+);
 
 const root = process.cwd();
 
@@ -45,78 +58,34 @@ function sourceFiles() {
 		.filter((file) => /\.(ts|tsx)$/.test(file));
 }
 
-/**
- * The settings page's own live key set — the `sectionRefs` seed object.
- *
- * The seed is a `useRef<Record<string, RefObject<HTMLDivElement>>>({ … })`
- * whose keys are the ids a deep link may name. Read by slicing that literal
- * rather than regexing the whole file, because `sectionRefs.<id>` is also
- * referenced by every section that mounts a ref and those references are the
- * consequence, not the definition.
- */
+/** Every section id a route may name: the dialog's alias table. */
 function sectionRefKeys() {
-	const source = readFileSync(
-		"src/renderer/src/features/settings/components/settings-page.tsx",
-		"utf8",
-	);
-	const start = source.indexOf(
-		"const sectionRefs = useRef<Record<string, RefObject<HTMLDivElement>>>({",
-	);
-	assert.notEqual(
-		start,
-		-1,
-		"sectionRefs seed not found — did the page change shape?",
-	);
-	const body = source.slice(start);
-	const end = body.indexOf("}).current;");
-	assert.notEqual(end, -1, "sectionRefs seed has no closing `}).current;`");
-	/*
-	 * A section id may be a bare identifier or a quoted key: the settings
-	 * section this branch added is "agent-messages", which is not a valid
-	 * identifier. Accept both so the scanner compares every ref the seed
-	 * declares, not only the ones that happen to be identifier-safe.
-	 */
-	const keys = [
-		...body
-			.slice(0, end)
-			.matchAll(/^\t\t(?:"([^"]+)"|([a-zA-Z][\w]*)):\s*useRef</gm),
-	].map((match) => match[1] ?? match[2]);
-	assert.ok(keys.length > 0, "the sectionRefs seed parsed to no keys");
+	const keys = Object.keys(LEGACY_SECTION_PANEL);
+	assert.ok(keys.length > 0, "the alias table is empty");
 	return new Set(keys);
 }
 
-/** The rail's sections, which are the same destinations by construction. */
-function defaultSectionIds() {
+/** The rail's panel ids, read from the panel table's source. */
+function railPanelIds() {
 	const source = readFileSync(
-		"src/renderer/src/features/settings/components/settings-sidebar.tsx",
+		"src/renderer/src/features/settings/settings-panels.ts",
 		"utf8",
 	);
-	const start = source.indexOf("export const DEFAULT_SETTINGS_SECTIONS");
-	assert.notEqual(start, -1, "DEFAULT_SETTINGS_SECTIONS not found");
+	const start = source.indexOf("export const SETTINGS_PANELS");
+	assert.notEqual(start, -1, "SETTINGS_PANELS not found");
 	const ids = [...source.slice(start).matchAll(/^\t\tid:\s*"([^"]+)",$/gm)].map(
 		(match) => match[1],
 	);
-	assert.ok(ids.length > 0, "DEFAULT_SETTINGS_SECTIONS parsed to no ids");
-	/*
-	 * The literal ends at the first `];` at column 0 after the declaration;
-	 * `matchAll` over the tail would otherwise walk into the next array. The
-	 * count check below is what makes that safe: an over-read would show up as
-	 * an id that is not a section.
-	 */
-	return new Set(ids);
+	assert.ok(ids.length > 0, "SETTINGS_PANELS parsed to no ids");
+	return ids;
 }
 
-test("the rail's sections and the page's refs name the same set", () => {
-	// The other half of the same defect: this branch removed the section from
-	// BOTH, and a future deletion that removes only one leaves the rail offering
-	// a row whose ref does not exist (or a ref with no rail row to reach it).
-	const refs = sectionRefKeys();
-	const sections = defaultSectionIds();
-	assert.deepEqual(
-		[...sections].sort(),
-		[...refs].sort(),
-		"the settings rail's sections and the page's sectionRefs disagree — a section was added to or removed from one side only",
-	);
+test("the rail's panels are exactly the panel ids, each one resolving to itself", () => {
+	// The palette builds `?section=<panel id>` from the rail's table, so a panel
+	// the alias table does not know would be a dead palette row.
+	const ids = railPanelIds();
+	assert.deepEqual(ids, [...SETTINGS_PANEL_IDS]);
+	for (const id of ids) assert.equal(LEGACY_SECTION_PANEL[id], id);
 });
 
 test("every literal /settings?section=<id> route names a live section", () => {
@@ -145,7 +114,7 @@ test("every literal /settings?section=<id> route names a live section", () => {
 	assert.deepEqual(
 		offenders,
 		[],
-		"a /settings?section= route names a key the settings page has no ref for, so the deep link silently lands on general: repoint it at a live section (see scripts/settings-section-routes.test.mjs)",
+		"a /settings?section= route names a section the settings dialog cannot resolve, so the deep link silently lands on General: repoint it at a panel or add the alias (settings-target.ts)",
 	);
 });
 
@@ -225,7 +194,7 @@ test("a promoted setting key names a live section, and the page reads the same m
 		);
 		assert.ok(
 			refs.has(section),
-			`promoted key ${key} resolves to section "${section}", which the settings page has no ref for — the deep link would silently land elsewhere`,
+			`promoted key ${key} resolves to section "${section}", which the settings dialog's alias table does not know — the deep link would silently land elsewhere`,
 		);
 	}
 	/*
@@ -279,7 +248,7 @@ test("the promoted model_effort row is revealed and focused by its deep link", (
 	assert.match(
 		row[0],
 		/focus=\{[\s\S]*?settingFocusKey === MODEL_EFFORT_SETTING_KEY[\s\S]*?\}/,
-		"the Default effort row must receive the deep link's own focus target, or the promoted key lands General's top with nothing focused",
+		"the Default effort row must receive the deep link's own focus target, or the promoted key lands at the Models panel's top with nothing focused",
 	);
 	assert.match(
 		row[0],

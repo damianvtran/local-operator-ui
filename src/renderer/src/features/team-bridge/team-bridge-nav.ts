@@ -1,11 +1,18 @@
 import { t } from "@shared/i18n";
 import { MessagesSquare } from "lucide-react";
 import { requestsWaitingLabel } from "./team-bridge-approvals-model";
-import { actionableHoldCount } from "./team-bridge-holds-model";
-import { TEAM_BRIDGE_ALL_SCOPE } from "./team-bridge-model";
+import { useVisibleHeldCount } from "./team-bridge-held-hide-preference";
+import {
+	TEAM_BRIDGE_ALL_SCOPE,
+	pendingHumanInvitations,
+} from "./team-bridge-model";
 import { useTeamBridgeAccount } from "./team-bridge-owner";
 import { useTeamBridgeUnreadView } from "./team-bridge-unread-sync";
-import { useTeamBridgeStatus, useTeamBridgeUnread } from "./use-team-bridge";
+import {
+	useTeamBridgeConversations,
+	useTeamBridgeStatus,
+	useTeamBridgeUnread,
+} from "./use-team-bridge";
 import { useApprovalRequests } from "./use-team-bridge-approvals";
 import { useHeldMessages } from "./use-team-bridge-holds";
 
@@ -34,9 +41,11 @@ import { useHeldMessages } from "./use-team-bridge-holds";
  */
 export const TEAM_BRIDGE_PATH = "/team-bridge";
 
-/** The query parameter that opens the Team Bridge page on its Requests view. */
+/** The query parameter for the view the single Team Bridge badge counts. */
 export const TEAM_BRIDGE_REQUESTS_VIEW_PARAM = "view";
 export const TEAM_BRIDGE_REQUESTS_PATH = `${TEAM_BRIDGE_PATH}?${new URLSearchParams({ [TEAM_BRIDGE_REQUESTS_VIEW_PARAM]: "requests" })}`;
+export const TEAM_BRIDGE_INVITATIONS_PATH = `${TEAM_BRIDGE_PATH}?${new URLSearchParams({ [TEAM_BRIDGE_REQUESTS_VIEW_PARAM]: "invitations" })}`;
+export type TeamBridgeBadgeView = "requests" | "invitations";
 export const TEAM_BRIDGE_TOUR_TAG = "nav-team-bridge";
 export const TEAM_BRIDGE_BADGE_TAG = "nav-team-bridge-badge";
 
@@ -52,6 +61,7 @@ export type TeamBridgeNavItem = {
 
 export function useTeamBridgeNavItem(
 	enabled: boolean,
+	{ allowInvitationFallback = false } = {},
 ): TeamBridgeNavItem | null {
 	// The badge is the ACCOUNT aggregate, never one org's count: the sidebar
 	// asks for "is anything waiting anywhere", which is exactly the single
@@ -71,22 +81,42 @@ export function useTeamBridgeNavItem(
 	 * cannot claim unread that no row shows (see `team-bridge-unread-sync.ts`).
 	 */
 	const view = useTeamBridgeUnreadView(ready ? accountId : undefined);
+	// Normally the shell watcher owns account-wide discovery, even with no
+	// unread. Only the visible app sidebar opts into discovery when it has no
+	// live watcher; a passive consumer must not start an account list on mount.
+	const invitationReady =
+		ready && status.data?.state === "ready" && status.data.local.enabled;
+	const conversations = useTeamBridgeConversations(
+		TEAM_BRIDGE_ALL_SCOPE,
+		invitationReady &&
+			allowInvitationFallback &&
+			(!globalThis.window?.api?.desktop?.teamBridge ||
+				status.data?.read_only === true),
+		accountId,
+	);
+	const invitations = invitationReady
+		? pendingHumanInvitations(
+				conversations.data?.conversations ?? [],
+				accountId,
+			).length
+		: 0;
 	/*
-	 * APPROVAL REQUESTS OUTRANK UNREAD IN THE ONE BADGE SLOT. A request is a
+	 * APPROVAL REQUESTS OUTRANK INVITATIONS, THEN UNREAD IN THE ONE BADGE SLOT. A request is a
 	 * teammate's agent blocked on this person's answer; an unread message is
 	 * not blocked on anything. The row has one trailing badge (the sidebar's
 	 * one-fact-per-slot rule), so while any request waits the badge counts
 	 * requests and the row's name says "N requests waiting" (spec
-	 * request.badge); with none it falls back to the unread total as before.
+	 * request.badge). Otherwise count actionable invitations, then unread.
 	 * `pending_count` is the DECIDABLE rows only, the ones a person can act on.
 	 */
 	const requests = useApprovalRequests(ready);
 	/* Held messages the owner can act on count toward the same badge: they are
 	   decided on the same Approvals panel the badge opens (B4b). */
 	const holds = useHeldMessages(ready);
+	const visibleHeld = useVisibleHeldCount(holds.data);
 	if (!enabled) return null;
 	const requestCount = ready ? (requests.data?.pending_count ?? 0) : 0;
-	const heldCount = ready ? actionableHoldCount(holds.data) : 0;
+	const heldCount = ready ? visibleHeld : 0;
 	const waiting = requestCount + heldCount;
 	// Disabled observers can still expose cached data: unresolved auth is zero.
 	const unreadTotal = ready && unread.data ? view.total : 0;
@@ -99,9 +129,14 @@ export function useTeamBridgeNavItem(
 		 * person would have to leave to find them. The page consumes `view` once
 		 * and clears it (`TEAM_BRIDGE_REQUESTS_VIEW_PARAM`).
 		 */
-		path: waiting > 0 ? TEAM_BRIDGE_REQUESTS_PATH : TEAM_BRIDGE_PATH,
+		path:
+			waiting > 0
+				? TEAM_BRIDGE_REQUESTS_PATH
+				: invitations > 0
+					? TEAM_BRIDGE_INVITATIONS_PATH
+					: TEAM_BRIDGE_PATH,
 		tourTag: TEAM_BRIDGE_TOUR_TAG,
-		attention: waiting > 0 ? waiting : unreadTotal,
+		attention: waiting || invitations || unreadTotal,
 		attentionTag: TEAM_BRIDGE_BADGE_TAG,
 		attentionName: (count: number) => {
 			/* Requests alone keep their own wording; once holds are in the count
@@ -114,7 +149,9 @@ export function useTeamBridgeNavItem(
 						: requestsWaitingLabel(count);
 			return label
 				? t("ui.teamBridge.approvals.nav_name", { label })
-				: t("ui.teamBridge.nav.unread", { count });
+				: invitations > 0
+					? t("ui.teamBridge.nav.invitations", { count })
+					: t("ui.teamBridge.nav.unread", { count });
 		},
 	};
 }

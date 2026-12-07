@@ -345,6 +345,8 @@ const bundle = await build({
 					labelMarked: canonical.labelMarked,
 					onReconnect: canonical.retry,
 					stale: canonical.stale,
+					paintComplete: canonical.paintComplete,
+					paintRunning: canonical.paintBusy,
 					missing: false,
 				});
 			}
@@ -442,7 +444,11 @@ const bundle = await build({
 							// The PR's two new exports, in the same "everything is up"
 							// reading: the transcript's offline observer and the send
 							// recovery's one-shot health read (onboarding friction 2026-11).
+							export const useServerHealthSelector = (select) =>
+								select({ online: true, snapshot: null });
 							export const useServerOffline = () => false;
+							export const useServerUpdating = () => false;
+							export const useServerPairingCause = () => null;
 							export const readServerHealthNow = async () => ({ online: true, snapshot: null });
 							export const useInternetConnectivity = () => ({
 								data: true,
@@ -893,7 +899,7 @@ test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 		`the first contentful commit is the snapshot's: ${firstContentful?.step}`,
 	);
 	assert.ok(
-		firstContentful.bars.some((bar) => bar.includes("88 actions")),
+		firstContentful.bars.some((bar) => bar.includes("Worked for 2m12s")),
 		`the settled span is condensed in the first contentful commit: ${JSON.stringify(firstContentful.bars)}`,
 	);
 	/*
@@ -908,14 +914,14 @@ test("the load sequence, mid-cycle: what each commit paints", async (t) => {
 		`content arrived in a commit of its own: ${openSample.commit} -> ${firstContentful.commit}`,
 	);
 	assert.ok(
-		firstContentful.workingLine !== null,
-		"the in-flight cycle reads as live (working line) in the same commit",
+		firstContentful.bars.some((bar) => bar.includes("Running bash")),
+		`the in-flight cycle condenses immediately as an active bar in the same commit: ${JSON.stringify(firstContentful.bars)}`,
 	);
-	/* And the cycle's own bar is NOT condensed while the cycle is being written. */
+	/* Both the settled span and the active in-flight cycle condense immediately (single-tier). */
 	assert.equal(
 		firstContentful.bars.length,
-		1,
-		`only the settled span is barred mid-cycle: ${JSON.stringify(firstContentful.bars)}`,
+		2,
+		`settled span + active tail cycle are barred mid-cycle: ${JSON.stringify(firstContentful.bars)}`,
 	);
 
 	/* The floor: the conversation is contentful by the end (the records the
@@ -990,6 +996,70 @@ test("the warm load: the window's memory paints at once and the page replaces it
 		false,
 		"the page's commit retires the cached-paint claim",
 	);
+});
+
+test("a sparse destination snapshot does not re-anchor a warm fragment before history arrives", async (t) => {
+	__resetPaintCache();
+	const entries = [PAGE_ENTRIES[0], PAGE_ENTRIES[WORK.length + 1]];
+	const page = { entries, has_more: true, cursor_missing: false };
+	writePaint(SESSION, { transcript: applyHistoryPage(EMPTY_TRANSCRIPT, page) });
+	const tail = Promise.withResolvers();
+	let reads = 0;
+	const { container, send, record, records } = await mountArm(
+		t,
+		"warm fragment",
+		(request) => {
+			if (request.op !== "sessions.history") return answerNetwork(request);
+			reads += 1;
+			return tail.promise;
+		},
+	);
+	const topAnchored = () => {
+		const content = container.querySelector("[data-lo-transcript-content]");
+		assert.ok(content, "the cached transcript is readable");
+		return content.classList.contains("mb-auto");
+	};
+	assert.equal(topAnchored(), false, "cached fragments open bottom-packed");
+	await send(openFrame);
+	await send(
+		frame(2, "snapshot", {
+			frontend: frontendState({ history_cursor: null, live_events: [] }),
+			history: { entries: [], has_more: false, cursor_missing: true },
+			cold: false,
+		}),
+	);
+	await record("live readings, durable tail pending");
+	assert.equal(reads, 1, "the existing reconcile is in flight");
+	assert.equal(
+		records.at(-1).diag.streaming,
+		true,
+		"the live claim wins immediately",
+	);
+	assert.equal(
+		records.at(-1).diag.hydrated,
+		false,
+		"the snapshot has not proven history",
+	);
+	assert.deepEqual(
+		records[0].ids,
+		records.at(-1).ids,
+		"no transcript rows changed",
+	);
+	assert.equal(
+		topAnchored(),
+		false,
+		"metadata without history cannot move the same rows",
+	);
+
+	await act(async () => tail.resolve({ ...page, has_more: false }));
+	await record("durable tail");
+	assert.equal(records.at(-1).diag.hydrated, true);
+	assert.equal(
+		topAnchored(),
+		true,
+		"the applied page restores normal short-conversation layout",
+	);
+	assert.equal(reads, 1, "no extra read or wait is added");
 });
 
 /* ------------------------------------------------- the settings settle (F10) */
@@ -1357,15 +1427,15 @@ test("the same page with the setting off: nothing waits, and the rows paint", as
 	await send(crossSnapshot());
 	await record("page (answer owed)");
 
-	const incomingSummary = [
-		...container.querySelectorAll("[data-fold-summary]"),
-	].find((node) => node.textContent?.includes("1 incoming message"));
+	const incomingBar = [
+		...container.querySelectorAll("[data-turn-summary]"),
+	].find((node) => node.getAttribute("data-segment-ids")?.includes("peer1"));
 	assert.ok(
-		incomingSummary,
-		"the receipt is counted separately before settings answer",
+		incomingBar,
+		"the unified bar owns the incoming receipt before settings answer",
 	);
-	const foldButton = incomingSummary.closest("button");
-	assert.ok(foldButton, "the existing action disclosure owns the receipt");
+	const foldButton = incomingBar.querySelector("button[aria-expanded]");
+	assert.ok(foldButton, "the unified bar disclosure owns the receipt");
 	await act(async () => foldButton.click());
 	await record("reader opens incoming work (answer owed)");
 

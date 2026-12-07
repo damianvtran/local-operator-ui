@@ -46,9 +46,22 @@ export const CARD_MIN_ROOM = 168;
 export const cardPlacement = (
 	anchor: CancelCardAnchor,
 	viewport: { width: number; height: number },
+	options: {
+		/**
+		 * Which edge of the control the card lines up with. `end` (the default)
+		 * is the pane rows' case: their controls sit at the column's right edge,
+		 * so the card grows leftward into the pane. `start` is the child
+		 * composer's: its model/effort chips sit at the composer's LEFT, and an
+		 * end-aligned card there was drawn ~100 px across the pane seam over the
+		 * parent's transcript (design round 1, D3). Both clamp into the viewport.
+		 */
+		align?: "start" | "end";
+	} = {},
 ): { left: number; top: number | undefined; bottom: number | undefined } => {
+	const preferred =
+		options.align === "start" ? anchor.left : anchor.right - CARD_WIDTH;
 	const left = Math.min(
-		Math.max(anchor.right - CARD_WIDTH, 8),
+		Math.max(preferred, 8),
 		Math.max(viewport.width - CARD_WIDTH - 8, 8),
 	);
 	const below = anchor.bottom + CARD_GAP;

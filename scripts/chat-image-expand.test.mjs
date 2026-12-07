@@ -138,6 +138,7 @@ const bundle = await build({
 			export { ImageGroupLightbox } from "./src/renderer/src/features/chat/canonical/image-group-lightbox";
 			export { MarkdownImage } from "./src/renderer/src/features/chat/components/markdown-image";
 			export { FoldMedia } from "./src/renderer/src/features/chat/canonical/fold-media";
+			export { reservedBoxFor, reservedFrameStyle, ATTACHMENT_FRAME_EDGE_PX } from "./src/renderer/src/features/chat/components/message-item/attachment-frame";
 			export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";
 			export {
 				clampGroupIndex,
@@ -198,6 +199,9 @@ const {
 	ImageGroupLightbox,
 	MarkdownImage,
 	FoldMedia,
+	reservedBoxFor,
+	reservedFrameStyle,
+	ATTACHMENT_FRAME_EDGE_PX,
 	TraceFold,
 	clampGroupIndex,
 	clampViewerPan,
@@ -328,11 +332,12 @@ const DIALOG = '[role="dialog"]';
 /** The picture INSIDE the overlay, which is what "expanded" means here. */
 const EXPANDED_PICTURE = '[role="dialog"] img';
 /**
- * The scrim. Named by the role class the shared `DialogOverlay` gives it — the
- * element a press outside the picture lands on in a browser, and the one Radix
- * reads as "outside the layer".
+ * The scrim. Named by the backdrop class the shared `DialogOverlay` gives it
+ * (`lo-dialog-scrim`, dialog.tsx) — the element a press outside the picture
+ * lands on in a browser, and the one Radix reads as "outside the layer". Not a
+ * `bg-*` utility: the overlay deliberately carries none (review round 1, L2).
  */
-const SCRIM = '[class*="bg-scrim"]';
+const SCRIM = ".lo-dialog-scrim";
 /** The overlay's own close control, which is not the panel's corner button. */
 const CLOSE = 'button[aria-label="Close image"]';
 /** What the closed state looks like: no layer, nothing to escape from. */
@@ -1097,12 +1102,20 @@ test("Copy image on a PNG is the byte-exact pass-through, with no canvas in the 
 test("a canonical picture with no bytes is a failure row, not an untappable picture", async () => {
 	await mount(async (api) => {
 		/*
-		 * A digest whose bytes the store does not hold. `useAttachmentUrl` answers
-		 * `null` for it (the relay's `{kind:"error"}` half is
-		 * `attachment-url.test.mjs`'s), and this is what the view does with that
-		 * answer — the precondition the overlay's own failure state rests on: with
-		 * no bytes there is no button, so there is nothing to expand.
+		 * A digest whose bytes the store does not hold. The relay answers 404 -
+		 * the store's own "no such digest", and the ONLY answer that may paint the
+		 * receipt: a status-less or 5xx refusal is a transient now and keeps the
+		 * reserved box (`use-attachment-url.ts`, `isDefinitiveRefusal`), so this
+		 * test names the status rather than relying on the rig's dead port. What
+		 * the view does with `missing` is the precondition the overlay's own
+		 * failure state rests on: with no bytes there is no button, so there is
+		 * nothing to expand.
 		 */
+		api.window.api = {
+			desktop: {
+				media: async () => ({ status: 404, kind: "error", detail: "gone" }),
+			},
+		};
 		await api.render(
 			React.createElement(CanonicalImage, {
 				image: {
@@ -1481,6 +1494,94 @@ test("a tile whose bytes are still coming reserves its box rather than calling t
 			STORE_COPY_RE,
 			"and it does not say the picture is unavailable while it is still coming",
 		);
+	});
+});
+
+test("a full-size reserved frame stands at the loaded frame's OUTER height, fill included (D1-2 / R1-1)", async () => {
+	/*
+	 * The frame is `border-box` with a 1px edge on every side, so a reserved
+	 * style of `height: 240` was 240 OUTER while the decoded picture's frame was
+	 * the 240px picture plus its edges, 242: every landing moved the rows below
+	 * by 2px (measured 366 -> 368). The reserved style now adds the edges, so
+	 * reserved outer == loaded outer. jsdom has no layout; what is pinned is the
+	 * arithmetic and the two classes it rests on (`border`, the picture's
+	 * `max-h-[240px]` ceiling).
+	 */
+	const edge = ATTACHMENT_FRAME_EDGE_PX;
+	assert.equal(edge, 2, "a 1px edge on each side");
+	for (const [w, h, drawn] of [
+		[null, null, 240],
+		[1024, 631, 240],
+		[600, 1000, 240],
+		[100, 50, 50],
+	]) {
+		const box = reservedBoxFor(w, h);
+		assert.equal(box.height, drawn, `the picture draws ${drawn} tall`);
+		assert.equal(
+			reservedFrameStyle(box).height,
+			drawn + edge,
+			"the frame reserves the picture plus its edges",
+		);
+		assert.equal(reservedFrameStyle(box).width, box.width + edge);
+	}
+	await mount(async (api) => {
+		api.window.api = { desktop: { media: () => new Promise(() => {}) } };
+		await api.render(
+			React.createElement(CanonicalImage, {
+				image: {
+					id: "image-expand:reserved:full",
+					data: null,
+					attachment: "d".repeat(32),
+					mimeType: "image/png",
+				},
+				scope: transcriptScope,
+				label: "Image",
+			}),
+		);
+		const reserved = api.document.querySelector("[data-attachment-reserved]");
+		assert.ok(reserved, "the first paint is the reserved box");
+		const classes = reserved.className.split(" ");
+		assert.ok(classes.includes("border"), "the frame draws its 1px edge");
+		assert.equal(
+			reserved.style.height,
+			`${240 + edge}px`,
+			"reserved OUTER height is the 240px ceiling plus the edges the loaded frame has",
+		);
+		assert.equal(reserved.style.width, `${384 + edge}px`);
+		// The loaded frame's outer height is the picture's ceiling plus the same
+		// edges: the ceiling is the class the picture wears, pinned by
+		// `FULL_CEILING_CLASSES` on the loaded path, and it is 240.
+		assert.ok(FULL_CEILING.test(FULL_CEILING_CLASSES[0]));
+		/*
+		 * D1-1: the fill is a step the reader can SEE. It used to be the frame's
+		 * own `bg-media-surface` (ΔE00 0.00 against the tile) or the Skeleton's
+		 * `bg-placeholder` (= `sunken`, 0.00 against this well); `elevated` is
+		 * the role the contrast contract floors at ΔE00 >= 5.0 off both wells,
+		 * and the pulse is the shared 0.7-floor animation. No glass marker: the
+		 * fill is inside an opaque well, so the pane's wash must not reach it.
+		 */
+		const fill = reserved.querySelector("[data-attachment-placeholder]");
+		assert.ok(fill, "the reserved box carries the pulsing fill");
+		const fillClasses = fill.className.split(" ");
+		for (const cls of [
+			"absolute",
+			"inset-0",
+			"animate-pulse-visible",
+			"bg-elevated",
+		])
+			assert.ok(fillClasses.includes(cls), `fill wears \`${cls}\``);
+		assert.ok(
+			!fillClasses.some(
+				(cls) => cls === "bg-media-surface" || cls === "bg-placeholder",
+			),
+			"never the well's own colour",
+		);
+		assert.equal(
+			fill.hasAttribute("data-glass-placeholder"),
+			false,
+			"not a glass-mapped skeleton: it sits inside an opaque well",
+		);
+		assert.equal(fill.getAttribute("aria-hidden"), "true");
 	});
 });
 

@@ -20,5 +20,16 @@
 	"ui.settings.navigation.settings_sidebar.backend_settings": "बैकएंड सेटिंग्स",
 	"ui.settings.navigation.settings_sidebar.application_updates": "ऐप अपडेट",
 	"ui.settings.navigation.settings_sidebar.account": "खाता",
-	"ui.settings.navigation.settings_page.retrying": "फिर कोशिश हो रही है"
+	"ui.settings.navigation.settings_page.retrying": "फिर कोशिश हो रही है",
+	"ui.settings.navigation.settings_page.close_settings": "सेटिंग्स बंद करें",
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "बंद करें (Esc)",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "सामान्य",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "भाषा, आपकी प्रोफ़ाइल और ऐप का परिचय।",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "मॉडल",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "नई चैट के लिए डिफ़ॉल्ट मॉडल और वे प्रोवाइडर जिनमें आपके एजेंट साइन इन करते हैं।",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "उन्नत",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "ऐप के बारे में",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "ऐप अपडेट और इस इंस्टॉलेशन का विवरण।",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "मॉडल और एजेंट",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "नाम, विवरण या कुंजी से इस सूची को फ़िल्टर करें"
 }

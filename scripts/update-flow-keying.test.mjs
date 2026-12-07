@@ -352,6 +352,41 @@ const ENGLISH_BY_DESIGN = [
 	[
 		"src/main/update-install.ts",
 		"detail",
+		// The disk-image refusal's support line: the bundle path that proved the
+		// read-only volume. Its message and remedy are keyed (ui.updates.disk_image).
+		"`${bundlePath} is on a read-only volume",
+		SUPPORT_RECORD,
+	],
+	// "Move to Applications" outcomes: the panel shows the keyed `message`
+	// (ui.updates.disk_image.move_*); `detail` names Electron's mover and the
+	// conflict type for the support record and the update-service log.
+	[
+		"src/main/update-install.ts",
+		"detail",
+		'"The app is not running from a disk image',
+		SUPPORT_RECORD,
+	],
+	[
+		"src/main/update-install.ts",
+		"detail",
+		"`moveToApplicationsFolder threw",
+		SUPPORT_RECORD,
+	],
+	[
+		"src/main/update-install.ts",
+		"detail",
+		"`A copy already exists in Applications",
+		SUPPORT_RECORD,
+	],
+	[
+		"src/main/update-install.ts",
+		"detail",
+		'"moveToApplicationsFolder returned false',
+		SUPPORT_RECORD,
+	],
+	[
+		"src/main/update-install.ts",
+		"detail",
 		"`${detail}${",
 		"The installer fallback scaffold (installer slice): the support detail plus its `What happened:` lead-in, appended to the keyed remedy",
 	],
@@ -520,7 +555,7 @@ test("under a non-English locale the producers return catalogue copy and no Engl
 	}
 
 	// The setup cause appended to a failed publish: every row of the table.
-	assert.equal(SETUP_FAILURE_CAUSES.length, 7);
+	assert.equal(SETUP_FAILURE_CAUSES.length, 8);
 	for (const [, key] of SETUP_FAILURE_CAUSES) {
 		assert.match(key, /^ui\.installer\.setup_cause\./);
 		assert.ok(key in bundledEnglish, `${key} is not bundled`);
@@ -531,6 +566,10 @@ test("under a non-English locale the producers return catalogue copy and no Engl
 		["ENOSPC: no space left on device", "disk_full"],
 		["Could not find a version that satisfies the requirement", "unreachable"],
 		["Another Local Operator instance is preparing the backend", "locked"],
+		[
+			"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			"dependency_conflict",
+		],
 		["ENOENT: no such file or directory", "file_missing"],
 	]) {
 		assert.equal(

@@ -41,11 +41,13 @@ const {
 	WINDOW_MIN_WIDTH,
 	WINDOW_MODE_ENV,
 	WINDOW_SIZE_ENV,
+	createHeadlessFirstRunSetup,
 	describeWindowLaunch,
 	hotkeysAllowed,
 	parseWindowMode,
 	parseWindowSize,
 	readWindowIntent,
+	resolveHeadlessWindowClose,
 	resolveLauncherWatchPlan,
 	resolveSecondLaunchShow,
 	resolveWindowLaunchPlan,
@@ -55,6 +57,118 @@ const {
 		bundle.outputFiles[0].text,
 	).toString("base64")}`
 );
+
+test("only a windowless headless first run defers its last-window close", () => {
+	for (const mode of ["normal", "inactive", "headless"]) {
+		for (const windowsRemaining of [false, true]) {
+			for (const firstRunSetupInFlight of [false, true]) {
+				const expected =
+					mode !== "headless" || windowsRemaining
+						? "ignore"
+						: firstRunSetupInFlight
+							? "defer"
+							: "end";
+				assert.equal(
+					resolveHeadlessWindowClose({
+						mode,
+						windowsRemaining,
+						firstRunSetupInFlight,
+					}),
+					expected,
+					`${mode}/${windowsRemaining}/${firstRunSetupInFlight}`,
+				);
+			}
+		}
+	}
+});
+
+function firstRunSetup(t, mode = "headless") {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const events = [];
+	const setup = createHeadlessFirstRunSetup({
+		mode,
+		timeoutMs: 100,
+		onDeferred: () => events.push("deferred"),
+		onFailure: (reason) => events.push(reason),
+	});
+	return { setup, events, tick: (ms) => t.mock.timers.tick(ms) };
+}
+
+test("installer finally can close before start succeeds; serving close still ends", (t) => {
+	const { setup, events, tick } = firstRunSetup(t);
+	setup.begin();
+	assert.equal(setup.windowClosed(true, false), "ignore");
+	tick(100);
+	assert.deepEqual(events, [], "no deadline while a window is still present");
+	assert.equal(setup.windowClosed(false, false), "defer");
+	tick(99);
+	assert.equal(setup.settle("reachable"), false);
+	assert.equal(setup.failed(), false);
+	tick(100);
+	assert.deepEqual(events, ["deferred"], "readiness disarms the deadline");
+	assert.equal(setup.windowClosed(false, false), "end");
+});
+
+test("the first deferred close owns the deadline, even if closes repeat", (t) => {
+	const { setup, events, tick } = firstRunSetup(t);
+	setup.begin();
+	assert.equal(setup.windowClosed(false, false), "defer");
+	tick(99);
+	assert.equal(setup.windowClosed(false, false), "defer");
+	assert.deepEqual(events, ["deferred"]);
+	tick(1);
+	assert.deepEqual(events, ["deferred", "deadline"]);
+	assert.equal(setup.failed(), true);
+	assert.equal(
+		setup.settle("start-failed"),
+		false,
+		"a late start failure cannot quit twice",
+	);
+	tick(100);
+	assert.deepEqual(events, ["deferred", "deadline"]);
+});
+
+for (const outcome of ["install-failed", "start-failed"]) {
+	test(`windowless headless ${outcome} terminates before the deadline`, (t) => {
+		const { setup, events, tick } = firstRunSetup(t);
+		setup.begin();
+		assert.equal(setup.windowClosed(false, false), "defer");
+		assert.equal(setup.settle(outcome), true);
+		assert.equal(setup.failed(), true);
+		tick(100);
+		assert.deepEqual(events, ["deferred", outcome]);
+	});
+}
+
+test("a quit disarms the deadline and its own close cannot rearm it", (t) => {
+	const { setup, events, tick } = firstRunSetup(t);
+	setup.begin();
+	assert.equal(setup.windowClosed(false, false), "defer");
+	setup.clearDeadline();
+	assert.equal(setup.windowClosed(false, true), "defer");
+	tick(100);
+	assert.deepEqual(events, ["deferred"]);
+});
+
+test("a headless run with a window keeps the existing start-failure policy", (t) => {
+	const { setup, events, tick } = firstRunSetup(t);
+	setup.begin();
+	assert.equal(setup.settle("start-failed", true), false);
+	assert.equal(setup.windowClosed(false, false), "end");
+	tick(100);
+	assert.deepEqual(events, []);
+});
+
+for (const mode of ["normal", "inactive"]) {
+	test(`${mode} first-run lifecycle never takes over quit`, (t) => {
+		const { setup, events, tick } = firstRunSetup(t, mode);
+		setup.begin();
+		assert.equal(setup.windowClosed(false, false), "ignore");
+		assert.equal(setup.settle("install-failed"), false);
+		tick(100);
+		assert.deepEqual(events, []);
+	});
+}
 
 const raise = await import(
 	`data:text/javascript;base64,${Buffer.from(
@@ -2829,15 +2943,16 @@ test("#755's wiring: one relaunch call at the terminal, a record per request kin
 	 */
 	const deadlineAt = code.indexOf("function armHeadlessExitDeadline");
 	assert.ok(deadlineAt > 0, "the headless exit deadline is still there");
-	const deadlineCallAt = code.indexOf(
-		"scheduleReopenAtQuitTerminal();",
+	const deadlineEndAt = code.indexOf(
+		"}, LAUNCHER_EXIT_DEADLINE_MS);",
 		deadlineAt,
 	);
-	const deadlineExitAt = code.indexOf("app.exit(0)", deadlineAt);
+	assert.ok(deadlineEndAt > deadlineAt, "the hard timer body is still there");
+	const deadline = code.slice(deadlineAt, deadlineEndAt);
+	const deadlineCallAt = deadline.indexOf("scheduleReopenAtQuitTerminal();");
+	const deadlineExitAt = deadline.indexOf("app.exit(");
 	assert.ok(
-		deadlineCallAt > deadlineAt &&
-			deadlineExitAt > deadlineAt &&
-			deadlineCallAt < deadlineExitAt,
+		deadlineCallAt > 0 && deadlineExitAt > deadlineCallAt,
 		"the headless exit deadline completes a recorded reopen before its forced exit (review F2)",
 	);
 	const crashAt = code.indexOf('process.on("uncaughtException"');
@@ -3438,4 +3553,52 @@ test("no rig script asks the operating system for window focus", () => {
 			`the scan reached ${tree.root}`,
 		);
 	}
+});
+
+test("before-quit stops overnight checks, onQuitCancelled resumes them, and window-all-closed never hands off explicit-Quit", () => {
+	const index = readFileSync(join("src", "main", "index.ts"), "utf8");
+
+	const beforeQuitAt = index.indexOf('app.on("before-quit"');
+	assert.ok(beforeQuitAt > 0);
+	const beforeQuit = index.slice(
+		beforeQuitAt,
+		index.indexOf("\n// The exit event is synchronous", beforeQuitAt),
+	);
+	assert.ok(
+		beforeQuit.includes("activeUpdateService?.stopOvernightChecks();"),
+		"before-quit must stop overnight checks and preserve staged explicit-Quit bundle",
+	);
+	assert.ok(
+		beforeQuit.indexOf("activeUpdateService?.stopOvernightChecks();") <
+			beforeQuit.indexOf("holdQuitForSessionCookieSnapshot(event)"),
+		"stopOvernightChecks must run synchronously before the session-cookie hold",
+	);
+
+	const cancellationAt = index.indexOf("onQuitCancelled:");
+	assert.ok(cancellationAt > 0);
+	const cancellation = index.slice(
+		cancellationAt,
+		index.indexOf("\t},", cancellationAt),
+	);
+	assert.ok(
+		cancellation.includes("activeUpdateService?.resumeAfterCancelledQuit();"),
+		"a declined quit must resume automatic update scheduling beside quitState.cancel()",
+	);
+
+	const windowAllClosedAt = index.indexOf('app.on("window-all-closed"');
+	assert.ok(windowAllClosedAt > 0);
+	const windowAllClosed = index.slice(
+		windowAllClosedAt,
+		index.indexOf("\n});", windowAllClosedAt) + 4,
+	);
+	assert.equal(
+		windowAllClosed.includes("handoffStagedUpdateForExplicitQuit"),
+		false,
+		"window-all-closed (Cmd+W) must never invoke explicit-Quit handoff",
+	);
+	assert.equal(
+		windowAllClosed.includes("handoffStagedUpdateOnCleanQuit"),
+		false,
+		"window-all-closed (Cmd+W) must never invoke clean-quit staged handoff",
+	);
 });

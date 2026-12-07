@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
 	appendFileSync,
 	chmodSync,
@@ -28,7 +30,7 @@ import {
 	relative,
 	resolve,
 } from "node:path";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import { build } from "esbuild";
 import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 
@@ -50,7 +52,7 @@ import { MOCK_KEYCHAIN_SWITCH } from "./chrome-keychain.mjs";
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/main/update-install"; export * from "./src/main/server-update-copy"; export * from "./src/main/update-shipit";',
+			'export * from "./src/main/update-install"; export * from "./src/main/server-update-copy"; export * from "./src/main/update-shipit"; export { readProcessStartStamp } from "./src/main/install-group-run"; export { updateMessageOf } from "./src/renderer/src/shared/utils/update-error-copy"; export { SETUP_FAILURE_CAUSES, setupFailureCause } from "./src/main/backend/setup-failure-causes";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -80,12 +82,14 @@ const {
 	WATCHDOG_HARD_TIMEOUT_SECONDS,
 	WATCHDOG_TOKEN,
 	appBundleFromExecutable,
+	buildPipRescueCommand,
 	buildPipUpgradeCommand,
 	buildWatchdogPlan,
 	watchdogMessages,
 	classifyGlobalInstall,
 	clearPendingInstallMarker,
 	compareVersions,
+	diskImageLaunchBlock,
 	didUpgradeLand,
 	evaluateBundleSeal,
 	evaluateLaunchDuringInstall,
@@ -99,6 +103,7 @@ const {
 	installedBundleSealBlock,
 	installLivenessNow,
 	isInstallInFlight,
+	isDiskImageLaunch,
 	isPythonBytecodePath,
 	isSourceBuildRef,
 	lastInstallAttemptPath,
@@ -106,13 +111,16 @@ const {
 	installJobState,
 	matchArtifactMetadata,
 	measureDirectoryBytes,
+	moveToApplications,
 	parsePendingInstallMarker,
 	parsePipShowVersion,
+	readPendingServerUpdateMarker,
 	serverUpdateFailureSentence,
 	parseSealViolations,
 	pendingInstallAgeSeconds,
 	pendingInstallMarkerPath,
 	planPythonBytecodeHeal,
+	readFreeBytes,
 	readLastInstallAttempt,
 	readPendingInstallMarker,
 	reapFailedInstall,
@@ -125,6 +133,9 @@ const {
 	resolveStagedArtifactPath,
 	shipItCacheDir,
 	shipItJobLabel,
+	shouldAttemptPipRescue,
+	SETUP_FAILURE_CAUSES,
+	setupFailureCause,
 	verifyStagedArtifact,
 	readInstallIdentity,
 	resolveCommandPath,
@@ -132,6 +143,7 @@ const {
 	watchdogSignals,
 	watchdogSwapTarget,
 	writePendingInstallMarker,
+	writePendingServerUpdateMarker,
 } = install;
 
 /**
@@ -2308,7 +2320,7 @@ function runWatchdog({ plan, binDir, env }) {
 	 * takes its handles with it. The small hardTimeoutSeconds on every plan is the
 	 * other half: it bounds how long a case can wait for an exit at all.
 	 */
-	liveFixtureWatchdogs.add(child.pid);
+	(activeTestWatchdogs.getStore() ?? liveFixtureWatchdogs).add(child.pid);
 	const exit = new Promise((resolve) =>
 		child.on("exit", (code, signal) => resolve({ code, signal })),
 	);
@@ -2317,8 +2329,11 @@ function runWatchdog({ plan, binDir, env }) {
 
 /**
  * Fixture scripts still running, for the reaper's ledger.
+ * Per-test watchdogs in the concurrent watchdog suite are isolated via
+ * `activeTestWatchdogs` so each test reaps and asserts ONLY its own PIDs.
  */
 const liveFixtureWatchdogs = new Set();
+const activeTestWatchdogs = new AsyncLocalStorage();
 
 /**
  * The regression the freeze taught: a case must leave no fixture behind.
@@ -2339,25 +2354,46 @@ async function fixtureGroupVacated(pid, timeoutMs = 2000) {
 	}
 }
 
-afterEach(async () => {
+async function assertWatchdogsVacated(pids) {
+	if (pids.size === 0) return;
 	const leaked = [];
-	for (const pid of liveFixtureWatchdogs) {
+	for (const pid of pids) {
 		if (!(await fixtureGroupVacated(pid))) leaked.push(pid);
 	}
-	for (const pid of liveFixtureWatchdogs) {
+	for (const pid of pids) {
 		try {
 			process.kill(-pid, "SIGKILL");
 		} catch (error) {
 			if (error.code !== "ESRCH") throw error;
 		}
 	}
-	liveFixtureWatchdogs.clear();
+	pids.clear();
 	assert.deepEqual(
 		leaked,
 		[],
 		"a watchdog fixture was still running when its case ended - keep its plan's hardTimeoutSeconds small and make sure the case reaps it (a leaked script holds the test file, and the job, open)",
 	);
+}
+
+afterEach(async () => {
+	await assertWatchdogsVacated(liveFixtureWatchdogs);
 });
+
+/** Run a watchdog contract test with an isolated per-test watchdog ledger so
+ * independent real-process watchdog tests can run concurrently without racing
+ * on the shared `afterEach` reaper. */
+function watchdogTest(name, optionsOrFn, maybeFn) {
+	const hasOptions = typeof optionsOrFn !== "function";
+	const options = hasOptions ? optionsOrFn : {};
+	const fn = hasOptions ? maybeFn : optionsOrFn;
+	return test(name, options, async (t) => {
+		const owned = new Set();
+		// Register via `t.after` instead of `try/finally` so a watchdog-leak
+		// assertion during teardown never masks an earlier test failure.
+		t.after(() => assertWatchdogsVacated(owned));
+		return activeTestWatchdogs.run(owned, () => fn(t));
+	});
+}
 
 /**
  * Whether the watchdog's own process group has been vacated.
@@ -2531,1210 +2567,1278 @@ async function waitForLaunches(fixture, count, timeoutMs = 5000) {
  * version relaunched into a live swap and then exited for good, and the second
  * exited at its deadline without ever trying (reviews R1, Q1, Q3).
  */
-test("the watchdog relaunches a real process tree and never exits without trying", async () => {
-	const dir = tempDir("lo-watchdog-");
-	const fixture = makeWatchdogFixture(dir);
-	const fast = {
-		timeoutSeconds: 4,
-		/*
-		 * THE FIXTURE'S OWN HARD BOUND, SMALL ON PURPOSE (CI freeze, 2026-09-28): a
-		 * plan that leaves this at the production default (1800 s) turns any
-		 * early-return or stuck await in a case into a script that outlives its test
-		 * by half an hour - and a script outliving its test holds the whole test FILE
-		 * (and so the job) open, which is exactly how this file held CI's Desktop run
-		 * to its 35-minute bound with no failing test to show for it. Production's
-		 * own default is asserted in the plan itself, not here.
-		 */
-		hardTimeoutSeconds: 8,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		// The announcement is a few seconds in production; here it only has to be
-		// observable, because every case below asserts the decision, not the wait.
-		announceSeconds: 1,
-	};
-	const planFor = (pid, overrides = {}) =>
-		buildWatchdogPlan({
-			appBundlePath: fixture.bundle,
-			executableName: "Fixture",
-			appPid: pid,
-			shipItJob: "com.local-operator.ShipIt",
-			// The darwin plan, with both probes pointed at the fixtures above: the
-			// branch under test is the platform's, and a test host has neither
-			// `launchctl`'s domain to ask nor a `plutil` to read with.
-			platform: "darwin",
-			signals: fixture.probes,
-			...fast,
-			...overrides,
-		});
+describe("watchdog real-process contracts", { concurrency: 6 }, () => {
+	watchdogTest(
+		"the watchdog relaunches a real process tree and never exits without trying",
+		async () => {
+			const fast = {
+				timeoutSeconds: 4,
+				/*
+				 * THE FIXTURE'S OWN HARD BOUND, SMALL ON PURPOSE (CI freeze, 2026-09-28): a
+				 * plan that leaves this at the production default (1800 s) turns any
+				 * early-return or stuck await in a case into a script that outlives its test
+				 * by half an hour - and a script outliving its test holds the whole test FILE
+				 * (and so the job) open, which is exactly how this file held CI's Desktop run
+				 * to its 35-minute bound with no failing test to show for it. Production's
+				 * own default is asserted in the plan itself, not here.
+				 */
+				hardTimeoutSeconds: 8,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				// The announcement is a few seconds in production; here it only has to be
+				// observable, because every case below asserts the decision, not the wait.
+				announceSeconds: 1,
+			};
+			const makePlan = (fixture, pid, overrides = {}) =>
+				buildWatchdogPlan({
+					appBundlePath: fixture.bundle,
+					executableName: "Fixture",
+					appPid: pid,
+					shipItJob: "com.local-operator.ShipIt",
+					// The darwin plan, with both probes pointed at the fixtures above: the
+					// branch under test is the platform's, and a test host has neither
+					// `launchctl`'s domain to ask nor a `plutil` to read with.
+					platform: "darwin",
+					signals: fixture.probes,
+					...fast,
+					...overrides,
+				});
 
-	// 1. The install never started (no job): once the app is gone, the app is
-	//    started again - exactly once - and the watchdog exits 0.
-	{
-		const app = startProcess("/bin/sleep", ["30"]);
-		const plan = planFor(app.pid);
-		const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-		app.kill();
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, 1), true);
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		assert.equal(fixture.launches().length, 1);
-		assert.match(fixture.launches()[0], /open -a /);
-	}
+			// Run the four independent watchdog scenarios concurrently in isolated
+			// fixtures so their real shell-script waits overlap (~6s instead of ~17s).
+			await Promise.all([
+				// 1. The install never started (no job): once the app is gone, the app is
+				//    started again - exactly once - and the watchdog exits 0.
+				(async () => {
+					const fixture = makeWatchdogFixture(tempDir("lo-watchdog-1-"));
+					const app = startProcess("/bin/sleep", ["30"]);
+					const plan = makePlan(fixture, app.pid);
+					const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+					app.kill();
+					const result = await watchdog.exit;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+					await new Promise((resolve) => setTimeout(resolve, 300));
+					assert.equal(fixture.launches().length, 1);
+					assert.match(fixture.launches()[0], /open -a /);
+				})(),
 
-	// 2. Squirrel is mid-install: the job is loaded, so nothing is started while
-	//    it is; when the job goes, the app is started.
-	{
-		writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-		const before = fixture.launches().length;
-		const app = startProcess("/bin/sleep", ["30"]);
-		const plan = planFor(app.pid, { timeoutSeconds: 20 });
-		const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-		app.kill();
-		await new Promise((resolve) => setTimeout(resolve, 2500));
-		// Still installing: the watchdog is waiting, not launching into a swap.
-		assert.equal(fixture.launches().length, before);
-		rmSync(fixture.stateFile, { force: true });
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-	}
+				// 2. Squirrel is mid-install: the job is loaded, so nothing is started while
+				//    it is; when the job goes, the app is started.
+				(async () => {
+					const fixture = makeWatchdogFixture(tempDir("lo-watchdog-2-"));
+					writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const plan = makePlan(fixture, app.pid, { timeoutSeconds: 20 });
+					const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+					app.kill();
+					await new Promise((resolve) => setTimeout(resolve, 2500));
+					// Still installing: the watchdog is waiting, not launching into a swap.
+					assert.equal(fixture.launches().length, 0);
+					rmSync(fixture.stateFile, { force: true });
+					const result = await watchdog.exit;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+				})(),
 
-	// 3. The hung install: the job never goes away. The hard bound is where the
-	//    watchdog still tries rather than exiting with the user left with no app
-	//    (Q1) - and it is now the SECOND bound, because a launch at the first is
-	//    what aborts a live install (2026-09-13). The hold this case passes
-	//    through is asserted in its own test below; here it must still end in a
-	//    relaunch.
-	{
-		writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const plan = planFor(app.pid, { hardTimeoutSeconds: 6 });
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-		app.kill();
-		const result = await watchdog.exit;
-		rmSync(fixture.stateFile, { force: true });
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-	}
+				// 3. The hung install: the job never goes away. The hard bound is where the
+				//    watchdog still tries rather than exiting with the user left with no app
+				//    (Q1) - and it is now the SECOND bound, because a launch at the first is
+				//    what aborts a live install (2026-09-13). The hold this case passes
+				//    through is asserted in its own test below; here it must still end in a
+				//    relaunch.
+				(async () => {
+					const fixture = makeWatchdogFixture(tempDir("lo-watchdog-3-"));
+					writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const plan = makePlan(fixture, app.pid, { hardTimeoutSeconds: 6 });
+					const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+					app.kill();
+					const result = await watchdog.exit;
+					rmSync(fixture.stateFile, { force: true });
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+				})(),
 
-	// 4. The app is still running when the deadline arrives (a user who cancelled
-	//    the quit): nothing is started, so the single-instance lock is not asked to
-	//    sort out a second launch.
-	{
-		const app = startProcess("/bin/sleep", ["30"]);
-		const plan = planFor(app.pid, { timeoutSeconds: 2 });
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		await new Promise((resolve) => setTimeout(resolve, 300));
-		assert.equal(fixture.launches().length, before);
-		app.kill();
-	}
-});
-
-/**
- * The exit that does not need Squirrel's job to go away.
- *
- * The 0.17.0 failure left its job loaded and respawning for hours (runs=3114), so
- * a watchdog that waited only on the job waited out its whole bound with the user
- * staring at nothing - the R1 outcome, fifteen minutes later (review R11). The
- * bundle at the target path reporting the version the update was for is the swap
- * saying it landed, and it is what makes leaving early safe rather than a guess.
- */
-test("the watchdog leaves early when the swap has landed, job or no job", async () => {
-	const dir = tempDir("lo-watchdog-swap-");
-	const fixture = makeWatchdogFixture(dir, "0.17.0");
-	const planFor = (pid, overrides = {}) =>
-		buildWatchdogPlan({
-			appBundlePath: fixture.bundle,
-			executableName: "Fixture",
-			appPid: pid,
-			shipItJob: "com.local-operator.ShipIt",
-			targetVersion: "0.18.0",
-			// The darwin plan, with both probes pointed at the fixtures: the swap
-			// this case waits on is read through the plist-reader shim, so the case
-			// asserts the branch wherever it runs instead of only where `plutil`
-			// happens to exist (which is how it passed on a Mac and failed on
-			// ubuntu-latest).
-			platform: "darwin",
-			signals: fixture.probes,
-			// A bound long enough that reaching it is distinguishable from leaving
-			// on the swap: a pass here cannot be a pass by timeout.
-			timeoutSeconds: 120,
-			// ...but never the production hard bound: the three elapsed-threshold cases
-			// raise THIS one past their own thresholds (so a bound-exit still fails
-			// them), and every other case takes the small fixture default - a holding
-			// script must never outlive its case (CI freeze, 2026-09-28).
-			hardTimeoutSeconds: 8,
-			intervalSeconds: 1,
-			settleSeconds: 1,
-			appearSeconds: 1,
-			announceSeconds: 1,
-			...overrides,
-		});
-
-	// 1. The hung install that DID swap: the job stays loaded forever and the new
-	//    app is in place. The app comes back in seconds, not at 120 s.
-	{
-		writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-		fixture.setVersion("0.18.0");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({
-			// Bound ABOVE this case's threshold: if the signal under test ever stops
-			// ending the wait, the script exits at the bound (~20 s) and the elapsed
-			// assert below fails - so a pass cannot be a pass by timeout.
-			plan: planFor(app.pid, { hardTimeoutSeconds: 20 }),
-			binDir: fixture.binDir,
-		});
-		const started = Date.now();
-		app.kill();
-		const result = await watchdog.exit;
-		const elapsed = Date.now() - started;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-		assert.ok(
-			elapsed < 15000,
-			`expected the swap to end the wait, took ${elapsed}ms`,
-		);
-		rmSync(fixture.stateFile, { force: true });
-	}
-
-	// 2. The swap has NOT landed and the job is still loaded: nothing is launched
-	//    into a live install, even past the point where the swap check would fire -
-	//    and, since 2026-09-13, nothing is launched at the soft bound either. The
-	//    script holds (telling the user the update is still going) until the hard
-	//    bound, which stands in for an install that never settles.
-	{
-		fixture.setVersion("0.17.0");
-		writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({
-			plan: planFor(app.pid, { timeoutSeconds: 4, hardTimeoutSeconds: 6 }),
-			binDir: fixture.binDir,
-		});
-		app.kill();
-		await new Promise((resolve) => setTimeout(resolve, 2500));
-		assert.equal(fixture.launches().length, before);
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-		rmSync(fixture.stateFile, { force: true });
-	}
-
-	// 3. The label could not be read (R14): the job cannot be asked about, so the
-	//    swap is the whole signal - and waiting for it must not be confused with
-	//    relaunching on no evidence. No launch while the swap is pending.
-	{
-		fixture.setVersion("0.17.0");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({
-			plan: planFor(app.pid, { shipItJob: null, timeoutSeconds: 4 }),
-			binDir: fixture.binDir,
-		});
-		app.kill();
-		await new Promise((resolve) => setTimeout(resolve, 2500));
-		assert.equal(fixture.launches().length, before);
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-	}
-
-	// 4. The swap has landed and gone PAST the target: a release that moved on
-	//    between the offer and the install leaves a bundle reporting a version
-	//    this update did not install, and the renderer's own clear rule is "not
-	//    behind" - so both halves of this story answer the same question. Waiting
-	//    out the bound here is what QA measured before this case existed (Q6).
-	{
-		fixture.setVersion("0.19.0");
-		writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({
-			// Bound ABOVE this case's threshold: if the signal under test ever stops
-			// ending the wait, the script exits at the bound (~20 s) and the elapsed
-			// assert below fails - so a pass cannot be a pass by timeout.
-			plan: planFor(app.pid, { hardTimeoutSeconds: 20 }),
-			binDir: fixture.binDir,
-		});
-		const started = Date.now();
-		app.kill();
-		const result = await watchdog.exit;
-		const elapsed = Date.now() - started;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-		assert.ok(
-			elapsed < 15000,
-			`expected a superseded target to end the wait, took ${elapsed}ms`,
-		);
-		rmSync(fixture.stateFile, { force: true });
-	}
-
-	// 5. The label could not be read and the swap HAS landed: the app comes back
-	//    at once. With a 30 s appear window in the plan, a prompt exit is the
-	//    proof that the window was skipped rather than spent on a job the script
-	//    cannot see (review R14).
-	{
-		fixture.setVersion("0.18.0");
-		const app = startProcess("/bin/sleep", ["30"]);
-		const before = fixture.launches().length;
-		const watchdog = runWatchdog({
-			// Bound ABOVE this case's threshold: if the signal under test ever stops
-			// ending the wait, the script exits at the bound (~20 s) and the elapsed
-			// assert below fails - so a pass cannot be a pass by timeout.
-			plan: planFor(app.pid, {
-				shipItJob: null,
-				appearSeconds: 30,
-				hardTimeoutSeconds: 20,
-			}),
-			binDir: fixture.binDir,
-		});
-		const started = Date.now();
-		app.kill();
-		const result = await watchdog.exit;
-		const elapsed = Date.now() - started;
-		assert.equal(result.code, 0);
-		assert.equal(await waitForLaunches(fixture, before + 1), true);
-		assert.ok(elapsed < 10000, `expected no appear window, took ${elapsed}ms`);
-	}
-});
-
-/**
- * The hold, and the notifications that go with it.
- *
- * This is the 2026-09-13 incident as a test. The install's job is loaded at the
- * soft bound, so the install is alive - ShipIt was still moving and
- * code-verifying a ~1 GiB bundle on a host at load ~95 - and an `open -a` at
- * that moment is what Squirrel answers with `App Still Running Error`
- * (SQRLInstallerErrorDomain -9), i.e. our own watchdog was the cause of the
- * failure the user was then told about. So the script must NOT launch while the
- * job is loaded, must tell the user what is going on at both moments, and must
- * still start the app at the hard bound rather than leave them with nothing.
- *
- * The notifications are asserted through the shim because that is what the user
- * gets in production: the app is dead by then, so osascript is the only channel
- * the watchdog has, and the copy is the part of this fix the operator asked for
- * ("nothing says don't reopen it").
- */
-test("the watchdog holds while an install is loaded, says so, and starts the app at the hard bound", async () => {
-	const dir = tempDir("lo-watchdog-hold-");
-	const fixture = makeWatchdogFixture(dir);
-	// The job stays loaded for the whole case: an install that never settles.
-	writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-	const app = startProcess("/bin/sleep", ["30"]);
-	const held = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 3,
-		hardTimeoutSeconds: 6,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	// The notice IS this case's subject, so the launch under test must carry NO
-	// switch: scrub the runner's own kill switch, which it sets for every child
-	// by design (see runWatchdog's undefined-scrub note).
-	const watchdog = runWatchdog({
-		plan: held,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
-	});
-	app.kill();
-
-	/*
-	 * Past the soft bound with the job loaded: still no launch, and the HOLD is
-	 * the fact asserted rather than a clock margin.
-	 *
-	 * This used to sleep a fixed 4.2 s and assert afterwards, and that is a race
-	 * under the suite's own concurrency rather than a margin: the script reaches
-	 * the soft bound only after several of its own forks - `date`, the launchctl
-	 * shim, the osascript shim - and on a loaded host that stretch can carry the
-	 * still-installing notification past any constant a test could pick, so the
-	 * case failed for being slow rather than for the script deciding wrongly.
-	 * Widening the constant does not fix that; it only moves the load at which
-	 * it breaks, because the quantity is the host's scheduling and not the
-	 * script's own bound.
-	 *
-	 * The notification IS the decision, so it is what this waits for: the script
-	 * writes it on exactly one path - the soft bound taken with the install's job
-	 * still loaded (`holding=1`) - and the negation of that decision is a launch.
-	 * So poll for the decision to become observable, failing the moment a launch
-	 * appears instead of at the end of a fixed window, and let the hard bound's
-	 * own launch below be the other end of the assertion. The 60 s ceiling is
-	 * only a bound on the wait, not the thing being asserted: the script's own
-	 * hard bound is 6 s here, so a hold that never becomes observable and never
-	 * launches is a hang, not a slow machine.
-	 */
-	const decisionDeadline = Date.now() + 60000;
-	/*
-	 * The still-installing notice, matched by its OWN sentence rather than by the
-	 * phrase it shares with other copy. The hard bound's notice names the panel's
-	 * instruction ("if it says the update is still installing, quit it and leave
-	 * it closed"), so a bare /still installing/ counts two notices where this
-	 * case is about there being exactly one (UX U10). The sentence is what the
-	 * script writes on exactly one path, which is also what makes it the right
-	 * thing to count.
-	 */
-	const stillInstalling = /The update is still installing\./;
-	let holding = false;
-	while (Date.now() < decisionDeadline) {
-		assert.equal(
-			fixture.launches().length,
-			before,
-			"the soft bound launched into a loaded install job",
-		);
-		holding = fixture
-			.notifications()
-			.some((line) => stillInstalling.test(line));
-		if (holding) break;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	const holdingNotes = fixture.notifications();
-	assert.ok(
-		holdingNotes.some((line) => stillInstalling.test(line)),
-		`expected a still-installing notification, got ${JSON.stringify(holdingNotes)}`,
-	);
-
-	// The hard bound is the last resort: it starts the app, and says so.
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-	/*
-	 * Exactly one launch, not "at least one". `waitForLaunches` is a `>=` wait,
-	 * so it cannot tell one launch from two - and two is what a hold whose
-	 * decision is taken twice would produce: the soft bound's path and the hard
-	 * bound's are the same question asked at two moments (review R13). The
-	 * no-hold case above asserts the same equality on its own bound.
-	 */
-	assert.equal(fixture.launches().length, before + 1);
-	const notes = fixture.notifications();
-	// The first notification is the one the operator never got: the app has just
-	// vanished, and this is the only warning that reopening it cancels the install.
-	assert.ok(
-		notes.some((line) =>
-			/Keep Local Operator closed until it opens again/.test(line),
-		),
-		`expected the stay-closed notification, got ${JSON.stringify(notes)}`,
-	);
-	assert.ok(
-		notes.some((line) => /taking longer than expected/.test(line)),
-		`expected the hard-bound notification, got ${JSON.stringify(notes)}`,
-	);
-	// Once each, and named as this app: a banner the user cannot attribute is
-	// worse than no banner.
-	assert.equal(notes.filter((line) => stillInstalling.test(line)).length, 1);
-	assert.ok(notes.every((line) => /Local Operator/.test(line)));
-
-	// The plan carries both bounds, so the caller's log can promise both.
-	assert.equal(held.hardTimeoutSeconds, 6);
-	assert.equal(held.timeoutSeconds, 3);
-	assert.equal(
-		buildWatchdogPlan({
-			appBundlePath: fixture.bundle,
-			executableName: "Fixture",
-			appPid: 1,
-			shipItJob: null,
-		}).hardTimeoutSeconds,
-		WATCHDOG_HARD_TIMEOUT_SECONDS,
-	);
-});
-
-/**
- * A probe that cannot answer is not an install that has ended.
- *
- * `launchctl list <label>` exits 0 for a loaded job and 113 for one launchd has
- * never heard of; every other status - the tool missing from `PATH`, a transient
- * launchd error - is not an answer at all. Read as "not loaded" it decided the
- * install was over, which is the relaunch direction the hold exists to prevent:
- * a probe that failed for an unrelated reason would start the app into a live
- * install and abort it, the 2026-09-13 defect through a different door (review
- * N3). So the unanswerable case holds, and the hard bound is still where a
- * genuinely hung install gives the user their app back - an unanswered probe
- * costs time, not the install.
- */
-test("an unanswerable job probe holds rather than starting the app into the install", async () => {
-	const dir = tempDir("lo-watchdog-probe-error-");
-	const fixture = makeWatchdogFixture(dir);
-	// A probe that fails for its own reasons rather than answering `113`: what the
-	// fixture's own shim would say is beside the point here.
-	const erroringProbe = join(fixture.binDir, "launchctl-error");
-	writeFileSync(erroringProbe, "#!/bin/sh\nexit 64\n", "utf8");
-	spawnSync("/bin/chmod", ["+x", erroringProbe]);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		platform: "darwin",
-		signals: {
-			jobProbe: erroringProbe,
-			plistReader: fixture.probes.plistReader,
+				// 4. The app is still running when the deadline arrives (a user who cancelled
+				//    the quit): nothing is started, so the single-instance lock is not asked to
+				//    sort out a second launch.
+				(async () => {
+					const fixture = makeWatchdogFixture(tempDir("lo-watchdog-4-"));
+					const app = startProcess("/bin/sleep", ["30"]);
+					const plan = makePlan(fixture, app.pid, { timeoutSeconds: 2 });
+					const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+					const result = await watchdog.exit;
+					assert.equal(result.code, 0);
+					await new Promise((resolve) => setTimeout(resolve, 300));
+					assert.equal(fixture.launches().length, 0);
+					app.kill();
+				})(),
+			]);
 		},
-		timeoutSeconds: 3,
-		hardTimeoutSeconds: 6,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-	app.kill();
-
-	// Past the soft bound: no launch, because a probe error is not evidence that
-	// the install's job has gone.
-	await new Promise((resolve) => setTimeout(resolve, 4200));
-	assert.equal(
-		fixture.launches().length,
-		before,
-		"a probe that could not answer was read as the install being over",
 	);
 
-	// The bound is unchanged as the last resort, so the safe direction costs time
-	// rather than leaving the user with no app.
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-});
-
-/**
- * A notification that cannot be delivered changes nothing.
- *
- * osascript can be blocked by policy, and a muted Notification Center discards
- * what it is sent - neither may turn into a different decision, a retry that does
- * not happen, or a non-zero exit the app's log would report as a failed watch.
- * The shim fails every call here (a missing notifier is the same case, since the
- * script drops the status either way) and the relaunch still happens.
- *
- * The install has to be LIVE at the moment of the announcement for this case to
- * mean anything, which is why the plan carries an installer pid here: since UX U1
- * the notice is raised only while an install is genuinely running, so a scenario
- * with nothing installing is a scenario in which no notifier is called at all -
- * and the assertion below would pass vacuously. The installer is killed mid-wait,
- * which is also what ends the wait: the pid going IS the install being over.
- */
-test("a failed notification does not change the watchdog's decision or its exit status", async () => {
-	const dir = tempDir("lo-watchdog-notify-");
-	const fixture = makeWatchdogFixture(dir);
-	fixture.setNotifierExit(1);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const installer = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		installerPid: installer.pid,
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 4,
-		hardTimeoutSeconds: 8,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	// The notice IS this case's subject, so the launch under test must carry NO
-	// switch: scrub the runner's own kill switch, which it sets for every child
-	// by design (see runWatchdog's undefined-scrub note).
-	const watchdog = runWatchdog({
-		plan,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
-	});
-	app.kill();
-	/*
-	 * WAIT ON THE DECISION, NOT A CLOCK (the rule the hold case above already
-	 * states): the first notice lands after the script's own settle/appear/
-	 * announce stretch, which a loaded host or a slow runner carries past any
-	 * constant a test could pick - measured 2026-09-28: a fixed 2.5 s probe read
-	 * empty on both a Mac host and ubuntu-latest while the notice was merely
-	 * later, and this case failed on CI for that reason once the freeze fix let
-	 * the family run to completion. The deadline is the script's own hard
-	 * bound's neighbourhood, because a notice that never becomes observable is a
-	 * hang, not a slow machine.
+	/**
+	 * The exit that does not need Squirrel's job to go away.
+	 *
+	 * The 0.17.0 failure left its job loaded and respawning for hours (runs=3114), so
+	 * a watchdog that waited only on the job waited out its whole bound with the user
+	 * staring at nothing - the R1 outcome, fifteen minutes later (review R11). The
+	 * bundle at the target path reporting the version the update was for is the swap
+	 * saying it landed, and it is what makes leaving early safe rather than a guess.
 	 */
-	const noticeDeadline = Date.now() + 8000;
-	while (fixture.notifications().length === 0 && Date.now() < noticeDeadline) {
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	assert.ok(
-		fixture.notifications().length > 0,
-		"the failing notifier was never called, so this proves nothing",
-	);
-	assert.equal(
-		fixture.launches().length,
-		before,
-		"a failed notification turned into a launch into a live install",
-	);
-	installer.kill();
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-});
+	watchdogTest(
+		"the watchdog leaves early when the swap has landed, job or no job",
+		async () => {
+			const makePlan = (fixture, pid, overrides = {}) =>
+				buildWatchdogPlan({
+					appBundlePath: fixture.bundle,
+					executableName: "Fixture",
+					appPid: pid,
+					shipItJob: "com.local-operator.ShipIt",
+					targetVersion: "0.18.0",
+					// The darwin plan, with both probes pointed at the fixtures: the swap
+					// this case waits on is read through the plist-reader shim, so the case
+					// asserts the branch wherever it runs instead of only where `plutil`
+					// happens to exist (which is how it passed on a Mac and failed on
+					// ubuntu-latest).
+					platform: "darwin",
+					signals: fixture.probes,
+					// A bound long enough that reaching it is distinguishable from leaving
+					// on the swap: a pass here cannot be a pass by timeout.
+					timeoutSeconds: 120,
+					// ...but never the production hard bound: the three elapsed-threshold cases
+					// raise THIS one past their own thresholds (so a bound-exit still fails
+					// them), and every other case takes the small fixture default - a holding
+					// script must never outlive its case (CI freeze, 2026-09-28).
+					hardTimeoutSeconds: 8,
+					intervalSeconds: 1,
+					settleSeconds: 1,
+					appearSeconds: 1,
+					announceSeconds: 1,
+					...overrides,
+				});
 
-/**
- * THE SWITCH REACHES THE WATCHDOG'S OWN NOTICE (operator report, remediation
- * round 1).
- *
- * Real banners landed on the operator's Notification Center from rehearsal
- * activity of the update machinery, and the text matched this script's
- * soft-bound notice - the one notice path that runs while the app is dead, so
- * nothing inside the app can silence it. The launch's kill switch now travels
- * in the script's environment and the script's `notify` obeys it. The
- * assertions are about what the recording shim was asked to say; no real
- * banner is ever fired to prove either direction.
- */
-test("the switch silences the watchdog's own notice", async () => {
-	const dir = tempDir("lo-watchdog-silenced-");
-	const fixture = makeWatchdogFixture(dir);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const installer = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		installerPid: installer.pid,
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 4,
-		hardTimeoutSeconds: 8,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	const watchdog = runWatchdog({
-		plan,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: "1" },
-	});
-	app.kill();
-	/*
-	 * Past the announcement with wall-clock margin, then asserted again at the
-	 * end: on a loaded host the notice can arrive seconds late, so silence has to
-	 * hold over the whole live stretch rather than at one instant.
+			// Run the five independent swap scenarios concurrently in isolated fixtures
+			// so their real shell-script waits overlap (~6s instead of ~28s).
+			await Promise.all([
+				// 1. The hung install that DID swap: the job stays loaded forever and the new
+				//    app is in place. The app comes back in seconds, not at 120 s.
+				(async () => {
+					const fixture = makeWatchdogFixture(
+						tempDir("lo-watchdog-swap-1-"),
+						"0.17.0",
+					);
+					writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+					fixture.setVersion("0.18.0");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const watchdog = runWatchdog({
+						// Bound ABOVE this case's threshold: if the signal under test ever stops
+						// ending the wait, the script exits at the bound (~20 s) and the elapsed
+						// assert below fails - so a pass cannot be a pass by timeout.
+						plan: makePlan(fixture, app.pid, { hardTimeoutSeconds: 20 }),
+						binDir: fixture.binDir,
+					});
+					const started = Date.now();
+					app.kill();
+					const result = await watchdog.exit;
+					const elapsed = Date.now() - started;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+					assert.ok(
+						elapsed < 15000,
+						`expected the swap to end the wait, took ${elapsed}ms`,
+					);
+					rmSync(fixture.stateFile, { force: true });
+				})(),
+
+				// 2. The swap has NOT landed and the job is still loaded: nothing is launched
+				//    into a live install, even past the point where the swap check would fire -
+				//    and, since 2026-09-13, nothing is launched at the soft bound either. The
+				//    script holds (telling the user the update is still going) until the hard
+				//    bound, which stands in for an install that never settles.
+				(async () => {
+					const fixture = makeWatchdogFixture(
+						tempDir("lo-watchdog-swap-2-"),
+						"0.17.0",
+					);
+					fixture.setVersion("0.17.0");
+					writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const watchdog = runWatchdog({
+						plan: makePlan(fixture, app.pid, {
+							timeoutSeconds: 4,
+							hardTimeoutSeconds: 6,
+						}),
+						binDir: fixture.binDir,
+					});
+					app.kill();
+					await new Promise((resolve) => setTimeout(resolve, 2500));
+					assert.equal(fixture.launches().length, 0);
+					const result = await watchdog.exit;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+					rmSync(fixture.stateFile, { force: true });
+				})(),
+
+				// 3. The label could not be read (R14): the job cannot be asked about, so the
+				//    swap is the whole signal - and waiting for it must not be confused with
+				//    relaunching on no evidence. No launch while the swap is pending.
+				(async () => {
+					const fixture = makeWatchdogFixture(
+						tempDir("lo-watchdog-swap-3-"),
+						"0.17.0",
+					);
+					fixture.setVersion("0.17.0");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const watchdog = runWatchdog({
+						plan: makePlan(fixture, app.pid, {
+							shipItJob: null,
+							timeoutSeconds: 4,
+						}),
+						binDir: fixture.binDir,
+					});
+					app.kill();
+					await new Promise((resolve) => setTimeout(resolve, 2500));
+					assert.equal(fixture.launches().length, 0);
+					const result = await watchdog.exit;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+				})(),
+
+				// 4. The swap has landed and gone PAST the target: a release that moved on
+				//    between the offer and the install leaves a bundle reporting a version
+				//    this update did not install, and the renderer's own clear rule is "not
+				//    behind" - so both halves of this story answer the same question. Waiting
+				//    out the bound here is what QA measured before this case existed (Q6).
+				(async () => {
+					const fixture = makeWatchdogFixture(
+						tempDir("lo-watchdog-swap-4-"),
+						"0.17.0",
+					);
+					fixture.setVersion("0.19.0");
+					writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const watchdog = runWatchdog({
+						// Bound ABOVE this case's threshold: if the signal under test ever stops
+						// ending the wait, the script exits at the bound (~20 s) and the elapsed
+						// assert below fails - so a pass cannot be a pass by timeout.
+						plan: makePlan(fixture, app.pid, { hardTimeoutSeconds: 20 }),
+						binDir: fixture.binDir,
+					});
+					const started = Date.now();
+					app.kill();
+					const result = await watchdog.exit;
+					const elapsed = Date.now() - started;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+					assert.ok(
+						elapsed < 15000,
+						`expected a superseded target to end the wait, took ${elapsed}ms`,
+					);
+					rmSync(fixture.stateFile, { force: true });
+				})(),
+
+				// 5. The label could not be read and the swap HAS landed: the app comes back
+				//    at once. With a 30 s appear window in the plan, a prompt exit is the
+				//    proof that the window was skipped rather than spent on a job the script
+				//    cannot see (review R14).
+				(async () => {
+					const fixture = makeWatchdogFixture(
+						tempDir("lo-watchdog-swap-5-"),
+						"0.17.0",
+					);
+					fixture.setVersion("0.18.0");
+					const app = startProcess("/bin/sleep", ["30"]);
+					const watchdog = runWatchdog({
+						// Bound ABOVE this case's threshold: if the signal under test ever stops
+						// ending the wait, the script exits at the bound (~20 s) and the elapsed
+						// assert below fails - so a pass cannot be a pass by timeout.
+						plan: makePlan(fixture, app.pid, {
+							shipItJob: null,
+							appearSeconds: 30,
+							hardTimeoutSeconds: 20,
+						}),
+						binDir: fixture.binDir,
+					});
+					const started = Date.now();
+					app.kill();
+					const result = await watchdog.exit;
+					const elapsed = Date.now() - started;
+					assert.equal(result.code, 0);
+					assert.equal(await waitForLaunches(fixture, 1), true);
+					assert.ok(
+						elapsed < 10000,
+						`expected no appear window, took ${elapsed}ms`,
+					);
+				})(),
+			]);
+		},
+	);
+
+	/**
+	 * The hold, and the notifications that go with it.
+	 *
+	 * This is the 2026-09-13 incident as a test. The install's job is loaded at the
+	 * soft bound, so the install is alive - ShipIt was still moving and
+	 * code-verifying a ~1 GiB bundle on a host at load ~95 - and an `open -a` at
+	 * that moment is what Squirrel answers with `App Still Running Error`
+	 * (SQRLInstallerErrorDomain -9), i.e. our own watchdog was the cause of the
+	 * failure the user was then told about. So the script must NOT launch while the
+	 * job is loaded, must tell the user what is going on at both moments, and must
+	 * still start the app at the hard bound rather than leave them with nothing.
+	 *
+	 * The notifications are asserted through the shim because that is what the user
+	 * gets in production: the app is dead by then, so osascript is the only channel
+	 * the watchdog has, and the copy is the part of this fix the operator asked for
+	 * ("nothing says don't reopen it").
 	 */
-	await new Promise((resolve) => setTimeout(resolve, 4000));
-	assert.deepEqual(
-		fixture.notifications(),
-		[],
-		"a switched-off launch must not reach the notifier at all",
-	);
-	assert.equal(
-		fixture.launches().length,
-		before,
-		"and a silenced notice must not become a launch into the live install",
-	);
-	installer.kill();
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.deepEqual(
-		fixture.notifications(),
-		[],
-		"still silent by the time the watchdog has decided and exited",
-	);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-});
+	watchdogTest(
+		"the watchdog holds while an install is loaded, says so, and starts the app at the hard bound",
+		async () => {
+			const dir = tempDir("lo-watchdog-hold-");
+			const fixture = makeWatchdogFixture(dir);
+			// The job stays loaded for the whole case: an install that never settles.
+			writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+			const app = startProcess("/bin/sleep", ["30"]);
+			const held = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 3,
+				hardTimeoutSeconds: 6,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			const before = fixture.launches().length;
+			// The notice IS this case's subject, so the launch under test must carry NO
+			// switch: scrub the runner's own kill switch, which it sets for every child
+			// by design (see runWatchdog's undefined-scrub note).
+			const watchdog = runWatchdog({
+				plan: held,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			app.kill();
 
-test("a set-but-empty switch is the silencing value too", async () => {
-	const dir = tempDir("lo-watchdog-emptied-");
-	const fixture = makeWatchdogFixture(dir);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const installer = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		installerPid: installer.pid,
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 4,
-		hardTimeoutSeconds: 8,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	const watchdog = runWatchdog({
-		plan,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: "" },
-	});
-	app.kill();
-	/*
-	 * THE SET-TEST IS THE FIX (review minor, remediation round 2): an empty value
-	 * used to fall through the script's `-n` guard and reach osascript, while both
-	 * named spellings of this switch call the same launch silenced. The window is
-	 * the sibling case's, for the same reason - it must outlast the announcement.
-	 */
-	await new Promise((resolve) => setTimeout(resolve, 4000));
-	assert.deepEqual(
-		fixture.notifications(),
-		[],
-		"an empty-but-set switch must silence the notice",
-	);
-	installer.kill();
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.deepEqual(
-		fixture.notifications(),
-		[],
-		"and it stays silent through the decision, not only the announcement",
-	);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-});
-
-test("without the switch the watchdog's notice is still raised", async () => {
-	const dir = tempDir("lo-watchdog-armed-");
-	const fixture = makeWatchdogFixture(dir);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const installer = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		installerPid: installer.pid,
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 4,
-		hardTimeoutSeconds: 8,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	// THE LAUNCH THIS CASE MEANS IS UNFLAGGED: its absence of the switch is the
-	// subject, and the runner exports the switch to every child by design, so
-	// the absence has to be made rather than assumed (see runWatchdog's
-	// undefined-scrub note).
-	const watchdog = runWatchdog({
-		plan,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
-	});
-	app.kill();
-	/*
-	 * A DEADLINE rather than one tick: the notice is best-effort and backgrounded,
-	 * and on a loaded host it can arrive seconds late - the sibling case's fixed
-	 * 2.5 s window is exactly what flakes here, so this one waits for it instead.
-	 */
-	const deadline = Date.now() + 12_000;
-	while (fixture.notifications().length === 0 && Date.now() < deadline) {
-		await new Promise((resolve) => setTimeout(resolve, 200));
-	}
-	assert.ok(
-		fixture.notifications().length > 0,
-		"an unflagged launch must still raise the notice",
-	);
-	installer.kill();
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-});
-
-/**
- * A job launchd is late to submit still gets the notice that says stay closed.
- *
- * WHY THIS IS DRIVEN RATHER THAN READ (QA round 2, Q1). `launchctl` answers 113
- * for the first seconds of every Squirrel install - the job is submitted as part
- * of the quit - so a notice whose gate is evaluated once, at the announcement,
- * can be suppressed by the very lateness the appear window exists to absorb. The
- * state file here is that lateness: it appears AFTER the announcement was due, so
- * a script that decided once at the announcement has nothing to say, and the one
- * banner the person was going to get ("the window vanished, don't reopen it")
- * never arrives.
- *
- * The assertion is the notice, not a call: the notifier shim writes what it was
- * asked to say, and the case also pins that nothing was launched while the
- * install was live - a notice bought with a relaunch into the swap would be a
- * worse bug than the silence it replaces.
- */
-test("the stay-closed notice follows a job that launchd submits late", async () => {
-	const dir = tempDir("lo-watchdog-late-job-");
-	const fixture = makeWatchdogFixture(dir);
-	const app = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 30,
-		hardTimeoutSeconds: 20,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 20,
-		announceSeconds: 2,
-	});
-	const before = fixture.launches().length;
-	// The notice IS this case's subject, so the launch under test must carry NO
-	// switch: scrub the runner's own kill switch, which it sets for every child
-	// by design (see runWatchdog's undefined-scrub note).
-	const watchdog = runWatchdog({
-		plan,
-		binDir: fixture.binDir,
-		env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
-	});
-	app.kill();
-	// The ordinary late submission: nothing is loaded when the announcement is
-	// due, and the job appears a second or two into the appear window.
-	await new Promise((resolve) => setTimeout(resolve, 3000));
-	assert.equal(
-		fixture.notifications().length,
-		0,
-		"nothing should be claimed before the job appears",
-	);
-	writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-	const deadline = Date.now() + 8000;
-	const stayClosed = /Keep Local Operator closed until it opens again/;
-	while (Date.now() < deadline) {
-		if (fixture.notifications().some((line) => stayClosed.test(line))) break;
-		await new Promise((resolve) => setTimeout(resolve, 100));
-	}
-	assert.ok(
-		fixture.notifications().some((line) => stayClosed.test(line)),
-		`the job appeared late and the notice never followed: ${JSON.stringify(fixture.notifications())}`,
-	);
-	assert.equal(
-		fixture.launches().length,
-		before,
-		"the app was started into an install that was still running",
-	);
-
-	// And the install ending is what ends the wait: the job goes, the app returns.
-	rmSync(fixture.stateFile, { force: true });
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-});
-
-/**
- * The wait for the app to close SPEAKS - phase, elapsed, fallback hint - and the
- * hard bound never claims the app is coming back while it is still there
- * (2026-10-11 incident).
- *
- * The failure this removes: the app sat alive with no window for 26 m 49 s, this
- * watchdog was the only process left that could say anything, and its first step
- * was silent - the operator resolved the stall by hand ('kill -TERM', which is
- * what let ShipIt exec). The messages below are the operator's own requirement
- * ("the 'still updating' state should surface the phase and the wait ... no
- * indefinite silence"), driven for real: the app and the recorded installer are
- * both alive for the whole run, so both notices are owed, and the last assertion
- * is the truthfulness repair - at the hard bound with the app STILL RUNNING the
- * script exits WITHOUT launching, so its notice must not say "opening again".
- */
-test(
-	"the wait for the app to close speaks, and the hard bound does not lie about a running app",
-	{ skip: process.platform !== "darwin" },
-	async () => {
-		const dir = tempDir("lo-watchdog-wait-speaks-");
-		const fixture = makeWatchdogFixture(dir);
-		const before = fixture.launches().length;
-		/*
-		 * Neither process exits on its own inside the test's life, and the
-		 * installer pid keeps `install_live` true - the shape the incident had:
-		 * the app is there, an install is (nominally) at work, and the wait is
-		 * what speaks.
-		 */
-		const app = startProcess("/bin/sleep", ["60"]);
-		const installer = startProcess("/bin/sleep", ["60"]);
-		const plan = buildWatchdogPlan({
-			appBundlePath: fixture.bundle,
-			executableName: "Fixture",
-			appPid: app.pid,
-			installerPid: installer.pid,
-			shipItJob: "com.local-operator.ShipIt",
-			platform: "darwin",
-			signals: fixture.probes,
-			// The message set is the subject, so the bounds are driven short:
-			// the shipped moments are 15 s and 160 s, and a test cannot sit
-			// out the latter.
-			timeoutSeconds: 3,
-			hardTimeoutSeconds: 6,
-			intervalSeconds: 1,
-			settleSeconds: 1,
-			appearSeconds: 1,
-			announceSeconds: 1,
-			appWaitNoticeSeconds: 1,
-			appWaitFallbackSeconds: 2,
-		});
-		// The notices are this case's subject: no kill switch for the launch
-		// under test (the runner sets one for every child by design).
-		const watchdog = runWatchdog({
-			plan,
-			binDir: fixture.binDir,
-			env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
-		});
-		const notices = () => fixture.notifications();
-		const pollFor = async (predicate, why, budgetMs = 15_000) => {
-			const deadline = Date.now() + budgetMs;
-			while (Date.now() < deadline) {
-				if (predicate()) return;
+			/*
+			 * Past the soft bound with the job loaded: still no launch, and the HOLD is
+			 * the fact asserted rather than a clock margin.
+			 *
+			 * This used to sleep a fixed 4.2 s and assert afterwards, and that is a race
+			 * under the suite's own concurrency rather than a margin: the script reaches
+			 * the soft bound only after several of its own forks - `date`, the launchctl
+			 * shim, the osascript shim - and on a loaded host that stretch can carry the
+			 * still-installing notification past any constant a test could pick, so the
+			 * case failed for being slow rather than for the script deciding wrongly.
+			 * Widening the constant does not fix that; it only moves the load at which
+			 * it breaks, because the quantity is the host's scheduling and not the
+			 * script's own bound.
+			 *
+			 * The notification IS the decision, so it is what this waits for: the script
+			 * writes it on exactly one path - the soft bound taken with the install's job
+			 * still loaded (`holding=1`) - and the negation of that decision is a launch.
+			 * So poll for the decision to become observable, failing the moment a launch
+			 * appears instead of at the end of a fixed window, and let the hard bound's
+			 * own launch below be the other end of the assertion. The 60 s ceiling is
+			 * only a bound on the wait, not the thing being asserted: the script's own
+			 * hard bound is 6 s here, so a hold that never becomes observable and never
+			 * launches is a hang, not a slow machine.
+			 */
+			const decisionDeadline = Date.now() + 60000;
+			/*
+			 * The still-installing notice, matched by its OWN sentence rather than by the
+			 * phrase it shares with other copy. The hard bound's notice names the panel's
+			 * instruction ("if it says the update is still installing, quit it and leave
+			 * it closed"), so a bare /still installing/ counts two notices where this
+			 * case is about there being exactly one (UX U10). The sentence is what the
+			 * script writes on exactly one path, which is also what makes it the right
+			 * thing to count.
+			 */
+			const stillInstalling = /The update is still installing\./;
+			let holding = false;
+			while (Date.now() < decisionDeadline) {
+				assert.equal(
+					fixture.launches().length,
+					before,
+					"the soft bound launched into a loaded install job",
+				);
+				holding = fixture
+					.notifications()
+					.some((line) => stillInstalling.test(line));
+				if (holding) break;
 				await new Promise((resolve) => setTimeout(resolve, 100));
 			}
-			assert.ok(predicate(), `${why}: ${JSON.stringify(notices())}`);
-		};
-		// The phase, the elapsed wait and the no-action clause, from the wait's own
-		// first stage (round-1 UX U3).
-		await pollFor(
-			() =>
-				notices().some((line) =>
-					/Waiting for Local Operator to close so the update can install \(waiting \d+ s\)\. No action is needed yet\./.test(
-						line,
-					),
-				),
-			"the wait never said what it was waiting for, or that no action is owed",
-		);
-		// The fallback hint, once the escalation has provably failed (short here by
-		// the bounds above; 160 s shipped). It hands over a reachable affordance and
-		// NEVER says "and reopen" (round-1 UX U1/U2).
-		await pollFor(
-			() =>
-				notices().some((line) =>
-					/If nothing happens, quit Local Operator \(Force Quit if it does not respond\) and leave it closed until it opens again by itself/.test(
-						line,
-					),
-				),
-			"the fallback hint never arrived",
-		);
-		const result = await watchdog.exit;
-		assert.equal(result.code, 0);
-		// Elapsed is IN the copy, not only a claim in a comment.
-		assert.ok(
-			notices().some((line) => /\(waiting \d+ s\)/.test(line)),
-			`the notices never carried the elapsed wait: ${JSON.stringify(notices())}`,
-		);
-		// The hard bound must not promise a launch this arm does not perform.
-		assert.equal(
-			notices().some((line) => /opening again/.test(line)),
-			false,
-			`the hard bound claimed the app was coming back while it was still running: ${JSON.stringify(notices())}`,
-		);
-		// Nor may the soft bound tell a person who never closed anything to keep it
-		// closed (round-1 UX U4): with the app STILL RUNNING, the stay-closed
-		// sentence is not true of their state and must not appear.
-		assert.equal(
-			notices().some((line) => /The update is still installing\./.test(line)),
-			false,
-			`the soft bound used the stay-closed copy while the app was still running: ${JSON.stringify(notices())}`,
-		);
-		// And nothing was launched into the running app (the Code=-9 abort).
-		assert.equal(
-			fixture.launches().length,
-			before,
-			"the watchdog started the app into an install while the app was still running",
-		);
-		app.kill();
-		installer.kill();
-	},
-);
+			const holdingNotes = fixture.notifications();
+			assert.ok(
+				holdingNotes.some((line) => stillInstalling.test(line)),
+				`expected a still-installing notification, got ${JSON.stringify(holdingNotes)}`,
+			);
 
-test(
-	"a translated watchdog sentence is data, not shell syntax",
-	{ skip: process.platform !== "darwin" },
-	async () => {
-		const dir = tempDir("lo-watchdog-copy-escape-");
+			// The hard bound is the last resort: it starts the app, and says so.
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+			/*
+			 * Exactly one launch, not "at least one". `waitForLaunches` is a `>=` wait,
+			 * so it cannot tell one launch from two - and two is what a hold whose
+			 * decision is taken twice would produce: the soft bound's path and the hard
+			 * bound's are the same question asked at two moments (review R13). The
+			 * no-hold case above asserts the same equality on its own bound.
+			 */
+			assert.equal(fixture.launches().length, before + 1);
+			const notes = fixture.notifications();
+			// The first notification is the one the operator never got: the app has just
+			// vanished, and this is the only warning that reopening it cancels the install.
+			assert.ok(
+				notes.some((line) =>
+					/Keep Local Operator closed until it opens again/.test(line),
+				),
+				`expected the stay-closed notification, got ${JSON.stringify(notes)}`,
+			);
+			assert.ok(
+				notes.some((line) => /taking longer than expected/.test(line)),
+				`expected the hard-bound notification, got ${JSON.stringify(notes)}`,
+			);
+			// Once each, and named as this app: a banner the user cannot attribute is
+			// worse than no banner.
+			assert.equal(
+				notes.filter((line) => stillInstalling.test(line)).length,
+				1,
+			);
+			assert.ok(notes.every((line) => /Local Operator/.test(line)));
+
+			// The plan carries both bounds, so the caller's log can promise both.
+			assert.equal(held.hardTimeoutSeconds, 6);
+			assert.equal(held.timeoutSeconds, 3);
+			assert.equal(
+				buildWatchdogPlan({
+					appBundlePath: fixture.bundle,
+					executableName: "Fixture",
+					appPid: 1,
+					shipItJob: null,
+				}).hardTimeoutSeconds,
+				WATCHDOG_HARD_TIMEOUT_SECONDS,
+			);
+		},
+	);
+
+	/**
+	 * A probe that cannot answer is not an install that has ended.
+	 *
+	 * `launchctl list <label>` exits 0 for a loaded job and 113 for one launchd has
+	 * never heard of; every other status - the tool missing from `PATH`, a transient
+	 * launchd error - is not an answer at all. Read as "not loaded" it decided the
+	 * install was over, which is the relaunch direction the hold exists to prevent:
+	 * a probe that failed for an unrelated reason would start the app into a live
+	 * install and abort it, the 2026-09-13 defect through a different door (review
+	 * N3). So the unanswerable case holds, and the hard bound is still where a
+	 * genuinely hung install gives the user their app back - an unanswered probe
+	 * costs time, not the install.
+	 */
+	watchdogTest(
+		"an unanswerable job probe holds rather than starting the app into the install",
+		async () => {
+			const dir = tempDir("lo-watchdog-probe-error-");
+			const fixture = makeWatchdogFixture(dir);
+			// A probe that fails for its own reasons rather than answering `113`: what the
+			// fixture's own shim would say is beside the point here.
+			const erroringProbe = join(fixture.binDir, "launchctl-error");
+			writeFileSync(erroringProbe, "#!/bin/sh\nexit 64\n", "utf8");
+			spawnSync("/bin/chmod", ["+x", erroringProbe]);
+			const app = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				platform: "darwin",
+				signals: {
+					jobProbe: erroringProbe,
+					plistReader: fixture.probes.plistReader,
+				},
+				timeoutSeconds: 3,
+				hardTimeoutSeconds: 6,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			const before = fixture.launches().length;
+			const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+			app.kill();
+
+			// Past the soft bound: no launch, because a probe error is not evidence that
+			// the install's job has gone.
+			await new Promise((resolve) => setTimeout(resolve, 4200));
+			assert.equal(
+				fixture.launches().length,
+				before,
+				"a probe that could not answer was read as the install being over",
+			);
+
+			// The bound is unchanged as the last resort, so the safe direction costs time
+			// rather than leaving the user with no app.
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+		},
+	);
+
+	/**
+	 * A notification that cannot be delivered changes nothing.
+	 *
+	 * osascript can be blocked by policy, and a muted Notification Center discards
+	 * what it is sent - neither may turn into a different decision, a retry that does
+	 * not happen, or a non-zero exit the app's log would report as a failed watch.
+	 * The shim fails every call here (a missing notifier is the same case, since the
+	 * script drops the status either way) and the relaunch still happens.
+	 *
+	 * The install has to be LIVE at the moment of the announcement for this case to
+	 * mean anything, which is why the plan carries an installer pid here: since UX U1
+	 * the notice is raised only while an install is genuinely running, so a scenario
+	 * with nothing installing is a scenario in which no notifier is called at all -
+	 * and the assertion below would pass vacuously. The installer is killed mid-wait,
+	 * which is also what ends the wait: the pid going IS the install being over.
+	 */
+	watchdogTest(
+		"a failed notification does not change the watchdog's decision or its exit status",
+		async () => {
+			const dir = tempDir("lo-watchdog-notify-");
+			const fixture = makeWatchdogFixture(dir);
+			fixture.setNotifierExit(1);
+			const app = startProcess("/bin/sleep", ["30"]);
+			const installer = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				installerPid: installer.pid,
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 4,
+				hardTimeoutSeconds: 8,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			const before = fixture.launches().length;
+			// The notice IS this case's subject, so the launch under test must carry NO
+			// switch: scrub the runner's own kill switch, which it sets for every child
+			// by design (see runWatchdog's undefined-scrub note).
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			app.kill();
+			/*
+			 * WAIT ON THE DECISION, NOT A CLOCK (the rule the hold case above already
+			 * states): the first notice lands after the script's own settle/appear/
+			 * announce stretch, which a loaded host or a slow runner carries past any
+			 * constant a test could pick - measured 2026-09-28: a fixed 2.5 s probe read
+			 * empty on both a Mac host and ubuntu-latest while the notice was merely
+			 * later, and this case failed on CI for that reason once the freeze fix let
+			 * the family run to completion. The deadline is the script's own hard
+			 * bound's neighbourhood, because a notice that never becomes observable is a
+			 * hang, not a slow machine.
+			 */
+			const noticeDeadline = Date.now() + 8000;
+			while (
+				fixture.notifications().length === 0 &&
+				Date.now() < noticeDeadline
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.ok(
+				fixture.notifications().length > 0,
+				"the failing notifier was never called, so this proves nothing",
+			);
+			assert.equal(
+				fixture.launches().length,
+				before,
+				"a failed notification turned into a launch into a live install",
+			);
+			installer.kill();
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+		},
+	);
+
+	/**
+	 * THE SWITCH REACHES THE WATCHDOG'S OWN NOTICE (operator report, remediation
+	 * round 1).
+	 *
+	 * Real banners landed on the operator's Notification Center from rehearsal
+	 * activity of the update machinery, and the text matched this script's
+	 * soft-bound notice - the one notice path that runs while the app is dead, so
+	 * nothing inside the app can silence it. The launch's kill switch now travels
+	 * in the script's environment and the script's `notify` obeys it. The
+	 * assertions are about what the recording shim was asked to say; no real
+	 * banner is ever fired to prove either direction.
+	 */
+	watchdogTest("the switch silences the watchdog's own notice", async () => {
+		const dir = tempDir("lo-watchdog-silenced-");
 		const fixture = makeWatchdogFixture(dir);
-		const pwned = join(dir, "pwned-by-a-translation");
-		const hostile = [
-			"-n leading option",
-			"quote \"double\" and 'single'",
-			"backslash \\c and literal \\ inside",
-			`tick \`touch ${pwned}\``,
-			`sub $(touch ${pwned})`,
-			"Unicode ✓ عربى",
-			"percent 100% and elapsed {elapsed} end",
-		].join("\n");
-		const app = startProcess("/bin/sleep", ["60"]);
-		const installer = startProcess("/bin/sleep", ["60"]);
+		const app = startProcess("/bin/sleep", ["30"]);
+		const installer = startProcess("/bin/sleep", ["30"]);
 		const plan = buildWatchdogPlan({
 			appBundlePath: fixture.bundle,
 			executableName: "Fixture",
 			appPid: app.pid,
-			installerPid: installer.pid,
 			shipItJob: "com.local-operator.ShipIt",
+			installerPid: installer.pid,
 			platform: "darwin",
 			signals: fixture.probes,
-			timeoutSeconds: 2,
-			hardTimeoutSeconds: 3,
+			timeoutSeconds: 4,
+			hardTimeoutSeconds: 8,
 			intervalSeconds: 1,
 			settleSeconds: 1,
 			appearSeconds: 1,
 			announceSeconds: 1,
-			/*
-			 * Raise on the FIRST poll. This case is about the sentence's bytes, not
-			 * about the one-second threshold; with a two-second deadline a loaded
-			 * host can sleep past the threshold and break before it fires, which
-			 * made the assertion intermittently see only the fallbacks. Threshold
-			 * timing is covered by the wait/hard-bound case below.
-			 */
-			appWaitNoticeSeconds: 0,
-			appWaitFallbackSeconds: 2,
-			messages: {
-				...watchdogMessages(),
-				appWait: hostile,
-			},
 		});
+		const before = fixture.launches().length;
 		const watchdog = runWatchdog({
 			plan,
 			binDir: fixture.binDir,
-			env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: "1" },
 		});
-		const deadline = Date.now() + 8000;
-		while (Date.now() < deadline) {
-			if (
-				fixture
-					.notifications()
-					.some((line) => line.includes("percent 100% and elapsed"))
-			)
-				break;
-			await new Promise((resolve) => setTimeout(resolve, 100));
-		}
-		const notices = fixture.notifications();
-		/*
-		 * The stub logs one argv string; the hostile sentence contains newlines, so
-		 * the log file has several lines for ONE notification. Join before reading
-		 * it, or the assertion sees only the sentence's last line.
-		 */
-		const painted = notices.join("\n");
-		assert.ok(
-			painted.includes("percent 100% and elapsed"),
-			`the hostile sentence never reached the notifier: ${JSON.stringify(notices)}`,
-		);
-		// The sentence is printed literally: the substitution happened, and the
-		// shell never executed what the "translation" contained.
-		// Each hostile fragment is present EXACTLY as written (the lines between
-		// them are independent sentences, so no adjacency is implied).
-		assert.match(painted, /quote "double" and 'single'/);
-		assert.match(painted, /tick `touch [^`]+`/);
-		assert.match(painted, /sub \$\(touch /);
-		/*
-		 * FORMAT-HOSTILE REGRESSION SET (R2 M2-1): a leading `-n` must not be read
-		 * as a printf option, `\c` must not truncate, a literal backslash and a
-		 * percent must print, and non-ASCII must survive. The elapsed reading is
-		 * still substituted exactly once, between the split halves.
-		 */
-		assert.match(painted, /-n leading option/);
-		assert.match(painted, /backslash \\c and literal \\ inside/);
-		assert.match(painted, /Unicode ✓ عربى/);
-		assert.match(painted, /percent 100% and elapsed \d+ s end/);
-		assert.doesNotMatch(painted, /\{elapsed\}/);
-		assert.equal(
-			existsSync(pwned),
-			false,
-			"a translation executed as shell code",
-		);
-		await watchdog.exit;
 		app.kill();
+		/*
+		 * Past the announcement with wall-clock margin, then asserted again at the
+		 * end: on a loaded host the notice can arrive seconds late, so silence has to
+		 * hold over the whole live stretch rather than at one instant.
+		 */
+		await new Promise((resolve) => setTimeout(resolve, 4000));
+		assert.deepEqual(
+			fixture.notifications(),
+			[],
+			"a switched-off launch must not reach the notifier at all",
+		);
+		assert.equal(
+			fixture.launches().length,
+			before,
+			"and a silenced notice must not become a launch into the live install",
+		);
 		installer.kill();
-	},
-);
+		const result = await watchdog.exit;
+		assert.equal(result.code, 0);
+		assert.deepEqual(
+			fixture.notifications(),
+			[],
+			"still silent by the time the watchdog has decided and exited",
+		);
+		assert.equal(await waitForLaunches(fixture, before + 1), true);
+	});
 
-/**
- * The watchdog's own reader of "is the installer gone" is the app's reader.
- *
- * WHY THIS EXISTS (review R2-1). The script answered a marker's installer pid
- * with `kill -0` alone, while the app answers it with `installerIsAlive ||
- * installerElsewhere` - and `installerElsewhere` exists because one pid is a
- * snapshot: the spawner `exec`s ShipIt, so the common case keeps the pid, but a
- * ShipIt that re-execs or forks internally leaves the recorded pid dead while the
- * install it is carrying out continues. In that case the script read "the install
- * is over", the swap check failed, and it ran a plain `open -a` into the install
- * still running - the Code=-9 abort this change exists to remove. The pid here is
- * genuinely gone (started, killed, reaped); the install is a process whose
- * command line carries this app's own ShipIt AND a state plist under this app's
- * own staging root, which is the pair the app's predicate requires.
- *
- * The second half is the other direction, and it is why BOTH facts and not
- * either: a process naming only the ShipIt path is not this install's, so the
- * script must treat the install as over and bring the app back.
- */
-test("a dead installer pid with this app's ShipIt still at work is a live install", async () => {
-	const dir = tempDir("lo-watchdog-elsewhere-");
-	const fixture = makeWatchdogFixture(dir);
-	const shipItPath = join(
-		fixture.bundle,
-		"Contents",
-		"Frameworks",
-		"Squirrel.framework",
-		"Versions",
-		"A",
-		"Resources",
-		"ShipIt",
+	watchdogTest(
+		"a set-but-empty switch is the silencing value too",
+		async () => {
+			const dir = tempDir("lo-watchdog-emptied-");
+			const fixture = makeWatchdogFixture(dir);
+			const app = startProcess("/bin/sleep", ["30"]);
+			const installer = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				installerPid: installer.pid,
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 4,
+				hardTimeoutSeconds: 8,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			const before = fixture.launches().length;
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: "" },
+			});
+			app.kill();
+			/*
+			 * THE SET-TEST IS THE FIX (review minor, remediation round 2): an empty value
+			 * used to fall through the script's `-n` guard and reach osascript, while both
+			 * named spellings of this switch call the same launch silenced. The window is
+			 * the sibling case's, for the same reason - it must outlast the announcement.
+			 */
+			await new Promise((resolve) => setTimeout(resolve, 4000));
+			assert.deepEqual(
+				fixture.notifications(),
+				[],
+				"an empty-but-set switch must silence the notice",
+			);
+			installer.kill();
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.deepEqual(
+				fixture.notifications(),
+				[],
+				"and it stays silent through the decision, not only the announcement",
+			);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+		},
 	);
-	const stagingRoot = join(dir, "update-staging");
-	mkdirSync(dirname(shipItPath), { recursive: true });
-	/*
-	 * The install's own installer, as a process: the resolved ShipIt path with a
-	 * state plist under this app's staging root as its argument, which is the shape
-	 * an installer's own argv has. Spawned DIRECTLY rather than through `sh -c`
-	 * with the facts in a comment, and that is not a detail: `sh -c "sleep 30"`
-	 * execs the sleep, so the process's own line is `sleep 30` and the two facts
-	 * never reach a listing (measured - the first version of this case asserted a
-	 * hold against a process that no longer named either).
+
+	watchdogTest(
+		"without the switch the watchdog's notice is still raised",
+		async () => {
+			const dir = tempDir("lo-watchdog-armed-");
+			const fixture = makeWatchdogFixture(dir);
+			const app = startProcess("/bin/sleep", ["30"]);
+			const installer = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				installerPid: installer.pid,
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 4,
+				hardTimeoutSeconds: 8,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			// THE LAUNCH THIS CASE MEANS IS UNFLAGGED: its absence of the switch is the
+			// subject, and the runner exports the switch to every child by design, so
+			// the absence has to be made rather than assumed (see runWatchdog's
+			// undefined-scrub note).
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			app.kill();
+			/*
+			 * A DEADLINE rather than one tick: the notice is best-effort and backgrounded,
+			 * and on a loaded host it can arrive seconds late - the sibling case's fixed
+			 * 2.5 s window is exactly what flakes here, so this one waits for it instead.
+			 */
+			const deadline = Date.now() + 12_000;
+			while (fixture.notifications().length === 0 && Date.now() < deadline) {
+				await new Promise((resolve) => setTimeout(resolve, 200));
+			}
+			assert.ok(
+				fixture.notifications().length > 0,
+				"an unflagged launch must still raise the notice",
+			);
+			installer.kill();
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+		},
+	);
+
+	/**
+	 * A job launchd is late to submit still gets the notice that says stay closed.
+	 *
+	 * WHY THIS IS DRIVEN RATHER THAN READ (QA round 2, Q1). `launchctl` answers 113
+	 * for the first seconds of every Squirrel install - the job is submitted as part
+	 * of the quit - so a notice whose gate is evaluated once, at the announcement,
+	 * can be suppressed by the very lateness the appear window exists to absorb. The
+	 * state file here is that lateness: it appears AFTER the announcement was due, so
+	 * a script that decided once at the announcement has nothing to say, and the one
+	 * banner the person was going to get ("the window vanished, don't reopen it")
+	 * never arrives.
+	 *
+	 * The assertion is the notice, not a call: the notifier shim writes what it was
+	 * asked to say, and the case also pins that nothing was launched while the
+	 * install was live - a notice bought with a relaunch into the swap would be a
+	 * worse bug than the silence it replaces.
 	 */
-	writeFileSync(shipItPath, "#!/bin/sh\nsleep 30\n", "utf8");
-	spawnSync("/bin/chmod", ["+x", shipItPath]);
-	const elsewhere = startProcess(shipItPath, [
-		join(stagingRoot, "0.28.5-abc", "state.plist"),
-	]);
-	// The pid the marker names, genuinely gone: started, killed, reaped.
-	const installer = startProcess("/bin/sleep", ["30"]);
-	installer.kill();
-	await new Promise((resolve) => installer.on("exit", resolve));
-	const app = startProcess("/bin/sleep", ["30"]);
-	const plan = buildWatchdogPlan({
-		appBundlePath: fixture.bundle,
-		executableName: "Fixture",
-		appPid: app.pid,
-		shipItJob: "com.local-operator.ShipIt",
-		installerPid: installer.pid,
-		shipItPath,
-		stagingRoot,
-		platform: "darwin",
-		signals: fixture.probes,
-		timeoutSeconds: 20,
-		hardTimeoutSeconds: 20,
-		intervalSeconds: 1,
-		settleSeconds: 1,
-		appearSeconds: 1,
-		announceSeconds: 1,
-	});
-	const before = fixture.launches().length;
-	const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
-	app.kill();
-	await new Promise((resolve) => setTimeout(resolve, 4000));
-	assert.equal(
-		fixture.launches().length,
-		before,
-		"the app was launched into an install a ShipIt was still carrying out",
+	watchdogTest(
+		"the stay-closed notice follows a job that launchd submits late",
+		async () => {
+			const dir = tempDir("lo-watchdog-late-job-");
+			const fixture = makeWatchdogFixture(dir);
+			const app = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 30,
+				hardTimeoutSeconds: 20,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 20,
+				announceSeconds: 2,
+			});
+			const before = fixture.launches().length;
+			// The notice IS this case's subject, so the launch under test must carry NO
+			// switch: scrub the runner's own kill switch, which it sets for every child
+			// by design (see runWatchdog's undefined-scrub note).
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			app.kill();
+			// The ordinary late submission: nothing is loaded when the announcement is
+			// due, and the job appears a second or two into the appear window.
+			await new Promise((resolve) => setTimeout(resolve, 3000));
+			assert.equal(
+				fixture.notifications().length,
+				0,
+				"nothing should be claimed before the job appears",
+			);
+			writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+			const deadline = Date.now() + 8000;
+			const stayClosed = /Keep Local Operator closed until it opens again/;
+			while (Date.now() < deadline) {
+				if (fixture.notifications().some((line) => stayClosed.test(line)))
+					break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			assert.ok(
+				fixture.notifications().some((line) => stayClosed.test(line)),
+				`the job appeared late and the notice never followed: ${JSON.stringify(fixture.notifications())}`,
+			);
+			assert.equal(
+				fixture.launches().length,
+				before,
+				"the app was started into an install that was still running",
+			);
+
+			// And the install ending is what ends the wait: the job goes, the app returns.
+			rmSync(fixture.stateFile, { force: true });
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+		},
 	);
 
-	/*
-	 * And one fact alone is not this install's installer: the same ShipIt path with
-	 * an argument outside our staging root is another application's install, so the
-	 * script declares this install over and brings the app back even though that
-	 * process is running.
+	/**
+	 * The wait for the app to close SPEAKS - phase, elapsed, fallback hint - and the
+	 * hard bound never claims the app is coming back while it is still there
+	 * (2026-10-11 incident).
+	 *
+	 * The failure this removes: the app sat alive with no window for 26 m 49 s, this
+	 * watchdog was the only process left that could say anything, and its first step
+	 * was silent - the operator resolved the stall by hand ('kill -TERM', which is
+	 * what let ShipIt exec). The messages below are the operator's own requirement
+	 * ("the 'still updating' state should surface the phase and the wait ... no
+	 * indefinite silence"), driven for real: the app and the recorded installer are
+	 * both alive for the whole run, so both notices are owed, and the last assertion
+	 * is the truthfulness repair - at the hard bound with the app STILL RUNNING the
+	 * script exits WITHOUT launching, so its notice must not say "opening again".
 	 */
-	elsewhere.kill();
-	const foreign = startProcess(shipItPath, [
-		join(dir, "not-our-staging", "state.plist"),
-	]);
-	const result = await watchdog.exit;
-	assert.equal(result.code, 0);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-	foreign.kill();
-});
-
-/**
- * The branch for a platform with neither probe: the bound decides, and alone.
- *
- * Why this case is not decoration: the app's watchdog is macOS-only (its caller
- * refuses to plan one anywhere else), but the script's two probes were not stated
- * anywhere - they were whatever the host that generated the script happened to
- * have. `plutil` exists only on macOS, so the swap-landed case above asserted an
- * early exit that could not fire on the CI runner, and `main` went red on every
- * push from the commit that added it (runs 34695505505, 34695566539, 34696129340,
- * 34699012497: `expected the swap to end the wait, took 126265ms`). The fix is
- * that the platform is in the plan (see `watchdogSignals`), and this is the other
- * half of it: a plan for a platform without launchd or plutil must still behave,
- * and must not read "cannot ask" as an answer.
- *
- * The fixture is in the shape that ends the wait in seconds on the darwin branch -
- * the job's state file is loaded and the bundle already reports the target
- * version - so a false early exit here is visible as one. Neither tool is
- * provided to this run, and the assertions also pin that the script names
- * neither, so a later edit cannot quietly reintroduce a dependency on a tool the
- * platform lacks.
- */
-test("without launchd or plutil the bound decides, and nothing is left behind", async () => {
-	const dir = tempDir("lo-watchdog-nosignals-");
-	const fixture = makeWatchdogFixture(dir, "0.18.0");
-	const planFor = (pid, overrides = {}) =>
-		buildWatchdogPlan({
-			appBundlePath: fixture.bundle,
-			executableName: "Fixture",
-			appPid: pid,
-			shipItJob: "com.local-operator.ShipIt",
-			targetVersion: "0.18.0",
-			timeoutSeconds: 4,
-			intervalSeconds: 1,
-			settleSeconds: 1,
-			appearSeconds: 1,
-			platform: "linux",
-			// Same reason as the darwin group above: a fixture script may not be
-			// able to hold this file open (CI freeze, 2026-09-28).
-			hardTimeoutSeconds: 8,
-			...overrides,
-		});
-
-	// The resolution itself: a platform with neither tool gets neither probe.
-	assert.deepEqual(watchdogSignals("linux"), {
-		jobProbe: null,
-		plistReader: null,
-	});
-	const shape = planFor(1);
-	assert.equal(shape.env.LO_UPDATE_WATCHDOG_SHIPIT_PROBE, "");
-	assert.equal(shape.env.LO_UPDATE_WATCHDOG_PLIST_READER, "");
-	const code = shape.script
-		.split("\n")
-		.filter((line) => !line.trimStart().startsWith("#"))
-		.join("\n");
-	assert.doesNotMatch(code, /launchctl|plutil/);
-
-	// Both signals that end the wait early on macOS are in their "decided" shape
-	// here - the job is loaded, the bundle reports the target version - and still
-	// cannot end it: the bound is the only decider left, so the app comes back at
-	// ~4s plus the settle, never before.
-	writeFileSync(fixture.stateFile, "loaded\n", "utf8");
-	const app = startProcess("/bin/sleep", ["30"]);
-	const before = fixture.launches().length;
-	const watchdog = runWatchdog({
-		plan: planFor(app.pid),
-		binDir: fixture.binDir,
-	});
-	const started = Date.now();
-	app.kill();
-	const result = await watchdog.exit;
-	const elapsed = Date.now() - started;
-	assert.equal(result.code, 0);
-	assert.ok(
-		elapsed >= 3000,
-		`expected the bound to decide, exited after ${elapsed}ms`,
+	watchdogTest(
+		"the wait for the app to close speaks, and the hard bound does not lie about a running app",
+		{ skip: process.platform !== "darwin" },
+		async () => {
+			const dir = tempDir("lo-watchdog-wait-speaks-");
+			const fixture = makeWatchdogFixture(dir);
+			const before = fixture.launches().length;
+			/*
+			 * Neither process exits on its own inside the test's life, and the
+			 * installer pid keeps `install_live` true - the shape the incident had:
+			 * the app is there, an install is (nominally) at work, and the wait is
+			 * what speaks.
+			 */
+			const app = startProcess("/bin/sleep", ["60"]);
+			const installer = startProcess("/bin/sleep", ["60"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				installerPid: installer.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				platform: "darwin",
+				signals: fixture.probes,
+				// The message set is the subject, so the bounds are driven short:
+				// the shipped moments are 15 s and 160 s, and a test cannot sit
+				// out the latter.
+				timeoutSeconds: 3,
+				hardTimeoutSeconds: 6,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+				appWaitNoticeSeconds: 1,
+				appWaitFallbackSeconds: 2,
+			});
+			// The notices are this case's subject: no kill switch for the launch
+			// under test (the runner sets one for every child by design).
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			const notices = () => fixture.notifications();
+			const pollFor = async (predicate, why, budgetMs = 15_000) => {
+				const deadline = Date.now() + budgetMs;
+				while (Date.now() < deadline) {
+					if (predicate()) return;
+					await new Promise((resolve) => setTimeout(resolve, 100));
+				}
+				assert.ok(predicate(), `${why}: ${JSON.stringify(notices())}`);
+			};
+			// The phase, the elapsed wait and the no-action clause, from the wait's own
+			// first stage (round-1 UX U3).
+			await pollFor(
+				() =>
+					notices().some((line) =>
+						/Waiting for Local Operator to close so the update can install \(waiting \d+ s\)\. No action is needed yet\./.test(
+							line,
+						),
+					),
+				"the wait never said what it was waiting for, or that no action is owed",
+			);
+			// The fallback hint, once the escalation has provably failed (short here by
+			// the bounds above; 160 s shipped). It hands over a reachable affordance and
+			// NEVER says "and reopen" (round-1 UX U1/U2).
+			await pollFor(
+				() =>
+					notices().some((line) =>
+						/If nothing happens, quit Local Operator \(Force Quit if it does not respond\) and leave it closed until it opens again by itself/.test(
+							line,
+						),
+					),
+				"the fallback hint never arrived",
+			);
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			// Elapsed is IN the copy, not only a claim in a comment.
+			assert.ok(
+				notices().some((line) => /\(waiting \d+ s\)/.test(line)),
+				`the notices never carried the elapsed wait: ${JSON.stringify(notices())}`,
+			);
+			// The hard bound must not promise a launch this arm does not perform.
+			assert.equal(
+				notices().some((line) => /opening again/.test(line)),
+				false,
+				`the hard bound claimed the app was coming back while it was still running: ${JSON.stringify(notices())}`,
+			);
+			// Nor may the soft bound tell a person who never closed anything to keep it
+			// closed (round-1 UX U4): with the app STILL RUNNING, the stay-closed
+			// sentence is not true of their state and must not appear.
+			assert.equal(
+				notices().some((line) => /The update is still installing\./.test(line)),
+				false,
+				`the soft bound used the stay-closed copy while the app was still running: ${JSON.stringify(notices())}`,
+			);
+			// And nothing was launched into the running app (the Code=-9 abort).
+			assert.equal(
+				fixture.launches().length,
+				before,
+				"the watchdog started the app into an install while the app was still running",
+			);
+			app.kill();
+			installer.kill();
+		},
 	);
-	assert.equal(await waitForLaunches(fixture, before + 1), true);
-	assert.equal(fixture.launches().length, before + 1);
-	assert.match(fixture.launches()[before], /open -a /);
-	// And nothing of the watchdog's own is left running: the script is spawned
-	// detached, so it leads its own process group, and an empty group is the whole
-	// of what "no orphan" means here.
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	assert.equal(
-		processGroupIsEmpty(watchdog.child.pid),
-		true,
-		"the watchdog left a process in its own group",
+
+	watchdogTest(
+		"a translated watchdog sentence is data, not shell syntax",
+		{ skip: process.platform !== "darwin" },
+		async () => {
+			const dir = tempDir("lo-watchdog-copy-escape-");
+			const fixture = makeWatchdogFixture(dir);
+			const pwned = join(dir, "pwned-by-a-translation");
+			const hostile = [
+				"-n leading option",
+				"quote \"double\" and 'single'",
+				"backslash \\c and literal \\ inside",
+				`tick \`touch ${pwned}\``,
+				`sub $(touch ${pwned})`,
+				"Unicode ✓ عربى",
+				"percent 100% and elapsed {elapsed} end",
+			].join("\n");
+			const app = startProcess("/bin/sleep", ["60"]);
+			const installer = startProcess("/bin/sleep", ["60"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				installerPid: installer.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 2,
+				hardTimeoutSeconds: 3,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+				/*
+				 * Raise on the FIRST poll. This case is about the sentence's bytes, not
+				 * about the one-second threshold; with a two-second deadline a loaded
+				 * host can sleep past the threshold and break before it fires, which
+				 * made the assertion intermittently see only the fallbacks. Threshold
+				 * timing is covered by the wait/hard-bound case below.
+				 */
+				appWaitNoticeSeconds: 0,
+				appWaitFallbackSeconds: 2,
+				messages: {
+					...watchdogMessages(),
+					appWait: hostile,
+				},
+			});
+			const watchdog = runWatchdog({
+				plan,
+				binDir: fixture.binDir,
+				env: { LOCAL_OPERATOR_NO_NOTIFICATIONS: undefined },
+			});
+			const deadline = Date.now() + 8000;
+			while (Date.now() < deadline) {
+				if (
+					fixture
+						.notifications()
+						.some((line) => line.includes("percent 100% and elapsed"))
+				)
+					break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+			}
+			const notices = fixture.notifications();
+			/*
+			 * The stub logs one argv string; the hostile sentence contains newlines, so
+			 * the log file has several lines for ONE notification. Join before reading
+			 * it, or the assertion sees only the sentence's last line.
+			 */
+			const painted = notices.join("\n");
+			assert.ok(
+				painted.includes("percent 100% and elapsed"),
+				`the hostile sentence never reached the notifier: ${JSON.stringify(notices)}`,
+			);
+			// The sentence is printed literally: the substitution happened, and the
+			// shell never executed what the "translation" contained.
+			// Each hostile fragment is present EXACTLY as written (the lines between
+			// them are independent sentences, so no adjacency is implied).
+			assert.match(painted, /quote "double" and 'single'/);
+			assert.match(painted, /tick `touch [^`]+`/);
+			assert.match(painted, /sub \$\(touch /);
+			/*
+			 * FORMAT-HOSTILE REGRESSION SET (R2 M2-1): a leading `-n` must not be read
+			 * as a printf option, `\c` must not truncate, a literal backslash and a
+			 * percent must print, and non-ASCII must survive. The elapsed reading is
+			 * still substituted exactly once, between the split halves.
+			 */
+			assert.match(painted, /-n leading option/);
+			assert.match(painted, /backslash \\c and literal \\ inside/);
+			assert.match(painted, /Unicode ✓ عربى/);
+			assert.match(painted, /percent 100% and elapsed \d+ s end/);
+			assert.doesNotMatch(painted, /\{elapsed\}/);
+			assert.equal(
+				existsSync(pwned),
+				false,
+				"a translation executed as shell code",
+			);
+			await watchdog.exit;
+			app.kill();
+			installer.kill();
+		},
 	);
-	rmSync(fixture.stateFile, { force: true });
+
+	/**
+	 * The watchdog's own reader of "is the installer gone" is the app's reader.
+	 *
+	 * WHY THIS EXISTS (review R2-1). The script answered a marker's installer pid
+	 * with `kill -0` alone, while the app answers it with `installerIsAlive ||
+	 * installerElsewhere` - and `installerElsewhere` exists because one pid is a
+	 * snapshot: the spawner `exec`s ShipIt, so the common case keeps the pid, but a
+	 * ShipIt that re-execs or forks internally leaves the recorded pid dead while the
+	 * install it is carrying out continues. In that case the script read "the install
+	 * is over", the swap check failed, and it ran a plain `open -a` into the install
+	 * still running - the Code=-9 abort this change exists to remove. The pid here is
+	 * genuinely gone (started, killed, reaped); the install is a process whose
+	 * command line carries this app's own ShipIt AND a state plist under this app's
+	 * own staging root, which is the pair the app's predicate requires.
+	 *
+	 * The second half is the other direction, and it is why BOTH facts and not
+	 * either: a process naming only the ShipIt path is not this install's, so the
+	 * script must treat the install as over and bring the app back.
+	 */
+	watchdogTest(
+		"a dead installer pid with this app's ShipIt still at work is a live install",
+		async () => {
+			const dir = tempDir("lo-watchdog-elsewhere-");
+			const fixture = makeWatchdogFixture(dir);
+			const shipItPath = join(
+				fixture.bundle,
+				"Contents",
+				"Frameworks",
+				"Squirrel.framework",
+				"Versions",
+				"A",
+				"Resources",
+				"ShipIt",
+			);
+			const stagingRoot = join(dir, "update-staging");
+			mkdirSync(dirname(shipItPath), { recursive: true });
+			/*
+			 * The install's own installer, as a process: the resolved ShipIt path with a
+			 * state plist under this app's staging root as its argument, which is the shape
+			 * an installer's own argv has. Spawned DIRECTLY rather than through `sh -c`
+			 * with the facts in a comment, and that is not a detail: `sh -c "sleep 30"`
+			 * execs the sleep, so the process's own line is `sleep 30` and the two facts
+			 * never reach a listing (measured - the first version of this case asserted a
+			 * hold against a process that no longer named either).
+			 */
+			writeFileSync(shipItPath, "#!/bin/sh\nsleep 30\n", "utf8");
+			spawnSync("/bin/chmod", ["+x", shipItPath]);
+			const elsewhere = startProcess(shipItPath, [
+				join(stagingRoot, "0.28.5-abc", "state.plist"),
+			]);
+			// The pid the marker names, genuinely gone: started, killed, reaped.
+			const installer = startProcess("/bin/sleep", ["30"]);
+			installer.kill();
+			await new Promise((resolve) => installer.on("exit", resolve));
+			const app = startProcess("/bin/sleep", ["30"]);
+			const plan = buildWatchdogPlan({
+				appBundlePath: fixture.bundle,
+				executableName: "Fixture",
+				appPid: app.pid,
+				shipItJob: "com.local-operator.ShipIt",
+				installerPid: installer.pid,
+				shipItPath,
+				stagingRoot,
+				platform: "darwin",
+				signals: fixture.probes,
+				timeoutSeconds: 20,
+				hardTimeoutSeconds: 20,
+				intervalSeconds: 1,
+				settleSeconds: 1,
+				appearSeconds: 1,
+				announceSeconds: 1,
+			});
+			const before = fixture.launches().length;
+			const watchdog = runWatchdog({ plan, binDir: fixture.binDir });
+			app.kill();
+			await new Promise((resolve) => setTimeout(resolve, 4000));
+			assert.equal(
+				fixture.launches().length,
+				before,
+				"the app was launched into an install a ShipIt was still carrying out",
+			);
+
+			/*
+			 * And one fact alone is not this install's installer: the same ShipIt path with
+			 * an argument outside our staging root is another application's install, so the
+			 * script declares this install over and brings the app back even though that
+			 * process is running.
+			 */
+			elsewhere.kill();
+			const foreign = startProcess(shipItPath, [
+				join(dir, "not-our-staging", "state.plist"),
+			]);
+			const result = await watchdog.exit;
+			assert.equal(result.code, 0);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+			foreign.kill();
+		},
+	);
+
+	/**
+	 * The branch for a platform with neither probe: the bound decides, and alone.
+	 *
+	 * Why this case is not decoration: the app's watchdog is macOS-only (its caller
+	 * refuses to plan one anywhere else), but the script's two probes were not stated
+	 * anywhere - they were whatever the host that generated the script happened to
+	 * have. `plutil` exists only on macOS, so the swap-landed case above asserted an
+	 * early exit that could not fire on the CI runner, and `main` went red on every
+	 * push from the commit that added it (runs 34695505505, 34695566539, 34696129340,
+	 * 34699012497: `expected the swap to end the wait, took 126265ms`). The fix is
+	 * that the platform is in the plan (see `watchdogSignals`), and this is the other
+	 * half of it: a plan for a platform without launchd or plutil must still behave,
+	 * and must not read "cannot ask" as an answer.
+	 *
+	 * The fixture is in the shape that ends the wait in seconds on the darwin branch -
+	 * the job's state file is loaded and the bundle already reports the target
+	 * version - so a false early exit here is visible as one. Neither tool is
+	 * provided to this run, and the assertions also pin that the script names
+	 * neither, so a later edit cannot quietly reintroduce a dependency on a tool the
+	 * platform lacks.
+	 */
+	watchdogTest(
+		"without launchd or plutil the bound decides, and nothing is left behind",
+		async () => {
+			const dir = tempDir("lo-watchdog-nosignals-");
+			const fixture = makeWatchdogFixture(dir, "0.18.0");
+			const planFor = (pid, overrides = {}) =>
+				buildWatchdogPlan({
+					appBundlePath: fixture.bundle,
+					executableName: "Fixture",
+					appPid: pid,
+					shipItJob: "com.local-operator.ShipIt",
+					targetVersion: "0.18.0",
+					timeoutSeconds: 4,
+					intervalSeconds: 1,
+					settleSeconds: 1,
+					appearSeconds: 1,
+					platform: "linux",
+					// Same reason as the darwin group above: a fixture script may not be
+					// able to hold this file open (CI freeze, 2026-09-28).
+					hardTimeoutSeconds: 8,
+					...overrides,
+				});
+
+			// The resolution itself: a platform with neither tool gets neither probe.
+			assert.deepEqual(watchdogSignals("linux"), {
+				jobProbe: null,
+				plistReader: null,
+			});
+			const shape = planFor(1);
+			assert.equal(shape.env.LO_UPDATE_WATCHDOG_SHIPIT_PROBE, "");
+			assert.equal(shape.env.LO_UPDATE_WATCHDOG_PLIST_READER, "");
+			const code = shape.script
+				.split("\n")
+				.filter((line) => !line.trimStart().startsWith("#"))
+				.join("\n");
+			assert.doesNotMatch(code, /launchctl|plutil/);
+
+			// Both signals that end the wait early on macOS are in their "decided" shape
+			// here - the job is loaded, the bundle reports the target version - and still
+			// cannot end it: the bound is the only decider left, so the app comes back at
+			// ~4s plus the settle, never before.
+			writeFileSync(fixture.stateFile, "loaded\n", "utf8");
+			const app = startProcess("/bin/sleep", ["30"]);
+			const before = fixture.launches().length;
+			const watchdog = runWatchdog({
+				plan: planFor(app.pid),
+				binDir: fixture.binDir,
+			});
+			const started = Date.now();
+			app.kill();
+			const result = await watchdog.exit;
+			const elapsed = Date.now() - started;
+			assert.equal(result.code, 0);
+			assert.ok(
+				elapsed >= 3000,
+				`expected the bound to decide, exited after ${elapsed}ms`,
+			);
+			assert.equal(await waitForLaunches(fixture, before + 1), true);
+			assert.equal(fixture.launches().length, before + 1);
+			assert.match(fixture.launches()[before], /open -a /);
+			// And nothing of the watchdog's own is left running: the script is spawned
+			// detached, so it leads its own process group, and an empty group is the whole
+			// of what "no orphan" means here.
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			assert.equal(
+				processGroupIsEmpty(watchdog.child.pid),
+				true,
+				"the watchdog left a process in its own group",
+			);
+			rmSync(fixture.stateFile, { force: true });
+		},
+	);
 });
 
 /**
@@ -4581,6 +4685,203 @@ test("the bundled pip invocation bypasses pip's index cache and pins the promise
 			`target ${JSON.stringify(target)} must not be pinned`,
 		);
 	}
+});
+
+test("buildPipRescueCommand uses eager force-reinstall with --no-cache-dir and validates pinned targets", () => {
+	const unpinned = buildPipRescueCommand("/venv/bin/python3");
+	assert.equal(unpinned.command, "/venv/bin/python3");
+	assert.deepEqual(unpinned.args, [
+		"-m",
+		"pip",
+		"install",
+		"--upgrade",
+		"--upgrade-strategy",
+		"eager",
+		"--force-reinstall",
+		"--no-input",
+		"--disable-pip-version-check",
+		"--no-cache-dir",
+		"local-operator",
+	]);
+	assert.equal(
+		unpinned.display,
+		`"/venv/bin/python3" ${unpinned.args.join(" ")}`,
+	);
+
+	const pinned = buildPipRescueCommand("/venv/bin/python3", "0.55.10");
+	assert.deepEqual(pinned.args.slice(-2), [
+		"--no-cache-dir",
+		"local-operator==0.55.10",
+	]);
+	assert.match(pinned.display, /--upgrade-strategy eager --force-reinstall/);
+	assert.match(pinned.display, /local-operator==0\.55\.10$/);
+
+	for (const [target, requirement] of [
+		[" 0.55.10 ", "local-operator==0.55.10"],
+		["0.56.0b1", "local-operator==0.56.0b1"],
+		["1!0.55.10", "local-operator==1!0.55.10"],
+		["0.55.10.post1", "local-operator==0.55.10.post1"],
+	]) {
+		assert.equal(
+			buildPipRescueCommand("/venv/bin/python3", target).args.at(-1),
+			requirement,
+		);
+	}
+
+	for (const target of [
+		null,
+		undefined,
+		"",
+		"   ",
+		"latest",
+		"v0.55.10",
+		"0.55.10 --extra-index-url http://evil.example",
+		"0.55.10;rm -rf /",
+		"0.55.10.dev2.post1",
+	]) {
+		assert.equal(
+			buildPipRescueCommand("/venv/bin/python3", target).args.at(-1),
+			"local-operator",
+			`rescue target ${JSON.stringify(target)} must not be pinned`,
+		);
+	}
+});
+
+test("shouldAttemptPipRescue rescues dependency/runtime failures and skips environmental blocks", () => {
+	// Rescueable failures: dependency conflicts, broken transitive wheels, ASGI /health 500s, cache corruption.
+	for (const output of [
+		"ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/",
+		"DependencyConflict: fastapi 0.165.1 incompatible with opentelemetry-api 1.46.0",
+		"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+		"error: No solution found when resolving dependencies",
+		"Backend ASGI /health check returned HTTP 500: Internal Server Error",
+		"TypeError: Span.__init__() got an unexpected keyword argument 'context'",
+		"ImportError: cannot import name 'Foo' from 'starlette'",
+		"ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE",
+		"",
+	]) {
+		assert.equal(
+			shouldAttemptPipRescue(output),
+			true,
+			`expected rescue for: ${output}`,
+		);
+	}
+
+	// Non-rescueable environmental blocks: full disk, clock/TLS, unreachable index/network, permissions.
+	for (const output of [
+		"OSError: [Errno 28] No space left on device",
+		"ENOSPC: no space left on device",
+		"There is not enough free space on the disk",
+		"SSL: CERTIFICATE_VERIFY_FAILED certificate has expired",
+		"certificate is not yet valid",
+		"certificate is not valid at this time",
+		"invalid peer certificate: UnknownIssuer",
+		"SSLCertVerificationError: unable to get local issuer certificate",
+		"There was a problem confirming the ssl certificate",
+		"certificate is not trusted",
+		"ERROR: Could not find a version that satisfies the requirement local-operator==9.9.9",
+		"ERROR: No matching distribution found for local-operator",
+		"ConnectionError: Failed to establish a new connection",
+		"Temporary failure in name resolution",
+		"NewConnectionError: [Errno 61] Connection refused",
+		"NameResolutionError: Failed to resolve 'pypi.org'",
+		"ReadTimeoutError: HTTPSConnectionPool(host='pypi.org', port=443)",
+		"ConnectTimeoutError: Connection to pypi.org timed out",
+		"ProxyError: Cannot connect to proxy",
+		"ECONNREFUSED",
+		"ENOTFOUND",
+		"ETIMEDOUT",
+		"PermissionError: [Errno 13] Permission denied: '/opt/venv'",
+		"EACCES: permission denied",
+		"EROFS: Read-only file system",
+	]) {
+		assert.equal(
+			shouldAttemptPipRescue(output),
+			false,
+			`expected NO rescue for environmental block: ${output}`,
+		);
+	}
+});
+
+test("setupFailureCause classifies dependency_conflict patterns without misclassifying disk, TLS, network, or generic crashes", () => {
+	assert.equal(SETUP_FAILURE_CAUSES.length, 8);
+
+	// Positive dependency_conflict classifications.
+	for (const raw of [
+		"ERROR: ResolutionImpossible: conflicting dependencies",
+		"DependencyConflict: unable to satisfy constraints",
+		"Backend dependency conflict detected: pkg-a 1.0 has requirement pkg-b<2.0, but you have pkg-b 2.0",
+		"ERROR: pip's dependency resolver encountered conflicting dependencies",
+		"ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.",
+		"fastapi 0.165.1 requires opentelemetry-api<1.46,>=1.20, but you have opentelemetry-api 1.46.0 which is incompatible.",
+		"error: No solution found when resolving dependencies for split",
+		"fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+		"local-operator 0.69.0 requires starlette>=0.40, which is not installed",
+		"Found incompatible package dependency in venv",
+		"Resolver cannot satisfy transitive requirement",
+		"ImportError: cannot import name 'TracingMiddleware' from 'opentelemetry'",
+		"ModuleNotFoundError: No module named 'pydantic_core'",
+		// Smoke failure carrying a broken-transitive traceback must classify as dependency_conflict, not generic not_started.
+		'The prepared backend did not become healthy; the previous selection was preserved (GET /health returned HTTP 500 3 times consecutively)\nTraceback (most recent call last):\n  File "/venv/lib/python3.14/site-packages/fastapi/routing.py", line 42\n  File "/venv/lib/python3.14/site-packages/opentelemetry/trace/__init__.py", line 11\nTypeError: unexpected keyword argument',
+		"TypeError: fastapi dependency mismatch in ASGI middleware",
+	]) {
+		const cause = setupFailureCause(new Error(raw));
+		assert.match(
+			cause ?? "",
+			/Python package dependency conflict/i,
+			`expected dependency_conflict for: ${raw} (got ${JSON.stringify(cause)})`,
+		);
+	}
+
+	// Negative controls: disk full, clock/expired cert, TLS interception, unreachable network,
+	// locked, plain not_started, missing file, and unrelated errors must NOT classify as dependency_conflict.
+	const nonConflictCases = [
+		[
+			"OSError: [Errno 28] No space left on device while unpacking fastapi\nImportError: cannot import name 'x'",
+			/disk space/i,
+		],
+		["SSLCertVerificationError: certificate has expired", /date and time/i],
+		["uv: invalid peer certificate: UnknownIssuer", /root certificate/i],
+		[
+			"SSLError(SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed'))",
+			/root certificate/i,
+		],
+		[
+			"ERROR: Could not find a version that satisfies the requirement local-operator",
+			/package index/i,
+		],
+		[
+			"ERROR: No matching distribution found for local-operator",
+			/package index/i,
+		],
+		[
+			"ConnectionError: Failed to establish a new connection: Temporary failure in name resolution",
+			/package index/i,
+		],
+		[
+			"Another Local Operator instance is preparing its backend",
+			/Another copy of Local Operator/i,
+		],
+		[
+			"The prepared backend did not become healthy; the previous selection was preserved\nRuntimeError: address already in use",
+			/did not start correctly/i,
+		],
+		[
+			"Backend smoke exited with 1\nRuntimeError: failed to bind socket",
+			/did not start correctly/i,
+		],
+		["ENOENT: no such file or directory", /missing/i],
+	];
+	for (const [raw, expected] of nonConflictCases) {
+		const cause = setupFailureCause(new Error(raw));
+		assert.match(cause ?? "", expected, raw);
+		assert.doesNotMatch(
+			cause ?? "",
+			/dependency conflict/i,
+			`must not misclassify as dependency_conflict: ${raw}`,
+		);
+	}
+	assert.equal(setupFailureCause(new Error("something unrelated")), null);
 });
 
 // ---------------------------------------------------------------------------
@@ -6563,6 +6864,93 @@ test("the notarization step hands the notarizer an absolute path", async () => {
 	}
 });
 
+test("notarizeArtifacts notarizes multiple DMGs concurrently and rewrites latest-mac.yml atomically", async () => {
+	const root = tempDir("lo-notarize-parallel-");
+	const dist = join(root, "dist");
+	mkdirSync(dist, { recursive: true });
+	const armName = "local-operator-ui-0.18.0-arm64.dmg";
+	const x64Name = "local-operator-ui-0.18.0-x64.dmg";
+	writeFileSync(join(dist, armName), "arm64-dmg-bytes");
+	writeFileSync(join(dist, x64Name), "x64-dmg-bytes");
+	const ymlPath = join(dist, "latest-mac.yml");
+	const preStapleYml = [
+		"version: 0.18.0",
+		"files:",
+		`  - url: ${armName}`,
+		"    sha512: PRE_STAPLE_ARM",
+		"    size: 1",
+		`  - url: ${x64Name}`,
+		"    sha512: PRE_STAPLE_X64",
+		"    size: 1",
+		"",
+	].join("\n");
+	writeFileSync(ymlPath, preStapleYml, "utf8");
+
+	const platform = Object.getOwnPropertyDescriptor(process, "platform");
+	const savedEnv = {
+		NOTARIZE: process.env.NOTARIZE,
+		APPLE_API_KEY: process.env.APPLE_API_KEY,
+		APPLE_API_KEY_ID: process.env.APPLE_API_KEY_ID,
+		APPLE_API_ISSUER: process.env.APPLE_API_ISSUER,
+	};
+	try {
+		Object.defineProperty(process, "platform", {
+			value: "darwin",
+			configurable: true,
+		});
+		process.env.NOTARIZE = "true";
+		process.env.APPLE_API_KEY = "/nonexistent/AuthKey_TEST.p8";
+		process.env.APPLE_API_KEY_ID = "TESTKEY001";
+		process.env.APPLE_API_ISSUER = "00000000-0000-0000-0000-000000000000";
+
+		// Prove both DMGs are in-flight concurrently (maxInFlight === 2).
+		let inFlight = 0;
+		let maxInFlight = 0;
+		globalThis.__loNotarizeCalls = [];
+		globalThis.__loNotarizeBehavior = async () => {
+			inFlight++;
+			maxInFlight = Math.max(maxInFlight, inFlight);
+			await new Promise((r) => setTimeout(r, 40));
+			inFlight--;
+		};
+		const logs = [];
+		const res = await notarizeArtifacts({ dist, log: (m) => logs.push(m) });
+		assert.equal(maxInFlight, 2, "both DMGs must be submitted concurrently");
+		assert.equal(res.notarized.length, 2);
+		const afterYml = readFileSync(ymlPath, "utf8");
+		assert.equal(afterYml.includes("PRE_STAPLE_ARM"), false);
+		assert.equal(afterYml.includes("PRE_STAPLE_X64"), false);
+		assert.equal(
+			logs.filter((l) => l.startsWith("Disk image notarized and stapled: "))
+				.length,
+			2,
+		);
+
+		// If one DMG rejects, latest-mac.yml stays completely untouched.
+		writeFileSync(ymlPath, preStapleYml, "utf8");
+		globalThis.__loNotarizeBehavior = async (opts) => {
+			if (String(opts.appPath).endsWith(x64Name)) {
+				throw new Error("x64 rejected");
+			}
+		};
+		await assert.rejects(
+			notarizeArtifacts({ dist, log: () => {} }),
+			/x64 rejected/,
+		);
+		assert.equal(readFileSync(ymlPath, "utf8"), preStapleYml);
+	} finally {
+		if (platform) Object.defineProperty(process, "platform", platform);
+		for (const [key, value] of Object.entries(savedEnv)) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
+		delete globalThis.__loNotarizeCalls;
+		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
+		delete globalThis.__loNotarizeBehavior;
+	}
+});
+
 /**
  * A rejected notarization fails the step, and the CLI exits non-zero.
  *
@@ -7486,7 +7874,7 @@ const loadUpdateServiceModule = async ({
 			 * pass while the function the app calls answered something else.
 			 */
 			contents:
-				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream";',
+				'export * from "./src/main/update-service"; export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/venv-paths"; export * from "./src/main/backend-version-drift"; export * from "./src/main/desktop-stream"; export * from "./src/main/update-operation"; export { INSTALLER_TOKEN, STAY_CLOSED_SHIPIT_ELECTRON_VERSION } from "./src/main/update-shipit";',
 			resolveDir: process.cwd(),
 		},
 		bundle: true,
@@ -7562,6 +7950,13 @@ const loadUpdateServiceModule = async ({
 						if (args.path === "electron") {
 							return fixture(`
 								const paths = globalThis.__loTestPaths;
+								import { EventEmitter } from "node:events";
+								const appEvents = new EventEmitter();
+								globalThis.__loAppEvents = appEvents;
+								export const autoUpdater = new EventEmitter();
+								globalThis.__loNativeUpdater = autoUpdater;
+								autoUpdater.getFeedURL = () => "http://127.0.0.1:1";
+								autoUpdater.checkForUpdates = () => {};
 								export const app = {
 									// A getter rather than a literal, so a test can put the app on
 									// the unpackaged side of the decisions gated on it - which is the
@@ -7570,6 +7965,8 @@ const loadUpdateServiceModule = async ({
 									get isPackaged() {
 										return globalThis.__loTestAppIsPackaged ?? true;
 									},
+									isInApplicationsFolder: () =>
+										globalThis.__loTestIsInApplicationsFolder ?? true,
 									getPath: (name) => paths[name] ?? paths.userData,
 									// A getter rather than a literal, so a case that is about the
 									// version the app REPORTS (the retire rule's own input) can
@@ -7579,9 +7976,10 @@ const loadUpdateServiceModule = async ({
 									getName: () => "Local Operator",
 									getAppPath: () => process.cwd(),
 									whenReady: async () => {},
-									on: () => app,
-									once: () => app,
-									quit: () => {},
+									on: (...args) => appEvents.on(...args),
+									once: (...args) => appEvents.once(...args),
+									removeListener: (...args) => appEvents.removeListener(...args),
+									quit: () => globalThis.__loTestAppQuit?.(),
 									relaunch: () => {},
 									exit: () => {},
 									isReady: () => true,
@@ -7642,6 +8040,11 @@ const loadUpdateServiceModule = async ({
 										(globalThis.__loPowerMonitorHandlers ??= {})[event] = handler;
 										return powerMonitor;
 									},
+									removeListener: (event, handler) => {
+										if (globalThis.__loPowerMonitorHandlers?.[event] === handler)
+											delete globalThis.__loPowerMonitorHandlers[event];
+										return powerMonitor;
+									},
 								};
 							`);
 						}
@@ -7656,7 +8059,8 @@ const loadUpdateServiceModule = async ({
 								 * that swallowed registrations could not tell whether that
 								 * path still works.
 								 */
-								const listeners = new Map();
+								// AppUpdater has its own error logger even without a window.
+								const listeners = new Map([["error", [() => {}]]]);
 								const register = (event, handler) => {
 									listeners.set(event, [...(listeners.get(event) ?? []), handler]);
 									return autoUpdater;
@@ -7664,6 +8068,10 @@ const loadUpdateServiceModule = async ({
 								export const autoUpdater = {
 									on: (event, handler) => register(event, handler),
 									once: (event, handler) => register(event, handler),
+									removeListener: (event, handler) => {
+										listeners.set(event, (listeners.get(event) ?? []).filter((fn) => fn !== handler));
+										return autoUpdater;
+									},
 									removeAllListeners: (event) => {
 										if (event === undefined) listeners.clear();
 										else listeners.delete(event);
@@ -7671,7 +8079,9 @@ const loadUpdateServiceModule = async ({
 									},
 									listeners: (event) => listeners.get(event) ?? [],
 									emit: (event, payload) => {
-										for (const handler of [...(listeners.get(event) ?? [])]) handler(payload);
+										const handlers = listeners.get(event) ?? [];
+										if (event === "error" && handlers.length === 0) throw payload;
+										for (const handler of [...handlers]) handler(payload);
 									},
 									/*
 									 * The library's own ORDER, which is the part that matters
@@ -7916,6 +8326,1340 @@ test("the banner's remedy names the release the last check read", async () => {
 });
 
 // ---------------------------------------------------------------------------
+// Combined updater: drive the registered main handler, replacing only the
+// native/network edges. The daemon's boot record and its installed metadata
+// are separate positive controls, not an inference from the backend boolean.
+test("combined update stages first and requires an owned daemon on the exact target before handoff", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-combined-ipc-"));
+	const paths = { home: dir, userData: dir, appData: dir, temp: dir };
+	const originalPaths = globalThis.__loTestPaths;
+	globalThis.__loTestPaths = paths;
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const { UpdateService, currentUpdateOperation } = fixture.service;
+		const busy = {
+			message:
+				"Another update is running on this machine. Wait for it to finish, then try again.",
+		};
+		const seen = [];
+		const sent = [];
+		const frame = {};
+		const webContents = {
+			mainFrame: frame,
+			isDestroyed: () => false,
+			send: (channel, payload) => sent.push([channel, payload]),
+		};
+		const owner = { sender: webContents, senderFrame: frame };
+		let held = false;
+		let external = false;
+		let probeLeaseOnly = false;
+		const backend = {
+			isUsingExternalBackend: () => external,
+			checkIsAutoUpdating: () => !probeLeaseOnly && held,
+			overnightUpdateInstance: () => "fixture-owned-instance",
+			setAutoUpdating: (value) => {
+				assert.equal(
+					probeLeaseOnly,
+					false,
+					"overnight must not acquire a second hold while the manual lease is held",
+				);
+				held = value;
+			},
+			start: async () => {
+				seen.push("restore");
+				return true;
+			},
+		};
+		service = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{ quietReason: "test: no periodic checks" },
+		);
+		service.quietReason = null;
+		service.setupIpcHandlers();
+		const handlers = globalThis.__loIpcHandlers;
+		const install = handlers["install-combined-update"];
+		const targets = { app: "0.71.0", server: "0.69.5" };
+		service.lastUpdateInfo = { version: targets.app };
+		service.combinedAppOfferVersion = targets.app;
+		service.combinedServerOfferVersion = targets.server;
+		let releaseDownload;
+		service.downloadAppUpdate = async () => {
+			seen.push("download");
+			// MacUpdater can resolve an empty array with a valid cached file.
+			return await new Promise((resolve) => {
+				releaseDownload = () => resolve([]);
+			});
+		};
+		let prep = true;
+		service.prepareAppInstall = async () => {
+			seen.push("verify-and-stage");
+			return prep
+				? {
+						targetVersion: targets.app,
+						handoff: { stagingRoot: join(dir, "staged") },
+					}
+				: null;
+		};
+		let backendResult = true;
+		service.runBackendUpdate = async (target, combined) => {
+			seen.push("server-install");
+			assert.equal(target, targets.server);
+			assert.equal(combined, true);
+			return backendResult;
+		};
+		let boot = "0.69.4";
+		let installed = targets.server;
+		let instance = "owned-successor";
+		let rotate = false;
+		service.servingRecordReadings = () => ({
+			bootVersion: boot,
+			instanceId: instance,
+		});
+		service.backendIsAppOwned = () => true;
+		service.readRunningBackend = async () => {
+			seen.push("health");
+			if (rotate) instance = "unrelated-successor";
+			return { version: installed, prefix: dir, installKind: "managed" };
+		};
+		service.readServingInstall = (_health, { exactPackage }) => {
+			assert.equal(exactPackage, true);
+			return { version: installed, appOwned: true };
+		};
+		let commit = false;
+		service.commitAppInstall = async ({ targetVersion }) => {
+			seen.push("handoff");
+			assert.equal(targetVersion, targets.app);
+			return commit;
+		};
+		const expect = async (status, actions) => {
+			seen.length = 0;
+			sent.length = 0;
+			const pending = install(owner, targets);
+			assert.equal(currentUpdateOperation(), "combined");
+			assert.deepEqual(await install(owner, targets), { status: "busy" });
+			probeLeaseOnly = true;
+			service.overnightAllowed = () => true;
+			await service.tryOvernightUpdate();
+			probeLeaseOnly = false;
+			assert.equal(
+				await handlers["update-backend"](owner, targets.server),
+				false,
+			);
+			assert.equal(sent.at(-1)?.[0], "backend-update-error");
+			assert.equal(sent.at(-1)?.[1]?.message, busy.message);
+			await assert.rejects(handlers["quit-and-install"](owner), busy);
+			await assert.rejects(handlers["download-update"](), busy);
+			assert.throws(() => handlers["quit-for-update-install"](owner), busy);
+			// A check declined by this lease cannot advance #2124's observation order.
+			const lastObservation = service.backendObservationId;
+			assert.equal(await handlers["check-for-backend-updates"](), null);
+			assert.equal(service.backendObservationId, lastObservation);
+			releaseDownload();
+			assert.deepEqual(await pending, { status });
+			assert.deepEqual(seen, actions);
+			assert.equal(held, status === "handoff");
+			assert.equal(
+				currentUpdateOperation(),
+				status === "handoff" ? "combined" : null,
+			);
+		};
+		assert.deepEqual(await install({ ...owner, senderFrame: {} }, targets), {
+			status: "offer_changed",
+		});
+		assert.deepEqual(await install(owner, { ...targets, server: "0.69.6" }), {
+			status: "offer_changed",
+		});
+		external = true;
+		assert.deepEqual(await install(owner, targets), {
+			status: "offer_changed",
+		});
+		external = false;
+		assert.deepEqual(seen, []);
+		prep = false;
+		await expect("app_preparation_failed", ["download", "verify-and-stage"]);
+		prep = true;
+		backendResult = false;
+		const installSteps = ["download", "verify-and-stage", "server-install"];
+		await expect("server_failed", installSteps);
+		backendResult = true;
+		const proofSteps = [...installSteps, "health"];
+		await expect("server_failed", proofSteps); // New metadata, old boot.
+		boot = `${targets.server}rc1`;
+		await expect("server_failed", proofSteps); // Same numeric triple, different boot release.
+		boot = targets.server;
+		installed = `${targets.server}rc1`;
+		await expect("server_failed", proofSteps); // Same numeric triple, different installed release.
+		installed = "0.69.6";
+		await expect("server_failed", proofSteps); // Unreviewed newer release.
+		installed = targets.server;
+		rotate = true;
+		await expect("server_failed", proofSteps); // Two different daemon records.
+		rotate = false;
+		await expect("app_install_failed", [...proofSteps, "handoff", "restore"]);
+		commit = true;
+		await expect("handoff", [...proofSteps, "handoff"]);
+		globalThis.__loAppEvents.emit("quit");
+		assert.equal(currentUpdateOperation(), null);
+	} finally {
+		service?.dispose();
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		globalThis.__loTestPaths = originalPaths;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("overnight shared stay-closed handoff marks stayClosed before Quit, rolls back on marker error, and cannot reach manual fallback", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-overnight-handoff-"));
+	const originalPaths = globalThis.__loTestPaths;
+	const originalQuit = globalThis.__loTestAppQuit;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const { UpdateService, acquireUpdateOperation, currentUpdateOperation } =
+			fixture.service;
+		service = new UpdateService(null, undefined, {
+			quietReason: "test",
+		});
+		service.launchWatchdog = () =>
+			assert.fail("stay-closed must not start a watchdog");
+		const prepared = {
+			targetVersion: "0.71.0",
+			intent: "stay-closed",
+			handoff: { stagingRoot: dir },
+		};
+		// commitAppInstall must refuse stay-closed outright
+		assert.equal(await service.commitAppInstall(prepared), false);
+
+		let quit = 0;
+		globalThis.__loTestAppQuit = () => {
+			quit++;
+			assert.equal(
+				service.inFlightInstallOwnsRelaunch(),
+				true,
+				"quit terminal must already stand down",
+			);
+			const marker = readPendingInstallMarker(dir);
+			assert.equal(marker.stayClosed, true);
+			assert.equal(marker.installerPid, 4242);
+			assert.equal(marker.watchdogPid, null);
+		};
+		let pid = null;
+		const abortedPids = [];
+		service.startInstaller = (_handoff, stayClosed) => {
+			assert.equal(stayClosed, true);
+			return pid;
+		};
+		service.abortInstaller = (installerPid) => abortedPids.push(installerPid);
+
+		// Installer spawn refusal writes no marker and calls no quit
+		assert.equal(
+			service.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+			false,
+		);
+		assert.equal(quit, 0);
+		assert.equal(readPendingInstallMarker(dir), null);
+
+		// Marker-write failure (read-only dir -> EACCES after noOvernightInstallMarker
+		// sees ENOENT and startInstaller spawns pid 4343) aborts installer and frees lease
+		pid = 4343;
+		const readonlyMarkerDir = join(dir, "readonly-marker-dir");
+		mkdirSync(readonlyMarkerDir, { recursive: true, mode: 0o500 });
+		const origMarkerDir = service.markerDir.bind(service);
+		service.markerDir = () => readonlyMarkerDir;
+		const leaseForFail = acquireUpdateOperation("overnight");
+		assert.equal(currentUpdateOperation(), "overnight");
+		try {
+			assert.equal(
+				service.commitStayClosedAppHandoff(prepared, {
+					callAppQuit: false,
+					releaseLease: leaseForFail,
+				}),
+				false,
+			);
+			assert.deepEqual(abortedPids, [4343]);
+			assert.equal(currentUpdateOperation(), null);
+			assert.equal(service.inFlightInstallOwnsRelaunch(), false);
+		} finally {
+			chmodSync(readonlyMarkerDir, 0o700);
+			service.markerDir = origMarkerDir;
+		}
+
+		// Happy overnight handoff with callAppQuit: true
+		pid = 4242;
+		assert.equal(
+			service.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+			true,
+		);
+		assert.equal(quit, 1);
+		assert.equal(service.inFlightInstallOwnsRelaunch(), true);
+		// quitForInFlightInstall short-circuits cleanly without touching watchdog
+		assert.equal(service.quitForInFlightInstall("app quit"), true);
+	} finally {
+		service?.dispose();
+		globalThis.__loTestAppQuit = originalQuit;
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test(
+	"background pre-staging is silent, single-slot, idempotent, preemptible by manual IPCs, reusable overnight, and preserved across quitting dispose",
+	{ skip: process.platform !== "darwin" },
+	async () => {
+		const dir = mkdtempSync(join(tmpdir(), "lo-prestage-flow-"));
+		const originalPaths = globalThis.__loTestPaths;
+		const originalVersion = globalThis.__loTestAppVersion;
+		const originalQuit = globalThis.__loTestAppQuit;
+		const originalResourcesPath = process.resourcesPath;
+		const originalElectron = Object.getOwnPropertyDescriptor(
+			process.versions,
+			"electron",
+		);
+		Object.defineProperty(process.versions, "electron", {
+			value: "45.1.0",
+			configurable: true,
+		});
+		const home = join(dir, "home");
+		const userData = join(dir, "userData");
+		const resourcesDir = join(dir, "resources");
+		mkdirSync(home, { recursive: true });
+		mkdirSync(userData, { recursive: true });
+		mkdirSync(resourcesDir, { recursive: true });
+		process.resourcesPath = resourcesDir;
+		const bundlePath = join(dir, "Local Operator.app");
+		const shipItPath = join(
+			bundlePath,
+			"Contents",
+			"Frameworks",
+			"Squirrel.framework",
+			"Versions",
+			"Current",
+			"Resources",
+			"ShipIt",
+		);
+		mkdirSync(join(shipItPath, ".."), { recursive: true });
+		writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+		globalThis.__loTestPaths = {
+			home,
+			userData,
+			appData: userData,
+			temp: dir,
+		};
+		globalThis.__loTestAppVersion = "0.68.6";
+		let service;
+		let serviceDir;
+		try {
+			const fixture = await loadUpdateServiceModule();
+			serviceDir = fixture.serviceDir;
+			const { UpdateService, currentUpdateOperation } = fixture.service;
+			const sent = [];
+			const frame = {};
+			const webContents = {
+				mainFrame: frame,
+				isDestroyed: () => false,
+				send: (channel, payload) => sent.push([channel, payload]),
+			};
+			const owner = { sender: webContents, senderFrame: frame };
+			let backendAutoUpdating = false;
+			const backend = {
+				isUsingExternalBackend: () => false,
+				checkIsAutoUpdating: () => backendAutoUpdating,
+				setAutoUpdating: (v) => {
+					backendAutoUpdating = v;
+				},
+				getVenvPath: () => join(dir, "unmanaged-venv"),
+				getOwnedPid: () => 9999,
+				overnightUpdateInstance: () => "owned-instance-id",
+				stopForOvernightUpdate: async () => "deferred",
+				start: async () => true,
+			};
+			service = new UpdateService(
+				{ webContents, isDestroyed: () => false },
+				backend,
+				{
+					overnightWindowless: () => true,
+					backgroundPrestageInitialDelayMs: 0,
+				},
+			);
+			service.setupIpcHandlers();
+			const handlers = globalThis.__loIpcHandlers;
+			service.runningBundleProbe = () => bundlePath;
+			service.runningFromDiskImage = () => null;
+			service.freeBytesAt = () => 10 * 1024 * 1024 * 1024;
+			service.readBundleSeal = async () => ({
+				seal: { kind: "sealed" },
+				probe: { exitCode: 0 },
+			});
+			service.findVerifiedCachedArtifact = async (info) =>
+				join(dir, `cached-${info.version}.zip`);
+
+			let stageCalls = 0;
+			const makeFakeStage = (version) => {
+				const stagingRoot = join(
+					userData,
+					"update-staging",
+					`stage-${version}-${++stageCalls}`,
+				);
+				const stagedAppPath = join(stagingRoot, "Local Operator.app");
+				const statePath = join(stagingRoot, "ShipItState.plist");
+				mkdirSync(stagedAppPath, { recursive: true });
+				writeFileSync(
+					statePath,
+					JSON.stringify({ launchAfterInstallation: false }),
+				);
+				return {
+					targetVersion: version,
+					intent: "stay-closed",
+					artifactPath: join(dir, `cached-${version}.zip`),
+					handoff: {
+						stagingRoot,
+						stagedAppPath,
+						statePath,
+						shipItPath,
+						label: "com.localoperator.ui.ShipIt",
+						logPath: join(stagingRoot, "shipit.log"),
+					},
+				};
+			};
+
+			service.prepareStrictAppInstall = async (info, intent) => {
+				assert.equal(intent, "stay-closed");
+				// Simulate noisy progress/error events while pre-staging is in flight;
+				// renderer MUST remain completely silent!
+				service.reportInstallProgress("verifying");
+				service.reportInstallProgress("staging");
+				service.sendInstallBlock(
+					{ code: "download-verification-failed", message: "x", detail: "x" },
+					info.version,
+				);
+				globalThis.__loAutoUpdater?.emit("download-progress", { percent: 50 });
+				globalThis.__loAutoUpdater?.emit("error", new Error("transient"));
+				return makeFakeStage(info.version);
+			};
+
+			// 1. Daytime pre-stage succeeds silently and releases the lease
+			await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+			assert.deepEqual(
+				sent,
+				[],
+				`background pre-stage must emit zero renderer events, saw ${JSON.stringify(sent)}`,
+			);
+			assert.equal(currentUpdateOperation(), null);
+			assert.equal(service.stagedQuitApp?.targetVersion, "0.69.0");
+			const firstStageRoot = service.stagedQuitApp.handoff.stagingRoot;
+			assert.equal(existsSync(firstStageRoot), true);
+			assert.equal(stageCalls, 1);
+
+			// 2. Same-version idempotent reuse: zero second download/stage
+			await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+			assert.equal(stageCalls, 1);
+			assert.equal(service.stagedQuitApp.handoff.stagingRoot, firstStageRoot);
+
+			// 3. Newer-version atomic swap deletes old staging dir asynchronously
+			await service.maybePrestageDesktopUpdate({ version: "0.70.0" });
+			assert.equal(stageCalls, 2);
+			assert.equal(service.stagedQuitApp?.targetVersion, "0.70.0");
+			const secondStageRoot = service.stagedQuitApp.handoff.stagingRoot;
+			assert.equal(existsSync(secondStageRoot), true);
+			for (let i = 0; i < 40 && existsSync(firstStageRoot); i++) {
+				await new Promise((r) => setTimeout(r, 25));
+			}
+			assert.equal(
+				existsSync(firstStageRoot),
+				false,
+				"replaced staging dir must be removed",
+			);
+
+			// 4. Overnight cutover reuses intact stagedQuitApp without re-staging,
+			//    and restores it when backend returns "deferred"
+			service.overnightAllowed = () => true;
+			service.mainWindow = null;
+			service.checkForUpdates = async () => {
+				service.lastUpdateInfo = { version: "0.70.0" };
+				return "available";
+			};
+			service.getLatestPypiVersion = async () => "0.1.0";
+			const managedRoot = join(
+				home,
+				"Library",
+				"Application Support",
+				"Local Operator",
+				"managed-python",
+				"packaged",
+			);
+			const genId = "a".repeat(64);
+			const genName = `${genId}-11111111`;
+			const fakeRuntime = join(managedRoot, "runtimes", genName);
+			const fakeVenv = join(managedRoot, "environments", genName);
+			mkdirSync(fakeRuntime, { recursive: true });
+			mkdirSync(fakeVenv, { recursive: true });
+			const selJson = JSON.stringify({
+				format: 1,
+				runtimeId: genId,
+				runtime: fakeRuntime,
+				venv: fakeVenv,
+				backendVersion: "0.1.0",
+			});
+			writeFileSync(join(fakeVenv, "environment-ready.json"), selJson);
+			writeFileSync(join(managedRoot, "selected-environment.json"), selJson);
+			backend.getVenvPath = () => fakeVenv;
+			let overnightPrepareCalls = 0;
+			service.prepareOvernightApp = async () => {
+				overnightPrepareCalls++;
+				return null;
+			};
+			await service.tryOvernightUpdate();
+			assert.equal(
+				overnightPrepareCalls,
+				0,
+				"overnight cutover must reuse intact stagedQuitApp without re-staging",
+			);
+			assert.equal(
+				service.stagedQuitApp?.handoff.stagingRoot,
+				secondStageRoot,
+				"stagedQuitApp must be restored when backend defers",
+			);
+			assert.equal(existsSync(secondStageRoot), true);
+			service.mainWindow = { webContents, isDestroyed: () => false };
+			backend.getVenvPath = () => join(dir, "unmanaged-venv");
+
+			// 5. Toggle OFF cancels an in-flight pre-stage AND deletes stagedQuitApp
+			let abortObserved = false;
+			let releaseBlockedPrestage;
+			let markEnteredStaging;
+			const enteredStaging = new Promise((r) => {
+				markEnteredStaging = r;
+			});
+			service.prepareStrictAppInstall = async (_info, _intent, opts) => {
+				markEnteredStaging();
+				return await new Promise((resolve) => {
+					const done = () => {
+						abortObserved = true;
+						resolve(null);
+					};
+					opts?.signal?.addEventListener("abort", done, { once: true });
+					releaseBlockedPrestage = () => resolve(null);
+				});
+			};
+			const prestageInFlight = service.maybePrestageDesktopUpdate({
+				version: "0.71.0",
+			});
+			await enteredStaging;
+			assert.equal(service.backgroundPrestageInFlight, true);
+			const toggleOffResult = await handlers["overnight-update-preference"](
+				owner,
+				false,
+			);
+			assert.equal(toggleOffResult, false);
+			await prestageInFlight;
+			releaseBlockedPrestage?.();
+			assert.equal(abortObserved, true);
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(secondStageRoot), false);
+			assert.equal(currentUpdateOperation(), null);
+
+			// Re-enable preference for preemption tests
+			assert.equal(
+				await handlers["overnight-update-preference"](owner, true),
+				true,
+			);
+
+			// 6. All 4 manual IPCs preempt an in-flight pre-stage without lock error
+			const startHangingPrestage = async (ver) => {
+				let aborted = false;
+				let markEntered;
+				const entered = new Promise((r) => {
+					markEntered = r;
+				});
+				service.prepareStrictAppInstall = async (_info, _intent, opts) => {
+					markEntered();
+					return await new Promise((resolve) => {
+						opts?.signal?.addEventListener(
+							"abort",
+							() => {
+								aborted = true;
+								resolve(null);
+							},
+							{ once: true },
+						);
+					});
+				};
+				const p = service.maybePrestageDesktopUpdate({ version: ver });
+				await entered;
+				assert.equal(service.backgroundPrestageInFlight, true);
+				return {
+					done: p,
+					wasAborted: () => aborted,
+				};
+			};
+
+			// 6a. download-update preempts pre-stage cleanly
+			const pre1 = await startHangingPrestage("0.72.0");
+			service.downloadAppUpdate = async () => [join(dir, "manual.zip")];
+			const dlRes = await handlers["download-update"]();
+			await pre1.done;
+			assert.equal(pre1.wasAborted(), true);
+			assert.deepEqual(dlRes, [join(dir, "manual.zip")]);
+			assert.equal(currentUpdateOperation(), null);
+
+			// 6b. quit-and-install preempts pre-stage, discards stagedQuitApp, and keeps manual intent
+			const staleStage = makeFakeStage("0.72.1");
+			service.stagedQuitApp = {
+				...staleStage,
+				incumbentBundlePath: bundlePath,
+				incumbentVersion: "0.68.6",
+			};
+			const pre2 = await startHangingPrestage("0.72.2");
+			let seenManualIntent = null;
+			service.prepareAppInstall = async (_info, intent = "manual") => {
+				seenManualIntent = intent;
+				return {
+					targetVersion: "0.72.2",
+					intent,
+					handoff: null,
+				};
+			};
+			service.commitAppInstall = async (prep) => {
+				assert.equal(prep.intent, "manual");
+				return true;
+			};
+			const qiRes = await handlers["quit-and-install"]();
+			await pre2.done;
+			assert.equal(pre2.wasAborted(), true);
+			assert.equal(qiRes, true);
+			assert.equal(seenManualIntent, "manual");
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(staleStage.handoff.stagingRoot), false);
+
+			// 6c. install-combined-update preempts pre-stage cleanly without "busy"
+			const pre3 = await startHangingPrestage("0.72.3");
+			service.combinedAppOfferVersion = "0.72.3";
+			service.combinedServerOfferVersion = "0.70.0";
+			service.lastUpdateInfo = { version: "0.72.3" };
+			service.prepareStrictAppInstall = async () => null;
+			const combRes = await handlers["install-combined-update"](owner, {
+				app: "0.72.3",
+				server: "0.70.0",
+			});
+			await pre3.done;
+			assert.equal(pre3.wasAborted(), true);
+			assert.equal(combRes.status, "app_preparation_failed");
+			assert.notEqual(combRes.status, "busy");
+
+			// 6d. update-backend preempts pre-stage cleanly without lock error
+			const pre4 = await startHangingPrestage("0.72.4");
+			sent.length = 0;
+			service.runBackendUpdate = async () => true;
+			const beRes = await handlers["update-backend"](owner, "0.70.0");
+			await pre4.done;
+			assert.equal(pre4.wasAborted(), true);
+			assert.equal(beRes, true);
+			assert.equal(
+				sent.some(
+					([ch, p]) =>
+						ch === "backend-update-error" &&
+						String(p?.message).includes("Another update is running"),
+				),
+				false,
+			);
+
+			// 7. dispose() while quitting preserves stagedQuitApp; non-quit dispose deletes it
+			const keepStage = makeFakeStage("0.73.0");
+			service.stagedQuitApp = {
+				...keepStage,
+				incumbentBundlePath: bundlePath,
+				incumbentVersion: "0.68.6",
+			};
+			service.stopOvernightChecks();
+			service.dispose();
+			assert.equal(
+				service.stagedQuitApp?.targetVersion,
+				"0.73.0",
+				"dispose() during explicit Quit must preserve stagedQuitApp for will-quit",
+			);
+			assert.equal(existsSync(keepStage.handoff.stagingRoot), true);
+			// Now simulate cancelled quit + non-quit dispose: deletes stagedQuitApp!
+			service.resumeAfterCancelledQuit();
+			service.dispose();
+			assert.equal(service.stagedQuitApp, null);
+			assert.equal(existsSync(keepStage.handoff.stagingRoot), false);
+		} finally {
+			service?.dispose();
+			process.resourcesPath = originalResourcesPath;
+			if (originalElectron)
+				Object.defineProperty(process.versions, "electron", originalElectron);
+			else Reflect.deleteProperty(process.versions, "electron");
+			globalThis.__loTestAppVersion = originalVersion;
+			globalThis.__loTestAppQuit = originalQuit;
+			globalThis.__loTestPaths = originalPaths;
+			if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+			rmSync(dir, { recursive: true, force: true });
+		}
+	},
+);
+
+test("recoverPendingInstall case none reaps orphan staging trees only when no job or direct installer is running", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-orphan-reap-"));
+	const originalPaths = globalThis.__loTestPaths;
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const startupOrphan = join(dir, "update-staging", "startup-orphan");
+		mkdirSync(startupOrphan, { recursive: true });
+		writeFileSync(join(startupOrphan, "stale.txt"), "x");
+
+		service = new fixture.service.UpdateService(null, undefined, {
+			quietReason: "test",
+		});
+		// Constructor recoverPendingInstall() reaps idle startup orphans cleanly
+		assert.equal(existsSync(startupOrphan), false);
+
+		const orphan = join(dir, "update-staging", "orphan-stage");
+		mkdirSync(orphan, { recursive: true });
+		writeFileSync(join(orphan, "stale.txt"), "x");
+
+		// Guard 1: Squirrel install job still running -> keep orphan
+		service.installLiveness = () => ({
+			installerRunning: false,
+			jobState: "running",
+			decidedBy: "install-job",
+			installerSignal: null,
+		});
+		service.isDirectInstallerRunningElsewhere = () => false;
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Guard 2: Direct ShipIt running elsewhere -> keep orphan
+		service.installLiveness = () => ({
+			installerRunning: false,
+			jobState: "absent",
+			decidedBy: "install-job",
+			installerSignal: null,
+		});
+		service.isDirectInstallerRunningElsewhere = () => true;
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Guard 3: Real isDirectInstallerRunningElsewhere() detects a live waiting
+		// spawner carrying INSTALLER_TOKEN and fails closed on unreadable ps.
+		Reflect.deleteProperty(service, "isDirectInstallerRunningElsewhere");
+		service.runningBundleProbe = () => "/Applications/Local Operator.app";
+		service.readProcessList = () =>
+			`/sbin/launchd\nsh -c # ${fixture.service.INSTALLER_TOKEN}\\nwhile kill -0 4242 2>/dev/null; do sleep 0.2; done\n`;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(
+			existsSync(orphan),
+			true,
+			"live waiting spawner carrying INSTALLER_TOKEN must protect staging tree",
+		);
+
+		// Unreadable ps fails closed and keeps the staging tree.
+		service.readProcessList = () => null;
+		assert.equal(service.isDirectInstallerRunningElsewhere(), true);
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), true);
+
+		// Clean ps listing with neither spawner nor ShipIt -> reap orphan tree.
+		service.readProcessList = () =>
+			"/sbin/launchd\n/usr/bin/ps -Ao command= -ww\n";
+		assert.equal(service.isDirectInstallerRunningElsewhere(), false);
+		service.recoverPendingInstall();
+		assert.equal(existsSync(orphan), false);
+	} finally {
+		service?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("handoffStagedUpdateForExplicitQuit is a clean no-op on non-darwin platforms", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-nondarwin-quit-"));
+	const originalPaths = globalThis.__loTestPaths;
+	const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+	globalThis.__loTestPaths = {
+		home: dir,
+		userData: dir,
+		appData: dir,
+		temp: dir,
+	};
+	let service;
+	let serviceDir;
+	try {
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		service = new fixture.service.UpdateService(null, undefined, {
+			overnightWindowless: () => true,
+		});
+		Object.defineProperty(process, "platform", {
+			value: "linux",
+			configurable: true,
+		});
+		assert.equal(service.canScheduleOvernight(), false);
+		assert.equal(service.handoffStagedUpdateForExplicitQuit(), false);
+	} finally {
+		if (originalPlatform)
+			Object.defineProperty(process, "platform", originalPlatform);
+		service?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("maybePrestageDesktopUpdate enforces in-flight feed/server guards and manual IPCs clear armed prestage delay timer", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-prestage-guards-"));
+	const home = join(dir, "home");
+	const userData = join(dir, "userData");
+	const bundlePath = join(dir, "Local Operator.app");
+	const resourcesPath = join(bundlePath, "Contents", "Resources");
+	const shipItPath = join(
+		bundlePath,
+		"Contents",
+		"Frameworks",
+		"Squirrel.framework",
+		"Versions",
+		"Current",
+		"Resources",
+		"ShipIt",
+	);
+	mkdirSync(home, { recursive: true });
+	mkdirSync(userData, { recursive: true });
+	mkdirSync(resourcesPath, { recursive: true });
+	mkdirSync(join(shipItPath, ".."), { recursive: true });
+	writeFileSync(shipItPath, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+
+	const originalPaths = globalThis.__loTestPaths;
+	const originalVersion = globalThis.__loTestAppVersion;
+	const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+	const originalElectron = Object.getOwnPropertyDescriptor(
+		process.versions,
+		"electron",
+	);
+	const originalResourcesPath = process.resourcesPath;
+	let service;
+	let serviceDir;
+	try {
+		globalThis.__loTestPaths = {
+			home,
+			userData,
+			appData: userData,
+			temp: dir,
+		};
+		globalThis.__loTestAppVersion = "0.68.6";
+		process.resourcesPath = resourcesPath;
+		const fixture = await loadUpdateServiceModule();
+		serviceDir = fixture.serviceDir;
+		const {
+			UpdateService,
+			STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			currentUpdateOperation,
+		} = fixture.service;
+		// canScheduleOvernight() gates on darwin while test:desktop runs on Linux CI,
+		// and none of these guard/timer assertions rely on macOS-only binaries.
+		Object.defineProperty(process, "platform", {
+			value: "darwin",
+			configurable: true,
+		});
+		Object.defineProperty(process.versions, "electron", {
+			value: STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
+			configurable: true,
+		});
+		const frame = {};
+		const webContents = {
+			id: 92,
+			mainFrame: frame,
+			isDestroyed: () => false,
+			send: () => {},
+		};
+		const owner = { sender: webContents, senderFrame: frame };
+		let backendAutoUpdating = false;
+		const backend = {
+			isUsingExternalBackend: () => false,
+			checkIsAutoUpdating: () => backendAutoUpdating,
+			setAutoUpdating: (v) => {
+				backendAutoUpdating = v;
+			},
+			getVenvPath: () => join(dir, "unmanaged-venv"),
+			getOwnedPid: () => 9999,
+			overnightUpdateInstance: () => "owned-instance-id",
+			stopForOvernightUpdate: async () => "deferred",
+			start: async () => true,
+		};
+		service = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{
+				overnightWindowless: () => false,
+				backgroundPrestageInitialDelayMs: 60_000,
+			},
+		);
+		service.setupIpcHandlers();
+		const handlers = globalThis.__loIpcHandlers ?? {};
+		service.runningBundleProbe = () => bundlePath;
+		service.runningFromDiskImage = () => null;
+		service.freeBytesAt = () => 10 * 1024 * 1024 * 1024;
+		let sealCalls = 0;
+		let suppressedObserved = false;
+		service.readBundleSeal = async () => {
+			sealCalls++;
+			suppressedObserved = service.shouldSuppressRendererEvents();
+			return { seal: { kind: "sealed" }, probe: { exitCode: 0 } };
+		};
+		service.findVerifiedCachedArtifact = async () => null;
+		service.downloadAppUpdate = async () => [];
+
+		// 1. Every in-flight feed/server/backend guard blocks maybePrestageDesktopUpdate
+		//    without acquiring the lease or flipping shouldSuppressRendererEvents().
+		const guardCases = [
+			[
+				"appChecksInFlight",
+				() => {
+					service.appChecksInFlight = 1;
+				},
+				() => {
+					service.appChecksInFlight = 0;
+				},
+			],
+			[
+				"appFeedFetchInFlight",
+				() => {
+					service.appFeedFetchInFlight = new Promise(() => {});
+				},
+				() => {
+					service.appFeedFetchInFlight = null;
+				},
+			],
+			[
+				"appFeedAbandonedFetches",
+				() => {
+					service.appFeedAbandonedFetches.add(Promise.resolve());
+				},
+				() => {
+					service.appFeedAbandonedFetches.clear();
+				},
+			],
+			[
+				"serverUpdateInFlight",
+				() => {
+					service.serverUpdateInFlight = true;
+				},
+				() => {
+					service.serverUpdateInFlight = false;
+				},
+			],
+			[
+				"backendAutoUpdating",
+				() => {
+					backendAutoUpdating = true;
+				},
+				() => {
+					backendAutoUpdating = false;
+				},
+			],
+		];
+		for (const [name, enter, leave] of guardCases) {
+			enter();
+			try {
+				await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+				assert.equal(
+					sealCalls,
+					0,
+					`${name} must block maybePrestageDesktopUpdate before staging`,
+				);
+				assert.equal(
+					service.shouldSuppressRendererEvents(),
+					false,
+					`${name} must never flip shouldSuppressRendererEvents()`,
+				);
+				assert.equal(currentUpdateOperation(), null);
+			} finally {
+				leave();
+			}
+		}
+
+		// Positive control: once every in-flight guard is cleared, pre-stage enters.
+		await service.maybePrestageDesktopUpdate({ version: "0.69.0" });
+		assert.equal(sealCalls, 1);
+		assert.equal(suppressedObserved, true);
+		assert.equal(service.shouldSuppressRendererEvents(), false);
+		assert.equal(currentUpdateOperation(), null);
+
+		// 2. Manual IPCs and manual checkForUpdates() clear an armed backgroundPrestageDelayTimer.
+		const armTimer = () => {
+			service.scheduleBackgroundPrestage({ version: "0.70.0" });
+			assert.notEqual(
+				service.backgroundPrestageDelayTimer,
+				null,
+				"expected backgroundPrestageDelayTimer to be armed",
+			);
+			assert.equal(service.backgroundPrestageInFlight, false);
+		};
+
+		// check-for-updates (manual)
+		service.checkForUpdates = async () => "current";
+		armTimer();
+		await handlers["check-for-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// check-for-all-updates (manual)
+		service.checkForAllUpdates = async () => ({
+			app: "current",
+			server: "current",
+		});
+		armTimer();
+		await handlers["check-for-all-updates"](owner, { manual: true });
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// download-update
+		service.downloadAppUpdate = async () => [];
+		armTimer();
+		await handlers["download-update"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// quit-and-install
+		service.prepareAppInstall = async () => null;
+		armTimer();
+		await handlers["quit-and-install"]();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// install-combined-update
+		service.combinedAppOfferVersion = "0.70.0";
+		service.combinedServerOfferVersion = "0.70.0";
+		service.lastUpdateInfo = { version: "0.70.0" };
+		service.prepareStrictAppInstall = async () => null;
+		armTimer();
+		await handlers["install-combined-update"](owner, {
+			app: "0.70.0",
+			server: "0.70.0",
+		});
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// update-backend
+		service.runBackendUpdate = async () => true;
+		armTimer();
+		await handlers["update-backend"](owner, "0.70.0");
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Direct manual checkForUpdates(false, true) clears armed timer too.
+		Reflect.deleteProperty(service, "checkForUpdates");
+		service.runAppFeedCheck = async () => null;
+		armTimer();
+		await service.checkForUpdates(false, true);
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+
+		// Cancelling an armed timer while overnightInFlight is true does NOT cancel overnightDownload.
+		let overnightDownloadCancelled = false;
+		armTimer();
+		service.overnightInFlight = true;
+		service.overnightDownload = {
+			cancel: () => {
+				overnightDownloadCancelled = true;
+			},
+		};
+		await service.cancelBackgroundPrestage();
+		assert.equal(service.backgroundPrestageDelayTimer, null);
+		assert.equal(overnightDownloadCancelled, false);
+		service.overnightInFlight = false;
+		service.overnightDownload = null;
+	} finally {
+		service?.dispose();
+		if (originalPlatform)
+			Object.defineProperty(process, "platform", originalPlatform);
+		process.resourcesPath = originalResourcesPath;
+		if (originalElectron)
+			Object.defineProperty(process.versions, "electron", originalElectron);
+		else Reflect.deleteProperty(process.versions, "electron");
+		globalThis.__loTestAppVersion = originalVersion;
+		globalThis.__loTestPaths = originalPaths;
+		if (serviceDir) rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("combined update holds the shared update lease across its real backend step without self-deadlocking", async (t) => {
+	const dir = mkdtempSync(join(tmpdir(), "lo-combined-lease-"));
+	const paths = { home: dir, userData: dir, appData: dir, temp: dir };
+	const originalPaths = globalThis.__loTestPaths;
+	const originalDownload = globalThis.__loTestDownload;
+	const originalAppQuit = globalThis.__loTestAppQuit;
+	globalThis.__loTestPaths = paths;
+	const { service, serviceDir } = await loadUpdateServiceModule();
+	const {
+		UpdateService,
+		LocalOperatorStartupMode,
+		acquireUpdateOperation,
+		currentUpdateOperation,
+	} = service;
+	const busy = {
+		message:
+			"Another update is running on this machine. Wait for it to finish, then try again.",
+	};
+	const targets = { app: "0.71.0", server: "0.69.5" };
+	const sent = [];
+	const actions = [];
+	let autoUpdating = false;
+	let failHold = false;
+	let windowService;
+	let owner;
+	let servingVersion = "0.69.4";
+	let bootVersion = "0.69.4";
+	let backendAttempt = null;
+	let backendEntered = null;
+	let prep = true;
+	let commit = true;
+	let serverResult = true;
+	const backend = {
+		getStartupMode: () => LocalOperatorStartupMode.APP_BUNDLED_VENV,
+		isUsingExternalBackend: () => false,
+		checkIsAutoUpdating: () => autoUpdating,
+		setAutoUpdating: (value) => {
+			if (failHold) throw Error("combined hold failed");
+			autoUpdating = value;
+		},
+		stop: async (keepBackend) => {
+			actions.push(["stop", keepBackend]);
+		},
+		start: async () => {
+			actions.push(["restore"]);
+			return true;
+		},
+	};
+	const open = () => {
+		windowService?.dispose();
+		const frame = {};
+		const webContents = {
+			mainFrame: frame,
+			isDestroyed: () => false,
+			once: () => {},
+			send: (channel, payload) => sent.push([channel, payload]),
+		};
+		owner = { sender: webContents, senderFrame: frame };
+		windowService = new UpdateService(
+			{ webContents, isDestroyed: () => false },
+			backend,
+			{ quietReason: "test: no periodic checks" },
+		);
+		windowService.quietReason = null;
+		windowService.lastUpdateInfo = { version: targets.app };
+		windowService.combinedAppOfferVersion = targets.app;
+		windowService.combinedServerOfferVersion = targets.server;
+		windowService.backendIsAppOwned = () => true;
+		windowService.appOwnsInstall = () => true;
+		windowService.resolveBackendUpdatePlan = async () => ({
+			sourceBuild: false,
+			canManageUpdate: false,
+		});
+		windowService.servingRecordReadings = () => ({
+			bootVersion,
+			instanceId: "owned-daemon",
+		});
+		windowService.readRunningBackend = async () => ({
+			version: servingVersion,
+			prefix: dir,
+			installKind: "managed",
+		});
+		windowService.readServingInstall = () => ({
+			version: servingVersion,
+			appOwned: true,
+		});
+		windowService.prepareAppInstall = async () => {
+			actions.push(["prepare", currentUpdateOperation()]);
+			return prep
+				? {
+						targetVersion: targets.app,
+						handoff: { stagingRoot: join(dir, "staged") },
+					}
+				: null;
+		};
+		// Do NOT stub runBackendUpdate: exercise the real internal server update
+		// step under the combined lease so self-deadlock or early release fails.
+		windowService.runAppOwnedUpdateAttempt = async (target) => {
+			actions.push(["backend-attempt", target, currentUpdateOperation()]);
+			backendEntered?.resolve();
+			const ok = backendAttempt ? await backendAttempt.promise : serverResult;
+			if (ok) {
+				servingVersion = target;
+				bootVersion = target;
+			}
+			return ok;
+		};
+		windowService.commitAppInstall = async ({ targetVersion }) => {
+			actions.push([
+				"handoff",
+				targetVersion,
+				currentUpdateOperation(),
+				autoUpdating,
+			]);
+			return commit;
+		};
+		windowService.setupIpcHandlers();
+	};
+	const invoke = (channel, ...args) =>
+		globalThis.__loIpcHandlers[channel](...args);
+	const assertConcurrentRefused = async () => {
+		const beforeSent = sent.length;
+		await assert.rejects(invoke("download-update"), busy);
+		await assert.rejects(invoke("quit-and-install"), busy);
+		assert.throws(() => invoke("quit-for-update-install"), busy);
+		assert.equal(sent.length, beforeSent);
+		assert.equal(await invoke("update-backend", owner, targets.server), false);
+		assert.equal(sent.at(-1)?.[0], "backend-update-error");
+		assert.equal(sent.at(-1)?.[1]?.message, busy.message);
+		assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+			status: "busy",
+		});
+	};
+	t.after(() => {
+		windowService?.dispose();
+		globalThis.__loTestPaths = originalPaths;
+		globalThis.__loTestDownload = originalDownload;
+		globalThis.__loTestAppQuit = originalAppQuit;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(dir, { recursive: true, force: true });
+	});
+
+	open();
+
+	// 1. Existing external leases block combined install cleanly.
+	for (const holder of ["app", "backend", "overnight"]) {
+		const release = acquireUpdateOperation(holder);
+		try {
+			assert.deepEqual(
+				await invoke("install-combined-update", owner, targets),
+				{ status: "busy" },
+			);
+			assert.equal(currentUpdateOperation(), holder);
+			assert.equal(autoUpdating, false);
+		} finally {
+			release();
+		}
+	}
+
+	// 2. Failure before download (setAutoUpdating throw) releases lease cleanly.
+	failHold = true;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_preparation_failed",
+	});
+	failHold = false;
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+
+	// 3. Preparation failure releases lease so subsequent standalone updates work.
+	globalThis.__loTestDownload = async () => ["combined-update.zip"];
+	prep = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_preparation_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(await invoke("download-update"), ["combined-update.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 4. Real backend failure releases lease so subsequent standalone updates work.
+	prep = true;
+	serverResult = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "server_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(await invoke("download-update"), ["combined-update.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 5. Handoff failure restores backend and releases lease for subsequent updates.
+	serverResult = true;
+	commit = false;
+	assert.deepEqual(await invoke("install-combined-update", owner, targets), {
+		status: "app_install_failed",
+	});
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	assert.deepEqual(actions.at(-1), ["restore"]);
+	assert.equal(await invoke("update-backend", owner, targets.server), true);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 6. Closing the window mid-combined-download requests cancellation via token,
+	// keeps the lease held until the download settles, then releases cleanly.
+	const cancelledDownload = Promise.withResolvers();
+	let cancelled = false;
+	globalThis.__loTestDownload = (token) => {
+		token.onCancelRequested(() => {
+			cancelled = true;
+		});
+		return cancelledDownload.promise;
+	};
+	const abandoned = invoke("install-combined-update", owner, targets);
+	assert.equal(currentUpdateOperation(), "combined");
+	open();
+	assert.equal(cancelled, true);
+	await assertConcurrentRefused();
+	cancelledDownload.reject(Error("cancelled"));
+	assert.deepEqual(await abandoned, { status: "app_preparation_failed" });
+	assert.equal(currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	globalThis.__loTestDownload = async () => ["after-cancel.zip"];
+	assert.deepEqual(await invoke("download-update"), ["after-cancel.zip"]);
+	assert.equal(currentUpdateOperation(), null);
+
+	// 7. Full happy path: download -> real runBackendUpdate -> handoff holds the
+	// same "combined" lease throughout without self-deadlocking, blocks concurrent
+	// standalone ops in every phase, and keeps the lease through handoff until quit.
+	actions.length = 0;
+	servingVersion = "0.69.4";
+	bootVersion = "0.69.4";
+	commit = true;
+	const downloadGate = Promise.withResolvers();
+	globalThis.__loTestDownload = () => downloadGate.promise;
+	backendEntered = Promise.withResolvers();
+	backendAttempt = Promise.withResolvers();
+	const combined = invoke("install-combined-update", owner, targets);
+	assert.equal(currentUpdateOperation(), "combined");
+	await assertConcurrentRefused();
+	downloadGate.resolve(["combined-update.zip"]);
+	await backendEntered.promise;
+	assert.equal(currentUpdateOperation(), "combined");
+	assert.equal(autoUpdating, true);
+	await assertConcurrentRefused();
+	backendAttempt.resolve(true);
+	assert.deepEqual(await combined, { status: "handoff" });
+	assert.deepEqual(actions, [
+		["prepare", "combined"],
+		["backend-attempt", targets.server, "combined"],
+		["handoff", targets.app, "combined", true],
+	]);
+	assert.equal(currentUpdateOperation(), "combined");
+	assert.equal(autoUpdating, true);
+	await assertConcurrentRefused();
+	globalThis.__loAppEvents.emit("quit");
+	assert.equal(currentUpdateOperation(), null);
+	t.diagnostic(
+		"combined held one shared lease across download, real runBackendUpdate, and handoff without self-deadlock; failures and window-close cancellation released cleanly",
+	);
+});
+
 // A failed server update has to SAY so, on the channel the renderer listens to
 // ---------------------------------------------------------------------------
 
@@ -8015,6 +9759,463 @@ test("a failed update-backend reports on backend-update-error and resolves false
 		rmSync(home, { recursive: true, force: true });
 		rmSync(userData, { recursive: true, force: true });
 	}
+});
+
+// Drive registered handlers on both sides of dispose/reopen. The gates replace
+// native or filesystem effects, not the IPC, lease, or backend update routing.
+test("registered update IPC shares one owner across reopened windows", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "lo-update-operation-"));
+	globalThis.__loTestPaths = {
+		home: root,
+		userData: root,
+		appData: root,
+		temp: root,
+	};
+	const { service, serviceDir } = await loadUpdateServiceModule();
+	const appCleanup = Promise.withResolvers();
+	const appCleanupEntered = Promise.withResolvers();
+	const backendWork = Promise.withResolvers();
+	const backendWorkEntered = Promise.withResolvers();
+	const sent = [];
+	const actions = [];
+	let windowService;
+	let autoUpdating = false;
+	let failHold = false;
+	const backend = {
+		getStartupMode: () => service.LocalOperatorStartupMode.APP_BUNDLED_VENV,
+		checkIsAutoUpdating: () => autoUpdating,
+		isUsingExternalBackend: () => false,
+		setAutoUpdating: (held) => {
+			if (failHold) throw Error("backend hold failed");
+			autoUpdating = held;
+		},
+		stop: (keepBackend) => {
+			actions.push(["stop", keepBackend]);
+			appCleanupEntered.resolve();
+			return appCleanup.promise;
+		},
+	};
+	const open = () => {
+		windowService?.dispose();
+		windowService = new service.UpdateService(
+			{
+				isDestroyed: () => false,
+				webContents: {
+					isDestroyed: () => false,
+					once: () => {},
+					send: (channel, payload) => sent.push([channel, payload]),
+				},
+			},
+			backend,
+			{ quietReason: "test" },
+		);
+		windowService.lastUpdateInfo = { version: "9.9.9" };
+		windowService.runInstallPreflight = async () => null;
+		windowService.stageInstallerHandoff = async () => ({ kind: "fallback" });
+		windowService.launchWatchdog = (version) => {
+			actions.push(["watchdog", version]);
+			return null;
+		};
+		windowService.readRunningBackend = async () => ({ version: "1.0.0" });
+		windowService.readServingInstall = () => ({ appOwned: true });
+		windowService.runAppOwnedUpdateAttempt = async (target) => {
+			actions.push(["backend", target]);
+			// A missing lease must fail as an unexpected result, not hang the test.
+			if (target !== "1.0.1") return true;
+			backendWorkEntered.resolve();
+			return backendWork.promise;
+		};
+		windowService.setupIpcHandlers();
+	};
+	t.after(() => {
+		appCleanup.resolve();
+		backendWork.resolve(false);
+		windowService?.dispose();
+		globalThis.__loTestPaths = undefined;
+		globalThis.__loTestAppCheck = undefined;
+		globalThis.__loTestDownload = undefined;
+		globalThis.__loTestAppQuit = undefined;
+		globalThis.__loAppEvents?.emit("quit");
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
+	});
+	const invoke = (channel, arg) => globalThis.__loIpcHandlers[channel]({}, arg);
+	const busy =
+		"Another update is running on this machine. Wait for it to finish, then try again.";
+	const assertBusyClick = async (channel) => {
+		const before = sent.length;
+		// Electron wraps invoke rejections; the shipped renderer unwraps them in
+		// each button's existing catch. There must not also be a refusal event.
+		const invokeViaBridge = async () => {
+			try {
+				return await invoke(channel);
+			} catch (error) {
+				throw new Error(`Error invoking remote method '${channel}': ${error}`);
+			}
+		};
+		await assert.rejects(
+			invokeViaBridge(),
+			(error) => install.updateMessageOf(error) === busy,
+		);
+		assert.equal(sent.length, before);
+	};
+	const feed = { isUpdateAvailable: true, updateInfo: { version: "9.9.9" } };
+	let feeds = 0;
+	globalThis.__loTestAppCheck = async () => {
+		feeds++;
+		return feed;
+	};
+
+	open();
+	const appInstall = invoke("quit-and-install");
+	await appCleanupEntered.promise;
+	open();
+	assert.equal(await invoke("update-backend", "loser"), false);
+	await assertBusyClick("quit-for-update-install");
+	assert.equal(await invoke("check-for-updates", { manual: true }), null);
+	assert.equal(feeds, 0);
+	const backendOffer = { latestVersion: "1.0.1" };
+	windowService.checkForBackendUpdates = async () => ({ info: backendOffer });
+	assert.equal(await invoke("check-for-backend-updates"), backendOffer);
+	assert.equal(service.currentUpdateOperation(), "app");
+	assert.deepEqual(actions, [["stop", false]]);
+	assert.equal(autoUpdating, false);
+	assert.ok(
+		sent.some(
+			([channel, payload]) =>
+				channel === "backend-update-error" &&
+				payload.authored === "message" &&
+				payload.phase === "update",
+		),
+	);
+	appCleanup.reject(Error("owned cleanup refused"));
+	assert.equal(await appInstall, false);
+	assert.equal(service.currentUpdateOperation(), null);
+	t.diagnostic(
+		"app→backend after reopen: false, authored busy event, no backend mutation; refused app cleanup releases ownership",
+	);
+
+	const backendInstall = invoke("update-backend", "1.0.1");
+	await backendWorkEntered.promise;
+	open();
+	await assertBusyClick("quit-and-install");
+	await assertBusyClick("quit-for-update-install");
+	await assertBusyClick("download-update");
+	assert.equal(await invoke("update-backend", "another loser"), false);
+	assert.equal(
+		sent.at(-1)?.[1].message,
+		"A server update is already running. Let it finish before starting another.",
+	);
+	assert.equal(await invoke("check-for-updates", { manual: true }), feed);
+	assert.equal(feeds, 1);
+	assert.equal(service.currentUpdateOperation(), "backend");
+	assert.equal(autoUpdating, true);
+	assert.deepEqual(actions, [
+		["stop", false],
+		["backend", "1.0.1"],
+	]);
+	backendWork.resolve(true);
+	assert.equal(await backendInstall, true);
+	assert.equal(service.currentUpdateOperation(), null);
+	assert.equal(autoUpdating, false);
+	t.diagnostic(
+		"backend→app after reopen: all three desktop actions reply with one busy rejection; duplicate backend keeps its specific message; original backend succeeds",
+	);
+
+	failHold = true;
+	await assert.rejects(invoke("update-backend"), {
+		message: "backend hold failed",
+	});
+	failHold = false;
+	assert.equal(service.currentUpdateOperation(), null);
+	const download = Promise.withResolvers();
+	globalThis.__loTestDownload = () => download.promise;
+	const downloading = invoke("download-update");
+	assert.equal(await invoke("update-backend"), false);
+	download.reject(Error("test download failed"));
+	await assert.rejects(downloading, { message: "test download failed" });
+	assert.equal(service.currentUpdateOperation(), null);
+
+	// Closing the download's window removes its progress listener. Request
+	// cancellation, but don't let another writer start before it has settled.
+	const cancelledDownload = Promise.withResolvers();
+	let cancellationRequested = false;
+	globalThis.__loTestDownload = (token) => {
+		token.onCancelRequested(() => {
+			cancellationRequested = true;
+		});
+		return cancelledDownload.promise;
+	};
+	const abandonedDownload = invoke("download-update");
+	open();
+	assert.equal(cancellationRequested, true);
+	assert.equal(await invoke("update-backend"), false);
+	cancelledDownload.reject(Error("cancelled"));
+	await assert.rejects(abandonedDownload, { message: "cancelled" });
+	assert.equal(service.currentUpdateOperation(), null);
+	t.diagnostic(
+		"closing a downloading window requests cancellation but leaves the lease held until the updater settles",
+	);
+
+	globalThis.__loTestDownload = async () => ["test-update.zip"];
+	assert.deepEqual(await invoke("download-update"), ["test-update.zip"]);
+	backend.stop = async () => actions.push(["stop again"]);
+	const native = globalThis.__loNativeUpdater;
+	const appEvents = globalThis.__loAppEvents;
+	const updater = globalThis.__loAutoUpdater;
+	updater.quitAndInstall = (...args) =>
+		actions.push(["native fallback", ...args]);
+	if (process.platform === "darwin") {
+		native.checkForUpdates = () => actions.push(["native fetch"]);
+		// Mirror MacUpdater forwarding the native error before our scoped terminal.
+		native.on("error", (error) => updater.emit("error", error));
+		assert.equal(await invoke("quit-and-install"), true);
+		assert.deepEqual(actions.slice(-3), [
+			["stop again"],
+			["watchdog", "9.9.9"],
+			["native fetch"],
+		]);
+		const marker = readPendingInstallMarker(root);
+		const oldError = native.listeners("error").at(-1);
+		const oldDownloaded = native.listeners("update-downloaded").at(-1);
+		open();
+		assert.deepEqual(readPendingInstallMarker(root), marker);
+		await assertBusyClick("quit-and-install");
+		await assertBusyClick("download-update");
+		await assertBusyClick("quit-for-update-install");
+		assert.equal(await invoke("update-backend", "native loser"), false);
+		assert.equal(sent.at(-1)?.[1].message, busy);
+		assert.equal(await invoke("check-for-updates", { manual: true }), null);
+		updater.emit("error", Error("unrelated library error"));
+		native.emit("before-quit-for-update");
+		appEvents.emit("before-quit");
+		assert.equal(service.currentUpdateOperation(), "app");
+		windowService.dispose();
+		native.emit("error", Error("Squirrel failed with no window"));
+		assert.equal(service.currentUpdateOperation(), null);
+		assert.equal(autoUpdating, false);
+		open();
+		assert.equal(await invoke("quit-and-install"), true);
+		oldError();
+		oldDownloaded();
+		assert.equal(service.currentUpdateOperation(), "app");
+		assert.deepEqual(actions.at(-1), ["native fetch"]);
+		const preparedMarker = readPendingInstallMarker(root);
+		assert.ok(preparedMarker);
+		const squirrelRunning = () => ({
+			jobState: "running",
+			installerRunning: false,
+		});
+		open();
+		windowService.installLiveness = squirrelRunning;
+		// ShipIt can be live just before the native notification. Its marker alone
+		// is not yet permission to leave while the native fetch is pending.
+		await assertBusyClick("quit-for-update-install");
+		native.emit("update-downloaded");
+		assert.deepEqual(actions.at(-1), ["native fallback", false, true]);
+		assert.equal(service.currentUpdateOperation(), "app");
+		globalThis.__loTestAppQuit = () => {
+			actions.push(["native explicit quit", service.currentUpdateOperation()]);
+			assert.equal(windowService.quitForInFlightInstall("before-quit"), true);
+			assert.equal(windowService.inFlightInstallOwnsRelaunch(), true);
+		};
+		const quitStart = actions.length;
+		// A running launchd job by itself says nothing about which attempt owns it.
+		for (const unrelatedMarker of [
+			{ ...preparedMarker, startedAt: "2000-01-01T00:00:00.000Z" },
+			{ ...preparedMarker, targetVersion: "9.9.8" },
+		]) {
+			writePendingInstallMarker(root, unrelatedMarker);
+			await assertBusyClick("quit-for-update-install");
+		}
+		rmSync(pendingInstallMarkerPath(root));
+		await assertBusyClick("quit-for-update-install");
+		writePendingInstallMarker(root, preparedMarker);
+		windowService.installLiveness = () => ({
+			jobState: "registered",
+			installerRunning: false,
+		});
+		await assertBusyClick("quit-for-update-install");
+		windowService.installLiveness = squirrelRunning;
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(actions.length, quitStart, "refusals did not queue a quit");
+
+		assert.equal(invoke("quit-for-update-install"), true);
+		open();
+		windowService.installLiveness = squirrelRunning;
+		assert.equal(invoke("quit-for-update-install"), true);
+		await assertBusyClick("quit-and-install");
+		await assertBusyClick("download-update");
+		assert.equal(await invoke("update-backend", "native live loser"), false);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(actions.slice(quitStart), [
+			["watchdog", preparedMarker.targetVersion],
+			["native explicit quit", "app"],
+		]);
+		assert.deepEqual(readPendingInstallMarker(root), preparedMarker);
+		native.emit("error", Error("late native error during ordinary quit"));
+		assert.equal(service.currentUpdateOperation(), "app");
+		assert.equal(service.acquireUpdateOperation("combined"), null);
+		assert.equal(service.acquireUpdateOperation("overnight"), null);
+		appEvents.emit("quit");
+		assert.equal(service.currentUpdateOperation(), null);
+		// The same marker can survive into another process or owner. It no longer
+		// confers the narrow exception once the original native token is gone.
+		for (const owner of ["app", "backend"]) {
+			const release = service.acquireUpdateOperation(owner);
+			assert.ok(release);
+			try {
+				await assertBusyClick("quit-for-update-install");
+				assert.equal(service.currentUpdateOperation(), owner);
+			} finally {
+				release();
+			}
+		}
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(actions.length, quitStart + 2);
+		assert.deepEqual(readPendingInstallMarker(root), preparedMarker);
+		t.diagnostic(
+			"prepared live native quit: one watchdog and one quit across reopen, no other writer; early, missing, registered, stale, wrong-target and unrelated-owner controls refused",
+		);
+		t.diagnostic(
+			"native: reply and reopen preserve the marker and owner; only native terminal error or final app quit releases; stale callbacks do not install or release",
+		);
+	} else {
+		assert.equal(await invoke("quit-and-install"), true);
+		assert.deepEqual(actions.at(-1), ["native fallback", false, true]);
+	}
+
+	// A live install can outlast the process that held the lease. Block writers
+	// against that marker, but allow the in-flight panel to get the app out of its way.
+	windowService.installLiveness = () => ({
+		jobState: "running",
+		installerRunning: false,
+	});
+	windowService.ensureWatchdogAfterInFlightQuit = () => {};
+	await assertBusyClick("quit-and-install");
+	await assertBusyClick("download-update");
+	assert.equal(await invoke("update-backend", "live install loser"), false);
+	assert.equal(sent.at(-1)?.[1].message, busy);
+
+	globalThis.__loTestAppQuit = () =>
+		actions.push(["quit", service.currentUpdateOperation()]);
+	assert.equal(invoke("quit-for-update-install"), true);
+	assert.equal(await invoke("update-backend"), false);
+	assert.equal(service.currentUpdateOperation(), "app");
+	assert.notDeepEqual(actions.at(-1), ["quit", "app"]);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(actions.at(-1), ["quit", "app"]);
+	assert.equal(service.currentUpdateOperation(), null);
+	t.diagnostic(
+		"quit-only action owns the lease through its deferred app.quit, then releases",
+	);
+
+	const oldRelease = service.acquireUpdateOperation("app");
+	oldRelease();
+	const release = service.acquireUpdateOperation("app");
+	oldRelease();
+	assert.equal(service.currentUpdateOperation(), "app");
+	assert.equal(service.acquireUpdateOperation("overnight"), null);
+	release();
+	const releaseOvernight = service.acquireUpdateOperation("overnight");
+	assert.equal(service.acquireUpdateOperation("combined"), null);
+	releaseOvernight();
+	assert.equal(service.currentUpdateOperation(), null);
+});
+
+test("registered update IPC keeps a detached backend writer fenced", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "lo-update-group-"));
+	globalThis.__loTestPaths = {
+		home: root,
+		userData: root,
+		appData: root,
+		temp: root,
+	};
+	const { service, serviceDir } = await loadUpdateServiceModule();
+	// Own a real, harmless group. Closing its stdin makes it exit naturally;
+	// all updater commands remain doubled. No process on the user's install runs.
+	const group = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+		detached: true,
+		stdio: ["pipe", "ignore", "ignore"],
+	});
+	const groupExit = once(group, "exit");
+	t.after(async () => {
+		group.stdin.end();
+		await groupExit;
+	});
+	await once(group, "spawn");
+	const groupPid = group.pid;
+	const groupStartedAt = install.readProcessStartStamp(groupPid);
+	assert.ok(groupStartedAt, "the fixture owns the recorded group identity");
+	const groupWatch = Promise.withResolvers();
+	let finishedWatching;
+	let windowService;
+	const backend = {
+		getStartupMode: () => service.LocalOperatorStartupMode.GLOBAL_INSTALL,
+		setAutoUpdating: () => {},
+	};
+	const open = () => {
+		windowService?.dispose();
+		windowService = new service.UpdateService(null, backend, {
+			quietReason: "test",
+		});
+		windowService.readRunningBackend = async () => ({ version: "1.0.0" });
+		windowService.readServingInstall = () => ({ appOwned: false });
+		windowService.resolveBackendUpdatePlan = async () => ({
+			canManageUpdate: true,
+		});
+		windowService.runGlobalUpdateAttempt = async () => {
+			writePendingServerUpdateMarker(root, {
+				before: "1.0.0",
+				startedAt: new Date().toISOString(),
+				deadlineAt: null,
+				groupPid,
+				groupStartedAt,
+			});
+			return false;
+		};
+		const watch =
+			windowService.holdGlobalInstallGuardUntilGroupGone.bind(windowService);
+		windowService.holdGlobalInstallGuardUntilGroupGone = (pid) => {
+			groupWatch.resolve(pid);
+			finishedWatching = watch(pid);
+			return finishedWatching;
+		};
+		windowService.setupIpcHandlers();
+	};
+	t.after(async () => {
+		await finishedWatching;
+		windowService?.dispose();
+		globalThis.__loTestPaths = undefined;
+		globalThis.__loTestDownload = undefined;
+		rmSync(serviceDir, { recursive: true, force: true });
+		rmSync(root, { recursive: true, force: true });
+	});
+	const invoke = (channel, arg) => globalThis.__loIpcHandlers[channel]({}, arg);
+	open();
+	assert.equal(await invoke("update-backend", "1.0.1"), false);
+	assert.equal(await groupWatch.promise, groupPid);
+	assert.equal(group.exitCode, null);
+	open();
+	globalThis.__loTestDownload = async () => ["app-update.zip"];
+	const busy = {
+		message:
+			"Another update is running on this machine. Wait for it to finish, then try again.",
+	};
+	await assert.rejects(invoke("quit-and-install"), busy);
+	await assert.rejects(invoke("download-update"), busy);
+	assert.equal(service.currentUpdateOperation(), "backend");
+	assert.equal(readPendingServerUpdateMarker(root).groupPid, groupPid);
+	group.stdin.end();
+	assert.deepEqual(await groupExit, [0, null]);
+	await finishedWatching;
+	assert.throws(() => process.kill(-groupPid, 0), { code: "ESRCH" });
+	assert.equal(readPendingServerUpdateMarker(root), null);
+	assert.deepEqual(await invoke("download-update"), ["app-update.zip"]);
+	assert.equal(service.currentUpdateOperation(), null);
+	t.diagnostic(
+		"backend false came back before its group exited; reopen refused app writers until the exact group and marker were gone",
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -10642,6 +12843,9 @@ const driveGlobalUpdate = async ({
 	 * case says, so a press that verified the wrong install could not be caught.
 	 */
 	realEvidenceReads = false,
+	// Keep route selection fixed for verdict-only tests that use real evidence.
+	// Opt out only when the check must re-plan against the newly serving prefix.
+	realUpdatePlan = false,
 	restartOk = true,
 	runGate = null,
 	/*
@@ -10655,6 +12859,9 @@ const driveGlobalUpdate = async ({
 	 */
 	serveInstances = [],
 	serveBootVersions = [],
+	servePrefix = "",
+	serveInstallKind = "",
+	startupMode = "GLOBAL_INSTALL",
 	/*
 	 * The machine's runtime roster (`GET /v1/desktop/runtimes`) for the
 	 * straggler census, as the CRUDResponse's `result` object
@@ -10765,9 +12972,10 @@ const driveGlobalUpdate = async ({
 			? serveQueues[key].shift()
 			: (serveQueues[key][0] ?? fallback);
 	const backend = {
-		getStartupMode: () => service.LocalOperatorStartupMode.GLOBAL_INSTALL,
+		getStartupMode: () => service.LocalOperatorStartupMode[startupMode],
 		getBackendUrl: () => "http://127.0.0.1:9",
 		isUsingExternalBackend: () => external,
+		getStatusSnapshot: () => ({ state: "attached" }),
 		setAutoUpdating: (value) => {
 			autoUpdating = value;
 			calls.autoUpdating.push(value);
@@ -10799,8 +13007,8 @@ const driveGlobalUpdate = async ({
 			readings: {
 				bootVersion: shiftServe("bootVersions", null),
 				instanceId: shiftServe("instances", null),
-				prefix: "",
-				installKind: "",
+				prefix: servePrefix,
+				installKind: serveInstallKind,
 				startedByApp: false,
 			},
 			managedByThisApp: false,
@@ -10915,6 +13123,7 @@ const driveGlobalUpdate = async ({
 	const interval = updateService.updateCheckInterval;
 	const dispose = () => {
 		if (interval) clearInterval(interval);
+		updateService.clearAttachedPromotion?.();
 		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
 		delete globalThis.__loTestPaths;
 		rmSync(serviceDir, { recursive: true, force: true });
@@ -10931,21 +13140,22 @@ const driveGlobalUpdate = async ({
 		 */
 		updateService.fleetDrainBudgetMs = drainBudgetMs;
 		updateService.fleetDrainPollMs = drainPollMs;
-		updateService.resolveBackendUpdatePlan = async () => ({
-			canManageUpdate: true,
-			updateCommand: "lop update",
-			remedy:
-				"The app updates this install and then restarts the server it started.",
-			detail: "synthetic plan",
-			sourceBuild: false,
-			managedRoute,
-			installedInstallVersion: before,
-		});
 		updateService.resolveLocalOperatorPath = () => shimPath;
-		// The pre-run read and the post-run read, in the order the attempt takes
-		// them; anything after those repeats the last one.
-		const readings = [before, after];
+		if (!realUpdatePlan) {
+			updateService.resolveBackendUpdatePlan = async () => ({
+				canManageUpdate: true,
+				updateCommand: "lop update",
+				remedy:
+					"The app updates this install and then restarts the server it started.",
+				detail: "synthetic plan",
+				sourceBuild: false,
+				managedRoute,
+				installedInstallVersion: before,
+			});
+		}
 		if (!realEvidenceReads) {
+			// The pre-run and post-run reads; after those repeat the last one.
+			const readings = [before, after];
 			/*
 			 * The scripted reading, for the cases that are about what the service does with a
 			 * version rather than about which install it came from: it ignores the install the
@@ -10999,7 +13209,15 @@ const driveGlobalUpdate = async ({
 			updateService.waitForBackendVersion = async () => daemonReports;
 		}
 		updateService.checkBackendHealth = async () => true;
-		return { updateService, sent, calls, dispose, userData, markerPath };
+		return {
+			updateService,
+			backend,
+			sent,
+			calls,
+			dispose,
+			userData,
+			markerPath,
+		};
 	} catch (error) {
 		dispose();
 		throw error;
@@ -11060,6 +13278,242 @@ test("the offer carries the reading that decides the sentence it renders", async
 		adopted.dispose();
 	}
 });
+
+for (const scenario of [
+	"settled",
+	"equal check",
+	"superseded",
+	"sustained",
+	"unreadable",
+	"not queued",
+	"wrong daemon",
+	"no boot record",
+]) {
+	test(`attached uv-tool promotion: ${scenario}`, async () => {
+		const root = realpathSync(
+			mkdtempSync(join(tmpdir(), "lo-attached-promotion-")),
+		);
+		const previous = join(
+			root,
+			"generations",
+			"old",
+			"tools",
+			"local-operator",
+		);
+		const promoted = join(root, "generations", "new");
+		const next = join(promoted, "tools", "local-operator");
+		const sibling = join(
+			root,
+			"generations",
+			"sibling",
+			"tools",
+			"local-operator",
+		);
+		const newer = join(root, "generations", "superseding");
+		for (const [prefix, version] of [
+			[previous, "0.113.8"],
+			[next, "0.113.9"],
+			[sibling, "0.113.9"],
+			[join(newer, "tools", "local-operator"), "0.113.10"],
+		]) {
+			makeInstall(prefix, version);
+			writeFileSync(
+				join(prefix, "uv-receipt.toml"),
+				'[tool]\nname = "local-operator"\n',
+			);
+		}
+		symlinkSync(join(root, "generations", "old"), join(root, "current"));
+		let run;
+		try {
+			run = await driveGlobalUpdate({
+				before: "0.113.8",
+				after: "0.113.9",
+				target: "0.113.9",
+				external: true,
+				startupMode: "EXISTING_SERVER",
+				daemonReports: "0.113.8",
+				managedRoute: "entry-point",
+				serveInstances: ["fixture-old"],
+				serveBootVersions: scenario === "no boot record" ? [] : ["0.113.8"],
+				servePrefix: previous,
+				serveInstallKind: "uv-tool",
+				servingPrefix: previous,
+				shimPath: join(
+					root,
+					"current",
+					"tools",
+					"local-operator",
+					"bin",
+					"local-operator",
+				),
+				realEvidenceReads: true,
+				// A plan pinned to `before` would manufacture offline skew even
+				// when the serving prefix and its boot record agree.
+				realUpdatePlan: scenario === "equal check",
+				runGate: async () => {
+					symlinkSync(promoted, join(root, "candidate"));
+					renameSync(join(root, "candidate"), join(root, "current"));
+				},
+				stdout: JSON.stringify({
+					update_report: {
+						schema: "update.report.v1",
+						ok: true,
+						install_version: "0.113.9",
+						target: "0.113.9",
+						serve: [
+							{
+								pid: 123,
+								from: "0.113.8",
+								to: "0.113.8",
+								moved: false,
+								instance: "fixture-old",
+							},
+						],
+						daemons: [],
+						rolling: {
+							contract: "rolling-no-kill-v1",
+							core_installed: true,
+							serving_measured: true,
+							promoted: { generation: promoted, version: "0.113.9" },
+							now_current: { generation: promoted, version: "0.113.9" },
+							services: [
+								{
+									pid: 123,
+									instance:
+										scenario === "wrong daemon"
+											? "another-instance"
+											: "fixture-old",
+									serving_version: "0.113.8",
+									loaded_root: previous,
+									state: "pending",
+								},
+								{
+									name: "serve pid 123",
+									state: "pending",
+									reason:
+										scenario === "not queued"
+											? "old serving build or unproved handoff"
+											: "move pending, retrying in the background",
+								},
+							],
+						},
+					},
+				}),
+			});
+			assert.equal(await run.updateService.updateBackend("0.113.9"), true);
+			const completion = backendCompletion(run.sent)?.payload;
+			console.log(`${scenario}: completion ${JSON.stringify(completion)}`);
+			const converges = [
+				"settled",
+				"equal check",
+				"superseded",
+				"sustained",
+				"unreadable",
+			].includes(scenario);
+			assert.equal(completion?.converging, converges ? true : undefined);
+			assert.equal(completion?.runningVersion, "0.113.8");
+			assert.equal(run.calls.restarts, 0);
+			assert.equal(run.calls.starts, 0);
+			if (!converges) return;
+
+			run.updateService.observeAttachedPromotion();
+			const status = () =>
+				run.sent.findLast(
+					({ channel }) => channel === "backend-update-not-available",
+				)?.payload;
+			assert.equal(
+				status(),
+				undefined,
+				"an ordinary old-record probe must not end convergence",
+			);
+			const equal = scenario === "settled" || scenario === "equal check";
+			const old = run.backend.servingInstall();
+			const attachEqualVersion = (prefix) => {
+				run.backend.servingInstall = () => ({
+					...old,
+					readings: {
+						...old.readings,
+						prefix,
+						instanceId: "fixture-new",
+						bootVersion: "0.113.9",
+					},
+				});
+				run.updateService.readRunningBackend = async () => ({
+					version: "0.113.9",
+					prefix,
+					installKind: "uv-tool",
+				});
+			};
+			if (scenario === "settled") attachEqualVersion(next);
+			if (scenario === "unreadable") {
+				run.backend.getStatusSnapshot = () => ({ state: "detached" });
+			}
+			if (scenario === "superseded") {
+				symlinkSync(newer, join(root, "candidate"));
+				renameSync(join(root, "candidate"), join(root, "current"));
+			}
+			if (scenario === "equal check") {
+				run.updateService.networkIsReachable = () => false;
+				const current = join(root, "current", "tools", "local-operator");
+				assert.equal(realpathSync(current), next);
+				assert.equal(resolveDistributionMarkers(current).version, "0.113.9");
+				assert.equal(resolveDistributionMarkers(sibling).version, "0.113.9");
+				const promotion = run.updateService.attachedPromotion;
+				assert.ok(promotion, "the deadline is armed after completion");
+				attachEqualVersion(sibling);
+				run.updateService.observeAttachedPromotion();
+				assert.equal(
+					status(),
+					undefined,
+					"observer rejects same-version sibling",
+				);
+				await run.updateService.checkForBackendUpdates(true);
+				assert.equal(
+					status(),
+					undefined,
+					"silent check rejects same-version sibling",
+				);
+				assert.equal(
+					run.updateService.attachedPromotion,
+					promotion,
+					"the original deadline stays armed",
+				);
+				attachEqualVersion(next);
+				await run.updateService.checkForBackendUpdates(true);
+				assert.ok(
+					status()?.observationOnly,
+					"silent equality must not answer a manual check",
+				);
+				assert.equal(
+					run.updateService.attachedPromotion,
+					null,
+					"the deadline is cancelled",
+				);
+			} else {
+				run.updateService.observeAttachedPromotion(!equal);
+				assert.equal(status()?.convergenceEnded, true);
+			}
+			console.log(
+				`${scenario}: observation ${JSON.stringify({ ...status(), installScope: "<synthetic current>" })}`,
+			);
+			assert.equal(
+				status()?.version,
+				scenario === "superseded" ? "0.113.10" : "0.113.9",
+			);
+			assert.equal(
+				status()?.runningVersion,
+				equal ? "0.113.9" : scenario === "unreadable" ? null : "0.113.8",
+			);
+			assert.equal(status()?.bootVersionVerified, equal);
+			assert.ok(status()?.observationId > completion.observationId);
+			assert.equal(run.calls.restarts, 0);
+			assert.equal(run.calls.starts, 0);
+		} finally {
+			run?.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
 
 test("a silent check speaks when the two readings disagree, and not when they agree", async () => {
 	/*
@@ -12047,6 +14501,27 @@ test("an update failure says what happened, and keeps the machine's words subord
 		 * is the machine's, on its own line. Asserted from the SHIPPED module, so
 		 * a reworded sentence cannot pass an assertion that repeats old words.
 		 */
+		const busy =
+			"Another update is running on this machine. Wait for it to finish, then try again.";
+		for (const [label, channel] of [
+			["Error starting the update", "quit-and-install"],
+			["Error quitting for the update", "quit-for-update-install"],
+		]) {
+			const wrapped = new Error(
+				`Error invoking remote method '${channel}': Error: ${busy}`,
+			);
+			const detail = copy.updateMessageOf(wrapped);
+			assert.deepEqual(copy.updateErrorCopy(`${label}: ${detail}`), {
+				sentence: busy,
+				detail: null,
+				action: null,
+			});
+			const unrelated = `Unexpected installer response: ${detail}`;
+			const generic = copy.updateErrorCopy(`${label}: ${unrelated}`);
+			assert.notEqual(generic.sentence, busy);
+			assert.equal(generic.detail, unrelated);
+			assert.equal(generic.action, null);
+		}
 		const bare = copy.updateErrorCopy("net::ERR_INTERNET_DISCONNECTED");
 		assert.match(bare.sentence, /update server/i);
 		assert.match(bare.sentence, /connection/i);
@@ -14137,7 +16612,7 @@ test("without the block maps a release offers, the updater transfers the whole f
  * pushes nothing, the marker is still on disk while the notice is unsent, and
  * both the notice and the cleanup arrive when the scheduler's fallback fires.
  */
-test("a re-check failure goes out through the delivery scheduler, not a bare push", async () => {
+test("a re-check failure goes out through the delivery scheduler, not a bare push", async (t) => {
 	const home = mkdtempSync(join(tmpdir(), "lo-service-home-"));
 	const userData = mkdtempSync(join(tmpdir(), "lo-service-userdata-"));
 	globalThis.__loTestPaths = {
@@ -14149,6 +16624,7 @@ test("a re-check failure goes out through the delivery scheduler, not a bare pus
 	const { service, serviceDir } = await loadUpdateServiceModule();
 	const sent = [];
 	let interval = null;
+	t.mock.timers.enable({ apis: ["setTimeout"] });
 	try {
 		const updateService = new service.UpdateService(
 			{
@@ -14196,7 +16672,8 @@ test("a re-check failure goes out through the delivery scheduler, not a bare pus
 
 		// The scheduler's fallback - `did-finish-load` cannot fire on a stub - is
 		// what delivers it, and only then does the superseded state go.
-		await new Promise((resolve) => setTimeout(resolve, 5300));
+		t.mock.timers.tick(5300);
+		await new Promise((resolve) => setImmediate(resolve));
 		const failures = sent.filter(
 			({ channel }) => channel === "update-install-failed",
 		);
@@ -14214,6 +16691,7 @@ test("a re-check failure goes out through the delivery scheduler, not a bare pus
 		assert.equal(readLastInstallAttempt(userData).runningVersion, "0.0.0-test");
 		assert.equal(existsSync(pendingInstallMarkerPath(userData)), false);
 	} finally {
+		t.mock.timers.reset();
 		if (interval) clearInterval(interval);
 		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
 		delete globalThis.__loTestPaths;
@@ -15100,6 +17578,18 @@ test("a launch that finds a live install tells the user, ensures the relaunch an
 	);
 });
 
+test("launch hold never creates a watchdog for a stay-closed marker", async () => {
+	const marker = { ...liveMarker(), stayClosed: true };
+	const { held, events } = await holdLaunch({ marker });
+	assert.equal(held, true);
+	await new Promise((resolve) => setTimeout(resolve, 600));
+	assert.deepEqual(events.watchdogs, []);
+	assert.deepEqual(events.order, ["notice", "quit"]);
+	assert.deepEqual(events.notices, [
+		installLaunchHoldNotice(marker, { relaunchEnsured: false }),
+	]);
+});
+
 test("nothing is started, shown or quit for a launch that is not held", async () => {
 	// No marker at all: the ordinary launch.
 	const idle = await holdLaunch();
@@ -15273,6 +17763,7 @@ test("the start-up seal pass heals the bundle it runs from, or refuses out loud"
 			"tampered\n",
 			"utf8",
 		);
+		t.mock.timers.enable({ apis: ["setTimeout"] });
 		await updateService.repairRunningBundleSeal(refusedFixture.app);
 
 		// Scheduled rather than pushed: the window is loading when a start-up pass
@@ -15282,7 +17773,9 @@ test("the start-up seal pass heals the bundle it runs from, or refuses out loud"
 			[],
 			"the refusal must wait for the delivery scheduler",
 		);
-		await new Promise((resolve) => setTimeout(resolve, 5300));
+		t.mock.timers.tick(5300);
+		await new Promise((resolve) => setImmediate(resolve));
+		t.mock.timers.reset();
 		const blocks = sent.filter(
 			({ channel }) => channel === "update-install-blocked",
 		);
@@ -15300,6 +17793,7 @@ test("the start-up seal pass heals the bundle it runs from, or refuses out loud"
 		assert.doesNotMatch(blocks[0].payload.message, /update was stopped/);
 		assert.doesNotMatch(blocks[0].payload.message, /will refuse/);
 	} finally {
+		t.mock.timers.reset();
 		if (interval) clearInterval(interval);
 		// biome-ignore lint/performance/noDelete: teardown of a fixture global; every reader uses `?.`/`??`/truthiness, and ABSENT is what "no override for this case" means - `= undefined` would leave the property present.
 		delete globalThis.__loTestPaths;
@@ -15513,9 +18007,21 @@ export const updateManagedPython = async (options, install, decision) =>
  * failure, not about pip, and the real path needs ~450 MB of free space and a wheel
  * closure. The interpreter here is not a stub of the app - the app runs it for real.
  */
-const writeInstallerPilot = ({ pipFailure = null, venvFailure = null }) => {
+const writeInstallerPilot = ({
+	pipFailure = null,
+	venvFailure = null,
+	targetVersion = "0.56.12",
+	rescueSucceeds = false,
+	verifyFailure = null,
+	verifySucceedsAfterRescue = false,
+	verifySilentExit = false,
+	captureProbeEnv = false,
+}) => {
 	const dir = mkdtempSync(join(tmpdir(), "lo-installer-pilot-"));
 	const interpreter = join(dir, "python");
+	const logFile = join(dir, "pip-invocations.log");
+	const probeEnvFile = join(dir, "probe-env.log");
+	const rescuedMarker = join(dir, "rescued.flag");
 	/*
 	 * TWO ARMS, because review R6 found the same gap on both failing steps of the
 	 * publish: `venvFailure` makes the FIRST step fail (nothing is created), while
@@ -15533,21 +18039,82 @@ exit 1
 `
 		: `#!/bin/sh
 # A synthetic interpreter: venv creation succeeds (the environment's interpreter is
-# a copy of this script, so the NEXT step is what fails), everything else is the pip
-# step and fails with the machine's own output.
+# a copy of this script), pip invocations are logged, and version/verify probes
+# answer according to the pilot flags so rescue and non-rescueable branches run
+# through the real UpdateService.installEnvironmentInto code.
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
-	mkdir -p "$3/bin"
+	mkdir -p "$3/bin" "$3/lib/python3.14/site-packages"
 	cp "$0" "$3/bin/python"
 	chmod +x "$3/bin/python"
 	exit 0
 fi
-cat >&2 <<'LO_PILOT_PIP_FAILURE'
-${pipFailure}
+if [ "$1" = "-m" ] && [ "$2" = "pip" ] && [ "$3" = "show" ]; then
+	if [ -f ${JSON.stringify(rescuedMarker)} ] || [ -z ${JSON.stringify(pipFailure ?? "")} ]; then
+		echo "Name: local-operator"
+		echo "Version: ${targetVersion}"
+		exit 0
+	fi
+	exit 1
+fi
+if [ "$1" = "-m" ] && [ "$2" = "pip" ] && [ "$3" = "install" ]; then
+	echo "$*" >> ${JSON.stringify(logFile)}
+	case "$*" in
+		*--force-reinstall*)
+			if [ "${rescueSucceeds || verifySucceedsAfterRescue ? "1" : "0"}" = "1" ]; then
+				touch ${JSON.stringify(rescuedMarker)}
+				echo "Successfully rescued local-operator-${targetVersion}"
+				exit 0
+			fi
+			cat >&2 <<'LO_PILOT_RESCUE_FAILURE'
+${pipFailure ?? "Rescue install failed"}
+LO_PILOT_RESCUE_FAILURE
+			exit 1
+			;;
+		*)
+			if [ -n ${JSON.stringify(pipFailure ?? "")} ]; then
+				cat >&2 <<'LO_PILOT_PIP_FAILURE'
+${pipFailure ?? ""}
 LO_PILOT_PIP_FAILURE
-exit 1
+				exit 1
+			fi
+			echo "Successfully installed local-operator-${targetVersion}"
+			exit 0
+			;;
+	esac
+fi
+if [ "$1" = "-I" ] && [ "$2" = "-B" ] && [ "$3" = "-c" ]; then
+	case "$4" in
+		*"importlib.metadata.version"*)
+			if [ -f ${JSON.stringify(rescuedMarker)} ] || [ -z ${JSON.stringify(pipFailure ?? "")} ]; then
+				echo "${targetVersion}"
+				exit 0
+			fi
+			exit 1
+			;;
+		*"Backend dependency conflict detected:"*)
+			if [ "${captureProbeEnv ? "1" : "0"}" = "1" ]; then
+				/usr/bin/env > ${JSON.stringify(probeEnvFile)}
+			fi
+			if [ "${verifySilentExit ? "1" : "0"}" = "1" ]; then
+				exit 1
+			fi
+			if [ -n ${JSON.stringify(verifyFailure ?? "")} ]; then
+				if [ "${verifySucceedsAfterRescue ? "1" : "0"}" = "1" ] && [ -f ${JSON.stringify(rescuedMarker)} ]; then
+					exit 0
+				fi
+				cat >&2 <<'LO_PILOT_VERIFY_FAILURE'
+${verifyFailure ?? ""}
+LO_PILOT_VERIFY_FAILURE
+				exit 1
+			fi
+			exit 0
+			;;
+	esac
+fi
+exit 0
 `;
 	writeFileSync(interpreter, script, { mode: 0o755 });
-	return { dir, interpreter };
+	return { dir, interpreter, logFile, probeEnvFile };
 };
 
 /**
@@ -16225,7 +18792,29 @@ const driveAppOwnedUpdate = async ({
 		 * below.
 		 */
 		const result = await updateService.updateBackend(target);
-		return { result, sent, calls, order, updateService, daemon, dispose };
+		const pipInvocations =
+			pilot && existsSync(pilot.logFile)
+				? readFileSync(pilot.logFile, "utf8")
+						.split(/\r?\n/)
+						.map((line) => line.trim())
+						.filter(Boolean)
+				: [];
+		const probeEnv =
+			pilot && existsSync(pilot.probeEnvFile)
+				? readFileSync(pilot.probeEnvFile, "utf8")
+				: null;
+		return {
+			result,
+			sent,
+			calls,
+			order,
+			updateService,
+			daemon,
+			pipInvocations,
+			pilotLogFile: pilot?.logFile ?? null,
+			probeEnv,
+			dispose,
+		};
 	} catch (error) {
 		dispose();
 		throw error;
@@ -16456,6 +19045,11 @@ test("a publish whose pip step runs out of disk reaches the reader with the reme
 			0,
 			"a failure to publish may not move the daemon",
 		);
+		assert.equal(
+			driven.pipInvocations.length,
+			1,
+			"ENOSPC / disk-full failure must skip rescue reinstall and invoke pip only once",
+		);
 		assert.deepEqual(completions(driven.sent), []);
 	} finally {
 		driven.dispose();
@@ -16496,6 +19090,196 @@ test("a publish whose venv step fails carries the child's output too", async () 
 		assert.deepEqual(completions(driven.sent), []);
 	} finally {
 		driven.dispose();
+	}
+});
+
+test("installEnvironmentInto rescues a dependency conflict once and skips rescue on non-rescueable disk-full failures", async () => {
+	// 1. Rescueable pip conflict triggers one eager/force-reinstall rescue and succeeds.
+	const rescued = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		servingBeforeRestart: "0.56.8",
+		servingAfterRestart: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			pipFailure: "ERROR: ResolutionImpossible: conflicting dependencies",
+			rescueSucceeds: true,
+		},
+	});
+	try {
+		assert.equal(rescued.result, true);
+		assert.equal(updateErrors(rescued.sent).length, 0);
+		assert.equal(completions(rescued.sent).length, 1);
+		assert.equal(
+			rescued.pipInvocations.length,
+			2,
+			`rescueable dependency conflict must invoke pip twice (initial + rescue), got: ${JSON.stringify(rescued.pipInvocations)}`,
+		);
+		assert.doesNotMatch(rescued.pipInvocations[0], /--force-reinstall/);
+		assert.match(
+			rescued.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
+	} finally {
+		rescued.dispose();
+	}
+
+	// 2. Post-install verification failure (e.g. broken transitive opentelemetry/fastapi)
+	// triggers one rescue reinstall and completes once post-rescue verification passes.
+	const verifyRescued = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		servingBeforeRestart: "0.56.8",
+		servingAfterRestart: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			verifyFailure:
+				"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			verifySucceedsAfterRescue: true,
+		},
+	});
+	try {
+		assert.equal(verifyRescued.result, true);
+		assert.equal(updateErrors(verifyRescued.sent).length, 0);
+		assert.equal(completions(verifyRescued.sent).length, 1);
+		assert.equal(verifyRescued.pipInvocations.length, 2);
+		assert.match(
+			verifyRescued.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
+	} finally {
+		verifyRescued.dispose();
+	}
+
+	// 3. Persistent post-install dependency conflict after rescue surfaces the dependency_conflict cause.
+	const persistent = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			verifyFailure:
+				"Backend dependency conflict detected: fastapi 0.165.1 has requirement opentelemetry-api<1.46, but you have opentelemetry-api 1.46.0",
+			rescueSucceeds: true,
+			verifySucceedsAfterRescue: false,
+		},
+	});
+	try {
+		assert.equal(persistent.result, false);
+		const errors = updateErrors(persistent.sent);
+		assert.equal(errors.length, 1);
+		assert.match(
+			errors[0].payload.message,
+			/Python package dependency conflict/i,
+		);
+		assert.equal(persistent.calls.restarts, 0);
+		assert.equal(
+			persistent.pipInvocations.length,
+			2,
+			"rescue must be bounded to a single retry even when post-rescue verification still fails",
+		);
+		assert.match(
+			persistent.pipInvocations[1],
+			/--upgrade-strategy eager --force-reinstall\b.*--no-cache-dir/,
+		);
+	} finally {
+		persistent.dispose();
+	}
+
+	// 4. Non-rescueable disk-full (ENOSPC) pip failure must skip rescue completely
+	// (invoking pip exactly once, even when rescueSucceeds is enabled in the pilot).
+	const diskFull = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			pipFailure:
+				"ERROR: Could not install packages due to an OSError: [Errno 28] No space left on device",
+			rescueSucceeds: true,
+		},
+	});
+	try {
+		assert.equal(diskFull.result, false);
+		assert.equal(
+			diskFull.pipInvocations.length,
+			1,
+			`disk-full failure must NOT trigger rescue reinstall (invocations: ${JSON.stringify(diskFull.pipInvocations)})`,
+		);
+		assert.doesNotMatch(diskFull.pipInvocations[0], /--force-reinstall/);
+		const errors = updateErrors(diskFull.sent);
+		assert.equal(errors.length, 1);
+		assert.match(errors[0].payload.message, /disk space/i);
+		assert.equal(diskFull.calls.restarts, 0);
+	} finally {
+		diskFull.dispose();
+	}
+
+	// 5. verifyInstalledEnvironment uses a clean allowlist env (never leaking ambient
+	// LOCAL_OPERATOR_* overrides or API keys) and emits a diagnostic when probe.ran is false.
+	const prevLeak = process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK;
+	const prevKey = process.env.OPENAI_API_KEY;
+	process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK = "must-not-leak";
+	process.env.OPENAI_API_KEY = "sk-must-not-leak";
+	try {
+		const envChecked = await driveAppOwnedUpdate({
+			published: "0.56.8",
+			target: "0.56.12",
+			servingBeforeRestart: "0.56.8",
+			servingAfterRestart: "0.56.12",
+			installerPilot: {
+				targetVersion: "0.56.12",
+				captureProbeEnv: true,
+			},
+		});
+		try {
+			assert.equal(envChecked.result, true);
+			assert.ok(envChecked.probeEnv, "expected pilot to capture probe env");
+			assert.doesNotMatch(
+				envChecked.probeEnv,
+				/LOCAL_OPERATOR_TEST_AMBIENT_LEAK/,
+				"verifyInstalledEnvironment must not leak ambient LOCAL_OPERATOR_* vars",
+			);
+			assert.doesNotMatch(
+				envChecked.probeEnv,
+				/OPENAI_API_KEY/,
+				"verifyInstalledEnvironment must not leak ambient API keys",
+			);
+			assert.match(envChecked.probeEnv, /^PYTHONDONTWRITEBYTECODE=1$/m);
+			assert.match(envChecked.probeEnv, /^LOCAL_OPERATOR_CONFIG_DIR=/m);
+		} finally {
+			envChecked.dispose();
+		}
+	} finally {
+		if (prevLeak === undefined) {
+			Reflect.deleteProperty(process.env, "LOCAL_OPERATOR_TEST_AMBIENT_LEAK");
+		} else {
+			process.env.LOCAL_OPERATOR_TEST_AMBIENT_LEAK = prevLeak;
+		}
+		if (prevKey === undefined) {
+			Reflect.deleteProperty(process.env, "OPENAI_API_KEY");
+		} else {
+			process.env.OPENAI_API_KEY = prevKey;
+		}
+	}
+
+	const silentVerify = await driveAppOwnedUpdate({
+		published: "0.56.8",
+		target: "0.56.12",
+		installerPilot: {
+			targetVersion: "0.56.12",
+			rescueSucceeds: true,
+			verifySilentExit: true,
+		},
+	});
+	try {
+		assert.equal(silentVerify.result, false);
+		const errors = updateErrors(silentVerify.sent);
+		assert.equal(errors.length, 1);
+		assert.match(
+			errors[0].payload.message,
+			/Backend verification probe did not complete: Command exited with code 1 without output/,
+		);
+	} finally {
+		silentVerify.dispose();
 	}
 });
 
@@ -18919,4 +21703,231 @@ test("a missing notarization credential fails on Actions and skips locally", () 
 	const local = run({ GITHUB_ACTIONS: "" });
 	assert.equal(local.status, 0, local.stderr);
 	assert.match(local.stdout, /^Skipping disk image notarization: /m);
+});
+
+/*
+ * The 0.53.2 -> 0.63.0 report: the app ran straight from the mounted installer
+ * DMG, whose true 0.0 GiB free was reported as "free up 1.6 GiB" on a Mac with
+ * 13.4 GiB free. The disk-image launch is its own refusal, decided before the
+ * space check, and never fails open into a write to the image.
+ */
+test("a launch from the installer disk image is detected by /Volumes plus a read-only parent", () => {
+	const dmg = "/Volumes/Local Operator 0.53.2-arm64/Local Operator.app";
+	// The path with spaces and the version-stamped volume name, read-only.
+	assert.equal(
+		isDiskImageLaunch({ bundlePath: dmg, parentWritable: false }),
+		true,
+	);
+	// The normal install is never flagged, writable or not.
+	for (const parentWritable of [true, false]) {
+		assert.equal(
+			isDiskImageLaunch({
+				bundlePath: "/Applications/Local Operator.app",
+				parentWritable,
+			}),
+			false,
+		);
+	}
+	// A writable external drive under /Volumes can update in place.
+	assert.equal(
+		isDiskImageLaunch({
+			bundlePath: "/Volumes/External/Applications/Local Operator.app",
+			parentWritable: true,
+		}),
+		false,
+	);
+	// "/Volumes" as a substring elsewhere is not the mount root.
+	assert.equal(
+		isDiskImageLaunch({
+			bundlePath: "/Users/r/Volumes/Local Operator.app",
+			parentWritable: false,
+		}),
+		false,
+	);
+	assert.equal(
+		isDiskImageLaunch({ bundlePath: null, parentWritable: false }),
+		false,
+	);
+	// The bundle path is derived from the real executable shape.
+	assert.equal(
+		appBundleFromExecutable(`${dmg}/Contents/MacOS/Local Operator`),
+		dmg,
+	);
+});
+
+test("the disk-image refusal has its own code and the Applications remedy, not the disk-space one", () => {
+	const dmg = "/Volumes/Local Operator 0.53.2-arm64/Local Operator.app";
+	const block = diskImageLaunchBlock(dmg, "0.63.0");
+	assert.equal(block.code, "running-from-disk-image");
+	assert.match(block.message, /installer disk image/);
+	assert.match(block.message, /version 0\.63\.0/);
+	assert.equal(
+		block.remedy.text,
+		"Move it to Applications, then update from there.",
+	);
+	assert.doesNotMatch(block.remedy.text, /[Ff]ree up/);
+	assert.equal(block.remedy.url, undefined);
+	assert.ok(block.detail.includes(dmg));
+	assert.doesNotMatch(diskImageLaunchBlock(dmg).message, /version/);
+});
+
+/*
+ * The disk-image panel's move outcome (design round 1, D2-D4, D6). The panel is a
+ * component this suite does not render, so - like the reason-helper call-site test -
+ * this pins the source shapes the fixes depend on: an `exists*` decline disables the
+ * button (pressing again can never succeed), the outcome REPLACES the remedy rather
+ * than stacking a second identical paragraph under it, the outcome is reset whenever
+ * a block arrives or is dismissed, and its machine detail reaches the disclosure.
+ */
+test("the disk-image panel's move outcome replaces the remedy, disables a futile retry and is reset per refusal", () => {
+	const source = readFileSync(
+		join(
+			process.cwd(),
+			"src/renderer/src/shared/components/common/update-notification.tsx",
+		),
+		"utf8",
+	);
+	assert.ok(
+		!source.includes("moveError"),
+		"the old append-only error state is gone",
+	);
+	assert.match(
+		source,
+		/moveOutcome\?\.reason === "exists" \|\|\s*moveOutcome\?\.reason === "exists-and-running"/,
+	);
+	assert.ok(source.includes("disabled={moving || moveCannotSucceed}"));
+	assert.match(
+		source,
+		/\{moveOutcome && installBlocked\.code === "running-from-disk-image" \? \([\s\S]{0,200}moveOutcome\.message[\s\S]{0,200}\) : \([\s\S]{0,120}installBlocked\.remedy\.text/,
+		"the outcome renders in place of the remedy, not after it",
+	);
+	assert.match(source, /setInstallBlocked\(info\);\s*setMoveOutcome\(null\);/);
+	assert.match(source, /setInstallBlocked\(null\);\s*setMoveOutcome\(null\);/);
+	assert.ok(
+		source.includes("moveOutcome?.detail"),
+		"the move's detail reaches PanelDetails",
+	);
+});
+
+test("a positive but too-small free-space reading still refuses with the disk-space code", () => {
+	const reading = readFreeBytes("/Applications", () => ({
+		bavail: 10,
+		bfree: 10,
+		bsize: 4096,
+	}));
+	assert.deepEqual(reading, { bytes: 40960, implausible: false, note: null });
+	const verdict = verifyStagedArtifact({
+		filePath: `/tmp/${ARTIFACT.url}`,
+		actualSize: ARTIFACT.size,
+		actualSha512: ARTIFACT.sha512,
+		metadata: ARTIFACT,
+		freeBytes: reading.bytes,
+		installedBundleSize: 1024 ** 3,
+		version: "0.63.0",
+	});
+	assert.equal(verdict.ok, false);
+	assert.equal(verdict.block.code, "insufficient-disk-space");
+});
+
+test("an impossible free-space reading on a writable volume is unreadable, not zero", () => {
+	// Zero available: fall back to bfree when that is plausible.
+	const fallback = readFreeBytes("/Applications", () => ({
+		bavail: 0,
+		bfree: 1000,
+		bsize: 4096,
+	}));
+	assert.equal(fallback.bytes, 4096000);
+	assert.equal(fallback.implausible, true);
+	assert.match(fallback.note, /bavail=0 bfree=1000 bsize=4096/);
+
+	// Zero, NaN, negative or infinite everywhere: null (callers fail open), and the
+	// warning names the directory and the raw values.
+	for (const stats of [
+		{ bavail: 0, bfree: 0, bsize: 4096 },
+		{ bavail: Number.NaN, bfree: Number.NaN, bsize: 4096 },
+		{ bavail: -1, bfree: -1, bsize: 4096 },
+		{ bavail: 1, bfree: 1, bsize: Number.POSITIVE_INFINITY },
+	]) {
+		const reading = readFreeBytes("/Applications/x", () => stats);
+		assert.equal(reading.bytes, null, JSON.stringify(stats));
+		assert.equal(reading.implausible, true);
+		assert.match(reading.note, /\/Applications\/x/);
+		assert.match(reading.note, /not refusing/);
+	}
+});
+
+test("a statfs throw is unreadable, and a missing directory is measured at its nearest parent", () => {
+	const eio = Object.assign(new Error("EIO: i/o error"), { code: "EIO" });
+	const thrown = readFreeBytes("/Applications", () => {
+		throw eio;
+	});
+	assert.equal(thrown.bytes, null);
+	assert.equal(thrown.implausible, false);
+	assert.match(thrown.note, /EIO/);
+
+	const probed = [];
+	const walked = readFreeBytes("/a/b/c", (dir) => {
+		probed.push(dir);
+		if (dir !== "/a") {
+			throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+		}
+		return { bavail: 5, bfree: 5, bsize: 1024 };
+	});
+	assert.deepEqual(probed, ["/a/b/c", "/a/b", "/a"]);
+	assert.equal(walked.bytes, 5120);
+});
+
+test("Move to Applications: success, declined conflict, cancelled, thrown and not-on-image", () => {
+	// Success: Electron copied the bundle and is relaunching.
+	assert.deepEqual(
+		moveToApplications({ onDiskImage: true, move: () => true }),
+		{ ok: true },
+	);
+
+	// A copy already in Applications is never replaced (it is usually NEWER
+	// than the stale image): the handler answers false, the move is declined.
+	for (const [conflict, reason] of [
+		["exists", "exists"],
+		["existsAndRunning", "exists-and-running"],
+	]) {
+		let answered;
+		const result = moveToApplications({
+			onDiskImage: true,
+			move: ({ conflictHandler }) => {
+				answered = conflictHandler(conflict);
+				return answered;
+			},
+		});
+		assert.equal(answered, false);
+		assert.equal(result.ok, false);
+		assert.equal(result.reason, reason);
+		assert.match(result.message, /already in Applications/);
+	}
+
+	// Cancelled authorization or a failed copy that Electron threw about.
+	const thrown = moveToApplications({
+		onDiskImage: true,
+		move: () => {
+			throw new Error("User rejected the authorization request");
+		},
+	});
+	assert.equal(thrown.reason, "failed");
+	assert.match(thrown.message, /couldn't be moved/);
+	assert.match(thrown.detail, /authorization/);
+	assert.equal(
+		moveToApplications({ onDiskImage: true, move: () => false }).reason,
+		"failed",
+	);
+
+	// Not on an image: the mover is never called.
+	let called = false;
+	const off = moveToApplications({
+		onDiskImage: false,
+		move: () => {
+			called = true;
+			return true;
+		},
+	});
+	assert.equal(called, false);
+	assert.equal(off.reason, "not-on-disk-image");
 });

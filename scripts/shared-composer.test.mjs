@@ -547,6 +547,335 @@ after(async () => {
 	});
 });
 
+test("a revisited composer paints the destination's directory label on its first commit", async (t) => {
+	const home = "/synthetic/home";
+	const previousApi = window.api;
+	let reads = 0;
+	window.api = {
+		...previousApi,
+		getHomeDirectory: async () => {
+			reads += 1;
+			return home;
+		},
+	};
+	const container = document.createElement("div");
+	document.body.append(container);
+	const composer = createRoot(container);
+	t.after(async () => {
+		await act(async () => composer.unmount());
+		container.remove();
+		window.api = previousApi;
+	});
+	const paint = async (id, leaf, locality) => {
+		const labels = [];
+		await act(async () => {
+			composer.render(
+				h(
+					React.Profiler,
+					{
+						id: "composer",
+						onRender: () =>
+							labels.push(
+								container.querySelector("[data-lo-cwd-chip]")?.textContent,
+							),
+					},
+					h(MessageInput, {
+						key: id,
+						conversationId: id,
+						reserveConversationChrome: true,
+						cwd: `${home}/${leaf}`,
+						messages: [],
+						autoFocus: false,
+						isLoading: false,
+						onSendMessage: async () => undefined,
+						sessionStatus: { frontend: null, servingLocality: locality },
+					}),
+				),
+			);
+		});
+		return labels;
+	};
+	const source = await paint("d0c000000001", "source", "local");
+	assert.ok(
+		source.at(-1)?.includes("~/source"),
+		"the app has resolved native home",
+	);
+	const destination = await paint("d0c000000002", "destination", "local");
+	assert.ok(destination[0]?.includes("~/destination"), destination.join(" → "));
+	const remote = await paint("d0c000000003", "remote", "remote");
+	assert.ok(remote[0]?.includes(`${home}/remote`), remote.join(" → "));
+	assert.equal(reads, 1, "a remount never asks the native bridge again");
+});
+
+test("established chat metadata slots survive rapid empty and populated destination commits", async () => {
+	const ready = (conversationId, name) => ({
+		conversationId,
+		cwd: `/synthetic/${name}`,
+		sessionStatus: { frontend: { session_id: conversationId, goal: name } },
+	});
+	const source = ready("d0c000000010", "source-only");
+	const destination = ready("d0c000000012", "winner-only");
+	const frame = await mount({
+		...source,
+		reserveConversationChrome: true,
+		autoFocus: false,
+	});
+	const { container, rerender } = frame;
+	const shelf = () => container.querySelector("[data-lo-composer-shelf]");
+	const activity = () =>
+		container.querySelector("[data-lo-composer-activity-slot]");
+	const sourceShelf = shelf();
+	const sourceActivity = activity();
+	try {
+		assert.ok(sourceShelf.querySelector("[data-lo-cwd-chip]"));
+		assert.ok(sourceActivity.querySelector("[data-composer-status-row]"));
+		for (const conversationId of ["d0c000000011", destination.conversationId]) {
+			await rerender({
+				conversationId,
+				cwd: undefined,
+				isHydrating: true,
+				sessionStatus: { frontend: null },
+			});
+			assert.equal(shelf(), sourceShelf);
+			assert.equal(activity(), sourceActivity);
+			assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
+			assert.ok(activity().classList.contains("min-h-8"));
+			assert.equal(
+				shelf().childElementCount,
+				0,
+				"no stale directory or readings",
+			);
+			assert.equal(
+				activity().childElementCount,
+				0,
+				"no placeholder controls or actions",
+			);
+		}
+		await rerender(destination);
+		assert.equal(activity(), sourceActivity);
+		assert.equal(
+			shelf()
+				.querySelector("[data-lo-cwd-chip]")
+				?.getAttribute("data-lo-cwd-path"),
+			destination.cwd,
+		);
+		assert.ok(activity().textContent.includes("winner-only"));
+		assert.ok(!activity().textContent.includes("source-only"));
+
+		// Malformed metadata must not replace a slot with the app's full error
+		// panel. Capture the expected error and reject any unrelated one.
+		const malformed = new Error("synthetic activity failure");
+		const originalError = console.error;
+		const errors = [];
+		console.error = (...args) => errors.push(args.map(String).join(" "));
+		try {
+			await rerender({
+				conversationId: "d0c000000013",
+				cwd: undefined,
+				sessionStatus: {
+					frontend: {
+						get goal() {
+							throw malformed;
+						},
+					},
+				},
+			});
+		} finally {
+			console.error = originalError;
+		}
+		assert.ok(errors.some((line) => line.includes(malformed.message)));
+		assert.equal(activity().childElementCount, 0);
+		assert.ok(
+			container.querySelector("textarea"),
+			"metadata cannot take down the editor",
+		);
+		await rerender(destination);
+		assert.ok(
+			activity().textContent.includes("winner-only"),
+			"the owner's next slot is live",
+		);
+
+		// A regular send failure must not remove the empty destination slots.
+		await rerender({
+			...destination,
+			cwd: undefined,
+			sessionStatus: { frontend: null },
+			sendError: { message: "Fixture refusal" },
+			isSmallView: true,
+		});
+		assert.ok(container.querySelector("[data-composer-notice]"));
+		assert.ok(activity().classList.contains("min-h-7"));
+		assert.ok(shelf().hasAttribute("data-lo-composer-shelf-reserved"));
+
+		// Drafts and secondary/standalone composers still own no empty slot.
+		for (const [sessionStatus, reserveConversationChrome] of [
+			[undefined, false],
+			[{ frontend: null, draft: true }, false],
+			[{ frontend: null, withholdContext: true }, true],
+		]) {
+			await rerender({
+				cwd: undefined,
+				reserveConversationChrome,
+				sessionStatus,
+			});
+			assert.equal(activity(), null);
+			assert.equal(
+				shelf().hasAttribute("data-lo-composer-shelf-reserved"),
+				false,
+			);
+		}
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
+test("cached revisits render immediately with cached-metadata cue while cold switches gain arrival fade-in", async () => {
+	// Cached revisit mounted with Frame-1 metadata: zero arrival animation (no blink),
+	// subtle cached-metadata attribute while cached, cleared once live snapshot lands.
+	const cachedFrame = await mount({
+		conversationId: "d0c000000020",
+		cwd: "/synthetic/cached",
+		reserveConversationChrome: true,
+		autoFocus: false,
+		sessionStatus: {
+			frontend: { session_id: "d0c000000020", goal: "Cached goal" },
+			cached: true,
+		},
+	});
+	const shelf = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-shelf]");
+	const activity = () =>
+		cachedFrame.container.querySelector("[data-lo-composer-activity-slot]");
+	try {
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit shelf must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cached revisit activity slot must paint at opacity 1 on Frame 1 with no arrival blink",
+		);
+		assert.ok(
+			shelf().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit shelf carries contrast-safe cached-metadata marker",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-cached-metadata"),
+			"cached revisit activity slot carries contrast-safe cached-metadata marker",
+		);
+
+		// Authoritative snapshot arrives for the same cached revisit: cached marker clears,
+		// arrival animation still stays off (slot was never empty on Frame 1).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000020",
+			cwd: "/synthetic/cached",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000020", goal: "Live goal" },
+				cached: false,
+			},
+		});
+		assert.equal(shelf().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(activity().hasAttribute("data-lo-cached-metadata"), false);
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+
+		// Cold unvisited switch starts empty on Frame 1, then gains arrival marker on snapshot.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		await cachedFrame.rerender({
+			conversationId: "d0c000000021",
+			cwd: "/synthetic/cold",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000021", goal: "Cold goal" },
+				cached: false,
+			},
+		});
+		assert.ok(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold shelf gains arrival fade-in when readings land",
+		);
+		assert.ok(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			"cold activity slot gains arrival fade-in when readings land",
+		);
+
+		// Cold unvisited switch whose snapshot carries zero activity chips keeps activity slot unmarked.
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: undefined,
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: { frontend: null, cached: false },
+		});
+		await cachedFrame.rerender({
+			conversationId: "d0c000000022",
+			cwd: "/synthetic/empty",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000022", goal: "" },
+				cached: false,
+			},
+		});
+		assert.ok(shelf().hasAttribute("data-lo-composer-chrome-arrived"));
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+			"cold empty conversation with no activity chips must not toggle activity arrival",
+		);
+
+		// Switching back to a cached conversation that is already populated on Frame 1
+		// clears any previous arrival flag immediately (no blink).
+		await cachedFrame.rerender({
+			conversationId: "d0c000000023",
+			cwd: "/synthetic/cached-2",
+			reserveConversationChrome: true,
+			autoFocus: false,
+			sessionStatus: {
+				frontend: { session_id: "d0c000000023", goal: "Instant revisit" },
+				cached: true,
+			},
+		});
+		assert.equal(
+			shelf().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.equal(
+			activity().hasAttribute("data-lo-composer-chrome-arrived"),
+			false,
+		);
+		assert.ok(shelf().hasAttribute("data-lo-cached-metadata"));
+		assert.ok(activity().hasAttribute("data-lo-cached-metadata"));
+	} finally {
+		await act(async () => root.unmount());
+	}
+});
+
 test("the composer notice renders the keyed connect-provider action", async () => {
 	/*
 	 * A source pin alone mistook the i18n getter for a missing action (#1552).
@@ -2238,6 +2567,29 @@ test("placeholderOverride replaces the invitation; every state sentence outranks
 		composerPlaceholder({ ...base, idle: "Host copy", unavailable: true }),
 		t(COMPOSER_PLACEHOLDER.unavailable),
 		"and a state sentence still outranks it",
+	);
+	/*
+	 * Session voice on in this conversation: the box is still a text field, so the
+	 * empty row says speaking OR typing works. It is the invitation said for this
+	 * mode, so every refusal and every send-state sentence still outranks it.
+	 */
+	assert.equal(
+		composerPlaceholder({ ...base, voiceOn: true }),
+		t(COMPOSER_PLACEHOLDER.voice),
+	);
+	assert.equal(
+		composerPlaceholder({ ...base, voiceOn: true, idle: "Host copy" }),
+		"Host copy",
+		"voice ranks INSIDE the invitation slot: a host's own sentence still wins",
+	);
+	assert.equal(
+		composerPlaceholder({ ...base, voiceOn: true, awaitingReply: true }),
+		t(COMPOSER_PLACEHOLDER.waiting),
+		"a turn in flight is still said first",
+	);
+	assert.equal(
+		composerPlaceholder({ ...base, voiceOn: true, noProvider: true }),
+		t(COMPOSER_PLACEHOLDER.noProvider),
 	);
 	/*
 	 * The press's own sentence (design round 1, D6): while a Stop is in flight
@@ -4470,6 +4822,298 @@ test("a hydrating pane whose box takes a press still posts normally (case 23)", 
 		"nothing was refused",
 	);
 	await back.unmount();
+	transcription.restore();
+	mic.next = null;
+});
+/* ------------------------------------------------------------------ */
+/* 5. What a failed take leaves behind (413, 422, the refusals)         */
+/* ------------------------------------------------------------------ */
+
+/*
+ * THE ROW IS THE OFFER, AND THE OFFER IS ONE DECISION.
+ *
+ * Before this change a composer's failed take had exactly two outcomes: a row
+ * with Retry (the transient class) or nothing at all. A recording the app's own
+ * plane refused before sending it (413, over the 16 MiB upload cap) and a
+ * request the server rejected outright (422) fell into "nothing at all" while
+ * their copy told the reader to try again - so the bytes sat in state behind no
+ * control, and the only way out was to record again. These cases drive the real
+ * composer through the real relay seam and assert what is on screen: which
+ * controls the row carries, what it says, and what Discard does to the take.
+ *
+ * The sentence expectations read the ENGLISH catalogue the app renders (the
+ * suite's locale), so a copy edit that keeps the meaning keeps this green.
+ */
+
+/** Let a burst of real retry waits (500 ms + 1500 ms) elapse. */
+const spendTheBurst = async () => {
+	await act(async () => {
+		await new Promise((resolve) => realSetTimeout(resolve, 2400));
+	});
+	await settle();
+};
+
+/** The row under the box, or null. */
+const takeRow = (frame) =>
+	frame.container.querySelector("[data-dictation-take-row]");
+
+/** One control in that row, by its label. */
+const rowControl = (frame, label) =>
+	Array.from(takeRow(frame)?.querySelectorAll("button") ?? []).find(
+		(button) => button.textContent.trim() === label,
+	) ?? null;
+
+test("a take the plane refused for its size keeps a Discard row and offers no Retry (413)", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.calls = 0;
+	mic.recorders = [];
+	mic.next = async () => fakeStream();
+	/*
+	 * THE PLANE'S OWN REFUSAL, verbatim: `src/main/desktop-media.ts` answers this
+	 * before the bytes reach the daemon when they are over MAX_UPLOAD_BYTES.
+	 */
+	transcription.install([REFUSED(413, "This file is too large.")]);
+
+	const frame = await mountAt(A, {
+		dictatedAwayDelivery: true,
+		onSendMessage: async () => true,
+		recordingProbe: {
+			canUseRadientSpeech: true,
+			speechBlock: "could-not-check",
+		},
+	});
+	await startTake(frame);
+	await sendRecording(frame);
+	await settle();
+
+	const row = takeRow(frame);
+	assert.ok(row, "the take is still here, so it gets a row");
+	assert.match(
+		row.textContent,
+		/too long to send/i,
+		"the row states the limit rather than echoing 'This file is too large.'",
+	);
+	assert.match(
+		row.textContent,
+		/shorter one/i,
+		"and names the fix a person can act on",
+	);
+	assert.equal(
+		rowControl(frame, "Retry"),
+		null,
+		"re-sending the same over-sized bytes cannot work, so there is no Retry",
+	);
+	const discard = rowControl(frame, "Discard");
+	assert.ok(discard, "and Discard, the one action left, is there");
+	assert.equal(
+		discard.getAttribute("aria-describedby"),
+		row.querySelector("span")?.id ?? "__none__",
+		"the bare label is tied to the sentence that says what it discards",
+	);
+	await frame.unmount();
+	transcription.restore();
+	mic.next = null;
+});
+
+test("a request the server rejected keeps a Discard row quoting its reason (422)", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.calls = 0;
+	mic.recorders = [];
+	mic.next = async () => fakeStream();
+	transcription.install([REFUSED(422, "The audio track is missing.")]);
+
+	const frame = await mountAt(A, {
+		dictatedAwayDelivery: true,
+		onSendMessage: async () => true,
+		recordingProbe: {
+			canUseRadientSpeech: true,
+			speechBlock: "could-not-check",
+		},
+	});
+	await startTake(frame);
+	await sendRecording(frame);
+	await settle();
+
+	const row = takeRow(frame);
+	assert.ok(row, "the take is still here, so it gets a row");
+	assert.match(
+		row.textContent,
+		/the audio track is missing/i,
+		"the server's own reason travels, as the 5xx family quotes its own",
+	);
+	assert.equal(
+		rowControl(frame, "Retry"),
+		null,
+		"a rejected request is not retried",
+	);
+	assert.ok(rowControl(frame, "Discard"), "and Discard can reach the bytes");
+	await frame.unmount();
+	transcription.restore();
+	mic.next = null;
+});
+
+test("a refusal with no action leaves no row, and the take is not retryable (402)", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.calls = 0;
+	mic.recorders = [];
+	mic.next = async () => fakeStream();
+	transcription.install([REFUSED(402, "Payment Required")]);
+	const { calls: sent, spy } = spySends();
+
+	const frame = await mountAt(A, {
+		dictatedAwayDelivery: true,
+		onSendMessage: spy,
+		recordingProbe: {
+			canUseRadientSpeech: true,
+			speechBlock: "could-not-check",
+		},
+	});
+	await startTake(frame);
+	await sendRecording(frame);
+	await settle();
+
+	assert.equal(
+		takeRow(frame),
+		null,
+		"a decision does not get a control that could only reproduce it",
+	);
+	assert.equal(
+		transcription.calls.length,
+		1,
+		"and the refusal was not retried",
+	);
+	/*
+	 * THE BYTES GO WITH THE ROW. Nothing on screen can reach the take once there is
+	 * no row, so holding it would pin the recording until the composer remounts.
+	 * A fresh take is what a person would do; the composer must accept it cleanly.
+	 */
+	transcription.install([OK_TRANSCRIPT("second try")]);
+	await startTake(frame);
+	await sendRecording(frame);
+	await settle();
+	assert.equal(transcription.calls.length, 1, "the new take reached the relay");
+	assert.equal(
+		sent.length,
+		1,
+		"and its words went, as a Send recording press does",
+	);
+	assert.match(
+		sent[0].content,
+		/second try/,
+		"which is the only route the refusal leaves",
+	);
+	await frame.unmount();
+	transcription.restore();
+	mic.next = null;
+});
+
+test("Discard throws the kept take away and hands focus back to the box", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.calls = 0;
+	mic.recorders = [];
+	mic.next = async () => fakeStream();
+	transcription.install([REFUSED(413, "This file is too large.")]);
+
+	const frame = await mountAt(A, {
+		dictatedAwayDelivery: true,
+		onSendMessage: async () => true,
+		recordingProbe: {
+			canUseRadientSpeech: true,
+			speechBlock: "could-not-check",
+		},
+	});
+	await startTake(frame);
+	await sendRecording(frame);
+	await settle();
+	const discard = rowControl(frame, "Discard");
+	assert.ok(discard, "the row is up before the press");
+	await act(async () => {
+		discard.click();
+	});
+	await settle();
+
+	assert.equal(
+		takeRow(frame),
+		null,
+		"the row leaves with the take it described",
+	);
+	assert.equal(
+		window.document.activeElement,
+		frame.textarea(),
+		"and focus lands back in the box, not on the body the control unmounted from",
+	);
+	assert.equal(
+		transcription.calls.length,
+		1,
+		"discarding sends nothing - the relay saw only the first attempt",
+	);
+	await frame.unmount();
+	transcription.restore();
+	mic.next = null;
+});
+
+test("Retry re-sends the SAME bytes, and the second answer lands them (transient 502)", async () => {
+	useConversationInputStore.setState(RESET);
+	resetDictatedSendsForTests();
+	mic.calls = 0;
+	mic.recorders = [];
+	mic.next = async () => fakeStream();
+	/*
+	 * THREE REFUSALS THEN A SUCCESS: the client spends its own burst first
+	 * (`TRANSIENT_TRANSCRIPTION_ATTEMPTS`), which is the state the row exists for.
+	 */
+	transcription.install([
+		REFUSED(502, "upstream is restarting"),
+		REFUSED(502, "upstream is restarting"),
+		REFUSED(502, "upstream is restarting"),
+		OK_TRANSCRIPT("kept take"),
+	]);
+
+	const frame = await mountAt(A, {
+		dictatedAwayDelivery: true,
+		onSendMessage: async () => true,
+		recordingProbe: {
+			canUseRadientSpeech: true,
+			speechBlock: "could-not-check",
+		},
+	});
+	await startTake(frame);
+	await sendRecording(frame);
+	await spendTheBurst();
+
+	assert.ok(takeRow(frame), "the burst is spent and the take is offered back");
+	assert.equal(
+		transcription.calls.length,
+		3,
+		"the client's own attempts are the bound, and they all failed",
+	);
+	const retry = rowControl(frame, "Retry");
+	assert.ok(retry, "the transient class is the one with a Retry");
+	assert.ok(rowControl(frame, "Discard"), "and Discard sits beside it");
+
+	await act(async () => {
+		retry.click();
+	});
+	await settle();
+	await spendTheBurst();
+
+	assert.equal(
+		transcription.calls.length,
+		4,
+		"one more request, not a second burst",
+	);
+	assert.deepEqual(
+		transcription.calls[3].bytes,
+		transcription.calls[0].bytes,
+		"the retry spends the bytes already in hand",
+	);
+	assert.match(frame.textarea().value, /kept take/, "and the words land");
+	assert.equal(takeRow(frame), null, "the offer goes with the success");
+	await frame.unmount();
 	transcription.restore();
 	mic.next = null;
 });

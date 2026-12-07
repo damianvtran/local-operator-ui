@@ -1,4 +1,5 @@
 import {
+	DESKTOP_CONTRACT_REFUSAL_DETAIL,
 	DESKTOP_MACHINE_DETAIL,
 	DESKTOP_REFUSAL_CODE,
 	type DesktopResponse,
@@ -53,6 +54,12 @@ export type DesktopTransportOutcome = {
 	 * service open its server-update window (`daemon-status.ts`).
 	 */
 	serverUpdating?: boolean;
+	/**
+	 * Whether the validated request targets an admitted `/v1/desktop/` route.
+	 * Computed once alongside `desktopEndpoint(request)` so callers like
+	 * `BackendServiceManager` do not re-run `desktopRequestSchema.safeParse`.
+	 */
+	admittedPath?: boolean;
 };
 
 /**
@@ -116,15 +123,39 @@ export async function requestDesktopOutcome(
 	input: unknown,
 	backendUrl: string,
 	token: string | null,
+	signal?: AbortSignal,
 ): Promise<DesktopTransportOutcome> {
+	if (signal?.aborted) {
+		return {
+			response: {
+				status: 499,
+				body: { detail: { code: "request_aborted" } },
+			},
+			answered: false,
+		};
+	}
 	const parsed = desktopRequestSchema.safeParse(input);
 	if (!parsed.success) {
-		// Zod errors can carry user input. IPC errors must never serialize a key.
+		// Only the receipt arm's fixed-schema paths are safe to expose. In
+		// particular, Zod's unrecognized_keys message includes caller data.
+		const receiptIssues =
+			input !== null &&
+			typeof input === "object" &&
+			"op" in input &&
+			input.op === "attention.seen"
+				? parsed.error.issues.slice(0, 1).map((issue) => ({
+						loc: ["body", ...issue.path],
+						msg:
+							issue.code === "unrecognized_keys"
+								? "Extra fields are not permitted"
+								: issue.message,
+					}))
+				: null;
 		// Never sent: the schema refused it before a socket was opened.
 		return {
 			response: {
 				status: 422,
-				body: { detail: "Invalid desktop operation." },
+				body: { detail: receiptIssues ?? DESKTOP_CONTRACT_REFUSAL_DETAIL },
 			},
 			answered: false,
 		};
@@ -150,6 +181,7 @@ export async function requestDesktopOutcome(
 		};
 	}
 	const target = desktopEndpoint(request);
+	const admittedPath = target.path.startsWith(ADMITTED_PATH_PREFIX);
 	/*
 	 * Set the moment `fetch` resolves, and read by the catch below. It is the
 	 * whole content of the fix: everything after that line is a consequence of an
@@ -210,7 +242,12 @@ export async function requestDesktopOutcome(
 			},
 			body,
 			redirect: "error",
-			signal: AbortSignal.timeout(deadlineMs),
+			// A capabilities read can disambiguate a stale-schema 422; do not let
+			// an intermediary reuse the very advertisement we are rechecking.
+			...(request.op === "capabilities" ? { cache: "no-store" as const } : {}),
+			signal: signal
+				? AbortSignal.any([signal, AbortSignal.timeout(deadlineMs)])
+				: AbortSignal.timeout(deadlineMs),
 		});
 		answered = true;
 		const result = response.status === 204 ? null : await response.json();
@@ -219,6 +256,7 @@ export async function requestDesktopOutcome(
 				response: { status: 503, body: serverUpdatingBody() },
 				answered: true,
 				serverUpdating: true,
+				admittedPath,
 			};
 		}
 		if (request.op === "capabilities" && !token && result?.result) {
@@ -229,6 +267,7 @@ export async function requestDesktopOutcome(
 		return {
 			response: { status: response.status, body: result },
 			answered: true,
+			admittedPath,
 		};
 	} catch (error) {
 		/*
@@ -242,6 +281,16 @@ export async function requestDesktopOutcome(
 		 * "unreachable" (`backendErrorKind`), which is true for a refused socket and
 		 * false for a slow read.
 		 */
+		if (signal?.aborted) {
+			return {
+				response: {
+					status: 499,
+					body: { detail: { code: "request_aborted" } },
+				},
+				answered,
+				admittedPath,
+			};
+		}
 		if (deadlineExceeded(error)) {
 			return {
 				response: {
@@ -257,6 +306,7 @@ export async function requestDesktopOutcome(
 				 * an abort that never got a response is not.
 				 */
 				answered,
+				admittedPath,
 			};
 		}
 		return {
@@ -282,6 +332,7 @@ export async function requestDesktopOutcome(
 			 * "the ONE case" and the invariant it named was narrower than the code).
 			 */
 			answered,
+			admittedPath,
 		};
 	}
 }
@@ -290,8 +341,10 @@ export async function requestDesktop(
 	input: unknown,
 	backendUrl: string,
 	token: string | null,
+	signal?: AbortSignal,
 ): Promise<DesktopResponse> {
-	return (await requestDesktopOutcome(input, backendUrl, token)).response;
+	return (await requestDesktopOutcome(input, backendUrl, token, signal))
+		.response;
 }
 
 /**
@@ -377,12 +430,13 @@ const ADMITTED_PATH_PREFIX = "/v1/desktop/";
 export function desktopAnswerProvesPairing(
 	input: unknown,
 	response: { status: number },
+	admittedPath?: boolean,
 ): boolean {
+	if (response.status < 200 || response.status >= 300) return false;
+	if (admittedPath !== undefined) return admittedPath;
 	const parsed = desktopRequestSchema.safeParse(input);
 	if (!parsed.success) return false;
-	if (!desktopEndpoint(parsed.data).path.startsWith(ADMITTED_PATH_PREFIX))
-		return false;
-	return response.status >= 200 && response.status < 300;
+	return desktopEndpoint(parsed.data).path.startsWith(ADMITTED_PATH_PREFIX);
 }
 
 export function trustedDesktopFrame(actual: string, expected: string): boolean {
@@ -427,12 +481,17 @@ export function trustedDesktopFrame(actual: string, expected: string): boolean {
 export function markUpdating(
 	input: unknown,
 	response: DesktopResponse,
+	admittedPath?: boolean,
 ): DesktopResponse {
 	if (response.status !== 503) return response;
-	const parsed = desktopRequestSchema.safeParse(input);
-	if (!parsed.success) return response;
-	if (!desktopEndpoint(parsed.data).path.startsWith(ADMITTED_PATH_PREFIX))
-		return response;
+	if (admittedPath !== undefined) {
+		if (!admittedPath) return response;
+	} else {
+		const parsed = desktopRequestSchema.safeParse(input);
+		if (!parsed.success) return response;
+		if (!desktopEndpoint(parsed.data).path.startsWith(ADMITTED_PATH_PREFIX))
+			return response;
+	}
 	const body = response.body as { detail?: unknown } | null;
 	const detail = body?.detail;
 	if (typeof detail === "string")

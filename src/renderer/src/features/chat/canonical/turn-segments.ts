@@ -59,10 +59,17 @@
  * the foot, the stamp and the caption key on, and nothing here changes that.
  */
 
-import {
-	DEFAULT_TRANSCRIPT_DISPLAY_MODE,
-	type TranscriptDisplayMode,
-} from "../transcript-display-mode";
+/*
+ * The bar words below are read through `t()` per call, never captured in a
+ * module constant: a constant is frozen in whichever locale was active at
+ * import, which is how these labels stayed English under every locale. The
+ * relative specifier (not `@shared/i18n`) keeps the renderer's query-client
+ * stack out of the model bundles that import this file; it is the same
+ * `t()` instance `@shared/i18n` re-exports.
+ */
+import { t } from "../../../../../i18n/messages";
+import { OPERATOR_ACTOR } from "../components/trace/receipt-row-model";
+import type { TranscriptDisplayMode } from "../transcript-display-mode";
 import {
 	type TranscriptRecord,
 	isInterruptedFault,
@@ -173,12 +180,46 @@ export function triggerOf(record: TranscriptRecord): TriggerKind | null {
 			// Bridge is peer traffic, not a new operator turn. Reuse the peer
 			// trigger so every segment label and quiet-cycle rule agrees.
 			if (record.customType === "team_bridge_message") return "peer";
+			/*
+			 * THE OPERATOR'S OWN MESSAGE TO A CHILD IS A USER TURN (agent review
+			 * round 1, M1). It rides the `hub_message` row shape because the core
+			 * stamps it with the same marker, but it is the human's instruction,
+			 * not the parent agent's relay: as a `hub_message` trigger it counted
+			 * as a quiet-group receipt and folded under `Ran 1 command` in the
+			 * child reader, hiding the words the reader had just typed. As a
+			 * `user` trigger it splits the group, stays visible when the turn
+			 * collapses, and opens a response cycle - exactly as the parent's own
+			 * user row does. Positive provenance only (`actor` off the marker).
+			 */
+			if (
+				record.customType === "hub_message" &&
+				record.receipt?.actor === OPERATOR_ACTOR
+			)
+				return "user";
 			return CONTINUATION_CUSTOMS.has(record.customType)
 				? (record.customType as TriggerKind)
 				: null;
 		default:
 			return null;
 	}
+}
+
+/** The leading trigger retained by a journal segment that is not yet hydrated. */
+export function collapsedTriggerOf(
+	record: Extract<TranscriptRecord, { kind: "collapsed_segment" }>,
+): TriggerKind | null {
+	const lk = record.labelKind;
+	if (!lk) return null;
+	if (lk.kind === "wake") return "wake";
+	if (lk.kind === "peer") return "peer";
+	if (lk.kind === "job") return "job_result";
+	if (lk.kind === "group") {
+		if (lk.family === "peer") return "peer";
+		if (lk.family === "wake" || lk.family === "mixed") return "wake";
+		if (lk.family === "job") return "job_result";
+		if (lk.family === "monitor") return "monitor_prompt";
+	}
+	return null;
 }
 
 /**
@@ -386,6 +427,17 @@ export function cyclesOf(
 			 */
 			if (isQuietTurnClose(record)) isClose[i] = true;
 			stepAhead = true;
+		} else if (record.kind === "collapsed_segment") {
+			if (record.closesQuietly) isClose[i] = true;
+			// A leading receipt/trigger inside the collapsed span resets `stepAhead`
+			// for prose before the span (the trigger came before the span's steps in
+			// raw order); an ordinary tool span with no leading trigger leaves
+			// `stepAhead = true` so preceding narration stays narration.
+			if (collapsedTriggerOf(record) !== null) {
+				stepAhead = false;
+			} else if (record.isStep || record.closesQuietly) {
+				stepAhead = true;
+			}
 		} else if (
 			record.kind === "assistant" &&
 			!record.streaming &&
@@ -407,14 +459,44 @@ export function cyclesOf(
 		let firstStepIndex = -1;
 		const initiators: TriggerKind[] = [];
 		for (let j = start; j < i; j += 1) {
-			const trigger = triggerOf(records[j]);
-			if (firstStepIndex === -1 && records[j].kind === "tool") {
+			const row = records[j];
+			const trigger =
+				row.kind === "collapsed_segment"
+					? collapsedTriggerOf(row)
+					: triggerOf(row);
+			// For a collapsed_segment, its trigger precedes its steps, so record the
+			// trigger before marking `firstStepIndex` on the same record.
+			if (
+				row.kind === "collapsed_segment" &&
+				trigger !== null &&
+				firstStepIndex === -1
+			) {
+				initiators.push(trigger);
+			}
+			if (
+				firstStepIndex === -1 &&
+				(row.kind === "tool" ||
+					(row.kind === "collapsed_segment" && row.isStep))
+			) {
 				firstStepIndex = j;
 			}
 			// Initiators are what preceded the work, except that a `user` row
 			// anywhere in the cycle is a request (a steer arrives mid-work).
-			if (trigger !== null && (firstStepIndex === -1 || trigger === "user")) {
+			if (
+				row.kind !== "collapsed_segment" &&
+				trigger !== null &&
+				(firstStepIndex === -1 || trigger === "user")
+			) {
 				initiators.push(trigger);
+			}
+		}
+		// A quiet-close `collapsed_segment` (`closesQuietly: true`) carries both
+		// its leading trigger (`wake` / `peer`) and its closing `no_reply` in one
+		// record at `records[i]`, so check its trigger when no earlier step ran.
+		if (record.kind === "collapsed_segment" && firstStepIndex === -1) {
+			const selfTrigger = collapsedTriggerOf(record);
+			if (selfTrigger !== null) {
+				initiators.push(selfTrigger);
 			}
 		}
 
@@ -513,7 +595,11 @@ export function electAnswer(
 	}
 	for (let i = cycles.length - 1; i >= 0; i -= 1) {
 		if (cycles[i].class !== "response") continue;
-		if (isQuietTurnClose(records[cycles[i].closeIndex])) {
+		const close = records[cycles[i].closeIndex];
+		if (
+			isQuietTurnClose(close) ||
+			(close.kind === "collapsed_segment" && close.closesQuietly)
+		) {
 			/*
 			 * A quiet close is excluded AS A CANDIDATE ONLY (design §5(c)): the run
 			 * handed the reader nothing, so nothing may carry the caption, the foot
@@ -645,6 +731,8 @@ export function partitionRun(
 	options: RowPredicates & {
 		from: number;
 		pinned: (record: TranscriptRecord) => boolean;
+		/** In-flow UI after these rows ends a disclosure, but does not pin its anchor. */
+		inlineBoundaryAfter?: ReadonlySet<string>;
 		/**
 		 * How the transcript draws this run. Omitted (or `by-turn`) is the shipped
 		 * condensation; `by-response` adds every settled text-bearing row to the
@@ -682,14 +770,17 @@ export function partitionRun(
 	 * a run can have several response closes and all of them stay.
 	 */
 	for (const cycle of cycles) {
+		const close = records[cycle.closeIndex];
 		if (
 			cycle.class === "response" &&
-			!isQuietTurnClose(records[cycle.closeIndex])
+			!isQuietTurnClose(close) &&
+			!(close.kind === "collapsed_segment" && close.closesQuietly)
 		)
 			visible.add(cycle.closeIndex);
 	}
 	if (cycles.length > 0) {
 		const last = cycles[cycles.length - 1];
+		const close = records[last.closeIndex];
 		/*
 		 * A QUIET CLOSE IS NOT FORCED VISIBLE (design §10.10: "the row is hidden at
 		 * paint"). It paints nothing, so forcing it on screen would only split
@@ -698,93 +789,32 @@ export function partitionRun(
 		 * close for every closure consumer (above and in `electAnswer`), and the
 		 * collapsible gate carries it via `quietCloseId` instead.
 		 */
-		if (!isQuietTurnClose(records[last.closeIndex])) {
+		if (
+			!isQuietTurnClose(close) &&
+			!(close.kind === "collapsed_segment" && close.closesQuietly)
+		) {
 			visible.add(last.closeIndex);
 		}
 	}
-	const responseCycleRows = new Set<number>();
 	/*
-	 * V5 IS SCOPED TO A RESPONSE CYCLE (review round 3, finding 2). A handover in a
-	 * cycle that is ANSWERING something (the request, a job, a hub relay, a monitor
-	 * prompt) is the operator's bar case. A COMMENTARY cycle's close is a different
-	 * fact - post-terminal chatter - and pinning it made a narration-only tail
-	 * unfold (measured: `turn-collapse-model.test.mjs`'s post-terminal wake shape).
-	 * V2 still keeps the run's LAST close, so a commentary close that ends the run
-	 * stays on screen; only one that would otherwise fold does.
-	 *
-	 * A ROW IS A MEMBER OF THE CYCLE THAT CONTAINS IT, on its index range: every
-	 * emitted response cycle contributes `start..closeIndex`, and the OPEN TAIL
-	 * (rows after the last close, plus a run with no close at all) is covered
-	 * separately below. An anchor on `closeIndex` alone is not enough - a row that
-	 * is still being written has no close yet, and F5's monotonicity invariant
-	 * caught it (`U F T T F T A`: the row left the set when a step demoted it from
-	 * close to narration, before the cycle that owns it had a close).
+	 * Pin every user row and every paintable assistant row (`options.paints` —
+	 * both streaming and settled, whether `callsTools` is true or false, in both
+	 * `by-turn` and `by-response` modes). Helpful mid-turn progress narration
+	 * (e.g. "I'll start by reading the delivery guide...", "Dispatching the
+	 * coder...") stays visible inline and splits tool groups around it instead
+	 * of being swallowed inside one huge tool bar. Empty tool-call-only assistant
+	 * rows (`!options.paints(record)`, e.g. `text === ""` with no inline UI) stay
+	 * unpinned so consecutive tool calls without intervening prose still collapse
+	 * into ONE unified tool group. `electAnswer` is untouched, so only the true
+	 * closing answer carries `closesTurn` and its bottom action/timestamp bar.
 	 */
-	for (const cycle of cycles) {
-		if (cycle.class !== "response") continue;
-		for (let i = cycle.start; i <= cycle.closeIndex; i += 1) {
-			responseCycleRows.add(i);
-		}
-	}
-	/*
-	 * THE OPEN TAIL belongs to the cycle that will own it, and an unfinished cycle
-	 * has stated no close yet. `cyclesOf` only emits a cycle at a close, so two
-	 * shapes would otherwise lose their pin mid-stream: a run with no close at all
-	 * (its FIRST cycle is a response by `cyclesOf`'s head rule) and the rows after
-	 * the last response cycle's close, which are the cycle currently being written.
-	 * Both are covered here so a live handover does not vanish when the next call
-	 * arrives and reappear when its turn closes.
-	 *
-	 * THE TAIL STARTS AT 0, not 1: a head-cut run has no opening user row, so its
-	 * first row is a record whose own bar depends on this clause (round 4, C2 -
-	 * `partitionRun([F, T], { from: 0 })` lost `F0`).
-	 */
-	const last = cycles.at(-1);
-	const openTailFrom =
-		last === undefined
-			? 0
-			: last.class === "response"
-				? last.closeIndex + 1
-				: records.length;
-	for (let i = openTailFrom; i < records.length; i += 1) {
-		responseCycleRows.add(i);
-	}
 	records.forEach((record, index) => {
 		if (index < options.from) return;
 		if (record.kind === "user") visible.add(index);
-		else if (
-			options.paints(record) &&
-			/*
-			 * BOTH HALVES: V4 keeps the stop-declared lead-in rows the shape test
-			 * cannot see (they carry calls), and V5 keeps every handover the phase
-			 * declaration is missing - but only inside a RESPONSE cycle (see above).
-			 * Written as an OR rather than folded into one predicate so neither
-			 * clause can lose the population the other exists for.
-			 */
-			(reportsCompletedThought(record) ||
-				(isFinalResponse(record) && responseCycleRows.has(index)))
-		) {
+		else if (record.kind === "assistant" && options.paints(record)) {
 			visible.add(index);
 		}
 	});
-
-	/*
-	 * BY-RESPONSE WIDENING (issue #756). The reader asked to see every settled
-	 * response rather than only the rows the invariant is forced to keep, so every
-	 * settled text-bearing row joins the visible set - `streaming` rows are
-	 * excluded because the in-flight cycle is drawn in place by the liveness rule
-	 * anyway, and `paints` excludes an assistant row that carries no text. This
-	 * runs AFTER the clauses above and only ever ADDS, which is what keeps
-	 * `by-turn` untouched and keeps the elected answer's marking intact: the
-	 * answer is still `electAnswer`'s, and no clause is recomputed.
-	 */
-	if ((options.mode ?? DEFAULT_TRANSCRIPT_DISPLAY_MODE) === "by-response") {
-		records.forEach((record, index) => {
-			if (index < options.from) return;
-			if (record.kind !== "assistant" || record.streaming) return;
-			if (options.paints(record)) visible.add(index);
-		});
-	}
 
 	const segments: SegmentSpan[] = [];
 	let open: number | null = null;
@@ -792,8 +822,12 @@ export function partitionRun(
 		if (visible.has(i)) {
 			if (open !== null) segments.push({ from: open, to: i - 1 });
 			open = null;
-		} else if (open === null) {
-			open = i;
+		} else {
+			open ??= i;
+			if (options.inlineBoundaryAfter?.has(records[i].id)) {
+				segments.push({ from: open, to: i });
+				open = null;
+			}
 		}
 	}
 	if (open !== null) segments.push({ from: open, to: records.length - 1 });
@@ -856,15 +890,15 @@ export type QuietGroupFamily = "peer" | "wake" | "monitor" | "job" | "mixed";
 export function quietGroupLabel(family: QuietGroupFamily): string {
 	switch (family) {
 		case "peer":
-			return "Peer messages";
+			return t("ui.chat.canonical.segment.group.peer");
 		case "wake":
-			return "Wake messages";
+			return t("ui.chat.canonical.segment.group.wake");
 		case "monitor":
-			return "Monitor messages";
+			return t("ui.chat.canonical.segment.group.monitor");
 		case "job":
-			return "Job results";
+			return t("ui.chat.canonical.segment.group.job");
 		default:
-			return "Messages";
+			return t("ui.chat.canonical.segment.group.mixed");
 	}
 }
 
@@ -976,15 +1010,17 @@ export function segmentLabelKind(
 export function labelWordOf(kind: SegmentLabelKind | null): string | null {
 	switch (kind?.kind) {
 		case "steered":
-			return "Steered";
+			// The same word, and the same meaning, as the receipt group's
+			// `Steered` flag: the reader redirected the running turn.
+			return t("ui.chat.canonical.fold.receipt.steered");
 		case "wake":
-			return "Wake";
+			return t("ui.chat.canonical.segment.label.wake");
 		case "peer":
-			return "Peer message";
+			return t("ui.chat.canonical.segment.label.peer");
 		case "job":
-			return "Job result";
+			return t("ui.chat.canonical.segment.label.job");
 		case "ask":
-			return "Ask";
+			return t("ui.chat.canonical.segment.label.ask");
 		case "group":
 			return quietGroupLabel(kind.family);
 		default:

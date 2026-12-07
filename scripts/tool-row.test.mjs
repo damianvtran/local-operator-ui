@@ -158,6 +158,62 @@ test("the summary is the identity arguments, not the payload", () => {
 	assert.equal(summaryFromArgs("eval", null), "eval");
 });
 
+test("an ask row extracts the first question and never leaks scalar timeout metadata", () => {
+	assert.equal(
+		summaryFromArgs("ask", {
+			questions: [
+				{
+					id: "env",
+					question: "  Which environment should\nI deploy to?  ",
+				},
+				{ id: "when", question: "When?" },
+			],
+			timeout: "45m",
+			urgent: true,
+		}),
+		"Which environment should I deploy to?",
+	);
+	assert.equal(
+		summaryFromArgs("ASK", {
+			questions: [{ question: "   " }, { question: "Ship release notes?" }],
+			timeout: "15m",
+		}),
+		"Ship release notes?",
+	);
+	assert.equal(
+		summaryFromArgs("ask", {
+			question: "  Confirm staging rollout?  ",
+			timeout: "30m",
+		}),
+		"Confirm staging rollout?",
+	);
+	// Without question text, return empty instead of falling through to `45m`.
+	assert.equal(summaryFromArgs("ask", { timeout: "45m", urgent: true }), "");
+	assert.equal(summaryFromArgs("ask", {}), "");
+	assert.equal(summaryFromArgs("ask", null), "ask");
+	assert.deepEqual(
+		toolRowLabel(
+			"ask",
+			summaryFromArgs("ask", { timeout: "45m" }),
+			null,
+			false,
+		),
+		{ verb: "Asked", object: "" },
+	);
+	assert.deepEqual(
+		toolRowLabel(
+			"ask",
+			summaryFromArgs("ask", {
+				questions: [{ question: "Deploy staging?" }],
+				timeout: "45m",
+			}),
+			null,
+			false,
+		),
+		{ verb: "Asked", object: "Deploy staging?" },
+	);
+});
+
 test("a send row leads with the delivery mode", () => {
 	// The row truncates from the right, so with the marker after the target
 	// three calls to the same peer with three different delivery promises paint
@@ -1730,9 +1786,10 @@ test("the head set is skipped without a mark, and the estimate follows the size 
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
+	// `turnHeads` exits early with `NO_TURN_HEADS` whenever `!hasMark`, before calling `agentTurnHeads(rows)`.
 	assert.match(
 		transcript,
-		/\(hasMark \? agentTurnHeads\(rows\) : NO_TURN_HEADS\)/,
+		/if \(!hasMark\) \{[\s\S]{0,120}?return NO_TURN_HEADS;[\s\S]{0,200}?agentTurnHeads\(rows\)/,
 		"a pane with no mark never walks the turn partition",
 	);
 	assert.match(
@@ -1822,7 +1879,7 @@ test("a pictureless agent's transcript is D11's exactly: no mark, no placeholder
 	/* With no mark the head set is empty, so no row is asked to draw one. */
 	assert.match(
 		transcript,
-		/const hasMark = agentMark !== null;\s*const turnHeads = useMemo\(\s*\(\) => \(hasMark \? agentTurnHeads\(rows\) : NO_TURN_HEADS\),/,
+		/const hasMark = agentMark !== null;[\s\S]{0,180}?const turnHeads = useMemo\(\(\) => \{\s*if \(!hasMark\) \{[\s\S]{0,120}?return NO_TURN_HEADS;/,
 	);
 	const page = readFileSync(
 		"src/renderer/src/features/chat/components/chat-page.tsx",
@@ -1935,7 +1992,10 @@ test("the transcript no longer renders a Writing row", () => {
  */
 const WIDTH_CAP_DECLARATION = /max-width\s*:\s*([^;}]+)/g;
 const CH_UNIT = /[\d.]+ch\b/g;
-const CELL_CAP_RULES = /\.lo-markdown th,\s*\.lo-markdown td\s*\{[^}]*\}/g;
+// Keep the exclusion on both cells: inline UI gets its own styling, and
+// `:where()` excludes it without increasing the markdown rule's specificity.
+const CELL_CAP_RULES =
+	/(?:^|(?<=[{}]))\s*\.lo-markdown th:where\(:not\(\[data-lo-inline-ui\] \*\)\),\s*\.lo-markdown td:where\(:not\(\[data-lo-inline-ui\] \*\)\)\s*\{[^}]*\}/g;
 const CELL_CAP_VALUE = /max-width\s*:\s*64ch/;
 const CELL_CAP_WORD_BREAK = /word-break\s*:\s*normal/;
 const CELL_CAP_OVERFLOW_WRAP = /overflow-wrap\s*:\s*break-word/;
@@ -2715,6 +2775,8 @@ const detailBundle = await build({
 		contents: [
 			'export * from "./src/renderer/src/features/chat/components/trace/tool-detail-model";',
 			'export * from "./src/renderer/src/features/chat/components/trace/receipt-row-model";',
+			// The same i18n instance the models see, for the locale-switch case.
+			'export { clearRegisteredCatalogues, registerCatalogue, setLocale } from "@shared/i18n";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -2732,6 +2794,10 @@ const {
 	detailOverflowLabel,
 	detailText,
 	hasDetail,
+	hubFields,
+	hubIdentity,
+	hubSenderName,
+	jobResultSenderLabel,
 	linesBelowFold,
 	peerFields,
 	peerHasDetail,
@@ -2745,6 +2811,7 @@ const {
 	wakeIsCatchup,
 	wakePromptBody,
 	wakeReceiptHeadline,
+	...detailI18n
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(detailBundle.outputFiles[0].text).toString("base64")}`
 );
@@ -2915,6 +2982,44 @@ test("a capped section says how much of itself is not shown", () => {
 	assert.equal(detailOverflowLabel(1), "… 1 more line");
 	assert.equal(detailOverflowLabel(3), "… 3 more lines");
 	assert.equal(detailOverflowLabel(0), "… 0 more lines");
+});
+
+test("a subtree past the walk's depth cap says so, in the reader's words", () => {
+	// Nine levels: deeper than `MAX_DEPTH` (8), so the walk prints the marker
+	// in place of the leaves rather than recursing.
+	let deep = { leaf: "x" };
+	for (let i = 0; i < 9; i += 1) deep = { nested: deep };
+	const values = argumentLines({ deep }).map((line) => line.value);
+	assert.ok(values.includes("… deeper values not shown"), values.join("|"));
+	assert.equal(values.includes("x"), false);
+});
+
+/*
+ * Both markers are read through `t()` per call (a module constant would be
+ * frozen in the locale active at import), and the count takes the locale's
+ * plural arms: French CLDR puts 0 in `one`, English does not.
+ */
+test("the detail pane's overflow markers follow the active locale", () => {
+	const i18n = detailI18n;
+	i18n.registerCatalogue("fr", {
+		"ui.chat.canonical.tool_row.detail.more_lines":
+			"{count, plural, one {⟦fr⟧ # ligne} other {⟦fr⟧ # lignes}}",
+		"ui.chat.canonical.tool_row.detail.deeper_values": "⟦fr⟧ deeper",
+	});
+	i18n.setLocale("fr");
+	try {
+		assert.equal(detailOverflowLabel(0), "⟦fr⟧ 0 ligne");
+		assert.equal(detailOverflowLabel(3), "⟦fr⟧ 3 lignes");
+		let deep = { leaf: "x" };
+		for (let i = 0; i < 9; i += 1) deep = { nested: deep };
+		assert.ok(
+			argumentLines({ deep }).some((line) => line.value === "⟦fr⟧ deeper"),
+		);
+	} finally {
+		i18n.setLocale("en");
+		i18n.clearRegisteredCatalogues();
+	}
+	assert.equal(detailOverflowLabel(3), "… 3 more lines");
 });
 
 test("a sub-pixel overhang is not a line below the fold", () => {
@@ -3322,6 +3427,158 @@ test("a peer delivery is projected from its human fields, with the envelope as a
 	assert.equal(bare.body, "");
 	assert.equal(bare.sender.pid, "");
 	assert.equal(peerSummary(bare.sender, bare.body), "another session");
+});
+
+test("hubSenderName returns clean sender name without Reply requested / Steered tags", () => {
+	const labels = { operator: "You", parent: "Parent agent" };
+	// Subagent with expectsReply: strips trailing " · Reply requested" while hubIdentity keeps it.
+	const subagent = hubFields({
+		direction: "to_parent",
+		label: "design-reviewer",
+		job_id: "job-77",
+		expects_reply: true,
+		body: "Please inspect the header alignment.",
+		sender: { conversation_name: "fallback-conv", session_id: "sess-123" },
+	});
+	assert.equal(hubSenderName(subagent, labels), "design-reviewer");
+	assert.equal(
+		hubIdentity(subagent, labels),
+		"design-reviewer · Reply requested",
+	);
+
+	// Prefers sender.conversationName and peerName(sender) (cwd basename, 8-char sessionId) ahead of jobId.
+	const convNamed = hubFields({
+		direction: "to_parent",
+		job_id: "job-77",
+		steer: true,
+		body: "Status update.",
+		sender: { conversation_name: "platform-scout", session_id: "sess-123" },
+	});
+	assert.equal(hubSenderName(convNamed, labels), "platform-scout");
+
+	assert.equal(
+		hubSenderName(
+			hubFields({
+				direction: "to_parent",
+				job_id: "job-77",
+				body: "done",
+				sender: {
+					cwd: "/Users/damian/local-operator-ui",
+					session_id: "01J8ZQ4K7XABCDEF0123456789",
+				},
+			}),
+			labels,
+		),
+		"local-operator-ui/",
+	);
+	assert.equal(
+		hubSenderName(
+			hubFields({
+				direction: "to_parent",
+				body: "done",
+				sender: { session_id: "01J8ZQ4K7XABCDEF0123456789" },
+			}),
+			labels,
+		),
+		"01J8ZQ4K",
+	);
+	assert.equal(
+		hubSenderName(
+			hubFields({ direction: "to_parent", job_id: "job-77", body: "done" }),
+			labels,
+		),
+		"job-77",
+	);
+	const parentSteer = hubFields({
+		direction: "to_child",
+		steer: true,
+		body: "Switch branch.",
+	});
+	assert.equal(hubSenderName(parentSteer, labels), "Parent agent");
+	// Without host labels or named sender, hubSenderName returns null rather than unlocalized English.
+	assert.equal(hubSenderName(parentSteer), null);
+	assert.equal(hubIdentity(parentSteer, labels), "Parent agent · Steered");
+	assert.equal(
+		hubSenderName(hubFields({ direction: "to_parent", body: "done" }), labels),
+		null,
+	);
+	assert.equal(hubSenderName(hubFields({ body: "note" }), labels), null);
+});
+
+test("jobResultSenderLabel extracts background job / subagent label from header line only", () => {
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"background job 'worker-0' completed (pinned anthropic/claude-sonnet-5-5, ran on openai/gpt-6.1-sol):",
+			text: "background job 'worker-0' completed:\nReviewed the change.",
+		}),
+		"worker-0",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "background job 'worker-3' failed: Provider connection failed.",
+		}),
+		"worker-3",
+	);
+	// CRLF bare-header and status lines match cleanly without trailing CR breaking $.
+	assert.equal(
+		jobResultSenderLabel({
+			text: "background job 'win-bare'\r\nLine two.",
+		}),
+		"win-bare",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			text: "subagent 'win-scout' completed\r\nDone.",
+		}),
+		"win-scout",
+	);
+	// Apostrophe inside the quoted label survives intact without swallowing later quotes.
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"background job 'damian's build' completed: track 'Dawn' completed",
+		}),
+		"damian's build",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "subagent 'research-scout' completed:\nFound 3 references.",
+		}),
+		"research-scout",
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			text: 'subagent "qa-verifier" finished\nAll checks passed.',
+		}),
+		"qa-verifier",
+	);
+	// Format/control hazards are stripped through senderField.
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "background job 'rev\u202Eiew\u001b[31m-job' completed",
+		}),
+		"review-job",
+	);
+	// Unnamed prose, empty labels, and body-only matches return null.
+	assert.equal(
+		jobResultSenderLabel({
+			headline:
+				"The independent reviewer finished inspecting every requested report.",
+		}),
+		null,
+	);
+	assert.equal(
+		jobResultSenderLabel({
+			headline: "Ordinary note\nbackground job 'ignored-body' completed:",
+		}),
+		null,
+	);
+	assert.equal(
+		jobResultSenderLabel({ headline: "background job '   ' completed" }),
+		null,
+	);
+	assert.equal(jobResultSenderLabel({}), null);
 });
 
 test("a wake receipt is the headline, and its prompt is the part behind the envelope", () => {
@@ -3918,8 +4175,8 @@ test("the line, the hint and every control read the one pair", () => {
 	);
 	assert.match(
 		page,
-		/mode: turnAlive \? "steer" : "prompt",/,
-		"the send mode reads the pair",
+		/mode: turnAliveRef\.current \? "steer" : "prompt",/,
+		"the send mode reads the pair, through the ref the page refreshes after the awaits (busy delivery)",
 	);
 	// NOTHING may go back to the raw field - that is the blanking defect this
 	// pair exists to remove, in every one of its consumers.
@@ -6318,6 +6575,7 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 		`.bridge-resolver-${process.pid}.mjs`,
 	);
 	await writeFile(path, resolverBundle.outputFiles[0].text);
+	let client;
 	try {
 		const {
 			bridgeConversationResolver,
@@ -6325,7 +6583,12 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 			radientUserKeys,
 			QueryClient,
 		} = await import(pathToFileURL(path).href);
-		const client = new QueryClient();
+		client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+				mutations: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+			},
+		});
 		assert.equal(
 			bridgeConversationResolver(undefined),
 			null,
@@ -6384,6 +6647,7 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 			"Posted in #release · Tagged",
 		);
 	} finally {
+		client?.clear();
 		await unlink(path);
 	}
 });
@@ -6852,14 +7116,21 @@ test("the mark is named by the speaking agent, through every hand-off", () => {
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
 		"utf8",
 	);
+	// Memoized `CollapsedBarEntry` and `UnifiedTranscriptSlot` ask arms add draw
+	// sites alongside `TranscriptRow` and `renderEntry`; assert every site passes `name`.
+	const allAvatarSites = transcript.match(/<MessageAvatar\b[^>]*>/g) ?? [];
+	const namedAvatarSites =
+		transcript.match(
+			/<MessageAvatar mark=\{(?:props\.)?agentMark\} name=\{(?:props\.)?agentName\} \/>/g,
+		) ?? [];
+	assert.ok(
+		namedAvatarSites.length >= 2,
+		"expected at least the open row and bar draw sites",
+	);
 	assert.equal(
-		(
-			transcript.match(
-				/<MessageAvatar mark=\{agentMark\} name=\{agentName\} \/>/g,
-			) ?? []
-		).length,
-		3,
-		"all three draw sites (the open row, the fold header and the bar) hand the name to the mark",
+		namedAvatarSites.length,
+		allAvatarSites.length,
+		"every draw site hands the speaking agent name to MessageAvatar",
 	);
 
 	const content = readFileSync(
@@ -6933,13 +7204,13 @@ test("the verb gives way after the object: it truncates instead of overflowing, 
 	);
 });
 
-test("a pure locale switch repaints a collapsed fold's live clause: the row groups are keyed on the locale (QA Q1)", () => {
+test("a pure locale switch repaints condensed bar headers: the collapse memo is keyed on the locale (QA Q1)", () => {
 	/*
-	 * `rowGroups` caches `foldLive()` output, which carries `toolVerb()` text, so
-	 * a memo keyed only on the rows leaves the old language on a collapsed fold
-	 * until its rows change. The pane subscribes with `useI18nLocale()`; that
-	 * value has to be a dependency of the memo. Source guard because the memo
-	 * lives inside a 5k-line component that cannot be mounted here.
+	 * `collapse` caches `collapsePlan` output (`proseSummary`, `label`, `title`),
+	 * so a memo keyed only on structural row keys leaves the old language on a
+	 * condensed bar until its rows change. The pane subscribes with
+	 * `useI18nLocale()`; that value has to be a dependency of the memo. Source
+	 * guard because the memo lives inside a 5k-line component.
 	 */
 	const source = readFileSync(
 		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
@@ -6952,9 +7223,29 @@ test("a pure locale switch repaints a collapsed fold's live clause: the row grou
 	);
 	assert.match(
 		source,
-		/\}, \[visible, paneIsLive, paneGap, recordIndex, locale\]\);/,
-		"rowGroups is keyed on the locale",
+		/\}, \[collapseKey, sessionId, transcript\.viewEpoch, locale\]\);/,
+		"collapse is keyed on the locale",
 	);
+});
+
+/*
+ * The empty-container marker is the UI's own (the producer's `(empty)` stream
+ * bodies never reach `resultLines`), so it is keyed and read per call.
+ */
+test("the detail pane's empty-result marker follows the active locale", () => {
+	const i18n = detailI18n;
+	i18n.registerCatalogue("fr", {
+		"ui.chat.canonical.tool_row.detail.empty": "(⟦fr⟧ vide)",
+	});
+	i18n.setLocale("fr");
+	try {
+		assert.equal(detailText(resultLines("{}")), "(⟦fr⟧ vide)");
+		assert.equal(detailText(resultLines('{"a": {}}')), "(⟦fr⟧ vide)");
+	} finally {
+		i18n.setLocale("en");
+		i18n.clearRegisteredCatalogues();
+	}
+	assert.equal(detailText(resultLines("{}")), "(empty)");
 });
 
 test("C3: painted argument-summary words are keyed, and stay bidi-free for the copy path", () => {

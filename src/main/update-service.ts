@@ -12,6 +12,7 @@ import {
 	closeSync,
 	createReadStream,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
@@ -22,6 +23,7 @@ import {
 	statfsSync,
 	writeFileSync,
 } from "node:fs";
+import { rm } from "node:fs/promises";
 import * as https from "node:https";
 import { homedir, tmpdir } from "node:os";
 import * as path from "node:path";
@@ -30,18 +32,22 @@ import { promisify } from "node:util";
 import {
 	net,
 	type BrowserWindow,
+	type IpcMainInvokeEvent,
 	Notification,
 	app,
 	ipcMain,
 	powerMonitor,
 } from "electron";
+import * as electron from "electron";
 import {
 	CancellationToken,
 	type UpdateInfo,
 	autoUpdater,
 } from "electron-updater";
+import type { AppUpdaterEvents } from "electron-updater/out/AppUpdater";
 import { t } from "../i18n";
 import { currentLocaleState, isLanguageTag } from "../i18n/locale";
+import type { CombinedUpdateResult } from "../shared/combined-update";
 import {
 	type DriftAbsence,
 	type DriftRestartHold,
@@ -52,7 +58,17 @@ import {
 	servingInstallReadings,
 } from "./backend-version-drift";
 import type { BackendServiceManager } from "./backend/backend-service";
+import type { IdleStopResult } from "./backend/desktop-idle-update";
 import { applyHoldLocale } from "./main-locale";
+import {
+	isOvernightUpdateAllowed,
+	overnightTargets,
+	runOvernightCutover,
+} from "./overnight-update-policy";
+import {
+	readOvernightUpdatePreference,
+	writeOvernightUpdatePreference,
+} from "./overnight-update-preference";
 import {
 	type UpdateReport,
 	type UpdateReportFailureKind,
@@ -88,8 +104,11 @@ import {
 import { LogFileType, logger } from "./backend/logger";
 import {
 	type ManagedUpdateOutcome,
+	OvernightPromotionDeferred,
 	managedPythonRoot,
 	publishedBackendVersion,
+	readManagedSelection,
+	retainManagedOvernightPredecessors,
 	updateManagedPython,
 } from "./backend/managed-python";
 import { managedPythonOptions } from "./backend/managed-python-options";
@@ -157,6 +176,7 @@ import {
 	type StagedSignatureFacts,
 	type UpdateFileMetadata,
 	appBundleFromExecutable,
+	buildPipRescueCommand,
 	buildPipUpgradeCommand,
 	buildWatchdogPlan,
 	classifyGlobalInstall,
@@ -166,6 +186,7 @@ import {
 	compareVersions,
 	didSourceRebuildLand,
 	didUpgradeLand,
+	diskImageLaunchBlock,
 	evaluateBundleSeal,
 	evaluateLaunchDuringInstall,
 	evaluatePendingInstall,
@@ -182,11 +203,16 @@ import {
 	installPointerPath,
 	installedBundleSealBlock,
 	installerSearchPath,
+	isDiskImageLaunch,
 	isInstallInFlight,
 	matchArtifactMetadata,
 	measureDirectoryBytes,
+	moveToApplications,
 	parsePipShowVersion,
 	parseSealViolations,
+	pendingInstallMarkerPath,
+	pendingServerUpdateMarkerPath,
+	readFreeBytes,
 	readInstallIdentity,
 	readLastInstallAttempt,
 	readPendingInstallMarker,
@@ -203,6 +229,7 @@ import {
 	resolveStagedArtifactPath,
 	shipItCacheDir,
 	shipItJobLabel,
+	shouldAttemptPipRescue,
 	stagedSignatureBlock,
 	verifyStagedArtifact,
 	watchdogIsOurs,
@@ -214,8 +241,16 @@ import {
 	zipMainExecutableEntry,
 } from "./update-install";
 import {
+	type TransferUpdateOperation,
+	acquireUpdateOperation,
+	currentUpdateOperation,
+	runUpdateOperation,
+} from "./update-operation";
+import {
 	DITTO_PATH,
 	EXTRACTION_TIMEOUT_MS,
+	INSTALLER_TOKEN,
+	STAY_CLOSED_SHIPIT_ELECTRON_VERSION,
 	type StagedBundleReading,
 	buildInstallerSpawn,
 	evaluateStagedBundle,
@@ -305,6 +340,12 @@ const CACHE_DIR_NAME_OK_REGEX = /^[A-Za-z0-9._-]+$/;
 const UPDATER_CACHE_PENDING_FILE_REGEX = /\.zip$/i;
 
 /**
+ * Bound keeping background desktop pre-staging out of the initial 3 s startup
+ * check burst (and overridable via constructor options for deterministic tests).
+ */
+const BACKGROUND_PRESTAGE_INITIAL_DELAY_MS = 30_000;
+
+/**
  * How often a live install is re-checked while the app is open, in ms.
  *
  * ShipIt either swaps or aborts within a couple of minutes of the app coming
@@ -347,6 +388,7 @@ const APP_OWNED_PUBLISH_HEADROOM_BYTES = 450 * 1024 * 1024;
  * out there used to refuse the install for good (review R5).
  */
 const SEAL_PROBE_TIMEOUT_MS = 45_000;
+const DESIGNATED_REQUIREMENT_LINE = /^(?:# )?designated => (.+)$/gm;
 
 /**
  * How long one step of the staged-artifact signature probe may take.
@@ -533,34 +575,56 @@ function runCommand(
 	stderr: string;
 	/** False when the process could not be run to a verdict. */
 	ran: boolean;
+	/** Diagnostic reason when `ran` is false (timeout, spawn error, or silent failure). */
+	reason: string | null;
 }> {
+	const timeoutMs = options.timeoutMs ?? 20000;
 	return new Promise((resolve) => {
 		execFile(
 			command,
 			args,
 			{
-				timeout: options.timeoutMs ?? 20000,
+				timeout: timeoutMs,
 				maxBuffer: 4 * 1024 * 1024,
 				...(options.env ? { env: options.env } : {}),
 			},
 			(error, stdout, stderr) => {
-				const code = (error as { code?: unknown; killed?: boolean } | null)
-					?.code;
-				const killed = (error as { killed?: boolean } | null)?.killed === true;
+				const errInfo = error as {
+					code?: unknown;
+					killed?: boolean;
+					signal?: string | null;
+				} | null;
+				const code = errInfo?.code;
+				const killed = errInfo?.killed === true;
+				const signal = errInfo?.signal;
 				const out = stdout?.toString() ?? "";
 				const err = stderr?.toString() ?? "";
+				// A timeout (killed) or a process that failed to start (a string
+				// code such as ENOENT) produced no verdict about the bundle. A
+				// numeric exit with output did.
+				const ran =
+					!error ||
+					(!killed &&
+						typeof code === "number" &&
+						`${out}${err}`.trim().length > 0);
+				let reason: string | null = null;
+				if (!ran && error) {
+					if (killed) {
+						reason = `Command timed out after ${timeoutMs}ms${signal ? ` (${signal})` : ""}`;
+					} else if (typeof code === "string") {
+						reason = error.message || `Failed to start command (${code})`;
+					} else if (typeof code === "number") {
+						reason = `Command exited with code ${code} without output`;
+					} else {
+						reason = error.message || "Command did not complete";
+					}
+				}
 				resolve({
 					exitCode: error ? (typeof code === "number" ? code : 1) : 0,
 					stdout: out,
 					stderr: err,
-					// A timeout (killed) or a process that failed to start (a string
-					// code such as ENOENT) produced no verdict about the bundle. A
-					// numeric exit with output did.
-					ran:
-						!error ||
-						(!killed &&
-							typeof code === "number" &&
-							`${out}${err}`.trim().length > 0),
+					ran,
+					reason,
 				});
 			},
 		);
@@ -641,20 +705,31 @@ export function runExtraction(
 	zipPath: string,
 	stagingRoot: string,
 	/**
-	 * The extractor, and how long it may take. Both are arguments so a test can
-	 * drive the wedge the bound exists for without waiting ten minutes for it, and
-	 * so the timeout is provable rather than asserted in prose.
+	 * The extractor, how long it may take, and an optional abort signal for
+	 * preempting background pre-staging. Both command and timeout are arguments
+	 * so a test can drive the wedge the bound exists for without waiting ten
+	 * minutes for it, and so the timeout is provable rather than asserted in prose.
 	 */
-	options: { command?: string; timeoutMs?: number } = {},
+	options: { command?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+	if (options.signal?.aborted) {
+		return Promise.resolve({ ok: false, reason: "extraction aborted" });
+	}
 	const command = options.command ?? DITTO_PATH;
 	const timeoutMs = options.timeoutMs ?? EXTRACTION_TIMEOUT_MS;
 	return new Promise((resolve) => {
 		let settled = false;
+		const onAbort = () => {
+			killExtractionTree(child.pid, (message) =>
+				logger.warn(message, LogFileType.UPDATE_SERVICE),
+			);
+			finish({ ok: false, reason: "extraction aborted" });
+		};
 		const finish = (result: { ok: true } | { ok: false; reason: string }) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
+			options.signal?.removeEventListener("abort", onAbort);
 			resolve(result);
 		};
 		const child = spawn(command, extractionArguments(zipPath, stagingRoot), {
@@ -669,6 +744,11 @@ export function runExtraction(
 			detached: true,
 			stdio: ["ignore", "ignore", "pipe"],
 		});
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+		if (options.signal?.aborted) {
+			onAbort();
+			return;
+		}
 		let stderr = "";
 		child.stderr?.on("data", (chunk: Buffer | string) => {
 			stderr += String(chunk);
@@ -1072,7 +1152,29 @@ type ServingInstall = {
  * still means what it always did - the plain success the renderer toast shows -
  * so an older producer keeps working.
  */
+export type BackendUpdateStatus = {
+	version: string | null;
+	runningVersion?: string | null;
+	/** Stable console path of the install, including across generation flips. */
+	installScope?: string;
+	restartable?: boolean;
+	/** False when the local pair was measured without reading the published release. */
+	releaseRead?: boolean;
+	appOwnedEnvironment?: boolean;
+	/** Ordered at the start of a check, so a late check cannot overwrite a promotion. */
+	observationId?: number;
+	/** Equality includes the attached process's boot record, not just /health. */
+	bootVersionVerified?: boolean;
+	/** A local reconciliation, not a response to the user's Check for updates. */
+	observationOnly?: boolean;
+	convergenceEnded?: boolean;
+};
+
 export type BackendUpdateCompletion = {
+	observationId?: number;
+	installScope?: string;
+	/** The updater scheduled another move of this exact attached daemon. */
+	converging?: boolean;
 	/** The version the install on disk reports after the attempt. */
 	installVersion: string | null;
 	/** The version the daemon serving this app reports, when it was readable. */
@@ -1320,6 +1422,8 @@ export type BackendUpdateInfo = {
 	updateCommand: string;
 	/** Whether the update can be managed by the update service */
 	canManageUpdate: boolean;
+	/** Main verified an install route it can complete on the serving daemon. */
+	combinedInstallable?: boolean;
 	/**
 	 * Whether the install IS one of the app's own, so the panel may not offer the
 	 * reader a terminal command or imply that anything on screen moves it.
@@ -1902,6 +2006,9 @@ function ensureRelaunchWatchdog(input: {
 	) => number | null;
 	log: (message: string) => void;
 }): boolean {
+	// Re-open is not a recovery action for an automatic or explicit-Quit stay-closed
+	// install. This also covers a different application process entering the launch hold.
+	if (input.marker.stayClosed) return false;
 	const pid = input.marker.watchdogPid;
 	const commandLine =
 		pid == null
@@ -2300,6 +2407,46 @@ function defaultStartRelaunchWatchdog(
 	});
 }
 
+// Preparation and commit carry the same intent. Only the standalone manual
+// path may hand the artifact to Electron's fallback installer.
+type AppInstallIntent = "manual" | "manual-direct" | "stay-closed";
+
+type PreparedAppInstall = {
+	targetVersion: string;
+	handoff: InstallerHandoff | null;
+	intent: AppInstallIntent;
+	artifactPath?: string;
+};
+
+type StagedQuitApp = {
+	targetVersion: string;
+	intent: "stay-closed";
+	handoff: InstallerHandoff;
+	artifactPath: string;
+	incumbentBundlePath: string;
+	incumbentVersion: string;
+};
+
+// The native handoff belongs to the updater singleton, not to the window that
+// started it. Recovering windows preserve its early marker; only a prepared,
+// live handoff can let an explicit Quit cooperate with the existing lease.
+let nativeFallback: {
+	marker: PendingInstallMarker;
+	downloaded: boolean;
+	quit: "idle" | "scheduled" | "started";
+} | null = null;
+
+function sameInstallAttempt(
+	marker: PendingInstallMarker,
+	expected: PendingInstallMarker,
+): boolean {
+	return (
+		marker.startedAt === expected.startedAt &&
+		marker.targetVersion === expected.targetVersion &&
+		marker.artifactPath === expected.artifactPath &&
+		marker.installerPid === expected.installerPid
+	);
+}
 /**
  * Service to handle application updates using electron-updater
  * and backend updates using pip
@@ -2311,6 +2458,22 @@ export class UpdateService {
 	private backendUrl: string;
 	private updateCheckInterval: NodeJS.Timeout | null = null;
 	private backendService: BackendServiceManager | null = null;
+	private backendObservationId = 0;
+	private attachedPromotion: {
+		version: string;
+		previousPrefix: string;
+		promotedPrefix: string;
+		currentEntry: string;
+		previousInstance: string;
+		startedId: number;
+		timer: ReturnType<typeof setTimeout>;
+	} | null = null;
+
+	// Three promotions (2026-11-25 update-service logs) first verified equality
+	// at 62.814, 113.077 and 125.128 s after promotion. These are sampling upper
+	// bounds, not handoff times. 150 s covers the largest plus two 10 s attachment
+	// probe cycles. This is a UI deadline, NEVER a daemon or installer deadline.
+	private readonly attachedPromotionGraceMs = 150_000;
 
 	/**
 	 * What the updater is doing right now.
@@ -2320,6 +2483,7 @@ export class UpdateService {
 	 * available", which is how `shouldFilterUpdateError` would otherwise read it.
 	 */
 	private updateStage: "idle" | "downloading" | "installing" = "idle";
+	private readonly removeUpdateListeners: (() => void)[] = [];
 
 	/**
 	 * How long an update download may make no progress before it is cancelled, in ms.
@@ -2453,6 +2617,8 @@ export class UpdateService {
 	 * so it is kept rather than fetched again on the click (review U17).
 	 */
 	private lastPublishedBackendVersion: string | null = null;
+	private combinedAppOfferVersion: string | null = null;
+	private combinedServerOfferVersion: string | null = null;
 
 	/**
 	 * The version PyPI most recently NAMED whose files were not yet
@@ -2575,15 +2741,6 @@ export class UpdateService {
 	private inFlightQuitWatchdogEnsured = false;
 
 	/**
-	 * True while `quit-and-install` is running its pre-flight.
-	 *
-	 * The pre-flight can take seconds over a large bundle and artifact, and the
-	 * whole point of it is that a second request must not run beside the first (see
-	 * the handler).
-	 */
-	private installPreflightInFlight = false;
-
-	/**
 	 * How long the rebuild install leg may hold back for the fleet, and how often
 	 * it re-reads it.
 	 *
@@ -2642,6 +2799,26 @@ export class UpdateService {
 
 	/** S3: why this launch skips app-initiated update work; null for product launches. */
 	private readonly quietReason: string | null;
+	private readonly overnightWindowless: (() => boolean) | undefined;
+	private readonly backgroundPrestageInitialDelayMs: number;
+	private readonly serviceStartedAt = performance.now();
+	private overnightInFlight = false;
+	private overnightStayClosed = false;
+	private overnightQuitBegan = false;
+	private overnightDownload: CancellationToken | null = null;
+	private stagedQuitApp: StagedQuitApp | null = null;
+	private backgroundPrestageInFlight = false;
+	private backgroundPrestageAbort: AbortController | null = null;
+	private backgroundPrestagePromise: Promise<void> | null = null;
+	private backgroundPrestageDelayTimer: NodeJS.Timeout | null = null;
+	private readonly failedPrestageVersions = new Set<string>();
+	private desktopWindowEpoch = 0;
+	private suspended = false;
+	private lastResume = performance.now();
+	// Bound in constructor rather than arrow class fields so electron-vite's
+	// V8 bytecode transform compiles cleanly while preserving listener identity.
+	private readonly onPowerResume: () => void;
+	private readonly onPowerSuspend: () => void;
 
 	/**
 	 * Initialize the update service
@@ -2649,7 +2826,7 @@ export class UpdateService {
 	 * @param backendService - Optional backend service manager for restarting the backend after updates
 	 */
 	constructor(
-		mainWindow: BrowserWindow,
+		mainWindow: BrowserWindow | null,
 		backendService?: BackendServiceManager,
 		/**
 		 * S3 (mac proof capture): when set, this launch is a rig's armed boot
@@ -2660,11 +2837,21 @@ export class UpdateService {
 		 * running, and an update card must not enter an evidence frame. Omitted
 		 * (every product launch) leaves the service exactly as it was.
 		 */
-		options?: { quietReason?: string | null },
+		options?: {
+			quietReason?: string | null;
+			overnightWindowless?: () => boolean;
+			backgroundPrestageInitialDelayMs?: number;
+		},
 	) {
+		this.onPowerResume = this.handlePowerResume.bind(this);
+		this.onPowerSuspend = this.handlePowerSuspend.bind(this);
 		this.mainWindow = mainWindow;
 		this.backendService = backendService || null;
 		this.quietReason = options?.quietReason ?? null;
+		this.overnightWindowless = options?.overnightWindowless;
+		this.backgroundPrestageInitialDelayMs =
+			options?.backgroundPrestageInitialDelayMs ??
+			BACKGROUND_PRESTAGE_INITIAL_DELAY_MS;
 
 		// Determine if we're in dev mode
 		// `app.isPackaged` alone: `ELECTRON_RENDERER_URL` used to switch a
@@ -2759,7 +2946,18 @@ export class UpdateService {
 		 * is registered here rather than in `startPeriodicUpdateChecks` because it
 		 * is about the machine's state, not about the schedule.
 		 */
-		powerMonitor.on("resume", () => this.armPostWakeCheck());
+		powerMonitor.on("resume", this.onPowerResume);
+		powerMonitor.on("suspend", this.onPowerSuspend);
+	}
+
+	private handlePowerResume(): void {
+		this.suspended = false;
+		this.lastResume = performance.now();
+		this.armPostWakeCheck();
+	}
+
+	private handlePowerSuspend(): void {
+		this.suspended = true;
 	}
 
 	/**
@@ -2776,7 +2974,7 @@ export class UpdateService {
 				"Running the update check this machine's wake armed",
 				LogFileType.UPDATE_SERVICE,
 			);
-			void this.checkForAllUpdates(true);
+			void this.checkScheduledUpdates();
 		}, POST_WAKE_CHECK_DELAY_MS);
 		this.postWakeCheckTimer.unref();
 	}
@@ -2797,12 +2995,741 @@ export class UpdateService {
 				"Running scheduled update check (every 5 minutes)",
 				LogFileType.UPDATE_SERVICE,
 			);
-			this.checkForAllUpdates(true);
+			void this.checkScheduledUpdates();
 		}, 300000);
 
 		logger.info(
 			"Periodic update checks scheduled (every 5 minutes)",
 			LogFileType.UPDATE_SERVICE,
+		);
+	}
+
+	/** The service stays alive without a window on macOS. A reopened window
+	 * revokes every overnight windowless plan made during the previous interval. */
+	public setDesktopWindow(window: BrowserWindow | null): void {
+		this.desktopWindowEpoch++;
+		this.mainWindow = window;
+		if (window && this.overnightInFlight) this.overnightDownload?.cancel();
+	}
+
+	/** An intentional Quit never waits for discovery, staging or the network,
+	 * while preserving an already-staged stay-closed app bundle for will-quit. */
+	public stopOvernightChecks(): void {
+		this.overnightQuitBegan = true;
+		this.backgroundPrestageAbort?.abort();
+		this.overnightDownload?.cancel();
+		if (this.postWakeCheckTimer) {
+			clearTimeout(this.postWakeCheckTimer);
+			this.postWakeCheckTimer = null;
+		}
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+			this.backgroundPrestageDelayTimer = null;
+		}
+	}
+
+	/** A declined quit dialog cancels quit; resume normal automatic update checks. */
+	public resumeAfterCancelledQuit(): void {
+		this.overnightQuitBegan = false;
+	}
+
+	public canScheduleOvernight(): boolean {
+		return (
+			this.overnightWindowless !== undefined &&
+			process.platform === "darwin" &&
+			app.isPackaged &&
+			!this.isNpxInstall &&
+			!this.quietReason
+		);
+	}
+
+	private automaticPreference(): boolean | null {
+		return readOvernightUpdatePreference(app.getPath("userData"));
+	}
+
+	private shouldSuppressRendererEvents(): boolean {
+		return this.backgroundPrestageInFlight || this.overnightInFlight;
+	}
+
+	private isStagedQuitAppIntact(staged: StagedQuitApp | null): boolean {
+		if (!staged || staged.intent !== "stay-closed") return false;
+		const bundlePath = this.runningBundlePath();
+		return (
+			bundlePath !== null &&
+			staged.incumbentBundlePath === bundlePath &&
+			staged.incumbentVersion === app.getVersion() &&
+			this.isNewerVersion(staged.targetVersion, app.getVersion()) &&
+			existsSync(staged.handoff.stagedAppPath) &&
+			existsSync(staged.handoff.statePath) &&
+			isExecutableFile(staged.handoff.shipItPath)
+		);
+	}
+
+	private discardStagedQuitApp(): void {
+		const staged = this.stagedQuitApp;
+		this.stagedQuitApp = null;
+		if (staged) this.discardPreparedApp(staged.handoff);
+	}
+
+	private scheduleBackgroundPrestage(info: UpdateInfo): void {
+		if (
+			!this.canScheduleOvernight() ||
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight
+		)
+			return;
+		const elapsed = performance.now() - this.serviceStartedAt;
+		const remaining = this.backgroundPrestageInitialDelayMs - elapsed;
+		if (remaining <= 0) {
+			void this.maybePrestageDesktopUpdate(info);
+			return;
+		}
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+		}
+		this.backgroundPrestageDelayTimer = setTimeout(() => {
+			this.backgroundPrestageDelayTimer = null;
+			void this.maybePrestageDesktopUpdate(info);
+		}, remaining);
+		this.backgroundPrestageDelayTimer.unref();
+	}
+
+	private hasInFlightUpdateWork(): boolean {
+		return (
+			this.appChecksInFlight > 0 ||
+			this.appFeedAbandonedFetches.size > 0 ||
+			this.appFeedFetchInFlight !== null ||
+			this.serverUpdateInFlight ||
+			this.updateStage !== "idle" ||
+			this.backendService?.checkIsAutoUpdating() === true
+		);
+	}
+
+	private async cancelBackgroundPrestage(): Promise<void> {
+		if (this.backgroundPrestageDelayTimer) {
+			clearTimeout(this.backgroundPrestageDelayTimer);
+			this.backgroundPrestageDelayTimer = null;
+		}
+		this.backgroundPrestageAbort?.abort();
+		if (this.backgroundPrestageInFlight) {
+			this.overnightDownload?.cancel();
+		}
+		const pending = this.backgroundPrestagePromise;
+		if (pending) {
+			try {
+				await pending;
+			} catch {
+				// The pre-stage task logs its own error and releases its lease in finally.
+			}
+		}
+	}
+
+	private async findVerifiedCachedArtifact(
+		info: UpdateInfo,
+	): Promise<string | null> {
+		const verified = await this.verifyStagedArtifactForInfo(info, {
+			mutateVerifiedState: false,
+		});
+		return verified.ok ? verified.artifactPath : null;
+	}
+
+	/**
+	 * Quietly download and pre-stage a stay-closed ShipIt bundle in the
+	 * background so explicit Cmd+Q (or overnight windowless cutover) can swap
+	 * immediately without reopening. Single-slot, renderer-silent, preemptible.
+	 */
+	private async maybePrestageDesktopUpdate(info: UpdateInfo): Promise<void> {
+		// Cheap local eligibility pre-checks BEFORE any network or disk I/O.
+		if (!this.canScheduleOvernight()) return;
+		if (this.automaticPreference() !== true) return;
+		if (
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight
+		)
+			return;
+		if (process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION) {
+			logger.info(
+				`Skipping automatic update pre-staging: unsupported Electron runtime ${process.versions.electron ?? "unknown"} (expected ${STAY_CLOSED_SHIPIT_ELECTRON_VERSION}).`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return;
+		}
+		if (
+			!isReadableVersion(info.version) ||
+			!this.isNewerVersion(info.version, app.getVersion())
+		)
+			return;
+		if (
+			this.failedVerificationVersions.has(info.version) ||
+			this.failedPrestageVersions.has(info.version)
+		)
+			return;
+		if (
+			this.stagedQuitApp?.targetVersion === info.version &&
+			this.isStagedQuitAppIntact(this.stagedQuitApp)
+		)
+			return;
+		if (!this.noOvernightInstallMarker()) return;
+		if (
+			currentUpdateOperation() !== null ||
+			this.hasInFlightUpdateWork() ||
+			this.livePendingInstallMarker() !== null
+		)
+			return;
+		const bundlePath = this.runningBundlePath();
+		if (
+			!bundlePath ||
+			!app.isInApplicationsFolder() ||
+			this.runningFromDiskImage() !== null ||
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0
+		)
+			return;
+		const shipItPath = shipItPathInBundle(bundlePath);
+		if (!shipItPath || !isExecutableFile(shipItPath)) return;
+		const userDataDir = app.getPath("userData");
+		if (!sameVolume(deviceId(userDataDir), deviceId(bundlePath))) return;
+		const installedBundleSize = measureDirectoryBytes(bundlePath) ?? 0;
+		const files = (info.files ?? []) as UpdateFileMetadata[];
+		const artifactSize =
+			files.find((f) => typeof f?.size === "number" && f.size > 0)?.size ?? 0;
+		const neededBytes = Math.max(
+			requiredDiskBytes({ artifactSize, installedBundleSize }),
+			APP_OWNED_PUBLISH_HEADROOM_BYTES,
+		);
+		const bundleFree = this.freeBytesAt(path.dirname(bundlePath));
+		const userDataFree = this.freeBytesAt(userDataDir);
+		const minFree =
+			bundleFree != null && userDataFree != null
+				? Math.min(bundleFree, userDataFree)
+				: (bundleFree ?? userDataFree);
+		if (minFree == null || minFree < neededBytes) return;
+		if (
+			this.overnightQuitBegan ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight ||
+			this.hasInFlightUpdateWork() ||
+			!this.noOvernightInstallMarker() ||
+			this.livePendingInstallMarker() !== null
+		)
+			return;
+
+		const release = acquireUpdateOperation("overnight");
+		if (!release) return;
+
+		const abort = new AbortController();
+		this.backgroundPrestageAbort = abort;
+		this.backgroundPrestageInFlight = true;
+
+		const run = (async () => {
+			const previousDownloaded = this.downloadedArtifactPath;
+			const previousVerified = this.verifiedArtifactPath;
+			const savedStage = this.updateStage;
+			let prepared:
+				| (PreparedAppInstall & {
+						handoff: InstallerHandoff;
+						intent: "stay-closed";
+				  })
+				| null = null;
+			let committed = false;
+			try {
+				if ((await this.readBundleSeal(bundlePath)).seal.kind !== "sealed") {
+					this.failedPrestageVersions.add(info.version);
+					return;
+				}
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true ||
+					this.hasInFlightUpdateWork()
+				)
+					return;
+
+				// Pin predecessors whenever an owned managed backend is active so a
+				// successor app repair cannot delete environments beneath detached work.
+				const backend = this.backendService;
+				if (backend) {
+					const options = managedPythonOptions();
+					const selected = readManagedSelection(options);
+					if (selected && selected.venv === backend.getVenvPath()) {
+						let pinned = false;
+						try {
+							pinned = await retainManagedOvernightPredecessors(
+								options,
+								selected.venv,
+							);
+						} catch (error) {
+							logger.warn(
+								`Background update pre-staging aborted: could not retain managed predecessors: ${String(error)}`,
+								LogFileType.UPDATE_SERVICE,
+							);
+							return;
+						}
+						if (!pinned) return;
+					}
+				}
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true ||
+					this.hasInFlightUpdateWork()
+				)
+					return;
+
+				// Reuse electron-updater's verified cache if present, without clobbering
+				// manual downloadedArtifactPath/verifiedArtifactPath on failure.
+				let artifactPath = await this.findVerifiedCachedArtifact(info);
+				if (!artifactPath) {
+					const cancellationToken = new CancellationToken();
+					this.overnightDownload = cancellationToken;
+					const onAbort = () => cancellationToken.cancel();
+					abort.signal.addEventListener("abort", onAbort, { once: true });
+					try {
+						const paths = await this.downloadAppUpdate(cancellationToken);
+						if (!Array.isArray(paths)) {
+							if (!abort.signal.aborted)
+								this.failedPrestageVersions.add(info.version);
+							return;
+						}
+						artifactPath = paths[0] ?? this.downloadHelper()?.file ?? null;
+					} catch {
+						if (!abort.signal.aborted)
+							this.failedPrestageVersions.add(info.version);
+						return;
+					} finally {
+						abort.signal.removeEventListener("abort", onAbort);
+						this.overnightDownload = null;
+					}
+				}
+				if (
+					!artifactPath ||
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true
+				)
+					return;
+
+				const staged = await this.prepareStrictAppInstall(info, "stay-closed", {
+					signal: abort.signal,
+					artifactPath,
+				});
+				if (!staged || staged.intent !== "stay-closed") {
+					if (!abort.signal.aborted)
+						this.failedPrestageVersions.add(info.version);
+					return;
+				}
+				prepared = { ...staged, intent: "stay-closed", artifactPath };
+				if (
+					abort.signal.aborted ||
+					this.overnightQuitBegan ||
+					this.automaticPreference() !== true ||
+					!this.noOvernightInstallMarker()
+				)
+					return;
+
+				const next: StagedQuitApp = {
+					targetVersion: prepared.targetVersion,
+					intent: "stay-closed",
+					handoff: prepared.handoff,
+					artifactPath,
+					incumbentBundlePath: bundlePath,
+					incumbentVersion: app.getVersion(),
+				};
+				const previous = this.stagedQuitApp;
+				this.stagedQuitApp = next;
+				committed = true;
+				if (
+					previous &&
+					previous.handoff.stagingRoot !== next.handoff.stagingRoot
+				) {
+					this.discardPreparedAppAsync(previous.handoff);
+				}
+				logger.info(
+					`Pre-staged stay-closed app update for version ${next.targetVersion} at ${next.handoff.stagingRoot}.`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			} catch (error) {
+				if (!abort.signal.aborted) {
+					this.failedPrestageVersions.add(info.version);
+					logger.warn(
+						`Background update pre-staging deferred for ${info.version}: ${String(error)}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+				}
+			} finally {
+				if (prepared && !committed) {
+					this.discardPreparedApp(prepared.handoff);
+				}
+				// Never clobber manual artifact state on failure or abort.
+				if (!committed || previousDownloaded !== null) {
+					this.downloadedArtifactPath = previousDownloaded;
+				}
+				if (!committed || previousVerified !== null) {
+					this.verifiedArtifactPath = previousVerified;
+				}
+				this.updateStage = savedStage;
+				this.backgroundPrestageAbort = null;
+				this.backgroundPrestageInFlight = false;
+				this.backgroundPrestagePromise = null;
+				release();
+			}
+		})();
+		this.backgroundPrestagePromise = run;
+		await run;
+	}
+
+	private overnightAllowed(epoch: number): boolean {
+		if (
+			!this.canScheduleOvernight() ||
+			this.overnightQuitBegan ||
+			this.suspended ||
+			this.desktopWindowEpoch !== epoch ||
+			this.mainWindow !== null ||
+			!this.overnightWindowless?.() ||
+			this.automaticPreference() !== true
+		)
+			return false;
+		try {
+			return (
+				powerMonitor.getSystemIdleState(1) !== "unknown" &&
+				isOvernightUpdateAllowed({
+					enabled: true,
+					now: new Date(),
+					idleSeconds: powerMonitor.getSystemIdleTime(),
+					secondsSinceMonitorStartOrWake:
+						(performance.now() - this.lastResume) / 1000,
+				})
+			);
+		} catch {
+			return false;
+		}
+	}
+
+	private async checkScheduledUpdates(): Promise<void> {
+		if (!this.mainWindow && this.canScheduleOvernight()) {
+			await this.tryOvernightUpdate();
+			return;
+		}
+		if (!this.overnightInFlight && !this.overnightQuitBegan)
+			await this.checkForAllUpdates(true);
+	}
+
+	private async tryOvernightUpdate(): Promise<void> {
+		const backend = this.backendService;
+		const epoch = this.desktopWindowEpoch;
+		const allowed = () =>
+			this.overnightAllowed(epoch) && this.noOvernightInstallMarker();
+		if (
+			!backend ||
+			!allowed() ||
+			this.overnightInFlight ||
+			this.backgroundPrestageInFlight ||
+			this.appChecksInFlight > 0 ||
+			this.appFeedAbandonedFetches.size > 0 ||
+			this.appFeedFetchInFlight !== null ||
+			this.serverUpdateInFlight ||
+			this.updateStage !== "idle" ||
+			backend.checkIsAutoUpdating()
+		)
+			return;
+		const instance = backend.overnightUpdateInstance();
+		if (!instance) return;
+		const release = acquireUpdateOperation("overnight");
+		if (!release) return;
+		// These are the same main-side holds the manual updater and reconnect
+		// read. Hold them through preparation AND stop/recovery, not just quit.
+		this.overnightInFlight = true;
+		backend.setAutoUpdating(true);
+		try {
+			const options = managedPythonOptions();
+			const selected = readManagedSelection(options);
+			if (!selected || selected.venv !== backend.getVenvPath()) return;
+			// Read the release directly via the established PyPI source. The manual
+			// check also repairs drift, which is not licensed by this private stop.
+			const appStatus = await this.checkForUpdates(true, false, "overnight");
+			const appInfo = this.lastUpdateInfo;
+			if (!allowed()) return;
+			const backendRelease = await this.getLatestPypiVersion();
+			const targets = overnightTargets(
+				appStatus === "current"
+					? null
+					: appStatus === "available"
+						? appInfo?.version
+						: undefined,
+				backendRelease !== null &&
+					isReadableVersion(backendRelease) &&
+					isReadableVersion(selected.backendVersion)
+					? this.isNewerVersion(backendRelease, selected.backendVersion)
+						? backendRelease
+						: null
+					: undefined,
+			);
+			if (!targets || backend.overnightUpdateInstance() !== instance) return;
+			if (
+				targets.app &&
+				!targets.backend &&
+				!(await retainManagedOvernightPredecessors(options, selected.venv))
+			)
+				return;
+			const enoughSpace = () =>
+				(this.freeBytesAt(managedPythonRoot(options)) ?? 0) >=
+				APP_OWNED_PUBLISH_HEADROOM_BYTES;
+			let reusedStagedQuitApp: StagedQuitApp | null = null;
+			let lastStopResult: IdleStopResult | null = null;
+			await runOvernightCutover<
+				PreparedAppInstall & {
+					handoff: InstallerHandoff;
+					intent: "stay-closed";
+				}
+			>(targets, {
+				allowed,
+				stageApp: (version) => {
+					if (
+						this.stagedQuitApp?.targetVersion === version &&
+						this.isStagedQuitAppIntact(this.stagedQuitApp)
+					) {
+						// Detach and reuse the pre-staged stay-closed bundle rather than
+						// re-downloading and re-extracting.
+						reusedStagedQuitApp = this.stagedQuitApp;
+						this.stagedQuitApp = null;
+						return Promise.resolve({
+							targetVersion: reusedStagedQuitApp.targetVersion,
+							handoff: reusedStagedQuitApp.handoff,
+							intent: "stay-closed" as const,
+							artifactPath: reusedStagedQuitApp.artifactPath,
+						});
+					}
+					return appInfo?.version === version
+						? this.prepareOvernightApp(appInfo, allowed)
+						: Promise.resolve(null);
+				},
+				publishBackend: async (target, authorize) => {
+					if (!enoughSpace()) return false;
+					const result = await updateManagedPython(
+						options,
+						(venv, python) => this.installEnvironmentInto(venv, python, target),
+						{
+							target,
+							isNewer: (candidate, subject) =>
+								this.isNewerVersion(candidate, subject),
+							overnight: {
+								expectedVenv: selected.venv,
+								authorize: (candidate) =>
+									candidate.backendVersion === target && enoughSpace()
+										? authorize()
+										: Promise.resolve(false),
+							},
+						},
+					);
+					return result.replaced;
+				},
+				stop: async () => {
+					lastStopResult = await backend.stopForOvernightUpdate(
+						instance,
+						allowed,
+					);
+					return lastStopResult === "stopped";
+				},
+				installApp: (version, prepared) =>
+					prepared.targetVersion === version &&
+					this.commitStayClosedAppHandoff(prepared, { callAppQuit: true }),
+				recover: async () => {
+					if (!this.overnightQuitBegan && backend.getOwnedPid() === null)
+						await backend.start({ quiet: true });
+				},
+				discardApp: (prepared) => {
+					// If overnight deferred solely because the backend had active work
+					// (`deferred owned-work`) and policy/version still match, restore the
+					// detached pre-staged bundle instead of discarding it.
+					if (
+						reusedStagedQuitApp !== null &&
+						prepared.handoff === reusedStagedQuitApp.handoff &&
+						lastStopResult === "deferred" &&
+						!this.overnightQuitBegan &&
+						this.automaticPreference() === true &&
+						this.noOvernightInstallMarker() &&
+						this.stagedQuitApp === null &&
+						this.isStagedQuitAppIntact(reusedStagedQuitApp)
+					) {
+						this.stagedQuitApp = reusedStagedQuitApp;
+						return;
+					}
+					this.discardPreparedApp(prepared.handoff);
+				},
+			});
+		} catch (error) {
+			if (!(error instanceof OvernightPromotionDeferred))
+				logger.warn(
+					`Overnight update deferred: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+		} finally {
+			// A committed native child owns the quit. A second installer cannot
+			// race it even if Electron takes time to finish closing.
+			if (!this.overnightStayClosed) {
+				this.updateStage = "idle";
+				backend.setAutoUpdating(false);
+				release();
+			}
+			this.overnightInFlight = false;
+		}
+	}
+
+	/**
+	 * Synchronous, single-use handoff called at a clean will-quit exit terminal
+	 * to install a pre-staged stay-closed app bundle without reopening.
+	 */
+	public handoffStagedUpdateForExplicitQuit(): boolean {
+		if (process.platform !== "darwin") return false;
+		const staged = this.stagedQuitApp;
+		if (!staged || staged.intent !== "stay-closed") return false;
+		// Consume immediately so a re-entered quit pass can never hand off twice.
+		this.stagedQuitApp = null;
+		const bundlePath = this.runningBundlePath();
+		if (
+			!this.canScheduleOvernight() ||
+			this.automaticPreference() !== true ||
+			process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION ||
+			!bundlePath ||
+			!app.isInApplicationsFolder() ||
+			this.runningFromDiskImage() !== null ||
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0 ||
+			this.backgroundPrestageInFlight ||
+			this.overnightInFlight ||
+			this.updateStage !== "idle" ||
+			this.inFlightQuitWatchdogEnsured ||
+			nativeFallback !== null ||
+			this.overnightStayClosed ||
+			staged.incumbentBundlePath !== bundlePath ||
+			staged.incumbentVersion !== app.getVersion() ||
+			!this.isNewerVersion(staged.targetVersion, app.getVersion()) ||
+			!existsSync(staged.handoff.stagedAppPath) ||
+			!existsSync(staged.handoff.statePath) ||
+			!isExecutableFile(staged.handoff.shipItPath) ||
+			!this.noOvernightInstallMarker()
+		) {
+			this.discardPreparedApp(staged.handoff);
+			return false;
+		}
+		const release = acquireUpdateOperation("overnight");
+		if (!release) {
+			this.discardPreparedApp(staged.handoff);
+			return false;
+		}
+		const committed = this.commitStayClosedAppHandoff(
+			{
+				targetVersion: staged.targetVersion,
+				handoff: staged.handoff,
+				intent: "stay-closed",
+				artifactPath: staged.artifactPath,
+			},
+			{ callAppQuit: false, releaseLease: release },
+		);
+		if (!committed) {
+			release();
+			this.discardPreparedApp(staged.handoff);
+		}
+		return committed;
+	}
+
+	private noOvernightInstallMarker(): boolean {
+		// A torn or unreadable marker is not proof nobody is installing.
+		for (const marker of [
+			pendingInstallMarkerPath(this.markerDir()),
+			pendingServerUpdateMarkerPath(this.markerDir()),
+		]) {
+			try {
+				lstatSync(marker);
+				return false;
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+			}
+		}
+		return true;
+	}
+
+	private async prepareOvernightApp(
+		info: UpdateInfo,
+		allowed: () => boolean,
+	): Promise<
+		| (PreparedAppInstall & {
+				handoff: InstallerHandoff;
+				intent: "stay-closed";
+		  })
+		| null
+	> {
+		// Only the pinned native implementation has a proven stay-closed bit.
+		if (
+			process.versions.electron !== STAY_CLOSED_SHIPIT_ELECTRON_VERSION ||
+			!isReadableVersion(info.version)
+		)
+			return null;
+		const bundle = this.runningBundlePath();
+		if (
+			!bundle ||
+			!app.isInApplicationsFolder() ||
+			// Replacing a pre-split bundle can remove the interpreter beneath
+			// an old worker even though today's serve uses an outside generation.
+			legacyEnvironmentReport(managedSupportRoot(app.getPath("home"))).length >
+				0 ||
+			this.runningFromDiskImage() !== null ||
+			(await this.readBundleSeal(bundle)).seal.kind !== "sealed" ||
+			!allowed()
+		)
+			return null;
+		// MacUpdater may resolve [] when autoInstallOnAppQuit is false; its
+		// download helper has the path from that exact provider operation.
+		this.downloadedArtifactPath = null;
+		this.verifiedArtifactPath = null;
+		const cancellationToken = new CancellationToken();
+		this.overnightDownload = cancellationToken;
+		let artifactPath: string | null = null;
+		try {
+			const paths = await this.downloadAppUpdate(cancellationToken);
+			if (!Array.isArray(paths)) return null;
+			artifactPath = paths[0] ?? this.downloadHelper()?.file ?? null;
+			this.downloadedArtifactPath = artifactPath;
+		} finally {
+			this.overnightDownload = null;
+		}
+		if (
+			!allowed() ||
+			!artifactPath ||
+			this.lastUpdateInfo?.version !== info.version
+		)
+			return null;
+		const prepared = await this.prepareStrictAppInstall(info, "stay-closed", {
+			artifactPath,
+		});
+		return prepared && prepared.intent === "stay-closed"
+			? { ...prepared, intent: "stay-closed", artifactPath }
+			: null;
+	}
+
+	private discardPreparedApp(handoff: InstallerHandoff | null): void {
+		if (!handoff) return;
+		try {
+			rmSync(handoff.stagingRoot, { recursive: true, force: true });
+		} catch (error) {
+			logger.warn(
+				`Could not remove unused staged update: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+	}
+
+	private discardPreparedAppAsync(handoff: InstallerHandoff | null): void {
+		if (!handoff) return;
+		void rm(handoff.stagingRoot, { recursive: true, force: true }).catch(
+			(error) => {
+				logger.warn(
+					`Could not remove replaced staged update: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			},
 		);
 	}
 
@@ -2836,6 +3763,16 @@ export class UpdateService {
 		return withPythonBytecodeCache(process.env, this.markerDir());
 	}
 
+	private sendBackendUpdateCompletion(
+		completion: BackendUpdateCompletion,
+	): void {
+		if (!completion.converging) this.clearAttachedPromotion();
+		this.sendToRenderer("backend-update-completed", {
+			...completion,
+			observationId: ++this.backendObservationId,
+		});
+	}
+
 	private sendToRenderer(channel: string, payload: unknown): boolean {
 		const webContents = this.mainWindow?.webContents;
 		if (!webContents || webContents.isDestroyed()) return false;
@@ -2851,6 +3788,13 @@ export class UpdateService {
 	 * explanation instead of an app that quits and never returns.
 	 */
 	private sendInstallBlock(block: InstallBlock, version?: string): void {
+		if (this.shouldSuppressRendererEvents()) {
+			logger.info(
+				`Suppressed install block (${block.code}) during background/overnight update work: ${block.detail}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return;
+		}
 		logger.error(
 			`Update refused (${block.code}): ${block.detail}`,
 			LogFileType.UPDATE_SERVICE,
@@ -2940,6 +3884,18 @@ export class UpdateService {
 		}
 		const marker = readPendingInstallMarker(this.markerDir());
 		const liveness = this.installLiveness(marker);
+		const installInFlight = isInstallInFlight({
+			marker,
+			jobState: liveness.jobState,
+			installerRunning: liveness.installerRunning,
+		});
+		if (
+			marker &&
+			nativeFallback &&
+			!installInFlight &&
+			sameInstallAttempt(marker, nativeFallback.marker)
+		)
+			return;
 		/*
 		 * Which signal answered is logged whenever there is a marker to judge, because
 		 * it is the fact that decides which of the two panels a person gets - and
@@ -2966,16 +3922,25 @@ export class UpdateService {
 			// the one exception is the hand-off, the window in which launchd has the
 			// job but ShipIt has no pid yet, which `PENDING_INSTALL_HANDOFF_SECONDS`
 			// bounds (review R6, R11).
-			installInFlight: isInstallInFlight({
-				marker,
-				jobState: liveness.jobState,
-				installerRunning: liveness.installerRunning,
-			}),
+			installInFlight,
 		});
 
 		switch (outcome.kind) {
-			case "none":
+			case "none": {
+				// Reap orphan staging trees left by a prior crash or SIGKILL only
+				// when no Squirrel job and no direct ShipIt installer is running.
+				const stagingRoot = updateStagingRoot(app.getPath("userData"));
+				if (
+					existsSync(stagingRoot) &&
+					!this.stagedQuitApp &&
+					!this.backgroundPrestageInFlight &&
+					liveness.jobState !== "running" &&
+					!this.isDirectInstallerRunningElsewhere()
+				) {
+					this.reapStagedUpdateTrees();
+				}
 				return;
+			}
 			case "succeeded":
 				logger.info(
 					`Update marker: install of version ${outcome.marker.targetVersion} succeeded (running ${app.getVersion()}).`,
@@ -3110,15 +4075,14 @@ export class UpdateService {
 	 * The service's name for `runningBundleIdentifier`, which the launch hold needs
 	 * before a service exists; the rule itself lives there.
 	 */
-	private bundleIdentifier(): string | null {
-		// The seam first, and sited here as well as in `runningBundlePath` because
-		// this method has always answered for an UNPACKAGED run too (the dev
-		// Electron is a bundle): a harness that substitutes one has to get both, or
-		// the staging step would take its bundle id from the Electron it is running
-		// under rather than from the bundle it was pointed at.
-		const bundlePath = this.runningBundleProbe
+	private bundleIdentifier(
+		// The default also answers for an UNPACKAGED run (dev Electron is a
+		// bundle). Staging passes its selected target so the ID check and the
+		// signature requirement refer to exactly the same incumbent.
+		bundlePath = this.runningBundleProbe
 			? this.runningBundleProbe()
-			: appBundleFromExecutable(process.execPath);
+			: appBundleFromExecutable(process.execPath),
+	): string | null {
 		if (!bundlePath) return null;
 		const value = readCommandOutput("/usr/bin/defaults", [
 			"read",
@@ -3357,6 +4321,7 @@ export class UpdateService {
 	 * names the work that is actually happening.
 	 */
 	private reportInstallProgress(phase: InstallProgressPhase): void {
+		if (this.shouldSuppressRendererEvents()) return;
 		this.sendToRenderer("update-install-progress", { phase });
 	}
 
@@ -3533,9 +4498,17 @@ export class UpdateService {
 	 * of Squirrel's way and makes sure it comes back.
 	 */
 	public quitForInFlightInstall(context: string): boolean {
+		if (this.overnightStayClosed) return true;
 		const marker = this.livePendingInstallMarker();
 		if (!marker) return false;
-		if (this.inFlightQuitWatchdogEnsured) return true;
+		if (marker.stayClosed === true) return true;
+		if (
+			this.inFlightQuitWatchdogEnsured ||
+			(nativeFallback &&
+				nativeFallback.quit !== "idle" &&
+				sameInstallAttempt(marker, nativeFallback.marker))
+		)
+			return true;
 		this.inFlightQuitWatchdogEnsured = true;
 		logger.info(
 			`Quitting so the in-flight update install can finish (${context}).`,
@@ -3558,7 +4531,11 @@ export class UpdateService {
 	 * `app.relaunch` at the quit terminal) must stand down while this is true.
 	 */
 	public inFlightInstallOwnsRelaunch(): boolean {
-		return this.inFlightQuitWatchdogEnsured;
+		return (
+			this.overnightStayClosed ||
+			this.inFlightQuitWatchdogEnsured ||
+			nativeFallback?.quit === "started"
+		);
 	}
 
 	/**
@@ -3709,11 +4686,20 @@ export class UpdateService {
 	 */
 	private async readBundleSeal(
 		bundlePath: string,
+		designatedRequirement?: string,
 	): Promise<{ seal: SealVerdict; probe: SealProbe }> {
 		const probeBundle = () =>
 			runCommand(
 				"/usr/bin/codesign",
-				["--verify", "--deep", "--verbose=2", bundlePath],
+				[
+					"--verify",
+					"--deep",
+					"--verbose=2",
+					// `=` forces requirement source, not a filename. runCommand uses
+					// execFile, so this is one argument, never shell syntax.
+					...(designatedRequirement ? [`-R=${designatedRequirement}`] : []),
+					bundlePath,
+				],
 				{ timeoutMs: SEAL_PROBE_TIMEOUT_MS },
 			);
 
@@ -3728,6 +4714,31 @@ export class UpdateService {
 			seal = evaluateBundleSeal(probe);
 		}
 		return { seal, probe };
+	}
+
+	/** Read ShipIt's trust requirement from the exact bundle being replaced. */
+	private async readInstalledDesignatedRequirement(
+		bundlePath: string,
+	): Promise<string | null> {
+		const display = await runCommand(
+			"/usr/bin/codesign",
+			["--display", "-r-", bundlePath],
+			{ timeoutMs: SEAL_PROBE_TIMEOUT_MS },
+		);
+		if (!display.ran || display.exitCode !== 0) return null;
+		// codesign prints a synthesized (implicit) designated requirement as a
+		// comment. That is still the requirement Security.framework returns to
+		// ShipIt. Do not substitute the candidate's requirement or a bundle ID.
+		const designated = [
+			...display.stdout.matchAll(DESIGNATED_REQUIREMENT_LINE),
+		];
+		const requirement = designated.length === 1 ? designated[0][1].trim() : "";
+		if (!requirement) return null;
+		// Display alone doesn't validate the signer or even prove a good seal.
+		// The shared pre-flight may proceed without a verdict for standalone;
+		// strict staging requires this incumbent itself to pass the parsed rule.
+		const { seal } = await this.readBundleSeal(bundlePath, requirement);
+		return seal.kind === "sealed" ? requirement : null;
 	}
 
 	/**
@@ -3938,18 +4949,52 @@ export class UpdateService {
 		return updater.downloadedUpdateHelper ?? null;
 	}
 
-	/** Free bytes on the volume holding `dir`, or null when it cannot be read. */
+	/**
+	 * Free bytes on the volume holding `dir`, or null when it cannot be read.
+	 *
+	 * Null also covers a reading that cannot be true (0, NaN, negative) once the
+	 * `bfree` fallback has been tried - see `readFreeBytes` for the why. Every
+	 * caller treats null as "do not refuse", so an implausible reading fails
+	 * open with a warning in the update log rather than blocking the update.
+	 * The read-only disk-image case never reaches this: it is refused on its
+	 * own, before any space check (`runningFromDiskImage`).
+	 */
 	private freeBytesAt(dir: string): number | null {
-		try {
-			const stats = statfsSync(dir);
-			return stats.bavail * stats.bsize;
-		} catch (error) {
-			logger.warn(
-				`Could not read free space for ${dir}: ${String(error)}`,
-				LogFileType.UPDATE_SERVICE,
-			);
-			return null;
+		const reading = readFreeBytes(dir, (probe) => statfsSync(probe));
+		if (reading.note) {
+			logger.warn(reading.note, LogFileType.UPDATE_SERVICE);
 		}
+		return reading.bytes;
+	}
+
+	/**
+	 * The running bundle's path when it was launched from a mounted read-only
+	 * volume (the installer DMG), else null. See `isDiskImageLaunch`: the
+	 * writability probe is `access(W_OK)` on the bundle's parent, which answers
+	 * EROFS on a read-only mount without writing anything.
+	 *
+	 * Deliberately broad: ANY non-writable bundle under /Volumes counts as "the
+	 * disk image", which includes an app run from a read-only external drive
+	 * (or one whose permissions deny this user). Telling those apart would mean
+	 * asking hdiutil/DiskArbitration about the mount, and the answer would not
+	 * change the decision: Squirrel cannot replace a bundle in a folder this
+	 * process cannot write, so refusing is still correct. Only the wording
+	 * ("disk image") and the Move to Applications offer are slightly off for
+	 * that rare case, and moving the app to Applications fixes it there too.
+	 */
+	private runningFromDiskImage(): string | null {
+		if (process.platform !== "darwin") return null;
+		const bundlePath = appBundleFromExecutable(process.execPath);
+		if (!bundlePath) return null;
+		let parentWritable = true;
+		try {
+			accessSync(path.dirname(bundlePath), constants.W_OK);
+		} catch {
+			parentWritable = false;
+		}
+		return isDiskImageLaunch({ bundlePath, parentWritable })
+			? bundlePath
+			: null;
 	}
 
 	private static async sha512Base64(filePath: string): Promise<string> {
@@ -3973,12 +5018,28 @@ export class UpdateService {
 	private async ensureStagedArtifactVerified(
 		info: UpdateInfo | null,
 	): Promise<InstallBlock | null> {
+		const verified = await this.verifyStagedArtifactForInfo(info, {
+			mutateVerifiedState: true,
+		});
+		return verified.ok ? null : verified.block;
+	}
+
+	private async verifyStagedArtifactForInfo(
+		info: UpdateInfo | null,
+		options?: { artifactPath?: string; mutateVerifiedState?: boolean },
+	): Promise<
+		{ ok: true; artifactPath: string } | { ok: false; block: InstallBlock }
+	> {
 		const helper = this.downloadHelper();
 		const pendingDir = helper?.cacheDirForPendingUpdate ?? null;
 		const candidates = this.stagedArtifactCandidates(info);
 
 		const artifactPath = resolveStagedArtifactPath({
-			downloadHelperFile: this.downloadedArtifactPath ?? helper?.file ?? null,
+			downloadHelperFile:
+				options?.artifactPath ??
+				this.downloadedArtifactPath ??
+				helper?.file ??
+				null,
 			pendingDir: pendingDir ?? "",
 			candidateNames: candidates,
 			listDir: (dir) => {
@@ -3992,16 +5053,19 @@ export class UpdateService {
 
 		if (!artifactPath) {
 			return {
-				code: "download-verification-failed",
-				message: info?.version
-					? t("ui.updates.panel.artifact.missing_on_disk.message_version", {
-							version: info.version,
-						})
-					: t("ui.updates.panel.artifact.missing_on_disk.message"),
-				remedy: {
-					text: t("ui.updates.panel.artifact.remedy"),
+				ok: false,
+				block: {
+					code: "download-verification-failed",
+					message: info?.version
+						? t("ui.updates.panel.artifact.missing_on_disk.message_version", {
+								version: info.version,
+							})
+						: t("ui.updates.panel.artifact.missing_on_disk.message"),
+					remedy: {
+						text: t("ui.updates.panel.artifact.remedy"),
+					},
+					detail: `No staged artifact matching ${candidates.join(", ") || "the update metadata"}.`,
 				},
-				detail: `No staged artifact matching ${candidates.join(", ") || "the update metadata"}.`,
 			};
 		}
 
@@ -4019,16 +5083,33 @@ export class UpdateService {
 			actualSha512 = await UpdateService.sha512Base64(artifactPath);
 		} catch (error) {
 			return {
-				code: "download-verification-failed",
-				message: info?.version
-					? t("ui.updates.panel.artifact.unreadable.message_version", {
-							version: info.version,
-						})
-					: t("ui.updates.panel.artifact.unreadable.message"),
-				remedy: {
-					text: t("ui.updates.panel.artifact.remedy"),
+				ok: false,
+				block: {
+					code: "download-verification-failed",
+					message: info?.version
+						? t("ui.updates.panel.artifact.unreadable.message_version", {
+								version: info.version,
+							})
+						: t("ui.updates.panel.artifact.unreadable.message"),
+					remedy: {
+						text: t("ui.updates.panel.artifact.remedy"),
+					},
+					detail: `${artifactPath}: ${String(error)}`,
 				},
-				detail: `${artifactPath}: ${String(error)}`,
+			};
+		}
+
+		/*
+		 * A launch from the installer disk image is refused BEFORE the space check
+		 * (the 0.53.2 -> 0.63.0 report: the image's true 0.0 GiB free produced a
+		 * "free up 1.6 GiB" refusal on a Mac with 13.4 GiB free). Never fail open
+		 * here: the install would have to write into a read-only image.
+		 */
+		const diskImageBundle = this.runningFromDiskImage();
+		if (diskImageBundle) {
+			return {
+				ok: false,
+				block: diskImageLaunchBlock(diskImageBundle, info?.version ?? null),
 			};
 		}
 
@@ -4075,7 +5156,9 @@ export class UpdateService {
 			 * a second resolution is a second chance to pick a different file than the
 			 * one that was verified.
 			 */
-			this.verifiedArtifactPath = artifactPath;
+			if (options?.mutateVerifiedState !== false) {
+				this.verifiedArtifactPath = artifactPath;
+			}
 			const required = requiredDiskBytes({
 				artifactSize: verdict.size,
 				installedBundleSize: installedBundleSize ?? 0,
@@ -4090,9 +5173,14 @@ export class UpdateService {
 			 * `inspectStagedSignature` - 0.29.6 passed every check here and every
 			 * check the release pipeline had, and could not be spawned at all.
 			 */
-			return this.stagedSignatureBlock(artifactPath, info);
+			const signatureBlock = await this.stagedSignatureBlock(
+				artifactPath,
+				info,
+			);
+			if (signatureBlock) return { ok: false, block: signatureBlock };
+			return { ok: true, artifactPath };
 		}
-		return verdict.block;
+		return { ok: false, block: verdict.block };
 	}
 
 	/**
@@ -4246,18 +5334,37 @@ export class UpdateService {
 	 */
 	private async stageInstallerHandoff(
 		info: UpdateInfo | null,
+		intent: AppInstallIntent = "manual",
+		options?: { signal?: AbortSignal; zipPath?: string },
 	): Promise<StageOutcome> {
+		const allowNativeFallback = intent === "manual";
 		/*
-		 * Every refusal here falls back to Squirrel's own path, which is the whole
-		 * safety of this change: the new path is all-or-nothing (Appendices 5.4 and
+		 * A refusal here defers automation; only the manual caller may fall back
+		 * to Squirrel's own path. The direct handoff is all-or-nothing (Appendices 5.4 and
 		 * 5.5 of docs/design/update-install-window.md), and "the install still
 		 * happens, four minutes slower" is the failure mode it is allowed to have.
 		 * So each one is logged with the reason rather than thrown, and the caller
 		 * cannot tell a refusal from an absent precondition - which is the intent.
 		 */
+		// A strict attempt never passes an unverified tree to another installer.
+		// Discard only the scratch path this staging call created.
+		let ownedStagingRoot: string | null = null;
+		const discardRefusedStage = () => {
+			if (allowNativeFallback || !ownedStagingRoot) return;
+			try {
+				rmSync(ownedStagingRoot, { recursive: true, force: true });
+			} catch (error) {
+				logger.warn(
+					`Could not discard refused update staging: ${String(error)}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			}
+			ownedStagingRoot = null;
+		};
 		const refuse = (reason: string): StageOutcome => {
+			discardRefusedStage();
 			logger.info(
-				`Not staging the update for the installer: ${reason}. The install will be handed to Squirrel's own path instead, which takes minutes but is the same install.`,
+				`Not staging the update for the installer: ${reason}. ${allowNativeFallback ? "Using Squirrel's own path instead." : "Deferring the direct install before touching the server."}`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return { kind: "fallback" };
@@ -4272,6 +5379,7 @@ export class UpdateService {
 			message: string,
 			remedy: string,
 		): StageOutcome => {
+			discardRefusedStage();
 			logger.warn(
 				`Refusing to install the staged update: ${detail}`,
 				LogFileType.UPDATE_SERVICE,
@@ -4317,7 +5425,7 @@ export class UpdateService {
 				`${shipItPath ?? "no Squirrel.framework installer"} is not an executable inside the running bundle`,
 			);
 		}
-		const bundleId = this.bundleIdentifier();
+		const bundleId = this.bundleIdentifier(bundlePath);
 		if (!bundleId) {
 			return refuse("the running bundle has no readable CFBundleIdentifier");
 		}
@@ -4325,7 +5433,7 @@ export class UpdateService {
 		if (!version) {
 			return refuse("the update carries no version to install");
 		}
-		const zipPath = this.verifiedArtifactPath;
+		const zipPath = options?.zipPath ?? this.verifiedArtifactPath;
 		if (!zipPath) {
 			return refuse("the pre-flight verified no artifact path to extract from");
 		}
@@ -4350,16 +5458,25 @@ export class UpdateService {
 		}
 		try {
 			mkdirSync(stagingRoot, { recursive: true });
+			ownedStagingRoot = stagingRoot;
 		} catch (error) {
 			return refuse(`the staging root could not be created: ${String(error)}`);
 		}
 
 		const started = Date.now();
-		const extraction = await runExtraction(zipPath, stagingRoot);
+		if (options?.signal?.aborted) {
+			return refuse("staging aborted");
+		}
+		const extraction = await runExtraction(zipPath, stagingRoot, {
+			signal: options?.signal,
+		});
 		if (!extraction.ok) {
 			return refuse(
 				`the update bundle could not be extracted (${extraction.reason})`,
 			);
+		}
+		if (options?.signal?.aborted) {
+			return refuse("staging aborted");
 		}
 		logger.info(
 			`Extracted the update bundle into ${stagingRoot} in ${Date.now() - started} ms.`,
@@ -4398,11 +5515,39 @@ export class UpdateService {
 		 */
 		let stagedSeal: SealVerdict;
 		try {
-			// `readBundleSeal` is the shipped probe (with its one retry) and it
-			// already reads its own output through `evaluateBundleSeal`, so this is
-			// the installed-bundle check applied to the staged tree rather than a
-			// second implementation of either half.
-			({ seal: stagedSeal } = await this.readBundleSeal(stagedAppPath));
+			// A candidate's own seal answers whether its bytes are intact, not
+			// whether ShipIt trusts it as a replacement. Both strict lanes need this
+			// before changing the backend; standalone keeps its native policy.
+			let requirement: string | undefined;
+			if (!allowNativeFallback) {
+				const incumbent =
+					await this.readInstalledDesignatedRequirement(bundlePath);
+				if (!incumbent) {
+					return refuse(
+						"the running bundle has no verifiable designated requirement",
+					);
+				}
+				requirement = incumbent;
+			}
+			if (options?.signal?.aborted) {
+				return refuse("staging aborted");
+			}
+			const { seal, probe } = await this.readBundleSeal(
+				stagedAppPath,
+				requirement,
+			);
+			if (options?.signal?.aborted) {
+				return refuse("staging aborted");
+			}
+			// codesign(1) reserves 3 for valid code that fails the supplied rule.
+			// This is not a damaged download: both strict callers treat it as a
+			// preparation refusal without emitting a standalone install block.
+			if (requirement && seal.kind === "unsealed" && probe.exitCode === 3) {
+				return refuse(
+					`the staged bundle did not satisfy the running bundle's designated requirement (${seal.detail})`,
+				);
+			}
+			stagedSeal = seal;
 		} catch (error) {
 			return refuse(
 				`the staged bundle's seal could not be probed: ${String(error)}`,
@@ -4441,6 +5586,7 @@ export class UpdateService {
 						bundleIdentifier: bundleId,
 						targetBundlePath: bundlePath,
 						updateBundlePath: stagedAppPath,
+						launchAfterInstallation: intent !== "stay-closed",
 					}),
 				),
 			);
@@ -4504,7 +5650,10 @@ export class UpdateService {
 	 * watchdog's script, `installLivenessNow` in recovery): the process is `exec`d
 	 * into ShipIt, so this one pid covers the wait and the whole install.
 	 */
-	private startInstaller(handoff: InstallerHandoff): number | null {
+	private startInstaller(
+		handoff: InstallerHandoff,
+		stayClosed = false,
+	): number | null {
 		const plan = buildInstallerSpawn({
 			appPid: process.pid,
 			/*
@@ -4521,6 +5670,7 @@ export class UpdateService {
 			label: handoff.label,
 			statePath: handoff.statePath,
 			logPath: handoff.logPath,
+			allowForcedQuit: !stayClosed,
 		});
 		/*
 		 * The log file is already openable: `stageInstallerHandoff` proves it before
@@ -4535,16 +5685,25 @@ export class UpdateService {
 				stdio: "ignore",
 				env: { ...process.env, ...plan.env },
 			});
+			// Node emits spawn failures asynchronously even when pid is already
+			// absent. The caller handles the refusal; don't let it crash the app.
+			child.on("error", (error) => {
+				logger.error(
+					"Direct installer spawn failed",
+					LogFileType.UPDATE_SERVICE,
+					error,
+				);
+			});
 			child.unref();
 			if (child.pid == null) {
 				logger.error(
-					"The installer was spawned but reported no pid; falling back to Squirrel's own install path.",
+					"The direct installer reported no pid.",
 					LogFileType.UPDATE_SERVICE,
 				);
 				return null;
 			}
 			logger.info(
-				`Started the installer (pid ${child.pid}) for version ${handoff.label}: it waits for this process (pid ${process.pid}) to go and then becomes ${handoff.shipItPath}, which installs ${handoff.stagedAppPath} and starts the app again.`,
+				`Started the installer (pid ${child.pid}) for ${handoff.label}; it waits for this process to exit, then installs ${handoff.stagedAppPath}${stayClosed ? " without reopening the app" : " and starts the app again"}.`,
 				LogFileType.UPDATE_SERVICE,
 			);
 			return child.pid;
@@ -4570,7 +5729,7 @@ export class UpdateService {
 		try {
 			process.kill(pid, "SIGTERM");
 			logger.warn(
-				`Stopped the installer (pid ${pid}) because this app could not record the install it was started for.`,
+				`Stopped the installer (pid ${pid}) because this app could not complete its installer handoff.`,
 				LogFileType.UPDATE_SERVICE,
 			);
 		} catch (error) {
@@ -4592,6 +5751,27 @@ export class UpdateService {
 	 * live installer is reading is the one thing this must never do (the design
 	 * note's falsification list).
 	 */
+	private readProcessList(): string | null {
+		return defaultProcessList();
+	}
+
+	private isDirectInstallerRunningElsewhere(): boolean {
+		const shipItPath = shipItPathInBundle(this.runningBundlePath());
+		if (!shipItPath) return false;
+		const processList = this.readProcessList();
+		// Fail closed for orphan staging reaping: an unreadable `ps` output must
+		// never authorize deleting a staging tree that an installer could hold.
+		if (processList === null) return true;
+		// Protect staging trees held by either a pre-exec waiting spawner
+		// (carrying INSTALLER_TOKEN) or a post-exec ShipIt targeting our root.
+		if (processList.includes(INSTALLER_TOKEN)) return true;
+		return installerElsewhere({
+			processList,
+			shipItPath,
+			stagingRoot: updateStagingRoot(app.getPath("userData")),
+		});
+	}
+
 	private reapStagedUpdateTrees(): void {
 		const root = updateStagingRoot(app.getPath("userData"));
 		if (!existsSync(root)) return;
@@ -4822,6 +6002,20 @@ export class UpdateService {
 	 * Clean up resources, event listeners, and IPC handlers when the service is no longer needed
 	 */
 	public dispose(): void {
+		// Capture before stopOvernightChecks() sets overnightQuitBegan = true:
+		// a window closing during an explicit Quit must preserve stagedQuitApp
+		// so will-quit can hand it off, while a non-quit dispose cleans it up.
+		const preserveStagedForQuit = this.overnightQuitBegan;
+		this.stopOvernightChecks();
+		if (!preserveStagedForQuit) {
+			this.discardStagedQuitApp();
+		}
+		if (typeof powerMonitor.removeListener === "function") {
+			powerMonitor.removeListener("resume", this.onPowerResume);
+			powerMonitor.removeListener("suspend", this.onPowerSuspend);
+		}
+		ipcMain.removeHandler("overnight-update-preference");
+		this.clearAttachedPromotion();
 		// Clear the update check interval
 		if (this.updateCheckInterval) {
 			clearInterval(this.updateCheckInterval);
@@ -4833,13 +6027,17 @@ export class UpdateService {
 		// rest of them.
 		this.stopInstallInFlightRecheck();
 
-		// And a download's stall watchdog, for the same reason: it would otherwise
-		// survive the service and fire into a token whose download this window no
-		// longer owns.
+		// This window is about to lose its download-progress listener. Cancel the
+		// abandoned attempt through its token before disarming the watchdog, or a
+		// stalled download would keep the process-wide lease with no way to time out.
+		this.downloadCancellationToken?.cancel();
 		this.clearDownloadStallWatchdog();
 
-		// Remove all autoUpdater event listeners
-		autoUpdater.removeAllListeners();
+		// The updater singleton (including its own error listener) outlives a
+		// window. A native fallback can still send it an error with no window.
+		for (const remove of this.removeUpdateListeners.splice(0)) remove();
+		// A silent check can have temporarily swapped in its own listener.
+		autoUpdater.removeAllListeners("update-not-available");
 
 		// Remove all relevant IPC handlers
 		ipcMain.removeHandler("check-for-updates");
@@ -4847,9 +6045,11 @@ export class UpdateService {
 		ipcMain.removeHandler("check-for-all-updates");
 		ipcMain.removeHandler("get-last-install-attempt");
 		ipcMain.removeHandler("update-backend");
+		ipcMain.removeHandler("install-combined-update");
 		ipcMain.removeHandler("download-update");
 		ipcMain.removeHandler("quit-and-install");
 		ipcMain.removeHandler("quit-for-update-install");
+		ipcMain.removeHandler("move-to-applications");
 
 		// Set mainWindow to null to break references
 		this.mainWindow = null;
@@ -4885,6 +6085,7 @@ export class UpdateService {
 		fetchFeed: () => Promise<
 			Awaited<ReturnType<typeof autoUpdater.checkForUpdates>>
 		>,
+		owner?: "overnight",
 	): Promise<Awaited<ReturnType<typeof autoUpdater.checkForUpdates>> | null> {
 		/*
 		 * The gate that decides whether a REQUEST is worth spending lives inside the
@@ -4892,9 +6093,16 @@ export class UpdateService {
 		 * caller's own failure path intact, and what that path does depends on who
 		 * asked. See the note there.
 		 *
-		 * The second caller rides the sequence already in flight rather than
-		 * starting another one; see `appFeedFetchInFlight`.
+		 * Check the lease before joining an existing sequence so ordinary IPC never
+		 * rides a leased overnight check and only that lease's own check can run.
 		 */
+		const current = currentUpdateOperation();
+		if (
+			current === "app" ||
+			current === "combined" ||
+			(current === "overnight") !== (owner === "overnight")
+		)
+			return null;
 		if (this.appFeedFetchInFlight) return this.appFeedFetchInFlight;
 		const epoch = this.appFeedFetchEpoch + 1;
 		this.appFeedFetchEpoch = epoch;
@@ -5114,8 +6322,17 @@ export class UpdateService {
 	}
 
 	private setupUpdateEvents(): void {
+		const on = <Event extends keyof AppUpdaterEvents>(
+			event: Event,
+			listener: AppUpdaterEvents[Event],
+		) => {
+			autoUpdater.on(event, listener);
+			this.removeUpdateListeners.push(() =>
+				autoUpdater.removeListener(event, listener),
+			);
+		};
 		// When an update is available
-		autoUpdater.on("update-available", (info) => {
+		on("update-available", (info) => {
 			logger.info("Update available:", LogFileType.UPDATE_SERVICE, info);
 			this.lastUpdateInfo = info;
 
@@ -5133,12 +6350,14 @@ export class UpdateService {
 				return;
 			}
 
+			this.combinedAppOfferVersion = info.version;
 			this.sendToRenderer("update-available", info);
 		});
 
 		// When no update is available
-		autoUpdater.on("update-not-available", (info) => {
+		on("update-not-available", (info) => {
 			logger.info("No update available:", LogFileType.UPDATE_SERVICE, info);
+			this.combinedAppOfferVersion = null;
 			this.sendToRenderer("update-not-available", info);
 		});
 
@@ -5147,9 +6366,12 @@ export class UpdateService {
 		// Verified before it is forwarded: the renderer only offers "install now"
 		// once it has seen this event, so refusing here is what keeps an install
 		// prompt away from an artifact we cannot vouch for.
-		autoUpdater.on("update-downloaded", async (info) => {
+		on("update-downloaded", async (info) => {
 			logger.info("Update downloaded:", LogFileType.UPDATE_SERVICE, info);
 			this.lastUpdateInfo = info;
+			// Background pre-staging and overnight cutover verify their own artifact
+			// silently and must never publish progress/downloaded events to the UI.
+			if (this.shouldSuppressRendererEvents()) return;
 
 			const block = await this.ensureStagedArtifactVerified(info);
 			if (block) {
@@ -5159,15 +6381,25 @@ export class UpdateService {
 			}
 
 			this.sendToRenderer("update-downloaded", info);
+			if (currentUpdateOperation() === null) {
+				this.scheduleBackgroundPrestage(info);
+			}
 		});
 
 		// When there's an error with the update
-		autoUpdater.on("error", (err) => {
+		on("error", (err) => {
+			if (this.shouldSuppressRendererEvents()) {
+				logger.info(
+					`Suppressed updater error during background/overnight update work: ${err.message}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				return;
+			}
 			logger.error("Update error:", LogFileType.UPDATE_SERVICE, err);
 
 			// A download or an install that dies is not an availability problem:
 			// the user asked for something and it failed, so it has to be shown.
-			const actionable = this.updateStage !== "idle";
+			const actionable = this.updateStage !== "idle" || nativeFallback !== null;
 			/*
 			 * ONE OWNER PER FAILURE. This handler and the check that provoked the
 			 * error are two producers of one message, and until this gate existed
@@ -5239,7 +6471,7 @@ export class UpdateService {
 		});
 
 		// When update download progress changes
-		autoUpdater.on("download-progress", (progressObj) => {
+		on("download-progress", (progressObj) => {
 			logger.info(
 				"Download progress:",
 				LogFileType.UPDATE_SERVICE,
@@ -5251,6 +6483,7 @@ export class UpdateService {
 			 * download (see `resetDownloadStallWatchdog`).
 			 */
 			this.resetDownloadStallWatchdog();
+			if (this.shouldSuppressRendererEvents()) return;
 			if (
 				this.mainWindow &&
 				!this.mainWindow.isDestroyed() &&
@@ -5262,9 +6495,7 @@ export class UpdateService {
 		});
 
 		// When the app is about to quit and install the update
-		// Using type assertion to handle the event that might not be in the type definitions
-		// biome-ignore lint/suspicious/noExplicitAny: This event is documented but not in the type definitions
-		(autoUpdater as any).on("before-quit-for-update", () => {
+		const beforeNativeQuit = () => {
 			logger.info(
 				"Application will quit and install update",
 				LogFileType.UPDATE_SERVICE,
@@ -5277,7 +6508,12 @@ export class UpdateService {
 			) {
 				this.mainWindow.webContents.send("before-quit-for-update");
 			}
-		});
+		};
+		const updaterEvents = autoUpdater as unknown as NodeJS.EventEmitter;
+		updaterEvents.on("before-quit-for-update", beforeNativeQuit);
+		this.removeUpdateListeners.push(() =>
+			updaterEvents.removeListener("before-quit-for-update", beforeNativeQuit),
+		);
 	}
 
 	/**
@@ -5340,6 +6576,7 @@ export class UpdateService {
 	 */
 	private onCheckRequested(options?: { manual?: boolean }): void {
 		if (!options?.manual) return;
+		this.failedPrestageVersions.clear();
 		if (this.failedVerificationVersions.size === 0) return;
 		logger.info(
 			`Explicit check requested; re-offering ${[...this.failedVerificationVersions].join(", ")} after a failed verification.`,
@@ -5348,11 +6585,839 @@ export class UpdateService {
 		this.failedVerificationVersions.clear();
 	}
 
+	private isUpdateOwner(event: IpcMainInvokeEvent): boolean {
+		const window = this.mainWindow;
+		return Boolean(
+			window &&
+				!window.isDestroyed() &&
+				event.sender === window.webContents &&
+				event.senderFrame &&
+				event.senderFrame === window.webContents.mainFrame,
+		);
+	}
+
+	/** A combined promise needs both rights: to move the install and to bring
+	 * its serving process onto the target. A standalone offer can lack the second. */
+	private canCombineBackend(
+		startupMode: LocalOperatorStartupMode,
+		serving: ServingInstall,
+		plan: { sourceBuild: boolean },
+	): boolean {
+		const backend = this.backendService;
+		return (
+			!this.quietReason &&
+			backend?.isUsingExternalBackend?.() === false &&
+			startupMode !== LocalOperatorStartupMode.EXISTING_SERVER &&
+			!plan.sourceBuild &&
+			this.backendIsAppOwned() &&
+			// The app-managed publish path takes an explicit version. The stand-alone
+			// global entry point runs `lop update` unpinned; a newer PyPI release
+			// arriving during confirmation must not substitute a different target.
+			serving.appOwned &&
+			this.appOwnsInstall(startupMode, serving)
+		);
+	}
+
+	private async proveCombinedBackend(target: string): Promise<boolean> {
+		// /health's version can come from new on-disk metadata while old code
+		// is still serving. Use it for liveness and the install root; require the
+		// same daemon's own boot version before and after the asynchronous read.
+		const before = this.servingRecordReadings();
+		const health = await this.readRunningBackend();
+		const after = this.servingRecordReadings();
+		const install = this.readServingInstall(health, { exactPackage: true });
+		return Boolean(
+			before.instanceId &&
+				before.instanceId === after.instanceId &&
+				before.bootVersion === after.bootVersion &&
+				after.bootVersion &&
+				health.version &&
+				install.appOwned &&
+				// The ordering comparator intentionally drops release suffixes. A
+				// reviewed target is an identity, not a numeric ordering threshold.
+				install.version === target &&
+				after.bootVersion === target &&
+				this.backendService &&
+				!this.backendService.isUsingExternalBackend() &&
+				this.backendIsAppOwned(),
+		);
+	}
+
+	private async installCombinedUpdate(
+		event: IpcMainInvokeEvent,
+		targets: unknown,
+	): Promise<CombinedUpdateResult> {
+		if (
+			!this.isUpdateOwner(event) ||
+			!app.isPackaged ||
+			this.quietReason ||
+			!targets ||
+			typeof targets !== "object" ||
+			!("app" in targets) ||
+			!("server" in targets) ||
+			typeof targets.app !== "string" ||
+			typeof targets.server !== "string"
+		) {
+			return { status: "offer_changed" };
+		}
+		const { app: appTarget, server: serverTarget } = targets;
+		const backend = this.backendService;
+		if (
+			this.backgroundPrestageInFlight ||
+			this.backgroundPrestageDelayTimer !== null
+		) {
+			await this.cancelBackgroundPrestage();
+		}
+		this.discardStagedQuitApp();
+		if (
+			currentUpdateOperation() !== null ||
+			this.appFeedFetchInFlight !== null ||
+			this.appChecksInFlight > 0 ||
+			this.appFeedAbandonedFetches.size > 0 ||
+			this.serverUpdateInFlight ||
+			backend?.checkIsAutoUpdating() ||
+			this.livePendingInstallMarker() ||
+			this.recordedUpdateStillRunning() !== null
+		)
+			return { status: "busy" };
+		const info = this.lastUpdateInfo;
+		if (
+			!backend ||
+			!info ||
+			info.version !== appTarget ||
+			this.combinedAppOfferVersion !== appTarget ||
+			this.combinedServerOfferVersion !== serverTarget ||
+			this.failedVerificationVersions.has(info.version) ||
+			backend.isUsingExternalBackend()
+		) {
+			return { status: "offer_changed" };
+		}
+		const release = acquireUpdateOperation("combined");
+		if (!release) return { status: "busy" };
+		return runUpdateOperation(release, async (transfer) => {
+			let failure: Exclude<
+				CombinedUpdateResult["status"],
+				"handoff" | "busy" | "offer_changed"
+			> = "app_preparation_failed";
+			let prepared: PreparedAppInstall | null = null;
+			let handedOff = false;
+			let autoUpdatingHeld = false;
+			let releaseAfterQuit: (() => void) | null = null;
+			let quitFired = false;
+			const onQuit = () => {
+				quitFired = true;
+				releaseAfterQuit?.();
+			};
+			app.once("quit", onQuit);
+			try {
+				// The same hold standalone backend updates use prevents drift repair from
+				// restarting between the proof and the app installer's normal cleanup.
+				backend.setAutoUpdating(true);
+				autoUpdatingHeld = true;
+				// On macOS the updater resolves [] when auto-install-on-quit is off;
+				// the verified artifact read below is the authority, not that array.
+				const downloaded = await this.downloadAppUpdate();
+				if (
+					!Array.isArray(downloaded) ||
+					this.lastUpdateInfo?.version !== appTarget ||
+					this.combinedAppOfferVersion !== appTarget
+				)
+					return { status: failure };
+				prepared = await this.prepareStrictAppInstall(info);
+				if (!prepared) return { status: failure };
+				if (
+					!this.isUpdateOwner(event) ||
+					this.lastUpdateInfo?.version !== appTarget ||
+					this.combinedAppOfferVersion !== appTarget ||
+					this.failedVerificationVersions.has(appTarget) ||
+					this.combinedServerOfferVersion !== serverTarget
+				) {
+					return { status: "offer_changed" };
+				}
+
+				failure = "server_failed";
+				// The existing backend path owns authorization/routing and recovery.
+				// Its boolean also covers publish-without-restart; it is not proof.
+				// Reuse the held combined lease directly without re-acquiring or
+				// transferring ownership away from this combined transaction.
+				if (
+					!(await this.runBackendUpdate(serverTarget, true)) ||
+					!(await this.proveCombinedBackend(serverTarget))
+				)
+					return { status: failure };
+
+				failure = "app_install_failed";
+				const stillAuthorized = () =>
+					this.isUpdateOwner(event) &&
+					this.lastUpdateInfo?.version === appTarget &&
+					this.combinedAppOfferVersion === appTarget &&
+					!this.failedVerificationVersions.has(appTarget);
+				if (!stillAuthorized()) return { status: failure };
+				// Keep the stop reversible until the installer handoff succeeds. The
+				// normal quit path marks the backend as closing only on an actual quit.
+				try {
+					handedOff = await this.commitAppInstall(prepared, {
+						stillAuthorized,
+					});
+				} finally {
+					// If the owner window closed but the app stayed alive, still restore
+					// its backend. start() itself refuses once normal quit has begun.
+					if (!handedOff) await backend.start({ quiet: true });
+				}
+				if (handedOff) {
+					// A direct child and marker now own the bounded normal quit. Keep
+					// the lease even if Electron is still closing windows, rather than
+					// admitting a different installer to an already-committed attempt.
+					releaseAfterQuit = transfer();
+					if (quitFired) releaseAfterQuit();
+				}
+				return { status: handedOff ? "handoff" : failure };
+			} catch (error) {
+				logger.error(
+					`Combined update stopped (${failure})`,
+					LogFileType.UPDATE_SERVICE,
+					error,
+				);
+				return { status: failure };
+			} finally {
+				if (!handedOff) {
+					app.removeListener("quit", onQuit);
+					this.updateStage = "idle";
+					if (autoUpdatingHeld) backend.setAutoUpdating(false);
+					// This fully staged tree belongs to this attempt only. Keep the
+					// verified download for the independent desktop recovery path.
+					this.discardPreparedApp(prepared?.handoff ?? null);
+				}
+			}
+		});
+	}
+
+	private async downloadAppUpdate(cancellationToken = new CancellationToken()) {
+		logger.info("Downloading update...", LogFileType.UPDATE_SERVICE);
+		this.updateStage = "downloading";
+		/*
+		 * A REAL TOKEN, and a watchdog that cancels through it. The updater's
+		 * download has no deadline of its own either, and a connection that
+		 * stalls after the first bytes sits on "Downloading..." for as long as
+		 * the connection does; `downloadUpdate` accepts exactly this token for
+		 * exactly this. Cancelling rejects with the updater's
+		 * `CancellationError` ("cancelled"), which the catch below reports -
+		 * deliberately unfiltered, so the user who asked for the download is
+		 * told it failed rather than answered "no updates available".
+		 */
+		this.armDownloadStallWatchdog(cancellationToken);
+		try {
+			const downloadedPaths =
+				await autoUpdater.downloadUpdate(cancellationToken);
+			// The paths are the updater's own answer for where the artifact
+			// landed, so the verification that follows does not have to guess.
+			if (
+				Array.isArray(downloadedPaths) &&
+				downloadedPaths.length > 0 &&
+				!this.backgroundPrestageInFlight
+			) {
+				this.downloadedArtifactPath = downloadedPaths[0];
+			}
+			return downloadedPaths;
+		} catch (error) {
+			logger.error(
+				"Error downloading update:",
+				LogFileType.UPDATE_SERVICE,
+				error,
+			);
+
+			// Apply the same error filtering logic here
+			const shouldFilter = this.shouldFilterUpdateError(error as Error);
+
+			if (shouldFilter) {
+				logger.info(
+					"Error filtering result in download-update: Reporting as no updates available",
+					LogFileType.UPDATE_SERVICE,
+				);
+				// Return a "no update available" result instead of throwing the error
+				if (
+					!this.shouldSuppressRendererEvents() &&
+					this.mainWindow &&
+					!this.mainWindow.isDestroyed() &&
+					this.mainWindow.webContents &&
+					!this.mainWindow.webContents.isDestroyed()
+				) {
+					this.mainWindow.webContents.send("update-not-available", {
+						version: app.getVersion(),
+					});
+				}
+				// Return a minimal result to avoid breaking the promise chain
+				return {
+					cancellationToken: null,
+				};
+			}
+
+			throw error;
+		} finally {
+			/*
+			 * The watchdog goes with the attempt: its timer must never outlive
+			 * the download it was armed for, and any settle - success, refusal
+			 * or the cancel it just caused - is the end of the window it guards.
+			 */
+			this.clearDownloadStallWatchdog();
+			this.updateStage = "idle";
+		}
+	}
+
+	// A caller that will move the backend or run a stay-closed install needs a
+	// verified direct handoff, never Squirrel's deferred fallback.
+	private async prepareStrictAppInstall(
+		info: UpdateInfo,
+		intent: Exclude<AppInstallIntent, "manual"> = "manual-direct",
+		options?: { signal?: AbortSignal; artifactPath?: string },
+	): Promise<(PreparedAppInstall & { handoff: InstallerHandoff }) | null> {
+		const prepared = await this.prepareAppInstall(info, intent, options);
+		return prepared?.handoff
+			? { ...prepared, handoff: prepared.handoff }
+			: null;
+	}
+
+	// Prepare while the app and backend are still serving. This does not stop
+	// either process or start an installer, so combined and stay-closed callers
+	// can fail here before touching the server or committing a handoff.
+	private async prepareAppInstall(
+		info: UpdateInfo | null,
+		intent: AppInstallIntent = "manual",
+		options?: { signal?: AbortSignal; artifactPath?: string },
+	): Promise<PreparedAppInstall | null> {
+		const stayClosed = intent === "stay-closed";
+		/*
+		 * An unpackaged instance never starts an install, and stating it here is what
+		 * makes that more than a detail: the marker below goes into the shared
+		 * userData the packaged app reads, so one written here would tell the
+		 * packaged app an install was in flight for a bundle nothing was installing
+		 * (see `recoverPendingInstall`, which is the reader's half of this rule).
+		 */
+		if (!app.isPackaged) {
+			logger.info(
+				"Refusing to start an update install: this instance is unpackaged, so it is not the bundle an install replaces.",
+				LogFileType.UPDATE_SERVICE,
+			);
+			return null;
+		}
+		logger.info(
+			"Preparing to quit and install the update...",
+			LogFileType.UPDATE_SERVICE,
+		);
+
+		this.updateStage = "installing";
+		let block: InstallBlock | null = null;
+		let handoff: InstallerHandoff | null = null;
+		let verifiedPath: string | undefined = options?.artifactPath;
+		/*
+		 * This is the longest silent wait the person sits through (UX U5): the
+		 * pre-flight runs `codesign` over the ~1 GiB installed bundle and hashes
+		 * the artifact, and the staging below extracts it and probes the result -
+		 * seconds of work whose only feedback used to be a disabled button. Each
+		 * step is reported as it starts, on the update surface that is already on
+		 * screen, so the wait has a name rather than a spinner invented for it.
+		 * Stay-closed background/overnight staging keeps the renderer silent.
+		 */
+		if (!stayClosed) this.reportInstallProgress("verifying");
+		try {
+			if (stayClosed) {
+				// Stay-closed already required a positively sealed incumbent. Unlike a
+				// manual click it may not repair the incumbent in place, and must not
+				// mutate manual verifiedArtifactPath state.
+				const verified = await this.verifyStagedArtifactForInfo(info, {
+					artifactPath: options?.artifactPath,
+					mutateVerifiedState: false,
+				});
+				if (verified.ok) {
+					verifiedPath = verified.artifactPath;
+				} else {
+					block = verified.block;
+				}
+			} else {
+				block = await this.runInstallPreflight(info);
+			}
+			/*
+			 * STAGING, then the stop, in that order and both before anything is
+			 * recorded or any process starts: the extraction is ~6 s of `ditto` over
+			 * the update zip plus ~2 s of `codesign`, and doing it while the backend is
+			 * still up costs the user nothing while doing it after a quit is not
+			 * possible. This helper never throws - every refusal returns null and
+			 * leaves the Squirrel path below untouched - so a staging failure cannot
+			 * be mistaken for a cleanup failure here.
+			 */
+			if (!block) {
+				if (!stayClosed) this.reportInstallProgress("staging");
+				const staged = await this.stageInstallerHandoff(info, intent, {
+					signal: options?.signal,
+					zipPath: stayClosed ? verifiedPath : undefined,
+				});
+				if (staged.kind === "staged") handoff = staged.handoff;
+				if (staged.kind === "blocked") block = staged.block;
+			}
+		} catch (error) {
+			this.updateStage = "idle";
+			logger.error(
+				"Update preparation failed",
+				LogFileType.UPDATE_SERVICE,
+				error,
+			);
+			return null;
+		}
+		if (block) {
+			this.updateStage = "idle";
+			if (stayClosed) {
+				logger.info(
+					`Stay-closed app staging refused (${block.code}): ${block.detail}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+			} else {
+				this.sendInstallBlock(block, info?.version);
+			}
+			return null;
+		}
+		if (!handoff && intent !== "manual") {
+			this.updateStage = "idle";
+			return null;
+		}
+		return {
+			targetVersion: info?.version ?? app.getVersion(),
+			handoff,
+			intent,
+			...(verifiedPath && { artifactPath: verifiedPath }),
+		};
+	}
+
+	private commitStayClosedAppHandoff(
+		prepared: PreparedAppInstall & {
+			handoff: InstallerHandoff;
+			intent: "stay-closed";
+			artifactPath?: string;
+		},
+		options: { callAppQuit: boolean; releaseLease?: () => void },
+	): boolean {
+		if (
+			prepared.intent !== "stay-closed" ||
+			!prepared.handoff ||
+			!this.noOvernightInstallMarker()
+		) {
+			options.releaseLease?.();
+			return false;
+		}
+		const installerPid = this.startInstaller(prepared.handoff, true);
+		if (installerPid == null) {
+			options.releaseLease?.();
+			return false;
+		}
+		const activeLocale = currentLocaleState();
+		const markerLanguage =
+			activeLocale.source === "backend" && isLanguageTag(activeLocale.locale)
+				? { language: activeLocale.locale }
+				: {};
+		let marker: PendingInstallMarker;
+		try {
+			marker = writePendingInstallMarker(this.markerDir(), {
+				targetVersion: prepared.targetVersion,
+				artifactPath:
+					prepared.artifactPath ??
+					this.downloadedArtifactPath ??
+					this.downloadHelper()?.file ??
+					"unknown",
+				startedAt: new Date().toISOString(),
+				watchdogPid: null,
+				installerPid,
+				stayClosed: true,
+				...markerLanguage,
+			});
+		} catch (error) {
+			this.abortInstaller(installerPid);
+			this.updateStage = "idle";
+			options.releaseLease?.();
+			logger.error(
+				`Stay-closed installer handoff aborted because pending marker could not be written: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return false;
+		}
+		logger.info(
+			`Pending stay-closed install marker written for version ${marker.targetVersion} (watchdog pid none, installer pid ${installerPid}).`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		const backendHeld = this.backendService?.checkIsAutoUpdating?.() === true;
+		this.backendService?.setAutoUpdating(true);
+		// Set before Electron synchronously enters before-quit (or returns from
+		// will-quit): any quit-terminal reopen must stand down while stay-closed owns it.
+		this.overnightStayClosed = true;
+		if (!options.callAppQuit) {
+			// Explicit Quit is already at the clean will-quit exit terminal; do not
+			// call app.quit() again, and keep the "overnight" lease until exit.
+			return true;
+		}
+		try {
+			app.quit();
+			return true;
+		} catch (error) {
+			this.overnightStayClosed = false;
+			this.abortInstaller(installerPid);
+			clearPendingInstallMarker(this.markerDir());
+			this.updateStage = "idle";
+			if (!backendHeld) this.backendService?.setAutoUpdating(false);
+			options.releaseLease?.();
+			logger.error(
+				`Stay-closed installer handoff aborted because app.quit() threw: ${String(error)}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return false;
+		}
+	}
+
+	private async commitAppInstall(
+		prepared: PreparedAppInstall,
+		options: {
+			stillAuthorized?: () => boolean;
+			hold?: TransferUpdateOperation;
+		} = {},
+	): Promise<boolean> {
+		// Stay-closed handoffs must use commitStayClosedAppHandoff and may never
+		// reach startNativeFallback or launchWatchdog.
+		if (prepared.intent === "stay-closed") return false;
+		const { targetVersion, handoff } = prepared;
+		const { stillAuthorized, hold } = options;
+		try {
+			// The native updater does not await Electron's async quit listeners.
+			// Cleanup must precede even the watchdog/marker handoff effects.
+			await this.backendService?.stop(stillAuthorized !== undefined);
+			if (stillAuthorized && !stillAuthorized()) return false;
+		} catch (error) {
+			this.updateStage = "idle";
+			logger.error(
+				"Update handoff refused: owned backend cleanup failed",
+				LogFileType.UPDATE_SERVICE,
+				error,
+			);
+			return false;
+		}
+
+		// Written before the quit, because after it there is nothing left of
+		// this process to record that an install was in flight. The target is
+		// decided once: the marker records it and the watchdog's on-disk swap
+		// check compares against it, and two computations of one fact are two
+		// chances to disagree (review R11). The one place the two must differ is
+		// a fallback: the watchdog never gets a target that is already installed,
+		// because such a target reads as "the swap landed" before the install has
+		// started (review R15, see `watchdogSwapTarget`).
+		/*
+		 * WHO STARTS THE INSTALLER, and why it is not `quitAndInstall` any more.
+		 *
+		 * Squirrel's path fetches the zip back from this app, unzips it, writes the
+		 * state plist and SUBMITS ShipIt as a launchd job - and the job's scheduling
+		 * class is what makes Apple's own validation over a 394 MB bundle cost
+		 * minutes instead of seconds (0.25-3.85 s from an ordinary process, 33.3 s
+		 * as a launchd job, 331-777 s under `taskpolicy -b`; a real install spent
+		 * 4 min 26.6 s inside it at 4.3% CPU). When the staging above succeeded,
+		 * the app starts ShipIt itself instead: the same installer, the same
+		 * validation, the same swap, in this process's own scheduling context.
+		 *
+		 * The spawn comes BEFORE the watchdog and the marker, and that order is
+		 * load-bearing in both directions: the watchdog's script has to be told the
+		 * installer's pid (it is the signal that install is visible by, since it has
+		 * no job), and the marker has to record the same pid or recovery would read
+		 * a live install as a failure. `handoff` without a pid is the spawn failing,
+		 * and that falls back exactly like a staging refusal does.
+		 */
+		if (handoff) this.reportInstallProgress("starting");
+		const installerPid = handoff ? this.startInstaller(handoff) : null;
+		// Combined already moved the server by this point. Never accept the
+		// void/deferred native fallback here: the caller restores the serving
+		// backend and releases its hold. No marker or watchdog has been written.
+		if (stillAuthorized && installerPid == null) return false;
+		let watchdogPid: number | null = null;
+		const abortHandoff = () => {
+			if (installerPid != null) this.abortInstaller(installerPid);
+			// This is the watchdog started for this attempt, never an adopted PID.
+			if (watchdogPid != null) {
+				try {
+					process.kill(watchdogPid, "SIGTERM");
+				} catch {
+					/* already gone */
+				}
+			}
+			this.updateStage = "idle";
+		};
+		let marker: PendingInstallMarker;
+		try {
+			watchdogPid = this.launchWatchdog(targetVersion, installerPid);
+			/*
+			 * The locale the NEXT process needs for its pre-window notices. The
+			 * store's own source is the gate: only a tag the BACKEND resolved is
+			 * recorded, never a device guess and never a manual pin - the marker
+			 * must not become a second preference. Absent when the backend has not
+			 * answered yet, which is the honest state and the same shape an older
+			 * version wrote.
+			 */
+			const activeLocale = currentLocaleState();
+			const markerLanguage =
+				activeLocale.source === "backend" && isLanguageTag(activeLocale.locale)
+					? { language: activeLocale.locale }
+					: {};
+			marker = writePendingInstallMarker(this.markerDir(), {
+				targetVersion,
+				artifactPath:
+					this.downloadedArtifactPath ??
+					this.downloadHelper()?.file ??
+					"unknown",
+				startedAt: new Date().toISOString(),
+				watchdogPid,
+				installerPid,
+				...markerLanguage,
+			});
+		} catch (error) {
+			/*
+			 * The one step whose failure undoes the spawn. The marker is the only
+			 * record that an install was attempted and the only thing recovery can
+			 * read afterwards, so a spawner started for a marker that was never
+			 * written would wait for a quit this process is not making, invisibly and
+			 * forever. Killing it leaves this handler exactly as it was before the
+			 * change: the error reaches the renderer and nothing is half-started.
+			 */
+			abortHandoff();
+			throw error;
+		}
+		logger.info(
+			`Pending install marker written for version ${marker.targetVersion} (watchdog pid ${watchdogPid ?? "none"}, ${installerPid != null ? `installer pid ${installerPid}` : "Squirrel's own installer"}).`,
+			LogFileType.UPDATE_SERVICE,
+		);
+
+		const backendHeld = this.backendService?.checkIsAutoUpdating?.() === true;
+		this.backendService?.setAutoUpdating(true);
+		if (installerPid != null) {
+			/*
+			 * `app.quit()`, deliberately NOT `quitAndInstall`. Two reasons, and the
+			 * second is the one that would be a bug if it were missed: the installer
+			 * is already running and waiting for THIS process to go, and
+			 * `quitAndInstall` would additionally have Squirrel fetch and unzip the
+			 * same update into its own cache and submit a second, launchd Job - two
+			 * installers for one update, racing over one bundle. Nothing about
+			 * electron-updater holds an `app.quit()` back: `autoInstallOnAppQuit` is
+			 * false (see the constructor), which is the flag MacUpdater checks before
+			 * triggering Squirrel on a quit, so quitting is quitting.
+			 */
+			try {
+				app.quit();
+				return true;
+			} catch (error) {
+				// A synchronous refusal is still ours. Without recovery this marker would
+				// hold the next launch for a spawner that never got a real quit.
+				abortHandoff();
+				clearPendingInstallMarker(this.markerDir());
+				if (!backendHeld) this.backendService?.setAutoUpdating(false);
+				throw error;
+			}
+		}
+		if (process.platform === "darwin" && hold) {
+			this.startNativeFallback(marker, hold(), backendHeld);
+		} else {
+			autoUpdater.quitAndInstall(false, true);
+		}
+		return true;
+	}
+
+	/**
+	 * electron-updater's MacUpdater exposes two different download events. Its
+	 * JS event means the proxy can *serve* the ZIP; only Electron's native event
+	 * means Squirrel has fetched it. With autoInstallOnAppQuit off, start the
+	 * same native check MacUpdater would start, then let MacUpdater do the quit
+	 * and close its proxy once its own native listener has recorded the download.
+	 * We own the fetch callback so an error can retire it before another attempt;
+	 * MacUpdater.quitAndInstall otherwise leaves a persistent callback behind.
+	 */
+	private startNativeFallback(
+		marker: PendingInstallMarker,
+		release: () => void,
+		backendHeld: boolean,
+	): void {
+		const native = electron.autoUpdater;
+		const handoff: NonNullable<typeof nativeFallback> = {
+			marker,
+			downloaded: false,
+			quit: "idle",
+		};
+		nativeFallback = handoff;
+		let finished = false;
+		const finish = (quitting: boolean) => {
+			if (finished) return;
+			finished = true;
+			native.removeListener("update-downloaded", onDownloaded);
+			native.removeListener("update-not-available", onUnavailable);
+			native.removeListener("error", onError);
+			app.removeListener("quit", onQuit);
+			nativeFallback = null;
+			this.updateStage = "idle";
+			try {
+				if (!quitting && !backendHeld)
+					this.backendService?.setAutoUpdating(false);
+			} finally {
+				release();
+			}
+		};
+		const onError = () => {
+			// Before the ordinary quit starts, a native terminal cancels the handoff.
+			// Once teardown actually begins, only final app quit may release it.
+			if (handoff.quit !== "started") finish(false);
+		};
+		const onUnavailable = () => {
+			if (finished || handoff.downloaded) return;
+			logger.warn(
+				"Squirrel found no update in the configured local feed",
+				LogFileType.UPDATE_SERVICE,
+			);
+			try {
+				autoUpdater.emit(
+					"error",
+					new Error(
+						t("ui.common.updates.update_notification.failure_cause_refused"),
+					),
+				);
+			} finally {
+				finish(false);
+			}
+		};
+		const onQuit = () => finish(true);
+		const onDownloaded = () => {
+			if (finished || handoff.downloaded) return;
+			handoff.downloaded = true;
+			try {
+				autoUpdater.quitAndInstall(false, true);
+			} catch (error) {
+				try {
+					autoUpdater.emit(
+						"error",
+						error instanceof Error ? error : new Error(String(error)),
+					);
+				} finally {
+					finish(false);
+				}
+			}
+		};
+		try {
+			// Neither native download-complete nor before-quit-for-update means
+			// this process is gone: Electron may still be closing its windows.
+			native.on("update-downloaded", onDownloaded);
+			native.on("update-not-available", onUnavailable);
+			native.on("error", onError);
+			app.once("quit", onQuit);
+			if (!native.getFeedURL()) {
+				// With no native feed configured there is no Squirrel command to
+				// emit a terminal event. Let the existing IPC catch report it.
+				logger.warn(
+					"No local feed is configured for the Squirrel fallback",
+					LogFileType.UPDATE_SERVICE,
+				);
+				throw new Error(
+					t("ui.common.updates.update_notification.failure_cause_refused"),
+				);
+			}
+			native.checkForUpdates();
+		} catch (error) {
+			finish(false);
+			throw error;
+		}
+	}
+
+	/**
+	 * Native quit may stall while closing a window (e.g. the macOS mini view
+	 * hides instead of closing). An ordinary app.quit runs the teardown that
+	 * removes that veto. This is an exit only, not another installer handoff:
+	 * the exact native attempt must still hold the app lease and be live.
+	 */
+	private quitForPreparedNativeInstall(): boolean {
+		const handoff = nativeFallback;
+		if (!handoff?.downloaded) return false;
+		const liveMarker = () => {
+			if (nativeFallback !== handoff || currentUpdateOperation() !== "app")
+				return null;
+			const marker = readPendingInstallMarker(this.markerDir());
+			if (!marker || !sameInstallAttempt(marker, handoff.marker)) return null;
+			const liveness = this.installLiveness(marker);
+			return liveness.jobState === "running" &&
+				isInstallInFlight({ marker, ...liveness })
+				? marker
+				: null;
+		};
+		const marker = liveMarker();
+		if (!marker) return false;
+		if (handoff.quit !== "idle") return true;
+		if (!this.inFlightQuitWatchdogEnsured)
+			this.ensureWatchdogAfterInFlightQuit(marker);
+		handoff.quit = "scheduled";
+		setImmediate(() => {
+			// A native terminal event may release the token before this deferred
+			// quit runs. Do not quit on behalf of a replacement owner or marker.
+			if (!liveMarker()) {
+				handoff.quit = "idle";
+				return;
+			}
+			handoff.quit = "started";
+			logger.info(
+				"Quitting so the in-flight native update install can finish.",
+				LogFileType.UPDATE_SERVICE,
+			);
+			app.quit(); // Only the final quit event releases the native lease.
+		});
+		return true;
+	}
+
+	/** Reject busy IPCs once; the existing renderer catches own the message. */
+	private appUpdateBusy(): never {
+		throw new Error(
+			t("ui.common.updates.update_notification.failure_remedy_lock"),
+		);
+	}
+
+	private registerStandaloneAppOperation(
+		channel: "download-update" | "quit-and-install",
+		run: (transfer: TransferUpdateOperation) => Promise<unknown>,
+		onComplete?: (result: unknown) => void,
+	): void {
+		ipcMain.handle(channel, async () => {
+			if (
+				this.backgroundPrestageInFlight ||
+				this.backgroundPrestageDelayTimer !== null
+			) {
+				await this.cancelBackgroundPrestage();
+			}
+			if (channel === "quit-and-install") {
+				this.discardStagedQuitApp();
+			}
+			const release = acquireUpdateOperation("app");
+			if (!release) return this.appUpdateBusy();
+			const result = await runUpdateOperation(release, async (transfer) => {
+				// A signed installer or ShipIt can outlive the process lease. A record
+				// alone is not a hold: require the installer's own live process/job.
+				if (
+					this.livePendingInstallMarker() ||
+					this.recordedUpdateStillRunning() !== null
+				) {
+					return this.appUpdateBusy();
+				}
+				return run(transfer);
+			});
+			onComplete?.(result);
+			return result;
+		});
+	}
 	public setupIpcHandlers(): void {
 		// Check for UI updates
 		ipcMain.handle(
 			"check-for-updates",
 			async (_event, options?: { manual?: boolean }) => {
+				if (this.overnightInFlight) return null;
+				if (
+					options?.manual &&
+					(this.backgroundPrestageInFlight ||
+						this.backgroundPrestageDelayTimer !== null)
+				) {
+					await this.cancelBackgroundPrestage();
+				}
 				// S3: the renderer's mount check is app-initiated (no `manual`); a
 				// quiet (rig) launch answers it with the same `null` a skipped feed
 				// check returns, so no update card can enter an evidence frame.
@@ -5468,6 +7533,18 @@ export class UpdateService {
 		ipcMain.handle(
 			"check-for-all-updates",
 			async (_event, options?: { manual?: boolean; silent?: boolean }) => {
+				if (this.overnightInFlight)
+					return updateCheckVerdict({
+						app: "unavailable",
+						server: "unavailable",
+					});
+				if (
+					options?.manual &&
+					(this.backgroundPrestageInFlight ||
+						this.backgroundPrestageDelayTimer !== null)
+				) {
+					await this.cancelBackgroundPrestage();
+				}
 				logger.info(
 					"Checking for all updates (UI and backend)...",
 					LogFileType.UPDATE_SERVICE,
@@ -5530,6 +7607,10 @@ export class UpdateService {
 		// The last failed install, for Settings -> App updates.
 		ipcMain.handle("get-last-install-attempt", () => this.lastInstallAttempt());
 
+		ipcMain.handle("install-combined-update", (event, targets: unknown) =>
+			this.installCombinedUpdate(event, targets),
+		);
+
 		// Update backend
 		ipcMain.handle(
 			"update-backend",
@@ -5550,259 +7631,70 @@ export class UpdateService {
 			},
 		);
 
-		// Download update
-		ipcMain.handle("download-update", async () => {
-			logger.info("Downloading update...", LogFileType.UPDATE_SERVICE);
-			this.updateStage = "downloading";
-			/*
-			 * A REAL TOKEN, and a watchdog that cancels through it. The updater's
-			 * download has no deadline of its own either, and a connection that
-			 * stalls after the first bytes sits on "Downloading..." for as long as
-			 * the connection does; `downloadUpdate` accepts exactly this token for
-			 * exactly this. Cancelling rejects with the updater's
-			 * `CancellationError` ("cancelled"), which the catch below reports -
-			 * deliberately unfiltered, so the user who asked for the download is
-			 * told it failed rather than answered "no updates available".
-			 */
-			const cancellationToken = new CancellationToken();
-			this.armDownloadStallWatchdog(cancellationToken);
-			try {
-				const downloadedPaths =
-					await autoUpdater.downloadUpdate(cancellationToken);
-				// The paths are the updater's own answer for where the artifact
-				// landed, so the verification that follows does not have to guess.
-				if (Array.isArray(downloadedPaths) && downloadedPaths.length > 0) {
-					this.downloadedArtifactPath = downloadedPaths[0];
-				}
-				return downloadedPaths;
-			} catch (error) {
-				logger.error(
-					"Error downloading update:",
-					LogFileType.UPDATE_SERVICE,
-					error,
-				);
-
-				// Apply the same error filtering logic here
-				const shouldFilter = this.shouldFilterUpdateError(error as Error);
-
-				if (shouldFilter) {
-					logger.info(
-						"Error filtering result in download-update: Reporting as no updates available",
-						LogFileType.UPDATE_SERVICE,
-					);
-					// Return a "no update available" result instead of throwing the error
-					if (
-						this.mainWindow &&
-						!this.mainWindow.isDestroyed() &&
-						this.mainWindow.webContents &&
-						!this.mainWindow.webContents.isDestroyed()
-					) {
-						this.mainWindow.webContents.send("update-not-available", {
-							version: app.getVersion(),
-						});
+		ipcMain.handle(
+			"overnight-update-preference",
+			async (event, value?: unknown) => {
+				if (
+					event.sender !== this.mainWindow?.webContents ||
+					!this.canScheduleOvernight()
+				)
+					return null;
+				if (value !== undefined) {
+					if (!writeOvernightUpdatePreference(app.getPath("userData"), value))
+						throw new Error("Could not persist automatic update preference");
+					if (value === false) {
+						await this.cancelBackgroundPrestage();
+						this.discardStagedQuitApp();
 					}
-					// Return a minimal result to avoid breaking the promise chain
-					return {
-						cancellationToken: null,
-					};
 				}
+				return this.automaticPreference();
+			},
+		);
 
-				throw error;
-			} finally {
-				/*
-				 * The watchdog goes with the attempt: its timer must never outlive
-				 * the download it was armed for, and any settle - success, refusal
-				 * or the cancel it just caused - is the end of the window it guards.
-				 */
-				this.clearDownloadStallWatchdog();
-				this.updateStage = "idle";
-			}
+		this.registerStandaloneAppOperation(
+			"download-update",
+			() => this.downloadAppUpdate(),
+			() => {
+				if (
+					this.lastUpdateInfo &&
+					this.verifiedArtifactPath &&
+					!this.failedVerificationVersions.has(this.lastUpdateInfo.version)
+				) {
+					this.scheduleBackgroundPrestage(this.lastUpdateInfo);
+				}
+			},
+		);
+
+		// The lease spans pre-flight, backend cleanup and the installer handoff.
+		this.registerStandaloneAppOperation("quit-and-install", async (hold) => {
+			const prepared = await this.prepareAppInstall(this.lastUpdateInfo);
+			return prepared ? await this.commitAppInstall(prepared, { hold }) : false;
 		});
 
-		// Quit and install update
-		//
-		// Async, and deliberately capable of refusing: this is the only place an
-		// install starts, and it starts only after the installed bundle and the
-		// staged artifact have been checked (see runInstallPreflight).
-		//
-		// One install at a time. The pre-flight can run `codesign` over a 1 GiB
-		// bundle and hash a 350 MB artifact, and for those seconds the panel used to
-		// look untouched with its primary button still live - so a second click
-		// re-entered the whole thing, spawned a second watchdog and overwrote the
-		// first marker's pid (review U5). The renderer also shows a pending state;
-		// this is the half that has to hold when something else calls in.
-		ipcMain.handle("quit-and-install", async () => {
-			if (this.installPreflightInFlight) {
+		/*
+		 * "Move to Applications" on the disk-image refusal panel. The decision to
+		 * move is re-derived here rather than trusted from the renderer, so a stale
+		 * panel can never move (or relaunch) a copy that is not on the image. See
+		 * `moveToApplications` for why Electron's mover is safe for this sealed
+		 * bundle and why every conflict declines instead of replacing a newer copy.
+		 */
+		ipcMain.handle("move-to-applications", () => {
+			const result = moveToApplications({
+				onDiskImage: this.runningFromDiskImage() !== null,
+				move: (options) => app.moveToApplicationsFolder(options),
+			});
+			if (result.ok) {
 				logger.info(
-					"Ignoring a second install request while the pre-flight is still running.",
+					"Moved the app from the installer disk image to Applications; relaunching from the copy.",
 					LogFileType.UPDATE_SERVICE,
 				);
-				return false;
-			}
-
-			/*
-			 * An unpackaged instance never starts an install, and stating it here is what
-			 * makes that more than a detail: the marker below goes into the shared
-			 * userData the packaged app reads, so one written here would tell the
-			 * packaged app an install was in flight for a bundle nothing was installing
-			 * (see `recoverPendingInstall`, which is the reader's half of this rule).
-			 */
-			if (!app.isPackaged) {
-				logger.info(
-					"Refusing to start an update install: this instance is unpackaged, so it is not the bundle an install replaces.",
+			} else {
+				logger.warn(
+					`Move to Applications declined (${result.reason}): ${result.detail}`,
 					LogFileType.UPDATE_SERVICE,
 				);
-				return false;
 			}
-			logger.info(
-				"Preparing to quit and install the update...",
-				LogFileType.UPDATE_SERVICE,
-			);
-
-			this.installPreflightInFlight = true;
-			this.updateStage = "installing";
-			let block: InstallBlock | null = null;
-			let handoff: InstallerHandoff | null = null;
-			/*
-			 * This is the longest silent wait the person sits through (UX U5): the
-			 * pre-flight runs `codesign` over the ~1 GiB installed bundle and hashes
-			 * the artifact, and the staging below extracts it and probes the result -
-			 * seconds of work whose only feedback used to be a disabled button. Each
-			 * step is reported as it starts, on the update surface that is already on
-			 * screen, so the wait has a name rather than a spinner invented for it.
-			 */
-			this.reportInstallProgress("verifying");
-			try {
-				block = await this.runInstallPreflight(this.lastUpdateInfo);
-				/*
-				 * STAGING, then the stop, in that order and both before anything is
-				 * recorded or any process starts: the extraction is ~6 s of `ditto` over
-				 * the update zip plus ~2 s of `codesign`, and doing it while the backend is
-				 * still up costs the user nothing while doing it after a quit is not
-				 * possible. This helper never throws - every refusal returns null and
-				 * leaves the Squirrel path below untouched - so a staging failure cannot
-				 * be mistaken for a cleanup failure here.
-				 */
-				if (!block) {
-					this.reportInstallProgress("staging");
-					const staged = await this.stageInstallerHandoff(this.lastUpdateInfo);
-					if (staged.kind === "staged") handoff = staged.handoff;
-					if (staged.kind === "blocked") block = staged.block;
-				}
-				// Native updaters do not await Electron's async quit listeners.
-				// Cleanup must precede even the watchdog/marker handoff effects.
-				if (!block) await this.backendService?.stop(false);
-			} catch (error) {
-				this.updateStage = "idle";
-				logger.error(
-					"Update handoff refused: owned backend cleanup failed",
-					LogFileType.UPDATE_SERVICE,
-					error,
-				);
-				return false;
-			} finally {
-				this.installPreflightInFlight = false;
-			}
-			if (block) {
-				this.updateStage = "idle";
-				this.sendInstallBlock(block, this.lastUpdateInfo?.version ?? undefined);
-				return false;
-			}
-
-			// Written before the quit, because after it there is nothing left of
-			// this process to record that an install was in flight. The target is
-			// decided once: the marker records it and the watchdog's on-disk swap
-			// check compares against it, and two computations of one fact are two
-			// chances to disagree (review R11). The one place the two must differ is
-			// a fallback: the watchdog never gets a target that is already installed,
-			// because such a target reads as "the swap landed" before the install has
-			// started (review R15, see `watchdogSwapTarget`).
-			const targetVersion = this.lastUpdateInfo?.version ?? app.getVersion();
-			/*
-			 * WHO STARTS THE INSTALLER, and why it is not `quitAndInstall` any more.
-			 *
-			 * Squirrel's path fetches the zip back from this app, unzips it, writes the
-			 * state plist and SUBMITS ShipIt as a launchd job - and the job's scheduling
-			 * class is what makes Apple's own validation over a 394 MB bundle cost
-			 * minutes instead of seconds (0.25-3.85 s from an ordinary process, 33.3 s
-			 * as a launchd job, 331-777 s under `taskpolicy -b`; a real install spent
-			 * 4 min 26.6 s inside it at 4.3% CPU). When the staging above succeeded,
-			 * the app starts ShipIt itself instead: the same installer, the same
-			 * validation, the same swap, in this process's own scheduling context.
-			 *
-			 * The spawn comes BEFORE the watchdog and the marker, and that order is
-			 * load-bearing in both directions: the watchdog's script has to be told the
-			 * installer's pid (it is the signal that install is visible by, since it has
-			 * no job), and the marker has to record the same pid or recovery would read
-			 * a live install as a failure. `handoff` without a pid is the spawn failing,
-			 * and that falls back exactly like a staging refusal does.
-			 */
-			if (handoff) this.reportInstallProgress("starting");
-			const installerPid = handoff ? this.startInstaller(handoff) : null;
-			const watchdogPid = this.launchWatchdog(targetVersion, installerPid);
-			let marker: PendingInstallMarker;
-			try {
-				/*
-				 * The locale the NEXT process needs for its pre-window notices. The
-				 * store's own source is the gate: only a tag the BACKEND resolved is
-				 * recorded, never a device guess and never a manual pin - the marker
-				 * must not become a second preference. Absent when the backend has not
-				 * answered yet, which is the honest state and the same shape an older
-				 * version wrote.
-				 */
-				const activeLocale = currentLocaleState();
-				const markerLanguage =
-					activeLocale.source === "backend" &&
-					isLanguageTag(activeLocale.locale)
-						? { language: activeLocale.locale }
-						: {};
-				marker = writePendingInstallMarker(this.markerDir(), {
-					targetVersion,
-					artifactPath:
-						this.downloadedArtifactPath ??
-						this.downloadHelper()?.file ??
-						"unknown",
-					startedAt: new Date().toISOString(),
-					watchdogPid,
-					installerPid,
-					...markerLanguage,
-				});
-			} catch (error) {
-				/*
-				 * The one step whose failure undoes the spawn. The marker is the only
-				 * record that an install was attempted and the only thing recovery can
-				 * read afterwards, so a spawner started for a marker that was never
-				 * written would wait for a quit this process is not making, invisibly and
-				 * forever. Killing it leaves this handler exactly as it was before the
-				 * change: the error reaches the renderer and nothing is half-started.
-				 */
-				if (installerPid != null) this.abortInstaller(installerPid);
-				this.updateStage = "idle";
-				throw error;
-			}
-			logger.info(
-				`Pending install marker written for version ${marker.targetVersion} (watchdog pid ${watchdogPid ?? "none"}, ${installerPid != null ? `installer pid ${installerPid}` : "Squirrel's own installer"}).`,
-				LogFileType.UPDATE_SERVICE,
-			);
-
-			this.backendService?.setAutoUpdating(true);
-			if (installerPid != null) {
-				/*
-				 * `app.quit()`, deliberately NOT `quitAndInstall`. Two reasons, and the
-				 * second is the one that would be a bug if it were missed: the installer
-				 * is already running and waiting for THIS process to go, and
-				 * `quitAndInstall` would additionally have Squirrel fetch and unzip the
-				 * same update into its own cache and submit a second, launchd Job - two
-				 * installers for one update, racing over one bundle. Nothing about
-				 * electron-updater holds an `app.quit()` back: `autoInstallOnAppQuit` is
-				 * false (see the constructor), which is the flag MacUpdater checks before
-				 * triggering Squirrel on a quit, so quitting is quitting.
-				 */
-				app.quit();
-				return true;
-			}
-			autoUpdater.quitAndInstall(false, true);
-			return true;
+			return result;
 		});
 
 		/**
@@ -5817,31 +7709,50 @@ export class UpdateService {
 		 * instance of the target app is running before it swaps.
 		 */
 		ipcMain.handle("quit-for-update-install", () => {
-			const marker = readPendingInstallMarker(this.markerDir());
-			logger.info(
-				"Quitting so the in-flight update install can finish.",
-				LogFileType.UPDATE_SERVICE,
-			);
-			/*
-			 * Recorded the way `quitForInFlightInstall` records it, and before the
-			 * ensure rather than after: this handler IS the decision, and this app's
-			 * quit runs the other one again on the way out (`before-quit` asks the
-			 * same question). Without the flag the second answer finds
-			 * `inFlightQuitWatchdogEnsured` false, decides again and ensures again -
-			 * two decisions and two watchdogs for one quit, where the window-close
-			 * gesture has always been one (UX U8). The flag is what makes "one
-			 * decision per quit" a property of the service rather than of which
-			 * gesture reached it.
-			 */
-			if (marker && !this.inFlightQuitWatchdogEnsured) {
-				this.inFlightQuitWatchdogEnsured = true;
-				this.ensureWatchdogAfterInFlightQuit(marker);
+			if (currentUpdateOperation() === "overnight") return false;
+			const release = acquireUpdateOperation("app");
+			if (!release) {
+				if (this.quitForPreparedNativeInstall()) return true;
+				return this.appUpdateBusy();
 			}
-			// Deferred so the reply reaches the renderer first: the button that
-			// asked for this reports a failure if the app quits mid-request, and
-			// the quit it asked for is happening either way.
-			setImmediate(() => app.quit());
-			return true;
+			// Keep the lease through the deferred quit, not just the IPC reply.
+			let quitScheduled = false;
+			try {
+				const marker = readPendingInstallMarker(this.markerDir());
+				logger.info(
+					"Quitting so the in-flight update install can finish.",
+					LogFileType.UPDATE_SERVICE,
+				);
+				/*
+				 * Recorded the way `quitForInFlightInstall` records it, and before the
+				 * ensure rather than after: this handler IS the decision, and this app's
+				 * quit runs the other one again on the way out (`before-quit` asks the
+				 * same question). Without the flag the second answer finds
+				 * `inFlightQuitWatchdogEnsured` false, decides again and ensures again -
+				 * two decisions and two watchdogs for one quit, where the window-close
+				 * gesture has always been one (UX U8). The flag is what makes "one
+				 * decision per quit" a property of the service rather than of which
+				 * gesture reached it. Stay-closed installs never acquire a watchdog.
+				 */
+				if (marker && !marker.stayClosed && !this.inFlightQuitWatchdogEnsured) {
+					this.inFlightQuitWatchdogEnsured = true;
+					this.ensureWatchdogAfterInFlightQuit(marker);
+				}
+				// Deferred so the reply reaches the renderer first: the button that
+				// asked for this reports a failure if the app quits mid-request, and
+				// the quit it asked for is happening either way.
+				setImmediate(() => {
+					try {
+						app.quit();
+					} finally {
+						release();
+					}
+				});
+				quitScheduled = true;
+				return true;
+			} finally {
+				if (!quitScheduled) release();
+			}
 		});
 	}
 
@@ -5874,7 +7785,16 @@ export class UpdateService {
 		 * gate was), and the IPC handlers pass the renderer's own `manual` fact in.
 		 */
 		reportFailure = !silent,
+		owner?: "overnight",
 	): Promise<UpdateChannelStatus> {
+		if (
+			reportFailure &&
+			owner !== "overnight" &&
+			(this.backgroundPrestageInFlight ||
+				this.backgroundPrestageDelayTimer !== null)
+		) {
+			await this.cancelBackgroundPrestage();
+		}
 		logger.info(
 			`Checking for updates... (silent mode: ${silent})`,
 			LogFileType.UPDATE_SERVICE,
@@ -6051,8 +7971,9 @@ export class UpdateService {
 				 * retry is the same fetch, so the listener swap has to hold across the
 				 * whole attempt sequence rather than per attempt.
 				 */
-				result = await this.runAppFeedCheck(() =>
-					autoUpdater.checkForUpdates(),
+				result = await this.runAppFeedCheck(
+					() => autoUpdater.checkForUpdates(),
+					owner,
 				);
 			} finally {
 				if (silent) {
@@ -6096,7 +8017,17 @@ export class UpdateService {
 				);
 				return "unavailable";
 			}
-			return result.isUpdateAvailable ? "available" : "current";
+			if (result.isUpdateAvailable) {
+				if (silent && owner !== "overnight") {
+					const info =
+						this.lastUpdateInfo?.version === publishedVersion
+							? this.lastUpdateInfo
+							: result.updateInfo;
+					if (info) this.scheduleBackgroundPrestage(info);
+				}
+				return "available";
+			}
+			return "current";
 		} catch (error) {
 			logger.error(
 				"Error checking for updates:",
@@ -6588,7 +8519,10 @@ export class UpdateService {
 	 * as "the serving install could not be identified" rather than falling back to
 	 * an install the app can name - which is the reported defect.
 	 */
-	private readServingInstall(reading: RunningBackendReading): ServingInstall {
+	private readServingInstall(
+		reading: RunningBackendReading,
+		{ exactPackage = false }: { exactPackage?: boolean } = {},
+	): ServingInstall {
 		const prefix = reading.prefix;
 		if (!prefix) {
 			return {
@@ -6629,11 +8563,18 @@ export class UpdateService {
 			 * version is not evidence that the install is behind, and the `Unknown`
 			 * sentinel an older backend answers must not become the subject here.
 			 */
-			version =
-				(markers.editable || markers.sourceRef) &&
-				isReadableVersion(reading.version)
-					? reading.version
-					: markers.version;
+			if (exactPackage && (markers.editable || markers.sourceRef)) {
+				// A combined install needs independent on-disk package evidence. The
+				// general Settings reading may use health for a source checkout; this
+				// transaction must never count that fallback as a second proof.
+				version = null;
+			} else {
+				version =
+					(markers.editable || markers.sourceRef) &&
+					isReadableVersion(reading.version)
+						? reading.version
+						: markers.version;
+			}
 		} catch (error) {
 			logger.warn(
 				`Could not read the install at ${prefix}: ${(error as Error).message}`,
@@ -7101,6 +9042,11 @@ export class UpdateService {
 		 */
 		reportFailure = !silent,
 	): Promise<BackendCheckReport> {
+		// A check declined during the combined install made no observation and
+		// must not displace the attached install's last real reading.
+		if (currentUpdateOperation() === "combined")
+			return { status: "unavailable", info: null };
+		const observationId = ++this.backendObservationId;
 		logger.info(
 			`Checking for backend updates... (silent mode: ${silent})`,
 			LogFileType.UPDATE_SERVICE,
@@ -7300,7 +9246,8 @@ export class UpdateService {
 					 * restarted the daemon onto the install, and a reading captured before it
 					 * would announce a skew a successful repair has already closed.
 					 */
-					eventRunning: this.eventRunningVersion(runningVersion),
+					...this.checkBootObservation(installVersion, running),
+					observationId,
 					silent,
 					releaseRead: false,
 					/*
@@ -7467,7 +9414,11 @@ export class UpdateService {
 			 * serving when the events are sent, which is what every sentence about the
 			 * daemon has to describe.
 			 */
-			const eventRunning = this.eventRunningVersion(runningVersion);
+			const bootObservation = this.checkBootObservation(
+				installVersion,
+				running,
+			);
+			const { eventRunning } = bootObservation;
 			if (eventRunning !== runningVersion) {
 				logger.info(
 					`The events this check sends carry the serving process's own reading: ${eventRunning ?? "no reading"} (the record it booted with), against /health's ${runningVersion ?? "no reading"}`,
@@ -7508,7 +9459,16 @@ export class UpdateService {
 				 */
 				const releaseNotes = await this.readServerReleaseNotes(latestVersion);
 
+				const combinedInstallable = this.canCombineBackend(
+					startupMode,
+					serving,
+					plan,
+				);
+				this.combinedServerOfferVersion = combinedInstallable
+					? latestVersion
+					: null;
 				const updateInfo: BackendUpdateInfo = {
+					combinedInstallable,
 					currentVersion: installedVersion,
 					latestVersion,
 					releaseNotes,
@@ -7596,6 +9556,7 @@ export class UpdateService {
 				return { status: "available", info: updateInfo };
 			}
 
+			this.combinedServerOfferVersion = null;
 			logger.info(
 				`No new backend version available. (installed: ${installedVersion}, latest: ${latestVersion})`,
 				LogFileType.UPDATE_SERVICE,
@@ -7646,7 +9607,8 @@ export class UpdateService {
 			 */
 			this.sendBackendSkewNotice({
 				installedVersion,
-				eventRunning,
+				...bootObservation,
+				observationId,
 				silent,
 				/*
 				 * The published release WAS read on this path - the offer and the
@@ -8396,17 +10358,132 @@ export class UpdateService {
 	 * once. Absence is both-fields-null, never a papered-over reading: a record
 	 * that could not be read proves nothing and the verdict says so.
 	 */
-	private servingRecordReadings(): {
-		bootVersion: string | null;
-		instanceId: string | null;
-	} {
-		const readings =
+	private servingRecordReadings() {
+		return (
 			this.backendService?.servingInstall().readings ??
-			servingInstallReadings(null);
-		return {
-			bootVersion: readings.bootVersion,
-			instanceId: readings.instanceId,
+			servingInstallReadings(null)
+		);
+	}
+
+	private clearAttachedPromotion(): void {
+		if (!this.attachedPromotion) return;
+		clearTimeout(this.attachedPromotion.timer);
+		this.attachedPromotion = null;
+	}
+
+	/** A stable install scope identifies the pointer, not which generation booted. */
+	private isAttachedPromotionSettled(
+		promotion: NonNullable<UpdateService["attachedPromotion"]>,
+		current: ReturnType<typeof readInstallIdentity>,
+		record: ReturnType<UpdateService["servingRecordReadings"]>,
+	): boolean {
+		return (
+			current.version === promotion.version &&
+			current.venvPrefix === promotion.promotedPrefix &&
+			this.backendService?.getStatusSnapshot().state === "attached" &&
+			record.installKind === "uv-tool" &&
+			record.prefix === promotion.promotedPrefix &&
+			record.bootVersion === promotion.version &&
+			!!record.instanceId &&
+			record.instanceId !== promotion.previousInstance
+		);
+	}
+
+	/** Observes the existing attachment probe; this never starts, restarts or probes a daemon. */
+	observeAttachedPromotion(expired = false): void {
+		const promotion = this.attachedPromotion;
+		if (!promotion) return;
+		const record = this.servingRecordReadings();
+		const current = readInstallIdentity(promotion.currentEntry);
+		const settled = this.isAttachedPromotionSettled(promotion, current, record);
+		if (!settled && !expired) return;
+		const currentVersion = current.version ?? null;
+		// Another promotion can move the same pointer before this deadline. Report
+		// the current comparison, but only for a boot we can place in this install.
+		const stillBehind =
+			!!current.venvPrefix &&
+			installPointerPath(current.realPath ?? null) === promotion.currentEntry &&
+			this.backendService?.getStatusSnapshot().state === "attached" &&
+			record.installKind === "uv-tool" &&
+			(record.prefix === promotion.previousPrefix ||
+				installPointerPath(join(record.prefix, "bin", "local-operator")) ===
+					promotion.currentEntry) &&
+			!!record.instanceId &&
+			record.bootVersion !== null &&
+			currentVersion !== null &&
+			compareVersions(record.bootVersion, currentVersion) === -1;
+		this.clearAttachedPromotion();
+		const payload: BackendUpdateStatus = {
+			version: currentVersion,
+			installScope: promotion.currentEntry,
+			runningVersion: settled || stillBehind ? record.bootVersion : null,
+			bootVersionVerified: settled,
+			observationId: ++this.backendObservationId,
+			observationOnly: true,
+			convergenceEnded: true,
+			restartable: false,
+			appOwnedEnvironment: false,
 		};
+		this.sendToRenderer("backend-update-not-available", payload);
+	}
+
+	private beginAttachedPromotion(input: {
+		report: UpdateReport | null;
+		before: string | null;
+		after: string | null;
+		currentEntry: string | null;
+		record: ReturnType<UpdateService["servingRecordReadings"]>;
+		previousInstance: string | null;
+	}): boolean {
+		const { report, before, after, currentEntry, record, previousInstance } =
+			input;
+		const retry = report?.serveRetries;
+		if (
+			!after ||
+			!before ||
+			compareVersions(before, after) !== -1 ||
+			!currentEntry ||
+			!retry ||
+			report.ok !== true ||
+			report.install_version !== after ||
+			report.target !== after ||
+			record.installKind !== "uv-tool" ||
+			record.bootVersion !== before ||
+			!record.instanceId ||
+			record.instanceId !== previousInstance ||
+			!retry.serving.some(
+				(row) =>
+					row.instanceId === record.instanceId &&
+					row.bootVersion === record.bootVersion &&
+					row.prefix === record.prefix,
+			)
+		)
+			return false;
+		const current = readInstallIdentity(currentEntry);
+		// The repair receipt could cover another installation. Bind its promotion to
+		// the same current entry this press used to verify the on-disk version.
+		if (
+			current.version !== after ||
+			!current.venvPrefix ||
+			current.venvPrefix !== join(retry.generation, "tools", "local-operator")
+		)
+			return false;
+		this.clearAttachedPromotion();
+		const timer = setTimeout(
+			() => this.observeAttachedPromotion(true),
+			this.attachedPromotionGraceMs,
+		);
+		timer.unref();
+		this.attachedPromotion = {
+			version: after,
+			previousPrefix: record.prefix,
+			promotedPrefix: current.venvPrefix,
+			currentEntry,
+			previousInstance: record.instanceId,
+			startedId: this.backendObservationId + 1,
+			timer,
+		};
+		return true;
 	}
 
 	/**
@@ -8676,6 +10753,40 @@ export class UpdateService {
 		return this.servingBootVersion() ?? fallback;
 	}
 
+	private checkBootObservation(
+		installed: string | null,
+		running: RunningBackendReading,
+	) {
+		const record = this.servingRecordReadings();
+		const samePrefix = !!running.prefix && record.prefix === running.prefix;
+		const installScope = samePrefix
+			? (installPointerPath(join(record.prefix, "bin", "local-operator")) ??
+				undefined)
+			: undefined;
+		const promotion = this.attachedPromotion;
+		// /health can echo the on-disk version of an old daemon. For the promoted
+		// install even boot-version equality is insufficient: a sibling generation
+		// can have the same version, so apply the attachment observer's exact proof.
+		return {
+			eventRunning: record.bootVersion ?? running.version,
+			installScope,
+			bootVersionVerified:
+				samePrefix &&
+				!!installed &&
+				isReadableVersion(installed) &&
+				record.bootVersion === installed &&
+				!!record.instanceId &&
+				running.version === installed &&
+				(!promotion ||
+					installScope !== promotion.currentEntry ||
+					this.isAttachedPromotionSettled(
+						promotion,
+						readInstallIdentity(promotion.currentEntry),
+						record,
+					)),
+		};
+	}
+
 	/**
 	 * THE ONE PLACE THE SKEW NOTICE IS SENT, for the two checks that can reach it.
 	 *
@@ -8748,6 +10859,9 @@ export class UpdateService {
 		installedVersion: string | null;
 		/** The serving process's OWN reading, from its serve record. */
 		eventRunning: string | null;
+		bootVersionVerified: boolean;
+		installScope?: string;
+		observationId: number;
 		silent: boolean;
 		releaseRead: boolean;
 		/** Whether the INSTALL a press would move is the app's own (design D5). */
@@ -8760,22 +10874,33 @@ export class UpdateService {
 			isReadableVersion(installedVersion) &&
 			isReadableVersion(eventRunning) &&
 			installedVersion.trim() !== eventRunning.trim();
+		const verifiedEqual =
+			options.bootVersionVerified && installedVersion === eventRunning;
+		const promotion = this.attachedPromotion;
 		if (
-			(!silent || readingsDiffer) &&
+			verifiedEqual &&
+			promotion &&
+			options.observationId > promotion.startedId &&
+			options.installScope === promotion.currentEntry &&
+			installedVersion === promotion.version
+		) {
+			this.clearAttachedPromotion();
+		}
+		if (
+			(!silent || readingsDiffer || verifiedEqual) &&
 			this.mainWindow &&
 			!this.mainWindow.isDestroyed() &&
 			this.mainWindow.webContents &&
 			!this.mainWindow.webContents.isDestroyed()
 		) {
-			const payload: {
-				version: string | null;
-				runningVersion: string | null;
-				restartable: boolean;
-				appOwnedEnvironment: boolean;
-				releaseRead?: boolean;
-			} = {
+			const payload: BackendUpdateStatus = {
 				version: installedVersion,
 				runningVersion: eventRunning,
+				...(options.installScope ? { installScope: options.installScope } : {}),
+				observationId: options.observationId,
+				...(verifiedEqual
+					? { bootVersionVerified: true, observationOnly: silent }
+					: {}),
 				/** Whether the app may restart the daemon that is behind. */
 				restartable: this.backendIsAppOwned(),
 				/*
@@ -9004,6 +11129,7 @@ export class UpdateService {
 		backend: BackendServiceManager,
 		plan: { installedInstallVersion: string | null },
 		target: string | null,
+		transfer: TransferUpdateOperation,
 	): Promise<boolean> {
 		/*
 		 * THE RECORD IS CONSULTED HERE, NOT ONLY WRITTEN (review round 3, Q-3's
@@ -9115,7 +11241,18 @@ export class UpdateService {
 			const stillRunning = this.recordedUpdateStillRunning();
 			if (stillRunning !== null) {
 				handedOff = true;
-				void this.holdGlobalInstallGuardUntilGroupGone(stillRunning);
+				const release = transfer();
+				// The prompt verdict is not proof the writer stopped. Keep both
+				// guards until the existing exact-group watcher verifies exit.
+				void this.holdGlobalInstallGuardUntilGroupGone(stillRunning).then(
+					release,
+					(error) =>
+						logger.error(
+							"Could not verify updater group exit; keeping the update guard",
+							LogFileType.UPDATE_SERVICE,
+							error,
+						),
+				);
 			}
 			return landed;
 		} finally {
@@ -9313,6 +11450,12 @@ export class UpdateService {
 		const serveInstanceBefore = generationInstall
 			? this.servingRecordReadings().instanceId
 			: null;
+		const attachedCurrentEntry =
+			generationInstall &&
+			backend.getStartupMode() === LocalOperatorStartupMode.EXISTING_SERVER &&
+			backend.isUsingExternalBackend()
+				? installPointerPath(installPath)
+				: null;
 		const fleetBeforeUpdate = generationInstall
 			? await this.readFleetSnapshot(backend)
 			: null;
@@ -9662,7 +11805,16 @@ export class UpdateService {
 			 * the renderer's guard suppresses the notice by construction - while the
 			 * daemon the reader is talking to still serves the old build.
 			 */
-			const running = this.eventRunningVersion(health);
+			const record = this.servingRecordReadings();
+			const running = record.bootVersion ?? health;
+			const converging = this.beginAttachedPromotion({
+				report: updateReport,
+				before,
+				after,
+				currentEntry: attachedCurrentEntry,
+				record,
+				previousInstance: serveInstanceBefore,
+			});
 			logger.info(
 				`Install moved to ${after ?? "unknown"}; the attached backend still reports ${running ?? "no reading"}${running === health ? "" : ` (its own record; /health answers ${health ?? "no reading"})`}`,
 				LogFileType.UPDATE_SERVICE,
@@ -9679,9 +11831,18 @@ export class UpdateService {
 			 * `moved: false` states the same fact as a distinction the panel can key
 			 * copy from (2026-09-30) rather than inferring it from two readings.
 			 */
-			this.sendToRenderer("backend-update-completed", {
+			this.sendBackendUpdateCompletion({
 				installVersion: after,
 				runningVersion: running,
+				...(converging ? { converging } : {}),
+				...(record.prefix && installPath
+					? {
+							installScope:
+								attachedCurrentEntry ??
+								installPointerPath(installPath) ??
+								undefined,
+						}
+					: {}),
 				restarted: false,
 				moved: false,
 				restartable: this.backendIsAppOwned(),
@@ -10016,6 +12177,41 @@ export class UpdateService {
 	}
 
 	public async updateBackend(targetVersion?: string): Promise<boolean> {
+		if (
+			this.backgroundPrestageInFlight ||
+			this.backgroundPrestageDelayTimer !== null
+		) {
+			await this.cancelBackgroundPrestage();
+		}
+		const release = acquireUpdateOperation("backend");
+		if (!release)
+			return this.reportServerUpdateBusy(
+				currentUpdateOperation() === "backend",
+			);
+		return runUpdateOperation(release, async (transfer) => {
+			if (this.livePendingInstallMarker()) return this.reportServerUpdateBusy();
+			return this.runBackendUpdate(targetVersion, false, transfer);
+		});
+	}
+
+	private reportServerUpdateBusy(sameKind = false): false {
+		logger.warn("An update is already running", LogFileType.UPDATE_SERVICE);
+		this.sendToRenderer("backend-update-error", {
+			message: sameKind
+				? t("ui.updates.service.already_running.message")
+				: t("ui.common.updates.update_notification.failure_remedy_lock"),
+			phase: "update",
+			authored: "message",
+			logPath: serverUpdateLogPath(),
+		});
+		return false;
+	}
+
+	private async runBackendUpdate(
+		targetVersion: string | undefined,
+		combined: boolean,
+		transfer?: TransferUpdateOperation,
+	): Promise<boolean> {
 		logger.info("Updating backend...", LogFileType.UPDATE_SERVICE);
 		/*
 		 * THE UPDATE-IN-FLIGHT HOLD COVERS THE WHOLE PRESS, NOT JUST THE RESTART
@@ -10035,12 +12231,9 @@ export class UpdateService {
 		 * deliberate stop is not an "exited unexpectedly" dialog, and recovery does
 		 * not race a restart that is already scheduled (`recoverFromDetachment`).
 		 *
-		 * WHAT THIS DOES NOT DO IS CLEAR A HOLD IT DID NOT TAKE: a second press
-		 * reaches here too - the surfaces that ask for an update hold per-surface
-		 * flags - and it is answered by the install group guard below, so clearing
-		 * unconditionally on its way out would drop the flag under the first press.
-		 * The same reading guards the drain ledger: only the press that opened the
-		 * window may start its ten minutes.
+		 * The process lease prevents a second press from reaching this work, but
+		 * the manager may already own its own hold. Do not clear that hold or
+		 * reset its drain ledger.
 		 */
 		const backend = this.backendService;
 		/*
@@ -10051,8 +12244,8 @@ export class UpdateService {
 		 * exactly what the old code assumed - that the flag is ours to take.
 		 */
 		const heldElsewhere = backend?.checkIsAutoUpdating?.() === true;
+		if (combined || !heldElsewhere) this.fleetDrainSpentMs = 0;
 		if (!heldElsewhere) {
-			this.fleetDrainSpentMs = 0;
 			backend?.setAutoUpdating(true);
 		}
 
@@ -10127,6 +12320,8 @@ export class UpdateService {
 						startupMode,
 						serving,
 					);
+					if (combined && !this.canCombineBackend(startupMode, serving, plan))
+						return false;
 					// The caller's target when it named one (the "Update server" button
 					// does), otherwise the published release the last check read: the
 					// compatibility banner calls this with no target at all, and the
@@ -10158,7 +12353,7 @@ export class UpdateService {
 					if (serving.appOwned) {
 						return await this.updateAppOwnedEnvironment(targetVersion ?? null);
 					}
-					if (plan.canManageUpdate) {
+					if (plan.canManageUpdate && transfer) {
 						/*
 						 * The app runs the install's own updater. This is the ONE branch that
 						 * may start an install without stopping the daemon first, and
@@ -10170,6 +12365,7 @@ export class UpdateService {
 							this.backendService,
 							plan,
 							target,
+							transfer,
 						);
 					}
 
@@ -10216,6 +12412,15 @@ export class UpdateService {
 				}
 
 				case LocalOperatorStartupMode.APP_BUNDLED_VENV:
+					if (
+						combined &&
+						!this.canCombineBackend(
+							startupMode,
+							serving,
+							await this.resolveBackendUpdatePlan(startupMode, serving),
+						)
+					)
+						return false;
 					// Continue with update process for this mode
 					break;
 
@@ -10328,19 +12533,7 @@ export class UpdateService {
 	private async updateAppOwnedEnvironment(
 		targetVersion: string | null,
 	): Promise<boolean> {
-		if (this.serverUpdateInFlight) {
-			logger.warn(
-				"A server update is already running; refusing to start a second beside it",
-				LogFileType.UPDATE_SERVICE,
-			);
-			this.sendToRenderer("backend-update-error", {
-				message: t("ui.updates.service.already_running.message"),
-				phase: "update",
-				authored: "message",
-				logPath: serverUpdateLogPath(),
-			});
-			return false;
-		}
+		if (this.serverUpdateInFlight) return this.reportServerUpdateBusy(true);
 		this.serverUpdateInFlight = true;
 		try {
 			return await this.runAppOwnedUpdateAttempt(targetVersion);
@@ -10818,6 +13011,218 @@ export class UpdateService {
 	 * space reached the reader with no disk-space remedy on it. Throwing the child's
 	 * captured output keeps that table's matching text intact end to end.
 	 */
+	/**
+	 * Fast isolated verification run inside a freshly installed update environment
+	 * before handing it off to the full server smoke check: checks `importlib.metadata`
+	 * dependency consistency (when `packaging` is present) and exercises an in-process
+	 * ASGI `GET /health` == 200 against `local_operator.server.app.app`.
+	 */
+	private async verifyInstalledEnvironment(pythonPath: string): Promise<{
+		ok: boolean;
+		output: string;
+	}> {
+		const probeScript = `import asyncio, importlib.metadata as md, re, sys
+try:
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+except ImportError:
+    Requirement = None
+    canonicalize_name = None
+
+if Requirement is not None and canonicalize_name is not None:
+    installed = {}
+    for dist in md.distributions():
+        name = dist.metadata.get("Name")
+        ver = dist.version
+        if name and ver:
+            installed[canonicalize_name(name)] = (name, ver)
+    issues = []
+    for dist in md.distributions():
+        dist_name = dist.metadata.get("Name")
+        dist_ver = dist.version
+        if not dist_name:
+            continue
+        for req_str in (dist.requires or []):
+            try:
+                req = Requirement(req_str)
+            except Exception:
+                continue
+            if req.marker:
+                if re.search(r"\\bextra\\b", str(req.marker)):
+                    continue
+                try:
+                    if not req.marker.evaluate():
+                        continue
+                except Exception:
+                    continue
+            key = canonicalize_name(req.name)
+            if key not in installed:
+                issues.append(f"{dist_name} {dist_ver} requires {req.name}{req.specifier}, which is not installed")
+            elif req.specifier:
+                inst_name, inst_ver = installed[key]
+                try:
+                    if not req.specifier.contains(inst_ver, prereleases=True):
+                        issues.append(f"{dist_name} {dist_ver} has requirement {req.name}{req.specifier}, but you have {inst_name} {inst_ver}")
+                except Exception:
+                    continue
+    if issues:
+        unique = sorted(set(issues))
+        summary = "; ".join(unique[:10])
+        if len(unique) > 10:
+            summary += f"; ... and {len(unique) - 10} more"
+        sys.stderr.write(f"Backend dependency conflict detected: {summary}\\n")
+        sys.exit(1)
+
+from local_operator.server.app import app
+
+async def check_health():
+    status = None
+    body = bytearray()
+    sent = False
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": b"", "more_body": False}
+        return {"type": "http.disconnect"}
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+        elif message["type"] == "http.response.body":
+            if len(body) < 1024:
+                body.extend(message.get("body", b"")[:1024 - len(body)])
+    scope = {
+        "type": "http",
+        "http_version": "1.1",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/health",
+        "raw_path": b"/health",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1"), (b"accept", b"application/json")],
+        "client": ("127.0.0.1", 0),
+        "server": ("127.0.0.1", 8000),
+        "root_path": "",
+    }
+    await app(scope, receive, send)
+    if status != 200:
+        detail = body.decode("utf-8", "replace").strip()
+        msg = f"Backend ASGI /health check returned HTTP {status}"
+        if detail:
+            msg += f": {detail}"
+        sys.stderr.write(msg + "\\n")
+        sys.exit(1)
+
+asyncio.run(check_health())`;
+		const home = mkdtempSync(join(tmpdir(), "local-operator-update-verify-"));
+		try {
+			// Build a clean allowlist environment (matching `smokeEnvironment`) instead
+			// of spreading ambient `process.env`, so unrelated `LOCAL_OPERATOR_*` vars,
+			// API keys, or mixed-case Windows keys cannot leak into the verification run.
+			const readAmbientKey = (targetKey: string): string | undefined => {
+				const lower = targetKey.toLowerCase();
+				for (const [key, value] of Object.entries(process.env)) {
+					if (key.toLowerCase() === lower && value !== undefined) {
+						return value;
+					}
+				}
+				return undefined;
+			};
+			const platformBaseEnv: Record<string, string | undefined> =
+				process.platform === "win32"
+					? (() => {
+							const systemRoot = readAmbientKey("SystemRoot");
+							const windir = readAmbientKey("WINDIR") ?? systemRoot;
+							const comspec = readAmbientKey("COMSPEC");
+							const pathext = readAmbientKey("PATHEXT");
+							return {
+								...(systemRoot
+									? {
+											SystemRoot: systemRoot,
+											PATH: `${systemRoot}\\System32;${systemRoot}`,
+										}
+									: {}),
+								...(windir ? { WINDIR: windir } : {}),
+								...(comspec ? { COMSPEC: comspec } : {}),
+								...(pathext ? { PATHEXT: pathext } : {}),
+								USERPROFILE: home,
+								APPDATA: join(home, "appdata"),
+								LOCALAPPDATA: join(home, "localappdata"),
+							};
+						})()
+					: {
+							PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+							LANG: "en_US.UTF-8",
+							TERM: "xterm-256color",
+						};
+			const isolatedEnv = withPythonBytecodeCache(
+				{
+					...platformBaseEnv,
+					HOME: home,
+					TMPDIR: home,
+					TEMP: home,
+					TMP: home,
+					LOCAL_OPERATOR_HOME: join(home, ".local-operator"),
+					LOCAL_OPERATOR_CONFIG_DIR: join(home, "config"),
+					XDG_CONFIG_HOME: join(home, "config"),
+					XDG_CACHE_HOME: join(home, "cache"),
+					XDG_DATA_HOME: join(home, "data"),
+				},
+				home,
+			);
+			const probe = await runCommand(
+				pythonPath,
+				["-I", "-B", "-c", probeScript],
+				{
+					timeoutMs: 60_000,
+					env: isolatedEnv,
+				},
+			);
+			const rawOutput = installerOutputOf(probe);
+			const diagnostic =
+				!probe.ran && probe.reason
+					? `Backend verification probe did not complete: ${probe.reason}`
+					: "";
+			const output = [diagnostic, rawOutput]
+				.filter((part) => part.length > 0)
+				.join("\n");
+			return {
+				ok: probe.exitCode === 0,
+				output,
+			};
+		} finally {
+			try {
+				rmSync(home, { recursive: true, force: true });
+			} catch {
+				/* Best-effort cleanup of the synthetic verification home directory. */
+			}
+		}
+	}
+
+	/** Run one pip install command with the guarded bytecode-cache environment. */
+	private async runPipInstallCommand(
+		pip: ReturnType<typeof buildPipUpgradeCommand>,
+		label: string,
+	) {
+		logger.info(`${label}: ${pip.display}`, LogFileType.UPDATE_SERVICE);
+		const run = await runCommand(pip.command, pip.args, {
+			timeoutMs: 15 * 60 * 1000,
+			env: this.pythonSpawnEnv(),
+		});
+		logger.info(
+			`${label} stdout:\n${run.stdout.trim()}`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		if (run.stderr.trim().length > 0) {
+			logger.warn(
+				`${label} stderr:\n${run.stderr.trim()}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+		}
+		return run;
+	}
+
 	private async installEnvironmentInto(
 		venv: string,
 		python: string,
@@ -10855,42 +13260,92 @@ export class UpdateService {
 			process.platform === "win32" ? "python.exe" : "python",
 		);
 		const pip = buildPipUpgradeCommand(interpreter, target);
-		logger.info(
-			`Installing into the new environment: ${pip.display}`,
-			LogFileType.UPDATE_SERVICE,
+		const run = await this.runPipInstallCommand(
+			pip,
+			"Installing into the new environment",
 		);
-		const run = await runCommand(pip.command, pip.args, {
-			timeoutMs: 15 * 60 * 1000,
-			env: this.pythonSpawnEnv(),
-		});
-		logger.info(
-			`Install stdout:\n${run.stdout.trim()}`,
-			LogFileType.UPDATE_SERVICE,
-		);
-		if (run.stderr.trim().length > 0) {
-			logger.warn(
-				`Install stderr:\n${run.stderr.trim()}`,
-				LogFileType.UPDATE_SERVICE,
-			);
-		}
 		const installed = await this.readBundledBackendVersion(interpreter);
-		if (!didUpgradeLand({ before: null, after: installed, target })) {
-			const output = installerOutputOf(run);
-			logger.error(
-				`The new environment is not on ${target}: it reports ${installed ?? "no readable version"}; the installer's own output follows:\n${output}`,
-				LogFileType.UPDATE_SERVICE,
-			);
+		const versionLanded =
+			run.exitCode === 0 &&
+			didUpgradeLand({ before: null, after: installed, target });
+
+		let postInstallCheck: { ok: boolean; output: string } | null = null;
+		if (versionLanded) {
+			postInstallCheck = await this.verifyInstalledEnvironment(interpreter);
+		}
+
+		if (!versionLanded || !postInstallCheck?.ok) {
+			const initialOutput = !versionLanded
+				? installerOutputOf(run)
+				: (postInstallCheck?.output ?? "");
 			/*
-			 * The pip branch, and the same throw for the same reason as the `venv` branch
-			 * above (review R6): the reader of a full disk has to be handed the remedy,
-			 * and only the child's own words ("[Errno 28] No space left on device", which
-			 * this run captured) reach the shared cause table. THIS is the branch a disk
-			 * that fills during an update most often goes through: the environment exists
-			 * by now and the wheel closure is landing in it.
+			 * ONE bounded eager/force-reinstall rescue when the failure is not an
+			 * environmental block (full disk, TLS/clock, unreachable index, permissions).
+			 * A broken transitive dependency or conflict (e.g. `opentelemetry-api 1.46.0`
+			 * breaking `fastapi 0.165.1`) is cleanly replaced without retrying forever.
 			 */
-			throw new Error(
-				`The environment was created but ${target} did not land in it; the installer reports ${installed ?? "no readable version"}.\n\n${output}`,
-			);
+			if (shouldAttemptPipRescue(initialOutput)) {
+				const rescuePip = buildPipRescueCommand(interpreter, target);
+				logger.warn(
+					!versionLanded
+						? `Initial pip install did not land ${target} (exit ${run.exitCode}, installed ${installed ?? "none"}); attempting one bounded rescue install: ${rescuePip.display}`
+						: `Post-install verification failed for ${target}; attempting one bounded rescue install: ${rescuePip.display}\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				const rescueRun = await this.runPipInstallCommand(
+					rescuePip,
+					"Rescue-installing into the new environment",
+				);
+				const rescueInstalled =
+					await this.readBundledBackendVersion(interpreter);
+				const rescueLanded =
+					rescueRun.exitCode === 0 &&
+					didUpgradeLand({ before: null, after: rescueInstalled, target });
+				if (!rescueLanded) {
+					const output = installerOutputOf(rescueRun);
+					logger.error(
+						`Rescue install did not land ${target}: it reports ${rescueInstalled ?? "no readable version"}; the installer's own output follows:\n${output}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+					throw new Error(
+						`The environment was created but ${target} did not land in it after rescue reinstall; the installer reports ${rescueInstalled ?? "no readable version"}.\n\n${output}`,
+					);
+				}
+				const rescueHealth = await this.verifyInstalledEnvironment(interpreter);
+				if (!rescueHealth.ok) {
+					logger.error(
+						`Post-install verification still failed after rescue install of ${target}:\n${rescueHealth.output}`,
+						LogFileType.UPDATE_SERVICE,
+					);
+					throw new Error(
+						`Backend post-install verification failed after rescue reinstall of ${target}.\n\n${rescueHealth.output}`,
+					);
+				}
+			} else if (!versionLanded) {
+				logger.error(
+					`The new environment is not on ${target}: it reports ${installed ?? "no readable version"}; the installer's own output follows:\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				/*
+				 * The pip branch, and the same throw for the same reason as the `venv` branch
+				 * above (review R6): the reader of a full disk has to be handed the remedy,
+				 * and only the child's own words ("[Errno 28] No space left on device", which
+				 * this run captured) reach the shared cause table. THIS is the branch a disk
+				 * that fills during an update most often goes through: the environment exists
+				 * by now and the wheel closure is landing in it.
+				 */
+				throw new Error(
+					`The environment was created but ${target} did not land in it; the installer reports ${installed ?? "no readable version"}.\n\n${initialOutput}`,
+				);
+			} else {
+				logger.error(
+					`Post-install verification failed for ${target} with a non-rescueable error:\n${initialOutput}`,
+					LogFileType.UPDATE_SERVICE,
+				);
+				throw new Error(
+					`Backend post-install verification failed for ${target}.\n\n${initialOutput}`,
+				);
+			}
 		}
 		/*
 		 * The bytecode guard, written now that `site-packages` exists and before the

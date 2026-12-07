@@ -20,5 +20,16 @@
 	"ui.settings.navigation.settings_sidebar.radient_account": "Учётная запись Radient",
 	"ui.settings.navigation.settings_sidebar.settings_sections": "Разделы настроек",
 	"ui.settings.navigation.settings_sidebar.speech_voicing": "Озвучивание",
-	"ui.settings.navigation.settings_sidebar.system": "Система"
+	"ui.settings.navigation.settings_sidebar.system": "Система",
+	"ui.settings.navigation.settings_page.close_settings": "Закрыть настройки",
+	"ui.settings.navigation.settings_page.close_settings_shortcut": "Закрыть (Esc)",
+	"ui.settings.navigation.settings_dialog.panel.general.label": "Общие",
+	"ui.settings.navigation.settings_dialog.panel.general.description": "Язык, ваш профиль и обзор приложения.",
+	"ui.settings.navigation.settings_dialog.panel.models.label": "Модели",
+	"ui.settings.navigation.settings_dialog.panel.models.description": "Модель по умолчанию для новых чатов и провайдеры, с которыми работают ваши агенты.",
+	"ui.settings.navigation.settings_dialog.panel.advanced.label": "Расширенные",
+	"ui.settings.navigation.settings_dialog.panel.about.label": "О программе",
+	"ui.settings.navigation.settings_dialog.panel.about.description": "Обновления приложения и сведения об этой установке.",
+	"ui.settings.navigation.settings_dialog.group.models_agents": "Модели и агенты",
+	"ui.settings.navigation.settings_dialog.registry_filter.placeholder": "Фильтровать этот список по названию, описанию или ключу"
 }

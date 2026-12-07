@@ -71,7 +71,7 @@ const bundle = await build({
 			'export * from "./src/renderer/src/features/chat/canonical/clipped-row";',
 			'export * from "./src/renderer/src/features/chat/canonical/clipped-row-model";',
 			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
-			'export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { applyEvent, applyHistoryPage, applyHistorySpan, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n";',
 			'export { createElement, act } from "react";',
 			'export { createRoot } from "react-dom/client";',
@@ -728,6 +728,33 @@ test("reducer: a withheld supplement row reaches the transcript as its placehold
 	await settle(5);
 	// An unclipped null body stays null (a hidden row is not resurrected).
 	assert.equal(m.clippedRowBody(null, undefined, SESSION), null);
+});
+
+test("reducer: a hydrated collapsed span carries the clipped marker on its output", () => {
+	const id = "e_span_result";
+	const clipped = marker({ reason: "history_cap" });
+	const state = m.applyHistorySpan(m.EMPTY_TRANSCRIPT, id, {
+		entries: [
+			{
+				id,
+				ts: 1,
+				type: "message",
+				payload: {
+					role: "tool",
+					tool_call_id: "c_span",
+					tool_name: "bash",
+					content: [{ type: "text", text: "preview" }],
+				},
+				truncated: clipped,
+			},
+		],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: null,
+	});
+	assert.equal(state.records.length, 1);
+	assert.equal(state.records[0].kind, "tool");
+	assert.deepEqual(state.records[0].clipped, { ...clipped, entryId: id });
 });
 
 test("reducer: a withheld bookkeeping row (the state checkpoint) stays invisible", () => {

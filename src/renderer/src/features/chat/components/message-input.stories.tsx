@@ -17,7 +17,14 @@ import {
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, screen, userEvent, waitFor, within } from "@storybook/test";
+import {
+	expect,
+	fn,
+	screen,
+	userEvent,
+	waitFor,
+	within,
+} from "@storybook/test";
 import { type ReactNode, useEffect, useState } from "react";
 import { useArgs } from "storybook/internal/preview-api";
 import {
@@ -867,6 +874,38 @@ export const AwaitingReply: Story = {
 				messages={NONEMPTY}
 				conversationId="story"
 				awaitingReply={true}
+				onSendMessage={async () => true}
+			/>
+		</Frame>
+	),
+};
+
+/** A queue default: the busy placeholder and hint name the queue. */
+export const AwaitingReplyQueue: Story = {
+	render: () => (
+		<Frame label="awaiting reply under a queue default">
+			<MessageInput
+				isLoading={true}
+				messages={NONEMPTY}
+				conversationId="story"
+				awaitingReply={true}
+				busyDefaultMode="queue"
+				onSendMessage={async () => true}
+			/>
+		</Frame>
+	),
+};
+
+/** A both default: the busy placeholder and hint name wait-then-interrupt. */
+export const AwaitingReplyBoth: Story = {
+	render: () => (
+		<Frame label="awaiting reply under a both default">
+			<MessageInput
+				isLoading={true}
+				messages={NONEMPTY}
+				conversationId="story"
+				awaitingReply={true}
+				busyDefaultMode="both"
 				onSendMessage={async () => true}
 			/>
 		</Frame>
@@ -1890,7 +1929,9 @@ export const CredentialPillScrolled: Story = {
 		 */
 		await userEvent.tab();
 		await settle();
-		const layer = canvasElement.querySelector("[data-credential-chips]");
+		// The CLIP is the element focus could scroll; the plane inside it is moved by
+		// `translate` and is never a scroll container.
+		const layer = canvasElement.querySelector("[data-credential-chip-clip]");
 		if (!layer) throw new Error("the chip layer is gone after the Tab");
 		if (layer.scrollTop !== 0) {
 			throw new Error(
@@ -2769,6 +2810,321 @@ const SESSION_READINGS = {
 	} as CanonicalFrontendState,
 };
 
+const populatedRail = (
+	width: number,
+	dir: "ltr" | "rtl" = "ltr",
+	onCommand: (invocation: SlashCommandInvocation) => void = () => undefined,
+) => {
+	const conversation = `story-populated-composer-rail-${width}`;
+	return (
+		<div className="bg-canvas p-6" dir={dir}>
+			<div className="@container/chatcol" style={{ width, maxWidth: "100%" }}>
+				<WithDraft
+					conversation={conversation}
+					text="Review the parser tests and flag any missing edge cases."
+				>
+					<MessageInput
+						isLoading={false}
+						isSmallView={width < 550}
+						messages={NONEMPTY}
+						conversationId={conversation}
+						cwd="/Users/you"
+						cwdWritePath={MOVING_CWD}
+						sessionStatus={{ ...SESSION_READINGS, onCommand }}
+						recordingProbe={{
+							canUseRadientSpeech: true,
+							speechBlock: "checking",
+						}}
+						onSendMessage={async () => true}
+					/>
+				</WithDraft>
+			</div>
+		</div>
+	);
+};
+
+const assertDock: NonNullable<Story["play"]> = async ({ canvasElement }) => {
+	await waitFor(async () => {
+		const shelf = canvasElement.querySelector("[data-lo-composer-shelf]");
+		const editor = canvasElement.querySelector("[data-lo-composer-editor]");
+		const rail = canvasElement.querySelector("[data-lo-composer-rail]");
+		if (!shelf || !editor || !rail) throw new Error("The dock did not render");
+		const cwd = shelf.querySelector("[data-lo-cwd-chip] > button");
+		const status = shelf.querySelector("[data-lo-session-strip]");
+		const draft = editor.querySelector("textarea");
+		if (!cwd || !status || !draft)
+			throw new Error("Missing shelf or draft content");
+		const rtl = getComputedStyle(rail).direction === "rtl";
+		const start = (box: DOMRect) => (rtl ? -box.right : box.left);
+		const end = (box: DOMRect) => (rtl ? -box.left : box.right);
+		const shelfBounds = shelf.getBoundingClientRect();
+		const cwdBounds = cwd.getBoundingClientRect();
+		const statusBounds = status.getBoundingClientRect();
+		// The workspace has its own row now; validate the actual separation,
+		// rather than which flex or order utility produced it.
+		await expect(start(cwdBounds)).toBeGreaterThanOrEqual(start(shelfBounds));
+		await expect(start(statusBounds)).toBeGreaterThanOrEqual(end(cwdBounds));
+		await expect(end(statusBounds)).toBeLessThanOrEqual(end(shelfBounds) + 0.5);
+		await expect(shelfBounds.bottom).toBeLessThanOrEqual(
+			editor.getBoundingClientRect().top,
+		);
+		await expect(editor.getBoundingClientRect().width).toBeLessThan(
+			editor.parentElement?.getBoundingClientRect().width ?? 0,
+		);
+		await expect(getComputedStyle(rail).backgroundColor).toBe(
+			"rgba(0, 0, 0, 0)",
+		);
+		const selectors = [
+			'[data-tour-tag="chat-input-attach-file-button"]',
+			'[data-composer-picker="model"]',
+			'[data-composer-picker="effort"]',
+			'[data-composer-slot="a"]',
+			'[data-composer-slot="b"]',
+		];
+		const bounds = rail.getBoundingClientRect();
+		let previous: Element = draft;
+		let lastEnd = start(bounds);
+		for (const selector of selectors) {
+			const button = rail.querySelector(selector);
+			if (!button) throw new Error(`Missing editor control: ${selector}`);
+			const box = button.getBoundingClientRect();
+			await expect(button).toBeEnabled();
+			await expect(
+				previous.compareDocumentPosition(button) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			).toBeTruthy();
+			await expect(box.top + box.height / 2).toBeCloseTo(
+				bounds.top + bounds.height / 2,
+				0,
+			);
+			await expect(start(box)).toBeGreaterThanOrEqual(lastEnd);
+			await expect(end(box)).toBeLessThanOrEqual(end(bounds) + 0.5);
+			previous = button;
+			lastEnd = end(box);
+		}
+		await expect(lastEnd).toBeCloseTo(end(bounds), 0);
+	});
+};
+
+/** The real pickers stay reachable in the inset editor at every width. */
+export const PopulatedRail: Story = {
+	render: () => populatedRail(1024),
+	play: assertDock,
+};
+export const PopulatedRailNarrow: Story = {
+	render: () => populatedRail(320),
+	play: assertDock,
+};
+
+export const PopulatedRailRtl: Story = {
+	render: () => populatedRail(320, "rtl"),
+	play: assertDock,
+};
+export const PopulatedRailFloor: Story = {
+	render: () => populatedRail(240),
+	play: assertDock,
+};
+
+const dispatchDockCommand = fn();
+const CWD_TRIGGER_NAME = /^Working directory:/;
+const MODEL_TRIGGER_NAME = /^Model:/;
+const EFFORT_TRIGGER_NAME = /^Reasoning effort:/;
+const CONTEXT_READING_NAME = /^Context:/;
+const SRGB_FUNCTION = /^rgba?\(/;
+
+// Chromium serializes a transparent color-mix as color(srgb ... / alpha),
+// not rgba(). Keep fractional channels so compositing does not round twice.
+const dockPaint = (color: string) => {
+	const srgb = color.startsWith("color(srgb ");
+	if (!srgb && !SRGB_FUNCTION.test(color)) {
+		throw new Error(`Unsupported dock paint: ${color}`);
+	}
+	const [r, g, b, alpha = 1] = color.match(/[\d.]+/g)?.map(Number) ?? [];
+	return { rgb: [r, g, b].map((channel) => channel * (srgb ? 255 : 1)), alpha };
+};
+
+const compositeDockPaint = (foreground: string, background: number[]) => {
+	const { rgb, alpha } = dockPaint(foreground);
+	return rgb.map((channel, i) => channel * alpha + background[i] * (1 - alpha));
+};
+
+/** The tooltip is portaled out of the dock, but must keep the dock's paint policy. */
+export const PopulatedRailGlassKeyboard: Story = {
+	args: { glass: "on", glassCoverage: "full", locale: "en" },
+	render: () => populatedRail(1024, "ltr", dispatchDockCommand),
+	play: async (context) => {
+		await assertDock(context);
+		dispatchDockCommand.mockClear();
+		const { canvasElement } = context;
+		await expect(canvasElement.ownerDocument.documentElement).toHaveAttribute(
+			"data-glass",
+		);
+		const canvas = within(canvasElement);
+		const portals = within(canvasElement.ownerDocument.body);
+		const cwd = canvas.getByRole("button", { name: CWD_TRIGGER_NAME });
+		const model = canvas.getByRole("button", { name: MODEL_TRIGGER_NAME });
+		const effort = canvas.getByRole("button", { name: EFFORT_TRIGGER_NAME });
+		const contextReading = canvas.getByLabelText(CONTEXT_READING_NAME);
+		await userEvent.tab(); // Establish keyboard modality before moving focus.
+		for (const trigger of [cwd, model, effort, contextReading]) {
+			trigger.focus();
+			await expect(trigger).toHaveFocus();
+			const description = await portals.findByRole("tooltip");
+			const panel = description.closest("[data-lo-tooltip-panel]");
+			if (!panel) throw new Error("Missing tooltip panel");
+			const style = getComputedStyle(panel);
+			if (trigger === contextReading) {
+				// Only the dock controls get a solid plate, not the status readings.
+				await expect(style.backdropFilter).toBe("blur(12px)");
+				await expect(dockPaint(style.backgroundColor).alpha).toBeLessThan(1);
+			} else {
+				await expect(getComputedStyle(trigger).outlineStyle).toBe("solid");
+				await expect(style.backdropFilter).toBe("none");
+				await expect(dockPaint(style.backgroundColor).alpha).toBe(1);
+			}
+			await expect(style.pointerEvents).toBe("none");
+			await userEvent.keyboard("{Escape}");
+			await waitFor(() => expect(portals.queryByRole("tooltip")).toBeNull());
+		}
+
+		cwd.focus();
+		const closedFill = getComputedStyle(cwd).backgroundColor;
+		await expect(dockPaint(closedFill).alpha).toBe(0);
+		await userEvent.keyboard("{Enter}");
+		await waitFor(() => expect(portals.getByRole("menu")).toBeVisible());
+		await expect(cwd).toHaveAttribute("aria-expanded", "true");
+		// Only invalid recovery gets a persistent fill, not normal keyboard expansion.
+		await settle();
+		await Promise.all(cwd.getAnimations().map(({ finished }) => finished));
+		await expect(getComputedStyle(cwd).backgroundColor).toBe(closedFill);
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(portals.queryByRole("menu")).toBeNull());
+		await expect(cwd).toHaveFocus();
+
+		for (const trigger of [model, effort]) {
+			trigger.focus();
+			await userEvent.keyboard("{Enter}");
+			await userEvent.click(trigger);
+		}
+		// Pickers position against the activated button itself; a lookalike node
+		// can compare equal without being the trigger the user actually activated.
+		const expectedCalls = [
+			[{ name: "model", args: "" }, model],
+			[{ name: "model", args: "" }, model],
+			[{ name: "effort", args: "" }, effort],
+			[{ name: "effort", args: "" }, effort],
+		] as const;
+		const calls = dispatchDockCommand.mock.calls;
+		await expect(calls).toHaveLength(4);
+		for (const [index, [command, trigger]] of expectedCalls.entries()) {
+			const call = calls[index];
+			await expect(call).toHaveLength(2);
+			await expect(call[0]).toStrictEqual(command);
+			await expect(call[1]).toBe(trigger);
+		}
+	},
+};
+
+const INVALID_STAGED_PATH = "/does-not-exist";
+const CUSTOM_PATH_MENU_ITEM = /^Enter custom path/;
+
+const StagedDirectoryDock = () => {
+	const [cwd, setCwd] = useState("/Users/you");
+	return (
+		<main className="bg-canvas p-6" data-glass-region="canvas-backing">
+			<MessageInput
+				isLoading={false}
+				messages={[]}
+				conversationId="story-staged-directory-dock"
+				cwd={cwd}
+				cwdWritePath={{ kind: "stage", commit: setCwd }}
+				onSendMessage={async () => true}
+			/>
+		</main>
+	);
+};
+
+/** Reopening recovery by keyboard must not wash out the actual path label. */
+export const StagedInvalidDirectoryDock: Story = {
+	args: { theme: "dune", locale: "en", glass: "off" },
+	render: () => <StagedDirectoryDock />,
+	play: async ({ canvasElement }) => {
+		const view = canvasElement.ownerDocument.defaultView;
+		if (!view) throw new Error("Missing Storybook preview window");
+		const canvas = within(canvasElement);
+		const portals = within(canvasElement.ownerDocument.body);
+		const original = view.api.directoryExists;
+		view.api.directoryExists = async (path) => path !== INVALID_STAGED_PATH;
+		try {
+			const trigger = canvas.getByRole("button", { name: CWD_TRIGGER_NAME });
+			trigger.focus();
+			await userEvent.keyboard("{Enter}");
+			const enterPath = await portals.findByRole("menuitem", {
+				name: CUSTOM_PATH_MENU_ITEM,
+			});
+			enterPath.focus();
+			await userEvent.keyboard("{Enter}");
+			const input = await canvas.findByRole("textbox", {
+				name: "Working directory path",
+			});
+			await userEvent.clear(input);
+			await userEvent.type(input, INVALID_STAGED_PATH);
+			await userEvent.keyboard("{Enter}");
+
+			const cwd = await canvas.findByRole("button", { name: CWD_TRIGGER_NAME });
+			await waitFor(() => expect(cwd).toHaveAttribute("aria-invalid", "true"));
+			const path = within(cwd).getByText(INVALID_STAGED_PATH);
+			const dock = cwd.closest(".composer-dock");
+			const backing = dock?.closest('[data-glass-region="canvas-backing"]');
+			if (!dock || !backing) throw new Error("Missing dock paint layers");
+			const material = canvasElement.ownerDocument.querySelector(
+				"[data-story-glass-backdrop]",
+			);
+			const backingPaint = getComputedStyle(backing).backgroundColor;
+			// The path is below the shelf's one-pixel gloss and above its bottom seam.
+			const ground = compositeDockPaint(
+				getComputedStyle(dock, "::after").backgroundColor,
+				material
+					? compositeDockPaint(
+							backingPaint,
+							dockPaint(getComputedStyle(material).backgroundColor).rgb,
+						)
+					: dockPaint(backingPaint).rgb,
+			);
+			const ratio = () =>
+				contrastRatio(
+					`rgb(${dockPaint(getComputedStyle(path).color).rgb.join(",")})`,
+					`rgb(${compositeDockPaint(getComputedStyle(cwd).backgroundColor, ground).join(",")})`,
+				);
+
+			cwd.focus();
+			await settle();
+			await Promise.all(cwd.getAnimations().map(({ finished }) => finished));
+			const closedInk = getComputedStyle(path).color;
+			const closedFill = getComputedStyle(cwd).backgroundColor;
+			await expect(dockPaint(closedFill).alpha).toBe(0);
+			if (!material) await expect(ratio()).toBeGreaterThanOrEqual(4.5);
+			await userEvent.keyboard("{Enter}");
+			await expect(await portals.findByRole("menu")).toBeVisible();
+			await expect(cwd).toHaveAttribute("aria-expanded", "true");
+			await settle();
+			await Promise.all(cwd.getAnimations().map(({ finished }) => finished));
+			await expect(dockPaint(getComputedStyle(cwd).backgroundColor).alpha).toBe(
+				1,
+			);
+			await expect(getComputedStyle(path).color).toBe(closedInk);
+			await expect(ratio()).toBeGreaterThanOrEqual(4.5);
+		} finally {
+			view.api.directoryExists = original;
+		}
+	},
+};
+
+export const StagedInvalidDirectoryDockLight: Story = {
+	...StagedInvalidDirectoryDock,
+	args: { ...StagedInvalidDirectoryDock.args, theme: "rosePineDawn" },
+};
+
 /**
  * The masked sentence WITH the working-directory chip and the readings on the
  * row beside it, at the composer's own 1024px measure (design round 3, D4).
@@ -3394,7 +3750,7 @@ export const PendingSendPdfRemoveFocus: Story = {
 export const PendingSendMixed: Story = {
 	render: () => (
 		<PendingSendHarness
-			label="mixed row: an image keeps its 100px thumbnail tile, a PDF takes the wider file card"
+			label="mixed row: the thumbnail and wider PDF card share the same height"
 			chips={PENDING_MIXED_CHIPS}
 			byteSizes={PENDING_PDF_BYTES}
 		/>
@@ -3499,8 +3855,8 @@ export const PendingSendEightFiles: Story = {
 
 /**
  * The narrow rung with an image and two files: the wrapping case at the width
- * where the file card and the 100px tile can no longer share one line. The long
- * filename is the card's own truncation test, not a row-overflow test.
+ * where all three attachments no longer share one line. The long filename
+ * is the card's own truncation test, not a row-overflow test.
  */
 const PENDING_NARROW_CHIPS = [
 	{ id: "narrow-image", path: STAGED_IMAGE_DATA_URL },
@@ -3555,7 +3911,9 @@ export const PendingSendImageRemoveFocus: Story = {
 			'[data-attachment-id="focus-image"]',
 		);
 		if (!card) throw new Error("the image tile is not in this story");
-		const button = card.querySelector("button");
+		const button = card.querySelector<HTMLButtonElement>(
+			'button[aria-label="Remove attachment"]',
+		);
 		if (!button) throw new Error("the image tile has no remove control");
 		const before = card.getBoundingClientRect();
 		button.focus();
@@ -3853,6 +4211,61 @@ export const SendLock: Story = {
 	},
 };
 
+/**
+ * THE BUSY-SEND REFUSAL (S2, architect D11). The page refuses a busy send
+ * whose resolved mode the backend cannot honour — the draft is kept and
+ * nothing is sent as steer — and raises this sentence. A failure, not a
+ * statement of fact, so the row is not muted; and no Retry, because a retry
+ * would meet the same refusal. Clear is the only control, and the box keeps
+ * the user's words.
+ */
+export const BusyDeliveryUnsupported: Story = {
+	render: () => (
+		<PendingSendHarness
+			row="in-flight"
+			stageChip={false}
+			returned={{ text: "and here is the second one" }}
+			sendError={{
+				message: SEND_FAILURE_COPY.deliveryUnsupported,
+				muted: false,
+				retry: false,
+			}}
+			label="this backend cannot carry a queued or combined busy send: the sentence, the user's message still in the box, and only Clear to press"
+		/>
+	),
+	play: async ({ canvasElement }) => {
+		if (!holdAndReset(canvasElement)) return;
+		/*
+		 * THE REFUSAL'S OWN CLAIMS, not the send lock's: a failure (not a fact),
+		 * one sentence naming the version gap, the user's text still in the box
+		 * (the draft is kept), and Clear as the only control — Retry would meet
+		 * the same refusal.
+		 */
+		const alert = canvasElement.querySelector('[role="alert"]');
+		if (!alert)
+			throw new Error(
+				"the refusal is not announced: the notice row is missing",
+			);
+		const text = alert.textContent ?? "";
+		if (!/cannot change delivery while busy/i.test(text))
+			throw new Error(`the refusal no longer states the version gap: ${text}`);
+		const box = composerField(canvasElement);
+		if (
+			!box ||
+			(box as HTMLTextAreaElement).value !== "and here is the second one"
+		)
+			throw new Error(
+				"the refusal dropped the user's words: the draft must be kept",
+			);
+		const buttons = [...alert.querySelectorAll("button")];
+		if (buttons.length !== 1)
+			throw new Error(
+				`the refusal offers ${buttons.length} controls; Retry would meet the same refusal, so only Clear may stand beside it`,
+			);
+		releaseShutter();
+	},
+};
+
 /*
  * WHAT EVERY NOTICE FRAME MUST SHOW, asserted rather than assumed, because these
  * stills are the evidence for the operator's own screen: the sentence is one line
@@ -4123,5 +4536,141 @@ export const BlockingSecretGate: Story = {
 				secretAnswer={true}
 			/>
 		</Frame>
+	),
+};
+
+/*
+ * THE APPROVALS PICKER IN THE REAL COMPOSER ROW (operator request 2026-11-25):
+ * right of the model and effort selectors, in their style. A wire-shaped
+ * session id is what mounts it (`entitySessionId`). The story installs a
+ * scripted desktop bridge for the picker's four ops (the pattern
+ * `language-door.stories.tsx` uses) ONLY while it is mounted, restoring the
+ * previous bridge on unmount, so the rest of this file keeps its own. The
+ * knobs put the real connected picker in each state: `mode` is the live mode
+ * the backend reports (`unknown` = null, a cold session), `latencyMs` holds
+ * every press in flight, `refuse` makes the owner refuse, and `partial` applies
+ * the mode live but does not save it for resume. Width is the chat pane width,
+ * so the real dock's computed container width determines its breakpoints.
+ */
+const APPROVALS_STORY_SESSION = "a1b2c3d4e5f6";
+type ApprovalsStoryArgs = {
+	mode: string;
+	latencyMs: number;
+	refuse: string;
+	partial: boolean;
+	width: number;
+	running: boolean;
+};
+const ApprovalsPickerHarness = ({
+	mode,
+	latencyMs,
+	refuse,
+	partial,
+	width,
+	running,
+}: ApprovalsStoryArgs) => {
+	// Installed in a state initializer, not an effect, so the bridge exists
+	// before the picker's first read is issued during the first commit.
+	const [restore] = useState(() => {
+		const world = {
+			mode: mode === "unknown" ? null : mode,
+			defaultMode: "ask",
+		};
+		const ok = (result: unknown) => ({
+			status: 200,
+			body: { status: 200, message: "ok", result },
+		});
+		const wait = () =>
+			new Promise((resolve) => setTimeout(resolve, Math.max(0, latencyMs)));
+		const page = window as unknown as {
+			api?: { desktop?: { request: (r: Record<string, unknown>) => unknown } };
+		};
+		const previous = page.api?.desktop;
+		page.api = page.api ?? {};
+		page.api.desktop = {
+			...(previous ?? {}),
+			request: async (request: Record<string, unknown>) => {
+				switch (request.op) {
+					case "commands.entities":
+						return ok({
+							command: request.command,
+							entities: [{ value: "auto" }, { value: "ask" }],
+							current: request.command === "approvals" ? world.mode : null,
+						});
+					case "settings.list":
+						return ok({
+							settings: [
+								{ key: "tool_approval_mode", value: world.defaultMode },
+							],
+						});
+					case "settings.edit":
+						await wait();
+						world.defaultMode = String(request.value);
+						return ok({ key: request.key, value: request.value });
+					case "sessions.command":
+						await wait();
+						if (refuse)
+							return ok({
+								command: request.command,
+								result: { kind: "block", text: refuse },
+							});
+						world.mode = String(request.args);
+						return ok({
+							command: request.command,
+							result: {
+								kind: "notice",
+								text: `tool approvals: ${request.args}${partial ? " — applied for this session but NOT saved for resume (PermissionError)" : ""}`,
+								data: { ok: true, approval_saved_for_resume: !partial },
+							},
+						});
+					default:
+						return previous
+							? previous.request(request)
+							: { status: 503, body: { detail: "not stubbed" } };
+				}
+			},
+		};
+		return () => {
+			if (page.api) page.api.desktop = previous;
+		};
+	});
+	useEffect(() => restore, [restore]);
+	return (
+		<div className="relative flex h-screen flex-col justify-end gap-3 bg-canvas p-6">
+			<div
+				className="@container/chatcol"
+				style={{ width: width || undefined, maxWidth: "100%" }}
+			>
+				<MessageInput
+					isLoading={false}
+					isSmallView={width > 0 && width < 550}
+					messages={NONEMPTY}
+					conversationId={APPROVALS_STORY_SESSION}
+					cwd="~"
+					// `onCommand` makes the model/effort readings openable, so they render
+					// as the icon-and-chevron selectors the picker sits beside in the app.
+					sessionStatus={{ ...SESSION_READINGS, onCommand: () => undefined }}
+					paneHasSession
+					onSendMessage={async () => true}
+					canonicalStop={
+						running ? { active: true, onStop: () => {} } : undefined
+					}
+				/>
+			</div>
+		</div>
+	);
+};
+
+export const ApprovalsPicker: Story = {
+	args: {
+		mode: "auto",
+		latencyMs: 0,
+		refuse: "",
+		partial: false,
+		width: 0,
+		running: false,
+	},
+	render: (args) => (
+		<ApprovalsPickerHarness {...(args as ApprovalsStoryArgs)} />
 	),
 };

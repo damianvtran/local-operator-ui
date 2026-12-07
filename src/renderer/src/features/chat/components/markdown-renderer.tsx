@@ -1,8 +1,28 @@
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { cn } from "@shared/lib/utils";
-import type { CSSProperties, FC, MouseEvent as ReactMouseEvent } from "react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import type { Element, Root } from "hast";
+import type {
+	CSSProperties,
+	ComponentProps,
+	FC,
+	ReactElement,
+	MouseEvent as ReactMouseEvent,
+	ReactNode,
+	PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+	createContext,
+	memo,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import ReactMarkdown, {
 	type Components,
+	type ExtraProps,
 	type UrlTransform,
 	defaultUrlTransform,
 } from "react-markdown";
@@ -30,10 +50,20 @@ import {
 } from "../utils/markdown-blocks";
 import { closeOpenMarkdown, openFenceOf } from "../utils/markdown-remend";
 import { opensInCanvas } from "../utils/open-in-canvas";
+import { rehypeBlockDirection } from "../utils/rehype-block-direction";
 import { remarkLinkifyTargets } from "../utils/remark-linkify-targets";
 import { remarkSkillInk } from "../utils/remark-skill-ink";
 import { remarkSoftBreaks } from "../utils/remark-soft-breaks";
 import { remarkTableHtml } from "../utils/remark-table-html";
+import {
+	INK_DURATION_MS,
+	type InkBatch,
+	type InkText,
+	STREAM_INK,
+	markStreamingInk,
+	nextInkStart,
+	retainInkPrefix,
+} from "../utils/streaming-ink";
 import { citationAwareAnchor } from "./credential-citation";
 import { remarkCredentialCitations } from "./credential-citation-remark";
 import { MarkdownImage } from "./markdown-image";
@@ -46,6 +76,11 @@ import remarkGuardedMath from "./markdown-math-guarded";
 import { MarkdownTable } from "./markdown-table";
 import "./markdown.css";
 import { MAX_PROBE_PATHS } from "../../../../../shared/desktop-contract";
+import { useCodeRequestsMap } from "../../code-review/code-requests-context";
+import {
+	CodeRequestPill,
+	resolveCodeRequestPill,
+} from "../../code-review/components/code-request-pill";
 import { ChatDiagram } from "./chat-diagram";
 import { containsRenderableMath } from "./markdown-math";
 import { SEPARATOR_CLASS, SEPARATOR_RUN } from "./slash-token";
@@ -78,7 +113,12 @@ export type MarkdownStyleProps = {
 	lineHeight?: number | string;
 };
 
+/** Trusted view nodes positioned against this exact Markdown source. */
+export type MarkdownInsert = { offset: number; node: ReactNode };
+
 type MarkdownRendererProps = {
+	inserts?: readonly MarkdownInsert[];
+	streaming?: boolean;
 	content: string;
 	styleProps?: MarkdownStyleProps;
 	className?: string;
@@ -202,10 +242,16 @@ const NEWLINE_REGEX = /\n$/;
  * markdown surface in the app and only one of them has a pane at all; with no
  * provider the context answers `null` and the click is the click of before.
  */
-const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = ({
-	href,
-	children,
-}) => {
+// Cheap pre-filter for canonical PR/MR root URLs accepted by
+// `parseCodeRequestUrl` (`code-request-url.ts`), so ordinary docs/file links
+// avoid subscribing to `CodeRequestsContext`.
+const CODE_REQUEST_URL_HINT =
+	/^https?:\/\/[^?#]+(?:\/pull\/|\/-\/merge_requests\/|\/pulls\/|\/pull-requests\/|\/pullrequest\/|\/c\/.+\/\+\/)[1-9]\d*\/*$/i;
+
+const MarkdownAnchorPlain: FC<{
+	href?: string;
+	children?: React.ReactNode;
+}> = ({ href, children }) => {
 	const target = classifyHref(href);
 	const pane = useCanvasPane();
 	if (!target || target.kind === "other") {
@@ -243,6 +289,44 @@ const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = ({
 		</a>
 	);
 };
+
+const CodeRequestAwareAnchor: FC<{
+	href: string;
+	children?: React.ReactNode;
+}> = ({ href, children }) => {
+	const codeRequests = useCodeRequestsMap();
+	const pill = resolveCodeRequestPill(href, children, codeRequests);
+	if (pill) {
+		return <CodeRequestPill href={href} parsed={pill.parsed} row={pill.row} />;
+	}
+	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
+};
+
+const MarkdownAnchorBase: FC<{
+	href?: string;
+	children?: React.ReactNode;
+	pillsEnabled: boolean;
+}> = ({ href, children, pillsEnabled }) => {
+	if (
+		pillsEnabled &&
+		typeof href === "string" &&
+		CODE_REQUEST_URL_HINT.test(href.trim())
+	) {
+		return (
+			<CodeRequestAwareAnchor href={href}>{children}</CodeRequestAwareAnchor>
+		);
+	}
+	return <MarkdownAnchorPlain href={href}>{children}</MarkdownAnchorPlain>;
+};
+
+const MarkdownAnchor: FC<{ href?: string; children?: React.ReactNode }> = (
+	props,
+) => <MarkdownAnchorBase {...props} pillsEnabled={true} />;
+
+const MarkdownAnchorNoPills: FC<{
+	href?: string;
+	children?: React.ReactNode;
+}> = (props) => <MarkdownAnchorBase {...props} pillsEnabled={false} />;
 
 /**
  * The one href shape this renderer keeps alive, asked of the classifier itself.
@@ -415,6 +499,11 @@ const MARKDOWN_COMPONENTS: Components = {
  * memo would read, and because it gives `citationAwareAnchor` one object identity
  * to be built into rather than one per frame.
  */
+const MARKDOWN_COMPONENTS_NO_PILLS: Components = {
+	...MARKDOWN_COMPONENTS,
+	a: MarkdownAnchorNoPills,
+};
+
 const MARKDOWN_COMPONENTS_WITH_CITATIONS: Components = {
 	...MARKDOWN_COMPONENTS,
 	// The factory is called HERE, once at module scope, so the override keeps one
@@ -422,6 +511,11 @@ const MARKDOWN_COMPONENTS_WITH_CITATIONS: Components = {
 	// frame - and the anchor it delegates to is the renderer's own, which is the
 	// only link implementation in the app.
 	a: citationAwareAnchor(MarkdownAnchor),
+};
+
+const MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS: Components = {
+	...MARKDOWN_COMPONENTS,
+	a: citationAwareAnchor(MarkdownAnchorNoPills),
 };
 
 const GFM_ONLY = [remarkGfm, remarkTableHtml];
@@ -536,7 +630,17 @@ const REMARK_PIPELINES: Record<string, typeof GFM_MATH_LINKIFY_AND_CITATIONS> =
  * `remarkCredentialCitations` and `remarkSoftBreaks` all emit text nodes with no
  * `position`. Behind any of them a node has nothing to map by (`remark-skill-ink.ts`).
  */
-const NO_REHYPE: [] = [];
+/*
+ * EVERY PIPELINE ENDS WITH `rehypeBlockDirection` (i18n census N2): each
+ * paragraph, list, quote and cell carries the direction of its own first strong
+ * character (code and math excluded), so an English
+ * reply under ur no longer paints "!Hello" and a mixed reply reads per block.
+ * Both arrays are hoisted for the identity reasons above, and both the static
+ * renderer and the streaming `ParsedBlock` take theirs from `useMathPipeline`,
+ * so the settled paint and every streamed block carry the same attributes
+ * (`utils/rehype-block-direction.ts` carries the why).
+ */
+const BASE_REHYPE: [typeof rehypeBlockDirection] = [rehypeBlockDirection];
 /*
  * KaTeX options (2026-11-10). Agent output is untrusted TeX, so:
  *   - `throwOnError: false` - invalid TeX renders as KaTeX's own error span (the
@@ -557,9 +661,10 @@ const KATEX_OPTIONS = {
 	trust: false,
 	errorColor: "var(--lo-danger)",
 } as const;
-const KATEX_ONLY: [[typeof rehypeKatex, typeof KATEX_OPTIONS]] = [
-	[rehypeKatex, KATEX_OPTIONS],
-];
+const KATEX_REHYPE: [
+	[typeof rehypeKatex, typeof KATEX_OPTIONS],
+	typeof rehypeBlockDirection,
+] = [[rehypeKatex, KATEX_OPTIONS], rehypeBlockDirection];
 
 /**
  * Whether the content is worth paying for the math pipeline.
@@ -648,10 +753,8 @@ const useMathPipeline = (
 
 	// Keyed by the three decisions in their own order - math, linkify, citations
 	// - so the answer is one of the eight hoisted arrays and never a fresh one.
-	const base =
-		REMARK_PIPELINES[
-			`${mathEnabled ? 1 : 0}${linkify ? 1 : 0}${citations ? 1 : 0}`
-		];
+	const baseKey = `${mathEnabled ? 1 : 0}${linkify ? 1 : 0}${citations ? 1 : 0}`;
+	const base = REMARK_PIPELINES[baseKey];
 	/*
 	 * The key is the names' CONTENT, not the array's identity: the caller derives
 	 * the list per record and a re-render must not rebuild the pipeline for the same
@@ -666,10 +769,59 @@ const useMathPipeline = (
 		[base, inkKey],
 	);
 	return {
+		pipelineKey: inkKey === "" ? baseKey : `${baseKey}:${inkKey}`,
 		remarkPlugins: remarkPlugins as typeof base,
-		rehypePlugins: mathEnabled ? KATEX_ONLY : NO_REHYPE,
+		rehypePlugins: mathEnabled ? KATEX_REHYPE : BASE_REHYPE,
 	};
 };
+
+// Bounded LRU cache of immutable ReactElement trees produced by synchronous
+// `ReactMarkdown` (`react-markdown@10.1.0` rebuilds a fresh unified processor
+// and runs `runSync` on every render). Eliminates repeated remark/rehype/KaTeX
+// parsing when virtualized rows scroll back into view or settle identically.
+const MARKDOWN_RENDER_LRU_MAX = 200;
+const MARKDOWN_RENDER_LRU_MAX_CHARS = 200_000;
+const markdownRenderLru = new Map<string, ReactNode>();
+
+function renderCachedMarkdown(
+	cacheKey: string,
+	source: string,
+	options: {
+		remarkPlugins: ComponentProps<typeof ReactMarkdown>["remarkPlugins"];
+		rehypePlugins: ComponentProps<typeof ReactMarkdown>["rehypePlugins"];
+		components: Components;
+	},
+): ReactNode {
+	if (source.length > MARKDOWN_RENDER_LRU_MAX_CHARS) {
+		return ReactMarkdown({
+			remarkPlugins: options.remarkPlugins,
+			rehypePlugins: options.rehypePlugins,
+			urlTransform: LINK_URL_TRANSFORM,
+			components: options.components,
+			children: source,
+		});
+	}
+	const hit = markdownRenderLru.get(cacheKey);
+	if (hit !== undefined) {
+		// Refresh LRU recency.
+		markdownRenderLru.delete(cacheKey);
+		markdownRenderLru.set(cacheKey, hit);
+		return hit;
+	}
+	const rendered = ReactMarkdown({
+		remarkPlugins: options.remarkPlugins,
+		rehypePlugins: options.rehypePlugins,
+		urlTransform: LINK_URL_TRANSFORM,
+		components: options.components,
+		children: source,
+	});
+	if (markdownRenderLru.size >= MARKDOWN_RENDER_LRU_MAX) {
+		const oldest = markdownRenderLru.keys().next().value;
+		if (oldest !== undefined) markdownRenderLru.delete(oldest);
+	}
+	markdownRenderLru.set(cacheKey, rendered);
+	return rendered;
+}
 
 /**
  * The evidence loop for one rendered document.
@@ -716,22 +868,42 @@ const useMathPipeline = (
  * accepted false negative of plain-until-known, recorded on the pull request
  * rather than discovered by a reader.
  */
-const useLinkEvidence = (
+const useLinkEvidenceKey = (
 	content: string,
 	linkify: boolean,
 	documentId?: string,
-): void => {
+): string => {
 	const [, setTick] = useState(0); // the state is the re-render, not a value
+	/*
+	 * Snapshot suspect targets and the exact cached evidence `remarkLinkifyTargets`
+	 * just rendered with (round 4, M3). Reading `evidenceFor` only inside the
+	 * passive effect raced concurrent React 18 renders: if a sibling row's
+	 * in-flight probe settled between render and effect, the effect observed the
+	 * post-settle `"exists"` state as `before`, saw no delta, and skipped the
+	 * re-render — leaving this row stuck unlinked.
+	 */
+	const suspects = useMemo(
+		() => (linkify ? ambiguousTargetsIn(content) : []),
+		[content, linkify],
+	);
+	const renderedEvidenceRef = useRef<Array<ReturnType<typeof evidenceFor>>>([]);
+	const currentEvidence = suspects.map(evidenceFor);
+	renderedEvidenceRef.current = currentEvidence;
+
 	useEffect(() => {
-		if (!linkify) return; // a streaming row is parsed but not linkified
-		const suspects = ambiguousTargetsIn(content);
-		if (suspects.length === 0) return;
+		if (!linkify || suspects.length === 0) return; // a streaming row is parsed but not linkified
+		const rendered = renderedEvidenceRef.current;
 		let live = true;
 		const armed = new Set(suspects);
 		const stop = subscribeProbes((landed) => {
 			if (live && landed.some((target) => armed.has(target)))
 				setTick((count) => count + 1);
 		});
+		if (
+			suspects.some((target, index) => evidenceFor(target) !== rendered[index])
+		) {
+			setTick((count) => count + 1);
+		}
 		void probeTargets(
 			suspects,
 			window.api?.probeFiles,
@@ -741,21 +913,173 @@ const useLinkEvidence = (
 			),
 		).then(() => {
 			/*
-			 * An answer that landed before this effect subscribed - another row, or
-			 * the toolbar, asked first - is caught here rather than by the
-			 * subscription: the ask above returns immediately when every spelling is
-			 * already cached, and nothing would notify a listener that arrived after
-			 * the fact.
+			 * Only re-render when the probe actually changed at least one target's
+			 * evidence compared to what this row rendered with. On a conversation
+			 * revisit every path is already cached, so the initial Markdown render
+			 * already used the final evidence and a second AST parse would be pure waste.
 			 */
-			if (live && suspects.some((target) => evidenceFor(target) !== "unknown"))
+			if (
+				live &&
+				suspects.some(
+					(target, index) => evidenceFor(target) !== rendered[index],
+				)
+			)
 				setTick((count) => count + 1);
 		});
 		return () => {
 			live = false;
 			stop();
 		};
-	}, [content, linkify, documentId]);
+	}, [content, linkify, documentId, suspects]);
+
+	if (currentEvidence.length === 0) return "";
+	let key = "";
+	for (let i = 0; i < currentEvidence.length; i += 1) {
+		const value = currentEvidence[i] ?? "";
+		key = i === 0 ? value : `${key}|${value}`;
+	}
+	return key;
 };
+
+export const useLinkEvidence = (
+	content: string,
+	linkify: boolean,
+	documentId?: string,
+): void => {
+	useLinkEvidenceKey(content, linkify, documentId);
+};
+
+const MarkdownInsertContext = createContext<{
+	inserts?: readonly MarkdownInsert[];
+	openStart?: number;
+}>({});
+
+function MarkdownWidget({ node }: ExtraProps) {
+	const { inserts } = useContext(MarkdownInsertContext);
+	const index = node?.properties.index;
+	return typeof index === "number" ? inserts?.[index]?.node : null;
+}
+
+function StreamingAwareAnchor({
+	node,
+	...props
+}: ComponentProps<typeof MarkdownAnchor> & ExtraProps) {
+	const { openStart } = useContext(MarkdownInsertContext);
+	if (
+		openStart !== undefined &&
+		(node?.position?.start.offset ?? Number.POSITIVE_INFINITY) >= openStart
+	)
+		return <>{props.children}</>;
+	return <MarkdownAnchor {...props} />;
+}
+
+function StreamingAwareAnchorNoPills({
+	node,
+	...props
+}: ComponentProps<typeof MarkdownAnchor> & ExtraProps) {
+	const { openStart } = useContext(MarkdownInsertContext);
+	if (
+		openStart !== undefined &&
+		(node?.position?.start.offset ?? Number.POSITIVE_INFINITY) >= openStart
+	)
+		return <>{props.children}</>;
+	return <MarkdownAnchorNoPills {...props} />;
+}
+
+// react-markdown keys siblings by tag occurrence. A stable component type
+// and a top-level slot keep the same figure DOM across deltas and end.
+const WIDGET_COMPONENTS = {
+	a: StreamingAwareAnchor,
+	"lo-inline-widget": MarkdownWidget,
+};
+const WIDGET_COMPONENTS_NO_PILLS = {
+	a: StreamingAwareAnchorNoPills,
+	"lo-inline-widget": MarkdownWidget,
+};
+const RICH_MARKDOWN_COMPONENTS = {
+	...MARKDOWN_COMPONENTS,
+	...WIDGET_COMPONENTS,
+};
+const RICH_MARKDOWN_COMPONENTS_NO_PILLS = {
+	...MARKDOWN_COMPONENTS_NO_PILLS,
+	...WIDGET_COMPONENTS_NO_PILLS,
+};
+const RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS = {
+	...MARKDOWN_COMPONENTS_WITH_CITATIONS,
+	...WIDGET_COMPONENTS,
+};
+const RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS = {
+	...MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS,
+	...WIDGET_COMPONENTS_NO_PILLS,
+};
+const ORDERED_LIST_MARKER = /^\d{1,9}(?=[.)])/;
+
+/** Insert only into the output AST: references and link evidence still see one
+ * Markdown document. Removing a fence can leave adjacent items parsed as one
+ * list; split at direct item spans to recover the original top-level boundary. */
+function placeMarkdownInserts(
+	tree: Root,
+	source: string,
+	inserts: readonly MarkdownInsert[],
+) {
+	const children: Root["children"] = [];
+	let index = 0;
+	const pushBefore = (offset: number) => {
+		while (index < inserts.length && inserts[index].offset <= offset) {
+			children.push({
+				type: "element",
+				tagName: "lo-inline-widget",
+				properties: { index: index++ },
+				children: [],
+			});
+		}
+	};
+	for (const child of tree.children) {
+		const start = child.position?.start.offset;
+		if (start !== undefined) pushBefore(start);
+		if (
+			child.type !== "element" ||
+			(child.tagName !== "ul" && child.tagName !== "ol") ||
+			index === inserts.length
+		) {
+			children.push(child);
+			continue;
+		}
+		let segment: Element = { ...child, children: [] };
+		let itemEnd: number | undefined;
+		for (const item of child.children) {
+			if (item.type === "element" && item.tagName === "li") {
+				const itemStart = item.position?.start.offset;
+				const next = inserts[index]?.offset;
+				if (
+					itemEnd !== undefined &&
+					itemStart !== undefined &&
+					next !== undefined &&
+					next >= itemEnd &&
+					next <= itemStart
+				) {
+					children.push(segment);
+					pushBefore(itemStart);
+					segment = { ...child, children: [] };
+					if (child.tagName === "ol") {
+						// A new list has its own source marker, not the previous
+						// list's continuation number.
+						const marker = ORDERED_LIST_MARKER.exec(source.slice(itemStart));
+						segment.properties = {
+							...child.properties,
+							start: marker ? Number(marker[0]) : 1,
+						};
+					}
+				}
+				itemEnd = item.position?.end.offset;
+			}
+			segment.children.push(item);
+		}
+		children.push(segment);
+	}
+	pushBefore(source.length);
+	tree.children = children;
+}
 
 /**
  * Renders a complete markdown document.
@@ -784,9 +1108,11 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		credentialCitations = false,
 		skillNames,
 		documentId,
+		inserts,
+		streaming = false,
 	}) => {
 		const trimmed = useMemo(() => content.trim(), [content]);
-		const { remarkPlugins, rehypePlugins } = useMathPipeline(
+		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			trimmed,
 			linkify,
 			credentialCitations,
@@ -797,22 +1123,81 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 		 * The pre-scan runs on the SAME string the parse does, so the suspects and the
 		 * tokens the plugin will meet cannot drift on a leading newline.
 		 */
-		useLinkEvidence(trimmed, linkify, documentId);
+		const evidenceKey = useLinkEvidenceKey(trimmed, linkify, documentId);
+		const hasWidgets = Boolean(inserts?.length);
+		const baseComponents = linkify
+			? credentialCitations
+				? hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS
+					: MARKDOWN_COMPONENTS_WITH_CITATIONS
+				: hasWidgets
+					? RICH_MARKDOWN_COMPONENTS
+					: MARKDOWN_COMPONENTS
+			: credentialCitations
+				? hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS
+					: MARKDOWN_COMPONENTS_WITH_CITATIONS_NO_PILLS
+				: hasWidgets
+					? RICH_MARKDOWN_COMPONENTS_NO_PILLS
+					: MARKDOWN_COMPONENTS_NO_PILLS;
+		const inline = useMemo(
+			() =>
+				inserts?.length
+					? [
+							...rehypePlugins,
+							() => (tree: Root) =>
+								placeMarkdownInserts(tree, trimmed, inserts),
+						]
+					: rehypePlugins,
+			[rehypePlugins, inserts, trimmed],
+		);
+		// Widget-bearing rows keep this full-document tree for both phases. Only
+		// closed explicit links are active while the tail is still being written.
+		const scannerRef = useRef<BlockScanner | null>(null);
+		let openStart: number | undefined;
+		if (streaming) {
+			scannerRef.current ??= createBlockScanner();
+			scanMarkdownBlocks(scannerRef.current, trimmed);
+			// The last completed fence also closed the prose before its slot,
+			// even when CommonMark merges list items across the removed fence.
+			const widgetBoundary = inserts?.[inserts.length - 1]?.offset ?? 0;
+			openStart = Math.max(scannerRef.current.blockStart, widgetBoundary);
+		}
+		const context = useMemo(
+			() => ({ inserts, openStart }),
+			[inserts, openStart],
+		);
 
-		return (
-			<div className={cn("lo-markdown", className)} style={style}>
+		const body =
+			!hasWidgets && !streaming ? (
+				renderCachedMarkdown(
+					`${pipelineKey}\u0000${linkify ? 1 : 0}${credentialCitations ? 1 : 0}\u0000${evidenceKey}\u0000${trimmed}`,
+					trimmed,
+					{
+						remarkPlugins,
+						rehypePlugins,
+						components: baseComponents,
+					},
+				)
+			) : (
 				<ReactMarkdown
 					remarkPlugins={remarkPlugins}
-					rehypePlugins={rehypePlugins}
+					rehypePlugins={inline}
 					urlTransform={LINK_URL_TRANSFORM}
-					components={
-						credentialCitations
-							? MARKDOWN_COMPONENTS_WITH_CITATIONS
-							: MARKDOWN_COMPONENTS
-					}
+					components={baseComponents}
 				>
 					{trimmed}
 				</ReactMarkdown>
+			);
+
+		return (
+			<div
+				className={cn("lo-markdown", USER_CONTENT_CLASS, className)}
+				style={style}
+			>
+				<MarkdownInsertContext.Provider value={context}>
+					{body}
+				</MarkdownInsertContext.Provider>
 			</div>
 		);
 	},
@@ -832,7 +1217,7 @@ MarkdownRenderer.displayName = "MarkdownRenderer";
  * frame can feel. `settled` counts renders of a CLOSED block, `tail` renders of
  * the block still being written.
  */
-export const streamingRenderStats = { settled: 0, tail: 0 };
+export const streamingRenderStats = { settled: 0, tail: 0, markdown: 0 };
 
 /**
  * The open block's component map: the shipped map with the anchor made inert.
@@ -849,6 +1234,205 @@ const OPEN_BLOCK_COMPONENTS: Components = {
 	...MARKDOWN_COMPONENTS,
 	a: ({ children }) => <>{children}</>,
 };
+
+// A batch can paint multiple leaves. Index the actual spans for selection
+// compaction and their source intervals so a rewrite cannot create new spans.
+const inkNodes = new WeakMap<
+	InkBatch,
+	Map<HTMLSpanElement, readonly [number, number]>
+>();
+
+function selectionRanges(root: HTMLElement | null) {
+	const ranges: Range[] = [];
+	const selection = root?.ownerDocument.getSelection();
+	if (!root || !selection) return ranges;
+	for (let i = 0; i < selection.rangeCount; i++) {
+		const range = selection.getRangeAt(i);
+		if (range.intersectsNode(root)) ranges.push(range);
+	}
+	return ranges;
+}
+
+function anchorsSelection(batch: InkBatch, ranges: readonly Range[]) {
+	if (ranges.length === 0) return false;
+	for (const span of inkNodes.get(batch)?.keys() ?? []) {
+		const before = span.previousSibling;
+		// The preceding text can grow when this boundary disappears. Retain
+		// that boundary as well if a range or caret is in the preceding node.
+		if (
+			ranges.some(
+				(range) =>
+					range.intersectsNode(span) ||
+					(before !== null && range.intersectsNode(before)),
+			)
+		)
+			return true;
+	}
+	return false;
+}
+
+const AnimatedInk = memo(function AnimatedInk({
+	text,
+	start,
+	batch,
+}: { text: string; start: number; batch: InkBatch }) {
+	// When Markdown re-parents an existing leaf, the new DOM node inherits the
+	// original clock. No keyframe can start over just because the parser gained
+	// an emphasis/list marker. A normal append keeps this span and its clock.
+	const [delay] = useState(() =>
+		batch.paintedAt === undefined
+			? undefined
+			: `${batch.paintedAt - performance.now()}ms`,
+	);
+	const ref = useRef<HTMLSpanElement>(null);
+	const end = start + text.length;
+	useLayoutEffect(() => {
+		const span = ref.current;
+		if (!span) return;
+		const nodes =
+			inkNodes.get(batch) ??
+			new Map<HTMLSpanElement, readonly [number, number]>();
+		inkNodes.set(batch, nodes);
+		nodes.set(span, [start, end]);
+		return () => {
+			nodes.delete(span);
+		};
+	}, [batch, start, end]);
+	return (
+		<span
+			ref={ref}
+			className={batch.static ? undefined : "lo-stream-ink"}
+			style={
+				batch.static || delay === undefined
+					? undefined
+					: { animationDelay: delay }
+			}
+		>
+			{text}
+		</span>
+	);
+});
+
+const inkLeaf: Components["span"] = ({ node, children, ...props }) => {
+	const pieces = (node as InkText | undefined)?.[STREAM_INK];
+	if (!pieces) return <span {...props}>{children}</span>;
+	return (
+		<>
+			{pieces.map(({ text, start, batch }) =>
+				batch ? (
+					<AnimatedInk
+						key={batch.start}
+						text={text}
+						start={start}
+						batch={batch}
+					/>
+				) : (
+					text
+				),
+			)}
+		</>
+	);
+};
+const INK_CLOSED_COMPONENTS: Components = {
+	...MARKDOWN_COMPONENTS,
+	span: inkLeaf,
+};
+const INK_OPEN_COMPONENTS: Components = {
+	...OPEN_BLOCK_COMPONENTS,
+	span: inkLeaf,
+};
+
+type StreamingBlockBodyProps = {
+	source: string;
+	closed: boolean;
+	open?: ReturnType<typeof openFenceOf>;
+	ink?: readonly InkBatch[];
+};
+
+const StreamingBlockBody = memo(
+	function StreamingBlockBody({
+		source,
+		closed,
+		open,
+		ink,
+	}: StreamingBlockBodyProps) {
+		streamingRenderStats.markdown += 1;
+		const display = useMemo(
+			() => (closed ? source : closeOpenMarkdown(source, open)),
+			[closed, source, open],
+		);
+		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
+			display,
+			closed,
+			false,
+		);
+		// The evidence callback must rerender this parse, not its memoized parent.
+		const evidenceKey = useLinkEvidenceKey(source, closed);
+		const plugins = useMemo(
+			() =>
+				ink === undefined
+					? rehypePlugins
+					: [
+							...rehypePlugins,
+							() => (tree: Root) => markStreamingInk(tree, source, ink),
+						],
+			[rehypePlugins, source, ink],
+		);
+		if (closed && ink === undefined) {
+			return (
+				<>
+					{renderCachedMarkdown(
+						`${pipelineKey}\u000010\u0000${evidenceKey}\u0000${display}`,
+						display,
+						{
+							remarkPlugins,
+							rehypePlugins,
+							components: MARKDOWN_COMPONENTS,
+						},
+					)}
+				</>
+			);
+		}
+		return (
+			<ReactMarkdown
+				remarkPlugins={remarkPlugins}
+				rehypePlugins={plugins}
+				urlTransform={LINK_URL_TRANSFORM}
+				components={
+					ink === undefined
+						? closed
+							? MARKDOWN_COMPONENTS
+							: OPEN_BLOCK_COMPONENTS
+						: closed
+							? INK_CLOSED_COMPONENTS
+							: INK_OPEN_COMPONENTS
+				}
+			>
+				{display}
+			</ReactMarkdown>
+		);
+	},
+	(previous, next) => {
+		if (
+			previous.source !== next.source ||
+			previous.closed !== next.closed ||
+			previous.open !== next.open
+		)
+			return false;
+		if (previous.ink === next.ink) return true;
+		if (!previous.ink || !next.ink) return false;
+		// The fixed lead of an open fence must not reparse merely because bytes
+		// arrived somewhere in its literal body. Compare only batches it can see.
+		for (let i = 0; ; i++) {
+			const a = previous.ink[i];
+			const b = next.ink[i];
+			const aInBody = a !== undefined && a.start < next.source.length;
+			const bInBody = b !== undefined && b.start < next.source.length;
+			if (!aInBody && !bInBody) return true;
+			if (a !== b) return false;
+		}
+	},
+);
 
 /**
  * One block of a streaming message - closed, or still being written.
@@ -891,57 +1475,39 @@ const OPEN_BLOCK_COMPONENTS: Components = {
  * only dress up text the MODEL wrote.
  */
 const ParsedBlock = memo(
-	({ source, closed }: { source: string; closed: boolean }) => {
+	({
+		source,
+		closed,
+		ink,
+	}: { source: string; closed: boolean; ink?: readonly InkBatch[] }) => {
 		if (closed) streamingRenderStats.settled += 1;
 		else streamingRenderStats.tail += 1;
-		const display = useMemo(
-			() => (closed ? source : closeOpenMarkdown(source)),
-			[closed, source],
-		);
 		/*
 		 * A fence nested in a list item or quote is NOT painted directly: its `<pre>`
 		 * belongs inside that item, and a sibling `<pre>` would move into it on close
 		 * (review R1-m1). It takes the parsed path, with only its closer appended.
 		 */
-		const fence = useMemo(() => {
-			if (closed) return null;
-			const open = openFenceOf(source);
-			return open !== null && !open.nested ? open : null;
+		const previousFence = useRef<Parameters<typeof openFenceOf>[1]>(undefined);
+		const open = useMemo(() => {
+			const fence = closed ? null : openFenceOf(source, previousFence.current);
+			// Only a compatible source can use this hint; even an interrupted
+			// render cannot supply a stale opener to a corrected block.
+			previousFence.current = fence ? { source, fence } : undefined;
+			return fence;
 		}, [closed, source]);
-		const { remarkPlugins, rehypePlugins } = useMathPipeline(
-			display,
-			closed,
-			false,
-		);
-		useLinkEvidence(source, closed);
-		if (fence !== null) {
-			// The paragraph in front of the fence is still markdown the parse owns.
-			const before = closeOpenMarkdown(fence.before);
-			return (
-				<>
-					{before.trim() !== "" && (
-						<ReactMarkdown
-							remarkPlugins={remarkPlugins}
-							rehypePlugins={rehypePlugins}
-							urlTransform={LINK_URL_TRANSFORM}
-							components={closed ? MARKDOWN_COMPONENTS : OPEN_BLOCK_COMPONENTS}
-						>
-							{before}
-						</ReactMarkdown>
-					)}
-					<OpenFenceBody info={fence.info} body={fence.body} />
-				</>
-			);
-		}
+		const fence = open !== null && !open.nested ? open : null;
 		return (
-			<ReactMarkdown
-				remarkPlugins={remarkPlugins}
-				rehypePlugins={rehypePlugins}
-				urlTransform={LINK_URL_TRANSFORM}
-				components={closed ? MARKDOWN_COMPONENTS : OPEN_BLOCK_COMPONENTS}
-			>
-				{display}
-			</ReactMarkdown>
+			<>
+				{(fence === null || fence.before.trim() !== "") && (
+					<StreamingBlockBody
+						source={fence?.before ?? source}
+						closed={closed}
+						open={fence ? undefined : open}
+						ink={ink}
+					/>
+				)}
+				{fence && <OpenFenceBody info={fence.info} body={fence.body} />}
+			</>
 		);
 	},
 );
@@ -960,9 +1526,16 @@ ParsedBlock.displayName = "ParsedBlock";
  */
 const OpenFenceBody = ({ info, body }: { info: string; body: string }) => {
 	const language = info.split(WHITESPACE_RUN)[0];
+	/*
+	 * `dir="ltr"` on both, exactly as the closed fence carries them
+	 * (`rehypeBlockDirection` pins the parse's `pre`, `MARKDOWN_COMPONENTS.code`
+	 * its `code`). This path paints without either, so without the pin an open
+	 * fence under ur inherited the document's rtl - right-aligned - and jumped
+	 * left the moment it closed (code review round 1, R1-2).
+	 */
 	return (
-		<pre>
-			<code className={language ? `language-${language}` : undefined}>
+		<pre dir="ltr">
+			<code dir="ltr" className={language ? `language-${language}` : undefined}>
 				{body === "" ? "" : `${body}${body.endsWith("\n") ? "" : "\n"}`}
 			</code>
 		</pre>
@@ -973,6 +1546,26 @@ type StreamingMarkdownProps = {
 	content: string;
 	styleProps?: MarkdownStyleProps;
 	className?: string;
+	animateInk?: boolean;
+	/** True only for a live model-tail arrival, never because a row mounted. */
+	revealOnMount?: boolean;
+};
+
+const NO_INK: readonly InkBatch[] = [];
+type PaintedStream = {
+	content: string;
+	openStart: number;
+	openEnd: number;
+	openInk: readonly InkBatch[] | undefined;
+	pendingStart: number;
+	pendingSource: string | null;
+	pendingInk: readonly InkBatch[] | undefined;
+	closedEnd: number;
+	closedElements: readonly ReactElement<{
+		source: string;
+		ink?: readonly InkBatch[];
+	}>[];
+	animateInk: boolean;
 };
 
 /**
@@ -990,18 +1583,42 @@ type StreamingMarkdownProps = {
  * Per-frame work is therefore proportional to ONE block (the open one), never to
  * the message: the property the naive full-document re-parse lacks.
  *
- * WHAT WAS GIVEN UP, and why it is acceptable: the old open block was painted as
- * one `<span>` per arrival so each frame's text could fade in
- * (`lo-stream-chunk`). A parsed block is a React tree whose text nodes update in
- * place; there is no per-arrival element to animate, and wrapping the arrivals
- * would re-introduce a second DOM structure for live text, which is exactly the
- * live-vs-committed divergence this component now removes.
+ * The reveal is an annotation on the same parsed tree, not a second renderer
+ * or a pacing queue. Only source-matched prose can get an inline opacity span;
+ * literal, interactive and ambiguous leaves keep their existing paint path.
  */
-export const StreamingMarkdown: FC<StreamingMarkdownProps> = ({
+const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 	content,
 	styleProps,
 	className,
+	animateInk = false,
+	revealOnMount = false,
 }) => {
+	const painted = useRef<PaintedStream | null>(null);
+	const rootRef = useRef<HTMLDivElement>(null);
+	// During a local pointer gesture, a collapsed selection can still be the
+	// start of a drag. End the hold even if the pointer is released outside.
+	const drag = useRef<AbortController | null>(null);
+	useEffect(() => () => drag.current?.abort(), []);
+	const beginDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+		if (!event.isPrimary || event.button !== 0) return;
+		const win = event.currentTarget.ownerDocument.defaultView;
+		if (!win) return;
+		drag.current?.abort();
+		const hold = new win.AbortController();
+		const pointerId = event.pointerId;
+		drag.current = hold;
+		const release = (end: Event) => {
+			if ("pointerId" in end && end.pointerId !== pointerId) return;
+			hold.abort();
+			if (drag.current === hold) drag.current = null;
+		};
+		const options = { capture: true, signal: hold.signal };
+		win.addEventListener("pointerup", release, options);
+		win.addEventListener("pointercancel", release, options);
+		// Focus moving off a descendant is not the end of a pointer gesture.
+		win.addEventListener("blur", release, { signal: hold.signal });
+	};
 	const scannerRef = useRef<BlockScanner | null>(null);
 	if (scannerRef.current === null) {
 		scannerRef.current = createBlockScanner();
@@ -1043,39 +1660,202 @@ export const StreamingMarkdown: FC<StreamingMarkdownProps> = ({
 		openStart = scanner.cursor;
 	}
 	const tail = content.slice(openStart, tailEnd);
-	const blocks: { key: number; source: string; closed: boolean }[] =
-		scanner.blocks.map((source, key) => ({ key, source, closed: true }));
-	if (pendingClosed !== null)
-		blocks.push({
-			key: scanner.blocks.length,
-			source: pendingClosed,
-			closed: true,
-		});
-	if (tail !== "")
-		blocks.push({ key: blocks.length, source: tail, closed: false });
-	const style = useStyleVariables(styleProps);
+	const previous = painted.current;
+	const extendsPaint =
+		previous !== null && content.startsWith(previous.content);
+	const canReveal =
+		animateInk &&
+		(previous === null ? revealOnMount : extendsPaint && previous.animateInk);
+	const freshAt = canReveal ? (previous?.content.length ?? 0) : content.length;
+	const newBatches: InkBatch[] = [];
+	const now = performance.now();
+	let ranges: Range[] | undefined;
+	const inkFor = (source: string, start: number, key: number) => {
+		// Eligibility controls minting, not DOM ownership. A gap or rewrite
+		// elsewhere cannot take the already painted segments from this block.
+		const oldClosed = previous?.closedElements[key];
+		let prior: readonly InkBatch[] | undefined;
+		const before =
+			!extendsPaint && previous?.openStart === start
+				? previous.content.slice(start, previous.openEnd)
+				: undefined;
+		if (previous?.openStart === start && (extendsPaint || source === before)) {
+			prior = previous.openInk;
+		} else if (
+			before !== undefined &&
+			previous &&
+			key ===
+				previous.closedElements.length + Number(previous.pendingSource !== null)
+		) {
+			// A same-block correction reparses the whole block. Keep only the
+			// ink ownership proved by its unchanged source prefix, so an intact
+			// formatted leaf can reconcile without keeping rewritten words in ink.
+			prior = retainInkPrefix(
+				before,
+				source,
+				previous.openInk ?? NO_INK,
+				(batch) => inkNodes.get(batch)?.values() ?? [],
+			);
+		} else if (
+			previous?.pendingStart === start &&
+			source === previous.pendingSource
+		) {
+			prior = previous.pendingInk;
+		} else if (oldClosed?.props.source === source) {
+			prior = oldClosed.props.ink;
+		}
+		// Keep the same React leaf type even when starting from a static seed;
+		// the first new sibling must not replace its existing text node.
+		prior ??= NO_INK;
+		if (!canReveal) {
+			// Catch-up may extend or reparent an existing span. Keep its key
+			// and boundary, but settle this block's ink without replay on resume.
+			if (
+				previous?.openStart === start &&
+				start + source.length > previous.openEnd &&
+				extendsPaint &&
+				prior.some((batch) => !batch.static)
+			) {
+				prior = prior.map((batch) =>
+					batch.static ? batch : { ...batch, static: true },
+				);
+			}
+			return prior;
+		}
+		// Trailing whitespace was trimmed in the previous open block. Its
+		// first visible appearance belongs to this append, not the old node.
+		const freshSource =
+			canReveal && previous?.openStart === start
+				? Math.min(freshAt, previous.openEnd)
+				: freshAt;
+		const first = Math.max(0, freshSource - start);
+		if (content === previous?.content || first >= source.length) return prior;
+		let expired = 0;
+		while (
+			expired < prior.length &&
+			now - (prior[expired].paintedAt ?? now) >= INK_DURATION_MS
+		)
+			expired++;
+		if (expired > 0 && drag.current === null) {
+			ranges ??= selectionRanges(rootRef.current);
+			const activeRanges = ranges;
+			prior =
+				activeRanges.length === 0
+					? prior.slice(expired)
+					: prior.filter(
+							(batch, i) =>
+								i >= expired || anchorsSelection(batch, activeRanges),
+						);
+		}
+		const cut = nextInkStart(source, first);
+		if (cut === null) return prior;
+		const batch: InkBatch = { start: cut };
+		newBatches.push(batch);
+		return [...prior, batch];
+	};
 
+	// Append reuses the closed array without revisiting old blocks. On a
+	// rewrite the scanner has reset; reuse only same-key, same-source blocks
+	// it actually closed again. Changed Markdown still goes through the parser.
+	let closedEnd = extendsPaint ? previous.closedEnd : 0;
+	let closedElements = extendsPaint ? previous.closedElements : [];
+	if (closedElements.length < scanner.blocks.length) {
+		const next = closedElements.slice();
+		for (let key = next.length; key < scanner.blocks.length; key++) {
+			const source = scanner.blocks[key];
+			const start = content.indexOf(source, closedEnd);
+			const old = previous?.closedElements[key];
+			next.push(
+				!extendsPaint && old?.props.source === source ? (
+					old
+				) : (
+					<ParsedBlock
+						key={key}
+						source={source}
+						closed
+						ink={inkFor(source, start, key)}
+					/>
+				),
+			);
+			closedEnd = start + source.length;
+		}
+		closedElements = next;
+	}
+	const openInk = inkFor(
+		tail,
+		openStart,
+		closedElements.length + Number(pendingClosed !== null),
+	);
+	const pendingInk =
+		pendingClosed === null
+			? undefined
+			: inkFor(pendingClosed, blockStart, closedElements.length);
+	useLayoutEffect(() => {
+		// A commit shares one elapsed-time origin across Markdown blocks. It
+		// preserves their fade phase on reparent; it never schedules a start.
+		const now = performance.now();
+		for (const batch of newBatches) batch.paintedAt ??= now;
+		painted.current = {
+			content,
+			openStart,
+			openEnd: tailEnd,
+			openInk,
+			pendingStart: blockStart,
+			pendingSource: pendingClosed,
+			pendingInk,
+			closedElements,
+			closedEnd,
+			animateInk,
+		};
+	});
+	const style = useStyleVariables(styleProps);
 	return (
-		<div className={cn("lo-markdown", className)} style={style}>
+		<div
+			ref={rootRef}
+			onPointerDownCapture={beginDrag}
+			className={cn("lo-markdown", USER_CONTENT_CLASS, className)}
+			style={style}
+		>
 			{/*
 			 * ONE keyed list, closed blocks then the pending paragraph then the open
 			 * block. They used to be three sibling slots, and React identifies a child
 			 * by slot AND key: a block moving from the open slot to the pending slot
 			 * to the array was a remount each time (every block was rendered twice,
 			 * measured by `streamingRenderStats`), which is a DOM replacement under
-			 * the reader. Blocks are append-only, so the index is a stable identity:
-			 * block n is the same block for the life of the message, and the open
+			 * the reader. During an append the index stays stable, and the open
 			 * block's key is the index it will hold once closed.
 			 */}
-			{blocks.map((block) => (
-				<ParsedBlock
-					key={block.key}
-					source={block.source}
-					closed={block.closed}
-				/>
-			))}
+			{[
+				...closedElements,
+				...(pendingClosed === null
+					? []
+					: [
+							<ParsedBlock
+								key={closedElements.length}
+								source={pendingClosed}
+								closed
+								ink={pendingInk}
+							/>,
+						]),
+				...(tail === ""
+					? []
+					: [
+							<ParsedBlock
+								key={closedElements.length + Number(pendingClosed !== null)}
+								source={tail}
+								closed={false}
+								ink={openInk}
+							/>,
+						]),
+			]}
 		</div>
 	);
 };
 
+/*
+ * `memo` skips the block scan and element list when the row re-renders for
+ * unrelated record fields. Every actual text delta still reaches this renderer
+ * immediately.
+ */
+export const StreamingMarkdown = memo(StreamingMarkdownImpl);
 StreamingMarkdown.displayName = "StreamingMarkdown";

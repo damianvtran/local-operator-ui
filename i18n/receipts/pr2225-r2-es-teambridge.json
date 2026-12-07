@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "kind": "translation-audit",
+  "audit_kind": "independent translation audit, round 2 (post-merge union re-audit), PR #2225",
+  "locale": "es",
+  "namespace": "ui.teamBridge",
+  "pr": 2225,
+  "date": "2026-12-05",
+  "head": "88d1a59e894d8066f7e345bf3fa4edfe650f86c1",
+  "instance": "pr2225-r2-es-teambridge",
+  "auditor": {
+    "agent": "reviewer",
+    "role": "independent i18n auditor (reviewer role); did not translate or author these strings",
+    "model": "google-vertex/gemini-4-neon",
+    "independence": "Reviewer session adbc8a1dc3be, delegated by manager for PR #2225 round 2 post-merge union re-audit; independent of both PR #2225 translator and upstream main translator (designer). Served model google-vertex/gemini-4-neon per this session's harness system prompt, no fallback. Audited by reasoning against English source, context sidecar, glossary, and locale style guide; no MT API used.",
+    "instance": "pr2225-r2-es-teambridge"
+  },
+  "model": "google-vertex/gemini-4-neon",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "references": {
+    "glossary": "damianvtran/local-operator i18n/glossary.md @ b42471d3935c",
+    "style_guide": "damianvtran/local-operator i18n/style-guides/es.md @ b42471d3935c",
+    "context": "src/i18n/catalogues/en/ui.teamBridge.context.json"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.teamBridge.nav.invitations",
+      "status": "deferred",
+      "file": "src/i18n/catalogues/es/ui.teamBridge.json",
+      "line": 55,
+      "value": "{count, plural, one {Team Bridge, {count} invitación pendiente} many {Team Bridge, {count} de invitaciones pendientes} other {Team Bridge, {count} invitaciones pendientes}}",
+      "suggested": "{count, plural, one {Team Bridge, # invitación pendiente} many {Team Bridge, # de invitaciones pendientes} other {Team Bridge, # invitaciones pendientes}}",
+      "note": "Uses bare {count} inside plural branches instead of ICU # (es.md: '# renders the formatted number'), bypassing locale-aware digit grouping on large counts (mirrors sibling ui.teamBridge.nav.unread)."
+    },
+    {
+      "severity": "INFO",
+      "key": "*",
+      "note": "Audited all 14 union delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) and verified full 457-key union integrity: 0 missing/extra keys, 0 accidental overwrites vs 2c5cc669ad30/9d2818780d/01b3ebcd25e7, 0 ICU errors, 100% NFC, 0 manual bidi controls. Neutral Spanish (tú), MCP and Team Bridge kept verbatim, es CLDR plural categories (one/many/other) with 'de' in many branch, asistente distinct from agente, consistent retry/invitation terminology across namespace."
+    }
+  ],
+  "audited_values": {
+    "ui.teamBridge.sender.via_mcp": "vía {client}",
+    "ui.teamBridge.sender.via_mcp_role": "vía {client} · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified": "vía MCP no verificado",
+    "ui.teamBridge.sender.via_mcp_tooltip": "Enviado mediante {client} por MCP",
+    "ui.teamBridge.sender.via_mcp_tooltip_role": "Enviado mediante {client} por MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_host_tooltip": "Enviado mediante {client} ({host}) por MCP",
+    "ui.teamBridge.sender.via_mcp_host_tooltip_role": "Enviado mediante {client} ({host}) por MCP · {role}",
+    "ui.teamBridge.sender.via_mcp_unverified_tooltip": "Enviado mediante un asistente MCP no verificado",
+    "ui.teamBridge.nav.invitations": "{count, plural, one {Team Bridge, {count} invitación pendiente} many {Team Bridge, {count} de invitaciones pendientes} other {Team Bridge, {count} invitaciones pendientes}}",
+    "ui.teamBridge.invitations.for_you": "Invitaciones para ti",
+    "ui.teamBridge.invitations.none_waiting": "No hay invitaciones pendientes.",
+    "ui.teamBridge.invitations.desktop_body": "Te invitaron a unirte a {conversation}.",
+    "ui.teamBridge.invitations.human_pending": "Te invitaron a unirte a esta conversación. Únete para ver sus mensajes y recibir notificaciones.",
+    "ui.teamBridge.invitations.human_join_error": "No fue posible unirte a esta conversación. Inténtalo de nuevo."
+  },
+  "scope": "PR #2225 round 2 post-merge union re-audit (2c5cc669ad30..88d1a59e894d): 14 combined delta keys (8 via_mcp* keys from 2c5cc669ad30 + 6 upstream invite keys from 9d2818780d) in merged 457-key ui.teamBridge; remaining 443 base keys verified byte-identical to merge-base 01b3ebcd25e7",
+  "binding": "Verified read-only on committed tree at 88d1a59e894d8066f7e345bf3fa4edfe650f86c1 (worktree .worktrees/feat-bridge-mcp-attribution): target src/i18n/catalogues/es/ui.teamBridge.json sha256 bb961ca20f3a09b9e289c1bb4094d8aa5783dd4447c40b7e3e6e661ed1e6f385; English sha256 7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3; context sha256 d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e.",
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "context_sha256": "d85ff4bcb1dddd98d8fa5b22f2e63f634e3c7db64ac9e7ae80d3bc25f8aa625e",
+  "target_sha256": "bb961ca20f3a09b9e289c1bb4094d8aa5783dd4447c40b7e3e6e661ed1e6f385",
+  "sha256": {
+    "es": "bb961ca20f3a09b9e289c1bb4094d8aa5783dd4447c40b7e3e6e661ed1e6f385",
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3"
+  }
+}

@@ -275,6 +275,8 @@ export type TooltipProps = {
 	 * Radix's uncontrolled-to-controlled warning.
 	 */
 	onOpenChange?: (open: boolean) => void;
+	/** Let an owning floating panel dismiss itself when this tip receives Escape. */
+	onEscapeKeyDown?: TooltipContentProps["onEscapeKeyDown"];
 	/** Applied to the tooltip panel, not to the trigger. */
 	className?: string;
 	/* No `defaultOpen`: it was added here to photograph tooltip strings, then
@@ -297,6 +299,7 @@ export const Tooltip = ({
 	suppressed,
 	discardWhileSuppressed = false,
 	onOpenChange,
+	onEscapeKeyDown,
 	className,
 }: TooltipProps) => {
 	const hasProvider = useContext(TooltipProviderPresence);
@@ -382,6 +385,7 @@ export const Tooltip = ({
 					align={align}
 					sideOffset={sideOffset}
 					collisionPadding={collisionPadding}
+					onEscapeKeyDown={onEscapeKeyDown}
 					className={className}
 				>
 					{content}

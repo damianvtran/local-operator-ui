@@ -77,7 +77,7 @@ import {
 import { fetchMcpList, mcpKeys } from "@shared/api/local-operator/mcp-list";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo } from "react";
 import {
 	type McpServerRow,
 	deriveMcpServers,
@@ -100,6 +100,42 @@ const BUSY_RETRY_MS = 1_000;
  * neighbours.
  */
 let ticksInFlight = 0;
+
+/**
+ * Bounded per-session cache of the last observed MCP accelerator string
+ * (round 4, m1).
+ *
+ * Why module-level rather than a per-mount ref: switching away and returning
+ * within React Query's 5 s `staleTime` remounts this hook with `accelerator`
+ * moving `null -> string`. A per-mount ref treated every revisit as a first
+ * visit, so a genuine MCP server change that happened while away waited out
+ * `staleTime` instead of invalidating immediately. Remembering the last string
+ * per `sessionId` (LRU-capped at 64 sessions) lets revisits with an UNCHANGED
+ * accelerator keep the cache hit while revisits with a CHANGED accelerator
+ * invalidate right away.
+ */
+const MCP_ACCELERATOR_CACHE_MAX = 64;
+const lastAcceleratorBySession = new Map<string, string>();
+
+function rememberSessionAccelerator(
+	sessionId: string,
+	accelerator: string,
+): string | undefined {
+	const prev = lastAcceleratorBySession.get(sessionId);
+	// Delete-and-reinsert maintains LRU order in Map iteration order.
+	lastAcceleratorBySession.delete(sessionId);
+	lastAcceleratorBySession.set(sessionId, accelerator);
+	if (lastAcceleratorBySession.size > MCP_ACCELERATOR_CACHE_MAX) {
+		const oldest = lastAcceleratorBySession.keys().next().value;
+		if (oldest !== undefined) lastAcceleratorBySession.delete(oldest);
+	}
+	return prev;
+}
+
+/** Test-only reset for the per-session accelerator cache. */
+export function __resetMcpAcceleratorCacheForTest(): void {
+	lastAcceleratorBySession.clear();
+}
 
 /**
  * Whether the machine is being watched at all.
@@ -160,7 +196,7 @@ export function useRunPanelMcpServers({
 		desktopFeatureEnabled(capabilities.data, "mcp");
 	const isRunPanelOpen = useUiPreferencesStore((state) => state.isRunPanelOpen);
 	const queryClient = useQueryClient();
-	const key = mcpKeys.list(sessionId ?? "");
+	const key = useMemo(() => mcpKeys.list(sessionId ?? ""), [sessionId]);
 
 	const query = useQuery({
 		// The SETTINGS page's own key, deliberately: the two surfaces read one
@@ -171,10 +207,10 @@ export function useRunPanelMcpServers({
 		// of that sentence — they cached an envelope and an unwrapped document
 		// under this one key until it did (see that module's header).
 		queryKey: key,
-		queryFn: async () => {
+		queryFn: async ({ signal }) => {
 			ticksInFlight += 1;
 			try {
-				return await fetchMcpList(sessionId as string);
+				return await fetchMcpList(sessionId as string, { signal });
 			} finally {
 				ticksInFlight -= 1;
 			}
@@ -199,18 +235,19 @@ export function useRunPanelMcpServers({
 	});
 
 	/*
-	 * The accelerator. Skipped on the first render so mounting the panel does not
-	 * cost an invalidation beside its own initial fetch; a burst of canonical
-	 * changes within one refetch costs one request, because React Query coalesces
-	 * concurrent refetches of one key.
+	 * The accelerator. First-ever visit for a `sessionId` records the signal
+	 * without a redundant invalidation beside the initial fetch; a revisit within
+	 * `staleTime` skips invalidation when the accelerator is unchanged and
+	 * invalidates immediately when the backend's projection changed while away.
+	 * A burst of canonical changes within one refetch still costs one request,
+	 * because React Query coalesces concurrent refetches of one key.
 	 */
-	const lastSignal = useRef(accelerator);
 	useEffect(() => {
-		if (lastSignal.current === accelerator) return;
-		lastSignal.current = accelerator;
-		if (!enabled) return;
+		if (!enabled || !sessionId || accelerator === null) return;
+		const prev = rememberSessionAccelerator(sessionId, accelerator);
+		if (prev === undefined || prev === accelerator) return;
 		void queryClient.invalidateQueries({ queryKey: key });
-	}, [accelerator, enabled, key, queryClient]);
+	}, [sessionId, accelerator, enabled, key, queryClient]);
 
 	// A failed read is the LAST KNOWN rows rather than an empty list: the section
 	// must not render "no servers configured" for a read it could not complete.
@@ -225,12 +262,18 @@ export function useRunPanelMcpServers({
 	// renamed still holds the backend's one-grant lock while no row would show it
 	// (code review round 1, finding 5). Returned as a second value so the section
 	// takes one prop instead of re-deriving the read.
+	const rawServers = query.data?.servers;
+	const rawOperations = query.data?.operations;
+	const servers = useMemo(
+		() => deriveMcpServers(rawServers, errors, rawOperations),
+		[rawServers, errors, rawOperations],
+	);
+	const grantRunning = useMemo(
+		() => mcpGrantInFlight(rawOperations),
+		[rawOperations],
+	);
 	return {
-		servers: deriveMcpServers(
-			query.data?.servers,
-			errors,
-			query.data?.operations,
-		),
-		grantRunning: mcpGrantInFlight(query.data?.operations),
+		servers,
+		grantRunning,
 	};
 }

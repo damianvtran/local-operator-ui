@@ -21,6 +21,8 @@ export type EntryDescriptor = {
 	gapPx?: number;
 	estimateType?: string;
 	estimateText?: string;
+	/** Measured by the slot, but not part of the width-based body heuristic. */
+	estimateMarkHeight?: number;
 };
 
 /**
@@ -232,12 +234,20 @@ export function estimateEntryHeight(
 	width: number,
 ): number {
 	const columns = Math.max(24, Math.floor((width || 810) / 7.2));
-	const lines = text
-		.split("\n")
-		.reduce(
-			(sum, line) => sum + Math.max(1, Math.ceil(line.length / columns)),
-			0,
-		);
+	// Scan newlines via native `indexOf` (SIMD-accelerated) without allocating
+	// intermediate line arrays (`text.split`). Empty text still counts as 1 line,
+	// matching `"".split("\n") === [""]`.
+	let lines = 0;
+	let lineStart = 0;
+	let nl = text.indexOf("\n", lineStart);
+	while (nl !== -1) {
+		const lineLength = nl - lineStart;
+		lines += lineLength <= columns ? 1 : Math.ceil(lineLength / columns);
+		lineStart = nl + 1;
+		nl = text.indexOf("\n", lineStart);
+	}
+	const tailLength = text.length - lineStart;
+	lines += tailLength <= columns ? 1 : Math.ceil(tailLength / columns);
 	if (kind === "fold" || kind === "turn") return gap + Math.max(20, lines * 20);
 	if (kind === "tool" || kind === "custom")
 		return gap + Math.max(20, lines * 20);
@@ -260,6 +270,7 @@ export function seedEntryEstimates<
 		| "gapPx"
 		| "estimateType"
 		| "estimateText"
+		| "estimateMarkHeight"
 		| "omitted"
 	>,
 >(
@@ -273,11 +284,12 @@ export function seedEntryEstimates<
 	for (const [key, value] of measured) {
 		if (
 			value.width !== width ||
+			(value.width <= 0 && value.height <= 0) ||
 			current.get(key)?.signature !== value.signature
 		)
 			continue;
 		const bucket = samples.get(value.kind) ?? [];
-		bucket.push(value.height - (value.gap ?? 0));
+		bucket.push(Math.max(0, value.height - (value.gap ?? 0)));
 		if (bucket.length > 31) bucket.shift();
 		samples.set(value.kind, bucket);
 	}
@@ -289,19 +301,24 @@ export function seedEntryEstimates<
 				(a, b) => a - b,
 			);
 			const previous = measured.get(entry.key);
-			const height =
-				previous?.width === width && previous.kind === entry.estimateKind
-					? previous.height - (previous.gap ?? 0) + (entry.gapPx ?? 0)
-					: ordered.length
-						? ordered[Math.floor(ordered.length / 2)] + (entry.gapPx ?? 0)
-						: entry.estimateType
-							? estimateEntryHeight(
-									entry.estimateType,
-									entry.estimateText ?? "",
-									entry.gapPx ?? 0,
-									width,
-								)
-							: entry.estimate;
+			const usablePrevious =
+				previous?.width === width &&
+				previous.kind === entry.estimateKind &&
+				!(previous.width <= 0 && previous.height <= 0);
+			const rawHeight = usablePrevious
+				? Math.max(0, previous.height - (previous.gap ?? 0)) +
+					(entry.gapPx ?? 0)
+				: ordered.length
+					? ordered[Math.floor(ordered.length / 2)] + (entry.gapPx ?? 0)
+					: entry.estimateType
+						? estimateEntryHeight(
+								entry.estimateType,
+								entry.estimateText ?? "",
+								entry.gapPx ?? 0,
+								width,
+							) + (entry.estimateMarkHeight ?? 0)
+						: entry.estimate;
+			const height = Math.max(0, rawHeight);
 			value = {
 				signature: entry.signature,
 				width,

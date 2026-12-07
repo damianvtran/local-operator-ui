@@ -31,7 +31,6 @@ import { PageHeader } from "@shared/components/common/page-header";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import type { Meta, StoryObj } from "@storybook/react";
-import { Settings } from "lucide-react";
 import { type FC, useLayoutEffect, useMemo } from "react";
 import fixtureJson from "../../../../../../scripts/fixtures/backend-settings-registry.json";
 import type { BackendSettings } from "../../../../../shared/desktop-contract";
@@ -40,8 +39,11 @@ import {
 	LONG_NO_MATCH_QUERY,
 	NO_MATCH_QUERY,
 } from "../search/settings-search.fixtures";
+import {
+	SETTINGS_PANELS,
+	settingsSearchDestinations,
+} from "../settings-panels";
 import { SettingsSearch, useSettingsSearchIndex } from "./settings-search";
-import { DEFAULT_SETTINGS_SECTIONS } from "./settings-sidebar";
 
 const payload = fixtureJson as unknown as Pick<
 	BackendSettings,
@@ -90,12 +92,12 @@ if (typeof window !== "undefined") {
  * A stub of four sections meant the frame could not render the thing this round
  * fixed: every registry row's destination is `backend`, which the stub omitted,
  * so no `[role="group"]` heading and no "In Backend settings" line ever appeared
- * in a frame (design round 2, D10). `DEFAULT_SETTINGS_SECTIONS` is the exact
- * array the page filters and hands to the index — eleven entries, in the rail's
- * documented order, with `t()`-backed labels — so the story and the page cannot
- * disagree about what a section is called.
+ * in a frame (design round 2, D10). `settingsSearchDestinations(SETTINGS_PANELS)`
+ * is the exact array the dialog filters and hands to the index — one entry per
+ * rail panel, in rail order, with `t()`-backed labels — so the story and the
+ * dialog cannot disagree about what a destination is called.
  */
-const SECTIONS = DEFAULT_SETTINGS_SECTIONS;
+const SECTIONS = settingsSearchDestinations(SETTINGS_PANELS);
 
 /**
  * The page's own content column, at the width the settings page uses.
@@ -115,15 +117,8 @@ const Frame: FC<{
 	<div className="min-h-screen bg-canvas">
 		<div className="mx-auto flex w-full flex-col gap-8">
 			<div className={cn("flex flex-col gap-8 p-8", className)}>
-				{/*
-				 * The PAGE's own header component, not a stand-in (design D6), and
-				 * the search row UNDER it rather than in its action slot: the page
-				 * mounts the field on the column's own left axis, so its edge is the
-				 * axis every section heading shares. A story that put the field back
-				 * in the header would photograph a composition the product no longer
-				 * ships.
-				 */}
-				<PageHeader title={t("ui.settings.page.title")} icon={Settings} />
+				{/* Match the page: semantic heading, then the first visible control. */}
+				<PageHeader variant="compact" title={t("ui.settings.page.title")} />
 				{children}
 			</div>
 			<div className="flex flex-col gap-3 px-8">

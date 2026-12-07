@@ -47,12 +47,17 @@
  */
 
 import type { Meta, StoryObj } from "@storybook/react";
-import { screen, userEvent } from "@storybook/test";
+import { expect, fn, screen, userEvent, within } from "@storybook/test";
+import { type ComponentProps, useState } from "react";
 import type {
 	CanonicalFrontendState,
 	PendingAsk,
 } from "../../../../../../shared/desktop-session-contract";
 import "../../../../styles/index.css";
+import {
+	DrawerAllConversations,
+	DrawerTabs,
+} from "../../../notifications/components/drawer-updates";
 import { AskDrawer } from "./ask-drawer";
 
 const TS = 1_760_000_000_000;
@@ -220,6 +225,156 @@ export const ExpandedSingle: Story = {
 		nowMs: NOW,
 		onAnswer: noop,
 		onDecline: noop,
+	},
+};
+
+const MARKDOWN_ASK = ask({
+	ask_id: "a-markdown",
+	questions: [
+		{
+			id: "target",
+			question: [
+				"Run the **full** checks from the [release guide](https://example.com/releases) before using `deploy --check`?",
+				"",
+				"```text",
+				"deploy --target staging --check --include-configuration --include-migrations --verify-health",
+				"```",
+				"",
+				"The result should report *healthy*. <span data-ask-raw>HTML stays inert.</span>",
+			].join("\n"),
+			options: [{ label: "staging" }, { label: "production" }],
+		},
+	],
+});
+
+const TIMED_OUT_MARKDOWN = /Timed out.*Archive old logs/;
+
+/** The drawer's narrow edge, with the first settled question deliberately timed out. */
+export const RichQuestionNarrow: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...ExpandedSingle.args,
+		frontend: frontend([
+			MARKDOWN_ASK,
+			ask({
+				ask_id: "a-markdown-timeout",
+				status: "timed_out",
+				expires_at: NOW - MINUTE,
+				questions: [
+					{
+						id: "logs",
+						question:
+							"Archive **old** logs? See the [retention policy](https://example.com/retention).",
+					},
+				],
+			}),
+		]),
+		onAnswer: fn(),
+	},
+	render: function RichQuestionDrawer(args) {
+		// The real session host owns drafts; mirror it so Send observes the selection.
+		const [drafts, setDrafts] =
+			useState<ComponentProps<typeof AskDrawer>["drafts"]>();
+		return (
+			<AskDrawer
+				{...args}
+				drafts={drafts}
+				onDraftChange={(id, draft) =>
+					setDrafts((current) => ({ ...current, [id]: draft }))
+				}
+			/>
+		);
+	},
+	play: async ({ args, canvasElement }) => {
+		const view = within(canvasElement);
+		const question = canvasElement.querySelector(
+			'[data-lo-ask-question="target"]',
+		);
+		if (!(question instanceof HTMLElement))
+			throw new Error("Missing drawer ask");
+		const questionView = within(question);
+		const guide = questionView.getByRole("link", { name: "release guide" });
+		await expect(guide).toHaveAttribute("href", "https://example.com/releases");
+		await expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+		await expect(question.querySelector("strong")).toHaveTextContent("full");
+		await expect(question.querySelector("em")).toHaveTextContent("healthy");
+		await expect(question.querySelector("p code")).toHaveTextContent(
+			"deploy --check",
+		);
+		await expect(question.querySelector("pre code")).toHaveTextContent(
+			"--verify-health",
+		);
+
+		await expect(question.querySelector("[data-ask-raw]")).toBeNull();
+		const body = question.querySelector("[data-lo-ask-scroll]");
+		if (!body) throw new Error("Missing bounded question body");
+		await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth + 1);
+
+		const summary = view.getByRole("button", { name: TIMED_OUT_MARKDOWN });
+		await expect(summary).toHaveTextContent("See the retention policy.");
+		await expect(within(summary).queryByRole("link")).not.toBeInTheDocument();
+		await userEvent.click(summary);
+		await expect(
+			view.getByRole("link", { name: "retention policy" }),
+		).toBeVisible();
+		await userEvent.click(summary);
+
+		const send = view.getByRole("button", { name: "Send answer" });
+		await expect(send).toBeDisabled();
+		const staging = questionView.getByRole("radio", { name: "staging" });
+		await expect(body.contains(staging)).toBe(false);
+		await userEvent.click(staging);
+		await expect(send).toBeEnabled();
+		await userEvent.click(send);
+		await expect(args.onAnswer).toHaveBeenCalledWith("a-markdown", {
+			target: ["staging"],
+		});
+	},
+};
+
+const RELEASE_PATH = "/var/fixture/release.md";
+const SETTLED_BARE_PATH_ASKS = [
+	{ askId: "a-timeout-bare-path", status: "timed_out" },
+	{ askId: "a-withdrawn-bare-path", status: "withdrawn" },
+] as const;
+
+/** Bare paths are links in the expanded question, not in the disclosure button. */
+export const SettledBarePath: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...ExpandedSingle.args,
+		frontend: frontend(
+			SETTLED_BARE_PATH_ASKS.map(({ askId, status }) =>
+				ask({
+					ask_id: askId,
+					status,
+					expires_at: NOW - MINUTE,
+					questions: [
+						{
+							id: "release",
+							question: `Review ${RELEASE_PATH} before deployment?`,
+						},
+					],
+				}),
+			),
+		),
+	},
+	play: async ({ canvasElement }) => {
+		const view = within(canvasElement);
+		for (const { askId } of SETTLED_BARE_PATH_ASKS) {
+			const trigger = view.getByRole("button", {
+				name: new RegExp(`${askId}$`),
+			});
+			await expect(trigger).toHaveTextContent(RELEASE_PATH);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+			await userEvent.click(trigger);
+			const link = view.getByRole("link", { name: RELEASE_PATH });
+			await expect(link).toHaveAttribute("href", RELEASE_PATH);
+			await expect(link).toBeVisible();
+			await expect(trigger.contains(link)).toBe(false);
+			await userEvent.click(trigger);
+			await expect(view.queryByRole("link", { name: RELEASE_PATH })).toBeNull();
+		}
 	},
 };
 
@@ -822,6 +977,33 @@ const LONG_TEXT_ASK: PendingAsk = ask({
 	],
 });
 
+/**
+ * THE SAME LONG QUESTION, ANSWERED AND DELIVERED (design review round 1, D3): the
+ * fixture the settled row's no-clamp decision needs, because a history row is the
+ * one place that question is drawn with no card around it to scroll.
+ */
+const LONG_SETTLED_ASK: PendingAsk = ask({
+	ask_id: "a-9c31",
+	status: "answered",
+	answered_at: TS + 4 * MINUTE,
+	delivered: true,
+	answers: { rollout: [LONG_LABEL_C] },
+	answered_by: { surface: "desktop" },
+	questions: [
+		{
+			id: "rollout",
+			question: LONG_QUESTION,
+			recommended: 0,
+			options: [
+				{ label: LONG_LABEL_A },
+				{ label: LONG_LABEL_B },
+				{ label: LONG_LABEL_C },
+			],
+			multi: false,
+		},
+	],
+});
+
 /** Full text at 560, a mid-band width the card must hold: nothing elides. */
 export const FullTextAtWidth: Story = {
 	args: {
@@ -1192,5 +1374,301 @@ export const CommandRunDialog: Story = {
 	play: async () => {
 		await userEvent.click(await screen.findByRole("button", { name: "Run…" }));
 		await screen.findByRole("dialog");
+	},
+};
+
+/*
+ * ---------------------------------------------------------------------------
+ * THE CARD CLEANUP (design spec S1-S4; Ben, 2026-11-23)
+ * ---------------------------------------------------------------------------
+ *
+ * The frames below exist so a reviewer can render BEFORE and AFTER at the two
+ * widths the drawer's pane arithmetic actually draws: the 400px floor
+ * (`min(RIGHT_SLOT_MAX_PX, row - 480)`, floored at `CANVAS_PANE_MIN_PX`) and the
+ * 640px opening width. Themes come from the preview's `theme` arg, so each story
+ * renders in light and dark without a second copy:
+ *
+ *   ?path=/story/chat-asks-queued-asks--cleanup-narrow&args=theme:localOperatorLight
+ *   ?path=/story/chat-asks-queued-asks--cleanup-narrow&args=theme:localOperatorDark
+ *
+ * What the frames are evidence for:
+ * - the question is the only `text-body` line, options are `text-body-sm` with a
+ *   row fill, a mark and a trailing Check when chosen (S1);
+ * - the status line is quiet, the message-since note sits under it, and the
+ *   pinned bar carries Send answer / Decline / Dismiss… plus the foot's progress
+ *   count and the id with its copy control (S2);
+ * - the scope line, the All-conversations link and the close button share one bar
+ *   row, and the tab and filter counts are plain numerals (S4);
+ * - settled rows carry their id at the row's end and the expanded frame carries
+ *   the copyable one (S3), in `SettledAtFloor`.
+ */
+
+/** Four questions, two answered: a real "2 of 4 answered" in the bar's foot. */
+const CLEANUP_ASK: PendingAsk = ask({
+	ask_id: "a-745e",
+	questions: [
+		{
+			id: "build",
+			question:
+				"Ask ids: build the recommendation on all four surfaces — a quiet id with copy at the foot of every ask card, and a-xxxx in chat becomes a chip showing open/answered/withdrawn that opens that ask?",
+			recommended: 0,
+			options: [
+				{
+					label: "Yes, build it",
+					description:
+						"About five small PRs: agent wording, desktop, app, relay, TUI.",
+				},
+				{
+					label: "Only the agent wording for now",
+					description:
+						"Cheapest: no UI change; agents name the ask in words beside its id.",
+				},
+				{ label: "Not yet", description: "Stays a prototype." },
+			],
+		},
+		{
+			id: "other-session",
+			question:
+				"When a chat mentions an ask id from a different session (ids repeat across sessions), what should the chip do?",
+			recommended: 0,
+			options: [
+				{
+					label: "Leave it plain text",
+					description: "Only ids from this session become chips.",
+				},
+				{
+					label: "Look it up; link if exactly one match",
+					description: "Shows the ask in its own session. More work.",
+				},
+			],
+		},
+		{
+			id: "trace",
+			question:
+				"A withdrawn ask leaves no trace in the chat. Add a quiet display-only line saying an ask was withdrawn?",
+			options: [{ label: "Yes, add the line" }, { label: "No" }],
+		},
+		{
+			id: "inbox",
+			question: "Fix the mobile inbox bug now, in its own lane?",
+			options: [
+				{ label: "Yes, fix now" },
+				{ label: "Fold it into the ask-id build" },
+			],
+		},
+	],
+});
+
+const CLEANUP_DRAFTS = {
+	"a-745e": {
+		build: ["Yes, build it"],
+		"other-session": ["Leave it plain text"],
+	},
+};
+
+/** The cleanup card at the 400px floor: rows wrap hardest, the foot is tightest. */
+export const CleanupNarrow: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		frontend: frontend([CLEANUP_ASK]),
+		scope: "session",
+		onClose: noop,
+		nowMs: NOW,
+		onAnswer: noop,
+		onDecline: noop,
+		/* The bar's third action: without this the frame cannot show the row's shape. */
+		onDismiss: noop,
+		drafts: CLEANUP_DRAFTS,
+	},
+};
+
+/** The same card at the 640px opening width: the bar's row should hold one line. */
+export const CleanupWide: Story = {
+	parameters: { drawerWidth: 640 },
+	args: CleanupNarrow.args,
+};
+
+/**
+ * THE SAME CARD WHERE MAIN OFFERS ITS CONFIRMATION SHEET: `More actions` gains
+ * `Confirm and send…` beside Decline and Dismiss…, and the line under the row says
+ * why it matters. Open the menu to see all three.
+ */
+export const CleanupConfirmOffered: Story = {
+	parameters: { drawerWidth: 400 },
+	args: { ...CleanupNarrow.args, onConfirm: noop },
+};
+
+/**
+ * THE SETTLED HALF AT THE FLOOR: each row shows its status chip, the full
+ * question (no clamp, per Ben's a-427e decision), the answer preview, and the ask
+ * id at the row's end. Open one to see the id move to the frame's foot with its
+ * copy control.
+ */
+export const SettledAtFloor: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		frontend: frontend([
+			ONE,
+			timedOutAsk("a-1c09"),
+			answeredAsk(),
+			answeredLateAsk(),
+			declinedAsk(),
+		]),
+		scope: "session",
+		onClose: noop,
+		nowMs: NOW,
+		onAnswer: noop,
+		onDecline: noop,
+	},
+};
+
+/**
+ * URGENT, AT THE FLOOR: the status line grows the warning badge and the icon
+ * takes `text-warning`; the word carries the state so colour is never the only
+ * channel. Same card otherwise, so the pair reads as one state's difference.
+ */
+export const CleanupUrgent: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		...CleanupNarrow.args,
+		frontend: frontend([{ ...CLEANUP_ASK, urgent: true }]),
+	},
+};
+
+/**
+ * THE BAR WITH ITS THIRD CONTROL, AT THE FLOOR (design review round 1, D3).
+ *
+ * `DrawerAllConversations` is the quiet link into the fleet scope, and it is mounted
+ * only where a session drawer passes `tabs.action`. No story did, so the 40px bar
+ * carrying scope + link + close at 400 - the width where the three compete hardest,
+ * and where a long translation is likeliest to push one out - was never in a frame.
+ * The strip is drawn here too, because the link's whole reason for moving up is the
+ * row the strip no longer spends.
+ */
+export const BarAllConversationsAtFloor: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		frontend: frontend([ONE, answeredAsk()]),
+		scope: "session",
+		onClose: noop,
+		nowMs: NOW,
+		onAnswer: noop,
+		onDecline: noop,
+		tabs: {
+			strip: (
+				<DrawerTabs
+					tab="asks"
+					onTab={noop}
+					asks={1}
+					unreadUpdates={0}
+					sessionless={false}
+				/>
+			),
+			body: null,
+			action: <DrawerAllConversations onSelect={noop} />,
+		},
+	},
+};
+
+/**
+ * A SETTLED ROW WITH A LONG QUESTION (design review round 1, D3).
+ *
+ * Every settled row a story rendered asked a one-line question, so the decision
+ * that rows show questions IN FULL - the answer line is the half that clamps
+ * (Ben, a-427e, 2026-11-23) - was never photographed on the fixture that tests it.
+ * This is `LONG_QUESTION` answered and delivered, closed: the row wraps to four or
+ * five lines and nothing elides.
+ */
+export const SettledRowFullTextAtFloor: Story = {
+	parameters: { drawerWidth: 400 },
+	args: {
+		frontend: frontend([LONG_SETTLED_ASK]),
+		scope: "session",
+		onClose: noop,
+		nowMs: NOW,
+		onAnswer: noop,
+		onDecline: noop,
+	},
+};
+
+/*
+ * THE CONFIRM DOOR ("Confirm and send…", `AskPanelProps.onConfirm`; design round 1,
+ * D4). No story wired `onConfirm`, so the control rendered nowhere in the gallery and
+ * the design round needed a scratch story. These are its states: idle beside Send
+ * answer with the approval hint under the row; in flight while main's native sheet
+ * is up (the label swaps without moving the row, D6); one of main's keyed refusals;
+ * the change row with Confirm change; and the change row WITHOUT it, where the
+ * recorded answer was sent unconfirmed and no change could count (QA round 1, Q1).
+ * The native sheet itself is main's and cannot render here.
+ */
+export const ConfirmIdle: Story = {
+	args: { ...AnswerReady.args, onConfirm: noop },
+};
+
+/**
+ * In flight: a stateful wrapper marks the ask `sending` on the confirm press, the
+ * way the session page does while main's sheet is open.
+ */
+function ConfirmingDrawer(props: Story["args"]) {
+	const [outcomes, setOutcomes] = useState<
+		Record<string, { sending: boolean; refused: null }>
+	>({});
+	return (
+		<AskDrawer
+			{...(props as Parameters<typeof AskDrawer>[0])}
+			outcomes={outcomes}
+			onConfirm={(askId) =>
+				setOutcomes({ [askId]: { sending: true, refused: null } })
+			}
+		/>
+	);
+}
+
+export const Confirming: Story = {
+	args: ConfirmIdle.args,
+	render: (args) => <ConfirmingDrawer {...args} />,
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Confirm and send…" }),
+		);
+		await screen.findByText("Confirming…");
+	},
+};
+
+export const ConfirmRefused: Story = {
+	args: {
+		...ConfirmIdle.args,
+		outcomes: {
+			"a-7f3c": {
+				sending: false,
+				refused:
+					"Open the conversation, then confirm again. It isn't running, so this answer couldn't be confirmed. An answer sent without confirming won't count as your approval.",
+			},
+		},
+	},
+};
+
+export const ConfirmChange: Story = {
+	args: { ...Changeable.args, onConfirm: noop },
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Change answer" }),
+		);
+		await screen.findByRole("button", { name: "Confirm change…" });
+	},
+};
+
+export const ConfirmChangeWithheld: Story = {
+	args: {
+		...ConfirmChange.args,
+		frontend: frontend([
+			ask({ ...changeableAsk(), answered_by: { surface: "unverified" } }),
+		]),
+	},
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: "Change answer" }),
+		);
+		await screen.findByRole("button", { name: "Update answer" });
 	},
 };

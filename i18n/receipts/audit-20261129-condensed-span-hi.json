@@ -1,0 +1,21 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"model": "google/gemini",
+	"actual_model_source": "self-identification (exact served Gemini variant/checkpoint not exposed in subagent runtime environment)",
+	"instance": "audit-20261129-condensed-span-hi",
+	"session": "ab7169d6-f7d9-428d-a468-f17a806e3a66",
+	"independent_from_translator_session": true,
+	"date": "2026-11-29",
+	"status": "passed",
+	"namespace": "ui.chat.condensed_span",
+	"locale": "hi",
+	"key_count": 4,
+	"sha256": {
+		"hi": "8ab9914bae26b2913e269c8ce3a48a104a77ec935c9e5d21315b327c28c7d0e8",
+		"en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+	},
+	"context_sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83",
+	"scope": "Audited all 4 keys of hi/ui.chat.condensed_span.json against en source, en .context.json, i18n/glossary.md, i18n/style-guides/hi.md, turn-summary.tsx layout, and shipped hi catalogues; verified ICU AST/IntlMessageFormat, check-duplicates, context-parity, biome, hi-activation.test.mjs, and locale-parity.test.mjs.",
+	"findings": []
+}

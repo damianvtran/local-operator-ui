@@ -11,9 +11,11 @@
  * Deliberately minimal:
  * - The chevron swaps instantly rather than rotating: § 5 permits transform
  *   transitions only for entrances, and a rotate-on-toggle is not one.
- * - Content normally mounts only while open. Aggregate trace folds opt into
- *   a 180ms height/opacity transition: the body survives only its closing
- *   transition, not every closed tool row's lifetime.
+ * - Content normally mounts only while open. Opt-in animated disclosures
+ *   (individual tool rows and text-only aggregate folds/turn bars) mount their
+ *   180ms intrinsic-grid wrapper lazily on open, retain children only during
+ *   the closing transition, and unmount wrapper and payload afterward — so
+ *   closed rows carry zero extra DOM and zero media-query listeners.
  * - Focus comes from the global `:focus-visible` outline in styles/index.css;
  *   nothing is redeclared here.
  * - The trigger's geometry and the expanded content's are the component's,
@@ -48,9 +50,11 @@ import { Tooltip } from "./tooltip";
 export type DisclosureProps = {
 	/**
 	 * The always-visible trigger content. For a trace line this is the line
-	 * itself; for a quiet disclosure it is a short text label.
+	 * itself; for a quiet disclosure it is a short text label. An inline
+	 * summary can compose the mark into its paint box without taking over
+	 * the trigger's behavior. A static row passes no mark.
 	 */
-	summary: ReactNode;
+	summary: ReactNode | ((inlineMark: ReactNode) => ReactNode);
 	/**
 	 * Content revealed when open (retained briefly during an opted-in exit),
 	 * and optional only because the `disabled` branch cannot render it — a caller
@@ -66,9 +70,10 @@ export type DisclosureProps = {
 	 */
 	defaultOpen?: boolean;
 	/**
-	 * Opt-in aggregate-fold motion; ordinary tool details keep their old markup
-	 * and immediate unmount. Closed bodies are retained only during the exit,
-	 * so a long transcript does not pay for every hidden tool payload.
+	 * Opt-in 180ms intrinsic-grid height/opacity disclosure motion. The animated
+	 * wrapper mounts lazily on open and unmounts once the closing transition
+	 * settles, so closed rows keep zero hidden payloads and zero media-query
+	 * listeners.
 	 */
 	animate?: boolean;
 	/**
@@ -87,9 +92,12 @@ export type DisclosureProps = {
 	open?: boolean;
 	/**
 	 * Chevron placement. `leading` (default) is the app idiom; `trailing` is
-	 * for full-width rows whose leading slot already carries an icon.
+	 * for full-width rows whose leading slot already carries an icon; `inline`
+	 * keeps the trigger full-width for a generous full-row hover/click target
+	 * while placing the chevron directly beside the summary text rather than
+	 * pinned to the far trailing edge.
 	 */
-	chevron?: "leading" | "trailing";
+	chevron?: "leading" | "trailing" | "inline";
 	/** Extra classes on the outer wrapper. */
 	className?: string;
 	/**
@@ -242,6 +250,9 @@ export type DisclosureProps = {
 	 * relying on the pair, and if a third caller ever genuinely needs both, this is
 	 * where the guard belongs rather than a third paragraph of prose.
 	 */
+	/** Optional native `title` tooltip placed directly on the full-width trigger button. */
+	triggerTitle?: string;
+	/** Optional element pinned to the trailing edge outside the button. */
 	trailing?: ReactNode;
 	/**
 	 * Reports every requested open state, for copy that has to state its VERB and
@@ -257,6 +268,9 @@ export type DisclosureProps = {
 	 */
 	onOpenChange?: (open: boolean) => void;
 };
+
+const useIsomorphicLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 // One chevron column: the 14px glyph plus the trigger's 6px gap. Content hangs
 // off the chevron the way a tree view indents children by one twisty, not off
@@ -324,6 +338,7 @@ export const Disclosure = ({
 	rowClassName,
 	disabled = false,
 	triggerLabel,
+	triggerTitle,
 	triggerTooltip,
 	tooltipClassName,
 	trailing,
@@ -343,6 +358,68 @@ export const Disclosure = ({
 		if (!isControlled) setUncontrolledOpen(next);
 		onOpenChange?.(next);
 	};
+	/*
+	 * Lazy-mount gate for `AnimatedDisclosureBody`. Closed rows at rest mount
+	 * neither the grid wrapper nor its `matchMedia` listener; when an animated
+	 * disclosure closes, `exiting` keeps the wrapper alive across that commit
+	 * until `grid-template-rows` `transitionend` (or the 240ms fallback /
+	 * reduced-motion fast path) calls `handleExitComplete`.
+	 *
+	 * `entering` is true only when opening from a closed animated state so
+	 * initially open rows (`defaultOpen` / restored open) and media-bearing
+	 * folds whose `animate` flips `false -> true` on open still mount expanded
+	 * atomically.
+	 */
+	const [bodyMotion, setBodyMotion] = useState<{
+		prevOpen: boolean;
+		prevAnimate: boolean;
+		exiting: boolean;
+		entering: boolean;
+	}>({
+		prevOpen: isOpen,
+		prevAnimate: animate,
+		exiting: false,
+		entering: false,
+	});
+	const canAnimateBody = animate && !disabled && children != null;
+	if (
+		bodyMotion.prevOpen !== isOpen ||
+		bodyMotion.prevAnimate !== animate ||
+		(!canAnimateBody && bodyMotion.exiting)
+	) {
+		const opening = !bodyMotion.prevOpen && isOpen;
+		const closing = bodyMotion.prevOpen && !isOpen;
+		setBodyMotion({
+			prevOpen: isOpen,
+			prevAnimate: animate,
+			exiting: Boolean(
+				canAnimateBody && (closing || (!isOpen && bodyMotion.exiting)),
+			),
+			entering: Boolean(canAnimateBody && bodyMotion.prevAnimate && opening),
+		});
+	}
+	const handleExitComplete = () => {
+		setBodyMotion((prev) =>
+			prev.prevOpen || !prev.exiting ? prev : { ...prev, exiting: false },
+		);
+	};
+	/*
+	 * Fade the chevron in when a static row (`disabled: true`, e.g. a composing
+	 * tool call before args/output arrive) becomes expandable after mount.
+	 * Derived during render so the chevron paints its fade in the same commit
+	 * with zero extra layout-effect re-render, and never plays on initial mount.
+	 */
+	const [chevronMotion, setChevronMotion] = useState<{
+		prevDisabled: boolean;
+		revealed: boolean;
+	}>({ prevDisabled: disabled, revealed: false });
+	if (chevronMotion.prevDisabled !== disabled) {
+		setChevronMotion({
+			prevDisabled: disabled,
+			revealed: chevronMotion.prevDisabled && !disabled,
+		});
+	}
+	const chevronRevealed = chevronMotion.revealed;
 	const contentId = useId();
 	const buttonRef = useRef<HTMLButtonElement>(null);
 	// The chevron slot, and the mark inside it, take the first line's height when
@@ -497,6 +574,9 @@ export const Disclosure = ({
 		const selection = window.getSelection();
 		if (!selection || selection.isCollapsed) return;
 		if (!buttonRef.current?.contains(selection.anchorNode)) return;
+		// Claimed: this press is the selection's. Without it the same Escape also
+		// closed the route that owns this trigger (round 1: R4).
+		event.preventDefault();
 		selection.removeAllRanges();
 	};
 
@@ -508,17 +588,28 @@ export const Disclosure = ({
 	// control here for a name to name or a tooltip to describe.
 	if (disabled) {
 		return (
-			<div {...triggerData} className={className}>
+			<div
+				{...triggerData}
+				className={cn(
+					"transition-colors duration-fast ease-out-quart",
+					className,
+				)}
+			>
 				<div className={cn(ROW, rowAlign, "text-ink-dim", rowClassName)}>
 					{chevron === "leading" && (
 						<span className={cn("size-3.5", mark)} aria-hidden={true} />
 					)}
-					<span className="min-w-0 flex-1">{summary}</span>
+					<span
+						className={cn("min-w-0", chevron === "inline" ? "flex" : "flex-1")}
+					>
+						{typeof summary === "function" ? summary(null) : summary}
+					</span>
 				</div>
 			</div>
 		);
 	}
 
+	const composeInline = chevron === "inline" && typeof summary === "function";
 	const glyph = isOpen ? (
 		<ChevronDown className="size-3.5" aria-hidden={true} />
 	) : (
@@ -528,6 +619,18 @@ export const Disclosure = ({
 		 * the text in both directions (design round 1, D3).
 		 */
 		<ChevronRight className="size-3.5 rtl:-scale-x-100" aria-hidden={true} />
+	);
+	const trailingMark = (
+		<span
+			className={cn(
+				"flex text-ink-disabled",
+				mark,
+				chevronRevealed && "lo-tool-state-fade",
+				chevronClassName,
+			)}
+		>
+			{glyph}
+		</span>
 	);
 
 	/*
@@ -540,17 +643,28 @@ export const Disclosure = ({
 			<button
 				type="button"
 				{...triggerData}
+				// Marks uncontrolled disclosures so transcript virtualization can lease
+				// only rows the user actually toggled off their default open state.
+				data-lo-uncontrolled-disclosure={
+					isControlled
+						? undefined
+						: uncontrolledOpen !== defaultOpen
+							? "toggled"
+							: ""
+				}
 				aria-expanded={isOpen}
 				// Non-animated bodies unmount closed; never reference an absent
 				// target. Animated bodies likewise expose the relationship only open.
 				aria-controls={isOpen && children != null ? contentId : undefined}
 				aria-label={triggerLabel}
+				title={triggerTitle}
 				ref={buttonRef}
 				onMouseDown={onMouseDown}
 				onClick={onClick}
 				onKeyDown={onKeyDown}
 				className={cn(
 					ROW,
+					chevron === "inline" && "min-w-0",
 					rowAlign,
 					"cursor-pointer select-none",
 					"text-ink-dim transition-colors duration-fast ease-out-quart hover:text-ink-muted",
@@ -560,25 +674,37 @@ export const Disclosure = ({
 			>
 				{chevron === "leading" && (
 					<span
-						className={cn("flex text-ink-disabled", mark, chevronClassName)}
+						className={cn(
+							"flex text-ink-disabled",
+							mark,
+							chevronRevealed && "lo-tool-state-fade",
+							chevronClassName,
+						)}
 					>
 						{glyph}
 					</span>
 				)}
-				<span className="min-w-0 flex-1">{summary}</span>
-				{chevron === "trailing" && (
-					<span
-						className={cn("flex text-ink-disabled", mark, chevronClassName)}
-					>
-						{glyph}
-					</span>
-				)}
+				<span
+					className={cn("min-w-0", chevron === "inline" ? "flex" : "flex-1")}
+				>
+					{typeof summary === "function"
+						? summary(composeInline ? trailingMark : null)
+						: summary}
+				</span>
+				{!composeInline &&
+					(chevron === "trailing" || chevron === "inline") &&
+					trailingMark}
 			</button>
 		</Tooltip>
 	);
 
 	return (
-		<div className={className}>
+		<div
+			className={cn(
+				"transition-colors duration-fast ease-out-quart",
+				className,
+			)}
+		>
 			{/*
 			 * ONE ROW WHEN THERE IS A TRAILING CONTROL, the trigger alone otherwise — and
 			 * the branch is on `trailing` rather than always wrapping so that every other
@@ -595,7 +721,7 @@ export const Disclosure = ({
 			 * happens to draw: no call site can widen it without changing this component.
 			 */}
 			{trailing ? (
-				<div className={cn("group flex items-center")}>
+				<div className="group flex items-center">
 					{trigger}
 					{trailing}
 				</div>
@@ -614,13 +740,17 @@ export const Disclosure = ({
 			 * Gating both the box and the attribute on `children` removes the false
 			 * relationship, the 8px, and the workaround. */}
 			{animate && children != null ? (
-				<AnimatedDisclosureBody
-					id={contentId}
-					open={isOpen}
-					indent={chevron === "leading"}
-				>
-					{children}
-				</AnimatedDisclosureBody>
+				isOpen || bodyMotion.exiting ? (
+					<AnimatedDisclosureBody
+						id={contentId}
+						open={isOpen}
+						initialExpanded={!bodyMotion.entering}
+						indent={chevron === "leading"}
+						onExitComplete={handleExitComplete}
+					>
+						{children}
+					</AnimatedDisclosureBody>
+				) : null
 			) : isOpen && children != null ? (
 				<div
 					id={contentId}
@@ -650,32 +780,46 @@ export const Disclosure = ({
  * resolves against the transcript scroller (the `chat-content.tsx` pane-row
  * and `diff-block.tsx` well rule).
  *
- * This is a separate component so default-off callers subscribe to no media
- * query and acquire no lifecycle or wrapper changes. Only the exit retains
+ * Mounted lazily by `Disclosure` only while open or exiting, so closed rows
+ * subscribe to no media query and carry zero wrapper DOM. Only the exit retains
  * children, and both accessibility gates close immediately, not 180ms later.
  */
 const AnimatedDisclosureBody = ({
 	id,
 	open,
+	initialExpanded,
 	indent,
+	onExitComplete,
 	children,
 }: {
 	id: string;
 	open: boolean;
+	initialExpanded: boolean;
 	indent: boolean;
+	onExitComplete: () => void;
 	children: ReactNode;
 }) => {
 	const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-	const [retained, setRetained] = useState(open);
-	const [expanded, setExpanded] = useState(open);
+	const [expanded, setExpanded] = useState(
+		open && (initialExpanded || reduceMotion),
+	);
+	const skipInitialOpenFrames = useRef(open && initialExpanded);
+	const exitCompleteRef = useRef(onExitComplete);
+	exitCompleteRef.current = onExitComplete;
 
-	useLayoutEffect(() => {
-		if (!open || reduceMotion) {
-			setExpanded(open);
+	useIsomorphicLayoutEffect(() => {
+		if (!open) {
+			skipInitialOpenFrames.current = false;
+			setExpanded(false);
+			if (reduceMotion) exitCompleteRef.current();
 			return;
 		}
-		setRetained(true);
-		// A remounted body needs a painted 0fr start before its 1fr target.
+		if (reduceMotion || skipInitialOpenFrames.current) {
+			skipInitialOpenFrames.current = false;
+			setExpanded(true);
+			return;
+		}
+		// A freshly mounted body needs a painted 0fr start before its 1fr target.
 		// Two frames avoid a forced layout and cancel cleanly on a rapid reversal.
 		let frame = requestAnimationFrame(() => {
 			frame = requestAnimationFrame(() => setExpanded(true));
@@ -684,16 +828,16 @@ const AnimatedDisclosureBody = ({
 	}, [open, reduceMotion]);
 
 	useEffect(() => {
-		if (open || !retained) return;
+		if (open) return;
 		if (reduceMotion) {
-			setRetained(false);
+			exitCompleteRef.current();
 			return;
 		}
 		// transitionend normally releases at 180ms. Hidden tabs/cancelled CSS
 		// transitions may never emit it, so bound retention to the motion ceiling.
-		const timer = setTimeout(() => setRetained(false), 240);
+		const timer = setTimeout(() => exitCompleteRef.current(), 240);
 		return () => clearTimeout(timer);
-	}, [open, retained, reduceMotion]);
+	}, [open, reduceMotion]);
 
 	return (
 		<div
@@ -713,12 +857,12 @@ const AnimatedDisclosureBody = ({
 					event.target === event.currentTarget &&
 					event.propertyName === "grid-template-rows"
 				) {
-					setRetained(false);
+					exitCompleteRef.current();
 				}
 			}}
 		>
 			<div className={cn("min-h-0 overflow-clip")}>
-				{(open || (retained && !reduceMotion)) && (
+				{(open || !reduceMotion) && (
 					<div
 						className={cn(
 							"flex flex-col gap-2 pt-1 pb-1",

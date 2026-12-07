@@ -1,7 +1,14 @@
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import type { FC } from "react";
+import {
+	type FC,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import {
 	ConversationLoadingIndicator,
 	conversationLoadingLabel,
@@ -51,36 +58,14 @@ import {
  *
  * ## Which arms are a control and which are a statement
  *
- * The row is an operable control in THREE of its arms and a statement in the
- * other two, and that split is deliberate rather than an oversight to be
- * closed:
- *
- * - `idle` ("Load earlier messages"), `failed` ("Try again") and `unproven`
- *   ("Try again" — remote-load-hydration's arm: `has_more` says the end, no
- *   read has proven it, and the control re-asks the read) render a real
- *   `Button`: focusable, `Enter`-operable, a visible focus ring. These are the
- *   states where the row is the only way forward — nothing is coming on its
- *   own, the last attempt failed, or the last answer proved nothing — so a
- *   keyboard reader, and a reader who has learned to click it, keeps a control
- *   to act on. The click is also the deliberate act the scroll-paging latch
- *   re-arms on (see `scroll-paging.ts`, rule 4). `loading` is the same
- *   `Button`, `aria-disabled` so it keeps focus.
- * - `windowed` and `exhausted` render a plain statement (`<span>`), not a
- *   control. In `windowed` the gesture IS the payload: the row appears while
- *   the reader is already scrolling and the pump still owes them the local
- *   widen, so the useful thing to say is what they are already doing and what
- *   it will buy. A button there would offer a second way to do what the
- *   scroll in flight is about to do. The keyboard reader's operable route out
- *   of `windowed` is therefore the scroller's own keys, not this row: Home and
- *   PageUp are read by the paging hook as input (`use-scroll-paging.ts`), Home
- *   deliberately, so it re-arms the latch as a click would. `exhausted` has
- *   nothing left to operate.
- *
- * Every arm keeps the SAME fixed box, control or statement, which is the
- * invariant the height section above exists for. This mirrors the terminal
- * UI's `OlderHistoryNotice` in the states where it is a control, and no
- * further: the claim is not that the head of the transcript is always
- * operable, only that it is whenever the row is the reader's sole route.
+ * An idle or windowed row offers the same “Load earlier messages” Button. A
+ * condensed transcript can leave the windowed row in view with little or no
+ * room to scroll; the reader need not know which gesture or source reveals
+ * more. The pump still spends a deliberate press on local rows first.
+ * The page action keeps its node while loading or retrying a live failure;
+ * unproven history has its own retry. When the windowed transport is down,
+ * its statement makes no promise of a fetch; the exhausted row has nothing
+ * left to operate. All arms keep the same box.
  */
 
 export type OlderHistoryState =
@@ -120,6 +105,8 @@ export type OlderHistorySlotProps = {
 	 * than stacking a second, louder, contradicting line on top of it.
 	 */
 	transportDown?: boolean;
+	/** The surviving transcript stop, not another stop in the history row. */
+	focusReturnRef?: RefObject<HTMLElement>;
 	onLoadOlder: () => void;
 	/**
 	 * Re-ask the conversation's authoritative history read (the `unproven` arm's
@@ -150,12 +137,7 @@ const BOX = "@container/olderhistory mb-4 flex h-7 min-w-0 items-center gap-2";
  * by, at the moment the reader is looking at the top of the screen. That makes
  * truncation the only way a too-long sentence can degrade — and truncation was
  * eating the part that carries the meaning. Measured at the app's own floors:
- * the fault line clipped 6px at 252px and 38px at 220px, and the windowed hint
- * clipped 44px of 264px at 220px, losing the gesture it exists to name.
- *
- * The windowed sentence's own length is now FIXED rather than a function of the
- * window: it carried a count of hidden rows, and that count is gone (design
- * round 1, D1 — see the branch comment).
+ * the fault line clipped 6px at 252px and 38px at 220px.
  *
  * A shorter sentence at a narrower column is the fix that keeps F. The
  * container is this row rather than the chat column because the row is what
@@ -165,15 +147,6 @@ const BOX = "@container/olderhistory mb-4 flex h-7 min-w-0 items-center gap-2";
  *
  * 260px is where the long spellings stop fitting, not a round number: the fault
  * line's own intrinsic width is ~258px.
- *
- * The short spelling is deliberately still the OLD one for the windowed row
- * (`Scroll up for earlier`). It was measured to fit at the widths where it is
- * the only thing painted and it is already free of both the count and the unit
- * the windowed sentence lost (design round 1, D1), so it is the one half of
- * this pair that D1 did not have to move — and lengthening it to name the
- * subject again (`Scroll up for earlier history`, 30 characters against 22)
- * would re-open exactly the clipping this pair exists to prevent, at a measure
- * where nothing else in the row can be dropped instead.
  */
 /** The short spelling: shown only BELOW 260px, hidden at or above it. */
 const SHORT_COPY = "@min-[260px]/olderhistory:hidden";
@@ -183,10 +156,15 @@ const FULL_COPY = "@max-[260px]/olderhistory:hidden";
 /** Stable id so the scroller can point `aria-describedby` at the hint. */
 export const OLDER_HISTORY_HINT_ID = "lo-older-history-hint";
 
+// Only a mounted DOM has a focus owner; static markup needs no layout effect.
+const useFocusLayoutEffect =
+	typeof window === "undefined" ? useEffect : useLayoutEffect;
+
 export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 	state,
 	loadingVariant = "older",
 	transportDown = false,
+	focusReturnRef,
 	onLoadOlder,
 	onRetryHydration,
 }) => {
@@ -218,6 +196,39 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 					: null;
 
 	const busy = state === "loading";
+	const canRetryPage = state === "failed" && !transportDown;
+	const showPageAction =
+		busy ||
+		canRetryPage ||
+		state === "idle" ||
+		(state === "windowed" && !transportDown);
+	const actionRef = useRef<HTMLButtonElement | null>(null);
+	const handoff = useRef(false);
+	const trackAction = useCallback((node: HTMLButtonElement | null) => {
+		// The ref detaches before React removes the button, while its real
+		// focus owner can still be read. An automatic fill isn't a focus claim.
+		const action = actionRef.current;
+		if (!node && action) {
+			handoff.current = action.ownerDocument.activeElement === action;
+		}
+		actionRef.current = node;
+	}, []);
+	useFocusLayoutEffect(() => {
+		const ownedFocus = handoff.current;
+		handoff.current = false;
+		const target = focusReturnRef?.current;
+		if (
+			ownedFocus &&
+			!showPageAction &&
+			(state === "exhausted" || transportDown) &&
+			target?.isConnected &&
+			target.ownerDocument.activeElement === target.ownerDocument.body
+		) {
+			// Only a surviving slot may hand off. Don't disturb another control
+			// that took focus or undo the pager's scroll anchor.
+			target.focus({ preventScroll: true });
+		}
+	}, [focusReturnRef, showPageAction, state, transportDown]);
 
 	return (
 		<div className={BOX}>
@@ -264,7 +275,7 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 						{t("ui.chat.canonical.older_history.transport.long")}
 					</span>
 				</span>
-			) : state === "failed" ? (
+			) : canRetryPage ? (
 				// Red, and not the terminal UI's quiet note. The TUI can afford a
 				// calm phrasing because it classifies the failure first and only
 				// stays quiet for the transport case that heals itself; the desktop
@@ -276,113 +287,24 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 				// `min-w-0` + `truncate` on the sentence and `shrink-0` on the action
 				// is what keeps this one line; the short spelling is what keeps the
 				// words when truncation would eat them. See the head comment.
-				<>
-					<span
-						className="min-w-0 truncate text-danger text-meta"
-						title={t("ui.chat.canonical.older_history.failed.long")}
-					>
-						<span className={SHORT_COPY}>
-							{t("ui.chat.canonical.older_history.failed.short")}
-						</span>
-						<span className={FULL_COPY}>
-							{t("ui.chat.canonical.older_history.failed.long")}
-						</span>
-					</span>
-					<Button
-						variant="ghost"
-						size="sm"
-						className="shrink-0"
-						onClick={onLoadOlder}
-					>
-						{t("ui.chat.canonical.older_history.try_again")}
-					</Button>
-				</>
-			) : busy ? (
-				<Button
-					variant="ghost"
-					size="sm"
-					// Not `disabled`: see the head comment. The click is ignored here
-					// rather than by the platform, so focus stays where the reader put
-					// it and the label keeps a readable ink role.
-					aria-disabled
-					onClick={(event) => {
-						event.preventDefault();
-					}}
-					className="min-w-0 text-ink-muted"
+				<span
+					className="min-w-0 truncate text-danger text-meta"
+					title={t("ui.chat.canonical.older_history.failed.long")}
 				>
-					{/* The shared conversation-loading indicator, not a spinner of its
-					    own: one idiom for every wait on a conversation. `announce` off,
-					    because this slot's sr-only `<output>` above already announces
-					    the state and a status region nested in a button is a second
-					    announcement of the same words. The indicator's 17.4px line box
-					    sits inside the Button's `h-7`, which is the slot's own height,
-					    so the arm changes content, never height. */}
-					<ConversationLoadingIndicator
-						variant={loadingVariant}
-						announce={false}
-					/>
-				</Button>
-			) : state === "idle" ? (
-				<Button variant="ghost" size="sm" onClick={onLoadOlder}>
-					{t("ui.chat.canonical.older_history.load")}
-				</Button>
-			) : state === "windowed" ? (
-				/*
-				 * A statement plus the gesture that acts on it. The reader has just
-				 * been given scrolling as the primary way to reach history, so the
-				 * row that reports history exists is the place to name it — the same
-				 * argument the terminal UI's head notice makes ("older messages above
-				 * — scroll up to load").
-				 *
-				 * NO COUNT AND NO UNIT, which is what the row used to carry and what
-				 * design round 1's D1 measured away. `hiddenRows` is a count of ROWS
-				 * (`canonical-transcript`'s `total - visible.length`, one unit per
-				 * record `buildRows` produced) and the copy called those units
-				 * "messages" — but rows are not what a reader counts: the render
-				 * folds a run of ≥3 actions into one summary line, so most counted
-				 * rows never paint as themselves. Measured: the row read `14 earlier
-				 * messages above — scroll up to load` over six visible rows, the bar
-				 * beneath it reading `225 actions`, and the gesture that followed it
-				 * added no visible row. A number in a unit the reader cannot see is a
-				 * claim branding § 8 does not allow, and making the two agree is a
-				 * MODEL change (the fold is decided in the render plan, not in the
-				 * window), so the row states what it can stand behind instead: there
-				 * is history above, and scrolling is how you reach it. The subject is
-				 * the transcript's HISTORY, which is what the head comment calls it
-				 * — a word this row can be held to, unlike a tally of rows.
-				 *
-				 * The transport clause is unchanged: a fetch that would follow the
-				 * local widen cannot be promised while the transport is down, so the
-				 * gesture is dropped and the row states only what is true.
-				 *
-				 * The full sentence is in `title` for the same reason the fault line
-				 * carries one (head comment): the row cannot wrap, so at the widths
-				 * where the short spelling takes over the sentence the reader sees
-				 * is the shorter one, and the fuller wording stays reachable.
-				 */
+					<span className={SHORT_COPY}>
+						{t("ui.chat.canonical.older_history.failed.short")}
+					</span>
+					<span className={FULL_COPY}>
+						{t("ui.chat.canonical.older_history.failed.long")}
+					</span>
+				</span>
+			) : showPageAction ? null : state === "windowed" ? (
 				<span
 					id={OLDER_HISTORY_HINT_ID}
 					className="min-w-0 truncate text-ink-dim text-meta"
-					title={
-						transportDown
-							? t("ui.chat.canonical.older_history.windowed.title")
-							: t("ui.chat.canonical.older_history.windowed.title_gesture")
-					}
+					title={t("ui.chat.canonical.older_history.windowed.title")}
 				>
-					{/* The gesture is the payload, so it is the clause that goes when
-					    the column cannot hold it (and, above, when the transport
-					    cannot deliver it). Truncation would have dropped the gesture
-					    instead, which is the half a reader cannot infer. */}
-					<span className={SHORT_COPY}>
-						{transportDown
-							? t("ui.chat.canonical.older_history.windowed.title")
-							: t("ui.chat.canonical.older_history.windowed.short_gesture")}
-					</span>
-					<span className={FULL_COPY}>
-						{transportDown
-							? t("ui.chat.canonical.older_history.windowed.title")
-							: t("ui.chat.canonical.older_history.windowed.title_gesture")}
-					</span>
+					{t("ui.chat.canonical.older_history.windowed.title")}
 				</span>
 			) : state === "unproven" ? (
 				/*
@@ -437,6 +359,38 @@ export const OlderHistorySlot: FC<OlderHistorySlotProps> = ({
 				<span className="min-w-0 truncate text-ink-dim text-meta">
 					{t("ui.chat.canonical.older_history.conversation_start")}
 				</span>
+			)}
+			{/* Keep the action in one sibling slot: inserting or clearing the fault
+			    sentence must not remount the focused button on failure or retry. */}
+			{showPageAction && (
+				<Button
+					ref={trackAction}
+					variant="ghost"
+					size="sm"
+					// Native `disabled` would blur the button while a page is in flight.
+					aria-disabled={busy || undefined}
+					onClick={busy ? (event) => event.preventDefault() : onLoadOlder}
+					className={
+						busy
+							? "min-w-0 text-ink-muted"
+							: canRetryPage
+								? "shrink-0"
+								: undefined
+					}
+				>
+					{busy ? (
+						// The shared indicator fits the same h-7 box; the output above
+						// already announces it, so don't announce it again in the button.
+						<ConversationLoadingIndicator
+							variant={loadingVariant}
+							announce={false}
+						/>
+					) : canRetryPage ? (
+						t("ui.chat.canonical.older_history.try_again")
+					) : (
+						t("ui.chat.canonical.older_history.load")
+					)}
+				</Button>
 			)}
 		</div>
 	);

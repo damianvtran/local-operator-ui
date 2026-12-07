@@ -49,6 +49,7 @@ type JobSpec = {
 	window?: number;
 	/** `direct_cost`. Absent means "nothing reported", which is not zero. */
 	cost?: number;
+	costKnowledge?: "exact" | "partial" | "unknown";
 };
 
 /**
@@ -91,6 +92,7 @@ const child = (spec: JobSpec): Record<string, unknown> => ({
 	context_window: spec.window ?? null,
 	usage: spec.tokens === undefined ? null : { context_tokens: spec.tokens },
 	direct_cost: spec.cost ?? null,
+	...(spec.costKnowledge ? { direct_cost_knowledge: spec.costKnowledge } : {}),
 	// Epoch zero, not a plausible-looking default: a child that has not started
 	// has no launch time at all, and the row omits the clock rather than
 	// inventing one (`job_elapsed:414-417`).
@@ -1256,12 +1258,25 @@ export const childPage = ({
 	launchTurn = false,
 	includeTool = false,
 	includeImage = false,
+	includeOperatorRow = false,
+	historyTurns = 0,
 	finalResult,
 }: {
 	state?: "ready" | "pending" | "gone";
 	launchTurn?: boolean;
 	includeTool?: boolean;
 	includeImage?: boolean;
+	/**
+	 * A row the OPERATOR sent to the child from a composer
+	 * (`docs/SUBAGENT_COMPOSER.md` § 3.2): a user-role row whose text is the
+	 * model-facing `<operator-message>` envelope and whose
+	 * `provider_payload.hub_receipt` marker carries `actor: "operator"` and the
+	 * surface — the exact shape the core's `_stamp_operator_message` writes. The
+	 * reader labels it "You", never "Parent · Steered" (agent review round 1, M1).
+	 */
+	includeOperatorRow?: boolean;
+	/** Older turns for exercising overflow without changing the pinned tail. */
+	historyTurns?: number;
 	/**
 	 * A closing assistant message, which is where a result actually lives.
 	 *
@@ -1285,6 +1300,23 @@ export const childPage = ({
 					),
 				]
 			: []),
+		...Array.from({ length: historyTurns }, (_, index) => {
+			const secondsAgo = 440 + 40 * (historyTurns - index);
+			return [
+				entry(
+					`c-history-u-${index}`,
+					secondsAgo,
+					"user",
+					"Check the next batch against the ledger.",
+				),
+				entry(
+					`c-history-a-${index}`,
+					secondsAgo - 20,
+					"assistant",
+					"The export and the ledger agree on the paid balances in this batch. I kept the unconfirmed rows separate so they will not enter the final reconciliation.",
+				),
+			];
+		}).flat(),
 		entry("c-u1", 380, "user", "Continue the reconciliation."),
 		entry(
 			"c-a1",
@@ -1337,6 +1369,28 @@ export const childPage = ({
 							},
 						],
 					}),
+				]
+			: []),
+		...(includeOperatorRow
+			? [
+					entry(
+						"c-op1",
+						310,
+						"user",
+						"<operator-message>\nThe operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.\n\nSkip Fabrikam for now; the ledger row is being corrected.\n</operator-message>",
+						{
+							provider_payload: {
+								hub_receipt: {
+									direction: "to_child",
+									expects_reply: false,
+									steer: true,
+									body: "Skip Fabrikam for now; the ledger row is being corrected.",
+									actor: "operator",
+									surface: "desktop",
+								},
+							},
+						},
+					),
 				]
 			: []),
 		entry(

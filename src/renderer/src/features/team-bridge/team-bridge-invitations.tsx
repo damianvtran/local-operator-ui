@@ -1,5 +1,5 @@
 /**
- * The Invitations quick view: your agent's pending channel/group invitations.
+ * The Invitations quick view: personal receipts and separate agent consent.
  *
  * WHY. An agent a teammate adds to a conversation stays `invited` until its
  * OWNER accepts (agent-server `Consent`, by design: an agent never consents for
@@ -28,6 +28,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Hash, Users } from "lucide-react";
 import { useRef, useState } from "react";
+import type { TeamBridgeConversation } from "../../../../shared/team-bridge-contract";
 import {
 	type InvitationFailureKind,
 	TEAM_BRIDGE_AGENT_PARTICIPATION_CONSENT_KEY,
@@ -35,6 +36,7 @@ import {
 	invitationFailureKind,
 	stableInvitationRows,
 } from "./team-bridge-invitations-model";
+import { conversationTitle } from "./team-bridge-model";
 import { useAnswerTeamBridgeInvitation } from "./use-team-bridge";
 
 /** Where one row stands: untouched, in flight, answered, or refused. */
@@ -91,19 +93,27 @@ export function invitationInviterLine(
 		: t("ui.teamBridge.invitations.created_by", { name: inviter.name });
 }
 
+type HumanInvitationProps = {
+	humanInvitations?: readonly TeamBridgeConversation[];
+	selfAccountId?: string;
+	onOpenHuman?: (conversation: TeamBridgeConversation) => void;
+	showAgentOrganizationNames?: boolean;
+};
+
 export function TeamBridgeInvitations({
 	invitations,
 	listState,
 	onRetry,
 	readOnly = false,
 	organizationNames,
+	...humanProps
 }: {
 	invitations: readonly TeamBridgeInvitation[];
 	listState: "loading" | "error" | "ready";
 	onRetry?: () => void;
 	readOnly?: boolean;
 	organizationNames?: Readonly<Record<string, string>>;
-}) {
+} & HumanInvitationProps) {
 	const answer = useAnswerTeamBridgeInvitation();
 	const [states, setStates] = useState<
 		Record<string, TeamBridgeInvitationRowState>
@@ -157,6 +167,7 @@ export function TeamBridgeInvitations({
 	};
 	return (
 		<TeamBridgeInvitationsView
+			{...humanProps}
 			invitations={shown.current}
 			rowStates={states}
 			listState={listState}
@@ -177,6 +188,10 @@ export function TeamBridgeInvitationsView({
 	readOnly = false,
 	organizationNames = {},
 	onAnswer,
+	humanInvitations,
+	selfAccountId,
+	onOpenHuman,
+	showAgentOrganizationNames = true,
 }: {
 	invitations: readonly TeamBridgeInvitation[];
 	rowStates?: Readonly<Record<string, TeamBridgeInvitationRowState>>;
@@ -188,28 +203,80 @@ export function TeamBridgeInvitationsView({
 		invitation: TeamBridgeInvitation,
 		decision: "accept" | "decline",
 	) => void;
-}) {
+} & HumanInvitationProps) {
 	useI18nLocale();
+	const hasHumanInvitations = Boolean(humanInvitations?.length);
+	const showAgentConsent =
+		invitations.length > 0 || humanInvitations === undefined;
 	return (
 		<section
+			data-lo-pane-edge-cues=""
 			className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-5"
 			aria-label={t("ui.teamBridge.invitations.title")}
 		>
 			<h2 className="text-lg font-medium text-ink">
 				{t("ui.teamBridge.invitations.title")}
 			</h2>
-			<p className="max-w-prose text-sm text-ink-muted">
-				{t(TEAM_BRIDGE_AGENT_PARTICIPATION_CONSENT_KEY)}
-			</p>
+			{hasHumanInvitations && (
+				<div className="flex flex-col gap-2">
+					<h3 className="text-sm font-medium text-ink">
+						{t("ui.teamBridge.invitations.for_you")}
+					</h3>
+					<ul className="flex flex-col gap-1">
+						{humanInvitations?.map((row) => {
+							const Kind = row.kind === "channel" ? Hash : Users;
+							const organization = organizationNames[row.tenant_id];
+							return (
+								<li key={`${row.tenant_id}:${row.id}`}>
+									<button
+										type="button"
+										className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm text-ink hover:bg-row-hover"
+										onClick={() => onOpenHuman?.(row)}
+									>
+										<Kind
+											size={16}
+											className="shrink-0 text-ink-dim"
+											aria-hidden="true"
+										/>
+										<span className="flex min-w-0 flex-1 flex-col">
+											<span className="truncate font-medium">
+												{conversationTitle(row, selfAccountId) ??
+													t("ui.teamBridge.list.untitled")}
+											</span>
+											{organization && (
+												<span className="truncate text-xs text-ink-muted">
+													{organization}
+												</span>
+											)}
+										</span>
+										<span className="shrink-0 text-xs text-ink-muted">
+											{t("ui.teamBridge.scope.invited")}
+										</span>
+									</button>
+								</li>
+							);
+						})}
+					</ul>
+				</div>
+			)}
+			{showAgentConsent && (
+				<p className="max-w-prose text-sm text-ink-muted">
+					{t(TEAM_BRIDGE_AGENT_PARTICIPATION_CONSENT_KEY)}
+				</p>
+			)}
 			{/* Disabled answers state their reason once, not per card (design D6). */}
 			{readOnly && invitations.length > 0 && (
 				<p className="max-w-prose text-sm text-ink-muted">
 					{t("ui.teamBridge.invitations.read_only")}
 				</p>
 			)}
-			{listState === "loading" && invitations.length === 0 ? (
+			{listState === "loading" &&
+			invitations.length === 0 &&
+			!hasHumanInvitations ? (
 				<Spinner size="sm" label={t("ui.teamBridge.invitations.loading")} />
-			) : listState === "error" && invitations.length === 0 ? (
+			) : listState === "error" &&
+				invitations.length === 0 &&
+				!hasHumanInvitations ? (
 				<div role="alert" className="flex flex-col items-start gap-2">
 					<p className="text-sm text-ink-muted">
 						{t("ui.teamBridge.invitations.load_failed")}
@@ -221,9 +288,13 @@ export function TeamBridgeInvitationsView({
 					)}
 				</div>
 			) : invitations.length === 0 ? (
-				<p className="text-sm text-ink-muted">
-					{t("ui.teamBridge.invitations.empty")}
-				</p>
+				!hasHumanInvitations && (
+					<p className="text-sm text-ink-muted">
+						{humanInvitations === undefined
+							? t("ui.teamBridge.invitations.empty")
+							: t("ui.teamBridge.invitations.none_waiting")}
+					</p>
+				)
 			) : (
 				<ul className="flex flex-col gap-2">
 					{invitations.map((invitation) => (
@@ -232,7 +303,11 @@ export function TeamBridgeInvitationsView({
 							invitation={invitation}
 							state={rowStates[invitation.key] ?? { phase: "idle" }}
 							readOnly={readOnly}
-							organizationName={organizationNames[invitation.tenantId]}
+							organizationName={
+								showAgentOrganizationNames
+									? organizationNames[invitation.tenantId]
+									: undefined
+							}
 							onAnswer={(decision) => onAnswer(invitation, decision)}
 						/>
 					))}

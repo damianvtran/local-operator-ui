@@ -3,7 +3,8 @@ import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
-import { createElement as h } from "react";
+import { JSDOM } from "jsdom";
+import { act, createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 /*
@@ -23,6 +24,7 @@ const bundle = await build({
 	stdin: {
 		contents: `export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";
  export { EMPTY_TRANSCRIPT, applyHistoryPage } from "./src/renderer/src/features/chat/canonical/transcript-reducer";
+ export { copyTextForRecord } from "./src/renderer/src/features/chat/canonical/transcript-copy";
  export { MemoryRouter } from "react-router-dom";`,
 		resolveDir: process.cwd(),
 	},
@@ -58,6 +60,7 @@ const bundle = await build({
 	external: [
 		"react",
 		"react-dom",
+		"react-dom/client",
 		"react-dom/server",
 		"react/jsx-runtime",
 		/* One copy with the provider below; the hook inside the bundle must find
@@ -70,10 +73,16 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 let CanonicalTranscript;
 let EMPTY_TRANSCRIPT;
 let applyHistoryPage;
+let copyTextForRecord;
 let MemoryRouter;
 try {
-	({ CanonicalTranscript, EMPTY_TRANSCRIPT, applyHistoryPage, MemoryRouter } =
-		await import(bundlePath.href));
+	({
+		CanonicalTranscript,
+		EMPTY_TRANSCRIPT,
+		applyHistoryPage,
+		copyTextForRecord,
+		MemoryRouter,
+	} = await import(bundlePath.href));
 } finally {
 	await unlink(bundlePath);
 }
@@ -202,9 +211,9 @@ for (const [name, headline, detail] of [
 		}),
 	};
 
-	/* Render `records` through the real transcript and return the visible text. */
-	const visibleTextOf = (records) =>
-		renderToStaticMarkup(
+	/* Render `records` through the real transcript and return markup + text. */
+	const renderTranscriptOf = (records) => {
+		const markup = renderToStaticMarkup(
 			h(
 				QueryClientProvider,
 				{ client: queryClient },
@@ -222,24 +231,30 @@ for (const [name, headline, detail] of [
 					onReconnect: () => {},
 				}),
 			),
-		)
-			.replace(/<[^>]*>/g, "")
-			.replaceAll("&#x27;", "'");
+		);
+		const text = markup.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
+		return { markup, text };
+	};
+	const visibleTextOf = (records) => renderTranscriptOf(records).text;
 
-	for (const [name, records, sentinel] of [
+	for (const [name, records, expectedLabel, hiddenSnippet] of [
 		/*
-		 * ARM A - an episode that OPENS the run's content with ONE receipt paints it.
-		 * No answer precedes it and there is only one receipt, so there is neither
-		 * settled work to continue nor a run of exchanges to batch.
+		 * ARM A - an episode that OPENS the run's content with ONE receipt stays
+		 * standalone (not folded into `[data-turn-summary]`). Peer, wake, and
+		 * non-error `job_result` rows use calm standalone `<CalmReceiptDisclosure>`
+		 * (localized dimmed label, no body snippet while collapsed); subagent
+		 * notices keep their inline text.
 		 */
 		[
-			"a lone peer receipt paints its request, not the bar label",
+			"a lone peer receipt renders as a calm standalone disclosure, not a group bar",
 			[noticeRows.peer("lone-peer", "UNIQUE-PEER-REQUEST-BODY")],
+			"Message from Other",
 			"UNIQUE-PEER-REQUEST-BODY",
 		],
 		[
-			"a lone wake paints its prompt, not the bar label",
+			"a lone wake renders as a calm standalone disclosure, not a group bar",
 			[noticeRows.wake("lone-wake", "Wake: UNIQUE-WAKE-PROMPT-BODY")],
+			"Wake",
 			"UNIQUE-WAKE-PROMPT-BODY",
 		],
 		[
@@ -251,17 +266,15 @@ for (const [name, headline, detail] of [
 				),
 			],
 			"UNIQUE-SUBAGENT-VERDICT-BODY",
+			null,
 		],
 		/*
-		 * Q1 - the shape with a SIBLING but still no settled work before it. The
-		 * single receipt does not become batchable just because a tool row sits
-		 * after it, and a FAILED job must state its verdict: `job_result` failures
-		 * carry `level: "info"` (`canonical-notice.stories.tsx`), so the
-		 * error-level exemption does not cover them and the bar label does not say
-		 * which way the job went.
+		 * Q1 - the shape with a SIBLING but still no settled work before it.
+		 * Opening `job_result` rows stay standalone calm disclosures (`Message from
+		 * x`) instead of absorbing into a turn-summary bar.
 		 */
 		[
-			"a failed job result beside a tool, opening the run, paints its verdict",
+			"a failed job result beside a tool, opening the run, stays standalone calm",
 			[
 				noticeRows.jobResult(
 					"no-answer-job",
@@ -269,10 +282,11 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool"),
 			],
+			"Message from x",
 			"UNIQUE-FAIL-HEADLINE",
 		],
 		[
-			"a completed job result beside a tool, opening the run, paints its headline",
+			"a completed job result beside a tool, opening the run, stays standalone calm",
 			[
 				noticeRows.jobResult(
 					"no-answer-job-ok",
@@ -280,23 +294,40 @@ for (const [name, headline, detail] of [
 				),
 				noticeRows.tool("no-answer-job-tool-2"),
 			],
+			"Message from x",
 			"UNIQUE-JOB-HEADLINE",
 		],
 		/*
 		 * ARM B - the other side of the rule, so a future change cannot quietly
 		 * widen the exemption. Base ALREADY folded this shape (a settled answer
 		 * precedes the receipt), so it stays condensed: the episode is a
-		 * continuation of work that has finished. `assert.ok` on the ABSENCE of the
-		 * sentinel is therefore the pin, and it is stated as its own case rather
-		 * than left as an unasserted control.
+		 * continuation of work that has finished.
 		 */
 	]) {
 		test(`internal episode paints its opening content: ${name}`, () => {
-			const text = visibleTextOf(records);
+			const { markup, text } = renderTranscriptOf(records);
 			assert.ok(
-				text.includes(sentinel),
-				`${sentinel} must paint; got: ${text.slice(0, 200)}`,
+				text.includes(expectedLabel),
+				`${expectedLabel} must paint; got: ${text.slice(0, 200)}`,
 			);
+			const firstId = records[0].id;
+			assert.equal(
+				markup.includes(`data-turn-summary=""`) &&
+					markup.includes(`data-record-id="${firstId}"`) &&
+					!markup.includes(`data-record-id="${firstId}" data-record-kind=`),
+				false,
+				"opening lone receipt must stay a standalone row, not be absorbed into a TurnSummary group bar",
+			);
+			if (hiddenSnippet) {
+				assert.ok(
+					markup.includes("data-calm-receipt"),
+					"standalone peer/job_result receipt uses CalmReceiptDisclosure",
+				);
+				assert.ok(
+					!text.includes(hiddenSnippet),
+					`collapsed calm receipt omits body snippet (${hiddenSnippet})`,
+				);
+			}
 		});
 	}
 
@@ -328,56 +359,43 @@ for (const [name, headline, detail] of [
 		);
 	});
 
-	test(`job result preserves label, glyph and full message: ${name}`, () => {
-		const markup = renderToStaticMarkup(
-			h(
-				QueryClientProvider,
-				{ client: queryClient },
-				h(CanonicalTranscript, {
-					transcript: {
-						...EMPTY_TRANSCRIPT,
-						records: [
-							{
-								kind: "custom",
-								id: "job-regression",
-								ts: 1_760_000_000_000,
-								customType: "job_result",
-								level: "info",
-								category: null,
-								provider: null,
-								headline,
-								text: [headline, detail].filter(Boolean).join("\n"),
-								attribution: "system",
-								detail,
-							},
-						],
-					},
-					gate: null,
-					waiting: false,
-					loadingOlder: false,
-					onLoadOlder: async () => true,
-					containerRef: { current: null },
-					isSmallView: false,
-					status: "live",
-					failure: null,
-					hydrated: true,
-					onReconnect: () => {},
-				}),
-			),
-		);
-		const text = markup.replace(/<[^>]*>/g, "").replaceAll("&#x27;", "'");
+	test(`standalone non-error job result renders calm disclosure without technical ledger chrome: ${name}`, () => {
+		const { markup, text } = renderTranscriptOf([
+			{
+				kind: "custom",
+				id: "job-regression",
+				ts: 1_760_000_000_000,
+				customType: "job_result",
+				level: "info",
+				category: null,
+				provider: null,
+				headline,
+				text: [headline, detail].filter(Boolean).join("\n"),
+				attribution: "system",
+				detail,
+			},
+		]);
+		const expectedCalmLabel = headline.startsWith(
+			"background job 'long-verification-job'",
+		)
+			? "Message from long-verification-job"
+			: "Job result";
 		assert.ok(
-			text.includes(headline),
-			"the full headline survives rendering, including its tail",
+			markup.includes("data-calm-receipt"),
+			"standalone non-music, non-error job_result renders CalmReceiptDisclosure",
 		);
-		assert.ok(text.includes("job result:"));
+		assert.ok(
+			text.includes(expectedCalmLabel),
+			`expected calm label "${expectedCalmLabel}", got: ${text}`,
+		);
+		assert.ok(!text.includes("job result:"));
 		assert.ok(!text.includes("Worked on the request"));
-		assert.ok(markup.includes("lucide-message-square-text"));
+		assert.ok(!markup.includes("lucide-message-square-text"));
 		assert.ok(!markup.includes("lucide-code-xml"));
 		assert.equal(
 			markup.includes('aria-expanded="false"'),
-			Boolean(detail),
-			"only a row with supporting detail has a disclosure",
+			true,
+			"standalone job_result with headline/detail opens directly on one click",
 		);
 	});
 }
@@ -645,4 +663,318 @@ test("canonical music job_result preserves each track's monetary provenance", ()
 	assert.equal((markup.match(/Cost \$/g) ?? []).length, 3);
 	assert.match(markup, /data-music-track="track-3"/);
 	assert.match(markup, /Fixture attribution/);
+});
+
+test("R-MAJOR-1: applyHistoryPage multi-line (3+ lines) and >160-char standalone job_result rows expand without duplicating the opening line", async () => {
+	const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+		url: "http://localhost/",
+		pretendToBeVisual: true,
+	});
+	const { window } = dom;
+	const originals = new Map();
+	const pendingRafs = new Set();
+	const shims = {
+		window,
+		document: window.document,
+		HTMLElement: window.HTMLElement,
+		HTMLButtonElement: window.HTMLButtonElement,
+		HTMLInputElement: window.HTMLInputElement,
+		Element: window.Element,
+		Node: window.Node,
+		NodeFilter: window.NodeFilter,
+		MutationObserver: window.MutationObserver,
+		SVGElement: window.SVGElement,
+		MouseEvent: window.MouseEvent,
+		KeyboardEvent: window.KeyboardEvent,
+		Event: window.Event,
+		CustomEvent: window.CustomEvent,
+		localStorage: window.localStorage,
+		navigator: window.navigator,
+		getComputedStyle: window.getComputedStyle.bind(window),
+		requestAnimationFrame: (cb) => {
+			const id = setTimeout(() => {
+				pendingRafs.delete(id);
+				cb(Date.now());
+			}, 0);
+			pendingRafs.add(id);
+			return id;
+		},
+		cancelAnimationFrame: (id) => {
+			pendingRafs.delete(id);
+			clearTimeout(id);
+		},
+		IS_REACT_ACT_ENVIRONMENT: true,
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+		IntersectionObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+			takeRecords() {
+				return [];
+			}
+		},
+		matchMedia: (query) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addEventListener() {},
+			removeEventListener() {},
+			addListener() {},
+			removeListener() {},
+			dispatchEvent: () => false,
+		}),
+	};
+	for (const [key, value] of Object.entries(shims)) {
+		originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+		Object.defineProperty(globalThis, key, {
+			configurable: true,
+			writable: true,
+			value,
+		});
+	}
+	window.matchMedia ??= shims.matchMedia;
+	window.Element.prototype.scrollIntoView = () => {};
+
+	const { createRoot } = await import("react-dom/client");
+	const multiLineText = [
+		"background job 'multi-check' completed:",
+		"First finding line stays unique.",
+		"Second detail line confirms full body.",
+		"Third summary line ends cleanly.",
+	].join("\n");
+	const longSingleLineText = `background job 'long-check' completed: ${"Detailed diagnostic token ".repeat(8)}FINAL-MARKER`;
+
+	try {
+		for (const [label, id, rawText, expectedTrigger, uniqueNeedle] of [
+			[
+				"3+ line relayRow job_result",
+				"job-multiline",
+				multiLineText,
+				"Message from multi-check",
+				"background job 'multi-check' completed:",
+			],
+			[
+				">160-char relayRow job_result",
+				"job-longline",
+				longSingleLineText,
+				"Message from long-check",
+				"background job 'long-check' completed:",
+			],
+		]) {
+			const transcript = applyHistoryPage(EMPTY_TRANSCRIPT, {
+				entries: [
+					{
+						id,
+						ts: 1_760_000_000,
+						type: "message",
+						payload: {
+							kind: "custom",
+							custom_type: "job_result",
+							attribution: "user",
+							details: { job_id: id, text: rawText },
+						},
+					},
+				],
+				has_more: false,
+				cursor_missing: false,
+			});
+			// Confirm relayRow populated detail === text (the exact condition R-MAJOR-1 guards).
+			assert.equal(transcript.records[0].detail, rawText, label);
+			const container = window.document.createElement("div");
+			window.document.body.appendChild(container);
+			const root = createRoot(container);
+			await act(async () => {
+				root.render(
+					h(
+						QueryClientProvider,
+						{ client: queryClient },
+						h(CanonicalTranscript, {
+							transcript,
+							gate: null,
+							waiting: false,
+							loadingOlder: false,
+							onLoadOlder: async () => true,
+							containerRef: { current: null },
+							isSmallView: false,
+							status: "live",
+							failure: null,
+							hydrated: true,
+							onReconnect: () => {},
+						}),
+					),
+				);
+			});
+			const row = container.querySelector(`[data-record-id="${id}"]`);
+			const button = row?.querySelector(
+				"[data-calm-receipt] button[aria-expanded]",
+			);
+			assert.equal(button?.textContent?.trim(), expectedTrigger, label);
+			await act(async () => {
+				button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+			});
+			const paragraphs = [...row.querySelectorAll("[data-calm-receipt] p")];
+			assert.equal(
+				paragraphs.length,
+				1,
+				`${label}: expanded panel renders full detail once without stacking a duplicate headline`,
+			);
+			const bodyText = paragraphs[0].textContent ?? "";
+			assert.equal(bodyText, rawText, `${label}: full unclipped text renders`);
+			assert.equal(
+				bodyText.split(uniqueNeedle).length - 1,
+				1,
+				`${label}: opening line appears exactly once`,
+			);
+			assert.ok(
+				paragraphs[0].querySelector('bdi[dir="auto"]'),
+				`${label}: expanded body isolates prose direction with <bdi dir="auto">`,
+			);
+			await act(async () => {
+				root.unmount();
+			});
+			container.remove();
+		}
+	} finally {
+		for (const id of pendingRafs) clearTimeout(id);
+		pendingRafs.clear();
+		dom.window.close();
+		for (const [key, descriptor] of originals) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else delete globalThis[key];
+		}
+	}
+});
+
+test("timed-out ask renders bordered AskCard with questions and timed-out indicator (no side-line)", () => {
+	const page = applyHistoryPage(EMPTY_TRANSCRIPT, {
+		entries: [
+			{
+				id: "ask-timeout-a-85c1",
+				ts: 1_760_000_000,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-85c1",
+						waited_s: 45 * 60,
+						urgent: false,
+						lapsed_while_stopped: true,
+						questions: [
+							{
+								id: "q1",
+								question: "Which environment should I deploy this build to?",
+							},
+						],
+					},
+				},
+			},
+			{
+				id: "ask-timeout-legacy",
+				ts: 1_760_000_100,
+				type: "message",
+				payload: {
+					kind: "custom",
+					custom_type: "ask_timeout",
+					details: {
+						ask_id: "a-0001",
+						waited_s: 15 * 60,
+					},
+				},
+			},
+		],
+		has_more: false,
+		cursor_missing: false,
+	});
+
+	const markup = renderToStaticMarkup(
+		h(
+			MemoryRouter,
+			{},
+			h(
+				QueryClientProvider,
+				{ client: queryClient },
+				h(CanonicalTranscript, {
+					transcript: page,
+					gate: null,
+					waiting: false,
+					loadingOlder: false,
+					onLoadOlder: async () => true,
+					containerRef: { current: null },
+					isSmallView: false,
+					status: "live",
+					failure: null,
+					hydrated: true,
+					onReconnect: () => {},
+				}),
+			),
+		),
+	);
+	const dom = new JSDOM(`<!doctype html><body>${markup}</body>`);
+	const { document } = dom.window;
+
+	const modernRow = document.querySelector(
+		'[data-record-id="ask-timeout-a-85c1"]',
+	);
+	const modernCard = modernRow?.querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(modernCard, "modern ask_timeout mounts inside AskCard");
+	assert.equal(modernCard.tagName, "DIV", "bordered card container, not <p>");
+	assert.ok(
+		modernCard.className.includes("rounded-lg") &&
+			modernCard.className.includes("border-hairline") &&
+			!modernCard.className.includes("border-s"),
+		"timed-out ask keeps bordered AskCard chrome without side-line",
+	);
+	assert.ok(
+		modernCard.textContent?.includes(
+			"Which environment should I deploy this build to?",
+		),
+		"renders persisted question inside timed-out AskCard",
+	);
+	const indicator = modernCard.querySelector("[data-ask-timeout-indicator]");
+	assert.ok(indicator, "renders explicit timed-out indicator");
+	assert.ok(
+		indicator.querySelector("svg.lucide-clock"),
+		"timed-out indicator carries Clock icon",
+	);
+	assert.ok(
+		indicator.textContent?.includes(
+			"Timed out after 45m — the agent goes ahead without your answer (ask a-85c1)",
+		),
+		"timed-out indicator uses localized askTimeoutSummary copy",
+	);
+	assert.equal(
+		copyTextForRecord(page.records[0]),
+		"Which environment should I deploy this build to?\n\nTimed out after 45m — the agent goes ahead without your answer (ask a-85c1)",
+	);
+
+	const legacyRow = document.querySelector(
+		'[data-record-id="ask-timeout-legacy"]',
+	);
+	const legacyCard = legacyRow?.querySelector(
+		'[data-ask-receipt="ask_timeout"]',
+	);
+	assert.ok(legacyCard, "legacy ask_timeout also renders bordered AskCard");
+	assert.ok(
+		legacyCard.className.includes("rounded-lg") &&
+			legacyCard.className.includes("border-hairline") &&
+			!legacyCard.className.includes("border-s"),
+		"legacy ask_timeout keeps bordered AskCard chrome without side-line",
+	);
+	assert.equal(
+		legacyCard.querySelectorAll("p").length,
+		1,
+		"legacy ask_timeout with no questions renders only the timed-out indicator",
+	);
+	assert.equal(
+		copyTextForRecord(page.records[1]),
+		"Timed out after 15m — the agent goes ahead without your answer (ask a-0001)",
+	);
+	dom.window.close();
 });

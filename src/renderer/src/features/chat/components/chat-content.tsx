@@ -1,14 +1,16 @@
 import { BrowserPane } from "@features/browser/components/browser-pane";
 import { useConversationApprovals } from "@features/browser/hooks/use-conversation-approvals";
-import {
-	attentionCause,
-	groupRows,
-} from "@features/code-review/code-review-model";
+import { CodeRequestsProvider } from "@features/code-review/code-requests-context";
 import { CodeReviewPane } from "@features/code-review/components/code-review-pane";
-import { useCodeRequests } from "@features/code-review/hooks/use-code-requests";
+import {
+	summarizeCodeRequests,
+	useCodeRequests,
+} from "@features/code-review/hooks/use-code-requests";
 import { ConsolePane } from "@features/console/components/console-pane";
 import { useConsoleBlipPulse } from "@features/console/hooks/use-console-attention";
+import { useGuardSessionWorkControl } from "@features/guard/guard-session-work-bar";
 import {
+	DrawerAllConversations,
 	DrawerBackToTop,
 	DrawerTabs,
 	DrawerUpdates,
@@ -54,19 +56,16 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 import { cn } from "@shared/lib/utils";
 import { useAsideStore } from "@shared/store/aside-store";
-import {
-	remoteOwnedId,
-	useCanonicalSessionsStore,
-} from "@shared/store/canonical-sessions-store";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useCanvasStore } from "@shared/store/canvas-store";
 import {
 	type AskDrawerCloseOptions,
 	BROWSER_PANEL_MIN_PX,
 	CONSOLE_PANEL_MIN_PX,
 	type ConsoleCommandIntent,
+	type ConsoleUnseenMark,
 	EMPTY_RIGHT_SLOT_ROUTE,
 	RUN_PANEL_MIN_PX,
-	resolveRightSlotOccupied,
 	resolveRightSlotWidth,
 	rightSlotPaneWidth,
 	useUiPreferencesStore,
@@ -76,6 +75,7 @@ import { showErrorToast } from "@shared/utils/toast-manager";
 import { useQueryClient } from "@tanstack/react-query";
 import React, {
 	type FC,
+	type MutableRefObject,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -84,6 +84,11 @@ import React, {
 	useRef,
 	useState,
 } from "react";
+import {
+	DRAFT_CONSOLE_OWNER,
+	isDraftConsoleOwner,
+} from "../../../../../shared/console-owner";
+import type { DesktopCodeRequestRow } from "../../../../../shared/desktop-contract";
 import {
 	type CanonicalFrontendState,
 	type CanonicalModel,
@@ -99,6 +104,7 @@ import { DelegatedCleanupNoticeBand } from "../../settings/components/delegated-
 import { settleQueuedAdoption } from "../aside";
 import { gateIsSecret } from "../ask-answer";
 import {
+	askApprovalPlacement,
 	askCommandStillRunnable,
 	fileAskCommand,
 	readAskAgentPlacement,
@@ -120,6 +126,11 @@ import {
 } from "../ask-queue";
 import { CanonicalTranscript } from "../canonical/canonical-transcript";
 import type { UndeliveredTurn } from "../canonical/canonical-transcript";
+import {
+	type InlineAskReveal,
+	inlineAsks,
+	matchesInlineAsk,
+} from "../canonical/inline-asks";
 import { LiveUpdatesPausedBanner } from "../canonical/live-updates-paused-banner";
 import {
 	type MusicJobsLive,
@@ -155,17 +166,20 @@ import {
 	rightSlotDividerContract,
 } from "../chat-sidebar-layout";
 import { temporaryDraftPlaceholderKey, temporaryInfo } from "../chat-temporary";
+import type { DeliveryMode as ComposerDeliveryMode } from "../composer-send-key";
 import type {
 	DraftPickerDestination,
 	DraftResolution,
 } from "../draft-selection";
 import { useFleetAsks } from "../fleet-asks";
+import { useIsSmallChatView } from "../hooks/use-is-small-chat-view";
 import { codeReviewPaneNotice, runPaneNotice } from "../right-slot-notices";
 import type { SessionAskFrame } from "../session-asks";
 import type { SettingsIntentsBand } from "../session-status/settings-intent-chips";
 import type { Message } from "../types/message";
 import { useAskOpenPolicy } from "../use-ask-open-policy";
 import { AskDrawer } from "./asks/ask-drawer";
+import type { AskCommandRequest } from "./asks/ask-panel";
 import { Canvas } from "./canvas";
 import { combinedFileCount } from "./canvas/attachment-items";
 import { documentsForCanvas } from "./canvas/document-buffers";
@@ -180,6 +194,7 @@ import {
 	type ChatTabValue,
 	ChatTabs,
 } from "./chat-tabs";
+import { ChatWorkspace } from "./chat-workspace";
 import { DEFAULT_MESSAGE_SUGGESTIONS } from "./composer-suggestions";
 import { DeleteConversationDialog } from "./delete-conversation-dialog";
 import type { DirectoryWritePath } from "./directory-indicator";
@@ -198,9 +213,18 @@ import type { SlashCommandInvocation } from "./slash-submit";
 import { QuestionDock } from "./trace/question-dock";
 
 /**
+ * Stable empty array fallback for `codeRequestsQuery.data?.rows` so
+ * `<CodeRequestsProvider rows={codeRows}>` preserves memoized context identity
+ * across streaming deltas on drafts, older backends, and initial load.
+ */
+const EMPTY_CODE_ROWS: readonly DesktopCodeRequestRow[] = [];
+
+/**
  * Props for the ChatContent component
  */
 type ChatContentProps = {
+	workspaceTabs?: ReactNode;
+	workspaceNotice?: ReactNode;
 	activeTab: "chat" | "raw";
 	onTabChange: (tab: "chat" | "raw") => void;
 	agentName: string;
@@ -235,6 +259,16 @@ type ChatContentProps = {
 	 */
 	deviceNotice?: React.ReactNode;
 	/**
+	 * Remote runs this conversation started, above the transcript.
+	 *
+	 * A THIRD SLOT BESIDE `deviceNotice` rather than part of it, because they report
+	 * different requests: the notice is the outcome of a move, this is a run that keeps
+	 * spending after the picker that started it closed. Both are composed from their own
+	 * store keyed by this pane, so a surface never has to ask the other one what
+	 * happened.
+	 */
+	remoteRuns?: React.ReactNode;
+	/**
 	 * The composer's hold during a move (§2.4), composed by the page from the same
 	 * store as `deviceNotice`: the notice says what the move is doing under the
 	 * header, the hold says it in the one place a user is about to type.
@@ -266,6 +300,10 @@ type ChatContentProps = {
 	 * child reader), where there is nothing to navigate.
 	 */
 	onStartNewChat?: () => void;
+	/** Creates a canonical session from the current draft for Guard work binding. */
+	onCreateWorkSession?: () => Promise<string | null>;
+	/** Navigates to a newly created and Guard-bound work session. */
+	onOpenWorkSession?: (sessionId: string) => void;
 	isOptionsSidebarOpen: boolean;
 	onCloseOptions: () => void;
 	agentId: string;
@@ -308,6 +346,24 @@ type ChatContentProps = {
 		 * credential handed over in a conversation's first message is stored.
 		 */
 		beforeAdmission?: (sessionId: string) => Promise<string | undefined>,
+		/**
+		 * See `MessageInputProps.onSendMessage`: how the box produced the message
+		 * (`typed` / `dictated` / `mixed`). Forwarded verbatim to the page's
+		 * `send`, which gates it behind `features.input_mode`.
+		 */
+		inputMode?: "typed" | "dictated" | "mixed",
+		/**
+		 * See `MessageInputProps.onSendMessage`: the per-call options of a send
+		 * that is not the user's press in this pane (`originBound`). The SEVENTH
+		 * argument, so the delivery mode below must follow it.
+		 */
+		options?: { originBound?: boolean },
+		/**
+		 * See `MessageInputProps.onSendMessage`: which delivery mode the press
+		 * selected (`null` for plain Enter). Forwarded verbatim to the page's
+		 * `send`, which resolves it against the settings default.
+		 */
+		delivery?: ComposerDeliveryMode | null,
 	) => SendOutcome | Promise<SendOutcome>;
 	/**
 	 * Whether the page that owns `onSendMessage` APPLIES the seam it is handed
@@ -347,12 +403,41 @@ type ChatContentProps = {
 	 */
 	sessionId?: string;
 	/**
+	 * The CONSOLE this pane is showing — a conversation's id, or the pending
+	 * local draft's owner (`DRAFT_CONSOLE_OWNER`) while the pane is still a
+	 * draft view.
+	 *
+	 * A SEPARATE PROP FROM `sessionId` BECAUSE THEY STOP AGREEING MID-SEND (QA
+	 * round 1's Q1, UX round 1's U1): the draft's first send patches the created
+	 * session id onto the draft row before the message is admitted, so `sessionId`
+	 * names a conversation the pane has not been adopted into yet. The transcript
+	 * half of this component must follow that id (it is where the message will
+	 * land), while the console pane must keep reading and creating under the
+	 * pending owner — the surfaces are still there, and main moves them only on an
+	 * accepted message. Read as `sessionId ?? DRAFT_CONSOLE_OWNER`, the pane would
+	 * have switched to the new conversation's empty console on the create's
+	 * answer, and a REFUSED first send left the user with “no console” while both
+	 * of their shells were running. Derived once by the page
+	 * (`consoleOwnerForView`) so every console reading below — the listing, the
+	 * open request, liveness, the unseen marks — asks about one owner.
+	 *
+	 * Absent means “derive it from `sessionId`”, the legacy reading, for callers
+	 * that have no draft (the Storybook panes).
+	 */
+	consoleOwner?: string | null;
+	/**
 	 * How many turns the canonical stream has seen end, forwarded to the canvas
 	 * so the code-memory panel can re-read when a cell finishes; see
 	 * `CanvasProps.turnTerminal`. Undefined on the legacy path, where there is no
 	 * canonical stream to take the signal from.
 	 */
 	turnTerminal?: number;
+	/**
+	 * How many top-level runs (`agent_end`) the canonical stream has finished.
+	 * Used by per-run refreshes (`useUserAttachments`, `useProjectReadsTurnRefresh`)
+	 * so multi-step tool rounds do not refetch on every intermediate `turn_end`.
+	 */
+	runsEnded?: number;
 	/** Present only while the session is a draft; see `MessageInputProps`. */
 	/** How the chip's commit is applied; see `MessageInputProps.cwdWritePath`. */
 	cwdWritePath?: DirectoryWritePath;
@@ -405,7 +490,10 @@ type ChatContentProps = {
 		asks?: SessionAskFrame | null;
 		/** Catalogue source locality; absence is not proof of local serving. */
 		servingLocality?: "local" | "remote";
-		onCommand?: (invocation: SlashCommandInvocation) => void;
+		onCommand?: (
+			invocation: SlashCommandInvocation,
+			anchor?: HTMLElement,
+		) => void;
 		/** The rungs `/effort` accepts; see `SessionStatusStripProps`. */
 		effortEntities?: readonly unknown[];
 		/** A chosen model the owner has not confirmed; see `SessionStatusStripProps`. */
@@ -429,7 +517,10 @@ type ChatContentProps = {
 		 * unless the backend advertises the capability — which is what leaves the two
 		 * readings inert with today's copy on a backend that cannot honour a pick.
 		 */
-		onOpenDraftPicker?: (destination: DraftPickerDestination) => void;
+		onOpenDraftPicker?: (
+			destination: DraftPickerDestination,
+			anchor?: HTMLElement,
+		) => void;
 		/**
 		 * Where a draft's resolution IS, while it has no reading yet; see
 		 * `SessionStatusStripProps["draftResolution"]`.
@@ -441,6 +532,12 @@ type ChatContentProps = {
 		 * `SessionStatusStripProps["held"]`.
 		 */
 		held?: boolean;
+		/**
+		 * The readings are Frame-1 cached metadata from the in-memory paint cache
+		 * while the live snapshot is still in flight (round 4, D2b). Forwarded
+		 * verbatim to the composer beside `held`.
+		 */
+		cached?: boolean;
 		/**
 		 * The readings were DROPPED at a spent retry budget rather than never
 		 * painted. Forwarded verbatim to the composer; see
@@ -468,6 +565,8 @@ type ChatContentProps = {
 	 * forwarded verbatim to the composer. See `MessageInputProps.paneHasSession`.
 	 */
 	paneHasSession?: boolean;
+	/** See `MessageInputProps.reserveConversationChrome`. */
+	reserveConversationChrome?: boolean;
 	/**
 	 * The dispatcher's own note surface, borrowed by the composer so a staged
 	 * reassembly and an unanswerable name list can say what happened. Forwarded
@@ -535,6 +634,13 @@ type ChatContentProps = {
 		 * backend that cannot interrupt.
 		 */
 		turnAlive: boolean;
+		/**
+		 * The resolved default busy-send mode (`delivery.busy_default`), read at
+		 * render from the shared settings query. The composer's busy placeholder
+		 * and send hint name what Enter does, and they must name the mode the page
+		 * will resolve, not a hard-coded steer.
+		 */
+		busyDefaultMode?: ComposerDeliveryMode;
 		/**
 		 * The Stop press's own window: `"pending"` from the press until its
 		 * receipt or its bound; `"awaiting-end"` once a receipt confirmed the
@@ -673,6 +779,15 @@ type ChatContentProps = {
 		 */
 		onReviseAsk?: (askId: string, answers: Record<string, string[]>) => void;
 		/**
+		 * Send an answer AS THE OPERATOR after main's native confirmation sheet
+		 * (`AskPanelProps.onConfirm`); `revise` from the change form.
+		 */
+		onConfirmAsk?: (
+			askId: string,
+			answers: Record<string, string[]>,
+			revise: boolean,
+		) => void;
+		/**
 		 * PUT AN OPEN ASK AWAY without answering it (harness PR #2833, SA-D5).
 		 *
 		 * Raised to `SessionPanel` beside its three siblings for their reason: the
@@ -787,6 +902,13 @@ type ChatContentProps = {
 	 */
 	childrenOpenable?: boolean;
 	/**
+	 * Whether a child can be MESSAGED from its reader: the `subagent_messaging`
+	 * capability (`docs/SUBAGENT_COMPOSER.md` § 5). Read by the page beside
+	 * `childrenOpenable` and threaded the same way; false keeps the reader's
+	 * read-only foot.
+	 */
+	childrenMessageable?: boolean;
+	/**
 	 * The composer's `@` affordance, folded by the page that owns both halves of
 	 * the question (the harness's `references` capability and whether the next send
 	 * is a steer) and forwarded verbatim to the composer. See
@@ -807,6 +929,18 @@ type ChatContentProps = {
 	 * reader's refresh cadence (`§ 5.3`).
 	 */
 	pulses?: Readonly<Record<string, number>>;
+	/**
+	 * Last measured pane dimensions carried across unkeyed `ChatPage` switches so
+	 * freshly mounted conversation panels start on Render 1 with the exact
+	 * `paneRowWidth` and `isSmallView` (no pre-paint `useLayoutEffect` double
+	 * render or narrow-window `canvasDocked` flash).
+	 */
+	paneLayoutRef?: MutableRefObject<ChatPaneLayout>;
+};
+
+export type ChatPaneLayout = {
+	paneRowWidth: number;
+	isSmallView: boolean;
 };
 
 /**
@@ -823,6 +957,8 @@ const CANONICAL_NONEMPTY: Message[] = [
 ];
 /** One shared empty map, so an absent pulse prop costs no render churn. */
 const EMPTY_PULSES: Readonly<Record<string, number>> = {};
+const EMPTY_CONSOLE_UNSEEN_MARKS: readonly ConsoleUnseenMark[] = [];
+const EMPTY_DIGESTS: readonly (string | null)[] = [];
 /**
  * The composer band's only question is whether anything is painted ABOVE it,
  * and a readable failure notice counts: while the transcript is saying why it
@@ -940,6 +1076,8 @@ const CHAT_COLUMN_MIN_PX = CHAT_PANE_MIN_PX;
 
 export const ChatContent: FC<ChatContentProps> = React.memo(
 	({
+		workspaceTabs,
+		workspaceNotice,
 		activeTab,
 		onTabChange,
 		agentName,
@@ -949,12 +1087,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		deviceSlot,
 		draftTargetSlot,
 		deviceNotice,
+		remoteRuns,
 		deviceHold,
 		renameSessionId,
 		renameSlotReserved,
 		createdHere = false,
 		onOpenOptions,
 		onStartNewChat,
+		onCreateWorkSession,
+		onOpenWorkSession,
 		isOptionsSidebarOpen,
 		onCloseOptions,
 		agentId,
@@ -978,7 +1119,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		messageInputRef,
 		cwd,
 		sessionId,
+		consoleOwner: consoleOwnerProp,
 		turnTerminal,
+		runsEnded,
 		cwdWritePath,
 		cwdPending,
 		cwdPendingAccepted,
@@ -989,6 +1132,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		onSlashCommand,
 		onSlashNote,
 		paneHasSession,
+		reserveConversationChrome,
 		canonical,
 		undelivered = null,
 		runDetails,
@@ -1000,6 +1144,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		jobControls,
 		wakeAida,
 		childrenOpenable = false,
+		childrenMessageable = false,
 		/*
 		 * The composer's `@` affordance, folded by the page that owns both halves of
 		 * the question (the harness's capability and the turn's own state) and
@@ -1009,10 +1154,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		mentionsEnabled = false,
 		mentionsUnsupported = false,
 		pulses,
+		paneLayoutRef,
 	}) => {
 		// Copy stays live across a backend locale change without touching tab state.
 		useI18nLocale();
-		const [isSmallView, setIsSmallView] = useState(false);
 		/*
 		 * The in-chat music generating card's live half (operator decision
 		 * a-69e7): the SAME job rows the Jobs panel paints, keyed by job id, and
@@ -1135,10 +1280,15 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			projectsBySession,
 			linkedProjects.data,
 		);
-		/* The turn-end refresh lives beside the read it keeps current (R1-3). */
+		const runEndSignal = runsEnded ?? turnTerminal;
+		/* The run-end refresh lives beside the read it keeps current (R1-3).
+		 * Triggered on `runsEnded` (`agent_end`) so intermediate tool rounds stay
+		 * quiet; invalidates this session's link list plus active project
+		 * list/detail views while keeping other sessions' caches warm. */
 		useProjectReadsTurnRefresh(
-			turnTerminal,
+			runEndSignal,
 			projectsBySession && Boolean(sessionId),
+			sessionId,
 		);
 		/*
 		 * WHETHER THE OWNER QUEUES AN ADOPT PRESSED MID-TURN (`aside_adopt_queue`,
@@ -1206,8 +1356,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const archived = useCanonicalSessionsStore((state) =>
 			sessionId
 				? (state.archiveFacts[sessionId]?.archived ??
-						state.sessions.find((row) => row.session_id === sessionId)
-							?.archived) === true
+						(state.sessionsById
+							? state.sessionsById[sessionId]
+							: state.sessions?.find((row) => row.session_id === sessionId)
+						)?.archived) === true
 				: false,
 		);
 		/*
@@ -1248,7 +1400,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const listedNow = useCanonicalSessionsStore((state) =>
 			sessionId
-				? state.sessions.some((row) => row.session_id === sessionId)
+				? (state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)) !==
+					undefined
 				: false,
 		);
 		/*
@@ -1282,7 +1437,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		) =>
 			sessionId
 				? sessionAgentTarget(
-						state.sessions.find((row) => row.session_id === sessionId),
+						state.sessionsById
+							? state.sessionsById[sessionId]
+							: state.sessions?.find((row) => row.session_id === sessionId),
 					)
 				: null;
 		const avatarAgentId = useCanonicalSessionsStore(
@@ -1359,8 +1516,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * condensation, align walk included.
 		 */
 		const openFrameForPane = useMemo(
-			() => openFrameFacts(canonical?.view.history),
-			[canonical?.view.history],
+			() =>
+				openFrameFacts(canonical?.view.history) ??
+				canonical?.view.cachedOpenFrame ??
+				null,
+			[canonical?.view.history, canonical?.view.cachedOpenFrame],
 		);
 		const canonicalStop = useMemo(
 			() =>
@@ -1429,8 +1589,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const temporaryRow = useCanonicalSessionsStore((state) =>
 			temporaryEnabled && sessionId
-				? (state.sessions.find((row) => row.session_id === sessionId)
-						?.temporary ?? null)
+				? ((state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)
+					)?.temporary ?? null)
 				: null,
 		);
 		const temporaryInfoNow = temporaryInfo(
@@ -1477,28 +1639,41 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const requestSessionDelete = useCanonicalSessionsStore(
 			(state) => state.requestSessionDelete,
 		);
+		const hasDraftPeer = useCanonicalSessionsStore((state) =>
+			!sessionId ? Boolean(state.drafts[agentId]?.peer) : false,
+		);
+		const isTemporarySession =
+			temporaryEnabled &&
+			(temporaryInfoNow !== null || (draftTemporary === true && !draftPeer));
+		const isFreshSession =
+			!hasDraftPeer &&
+			(!sessionId ||
+				(canonical
+					? canonical.view.transcript.records.length === 0 &&
+						!canonical.view.awaitingHydration &&
+						!canonical.starting
+					: messages.length === 0));
+		const handleContinueInNewUnsharedSession = useCallback(() => {
+			// Fresh unshared session without carrying history or draft text from the sealed work session.
+			useCanonicalSessionsStore.getState().startNewChat();
+			onStartNewChat?.();
+		}, [onStartNewChat]);
+		const guardWork = useGuardSessionWorkControl({
+			sessionId,
+			isFreshSession,
+			isTemporary: isTemporarySession,
+			onCreateWorkSession,
+			onOpenWorkSession,
+			onContinueInNewSession: handleContinueInNewUnsharedSession,
+		});
 
-		useEffect(() => {
-			if (!chatContainerRef.current) {
-				return;
-			}
-
-			const resizeObserver = new ResizeObserver((entries) => {
-				for (const entry of entries) {
-					if (entry.contentRect.width < 550) {
-						setIsSmallView(true);
-					} else {
-						setIsSmallView(false);
-					}
-				}
-			});
-
-			resizeObserver.observe(chatContainerRef.current);
-
-			return () => {
-				resizeObserver.disconnect();
-			};
-		}, []);
+		const isSmallView = useIsSmallChatView(
+			chatContainerRef,
+			paneLayoutRef?.current.isSmallView ?? false,
+		);
+		useLayoutEffect(() => {
+			if (paneLayoutRef) paneLayoutRef.current.isSmallView = isSmallView;
+		}, [paneLayoutRef, isSmallView]);
 
 		/*
 		 * THE RIGHT SLOT'S ONE WIDTH (#677), declared here because this is the
@@ -1547,15 +1722,20 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * retry that could send nothing — the honest half of §G3's control, and the same
 		 * rule the rest of this pane applies to controls that would have no effect.
 		 */
+		const canonicalRecords = canonical?.view.transcript.records ?? null;
 		const stoppedRetryText = useMemo(() => {
-			if (stoppedTurnAt === null || !canonical) return null;
-			const records = canonical.view.transcript.records;
-			for (let at = records.length - 1; at >= 0; at -= 1) {
-				const record = records[at];
+			if (guardWork.readOnly || stoppedTurnAt === null || !canonicalRecords) {
+				return null;
+			}
+			for (let at = canonicalRecords.length - 1; at >= 0; at -= 1) {
+				const record = canonicalRecords[at];
 				if (record.kind === "user") return record.text;
 			}
 			return null;
-		}, [stoppedTurnAt, canonical]);
+		}, [guardWork.readOnly, stoppedTurnAt, canonicalRecords]);
+		const showComposer =
+			!guardWork.readOnly &&
+			(Boolean(canonical) || !(isLoadingMessages && messages.length === 0));
 
 		/*
 		 * The Files panel's producer, called exactly once and here because this is
@@ -1583,31 +1763,48 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * component re-renders on every transcript delta) would re-run the scan
 		 * effect on each of them.
 		 */
+		const hasCanonical = Boolean(canonical);
+		const canonicalHasMore = canonical?.view.transcript.hasMore ?? false;
+		const canonicalOldestId = canonical?.view.transcript.oldestId ?? null;
+		const canonicalLoadOlder = canonical?.view.loadOlder;
+		const canonicalLoadingOlder = canonical?.view.loadingOlder ?? false;
 		const scanRequest = useMemo(
 			() =>
-				filesViewOpen && canonical
+				filesViewOpen && hasCanonical && canonicalLoadOlder
 					? {
 							active: true,
-							hasMore: canonical.view.transcript.hasMore,
-							oldestId: canonical.view.transcript.oldestId,
-							loadOlder: canonical.view.loadOlder,
+							hasMore: canonicalHasMore,
+							oldestId: canonicalOldestId,
+							loadOlder: canonicalLoadOlder,
 							/*
 							 * The reader's own paging state, passed through so the scan can tell
 							 * its own page request apart from theirs: `loadOlder` answers both
 							 * with the same `false`, and only one of them means the history is
 							 * exhausted (round 2, R2-5).
 							 */
-							blocked: canonical.view.loadingOlder,
+							blocked: canonicalLoadingOlder,
 						}
 					: null,
-			[filesViewOpen, canonical],
+			[
+				filesViewOpen,
+				hasCanonical,
+				canonicalHasMore,
+				canonicalOldestId,
+				canonicalLoadOlder,
+				canonicalLoadingOlder,
+			],
 		);
 
 		// A capable backend owns membership: even an unsupported/error page is not
 		// permission for a local scanner to probe a remote path. Wait for negotiation.
+		// O(1) lookup via `sessionsById` instead of scanning `state.sessions`.
 		const remoteFiles = useCanonicalSessionsStore((state) =>
 			sessionId
-				? remoteOwnedId(state.sessions, state.placementFacts, sessionId)
+				? state.placementFacts[sessionId]?.locality === "remote" ||
+					(state.sessionsById
+						? state.sessionsById[sessionId]
+						: state.sessions?.find((row) => row.session_id === sessionId)
+					)?.locality === "remote"
 				: false,
 		);
 		const allowLegacyFiles =
@@ -1655,6 +1852,35 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const [readerChildId, setReaderChildId] = useState<string | null>(null);
 		const listOnScreen = isRunPanelOpen && readerChildId === null;
 		/*
+		 * THE READER'S PRESENCE, PUBLISHED TO THE LAYOUT STORE
+		 * (`docs/SUBAGENT_COMPOSER.md` § 5): the "Split evenly" preset is a term in
+		 * `resolveRightSlotWidth`, which cannot read this component's state, and
+		 * the lane above the row resolves the same width from the store alone. One
+		 * writer (here, where `readerChildId` lives), cleared on unmount so a
+		 * conversation switch cannot leave the slot split over a roster.
+		 */
+		const setRunReaderOpen = useUiPreferencesStore(
+			(state) => state.setRunReaderOpen,
+		);
+		const readerOpen = isRunPanelOpen && readerChildId !== null;
+		useEffect(() => {
+			setRunReaderOpen(readerOpen);
+			return () => setRunReaderOpen(false);
+		}, [readerOpen, setRunReaderOpen]);
+		const rightSlotSplit = useUiPreferencesStore(
+			(state) => state.rightSlotSplit,
+		);
+		const setRightSlotSplit = useUiPreferencesStore(
+			(state) => state.setRightSlotSplit,
+		);
+		const readerSplit = useMemo(
+			() => ({
+				on: rightSlotSplit,
+				onToggle: () => setRightSlotSplit(!rightSlotSplit),
+			}),
+			[rightSlotSplit, setRightSlotSplit],
+		);
+		/*
 		 * Closing the pane drops the reader: the child belongs to one session's lineage,
 		 * and a reader left set would acknowledge its row while nothing is on screen.
 		 */
@@ -1664,21 +1890,23 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const openTabs = (canvasState ?? defaultCanvasState).openTabs;
 		const selectedTabId = (canvasState ?? defaultCanvasState).selectedTabId;
 		const files = (canvasState ?? defaultCanvasState).files;
-		// The one number the panel, the view switcher and the canvas button all
-		// state: how many files the agent has been seen to touch.
-		// One inventory owns both the rail and the open canvas. Reading a disabled
-		// legacy scanner here made the rail deny files the backend already listed.
-		const indexedFiles = useSessionFiles(sessionId, true, turnTerminal);
+		// Gate backend file-index pagination on the Canvas drawer being open (not
+		// solely the Files segment) so cold opens and rapid session switches skip
+		// eager `/files` scans while opening Canvas on Documents populates the
+		// Files segment count immediately without flashing "0 files".
+		const indexedFiles = useSessionFiles(sessionId, isCanvasOpen, turnTerminal);
 		/*
-		 * The person's attachments, read ONCE here beside the file index: the live
-		 * records paint a new send immediately and the backend inventory supplies
-		 * the history that is not paged in. The rail, the Files segment and the
-		 * pinned Attachments section all read this one value.
+		 * The person's attachments, read ONCE here beside the file index.
+		 * `enableWhenAttached` scans `canonicalRecords` once inside the hook
+		 * instead of duplicating `attachmentsFromRecords` here, and `runEndSignal`
+		 * refreshes per finished run rather than per intermediate tool step.
 		 */
 		const userAttachments = useUserAttachments(
 			sessionId,
-			canonical?.view.transcript.records ?? null,
-			turnTerminal,
+			canonicalRecords,
+			runEndSignal,
+			isCanvasOpen,
+			{ enableWhenAttached: true },
 		);
 		/*
 		 * What the inventory refused to copy out (Q1), for the transcript's
@@ -1698,17 +1926,38 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				}),
 			[attachmentItems, attachmentVerdicts],
 		);
-		const mentionedFileCount = combinedFileCount(
-			indexedFiles.mode === "index"
-				? indexedFiles.total
-				: (canvasState ?? defaultCanvasState).mentionedFiles.length,
-			indexedFiles.mode === "index"
-				? indexedFiles.rows.map((row) =>
-						row.ref.type === "artifact" ? row.ref.digest : null,
-					)
-				: [],
-			userAttachments,
+		const canvasMentionedCount = (canvasState ?? defaultCanvasState)
+			.mentionedFiles.length;
+		const indexedMode = indexedFiles.mode;
+		const indexedTotal = indexedFiles.total;
+		const indexedRows = indexedFiles.rows;
+		const mentionedFileCount = useMemo(
+			() =>
+				combinedFileCount(
+					indexedMode === "index" ? indexedTotal : canvasMentionedCount,
+					indexedMode === "index"
+						? indexedRows.map((row) =>
+								row.ref.type === "artifact" ? row.ref.digest : null,
+							)
+						: EMPTY_DIGESTS,
+					userAttachments,
+				),
+			[
+				indexedMode,
+				indexedTotal,
+				indexedRows,
+				canvasMentionedCount,
+				userAttachments,
+			],
 		);
+
+		const canvasFileCount =
+			indexedFiles.mode === "negotiating" ||
+			(indexedFiles.mode === "index" &&
+				indexedFiles.state !== "ready" &&
+				indexedFiles.total === 0)
+				? null
+				: mentionedFileCount;
 
 		// The slot's ONE default while nothing has been dragged
 		// (`DEFAULT_RIGHT_SLOT_WIDTH`, #872 follow-up): the run panel opens at the
@@ -1798,26 +2047,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			isAskDrawerOpen && askDrawerScope === "session" && Boolean(sessionId);
 		const setAskDrawerOpen = useUiPreferencesStore((s) => s.setAskDrawerOpen);
 		const requestAskOpen = useUiPreferencesStore((s) => s.requestAskOpen);
-		/*
-		 * Whether a right-slot pane occupies the window's right edge, which is what
-		 * decides whether the CHAT HEADER has to reserve the OS controls' corner (chat
-		 * redesign §J4).
-		 *
-		 * IT READS THE STORE'S ONE DERIVATION rather than restating the flags (#868):
-		 * the disjunction that used to live here was a second copy of
-		 * `activeRightSlotPane`, and it disagreed with the resolver exactly when a
-		 * flag outlived the route that could draw it - the header then reserved a
-		 * corner for a pane that was not on screen, and the lane and the column
-		 * followed the same stale answer. `resolveRightSlotOccupied` is the
-		 * drawable-aware sibling of the width resolver, and the two read the same
-		 * claim and the same route facts, so the header, the lane and the column
-		 * cannot disagree.
-		 *
-		 * The header is the only candidate this component renders for that corner: a
-		 * pane's own toolbar reserves it in its own row, which is why the truth of this
-		 * expression is passed as the NEGATION above.
-		 */
-		const rightSlotOccupied = useUiPreferencesStore(resolveRightSlotOccupied);
 
 		/*
 		 * THE ASKS DOOR: the entry point the sidebar's `All asks` row used to be.
@@ -1902,21 +2131,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const runPanelRowRef = useRef<HTMLDivElement | null>(null);
 		const chatColumnRef = useRef<HTMLDivElement | null>(null);
-		const [paneRowWidth, setPaneRowWidth] = useState(0);
-		const paneRowWidthRef = useRef(0);
+		const initialPaneRowWidth = paneLayoutRef?.current.paneRowWidth ?? 0;
+		const [paneRowWidth, setPaneRowWidth] = useState(initialPaneRowWidth);
+		const paneRowWidthRef = useRef(initialPaneRowWidth);
 		useLayoutEffect(() => {
 			const row = runPanelRowRef.current;
 			if (!row) return;
 			const measure = () => {
 				const width = row.getBoundingClientRect().width;
+				const prev = paneRowWidthRef.current;
 				paneRowWidthRef.current = width;
-				setPaneRowWidth(width);
+				if (paneLayoutRef) paneLayoutRef.current.paneRowWidth = width;
+				if (width !== prev) setPaneRowWidth(width);
 			};
 			measure();
 			const observer = new ResizeObserver(measure);
 			observer.observe(row);
 			return () => observer.disconnect();
-		}, []);
+		}, [paneLayoutRef]);
 		/*
 		 * THE PRESENTATION FACT, read live rather than at render: the row's first
 		 * measurement is a layout effect, and a decision can run in the commit that
@@ -2082,6 +2314,55 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		);
 		const drawerTab = useNotificationDrawerTab((state) => state.tab);
 		const setDrawerTab = useNotificationDrawerTab((state) => state.setTab);
+		const [inlineAskReveal, setInlineAskReveal] =
+			useState<InlineAskReveal | null>(null);
+		const handleInlineAskReveal = useCallback(
+			(request: InlineAskReveal) => {
+				// The question may have closed or the route changed between paint and press.
+				// Never turn a stale press into the ordinary drawer's head-card intent.
+				if (
+					!canonical.onAnswerAsk ||
+					!sessionAsksViewRef.current.rows.some(
+						(row) =>
+							row.canAnswer &&
+							matchesInlineAsk(request.target, sessionId, row.ask),
+					)
+				)
+					return;
+				setDrawerTab("asks");
+				setInlineAskReveal(request);
+				setAskDrawerOpen(true, "session");
+			},
+			[canonical.onAnswerAsk, sessionId, setAskDrawerOpen, setDrawerTab],
+		);
+		const inlineAskItems = useMemo(
+			() =>
+				inlineAsks(
+					sessionId,
+					askQueueView(askFrame, canonical.askOutcomes, sessionId).rows,
+				),
+			[askFrame, canonical.askOutcomes, sessionId],
+		);
+		const inlineAskFeed = useMemo(
+			() => ({
+				sessionId: sessionId ?? null,
+				items: inlineAskItems,
+				onAnswer: canonical.onAnswerAsk ? handleInlineAskReveal : undefined,
+			}),
+			[canonical.onAnswerAsk, handleInlineAskReveal, inlineAskItems, sessionId],
+		);
+		const clearInlineAskReveal = useCallback((request: InlineAskReveal) => {
+			setInlineAskReveal((current) => (current === request ? null : current));
+		}, []);
+		// An unconsumed landing belongs to this open, not a later visit to the route.
+		useEffect(() => {
+			if (
+				inlineAskReveal &&
+				(!sessionAsksOpen || inlineAskReveal.target.sessionId !== sessionId)
+			) {
+				clearInlineAskReveal(inlineAskReveal);
+			}
+		}, [clearInlineAskReveal, inlineAskReveal, sessionAsksOpen, sessionId]);
 		const headerAsksCount = headerAsksSession
 			? askAttentionCount(sessionAsksView)
 			: fleetAsks.outstanding;
@@ -2170,14 +2451,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * is: the marks are window state scoped to a conversation, and this component is
 		 * where the conversation's identity lives.
 		 */
-		const consoleUnseenAll = useUiPreferencesStore((s) => s.consoleUnseen);
-		const consoleUnseenMarks = useMemo(
-			() =>
-				sessionId === null
-					? []
-					: consoleUnseenAll.filter((mark) => mark.sessionId === sessionId),
-			[consoleUnseenAll, sessionId],
-		);
+		const consoleOwner = consoleOwnerProp ?? sessionId ?? DRAFT_CONSOLE_OWNER;
+		// Narrow to a primitive key over ONLY this conversation's marks so console
+		// completions in other conversations do not re-render this pane.
+		const consoleUnseenKey = useUiPreferencesStore((s) => {
+			let key = "";
+			for (const mark of s.consoleUnseen) {
+				if (mark.sessionId === consoleOwner) {
+					key += `${mark.surface}:${mark.at}|`;
+				}
+			}
+			return key;
+		});
+		const consoleUnseenMarks = useMemo(() => {
+			if (!consoleUnseenKey) return EMPTY_CONSOLE_UNSEEN_MARKS;
+			return useUiPreferencesStore
+				.getState()
+				.consoleUnseen.filter((mark) => mark.sessionId === consoleOwner);
+		}, [consoleUnseenKey, consoleOwner]);
 		const consoleUnseenPulsing = useConsoleBlipPulse(consoleUnseenMarks);
 		/*
 		 * THE CONSOLE'S LIVENESS FACT, for the rail item's active treatment. The pane
@@ -2189,7 +2480,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			(s) => s.consoleLiveSurface,
 		);
 		const consoleLiveCount =
-			consoleLiveSurface !== null && consoleLiveSurface.sessionId === sessionId
+			consoleLiveSurface !== null &&
+			consoleLiveSurface.sessionId === consoleOwner
 				? consoleLiveSurface.count
 				: 0;
 
@@ -2205,19 +2497,21 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 */
 		const codeRequestsQuery = useCodeRequests(sessionId ?? null, {
 			/*
-			 * THE RAIL DOES NOT POLL. It is ambient chrome whose counts ride the feed
-			 * frame and the window-focus refetch (§D.5); `sessionLive` is irrelevant
-			 * with `visible: false`, so it is stated as the false it is rather than
-			 * read from the transport - "live" now means A TURN IS RUNNING (the
-			 * amended rule QA round 1's Q-2 forced), and only the pane's timer reads
-			 * it.
+			 * THE RAIL DOES NOT POLL. Request `summary_only=1` while the code-review
+			 * pane is closed so large ledgers (1,000+ refs) return counts and
+			 * attention cause without shipping every row on open; switch to the full
+			 * query key when the pane opens so both share one cache entry.
 			 */
 			visible: false,
 			sessionLive: false,
+			summaryOnly: !isCodeReviewPaneOpen,
 		});
-		const codeRows = codeRequestsQuery.data?.rows ?? [];
-		const codeGroups = groupRows(codeRows);
-		const codeAttentionCause = attentionCause(codeRows);
+		const codeRequestsData = codeRequestsQuery.data;
+		const codeRows = codeRequestsData?.rows ?? EMPTY_CODE_ROWS;
+		const codeSummary = useMemo(
+			() => summarizeCodeRequests(codeRequestsData),
+			[codeRequestsData],
+		);
 
 		/*
 		 * How many approvals THIS conversation's agent is waiting on, for the header
@@ -2620,7 +2914,162 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				view
 			);
 
-		return (
+		const headerAgentAvatar = useMemo(
+			() =>
+				avatarAgentId
+					? {
+							agentId: avatarAgentId,
+							agentName: avatarAgentName,
+							sha256: agentAvatarSha,
+							owned: agentAvatarOwned,
+						}
+					: null,
+			[avatarAgentId, avatarAgentName, agentAvatarSha, agentAvatarOwned],
+		);
+		const handleToggleBrowser = useCallback(
+			() =>
+				setBrowserPaneOpen(!useUiPreferencesStore.getState().isBrowserPaneOpen),
+			[setBrowserPaneOpen],
+		);
+		const handleToggleAsks = useCallback(() => {
+			/*
+			 * THE MENU ROW IS A TOGGLE IN THIS CONVERSATION'S SCOPE, and its
+			 * OPEN is where the request is written (round-1 Q1).
+			 * AND THE CLOSE IS THE KIND THE USER ASKED FOR (#1079).
+			 */
+			if (headerAsksOpen) {
+				setAskDrawerOpen(false, headerAsksScope, {
+					dismissSlot: true,
+				});
+				return;
+			}
+			setAskDrawerOpen(true, headerAsksScope);
+			requestAskOpen(headerAsksScope);
+		}, [headerAsksOpen, headerAsksScope, setAskDrawerOpen, requestAskOpen]);
+		const headerTemporaryDraft = useMemo(
+			() =>
+				draftTemporary === undefined
+					? undefined
+					: {
+							on: draftTemporary && !draftPeer,
+							peerDestination: draftPeer,
+							onToggle: (on: boolean) => setDraftTemporary(agentId, on),
+						},
+			[draftTemporary, draftPeer, setDraftTemporary, agentId],
+		);
+		const handleKeepTemporary = useCallback(
+			() => void writeTemporary(false),
+			[writeTemporary],
+		);
+		const handleMakeTemporary = useCallback(
+			() => setMakeTemporaryOpen(true),
+			[],
+		);
+		const handleRequestDelete = useCallback(() => {
+			if (sessionId) requestSessionDelete(sessionId);
+		}, [sessionId, requestSessionDelete]);
+		const handleOpenConsole = useCallback(() => {
+			if (!sessionId && useUiPreferencesStore.getState().isConsolePaneOpen) {
+				setConsolePaneOpen(false);
+				return;
+			}
+			setConsolePaneOpen(true);
+			requestConsoleOpen(consoleOwner);
+		}, [sessionId, setConsolePaneOpen, requestConsoleOpen, consoleOwner]);
+		const handleOpenCodeReview = useCallback(
+			() =>
+				setCodeReviewPaneOpen(
+					!useUiPreferencesStore.getState().isCodeReviewPaneOpen,
+				),
+			[setCodeReviewPaneOpen],
+		);
+		const handleCloseRunPanel = useCallback(
+			() => setRunPanelOpen(false),
+			[setRunPanelOpen],
+		);
+		const handleCloseBrowserPane = useCallback(
+			() => setBrowserPaneOpen(false),
+			[setBrowserPaneOpen],
+		);
+		const handleCloseConsolePane = useCallback(
+			() => setConsolePaneOpen(false),
+			[setConsolePaneOpen],
+		);
+		const handleCloseCodeReviewPane = useCallback(
+			() => setCodeReviewPaneOpen(false),
+			[setCodeReviewPaneOpen],
+		);
+		const consoleDraftProp = useMemo(
+			() => (isDraftConsoleOwner(consoleOwner) ? { cwd } : null),
+			[consoleOwner, cwd],
+		);
+		const askInlineAnswer = useMemo(
+			() =>
+				sessionId && inlineAskReveal?.target.sessionId === sessionId
+					? {
+							sessionId,
+							request: inlineAskReveal,
+							handled: clearInlineAskReveal,
+						}
+					: undefined,
+			[sessionId, inlineAskReveal, clearInlineAskReveal],
+		);
+		const handleCloseAskDrawerWithTab = useCallback(
+			(options?: AskDrawerCloseOptions) => {
+				setDrawerTab(null);
+				handleCloseAskDrawer(options);
+			},
+			[handleCloseAskDrawer, setDrawerTab],
+		);
+		const handleAskCommand = useCallback(
+			(request: AskCommandRequest): boolean =>
+				sessionId ? fileAskCommand({ sessionId, ...request }) : false,
+			[sessionId],
+		);
+
+		const workspaceHeader = (
+			<ChatHeader
+				startWorkMenu={guardWork.startWorkMenu}
+				canvasConversationId={conversationId}
+				agentName={agentName}
+				agentAvatar={headerAgentAvatar}
+				description={description}
+				descriptionPending={descriptionPending}
+				identity={identity}
+				deviceSlot={deviceSlot}
+				draftTargetSlot={draftTargetSlot}
+				renameSessionId={renameSessionId}
+				renameSlotReserved={renameSlotReserved}
+				/*
+				 * THE COPY-SESSION-ID READ (#893): the same canonical id this component already
+				 * carries as its own `sessionId` prop, passed on unchanged so the header's
+				 * overflow menu copies what the pane is showing. Undefined on a draft, where
+				 * the item is simply not drawn.
+				 */
+				sessionId={sessionId}
+				onOpenOptions={onOpenOptions}
+				/* The toolbar now spans both panes and owns the native trailing reservation. */
+				reserveTrailingChrome={true}
+				onToggleBrowser={handleToggleBrowser}
+				onToggleAsks={handleToggleAsks}
+				asksScope={headerAsksScope}
+				asksOpen={headerAsksOpen}
+				archiveEnabled={archiveEnabled}
+				archived={archived}
+				onSetArchived={sessionId ? archiveFromHeader : undefined}
+				temporaryEnabled={temporaryEnabled}
+				temporary={temporaryInfoNow}
+				temporaryDraft={headerTemporaryDraft}
+				onKeepTemporary={sessionId ? handleKeepTemporary : undefined}
+				onMakeTemporary={sessionId ? handleMakeTemporary : undefined}
+				deleteEnabled={deleteEnabled}
+				onRequestDelete={sessionId ? handleRequestDelete : undefined}
+				onOpenConsole={handleOpenConsole}
+				onOpenCodeReview={handleOpenCodeReview}
+			/>
+		);
+
+		const paneRow = (
 			/*
 			 * The chat column's height chain, stated once so it cannot drift back.
 			 *
@@ -2668,7 +3117,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				 * must not be able to move its contents; nothing here ever needed to scroll
 				 * this row, and the scene now asserts `scrollLeft === 0` on it in every frame.
 				 */
-				className="relative flex h-full w-full flex-row overflow-clip"
+				className="relative flex min-h-0 w-full flex-1 flex-row overflow-clip"
 			>
 				{/*
 				 * THE OPEN POLICY'S LIVE REGION (design review round 1, D1), and it is
@@ -2736,11 +3185,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 					 * canonical user bubble carries a note. Each is annotated where it
 					 * sits.
 					 *
-					 * `panel-top-pad` because the chat route is a flush panel route
-					 * (`ChatPage`'s root, design round 1, D1): this column's `canvas`
-					 * ground starts at y0 under the transparent lane, and the pad is
-					 * what moves the header below the OS controls. It is padding, not
-					 * a margin, so the ground stays continuous through the strip.
+					 * The frame starts below the titlebar and owns the canvas paint.
+					 * This column keeps only its scroll box and its semantic role.
 					 */}
 					<div
 						ref={chatContainerRef}
@@ -2750,14 +3196,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * column's inline-end edge, and it is a SCROLLBAR clearance rather than
 						 * spacing. `CHAT_SEAM_INSET_PX` carries the numbers and the reasoning
 						 * (the separator reaches 6px in, the bar is 8px wide and sat flush).
-						 *
-						 * AN INLINE STYLE, not a conditional class, for two reasons. This
-						 * element's class attribute is a literal thumbprint two guards read
-						 * (`lane-leading.test.mjs`: a full-height column wears `panel-top-pad`
-						 * and paints `bg-canvas`, matched as one string), and moving it into a
-						 * `cn(...)` call broke both of that file's cases; and the value is a
-						 * pixel measured against the band's reach, the same class of value
-						 * `PaneSlot` sets inline for its width.
 						 *
 						 * It sits on this inner surface rather than on the column itself so the
 						 * column's own box - the width the right pane's capacity is measured
@@ -2769,7 +3207,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								? { paddingInlineEnd: CHAT_SEAM_INSET_PX }
 								: undefined
 						}
-						className="panel-top-pad flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
+						className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
 					>
 						{/* Chat header */}
 						{/*
@@ -2782,179 +3220,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * ASKS first for the archive half and writes straight through for the
 						 * restore.
 						 */}
-						<ChatHeader
-							canvasConversationId={conversationId}
-							agentName={agentName}
-							agentAvatar={
-								avatarAgentId
-									? {
-											agentId: avatarAgentId,
-											agentName: avatarAgentName,
-											sha256: agentAvatarSha,
-											owned: agentAvatarOwned,
-										}
-									: null
-							}
-							description={description}
-							descriptionPending={descriptionPending}
-							identity={identity}
-							deviceSlot={deviceSlot}
-							draftTargetSlot={draftTargetSlot}
-							renameSessionId={renameSessionId}
-							renameSlotReserved={renameSlotReserved}
-							/*
-							 * THE COPY-SESSION-ID READ (#893): the same canonical id this component already
-							 * carries as its own `sessionId` prop, passed on unchanged so the header's
-							 * overflow menu copies what the pane is showing. Undefined on a draft, where
-							 * the item is simply not drawn.
-							 */
-							sessionId={sessionId}
-							onOpenOptions={onOpenOptions}
-							/*
-							 * EXACTLY ONE OWNER, DERIVED FROM THE STORE RATHER THAN MEASURED (chat
-							 * redesign §J4). The right slot is exclusive - `claimRightSlot` clears the
-							 * other panes when one opens - so either this header or an open pane's
-							 * toolbar reaches the panel rail's left edge, and the two are never both
-							 * true. That is the whole reason the reservation needs no measurement and
-							 * no `ResizeObserver`: this component is the only one that renders both
-							 * candidates, and the store already holds the fact. A pane's own toolbar
-							 * reserves the corner in its own row (see the toolbars' note). The width
-							 * reserved is what the OS buttons extend PAST the rail (#872), which the
-							 * spacer's utility reads from the shell.
-							 */
-							reserveTrailingChrome={!rightSlotOccupied}
-							/* THE PANELS' MENU DOOR: the four rail triggers moved to the panel rail
-							   (rendered below through `InPanelRailHost`), and the header's `...` menu
-							   keeps their four entries - now five, the asks row joining in #896 when
-							   its trigger left the header for the rail (the menu's own comment states
-							   why parity requires it). The browser toggle is declared here for that
-							   menu; the rail declares its own press from the same store field. */
-							onToggleBrowser={() => setBrowserPaneOpen(!isBrowserPaneOpen)}
-							/*
-							 * THE ASKS DOOR, AS THE HEADER CARRIES IT NOW (#896): the trigger became
-							 * the rail's item (rendered below), and this prop feeds the menu's asks
-							 * row - always present, as the rail's item is (the always-visible rail,
-							 * D1: a scope whose backend offers no asks opens a drawer that says so),
-							 * a toggle onto the drawer in the scope this conversation resolves to (see
-							 * the block above). The press TOGGLES rather than only opening, so the
-							 * row is the same door in both directions - the browser row's own idiom
-							 * beside it - and its OPEN arm also writes the lane's open request
-							 * (round-1 Q1): the row cannot signal its press through focus, so the
-							 * request is what tells the drawer the open was the user's own (see the
-							 * handler below).
-							 */
-							onToggleAsks={() => {
-								/*
-								 * THE MENU ROW IS A TOGGLE IN THIS CONVERSATION'S SCOPE, and its
-								 * OPEN is where the request is written (round-1 Q1). The row cannot
-								 * signal its press through focus — Radix hands the keyboard back
-								 * to this menu's own trigger when it closes — so `askOpenIntent`
-								 * is what tells the drawer it was pressed, exactly as a door's
-								 * focus does for the chip and the rail item (`ask-drawer.tsx`'s
-								 * entry move). Written after the open, in the console trigger's
-								 * own order one control over: the claim is what shows the pane;
-								 * the request is what marks the open as the user's.
-								 */
-								/*
-								 * AND THE CLOSE IS THE KIND THE USER ASKED FOR (#1079,
-								 * UX round 1 U1/U2): this row is a toggle the user pressed, so
-								 * "Close asks" must mean here what it means on the rail item
-								 * and on the drawer's X - an empty slot - rather than handing
-								 * back the pane it displaced. One screen, one label, one
-								 * outcome; the request above is not a substitute for it (a
-								 * request is a statement about the OPEN, `dismissSlot` about the
-								 * SLOT).
-								 */
-								if (headerAsksOpen) {
-									setAskDrawerOpen(false, headerAsksScope, {
-										dismissSlot: true,
-									});
-									return;
-								}
-								setAskDrawerOpen(true, headerAsksScope);
-								requestAskOpen(headerAsksScope);
-							}}
-							asksScope={headerAsksScope}
-							asksOpen={headerAsksOpen}
-							archiveEnabled={archiveEnabled}
-							archived={archived}
-							onSetArchived={
-								sessionId ? (next) => archiveFromHeader(next) : undefined
-							}
-							temporaryEnabled={temporaryEnabled}
-							temporary={temporaryInfoNow}
-							temporaryDraft={
-								draftTemporary === undefined
-									? undefined
-									: {
-											on: draftTemporary && !draftPeer,
-											peerDestination: draftPeer,
-											onToggle: (on) => setDraftTemporary(agentId, on),
-										}
-							}
-							onKeepTemporary={
-								sessionId ? () => void writeTemporary(false) : undefined
-							}
-							onMakeTemporary={
-								sessionId ? () => setMakeTemporaryOpen(true) : undefined
-							}
-							deleteEnabled={deleteEnabled}
-							onRequestDelete={
-								sessionId ? () => requestSessionDelete(sessionId) : undefined
-							}
-							onOpenConsole={
-								sessionId
-									? () => {
-											/*
-											 * THE ONE PLACE A USER'S OPEN IS DECLARED, and the two facts are
-											 * separate on purpose: claiming the slot is what shows the pane,
-											 * and the request is what tells the pane this open came from the
-											 * user — so it should run a first surface if the conversation has
-											 * none and put the caret in the terminal either way (the store's
-											 * `consoleOpenIntent` states the four ways this pane opens and why
-											 * only this one means "I am about to type").
-											 *
-											 * THE REQUEST NAMES THIS CONVERSATION, because the pane is remounted
-											 * on a session switch: a request still pending when the user switched
-											 * would otherwise be answered by the next conversation's pane, which
-											 * would run a shell nobody asked for there (agent review round 1, F-6).
-											 *
-											 * NEITHER IS DONE FOR THE OTHER TWO PATHS: a completion banner's
-											 * click and main's `reveal` push both claim this slot from
-											 * `app.tsx`, both already name a surface that exists, and the
-											 * reveal is not the user's gesture at all — an agent's surface
-											 * must not take the keyboard.
-											 */
-											setConsolePaneOpen(true);
-											requestConsoleOpen(sessionId);
-										}
-									: /*
-										 * ON A DRAFT THE ROW TOGGLES THE PANE AND FILES NO REQUEST (the
-										 * always-visible rail, D1, which retires design round 1's U3 rule for
-										 * the panel rows): the pane's draft state says "A console needs a
-										 * conversation", which is the answer to the press, and the request is
-										 * what spawns a console - there is no working directory to spawn one
-										 * in. The rail's console arm does the same (`togglePanelRailItem`).
-										 */
-										() => setConsolePaneOpen(!isConsolePaneOpen)
-							}
-							onOpenCodeReview={
-								/*
-								 * THE CODE REVIEW ENTRY (agent review round 1, N1): the `...` menu is
-								 * the keyboard door every other pane has ("so nothing is unreachable
-								 * at 800"), and its absence here left the pane rail-only. The write
-								 * toggles, and the header's own label reads the same store field, so
-								 * the two cannot disagree - `getState` rather than a rendered value
-								 * because the press must see the CURRENT pane, exactly as the canvas
-								 * row's own write does. Always offered, as the rail's door is (D3): on a
-								 * draft or a backend without the capability the pane opens to a notice.
-								 */
-								() =>
-									setCodeReviewPaneOpen(
-										!useUiPreferencesStore.getState().isCodeReviewPaneOpen,
-									)
-							}
-						/>
+
 						{temporaryEnabled && sessionId && (
 							<MakeTemporaryDialog
 								open={makeTemporaryOpen}
@@ -2971,6 +3237,9 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * transcript - not over the window's chrome, which belongs to the app.
 						 */}
 						{deviceNotice}
+						{/* The runs this pane bought: a fact that changes on its own, so it sits
+						 * where the transcript begins rather than inside it. */}
+						{remoteRuns}
 						{/*
 						 * THE STATUS STRIP AND THE COMPATIBILITY BAND, IN THE PANE (§F2, D3).
 						 *
@@ -3044,9 +3313,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									 * through the socket transport, and the transport is gone. */
 									<MusicJobsLiveContext.Provider value={musicJobsLive}>
 										<CanonicalTranscript
+											pagingSessionId={sessionId ?? null}
+											pagingNewSession={createdHere}
 											frontend={canonical.view.frontend}
 											transcript={canonical.view.transcript}
+											inlineAskFeed={inlineAskFeed}
 											openFrame={openFrameForPane}
+											cachedOlderRowsExist={canonical.view.cachedHasMore}
 											agentMark={agentAvatar}
 											agentName={agentSpeakerName}
 											undelivered={undeliveredOnScreen}
@@ -3108,6 +3381,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											loadingOlder={canonical.view.loadingOlder}
 											onLoadOlder={canonical.view.loadOlder}
 											onLoadOlderOutcome={canonical.view.loadOlderDetailed}
+											onExpandSpan={canonical.view.expandSpan}
+											onLoadAround={canonical.view.loadAround}
 											olderFailed={canonical.view.olderFailed}
 											containerRef={messagesContainerRef}
 											isSmallView={isSmallView}
@@ -3196,15 +3471,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											 * The cached paint's own THREE facts, beside the rows it seeded: where
 											 * the reader was, whether a turn was running when this window
 											 * last showed the conversation, and whether those rows were all of it.
-											 * All are claims the snapshot corrects; all are one-shot reads of the
-											 * paint, not live state (`use-canonical-session` clears them in the
-											 * snapshot's commit).
+											 * These are not live state. The snapshot retires scroll and liveness;
+											 * only usable history can take over the cached rows' coverage.
 											 */
 											restoredScroll={canonical.view.paintScroll}
 											paintRunning={canonical.view.paintBusy}
 											/*
-											 * And the one the LAYOUT reads: a cached fragment shorter than the pane
-											 * must not top-anchor, or the page that lands moves every row.
+											 * A cached fragment keeps its anchor until usable history arrives.
 											 */
 											paintComplete={canonical.view.paintComplete}
 										/>
@@ -3273,6 +3546,19 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								/>
 							</div>
 						)}
+						{guardWork.bar ? (
+							<div
+								className={cn(
+									CHAT_COLUMN_CONTAINER,
+									CHAT_COLUMN_INSET,
+									guardWork.readOnly
+										? "w-full shrink-0 py-3"
+										: "w-full shrink-0 pt-2",
+								)}
+							>
+								<div className={CHAT_MEASURE}>{guardWork.bar}</div>
+							</div>
+						) : null}
 						{/*
 						 * THE BLOCKING DOCK, and the one rule a reader of both must know: once the
 						 * queue is on the wire, an ask-shaped `pending_gate` is the backend's
@@ -3280,7 +3566,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						 * same question twice (design §4, client rule N3). Approvals keep the
 						 * single slot untouched - they have no queue to appear in.
 						 */}
-						{gate !== null && (
+						{gate !== null && !guardWork.readOnly && (
 							<div
 								/*
 								 * SHRINKABLE, NOT `shrink-0` (design D1): the ask card used to be
@@ -3404,7 +3690,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								</div>
 							)}
 						{/* Message input */}
-						{(canonical || !(isLoadingMessages && messages.length === 0)) && (
+						{showComposer && (
 							<MessageInput
 								ref={messageInputRef}
 								onSendMessage={onSendMessage}
@@ -3516,6 +3802,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											}),
 										),
 								)}
+								busyDefaultMode={canonical?.busyDefaultMode}
 								conversationId={conversationId}
 								messages={
 									canonical
@@ -3661,6 +3948,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * both present on a draft pane (UX U1).
 								 */
 								paneHasSession={paneHasSession}
+								reserveConversationChrome={reserveConversationChrome}
 								/*
 								 * The SAME derived model the header trigger and the pane read, handed
 								 * to the composer so its status row states the plan's size without a
@@ -3749,7 +4037,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								}
 								turnTerminal={turnTerminal}
 								currentWorkingDirectory={cwd}
-								fileCount={mentionedFileCount}
+								fileCount={canvasFileCount}
 								fileIndex={indexedFiles}
 								attachments={userAttachments}
 								scan={filesScan}
@@ -3916,6 +4204,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * which is why this block is gated on it above.
 								 */
 								scope="session"
+								inlineAnswer={askInlineAnswer}
 								tabs={
 									notificationsEnabled && sessionId
 										? (() => {
@@ -3952,18 +4241,32 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 														tab === "updates" ? (
 															<DrawerUpdates sessionId={sessionId} />
 														) : null,
-													action: <DrawerBackToTop tab={tab} />,
+													action: (
+														<>
+															{/*
+															 * THE ALL-CONVERSATIONS DOOR, IN THE BAR (design spec S4): the strip's
+															 * first row used to carry it and cost the list 28px of height at
+															 * every width. Quiet link beside the scope it widens, and it asks for
+															 * the fleet scope exactly as the old tab did.
+															 */}
+															<DrawerAllConversations
+																onSelect={() => {
+																	setDrawerTab(null);
+																	setAskDrawerOpen(true, "fleet");
+																}}
+															/>
+															<DrawerBackToTop tab={tab} />
+														</>
+													),
 												};
 											})()
 										: undefined
 								}
-								onClose={(options) => {
-									setDrawerTab(null);
-									handleCloseAskDrawer(options);
-								}}
+								onClose={handleCloseAskDrawerWithTab}
 								onAnswer={canonical?.onAnswerAsk}
 								onDecline={canonical?.onDeclineAsk}
 								onRevise={canonical?.onReviseAsk}
+								onConfirm={canonical?.onConfirmAsk}
 								onDismiss={canonical?.onDismissAsk}
 								answering={Boolean(canonical?.admitting)}
 								outcomes={canonical?.askOutcomes}
@@ -3975,12 +4278,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								 * and the console pane that opens beside it answers it. Absent
 								 * without a conversation (nothing to type into).
 								 */
-								onCommand={
-									sessionId
-										? (request) => fileAskCommand({ sessionId, ...request })
-										: undefined
-								}
+								onCommand={sessionId ? handleAskCommand : undefined}
 								commandPlacementOf={() => readAskAgentPlacement(sessionId)}
+								approvalSessionIdOf={() => sessionId}
+								approvalPlacement={askApprovalPlacement}
 							/>
 						</PaneSlot>
 					</>
@@ -4053,6 +4354,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									pulses={pulses ?? EMPTY_PULSES}
 									childrenOpenable={childrenOpenable}
 									/*
+									 * The reader's composer (§ 5): the page's capability answer, the
+									 * SAME busy default the parent composer resolves its chords by, and
+									 * the split preset the header toggles.
+									 */
+									messagingEnabled={childrenMessageable}
+									busyDefault={canonical?.busyDefaultMode ?? "steer"}
+									split={readerSplit}
+									/*
 									 * The session's own transport truth, and the SAME predicate the
 									 * transcript above hands its own slot (`status !== "live"`). The
 									 * child reader's page is a read-only GET with no stream of its
@@ -4078,13 +4387,13 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									paneWidth={renderedRunPanelWidth}
 									readerChildId={readerChildId}
 									onReaderChildChange={setReaderChildId}
-									onClose={() => setRunPanelOpen(false)}
+									onClose={handleCloseRunPanel}
 								/>
 							) : (
 								<SlotPaneNotice
 									label={t("ui.chat.run_details.pane_label")}
 									closeLabel={t("ui.chat.run_details.close_label")}
-									onClose={() => setRunPanelOpen(false)}
+									onClose={handleCloseRunPanel}
 									labelInk="dim"
 									labelInset
 									{...runPaneNotice({
@@ -4147,7 +4456,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							 */}
 							<BrowserPane
 								sessionId={sessionId ?? null}
-								onClose={() => setBrowserPaneOpen(false)}
+								onClose={handleCloseBrowserPane}
 							/>
 						</PaneSlot>
 					</>
@@ -4183,8 +4492,18 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							tourTag="console-pane-slot"
 						>
 							<ConsolePane
-								sessionId={sessionId ?? null}
-								onClose={() => setConsolePaneOpen(false)}
+								/*
+								 * THE PANE'S API IS `null` FOR A DRAFT, which is what arms its
+								 * Escape rule and its draft copy; the owner itself is the pending
+								 * constant, so a draft view is passed as “no session”. See
+								 * `consoleOwner`: it is the pending owner even after the draft's
+								 * create answered, which is the state this split exists for.
+								 */
+								sessionId={
+									isDraftConsoleOwner(consoleOwner) ? null : consoleOwner
+								}
+								draft={consoleDraftProp}
+								onClose={handleCloseConsolePane}
 								allowCommandSubmit={allowCommandSubmit}
 							/>
 						</PaneSlot>
@@ -4222,7 +4541,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									closeLabel={t(
 										"ui.code_review.code_review_pane.close_code_review",
 									)}
-									onClose={() => setCodeReviewPaneOpen(false)}
+									onClose={handleCloseCodeReviewPane}
 									labelInk="muted"
 									{...codeSlot.notice}
 								/>
@@ -4237,7 +4556,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									 * round 1, Q-2 / review F5).
 									 */
 									sessionLive={canonical?.turnAlive === true}
-									onClose={() => setCodeReviewPaneOpen(false)}
+									onClose={handleCloseCodeReviewPane}
 								/>
 							)}
 						</PaneSlot>
@@ -4259,6 +4578,10 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				<InPanelRailHost>
 					<PanelRail
 						sessionId={sessionId ?? null}
+						/* THE CONSOLE'S OWNER, not the transcript's: on a held or refused
+						   first send these differ, and the pane answers only its own
+						   owner (`consoleOwnerForView`, agent review round 2 R2a). */
+						consoleOwner={consoleOwner}
 						runDetails={runDetails ?? null}
 						mcpServers={mcpServers}
 						listOnScreen={listOnScreen}
@@ -4275,14 +4598,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						consoleUnseenPulsing={consoleUnseenPulsing}
 						consoleLiveCount={consoleLiveCount}
 						fileCount={mentionedFileCount}
-						codeOpened={codeGroups.opened.length}
-						codeMentioned={codeGroups.mentioned.length}
-						codeAttention={codeAttentionCause}
+						codeOpened={codeSummary.opened}
+						codeMentioned={codeSummary.mentioned}
+						codeTotal={codeSummary.total}
+						codeAttention={codeSummary.cause}
 						canvasConversationId={conversationId}
 						linkedProjectCount={linkedProjectCount}
 					/>
 				</InPanelRailHost>
 			</div>
+		);
+		return (
+			<CodeRequestsProvider rows={codeRows}>
+				<ChatWorkspace tabs={workspaceTabs}>
+					{workspaceNotice}
+					{workspaceHeader}
+					{paneRow}
+				</ChatWorkspace>
+			</CodeRequestsProvider>
 		);
 	},
 );

@@ -1,4 +1,5 @@
 import type { AgentMessagesStatus } from "../../../../shared/agent-messages-contract";
+import { teamBridgeAgentSessionSchema } from "../../../../shared/team-bridge-contract";
 import type {
 	TeamBridgeConversation,
 	TeamBridgeConversationList,
@@ -77,6 +78,8 @@ export type TeamBridgeOrganization = {
 	name: string;
 	role: string;
 	unread: number;
+	/** Cold-open hint only: unknown is not evidence that other orgs are ineligible. */
+	openingEligible?: boolean;
 	/**
 	 * A pending invitation to this private org rather than a membership (D22).
 	 * No client read supplies one yet - the invitation surface ships with the
@@ -266,6 +269,55 @@ export function isPreviewConversation(
 	conversation: Pick<TeamBridgeConversation, "discoverable" | "member">,
 ): boolean {
 	return conversation.discoverable === true && conversation.member === false;
+}
+
+function viewerIsInvited(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		Boolean(accountId) &&
+		conversation.members.some(
+			(member) =>
+				member.kind === "human" &&
+				member.account_id === accountId &&
+				member.state === "invited",
+		)
+	);
+}
+
+/** `member: true` means a row exists, not that the human has joined. */
+export function isPendingHumanInvitation(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		conversation.status === "open" &&
+		(conversation.kind === "channel" || conversation.kind === "group") &&
+		!isPreviewConversation(conversation) &&
+		viewerIsInvited(conversation, accountId)
+	);
+}
+
+/** Metadata may be listed before history is readable, even if a room is archived. */
+export function isTeamBridgeMetadataOnly(
+	conversation: TeamBridgeConversation,
+	accountId: string | undefined,
+): boolean {
+	return (
+		isPreviewConversation(conversation) ||
+		viewerIsInvited(conversation, accountId)
+	);
+}
+
+/** Account-scoped receipt projection. Never infer an invite from a new active row. */
+export function pendingHumanInvitations(
+	conversations: readonly TeamBridgeConversation[],
+	accountId: string | undefined,
+): TeamBridgeConversation[] {
+	return conversations.filter((row) =>
+		isPendingHumanInvitation(row, accountId),
+	);
 }
 
 /**
@@ -593,6 +645,63 @@ export function canArchiveConversation(
 	);
 }
 
+/**
+ * Rename: the same authority as archive (the hub's rename handler applies the
+ * archive rule: conversation owner, or an org owner/admin on a channel; served
+ * as `can_administer`), widened to GROUPS because a group has a name too and
+ * the hub accepts its rename. Still never a DM (the hub refuses, `rule=dm`,
+ * and a DM's title is the other person), never a built-in (`rule=builtin`),
+ * never an archived conversation (409 `conversation_archived`).
+ */
+export function canRenameConversation(
+	conversation: Pick<
+		TeamBridgeConversation,
+		"kind" | "status" | "builtin" | "can_administer"
+	>,
+): boolean {
+	return (
+		(conversation.kind === "channel" || conversation.kind === "group") &&
+		conversation.status === "open" &&
+		!conversation.builtin &&
+		conversation.can_administer === true
+	);
+}
+
+/** Reconcile ONLY canonical editable metadata, not membership or read position.
+ * Empty topics are omitted by the hub: a missing response topic is a clear,
+ * not permission to retain the old topic. Match both tenant and id.
+ */
+export function withConversationMetadata(
+	page: TeamBridgeConversationList,
+	conversationId: string,
+	tenantId: string,
+	served: { name?: string; topic?: string },
+): TeamBridgeConversationList {
+	return {
+		...page,
+		conversations: page.conversations.map((row) =>
+			sameRow(row, conversationId, tenantId)
+				? { ...row, name: served.name ?? "", topic: served.topic ?? "" }
+				: row,
+		),
+	};
+}
+
+/** One row renamed in place on a cached page (the optimistic rename). */
+export function withConversationName(
+	page: TeamBridgeConversationList,
+	conversationId: string,
+	name: string,
+	tenantId?: string,
+): TeamBridgeConversationList {
+	return {
+		...page,
+		conversations: page.conversations.map((row) =>
+			sameRow(row, conversationId, tenantId) ? { ...row, name } : row,
+		),
+	};
+}
+
 /** Unarchive and permanent delete: the archived-side counterpart of the above. */
 export function canManageArchivedConversation(
 	conversation: Pick<
@@ -916,6 +1025,7 @@ export function organizationOptions(
 		tenant_name: string;
 		role: string;
 		status: "active" | "pending" | "disabled";
+		plan?: { status: string };
 	}>,
 	unreadOrganizations: ReadonlyArray<{
 		tenant_id: string;
@@ -924,6 +1034,7 @@ export function organizationOptions(
 	hubTenants?: ReadonlyArray<{
 		tenant_id: string;
 		tenant_name?: string;
+		eligible?: boolean;
 	}> | null,
 ): TeamBridgeOrganization[] {
 	const counts = new Map(
@@ -933,12 +1044,24 @@ export function organizationOptions(
 		(membership) => membership.status === "active",
 	);
 	if (!hubTenants) {
-		return active.map((membership) => ({
-			tenantId: asTeamBridgeTenantId(membership.tenant_id),
-			name: membership.tenant_name,
-			role: membership.role,
-			unread: counts.get(membership.tenant_id) ?? 0,
-		}));
+		return active.map((membership) => {
+			// Legacy status has no tenant list. Only recognized plan statuses
+			// say whether another active membership could be a Team org.
+			const plan = membership.plan?.status;
+			const openingEligible =
+				plan === "active" || plan === "past_due"
+					? true
+					: plan === "none" || plan === "canceled"
+						? false
+						: undefined;
+			return {
+				tenantId: asTeamBridgeTenantId(membership.tenant_id),
+				name: membership.tenant_name,
+				role: membership.role,
+				unread: counts.get(membership.tenant_id) ?? 0,
+				...(openingEligible === undefined ? {} : { openingEligible }),
+			};
+		});
 	}
 	const byTenant = new Map(
 		active.map((membership) => [membership.tenant_id, membership]),
@@ -959,6 +1082,11 @@ export function organizationOptions(
 				tenant.tenant_id,
 			role: membership?.role ?? "",
 			unread: counts.get(tenant.tenant_id) ?? 0,
+			// The hub owns both the tenant set and eligibility when it sends its
+			// list. Memberships may label rows, not promote or add a target.
+			...(typeof tenant.eligible === "boolean"
+				? { openingEligible: tenant.eligible }
+				: {}),
 		});
 	}
 	return organizations;
@@ -1827,6 +1955,181 @@ export function teamBridgeSenderPresentation(message: {
 	return message.sender.kind;
 }
 
+/* Only the human-history sender leaf names the sending session. Endpoint
+ * names, body text and top-level exact-body metadata cannot establish it.
+ * Validate here too: local/synthetic typed rows need the same fallback as wire
+ * rows, and grouping must use exactly the display the header will paint. */
+export function teamBridgeAgentSessionLabel(
+	message: TeamBridgeMessage,
+): string | null {
+	if (teamBridgeSenderPresentation(message) !== "agent") return null;
+	return (
+		teamBridgeAgentSessionSchema.parse(message.sender.agent_session)
+			?.display_label ?? null
+	);
+}
+
+/**
+ * Curated display names for domain-verified CIMD MCP hosts (`metadata_document`
+ * ONLY). Applied exclusively to exact verified hostnames; tooltips still show
+ * the verified host so provenance remains transparent and spoof-resistant.
+ */
+const VERIFIED_MCP_CIMD_HOST_LABELS = new Map<string, string>([
+	["antigravity.google", "Antigravity"],
+	["claude.ai", "Claude"],
+	["cursor.com", "Cursor"],
+	["chatgpt.com", "ChatGPT"],
+	["openai.com", "OpenAI"],
+	["code.visualstudio.com", "VS Code"],
+]);
+
+const VIA_MCP_CONTROL_CHARS = /[\p{Cc}\p{Cf}]/gu;
+
+function cleanViaMcpText(
+	raw: string | undefined,
+	maxChars: number,
+): string | null {
+	if (!raw) return null;
+	const cleaned = raw
+		.replace(VIA_MCP_CONTROL_CHARS, "")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (!cleaned) return null;
+	return [...cleaned].slice(0, maxChars).join("").trim() || null;
+}
+
+export type TeamBridgeViaMcpAttribution =
+	| {
+			kind: "verified";
+			clientKind: "registered" | "metadata_document";
+			/** Human-friendly display name (curated alias for known CIMD hosts, else sanitized name/host). */
+			client: string;
+			/** Verified CIMD host when `client` was mapped to a curated alias, for tooltip transparency. */
+			verifiedHost: string | null;
+			/** Optional short agent/role label (e.g. "manager"), verified clients only. */
+			agentLabel: string | null;
+	  }
+	| {
+			kind: "unverified";
+			clientKind: "dynamic_registration";
+			client: null;
+			verifiedHost: null;
+			agentLabel: null;
+	  };
+
+/**
+ * Resolve spoof-resistant hosted-MCP attribution for a Team Bridge message
+ * (agent-server RFC §3 F3).
+ *
+ * - Non-MCP messages (neither `via_mcp_client` nor `via_mcp_client_kind` set)
+ *   return `null`, keeping human/agent/app rows byte-for-byte unchanged.
+ * - `registered`: sanitized curated client name + optional sanitized agent role.
+ * - `metadata_document`: exact verified host mapped through the closed curated
+ *   CIMD alias table (with raw host kept for the tooltip) + optional role.
+ * - `dynamic_registration` or any unrecognized non-empty kind: fails closed to
+ *   `{ kind: "unverified" }` and NEVER exposes a self-declared name or role.
+ */
+export function teamBridgeViaMcpAttribution(
+	message: Pick<
+		TeamBridgeMessage,
+		"via_mcp_client" | "via_mcp_client_kind" | "via_mcp_agent_label"
+	>,
+): TeamBridgeViaMcpAttribution | null {
+	const rawKind = cleanViaMcpText(message.via_mcp_client_kind, 64);
+	const rawClient = cleanViaMcpText(message.via_mcp_client, 64);
+	if (!rawKind && !rawClient) return null;
+
+	const agentLabel = cleanViaMcpText(message.via_mcp_agent_label, 32);
+
+	if (rawKind === "registered") {
+		return {
+			kind: "verified",
+			clientKind: "registered",
+			client: rawClient ?? "MCP",
+			verifiedHost: null,
+			agentLabel,
+		};
+	}
+
+	if (rawKind === "metadata_document") {
+		const host = rawClient;
+		if (!host) {
+			return {
+				kind: "verified",
+				clientKind: "metadata_document",
+				client: "MCP",
+				verifiedHost: null,
+				agentLabel,
+			};
+		}
+		const curated = VERIFIED_MCP_CIMD_HOST_LABELS.get(host.toLowerCase());
+		return {
+			kind: "verified",
+			clientKind: "metadata_document",
+			client: curated ?? host,
+			verifiedHost: curated ? host : null,
+			agentLabel,
+		};
+	}
+
+	return {
+		kind: "unverified",
+		clientKind: "dynamic_registration",
+		client: null,
+		verifiedHost: null,
+		agentLabel: null,
+	};
+}
+
+/**
+ * Canonical run-grouping key for MCP attribution. A direct human message and an
+ * MCP message from the same account (or two different MCP harnesses/roles) must
+ * never merge into one continuation run and hide who sent the message.
+ */
+export function teamBridgeViaMcpRunKey(
+	message: Pick<
+		TeamBridgeMessage,
+		"via_mcp_client" | "via_mcp_client_kind" | "via_mcp_agent_label"
+	>,
+): string {
+	const attr = teamBridgeViaMcpAttribution(message);
+	if (!attr) return "";
+	if (attr.kind === "unverified") return "unverified";
+	return JSON.stringify([attr.clientKind, attr.client, attr.agentLabel ?? ""]);
+}
+
+/**
+ * The session line under an agent's author line, or null when it would add
+ * nothing.
+ *
+ * WHY (operator report, 2026-11-23). PR #2035 (cd00b6f) moved the agent's
+ * name off the author line onto this second line and fell back to "Unknown
+ * agent" when the leaf was absent. The core attaches `agent_session` only once
+ * the agent-server capability `team_bridge_agent_session_display` is live
+ * (agent-server #472, not live), so EVERY agent message read
+ * "Ben Tran / Unknown agent". The author line is the agent again (the rail's
+ * "Santa Claus (Ben Tran)"), so this line exists only to name a DIFFERENT
+ * session of that agent: absent, or the same name already shown (by
+ * `nameKey`), it renders nothing - never a placeholder.
+ *
+ * `shownNames` are the names the header already paints: the composed author
+ * label and the agent's own directory name (the label "Santa Claus (Ben Tran)"
+ * does not `nameKey`-match a session called "Santa Claus").
+ */
+export function teamBridgeSessionProvenanceLabel(
+	message: TeamBridgeMessage,
+	shownNames: readonly (string | null | undefined)[],
+): string | null {
+	const session = teamBridgeAgentSessionLabel(message);
+	if (session === null) return null;
+	const key = nameKey(session);
+	return shownNames.some(
+		(name) => typeof name === "string" && nameKey(name) === key,
+	)
+		? null
+		: session;
+}
+
 /**
  * Whether a sender can own a profile at all - a photo, a profile card, a DM.
  * Only a person or an agent is a directory member; an integration app or a
@@ -2091,7 +2394,7 @@ export function unlistedMemberLabel(
  *   it would say less.
  *
  * NULL IS THE CALLER'S TO PAINT, as with `participantLabel`: the shared
- * "Unknown agent" / "Unknown person" copy, never an invented name.
+ * "Chief of staff" / "Unknown person" copy, never an invented name.
  */
 export function recipientLabel(
 	recipient: {
@@ -2133,7 +2436,7 @@ export type TeamBridgeSelf = { accountId: string; name: string };
  * agent is not the reader, so `self` never names an agent.
  *
  * NULL IS THE CALLER'S TO PAINT. The caller renders an "Unknown person" /
- * "Unknown agent" placeholder that is visibly not a name: inventing one here
+ * "Chief of staff" placeholder that is visibly not a name: inventing one here
  * is how "Member" reached the screen. `chiefLabel` is injected because the
  * composition is a catalogue string.
  *
@@ -2245,6 +2548,12 @@ export function threadItems(
 			day === previousDay &&
 			previous.sender.account_id === message.sender.account_id &&
 			previous.sender.kind === message.sender.kind &&
+			// A different session under one owner must not lose its own header.
+			teamBridgeAgentSessionLabel(previous) ===
+				teamBridgeAgentSessionLabel(message) &&
+			// Direct human typing vs MCP harness (or distinct MCP roles) must
+			// break the run so attribution is never silently swallowed.
+			teamBridgeViaMcpRunKey(previous) === teamBridgeViaMcpRunKey(message) &&
 			at.getTime() - Date.parse(previous.created_at) < RUN_WINDOW_MS;
 		items.push({ type: "message", message, continuation });
 		previous = message;

@@ -362,7 +362,7 @@ export const NewChatRowCurrent: Story = {
  * (`general`) deliberately: a current row with a row above it is the arrangement a
  * hover comparison needs.
  */
-const RAIL_ACTIVE = "integrations";
+const RAIL_ACTIVE = "integrations" as const;
 
 /**
  * The settings rail's current section — the OTHER `surface` panel that paints the
@@ -380,22 +380,21 @@ const RAIL_ACTIVE = "integrations";
  * a stated GAP for two rounds — the `settings-appearance` story sets
  * `capturePending` and never clears it offline, which aborts a sweep before it
  * reaches the rail. Rendering the rail directly is what closes it: the component
- * takes `activeSection`, `sections` and a callback, reads no store, and needs no
+ * takes `activePanel`, `panels` and a callback, reads no store, and needs no
  * desktop bridge, so nothing about it has to be stubbed or faked.
  *
- * The width matters and is why this story is registered at 1280 rather than the 780
- * its siblings use: `SettingsSidebar` switches between its labelled and its 48px
- * icon-only layouts at `(min-width: 1040px)`, and the labelled one is the surface
- * the current row's ground has to carry text on.
+ * The story is registered at 1280 rather than the 780 its siblings use; the rail
+ * is always labelled now (it lives in the settings dialog, not beside the app
+ * rail), so the width only keeps the frame comparable with earlier captures.
  */
 export const SettingsRail: Story = {
 	render: () => (
 		<div className={cn("flex h-screen overflow-hidden bg-canvas text-ink")}>
 			<div className="w-[280px] shrink-0 border-hairline border-r">
 				<SettingsSidebar
-					activeSection={RAIL_ACTIVE}
-					onSelectSection={() => undefined}
-					sections={DEFAULT_SETTINGS_SECTIONS}
+					activePanel={RAIL_ACTIVE}
+					onSelectPanel={() => undefined}
+					panels={DEFAULT_SETTINGS_SECTIONS}
 				/>
 			</div>
 			<div className="w-[420px] shrink-0 space-y-3 p-4 text-meta text-ink-muted">
@@ -408,7 +407,7 @@ export const SettingsRail: Story = {
 					<code className="font-mono">accent</code> bar this row used to carry
 					was removed with the refinement round.
 				</p>
-				<p>{`activeSection = ${RAIL_ACTIVE}`}</p>
+				<p>{`activePanel = ${RAIL_ACTIVE}`}</p>
 			</div>
 		</div>
 	),

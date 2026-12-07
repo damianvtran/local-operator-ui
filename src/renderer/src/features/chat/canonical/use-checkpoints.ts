@@ -185,6 +185,7 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 	 */
 	const sessionRef = useRef(sessionId);
 	const epochRef = useRef(0);
+	const abortControllerRef = useRef<AbortController | null>(null);
 	const inFlightEpoch = useRef<number | null>(null);
 	/** Ids a warm took ownership of and the manifest has not settled yet. */
 	const pendingIds = useRef<Set<string>>(new Set());
@@ -346,7 +347,11 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 				 * prefetch is started by the pane that opens the conversation, and this
 				 * hook asks for the same thing a few tens of milliseconds later.
 				 */
-				const next = await loadCheckpointManifest(sessionRef.current);
+				const signal = abortControllerRef.current?.signal;
+				const next = await loadCheckpointManifest(
+					sessionRef.current,
+					signal ? { signal } : undefined,
+				);
 				if (epoch !== epochRef.current) return;
 				applyManifest(epoch, next);
 				setState("ready");
@@ -357,7 +362,11 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 				}
 				if (pendingIds.current.size > 0) schedulePollRef.current(epoch);
 			} catch (error) {
-				if (epoch !== epochRef.current) return;
+				if (
+					epoch !== epochRef.current ||
+					abortControllerRef.current?.signal.aborted
+				)
+					return;
 				logOnce(
 					"checkpoints are unavailable for this conversation; the rail stays hidden:",
 					error,
@@ -535,9 +544,13 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 		setManifest(seeded);
 		lastManifest.current = seeded;
 		if (!sessionId) {
+			abortControllerRef.current?.abort();
+			abortControllerRef.current = null;
 			setState("idle");
 			return;
 		}
+		const controller = new AbortController();
+		abortControllerRef.current = controller;
 		setState(seeded ? "ready" : "loading");
 		/*
 		 * A CACHED BUILD IS ALREADY OWED A FOLLOW (review R1), not only after a
@@ -565,6 +578,10 @@ export function useCheckpoints(sessionId: string): UseCheckpointsResult {
 			 * (the next effect run bumps again).
 			 */
 			epochRef.current += 1;
+			controller.abort();
+			if (abortControllerRef.current === controller) {
+				abortControllerRef.current = null;
+			}
 			stopPoll();
 			stopBuildPoll();
 		};

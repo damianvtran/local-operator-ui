@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "namespace": "ui.chat.run_details",
+  "pr": "https://github.com/damianvtran/local-operator-ui/pull/2204",
+  "scope": "Round-1 independent audit of the 20 ui.chat.run_details.composer.* keys added by a0af69a79f1 (subagent reader composer) across seven locales, ONE pass, at PR #2204 head 9e5ea75fe6e.",
+  "reviewed_head": "9e5ea75fe6e20edf776b2fd66cb5ac8373c268f3",
+  "delta_commit": "a0af69a79f13ffb8568c03aaf0afc844e2b352ec",
+  "auditor": "reviewer",
+  "auditor_role_note": "The lopdev team roster has no i18n-auditor role; the reviewer acted as the independent translation auditor. Translator: coder (anthropic/claude-fable-5-1).",
+  "session": "1bef638485c4",
+  "actual_model": "anthropic/claude-fable-5-1",
+  "requested_model": "anthropic/claude-fable-5-1",
+  "fallback": false,
+  "date": "2026-11-30",
+  "catalogue_edits": 1,
+  "catalogue_edits_detail": "fr ui.chat.run_details.composer.error_attachment_missing (FR-M1, major at finding): bare « dans le magasin » -> « disponible dans le stockage », object added to « renvoyez le message »; target sha256 1db9bd93d947… -> 7ba9da8b7848…. Counted findings are the OPEN ones on the fixed bytes.",
+  "canonical_evidence_root": "i18n/audits/evidence/",
+  "equivalent_evidence_root": "i18n/receipts/",
+  "rendered": "None. Text/codepoint/glossary audit plus render-site inspection (run-panel.tsx:931-943 icon toggle with tooltip; run-child-composer.tsx:75-93 placeholders/notes): the subagent reader composer needs a live runtime with a running subagent, which was not stood up; no fit claim beyond the inspected widget types.",
+  "checks_run": "pnpm check-i18n (catalogues incl. ledger-check, added-strings, coverage) at the audited commit; node --test scripts/i18n/{rtl-code-tokens,bidi-isolation,catalogue-locale,format}.test.mjs 41/41 at 9e5ea75fe6e.",
+  "records": [
+    {
+      "locale": "es",
+      "receipt": "i18n/receipts/1bef638485c4-es.json",
+      "sha256": "136f0c3790bf298b21c64a789356a16fa8a235904760c4cb52ceaed12a45cc0d",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 2,
+        "nit": 1
+      }
+    },
+    {
+      "locale": "fr",
+      "receipt": "i18n/receipts/1bef638485c4-fr.json",
+      "sha256": "d07efc682c766456920aac0e2c0a5f9dc4398393cb4b917f7e51e27a6fab4065",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 0
+      },
+      "remediated_by_auditor": [
+        "FR-M1 (major, fixed): ui.chat.run_details.composer.error_attachment_missing"
+      ]
+    },
+    {
+      "locale": "zh-CN",
+      "receipt": "i18n/receipts/1bef638485c4-zh-CN.json",
+      "sha256": "90cccd773882551ecdb45121ffb993945fa3d62b4a62b35cdfcc95f8a98a04e2",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 0
+      }
+    },
+    {
+      "locale": "ru",
+      "receipt": "i18n/receipts/1bef638485c4-ru.json",
+      "sha256": "d90b830368eaed504e8bb10c4a9b6ea21c5fb2084af932e7788bb62cb88cb76d",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 2,
+        "nit": 0
+      }
+    },
+    {
+      "locale": "vi",
+      "receipt": "i18n/receipts/1bef638485c4-vi.json",
+      "sha256": "b41a79fa9152260bed018e074a442ac18f93de164c73c1e250099caf2d497ded",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 2,
+        "nit": 1
+      }
+    },
+    {
+      "locale": "ur",
+      "receipt": "i18n/receipts/1bef638485c4-ur.json",
+      "sha256": "09aad70eec7ffc67f2ad090aa190a7e7cd017c71c51c74d72506861b59d48fb9",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 1
+      }
+    },
+    {
+      "locale": "hi",
+      "receipt": "i18n/receipts/1bef638485c4-hi.json",
+      "sha256": "d2904fb8f0ec20dead7c330d7a8da75036afdde212b764eaa9379b62a2e44fc2",
+      "result": "clean-with-findings",
+      "open_findings": {
+        "blocker": 0,
+        "major": 0,
+        "minor": 1,
+        "nit": 1
+      }
+    }
+  ]
+}

@@ -24,7 +24,13 @@ export const holdsKey = (accountId?: string) =>
 /** One owner-audit lookup for one held message (see the details hook). */
 export const holdDetailKey = (
 	accountId: string | undefined,
-	item: { conversation_id: string; message_id: string; seq: number | null },
+	item: {
+		conversation_id: string;
+		message_id: string;
+		seq: number | null;
+		thread_root_id?: string | null;
+		discard_receipt?: string | null;
+	},
 	tenantIds: readonly string[],
 ) =>
 	[
@@ -33,7 +39,13 @@ export const holdDetailKey = (
 		item.conversation_id,
 		item.message_id,
 		item.seq,
+		// A core upgrade that starts serving the root must re-read, not reuse
+		// the timeline miss cached under the same key.
+		item.thread_root_id ?? null,
 		tenantIds.join(","),
+		// A replacement hold with the same message coordinates needs its own
+		// settled audit proof; never borrow the previous revision's read.
+		item.discard_receipt ?? null,
 	] as const;
 
 /** The local hash of one held message's shown body. */

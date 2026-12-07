@@ -41,9 +41,56 @@ const MAX_BYTES = 256 * 1024;
  * the buffer; the tool truncates the whole response again on the Python side. */
 const MAX_ARG_CHARS = 2000;
 
+/**
+ * The ceiling of each reported count: a larger number reads `99` and means
+ * "99 or more". The agent's decision is "none / a few / a flood", and a page in
+ * a `console.error` loop must not put a five-digit number (or, over days, an
+ * unsafe integer) on every result. The counters SATURATE here rather than being
+ * clamped at report time, so they are bounded where they are stored.
+ */
+export const CONSOLE_ERROR_COUNT_CAP = 99;
+
+/**
+ * How many error-level entries reached a tab's ring since the driving session
+ * was last told (`console_errors` on a result; `host.ts` `withCooperationNotes`).
+ *
+ * WHY this exists at all: an agent whose click threw a JavaScript error learned
+ * of it only if it thought to call `logs`. This is the nudge, on the result of
+ * the action that caused it, to go and read them.
+ *
+ * WHY TWO INTEGERS AND NOTHING ELSE: console text is page-controlled. Inlining
+ * it into every result would hand any page a channel into the agent's context
+ * that the agent never asked to open. A count cannot carry an instruction, so
+ * the type has no string field for one to arrive in, and the only code that
+ * writes these (`countError`) adds a literal 1 chosen by OUR normalised
+ * `level`/`source` constants - no number or string from a CDP payload is ever
+ * assigned to, added to, or used as a key of this object. The text stays behind
+ * `logs`, which the agent calls deliberately and which is already page content.
+ *
+ * `exceptions` = uncaught exceptions (`Runtime.exceptionThrown`); `errors` =
+ * every other error-level entry: `console.error`, a failed `console.assert`
+ * (the ring files it at `error`, as DevTools does), and browser-level
+ * `Log.entryAdded` errors such as a 404 subresource.
+ */
+export interface ConsoleErrorCounts {
+	errors: number;
+	exceptions: number;
+}
+
 interface Buffer {
 	entries: LogEntry[];
 	bytes: number;
+	/** Unreported error counts. They live ON the ring's record on purpose: every
+	 * boundary that drops or restarts the ring (tab close, `detach`, and the
+	 * `stopLogCapture`/`startLogCapture` pair on a top-level navigation commit)
+	 * therefore drops them too, so a count can never point at entries that `logs`
+	 * can no longer show - and no second lifecycle exists to drift from the
+	 * first. */
+	unreported: ConsoleErrorCounts;
+}
+
+function emptyBuffer(): Buffer {
+	return { entries: [], bytes: 0, unreported: { errors: 0, exceptions: 0 } };
 }
 
 const buffers = new Map<number, Buffer>();
@@ -54,12 +101,26 @@ export function hasLogCapture(webContentsId: number): boolean {
 
 export function startLogCapture(webContentsId: number): void {
 	if (!buffers.has(webContentsId)) {
-		buffers.set(webContentsId, { entries: [], bytes: 0 });
+		buffers.set(webContentsId, emptyBuffer());
 	}
 }
 
 export function stopLogCapture(webContentsId: number): void {
 	buffers.delete(webContentsId);
+}
+
+/**
+ * Whether a `logs` read with this `level` param returns error-level entries -
+ * i.e. whether that read is the agent SEEING the errors a `console_errors` note
+ * would have pointed it at. Mirrors the filter in `actions/page.ts` `logs` and
+ * `drainLogs` below (absent, empty and `all` are "no filter"; anything else is
+ * an exact, case-insensitive level match), and is kept beside them so the
+ * three cannot disagree silently. A non-string is "no filter", as
+ * `stringParam` reads it.
+ */
+export function logsLevelAdmitsErrors(level: unknown): boolean {
+	const wanted = typeof level === "string" ? level.trim().toLowerCase() : "";
+	return wanted === "" || wanted === "all" || wanted === "error";
 }
 
 /** The buffered entries, newest last, optionally filtered by level and capped. */
@@ -86,16 +147,64 @@ export function drainLogs(
 function bufferFor(webContentsId: number): Buffer {
 	let buffer = buffers.get(webContentsId);
 	if (!buffer) {
-		buffer = { entries: [], bytes: 0 };
+		buffer = emptyBuffer();
 		buffers.set(webContentsId, buffer);
 	}
 	return buffer;
+}
+
+/**
+ * Count one entry that was just appended to the ring, if it is an error.
+ *
+ * Called from `push` and nowhere else, so "counted" and "readable through
+ * `logs level='error'`" are the same set by construction (an empty
+ * `Log.entryAdded` the router drops is not counted either). The two branches
+ * compare against the constants THIS module wrote into the entry; the entry's
+ * page-provided fields (`text`, `url`, `line`, `timestamp`) are not read.
+ */
+function countError(buffer: Buffer, entry: LogEntry): void {
+	if (entry.level !== "error") return;
+	const counts = buffer.unreported;
+	if (entry.source === "exception") {
+		counts.exceptions = Math.min(
+			CONSOLE_ERROR_COUNT_CAP,
+			counts.exceptions + 1,
+		);
+	} else {
+		counts.errors = Math.min(CONSOLE_ERROR_COUNT_CAP, counts.errors + 1);
+	}
+}
+
+/**
+ * The unreported error counts for a tab, RESET by being read - the
+ * `presenceController.drain` rule: saying it is what clears it, so a caller
+ * that cannot put the answer on a result must not call this.
+ *
+ * Null when nothing was counted (or the tab is not captured), so the common
+ * result carries no key at all. A fresh object every time: the caller spreads
+ * it into a wire result and must not be holding the live counters.
+ */
+export function takeConsoleErrorCounts(
+	webContentsId: number,
+): ConsoleErrorCounts | null {
+	const counts = buffers.get(webContentsId)?.unreported;
+	if (!counts || (counts.errors === 0 && counts.exceptions === 0)) return null;
+	const taken: ConsoleErrorCounts = {
+		errors: counts.errors,
+		exceptions: counts.exceptions,
+	};
+	counts.errors = 0;
+	counts.exceptions = 0;
+	return taken;
 }
 
 function push(webContentsId: number, entry: LogEntry): void {
 	const buffer = bufferFor(webContentsId);
 	buffer.entries.push(entry);
 	buffer.bytes += entry.text.length;
+	// Before the eviction loop: an error that a spam loop then pushes out of the
+	// ring still happened, and "99 or more" is the honest report of that.
+	countError(buffer, entry);
 	while (buffer.entries.length > MAX_ENTRIES || buffer.bytes > MAX_BYTES) {
 		const dropped = buffer.entries.shift();
 		if (!dropped) break;

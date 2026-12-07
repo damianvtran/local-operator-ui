@@ -1,5 +1,6 @@
 import { t } from "../../../../../i18n/messages";
 import type {
+	DesktopCapabilities,
 	DesktopMediaRequest,
 	DesktopMediaResponse,
 	DesktopRequest,
@@ -21,8 +22,10 @@ import {
 	desktopRequestTimeoutMs,
 	isDesktopRefusalCode,
 	isServeReloadFence,
+	isVoiceRefusalCode,
 } from "../../../../../shared/desktop-contract";
 import {
+	type DesktopDisplayMode,
 	SESSION_IS_REMOTE_CAUSE_BUILD_BEHIND,
 	SESSION_IS_REMOTE_CODE,
 } from "../../../../../shared/desktop-session-contract";
@@ -38,7 +41,11 @@ import {
 	useDelegatedCleanupNoticeStore,
 } from "../../store/delegated-cleanup-notice-store";
 import { desktopRefusalSentence } from "./desktop-refusal-copy";
-import { recordedStreamCapabilityFlags } from "./desktop-stream-capabilities";
+import {
+	recordStreamCapabilityFlags,
+	recordedStreamCapabilityFlags,
+} from "./desktop-stream-capabilities";
+import { registerPrewarmSessionStream } from "./stream-prewarm-seam";
 
 export type {
 	AuthOperation,
@@ -83,29 +90,176 @@ const desktopBackendOfflineMessage = () =>
 const desktopBackendCompatibilityMessage = () =>
 	t("ui.common.errors.desktop_backend_compatibility");
 
+export type DesktopRequestOptions = {
+	signal?: AbortSignal;
+};
+
+let abortSeq = 0;
+const abortNonce = Math.random().toString(36).slice(2, 10);
+
+function nextAbortId(): string {
+	abortSeq += 1;
+	return `req_${abortNonce}_${abortSeq}`; // i18n: ignore opaque IPC abort correlation id
+}
+
+function createAbortError(): Error {
+	const error = new Error("aborted");
+	error.name = "AbortError";
+	return error;
+}
+
+/** True when `error` originated from cancelling an in-flight desktop request. */
+export function isDesktopAbortError(error: unknown): boolean {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		(error as { name?: unknown }).name === "AbortError"
+	);
+}
+
+function isAbortedResponse(response: DesktopResponse): boolean {
+	if (response.status !== 499) return false;
+	const detail = (response.body as { detail?: { code?: unknown } } | null)
+		?.detail;
+	return detail?.code === "request_aborted";
+}
+
 export async function desktopRequest(
 	request: DesktopRequest,
+	options?: DesktopRequestOptions,
 ): Promise<DesktopResponse> {
+	const signal = options?.signal;
+	const capabilities = recordedStreamCapabilityFlags();
+	const inlineUi = capabilities?.inlineUi === true;
+	if (
+		request.op === "sessions.get" ||
+		request.op === "sessions.history" ||
+		request.op === "sessions.historySpan"
+	) {
+		// Only transcript consumers opt in. Readings/command audits keep their
+		// exact GET shape even when paired to a capable backend.
+		const { inlineUi: wantsOverlay, ...base } = request;
+		return sendDesktopRequest(
+			inlineUi && wantsOverlay === true ? { ...base, inlineUi } : base,
+			signal,
+		);
+	}
+	if (request.op !== "sessions.message")
+		return sendDesktopRequest(request, signal);
+	// Presentation is negotiated against this backend, not part of the logical
+	// prompt intent or its receipt fingerprint. The caller still owns the id.
+	const { inlineUi: _inlineUi, ...base } = request;
+	if (!inlineUi) return sendDesktopRequest(base, signal);
+	const response = await sendDesktopRequest(
+		{ ...base, inlineUi: true },
+		signal,
+	);
+	// A runtime can be downgraded between capability polls. Retry only the
+	// strict-schema refusal that proves admission was never attempted, with the
+	// exact same request id. A timeout or any other 422 stays the caller's error.
+	const detail = (response.body as { detail?: unknown } | null)?.detail;
+	if (response.status !== 422) return response;
+	if (Array.isArray(detail) && detail.length === 1) {
+		const issue = detail[0];
+		if (
+			issue?.type === "extra_forbidden" &&
+			Array.isArray(issue.loc) &&
+			issue.loc.length === 2 &&
+			issue.loc[0] === "body" &&
+			issue.loc[1] === "inline_ui"
+		)
+			return sendDesktopRequest(base, signal);
+	}
+	// Released Core redacts its validation issues to precisely this sentence.
+	// A direct capability round trip (not the positive cache) must establish
+	// that the answering desktop schema is legacy before stripping anything.
+	if (
+		detail === "The request has invalid fields." &&
+		(await confirmsLegacyInlineUiSchema(signal))
+	) {
+		if (capabilities && recordedStreamCapabilityFlags() === capabilities) {
+			recordStreamCapabilityFlags({ ...capabilities, inlineUi: false });
+		}
+		return sendDesktopRequest(base, signal);
+	}
+	return response;
+}
+
+async function confirmsLegacyInlineUiSchema(
+	signal?: AbortSignal,
+): Promise<boolean> {
+	try {
+		const response = await sendDesktopRequest({ op: "capabilities" }, signal);
+		const answer = (response.body as { result?: DesktopCapabilities } | null)
+			?.result;
+		if (
+			response.status !== 200 ||
+			answer?.desktop_contract !== 1 ||
+			answer.desktop_available !== true ||
+			answer.desktop_auth !== "bearer" ||
+			!answer.features ||
+			typeof answer.features !== "object" ||
+			Array.isArray(answer.features)
+		)
+			return false;
+		return (
+			!Object.prototype.hasOwnProperty.call(answer.features, "inline_ui") ||
+			answer.features.inline_ui === 0
+		);
+	} catch {
+		// An unavailable probe says nothing about the schema; preserve the 422.
+		return false;
+	}
+}
+
+async function sendDesktopRequest(
+	request: DesktopRequest,
+	signal?: AbortSignal,
+): Promise<DesktopResponse> {
+	if (signal?.aborted) throw createAbortError();
 	// A rejected IPC call or a dead dev proxy means the request never reached a
 	// backend, so there is no HTTP status to report. That is `status: null` --
 	// stated here rather than left to fall out of a failed `instanceof` check in
 	// the banner, which is how it happened to work before.
 	if (window.api?.desktop) {
+		const desktop = window.api.desktop;
+		const abortId = signal ? nextAbortId() : undefined;
+		let onAbort: (() => void) | undefined;
 		try {
-			// `ipcRenderer.invoke` settles only when main replies. Main's own fetch
-			// deadline covers a backend that accepts and never answers, but nothing
-			// covers main never replying at all -- a handler that throws before
-			// responding, a crashed or unresponsive main process, or a renderer that
-			// outlives its backend service. A `file://` renderer has no network stack
-			// in this path either, so there is no ambient timeout to fall back on and
-			// the promise stays pending forever. React Query cannot help: `retry`
-			// needs a settled rejection, so a request that never settles never
-			// retries and never reaches an error state. Every caller then sits on
-			// `isLoading` permanently, which is what issue 89 saw as a Settings
-			// spinner that never resolves. Bound it here, once, so every desktop
-			// control fails honestly instead of hanging.
-			return await withDeadline(window.api.desktop.request(request), request);
+			const ipcPromise = abortId
+				? desktop.request(request, abortId)
+				: desktop.request(request);
+			const bounded = withDeadline(
+				ipcPromise,
+				request,
+				signal,
+				abortId ? () => desktop.abortRequest?.(abortId) : undefined,
+			);
+			let raced: Promise<DesktopResponse>;
+			if (signal) {
+				bounded.catch(() => {});
+				raced = Promise.race([
+					bounded,
+					new Promise<never>((_, reject) => {
+						onAbort = () => {
+							if (abortId) desktop.abortRequest?.(abortId);
+							reject(createAbortError());
+						};
+						if (signal.aborted) {
+							onAbort();
+							return;
+						}
+						signal.addEventListener("abort", onAbort, { once: true });
+					}),
+				]);
+			} else {
+				raced = bounded;
+			}
+			const result = await raced;
+			if (signal && isAbortedResponse(result)) throw createAbortError();
+			return result;
 		} catch (cause) {
+			if (isDesktopAbortError(cause)) throw cause;
 			if (cause instanceof DesktopControlError) throw cause;
 			/*
 			 * Main's own refusal, before the transport is blamed for it.
@@ -127,6 +281,8 @@ export async function desktopRequest(
 				desktopBackendOfflineMessage(),
 				cause,
 			);
+		} finally {
+			if (signal && onAbort) signal.removeEventListener("abort", onAbort);
 		}
 	}
 	// The development server implements the same operation vocabulary and keeps
@@ -137,8 +293,10 @@ export async function desktopRequest(
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(request),
+			...(signal ? { signal } : {}),
 		});
 	} catch (cause) {
+		if (isDesktopAbortError(cause) || signal?.aborted) throw createAbortError();
 		throw new DesktopControlError(null, desktopBackendOfflineMessage(), cause);
 	}
 	if (!response.ok)
@@ -178,29 +336,28 @@ export async function desktopRequest(
 function withDeadline(
 	pending: Promise<DesktopResponse>,
 	request: DesktopRequest,
+	signal?: AbortSignal,
+	onTimeout?: () => void,
 ): Promise<DesktopResponse> {
-	/*
-	 * THE TIMEOUT, NOT THE DEADLINE, and the name says so (agent review round 2, NIT).
-	 * `desktopRequestTimeoutMs` is `desktopRequestDeadlineMs + DESKTOP_DEADLINE_MARGIN_MS`
-	 * (155 s offload becomes 160 s), and this value feeds BOTH the timer and the sentence
-	 * the give-up carries - so "the app waits up to 160 seconds" is what the process
-	 * actually did. Named `deadlineMs` it read as the smaller number while holding the
-	 * larger one, which is how the round-2 reading of line 145 concluded the copy and the
-	 * timer disagreed by the margin; they are the same value.
-	 */
 	const timeoutMs = desktopRequestTimeoutMs(request);
 	let timer: ReturnType<typeof setTimeout>;
+	const onAbort = () => clearTimeout(timer);
+	if (signal) signal.addEventListener("abort", onAbort, { once: true });
 	return Promise.race([
 		pending,
 		new Promise<never>((_, reject) => {
 			timer = setTimeout(() => {
+				onTimeout?.();
 				const detail = desktopRequestDeadlineDetail(request.op, timeoutMs);
 				reject(
 					new DesktopControlError(null, detail.message, undefined, detail.code),
 				);
 			}, timeoutMs);
 		}),
-	]).finally(() => clearTimeout(timer));
+	]).finally(() => {
+		clearTimeout(timer);
+		if (signal) signal.removeEventListener("abort", onAbort);
+	});
 }
 
 /**
@@ -457,12 +614,50 @@ function desktopErrorMessageCode(
 	return desktopRefusalCodeForStatus(desktopEndpoint(request).path, status);
 }
 
-export async function desktopResult<T>(request: DesktopRequest): Promise<T> {
-	const response = await desktopRequest(request);
+type ReceiptValidationIssue = { loc?: unknown; msg?: unknown };
+
+function receiptValidationMessage(
+	issues: ReceiptValidationIssue[],
+): string | null {
+	for (const issue of issues) {
+		if (typeof issue?.msg !== "string" || !Array.isArray(issue.loc)) continue;
+		// FastAPI can put an unknown field's caller-supplied key in `loc`.
+		// Report the known parent path, never the unknown key or the input value.
+		const path = [];
+		for (const part of issue.loc) {
+			if (
+				typeof part !== "number" &&
+				![
+					"body",
+					"items",
+					"session_id",
+					"sessionId",
+					"completion_token",
+					"completionToken",
+				].includes(part)
+			)
+				break;
+			path.push(
+				typeof part === "number"
+					? `[${part}]`
+					: `${path.length ? "." : ""}${part}`,
+			);
+		}
+		if (path.length > 0) return `${path.join("")}: ${issue.msg}`;
+	}
+	return null;
+}
+
+export async function desktopResult<T>(
+	request: DesktopRequest,
+	options?: DesktopRequestOptions,
+): Promise<T> {
+	const response = await desktopRequest(request, options);
 	const envelope = response.body as {
 		result?: T;
 		detail?:
 			| string
+			| ReceiptValidationIssue[]
 			| {
 					code?: string;
 					message?: string;
@@ -483,14 +678,25 @@ export async function desktopResult<T>(request: DesktopRequest): Promise<T> {
 		 * `message`: a body carrying both is the newer contract, and the envelope's
 		 * `code` already reaches the error through `desktopErrorMessageCode`.
 		 */
+		const wireDetail = envelope?.detail;
+		const structured =
+			wireDetail && typeof wireDetail === "object" && !Array.isArray(wireDetail)
+				? wireDetail
+				: undefined;
+		const validation =
+			response.status === 422 &&
+			request.op === "attention.seen" &&
+			Array.isArray(wireDetail)
+				? receiptValidationMessage(wireDetail)
+				: null;
 		const detail =
-			typeof envelope?.detail === "string"
-				? envelope.detail
-				: typeof envelope?.detail?.text === "string"
-					? envelope.detail.text
-					: typeof envelope?.detail?.message === "string"
-						? envelope.detail.message
-						: null;
+			typeof wireDetail === "string"
+				? wireDetail
+				: typeof structured?.text === "string"
+					? structured.text
+					: typeof structured?.message === "string"
+						? structured.message
+						: validation;
 		throw new DesktopControlError(
 			response.status,
 			/*
@@ -506,14 +712,11 @@ export async function desktopResult<T>(request: DesktopRequest): Promise<T> {
 				request,
 				response.status,
 				detail,
-				typeof envelope?.detail === "object"
-					? envelope.detail?.code
-					: undefined,
+				structured?.code,
 			),
-			typeof envelope?.detail === "object" &&
-				typeof envelope.detail?.retry_after_ms === "number" &&
-				Number.isFinite(envelope.detail.retry_after_ms)
-				? envelope.detail.retry_after_ms
+			typeof structured?.retry_after_ms === "number" &&
+				Number.isFinite(structured.retry_after_ms)
+				? structured.retry_after_ms
 				: undefined,
 			// The body object itself, for the one caller that needs a field beyond the
 			// code and the sentence (see the field's own note).
@@ -765,10 +968,20 @@ export async function openAuthorization(
  * lie that the pane's ask corrects.
  */
 export function subscribeDesktopStream(
-	args: DesktopStreamArgs,
+	request: DesktopStreamArgs,
 	onEvent: (event: DesktopStreamEvent) => void,
 	onDecision?: (decision: DesktopStreamDecision) => void,
 ): () => void {
+	// Re-evaluate for every connection, including automatic reconnects after a
+	// downgrade. The pane rebinds when its capabilities answer changes.
+	const { inlineUi: paneInlineUi, ...base } = request;
+	const args: DesktopStreamArgs = {
+		...base,
+		...(paneInlineUi !== false &&
+		recordedStreamCapabilityFlags()?.inlineUi === true
+			? { inlineUi: true }
+			: {}),
+	};
 	const claim = takePrewarmedStream(args);
 	if (claim.record) {
 		onDecision?.("adopted");
@@ -779,7 +992,11 @@ export function subscribeDesktopStream(
 			negotiationOf(args),
 			null,
 		);
-		return adoptPrewarmedStream(claim.record, onEvent);
+		const unsub = adoptPrewarmedStream(claim.record, onEvent);
+		// Close any other unclaimed sibling hover streams so only one live stream
+		// stays open beside the newly adopted subscription.
+		if (hoverPrewarms.size > 0) discardAllHoverPrewarms();
+		return unsub;
 	}
 	/*
 	 * A PREWARM NOBODY CLAIMED IS RETIRED BY THE NEXT CONVERSATION'S SUBSCRIPTION
@@ -791,6 +1008,7 @@ export function subscribeDesktopStream(
 	 * reaches this line.
 	 */
 	if (prewarmed) discardPrewarm();
+	if (hoverPrewarms.size > 0) discardAllHoverPrewarms();
 	onDecision?.("requested");
 	logPrewarmDecision(
 		args.sessionId,
@@ -834,6 +1052,8 @@ export type DesktopStreamArgs = {
 	sessionId: string;
 	epoch?: string;
 	afterSeq?: number;
+	/** Opt-in zero-snapshot SSE resume (`delta_resume=1`) paired with `(epoch, afterSeq)`. */
+	deltaResume?: boolean;
 	/**
 	 * The open-frame negotiation (`docs/DESKTOP_API.md`, "The open frame").
 	 * This renderer sends it only once it has read the capability, and the
@@ -842,6 +1062,8 @@ export type DesktopStreamArgs = {
 	 * Absent keeps today's page, byte for byte.
 	 */
 	openFrame?: boolean;
+	/** The transcript pane can withhold a declaration; true still needs the current capability. */
+	inlineUi?: boolean;
 	journalOrder?: boolean;
 	orderIds?: string[];
 	/**
@@ -854,6 +1076,13 @@ export type DesktopStreamArgs = {
 	 * the subscription's shape exactly as it was.
 	 */
 	peerJournalSource?: boolean;
+	/**
+	 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+	 * Forwarded only for local sessions when the capability is advertised.
+	 */
+	condensed?: boolean;
+	displayMode?: DesktopDisplayMode;
+	hideCrossSession?: boolean;
 };
 
 /**
@@ -919,22 +1148,33 @@ const PREWARM_MAX_EVENTS = 512;
  * Inheritance here declared the complete contract for local conversations the
  * module's own rule says must not declare it (agent review round 1, MINOR 1). */
 type StreamNegotiation = {
+	inlineUi: boolean;
 	openFrame: boolean;
 	journalOrder: boolean;
 	peerJournalSource: boolean;
+	condensed: boolean;
+	displayMode: DesktopDisplayMode;
+	hideCrossSession: boolean;
 };
 
 function negotiationOf(args: DesktopStreamArgs): StreamNegotiation {
 	return {
+		inlineUi: args.inlineUi === true,
 		openFrame: args.openFrame === true,
 		journalOrder: args.journalOrder === true,
 		peerJournalSource: args.peerJournalSource === true,
+		condensed: args.condensed === true,
+		displayMode: args.displayMode ?? "by-turn",
+		hideCrossSession: args.hideCrossSession === true,
 	};
 }
 
 type PrewarmedStream = {
 	sessionId: string;
 	negotiation: StreamNegotiation;
+	epoch?: string;
+	afterSeq?: number;
+	deltaResume?: boolean;
 	buffered: DesktopStreamEvent[];
 	/** Set once a subscriber adopts it; from then on events go straight through. */
 	live: ((event: DesktopStreamEvent) => void) | null;
@@ -945,23 +1185,53 @@ type PrewarmedStream = {
 	 * here as a second line of defence.
 	 */
 	ended: boolean;
+	timer: ReturnType<typeof setTimeout> | null;
 	disposeTransport: () => void;
 };
 
-let prewarmed: PrewarmedStream | null = null;
-let prewarmTimer: ReturnType<typeof setTimeout> | null = null;
+/** Max simultaneous speculative hover prewarms held beside the click slot. */
+const HOVER_PREWARM_MAX_SLOTS = 2;
 
-function discardPrewarm(): void {
-	if (prewarmTimer !== null) {
-		clearTimeout(prewarmTimer);
-		prewarmTimer = null;
+let prewarmed: PrewarmedStream | null = null;
+const hoverPrewarms = new Map<string, PrewarmedStream>();
+
+function disposePrewarmRecord(record: PrewarmedStream): void {
+	if (record.timer !== null) {
+		clearTimeout(record.timer);
+		record.timer = null;
 	}
-	const record = prewarmed;
-	prewarmed = null;
-	if (!record) return;
 	record.live = null;
 	record.buffered = [];
 	record.disposeTransport();
+}
+
+function discardPrewarm(): void {
+	const record = prewarmed;
+	prewarmed = null;
+	if (!record) return;
+	disposePrewarmRecord(record);
+}
+
+function discardHoverPrewarm(sessionId: string): void {
+	const record = hoverPrewarms.get(sessionId);
+	if (!record) return;
+	hoverPrewarms.delete(sessionId);
+	disposePrewarmRecord(record);
+}
+
+function discardAllHoverPrewarms(): void {
+	for (const record of hoverPrewarms.values()) {
+		disposePrewarmRecord(record);
+	}
+	hoverPrewarms.clear();
+}
+
+function armPrewarmTimer(record: PrewarmedStream, onExpire: () => void): void {
+	if (record.timer !== null) clearTimeout(record.timer);
+	const timer = setTimeout(onExpire, PREWARM_TTL_MS);
+	if (typeof (timer as { unref?: () => void }).unref === "function")
+		(timer as unknown as { unref: () => void }).unref();
+	record.timer = timer;
 }
 
 /**
@@ -984,8 +1254,15 @@ export function prewarmedSessionStreamId(): string | null {
  * connection. Anything not matching is someone else's intent and is left alone.
  */
 export function discardPrewarmedStream(sessionId: string): void {
-	if (!sessionId || prewarmed?.sessionId !== sessionId) return;
-	discardPrewarm();
+	if (!sessionId) return;
+	if (prewarmed?.sessionId === sessionId) discardPrewarm();
+	if (hoverPrewarms.has(sessionId)) discardHoverPrewarm(sessionId);
+}
+
+/** Retire only a speculative hover prewarm for `sessionId`, leaving click prewarms intact. */
+export function discardHoverPrewarmedStream(sessionId: string): void {
+	if (!sessionId) return;
+	if (hoverPrewarms.has(sessionId)) discardHoverPrewarm(sessionId);
 }
 
 /**
@@ -1020,11 +1297,76 @@ export function prewarmSessionStream(
 		 * read here - so a local target never declares the contract.
 		 */
 		remoteOwned?: boolean;
+		/** Reader's current transcript display mode for condensed negotiation parity. */
+		displayMode?: DesktopDisplayMode;
+		/** Reader's current cross-session visibility filter for condensed parity. */
+		hideCrossSession?: boolean;
+		/** Optional delta-resume stream epoch read from the local paint cache. */
+		epoch?: string;
+		/** Optional delta-resume sequence cursor read from the local paint cache. */
+		afterSeq?: number;
+		/** Opt-in zero-snapshot SSE resume (`delta_resume=1`) when `cachedFrontend` is eligible. */
+		deltaResume?: boolean;
+		/**
+		 * `"click"` (default) owns the single authoritative navigation slot and
+		 * disposes any prior click prewarm immediately. `"hover"` holds up to
+		 * `HOVER_PREWARM_MAX_SLOTS` (2) speculative connections from sidebar hover
+		 * or `pointerdown`, promoted without reopening when clicked.
+		 */
+		slot?: "click" | "hover";
 	},
 ): void {
 	if (!sessionId) return;
-	if (prewarmed?.sessionId === sessionId) return;
-	discardPrewarm();
+	const isHover = options?.slot === "hover";
+	const epoch = options?.epoch;
+	const afterSeq = options?.afterSeq;
+	const deltaResume =
+		options?.deltaResume === true &&
+		typeof epoch === "string" &&
+		epoch.length > 0 &&
+		afterSeq !== undefined;
+	if (
+		prewarmed?.sessionId === sessionId &&
+		prewarmed.epoch === epoch &&
+		prewarmed.afterSeq === afterSeq &&
+		(prewarmed.deltaResume === true) === deltaResume
+	) {
+		return;
+	}
+	const existingHover = hoverPrewarms.get(sessionId);
+	if (
+		existingHover &&
+		!existingHover.ended &&
+		existingHover.epoch === epoch &&
+		existingHover.afterSeq === afterSeq &&
+		(existingHover.deltaResume === true) === deltaResume
+	) {
+		if (isHover) {
+			// Refresh insertion order for LRU eviction.
+			hoverPrewarms.delete(sessionId);
+			hoverPrewarms.set(sessionId, existingHover);
+			return;
+		}
+		// Promote matching hover prewarm directly into the authoritative click slot.
+		hoverPrewarms.delete(sessionId);
+		discardPrewarm();
+		prewarmed = existingHover;
+		armPrewarmTimer(existingHover, () => {
+			if (prewarmed === existingHover) discardPrewarm();
+		});
+		return;
+	}
+	if (!isHover) {
+		discardPrewarm();
+		if (existingHover) discardHoverPrewarm(sessionId);
+	} else {
+		if (existingHover) discardHoverPrewarm(sessionId);
+		while (hoverPrewarms.size >= HOVER_PREWARM_MAX_SLOTS) {
+			const oldest = hoverPrewarms.keys().next().value;
+			if (oldest === undefined) break;
+			discardHoverPrewarm(oldest);
+		}
+	}
 	/*
 	 * THE FLAGS ARE THE PANE'S OWN; ONLY THE DECLARATION IS THE TARGET'S.
 	 *
@@ -1039,11 +1381,17 @@ export function prewarmSessionStream(
 	 * probe saw `peerJournalSource: true` on a local target's request).
 	 */
 	const capabilities = recordedStreamCapabilityFlags();
+	const condensed =
+		capabilities?.condensedHistory === true && options?.remoteOwned !== true;
 	const negotiation: StreamNegotiation = {
+		inlineUi: capabilities?.inlineUi === true,
 		openFrame: capabilities?.openFrame === true,
 		journalOrder: capabilities?.journalOrder === true,
 		peerJournalSource:
 			capabilities?.peerJournalSource === true && options?.remoteOwned === true,
+		condensed,
+		displayMode: options?.displayMode ?? "by-turn",
+		hideCrossSession: options?.hideCrossSession === true,
 	};
 	/*
 	 * Whether the record died while the transport was still being opened: an
@@ -1056,17 +1404,39 @@ export function prewarmSessionStream(
 	const record: PrewarmedStream = {
 		sessionId,
 		negotiation,
+		...(epoch !== undefined ? { epoch } : {}),
+		...(afterSeq !== undefined ? { afterSeq } : {}),
+		...(deltaResume ? { deltaResume: true } : {}),
 		buffered: [],
 		live: null,
 		ended: false,
+		timer: null,
 		disposeTransport: () => {},
+	};
+	const retireRecord = () => {
+		if (prewarmed === record) {
+			discardPrewarm();
+		} else if (hoverPrewarms.get(sessionId) === record) {
+			discardHoverPrewarm(sessionId);
+		}
 	};
 	record.disposeTransport = openStreamTransport(
 		{
 			sessionId,
+			...(epoch !== undefined ? { epoch } : {}),
+			...(afterSeq !== undefined ? { afterSeq } : {}),
+			...(deltaResume ? { deltaResume: true } : {}),
+			...(negotiation.inlineUi ? { inlineUi: true } : {}),
 			...(negotiation.openFrame ? { openFrame: true } : {}),
 			...(negotiation.journalOrder ? { journalOrder: true } : {}),
 			...(negotiation.peerJournalSource ? { peerJournalSource: true } : {}),
+			...(negotiation.condensed
+				? {
+						condensed: true,
+						displayMode: negotiation.displayMode,
+						...(negotiation.hideCrossSession ? { hideCrossSession: true } : {}),
+					}
+				: {}),
 		},
 		(event) => {
 			if (record.live) {
@@ -1084,12 +1454,12 @@ export function prewarmSessionStream(
 			if (event.kind === "error" || event.kind === "end") {
 				record.ended = true;
 				retired = true;
-				discardPrewarm();
+				retireRecord();
 				return;
 			}
 			if (record.buffered.length >= PREWARM_MAX_EVENTS) {
 				retired = true;
-				discardPrewarm();
+				retireRecord();
 				return;
 			}
 			if (event.receipt) event.receipt.bufferedAt = performance.now();
@@ -1100,22 +1470,19 @@ export function prewarmSessionStream(
 		record.disposeTransport();
 		return;
 	}
-	prewarmed = record;
-	const timer = setTimeout(() => {
-		if (prewarmed === record) discardPrewarm();
-	}, PREWARM_TTL_MS);
-	/*
-	 * A DIAGNOSTIC TIMER MUST NOT OUTLIVE ITS HOST. In Electron's renderer this is
-	 * a DOM timer and `unref` does not exist; in the node test host it does, and a
-	 * 60 s timer that nothing else is waiting on keeps the process alive for a
-	 * minute after the last assertion (measured: one suite at 61.7 s, all of it
-	 * this timer). Guarded rather than assumed, because the two hosts spell their
-	 * timer handles differently.
-	 */
-	if (typeof (timer as { unref?: () => void }).unref === "function")
-		(timer as unknown as { unref: () => void }).unref();
-	prewarmTimer = timer;
+	if (isHover) {
+		hoverPrewarms.set(sessionId, record);
+	} else {
+		prewarmed = record;
+	}
+	armPrewarmTimer(record, retireRecord);
 }
+
+// Publish the real prewarmer to the relative leaf seam so store actions such as
+// `admitChatDraft` can prewarm a newly created session's stream immediately
+// after `sessions.create` without adding a named export requirement to node
+// test stubs of `@shared/api/local-operator/desktop-api`.
+registerPrewarmSessionStream(prewarmSessionStream);
 
 /**
  * Why a prewarm could not serve `args`.
@@ -1170,29 +1537,44 @@ function takePrewarmedStream(args: DesktopStreamArgs):
 			 */
 			held: StreamNegotiation | null;
 	  } {
-	const record = prewarmed;
+	const fromClick = prewarmed?.sessionId === args.sessionId ? prewarmed : null;
+	const fromHover = fromClick
+		? null
+		: (hoverPrewarms.get(args.sessionId) ?? null);
+	const record = fromClick ?? fromHover ?? prewarmed;
 	if (!record) return { record: null, refusal: "none", held: null };
+	const dropThis = () => {
+		if (prewarmed === record) discardPrewarm();
+		else if (hoverPrewarms.get(record.sessionId) === record)
+			discardHoverPrewarm(record.sessionId);
+	};
 	if (record.ended) {
-		discardPrewarm();
+		dropThis();
 		return { record: null, refusal: "ended", held: record.negotiation };
 	}
 	if (record.sessionId !== args.sessionId)
 		return { record: null, refusal: "other-session", held: null };
 	const wanted = negotiationOf(args);
-	const resuming =
-		args.epoch !== undefined ||
-		args.afterSeq !== undefined ||
+	const cursorMismatch =
+		args.epoch !== record.epoch ||
+		args.afterSeq !== record.afterSeq ||
+		(args.deltaResume === true) !== (record.deltaResume === true) ||
 		(args.orderIds?.length ?? 0) > 0;
-	if (resuming) {
-		discardPrewarm();
+	if (cursorMismatch) {
+		dropThis();
 		return { record: null, refusal: "resuming", held: record.negotiation };
 	}
 	if (
+		wanted.inlineUi !== record.negotiation.inlineUi ||
 		wanted.openFrame !== record.negotiation.openFrame ||
 		wanted.journalOrder !== record.negotiation.journalOrder ||
-		wanted.peerJournalSource !== record.negotiation.peerJournalSource
+		wanted.peerJournalSource !== record.negotiation.peerJournalSource ||
+		wanted.condensed !== record.negotiation.condensed ||
+		(wanted.condensed &&
+			(wanted.displayMode !== record.negotiation.displayMode ||
+				wanted.hideCrossSession !== record.negotiation.hideCrossSession))
 	) {
-		discardPrewarm();
+		dropThis();
 		return { record: null, refusal: "negotiation", held: record.negotiation };
 	}
 	return { record, refusal: null, held: record.negotiation };
@@ -1254,8 +1636,27 @@ function logPrewarmDecision(
 	];
 	if (decision === "requested") {
 		parts.push(`why=${refusal}`, `asked=${flags(asked)}`);
-		if (prewarmedNegotiation)
+		if (prewarmedNegotiation) {
 			parts.push(`prewarm=${flags(prewarmedNegotiation)}`);
+			if (asked.inlineUi !== prewarmedNegotiation.inlineUi)
+				parts.push(
+					`inline=${Number(asked.inlineUi)}/${Number(prewarmedNegotiation.inlineUi)}`,
+				);
+			if (asked.condensed !== prewarmedNegotiation.condensed)
+				parts.push(
+					`condensed=${Number(asked.condensed)}/${Number(prewarmedNegotiation.condensed)}`,
+				);
+			if (
+				asked.condensed &&
+				prewarmedNegotiation.condensed &&
+				(asked.displayMode !== prewarmedNegotiation.displayMode ||
+					asked.hideCrossSession !== prewarmedNegotiation.hideCrossSession)
+			) {
+				parts.push(
+					`condensedOpts=${asked.displayMode}:${Number(asked.hideCrossSession)}/${prewarmedNegotiation.displayMode}:${Number(prewarmedNegotiation.hideCrossSession)}`,
+				);
+			}
+		}
 		if (refusal === "negotiation")
 			parts.push(
 				`caps=${recordedStreamCapabilityFlags() ? "recorded" : "absent"}`,
@@ -1283,11 +1684,13 @@ function adoptPrewarmedStream(
 	const buffered = record.buffered;
 	record.buffered = [];
 	record.live = onEvent;
-	if (prewarmTimer !== null) {
-		clearTimeout(prewarmTimer);
-		prewarmTimer = null;
+	if (record.timer !== null) {
+		clearTimeout(record.timer);
+		record.timer = null;
 	}
 	if (prewarmed === record) prewarmed = null;
+	if (hoverPrewarms.get(record.sessionId) === record)
+		hoverPrewarms.delete(record.sessionId);
 	let disposed = false;
 	queueMicrotask(() => {
 		if (disposed) return;
@@ -1337,6 +1740,8 @@ function openStreamTransport(
 	if (args.epoch) query.set("epoch", args.epoch);
 	if (args.afterSeq !== undefined)
 		query.set("after_seq", String(args.afterSeq));
+	if (args.deltaResume === true && args.epoch && args.afterSeq !== undefined)
+		query.set("delta_resume", "1");
 	/*
 	 * The additive `frontend_replace=1` negotiation, the same one main's relay
 	 * sends (remediation contract § C): this renderer's reducer consumes the
@@ -1344,6 +1749,7 @@ function openStreamTransport(
 	 * The proxy forwards it; an older backend ignores it.
 	 */
 	query.set("frontend_replace", "1");
+	if (args.inlineUi === true) query.set("inline_ui", "1");
 	/*
 	 * The same forwarded open-frame negotiation main's relay sends, and forwarded
 	 * for the same reason: this proxy must not claim on a renderer's behalf that
@@ -1354,6 +1760,12 @@ function openStreamTransport(
 	if (args.openFrame === true) {
 		query.set("open_frame", "1");
 		query.set("diff_bindings", "1");
+	}
+	if (args.condensed === true) {
+		query.set("condensed", "1");
+		query.set("diff_bindings", "1");
+		if (args.displayMode) query.set("display_mode", args.displayMode);
+		if (args.hideCrossSession === true) query.set("hide_cross_session", "1");
 	}
 	// Browser development must negotiate the same source facts as main's relay;
 	// otherwise a real cold quiet correction is silently filtered out here.
@@ -1477,6 +1889,10 @@ export async function desktopMedia(
 					: detail === DESKTOP_MACHINE_DETAIL.noCredential
 						? DESKTOP_REFUSAL_CODE.noCredential
 						: undefined,
+			// The same op-scoped pass-through main's relay applies (`VOICE_REFUSAL_CODES`).
+			...(request.op.startsWith("voice.") && isVoiceRefusalCode(declaredCode)
+				? { voiceCode: declaredCode }
+				: {}),
 			// The upload's own refusal, as main's relay forwards it (dev-proxy twin).
 			...(request.op === "notification_sounds.upload" &&
 			declaredCode !== undefined

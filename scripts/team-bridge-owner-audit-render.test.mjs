@@ -65,6 +65,7 @@
  */
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Module from "node:module";
 import { test } from "node:test";
@@ -154,6 +155,8 @@ const bundle = await build({
  export { TeamBridgeOwnerAuditApi } from "./src/renderer/src/shared/api/local-operator/team-bridge-owner-audit-api";
 			export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 			export { QueryClient, QueryClientProvider, CancelledError } from "@tanstack/react-query";
+			export { MemoryRouter, useLocation } from "react-router-dom";
+			export { useSettingsDialogStore } from "./src/renderer/src/features/settings/settings-dialog-store";
  export { useOwnerAuditStartupScene } from "./src/renderer/src/dev-driver/owner-audit-startup";
  export { useOwnerAuditConversations } from "./src/renderer/src/features/team-bridge/use-team-bridge-owner-audit";
 			export { radientUserKeys, beginRadientAuthoritySignOut } from "./src/renderer/src/shared/hooks/radient-account-authority";
@@ -491,8 +494,23 @@ async function renderView(element) {
 	const client = new m.QueryClient({
 		defaultOptions: { queries: { retry: false } },
 	});
+	function RouteProbe() {
+		const { pathname, search } = m.useLocation();
+		return h("output", { "data-current-route": pathname + search });
+	}
 	await act(async () =>
-		root.render(h(m.QueryClientProvider, { client }, element)),
+		root.render(
+			h(
+				m.QueryClientProvider,
+				{ client },
+				h(
+					m.MemoryRouter,
+					{ future: { v7_startTransition: true, v7_relativeSplatPath: true } },
+					element,
+					h(RouteProbe),
+				),
+			),
+		),
 	);
 	return {
 		host,
@@ -923,6 +941,26 @@ for (const [state, expectedButtons] of [
 			);
 			context.diagnostic(`${state}: buttons=${JSON.stringify(buttons)}`);
 			assert.deepEqual(buttons, expectedButtons);
+			if (state === "auth") {
+				const signIn = view.host.querySelector("a");
+				assert.equal(signIn?.getAttribute("href"), "/settings?section=radient");
+				/*
+				 * The link keeps its real href (a modified click still routes,
+				 * and the URL shim opens the dialog), but a plain click opens
+				 * Settings as a dialog on the Radient account panel and leaves
+				 * the route under it alone.
+				 */
+				const route = view.host.querySelector("output").dataset.currentRoute;
+				m.useSettingsDialogStore.setState({ open: false, request: null });
+				await act(async () => signIn.click());
+				assert.equal(
+					view.host.querySelector("output").dataset.currentRoute,
+					route,
+				);
+				assert.equal(m.useSettingsDialogStore.getState().open, true);
+				assert.equal(m.useSettingsDialogStore.getState().panel, "account");
+				m.useSettingsDialogStore.setState({ open: false, request: null });
+			}
 		} finally {
 			await view.close();
 		}
@@ -2092,6 +2130,10 @@ test("two chiefs of staff named Aida are told apart by their people", async () =
 	);
 	const label = (id) =>
 		rowOf(view.host, id).querySelector("[data-sender]")?.textContent.trim();
+	/* The audit ("Your chief of staff's messages") names an agent row by the
+	 * agent, owner secondary - the rail's convention - not by the owner alone
+	 * with an "Unknown agent" subline (operator report, 2026-11-23; regressed
+	 * by PR #2035). No session leaf: no session line. */
 	assert.equal(
 		label("msg_aida_d"),
 		m.t("ui.teamBridge.chief.label", { agent: "Aida", person: "Damian Tran" }),
@@ -2100,6 +2142,14 @@ test("two chiefs of staff named Aida are told apart by their people", async () =
 		label("msg_aida_b"),
 		m.t("ui.teamBridge.chief.label", { agent: "Aida", person: "Ben Tran" }),
 	);
+	for (const id of ["msg_aida_d", "msg_aida_b"]) {
+		const row = rowOf(view.host, id);
+		assert.equal(row.querySelector("[data-sender-provenance]"), null);
+		assert.equal(
+			row.textContent.includes(m.t("ui.teamBridge.sender.unknown_agent")),
+			false,
+		);
+	}
 	await view.close();
 
 	/* No directory (loading, or the read failed): the stored label still names
@@ -2108,6 +2158,10 @@ test("two chiefs of staff named Aida are told apart by their people", async () =
 	assert.equal(
 		rowOf(cold.host, "msg_aida_b").querySelector("[data-sender]").textContent,
 		"Aida",
+	);
+	assert.equal(
+		rowOf(cold.host, "msg_aida_b").querySelector("[data-sender-provenance]"),
+		null,
 	);
 	await cold.close();
 });
@@ -3116,12 +3170,30 @@ test("attachments are named, never fetched, through the shared list", async () =
  * The PR also classifies floating toolbar planes, but this fixture has none:
  * its golden diff is exactly four row-class substitutions, not audit-prop
  * differences. Keep comparing every other byte, including content and structure.
+ * PR #2035 changed the agent row to its human owner plus an "Unknown agent"
+ * subline; that was reverted (operator report, 2026-11-23), so the fixture is
+ * byte-for-byte the pre-#2035 one again and the test below pins its digest.
+ * Do not regenerate unrelated changes into it.
  * Clock text and the `title` date depend on the machine's time zone, so both are
  * normalised; the structure, classes, names and bodies are compared verbatim.
+ * Privacy markers added to shared markdown are asserted independently, then only
+ * that exact class pair is removed for comparison with the immutable baseline.
+ * This keeps privacy mandatory without hiding any unrelated channel/audit drift.
  */
 const PARITY_GOLDEN = `${process.cwd()}/scripts/fixtures/team-bridge-message-list-parity.golden.html`;
 const TIME_TEXT = /(<time[^>]*>)[^<]*(<\/time>)/g;
 const TIME_TITLE = /(<time[^>]*title=")[^"]*(")/g;
+test("channel parity golden is the pre-#2035 agent attribution, byte for byte", () => {
+	// The agent row names the agent ("Aida") and carries no session subline:
+	// the exact fixture at 5e986ce, before PR #2035 named the owner instead.
+	const golden = readFileSync(PARITY_GOLDEN, "utf8");
+	assert.equal(golden.includes("data-sender-provenance"), false);
+	assert.equal(golden.includes('aria-label="Open profile for Aida"'), true);
+	assert.equal(
+		createHash("sha256").update(golden).digest("hex"),
+		"1c61434ab673a5d84dc1d8515253eca8e1d7a126682583e2210045acd1e676e7",
+	);
+});
 test("a channel renders byte-identically with the audit props omitted", async () => {
 	const { renderToStaticMarkup } = await import("react-dom/server");
 	const channelMessage = (id, seq, account_id, kind, body, created_at) => ({
@@ -3179,11 +3251,32 @@ test("a channel renders byte-identically with the audit props omitted", async ()
 	)
 		.replace(TIME_TEXT, "$1$2")
 		.replace(TIME_TITLE, "$1$2");
+	const rendered = document.createElement("div");
+	rendered.innerHTML = markup;
+	const markdownRoots = rendered.querySelectorAll(".lo-markdown");
+	assert.equal(
+		markdownRoots.length,
+		3,
+		"all three non-null channel bodies render",
+	);
+	for (const root of markdownRoots) {
+		assert.ok(
+			root.classList.contains("ph-sensitive"),
+			"channel body is sensitive",
+		);
+		assert.ok(root.classList.contains("ph-mask"), "channel body is masked");
+	}
+	// Normalize the exact independently checked marker pair on markdown roots,
+	// not arbitrary classes or DOM serialization: every other byte stays gated.
+	const parityMarkup = markup.replaceAll(
+		'class="lo-markdown ph-sensitive ph-mask ',
+		'class="lo-markdown ',
+	);
 	if (process.env.UPDATE_PARITY_GOLDEN === "1") {
 		const { writeFileSync } = await import("node:fs");
-		writeFileSync(PARITY_GOLDEN, `${markup}\n`);
+		writeFileSync(PARITY_GOLDEN, `${parityMarkup}\n`);
 	}
-	assert.equal(`${markup}\n`, readFileSync(PARITY_GOLDEN, "utf8"));
+	assert.equal(`${parityMarkup}\n`, readFileSync(PARITY_GOLDEN, "utf8"));
 });
 
 /* The actual private-read hook must emit only operation/status class while never

@@ -20,6 +20,7 @@ import {
 import { FleetAskDrawer } from "@features/chat/components/asks/fleet-ask-drawer";
 import { pressLandsOnOverlay } from "@features/chat/keyboard-scopes";
 import { UpdateQuietIndicator } from "@shared/components/common/update-quiet-indicator";
+import { DesktopNavigationControls } from "@shared/components/navigation/desktop-navigation-controls";
 import { t } from "@shared/i18n";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -74,7 +75,11 @@ function useMeasuredBox(
 		if (!element) return;
 		const measure = () => {
 			const rect = element.getBoundingClientRect();
-			setBox({ width: rect.width, left: rect.left });
+			setBox((prev) =>
+				prev.width === rect.width && prev.left === rect.left
+					? prev
+					: { width: rect.width, left: rect.left },
+			);
 		};
 		measure();
 		const observer = new ResizeObserver(measure);
@@ -132,6 +137,12 @@ type ChatLayoutProps = {
 	 * than nothing. The route supplies its own title, already translated.
 	 */
 	routeSidebar?: { keeper?: ReactNode; label?: string } | false;
+	/** Its gutter already separates the route from the two true shell rails. */
+	insetRouteBody?: boolean;
+	/** Stories default to the mounted rail; the app supplies the matched route. */
+	showChatRail?: boolean;
+	/** The desktop shell has a HashRouter; isolated layout stories need not. */
+	showDesktopNavigation?: boolean;
 };
 
 /**
@@ -146,8 +157,6 @@ type ChatLayoutProps = {
 type SidebarFrame = {
 	/** Whether the full sidebar is docked rather than drawn as the icon strip. */
 	expanded: boolean;
-	/** The one control that toggles the user's persisted open/closed preference. */
-	onCollapse: () => void;
 };
 
 const SidebarFrameContext = createContext<SidebarFrame | null>(null);
@@ -171,6 +180,9 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 	sidebar,
 	content,
 	routeSidebar = false,
+	insetRouteBody = false,
+	showChatRail = true,
+	showDesktopNavigation = false,
 }) => {
 	/*
 	 * The measured boxes and pane stop are physical coordinates, while the
@@ -264,7 +276,10 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 	 * measured row (window minus sidebar minus rail) from the window alone.
 	 */
 	const railMounted = useUiPreferencesStore((s) => s.rightSlotRoute.mounted);
-	const railWidth = railMounted ? PANEL_RAIL_WIDTH_PX : 0;
+	// Suspense may retain the last Chat tree while a lazy route is pending.
+	// Route identity wins over its layout-effect store fact: a portal must
+	// not paint into the zero-width host at the new route's trailing edge.
+	const railWidth = showChatRail && railMounted ? PANEL_RAIL_WIDTH_PX : 0;
 	const [railHost, setRailHost] = useState<HTMLElement | null>(null);
 	const [leftHost, setLeftHost] = useState<HTMLElement | null>(null);
 	const routeOwnsSidebar = routeSidebar !== false;
@@ -484,8 +499,12 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 	 * remains here is the drag surface and `data-slot-edge`, the geometry handle
 	 * the evidence rigs read the pane's leading edge from.
 	 */
-	const columnWidth =
-		layout.mode === "docked" ? layout.width : SIDEBAR_COLLAPSED_WIDTH;
+	const sidebarExpanded = layout.mode === "docked";
+	const sidebarFrameValue = useMemo(
+		() => ({ expanded: sidebarExpanded }),
+		[sidebarExpanded],
+	);
+	const columnWidth = sidebarExpanded ? layout.width : SIDEBAR_COLLAPSED_WIDTH;
 	/*
 	 * THE SLOT'S LEADING EDGE, EXPOSED ONCE (design round, D3). `slotRowWidth` is
 	 * the row the pane shares with the conversation — the content column's own
@@ -580,6 +599,8 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 			: 0;
 	return (
 		<div
+			data-workspace-shell=""
+			data-desktop-navigation-shell={showDesktopNavigation ? "" : undefined}
 			className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
 			/*
 			 * THE RAIL'S WIDTH, PUBLISHED FOR THE CSS THAT HAS TO SUBTRACT IT (#872).
@@ -596,12 +617,13 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 			style={
 				{
 					"--panel-rail-w": `${railWidth}px`,
+					"--workspace-sidebar-w": `${columnWidth}px`,
 					"--chrome-inset-end-pane": `max(0px, calc(var(--chrome-inset-end) - ${railWidth}px))`,
 				} as CSSProperties
 			}
 		>
 			{/*
-			 * THE macOS LANE: ONE TRANSPARENT OVERLAY, FOR EVERY ROUTE.
+			 * THE TITLEBAR LANE: ONE TRANSPARENT OVERLAY, FOR EVERY ROUTE.
 			 *
 			 * Electron leaves the native traffic lights over the renderer once the
 			 * title bar is hidden (`src/main/titlebar-options.ts`), so the window has
@@ -616,12 +638,8 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 			 * report of the same seam, 2026-10-20). The columns now reach y0 and
 			 * paint their own ground through the strip - the panel contract in
 			 * `styles/index.css` - and this element is only the drag surface.
-			 * Nothing interactive stands above y32 (each panel pads its own content
-			 * by `--panel-top-pad`), so the overlay has no press to steal.
-			 *
-			 * It is `display: none` outside the mac/leading gate (the rule in
-			 * `styles/index.css`, keyed on the chrome attributes), so a platform
-			 * whose OS is not drawing over the app loses nothing to it.
+			 * The app controls and workspace tabs explicitly opt out of dragging;
+			 * the lane is hidden when the native frame or fullscreen owns the top.
 			 *
 			 * `data-slot-edge` STAYS: it is the geometry handle the evidence rigs
 			 * read the pane's leading edge from, not a paint stop.
@@ -633,9 +651,17 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 				data-slot-edge={slotEdge}
 				className="absolute inset-x-0 top-0 z-30 h-[var(--chrome-strip-h)]"
 			/>
+			{showDesktopNavigation && (
+				<DesktopNavigationControls
+					expanded={layout.mode === "docked"}
+					routeOwnsSidebar={routeOwnsSidebar}
+					toggleSidebar={toggleSidebar}
+				/>
+			)}
 			<div className="flex min-h-0 flex-1 overflow-hidden">
 				<div
 					ref={leftColumnRef}
+					data-workspace-sidebar-column=""
 					className={cn("relative h-full shrink-0")}
 					style={{ width: columnWidth }}
 				>
@@ -666,12 +692,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 							/>
 						</>
 					) : (
-						<SidebarFrameContext.Provider
-							value={{
-								expanded: layout.mode === "docked",
-								onCollapse: toggleSidebar,
-							}}
-						>
+						<SidebarFrameContext.Provider value={sidebarFrameValue}>
 							{sidebar}
 						</SidebarFrameContext.Provider>
 					)}
@@ -684,7 +705,7 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 					 * box, so an absolute child resolves to the same pixels it did against the
 					 * shell.
 					 */}
-					<PanelEdge side="end" />
+					{!insetRouteBody && <PanelEdge side="end" />}
 				</div>
 				{layout.resizable && (
 					<ResizableDivider
@@ -729,11 +750,12 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 					className="flex h-full min-w-0 grow flex-col overflow-hidden"
 					style={
 						{
-							"--panel-top-pad": "var(--chrome-strip-h)",
+							"--panel-top-pad":
+								"var(--app-navigation-row-h, var(--chrome-strip-h))",
 						} as CSSProperties
 					}
 				>
-					<PanelRailHostContext.Provider value={railHost}>
+					<PanelRailHostContext.Provider value={showChatRail ? railHost : null}>
 						{/*
 						 * THE CONTENT COLUMN IS A ROW INSIDE, so the shell can dock its own
 						 * pane BESIDE the route rather than over it. The measured box stays the
@@ -898,9 +920,13 @@ export const ChatLayout: FC<ChatLayoutProps> = ({
 					 * moves only what the portal puts inside it.
 					 */
 					className="panel-top-pad relative h-full shrink-0 bg-surface"
-					style={{ width: railWidth }}
+					style={{
+						width: railWidth,
+						display: railWidth === 0 ? "none" : undefined,
+					}}
 				>
-					<PanelEdge side="start" />
+					{/* Fleet Asks can still abut the rail with no gutter between them. */}
+					{(!insetRouteBody || fleetAsksOpen) && <PanelEdge side="start" />}
 				</div>
 			</div>
 			{/*

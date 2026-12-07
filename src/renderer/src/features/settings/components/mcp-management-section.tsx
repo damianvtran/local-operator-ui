@@ -41,10 +41,18 @@ import { openLocalTarget, openUrlTarget } from "@features/chat/utils/link-open";
 import { DesktopControlError } from "@shared/api/local-operator/desktop-api";
 import { Spinner } from "@shared/components/common/spinner";
 import { Alert, Button, Input } from "@shared/components/ui";
+import { cn } from "@shared/lib/utils";
 import { showInfoToast } from "@shared/utils/toast-manager";
 import { Plug, Plus, Search } from "lucide-react";
 import type { FC, RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import type { McpFailurePhase } from "../../chat/components/run-details/mcp-failure";
 import { parseMcpIntent } from "../../chat/pickers/mcp-command";
@@ -82,7 +90,10 @@ import {
 	type SignInPhase,
 } from "./integrations/integration-sign-in-dialog";
 import { useIntegrations } from "./integrations/use-integrations";
-import { SettingsSection } from "./settings-section";
+import {
+	SettingsHeadingRoleContext,
+	SettingsSection,
+} from "./settings-section";
 
 export { newestRosterRow } from "./integrations/use-integrations";
 
@@ -203,6 +214,15 @@ export const McpManagementSection: FC<{
 	highlightServer?: string;
 }> = ({ sessionId, sectionRef, highlightServer }) => {
 	useI18nLocale();
+	/*
+	 * This section supplies its own heading row (the Add button sits beside the
+	 * title), so it bypasses `SettingsSection`'s heading and has to make the
+	 * same choice itself: as the Integrations panel's only block it is the
+	 * panel's title (`text-title`, like every other panel); in a story or any
+	 * other host it keeps the route-era `text-heading`. Without this it was the
+	 * one 16px panel title among 20px ones (design review round 1, D4).
+	 */
+	const leadHeading = useContext(SettingsHeadingRoleContext) === "lead";
 	const integrations = useIntegrations({ sessionId });
 	const { document, control, readDocument } = integrations;
 	const navigate = useNavigate();
@@ -760,7 +780,14 @@ export const McpManagementSection: FC<{
 	const header = (
 		<div className="flex items-start justify-between gap-4">
 			<div className="min-w-0">
-				<h2 className="text-heading text-ink">{t(SECTION_TITLE)}</h2>
+				<h2
+					className={cn(
+						leadHeading ? "text-title" : "text-heading",
+						"text-ink",
+					)}
+				>
+					{t(SECTION_TITLE)}
+				</h2>
 				<p className="mt-1 max-w-2xl text-body-sm text-ink-muted">
 					{t(SECTION_DESCRIPTION)}
 				</p>

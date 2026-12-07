@@ -2,6 +2,10 @@ import {
 	HealthApi,
 	type HealthCheckResponse,
 } from "@shared/api/local-operator";
+import {
+	CombinedUpdateSummary,
+	CombinedUpdateTrigger,
+} from "@shared/components/common/combined-update-content";
 import { Tooltip } from "@shared/components/ui";
 import { apiConfig } from "@shared/config";
 import { t } from "@shared/i18n";
@@ -12,6 +16,7 @@ import type { FC } from "react";
 import { useEffect, useState } from "react";
 import type { DaemonStatusSnapshot } from "../../../../../shared/backend-status";
 import { AppUpdates } from "./app-updates";
+import { OvernightUpdatesSetting } from "./overnight-updates-setting";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 
 /**
@@ -352,7 +357,12 @@ export const AppUpdatesSection: FC = () => {
 					)}
 				</InfoGrid>
 
-				<AppUpdates appVersion={appVersion} />
+				<CombinedUpdateSummary />
+				<CombinedUpdateTrigger className="w-full" settings />
+				<div data-combined-update-return="">
+					<AppUpdates appVersion={appVersion} />
+				</div>
+				<OvernightUpdatesSetting />
 			</div>
 		</SettingsSection>
 	);

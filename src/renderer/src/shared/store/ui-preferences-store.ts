@@ -36,7 +36,10 @@ import {
 import {
 	DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 	type TranscriptDisplayMode,
+	parseTranscriptDisplayMode,
+	registerTranscriptDisplayModeReader,
 } from "@features/chat/transcript-display-mode";
+import type { PaletteSort } from "@features/command-palette/palette-search";
 import {
 	captureRefusal,
 	normalizeChord,
@@ -49,7 +52,7 @@ import type {
 import { DEFAULT_THEME, isThemeName } from "@shared/themes";
 import type { ThemeName } from "@shared/themes";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { type PersistStorage, persist } from "zustand/middleware";
 import type { AccentRef } from "../../../../shared/theme-engine/accent.mjs";
 import { normalizeHex } from "../../../../shared/theme-engine/accent.mjs";
 import type {
@@ -70,6 +73,12 @@ import {
 	sanitizeCustomThemeId,
 } from "../../../../shared/theme-engine/appearance.mjs";
 import { sanitizeCustomAccentNames } from "../../../../shared/theme-engine/picker.mjs";
+import {
+	type SavedWorkspaceTab,
+	sanitizeSavedWorkspaceTabs,
+} from "../../features/chat/workspace-tabs-model";
+import { registerPrewarmDisplayModeReader } from "../api/local-operator/stream-prewarm-seam";
+import { quotaSafePersistStorage } from "./quota-safe-storage";
 import {
 	MEMORY_PANES,
 	type MemoryPane,
@@ -170,6 +179,12 @@ const nextConsoleCommandNonce = (): string =>
  * Type definition for the UI preferences store state
  */
 type UiPreferencesState = {
+	/** Only session tab metadata survives a launch; never drafts or selection. */
+	workspaceTabs: SavedWorkspaceTab[];
+	workspaceAutoClose: boolean;
+	setWorkspaceAutoClose: (enabled: boolean) => void;
+	setWorkspaceTabs: (tabs: SavedWorkspaceTab[]) => void;
+
 	/** User view choices, never session inventory or search query. */
 	finderFiles: FinderPreferences;
 	setFinderFiles: (patch: Partial<FinderPreferences>) => void;
@@ -177,6 +192,27 @@ type UiPreferencesState = {
 	 * Whether the command palette is open
 	 */
 	isCommandPaletteOpen: boolean;
+
+	/**
+	 * The command palette's own row order: `best` (relevance, the default) or
+	 * `recent` (the conversations that moved most recently first).
+	 *
+	 * A PREFERENCE, not a query — it outlives the palette and the launch, which is
+	 * the point: a reader who wants "the last few chats I was in" wants that every
+	 * time they open it, not once. It is one setting for the whole list rather
+	 * than one per scope (`#`, `@`, a bare browse): a per-scope sort would be four
+	 * answers to one question, and the second scope a reader visits would surprise
+	 * them.
+	 *
+	 * The vocabulary is `palette-search.ts`'s (`PaletteSort`), because that module
+	 * owns what the orders MEAN; this store only remembers which one is chosen,
+	 * re-validating it on load (`sanitizePaletteSort`) like every other persisted
+	 * choice here.
+	 */
+	paletteSort: PaletteSort;
+
+	/** Choose the palette's row order (the `ctrl s` toggle, in the palette). */
+	setPaletteSort: (sort: PaletteSort) => void;
 
 	/**
 	 * The current query in the command palette
@@ -398,6 +434,38 @@ type UiPreferencesState = {
 	 * pane's number here would hand that pane's default to its three siblings.
 	 */
 	restoreDefaultRightSlotWidth: () => void;
+
+	/**
+	 * "SPLIT EVENLY" (`docs/SUBAGENT_COMPOSER.md` § 5): while a child READER is
+	 * open in the run pane, the slot takes half the row instead of the shared
+	 * width — the Antigravity shape the operator named, where the child's
+	 * trajectory and composer sit beside the parent's at equal weight.
+	 *
+	 * A PRESET, NOT A CAP CHANGE: `resolveRightSlotWidth` answers
+	 * `floor(row / 2)` under the SAME floors (`CHAT_PANE_MIN_PX` for the
+	 * conversation, `RUN_PANEL_MIN_PX` for the pane) and the slot's one ceiling
+	 * (`RIGHT_SLOT_MAX_PX`), so no window can draw a split a drag could not have
+	 * reached. A BOOLEAN rather than a stored half-width because the half has to
+	 * follow the window: a pixel value written at one size is wrong at the next.
+	 * It leaves `rightSlotWidth` untouched, so turning the split off returns the
+	 * slot to exactly the width it had.
+	 *
+	 * PERSISTED (a preference the user set); whether a reader is open is NOT
+	 * (`runReaderOpen`, below, a fact of this launch).
+	 */
+	rightSlotSplit: boolean;
+	setRightSlotSplit: (on: boolean) => void;
+
+	/**
+	 * Whether the run pane is showing a child READER rather than its roster — the
+	 * second term of the split preset, published by the pane's owner
+	 * (`chat-content.tsx`, which already holds `readerChildId` for the trigger's
+	 * attention dot). The resolver cannot read React state, and the reader is a
+	 * mode of the pane, not a preference (`docs/run-sidebar.md` § 3.5), so it is a
+	 * transient fact here: never persisted, reset on every launch.
+	 */
+	runReaderOpen: boolean;
+	setRunReaderOpen: (open: boolean) => void;
 
 	/**
 	 * WHAT THE CURRENT ROUTE CAN DRAW INTO THE SLOT - the half of the slot's truth
@@ -1824,6 +1892,21 @@ export function resolveRightSlotWidth(
 	if (pane === "canvas" || pane === "ask") {
 		return Math.min(preferred, canvasDockWidth(rowWidth));
 	}
+	/*
+	 * THE SPLIT PRESET (`docs/SUBAGENT_COMPOSER.md` § 5): a child reader open in
+	 * the run pane with "Split evenly" on takes half the row, under the SAME two
+	 * floors and the one ceiling the drag obeys. Stated as its own step so the
+	 * arithmetic reads: half the row, lifted to the pane's floor, held to the
+	 * slot's ceiling, then the row's leftover beside a conversation at its floor
+	 * — which is what makes a split at a row narrower than 2 × 480 degrade
+	 * exactly as a drag to that width would (the conversation keeps 480).
+	 */
+	if (pane === "run" && state.rightSlotSplit && state.runReaderOpen) {
+		preferred = Math.min(
+			RIGHT_SLOT_MAX_PX,
+			Math.max(RUN_PANEL_MIN_PX, Math.floor(rowWidth / 2)),
+		);
+	}
 	return Math.min(preferred, Math.max(0, rowWidth - CHAT_PANE_MIN_PX));
 }
 
@@ -2179,8 +2262,14 @@ const EMPTY_CONSOLE_UNSEEN: ConsoleUnseenMark[] = [];
  * components read, so it changed nothing in the shipped app. Same shape as v2's
  * `chatMeasureWidth`: without the step the stale key would be copied onto the
  * state by zustand's merge and written back by the rest-spread on every save.
+ *
+ * v7 IS THE COMMAND PALETTE'S ROW ORDER (`paletteSort`): relevance by default, or
+ * recency, inside one list. Additive - a v6 profile orders the palette exactly as
+ * it did before (relevance), because the step seeds the default and nothing else -
+ * and the merge re-validates it on every load, so a hand-edited value cannot reach
+ * the ranking.
  */
-export const UI_PREFERENCES_VERSION = 6;
+export const UI_PREFERENCES_VERSION = 7;
 
 /**
  * The keys v2 removes from a stored blob. A list rather than a `delete
@@ -2193,9 +2282,185 @@ const RETIRED_IN_V2: readonly string[] = ["chatMeasureWidth"];
 /** The keys v6 removes from a stored blob; see `UI_PREFERENCES_VERSION`. */
 const RETIRED_IN_V6: readonly string[] = ["showAgentReasoning"];
 
+/**
+ * The palette's row order, re-validated on every load.
+ *
+ * `localStorage` is not a trusted input (hand edit, downgrade, half-written
+ * blob), and the value decides the ORDER OF EVERY ROW on a surface the user opens
+ * to navigate the app, so an unrecognised string becomes the default rather than
+ * reaching `compareMatches`'s `=== "recent"` test and silently meaning "best" by
+ * accident. The default is spelled here, once, and `DEFAULT_PALETTE_SORT` in
+ * `palette-search.ts` is the same answer: this module cannot import that one at
+ * runtime without dragging the whole ranking into every store consumer.
+ */
+export function sanitizePaletteSort(value: unknown): PaletteSort {
+	return value === "recent" ? "recent" : "best";
+}
+
+const UI_PREFERENCES_PERSIST_DEBOUNCE_MS = 250;
+const uiPreferencesRawStorage = quotaSafePersistStorage<
+	Record<string, unknown>
+>({
+	storeName: "ui-preferences-storage",
+});
+let uiPersistDebounceDepth = 0;
+let pendingUiPersist: {
+	name: string;
+	value: { state: Record<string, unknown>; version?: number };
+} | null = null;
+let pendingUiPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let lastUiPersistedStorage: Storage | null = null;
+let lastUiPersistedState: Record<string, unknown> | null = null;
+let lastUiPersistedVersion: number | undefined;
+let uiUnloadListenersInstalled = false;
+let lastRightSlotMemoryInput: RightSlotMemory | undefined;
+let lastRightSlotMemoryOutput: RightSlotMemory = [];
+
+function shallowEqualRecord(
+	a: Record<string, unknown>,
+	b: Record<string, unknown>,
+): boolean {
+	if (a === b) return true;
+	let countA = 0;
+	for (const key in a) {
+		if (!Object.prototype.hasOwnProperty.call(a, key)) continue;
+		const valA = a[key];
+		// Zustand's `partialize` leaves action functions on `state` (`JSON.stringify`
+		// omits functions); ignore them so only persisted data refs gate writes.
+		if (typeof valA === "function") continue;
+		countA += 1;
+		if (!Object.is(valA, b[key])) return false;
+	}
+	let countB = 0;
+	for (const key in b) {
+		if (!Object.prototype.hasOwnProperty.call(b, key)) continue;
+		if (typeof b[key] === "function") continue;
+		countB += 1;
+	}
+	return countA === countB;
+}
+
+function writeUiPreferencesNow(
+	name: string,
+	value: { state: Record<string, unknown>; version?: number },
+): void {
+	let currentStorage: Storage | null = null;
+	try {
+		currentStorage = globalThis.localStorage ?? null;
+	} catch {
+		currentStorage = null;
+	}
+	if (
+		currentStorage !== null &&
+		currentStorage === lastUiPersistedStorage &&
+		lastUiPersistedState !== null &&
+		lastUiPersistedVersion === value.version &&
+		shallowEqualRecord(lastUiPersistedState, value.state)
+	) {
+		return;
+	}
+	uiPreferencesRawStorage.setItem(name, value);
+	lastUiPersistedStorage = currentStorage;
+	lastUiPersistedState = value.state;
+	lastUiPersistedVersion = value.version;
+}
+
+/** Flush any debounced UI preference resize write to `localStorage` immediately. */
+export function flushUiPreferencesPersist(): void {
+	if (pendingUiPersistTimer !== null) {
+		clearTimeout(pendingUiPersistTimer);
+		pendingUiPersistTimer = null;
+	}
+	const pending = pendingUiPersist;
+	if (!pending) return;
+	pendingUiPersist = null;
+	writeUiPreferencesNow(pending.name, pending.value);
+}
+
+function ensureUiUnloadFlushListeners(): void {
+	if (uiUnloadListenersInstalled) return;
+	const win = globalThis.window;
+	if (!win || typeof win.addEventListener !== "function") return;
+	uiUnloadListenersInstalled = true;
+	win.addEventListener("pagehide", flushUiPreferencesPersist);
+	win.addEventListener("beforeunload", flushUiPreferencesPersist);
+}
+
+function withDebouncedUiPersist(run: () => void): void {
+	uiPersistDebounceDepth += 1;
+	try {
+		run();
+	} finally {
+		uiPersistDebounceDepth -= 1;
+	}
+}
+
+// Wrap persistence to: (1) skip JSON.stringify + localStorage.setItem when only
+// transient/unpersisted fields moved, and (2) debounce continuous divider drag
+// writes (`setRightSlotWidth`, `setChatSidebarWidth`, `setChatSidebarListHeight`)
+// to collapse ~120 Hz drag bursts while keeping discrete preference updates and
+// `rehydrate()` migrations synchronous for callers and tests.
+const uiPreferencesPersistStorage: PersistStorage<unknown> = {
+	getItem: (name) => {
+		// Invalidate ref cache on read/rehydrate so external localStorage edits
+		// (tests or migrations) always re-persist cleanly.
+		lastUiPersistedStorage = null;
+		lastUiPersistedState = null;
+		lastUiPersistedVersion = undefined;
+		return uiPreferencesRawStorage.getItem(name);
+	},
+	setItem: (name, value) => {
+		const envelope = value as {
+			state: Record<string, unknown>;
+			version?: number;
+		};
+		if (uiPersistDebounceDepth > 0) {
+			if (pendingUiPersistTimer === null) {
+				// Leading-edge write keeps isolated calls (and synchronous round-trip
+				// tests) immediately durable; subsequent calls inside the 250 ms window
+				// defer to a single trailing flush, collapsing 120 Hz drags to <= 2 writes.
+				writeUiPreferencesNow(name, envelope);
+				pendingUiPersist = null;
+			} else {
+				pendingUiPersist = { name, value: envelope };
+				clearTimeout(pendingUiPersistTimer);
+			}
+			ensureUiUnloadFlushListeners();
+			pendingUiPersistTimer = setTimeout(() => {
+				pendingUiPersistTimer = null;
+				flushUiPreferencesPersist();
+			}, UI_PREFERENCES_PERSIST_DEBOUNCE_MS);
+			(pendingUiPersistTimer as { unref?: () => void }).unref?.();
+			return;
+		}
+		if (pendingUiPersistTimer !== null) {
+			clearTimeout(pendingUiPersistTimer);
+			pendingUiPersistTimer = null;
+		}
+		pendingUiPersist = null;
+		writeUiPreferencesNow(name, envelope);
+	},
+	removeItem: (name) => {
+		if (pendingUiPersistTimer !== null) {
+			clearTimeout(pendingUiPersistTimer);
+			pendingUiPersistTimer = null;
+		}
+		pendingUiPersist = null;
+		lastUiPersistedStorage = null;
+		lastUiPersistedState = null;
+		lastUiPersistedVersion = undefined;
+		uiPreferencesRawStorage.removeItem(name);
+	},
+};
+
 export const useUiPreferencesStore = create<UiPreferencesState>()(
 	persist(
 		(set, get) => ({
+			workspaceTabs: [],
+			workspaceAutoClose: false,
+			setWorkspaceAutoClose: (enabled) => set({ workspaceAutoClose: enabled }),
+			setWorkspaceTabs: (tabs) =>
+				set({ workspaceTabs: sanitizeSavedWorkspaceTabs(tabs) }),
 			finderFiles: DEFAULT_FINDER,
 			setFinderFiles: (patch) =>
 				set({
@@ -2206,6 +2471,9 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				}),
 			isCommandPaletteOpen: false,
 			commandPaletteQuery: "",
+			/* Relevance, not recency, on a fresh install: the palette's whole promise
+			 * is that the best answer to what was typed is the first row. */
+			paletteSort: "best",
 			isSidebarCollapsed: false,
 			sidebarOverflowExpanded: false,
 			transcriptDisplayMode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
@@ -2270,7 +2538,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			renameCustomAccent: (hex, name) =>
 				set((state) => {
 					const target = normalizeHex(hex);
-					if (!target || !state.customAccents.includes(target)) return {};
+					if (!target || !state.customAccents.includes(target)) return state;
 					return {
 						customAccentNames: sanitizeCustomAccentNames(
 							{ ...state.customAccentNames, [target]: name },
@@ -2282,9 +2550,9 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 				set((state) => {
 					const source = normalizeHex(from);
 					const target = normalizeHex(to);
-					if (!source || !target || source === target) return {};
+					if (!source || !target || source === target) return state;
 					const index = state.customAccents.indexOf(source);
-					if (index < 0) return {};
+					if (index < 0) return state;
 					/* The new colour takes the old one's slot; if it was already in
 					   the list elsewhere, that duplicate goes (sanitise de-dupes). */
 					const list = state.customAccents.filter((h) => h !== target);
@@ -2307,6 +2575,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 					};
 				}),
 			rightSlotWidth: 0,
+			rightSlotSplit: false,
+			runReaderOpen: false,
 			chatSidebarWidth: DEFAULT_CHAT_SIDEBAR_WIDTH,
 			/*
 			 * Both defaults are the SHIPPED panel: no stored height means the list
@@ -2387,6 +2657,10 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 			setCommandPaletteQuery: (query: string) => {
 				set({ commandPaletteQuery: query });
+			},
+
+			setPaletteSort: (sort) => {
+				set({ paletteSort: sanitizePaletteSort(sort) });
 			},
 
 			toggleSidebar: () => {
@@ -2488,11 +2762,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearCodeReviewReveal: (nonce: number) => {
-				set((state) =>
-					state.codeReviewReveal?.nonce === nonce
-						? { codeReviewReveal: null }
-						: {},
-				);
+				if (get().codeReviewReveal?.nonce !== nonce) return;
+				set({ codeReviewReveal: null });
 			},
 
 			revealCodeReviewPane: () => {
@@ -2616,13 +2887,11 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearAskOpenIntent: (scope: AskScope) => {
-				// Guarded like the console's, and for the same two reasons: an answer
-				// belongs to the request it answers (a drawer serving one scope cannot
-				// clear the other queue's request), and a no-op clear writes no new
-				// state object - the unmount cleanup calls this on every close.
-				set((state) =>
-					state.askOpenIntent?.scope === scope ? { askOpenIntent: null } : {},
-				);
+				// Pre-`set` guard avoids triggering Zustand 5's persist wrapper on
+				// no-op unmount cleanups (returning `{}` still allocated a fresh state
+				// and ran synchronous `localStorage.setItem`).
+				if (get().askOpenIntent?.scope !== scope) return;
+				set({ askOpenIntent: null });
 			},
 
 			setConsoleActiveSurface: (surface: string | null) => {
@@ -2654,77 +2923,64 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearConsoleCommandIntent: (nonce: string) => {
-				set((state) =>
-					state.consoleCommandIntent?.nonce === nonce
-						? { consoleCommandIntent: null }
-						: {},
-				);
+				if (get().consoleCommandIntent?.nonce !== nonce) return;
+				set({ consoleCommandIntent: null });
 			},
 
 			clearConsoleOpenIntent: (sessionId: string) => {
-				// Guarded so a pane with nothing to answer does not write a new state object
-				// on every pass of its effect — and so a pane answering ITS conversation
-				// cannot clear a request raised for another one in the meantime.
-				set((state) =>
-					state.consoleOpenIntent === sessionId
-						? { consoleOpenIntent: null }
-						: {},
-				);
+				// Guarded before `set` so a pane with nothing to answer skips both state
+				// allocation and persist work.
+				if (get().consoleOpenIntent !== sessionId) return;
+				set({ consoleOpenIntent: null });
 			},
 
 			setConsoleLiveSurface: (sessionId: string | null, count: number) => {
-				set((state) => {
-					if (sessionId === null || count <= 0) {
-						return state.consoleLiveSurface === null
-							? {}
-							: { consoleLiveSurface: null };
-					}
-					const current = state.consoleLiveSurface;
-					// The identity is kept when nothing moved, so a listing refetch that
-					// changed only a surface's output does not re-render the rail.
-					return current?.sessionId === sessionId && current.count === count
-						? {}
-						: { consoleLiveSurface: { sessionId, count } };
-				});
+				const current = get().consoleLiveSurface;
+				if (sessionId === null || count <= 0) {
+					if (current === null) return;
+					set({ consoleLiveSurface: null });
+					return;
+				}
+				if (current?.sessionId === sessionId && current.count === count) return;
+				set({ consoleLiveSurface: { sessionId, count } });
 			},
 
 			markConsoleUnseen: (sessionId: string, surface: string) => {
-				set((state) =>
-					state.consoleUnseen.some((mark) => mark.surface === surface)
-						? {}
-						: {
-								consoleUnseen: [
-									...state.consoleUnseen,
-									{ sessionId, surface, at: Date.now() },
-								],
-							},
-				);
+				const current = get().consoleUnseen;
+				if (current.some((mark) => mark.surface === surface)) return;
+				set({
+					consoleUnseen: [...current, { sessionId, surface, at: Date.now() }],
+				});
 			},
 
 			clearConsoleUnseen: (surface: string | string[]) => {
 				const clear = Array.isArray(surface) ? surface : [surface];
-				set((state) => {
-					const next = state.consoleUnseen.filter(
-						(mark) => !clear.includes(mark.surface),
-					);
-					// The identity is kept when nothing was marked, so a pane that clears
-					// on every focus change does not re-render the header for nothing.
-					return next.length === state.consoleUnseen.length
-						? {}
-						: { consoleUnseen: next };
-				});
+				const current = get().consoleUnseen;
+				const next = current.filter((mark) => !clear.includes(mark.surface));
+				if (next.length === current.length) return;
+				set({ consoleUnseen: next });
 			},
 
 			setRightSlotWidth: (width: number) => {
-				set({
-					rightSlotWidth: width,
+				if (get().rightSlotWidth === width) return;
+				withDebouncedUiPersist(() => {
+					set({ rightSlotWidth: width });
 				});
 			},
 
 			restoreDefaultRightSlotWidth: () => {
-				set({
-					rightSlotWidth: 0,
-				});
+				if (get().rightSlotWidth === 0) return;
+				set({ rightSlotWidth: 0 });
+			},
+
+			setRightSlotSplit: (on: boolean) => {
+				if (get().rightSlotSplit === on) return;
+				set({ rightSlotSplit: on });
+			},
+
+			setRunReaderOpen: (open: boolean) => {
+				if (get().runReaderOpen === open) return;
+				set({ runReaderOpen: open });
 			},
 
 			bindRightSlotKey: (key, options) => {
@@ -2872,29 +3128,37 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			},
 
 			clearRunPanelReveal: (nonce: number) => {
-				set((state) =>
-					state.runPanelReveal?.nonce === nonce ? { runPanelReveal: null } : {},
-				);
+				if (get().runPanelReveal?.nonce !== nonce) return;
+				set({ runPanelReveal: null });
 			},
 
 			setChatSidebarWidth: (width: number) => {
-				set({
-					chatSidebarWidth: Math.min(
-						SIDEBAR_MAX_WIDTH,
-						Math.max(SIDEBAR_MIN_WIDTH, width),
-					),
+				const clamped = Math.min(
+					SIDEBAR_MAX_WIDTH,
+					Math.max(SIDEBAR_MIN_WIDTH, width),
+				);
+				if (get().chatSidebarWidth === clamped) return;
+				withDebouncedUiPersist(() => {
+					set({ chatSidebarWidth: clamped });
 				});
 			},
 
 			setChatSidebarRegions: (regions: SidebarRegions) => {
+				if (get().chatSidebarRegions === regions) {
+					flushUiPreferencesPersist();
+					return;
+				}
 				set({
 					chatSidebarRegions: regions,
 				});
 			},
 
 			setChatSidebarListHeight: (height: number) => {
-				set({
-					chatSidebarListHeight: height,
+				if (get().chatSidebarListHeight === height) return;
+				withDebouncedUiPersist(() => {
+					set({
+						chatSidebarListHeight: height,
+					});
 				});
 			},
 
@@ -2970,6 +3234,7 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 		}),
 		{
 			name: "ui-preferences-storage",
+			storage: uiPreferencesPersistStorage,
 			/*
 			 * THREE STEPS, each its own guard, and each one written to be IDEMPOTENT so
 			 * the chain survives a rebase onto a sibling lane's step (the reason this is
@@ -3031,6 +3296,19 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 
 			merge: mergePersistedUiPreferences,
 		},
+	),
+);
+
+registerTranscriptDisplayModeReader(
+	() => useUiPreferencesStore.getState().transcriptDisplayMode,
+);
+// Register on the prewarm leaf seam here (rather than from
+// `transcript-display-mode.ts`, which is pinned in `condense.parity.json`) so
+// `admitChatDraft` negotiates the exact live `displayMode` without altering
+// the condensation parity bundle.
+registerPrewarmDisplayModeReader(() =>
+	parseTranscriptDisplayMode(
+		useUiPreferencesStore.getState().transcriptDisplayMode,
 	),
 );
 
@@ -3164,12 +3442,14 @@ export function persistedUiPreferences<
 		isConsolePaneOpen: unknown;
 		isCodeReviewPaneOpen: unknown;
 		rightSlotKey: unknown;
+		runReaderOpen: unknown;
 		rightSlotMemory: RightSlotMemory;
 	},
 >(
 	state: T,
 ): Omit<
 	T,
+	| "runReaderOpen"
 	| "runPanelReveal"
 	| "codeReviewReveal"
 	| "consoleOpenIntent"
@@ -3234,6 +3514,13 @@ export function persistedUiPreferences<
 		isConsolePaneOpen: _console,
 		isCodeReviewPaneOpen: _code,
 		rightSlotKey: _key,
+		/*
+		 * THE READER IS A MODE OF THE PANE, not a preference (`docs/run-sidebar.md`
+		 * § 3.5): a restored `true` would tell the resolver to split the slot on a
+		 * launch whose pane is at its roster. The split PREFERENCE beside it
+		 * (`rightSlotSplit`) does persist.
+		 */
+		runReaderOpen: _readerOpen,
 		...persisted
 	} = state;
 	/*
@@ -3267,9 +3554,15 @@ export function persistedUiPreferences<
 function persistableRightSlotMemory(
 	memory: RightSlotMemory | undefined,
 ): RightSlotMemory {
-	return (memory ?? EMPTY_RIGHT_SLOT_MEMORY).filter(
-		([key]) => !isDraftMemoryKey(key),
-	);
+	if (memory === undefined) return EMPTY_RIGHT_SLOT_MEMORY;
+	if (memory === lastRightSlotMemoryInput) return lastRightSlotMemoryOutput;
+	const filtered = memory.filter(([key]) => !isDraftMemoryKey(key));
+	// Preserve array identity when no draft entry was dropped so shallow ref
+	// comparison in `uiPreferencesPersistStorage` hits in O(1).
+	const result = filtered.length === memory.length ? memory : filtered;
+	lastRightSlotMemoryInput = memory;
+	lastRightSlotMemoryOutput = result;
+	return result;
 }
 
 /**
@@ -3312,6 +3605,8 @@ export function mergePersistedUiPreferences(
 	return {
 		...current,
 		...rest,
+		workspaceTabs: sanitizeSavedWorkspaceTabs(blob.workspaceTabs),
+		workspaceAutoClose: blob.workspaceAutoClose === true,
 		finderFiles: sanitizeFinderPreferences(blob.finderFiles),
 		rightSlotKey: current.rightSlotKey,
 		rightSlotMemory: memorySanitize(blob.rightSlotMemory),
@@ -3330,6 +3625,13 @@ export function mergePersistedUiPreferences(
 		 * Keeping them here also keeps unrelated writes/migrations non-destructive.
 		 */
 		shortcutBindings: sanitizeShortcutBindings(blob.shortcutBindings),
+		/*
+		 * The palette's order is re-validated here as well as in the v7 step, because
+		 * this is the door a blob with a hand-edited `paletteSort` reaches the state
+		 * through: zustand copies every persisted key onto it and the migration only
+		 * runs for a blob whose stored version is behind.
+		 */
+		paletteSort: sanitizePaletteSort(blob.paletteSort),
 		/*
 		 * THE APPEARANCE LAYERS ARE RE-VALIDATED, never trusted, for the reason the
 		 * shortcut overrides are: each one reaches the composition engine, and a
@@ -3417,6 +3719,7 @@ export function migrateUiPreferences(
 		blob.customThemeId = sanitizeCustomThemeId(blob.customThemeId);
 	}
 	if (version < 6) for (const key of RETIRED_IN_V6) delete blob[key];
+	if (version < 7) blob.paletteSort = sanitizePaletteSort(blob.paletteSort);
 	return blob;
 }
 

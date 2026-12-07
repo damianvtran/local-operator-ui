@@ -132,7 +132,7 @@ type CanvasProps = {
 	 * accessible name. The count comes from the store rather than from a render
 	 * of the grid, because the segment is visible while the grid is not.
 	 */
-	fileCount?: number;
+	fileCount?: number | null;
 	/** Shared parent inventory also drives the rail while this pane is closed. */
 	fileIndex?: ReturnType<typeof useSessionFiles>;
 	/**
@@ -535,8 +535,10 @@ const CanvasComponent: FC<CanvasProps> = ({
 		getPlatform();
 	}, []);
 
-	const { addFileAndSelect, setViewMode, addMentionedFile } = useCanvasStore();
-	const { removeManager } = useUndoManagerStore();
+	const addFileAndSelect = useCanvasStore((s) => s.addFileAndSelect);
+	const setViewMode = useCanvasStore((s) => s.setViewMode);
+	const addMentionedFile = useCanvasStore((s) => s.addMentionedFile);
+	const removeManager = useUndoManagerStore((s) => s.removeManager);
 
 	const handleOpenFile = useCallback(async () => {
 		if (conversationId) {

@@ -23,7 +23,7 @@ import {
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { type FC, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { openSettings } from "../settings/settings-dialog-store";
 import { useConnectProviderStore } from "./connect-provider-store";
 import { ProviderGrid } from "./provider-grid";
 
@@ -54,7 +54,6 @@ export const ConnectProviderDialog: FC = () => {
 	}, [open]);
 	// The receipt's Change sends the user to the settings section that owns the model
 	// (the same destination Settings' own provider panel uses).
-	const navigate = useNavigate();
 	return (
 		<Dialog
 			open={open}
@@ -95,12 +94,12 @@ export const ConnectProviderDialog: FC = () => {
 						 * The receipt's Change. Onboarding step 1 and Settings both pass one;
 						 * this dialog did not, so the path the PR's discoverability item names
 						 * showed a receipt with no way to change it (review round 2 R2-m4).
-						 * General owns the model settings, which is where Settings' own panel
-						 * sends the same press.
+						 * The Models panel owns the model settings, which is where Settings'
+						 * own provider grid sends the same press.
 						 */
 						onChangeModel={() => {
 							closeConnect();
-							navigate("/settings");
+							openSettings({ panel: "models" });
 						}}
 					/>
 				) : null}

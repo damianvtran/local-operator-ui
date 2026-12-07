@@ -1096,6 +1096,7 @@ test("a frame for a row that is not loaded is dropped, and the page's own value 
  */
 test("a notifications frame is published once per frame identity, not per subscriber or revision", () => {
 	globalThis.__effects.length = 0;
+	globalThis.__stateSets.length = 0;
 	const handlers = [];
 	globalThis.window = {
 		api: {
@@ -1114,7 +1115,22 @@ test("a notifications frame is published once per frame identity, not per subscr
 	useDesktopFeed();
 	useDesktopFeed();
 	for (const effect of globalThis.__effects) effect();
-	assert.equal(handlers.length, 2, "both mounts subscribed");
+	// `useDesktopFeed` multiplexes through a ref-counted module singleton so N
+	// mounted hooks open one native IPC subscription instead of N duplicates.
+	assert.equal(handlers.length, 1, "two mounts share one native subscription");
+
+	// Both mounted hooks still receive dispatched frames from that single listener.
+	handlers[0]({
+		epoch: EPOCH,
+		seq: 39,
+		type: "catalogue",
+		payload: { revision: 9 },
+	});
+	assert.deepEqual(
+		globalThis.__stateSets,
+		[9, 9],
+		"both mounted hooks received the catalogue frame",
+	);
 
 	let notified = 0;
 	const off = notificationsFrameRecord.subscribe(() => {
@@ -1132,8 +1148,11 @@ test("a notifications frame is published once per frame identity, not per subscr
 				waiting_unread_count: 1,
 			},
 		});
-		for (const handler of handlers) handler(frame(40, 12));
-		assert.equal(notified, 1, "one frame, two subscribers, one publication");
+		// Re-deliver the same frame identity twice to confirm record-level dedupe
+		// holds independently of singleton subscription sharing.
+		handlers[0](frame(40, 12));
+		handlers[0](frame(40, 12));
+		assert.equal(notified, 1, "one frame identity, one publication");
 		assert.deepEqual(notificationsFrameRecord.snapshot(), {
 			key: `${EPOCH}:40`,
 			revision: 12,
@@ -1141,7 +1160,7 @@ test("a notifications frame is published once per frame identity, not per subscr
 			waitingCount: 1,
 			waitingUnreadCount: 1,
 		});
-		for (const handler of handlers) handler(frame(41, 12));
+		handlers[0](frame(41, 12));
 		assert.equal(
 			notified,
 			2,

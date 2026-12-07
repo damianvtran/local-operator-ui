@@ -60,3 +60,9 @@ export const workingActivityText = (activity: WorkingActivity): string => {
 			return activity.text;
 	}
 };
+
+/** The same display word before and after a trace becomes expandable. */
+export const workingActivityHeading = (activity: WorkingActivity): string =>
+	activity.kind === "thinking"
+		? t("ui.chat.canonical.tool_group.thinking")
+		: workingActivityText(activity);

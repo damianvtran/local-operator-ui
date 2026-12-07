@@ -1,0 +1,43 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "bece91cc-9d78-42e2-baa9-46da39bfde5b",
+	"instance": "bece91cc9d78-tool-group-ur",
+	"model": "google/gemini",
+	"actual_model_source": "self-identified model family (google/gemini); harness did not expose an exact served version string in subagent prompt or environment",
+	"independent_from_translator_session": true,
+	"independence": "Independent fresh-context audit of diff a8215a90826..0b960a31ad7. Did not author or edit any translation catalogue.",
+	"date": "2026-11-30",
+	"branch": "feat/tool-group-condensing-ux",
+	"reviewed_head": "0b960a31ad7200352313a2e7a5c4180c7d8937c4",
+	"namespace": "ui.chat.canonical",
+	"locale": "ur",
+	"status": "passed",
+	"result": "clean",
+	"scope": "Delta audit of 7 new ui.chat.canonical.tool_group.* keys (a8215a90826..0b960a31ad7); remaining 580 keys verified byte-identical to audited base.",
+	"keys_audited": [
+		"ui.chat.canonical.tool_group.thinking",
+		"ui.chat.canonical.tool_group.composing",
+		"ui.chat.canonical.tool_group.queued",
+		"ui.chat.canonical.tool_group.steps",
+		"ui.chat.canonical.tool_group.steps_partial",
+		"ui.chat.canonical.tool_group.more_intents",
+		"ui.chat.canonical.tool_group.message_from"
+	],
+	"key_count": 587,
+	"sha256": {
+		"en": "2c2b0035fe31182ca4fc758afe8465202f1fb304736956170f4ab56725c0e18a",
+		"ur": "66ced114a72ab15a24806109af8aca441901d82d44fcfc0138bc67cc35362302"
+	},
+	"context_sha256": "2cdebeb7b475a589d90217aa2746e6f8ba84bbbf3f9f7f45fec02c0b8b220526",
+	"core_revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+	"glossary_sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8",
+	"style_guide_path": "~/local-operator/i18n/style-guides/ur.md",
+	"style_guide_sha256": "c0eecf7f7b5e89956b7de9ab7a9eb647ff1a7ef701ccf2a7f0264d5eea15ca60",
+	"checks": {
+		"mechanical": "Valid JSON, exact 587-key parity with en, 7 added / 0 removed / 0 changed prior keys, NFC, zero manual bidi/Cf controls, zero Hindi/Devanagari or Arabic-Indic digits, ur one/other CLDR plural categories (0 takes other), all ::group-off number skeletons verified via @formatjs/icu-messageformat-parser and rendered via intl-messageformat.",
+		"bidi": "Verified with fribidi --rtl --nobreak --charset=UTF-8 --nopad --clean: logical '+12 مراحل' paints visually as 'مراحل 12+' (lower-bound sign trailing digits, matching audited fold.count.actions_partial), 'کام کیا · +12 مراحل' reads cleanly RTL, '+12 مزید' matches ui.chat.inline_chart.more, and '{name} کی طرف سے پیغام' with runtime FSI/PDI isolation from translate() preserves Latin/sigil/mixed sender tokens intact.",
+		"linguistic": "Natural everyday Urdu aligned with corpus precedent (سوچ رہا ہے, ایک کال لکھ رہا ہے / N کالز لکھ رہا ہے, چلنے کا انتظار ہے, N مرحلہ / N مراحل, +N مراحل, +N مزید, {name} کی طرف سے پیغام). Compact lengths (8-24 cells at sample count=25)."
+	},
+	"findings": []
+}

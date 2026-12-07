@@ -227,6 +227,14 @@ const mount = async (condensed, over = {}) => {
 /* ----------------------------------------------------------------- cases */
 
 test("fourteen sounds mount fourteen players, in both forms", async () => {
+	// The loop order is load-bearing: the full form mounts first on a cold cache
+	// and must fetch every digest exactly once; the condensed form mounts AFTER
+	// the full form unmounted and must fetch nothing, because
+	// `blob-url-cache.ts` rule 4 PARKS a released attachment URL inside its byte
+	// budget instead of revoking it. Resetting the cache between the passes
+	// would re-assert the pre-parking contract (14 fetches per mount), which is
+	// exactly the re-fetch storm the cache exists to prevent.
+	const EXPECTED_FETCHES = { false: 14, true: 0 };
 	for (const condensed of [false, true]) {
 		MEDIA.length = 0;
 		const { container, root } = await mount(condensed);
@@ -247,12 +255,17 @@ test("fourteen sounds mount fourteen players, in both forms", async () => {
 			0,
 			"no cell is left on its reserved line once bytes resolve",
 		);
-		// One content read and one peaks read per distinct digest: the section
-		// never re-fetches a neighbour's media, and no player is a copy.
+		// Cold pass: one content read per distinct digest, so the section never
+		// re-fetches a neighbour's media and no player is a copy. Warm pass: zero
+		// reads, because every digest resolves from the parked blob URL its
+		// previous holder released (rule 4). Fourteen players rendered either way
+		// is what proves the parked URLs were real, not a skipped fetch.
 		assert.equal(
 			MEDIA.filter((op) => op === "sessions.attachment").length,
-			14,
-			"each digest resolves its own bytes once",
+			EXPECTED_FETCHES[condensed],
+			condensed
+				? "a re-mount resolves every digest from the parked cache, fetching none"
+				: "each digest resolves its own bytes once on a cold cache",
 		);
 		await act(async () => root.unmount());
 		container.remove();

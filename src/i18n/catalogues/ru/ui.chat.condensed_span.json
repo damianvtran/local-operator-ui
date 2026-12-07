@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "Не удалось загрузить эти шаги",
+	"ui.chat.condensed_span.loading_steps": "Загрузка шагов…",
+	"ui.chat.condensed_span.retry": "Повторить",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, one {Показать ещё {count, number, ::group-off} шаг} few {Показать ещё {count, number, ::group-off} шага} many {Показать ещё {count, number, ::group-off} шагов} other {Показать ещё {count, number, ::group-off} шага}}"
+}

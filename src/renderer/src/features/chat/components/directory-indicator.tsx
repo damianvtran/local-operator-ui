@@ -45,6 +45,7 @@ import {
 } from "lucide-react";
 import {
 	forwardRef,
+	memo,
 	useCallback,
 	useEffect,
 	useId,
@@ -102,12 +103,16 @@ type DirectoryIndicatorProps = {
 	 * unmounting this component. See `LABEL` below for why that matters.
 	 */
 	currentWorkingDirectory?: string;
+	/** A known remote working directory must not be shortened against this device's home. */
+	abbreviateHome?: boolean;
 	/**
 	 * Where a chosen directory goes. Omit to render read-only: the chip then shows
 	 * the directory and explains, via `readOnlyReason`, why it cannot be changed
 	 * here rather than offering a control that would silently fail.
 	 */
 	writePath?: DirectoryWritePath;
+	/** Panel styling for the interactive trigger, including when no path is set. */
+	tooltipClassName?: string;
 	/** Tooltip shown when `writePath` is absent. */
 	readOnlyReason?: string;
 	/**
@@ -487,13 +492,15 @@ const DEFAULT_DIRECTORIES: DirectoryInfo[] = [
  *
  * Displays the current working directory of the agent and allows changing it
  */
-export const DirectoryIndicator = forwardRef<
+const DirectoryIndicatorBase = forwardRef<
 	DirectoryIndicatorHandle,
 	DirectoryIndicatorProps
 >(function DirectoryIndicator(
 	{
 		currentWorkingDirectory,
+		abbreviateHome = true,
 		writePath,
+		tooltipClassName,
 		readOnlyReason,
 		pending = false,
 		pendingAccepted = false,
@@ -596,8 +603,15 @@ export const DirectoryIndicator = forwardRef<
 		[editable, isEditing],
 	);
 
-	const { recentDirectories, addRecentDirectory, removeRecentDirectory } =
-		useRecentDirectoriesStore();
+	const recentDirectories = useRecentDirectoriesStore(
+		(state) => state.recentDirectories,
+	);
+	const addRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.addRecentDirectory,
+	);
+	const removeRecentDirectory = useRecentDirectoriesStore(
+		(state) => state.removeRecentDirectory,
+	);
 
 	/**
 	 * The one commit path. Every way of choosing a directory - the menu, the
@@ -815,7 +829,10 @@ export const DirectoryIndicator = forwardRef<
 		[homeDirectory],
 	);
 
-	const shown = formatDirectory(currentWorkingDirectory || "");
+	const shown = formatDirectoryWithHome(
+		currentWorkingDirectory || "",
+		abbreviateHome ? homeDirectory : null,
+	);
 	const isInvalid =
 		invalidPath !== null && invalidPath === currentWorkingDirectory;
 	/*
@@ -1005,7 +1022,11 @@ export const DirectoryIndicator = forwardRef<
 	if (!currentWorkingDirectory && !isEditing) {
 		return (
 			<div className={cn(CHIP_WRAPPER)} data-lo-cwd-chip="unset">
-				<Tooltip content={t("ui.chat.directory.tooltip.set")} side="top">
+				<Tooltip
+					content={t("ui.chat.directory.tooltip.set")}
+					side="top"
+					className={tooltipClassName}
+				>
 					<Button
 						ref={triggerRef}
 						variant="ghost"
@@ -1015,7 +1036,9 @@ export const DirectoryIndicator = forwardRef<
 						aria-label={t("ui.chat.directory.tooltip.set")}
 					>
 						<Folder aria-hidden="true" />
-						{t("ui.chat.directory.not_set")}
+						<span className={cn("min-w-0 truncate", CHIP_TEXT_AT_FLOOR)}>
+							{t("ui.chat.directory.not_set")}
+						</span>
 						{/*
 						 * The same at-rest affordance the editable chip carries (design review
 						 * D8, second half). This state is the WEAKEST of the three: no path means
@@ -1098,6 +1121,7 @@ export const DirectoryIndicator = forwardRef<
 										: t("ui.chat.directory.tooltip.change"))
 						}
 						side="top"
+						className={tooltipClassName}
 					>
 						<DropdownMenuTrigger asChild>
 							<Button
@@ -1378,3 +1402,6 @@ export const DirectoryIndicator = forwardRef<
 		</div>
 	);
 });
+
+export const DirectoryIndicator = memo(DirectoryIndicatorBase);
+DirectoryIndicator.displayName = "DirectoryIndicator";

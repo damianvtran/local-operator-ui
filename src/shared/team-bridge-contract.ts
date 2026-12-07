@@ -113,6 +113,15 @@ export const teamBridgeConversationSchema = z
 		 * `archived_by_label` is best effort and the banner degrades without it.
 		 */
 		can_administer: z.boolean().optional(),
+		/*
+		 * TEAM INTEGRATIONS (RFC §10 item 2, U3): true for an org owner/admin, so
+		 * the client never guesses who may manage apps from a role. Today the hub
+		 * publishes it on `GET /v1/tenants/:id/integrations/channels`
+		 * (`IntegrationChannelsResponse`), not yet on the conversation view; absent
+		 * reads as false, so the "Manage apps" entry stays hidden (fail closed)
+		 * until a hub or daemon carries it here.
+		 */
+		can_manage_integrations: z.boolean().optional().catch(undefined),
 		archived_at: z.string().optional(),
 		archived_by: id.optional(),
 		archived_by_label: z.string().min(1).max(64).optional(),
@@ -461,6 +470,247 @@ export type TeamBridgeMessageOrigin = z.infer<
 >;
 export type TeamBridgeSenderKind = z.infer<typeof teamBridgeSenderKindSchema>;
 
+/*
+ * THE ALERT CARD'S DATA (Team Integrations RFC §6.1 item 2, agent-server
+ * #413/#451/#463 `models.BridgeAlertMeta`). The hub writes `alert_meta` on an
+ * integration alert ROOT only; the root's `body` is immutable and deterministic
+ * (it cannot track a severity raised later), so everything that changes over an
+ * incident's life - status, severity, fire and group counts - is read from here.
+ *
+ * FAIL SOFT, FIELD BY FIELD. The block is additive and server-owned: a hub
+ * before #413 sends none of it, and one malformed field must cost that field
+ * (the card degrades to what it can still say), never the message or the page.
+ * `severity` and `status` stay OPEN strings for the same reason the origin enum
+ * catches to `unknown`: a newer vocabulary renders as "unknown", not as a parse
+ * failure. Normalisation lives in `team-bridge-alert-model.ts`.
+ *
+ * Agent-server #465 projects a display-only `claim_summary`. Older hubs omit
+ * it; the card says no claim was reported rather than assuming it is unclaimed.
+ * A remote waiting flag conveys status, never authority to open a local ask.
+ */
+const alertString = z.string().max(512).optional().catch(undefined);
+const alertCount = z.number().int().nonnegative().optional().catch(undefined);
+export const teamBridgeAlertClaimSummarySchema = z.object({
+	state: z.string().max(32).optional().catch(undefined),
+	holder_kind: z.string().max(32).optional().catch(undefined),
+	holder_name: z.string().max(64).optional().catch(undefined),
+	owner_name: z.string().max(64).optional().catch(undefined),
+	updated_at: alertString,
+	lease_expires_at: z
+		.string()
+		.datetime({ offset: true })
+		.optional()
+		.catch(undefined),
+	waiting_approval: z.boolean().optional().catch(undefined),
+});
+export type TeamBridgeAlertClaimSummary = z.infer<
+	typeof teamBridgeAlertClaimSummarySchema
+>;
+export const teamBridgeAlertMetaSchema = z
+	.object({
+		incident_key: alertString,
+		app_id: alertString,
+		app_name: alertString,
+		source: alertString,
+		severity: alertString,
+		vendor_priority: alertString,
+		status: alertString,
+		fire_count: alertCount,
+		first_fired_at: alertString,
+		last_fired_at: alertString,
+		resolved_at: alertString,
+		grouped_count: alertCount,
+		group_resolved_count: alertCount,
+		storm: z.boolean().optional().catch(undefined),
+		is_test: z.boolean().optional().catch(undefined),
+		/* Per entry: one malformed label or link costs that chip, not the card. */
+		labels: z
+			.array(
+				z
+					.object({ key: z.string().max(128), value: z.string().max(256) })
+					.passthrough()
+					.nullable()
+					.catch(null),
+			)
+			.max(64)
+			.optional()
+			.catch(undefined),
+		links: z
+			.array(
+				z
+					.object({
+						label: z.string().max(128).optional(),
+						host: z.string().max(253),
+						url: z.string().max(2048),
+					})
+					.passthrough()
+					.nullable()
+					.catch(null),
+			)
+			.max(16)
+			.optional()
+			.catch(undefined),
+		claim_summary: teamBridgeAlertClaimSummarySchema
+			.optional()
+			.catch(undefined),
+	})
+	.passthrough();
+export type TeamBridgeAlertMeta = z.infer<typeof teamBridgeAlertMetaSchema>;
+
+/* Host-captured, owner-attested DISPLAY ONLY: never a principal, grant or
+ * endpoint alias. A future/invalid leaf must not discard the history message.
+ * Keep this object closed so unsupported wire shapes fall back neutrally. */
+const AGENT_SESSION_CONTROL = /[\p{Cc}\p{Cf}]/u;
+const agentSessionEncoder = new TextEncoder();
+export const teamBridgeAgentSessionSchema = z
+	.object({
+		display_label: z
+			.string()
+			// Match the host's bridgeConversationLabelMax: 64 UTF-8 bytes,
+			// not UTF-16 code units. Check raw controls BEFORE trimming so an
+			// edge newline cannot be laundered into an acceptable name.
+			.refine((label) => !AGENT_SESSION_CONTROL.test(label))
+			.refine((label) => agentSessionEncoder.encode(label).length <= 64)
+			.transform((label) => label.trim())
+			.pipe(z.string().min(1)),
+	})
+	.strict()
+	.optional()
+	.catch(undefined);
+
+/*
+ * RADIENT VAULT PILL ENVELOPE (VAULT.md §10.1, C4 Spec §5.2).
+ *
+ * A Team Bridge message carries ONLY `{kind: "vault_item", vault_id, item_id}`
+ * — never a name, kind, username, expiry, or secret value. The pill resolves
+ * display metadata at read time via the desktop status proxy
+ * (`GET /v1/desktop/vault/items/{vault_id}/{item_id}/status`), enforcing live
+ * read-time membership on every view.
+ */
+export const VAULT_ID_RE = /^vlt_[0-9a-f]{24}$/;
+export const VAULT_ITEM_ID_RE = /^vit_[0-9a-f]{24}$/;
+export const TEAM_BRIDGE_MAX_VAULT_ITEMS = 10;
+
+export const teamBridgeVaultItemSchema = z.object({
+	kind: z.literal("vault_item"),
+	vault_id: z.string().regex(VAULT_ID_RE),
+	item_id: z.string().regex(VAULT_ITEM_ID_RE),
+});
+export type TeamBridgeVaultItem = z.infer<typeof teamBridgeVaultItemSchema>;
+
+/** Outbound send shape: `{vault_id, item_id}` without `kind` (VAULT.md §10.1). */
+export const teamBridgeVaultItemRefSchema = z.object({
+	vault_id: z.string().regex(VAULT_ID_RE),
+	item_id: z.string().regex(VAULT_ITEM_ID_RE),
+});
+export type TeamBridgeVaultItemRef = z.infer<
+	typeof teamBridgeVaultItemRefSchema
+>;
+
+/*
+ * DESKTOP VAULT METADATA SCHEMAS (C4 Spec §5.2, VAULT.md §6.3-6.5).
+ *
+ * Deliberately WITHOUT `.passthrough()`: Zod strips any unexpected key at the
+ * parse boundary so secret material (`value`, `username`) can never pass into
+ * renderer state even from a misbehaving proxy. `state` stays an open string so
+ * an unfamiliar future status value maps visibly to `not_found` per VAULT.md
+ * §10.2 instead of throwing a parse error.
+ */
+export const VAULT_ITEM_KINDS = [
+	"login",
+	"api_key",
+	"token",
+	"note",
+	"other",
+] as const;
+export type VaultItemKind = (typeof VAULT_ITEM_KINDS)[number];
+
+export const vaultItemStatusSchema = z.object({
+	state: z.string().min(1),
+	name: z.string().nullable().optional(),
+	kind: z.string().nullable().optional(),
+	scope: z.string().nullable().optional(),
+	expires_at: z.string().nullable().optional(),
+	last_rotated_at: z.string().nullable().optional(),
+	purge_after: z.string().nullable().optional(),
+});
+export type VaultItemStatus = z.infer<typeof vaultItemStatusSchema>;
+
+export const desktopVaultSummarySchema = z.object({
+	id: z.string().regex(VAULT_ID_RE),
+	scope: z.string(),
+	name: z.string().nullable().optional(),
+	tenant_id: z.string().min(1),
+	state: z.string(),
+	item_count: z.number().int().nonnegative().optional(),
+	my_role: z.string().optional(),
+});
+export type DesktopVaultSummary = z.infer<typeof desktopVaultSummarySchema>;
+
+export const desktopVaultListSchema = z.object({
+	vaults: z.array(desktopVaultSummarySchema),
+	next_cursor: z.string().nullable().optional(),
+});
+export type DesktopVaultList = z.infer<typeof desktopVaultListSchema>;
+
+/**
+ * Closed item summary returned by `GET /v1/desktop/vault/vaults/{id}/items`.
+ * Under Agent Delegate v2.1 §A4.2, agent-shared items seal their `name` inside
+ * the Authority so `agent-server` omits `name` or sends `name: null` until
+ * revealed; UI surfaces render the localized unnamed fallback instead.
+ */
+export const desktopVaultItemSummarySchema = z.object({
+	id: z.string().regex(VAULT_ITEM_ID_RE),
+	vault_id: z.string().regex(VAULT_ID_RE),
+	name: z.string().nullable().optional(),
+	kind: z.string().nullable().optional(),
+	has_username: z.boolean().optional(),
+	expires_at: z.string().nullable().optional(),
+	availability: z.string().optional(),
+});
+export type DesktopVaultItemSummary = z.infer<
+	typeof desktopVaultItemSummarySchema
+>;
+
+export const desktopVaultItemListSchema = z.object({
+	items: z.array(desktopVaultItemSummarySchema),
+	next_cursor: z.string().nullable().optional(),
+});
+export type DesktopVaultItemList = z.infer<typeof desktopVaultItemListSchema>;
+
+/**
+ * Closed metadata-only schema for `GET /v1/desktop/vault/status?tenant_id=...`
+ * (proxying `agent-server`'s `GET /v1/vaults/status`, VAULT.md §6.12). Accepts
+ * both the canonical per-organization `organizations[]` payload and flat status
+ * fields; omits `.passthrough()` so unexpected fields never cross the boundary.
+ */
+export const desktopVaultOrgStatusSchema = z.object({
+	tenant_id: id,
+	name: z.string().nullable().optional(),
+	my_role: z.string().optional(),
+	eligible: z.boolean().optional(),
+	tenant_state: z.string().optional(),
+	conversation_scope: z.string().optional(),
+	frozen_at: z.string().nullable().optional(),
+	purge_after: z.string().nullable().optional(),
+});
+export type DesktopVaultOrgStatus = z.infer<typeof desktopVaultOrgStatusSchema>;
+
+export const desktopVaultStatusSchema = z.object({
+	api_version: z.string().optional(),
+	organizations: z.array(desktopVaultOrgStatusSchema).optional(),
+	tenant_id: id.optional(),
+	eligible: z.boolean().optional(),
+	tenant_state: z.string().optional(),
+	state: z.string().optional(),
+	plan_required: z.boolean().optional(),
+	frozen: z.boolean().optional(),
+	role: z.string().optional(),
+	my_role: z.string().optional(),
+	conversation_scope: z.string().optional(),
+});
+export type DesktopVaultStatus = z.infer<typeof desktopVaultStatusSchema>;
+
 export const teamBridgeMessageSchema = z
 	.object({
 		id,
@@ -471,12 +721,45 @@ export const teamBridgeMessageSchema = z
 				account_id: id,
 				kind: teamBridgeSenderKindSchema,
 				display_label: z.string().min(1).max(64),
+				agent_session: teamBridgeAgentSessionSchema,
 			})
 			.passthrough(),
 		body: z.string().nullable(),
 		body_hash: z.string().optional(),
 		origin: teamBridgeMessageOriginSchema,
 		agent_label: z.string().optional(),
+		/*
+		 * Hosted-MCP attribution (agent-server RFC §3 F3). All additive and
+		 * fail-soft: older hubs omit them, and a malformed value costs only the
+		 * subtle attribution byline, never the message. `via_mcp_grant_id` is
+		 * never projected on the wire. Controls/bidi chars are stripped at the
+		 * boundary; `teamBridgeViaMcpAttribution` enforces spoof-resistance
+		 * (unverified DCR clients never render self-declared names or roles).
+		 */
+		via_mcp_client: z
+			.string()
+			.max(128)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
+		via_mcp_client_kind: z
+			.string()
+			.max(64)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
+		via_mcp_agent_label: z
+			.string()
+			.max(64)
+			.refine((value) => !AGENT_SESSION_CONTROL.test(value))
+			.transform((value) => value.trim())
+			.pipe(z.string().min(1))
+			.optional()
+			.catch(undefined),
 		created_at: z.string(),
 		reactions: historyReactionsSchema.optional(),
 		/*
@@ -542,6 +825,20 @@ export const teamBridgeMessageSchema = z
 		 * `file_count` (sent to every reader) still yields a count-only receipt. */
 		files: z.array(teamBridgeFileSchema).max(10).optional().catch(undefined),
 		file_count: z.number().int().nonnegative().optional().catch(undefined),
+		/* Vault credential pill refs (VAULT.md §10.1): IDs only, never secret values
+		 * or display labels. Distinct `(vault_id, item_id)` pairs match outbound
+		 * `teamBridgeVaultItemsSchema`; `.catch(undefined)` ensures a malformed or
+		 * duplicate list costs only the pills, never the message. */
+		vault_items: z
+			.array(teamBridgeVaultItemSchema)
+			.max(TEAM_BRIDGE_MAX_VAULT_ITEMS)
+			.refine(
+				(rows) =>
+					new Set(rows.map((row) => `${row.vault_id}:${row.item_id}`)).size ===
+					rows.length,
+			)
+			.optional()
+			.catch(undefined),
 		/* Agent recipients' delivery states; absent for third members, agent
 		 * reads and old hubs. `.catch(undefined)`: a malformed annotation costs
 		 * the annotation, never the message. */
@@ -555,6 +852,10 @@ export const teamBridgeMessageSchema = z
 		delivery_summary: teamBridgeDeliverySummarySchema
 			.optional()
 			.catch(undefined),
+		/* Integration alert roots only (see `teamBridgeAlertMetaSchema`). A
+		 * malformed block costs the card, never the message: the row then
+		 * renders the app's deterministic body as an ordinary app post. */
+		alert_meta: teamBridgeAlertMetaSchema.optional().catch(undefined),
 	})
 	.passthrough();
 export type TeamBridgeMessage = z.infer<typeof teamBridgeMessageSchema>;

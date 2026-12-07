@@ -9,7 +9,6 @@ import { useProviderStatus } from "@features/providers/use-provider-status";
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
 import type { ConfigUpdate } from "@shared/api/local-operator/types";
 import { EditableField } from "@shared/components/common/editable-field";
-import { PageHeader } from "@shared/components/common/page-header";
 import { RadientMark } from "@shared/components/common/radient-mark";
 import { Spinner } from "@shared/components/common/spinner";
 import { HostingSelect } from "@shared/components/hosting/hosting-select";
@@ -55,13 +54,19 @@ import {
 	Info,
 	MessageSquare,
 	Plug,
-	Settings,
 	SlidersHorizontal,
 	User,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FC, RefObject } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import type { FC, ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { WindowGlassSetting } from "./window-glass-setting";
 
 import {
@@ -73,7 +78,6 @@ import {
 	settingsRefusalSentence,
 } from "@features/agent-messages/agent-messages-settings-model";
 import { useAgentMessages } from "@features/agent-messages/use-agent-messages";
-import { pressLandsOnOverlay } from "@features/chat/keyboard-scopes";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
@@ -83,6 +87,7 @@ import { LANGUAGE_SETTING_KEY } from "@shared/i18n";
 import { useQuery } from "@tanstack/react-query";
 import type { AgentMessagesStatus } from "../../../../../shared/agent-messages-contract";
 import type { BackendSettings } from "../../../../../shared/desktop-contract";
+import { consentBridge } from "../../../shared/analytics/use-telemetry-consent";
 import {
 	MODEL_EFFORT_SETTING_KEY,
 	TEAM_BRIDGE_ENABLED_SETTING_KEY,
@@ -97,6 +102,14 @@ import {
 	jumpToSearchRow,
 	jumpToSearchSection,
 } from "../search/settings-search-jump";
+import { openSettings, useSettingsDialogStore } from "../settings-dialog-store";
+import { pressLandsOnForeignOverlay } from "../settings-escape";
+import {
+	SETTINGS_PANELS,
+	settingsPanel,
+	settingsSearchDestinations,
+} from "../settings-panels";
+import { type SettingsPanelId, panelForSection } from "../settings-target";
 import { AppUpdatesSection } from "./app-updates-section";
 import {
 	BackendSettingsSection,
@@ -105,6 +118,7 @@ import {
 import { DefaultEffortSelect } from "./default-effort-select";
 import { ImportSettingsSection } from "./import-settings-section";
 import { GeneralLanguageSetting } from "./language-dialog";
+import { PrivacySection } from "./privacy-section";
 
 import { AgentAvatarSizeSetting } from "./agent-avatar-size-setting";
 import { AppearanceLayers } from "./appearance-layers";
@@ -112,13 +126,15 @@ import { KeyboardShortcutsSection } from "./keyboard-shortcuts-section";
 import { McpManagementSection } from "./mcp-management-section";
 import { NotificationsSection } from "./notifications-section";
 import { RadientAccountSection } from "./radient-account-section";
+import { SettingsCloseButton } from "./settings-close-surface";
+import { SettingsPanel } from "./settings-panel";
 import {
 	SettingsSearch,
 	type SettingsSearchHandle,
 	useSettingsSearchIndex,
 } from "./settings-search";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
-import { DEFAULT_SETTINGS_SECTIONS, SettingsSidebar } from "./settings-sidebar";
+import { SettingsSidebar } from "./settings-sidebar";
 import { SettingsUsageChart } from "./settings-usage-chart";
 import { SpeechSection } from "./speech-section";
 import { SystemPrompt } from "./system-prompt";
@@ -327,18 +343,18 @@ const UsageInfo: FC = () => {
  * title. Supplied through `titleComponent` because the link belongs to the
  * heading row, not to the section body.
  *
- * It matches `SettingsSection`'s own heading exactly — `text-heading`, a 16px
- * mark, `gap-2`. It used to be `text-title` with a 32px logo, so one section on
- * the page shouted a step louder than its five siblings and the eye read the
- * page as having two levels of grouping where it has one. A brand mark is not
- * a reason to leave the type scale.
+ * In the settings dialog this heading IS the Account panel's title, so it
+ * matches a lead `SettingsSection` heading - `text-title` - with a 20px mark
+ * beside it. (On the route-era long page it was `text-heading`, because there
+ * it sat among five sibling sections and a louder heading read as a second
+ * level of grouping; a panel title is the one heading on screen.)
  */
 const RadientSectionTitle: FC = () => {
 	useI18nLocale();
 	return (
 		<div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-			<h2 className="flex items-center gap-2 text-heading text-ink">
-				<RadientMark size={16} className="shrink-0 text-ink-dim" />
+			<h2 className="flex items-center gap-2 text-title text-ink">
+				<RadientMark size={20} className="shrink-0 text-ink-dim" />
 				{t("ui.settings.account.settings_page.radient_account")}
 			</h2>
 			<Button
@@ -511,26 +527,57 @@ export const SettingsPage: FC = () => {
 		agentMessagesAvailability,
 		agentMessagesStatus,
 	);
-	const settingsSections = useMemo(
+	/*
+	 * The rail's panels for this build. Agent messages exists only when the
+	 * server says so (RFC §5.6), and `PrivacySection` renders nothing without
+	 * the desktop bridge (Storybook, a bare renderer), so its row would point at
+	 * nothing (design round 1, D3).
+	 */
+	const visiblePanels = useMemo(
 		() =>
-			DEFAULT_SETTINGS_SECTIONS.filter(
-				(section) =>
-					section.id !== "agent-messages" ||
-					agentMessagesAvailability !== "absent",
+			SETTINGS_PANELS.filter(
+				(panel) =>
+					(panel.id !== "agent-messages" ||
+						agentMessagesAvailability !== "absent") &&
+					(panel.id !== "privacy" || consentBridge() !== undefined),
 			),
 		[agentMessagesAvailability],
+	);
+	const visiblePanelIds = useMemo(
+		() => new Set<SettingsPanelId>(visiblePanels.map((panel) => panel.id)),
+		[visiblePanels],
+	);
+	/*
+	 * Tell the store which panels exist, so a target that names a hidden panel
+	 * (agent messages on a server without it) resolves to General on open, and
+	 * a panel withdrawn while it is on show falls back rather than going blank.
+	 */
+	const setPanelVisibility = useSettingsDialogStore(
+		(state) => state.setPanelVisibility,
+	);
+	useEffect(() => {
+		setPanelVisibility((id) => visiblePanelIds.has(id));
+	}, [setPanelVisibility, visiblePanelIds]);
+	const searchDestinations = useMemo(
+		() => settingsSearchDestinations(visiblePanels),
+		[visiblePanels],
 	);
 	const refreshAgentMessages = useCallback(
 		() => agentMessagesModel.check("surface_open", true),
 		[agentMessagesModel],
 	);
-	const [activeSection, setActiveSection] = useState<string>("general");
-	const [isScrolling, setIsScrolling] = useState(false);
-	const scrollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+	/*
+	 * The panel on show and the pending focus intent both live in the dialog
+	 * store: entry points write them (`openSettings`), the rail switches the
+	 * panel (`showPanel`), and this body only reads.
+	 */
+	const panel = useSettingsDialogStore((state) => state.panel);
+	const request = useSettingsDialogStore((state) => state.request);
+	const showPanel = useSettingsDialogStore((state) => state.showPanel);
+	const closeSettings = useSettingsDialogStore((state) => state.closeSettings);
 	const contentContainerRef = useRef<HTMLDivElement>(null);
 
 	const { startTour: startOnboardingTour } = useOnboardingTour();
-	const location = useLocation();
 	const navigate = useNavigate();
 
 	const { data: credentialsData, refetch: refetchCredentials } =
@@ -566,134 +613,42 @@ export const SettingsPage: FC = () => {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [credentialKeys, config?.values?.hosting, refreshModels]);
 
-	// Refs for scrolling to sections
-	const sectionRefs = useRef<Record<string, RefObject<HTMLDivElement>>>({
-		general: useRef<HTMLDivElement>(null),
-		radient: useRef<HTMLDivElement>(null),
-		integrations: useRef<HTMLDivElement>(null),
-		appearance: useRef<HTMLDivElement>(null),
-		notifications: useRef<HTMLDivElement>(null),
-		speech: useRef<HTMLDivElement>(null),
-		keyboard: useRef<HTMLDivElement>(null),
-		providers: useRef<HTMLDivElement>(null),
-		"agent-messages": useRef<HTMLDivElement>(null),
-		backend: useRef<HTMLDivElement>(null),
-		imports: useRef<HTMLDivElement>(null),
-		updates: useRef<HTMLDivElement>(null),
-	}).current;
+	// The two Models-panel blocks the callout and "change model" jump between.
+	const modelSettingsRef = useRef<HTMLDivElement>(null);
+	const providersRef = useRef<HTMLDivElement>(null);
 
-	// A /settings deep link carries either ?section= for one of the sidebar
-	// sections or ?setting=<key> to reveal and focus one registry row inside
-	// the searchable backend settings section.
-	//
-	// A ?setting= link normally lives inside the backend settings section, but a
-	// key whose control the page has PROMOTED out of that section has to resolve
-	// to where its control actually is — see `promoted-setting-sections.ts`, the
-	// one place that decision lives (the palette's per-key hint reads the same
-	// map, so the two cannot disagree).
-	const settingFocusKey = useMemo(() => {
-		const params = new URLSearchParams(location.search);
-		return params.get("setting");
-	}, [location.search]);
-	const settingsSearchFilter = useMemo(() => {
-		const params = new URLSearchParams(location.search);
-		return params.get("filter") ?? "";
-	}, [location.search]);
-	// `/mcp <argument>` deep-links to one configured server. The picker has always
-	// emitted this; nothing read it until now.
-	//
-	// The ARGUMENT is passed through verbatim — `/mcp reauth hubspot` arrives as
-	// `"reauth hubspot"` — because resolving it needs the configured server list,
-	// which the section that reads it already has. Resolving here would mean a
-	// second reader of the same list, and the renderer holds no copy of the
-	// backend's subcommand vocabulary by design.
-	const mcpTarget = useMemo(() => {
-		const params = new URLSearchParams(location.search);
-		return params.get("mcp") ?? undefined;
-	}, [location.search]);
-	// `/login <provider>` deep-links straight into that provider's methods.
-	const providerFromQuery = useMemo(() => {
-		const params = new URLSearchParams(location.search);
-		return params.get("provider");
-	}, [location.search]);
+	/*
+	 * The pending focus intent, as the props each panel's own focus effect
+	 * already takes. A `?setting=` key normally lives in the Advanced panel, but
+	 * a key whose control was PROMOTED out of the registry resolves to where the
+	 * control actually is (`promoted-setting-sections.ts`, the one place that
+	 * decision lives; the store resolved the panel through the same map).
+	 */
+	const settingFocusKey = request?.setting ?? null;
+	const settingsSearchFilter = request?.filter ?? "";
+	// `/mcp <argument>` arrives verbatim (`"reauth hubspot"`); the MCP section
+	// resolves it against the configured server list it already holds.
+	const mcpTarget = request?.mcp ?? undefined;
+	// `/login <provider>` opens that provider's methods in the grid.
+	const providerFromQuery = request?.provider ?? null;
+	const providerRequestKey = request?.provider
+		? `provider-${request.nonce}`
+		: "provider-grid";
 
-	// Handle section selection from sidebar
-	const handleSelectSection = useCallback(
-		(sectionId: string) => {
-			setActiveSection(sectionId); // Update state immediately for visual feedback
-			setIsScrolling(true); // Prevent scroll listener from interfering
-
-			const ref = sectionRefs[sectionId];
-			const contentContainer = contentContainerRef.current;
-
-			if (ref?.current && contentContainer) {
-				// Two separate defects lived in the old
-				// `contentContainer.scrollTo(ref.current.offsetTop - 80)`:
-				//
-				// 1. `offsetTop` is relative to the nearest POSITIONED ancestor,
-				//    not to the scroll container, so it reported a section's offset
-				//    inside the centred content wrapper -- a number tens of pixels
-				//    from zero for sections that sit screens down the page.
-				// 2. It assumed this container is the scroller. Which element
-				//    actually scrolls depends on how the shell is sized, and when
-				//    it is the window instead, scrolling the div is a silent no-op.
-				//
-				// Together they are why every deep link, and even a plain sidebar
-				// click, stopped on User profile (UX U3).
-				//
-				// Whichever element is actually the scroller gets scrolled.
-				//
-				// The content div carries `overflow-y-auto` and is the scroller in
-				// the packaged app, where the shell's `h-screen` gives it a bounded
-				// height. That is not guaranteed: if the height chain is not
-				// bounded the div grows to fit its content and the DOCUMENT scrolls
-				// instead, and a scroll aimed at the div is then a silent no-op.
-				//
-				// So: measure the distance once, and move whichever box can move.
-				// This also replaces the original `offsetTop` read, which was
-				// relative to the centred content wrapper rather than to the
-				// scroller and so under-reported every section's position -- the
-				// two together are why deep links stopped on User profile (UX U3).
-				const HEADER_ROOM = 80;
-				const delta =
-					ref.current.getBoundingClientRect().top -
-					contentContainer.getBoundingClientRect().top;
-				const containerScrolls =
-					contentContainer.scrollHeight > contentContainer.clientHeight;
-
-				if (containerScrolls) {
-					contentContainer.scrollTo({
-						top: Math.max(0, contentContainer.scrollTop + delta - HEADER_ROOM),
-						behavior: "smooth",
-					});
-				} else {
-					window.scrollTo({
-						top: Math.max(
-							0,
-							ref.current.getBoundingClientRect().top +
-								window.scrollY -
-								HEADER_ROOM,
-						),
-						behavior: "smooth",
-					});
-				}
-
-				// No guard: clearing is a no-op on a missing handle. `?? undefined`
-				// only because the Node timer types accept `undefined` and not `null`.
-				clearTimeout(scrollTimeoutRef.current ?? undefined);
-
-				// Set a timeout to re-enable scroll listening after the smooth scroll finishes
-				scrollTimeoutRef.current = setTimeout(() => {
-					setIsScrolling(false);
-					scrollTimeoutRef.current = null;
-				}, 800); // Slightly longer timeout to ensure smooth scroll completes
-			} else {
-				// Fallback if container or ref not found
-				setIsScrolling(false);
-			}
-		},
-		[sectionRefs],
+	/*
+	 * A rail click switches the panel INSTANTLY: no smooth scroll, no
+	 * scroll-spy, no route change (operator request). The content column
+	 * resets to the top on every switch (the layout effect below).
+	 */
+	const selectPanel = useCallback(
+		(id: SettingsPanelId) => showPanel(id),
+		[showPanel],
 	);
+
+	/** Bring a block inside the active panel into view (same-panel jumps). */
+	const revealInPanel = useCallback((element: HTMLElement | null) => {
+		element?.scrollIntoView({ block: "start", behavior: "auto" });
+	}, []);
 
 	/*
 	 * SETTINGS SEARCH (issue #1492): the page's OWN field, in the header's
@@ -729,7 +684,7 @@ export const SettingsPage: FC = () => {
 	});
 	const searchIndex = useSettingsSearchIndex({
 		registry: settingsRegistryQuery.data,
-		sections: settingsSections,
+		sections: searchDestinations,
 	});
 	const readRenderedSearchRows = useCallback(
 		() =>
@@ -760,6 +715,14 @@ export const SettingsPage: FC = () => {
 			// A jump moves the reader on purpose; nothing is restored afterwards.
 			savedSearchScrollRef.current = null;
 			const root = contentContainerRef.current ?? document;
+			/*
+			 * Show the panel that holds the result FIRST. Inactive panels stay
+			 * mounted under `hidden` (so search can index them), and the jump
+			 * skips hidden rows and polls a few frames, so the row becomes
+			 * reachable on the frame after this state change lands.
+			 */
+			const target = panelForSection(entry.sectionId);
+			if (target) showPanel(target);
 			if (entry.source === "page") {
 				// `page:<row id>` -> the DOM contract's own id.
 				return jumpToSearchRow(root, entry.id.slice(5));
@@ -780,34 +743,51 @@ export const SettingsPage: FC = () => {
 			) {
 				return "missing";
 			}
-			handleSelectSection(section);
+			showPanel(panelForSection(section) ?? "advanced");
 			setSearchJump({ key, nonce: Date.now() });
 			return root.querySelector(`[data-search-section="${section}"]`)
 				? "landed"
 				: "missing";
 		},
-		[handleSelectSection, settingsRegistryQuery.data],
+		[showPanel, settingsRegistryQuery.data],
 	);
 	/*
-	 * A URL deep link outranks a search jump that is still on the books: the
-	 * reader navigated somewhere with a keyed link, and the section must follow
-	 * THAT key rather than the last result they pressed Enter on.
+	 * A fresh open request outranks a search jump that is still on the books:
+	 * the reader asked for a keyed target, and the panel must follow THAT key
+	 * rather than the last result they pressed Enter on.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `location.search` is the trigger; the setter is stable.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the request nonce is the trigger; the setter is stable.
 	useEffect(() => {
 		setSearchJump(null);
-	}, [location.search]);
+	}, [request?.nonce]);
 	/*
-	 * Cmd/Ctrl+F is this page's, not the command palette's (that chord is
+	 * The re-run trigger each focusable row takes beside its `focus` flag. A
+	 * search jump's nonce when the jump named this key; otherwise the OPEN
+	 * REQUEST's nonce, so a second `openSettings({ setting })` for the same key
+	 * while the dialog is already up re-reveals the row (the store increments
+	 * the nonce for exactly that, `settings-dialog-store.ts`; review round 1,
+	 * R-m1 found only the search half was wired). `undefined` when neither
+	 * intent names the key, so an unrelated row's effect does not re-arm.
+	 */
+	const focusNonceFor = (key: string): number | undefined =>
+		searchJump?.key === key
+			? searchJump.nonce
+			: settingFocusKey === key
+				? request?.nonce
+				: undefined;
+	/*
+	 * Cmd/Ctrl+F is this dialog's, not the command palette's (that chord is
 	 * Cmd/Ctrl+K and is owned globally). A press that landed on an overlay —
-	 * a dialog, a menu — belongs to it, which is the rule the canvas binder
-	 * documents in `keyboard-scopes.ts`.
+	 * a nested dialog, a menu — belongs to it, which is the rule the canvas
+	 * binder documents in `keyboard-scopes.ts`. The settings dialog itself is
+	 * the one overlay that does NOT count: every press in Settings lands inside
+	 * it now, and treating it as a foreign owner made the shortcut dead.
 	 */
 	useEffect(() => {
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
 			if (event.key.toLowerCase() !== "f") return;
-			if (pressLandsOnOverlay(event.target)) return;
+			if (pressLandsOnForeignOverlay(event.target)) return;
 			event.preventDefault();
 			savedSearchScrollRef.current =
 				contentContainerRef.current?.scrollTop ?? null;
@@ -816,176 +796,16 @@ export const SettingsPage: FC = () => {
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
 	}, []);
-	// Update active section based on scroll position
-	useEffect(() => {
-		// Use a small delay to ensure DOM is ready
-		const timer = setTimeout(() => {
-			const contentContainer = contentContainerRef.current;
-
-			if (!contentContainer) {
-				return;
-			}
-
-			const handleScroll = () => {
-				// If programmatic scrolling is active, ignore scroll events
-				if (isScrolling) {
-					return;
-				}
-
-				const containerRect = contentContainer.getBoundingClientRect();
-				const viewportHeight = containerRect.height;
-
-				// Find the section that is most visible in the viewport
-				let bestSection = "";
-				let bestVisibility = 0;
-
-				for (const [sectionId, ref] of Object.entries(sectionRefs)) {
-					if (ref.current) {
-						const elementRect = ref.current.getBoundingClientRect();
-						const containerTop = containerRect.top;
-
-						// Calculate the element's position relative to the container
-						const elementTop = elementRect.top - containerTop;
-						const elementBottom = elementRect.bottom - containerTop;
-						const elementHeight = elementRect.height;
-
-						// Calculate how much of the element is visible in the viewport
-						const visibleTop = Math.max(0, elementTop);
-						const visibleBottom = Math.min(viewportHeight, elementBottom);
-						const visibleHeight = Math.max(0, visibleBottom - visibleTop);
-						const visibilityRatio = visibleHeight / elementHeight;
-
-						// Prefer sections that are more visible, with a bias towards sections near the top
-						const score =
-							visibilityRatio + (elementTop < viewportHeight * 0.3 ? 0.1 : 0);
-
-						if (score > bestVisibility && visibilityRatio > 0.1) {
-							bestVisibility = score;
-							bestSection = sectionId;
-						}
-					}
-				}
-
-				// Update state only if the active section has changed
-				if (bestSection && bestSection !== activeSection) {
-					setActiveSection(bestSection);
-				}
-			};
-
-			// Initial call to set the correct section on mount
-			handleScroll();
-
-			contentContainer.addEventListener("scroll", handleScroll, {
-				passive: true,
-			});
-
-			return () => {
-				contentContainer.removeEventListener("scroll", handleScroll);
-				clearTimeout(scrollTimeoutRef.current ?? undefined);
-			};
-		}, 100);
-
-		return () => clearTimeout(timer);
-	}, [sectionRefs, activeSection, isScrolling]);
-
-	// Effect to handle initial section scrolling from URL query parameter
-	useEffect(() => {
-		const queryParams = new URLSearchParams(location.search);
-		const sectionFromQuery = queryParams.get("section");
-		// A ?setting= deep link lives inside the backend settings section — unless
-		// the key's control has been promoted elsewhere, in which case the link
-		// follows the control (see `PROMOTED_SETTING_SECTIONS`).
-		const settingKey = queryParams.get("setting");
-		const targetSection = settingKey
-			? sectionForSettingKey(settingKey, "backend")
-			: sectionFromQuery;
-		// A link to a section this build does not show has nowhere to land; the
-		// rail has no row for it either.
-		if (targetSection === "agent-messages" && !agentMessagesSectionVisible)
-			return undefined;
-
-		const ref = targetSection ? sectionRefs[targetSection] : undefined;
-		if (!targetSection || !ref) return undefined;
-
-		// Deep links used to fire behind a fixed 100ms timer, reading
-		// `offsetTop` before this very long page had laid out. The section was
-		// still near the top of an unfinished layout, so EVERY deep link landed
-		// on User profile while the sidebar highlighted the section the user
-		// asked for (UX U3).
-		//
-		// Layout-aware instead of longer: a ResizeObserver on the scroll content
-		// fires whenever the page's height changes, so we re-scroll as sections
-		// mount and settle rather than guessing when they have. It stops at the
-		// first frame whose target offset repeats -- that is what "laid out"
-		// means here -- and a deadline bounds the case where something animates
-		// forever.
-		let settled = false;
-		let lastOffset = Number.NaN;
-		let frame = 0;
-		// A page that never stops resizing must still take the user where they
-		// asked, so the deadline scrolls rather than merely giving up.
-		const deadline = window.setTimeout(() => {
-			if (settled) return;
-			settled = true;
-			observer.disconnect();
-			handleSelectSection(targetSection);
-		}, 2000);
-
-		const attempt = () => {
-			if (settled) return;
-			const element = ref.current;
-			// Not mounted YET is the normal first frame on a lazily-loaded page,
-			// not a reason to give up: keep waiting, bounded by the deadline
-			// below. Returning without rescheduling here killed the loop before
-			// the section existed, which is the whole mechanism.
-			if (!element) {
-				frame = requestAnimationFrame(attempt);
-				return;
-			}
-			// The section's distance from the top of the document: stable once the
-			// page above it has finished laying out, and independent of which
-			// element ends up being the scroller.
-			const offset = Math.round(
-				element.getBoundingClientRect().top + window.scrollY,
-			);
-			// Scroll ONCE, when the target has stopped moving -- never on every
-			// frame. A smooth scroll re-issued each frame is cancelled and
-			// restarted before it can advance, so the view never actually
-			// travels: the fix for a race must not become a busy loop that
-			// defeats the animation it is waiting for.
-			if (offset === lastOffset && offset > 0) {
-				settled = true;
-				observer.disconnect();
-				window.clearTimeout(deadline);
-				handleSelectSection(targetSection);
-				return;
-			}
-			lastOffset = offset;
-			frame = requestAnimationFrame(attempt);
-		};
-
-		const observer = new ResizeObserver(() => {
-			if (settled) return;
-			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(attempt);
-		});
-		if (contentContainerRef.current) {
-			observer.observe(contentContainerRef.current);
-		}
-		frame = requestAnimationFrame(attempt);
-
-		return () => {
-			settled = true;
-			cancelAnimationFrame(frame);
-			observer.disconnect();
-			window.clearTimeout(deadline);
-		};
-	}, [
-		location.search,
-		sectionRefs,
-		handleSelectSection,
-		agentMessagesSectionVisible,
-	]); // Rerun when URL search params change or refs are updated
+	/*
+	 * Every panel opens at its top. A LAYOUT effect, so it runs before the
+	 * panels' own (passive) focus effects: a deep link's `scrollIntoView` then
+	 * lands after this reset rather than being undone by it.
+	 */
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the panel id is the trigger.
+	useLayoutEffect(() => {
+		const scroller = contentContainerRef.current;
+		if (scroller) scroller.scrollTop = 0;
+	}, [panel]);
 
 	// Handle updating a specific config field
 	const handleUpdateField = async (
@@ -1043,7 +863,50 @@ export const SettingsPage: FC = () => {
 	 * `RadientAccountSection` renders its own waiting state and its own failure
 	 * copy - and it still decides the two profile fields' read-only bit below.
 	 */
+	/*
+	 * THE STATES STILL CARRY THE WAY OUT (route era, round 1: D2). While the
+	 * config read is out, fails, or settles empty, the dialog renders a state in
+	 * its content column instead of the panels - and the rail, the search and
+	 * the close button render in every one of them (`renderFrame`), so the X
+	 * never moves when the config arrives. Escape and an outside click are the
+	 * dialog's own (`SettingsDialog`) and work in every state too.
+	 */
 	const isLoading = isConfigLoading;
+	const renderFrame = (content: ReactNode) => (
+		<div data-settings-body="" className="flex min-h-0 min-w-0 flex-1">
+			{/*
+			 * The rail: 208px on `surface`, always labelled (see
+			 * `settings-sidebar.tsx`). It carries the dialog's search so the
+			 * finder is global across panels, and it must NOT clip: the result
+			 * list overflows into the content column.
+			 */}
+			<div className="flex w-52 shrink-0 flex-col">
+				<SettingsSidebar
+					activePanel={panel}
+					onSelectPanel={selectPanel}
+					panels={visiblePanels}
+					search={
+						<SettingsSearch
+							onDismiss={() => {
+								const saved = savedSearchScrollRef.current;
+								savedSearchScrollRef.current = null;
+								if (saved === null) return;
+								contentContainerRef.current?.scrollTo({ top: saved });
+							}}
+							ref={searchRef}
+							index={searchIndex}
+							readRendered={readRenderedSearchRows}
+							onJump={jumpToSearchEntry}
+						/>
+					}
+				/>
+			</div>
+			<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<SettingsCloseButton onClose={closeSettings} />
+				{content}
+			</div>
+		</div>
+	);
 	/*
 	 * The account read's own state, from ONE classification (`accountRead` in
 	 * `use-radient-user-query`). The two facts this page renders from are: is the
@@ -1088,34 +951,34 @@ export const SettingsPage: FC = () => {
 	// hold the page on a spinner when the settings it is loading can no longer
 	// arrive. That ordering is what makes the recovery affordance reachable.
 	if (configError) {
-		return (
-			<div className="flex h-full w-full items-center justify-center bg-canvas p-6">
+		return renderFrame(
+			<div className="flex min-h-0 w-full flex-1 items-center justify-center p-6">
 				{/* `warning`, matching the providers grid: one fault must not render
-				    at two severities depending on which screen reports it, and a
-				    failure with a Retry beside it has cost the user nothing. The rule
-				    is stated beside the shared copy in `backend-error.ts`. */}
+						    at two severities depending on which screen reports it, and a
+						    failure with a Retry beside it has cost the user nothing. The rule
+						    is stated beside the shared copy in `backend-error.ts`. */}
 				<Alert variant="warning" className="w-full max-w-xl">
 					<div className="flex items-center justify-between gap-3">
 						{/* Classified from the SAME error the banner above reads, so this
-						    page can no longer say the server "may not be running" while
-						    the banner says it is offline -- or tell a 401 user to wait for
-						    a server that is already running and refusing this app's
-						    bearer. The raw exception ("Get config request failed: 503")
-						    used to render here; it names a function, a transport verb and
-						    an integer, none of which change what the user does next, so it
-						    stays on `error.message` for logs and support and out of the
-						    sentence. */}
+								    page can no longer say the server "may not be running" while
+								    the banner says it is offline -- or tell a 401 user to wait for
+								    a server that is already running and refusing this app's
+								    bearer. The raw exception ("Get config request failed: 503")
+								    used to render here; it names a function, a transport verb and
+								    an integer, none of which change what the user does next, so it
+								    stays on `error.message` for logs and support and out of the
+								    sentence. */}
 						<span>{loadErrorSentence}</span>
 						{/* Same recovery the providers grid offers: re-ask the server in
-						    place, so a transient stall does not cost a relaunch.
+								    place, so a transient stall does not cost a relaunch.
 
-						    `isFetching`, not `isLoading`: refetching an ERRORED query
-						    leaves `status: "error"`, so `isLoading` stays false and this
-						    branch keeps rendering for the transport's whole deadline for this
-						    op.
-						    Without a pending state the frame is pixel-identical after the
-						    click -- issue 89's own "I cannot tell whether this is working
-						    or hung", one click downstream of its fix. */}
+								    `isFetching`, not `isLoading`: refetching an ERRORED query
+								    leaves `status: "error"`, so `isLoading` stays false and this
+								    branch keeps rendering for the transport's whole deadline for this
+								    op.
+								    Without a pending state the frame is pixel-identical after the
+								    click -- issue 89's own "I cannot tell whether this is working
+								    or hung", one click downstream of its fix. */}
 						{loadErrorRemedy && (
 							<Button
 								variant="secondary"
@@ -1131,842 +994,690 @@ export const SettingsPage: FC = () => {
 						)}
 					</div>
 				</Alert>
-			</div>
+			</div>,
 		);
 	}
 
 	if (isLoading) {
-		return (
-			/*
-			 * One live region around the whole waiting stack, so the caption IS the
-			 * announcement when it appears.
-			 *
-			 * The caption previously sat outside the spinner's own `role="status"`,
-			 * so a screen-reader user heard "Loading settings" once at mount and
-			 * then nothing for the whole budget -- while a sighted user got a visible
-			 * state
-			 * change at 4s telling them the app was alive. Under
-			 * `prefers-reduced-motion` the global cap freezes the ring, so that user
-			 * had no liveness signal at all. The text whose entire purpose is "you
-			 * cannot tell waiting from hung" was reaching only the users who could
-			 * already tell.
-			 *
-			 * `label` drops off the `Spinner` once the caption paints, per the
-			 * component's own contract: standalone spinner -> pass `label`; spinner
-			 * beside its own caption -> omit it, or the same fact is announced
-			 * twice.
-			 */
-			// biome-ignore lint/a11y/useSemanticElements: there is no semantic element for a polite live region; role=status on the container is the pattern.
-			<div
-				role="status"
-				className="flex h-full w-full flex-col items-center justify-center gap-3 bg-canvas"
-			>
-				<Spinner
-					size="lg"
-					label={
-						isSlowLoad
-							? undefined
-							: t("ui.settings.navigation.settings_page.loading_settings")
-					}
-				/>
-				{/* A bounded wait is still a silent one. Until the deadline expires
-				    this spinner is pixel-identical to the unrecoverable spinner of
-				    issue 89, so a user cannot tell "waiting" from "hung" and gives
-				    up before the error state they were promised can render. Only
-				    after the threshold: on a healthy load this never paints.
+		return renderFrame(
+			<>
+				{/*
+				 * One live region around the whole waiting stack, so the caption IS the
+				 * announcement when it appears.
+				 *
+				 * The caption previously sat outside the spinner's own `role="status"`,
+				 * so a screen-reader user heard "Loading settings" once at mount and
+				 * then nothing for the whole budget -- while a sighted user got a visible
+				 * state
+				 * change at 4s telling them the app was alive. Under
+				 * `prefers-reduced-motion` the global cap freezes the ring, so that user
+				 * had no liveness signal at all. The text whose entire purpose is "you
+				 * cannot tell waiting from hung" was reaching only the users who could
+				 * already tell.
+				 *
+				 * `label` drops off the `Spinner` once the caption paints, per the
+				 * component's own contract: standalone spinner -> pass `label`; spinner
+				 * beside its own caption -> omit it, or the same fact is announced
+				 * twice.
+				 */}
+				{/* biome-ignore lint/a11y/useSemanticElements: there is no semantic element for a polite live region; role=status on the container is the pattern. */}
+				<div
+					role="status"
+					className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-3"
+				>
+					<Spinner
+						size="lg"
+						label={
+							isSlowLoad
+								? undefined
+								: t("ui.settings.navigation.settings_page.loading_settings")
+						}
+					/>
+					{/* A bounded wait is still a silent one. Until the deadline expires
+						    this spinner is pixel-identical to the unrecoverable spinner of
+						    issue 89, so a user cannot tell "waiting" from "hung" and gives
+						    up before the error state they were promised can render. Only
+						    after the threshold: on a healthy load this never paints.
 
-				    The copy states an event in the user's terms and what they get,
-				    rather than narrating the app's control flow ("This will stop and
-				    offer a retry"), which made the machinery the subject. */}
-				{isSlowLoad && (
-					<p className="max-w-sm text-center text-body-sm text-ink-muted">
-						{t(
-							"ui.settings.navigation.settings_page.the_local_operator_server_is_taking_longer_than_usual_to_answer_i",
-						)}
-					</p>
-				)}
-			</div>
+						    The copy states an event in the user's terms and what they get,
+						    rather than narrating the app's control flow ("This will stop and
+						    offer a retry"), which made the machinery the subject. */}
+					{isSlowLoad && (
+						<p className="max-w-sm text-center text-body-sm text-ink-muted">
+							{t(
+								"ui.settings.navigation.settings_page.the_local_operator_server_is_taking_longer_than_usual_to_answer_i",
+							)}
+						</p>
+					)}
+				</div>
+			</>,
 		);
 	}
 
 	if (!config) {
-		return (
-			<div className="flex h-full w-full items-center justify-center bg-canvas p-6">
+		return renderFrame(
+			<div className="flex min-h-0 w-full flex-1 items-center justify-center p-6">
 				{/* Settled with no error and no config: nothing classified it, so
-				    there is no status to advise on and no remedy to assert. Same
-				    discipline as the classifier's `unknown` -- state the failure and
-				    stop rather than guessing an action that may not fix it. */}
+						    there is no status to advise on and no remedy to assert. Same
+						    discipline as the classifier's `unknown` -- state the failure and
+						    stop rather than guessing an action that may not fix it. */}
 				<Alert variant="warning" className="w-full max-w-xl">
 					{t(
 						"ui.settings.navigation.settings_page.your_settings_could_not_be_loaded",
 					)}
 				</Alert>
-			</div>
+			</div>,
 		);
 	}
 
-	/* No `max-md:` set on the container or the rail below.
-
-	   Not because the width is unreachable - the window's minWidth of 800 is in
-	   device pixels and page zoom divides the CSS viewport, so one Zoom In press
-	   at the floor lands at 727px, inside the range those five utilities
-	   described. The reason is that the page renders correctly there without
-	   them: measured at exactly 727px, the icon rail stays a 48px column beside
-	   a 459px content column, all six nav items present, no horizontal
-	   overflow. A second layout that only a zoomed-in user ever sees is a
-	   second layout nobody tests; if the stacked rail is wanted it is its own
-	   change, with its own frame. Deleting these also leaves the renderer with
-	   no `max-*` breakpoint utilities at all, which is how the rest of the app
-	   is written. */
-	return (
+	return renderFrame(
 		<div
-			data-glass-region="canvas"
-			data-glass-split=""
-			/* A full-height panel: `canvas` from y0, columns pad themselves. */
-			className="panel-flush flex min-h-0 flex-1 overflow-hidden bg-canvas"
+			ref={contentContainerRef}
+			data-settings-content
+			data-lo-pane-edge-cues=""
+			/*
+			 * The dialog's one content scroller: the rail scrolls on its own,
+			 * and a panel switch resets this to the top (the layout effect
+			 * above).
+			 *
+			 * `px-12`: the close button is pinned 16px in from the top-end
+			 * corner and is 32px wide, so a 48px inline pad keeps every panel's
+			 * header row clear of it (the Radient title carries a console link
+			 * on its end side) at every width, with no width-dependent step.
+			 *
+			 * `scrollbar-gutter: stable both-edges`: the bar lives in a reserved
+			 * gutter on both sides, so the centred column sits at the same x
+			 * whether or not a panel scrolls (AGENTS.md "Scrollbars sit outside
+			 * the content constraint"). Without it the column jumped 4px between
+			 * General and Appearance, and while typing a filter in Advanced
+			 * (design review round 1, D2). `pb-6`: General at 1024×720 was 7px
+			 * over the viewport with `pb-10`, buying a scrollbar for nothing (D9).
+			 */
+			className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-12 pt-8 pb-6 [scrollbar-gutter:stable_both-edges]"
 		>
 			{/*
-			 * No edge on this wrapper any more. The rail is `surface` (see
-			 * `settings-sidebar`'s ground note), so the boundary beside the content
-			 * is the tone step it makes against `canvas` — and a drawn line over a
-			 * tone step is the redundant second mark the operator reported as
-			 * stopping partway up the window: "either make it extend all the way up
-			 * or remove the right border". It is removed rather than extended,
-			 * because extending would have the shell's lane paint a fence for a
-			 * boundary that already reads (the pass that took the dock's own
-			 * leading rule, #564, removed exactly this kind of mark). The lateral
-			 * boundary on the rail's other side has no tone step — the rail and the
-			 * app sidebar are both `surface` — so the shell's 1px `PanelEdge` seam is
-			 * the only mark there (2026-10-30; it draws the app sidebar's edge on
-			 * every route, not a rule this page owns), and the agents roster makes the
-			 * same flat join beside the same seam.
-			 *
-			 * Two widths, and the `min-[1040px]:` step is paired with the
-			 * `(min-width: 1040px)` query inside `SettingsSidebar`, which is what
-			 * swaps the rows between labels and icons-with-tooltips. Changing one
-			 * without the other leaves labels clipped in a 48px column or a 220px
-			 * column of bare marks. 1040 is where this rail and the 220px app rail
-			 * beside it still leave 600px of content.
-			 *
-			 * There is no intermediate width because there is no useful one:
-			 * "Application updates" measures 121px of text and needs a 186px rail
-			 * to render whole, so anything between 48 and 220 buys a few pixels of
-			 * content in exchange for an ellipsis on a destination's name.
+			 * One measured column, centred: 768px keeps a description from
+			 * becoming a 1000px line and still holds the theme gallery.
 			 */}
-			<div
-				/*
-				 * The rail's own `surface` reaches y0 now: `SettingsSidebar` pads its
-				 * first row below the strip instead of the shell reserving a row above
-				 * it. The width stays the single two-width decision below (48px under
-				 * 1040, 220 at and above it).
-				 */
-				className="w-12 shrink-0 overflow-y-auto min-[1040px]:w-55"
-			>
-				<SettingsSidebar
-					activeSection={activeSection}
-					onSelectSection={handleSelectSection}
-					sections={settingsSections}
-				/>
-			</div>
-
-			<div
-				data-glass-region="canvas-content"
-				/*
-				 * THE CONTENT COLUMN OWNS ITS GROUND FROM y0 (operator, 2026-11-04:
-				 * "a section above the settings in the titlebar area that isn't
-				 * properly filled"). The root is `data-glass-split`, so under window
-				 * glass the root and `<main>` paint nothing and `canvas-content` alone
-				 * paints the canvas. That marker used to sit on the `panel-scroll`
-				 * scroller, whose pad is a MARGIN - so the painted box began below
-				 * the strip and the desktop showed through above it. The ground now
-				 * lives on this full-height column, which pads with `panel-top-pad`
-				 * (the box that wears the pad is the box that paints, AGENTS.md
-				 * "Panels run to the window edge"), the same shape as Library and
-				 * Agents. The scroller inside starts below the padding, so its clip is
-				 * still the content edge and scrolled text never paints into the strip.
-				 */
-				className="panel-top-pad flex min-h-0 min-w-0 flex-1 flex-col"
-			>
-				<div
-					ref={contentContainerRef}
-					data-settings-content
-					data-tour-tag="settings-general-section"
-					className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 md:p-8"
+			<div className="mx-auto w-full max-w-3xl">
+				<SettingsPanel
+					id="general"
+					active={panel === "general"}
+					title={settingsPanel("general").label}
+					description={t(
+						"ui.settings.navigation.settings_dialog.panel.general.description",
+					)}
+					tourTag="settings-general-section"
 				>
-					{/*
-					 * One measured column, centred, rather than two.
-					 *
-					 * The two-column grid this replaces made the eye zig-zag to find a
-					 * setting, left the right-hand column ending in a void wherever the
-					 * two ran to different heights, and broke the rail's meaning: the
-					 * scroll-spy highlights whichever section is most visible, which is
-					 * not a question with one answer when two sections are side by side.
-					 *
-					 * 896px is the widest the content actually wants — three theme
-					 * previews, or a four-column info grid — and it is narrow enough that
-					 * a section description is not a 1300px line. Every settings surface
-					 * worth copying does this: Linear, Notion, GitHub and macOS System
-					 * Settings all cap the detail pane and none of them column it.
-					 */}
-					<div className="mx-auto flex w-full max-w-4xl flex-col gap-8 pb-8">
-						{/*
-						 * TITLE AND SEARCH ARE ONE BLOCK, gap-4 inside and the column's
-						 * gap-8 outside (design round 3, D22). At gap-8 either side the
-						 * field sat exactly as far from the title as from the first section
-						 * below it, so nothing said whether it belonged to the header or was
-						 * the first control of "Interface language".
-						 */}
-						<div className="flex flex-col gap-4">
-							<PageHeader title={t("ui.settings.page.title")} icon={Settings} />
+					<div
+						/*
+						 * The search destination for General: the `h3`s inside name
+						 * sub-groups ("User profile"), while a jump lands in General.
+						 */
+						data-search-section="general"
+						data-search-section-label={settingsPanel("general").label}
+						className="flex flex-col gap-8"
+					>
+						<GeneralLanguageSetting
+							focus={
+								settingFocusKey === LANGUAGE_SETTING_KEY ||
+								searchJump?.key === LANGUAGE_SETTING_KEY
+							}
+							focusNonce={focusNonceFor(LANGUAGE_SETTING_KEY)}
+						/>
+						<SettingsSection
+							title={t("ui.settings.profile.title")}
+							icon={User}
+							description={t(
+								isAuthenticated
+									? "ui.settings.profile.description_authenticated"
+									: "ui.settings.profile.description_anonymous",
+							)}
+						>
 							{/*
-							 * THE SEARCH ROW, NOT A HEADER WIDGET. It sits under the title and
-							 * spans the content column, so it shares BOTH edges with every
-							 * control beneath it. In the header's action slot it floated at an
-							 * arbitrary x - the column is centred in the window, so at a wide
-							 * size the field landed right of the middle with nothing to align
-							 * to, which is the "centred everything" tell rather than a grid
-							 * decision. Column-wide is also what makes it read as the page's
-							 * first control rather than a badge beside the title.
+							 * The status slot above the fields, in the app's one register for "this
+							 * is not authoritative yet": `text-meta text-ink-dim`, sentence
+							 * case, no spinner, no icon, no border (`branding.md` section 8).
 							 *
-							 * It is still the page's search and not a section filter: this one
-							 * JUMPS, the Backend section's own box filters its list in place.
+							 * WHY THE FIELDS CANNOT JUST SIT THERE WHILE THE READ IS OUT. They
+							 * render the user store's own profile, whose default is the literal
+							 * name "User" and `user@example.com`, in the same styling as a real
+							 * one -- so an unanswered read presented placeholder data as the
+							 * reader's own, and (measured 2026-09-19) the in-flight frame was
+							 * byte-identical to the ordinary signed-out frame. "Checking" costs
+							 * the reader one line and removes the claim.
+							 *
+							 * Present from the first painted frame, not on a deadline: unlike
+							 * the config gate below, the ambiguity here is not "is it hung" but
+							 * "whose data is this", and that question is unanswered from the
+							 * first frame the fields are on screen.
 							 */}
-							<SettingsSearch
-								onDismiss={() => {
-									const saved = savedSearchScrollRef.current;
-									savedSearchScrollRef.current = null;
-									if (saved === null) return;
-									contentContainerRef.current?.scrollTo({ top: saved });
+							{accountReadChecking && (
+								<p className="text-meta text-ink-dim">
+									{t("ui.settings.profile.account_checking")}
+								</p>
+							)}
+							{/*
+							 * A failed account read, said out loud. Without this the two fields
+							 * below render the user store's default - the literal name "User"
+							 * and `user@example.com` - in the same styling as a real profile,
+							 * so a person whose Radient credential was rejected sees
+							 * placeholder data and no reason for it (measured 2026-09-19: the
+							 * sidebar read "User" beside a backend that held a Radient
+							 * credential).
+							 *
+							 * ONE ALERT FOR THIS FAULT, and it is this one: the lie is visible
+							 * here, so the explanation and its Retry live here. The Radient
+							 * account section says what the read's failure means for ITS own
+							 * state in one sentence rather than rendering a second warning
+							 * 3173px below (design round 1, D1: two warnings for one fault, with
+							 * two opposite sentences 16px apart, is what the reader was shown).
+							 *
+							 * AND IT IS UNREACHABLE WHILE AN ACCOUNT IS RESOLVED (review round
+							 * 2, B3): the hook's rule puts a resolved account ahead of a failed
+							 * refetch, because these fields are then the account's own name and
+							 * email and calling them placeholders was the lie this alert
+							 * exists to prevent.
+							 *
+							 * `warning` and a Retry, matching the config branch above and the
+							 * providers grid: one fault renders at one severity, and a failure
+							 * with a retry beside it has cost the user nothing. The raw
+							 * exception stays out of the sentence for the reason
+							 * `backend-error.ts` records - the sentence has to name something
+							 * the reader can do.
+							 *
+							 * NO CAUSE IS NAMED UNLESS THE BACKEND NAMED IT. "Radient refused
+							 * the sign-in" is a statement about the ACCOUNT's credential and
+							 * is only made for the class that carries
+							 * `radient_credential_refused`; every other failure - including a
+							 * bare 401/403, which also means this app's own bearer was
+							 * refused - keeps to what was observed and the retry.
+							 */}
+							{accountReadFailed && (
+								<Alert variant="warning">
+									<div className="flex items-center justify-between gap-3">
+										<span>
+											{t(
+												accountRead === "refused"
+													? "ui.settings.profile.account_read_failed_refused"
+													: "ui.settings.profile.account_read_failed_retry",
+											)}
+										</span>
+										{/*
+										 * WHAT THIS REPORTS IS THE READER'S OWN PRESS (qa round 3, Q1).
+										 * `isAccountRefreshing` is the mutation's pending state, and that mutation
+										 * awaits its refetch - so the control says t("ui.settings.navigation.settings_page.retrying") exactly while the
+										 * re-read this press began is running, and an ordinary fetch (the client's
+										 * own retries included) leaves it saying "Retry", enabled. The first version
+										 * read `isFetching`, which is true for those retries too: for a read that
+										 * never answers the control read t("ui.settings.navigation.settings_page.retrying"), disabled, with nobody having
+										 * pressed anything, beside copy that says "Retry."
+										 *
+										 * The alert STAYS MOUNTED while that re-read is out (the hook keeps the
+										 * failure across the fetch), and this control reports that the press did
+										 * something: without it the frame after a press is pixel-identical to the
+										 * frame before it - issue 89's own "I cannot tell whether this is working or
+										 * hung", one click downstream of its fix.
+										 */}
+										<Button
+											variant="secondary"
+											size="sm"
+											className="shrink-0"
+											onClick={() => refreshUser()}
+											disabled={isAccountRefreshing}
+										>
+											{isAccountRefreshing
+												? t("ui.settings.profile.retrying")
+												: t("ui.settings.profile.retry")}
+										</Button>
+									</div>
+								</Alert>
+							)}
+							{/*
+							 * Neither field carries a glyph. The section heading is
+							 * already a person, and a second person glyph 60px under it
+							 * on "Display name" was the same picture twice for two
+							 * different things. `Mail` goes with it rather than being
+							 * kept alone: one indented label beside one flush label is a
+							 * ragged column, and "Display name" and "Email address" are
+							 * not words that need a picture to be told apart.
+							 */}
+							{/*
+							 * LOCKED ONLY WHERE AN OVERWRITE IS ACTUALLY POSSIBLE (design round 2,
+							 * ruling on B2). The old predicate asked "is this read unresolved?"
+							 * when the governing question is "could what I type be replaced
+							 * without my knowing?", and it answered yes in two states where
+							 * nothing can replace it:
+							 *
+							 *  - `ready`: the account owns these fields - the store-sync effect in
+							 *    `use-radient-auth.ts` writes the account's name and email over
+							 *    the store's - so an edit here is one the app would undo. LOCKED.
+							 *  - `checking`: a resolution may still land WITH an account, and the
+							 *    caption above says the app is asking. LOCKED, and bounded by the
+							 *    read's own deadline rather than indefinite.
+							 *  - the failure classes (`refused`, `unavailable`, `unknown`) and
+							 *    signed out: UNLOCKED. The read has ANSWERED without an account
+							 *    and the sync effect only fires on a resolution WITH one, so
+							 *    nothing in the app's own model can overwrite an edit made here;
+							 *    the old predicate instead stranded a reader who has no Radient
+							 *    account and a failing read on two permanently dead controls whose
+							 *    only release never arrives. The alert above explains the read.
+							 *
+							 * THE RESIDUAL, named rather than hidden: a later successful read (a
+							 * retry resuming, a remount, a focus refetch) can still replace a
+							 * profile typed here. Closing that properly is a dirty flag on the
+							 * store-sync effect - the edit wins until the reader clears it -
+							 * which is a follow-up, not a reason to keep an indefinite lock.
+							 */}
+							<div className="flex flex-col gap-4">
+								<EditableField
+									searchRow="general.profile.name"
+									value={userStore.profile.name}
+									label={t("ui.settings.profile.display_name.label")}
+									placeholder={t(
+										"ui.settings.profile.display_name.placeholder",
+									)}
+									isSaving={savingField === "user_name"}
+									onSave={async (value) => {
+										setSavingField("user_name");
+										try {
+											userStore.updateName(value);
+										} finally {
+											setSavingField(null);
+										}
+									}}
+									readOnly={profileFieldsAreReadOnly}
+								/>
+								<EditableField
+									searchRow="general.profile.email"
+									value={userStore.profile.email}
+									label={t("ui.settings.profile.email.label")}
+									placeholder={t("ui.settings.profile.email.placeholder")}
+									isSaving={savingField === "user_email"}
+									onSave={async (value) => {
+										setSavingField("user_email");
+										try {
+											userStore.updateEmail(value);
+										} finally {
+											setSavingField(null);
+										}
+									}}
+									readOnly={profileFieldsAreReadOnly}
+								/>
+							</div>
+						</SettingsSection>
+
+						<SettingsSection
+							title={t("ui.settings.tour.title")}
+							description={t("ui.settings.tour.description")}
+						>
+							<Button
+								variant="secondary"
+								data-search-row="general.tour"
+								data-search-control
+								onClick={() => {
+									startOnboardingTour({ forceModalCompleted: true });
 								}}
-								ref={searchRef}
-								index={searchIndex}
-								readRendered={readRenderedSearchRows}
-								onJump={jumpToSearchEntry}
+							>
+								<CirclePlay />
+								{t("ui.settings.tour.action")}
+							</Button>
+						</SettingsSection>
+					</div>
+				</SettingsPanel>
+
+				<SettingsPanel id="appearance" active={panel === "appearance"}>
+					<SettingsSection
+						title={t("ui.settings.appearance.settings_page.appearance")}
+						icon={Contrast}
+						description={t(
+							"ui.settings.appearance.settings_page.customize_the_look_and_feel_of_local_operator",
+						)}
+						dataTourTag="settings-appearance-section"
+						searchSection="appearance"
+						searchSectionLabel={t(
+							"ui.settings.navigation.settings_sidebar.appearance",
+						)}
+					>
+						<div className="flex flex-col gap-4">
+							{/* The gallery remains the Theme layer; preview, contrast and
+									    accent controls share the same composed appearance. */}
+							<AppearanceLayers
+								gallery={<ThemeSelector />}
+								glass={glass.state}
+							/>
+							{/*
+							 * The transcript display mode: this row changes how RESPONSES are
+							 * drawn. It used to be the second of a pair with a "show agent
+							 * reasoning" switch above it; that switch was removed because the
+							 * canonical transcript has no reasoning record for it to show, so it
+							 * changed nothing on screen. The mode is ALSO reachable from the conversation itself (see the
+							 * header's `Transcript display` submenu), because a reader looking for
+							 * it is looking at the transcript rather than at this page.
+							 */}
+							<TranscriptDisplayModeSetting
+								searchRow="appearance.transcript"
+								value={parseTranscriptDisplayMode(transcriptDisplayMode)}
+								onChange={(next) => setTranscriptDisplayMode(next)}
+							/>
+							{/*
+							 * The agent picture's size: an app-level choice about how the chat
+							 * window and its header draw the picture, beside the other
+							 * transcript-appearance row. Not an agent setting, so it is not in
+							 * Settings > General or on an agent's page.
+							 */}
+							<AgentAvatarSizeSetting
+								searchRow="appearance.agent-picture-size"
+								value={parseAgentAvatarSize(agentAvatarSize)}
+								onChange={(next) => setAgentAvatarSize(next)}
+							/>
+							{/*
+							 * OPTIONAL WINDOW TRANSLUCENCY, default off. Owned by the main process
+							 * (it must know before the window exists), so this row reads and
+							 * writes through `useWindowGlass` rather than the preferences store.
+							 * Absent outside the desktop app; replaced by its reason where the
+							 * platform cannot do it. See `window-glass-setting.tsx`.
+							 */}
+							<WindowGlassSetting
+								searchRow="appearance.glass"
+								state={glass.state}
+								onChange={glass.set}
 							/>
 						</div>
-						<div className="flex flex-col gap-8">
-							<div
-								ref={sectionRefs.general}
-								/*
-								 * The sidebar destination this group belongs to, with its
-								 * rail label: the `h2`s inside name sub-groups ("User
-								 * profile"), while a jump lands in General settings.
-								 */
-								data-search-section="general"
-								data-search-section-label={t(
-									"ui.settings.navigation.settings_sidebar.general_settings",
-								)}
-								className="flex flex-col gap-8"
-							>
-								<GeneralLanguageSetting
-									focus={
-										settingFocusKey === LANGUAGE_SETTING_KEY ||
-										searchJump?.key === LANGUAGE_SETTING_KEY
-									}
-									focusNonce={
-										searchJump?.key === LANGUAGE_SETTING_KEY
-											? searchJump.nonce
-											: undefined
-									}
-								/>
-								<SettingsSection
-									title={t("ui.settings.profile.title")}
-									icon={User}
-									description={t(
-										isAuthenticated
-											? "ui.settings.profile.description_authenticated"
-											: "ui.settings.profile.description_anonymous",
-									)}
-								>
-									{/*
-									 * The status slot above the fields, in the app's one register for "this
-									 * is not authoritative yet": `text-meta text-ink-dim`, sentence
-									 * case, no spinner, no icon, no border (`branding.md` section 8).
-									 *
-									 * WHY THE FIELDS CANNOT JUST SIT THERE WHILE THE READ IS OUT. They
-									 * render the user store's own profile, whose default is the literal
-									 * name "User" and `user@example.com`, in the same styling as a real
-									 * one -- so an unanswered read presented placeholder data as the
-									 * reader's own, and (measured 2026-09-19) the in-flight frame was
-									 * byte-identical to the ordinary signed-out frame. "Checking" costs
-									 * the reader one line and removes the claim.
-									 *
-									 * Present from the first painted frame, not on a deadline: unlike
-									 * the config gate below, the ambiguity here is not "is it hung" but
-									 * "whose data is this", and that question is unanswered from the
-									 * first frame the fields are on screen.
-									 */}
-									{accountReadChecking && (
-										<p className="text-meta text-ink-dim">
-											{t("ui.settings.profile.account_checking")}
-										</p>
-									)}
-									{/*
-									 * A failed account read, said out loud. Without this the two fields
-									 * below render the user store's default - the literal name "User"
-									 * and `user@example.com` - in the same styling as a real profile,
-									 * so a person whose Radient credential was rejected sees
-									 * placeholder data and no reason for it (measured 2026-09-19: the
-									 * sidebar read "User" beside a backend that held a Radient
-									 * credential).
-									 *
-									 * ONE ALERT FOR THIS FAULT, and it is this one: the lie is visible
-									 * here, so the explanation and its Retry live here. The Radient
-									 * account section says what the read's failure means for ITS own
-									 * state in one sentence rather than rendering a second warning
-									 * 3173px below (design round 1, D1: two warnings for one fault, with
-									 * two opposite sentences 16px apart, is what the reader was shown).
-									 *
-									 * AND IT IS UNREACHABLE WHILE AN ACCOUNT IS RESOLVED (review round
-									 * 2, B3): the hook's rule puts a resolved account ahead of a failed
-									 * refetch, because these fields are then the account's own name and
-									 * email and calling them placeholders was the lie this alert
-									 * exists to prevent.
-									 *
-									 * `warning` and a Retry, matching the config branch above and the
-									 * providers grid: one fault renders at one severity, and a failure
-									 * with a retry beside it has cost the user nothing. The raw
-									 * exception stays out of the sentence for the reason
-									 * `backend-error.ts` records - the sentence has to name something
-									 * the reader can do.
-									 *
-									 * NO CAUSE IS NAMED UNLESS THE BACKEND NAMED IT. "Radient refused
-									 * the sign-in" is a statement about the ACCOUNT's credential and
-									 * is only made for the class that carries
-									 * `radient_credential_refused`; every other failure - including a
-									 * bare 401/403, which also means this app's own bearer was
-									 * refused - keeps to what was observed and the retry.
-									 */}
-									{accountReadFailed && (
-										<Alert variant="warning">
-											<div className="flex items-center justify-between gap-3">
-												<span>
-													{t(
-														accountRead === "refused"
-															? "ui.settings.profile.account_read_failed_refused"
-															: "ui.settings.profile.account_read_failed_retry",
-													)}
-												</span>
-												{/*
-												 * WHAT THIS REPORTS IS THE READER'S OWN PRESS (qa round 3, Q1).
-												 * `isAccountRefreshing` is the mutation's pending state, and that mutation
-												 * awaits its refetch - so the control says t("ui.settings.navigation.settings_page.retrying") exactly while the
-												 * re-read this press began is running, and an ordinary fetch (the client's
-												 * own retries included) leaves it saying "Retry", enabled. The first version
-												 * read `isFetching`, which is true for those retries too: for a read that
-												 * never answers the control read t("ui.settings.navigation.settings_page.retrying"), disabled, with nobody having
-												 * pressed anything, beside copy that says "Retry."
-												 *
-												 * The alert STAYS MOUNTED while that re-read is out (the hook keeps the
-												 * failure across the fetch), and this control reports that the press did
-												 * something: without it the frame after a press is pixel-identical to the
-												 * frame before it - issue 89's own "I cannot tell whether this is working or
-												 * hung", one click downstream of its fix.
-												 */}
-												<Button
-													variant="secondary"
-													size="sm"
-													className="shrink-0"
-													onClick={() => refreshUser()}
-													disabled={isAccountRefreshing}
-												>
-													{isAccountRefreshing
-														? t("ui.settings.profile.retrying")
-														: t("ui.settings.profile.retry")}
-												</Button>
-											</div>
-										</Alert>
-									)}
-									{/*
-									 * Neither field carries a glyph. The section heading is
-									 * already a person, and a second person glyph 60px under it
-									 * on "Display name" was the same picture twice for two
-									 * different things. `Mail` goes with it rather than being
-									 * kept alone: one indented label beside one flush label is a
-									 * ragged column, and "Display name" and "Email address" are
-									 * not words that need a picture to be told apart.
-									 */}
-									{/*
-									 * LOCKED ONLY WHERE AN OVERWRITE IS ACTUALLY POSSIBLE (design round 2,
-									 * ruling on B2). The old predicate asked "is this read unresolved?"
-									 * when the governing question is "could what I type be replaced
-									 * without my knowing?", and it answered yes in two states where
-									 * nothing can replace it:
-									 *
-									 *  - `ready`: the account owns these fields - the store-sync effect in
-									 *    `use-radient-auth.ts` writes the account's name and email over
-									 *    the store's - so an edit here is one the app would undo. LOCKED.
-									 *  - `checking`: a resolution may still land WITH an account, and the
-									 *    caption above says the app is asking. LOCKED, and bounded by the
-									 *    read's own deadline rather than indefinite.
-									 *  - the failure classes (`refused`, `unavailable`, `unknown`) and
-									 *    signed out: UNLOCKED. The read has ANSWERED without an account
-									 *    and the sync effect only fires on a resolution WITH one, so
-									 *    nothing in the app's own model can overwrite an edit made here;
-									 *    the old predicate instead stranded a reader who has no Radient
-									 *    account and a failing read on two permanently dead controls whose
-									 *    only release never arrives. The alert above explains the read.
-									 *
-									 * THE RESIDUAL, named rather than hidden: a later successful read (a
-									 * retry resuming, a remount, a focus refetch) can still replace a
-									 * profile typed here. Closing that properly is a dirty flag on the
-									 * store-sync effect - the edit wins until the reader clears it -
-									 * which is a follow-up, not a reason to keep an indefinite lock.
-									 */}
-									<div className="flex flex-col gap-4">
-										<EditableField
-											searchRow="general.profile.name"
-											value={userStore.profile.name}
-											label={t("ui.settings.profile.display_name.label")}
-											placeholder={t(
-												"ui.settings.profile.display_name.placeholder",
-											)}
-											isSaving={savingField === "user_name"}
-											onSave={async (value) => {
-												setSavingField("user_name");
-												try {
-													userStore.updateName(value);
-												} finally {
-													setSavingField(null);
-												}
-											}}
-											readOnly={profileFieldsAreReadOnly}
-										/>
-										<EditableField
-											searchRow="general.profile.email"
-											value={userStore.profile.email}
-											label={t("ui.settings.profile.email.label")}
-											placeholder={t("ui.settings.profile.email.placeholder")}
-											isSaving={savingField === "user_email"}
-											onSave={async (value) => {
-												setSavingField("user_email");
-												try {
-													userStore.updateEmail(value);
-												} finally {
-													setSavingField(null);
-												}
-											}}
-											readOnly={profileFieldsAreReadOnly}
-										/>
-									</div>
-								</SettingsSection>
+					</SettingsSection>
+				</SettingsPanel>
 
-								<SettingsSection
-									title={t("ui.settings.tour.title")}
-									description={t("ui.settings.tour.description")}
-								>
-									<Button
-										variant="secondary"
-										data-search-row="general.tour"
-										data-search-control
-										onClick={() => {
-											startOnboardingTour({ forceModalCompleted: true });
-										}}
-									>
-										<CirclePlay />
-										{t("ui.settings.tour.action")}
-									</Button>
-								</SettingsSection>
+				<SettingsPanel id="notifications" active={panel === "notifications"}>
+					<NotificationsSection />
+				</SettingsPanel>
 
-								{/* `SlidersHorizontal`, not `Cpu`: this section sets defaults for
+				{/*
+				 * Speech voicing sits beside Appearance and not under Backend settings,
+				 * because it is the same kind of question: a preference about how the app
+				 * behaves for the reader in front of it, not a registry key they had to
+				 * know by name. Its seven rows are the daemon's own (selected by key), and
+				 * the group adds what the registry cannot say — which provider would serve
+				 * this machine, and what to do when none can. See its module docstring for
+				 * why it carries no credential field.
+				 */}
+				<SettingsPanel id="voice" active={panel === "voice"}>
+					<SpeechSection
+						onOpenProviders={(provider) =>
+							openSettings({ panel: "models", provider })
+						}
+					/>
+				</SettingsPanel>
+
+				<SettingsPanel id="shortcuts" active={panel === "shortcuts"}>
+					<KeyboardShortcutsSection focusKey={settingFocusKey} />
+				</SettingsPanel>
+
+				{/*
+				 * Models: the defaults new chats use, then the providers they depend on.
+				 * The two used to sit ten screens apart (General and Model providers), so
+				 * the "connect a provider" callout and the grid's "change model" each
+				 * crossed the page.
+				 */}
+				<SettingsPanel
+					id="models"
+					active={panel === "models"}
+					title={settingsPanel("models").label}
+					description={t(
+						"ui.settings.navigation.settings_dialog.panel.models.description",
+					)}
+				>
+					{/* `SlidersHorizontal`, not `Cpu`: this section sets defaults for
 							    two things, and `Cpu` is the Model select's own glyph a few
 							    rows below it. One picture, one meaning. */}
-								<SettingsSection
-									id="model-settings"
-									title={t("ui.settings.model.settings_page.model_settings")}
-									icon={SlidersHorizontal}
-									description={t(
-										"ui.settings.model.settings_page.configure_the_default_ai_model_and_hosting_providers_used_for_gen",
-									)}
-								>
-									<div
-										/* The hosting/model/effort trio is ONE row: they are
+					<SettingsSection
+						id="model-settings"
+						sectionRef={modelSettingsRef}
+						searchSection="model-settings"
+						searchSectionLabel={settingsPanel("models").label}
+						title={t("ui.settings.model.settings_page.model_settings")}
+						icon={SlidersHorizontal}
+						description={t(
+							"ui.settings.model.settings_page.configure_the_default_ai_model_and_hosting_providers_used_for_gen",
+						)}
+					>
+						<div
+							/* The hosting/model/effort trio is ONE row: they are
 									   three controls choosing one thing (which model runs
 									   new conversations), and a reader searching "model"
 									   should land on the group, not on three near-identical
 									   results. */
-										data-search-row="general.model"
-										data-search-control
-										/*
-										 * This row is THREE controls and no title of its own: the
-										 * section's h2 is the only name it prints, so a reader
-										 * typing "model" was competing against twelve registry rows
-										 * whose labels are exactly that word while this row's label
-										 * was the concatenated text of its three selects (QA round
-										 * 2b, Q6b). The label is the heading's own string, so the
-										 * word on screen is the word that finds it; the row's text
-										 * (hosting provider, the model's name) stays searchable as
-										 * its description.
-										 */
-										data-search-label={t(
-											"ui.settings.model.settings_page.model_settings",
-										)}
-										/*
-										 * The words the three controls PRINT, as terms: making the
-										 * label the heading's string moved the trio's own captions
-										 * out of the label tier, so "hosting provider" — which a
-										 * reader reads off the `Hosting provider` caption and used to
-										 * find this row first — would fall to the description tier and
-										 * be outranked by registry names. Terms keep the reader's
-										 * vocabulary at the tier the captions had.
-										 */
-										data-search-terms={[
-											t("ui.common.models.hosting_select.hosting_provider"),
-											t("ui.common.models.model_select.model"),
-											t("ui.settings.model.default_effort.label"),
-										].join(" ")}
-										className="flex flex-col gap-4"
-									>
-										<HostingSelect
-											value={config.values.hosting}
-											isSaving={savingField === "hosting"}
-											onSave={(value) => handleUpdateField("hosting", value)}
-											filterByCredentials={true}
-											allowCustom={true}
-											allowDefault={false}
-											/* This IS Settings, so the default ("…in Settings, under Providers")
+							data-search-row="general.model"
+							data-search-control
+							/*
+							 * This row is THREE controls and no title of its own: the
+							 * section's h2 is the only name it prints, so a reader
+							 * typing "model" was competing against twelve registry rows
+							 * whose labels are exactly that word while this row's label
+							 * was the concatenated text of its three selects (QA round
+							 * 2b, Q6b). The label is the heading's own string, so the
+							 * word on screen is the word that finds it; the row's text
+							 * (hosting provider, the model's name) stays searchable as
+							 * its description.
+							 */
+							data-search-label={t(
+								"ui.settings.model.settings_page.model_settings",
+							)}
+							/*
+							 * The words the three controls PRINT, as terms: making the
+							 * label the heading's string moved the trio's own captions
+							 * out of the label tier, so "hosting provider" — which a
+							 * reader reads off the `Hosting provider` caption and used to
+							 * find this row first — would fall to the description tier and
+							 * be outranked by registry names. Terms keep the reader's
+							 * vocabulary at the tier the captions had.
+							 */
+							data-search-terms={[
+								t("ui.common.models.hosting_select.hosting_provider"),
+								t("ui.common.models.model_select.model"),
+								t("ui.settings.model.default_effort.label"),
+							].join(" ")}
+							className="flex flex-col gap-4"
+						>
+							<HostingSelect
+								value={config.values.hosting}
+								isSaving={savingField === "hosting"}
+								onSave={(value) => handleUpdateField("hosting", value)}
+								filterByCredentials={true}
+								allowCustom={true}
+								allowDefault={false}
+								/* This IS Settings, so the default ("…in Settings, under Providers")
 										   would send the reader to the page they are already on. Settings'
 										   own model section says "below" instead: same door, same words,
 										   no second sentence. */
-											emptyHelperText={t(
-												"ui.settings.model.settings_page.no_hosting_options",
-											)}
-										/>
-										<ModelSelect
-											value={config.values.model_name}
-											hostingId={config.values.hosting}
-											isSaving={savingField === "model_name"}
-											onSave={(value) => handleUpdateField("model_name", value)}
-											allowCustom={true}
-											allowDefault={false}
-										/>
-										{/*
-										 * Beside the two rows it depends on, in the same chrome: the
-										 * effort ladder is the SELECTED model's, read from the
-										 * preview the composer's own effort picker uses.
-										 */}
-										<DefaultEffortSelect
-											hosting={config.values.hosting}
-											modelName={config.values.model_name}
-											/*
-											 * The same reveal the language row gets: this key is promoted
-											 * out of the backend registry, so the section's `focusKey` is
-											 * suppressed for it and the row has to focus itself.
-											 */
-											focus={
-												settingFocusKey === MODEL_EFFORT_SETTING_KEY ||
-												searchJump?.key === MODEL_EFFORT_SETTING_KEY
-											}
-											focusNonce={
-												searchJump?.key === MODEL_EFFORT_SETTING_KEY
-													? searchJump.nonce
-													: undefined
-											}
-										/>
-										{/*
-										 * ONLY WHEN NO PROVIDER IS CONNECTED. Leading with "sign in"
-										 * rather than API keys, because a subscription login is the
-										 * path most readers have: the sentence names it, and the inline
-										 * link jumps to the Providers section on this page (a real
-										 * button, not a hash href - this is a hash router, where a
-										 * hash link would read as a route change).
-										 */}
-										{needsProvider && (
-											<Alert
-												variant="neutral"
-												icon={<Info className="size-4" aria-hidden="true" />}
-											>
-												<span>
-													{t("ui.settings.model.provider_callout.sentence")}
-													<button
-														type="button"
-														className="text-accent underline underline-offset-2"
-														onClick={() => {
-															handleSelectSection("providers");
-															/*
-															 * Keep the landing and make the jump keyboard-complete: the
-															 * container is focusable (`tabIndex={-1}` via its `id`), so
-															 * `preventScroll` keeps the smooth scroll's destination while
-															 * the next Tab continues INSIDE the section. Scoped to this
-															 * jump only; the sidebar keeps its pointer-first behaviour.
-															 */
-															sectionRefs.providers.current?.focus({
-																preventScroll: true,
-															});
-														}}
-													>
-														{t(
-															"ui.settings.model.provider_callout.providers_link",
-														)}
-													</button>
-													.
-												</span>
-											</Alert>
-										)}
-									</div>
-								</SettingsSection>
-
-								<SystemPrompt />
-
-								<SettingsSection
-									title={t(
-										"ui.settings.configuration.settings_page.configuration_information",
-									)}
-									icon={Info}
-									description={t(
-										"ui.settings.configuration.settings_page.system_information_about_the_current_configuration",
-									)}
+								emptyHelperText={t(
+									"ui.settings.model.settings_page.no_hosting_options",
+								)}
+							/>
+							<ModelSelect
+								value={config.values.model_name}
+								hostingId={config.values.hosting}
+								isSaving={savingField === "model_name"}
+								onSave={(value) => handleUpdateField("model_name", value)}
+								allowCustom={true}
+								allowDefault={false}
+							/>
+							{/*
+							 * Beside the two rows it depends on, in the same chrome: the
+							 * effort ladder is the SELECTED model's, read from the
+							 * preview the composer's own effort picker uses.
+							 */}
+							<DefaultEffortSelect
+								hosting={config.values.hosting}
+								modelName={config.values.model_name}
+								/*
+								 * The same reveal the language row gets: this key is promoted
+								 * out of the backend registry, so the section's `focusKey` is
+								 * suppressed for it and the row has to focus itself.
+								 */
+								focus={
+									settingFocusKey === MODEL_EFFORT_SETTING_KEY ||
+									searchJump?.key === MODEL_EFFORT_SETTING_KEY
+								}
+								focusNonce={focusNonceFor(MODEL_EFFORT_SETTING_KEY)}
+							/>
+							{/*
+							 * ONLY WHEN NO PROVIDER IS CONNECTED. Leading with "sign in"
+							 * rather than API keys, because a subscription login is the
+							 * path most readers have: the sentence names it, and the inline
+							 * link jumps to the Providers section on this page (a real
+							 * button, not a hash href - this is a hash router, where a
+							 * hash link would read as a route change).
+							 */}
+							{needsProvider && (
+								<Alert
+									variant="neutral"
+									icon={<Info className="size-4" aria-hidden="true" />}
 								>
-									<InfoGrid>
-										<InfoItem
-											label={t(
-												"ui.settings.configuration.settings_page.version",
-											)}
-											value={
-												<span className="text-mono-sm">{config.version}</span>
-											}
-										/>
-										<InfoItem
-											label={t(
-												"ui.settings.configuration.settings_page.created",
-											)}
-											value={formatCalendarDate(config.metadata.created_at)}
-										/>
-										<InfoItem
-											label={t(
-												"ui.settings.configuration.settings_page.last_modified",
-											)}
-											value={formatCalendarDateTime(
-												config.metadata.last_modified,
-											)}
-										/>
-										<InfoItem
-											label={t(
-												"ui.settings.configuration.settings_page.description",
-											)}
-											value={
-												config.metadata.description ||
-												t(
-													"ui.settings.configuration.settings_page.no_description_available",
-												)
-											}
-										/>
-									</InfoGrid>
-								</SettingsSection>
-							</div>
+									<span>
+										{t("ui.settings.model.provider_callout.sentence")}
+										<button
+											type="button"
+											className="text-accent underline underline-offset-2"
+											onClick={() => {
+												revealInPanel(providersRef.current);
+												/*
+												 * Keep the landing and make the jump keyboard-complete: the
+												 * container is focusable (`tabIndex={-1}` via its `id`), so
+												 * `preventScroll` keeps the smooth scroll's destination while
+												 * the next Tab continues INSIDE the section. Scoped to this
+												 * jump only; the sidebar keeps its pointer-first behaviour.
+												 */
+												providersRef.current?.focus({
+													preventScroll: true,
+												});
+											}}
+										>
+											{t("ui.settings.model.provider_callout.providers_link")}
+										</button>
+										.
+									</span>
+								</Alert>
+							)}
+						</div>
+					</SettingsSection>
 
-							<SettingsSection
-								title={t("ui.settings.appearance.settings_page.appearance")}
-								icon={Contrast}
-								description={t(
-									"ui.settings.appearance.settings_page.customize_the_look_and_feel_of_local_operator",
-								)}
-								sectionRef={sectionRefs.appearance}
-								dataTourTag="settings-appearance-section"
-								searchSection="appearance"
-								searchSectionLabel={t(
-									"ui.settings.navigation.settings_sidebar.appearance",
-								)}
-							>
-								<div className="flex flex-col gap-4">
-									{/* The gallery remains the Theme layer; preview, contrast and
-									    accent controls share the same composed appearance. */}
-									<AppearanceLayers
-										gallery={<ThemeSelector />}
-										glass={glass.state}
-									/>
-									{/*
-									 * The transcript display mode: this row changes how RESPONSES are
-									 * drawn. It used to be the second of a pair with a "show agent
-									 * reasoning" switch above it; that switch was removed because the
-									 * canonical transcript has no reasoning record for it to show, so it
-									 * changed nothing on screen. The mode is ALSO reachable from the conversation itself (see the
-									 * header's `Transcript display` submenu), because a reader looking for
-									 * it is looking at the transcript rather than at this page.
-									 */}
-									<TranscriptDisplayModeSetting
-										searchRow="appearance.transcript"
-										value={parseTranscriptDisplayMode(transcriptDisplayMode)}
-										onChange={(next) => setTranscriptDisplayMode(next)}
-									/>
-									{/*
-									 * The agent picture's size: an app-level choice about how the chat
-									 * window and its header draw the picture, beside the other
-									 * transcript-appearance row. Not an agent setting, so it is not in
-									 * Settings > General or on an agent's page.
-									 */}
-									<AgentAvatarSizeSetting
-										searchRow="appearance.agent-picture-size"
-										value={parseAgentAvatarSize(agentAvatarSize)}
-										onChange={(next) => setAgentAvatarSize(next)}
-									/>
-									{/*
-									 * OPTIONAL WINDOW TRANSLUCENCY, default off. Owned by the main process
-									 * (it must know before the window exists), so this row reads and
-									 * writes through `useWindowGlass` rather than the preferences store.
-									 * Absent outside the desktop app; replaced by its reason where the
-									 * platform cannot do it. See `window-glass-setting.tsx`.
-									 */}
-									<WindowGlassSetting
-										searchRow="appearance.glass"
-										state={glass.state}
-										onChange={glass.set}
-									/>
-								</div>
-							</SettingsSection>
+					{/*
+					 * The provider grid is the same component onboarding uses: one
+					 * place for a provider's sign-in methods, states and stored
+					 * credentials. `/provider`, `/login` and `/logout` land here.
+					 */}
+					<SettingsSection
+						title={t("ui.settings.model.settings_page.model_providers")}
+						icon={Plug}
+						description={t(
+							"ui.settings.navigation.settings_page.sign_in_to_the_services_your_agents_think_with_new_chats_use_your",
+						)}
+						sectionRef={providersRef}
+						searchSection="providers"
+						searchSectionLabel={t(
+							"ui.settings.navigation.settings_sidebar.model_providers",
+						)}
+						/*
+						 * An anchor for the callout's jump: `id` makes the container a
+						 * `tabIndex={-1}` focus target, so activation can move focus INTO
+						 * the section (skip-link pattern) and the next Tab continues through
+						 * its controls instead of pulling the view back to where the link
+						 * sits in DOM order.
+						 */
+						id="model-providers"
+						/*
+						 * The landing target draws NO ring. `tabIndex={-1}` makes it a
+						 * programmatic rest-stop, not a control, and Chromium counts a
+						 * scripted `.focus()` after keyboard input as `:focus-visible` - so
+						 * the app's 2px accent ring would outline the whole section,
+						 * heading through provider grid, with nothing actionable in it.
+						 * `index.css` allows `outline-none` exactly when "focus is moved
+						 * there programmatically and a ring would be noise"; the `!` is
+						 * required because the ring is an unlayered `html :focus-visible`
+						 * rule that outranks utilities (same escape the browser pane's
+						 * U9 rest-stop uses). Every focusable CHILD keeps its own ring,
+						 * and the landing is already unmistakable: the scroll puts the
+						 * heading at the header room and the rail moves to this section.
+						 */
+						className="focus-visible:outline-none!"
+					>
+						<ProviderGrid
+							/*
+							 * Keyed on the request nonce so a second "open this
+							 * provider" (same id) re-selects it: the grid's
+							 * selection effect only runs when the prop changes.
+							 */
+							key={providerRequestKey}
+							initialProviderId={providerFromQuery}
+							/*
+							 * The model defaults share this panel now, so "change
+							 * model" is a jump up the panel, not across the page.
+							 */
+							onChangeModel={() => {
+								revealInPanel(modelSettingsRef.current);
+								modelSettingsRef.current?.focus({ preventScroll: true });
+							}}
+						/>
+					</SettingsSection>
+				</SettingsPanel>
 
-							{/*
-							 * Speech voicing sits beside Appearance and not under Backend settings,
-							 * because it is the same kind of question: a preference about how the app
-							 * behaves for the reader in front of it, not a registry key they had to
-							 * know by name. Its seven rows are the daemon's own (selected by key), and
-							 * the group adds what the registry cannot say — which provider would serve
-							 * this machine, and what to do when none can. See its module docstring for
-							 * why it carries no credential field.
-							 */}
-							{/* Notifications precedes Speech in the rail and document order. */}
-							<NotificationsSection sectionRef={sectionRefs.notifications} />
-							<SpeechSection sectionRef={sectionRefs.speech} />
-							<KeyboardShortcutsSection
-								sectionRef={sectionRefs.keyboard}
-								focusKey={settingFocusKey}
-							/>
+				<SettingsPanel id="instructions" active={panel === "instructions"}>
+					<div
+						data-search-section="system-prompt"
+						data-search-section-label={settingsPanel("instructions").label}
+					>
+						<SystemPrompt />
+					</div>
+				</SettingsPanel>
 
-							{/*
-							 * The provider grid is the same component onboarding uses: one
-							 * place for a provider's sign-in methods, states and stored
-							 * credentials. `/provider`, `/login` and `/logout` land here.
-							 */}
-							<SettingsSection
-								title={t("ui.settings.model.settings_page.model_providers")}
-								icon={Plug}
-								description={t(
-									"ui.settings.navigation.settings_page.sign_in_to_the_services_your_agents_think_with_new_chats_use_your",
-								)}
-								sectionRef={sectionRefs.providers}
-								searchSection="providers"
-								searchSectionLabel={t(
-									"ui.settings.navigation.settings_sidebar.model_providers",
-								)}
-								/*
-								 * An anchor for the callout's jump: `id` makes the container a
-								 * `tabIndex={-1}` focus target, so activation can move focus INTO
-								 * the section (skip-link pattern) and the next Tab continues through
-								 * its controls instead of pulling the view back to where the link
-								 * sits in DOM order.
-								 */
-								id="model-providers"
-								/*
-								 * The landing target draws NO ring. `tabIndex={-1}` makes it a
-								 * programmatic rest-stop, not a control, and Chromium counts a
-								 * scripted `.focus()` after keyboard input as `:focus-visible` - so
-								 * the app's 2px accent ring would outline the whole section,
-								 * heading through provider grid, with nothing actionable in it.
-								 * `index.css` allows `outline-none` exactly when "focus is moved
-								 * there programmatically and a ring would be noise"; the `!` is
-								 * required because the ring is an unlayered `html :focus-visible`
-								 * rule that outranks utilities (same escape the browser pane's
-								 * U9 rest-stop uses). Every focusable CHILD keeps its own ring,
-								 * and the landing is already unmistakable: the scroll puts the
-								 * heading at the header room and the rail moves to this section.
-								 */
-								className="focus-visible:outline-none!"
-							>
-								<ProviderGrid
-									initialProviderId={providerFromQuery}
-									onChangeModel={() => handleSelectSection("general")}
-								/>
-							</SettingsSection>
+				<SettingsPanel id="integrations" active={panel === "integrations"}>
+					{/*
+					 * MCP management replaced the Google OIDC cards: the section
+					 * negotiates the `mcp` capability itself and reads the active
+					 * canonical session, so it renders unconditionally here.
+					 */}
+					<McpManagementSection
+						sessionId={activeSessionId ?? undefined}
+						highlightServer={mcpTarget}
+					/>
+				</SettingsPanel>
 
-							{/*
-							 * MCP management replaced the Google OIDC cards: the section
-							 * negotiates the `mcp` capability itself and reads the active
-							 * canonical session, so it renders unconditionally here.
-							 */}
-							<McpManagementSection
-								sessionId={activeSessionId ?? undefined}
-								sectionRef={sectionRefs.integrations}
-								highlightServer={mcpTarget}
-							/>
-
-							<SettingsSection
-								title={t("ui.settings.account.settings_page.radient_account")}
-								titleComponent={<RadientSectionTitle />}
-								description={t(
-									"ui.settings.account.settings_page.your_radient_account_radient_pass_details_and_credits_to_use_radi",
-								)}
-								sectionRef={sectionRefs.radient}
-								dataTourTag="settings-radient-account-section"
-								searchSection="radient"
-								searchSectionLabel={t(
-									"ui.settings.navigation.settings_sidebar.radient_account",
-								)}
-								searchIgnore="account, billing and usage are read-only or remote"
-							>
-								{/*
-								 * Account, billing and usage were separated by `Divider`s. They are
-								 * three groups inside one grouping, so the section tier gap says
-								 * the same thing without drawing two more lines on a page that
-								 * already has enough.
-								 */}
-								<div className="flex flex-col gap-8">
-									<RadientAccountSection
-										onAfterCredentialUpdate={() => {
-											refreshModels();
-											refetchCredentials();
-										}}
-									/>
-
-									{isAuthenticated && (
-										<>
-											<BillingInfo />
-											<UsageInfo />
-										</>
-									)}
-								</div>
-							</SettingsSection>
-
-							{agentMessagesSectionVisible && (
-								<SettingsSection
-									title={t("ui.agentMessages.settings.section")}
-									icon={MessageSquare}
-									description={t("ui.agentMessages.settings.description")}
-									sectionRef={sectionRefs["agent-messages"]}
-									id="agent-messages"
-									searchSection="agent-messages"
-									searchSectionLabel={t("ui.agentMessages.settings.section")}
-									/* The controls inside are a consent state machine's, not
+				{agentMessagesSectionVisible && (
+					<SettingsPanel
+						id="agent-messages"
+						active={panel === "agent-messages"}
+					>
+						<SettingsSection
+							title={t("ui.agentMessages.settings.section")}
+							icon={MessageSquare}
+							description={t("ui.agentMessages.settings.description")}
+							id="agent-messages"
+							searchSection="agent-messages"
+							searchSectionLabel={t("ui.agentMessages.settings.section")}
+							/* The controls inside are a consent state machine's, not
 								   a list of rows; the two registry-backed preferences it
 								   owns are searchable through the registry index and land
 								   here through `sectionForSettingKey`. */
-									searchIgnore="agent messages is a consent state machine; its registry rows are searchable"
-									/* A peer section, not a subsection of Backend settings
-								   (design round 1, D1): one decorative rule plus the
-								   page's section gap, no card. */
-									className="border-b border-hairline pb-8"
-								>
-									{agentMessagesStatus ? (
-										<AgentMessagesSettings
-											availability={agentMessagesAvailability}
-											status={agentMessagesStatus}
-											accountId={agentMessagesAccountId}
-											refusal={agentMessagesSnapshot.refusal}
-											onRefreshStatus={refreshAgentMessages}
-											sessions={canonicalSessions}
-											typingAvailable={desktopFeatureEnabled(
-												capabilities.data,
-												"team_bridge_typing",
-											)}
-											focus={
-												settingFocusKey === TEAM_BRIDGE_ENABLED_SETTING_KEY ||
-												searchJump?.key === TEAM_BRIDGE_ENABLED_SETTING_KEY
-											}
-											focusNonce={
-												searchJump?.key === TEAM_BRIDGE_ENABLED_SETTING_KEY
-													? searchJump.nonce
-													: undefined
-											}
-											/* The chief-of-staff hold's button goes through the
+							searchIgnore="agent messages is a consent state machine; its registry rows are searchable"
+						>
+							{agentMessagesStatus ? (
+								<AgentMessagesSettings
+									availability={agentMessagesAvailability}
+									status={agentMessagesStatus}
+									accountId={agentMessagesAccountId}
+									refusal={agentMessagesSnapshot.refusal}
+									onRefreshStatus={refreshAgentMessages}
+									sessions={canonicalSessions}
+									typingAvailable={desktopFeatureEnabled(
+										capabilities.data,
+										"team_bridge_typing",
+									)}
+									focus={
+										settingFocusKey === TEAM_BRIDGE_ENABLED_SETTING_KEY ||
+										searchJump?.key === TEAM_BRIDGE_ENABLED_SETTING_KEY
+									}
+									focusNonce={focusNonceFor(TEAM_BRIDGE_ENABLED_SETTING_KEY)}
+									/* The chief-of-staff hold's button goes through the
 										   one shared switch rule, so the URL moves with the
 										   store commit like every other entrance; the chat
 										   pane's composer takes focus on mount by itself.
@@ -1974,121 +1685,214 @@ export const SettingsPage: FC = () => {
 										   mount boundary on the way back reads the hold
 										   fresh and the notice clears once the owner has
 										   sent that message. */
-											onOpenSession={(sessionId) => {
-												agentMessagesModel.invalidateStatus();
-												void openConversation(navigate, sessionId);
-											}}
-										/>
-									) : agentMessagesSnapshot.refusal ? (
-										/*
-										 * The model keeps the refusal while a forced retry is
-										 * in flight, so this Alert — and its Retry — stays on
-										 * screen instead of the section blanking (R2-2).
-										 */
-										<Alert variant="warning">
-											<AlertTitle>
-												{t("ui.agentMessages.settings.error.title")}
-											</AlertTitle>
-											<AlertDescription>
-												{agentMessagesSnapshot.refusal.code !==
-													"client_unavailable" && (
-													<span className="block">
-														{settingsRefusalSentence(
-															agentMessagesSnapshot.refusal,
-														)}
-													</span>
-												)}
-												<span className="block">
-													{t("ui.agentMessages.settings.error.no_changes")}
-												</span>
-												<Button
-													className="mt-3"
-													variant="secondary"
-													onClick={() => void refreshAgentMessages()}
-												>
-													{t("ui.agentMessages.settings.error.retry")}
-												</Button>
-											</AlertDescription>
-										</Alert>
-									) : (
-										<div aria-busy="true" className="flex flex-col gap-3">
-											<Skeleton className="h-5 w-40" />
-											<Skeleton className="h-4 w-full max-w-xl" />
-										</div>
-									)}
-								</SettingsSection>
-							)}
-
-							<SettingsSection
-								title={t(
-									"ui.settings.navigation.settings_page.backend_settings",
-								)}
-								icon={Settings}
-								description={t(
-									"ui.settings.navigation.settings_page.every_setting_the_backend_registry_owns_searchable_with_typed_edi",
-								)}
-								sectionRef={sectionRefs.backend}
-								searchSection="backend"
-								searchSectionLabel={t(
-									"ui.settings.navigation.settings_sidebar.backend_settings",
-								)}
-								/* Registry rows are the Backend section's own surface: its
-							   filter searches them in place, and this page's search reads
-							   the same payload directly (`settings.list`), so its rendered
-							   rows are not rows of THIS mechanism. */
-								searchIgnore="registry rows are searched by the Backend section's own filter"
-							>
-								<BackendSettingsSection
-									hideInterfaceLanguage
-									hideModelEffort
-									hideAgentMessages
-									hideSpeechShortcuts
-									hideNotifications
-									focusKey={
-										/*
-										 * A search jump outranks a URL deep link: it is the most recent
-										 * intent, and both resolve to the same keyed row. The nonce is
-										 * what makes a SECOND Enter on the same result land again.
-										 */
-										searchJump
-											? searchJump.key
-											: settingFocusKey &&
-													sectionForSettingKey(settingFocusKey, "backend") ===
-														"backend"
-												? settingFocusKey
-												: null
-									}
-									focusNonce={searchJump?.nonce}
-									initialFilter={settingsSearchFilter}
+									onOpenSession={(sessionId) => {
+										agentMessagesModel.invalidateStatus();
+										void openConversation(navigate, sessionId);
+									}}
 								/>
-							</SettingsSection>
+							) : agentMessagesSnapshot.refusal ? (
+								/*
+								 * The model keeps the refusal while a forced retry is
+								 * in flight, so this Alert — and its Retry — stays on
+								 * screen instead of the section blanking (R2-2).
+								 */
+								<Alert variant="warning">
+									<AlertTitle>
+										{t("ui.agentMessages.settings.error.title")}
+									</AlertTitle>
+									<AlertDescription>
+										{agentMessagesSnapshot.refusal.code !==
+											"client_unavailable" && (
+											<span className="block">
+												{settingsRefusalSentence(agentMessagesSnapshot.refusal)}
+											</span>
+										)}
+										<span className="block">
+											{t("ui.agentMessages.settings.error.no_changes")}
+										</span>
+										<Button
+											className="mt-3"
+											variant="secondary"
+											onClick={() => void refreshAgentMessages()}
+										>
+											{t("ui.agentMessages.settings.error.retry")}
+										</Button>
+									</AlertDescription>
+								</Alert>
+							) : (
+								<div aria-busy="true" className="flex flex-col gap-3">
+									<Skeleton className="h-5 w-40" />
+									<Skeleton className="h-4 w-full max-w-xl" />
+								</div>
+							)}
+						</SettingsSection>
+					</SettingsPanel>
+				)}
 
-							<div
-								ref={sectionRefs.imports}
-								/* A DESTINATION, even though its controls are ignored: the
+				<SettingsPanel id="account" active={panel === "account"}>
+					<SettingsSection
+						title={t("ui.settings.account.settings_page.radient_account")}
+						titleComponent={<RadientSectionTitle />}
+						description={t(
+							"ui.settings.account.settings_page.your_radient_account_radient_pass_details_and_credits_to_use_radi",
+						)}
+						dataTourTag="settings-radient-account-section"
+						searchSection="radient"
+						searchSectionLabel={t(
+							"ui.settings.navigation.settings_sidebar.radient_account",
+						)}
+						searchIgnore="account, billing and usage are read-only or remote"
+					>
+						{/*
+						 * Account, billing and usage were separated by `Divider`s. They are
+						 * three groups inside one grouping, so the section tier gap says
+						 * the same thing without drawing two more lines on a page that
+						 * already has enough.
+						 */}
+						<div className="flex flex-col gap-8">
+							<RadientAccountSection
+								onAfterCredentialUpdate={() => {
+									refreshModels();
+									refetchCredentials();
+								}}
+							/>
+
+							{isAuthenticated && (
+								<>
+									<BillingInfo />
+									<UsageInfo />
+								</>
+							)}
+						</div>
+					</SettingsSection>
+				</SettingsPanel>
+
+				<SettingsPanel
+					id="advanced"
+					active={panel === "advanced"}
+					title={settingsPanel("advanced").label}
+					description={t(
+						"ui.settings.navigation.settings_page.every_setting_the_backend_registry_owns_searchable_with_typed_edi",
+					)}
+				>
+					<div
+						data-search-section="backend"
+						data-search-section-label={settingsPanel("advanced").label}
+						/* Registry rows are not page rows: the Backend section's own filter
+		   searches them in place, and the dialog's search reads the same
+		   payload directly (`settings.list`). */
+						data-search-ignore="registry rows are searched by the Backend section's own filter"
+					>
+						<BackendSettingsSection
+							hideInterfaceLanguage
+							hideModelEffort
+							hideAgentMessages
+							hideSpeechShortcuts
+							hideNotifications
+							focusKey={
+								/*
+								 * A search jump outranks a URL deep link: it is the most recent
+								 * intent, and both resolve to the same keyed row. The nonce is
+								 * what makes a SECOND Enter on the same result land again.
+								 */
+								searchJump
+									? searchJump.key
+									: settingFocusKey &&
+											sectionForSettingKey(settingFocusKey, "backend") ===
+												"backend"
+										? settingFocusKey
+										: null
+							}
+							focusNonce={searchJump?.nonce ?? request?.nonce}
+							/*
+							 * Keyed on the request nonce: `initialFilter` seeds the section's
+							 * own filter state once, so a `?filter=` request arriving while
+							 * the dialog is already open (`/config web-search` twice) had no
+							 * effect (review round 1, R-m2). The nonce is the signal the
+							 * section re-seeds on.
+							 */
+							initialFilter={settingsSearchFilter}
+							filterNonce={request?.nonce}
+						/>
+					</div>
+				</SettingsPanel>
+
+				<SettingsPanel id="imports" active={panel === "imports"}>
+					<div
+						/* A DESTINATION, even though its controls are ignored: the
 							   sidebar indexes this section, and a section result that
 							   cannot land is a dead result (review round 1, B1). */
-								data-search-section="imports"
-								data-search-section-label={t("ui.settings.imports.title")}
-								data-search-ignore="imports are a one-off task list, not a setting"
-							>
-								<ImportSettingsSection />
-							</div>
-
-							<div
-								ref={sectionRefs.updates}
-								data-search-section="updates"
-								data-search-section-label={t(
-									"ui.settings.navigation.settings_sidebar.application_updates",
-								)}
-								data-search-ignore="application updates are an action surface, not a setting"
-							>
-								<AppUpdatesSection />
-							</div>
-						</div>
+						data-search-section="imports"
+						data-search-section-label={t("ui.settings.imports.title")}
+						data-search-ignore="imports are a one-off task list, not a setting"
+					>
+						<ImportSettingsSection />
 					</div>
-				</div>
+				</SettingsPanel>
+
+				{visiblePanelIds.has("privacy") && (
+					<SettingsPanel id="privacy" active={panel === "privacy"}>
+						{/*
+						 * Opt-in usage statistics (default off). In the System group,
+						 * ahead of updates, so the rail's order matches the document.
+						 */}
+						<PrivacySection />
+					</SettingsPanel>
+				)}
+
+				<SettingsPanel
+					id="about"
+					active={panel === "about"}
+					title={settingsPanel("about").label}
+					description={t(
+						"ui.settings.navigation.settings_dialog.panel.about.description",
+					)}
+				>
+					<div
+						data-search-section="updates"
+						data-search-section-label={settingsPanel("about").label}
+						data-search-ignore="application updates are an action surface, not a setting"
+					>
+						<AppUpdatesSection />
+					</div>
+
+					<SettingsSection
+						title={t(
+							"ui.settings.configuration.settings_page.configuration_information",
+						)}
+						icon={Info}
+						description={t(
+							"ui.settings.configuration.settings_page.system_information_about_the_current_configuration",
+						)}
+					>
+						<InfoGrid>
+							<InfoItem
+								label={t("ui.settings.configuration.settings_page.version")}
+								value={<span className="text-mono-sm">{config.version}</span>}
+							/>
+							<InfoItem
+								label={t("ui.settings.configuration.settings_page.created")}
+								value={formatCalendarDate(config.metadata.created_at)}
+							/>
+							<InfoItem
+								label={t(
+									"ui.settings.configuration.settings_page.last_modified",
+								)}
+								value={formatCalendarDateTime(config.metadata.last_modified)}
+							/>
+							<InfoItem
+								label={t("ui.settings.configuration.settings_page.description")}
+								value={
+									config.metadata.description ||
+									t(
+										"ui.settings.configuration.settings_page.no_description_available",
+									)
+								}
+							/>
+						</InfoGrid>
+					</SettingsSection>
+				</SettingsPanel>
 			</div>
-		</div>
+		</div>,
 	);
 };

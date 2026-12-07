@@ -38,7 +38,9 @@ import {
 	type UseMutationOptions,
 	type UseMutationResult,
 	type UseQueryResult,
+	isServer,
 	useMutation,
+	useMutationState,
 	useQueries,
 	useQuery,
 	useQueryClient,
@@ -58,6 +60,7 @@ import type {
 	TeamBridgeReadState,
 	TeamBridgeThreadReadState,
 	TeamBridgeUnread,
+	TeamBridgeVaultItemRef,
 } from "../../../../shared/team-bridge-contract";
 import {
 	type ChannelMessages,
@@ -83,12 +86,15 @@ import {
 	TEAM_BRIDGE_ALL_SCOPE,
 	type TeamBridgeScope,
 	agentNotifyLevel,
+	asTeamBridgeTenantId,
 	holdReadyThroughThrottle,
 	isNotAMemberRefusal,
 	ownActiveAgent,
 	teamBridgeRateLimit,
 	teamBridgeStatusRefetchInterval,
 	withAppendedPage,
+	withConversationMetadata,
+	withConversationName,
 	withConversationStatus,
 	withNotificationPreference,
 	withOwnAgentNotify,
@@ -162,6 +168,7 @@ export function useTeamBridgeConversations(
 	accountId?: string,
 ): UseQueryResult<TeamBridgeConversationList> {
 	const client = useQueryClient();
+	const canRead = enabled && Boolean(accountId);
 	return useQuery({
 		queryKey: teamBridgeKeys.conversations(
 			scope,
@@ -171,13 +178,12 @@ export function useTeamBridgeConversations(
 			readForBridgeOwner(client, accountId, () =>
 				TeamBridgeApi.listConversations(readScope(scope)),
 			),
-		enabled: enabled && Boolean(accountId),
+		enabled: canRead,
 		staleTime: 15_000,
-		/* Kept as long as the timelines it leads into (bridge-instant-load S3b):
-		   the page unmounts when the reader leaves Team Bridge, and the app-wide
-		   10-minute default would drop a one-organization list the next visit
-		   paints from. Rows only — no message body is in this entry. */
-		gcTime: TEAM_BRIDGE_HISTORY_GC_MS,
+		// Keep live renderer lists as long as the timelines they open. A disabled
+		// observer still constructs a cache entry; leave its client defaults (and
+		// TanStack's timer-free SSR default) intact instead of arming a GC timer.
+		...(canRead && !isServer ? { gcTime: TEAM_BRIDGE_HISTORY_GC_MS } : {}),
 		refetchOnWindowFocus: true,
 	});
 }
@@ -814,6 +820,7 @@ export function useSendTeamBridgeMessage(
 		body: string;
 		attachmentIds?: readonly string[];
 		files?: readonly string[];
+		vaultItems?: readonly TeamBridgeVaultItemRef[];
 		mentions?: readonly TeamBridgeMentionRow[];
 	}
 > {
@@ -825,6 +832,7 @@ export function useSendTeamBridgeMessage(
 		/* A staged image set this message binds; omitted (never `[]`) for text. */
 		attachmentIds?: readonly string[];
 		files?: readonly string[];
+		vaultItems?: readonly TeamBridgeVaultItemRef[];
 		/*
 		 * The @-mentions the caller captured at the PRESS (review MINOR-1 on #1663).
 		 * A picture send reaches this request only after its upload, and while it
@@ -870,59 +878,156 @@ export function useSendTeamBridgeMessage(
 		tenantId,
 	}));
 }
-/** A join naming its conversation (a rail row's menu, not the selection). */
-export type TeamBridgeJoinVariables = {
+type TeamBridgeJoinVariables = {
 	conversationId: string;
 	tenantId: string;
 };
+type CapturedTeamBridgeJoin = CapturedBridgeMutation<
+	TeamBridgeJoinVariables,
+	ReturnType<typeof useBridgeOwner>
+>;
 
-/**
- * Join a discoverable channel (or accept an invitation).
- *
- * The conversation stays SELECTED across the refetch: the container's
- * `selectedId` is the selection, and this mutation only invalidates the data
- * behind it. The list (the row's `member` flag and count), the history (now
- * readable) and the badge are all refetched — a join changes all three, and a
- * cache left claiming "preview" would keep the banner over a readable thread.
- */
+function sameJoinRoom(
+	left: TeamBridgeJoinVariables | undefined,
+	right: TeamBridgeJoinVariables,
+): boolean {
+	return (
+		left?.conversationId === right.conversationId &&
+		left.tenantId === right.tenantId
+	);
+}
+
+/** Read pending/error independently of the mutation observer's latest press. */
 export function useJoinTeamBridgeConversation(
-	conversationId: string,
-	tenantId?: string,
-): UseMutationResult<unknown, Error, TeamBridgeJoinVariables | undefined> {
+	selected: Pick<TeamBridgeConversation, "id" | "tenant_id"> | null,
+	onVerifiedJoin: (joined: TeamBridgeConversation) => void,
+) {
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
+	const mutationKey = [
+		...teamBridgeKeys.all,
+		"join",
+		owner.accountId,
+		owner.epoch,
+	] as const;
+	const byOwner = { mutationKey, exact: true };
 	const mutation = useMutation<
-		unknown,
+		TeamBridgeConversation,
 		Error,
-		CapturedBridgeMutation<
-			TeamBridgeJoinVariables | undefined,
-			BridgeWriteTarget
-		>
+		CapturedTeamBridgeJoin
 	>({
-		/* A rail row's menu joins a row that is NOT the selection, so the
-		   conversation may ride in the variables; absent, it is the selection the
-		   hook was mounted for (the preview banner's Join). */
-		mutationFn: ({ input, target }) => {
+		mutationKey,
+		// One press makes one membership write. A refusal leaves the room gated
+		// and the decision to try again belongs to the reader.
+		retry: false,
+		mutationFn: async ({ input, target }) => {
 			target.assertCurrent();
-			return TeamBridgeApi.join(
-				input?.conversationId ?? target.conversationId,
-				input ? input.tenantId : target.tenantId,
-				target.accountId,
+			const joined = await TeamBridgeApi.join(
+				input.conversationId,
+				input.tenantId,
+				requireBridgeWriteAccount(target.accountId),
 			);
+			if (
+				joined.id !== input.conversationId ||
+				joined.tenant_id !== input.tenantId
+			)
+				throw new Error("Team Bridge join receipt did not match the target");
+			return joined;
 		},
-		onSuccess: (_data, { input, target }) =>
-			refreshAfterSend(
-				client,
-				input?.conversationId ?? target.conversationId,
-				input ? input.tenantId : target.tenantId,
-				target.isCurrent,
-			),
+		onSuccess: async (joined, { input, target }) => {
+			const accountId = target.accountId;
+			if (!target.isCurrent() || !accountId) return;
+			const { conversationId, tenantId } = input;
+			const scopes = [
+				TEAM_BRIDGE_ALL_SCOPE,
+				asTeamBridgeTenantId(tenantId),
+			] as const;
+			const lists = scopes.map((scope) => ({
+				queryKey: teamBridgeKeys.conversations(scope, accountId),
+				exact: true,
+			}));
+			// Retire any pre-Join list read before applying the receipt. Never infer
+			// membership from `member: true` alone (that includes invited rows).
+			await Promise.all(lists.map((filter) => client.cancelQueries(filter)));
+			if (!target.isCurrent()) return;
+			if (
+				joined.members.some(
+					(member) =>
+						member.kind === "human" &&
+						member.account_id === accountId &&
+						member.state === "active",
+				)
+			) {
+				replaceCachedConversation(client, accountId, joined);
+				// Only this verified room/owner receipt can lift the pane's hold
+				// before its tenant list settles, not the cache patch itself.
+				onVerifiedJoin(joined);
+			}
+			await Promise.all([
+				...lists.map((filter) => client.invalidateQueries(filter)),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.messages(
+						conversationId,
+						tenantId,
+						accountId,
+					),
+					exact: true,
+				}),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.unread(TEAM_BRIDGE_ALL_SCOPE, accountId),
+					exact: true,
+				}),
+				client.invalidateQueries({
+					queryKey: teamBridgeKeys.unread(
+						asTeamBridgeTenantId(tenantId),
+						accountId,
+					),
+					exact: true,
+				}),
+			]);
+		},
 	});
-	return bindBridgeMutation(mutation, () => ({
-		...owner,
-		conversationId,
-		tenantId,
-	}));
+	// Keep the subscription on the owner's full Join journal. Applying the room
+	// filter at render time also lets navigation project the right state without
+	// waiting for another mutation-cache event to recompute the subscription.
+	const joins = useMutationState({
+		filters: byOwner,
+		select: ({ state }) => ({
+			input: (state.variables as CapturedTeamBridgeJoin | undefined)?.input,
+			status: state.status,
+		}),
+	});
+	const selectedRoom = selected && {
+		conversationId: selected.id,
+		tenantId: selected.tenant_id,
+	};
+	let status: (typeof joins)[number]["status"] | undefined;
+	if (selectedRoom) {
+		for (const join of joins) {
+			if (sameJoinRoom(join.input, selectedRoom)) status = join.status;
+		}
+	}
+	return {
+		isPending: status === "pending",
+		isError: status === "error",
+		mutate: (input: TeamBridgeJoinVariables) => {
+			// Check the live cache before dispatch, not the last rendered button:
+			// mutate records pending synchronously, even for a back-to-back press.
+			if (
+				!owner.isCurrent() ||
+				client.isMutating({
+					...byOwner,
+					predicate: ({ state }) =>
+						sameJoinRoom(
+							(state.variables as CapturedTeamBridgeJoin | undefined)?.input,
+							input,
+						),
+				})
+			)
+				return;
+			mutation.mutate({ input, target: owner });
+		},
+	};
 }
 /** The rollback snapshot carried from `onMutate` to `onError`. */
 export type TeamBridgeNotifyMutationContext = {
@@ -2008,6 +2113,150 @@ export function useArchiveTeamBridgeConversation(): UseMutationResult<
 	const client = useQueryClient();
 	const owner = useBridgeOwner();
 	return useMutation(archiveMutationOptions(client, owner.isCurrent));
+}
+
+export type TeamBridgeUpdatePatch = { name?: string; topic?: string };
+export type TeamBridgeUpdateMutationVariables = {
+	conversationId: string;
+	tenantId: string;
+	patch: TeamBridgeUpdatePatch;
+};
+
+/** Server-confirmed only: no whole-page snapshot rollback can erase a concurrent
+ * metadata result. The owner/epoch closure fences dispatch AND reconciliation.
+ */
+export function updateMutationOptions(
+	client: QueryClient,
+	isCurrent?: () => boolean,
+): UseMutationOptions<unknown, Error, TeamBridgeUpdateMutationVariables> {
+	const { accountId, epoch } = observedRadientAuthority(client);
+	const current = () =>
+		observedRadientAuthority(client).epoch === epoch &&
+		bridgeOwnerCurrent(client, accountId) &&
+		(isCurrent?.() ?? true);
+	const owned = ownedConversationPages(accountId);
+	return {
+		mutationKey: [...teamBridgeKeys.all, "update", accountId, epoch],
+		mutationFn: ({ conversationId, tenantId, patch }) => {
+			if (!current() || !accountId)
+				throw new Error("Team Bridge write authority changed");
+			return TeamBridgeApi.update(conversationId, patch, tenantId, accountId);
+		},
+		onSuccess: async (data, { conversationId, tenantId }) => {
+			if (!current()) return;
+			// Cancel any list response started before PATCH so it cannot resurrect
+			// an old description between canonical reconciliation and invalidation.
+			await client.cancelQueries(owned);
+			if (!current()) return;
+			const served = data as { name?: string; topic?: string };
+			client.setQueriesData<TeamBridgeConversationList>(owned, (page) =>
+				page === undefined
+					? page
+					: withConversationMetadata(page, conversationId, tenantId, served),
+			);
+		},
+		onSettled: async () => {
+			if (current()) await client.invalidateQueries(owned);
+		},
+	};
+}
+
+export function useUpdateTeamBridgeConversation() {
+	const client = useQueryClient();
+	const owner = useBridgeOwner();
+	return useMutation(updateMutationOptions(client, owner.isCurrent));
+}
+
+/** What one rename names: the row (as the lifecycle writes do) and the name. */
+export type TeamBridgeRenameMutationVariables =
+	TeamBridgeLifecycleMutationVariables & { name: string };
+
+/**
+ * Rename a channel or group, optimistically.
+ *
+ * WHY OPTIMISTIC. The rail row and the header both read the name from the
+ * cached conversation pages (there is no separate single-conversation query),
+ * so writing the new name into every page this account owns updates both at
+ * once, the way archive removes a row at once. A refusal restores the exact
+ * snapshots taken first. The server answers with the CANONICAL name (its
+ * sanitiser trims and collapses spaces), so `onSuccess` settles every page to
+ * that name rather than the typed one, and `onSettled` re-reads the truth.
+ *
+ * The dialog stays open on the promise (`mutateAsync`) so a refusal such as
+ * `conversation_name_taken` can be explained where the name was typed; the
+ * rollback is what keeps the rail from showing a name the server refused.
+ *
+ * OTHER MEMBERS pick the new name up from their own next conversation-list
+ * read (stale after 15 s, refetched on focus and by the unread sync); the
+ * name is a field of the served conversation, so nothing here broadcasts it.
+ */
+export function renameMutationOptions(
+	client: QueryClient,
+	isCurrent?: () => boolean,
+): UseMutationOptions<
+	unknown,
+	Error,
+	TeamBridgeRenameMutationVariables,
+	TeamBridgeLifecycleMutationContext
+> {
+	const { accountId, epoch } = observedRadientAuthority(client);
+	const current = () =>
+		bridgeOwnerCurrent(client, accountId) && (isCurrent?.() ?? true);
+	const check = () => {
+		if (!current()) throw new Error("Team Bridge write authority changed");
+	};
+	const owned = ownedConversationPages(accountId);
+	return {
+		mutationKey: [...teamBridgeKeys.all, "rename", accountId, epoch],
+		mutationFn: ({ conversationId, tenantId, name }) => {
+			check();
+			return TeamBridgeApi.rename(conversationId, name, tenantId, accountId);
+		},
+		onMutate: async ({ conversationId, tenantId, name }) => {
+			check();
+			await client.cancelQueries(owned);
+			check();
+			const snapshots =
+				client.getQueriesData<TeamBridgeConversationList>(owned);
+			client.setQueriesData<TeamBridgeConversationList>(owned, (page) =>
+				page === undefined
+					? page
+					: withConversationName(page, conversationId, name, tenantId),
+			);
+			return { snapshots };
+		},
+		onSuccess: (data, { conversationId, tenantId }) => {
+			if (!current()) return;
+			const served = (data as { name?: unknown } | null)?.name;
+			if (typeof served !== "string" || served === "") return;
+			client.setQueriesData<TeamBridgeConversationList>(owned, (page) =>
+				page === undefined
+					? page
+					: withConversationName(page, conversationId, served, tenantId),
+			);
+		},
+		onError: (_error, _variables, context) => {
+			if (!current()) return;
+			for (const [key, data] of context?.snapshots ?? []) {
+				client.setQueryData(key, data);
+			}
+		},
+		onSettled: async () => {
+			if (!current()) return;
+			await client.invalidateQueries(owned);
+		},
+	};
+}
+
+export function useRenameTeamBridgeConversation(): UseMutationResult<
+	unknown,
+	Error,
+	TeamBridgeRenameMutationVariables,
+	TeamBridgeLifecycleMutationContext
+> {
+	const client = useQueryClient();
+	const owner = useBridgeOwner();
+	return useMutation(renameMutationOptions(client, owner.isCurrent));
 }
 
 /**

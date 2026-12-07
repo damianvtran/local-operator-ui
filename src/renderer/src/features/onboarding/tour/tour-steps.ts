@@ -1,7 +1,21 @@
 import { currentLocale, t, textDirectionFor } from "@shared/i18n";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import Shepherd, { type Step, type StepOptions, type Tour } from "shepherd.js";
+import {
+	closeSettingsDialog,
+	openSettings,
+	showSettingsPanel,
+} from "../../settings/settings-dialog-store";
+import type { SettingsPanelId } from "../../settings/settings-target";
 import { TOUR_BODIES, renderTourBody, tourLabel } from "./tour-copy";
+
+/** Show a settings panel, resolving once the panel has painted. */
+function showTourSettingsPanel(panel: SettingsPanelId): Promise<void> {
+	showSettingsPanel(panel);
+	return new Promise((resolve) =>
+		requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+	);
+}
 
 /**
  * The element carrying a tour tag that the user can actually see.
@@ -1544,6 +1558,15 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "navigate-settings",
+		/*
+		 * The gear sits under the settings dialog's scrim, so arriving here
+		 * through Back from a settings step closes the dialog first; the step
+		 * then anchors on a gear the reader can see and press.
+		 */
+		beforeShowPromise: () => {
+			closeSettingsDialog();
+			return Promise.resolve();
+		},
 		attachTo: {
 			element: '[data-tour-tag="nav-item-settings"]',
 			on: attachSide("right"),
@@ -1579,13 +1602,16 @@ const buildTourSteps = (): StepOptions[] => [
 				text: tourLabel("ui.onboarding.tour.action.next"),
 				classes: "shepherd-button-primary",
 				action: function () {
-					const button = document.querySelector(
-						'[data-tour-tag="nav-item-settings"]',
-					);
-					if (button) {
-						(button as HTMLButtonElement).click();
-					}
-					// Wait for the navigation to complete before clicking the next button
+					/*
+					 * OPEN THE SETTINGS DIALOG ON GENERAL, through the store rather
+					 * than a gear click. `openSettings` is idempotent (open-only), so
+					 * reaching this step a second time through the tour's own Back
+					 * keeps the dialog open instead of toggling it (route era, QA
+					 * round 1: Q-2), and the panel is named so a reader who wandered
+					 * to another panel lands back where the next step anchors.
+					 */
+					openSettings({ panel: "general" });
+					// Let the lazy dialog body mount before the next step anchors.
 					setTimeout(() => {
 						this.next();
 					}, 500);
@@ -1595,9 +1621,15 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "general-settings",
+		/*
+		 * Settings shows one panel at a time; switch to the one holding this
+		 * step's anchor before Shepherd looks for it (Back and Next both land
+		 * here).
+		 */
+		beforeShowPromise: () => showTourSettingsPanel("general"),
 		// Targets the "General Settings" item in settings sidebar via its icon
 		attachTo: {
-			element: 'div[data-tour-tag="settings-general-section"]',
+			element: '[data-tour-tag="settings-general-section"]',
 			on: attachSide("right"),
 		},
 		title: tourLabel("ui.onboarding.tour.general_settings.title"),
@@ -1621,6 +1653,12 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "appearance-settings",
+		/*
+		 * Settings shows one panel at a time; switch to the one holding this
+		 * step's anchor before Shepherd looks for it (Back and Next both land
+		 * here).
+		 */
+		beforeShowPromise: () => showTourSettingsPanel("appearance"),
 		attachTo: {
 			element: '[data-tour-tag="settings-appearance-section"]',
 			on: attachSide("right"),
@@ -1646,6 +1684,12 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "radient-account-settings",
+		/*
+		 * Settings shows one panel at a time; switch to the one holding this
+		 * step's anchor before Shepherd looks for it (Back and Next both land
+		 * here).
+		 */
+		beforeShowPromise: () => showTourSettingsPanel("account"),
 		attachTo: {
 			element: '[data-tour-tag="settings-radient-account-section"]',
 			on: attachSide("right"),
@@ -1671,6 +1715,12 @@ const buildTourSteps = (): StepOptions[] => [
 	},
 	{
 		id: "application-updates-settings",
+		/*
+		 * Settings shows one panel at a time; switch to the one holding this
+		 * step's anchor before Shepherd looks for it (Back and Next both land
+		 * here).
+		 */
+		beforeShowPromise: () => showTourSettingsPanel("about"),
 		attachTo: {
 			element: '[data-tour-tag="settings-app-updates-section"]',
 			on: attachSide("right"),

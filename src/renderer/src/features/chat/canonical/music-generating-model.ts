@@ -103,14 +103,16 @@ export type MusicJobSettlement = {
  * `successor` (in either arrival order), so it never overwrites the call's own
  * settlement nor masquerades as a separate job.
  */
+const EMPTY_SETTLEMENTS: ReadonlyMap<string, MusicJobSettlement> = new Map();
+
 export function musicJobSettlementsOf(
 	records: readonly TranscriptRecord[],
-): Map<string, MusicJobSettlement> {
-	const own = new Map<string, MusicJobSettlement>();
-	const successors = new Map<
+): ReadonlyMap<string, MusicJobSettlement> {
+	let own: Map<string, MusicJobSettlement> | null = null;
+	let successors: Map<
 		string,
 		NonNullable<MusicJobSettlement["successor"]>
-	>();
+	> | null = null;
 	for (const record of records) {
 		if (record.kind !== "custom" || !record.jobId) continue;
 		const settled = {
@@ -118,19 +120,27 @@ export function musicJobSettlementsOf(
 			receipt: record.music ?? null,
 		};
 		const musicJob = record.music?.job;
-		if (musicJob && musicJob !== record.jobId)
+		if (musicJob && musicJob !== record.jobId) {
+			successors ??= new Map();
 			successors.set(musicJob, settled);
-		else own.set(record.jobId, settled);
+		} else {
+			own ??= new Map();
+			own.set(record.jobId, settled);
+		}
 	}
-	for (const [musicJob, successor] of successors) {
-		// A successor with no own settlement yet (the cancelled row has not been
-		// delivered) still settles its job: status unknown, receipt absent.
-		own.set(musicJob, {
-			...(own.get(musicJob) ?? { status: null, receipt: null }),
-			successor,
-		});
+	if (own === null && successors === null) return EMPTY_SETTLEMENTS;
+	const result = own ?? new Map<string, MusicJobSettlement>();
+	if (successors !== null) {
+		for (const [musicJob, successor] of successors) {
+			// A successor with no own settlement yet (the cancelled row has not been
+			// delivered) still settles its job: status unknown, receipt absent.
+			result.set(musicJob, {
+				...(result.get(musicJob) ?? { status: null, receipt: null }),
+				successor,
+			});
+		}
 	}
-	return own;
+	return result;
 }
 
 /**

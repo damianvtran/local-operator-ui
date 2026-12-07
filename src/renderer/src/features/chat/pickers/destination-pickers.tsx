@@ -6,8 +6,8 @@ import { useCustomThemes } from "@shared/themes/custom-theme-store";
  * (fields, sources, submit metadata) and the shared `PickerHost`. Its job is
  * to load real options from the named catalogue, collect the decision, call
  * the REAL backend operation the request named, and show the actual reply.
- * None of them synthesise success; a closed picker with no result strip is a
- * cancel, and a result strip always quotes the backend.
+ * None of them synthesise success: even an adapter that closes on a pick must
+ * wait for the outcome it treats as committed.
  *
  * Destinations that already have a settings surface (settings, providers,
  * accounts, appearance, MCP, updates, web-search) navigate to it rather than
@@ -34,7 +34,7 @@ import {
 	useTeams,
 } from "@shared/api/local-operator/profile-hooks";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
-import { SNAPSHOT_READ_OPTIONS } from "@shared/api/query-client";
+import { SNAPSHOT_READ_OPTIONS, queryClient } from "@shared/api/query-client";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { Input } from "@shared/components/ui/input";
@@ -102,6 +102,7 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { BookmarkCheck, RefreshCw } from "lucide-react";
 import {
 	type FC,
 	useCallback,
@@ -110,7 +111,6 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { useNavigate } from "react-router-dom";
 import { v4 as uuidv4 } from "uuid";
 import { isolateClock, isolateSigilRun } from "../../../../../i18n/bidi";
 import type { DesktopModelSelection } from "../../../../../shared/desktop-contract";
@@ -127,6 +127,7 @@ import {
 	goalCapability,
 	goalPresent,
 } from "../../../../../shared/desktop-session-contract";
+import { openSettings } from "../../settings/settings-dialog-store";
 import { messageText } from "../canonical/transcript-reducer";
 import { credentialNamesFrom } from "../components/credential-capture";
 import { formatPricePair } from "../components/slash-argument-rows";
@@ -144,6 +145,9 @@ import {
 	selectionFromModel,
 	selectionSelector,
 } from "../draft-selection";
+// Cycle-safe: the chip imports `useEntities` from here, and both sides only
+// call the other at run time, never at module evaluation.
+import { invalidateApprovalMode } from "../session-status/approval-mode";
 import {
 	bandReadings,
 	effortChosenRung,
@@ -205,6 +209,12 @@ export type PickerContext = {
 	canonical: CanonicalSessionHandle;
 	commands: SlashCommandMeta[];
 	onClose: () => void;
+	/** Complete a model pick only while its original draft dialog owns the slot. */
+	onDraftModelCommitted?: (receipt: string | null) => void;
+	/** The actual composer trigger, never inferred from focus after an owner round trip. */
+	quickPickerAnchor?: HTMLElement;
+	/** Outside dismissal must not take focus back from the user's next action. */
+	onCloseOutside?: () => void;
 	/** Post a system line into the transcript area (view-only). */
 	note: (text: string, error?: boolean) => void;
 	/**
@@ -244,7 +254,11 @@ export type PickerContext = {
  */
 export type DraftPickerSession = {
 	target: DraftSelectionTarget;
-	select: (selection: DesktopModelSelection | null) => void;
+	select: (
+		selection: DesktopModelSelection | null,
+		/** A relative effort change may only commit against the selection it read. */
+		condition?: { previous: DesktopModelSelection | null },
+	) => boolean;
 };
 
 type Entities<T = Record<string, unknown>> = {
@@ -479,7 +493,7 @@ const DEFAULT_SAVE_FAILURE = () =>
  * are laid into the same grid cell as invisible generated content, so the cell
  * is already as tall as either before the box is ticked and nothing moves.
  *
- * Generated content rather than hidden spans: the wording lives in data
+ * Generated content rather than hidden DOM text: the wording lives in data
  * attributes, so it is not in the label's text or a query for the visible
  * sentence - a hidden copy in the DOM would answer every one of those as if it
  * were on screen. It stays out of the ACCESSIBLE NAME only because the
@@ -488,44 +502,52 @@ const DEFAULT_SAVE_FAILURE = () =>
  * dropping `invisible` would read both reserved wordings into the checkbox's
  * name (review round 3, n1).
  *
- * `capped` is for a label whose third wording carries a NAME of unbounded
- * length - the model dialog's. Reserving the name in force did not hold: a
- * ticked pick that saved a longer name grew the label by a line and moved the
- * rows after all (design round 3 D3, review n2), and reserving the longest name
- * the catalogue lists would hold every dialog five lines tall for a row few
- * users pick. So a capped label is a FIXED height instead: at least three
- * lines (the tallest of the default dialog's wordings), the two name-free
- * wordings reserved, and the named wording cut at three lines with an
- * ellipsis. The cut is visual only; the accessible name keeps the whole
- * sentence.
  */
 const ReservedLabelText: FC<{
 	text: string;
 	/**
 	 * Every wording the label can show. Uncapped, the two not on screen are
-	 * reserved; capped, the first two are, and the third is the one cut.
+	 * reserved; capped, only the first two can grow the reserve. The named
+	 * wording keeps its full DOM text and hover title when visually clamped.
 	 */
 	wordings: readonly [string, string, string];
-	capped?: boolean;
-}> = ({ text, wordings, capped = false }) => {
-	const [reserveA = "", reserveB = ""] = capped
+	capLines?: 2 | 3;
+}> = ({ text, wordings, capLines }) => {
+	const [reserveA = "", reserveB = ""] = capLines
 		? wordings
 		: wordings.filter((wording) => wording !== text);
-	const cut = capped && text === wordings[2];
+	const cut = capLines !== undefined && text === wordings[2];
 	return (
 		<span
 			data-reserve-a={reserveA}
 			data-reserve-b={reserveB}
+			data-picker-label-lines={capLines}
 			className={cn(
 				"grid",
-				capped && "min-h-[3lh]",
+				capLines === 2 && "min-h-[2lh]",
+				capLines === 3 && "min-h-[3lh]",
 				"before:invisible before:col-start-1 before:row-start-1 before:content-[attr(data-reserve-a)]",
 				"after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-reserve-b)]",
 			)}
 		>
-			<span className={cn("col-start-1 row-start-1", cut && "line-clamp-3")}>
+			<span
+				className={cn(
+					"col-start-1 row-start-1",
+					cut && (capLines === 2 ? "line-clamp-2" : "line-clamp-3"),
+				)}
+				title={cut ? text : undefined}
+			>
 				{text}
 			</span>
+			{capLines && (
+				// Reserve the lines the named receipt needs at the actual width,
+				// without leaving a blank line when all the wordings already fit.
+				<span
+					aria-hidden="true"
+					data-picker-label-reserve={wordings[2]}
+					className="invisible col-start-1 row-start-1 hidden"
+				/>
+			)}
 		</span>
 	);
 };
@@ -569,31 +591,16 @@ function useDraftPick(
 	const [busy, setBusy] = useState(false);
 	const [result, setResult] = useState<PickerResult | null>(null);
 	/*
-	 * The selection in force, seeded from the pane and advanced by every pick the
-	 * backend confirmed.
-	 *
-	 * `draft.target` is a snapshot taken when this dialog OPENED — `PickerOutlet`
-	 * is handed the context that spawned it — so it does not move when the pane's
-	 * own value does: the store write a pick performs re-renders the pane and
-	 * leaves this dialog reading the value it was opened on. Without a local
-	 * memory the dialog therefore contradicts itself the instant a pick succeeds,
-	 * the strip and the result strip naming the new model while the header
-	 * sentence and the checkmark still name the old one (review round 1, R2). It
-	 * is the same defect the session's picker fixed for its own lagging owner
-	 * frame in QA Q2, which is why it is a remembered receipt and not a re-read.
-	 *
-	 * It is also what keeps the dialog's other half honest: the ladder an effort
-	 * pick offers is read from THIS selection's `sessions.preview` resolution, so
-	 * an effort dialog opened after a model pick offers the new model's rungs
-	 * rather than the previous model's.
-	 *
-	 * The pane stays the authority for a dialog that has not picked (the seed is
-	 * the prop) and for a re-open (a fresh mount re-seeds from the pane).
+	 * The pane's selection is authoritative when it moves. A local receipt
+	 * bridges the gap before the next pane render (and standalone picker hosts
+	 * that retain the context they mounted); it must not mask a later pane pick.
 	 */
-	const [picked, setPicked] = useState<DesktopModelSelection | null>(
-		draft?.target.model ?? null,
-	);
-	const selection = picked ?? draft?.target.model ?? null;
+	const seed = draft?.target.model ?? null;
+	const [picked, setPicked] = useState<{
+		base: DesktopModelSelection | null;
+		selection: DesktopModelSelection;
+	} | null>(null);
+	const selection = picked && picked.base === seed ? picked.selection : seed;
 	/**
 	 * What this dialog's preview is resolved for: the pane's target with the
 	 * selection in force substituted for the one it opened on. Undefined `model`
@@ -670,6 +677,8 @@ function useDraftPick(
 				 *     is `checked: false` and the pick is refused out loud.
 				 */
 				carry?: string;
+				/** Relative to the model and ladder shown when this effort was chosen. */
+				relativeEffort?: boolean;
 				/**
 				 * A check that the backend's OWN resolution shows the pick applied,
 				 * before it is recorded on the draft.
@@ -805,27 +814,38 @@ function useDraftPick(
 						return;
 					}
 				}
-				draft.select(chosen);
-				setPicked(chosen);
-				setResult({
-					tone: "success",
-					/*
-					 * ONE COMPOSITION FOR BOTH BRANCHES (design review round 2, D6): the
-					 * carry's confirmation or the pick's own sentence is the base, and the
-					 * caller's notice is appended after either of them. The branch used to
-					 * choose the whole sentence, so a notice living inside `describe`
-					 * vanished exactly when an effort rung was carried.
-					 */
-					text: pickResultText({
-						carried: carry,
-						selector: selectorOfResolution(
-							resolved,
-							selectionSelector(chosen) ?? "",
-						),
-						described: reading.describe(resolved),
-						notice: reading.notice?.(resolved) ?? null,
-					}),
+				// Another popup can settle a model while this preview is in flight.
+				// A relative rung must never write that older whole model back.
+				if (
+					draft.select(
+						chosen,
+						reading.relativeEffort ? { previous: seed } : undefined,
+					) === false
+				) {
+					refuse(
+						reading.refused ??
+							t(
+								"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change",
+								{ refused: "" },
+							).trimStart(),
+					);
+					return;
+				}
+				setPicked({ base: seed, selection: chosen });
+				const notice = reading.notice?.(resolved) ?? null;
+				// Use the same receipt for the strip and a caller that closes on success:
+				// a dial change must not vanish on the branch that reports effort carry.
+				const text = pickResultText({
+					carried: carry,
+					selector: selectorOfResolution(
+						resolved,
+						selectionSelector(chosen) ?? "",
+					),
+					described: reading.describe(resolved),
+					notice,
 				});
+				setResult({ tone: "success", text });
+				return { details: carry !== null || notice !== null ? text : null };
 			} catch (error) {
 				/*
 				 * Said twice on purpose, and it is the same sentence both times: the
@@ -849,7 +869,7 @@ function useDraftPick(
 				setBusy(false);
 			}
 		},
-		[draft, queryClient, refuse, carriesFast],
+		[draft, queryClient, refuse, carriesFast, seed],
 	);
 	return {
 		pick,
@@ -905,9 +925,12 @@ function carriedRung(
 export const PICKER_CADENCE_MS = 15 * 60_000;
 
 export const ModelPicker: FC<PickerContext> = ({
+	onDraftModelCommitted,
 	sessionId,
 	canonical,
 	onClose,
+	quickPickerAnchor,
+	onCloseOutside,
 	note,
 	draft,
 }) => {
@@ -926,13 +949,17 @@ export const ModelPicker: FC<PickerContext> = ({
 	// Feedback belongs to one mounted intent and one bridge receipt generation.
 	// Owner/frontend epochs are a different clock; never use them for this guard.
 	const modelFeedbackIntent = useRef(0);
+	const readReceipt = () =>
+		typeof canonical.getReceipt === "function"
+			? canonical.getReceipt()
+			: canonical.receipt;
 	const modelFeedbackContext = useRef({
 		sessionId,
-		receipt: canonical.receipt,
+		readReceipt,
 	});
 	if (modelFeedbackContext.current.sessionId !== sessionId)
 		modelFeedbackIntent.current += 1;
-	modelFeedbackContext.current = { sessionId, receipt: canonical.receipt };
+	modelFeedbackContext.current = { sessionId, readReceipt };
 	useEffect(
 		() => () => {
 			modelFeedbackIntent.current += 1;
@@ -1639,7 +1666,10 @@ export const ModelPicker: FC<PickerContext> = ({
 				 * dialog's own receipt, not the snapshot it opened on.
 				 */
 				const carriedFast = draftPick.selection?.fast_mode ?? null;
-				await draftPick.pick(
+				const refused = t(
+					"ui.chat.pickers.destination_pickers.the_model_was_not_changed",
+				);
+				const receipt = await draftPick.pick(
 					{ provider, model_id: modelId, reasoning_effort: null },
 					{
 						describe: (resolved) =>
@@ -1667,11 +1697,27 @@ export const ModelPicker: FC<PickerContext> = ({
 								fastModeState(bandReadings(resolved.snapshot, null).identity),
 							),
 						carry: carried,
-						refused: t(
-							"ui.chat.pickers.destination_pickers.the_model_was_not_changed",
-						),
+						refused,
+						applied: {
+							refusal: (resolved) => {
+								// The request and row label are not proof of a runnable model.
+								const { identity } = bandReadings(resolved.snapshot, null);
+								return modelSelector(identity) && !specUnresolved(identity)
+									? null
+									: refused;
+							},
+						},
 					},
 				);
+				// The confirmed selection is already visible on the composer chip.
+				// Only extra details that the chip cannot explain need another surface.
+				if (receipt) {
+					if (onDraftModelCommitted) onDraftModelCommitted(receipt.details);
+					else {
+						if (receipt.details) note(receipt.details);
+						onClose();
+					}
+				}
 				return;
 			}
 			/*
@@ -1709,7 +1755,9 @@ export const ModelPicker: FC<PickerContext> = ({
 				display_name: option.label,
 			};
 			const feedbackIntent = ++modelFeedbackIntent.current;
-			const feedbackReceipt = modelFeedbackContext.current.receipt;
+			// Read via `getReceipt()` so streaming cursor advances do not require
+			// view re-renders for the feedback guard to observe the latest seq.
+			const feedbackReceipt = modelFeedbackContext.current.readReceipt();
 			canonical.paintPendingModel(model);
 			switching.current = true;
 			let run: Awaited<ReturnType<typeof command.run>>;
@@ -1832,6 +1880,10 @@ export const ModelPicker: FC<PickerContext> = ({
 							// intended selection is independently confirmed. History's note
 							// remains; a newer command/save result must never be erased.
 							const current = modelFeedbackContext.current;
+							const currentReceipt =
+								typeof current.readReceipt === "function"
+									? current.readReceipt()
+									: (current as { receipt?: typeof feedbackReceipt }).receipt;
 							if (
 								modelFeedbackIntent.current === feedbackIntent &&
 								current.sessionId === sessionId &&
@@ -1839,12 +1891,12 @@ export const ModelPicker: FC<PickerContext> = ({
 								state.session_id === sessionId &&
 								selector === value &&
 								feedbackReceipt &&
-								current.receipt &&
+								currentReceipt &&
 								snapshot.epoch === feedbackReceipt.epoch &&
-								current.receipt.epoch === feedbackReceipt.epoch &&
+								currentReceipt.epoch === feedbackReceipt.epoch &&
 								typeof snapshot.seq === "number" &&
 								snapshot.seq >= feedbackReceipt.seq &&
-								snapshot.seq >= current.receipt.seq
+								snapshot.seq >= currentReceipt.seq
 							) {
 								command.setResult((current) =>
 									current === failure ? null : current,
@@ -1938,6 +1990,7 @@ export const ModelPicker: FC<PickerContext> = ({
 			modelName,
 			intents,
 			onClose,
+			onDraftModelCommitted,
 		],
 	);
 
@@ -2066,6 +2119,17 @@ export const ModelPicker: FC<PickerContext> = ({
 			 * the consequence for THIS pick rather than describing a general option.
 			 */
 			title={t("ui.chat.pickers.models.title")}
+			quick={{
+				kind: "model",
+				anchor: quickPickerAnchor,
+				context:
+					options.find((option) => option.current)?.label ??
+					shownSelector ??
+					"",
+				onCloseOutside,
+				// Opening Connect is an action in this picker, not a reason to discard its search.
+				ignoreOutside: () => useConnectProviderStore.getState().open,
+			}}
 			description={
 				draft
 					? shownSelector
@@ -2276,70 +2340,50 @@ export const ModelPicker: FC<PickerContext> = ({
 				 * global change behind a per-conversation control. The session's picker
 				 * keeps it, where "this session vs the default" is the actual question.
 				 */
-				<div
-					className={cn(
-						"flex gap-3",
-						/*
-						 * `items-start` only once the scope control is there.
-						 *
-						 * The control puts a second line under the default checkbox, and a
-						 * row of buttons centred against a two-line block reads as float
-						 * rather than as alignment. WITHOUT the control the row is the one
-						 * line per side it has always been, and it renders exactly as it did
-						 * before this change — the frames, state by state, are the check: an
-						 * alignment nudge in a state this change does not enter is a delta
-						 * nobody asked for.
-						 */
-						/*
-						 * The control also always takes the left end, in every mode: a draft
-						 * pane has no persist checkbox, so the base layout right-aligned its
-						 * buttons there; with a control beside them the row is a two-sided
-						 * one again.
-						 */
-						draft && !scopeControl ? "justify-end" : "justify-between",
-						scopeControl ? "items-start" : "items-center",
+				<div className="grid gap-1">
+					{(!draft || scopeControl) && (
+						<div
+							data-model-picker-checks=""
+							className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 py-1"
+						>
+							{!draft && (
+								<div className="min-w-0 grow basis-48 [&_label]:min-w-0 [&_label]:flex-1">
+									{/* The control, not the saved model's name, sets the width.
+									 * A long label must not wrap the adjacent scope control. */}
+									<PickerCheck
+										checked={persistDefault}
+										disabled={unconfirmedModel}
+										onCheckedChange={onPersistDefaultChange}
+										tone="muted"
+									>
+										<ReservedLabelText
+											wordings={persistWordings}
+											// The scope box can wrap below this label. Don't leave a
+											// third line of empty space before it; only cap the named
+											// receipt, so translations of the controls still fit.
+											capLines={scopeControl ? 2 : 3}
+											text={
+												!persistDefault
+													? persistWordings[0]
+													: savedModel
+														? persistWordings[2]
+														: persistWordings[1]
+											}
+										/>
+									</PickerCheck>
+								</div>
+							)}
+							{scopeControl}
+						</div>
 					)}
-				>
-					{/*
-					 * The list controls on the LEFT: the default-scope checkbox (session
-					 * mode only) and the scope control, which every mode carries because
-					 * the LIST is what it changes. Wrapping keeps the narrow dialog's
-					 * toolbar readable rather than letting one long label push the
-					 * refresh control off the row.
-					 */}
-					<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-						{!draft && (
-							<PickerCheck
-								checked={persistDefault}
-								disabled={unconfirmedModel}
-								onCheckedChange={onPersistDefaultChange}
-								tone="muted"
-							>
-								{/*
-								 * Ticked, the label states what is saved rather than promising
-								 * a pick that may never happen (UX round 1, U5).
-								 */}
-								<ReservedLabelText
-									capped
-									wordings={persistWordings}
-									text={
-										!persistDefault
-											? persistWordings[0]
-											: savedModel
-												? persistWordings[2]
-												: persistWordings[1]
-									}
-								/>
-							</PickerCheck>
-						)}
-						{scopeControl}
-					</div>
-					<div className="flex items-center gap-2">
+					<div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
 						{!draft && (
 							<Button
-								variant="ghost"
+								data-picker-action=""
+								variant="tonal"
 								size="sm"
 								type="button"
+								className="h-7 gap-1.5 px-2.5 font-medium text-meta"
 								disabled={
 									!modelInForce ||
 									command.busy ||
@@ -2350,11 +2394,13 @@ export const ModelPicker: FC<PickerContext> = ({
 									if (modelInForce) void saveModelDefault(modelInForce);
 								}}
 							>
+								<BookmarkCheck aria-hidden="true" />
 								{t("ui.chat.pickers.models.set_as_default")}
 							</Button>
 						)}
 						<Button
-							variant="ghost"
+							data-picker-action=""
+							variant="tonal"
 							size="sm"
 							type="button"
 							/*
@@ -2381,37 +2427,21 @@ export const ModelPicker: FC<PickerContext> = ({
 								else setLive(true);
 							}}
 							disabled={catalogue.isFetching}
-							/*
-							 * A RESERVED WIDTH for the slot the label changes inside (design D1).
-							 *
-							 * The label swap is not a text change in place: with the row laid out
-							 * `justify-between`, the narrower busy label let every control to its
-							 * left slide. Measured on this change's own frames: `Set current model as
-							 * default` sat at x 389-551 settled and x 427-589 in flight - a 38px
-							 * shift under a pointer that is not moving, twice per open, and again on
-							 * every cadence tick.
-							 *
-							 * 149px IS THE IDLE LABEL'S OWN BOX, read off the DOM rather than off a
-							 * frame: in the served story the control is 149 wide settled, 132 in
-							 * flight and 132 while the user's click is out - i.e. `Refreshing…` and
-							 * `Checking…` are both NARROWER than the reserve, so the slot's edges do
-							 * not move and the click target stays where the user aimed it. (132 was
-							 * the first attempt, taken from the text's ink in the frames rather than
-							 * from the box: it left a 17px shift, because the idle label's box is
-							 * wider than its glyphs.)
-							 *
-							 * `min-w` rather than a fixed `w`: a theme with wider type is free to
-							 * grow the control rather than truncate it.
-							 */
-							className="min-w-[149px]"
+							// Keep this slot stable when its label swaps on provider refresh.
+							className="h-7 min-w-[172px] gap-1.5 px-2.5 font-medium text-meta"
 						>
 							{refreshing ? (
-								<span className="flex items-center gap-2">
+								<>
 									<Spinner size="xs" />
 									{refreshingLabel}
-								</span>
+								</>
 							) : (
-								t("ui.chat.pickers.destination_pickers.refresh_from_providers")
+								<>
+									<RefreshCw aria-hidden="true" />
+									{t(
+										"ui.chat.pickers.destination_pickers.refresh_from_providers",
+									)}
+								</>
 							)}
 						</Button>
 					</div>
@@ -2427,6 +2457,8 @@ export const EffortPicker: FC<PickerContext> = ({
 	sessionId,
 	canonical,
 	onClose,
+	quickPickerAnchor,
+	onCloseOutside,
 	draft,
 	note,
 }) => {
@@ -2547,9 +2579,12 @@ export const EffortPicker: FC<PickerContext> = ({
 		),
 		enabled: Boolean(draft),
 	});
-	const draftModel = draft
-		? bandReadings(draftPreview.data?.snapshot, null).effort
-		: null;
+	// Retained query data is useful for the composer's readings, not for
+	// offering old model rungs as controls for a newly selected model.
+	const draftModel =
+		draft && !draftPreview.isPlaceholderData
+			? bandReadings(draftPreview.data?.snapshot, null).effort
+			: null;
 	const model = draft
 		? draftModel
 		: (runningFrontend(canonical)?.effective_model ??
@@ -2618,6 +2653,9 @@ export const EffortPicker: FC<PickerContext> = ({
 	const label = model
 		? `${model.provider}/${model.model_id}`
 		: t("ui.chat.pickers.destination_pickers.the_current_model");
+	// Show the human-readable display name in the compact header while keeping
+	// the raw `provider/model` selector available on hover.
+	const headerModelLabel = model?.display_name?.trim() || label;
 	/*
 	 * An empty rung list has TWO causes and they are different facts, only one
 	 * of which is about the model.
@@ -2641,7 +2679,7 @@ export const EffortPicker: FC<PickerContext> = ({
 	 * because the owner has not resolved it yet.
 	 */
 	const loading = draft
-		? draftPreview.isLoading
+		? draftPreview.isLoading || draftPreview.isPlaceholderData
 		: entities.isLoading && cachedRungs.length === 0;
 	const noOptions = options.length === 0 && !loading;
 	/*
@@ -2705,6 +2743,14 @@ export const EffortPicker: FC<PickerContext> = ({
 			open
 			onClose={onClose}
 			title={t("ui.chat.pickers.effort.title")}
+			quick={{
+				kind: "effort",
+				anchor: quickPickerAnchor,
+				context: noOptions ? undefined : headerModelLabel,
+				contextTitle:
+					!noOptions && headerModelLabel !== label ? label : undefined,
+				onCloseOutside,
+			}}
 			toolbar={
 				!draft ? (
 					<PickerCheck
@@ -2835,6 +2881,7 @@ export const EffortPicker: FC<PickerContext> = ({
 				void draftPick.pick(
 					selection ? { ...selection, reasoning_effort: value } : null,
 					{
+						relativeEffort: true,
 						describe: () =>
 							t(
 								"ui.chat.pickers.destination_pickers.effort_for_this_conversation",
@@ -4445,7 +4492,22 @@ export const ApprovalsPicker: FC<PickerContext> = ({
 	const onPick = useCallback(
 		async (value: string) => {
 			if (scope === "session") {
-				await command.run("approvals", value);
+				// Match the composer toggle: only an explicit press on this session's
+				// Auto grants the capability, never the global settings branch below.
+				await command.run(
+					"approvals",
+					value,
+					undefined,
+					value === "auto" ? { bridgeAck: true } : undefined,
+				);
+				/*
+				 * The receipt is prose; the row marker and the composer's approval
+				 * chip read the entity query. Without this the dialog kept marking the
+				 * OLD mode after a successful pick, so a click looked like it did
+				 * nothing while a typed `/approvals auto` (which the dispatcher
+				 * invalidates) visibly applied (operator report 2026-11-24).
+				 */
+				invalidateApprovalMode(queryClient, sessionId);
 				return;
 			}
 			// Default scope writes the typed settings key. The saved default applies
@@ -4470,7 +4532,7 @@ export const ApprovalsPicker: FC<PickerContext> = ({
 			);
 			await defaults.refetch();
 		},
-		[scope, command, settingsOp, defaults],
+		[scope, command, settingsOp, defaults, sessionId],
 	);
 	return (
 		<PickerHost
@@ -5231,7 +5293,6 @@ export const CredentialPicker: FC<PickerContext> = ({ sessionId, onClose }) => {
 
 export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 	const locale = useI18nLocale();
-	const navigate = useNavigate();
 	const providers = useDesktopProviders(true);
 	const options = useMemo<PickerOption[]>(() => {
 		void locale;
@@ -5262,12 +5323,10 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 				provider.id === wanted || provider.search_aliases.includes(wanted),
 		);
 		if (hit) {
-			navigate(
-				`/settings?section=providers&provider=${encodeURIComponent(hit.id)}`,
-			);
+			openSettings({ panel: "models", provider: hit.id });
 			onClose();
 		}
-	}, [action.args, providers.data, navigate, onClose]);
+	}, [action.args, providers.data, onClose]);
 	return (
 		<PickerHost
 			open
@@ -5280,9 +5339,8 @@ export const LoginPicker: FC<PickerContext> = ({ onClose, action }) => {
 			loading={providers.isLoading}
 			loadError={providers.isError ? errorText(providers.error) : null}
 			onPick={(value) => {
-				navigate(
-					`/settings?section=providers&provider=${encodeURIComponent(value)}`,
-				);
+				// The settings dialog opens over the chat; nothing navigates.
+				openSettings({ panel: "models", provider: value });
 				onClose();
 			}}
 		/>

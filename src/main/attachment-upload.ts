@@ -109,6 +109,8 @@ function toAttachment(payload: unknown): UploadedAttachment | null {
 		path: typeof record.path === "string" ? record.path : null,
 		stored_path:
 			typeof record.stored_path === "string" ? record.stored_path : null,
+		...(typeof record.width === "number" ? { width: record.width } : {}),
+		...(typeof record.height === "number" ? { height: record.height } : {}),
 	};
 }
 
@@ -134,6 +136,7 @@ export async function uploadAttachment(
 		(source.kind === "path" ? basenameOf(source.path) : "pasted-file");
 	let originPath: string | null = null;
 	let size: number;
+	let decodedBytes: Uint8Array | null = null;
 	if (source.kind === "path") {
 		const filePath = source.path;
 		originPath = filePath;
@@ -161,16 +164,27 @@ export async function uploadAttachment(
 				error: error instanceof Error ? error.message : String(error),
 			};
 		}
-	} else {
-		const decoded = bytesFromDataUrl(source.dataUrl);
-		if (!decoded) {
+	} else if (source.kind === "bytes") {
+		decodedBytes =
+			source.bytes instanceof Uint8Array ? new Uint8Array(source.bytes) : null;
+		if (!decodedBytes) {
 			return {
 				success: false,
 				code: "unreadable",
 				error: `${displayName} did not carry usable bytes`,
 			};
 		}
-		size = decoded.byteLength;
+		size = decodedBytes.byteLength;
+	} else {
+		decodedBytes = bytesFromDataUrl(source.dataUrl);
+		if (!decodedBytes) {
+			return {
+				success: false,
+				code: "unreadable",
+				error: `${displayName} did not carry usable bytes`,
+			};
+		}
+		size = decodedBytes.byteLength;
 	}
 	// Checked against `stat` BEFORE the read, so a 2 GB file is refused without
 	// allocating it. The route refuses the same size; catching it here makes the
@@ -196,7 +210,7 @@ export async function uploadAttachment(
 		bytes =
 			source.kind === "path"
 				? new Uint8Array(readFileSync(source.path))
-				: (bytesFromDataUrl(source.dataUrl) as Uint8Array);
+				: (decodedBytes as Uint8Array);
 	} catch (error) {
 		return {
 			success: false,
@@ -211,11 +225,15 @@ export async function uploadAttachment(
 	form.append(
 		"file",
 		new Blob([bytes as Uint8Array<ArrayBuffer>], {
-			type: "application/octet-stream",
+			type:
+				source.kind === "bytes" && source.mimeType
+					? source.mimeType
+					: "application/octet-stream",
 		}),
 		displayName,
 	);
 	form.append("name", displayName);
+	if (source.uploadKind === "image") form.append("kind", "image");
 	if (originPath) form.append("origin_path", originPath);
 
 	let response: Response;

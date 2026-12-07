@@ -3,7 +3,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Info } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import {
 	TIP_ROTATE_INTERVAL_MS,
 	advanceTipIndex,
@@ -62,82 +62,84 @@ type Props = {
  * `aria-live` and no `role="status"` — ordinary static text, in the register
  * the caller's container gives it.
  */
-export const ComposerTipRow = ({
-	suspended,
-	mentionsEnabled = false,
-}: Props) => {
-	/*
-	 * `t()` reads the active locale at CALL time, but nothing else in this row
-	 * changes when the language does - the 12 s tick would eventually repaint it,
-	 * and "eventually" is a sentence stuck in the old language. Subscribing makes
-	 * the current sentence re-resolve on the switch.
-	 */
-	useI18nLocale();
-	const pool = useMemo(() => composerTips(mentionsEnabled), [mentionsEnabled]);
-	const order = useMemo(() => tipRotationOrder(pool), [pool]);
-	const [index, setIndex] = useState(0);
-
-	/*
-	 * Read in JS because the thing being suppressed is a JS timer — exactly the
-	 * case `use-media-query`'s docstring keeps the hook for. A `motion-reduce:`
-	 * variant cannot stop an interval, and this row has no animation for one to
-	 * cap in any case: the app's global cap (styles/index.css) is about
-	 * durations, and a sentence that changes every 12 s is the kind of motion
-	 * the preference exists to stop. So the answer the preference asks for here
-	 * is different from the global cap's, and it is to not rotate at all: one
-	 * entry is held for the life of the mount. Freezing a sentence strands
-	 * nothing, because there is no keyframe to be stranded on.
-	 */
-	const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-
-	useEffect(() => {
-		if (reduceMotion || suspended) return;
-		const clock = window.setInterval(
-			() => setIndex((current) => advanceTipIndex(current, order.length)),
-			TIP_ROTATE_INTERVAL_MS,
-		);
-		return () => window.clearInterval(clock);
-	}, [order, reduceMotion, suspended]);
-
-	return (
+export const ComposerTipRow = memo(
+	({ suspended, mentionsEnabled = false }: Props) => {
 		/*
-		 * `data-lo-composer-tip` is the hook the geometry rig measures through
-		 * (`scripts/composer-band-geometry.mjs`), on the same convention as
-		 * `data-lo-composer-band` and `data-lo-suggestion-stack`: the row has no box
-		 * of its own to see in a frame - it draws no border, no fill and no shadow -
-		 * so its geometry is otherwise unreadable from a still, and every number the
-		 * design record predicts about it would have to be taken on trust.
+		 * `t()` reads the active locale at CALL time, but nothing else in this row
+		 * changes when the language does - the 12 s tick would eventually repaint it,
+		 * and "eventually" is a sentence stuck in the old language. Subscribing makes
+		 * the current sentence re-resolve on the switch.
 		 */
-		<div
-			data-lo-composer-tip={true}
-			className={cn("flex h-5 items-center gap-1.5")}
-		>
-			{/*
-			 * The mark's CONTRAST ACCOUNT, which is not the one its token suggests.
-			 *
-			 * `ink-dim` clears 4.5:1 on canvas (4.95 worst, `localOperatorLight`),
-			 * but the PAINTED mark never reaches its own token: a 12px lucide circle
-			 * at lucide's default stroke renders a 1px arc whose core antialiases to
-			 * 3.30-3.68:1 across the four palettes measured (light 3.35, dark 3.68,
-			 * iceberg 3.30, sage 3.43), against the sentence's
-			 * 5.44-5.77 beside it. That is above the 3:1 NON-TEXT floor and this is a
-			 * purely decorative `aria-hidden` mark with no informational role, so it
-			 * is held to that floor rather than to the text floor - it is the
-			 * weakest thing in the band and it is allowed to be.
-			 *
-			 * Do not reach for a heavier stroke to close that gap: branding § 5
-			 * keeps one pen at every size. If a later round wants the row quieter
-			 * still, the available step is dropping the glyph entirely (the plain
-			 * sentence the design record's § 2.4 fallback shows), not thickening it.
-			 *
-			 * 12px is an existing call shape in the tree (app-updates-section.tsx:237),
-			 * and the stroke weight is lucide's default and is deliberately not
-			 * restated: one pen at every size.
-			 */}
-			<Info size={12} aria-hidden="true" className="shrink-0 text-ink-dim" />
-			<span className="truncate text-body-sm text-ink-dim">
-				{t(tipAt(order, index))}
-			</span>
-		</div>
-	);
-};
+		useI18nLocale();
+		const pool = useMemo(
+			() => composerTips(mentionsEnabled),
+			[mentionsEnabled],
+		);
+		const order = useMemo(() => tipRotationOrder(pool), [pool]);
+		const [index, setIndex] = useState(0);
+
+		/*
+		 * Read in JS because the thing being suppressed is a JS timer — exactly the
+		 * case `use-media-query`'s docstring keeps the hook for. A `motion-reduce:`
+		 * variant cannot stop an interval, and this row has no animation for one to
+		 * cap in any case: the app's global cap (styles/index.css) is about
+		 * durations, and a sentence that changes every 12 s is the kind of motion
+		 * the preference exists to stop. So the answer the preference asks for here
+		 * is different from the global cap's, and it is to not rotate at all: one
+		 * entry is held for the life of the mount. Freezing a sentence strands
+		 * nothing, because there is no keyframe to be stranded on.
+		 */
+		const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+
+		useEffect(() => {
+			if (reduceMotion || suspended) return;
+			const clock = window.setInterval(
+				() => setIndex((current) => advanceTipIndex(current, order.length)),
+				TIP_ROTATE_INTERVAL_MS,
+			);
+			return () => window.clearInterval(clock);
+		}, [order, reduceMotion, suspended]);
+
+		return (
+			/*
+			 * `data-lo-composer-tip` is the hook the geometry rig measures through
+			 * (`scripts/composer-band-geometry.mjs`), on the same convention as
+			 * `data-lo-composer-band` and `data-lo-suggestion-stack`: the row has no box
+			 * of its own to see in a frame - it draws no border, no fill and no shadow -
+			 * so its geometry is otherwise unreadable from a still, and every number the
+			 * design record predicts about it would have to be taken on trust.
+			 */
+			<div
+				data-lo-composer-tip={true}
+				className={cn("flex h-5 items-center gap-1.5")}
+			>
+				{/*
+				 * The mark's CONTRAST ACCOUNT, which is not the one its token suggests.
+				 *
+				 * `ink-dim` clears 4.5:1 on canvas (4.95 worst, `localOperatorLight`),
+				 * but the PAINTED mark never reaches its own token: a 12px lucide circle
+				 * at lucide's default stroke renders a 1px arc whose core antialiases to
+				 * 3.30-3.68:1 across the four palettes measured (light 3.35, dark 3.68,
+				 * iceberg 3.30, sage 3.43), against the sentence's
+				 * 5.44-5.77 beside it. That is above the 3:1 NON-TEXT floor and this is a
+				 * purely decorative `aria-hidden` mark with no informational role, so it
+				 * is held to that floor rather than to the text floor - it is the
+				 * weakest thing in the band and it is allowed to be.
+				 *
+				 * Do not reach for a heavier stroke to close that gap: branding § 5
+				 * keeps one pen at every size. If a later round wants the row quieter
+				 * still, the available step is dropping the glyph entirely (the plain
+				 * sentence the design record's § 2.4 fallback shows), not thickening it.
+				 *
+				 * 12px is an existing call shape in the tree (app-updates-section.tsx:237),
+				 * and the stroke weight is lucide's default and is deliberately not
+				 * restated: one pen at every size.
+				 */}
+				<Info size={12} aria-hidden="true" className="shrink-0 text-ink-dim" />
+				<span className="truncate text-body-sm text-ink-dim">
+					{t(tipAt(order, index))}
+				</span>
+			</div>
+		);
+	},
+);

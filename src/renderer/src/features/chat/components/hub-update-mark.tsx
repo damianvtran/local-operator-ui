@@ -72,7 +72,7 @@ import {
 	TriangleAlert,
 } from "lucide-react";
 import { useId } from "react";
-import { Link } from "react-router-dom";
+import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
 
 /**
  * "Update all" is offered from TWO waiting items. With one, the row's own mark
@@ -351,12 +351,12 @@ export function HubSectionLines({
 			)}
 			{signIn && (
 				<p>
-					<Link
+					<SettingsAwareLink
 						to={signInHref}
 						className="rounded-sm text-accent underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-1"
 					>
 						{signIn}
-					</Link>
+					</SettingsAwareLink>
 				</p>
 			)}
 			{note && (

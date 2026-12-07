@@ -4,6 +4,7 @@ import { sendIn } from "./frames";
 import { pageOf } from "./gate";
 import { resolveNode } from "./input";
 import { SETVALUE_PAGE_SOURCE } from "./page-programs.gen";
+import { approach } from "./presence-steps";
 
 /**
  * `setvalue`: write ONE form control's value, then read it back.
@@ -109,6 +110,8 @@ export async function setvalue(
 	// No geometry is needed: a hidden or off-screen control still holds a value,
 	// so this never scrolls the page under the user's cursor.
 	const node = await resolveNode(ctx, record, target, { scroll: false });
+	await approach(ctx, record, params, node);
+	ctx.presence?.markActuation(record, params);
 	const out = await sendIn<{ result?: { value?: PageResult } }>(
 		ctx,
 		contents,

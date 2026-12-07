@@ -49,11 +49,18 @@
 
 import { Badge } from "@shared/components/ui/badge";
 import { Disclosure } from "@shared/components/ui/disclosure";
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuItem,
+	DropdownMenuTrigger,
+} from "@shared/components/ui/dropdown-menu";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
 	Check,
+	ChevronDown,
 	Clock,
 	HelpCircle,
 	Loader2,
@@ -61,14 +68,18 @@ import {
 	X,
 } from "lucide-react";
 import {
+	type ReactNode,
 	useCallback,
 	useEffect,
+	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
 import { isolateValue } from "../../../../../../i18n/bidi";
+import { formatNumber } from "../../../../../../i18n/format";
 import { t } from "../../../../../../i18n/messages";
 import type {
 	PendingAsk,
@@ -107,6 +118,7 @@ import {
 	draftFor,
 } from "../../ask-queue";
 import { parseProfileProposalCard } from "../../profile-proposal-ask";
+import { markdownToText } from "../../utils/markdown-to-text";
 import { AskRecommendedBadge, recommendedIndexes } from "../ask-recommended";
 import { AskAnswerField, commitOnEnter } from "./ask-answer-field";
 import {
@@ -116,6 +128,11 @@ import {
 	ProposalReviewNotice,
 } from "./ask-bounds";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
+import { AskId } from "./ask-id";
+import {
+	AskQuestionMarkdown,
+	askQuestionNeedsBody,
+} from "./ask-question-markdown";
 
 /**
  * WHICH HALF OF THE LIST THE READER IS LOOKING AT (operator ask, 2026-10-05).
@@ -179,8 +196,24 @@ const dismissReceipt = (reason: AskDismissReason): string =>
 		? t("ui.chat.asks.dismiss.receipt.moot")
 		: t("ui.chat.asks.dismiss.receipt.answered_in_chat");
 
+/**
+ * The mount owns the backend and catalogue. Standalone drawers have neither;
+ * no source means unknown, not a reason to withhold the existing Confirm door.
+ */
+export type AskApprovalPlacementSource = {
+	isRemote: (sessionId: string | null | undefined) => boolean;
+	subscribe: (onChange: () => void) => () => void;
+};
+
+const UNKNOWN_APPROVAL_PLACEMENT: AskApprovalPlacementSource = {
+	isRemote: () => false,
+	subscribe: () => () => {},
+};
+
 export type AskPanelProps = {
 	view: AskQueueView;
+	/** The transcript requested a specific live card; Settled must not hide it. */
+	revealPending?: boolean;
 	/** Answer one ask from a completed draft. */
 	onAnswer: (ask: PendingAsk, answers: Record<string, string[]>) => void;
 	/** "No answer — decide yourself" for one ask. */
@@ -212,6 +245,20 @@ export type AskPanelProps = {
 	 * moot. It is not inferred here: the two values are the wire's vocabulary.
 	 */
 	onDismiss?: (ask: PendingAsk, reason: AskDismissReason) => void;
+	/**
+	 * SEND THE ANSWER AS THE OPERATOR (`asks.attestedAnswer`, `src/main/ask-attest.ts`):
+	 * the "Confirm and send…" / "Confirm change…" control beside Send answer / Update answer. Main
+	 * shows a native sheet and, on the person's confirm, attests the exact answer to
+	 * the runtime, so it is stamped as the operator's rather than `unverified` and the
+	 * dangerous-delete guard can count it as consent. `revise` is true from the change
+	 * form. Absent where the surface cannot confirm (a story, a read-only mount): the
+	 * panel then draws no such control. Plain Send answer is unchanged beside it.
+	 */
+	onConfirm?: (
+		ask: PendingAsk,
+		answers: Record<string, string[]>,
+		revise: boolean,
+	) => void;
 	/** An answer is in flight from any surface: every control is disabled. */
 	answering?: boolean;
 	/**
@@ -271,6 +318,9 @@ export type AskPanelProps = {
 	 * Insert only.
 	 */
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
+	/** The conversation this reply targets, when the mount has a placement route. */
+	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
+	approvalPlacement?: AskApprovalPlacementSource;
 	className?: string;
 };
 
@@ -306,7 +356,13 @@ const askStatusMark = (
 		case "withdrawn":
 			return { Icon: X, className: "text-ink-muted" };
 		default:
-			return { Icon: HelpCircle, className: "text-accent" };
+			/*
+			 * THE QUEUED ICON IS MUTED (design spec, D3): `accent` made a normal queued
+			 * ask read like an alarm, and the glyph is a fact about the row rather than
+			 * a call to action. Urgency spends `warning` (see `urgent` below), and a
+			 * settled row keeps its own arm above.
+			 */
+			return { Icon: HelpCircle, className: "text-ink-muted" };
 	}
 };
 
@@ -334,14 +390,18 @@ const AskMark = ({ chosen, multi }: { chosen: boolean; multi: boolean }) => (
 	<span
 		aria-hidden="true"
 		className={cn(
-			"mt-1 h-3 w-3 shrink-0 border",
+			/*
+			 * 14px, on the label's first line (design spec, D8): the 12px box was
+			 * measured as too faint to read as a control beside a 13px label, and
+			 * the mark now shares the row's first-line top with the `Check` that
+			 * confirms a chosen row (`mt-[3px]`, the prototype's own offset).
+			 */
+			"mt-[3px] h-3.5 w-3.5 shrink-0 border",
 			/*
 			 * `rounded-[2px]`, NOT `rounded-sm`: the token is 6px
-			 * (`styles/index.css`), which on a 12px box is a
-			 * perfect circle - so the class the design round
-			 * measured as "identical to the single-select mark"
-			 * really was identical, and the claim that it
-			 * differed was wrong (design round 1, D1).
+			 * (`styles/index.css`), which on a 14px box still rounds the square
+			 * toward a second circle - so the class the design round measured as
+			 * "identical to the single-select mark" keeps the shapes apart.
 			 */
 			multi ? "rounded-[2px]" : "rounded-full",
 			chosen ? "border-accent bg-accent" : "border-control",
@@ -530,15 +590,6 @@ const AskQuestionField = ({
 	 * unselected `Other` is not one (pinned by `scripts/ask-other.test.mjs`, N1).
 	 */
 	const labels = options.map((option) => option.label);
-	/*
-	 * THE QUESTION IS A VALUE THIS FILE DOES NOT WRITE (design round 1, D2). The
-	 * sentence comes from the daemon, so no catalogue and no `t()` call stands
-	 * between it and the DOM - in Urdu a Latin question ending in `?` painted
-	 * `?Which environment should I deploy this to`, the `?` resolving to the
-	 * paragraph's direction and leaving the run it belongs to. `isolateValue`
-	 * puts the whole sentence in one isolate, LTR locales untouched.
-	 */
-	const dir = useTextDirection();
 	const [other, setOther] = useState<AskOther>(() =>
 		askOtherSeed(selected, labels),
 	);
@@ -575,9 +626,7 @@ const AskQuestionField = ({
 			 * BOUNDED (see `ask-bounds.tsx`): the question text scrolls inside a
 			 * viewport-relative cap and the controls below are its siblings, so a
 			 * 10k-character question no longer pushes its own options - and every
-			 * card under it - out of the drawer. `whitespace-pre-wrap` because the
-			 * long questions that need this are the ones with structure (a proposal
-			 * summary, a pasted list) and a cap over one run-on paragraph helps less.
+			 * card under it - out of the drawer.
 			 */}
 			{/*
 			 * The proposal notice is INSIDE the body region, as on the dock (QA round
@@ -585,9 +634,14 @@ const AskQuestionField = ({
 			 * notifications pane the fit is taken from them and never from the options.
 			 */}
 			<AskScrollBody containOverscroll={false}>
-				<p className="whitespace-pre-wrap text-ink text-sm">
-					{isolateValue(proposal ? proposal.body : question.question, dir)}
-				</p>
+				{/*
+				 * THE QUESTION IS THE CARD'S HEADING (design spec, D4): one `text-body`
+				 * step above its options, at `font-medium`, so a four-question card
+				 * reads as four questions rather than one wall of text.
+				 */}
+				<AskQuestionMarkdown
+					content={proposal ? proposal.body : question.question}
+				/>
 				{proposal ? (
 					<ProposalReviewNotice proposal={proposal} className="mt-1.5" />
 				) : null}
@@ -637,7 +691,7 @@ const AskQuestionField = ({
 					 * rule is stated, and the browser default measured 2.81:1 on Linen against
 					 * `ink-dim`'s 5.0:1 floor (design round 1, D2).
 					 */
-					className="w-full rounded-md border border-control bg-surface px-2 py-1.5 text-ink text-sm placeholder:text-ink-dim disabled:placeholder:text-ink-disabled"
+					className="w-full rounded-md border border-control bg-surface px-2 py-1.5 text-body text-ink placeholder:text-ink-dim disabled:placeholder:text-ink-disabled"
 				/>
 			) : options.length > 0 ? (
 				<div className="flex flex-col" role={multi ? "group" : "radiogroup"}>
@@ -713,10 +767,27 @@ const AskQuestionField = ({
 										);
 									}}
 									className={cn(
-										"flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-start",
+										/*
+										 * THE ROW'S SHAPE IS ITS GROUND (design spec, D8/D14): the rest + hover
+										 * grounds are the app's row roles rather than a card-local tint, and a
+										 * chosen row is told apart by its fill and its mark - never by a
+										 * coloured side rail (operator report: the left-rail highlight is
+										 * disliked). Every row wears the same padding, so an option's label,
+										 * its description and the `Other` field share ONE left edge per row.
+										 * `ps-2.5` is the 8px inset plus the 2px the removed rail used to
+										 * take: dropping the rail without it would pull every label 2px
+										 * start-ward of the `Other` field's `ps-8` indent (the card's 12px,
+										 * this 10px, and the label column's mark + gap).
+										 *
+										 * `text-body-sm` belongs to the ROW: the question is the card's only
+										 * `text-body` line (D4), and the recommended label no longer takes a
+										 * weight step of its own (D5) - the pill beside it carries the mark,
+										 * so alternating weights can never read as alternating kinds of row.
+										 */
+										"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
 										// Rows, not controls with edges of their own: this list sits
 										// inside the panel's card, so its boundary is its selection
-										// ground and its focus outline (the same idiom as `AskOptions`).
+										// ground and its focus outline.
 										/*
 										 * A CHOSEN ROW KEEPS ITS ROLE FILL ON GLASS (review round 2, minor 3).
 										 * It is a selected SURFACE, and the model's answer for a selected
@@ -735,7 +806,7 @@ const AskQuestionField = ({
 										 * fill is suppressed on glass (styles/index.css), so their hover is
 										 * cursor-only.
 										 */
-										chosen ? "bg-sunken" : "hover:bg-sunken",
+										chosen ? "bg-row-selected" : "hover:bg-row-hover",
 										disabled ? "text-ink-dim" : "text-ink",
 									)}
 								>
@@ -765,19 +836,16 @@ const AskQuestionField = ({
 										 * can therefore never become a line of its own above the
 										 * description.
 										 *
-										 * The label is BOLDED where it is recommended - the half of
-										 * the signal that survives a reader who skims past the badge.
+										 * The label keeps its own weight and takes the badge from the SHARED
+										 * mark as a pill (design spec, D5): a row whose label was bolded
+										 * just for being recommended alternated weights down the list,
+										 * and the pill is what survives a reader who skims past it.
 										 */}
 										<span className="flex items-baseline gap-x-2">
-											<span
-												className={cn(
-													"min-w-0",
-													recommended && "font-semibold",
-												)}
-											>
-												{option.label}
-											</span>
-											{recommended ? <AskRecommendedBadge /> : null}
+											<span className="min-w-0">{option.label}</span>
+											{recommended ? (
+												<AskRecommendedBadge variant="badge" />
+											) : null}
 										</span>
 										{/*
 										 * `ink-muted` RESTORED (design round 2, D12). Round 1's
@@ -790,11 +858,23 @@ const AskQuestionField = ({
 										 * two-line option row, which is the thing the row reads by.
 										 */}
 										{option.description ? (
-											<span className="block text-ink-muted text-xs">
+											<span className="block text-ink-muted text-meta">
 												{option.description}
 											</span>
 										) : null}
 									</span>
+									{/*
+									 * THE SECOND SELECTION CHANNEL (design spec, D8/S1): the filled mark
+									 * and the ground already say "chosen", and the `Check` says it
+									 * without colour - so selection survives a greyscale frame or a
+									 * palette where `accent` and `row-selected` sit close.
+									 */}
+									{chosen ? (
+										<Check
+											aria-hidden="true"
+											className="mt-[3px] size-3.5 shrink-0 text-accent"
+										/>
+									) : null}
 								</button>
 							);
 						})}
@@ -845,34 +925,46 @@ const AskQuestionField = ({
 							else writeOther({ ...other, open: true });
 						}}
 						className={cn(
-							"flex w-full items-baseline gap-2 rounded-sm px-2 py-1 text-start",
-							// Same selected-surface exemption as `AskOptions` above: one role
-							// fill, no selected ink on top of the veil. The label is at `ink`,
-							// so this row's hover is cursor-only on glass.
-							other.open ? "bg-sunken" : "hover:bg-sunken",
+							/*
+							 * THE SAME SHAPE AS EVERY OPTION ROW (design spec, D7/D14): edge, padding,
+							 * mark and label column are shared, and the hint drops to its own line in
+							 * the label column rather than sitting inline beside the word "Other".
+							 */
+							"flex w-full items-start gap-2 rounded-sm pe-2 ps-2.5 py-1.5 text-start text-body-sm",
+							// Same selected-surface exemption as the option rows: one role
+							// fill, no selected ink on top of the veil.
+							other.open ? "bg-row-selected" : "hover:bg-row-hover",
 							disabled ? "text-ink-dim" : "text-ink",
 						)}
 					>
 						<AskMark chosen={other.open} multi={multi} />
 						<span className="min-w-0 flex-1">
-							<span>{t("ui.chat.asks.other_label")}</span>
+							<span className="block">{t("ui.chat.asks.other_label")}</span>
 							{/*
-							 * A REAL SPACE between the label and the hint, not just the `ms-1.5`
-							 * margin: a margin is invisible to the accessible-name computation,
-							 * which concatenated the two spans into one announced word -
-							 * `OtherType your answer` - as measured in Chrome's own AX tree
-							 * (round 2, design D8 / UX U6). The space is what puts the boundary
-							 * in the name; the margin stays for the visual gap, which the stills
-							 * judge.
+							 * THE HINT IS THE ROW'S DESCRIPTION (design spec, D7), on its own line
+							 * like every option's description, so the Other row is not shaped
+							 * differently from its siblings.
+							 *
+							 * A REAL SPACE between the label and the hint, not just a margin: a margin
+							 * is invisible to the accessible-name computation, which concatenated the
+							 * two spans into one announced word - `OtherType your answer` - as measured
+							 * in Chrome's own AX tree (round 2, design D8 / UX U6). The space is what
+							 * puts the boundary in the name; it collapses visually between two blocks.
 							 */} {other.open ? null : (
-								<span className="ms-1.5 text-ink-muted text-xs">
+								<span className="block text-ink-muted text-meta">
 									{otherPrompt()}
 								</span>
 							)}
 						</span>
+						{other.open ? (
+							<Check
+								aria-hidden="true"
+								className="mt-[3px] size-3.5 shrink-0 text-accent"
+							/>
+						) : null}
 					</button>
 					{other.open ? (
-						<div className="pt-1 pe-1 pb-1 ps-7">
+						<div className="pt-1 pe-1 pb-1 ps-8">
 							<AskAnswerField
 								questionId={question.id}
 								fieldRef={otherField}
@@ -927,9 +1019,13 @@ const AskRow = ({
 	onDecline,
 	onRevise,
 	onDismiss,
+	onConfirm,
 	conversationOf,
 	onCommand,
 	placement,
+	questionInDisclosure,
+	approvalSessionId,
+	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
 }: {
 	presentation: AskPresentation;
@@ -942,14 +1038,36 @@ const AskRow = ({
 	onDecline: AskPanelProps["onDecline"];
 	onRevise?: AskPanelProps["onRevise"];
 	onDismiss?: AskPanelProps["onDismiss"];
+	onConfirm?: AskPanelProps["onConfirm"];
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	placement: AskAgentPlacement;
+	questionInDisclosure: boolean;
+	approvalSessionId?: string | null;
+	approvalPlacement?: AskApprovalPlacementSource;
 	/** Open the panel's Run confirmation for this ask's command. */
 	onRunRequest?: (ask: PendingAsk, questionId: string, command: string) => void;
 }) => {
 	const { ask, status, waiting, canAnswer, canDecline, delivering } =
 		presentation;
+	// Observe the bit, not the catalogue. A late peer fact must update an open
+	// menu even when the ask is unchanged; the same reader also checks presses
+	// before React has committed that new snapshot.
+	const readRemoteApproval = useCallback(
+		() => approvalPlacement.isRemote(approvalSessionId),
+		[approvalPlacement, approvalSessionId],
+	);
+	const remoteApproval = useSyncExternalStore(
+		approvalPlacement.subscribe,
+		readRemoteApproval,
+		// Static cards have no live placement context. Keep it unknown without
+		// consulting the native store or Vite env; browsers still use the adapter.
+		() => false,
+	);
+	const remoteNoticeId = useId();
+	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
+	const confirmOffered = onConfirm !== undefined && !remoteApproval;
+	const previouslyOfferedConfirm = useRef(confirmOffered);
 	/*
 	 * THE CARD'S CONTEXT LINE (SA-D7's manager override; harness PR #2833). Read
 	 * as a PAIR: a count without its stamp is a shape the queue does not publish,
@@ -970,8 +1088,6 @@ const AskRow = ({
 			? ask.last_user_message_at
 			: null;
 	const locale = useI18nLocale();
-	/* The settled row echoes the same daemon payload, so it takes the same isolate. */
-	const dir = useTextDirection();
 	/*
 	 * CHANGING THE INTERFACE LANGUAGE RE-RENDERS THE FORMATTED TIME, which is why
 	 * the locale is read through the hook rather than at module scope: a stored
@@ -1019,6 +1135,15 @@ const AskRow = ({
 			);
 	}, [accepted]);
 	const busy = answering || Boolean(outcome?.sending);
+	/*
+	 * Which door is in flight, so only the confirm control reads "Waiting for your
+	 * confirmation…" while main's sheet is up - a plain Send answer in flight must
+	 * not claim a sheet is open. Cleared when the card stops being busy.
+	 */
+	const [confirming, setConfirming] = useState(false);
+	useEffect(() => {
+		if (!busy) setConfirming(false);
+	}, [busy]);
 	/*
 	 * Count edits, not values (R2-1/U1). Secret fields deliberately live outside
 	 * `draft`; comparing only that object's identity left Send disabled after a
@@ -1311,14 +1436,95 @@ const AskRow = ({
 	 * SAME closure rather than two copies that could drift: Enter in a field "does what
 	 * `Send answer` does" because it calls this, with the same gate.
 	 */
+	/*
+	 * Whether `More actions` has anything to hold: Confirm and send… where main
+	 * offers its sheet, Decline where the ask can be declined, Dismiss… where the
+	 * backend advertises it. The same three gates the buttons carried.
+	 */
+	const hasMoreActions =
+		confirmOffered || canDecline || (onDismiss !== undefined && canAnswer);
+	useLayoutEffect(() => {
+		const lostConfirm = previouslyOfferedConfirm.current && remoteApproval;
+		previouslyOfferedConfirm.current = confirmOffered;
+		if (!lostConfirm || !moreActionsOpen) return;
+		// Radix restores focus to More actions when it still exists. If Confirm
+		// was the only item, give focus to the surviving action band instead.
+		setMoreActionsOpen(false);
+		if (!hasMoreActions) actionsRef.current?.focus();
+	}, [confirmOffered, hasMoreActions, moreActionsOpen, remoteApproval]);
 	const sendAnswer = () => {
 		const answers = askAnswerMap(ask, draft, secrets);
+		// A confirm press the page handler dropped (send lock held) never made the
+		// card busy, so the busy effect could not clear its flag; a plain send must
+		// not inherit the confirm label (code review round 1, N1).
+		setConfirming(false);
 		if (answers !== null) onAnswer(ask, answers);
 	};
 	const sendChange = () => {
 		if (onRevise === undefined) return;
+		setConfirming(false);
 		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
 		if (answers !== null) onRevise(ask, answers);
+	};
+	/*
+	 * THE OPERATOR-CONFIRMED TWINS of the two submits: the SAME answer map, built by
+	 * the same `askAnswerMap` from the same draft, handed to `onConfirm` instead. Main
+	 * re-reads the ask and shows it on a native sheet; nothing here is trusted there.
+	 */
+	const stillOffersConfirm = () => confirmOffered && !readRemoteApproval();
+	const confirmAnswer = () => {
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
+		const answers = askAnswerMap(ask, draft, secrets);
+		if (answers === null) return;
+		setConfirming(true);
+		onConfirm(ask, answers, false);
+	};
+	/*
+	 * THE CHANGE ROW'S CONFIRM, ONLY WHERE IT CAN COUNT (QA round 1, Q1). Core folds an
+	 * answer and its revisions to the WEAKEST surface (deliberate anti-laundering), so
+	 * confirming a change to an answer stamped `unverified` can never become consent.
+	 * When the row says how the recorded answer was stamped, a non-trusted stamp hides
+	 * the control and names why; an older row without `answered_by` keeps it, and
+	 * main - which reads the row itself and enforces this - refuses with the same
+	 * sentence. UX only: the decision is main's.
+	 */
+	const confirmChangeWithheld = confirmOffered && askConfirmChangeWithheld(ask);
+	const confirmChangeOffered = confirmOffered && !confirmChangeWithheld;
+	const changeActionsRef = useRef<HTMLDivElement>(null);
+	const confirmChangeRef = useRef<HTMLButtonElement | null>(null);
+	const lostChangeFocus = useRef(false);
+	const bindConfirmChange = useCallback((node: HTMLButtonElement | null) => {
+		// React detaches the ref before removing the button. Read focus then: it
+		// can change after render, and in a layout effect the old node is gone.
+		const previous = confirmChangeRef.current;
+		lostChangeFocus.current =
+			node === null &&
+			previous !== null &&
+			previous.ownerDocument.activeElement === previous;
+		confirmChangeRef.current = node;
+	}, []);
+	useLayoutEffect(() => {
+		// Consume only this commit's loss; a later placement change must not
+		// take focus back from an unrelated press or from the More actions menu.
+		const restore = lostChangeFocus.current;
+		lostChangeFocus.current = false;
+		const actions = changeActionsRef.current;
+		if (!restore || !remoteApproval || actions === null) return;
+		const { activeElement, body } = actions.ownerDocument;
+		if (activeElement !== null && activeElement !== body) return;
+		// Update is first when enabled, then Cancel. A busy form keeps a
+		// programmatic landing point without putting a disabled action in Tab's way.
+		const target =
+			actions.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
+			actions;
+		target.focus({ preventScroll: true });
+	});
+	const confirmChange = () => {
+		if (onConfirm === undefined || !stillOffersConfirm()) return;
+		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
+		if (answers === null) return;
+		setConfirming(true);
+		onConfirm(ask, answers, true);
 	};
 	/*
 	 * ENTER IN AN ANSWER FIELD (the shared composer's convention: Enter commits,
@@ -1401,6 +1607,19 @@ const AskRow = ({
 					.join(" ")
 			: null;
 
+	/*
+	 * THE CARD'S FOOT, ONE SPELLING (agent review round 1, m1). Two states draw it: a
+	 * settled frame, and a live card whose dismiss chooser has taken the action row's
+	 * place. The foot is where a live card names the string a user quotes back at the
+	 * agent, so opening the chooser must not take it off screen - the band that held
+	 * it is not drawn while the chooser is up (`dismissOpen` gates the band itself).
+	 */
+	const foot = (
+		<div data-lo-ask-foot="" className="flex min-h-6 items-center justify-end">
+			<AskId id={ask.ask_id} />
+		</div>
+	);
+
 	return (
 		<div
 			ref={rowRef}
@@ -1449,31 +1668,53 @@ const AskRow = ({
 					{conversation}
 				</span>
 			)}
-			<div className="flex items-center gap-2">
-				<StatusIcon
-					aria-hidden="true"
-					className={cn("shrink-0", urgent ? "text-warning" : mark.className)}
-					size={16}
-				/>
-				<span className="min-w-0 flex-1 text-ink text-xs">
+			<div className="flex flex-col gap-1.5">
+				<div className="flex items-center gap-2">
+					<StatusIcon
+						aria-hidden="true"
+						className={cn("shrink-0", urgent ? "text-warning" : mark.className)}
+						size={14}
+					/>
+					{/*
+					 * THE STATUS IS A QUIET FACT, NOT A HEADING (design spec, D3): `text-meta`
+					 * in `ink-muted` sits below the question it describes and never shares the
+					 * question's ink. Urgency is a WORD (the badge below) plus the icon's
+					 * colour, never colour alone, and the old sr-only "Urgent." prefix is gone
+					 * with it - the visible badge is what a reader sees and hears.
+					 */}
+					<span className="min-w-0 flex-1 text-ink-muted text-meta">
+						{statusDismissReason === null
+							? askStatusText(ask, nowMs)
+							: dismissReceipt(statusDismissReason)}
+					</span>
 					{urgent ? (
-						<span className="sr-only">{t("ui.chat.asks.urgent")} </span>
+						<Badge variant="warning" shape="pill" className="shrink-0">
+							{t("ui.chat.asks.urgent_label")}
+						</Badge>
 					) : null}
-					{statusDismissReason === null
-						? askStatusText(ask, nowMs)
-						: dismissReceipt(statusDismissReason)}
-				</span>
+				</div>
 				{/*
-				 * THE ID MOVED INTO A TITLE (design round 1, D6). It is the string a
-				 * user quotes in a report, so it stays reachable - but on a row whose job
-				 * is "answer the question" it was the only text meaningless to the
-				 * reader, and it took the most prominent empty corner on every card. The
-				 * TUI spends the id only as a fallback for a missing headline; a tooltip
-				 * keeps the support value without spending attention on every row.
+				 * THE CONTEXT LINE sits DIRECTLY UNDER THE STATUS LINE (design spec S2/D11):
+				 * it is about the conversation's movement since the ask was queued, so it
+				 * belongs with the queue state rather than after the last option, where it
+				 * read as another option's description. It renders ONLY for an ask the
+				 * agent is still waiting on: on a settled row it would describe a wait that
+				 * is over.
+				 *
+				 * THE COUNT AND THE STAMP ARE ONE FACT, so the line needs both: a count
+				 * without a time is a shape the queue does not publish, and an older runtime
+				 * publishes neither. `Intl.DateTimeFormat` with `timeStyle: "short"` is the
+				 * locale's own clock, so `19:36` does not become `7:36 PM` in a locale that
+				 * writes it the other way.
 				 */}
-				<span className="shrink-0 text-ink text-xs" title={ask.ask_id}>
-					{"\u00a0"}
-				</span>
+				{messagesSince > 0 && lastUserMessageTime !== null && waiting ? (
+					<p data-lo-ask-context="" className="text-ink-muted text-meta">
+						{t("ui.chat.asks.context.messages_since", {
+							count: messagesSince,
+							time: lastUserMessageTime,
+						})}
+					</p>
+				) : null}
 			</div>
 			{/*
 			 * A SETTLED ask draws the ANSWER FRAME, not a disabled form: what the
@@ -1514,37 +1755,26 @@ const AskRow = ({
 						const source = ask.questions.find((q) => q.id === entry.id);
 						const offered = (source?.options ?? []).map((o) => o.label);
 						const tags = source?.secret !== true && offered.length > 0;
-						/*
-						 * THE ROW ALREADY NAMED THIS QUESTION (design review round 3, D6). The collapsed
-						 * row above the block prints `badge + question`, and the expanded body printed the
-						 * SAME sentence again 57 px lower - two lines of repeated reading for the one line
-						 * of new information (the status sentence and `No answer given`). Only the
-						 * question the trigger already carries is dropped: a second question on a
-						 * multi-question ask still gets its label here, because nothing above names it.
-						 */
+						// Only the first question is already named by the disclosure.
+						// Its plain prose need not be read twice, but links and formatting
+						// need the expanded body: the trigger is a button, not a reader.
 						const echoedByTrigger =
+							questionInDisclosure &&
 							entry.id === ask.questions[0]?.id &&
-							(status === "withdrawn" || status === "timed_out");
+							(status === "withdrawn" || status === "timed_out") &&
+							!askQuestionNeedsBody(entry.question);
 						return (
 							<div key={entry.id} className="flex flex-col gap-0.5">
 								{echoedByTrigger ? null : (
-									/*
-									 * The answer frame prints the question too, so a settled
-									 * long question takes the same bound as an open one - and
-									 * the same chaining (`containOverscroll`): this body sits
-									 * inside the host's scroller, which owns the scroll.
-									 */
 									<AskScrollBody containOverscroll={false}>
-										<span className="whitespace-pre-wrap text-ink-muted text-xs">
-											{isolateValue(entry.question, dir)}
-										</span>
+										<AskQuestionMarkdown content={entry.question} muted />
 									</AskScrollBody>
 								)}
 								{entry.answers.length > 0 ? (
 									entry.answers.map((value, index) => (
 										<span
 											key={`${index}:${value}`}
-											className="whitespace-pre-wrap break-words text-ink text-sm"
+											className="whitespace-pre-wrap break-words text-ink text-body-sm"
 										>
 											{value}
 											{tags && !offered.includes(value) ? (
@@ -1557,7 +1787,7 @@ const AskRow = ({
 												 * is hidden from assistive tech; the spaces inside it carry the gap
 												 * (the parent keeps whitespace, `whitespace-pre-wrap`).
 												 */
-												<span className="text-ink-muted text-xs">
+												<span className="text-ink-muted text-meta">
 													<span aria-hidden="true">{" \u00b7 "}</span>
 													{t("ui.chat.asks.other_label")}
 												</span>
@@ -1565,7 +1795,7 @@ const AskRow = ({
 										</span>
 									))
 								) : (
-									<span className="text-ink text-sm">
+									<span className="text-ink text-body-sm">
 										{t("ui.chat.asks.no_answer")}
 									</span>
 								)}
@@ -1574,83 +1804,92 @@ const AskRow = ({
 					})}
 				</div>
 			) : null}
-			{canAnswer || changingNow
-				? ask.questions.map((question) => (
-						<AskQuestionField
+			{canAnswer || changingNow ? (
+				<div className="flex flex-col">
+					{ask.questions.map((question, index) => (
+						/*
+						 * A HAIRLINE BETWEEN QUESTIONS (design spec, D4/D14). Four questions 8px
+						 * apart read as one wall of text; each question after the first starts
+						 * with a rule and the same 8px of air above it that the card's own `gap-2`
+						 * puts below the previous one (design review round 1, D4: 12px above and
+						 * 8px below put the rule nearer the question it separated). The rule is
+						 * decoration (`border-hairline`), never a control boundary.
+						 */
+						<div
 							key={question.id}
-							question={question}
-							selected={draftFor(editDraft, question.id)}
-							secret={secrets[question.id] ?? ""}
-							secretPlaceholder={askSecretPlaceholder(
-								ask,
-								question,
-								editRecorded,
-							)}
-							disabled={fieldDisabled}
-							onCell={(cell) => {
-								setEditRevision((revision) => revision + 1);
-								writeDraft((current) => ({ ...current, [question.id]: cell }));
-							}}
-							onSecret={(value) => {
-								setEditRevision((revision) => revision + 1);
-								setSecrets((current) => ({ ...current, [question.id]: value }));
-							}}
-							onAdvance={advanceFrom}
-							focusOtherRef={focusOtherRef}
-							command={(() => {
-								/*
-								 * ONLY WHILE ANSWERABLE, and only for a command that passes
-								 * the core's rule again here (`askCommandOf`): the change
-								 * form over a recorded answer is not a request the agent is
-								 * still waiting on, and a forged or malformed value draws
-								 * nothing at all.
-								 */
-								if (!canAnswer) return undefined;
-								const hint = askCommandOf(question);
-								if (hint === null) return undefined;
-								return {
-									hint,
-									placement,
-									onInsert:
-										onCommand === undefined
-											? undefined
-											: () => {
-													onCommand({
-														ask,
-														questionId: question.id,
-														command: hint.command,
-														submit: false,
-													});
-												},
-									onRun:
-										onCommand === undefined || onRunRequest === undefined
-											? undefined
-											: () => onRunRequest(ask, question.id, hint.command),
-								};
-							})()}
-						/>
-					))
-				: null}
-			{/*
-			 * THE CONTEXT LINE (SA-D7's manager override; harness PR #2833). It sits
-			 * under the question because it is about the conversation's movement since
-			 * the question was asked, and it renders ONLY for an ask the agent is still
-			 * waiting on: on a settled row it would describe a wait that is over.
-			 *
-			 * THE COUNT AND THE STAMP ARE ONE FACT, so the line needs both: a count
-			 * without a time is a shape the queue does not publish, and an older runtime
-			 * publishes neither. `Intl.DateTimeFormat` with `timeStyle: "short"` is the
-			 * locale's own clock, so `19:36` does not become `7:36 PM` in a locale that
-			 * writes it the other way.
-			 */}
-			{messagesSince > 0 && lastUserMessageTime !== null && waiting ? (
-				<p data-lo-ask-context="" className="text-ink-muted text-meta">
-					{t("ui.chat.asks.context.messages_since", {
-						count: messagesSince,
-						time: lastUserMessageTime,
-					})}
-				</p>
+							className={
+								index === 0 ? undefined : "border-hairline border-t pt-2"
+							}
+						>
+							<AskQuestionField
+								key={question.id}
+								question={question}
+								selected={draftFor(editDraft, question.id)}
+								secret={secrets[question.id] ?? ""}
+								secretPlaceholder={askSecretPlaceholder(
+									ask,
+									question,
+									editRecorded,
+								)}
+								disabled={fieldDisabled}
+								onCell={(cell) => {
+									setEditRevision((revision) => revision + 1);
+									writeDraft((current) => ({
+										...current,
+										[question.id]: cell,
+									}));
+								}}
+								onSecret={(value) => {
+									setEditRevision((revision) => revision + 1);
+									setSecrets((current) => ({
+										...current,
+										[question.id]: value,
+									}));
+								}}
+								onAdvance={advanceFrom}
+								focusOtherRef={focusOtherRef}
+								command={(() => {
+									/*
+									 * ONLY WHILE ANSWERABLE, and only for a command that passes
+									 * the core's rule again here (`askCommandOf`): the change
+									 * form over a recorded answer is not a request the agent is
+									 * still waiting on, and a forged or malformed value draws
+									 * nothing at all.
+									 */
+									if (!canAnswer) return undefined;
+									const hint = askCommandOf(question);
+									if (hint === null) return undefined;
+									return {
+										hint,
+										placement,
+										onInsert:
+											onCommand === undefined
+												? undefined
+												: () => {
+														onCommand({
+															ask,
+															questionId: question.id,
+															command: hint.command,
+															submit: false,
+														});
+													},
+										onRun:
+											onCommand === undefined || onRunRequest === undefined
+												? undefined
+												: () => onRunRequest(ask, question.id, hint.command),
+									};
+								})()}
+							/>
+						</div>
+					))}
+				</div>
 			) : null}
+			{/*
+			 * THE CONTEXT LINE MOVED under the status line (design spec S2/D11) - see the
+			 * status block above. Nothing sits between the last question and the pinned
+			 * bar now, which is what made the "message from you since" line read as an
+			 * option's description.
+			 */}
 			{/*
 			 * The refusal is the panel's own line rather than a toast: it belongs to the
 			 * ask on screen, and every refusal in this feature's copy contract is a
@@ -1682,7 +1921,7 @@ const AskRow = ({
 			{outcome?.sending === true && !dismissOpen ? (
 				<output
 					data-lo-ask-sending=""
-					className="flex items-center gap-1.5 text-ink-muted text-xs"
+					className="flex items-center gap-1.5 text-ink-muted text-meta"
 				>
 					<Loader2 aria-hidden="true" size={14} className="animate-spin" />
 					{t("ui.agents.config.state.sending")}
@@ -1713,7 +1952,7 @@ const AskRow = ({
 							type="button"
 							disabled={busy || !retryPending}
 							onClick={outcome.retry}
-							className="min-h-6 rounded-md border border-control px-2 py-1 text-ink text-xs hover:bg-sunken"
+							className="min-h-6 rounded-md border border-control px-2 py-1 text-ink text-meta hover:bg-row-hover"
 						>
 							{t("ui.common.actions.retry")}
 						</button>
@@ -1736,7 +1975,7 @@ const AskRow = ({
 				 * status row's own pairing: a success role on body copy is a contrast claim
 				 * this table has not made for this size.
 				 */
-				<p className="flex items-start gap-1.5 text-xs">
+				<p className="flex items-start gap-1.5 text-meta">
 					<Check
 						aria-hidden="true"
 						size={14}
@@ -1763,7 +2002,7 @@ const AskRow = ({
 				 * same sentence (see `collapsedRow`), because this card unmounts when the
 				 * fold files the ask under Settled.
 				 */
-				<p className="flex items-start gap-1.5 text-xs">
+				<p className="flex items-start gap-1.5 text-meta">
 					<Check
 						aria-hidden="true"
 						size={14}
@@ -1787,77 +2026,186 @@ const AskRow = ({
 				 * question. A drawer-level footer would have to know which card is on screen and
 				 * would answer the wrong question for every other one.
 				 *
-				 * ITS GROUND IS A BAND, NOT A BORDER (branding §[grounds], and `docs/branding.md`'s
-				 * band table): the fill is what separates the row from the question text passing
-				 * under it. On glass that is `band-backdrop` - the isolating band the notifications
-				 * list's sticky headers use - because a 5% wash hides nothing from content that
-				 * MOVES under it; off glass the same element carries the flat `elevated` step. It
-				 * BLEEDS TO THE CARD'S EDGES (`-mx-3 px-3`) so no scrolled glyph shows in the
-				 * card's own 12 px padding beside the bar, and it bleeds to the card's
-				 * BOTTOM with the top half of that trick (`-mt-2 pt-2`, which gives the band
-				 * its air without changing the row's 34 px layout footprint - flex `gap`
-				 * measures margin boxes - so the card at rest is the height it was).
+				 * ITS GROUND IS THE CARD'S OWN (design spec, D9). The bar used to sit on a flat
+				 * `elevated` plate, so it read as a second panel bolted under a veiled card; it
+				 * now wears `bg-surface` with a `border-t border-hairline` - one card, one
+				 * ground, and a rule that separates the actions from the text. On glass the
+				 * element keeps `band-backdrop`, the isolating band the notifications list's
+				 * sticky headers use, because a 5% wash hides nothing from content that MOVES
+				 * under it. It BLEEDS TO THE CARD'S EDGES (`-mx-3 px-3`) so no scrolled glyph
+				 * shows in the card's own 12 px padding beside the bar.
 				 *
-				 * THE BOTTOM BLEEDS THE WHOLE PADDING (`-mb-3 pb-3`), not the 8 px the top
-				 * uses: `-my-2 py-2` left the band 4 px short of the card's own bottom edge,
-				 * and that gap is what a reader saw at maximum scroll as a strip of the
-				 * question text under the bar (design round 1, D3).
+				 * THE BOTTOM BLEEDS THE WHOLE PADDING (`-mb-3 pb-3`): `-my-2 py-2` left the
+				 * band 4 px short of the card's own bottom edge, and that gap is what a
+				 * reader saw at maximum scroll as a strip of the question text under the bar
+				 * (design round 1, D3). No `-mt`: the card's own 8 px gap is the air above
+				 * the hairline, so the rule never sits on the last option's padding.
 				 *
-				 * NO BORDER: a plate's own step is the edge the contract asks for here.
+				 * THE BAND IS THE CARD'S LAST CHILD, SO DISMISS LIVES INSIDE IT. The full
+				 * bottom bleed above only holds while nothing renders after the band, and
+				 * `Dismiss…` (#1363) predates the band (#1901) and did: card `gap-2` (8 px)
+				 * plus `-mb-3` (-12 px) left the trigger 4 px UNDER a `z-[1]` band, which
+				 * painted over its top 4 px and took clicks there on real 2x frames, and the
+				 * band read as a mid-card strip instead of the footer. A conditional bleed
+				 * (drop `-mb-3` when Dismiss follows) is not the fix: nothing below a sticky
+				 * band can hold a control, because at maximum scroll it passes under the
+				 * band's glass ground. So Dismiss is the row's trailing QUIET action, parked
+				 * `ms-auto` with wrap like the inline dock's quiet actions (`ask-command`),
+				 * and the row keeps its 34 px footprint; `flex-wrap gap-y-1` lets a narrow
+				 * drawer drop it to a second line inside the same band instead of overflowing.
 				 */
 				<div
 					ref={actionsRef}
+					tabIndex={-1}
 					{...{ [ASK_ACTIONS_ATTR]: "" }}
 					data-glass-plane="band-backdrop"
-					className="sticky bottom-0 z-[1] -mx-3 -mt-2 -mb-3 flex items-center gap-2 bg-elevated px-3 pt-2 pb-3"
+					className="sticky bottom-0 z-[1] -mx-3 -mb-3 flex flex-col gap-1.5 border-hairline border-t bg-surface px-3 pt-2 pb-3"
 				>
-					{/*
-					 * ONE NEXT ACTION AFTER A TRANSPORT FAILURE (design round 1, D2). While
-					 * a retryable failure stands, Retry beside the sentence sends exactly
-					 * this answer, and a filled Send answer below it was a second primary
-					 * for the same act. Send answer is DISABLED (not hidden, so the row does
-					 * not reflow under the pointer) until the reader edits the answer, which
-					 * makes it a different act than the one Retry repeats.
-					 */}
-					<button
-						type="button"
-						disabled={disabled || !ready || retryPending}
-						onClick={sendAnswer}
-						className={cn(
-							"rounded-md px-3 py-1.5 text-sm",
-							/*
-							 * The disabled state changes COLOUR, never opacity (branding §2),
-							 * and it keeps an EDGE: without one it rendered as body text of the
-							 * same weight as `Decline` beside it, so the card's one action that
-							 * becomes enabled was also its quietest element (design round 1,
-							 * D7).
-							 */
-							disabled || !ready || retryPending
-								? "border border-hairline bg-surface text-ink-dim"
-								: "border border-transparent bg-accent text-on-accent hover:bg-accent-hover",
-						)}
-					>
-						{t("ui.chat.asks.send_answer")}
-					</button>
-					{canDecline ? (
-						/*
-						 * `border-transparent` so the ROW BASELINES (design round 1, D4). The
-						 * accent sibling wears a 1px border in both of its states, so without one
-						 * here the two controls in one `items-center` row measured 34px and 32px
-						 * and the pair sat 1px apart. Fixed here AND on the change row's own
-						 * `Cancel`, which inherited the same pair - the finding's own condition is
-						 * fix both or neither, because one row alone would leave the drawer drawing
-						 * two differently-aligned action rows.
-						 */
+					{remoteApproval ? (
+						<p id={remoteNoticeId} className="text-ink-muted text-meta">
+							{t("ui.chat.ask_attest.action.remote_hint")}
+						</p>
+					) : null}
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						{/*
+						 * ONE NEXT ACTION AFTER A TRANSPORT FAILURE (design round 1, D2). While
+						 * a retryable failure stands, Retry beside the sentence sends exactly
+						 * this answer, and a filled Send answer below it was a second primary
+						 * for the same act. Send answer is DISABLED (not hidden, so the row does
+						 * not reflow under the pointer) until the reader edits the answer, which
+						 * makes it a different act than the one Retry repeats.
+						 */}
 						<button
 							type="button"
-							disabled={busy}
-							onClick={() => onDecline(ask)}
-							className="rounded-md border border-transparent px-3 py-1.5 text-ink-muted text-sm hover:bg-sunken hover:text-ink"
+							disabled={disabled || !ready || retryPending}
+							aria-describedby={remoteApproval ? remoteNoticeId : undefined}
+							onClick={sendAnswer}
+							className={cn(
+								"h-8 rounded-md px-3 text-body-sm",
+								/*
+								 * The disabled state changes COLOUR, never opacity (branding §2),
+								 * and it keeps an EDGE: without one it rendered as body text of the
+								 * same weight as `Decline` beside it, so the card's one action that
+								 * becomes enabled was also its quietest element (design round 1,
+								 * D7).
+								 */
+								disabled || !ready || retryPending
+									? "border border-hairline bg-surface text-ink-dim"
+									: "border border-transparent bg-accent text-on-accent hover:bg-accent-hover",
+							)}
 						>
-							{t("ui.chat.asks.decline")}
+							{t("ui.chat.asks.send_answer")}
 						</button>
+						{
+							/*
+							 * ONE PRIMARY, ONE DOOR (the 2026-11-24 ask-panel consult, adopted by
+							 * the operator): the row held four competing controls - Send answer,
+							 * Confirm and send…, Decline and a far-right Dismiss… - and wrapped
+							 * to three lines at the drawer's 356 px floor. `More actions` now
+							 * holds the three that are not the ordinary answer; each stays a
+							 * DISTINCT action with its own outcome, so the menu merges nothing
+							 * into a shared "other" path. The menu is drawn only when it has an
+							 * item, each item keeps its own gate exactly as its button had it,
+							 * and the consequence hint below keeps saying that Send answer is
+							 * not approval wherever Confirm is offered.
+							 *
+							 * THE TRIGGER IS THE DISMISS CHOOSER'S RETURN-FOCUS TARGET
+							 * (`dismissTrigger`): Dismiss… now lives behind it, and a Cancel
+							 * must hand the keyboard back to the control that opened the
+							 * chooser. While main's confirm sheet is up the trigger carries the
+							 * waiting word that the Confirm button used to carry, at the wider
+							 * of the two widths so the row does not shift.
+							 */
+							hasMoreActions ? (
+								<DropdownMenu
+									open={moreActionsOpen}
+									onOpenChange={setMoreActionsOpen}
+								>
+									<DropdownMenuTrigger asChild>
+										<button
+											ref={dismissTrigger}
+											type="button"
+											data-lo-ask-more=""
+											className="inline-flex h-8 items-center gap-1 rounded-md border border-control px-3 text-ink text-body-sm hover:bg-row-hover"
+										>
+											<ConfirmLabel
+												idle={t("ui.agents.detail.action.more_actions")}
+												confirming={confirming && busy}
+											/>
+											<ChevronDown aria-hidden="true" size={14} />
+										</button>
+									</DropdownMenuTrigger>
+									<DropdownMenuContent align="start" side="top">
+										{confirmOffered ? (
+											<DropdownMenuItem
+												disabled={disabled || !ready || retryPending || busy}
+												onSelect={confirmAnswer}
+											>
+												{t("ui.chat.ask_attest.action.confirm")}
+											</DropdownMenuItem>
+										) : null}
+										{canDecline ? (
+											<DropdownMenuItem
+												disabled={busy}
+												onSelect={() => onDecline(ask)}
+											>
+												{t("ui.chat.asks.decline")}
+											</DropdownMenuItem>
+										) : null}
+										{onDismiss !== undefined && canAnswer ? (
+											<DropdownMenuItem
+												disabled={busy}
+												onSelect={() => setDismissOpen(true)}
+											>
+												{t("ui.chat.asks.dismiss.trigger")}
+											</DropdownMenuItem>
+										) : null}
+									</DropdownMenuContent>
+								</DropdownMenu>
+							) : null
+						}
+					</div>
+					{confirmOffered ? (
+						/*
+						 * THE CONSEQUENCE, BEFORE THE CLICK (design round 1, D1; UX round 1,
+						 * U2): nothing else on the card says that Send answer will not count as
+						 * approval for a delete or move, and the sheet that does say it only
+						 * opens after the right button was found. Quiet meta ink, its own line,
+						 * and only where Confirm is drawn.
+						 *
+						 * It follows the actions row and PRECEDES THE FOOT (this merge): the band
+						 * is already a column (`flex flex-col gap-1.5`), so the hint needs no
+						 * `basis-full` wrapper to take its own line, and the foot stays the
+						 * band's last child for the bottom-bleed reason above.
+						 */
+						<p className="text-ink-dim text-meta">
+							{t("ui.chat.ask_attest.action.hint")}
+						</p>
 					) : null}
+					{/*
+					 * THE FOOT: progress while the card is not ready, and the id in EVERY state
+					 * (design spec, D13/S2). The progress line answers "why is Send disabled?"
+					 * with a count rather than a hint, and disappears once the ask is complete -
+					 * there is nothing left to report then, and the id keeps the row's
+					 * right-hand side. The id moved out of a title span (invisible to touch and
+					 * keyboard) into a real copy button, at the card's quiet corner.
+					 */}
+					<div
+						data-lo-ask-foot=""
+						className="flex min-h-6 items-center justify-between gap-2"
+					>
+						<span className="min-w-0 text-ink-muted text-meta">
+							{disabled || !ready || retryPending
+								? t("ui.chat.asks.progress", {
+										answered: ask.questions.filter((question) =>
+											askQuestionIsAnswered(question, draft, secrets),
+										).length,
+										total: ask.questions.length,
+									})
+								: null}
+						</span>
+						<AskId id={ask.ask_id} />
+					</div>
 				</div>
 			) : null}
 			{/*
@@ -1894,13 +2242,23 @@ const AskRow = ({
 							 * it.
 							 */}
 							<p className="text-ink-dim text-meta">{askChangeWindowHint()}</p>
-							<div className="flex items-center gap-2">
+							{remoteApproval ? (
+								<p id={remoteNoticeId} className="text-ink-muted text-meta">
+									{t("ui.chat.ask_attest.action.remote_hint")}
+								</p>
+							) : null}
+							<div
+								ref={changeActionsRef}
+								tabIndex={-1}
+								className="flex items-center gap-2"
+							>
 								<button
 									type="button"
 									disabled={busy || !changeReady}
+									aria-describedby={remoteApproval ? remoteNoticeId : undefined}
 									onClick={sendChange}
 									className={cn(
-										"rounded-md px-3 py-1.5 text-sm",
+										"h-8 rounded-md px-3 text-body-sm",
 										busy || !changeReady
 											? "border border-hairline bg-surface text-ink-dim"
 											: "border border-transparent bg-accent text-on-accent hover:bg-accent-hover",
@@ -1914,6 +2272,25 @@ const AskRow = ({
 									 */}
 									{t("ui.chat.asks.update_answer")}
 								</button>
+								{confirmChangeOffered ? (
+									<button
+										ref={bindConfirmChange}
+										type="button"
+										disabled={busy || !changeReady}
+										onClick={confirmChange}
+										className={cn(
+											"rounded-md border px-3 py-1.5 text-sm",
+											busy || !changeReady
+												? "border-hairline bg-surface text-ink-dim"
+												: "border-control text-ink hover:bg-sunken",
+										)}
+									>
+										<ConfirmLabel
+											idle={t("ui.chat.ask_attest.action.confirm_change")}
+											confirming={confirming && busy}
+										/>
+									</button>
+								) : null}
 								<button
 									type="button"
 									disabled={busy}
@@ -1923,11 +2300,22 @@ const AskRow = ({
 									 * first-answer row does — see the `Decline`'s own note (design
 									 * round 1, D4: both rows or neither).
 									 */
-									className="rounded-md border border-transparent px-3 py-1.5 text-ink-muted text-sm hover:bg-sunken hover:text-ink"
+									className="h-8 rounded-md border border-transparent px-3 text-ink-muted text-body-sm hover:bg-row-hover hover:text-ink"
 								>
 									{t("ui.chat.asks.cancel")}
 								</button>
 							</div>
+							{confirmChangeWithheld ? (
+								/*
+								 * Why there is no Confirm change here (QA round 1, Q1): the recorded
+								 * answer was sent unconfirmed, and core keeps the weakest surface across
+								 * an answer and its changes, so no change can make it count. Saying so
+								 * beats a button main would refuse; main refuses it regardless.
+								 */
+								<p className="text-ink-dim text-meta">
+									{t("ui.chat.ask_attest.refusal.answer_unconfirmed")}
+								</p>
+							) : null}
 						</>
 					) : (
 						<button
@@ -1948,13 +2336,22 @@ const AskRow = ({
 								armChangeFocus.current = true;
 								setChanging(true);
 							}}
-							className="self-start rounded-md border border-control px-3 py-1.5 text-ink text-sm hover:bg-sunken"
+							className="h-8 self-start rounded-md border border-control px-3 text-ink text-body-sm hover:bg-row-hover"
 						>
 							{t("ui.chat.asks.change_answer")}
 						</button>
 					)}
 				</div>
 			) : null}
+			{/*
+			 * THE SETTLED FRAME'S FOOT (design spec S3): a closed question has no pinned
+			 * bar, so the id and its copy control sit at the frame's own foot instead.
+			 * The id is drawn once per expanded row - the collapsed row's copy of it is
+			 * hidden by `SettledRow` while the row is open - and this is the copyable
+			 * one. `justify-end` keeps it in the card's quiet corner, the same corner
+			 * the live card's foot uses.
+			 */}
+			{!canAnswer && !canDecline ? foot : null}
 			{/*
 			 * THE DISMISS DOOR (harness PR #2833, SA-D5), on an OPEN ask only and only
 			 * where the caller resolved `features.ask_dismiss` — see
@@ -1977,82 +2374,74 @@ const AskRow = ({
 			 * inside it answers the key first — the sibling TUI does the same with `esc
 			 * back`. The claim is cancelled here so the drawer's handler does not also fire.
 			 */}
-			{onDismiss !== undefined && canAnswer ? (
+			{/*
+			 * OPEN STATE ONLY: the closed-state trigger is the action band's trailing
+			 * quiet action (see the band above for why it cannot sit below it).
+			 */}
+			{onDismiss !== undefined && canAnswer && dismissOpen ? (
 				<div className="flex flex-col gap-2">
-					{dismissOpen ? (
-						<>
-							<p className="text-ink-muted text-meta">
-								{t("ui.chat.asks.dismiss.heading")}
-							</p>
-							{DISMISS_REASONS.map((reason) => (
-								<button
-									key={reason}
-									ref={reason === "moot" ? dismissFirstReason : undefined}
-									type="button"
-									/*
-									 * `aria-disabled`, NOT `disabled` (UX round 2, U2). A native `disabled`
-									 * drops the focused button out of the tab order and the browser resets
-									 * `document.activeElement` to BODY for the whole POST; the reader loses
-									 * their place on the very press that is supposed to keep it. The control
-									 * stays focusable, announces its disabled state, and ignores activation
-									 * in the handler.
-									 */
-									aria-disabled={busy ? true : undefined}
-									onClick={() => {
-										if (busy) return;
-										/*
-										 * THE REASON PRESS LEAVES THE CHOOSER UP (UX round 1, U3/U6): while the
-										 * POST is in flight the pressed row says so, and a refusal keeps the
-										 * choice on screen instead of collapsing the door the reader must
-										 * re-open and re-pick.
-										 */
-										setPressedReason(reason);
-										onDismiss(ask, reason);
-									}}
-									data-lo-ask-dismiss-reason={reason}
-									className={cn(
-										"flex w-full min-w-0 flex-col gap-0.5 rounded-md border border-control px-3 py-1.5 text-start hover:bg-sunken",
-										busy && "text-ink-dim",
-										pressedReason === reason && "bg-sunken",
-									)}
-								>
-									<span className="flex min-w-0 items-center gap-1.5 text-ink text-sm">
-										{pressedReason === reason ? (
-											<Check
-												aria-hidden="true"
-												className="size-3.5 shrink-0 text-ink-muted"
-											/>
-										) : null}
-										<span className="min-w-0 break-words">
-											{dismissReasonTitle(reason)}
-										</span>
-									</span>
-									<span className="truncate text-ink-muted text-meta">
-										{dismissSending && pressedReason === reason
-											? t("ui.chat.asks.dismiss.in_flight")
-											: dismissReasonNote(reason)}
-									</span>
-								</button>
-							))}
-							<button
-								type="button"
-								onClick={closeDismiss}
-								className="self-start rounded-md border border-transparent px-3 py-1.5 text-ink-muted text-sm hover:bg-sunken hover:text-ink"
-							>
-								{t("ui.chat.asks.dismiss.cancel")}
-							</button>
-						</>
-					) : (
+					<p className="text-ink-muted text-meta">
+						{t("ui.chat.asks.dismiss.heading")}
+					</p>
+					{DISMISS_REASONS.map((reason) => (
 						<button
-							ref={dismissTrigger}
+							key={reason}
+							ref={reason === "moot" ? dismissFirstReason : undefined}
 							type="button"
-							disabled={busy}
-							onClick={() => setDismissOpen(true)}
-							className="self-start rounded-md border border-transparent px-3 py-1.5 text-ink-muted text-sm hover:bg-sunken hover:text-ink disabled:text-ink-dim"
+							/*
+							 * `aria-disabled`, NOT `disabled` (UX round 2, U2). A native `disabled`
+							 * drops the focused button out of the tab order and the browser resets
+							 * `document.activeElement` to BODY for the whole POST; the reader loses
+							 * their place on the very press that is supposed to keep it. The control
+							 * stays focusable, announces its disabled state, and ignores activation
+							 * in the handler.
+							 */
+							aria-disabled={busy ? true : undefined}
+							onClick={() => {
+								if (busy) return;
+								/*
+								 * THE REASON PRESS LEAVES THE CHOOSER UP (UX round 1, U3/U6): while the
+								 * POST is in flight the pressed row says so, and a refusal keeps the
+								 * choice on screen instead of collapsing the door the reader must
+								 * re-open and re-pick.
+								 */
+								setPressedReason(reason);
+								onDismiss(ask, reason);
+							}}
+							data-lo-ask-dismiss-reason={reason}
+							className={cn(
+								"flex w-full min-w-0 flex-col gap-0.5 rounded-md border border-control px-3 py-1.5 text-start hover:bg-row-hover",
+								busy && "text-ink-dim",
+								pressedReason === reason && "bg-sunken",
+							)}
 						>
-							{t("ui.chat.asks.dismiss.trigger")}
+							<span className="flex min-w-0 items-center gap-1.5 text-ink text-body-sm">
+								{pressedReason === reason ? (
+									<Check
+										aria-hidden="true"
+										className="size-3.5 shrink-0 text-ink-muted"
+									/>
+								) : null}
+								<span className="min-w-0 break-words">
+									{dismissReasonTitle(reason)}
+								</span>
+							</span>
+							<span className="truncate text-ink-muted text-meta">
+								{dismissSending && pressedReason === reason
+									? t("ui.chat.asks.dismiss.in_flight")
+									: dismissReasonNote(reason)}
+							</span>
 						</button>
-					)}
+					))}
+					<button
+						type="button"
+						onClick={closeDismiss}
+						className="h-8 self-start rounded-md border border-transparent px-3 text-ink-muted text-body-sm hover:bg-row-hover hover:text-ink"
+					>
+						{t("ui.chat.asks.dismiss.cancel")}
+					</button>
+					{/* The chooser is a step, not a different card: the id stays in the foot. */}
+					{foot}
 				</div>
 			) : null}
 		</div>
@@ -2074,12 +2463,71 @@ const HELD_SLOT_FRAME = "rounded-md border border-hairline";
  */
 export const LAPSE_NOTE_CLEAR_MS = 8000;
 
+/**
+ * ONE SETTLED ROW, WITH ITS OWN OPEN STATE (design spec S3).
+ *
+ * The disclosure is CONTROLLED here for one reason: the id belongs at the row's
+ * end while the row is closed and at the FOOT of the expanded frame once it
+ * opens (beside the copy control), so the row has to know whether it is open to
+ * draw it exactly once. The id also rides the trigger's accessible name in both
+ * states (`Answered - <question>, a-745e`), which is how a screen reader can
+ * match the id a chat message quotes.
+ *
+ * `summaryAlign="firstLine"` puts the chevron and the badge on the question's
+ * FIRST line instead of centring them over a five-line block (D12), and the
+ * chevron takes `ink-muted`: `ink-disabled` is exempt from every contrast floor,
+ * which is wrong for the surface's only affordance.
+ *
+ * The summary is a render prop because the id's visibility depends on `open`.
+ */
+const SettledRow = ({
+	label,
+	held,
+	summary,
+	children,
+}: {
+	label: string;
+	held: boolean;
+	summary: (open: boolean) => ReactNode;
+	children: ReactNode;
+}) => {
+	const [open, setOpen] = useState(false);
+	return (
+		<Disclosure
+			open={open}
+			onOpenChange={setOpen}
+			summaryAlign="firstLine"
+			triggerClassName={cn(
+				"text-ink hover:bg-row-hover hover:text-ink",
+				held && "rounded-t-[9px]",
+			)}
+			chevronClassName="text-ink-muted"
+			/*
+			 * TWO RAILS, NOT THREE (design review round 1, D2 = spec D14). The old row drew
+			 * the chevron on its own edge (x=33 at 400), the pill at x=48 and the card's
+			 * question at x=41 - a 7px jog between a settled row and the card it files
+			 * under. `gap-0` puts the summary's own column on the card's text rail (42 against
+			 * the card's padded 41, one pixel) and leaves the chevron as a hanging mark about
+			 * 4px inside the card's border line (33 against the border at 28 at 400), which is
+			 * the outline convention this reads like.
+			 */
+			rowClassName="min-h-7 gap-0 py-1"
+			triggerLabel={label}
+			summary={summary(open)}
+		>
+			{children}
+		</Disclosure>
+	);
+};
+
 export const AskPanel = ({
 	view,
+	revealPending,
 	onAnswer,
 	onDecline,
 	onRevise,
 	onDismiss,
+	onConfirm,
 	answering = false,
 	outcomes,
 	nowMs,
@@ -2088,8 +2536,12 @@ export const AskPanel = ({
 	conversationOf,
 	onCommand,
 	commandPlacementOf,
+	approvalSessionIdOf,
+	approvalPlacement,
 	className,
 }: AskPanelProps) => {
+	/* The filter chips format their own counts, so this panel is a leaf too. */
+	useI18nLocale();
 	/*
 	 * AN UNREAD FRAME DRAWS NOTHING; AN EMPTY ONE STATES ITS EMPTINESS.
 	 *
@@ -2162,6 +2614,7 @@ export const AskPanel = ({
 	 * with a queue whose rows change under it.
 	 */
 	const [filter, setFilter] = useState<AskFilter>("all");
+	if (revealPending && filter === "settled") setFilter("all");
 	/* The settled rows print the same daemon payload as the card; same isolate. */
 	const dir = useTextDirection();
 	const showPending = filter !== "settled";
@@ -2575,10 +3028,14 @@ export const AskPanel = ({
 	 * into two ways of showing one ask. The key rides on the row because every caller
 	 * is a list.
 	 */
-	const askRow = (presentation: (typeof view.rows)[number]) => (
+	const askRow = (
+		presentation: (typeof view.rows)[number],
+		questionInDisclosure = false,
+	) => (
 		<AskRow
 			key={presentation.ask.ask_id}
 			presentation={presentation}
+			questionInDisclosure={questionInDisclosure}
 			nowMs={nowMs}
 			answering={answering}
 			outcome={outcomes?.[presentation.ask.ask_id]}
@@ -2588,9 +3045,12 @@ export const AskPanel = ({
 			onDecline={onDecline}
 			onRevise={onRevise}
 			onDismiss={onDismiss === undefined ? undefined : dismissAsk}
+			onConfirm={onConfirm}
 			conversationOf={conversationOf}
 			onCommand={onCommand}
 			placement={commandPlacementOf?.(presentation.ask) ?? UNKNOWN_PLACEMENT}
+			approvalSessionId={approvalSessionIdOf?.(presentation.ask)}
+			approvalPlacement={approvalPlacement}
 			onRunRequest={onCommand === undefined ? undefined : requestRun}
 		/>
 	);
@@ -2646,8 +3106,10 @@ export const AskPanel = ({
 		 * accessible name as well.
 		 */
 		const word = askStatusWord(presentation.status);
+		// Only the expanded card can host links. Keep the trigger's visible text
+		// and accessible name on the same inert prose and link labels.
 		const question =
-			presentation.ask.questions[0]?.question ??
+			markdownToText(presentation.ask.questions[0]?.question ?? "") ||
 			t("ui.chat.ask_panel.no_question_text");
 		/*
 		 * THE REFUSAL TRAVELS WITH THE ROW (UX round 1, U1 = design round 1, D1).
@@ -2671,16 +3133,17 @@ export const AskPanel = ({
 		 */
 		const dismissal = outcomes?.[presentation.ask.ask_id]?.dismissed;
 		return (
-			<Disclosure
+			/*
+			 * KEYED BY THE ASK, NOT BY THE SLOT (agent review round 1, M1). `SettledRow` holds
+			 * the row's own `open` state, so an unkeyed list reconciles it by POSITION: a newer
+			 * ask settling above an expanded row moved the expansion onto its neighbour. The
+			 * old `Disclosure` carried `key={ask_id}` here; the wrapper has to carry it now.
+			 */
+			<SettledRow
 				key={presentation.ask.ask_id}
-				triggerClassName={cn(
-					"text-ink hover:bg-row-hover hover:text-ink",
-					held && "rounded-t-[9px]",
-				)}
-				chevronClassName="text-ink-dim"
-				rowClassName="min-h-7 py-1"
-				triggerLabel={`${word} - ${question}`}
-				summary={
+				label={`${word} - ${question}, ${presentation.ask.ask_id}`}
+				held={held}
+				summary={(open) => (
 					<span className="flex min-w-0 flex-col gap-0.5">
 						<span className="flex min-w-0 items-start gap-1.5">
 							{/*
@@ -2699,23 +3162,38 @@ export const AskPanel = ({
 								{word}
 							</Badge>
 							{/*
-							 * THE QUESTION WRAPS (operator ask, 2026-10-05): "full
-							 * questions not truncated" is what he asked for, and a
-							 * `truncate` here is what put the whole question behind a
-							 * tooltip instead of on the row. `break-words` so a long
-							 * unbroken token cannot push the row wider than the pane.
+							 * THE QUESTION WRAPS (operator ask, 2026-10-05; upheld again by his
+							 * a-427e decision on 2026-11-23): full questions, not truncated. The
+							 * answer line below keeps its own two-line clamp - the full text is
+							 * one press away in the frame, and this is the row that says what
+							 * the question was.
+							 *
+							 * `flex-1` gives the column the room the id leaves, so the id sits
+							 * at the row's END on the first line rather than wherever a short
+							 * question happens to stop.
 							 */}
-							{/*
-							 * THE ANSWER SITS IN THE QUESTION'S COLUMN (design round 1, D1): as a
-							 * sibling of the chip row it started under the chevron, so a stack of
-							 * settled rows scanned chip, question, then an answer jutting left.
-							 */}
-							<span className="flex min-w-0 flex-col gap-0.5">
+							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className="min-w-0 whitespace-normal break-words text-ink text-meta">
 									{isolateValue(question, dir)}
 								</span>
 								{settledAnswerLine(presentation)}
 							</span>
+							{/*
+							 * THE ID, RIGHT-ALIGNED ON THE COLLAPSED ROW (design spec S3). It is
+							 * the row's own copy of the string a user quotes in chat - quiet mono
+							 * in the muted ink, and the reason `Withdrawn` is no longer a status
+							 * with no trace. Hidden while the row is open: the expanded frame's
+							 * foot draws the copyable one, and printing it twice would put the
+							 * same token 20px apart.
+							 */}
+							{open ? null : (
+								<span
+									data-lo-ask-id=""
+									className="shrink-0 self-start font-mono text-ink-muted text-mono-sm"
+								>
+									{presentation.ask.ask_id}
+								</span>
+							)}
 						</span>
 
 						{refusal === null ? null : (
@@ -2740,10 +3218,10 @@ export const AskPanel = ({
 							</span>
 						)}
 					</span>
-				}
+				)}
 			>
-				<div className="pt-1.5">{askRow(presentation)}</div>
-			</Disclosure>
+				<div className="pt-1.5">{askRow(presentation, true)}</div>
+			</SettledRow>
 		);
 	};
 
@@ -2799,7 +3277,22 @@ export const AskPanel = ({
 							: "text-ink-muted hover:bg-row-hover hover:text-ink",
 					)}
 				>
-					{t("ui.chat.ask_panel.filter.chip", { label, count })}
+					{/*
+					 * THE COUNT IS ITS OWN TOKEN (design spec S4): the same quiet register
+					 * as the tab strip's counts - a tabular numeral in `ink-muted` - so a
+					 * pressed chip does not turn its number into part of the label, and the
+					 * old boxed badge and `· n` suffix stop being two spellings of one style.
+					 *
+					 * ONE INLINE SPAN, WITH A REAL SPACE: a flex pair would put the two
+					 * words in separate items, and the accessible name would be `All2` -
+					 * the CSS gap is invisible to it.
+					 */}
+					<span>
+						{label}{" "}
+						<span className="tabular-nums text-ink-muted">
+							{formatNumber(count)}
+						</span>
+					</span>
 				</button>
 			))}
 		</fieldset>
@@ -2988,7 +3481,7 @@ export const AskPanel = ({
 					 * row, a legend above them names twice what the rows already say.
 					 */}
 					{showPending && shown.pending.length > 0 ? (
-						<p className="px-3 pt-1 text-ink-dim text-meta">
+						<p className="px-3 pt-2 font-medium text-ink-muted text-meta">
 							{t("ui.chat.asks.settled_heading")}
 						</p>
 					) : null}
@@ -3006,3 +3499,56 @@ export const AskPanel = ({
 		</div>
 	);
 };
+
+/**
+ * Whether the change row must NOT offer Confirm change (QA round 1, Q1): the row
+ * says how the recorded answer was stamped, and that stamp is not one the guard
+ * trusts, so core's weakest-surface fold could never make a confirmed change count.
+ * An absent stamp (an older row) is not known, so the control stays and main decides.
+ */
+export const askConfirmChangeWithheld = (ask: PendingAsk): boolean => {
+	const surface = ask.answered_by?.surface;
+	return typeof surface === "string" && !GUARD_TRUSTED_SURFACES.has(surface);
+};
+
+/**
+ * Core's `asks.surfaces.GUARD_TRUSTED_SURFACES`, mirrored for the change row's
+ * presentation only (main's `src/main/ask-attest.ts` holds the enforcing copy).
+ */
+const GUARD_TRUSTED_SURFACES: ReadonlySet<string> = new Set([
+	"terminal",
+	"tui",
+	"desktop",
+	"mirror",
+]);
+
+/**
+ * The confirm control's label, sized to the WIDER of its idle and in-flight words
+ * so the row does not shift while main's sheet is up (design round 1, D6): both
+ * are stacked in one grid cell and the one not shown is invisible, never removed.
+ */
+function ConfirmLabel({
+	idle,
+	confirming,
+}: {
+	idle: string;
+	confirming: boolean;
+}) {
+	const progress = t("ui.chat.ask_attest.action.confirming");
+	return (
+		<span className="inline-grid">
+			<span
+				className={cn("col-start-1 row-start-1", confirming && "invisible")}
+				aria-hidden={confirming}
+			>
+				{idle}
+			</span>
+			<span
+				className={cn("col-start-1 row-start-1", !confirming && "invisible")}
+				aria-hidden={!confirming}
+			>
+				{progress}
+			</span>
+		</span>
+	);
+}

@@ -821,17 +821,31 @@ test("future asks production and fixture-only deltas select the existing native 
 		new URL("../.github/workflows/ci.yml", import.meta.url),
 		"utf8",
 	);
-	assert(workflow.includes("needs.changes.outputs.pack != 'false'"));
-	assert(
-		workflow.includes(
-			"needs.audit.result == 'success' || needs.audit.result == 'skipped'",
-		),
-	);
+	// Option 2B consolidates PR static gates into `ci-gate` (steps gated by
+	// `steps.classify.outputs.* != 'false'`) and moves macOS native proofs +
+	// `npx` smoke to `full-suite.yml`.
+	assert(workflow.includes("steps.classify.outputs.lint != 'false'"));
+	assert(workflow.includes("steps.classify.outputs.types != 'false'"));
+	assert(workflow.includes("steps.classify.outputs.audit != 'false'"));
 	const fullSuite = readFileSync(
 		new URL("../.github/workflows/full-suite.yml", import.meta.url),
 		"utf8",
 	);
-	assert(fullSuite.includes("needs.changes.outputs.pack != 'false'"));
+	// The gate's native selection is DIFF-derived, not `--all`-derived: `pack` is
+	// true for every diff on this path, and gating on it charged every backend PR
+	// a macOS slot. Pinned by the output name the classifier emits.
+	assert(
+		fullSuite.includes("needs.changes.outputs.native != 'false'"),
+		"native-proofs must be selected by the diff-derived scope, not by pack",
+	);
+	assert(
+		fullSuite.includes("native: ${{ steps.native.outputs.native }}"),
+		"the changes job must publish the native scope output",
+	);
+	assert(
+		fullSuite.includes("needs: [changes, build-renderer-for-native]"),
+		"native-proofs must depend on changes and the prebuilt Linux renderer",
+	);
 });
 test("merge-gate native-proofs job performs real native capture and always uploads measurements", () => {
 	const workflow = readFileSync(

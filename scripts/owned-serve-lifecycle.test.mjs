@@ -127,7 +127,7 @@ def main():
 /** The entry every fixture bundle builds: the manager and the launch plan under
  * test, with `electron`, `logger` and `config` replaced by stubs. */
 const FIXTURE_ENTRY =
-	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline";';
+	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/desktop-idle-update"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
 
 /**
  * The one substitution set the whole file shares.
@@ -183,6 +183,7 @@ async function buildFixture(plugins) {
 const bundle = await buildFixture([isolatedMain()]);
 const {
 	BackendServiceManager,
+	DesktopIdleUpdateChannel,
 	ownedServeLaunch,
 	consoleInterpreter,
 	windowsInterpreterCandidates,
@@ -192,6 +193,12 @@ const {
 	READINESS_POLL_INTERVAL_MS,
 	LAUNCHER_PROBE_WORST_MS,
 	READINESS_BUDGET_MS,
+	READINESS_WALL_WORST_MS,
+	SHELL_PATH_TIMEOUT_MS,
+	SHELL_PATH_ANSWER_GRACE_MS,
+	OWNED_RECORD_WINDOW_MS,
+	PROBE_TIMEOUT_MS,
+	createHeadlessFirstRunSetup,
 	createQuitExitDeadline,
 	quitExitDeadlineMs,
 	readinessPollDelayMs,
@@ -917,13 +924,14 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			{ loader: "ts" },
 		)
 	).code;
-	for (const outcome of ["ok", "failed", "stuck"]) {
+	for (const outcome of ["ok", "failed", "stuck", "preview"]) {
 		const app = new EventEmitter();
 		let quit = 0;
 		let exit = null;
 		let resolve;
 		let reject;
-		let done = false;
+		let done = outcome === "preview";
+		let previewPending = outcome === "preview";
 		const hooks = () => {};
 		app.on("before-quit", hooks);
 		app.on("will-quit", hooks);
@@ -965,6 +973,18 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 * below); the record's own exactly-once rule is `relaunch-pending`'s and is
 		 * covered by `scripts/relaunch-during-quit-proof.test.mjs`, not restated here.
 		 */
+		/*
+		 * The voice rig's synchronous stop, which the handler runs above the
+		 * owned-cleanup guard. Counted, not merely supplied: a stub that only
+		 * silenced `qwenVoice is not defined` would stay green if the call were
+		 * removed, which is the regression it exists to catch.
+		 */
+		const qwenVoiceStub = {
+			stops: 0,
+			stopNow() {
+				this.stops++;
+			},
+		};
 		const relaunchPendingStub = {
 			scheduled: [],
 			hasPending: () => false,
@@ -999,6 +1019,8 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			backendService,
 			viewerEndpoint: viewerEndpointStub,
 			viewerRecord: viewerRecordStub,
+			qwenVoice: qwenVoiceStub,
+			stopHeifPreviews: () => (previewPending ? pending : null),
 			activeUpdateService: null,
 			relaunchPending: relaunchPendingStub,
 			logger: { error: (message) => errors.push(String(message)) },
@@ -1008,6 +1030,34 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			OWNED_STOP_WORST_MS,
 			READINESS_POLL_INTERVAL_MS,
 			LAUNCHER_PROBE_WORST_MS,
+			/*
+			 * The headless first-run deadline sits between the quit failsafe and the
+			 * before-quit handler in index.ts, so the extracted slice evaluates it and
+			 * the handler reads its `failed()`. Supplying the terms below is the
+			 * same rule the binds above follow: the SHIPPED constants and factory,
+			 * never a paraphrase of them - the slice's own arithmetic is what the
+			 * assertions at the foot of this test tie to `quitExitDeadlineMs`.
+			 */
+			READINESS_WALL_WORST_MS,
+			SHELL_PATH_TIMEOUT_MS,
+			SHELL_PATH_ANSWER_GRACE_MS,
+			OWNED_RECORD_WINDOW_MS,
+			PROBE_TIMEOUT_MS,
+			createHeadlessFirstRunSetup,
+			/*
+			 * The mode is a REAL member of the shipped union and the one that leaves
+			 * the setup idle: `begin()` arms only on `headless`. This test is about
+			 * the quit paths of a launched, windowed run, and `headless` is covered
+			 * by `scripts/window-mode.test.mjs` and the first-run tests.
+			 */
+			windowLaunch: { mode: "normal" },
+			/*
+			 * Inert by construction: an idle setup never calls `onFailure`, so this
+			 * closure is named at slice-evaluation time and can never run. Left as a
+			 * recorder rather than a silent no-op - were it ever reached, `app.quit`
+			 * would move and the `quit === 0` assertion below would say so.
+			 */
+			endHeadlessRun: (why) => errors.push(String(why)),
 			createQuitExitDeadline: (input) => {
 				deadlineConstructions.push(input);
 				return createQuitExitDeadline(input);
@@ -1027,13 +1077,26 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 				prevented++;
 			},
 		});
+		assert.equal(
+			qwenVoiceStub.stops,
+			1,
+			"one will-quit pass stops the voice rig exactly once",
+		);
 		app.emit("will-quit", {
 			preventDefault() {
 				prevented++;
 			},
 		});
-		assert.equal(stops, 1);
+		// Once per pass, not once per quit: the handler is re-entered by design and
+		// `stopNow` is idempotent, so the second pass stops it again.
+		assert.equal(qwenVoiceStub.stops, 2);
+		assert.equal(stops, outcome === "preview" ? 0 : 1);
 		assert.equal(quit, 0);
+		assert.equal(
+			exit,
+			null,
+			"the quit is held while preview cleanup is pending",
+		);
 		assert.equal(prevented, 2);
 		assert.ok(app.listeners("before-quit").includes(hooks));
 		assert.ok(app.listeners("will-quit").includes(hooks));
@@ -1087,6 +1150,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 * only a teardown placed above that return runs.
 		 */
 		done = true;
+		previewPending = false;
 		const stoppedBeforeEarlyReturn = viewerRecordStub.stopped;
 		const preventedBeforeEarlyReturn = prevented;
 		app.emit("will-quit", {
@@ -1132,7 +1196,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			`bound ${timers[0].ms} ms must stay within its margin of ${derived} ms`,
 		);
 		if (outcome === "failed") reject(Error("cleanup"));
-		else if (outcome === "ok") {
+		else if (outcome === "ok" || outcome === "preview") {
 			done = true;
 			resolve();
 		}
@@ -1166,7 +1230,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 * catch's own `app.exit(1)`.
 		 */
 		assert.equal(quit, 0);
-		assert.equal(exit, outcome === "ok" ? 0 : 1);
+		assert.equal(exit, outcome === "failed" ? 1 : 0);
 		assert.equal(
 			cleared.length,
 			1,
@@ -1175,14 +1239,195 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 	}
 });
 
-test("native update handoff awaits owned cleanup before markers/watchdog/install", async () => {
-	const source = readFileSync("src/main/update-service.ts", "utf8");
-	const start = source.indexOf('ipcMain.handle("quit-and-install",');
-	const end = source.indexOf("\n\t\t/**", start);
+test("index will-quit hands off a pre-staged stay-closed update only at clean exit terminals", async () => {
+	const source = readFileSync("src/main/index.ts", "utf8");
+	const start = source.indexOf("const QUIT_FAILSAFE_MARGIN_MS");
+	const end = source.indexOf("// Handle before-quit", start);
 	const code = (await transform(source.slice(start, end), { loader: "ts" }))
 		.code;
+
+	const runScenario = async ({
+		outcome,
+		headlessFailed = false,
+		reopenPending = false,
+	}) => {
+		const app = new EventEmitter();
+		const events = [];
+		let exit = null;
+		let resolve;
+		let reject;
+		let done = outcome === "sync-clean" || outcome === "preview";
+		const previewPending = outcome === "preview";
+		app.quit = () => events.push("quit");
+		app.exit = (c) => {
+			exit = c;
+			events.push(`exit:${c}`);
+		};
+		app.relaunch = () => events.push("relaunch");
+		const pending = new Promise((r, j) => {
+			resolve = r;
+			reject = j;
+		});
+		const timers = [];
+		let stayClosed = false;
+		const activeUpdateService = {
+			handoffs: 0,
+			handoffStagedUpdateForExplicitQuit() {
+				this.handoffs++;
+				stayClosed = true;
+				events.push("handoff-explicit-quit");
+				return true;
+			},
+			inFlightInstallOwnsRelaunch() {
+				return stayClosed;
+			},
+		};
+		const relaunchPendingStub = {
+			hasPending: () => reopenPending,
+			scheduleOnExit() {
+				events.push("schedule-reopen");
+			},
+		};
+		const backendService = {
+			isOwnedCleanupComplete: () => done,
+			stop: (isRestart) => {
+				events.push(`backend-stop:${isRestart}`);
+				return pending;
+			},
+		};
+		const sandbox = {
+			app,
+			backendService,
+			viewerEndpoint: { close() {} },
+			viewerRecord: { stop() {} },
+			qwenVoice: { stopNow() {} },
+			stopHeifPreviews: () => (previewPending ? pending : null),
+			activeUpdateService,
+			relaunchPending: relaunchPendingStub,
+			logger: {
+				info: () => {},
+				warn: () => {},
+				error: () => {},
+			},
+			LogFileType: { BACKEND: "backend" },
+			INTERPRETER_RESOLUTION_WORST_MS,
+			OWNED_STOP_WORST_MS,
+			READINESS_POLL_INTERVAL_MS,
+			LAUNCHER_PROBE_WORST_MS,
+			READINESS_WALL_WORST_MS,
+			SHELL_PATH_TIMEOUT_MS,
+			SHELL_PATH_ANSWER_GRACE_MS,
+			OWNED_RECORD_WINDOW_MS,
+			PROBE_TIMEOUT_MS,
+			createHeadlessFirstRunSetup: () => ({
+				failed: () => headlessFailed,
+			}),
+			windowLaunch: { mode: "normal" },
+			endHeadlessRun: () => {},
+			createQuitExitDeadline,
+			quitExitDeadlineMs,
+			setTimeout: (fn, ms) => {
+				const timer = { fn, ms, unref: () => {} };
+				timers.push(timer);
+				return timer;
+			},
+			clearTimeout: () => {},
+		};
+		vm.runInNewContext(code, sandbox);
+		app.emit("will-quit", { preventDefault() {} });
+		if (outcome === "ok" || outcome === "preview") {
+			done = true;
+			resolve();
+			await new Promise((r) => setImmediate(r));
+		} else if (outcome === "failed") {
+			reject(new Error("cleanup failed"));
+			await new Promise((r) => setImmediate(r));
+		} else if (outcome === "stuck") {
+			timers[0].fn();
+		}
+		return { handoffs: activeUpdateService.handoffs, events, exit };
+	};
+
+	// Clean async backend stop: handoff runs ONCE after backendService.stop(false)
+	// and BEFORE scheduleReopenAtQuitTerminal() (which stands down).
+	const asyncOk = await runScenario({ outcome: "ok" });
+	assert.equal(asyncOk.handoffs, 1);
+	assert.equal(asyncOk.exit, 0);
+	assert.ok(
+		asyncOk.events.indexOf("backend-stop:false") <
+			asyncOk.events.indexOf("handoff-explicit-quit"),
+		`expected handoff after backend stop: ${JSON.stringify(asyncOk.events)}`,
+	);
+	assert.equal(
+		asyncOk.events.lastIndexOf("schedule-reopen") <
+			asyncOk.events.indexOf("handoff-explicit-quit"),
+		true,
+		`expected scheduleReopenAtQuitTerminal to stand down after handoff: ${JSON.stringify(asyncOk.events)}`,
+	);
+
+	// Clean async preview-only cleanup: handoff runs ONCE.
+	const asyncPreview = await runScenario({ outcome: "preview" });
+	assert.equal(asyncPreview.handoffs, 1);
+	assert.equal(asyncPreview.exit, 0);
+
+	// Clean sync early return: handoff runs ONCE.
+	const syncClean = await runScenario({ outcome: "sync-clean" });
+	assert.equal(syncClean.handoffs, 1);
+
+	// Negative controls: NEVER hand off on failure, failsafe, failed first-run,
+	// or pending user reopen.
+	for (const [label, opts] of [
+		["failed cleanup", { outcome: "failed" }],
+		["stuck failsafe", { outcome: "stuck" }],
+		["sync headless failed", { outcome: "sync-clean", headlessFailed: true }],
+		["async headless failed", { outcome: "ok", headlessFailed: true }],
+		["sync reopen pending", { outcome: "sync-clean", reopenPending: true }],
+		["async reopen pending", { outcome: "ok", reopenPending: true }],
+	]) {
+		const result = await runScenario(opts);
+		assert.equal(
+			result.handoffs,
+			0,
+			`${label} must never invoke explicit-Quit handoff (${JSON.stringify(result.events)})`,
+		);
+	}
+});
+
+test("native update handoff awaits owned cleanup before markers/watchdog/install", async () => {
+	const source = readFileSync("src/main/update-service.ts", "utf8").replace(
+		/\r\n/g,
+		"\n",
+	);
+	// The IPC lease is exercised through registered handlers in update-robustness;
+	// this slice pins the ordering of effects within the native handoff itself.
+	// `quit-and-install` now delegates to `prepareAppInstall` and `commitAppInstall`
+	// (shared with the combined updater), so all three are compiled together into a
+	// minimal class to exercise the real source end-to-end.
+	const start = source.indexOf(
+		'this.registerStandaloneAppOperation("quit-and-install",',
+	);
+	const end = source.indexOf("ipcMain.handle(", start);
+	assert.ok(start !== -1 && end > start, "app install registration not found");
+	const sliceMethod = (signature) => {
+		const methodStart = source.indexOf(signature);
+		const methodEnd = source.indexOf("\n\t}\n", methodStart);
+		assert.ok(
+			methodStart !== -1 && methodEnd > methodStart,
+			`${signature.trim()} not found`,
+		);
+		return source.slice(methodStart, methodEnd + "\n\t}\n".length);
+	};
+	const prepareMethod = sliceMethod("\tprivate async prepareAppInstall(");
+	const commitMethod = sliceMethod("\tprivate async commitAppInstall(");
+	const code = (
+		await transform(
+			`class UpdateHandoffSlice {\n${prepareMethod}\n${commitMethod}\n\tregister() {\n${source.slice(start, end)}\n\t}\n}\nUpdateHandoffSlice;`,
+			{ loader: "ts" },
+		)
+	).code;
 	for (const failed of [false, true]) {
 		const actions = [];
+		const stopArgs = [];
 		let resolve;
 		let reject;
 		const pending = new Promise((r, j) => {
@@ -1190,48 +1435,7 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			reject = j;
 		});
 		let handler;
-		const owner = {
-			installPreflightInFlight: false,
-			runInstallPreflight: async () => null,
-			/*
-			 * The app-owned staging is a collaborator of this handler now, and this
-			 * slice is about the ORDER of the owned cleanup against the handoff - so it
-			 * is stubbed to refuse, which is the Squirrel path this case pins
-			 * (`stageInstallerHandoff` refusing is exactly "stage it the old
-			 * way"). The direct path's own ordering is pinned in
-			 * `scripts/update-shipit.test.mjs`, against the shipped service rather than
-			 * a slice.
-			 */
-			stageInstallerHandoff: async () => ({ kind: "fallback" }),
-			startInstaller: () => null,
-			/*
-			 * The pre-quit phases are announced on the update surface (UX U5), and this
-			 * slice has no renderer: what is asserted here is the ORDER of the owned
-			 * cleanup against the handoff, and the phases are asserted against the
-			 * shipped service in `scripts/update-shipit.test.mjs`.
-			 */
-			reportInstallProgress: () => {},
-			backendService: {
-				stop: () => {
-					actions.push("stop");
-					return pending;
-				},
-				setAutoUpdating: () => {},
-			},
-			lastUpdateInfo: { version: "9.9.9" },
-			launchWatchdog: () => {
-				actions.push("watchdog");
-				return null;
-			},
-			markerDir: () => home,
-			downloadHelper: () => null,
-		};
 		const context = {
-			ipcMain: {
-				handle: (_, f) => {
-					handler = f;
-				},
-			},
 			logger: { info() {}, error() {} },
 			LogFileType: { UPDATE_SERVICE: "update" },
 			/*
@@ -1240,7 +1444,11 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			 * this handoff only ever runs in a packaged app - so the context has to
 			 * answer it, or the handler returns before the cleanup this test is about.
 			 */
-			app: { getVersion: () => "9.9.8", isPackaged: true },
+			app: {
+				getVersion: () => "9.9.8",
+				isPackaged: true,
+				quit: () => actions.push("app-quit"),
+			},
 			/*
 			 * The handler now reads the MAIN locale store when it decides whether the
 			 * pending marker may carry a language. This slice is about the ORDER of the
@@ -1259,14 +1467,66 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 				actions.push("marker");
 				return marker;
 			},
-			autoUpdater: { quitAndInstall: () => actions.push("install") },
+			clearPendingInstallMarker: () => {
+				actions.push("clear-marker");
+			},
+			autoUpdater: {
+				quitAndInstall: () => actions.push("quit-and-install"),
+			},
+			process: { platform: "darwin" },
 		};
-		const run = vm.runInNewContext(`(function(){${code}})`, context);
-		run.call(owner);
-		const result = handler();
+		const Slice = vm.runInNewContext(code, context);
+		const owner = Object.assign(Object.create(Slice.prototype), {
+			updateStage: "idle",
+			registerStandaloneAppOperation: (_, run) => {
+				handler = run;
+			},
+			runInstallPreflight: async () => null,
+			/*
+			 * The app-owned staging is a collaborator of this handler now, and this
+			 * slice is about the ORDER of the owned cleanup against the handoff - so it
+			 * is stubbed to refuse, which is the Squirrel path this case pins
+			 * (`stageInstallerHandoff` refusing is exactly "stage it the old
+			 * way"). The direct path's own ordering is pinned in
+			 * `scripts/update-shipit.test.mjs`, against the shipped service rather than
+			 * a slice.
+			 */
+			stageInstallerHandoff: async () => ({ kind: "fallback" }),
+			startInstaller: () => null,
+			abortInstaller: () => actions.push("abort"),
+			startNativeFallback: () => actions.push("install"),
+			/*
+			 * The pre-quit phases are announced on the update surface (UX U5), and this
+			 * slice has no renderer: what is asserted here is the ORDER of the owned
+			 * cleanup against the handoff, and the phases are asserted against the
+			 * shipped service in `scripts/update-shipit.test.mjs`.
+			 */
+			reportInstallProgress: () => {},
+			sendInstallBlock: () => actions.push("block"),
+			backendService: {
+				stop: (preserveAutoUpdating) => {
+					stopArgs.push(preserveAutoUpdating);
+					actions.push("stop");
+					return pending;
+				},
+				checkIsAutoUpdating: () => false,
+				setAutoUpdating: () => {},
+			},
+			lastUpdateInfo: { version: "9.9.9" },
+			launchWatchdog: () => {
+				actions.push("watchdog");
+				return null;
+			},
+			markerDir: () => home,
+			downloadHelper: () => null,
+		});
+		owner.register();
+		assert.equal(typeof handler, "function", "quit-and-install handler bound");
+		const result = handler(() => () => {});
 		await new Promise((r) => setImmediate(r));
 		assert.deepEqual(actions, ["stop"]);
-		assert.equal(owner.installPreflightInFlight, true);
+		assert.deepEqual(stopArgs, [false]);
+		assert.equal(owner.updateStage, "installing");
 		if (failed) reject(Error("unconfirmed"));
 		else resolve();
 		assert.equal(await result, !failed);
@@ -1274,6 +1534,7 @@ test("native update handoff awaits owned cleanup before markers/watchdog/install
 			actions,
 			failed ? ["stop"] : ["stop", "watchdog", "marker", "install"],
 		);
+		assert.equal(owner.updateStage, failed ? "idle" : "installing");
 	}
 	assert.doesNotMatch(
 		source,
@@ -2086,9 +2347,9 @@ test("fatal and synchronous exit use owned manager without selecting processes",
 	vm.runInNewContext(code, {
 		process: processFixture,
 		backendService,
+		stopHeifPreviewsNow: () => calls.push(["preview-emergency"]),
 		logger: { error() {} },
 		LogFileType: { BACKEND: "backend" },
-		posthogClient: { shutdown: () => calls.push(["telemetry"]) },
 		scheduleReopenAtQuitTerminal: () => reopens.push("crash"),
 	});
 	processFixture.emit("uncaughtException", Error("fatal"));
@@ -2100,7 +2361,9 @@ test("fatal and synchronous exit use owned manager without selecting processes",
 		"the crash exit completes a recorded reopen before the process goes (#755)",
 	);
 	processFixture.emit("exit");
-	assert.deepEqual(calls.slice(2), [["emergency"], ["telemetry"]]);
+	// Main constructs no PostHog client any more (2026-11-24, opt-in telemetry
+	// is renderer-only), so the exit path has no telemetry flush to run.
+	assert.deepEqual(calls.slice(2), [["preview-emergency"], ["emergency"]]);
 	assert.equal(
 		reopens.length,
 		1,
@@ -2707,4 +2970,212 @@ test("the post-install start does not quit either, on the same answer (review ro
 		["log"],
 		"a recorded start failure keeps the app and its window, with no modal",
 	);
+});
+
+test("stopForOvernightUpdate unavailable/deferred settlement preserves restart, stop, cleanup, and emergency stop", async () => {
+	const instanceId = "A".repeat(43);
+
+	const spawnIdleDaemon = async ({ replyMode, port }) => {
+		const prefix = join(home, `idle-prefix-${port}`);
+		mkdirSync(prefix, { recursive: true });
+		const script = `
+const http = require("node:http");
+const net = require("node:net");
+const instance = process.env.TEST_INSTANCE;
+const prefix = process.env.TEST_PREFIX;
+const mode = process.env.TEST_MODE;
+const port = Number(process.env.TEST_PORT);
+const fd3 = new net.Socket({ fd: 3, readable: true, writable: true });
+fd3.write(\`desktop-idle-update-v1 \${process.pid} \${instance}\\n\`);
+let buf = "";
+fd3.on("data", (chunk) => {
+	buf += chunk.toString("utf8");
+	const nl = buf.indexOf("\\n");
+	if (nl < 0) return;
+	buf = buf.slice(nl + 1);
+	process.stdout.write("STOP_RECEIVED\\n");
+	if (mode === "fault") {
+		fd3.write("protocol-fault\\n");
+	} else if (mode === "delayed-deferred") {
+		setTimeout(() => fd3.write("deferred busy\\n"), 120);
+	}
+});
+const server = http.createServer((_req, res) => {
+	res.writeHead(200, { "content-type": "application/json" });
+	res.end(JSON.stringify({
+		result: {
+			status: "ok",
+			pid: process.pid,
+			instance_id: instance,
+			prefix,
+			version: "0.68.6",
+		},
+	}));
+});
+server.listen(port, "127.0.0.1", () => {
+	process.stdout.write("READY\\n");
+});
+`;
+		const child = spawn(process.execPath, ["-e", script], {
+			stdio: ["pipe", "pipe", "pipe", "pipe"],
+			env: {
+				...baseEnv,
+				TEST_INSTANCE: instanceId,
+				TEST_PREFIX: prefix,
+				TEST_PORT: String(port),
+				TEST_MODE: replyMode,
+			},
+		});
+		children.push(child);
+		const channel = DesktopIdleUpdateChannel.from(child);
+		assert.ok(channel, "FD 3 idle-update channel must attach to spawned child");
+		let stdout = "";
+		await new Promise((resolve, reject) => {
+			child.stdout.on("data", (chunk) => {
+				stdout += chunk.toString("utf8");
+				if (stdout.includes("READY")) resolve();
+			});
+			child.once("exit", (code, sig) =>
+				reject(new Error(`fixture exited early: ${code}/${sig}`)),
+			);
+		});
+		for (let i = 0; i < 40 && !channel.matches(instanceId); i++) {
+			await new Promise((r) => setTimeout(r, 15));
+		}
+		assert.equal(channel.matches(instanceId), true);
+		return {
+			child,
+			channel,
+			prefix,
+			sawStop: () => stdout.includes("STOP_RECEIVED"),
+		};
+	};
+
+	const bindToManager = (m, { child, channel, prefix }) => {
+		m.venvPath = prefix;
+		m.isRunning = true;
+		m.servingRecord = () => ({
+			prefix,
+			pid: child.pid,
+			instance_id: instanceId,
+		});
+		const generation = m.captureServe(child, channel);
+		m.startHealthCheck();
+		return generation;
+	};
+
+	// 1. Settled "unavailable" on a still-live daemon -> restart() actually replaces
+	//    the live child and restores healthCheckInterval.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		const gen = bindToManager(m, daemon);
+		const oldPid = daemon.child.pid;
+		assert.equal(m.overnightUpdateInstance(), instanceId);
+		const result = await m.stopForOvernightUpdate(instanceId, () => true);
+		assert.equal(result, "unavailable");
+		assert.equal(
+			daemon.sawStop(),
+			true,
+			"stopForOvernightUpdate must actually reach FD 3 channel.stop()",
+		);
+		assert.equal(gen.idleStopInFlight, null);
+		assert.equal(daemon.child.exitCode, null);
+		assert.equal(daemon.child.signalCode, null);
+		assert.equal(m.isOwnedCleanupComplete(), false);
+
+		assert.equal(await m.restart(), true);
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"restart() must terminate the live child after an unavailable idle-stop",
+		);
+		assert.notEqual(m.process?.pid, oldPid);
+		assert.notEqual(
+			m.healthCheckInterval,
+			null,
+			"restart() must restore periodic health checks",
+		);
+		await m.stop(false);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
+
+	// 2. Settled "unavailable" -> stop(false) terminates live child and flips
+	//    isOwnedCleanupComplete() from false to true only after exit.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		bindToManager(m, daemon);
+		assert.equal(
+			await m.stopForOvernightUpdate(instanceId, () => true),
+			"unavailable",
+		);
+		assert.equal(daemon.sawStop(), true);
+		m.isAppClosing = true;
+		assert.equal(
+			m.isOwnedCleanupComplete(),
+			false,
+			"a live child after unavailable idle-stop is NOT clean for ShipIt handoff",
+		);
+		await m.stop(false);
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"stop(false) must terminate the live child after unavailable idle-stop",
+		);
+		assert.equal(m.ownedServe, null);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
+
+	// 3. Settled "unavailable" -> emergencyStopOwned() sends SIGKILL to live child.
+	{
+		const m = await manager();
+		const daemon = await spawnIdleDaemon({ replyMode: "fault", port: m.port });
+		bindToManager(m, daemon);
+		assert.equal(
+			await m.stopForOvernightUpdate(instanceId, () => true),
+			"unavailable",
+		);
+		assert.equal(daemon.sawStop(), true);
+		const exited = once(daemon.child, "exit");
+		m.emergencyStopOwned();
+		const [, signal] = await exited;
+		assert.equal(signal, "SIGKILL");
+	}
+
+	// 4. In-flight stopForOvernightUpdate -> isOwnedCleanupComplete() stays false,
+	//    and stop(false) awaits the handshake then stops the live child on deferral.
+	{
+		const m = await manager();
+		m.shutdownTimeoutMs = { normal: 2000, restart: 2000, force: 500 };
+		const daemon = await spawnIdleDaemon({
+			replyMode: "delayed-deferred",
+			port: m.port,
+		});
+		const gen = bindToManager(m, daemon);
+		const pendingIdleStop = m.stopForOvernightUpdate(instanceId, () => true);
+		for (let i = 0; i < 40 && !gen.idleStopInFlight; i++) {
+			await new Promise((r) => setTimeout(r, 10));
+		}
+		assert.ok(
+			gen.idleStopInFlight,
+			"idleStopInFlight must be set while pending",
+		);
+		m.isAppClosing = true;
+		assert.equal(
+			m.isOwnedCleanupComplete(),
+			false,
+			"in-flight idle stop over a live child must never report cleanup complete",
+		);
+		const stopPromise = m.stop(false);
+		assert.equal(await pendingIdleStop, "deferred");
+		assert.equal(daemon.sawStop(), true);
+		await stopPromise;
+		assert.ok(
+			daemon.child.exitCode !== null || daemon.child.signalCode !== null,
+			"stop(false) must terminate the child after an in-flight handshake defers",
+		);
+		assert.equal(m.ownedServe, null);
+		assert.equal(m.isOwnedCleanupComplete(), true);
+	}
 });

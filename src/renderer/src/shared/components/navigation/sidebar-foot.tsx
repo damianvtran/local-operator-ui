@@ -1,14 +1,20 @@
+import { useGuardWaitingCount } from "@features/guard/guard-hooks";
+import { guardSettingsRoute } from "@features/guard/guard-prompt-model";
 import { PhoneAccessOffer } from "@features/providers/phone-access-offer";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
 import { SIDEBAR_INSET } from "@shared/components/navigation/sidebar-inset";
 import { UserProfileSidebar } from "@shared/components/navigation/user-profile-sidebar";
+import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { BrowserSafeTooltip } from "@shared/components/ui/browser-safe-tooltip";
-import { useCurrentView } from "@shared/hooks/use-route-params";
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
 import { Settings } from "lucide-react";
 import type { FC } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+	openSettings,
+	useSettingsDialogStore,
+} from "../../../features/settings/settings-dialog-store";
+import { parseSettingsHref } from "../../../features/settings/settings-target";
 
 /*
  * The docked sidebar's foot, in its own module so a route that takes over the
@@ -18,7 +24,7 @@ import { useNavigate } from "react-router-dom";
 
 /*
  * The two affordances Settings keeps, and the reason it left the destination
- * group: it is a route the user visits once and then returns from, so a
+ * group: it is a dialog the user opens over their work and then closes, so a
  * permanent row spent a destination's width on it while the account row in
  * the same foot already opens onto the same place. The gear is the one press;
  * the account menu is the one that also carries Sign out. The tour's
@@ -31,8 +37,16 @@ import { useNavigate } from "react-router-dom";
  * are the same controls in the same place, and a second copy would drift.
  */
 export const SettingsGear: FC = () => {
-	const navigate = useNavigate();
-	const currentView = useCurrentView();
+	/*
+	 * The gear OPENS the settings dialog over the current view; it never closes
+	 * it, because while the dialog is up the gear sits under the modal scrim and
+	 * cannot be pressed (the route era's "press again to close" and its
+	 * `aria-current` reading are gone with the route). `aria-expanded` reports
+	 * the dialog it controls.
+	 */
+	const isOpen = useSettingsDialogStore((state) => state.open);
+	const guardWaiting = useGuardWaitingCount();
+	const settingsTarget = guardSettingsRoute(guardWaiting);
 	return (
 		<BrowserSafeTooltip
 			content={t("ui.shell.sidebar_navigation.settings")}
@@ -41,28 +55,39 @@ export const SettingsGear: FC = () => {
 			<button
 				type="button"
 				data-tour-tag="nav-item-settings"
-				onClick={() => navigate("/settings")}
-				aria-current={currentView === "settings" ? "page" : undefined}
+				onClick={() => openSettings(parseSettingsHref(settingsTarget))}
+				aria-haspopup="dialog"
+				aria-expanded={isOpen}
 				aria-label={t("ui.shell.sidebar_navigation.settings")}
 				className={cn(
 					"flex size-8 shrink-0 items-center justify-center rounded-sm text-ink-muted",
 					"transition-colors duration-fast ease-out-quart",
 					"hover:bg-row-hover hover:text-ink",
-					currentView === "settings" && "text-ink",
+					"relative",
+					isOpen && "text-ink",
 				)}
 			>
 				<Settings size={16} aria-hidden="true" />
+				{guardWaiting > 0 ? (
+					<>
+						<span className="pointer-events-none absolute -top-1 -end-1.5 flex">
+							<AttentionBadge
+								count={guardWaiting}
+								placement="corner"
+								aria-hidden="true"
+								data-testid="guard-gear-mark"
+							/>
+						</span>
+						<span className="sr-only">
+							{t("ui.guard.badge_waiting_aria", { count: guardWaiting })}
+						</span>
+					</>
+				) : null}
 			</button>
 		</BrowserSafeTooltip>
 	);
 };
 
-/**
- * THE DOCKED COLUMN'S FOOT: the account row, whose own menu carries Settings
- * and Sign out, and the gear that goes straight to Settings. Exported for the
- * route-owned column, which keeps it so the account and Settings stay one press
- * away on a route that hides this navigation (see `SettingsGear`).
- */
 export const SidebarFoot: FC = () => (
 	<>
 		{/*

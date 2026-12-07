@@ -1,6 +1,10 @@
 // Relative, not `@shared/i18n`: this module is bundled through attachment-encode.ts by
 // harnesses that run esbuild without the tsconfig aliases; its siblings import `t` this way.
 import { t } from "../../../../../i18n/messages";
+import {
+	parseStagedImageRefPath,
+	stagedImagePreviewName,
+} from "./staged-image-meta";
 
 const RESOURCE_NAME_REGEX = /name=([^;,]+)/;
 const PATH_SEPARATOR_REGEX = /[/\\]/;
@@ -13,6 +17,14 @@ const PATH_SEPARATOR_REGEX = /[/\\]/;
  * @returns The extracted filename.
  */
 export const getFileName = (path: string): string => {
+	if (path.startsWith("blob:")) {
+		return (
+			stagedImagePreviewName(path) ?? t("ui.chat.composer_media.pasted_image")
+		);
+	}
+	if (parseStagedImageRefPath(path) !== null) {
+		return t("ui.chat.composer_media.pasted_image");
+	}
 	if (path.startsWith("data:image/")) {
 		const nameMatch = path.match(RESOURCE_NAME_REGEX);
 		if (nameMatch?.[1]) {

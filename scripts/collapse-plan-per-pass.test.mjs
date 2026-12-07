@@ -343,11 +343,31 @@ test("the plan's signature moves whenever the plan would", () => {
 			rows.flatMap((entry) => Object.keys(entry.record)),
 		),
 	);
-	for (const path of ["output", "args", "intent", "diff", "frame", "truncated"])
+	for (const path of ["output", "args", "diff", "frame", "truncated"])
 		assert.ok(
 			carried.has(path),
 			`the fixtures carry ${path}, so its exclusion is swept`,
 		);
+});
+
+test("updating a tool's intent moves the signature so live bar headlines update", () => {
+	const rows = [
+		user("u1"),
+		tool("t1", { phase: "running", intent: "Reading config" }),
+	];
+	const before = collapseRowsKey(rows);
+	const after = collapseRowsKey([
+		rows[0],
+		{
+			...rows[1],
+			record: { ...rows[1].record, intent: "Running tests" },
+		},
+	]);
+	assert.notEqual(
+		after,
+		before,
+		"live intent updates must invalidate collapseRowsKey",
+	);
 });
 
 test("a text delta and fresh row identities leave the signature where it was", () => {

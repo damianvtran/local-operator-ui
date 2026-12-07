@@ -116,11 +116,10 @@ test("a conversation the page loaded whole is cached complete", () => {
 		true,
 		"nothing was trimmed and the page named the conversation's start: these rows are all of it, so the pane may top-anchor them",
 	);
-	// The completion flag does not undo the cursor's own rule: the cache still
-	// stores no paging cursor, because a trimmed or re-fetched set would make it
-	// answer for rows this paint does not hold.
+	// Untrimmed paints retain `oldestId`/`hasMore` so delta-resumed revisits keep
+	// an accurate paging cursor (`hasMore` is false and `oldestId` is the first row).
 	assert.equal(paint.transcript.hasMore, false);
-	assert.equal(paint.transcript.oldestId, null);
+	assert.equal(paint.transcript.oldestId, "u1");
 });
 
 test("a page that owes older rows is cached incomplete", () => {
@@ -170,11 +169,11 @@ test("a stale pane's leave keeps the coverage its seed claimed", () => {
 	);
 	assert.equal(
 		seeded?.transcript.oldestId,
-		null,
-		"and the stored copy carries no cursor, which is what makes the derivation fail",
+		"u1",
+		"an untrimmed paint preserves its paging cursor",
 	);
 	paintCache.writePaint(session, {
-		transcript: seeded.transcript,
+		transcript: { ...seeded.transcript, oldestId: null, oldestTs: 0 },
 		complete: seeded.complete,
 	});
 	assert.equal(
@@ -255,10 +254,10 @@ test("a row-cap trim is cached incomplete", () => {
 
 test("a byte-cap trim is cached incomplete", () => {
 	reset();
-	// 40 rows of ~40 KB: 1.6 MB against the 1 MiB per-conversation ceiling, so
+	// 60 rows of ~40 KB: ~2.4 MB against the 2 MiB per-conversation ceiling, so
 	// the trim is by bytes rather than by count - the measured jump's shape.
 	const heavy = "x".repeat(40 * 1024);
-	const rows = Array.from({ length: 40 }, (_, index) =>
+	const rows = Array.from({ length: 60 }, (_, index) =>
 		answer(`a${index}`, { text: heavy }),
 	);
 	paintCache.writePaint(session, { transcript: transcriptOf(rows) });
@@ -300,4 +299,171 @@ test("a paint trimmed to nothing is still no entry at all", () => {
 		"only in-flight rows: dropping them all leaves nothing to paint, and a completeness flag cannot make that a hit",
 	);
 	assert.equal(paintCache.paintMissReason(session), "empty-after-trim");
+});
+
+test("sanitizeCachedFrontend strips live/attention/gate/actionable state and keeps display readings", () => {
+	reset();
+	const raw = {
+		state_version: 2,
+		session_id: session,
+		epoch: "e-1",
+		sequence: 42,
+		attention: {
+			unseen: true,
+			anchor_id: "a1",
+			epoch: "e-1",
+			sequence: 42,
+		},
+		asks: [{ id: "ask-1", status: "open", question: "Continue?" }],
+		asks_open: 1,
+		asks_truncated: true,
+		cwd: "/Users/me/project",
+		conversation_title: "Switch smoothness",
+		conversation_title_user_set: true,
+		conversation_title_forked: false,
+		goal: "Ship zero-jitter switching",
+		goal_status: "active",
+		goal_judge: { state: "stalled", reason: "timeout" },
+		active_agent: "coder",
+		active_team: "lopdev",
+		selected_model: { provider: "anthropic", model: "claude-opus-4" },
+		effective_model: { provider: "anthropic", model: "claude-opus-4" },
+		model_access: { state: "expired", message: "Sign in again" },
+		streaming: true,
+		loop: { status: "running", iteration: 3 },
+		generation: 1,
+		pending_gate: { kind: "approval", id: "gate-1" },
+		history_cursor: "a1",
+		live_events: [{ type: "delta", text: "half" }],
+		queued_steering: [{ id: "steer-1", text: "pause after step" }],
+		jobs: [
+			{ id: "j1", kind: "subagent", status: "running" },
+			{ id: "j2", kind: "bash", status: "done" },
+		],
+		todos: [{ text: "verify", status: "pending" }],
+		wakes: [],
+		monitors: [],
+		mcp_servers: [],
+		model_catalogue: [],
+		context_tokens: 12_500,
+		context_is_estimate: false,
+		context_window: 200_000,
+		context_breakdown: null,
+		cumulative_parent_cost: 0.42,
+		subagent_cost: 0.05,
+		cost_knowledge: "exact",
+		active_duration_s: 38,
+		activity_started_at: 1_760_000_000,
+		activity_phase: "thinking",
+		activity_phase_started_at: 1_760_000_000,
+	};
+	const openFrame = {
+		runs: new Map([["a1", { actionCount: 3, partial: false }]]),
+		page: { carried: new Set(["u1", "a1"]), tailId: "a1" },
+	};
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([user("u1"), answer("a1")], { hasMore: true }),
+		cachedFrontend: raw,
+		openFrame,
+	});
+	const paint = paintCache.readPaint(session);
+	assert.ok(paint?.cachedFrontend, "cachedFrontend is retained for Frame 1");
+	assert.equal(
+		"attention" in paint.cachedFrontend,
+		false,
+		"attention must be omitted so read receipts never act on cached state",
+	);
+	assert.equal(
+		"asks" in paint.cachedFrontend,
+		false,
+		"asks must be omitted so ask capability/items never read stale cached claims",
+	);
+	assert.equal("asks_open" in paint.cachedFrontend, false);
+	assert.equal("asks_truncated" in paint.cachedFrontend, false);
+	assert.deepEqual(paint.cachedFrontend.live_events, []);
+	assert.equal(paint.cachedFrontend.pending_gate, null);
+	assert.equal(paint.cachedFrontend.streaming, false);
+	assert.equal(paint.cachedFrontend.activity_started_at, null);
+	assert.equal(paint.cachedFrontend.activity_phase, "");
+	assert.equal(paint.cachedFrontend.activity_phase_started_at, null);
+	assert.equal(paint.cachedFrontend.model_access, null);
+	assert.equal(paint.cachedFrontend.loop, null);
+	assert.equal(paint.cachedFrontend.goal_judge, null);
+	assert.deepEqual(paint.cachedFrontend.queued_steering, []);
+	assert.deepEqual(
+		paint.cachedFrontend.jobs,
+		[],
+		"jobs must be cleared so finished subagents/jobs never flash a stale running chip",
+	);
+	// Safe display readings survive intact.
+	assert.equal(paint.cachedFrontend.cwd, "/Users/me/project");
+	assert.equal(paint.cachedFrontend.goal, "Ship zero-jitter switching");
+	assert.equal(paint.cachedFrontend.goal_status, "active");
+	assert.equal(paint.cachedFrontend.active_agent, "coder");
+	assert.equal(paint.cachedFrontend.active_team, "lopdev");
+	assert.equal(paint.cachedFrontend.context_tokens, 12_500);
+	assert.equal(paint.cachedFrontend.cumulative_parent_cost, 0.42);
+	assert.equal(paint.cachedFrontend.active_duration_s, 38);
+	assert.equal(paint.cachedFrontend.todos.length, 1);
+	// Open-frame facts, display-only hasMore hint, and untrimmed paging cursor survive.
+	assert.equal(paint.openFrame, openFrame);
+	assert.equal(paint.hasMore, true);
+	assert.equal(paint.transcript.hasMore, true);
+	assert.equal(paint.transcript.oldestId, "u1");
+});
+
+test("trimRecords O(N) WeakMap measure matches exact JSON UTF-8 byte length across unicode, trims, and cyclic records", () => {
+	reset();
+	const encoder = new TextEncoder();
+	const exactBytes = (records) =>
+		records.length === 0 ? 0 : encoder.encode(JSON.stringify(records)).length;
+
+	// Multi-byte UTF-8 rows (emoji + CJK + accented Latin).
+	const unicodeRows = [
+		user("u-utf8", { text: "日本語テスト 🚀 café naïve résumé" }),
+		answer("a-utf8", { text: "完了しました ✅ — Δ = 0px" }),
+	];
+	paintCache.writePaint("utf8", { transcript: transcriptOf(unicodeRows) });
+	const utf8Paint = paintCache.readPaint("utf8");
+	assert.equal(utf8Paint?.bytes, exactBytes(utf8Paint.transcript.records));
+
+	// Re-writing the exact same immutable record instances hits the WeakMap cache and matches bytes identically.
+	paintCache.writePaint("utf8-repeat", {
+		transcript: transcriptOf(unicodeRows),
+	});
+	const repeatPaint = paintCache.readPaint("utf8-repeat");
+	assert.equal(repeatPaint?.bytes, utf8Paint?.bytes);
+	assert.equal(repeatPaint?.bytes, exactBytes(repeatPaint.transcript.records));
+
+	// Byte-cap trim keeps the exact newest suffix that fits (> 2 MiB UTF-8) and marks hasMore = true.
+	const bigRows = Array.from({ length: 50 }, (_, index) =>
+		answer(`b${index}`, { text: `λ${index}:${"é".repeat(25 * 1024)}` }),
+	);
+	paintCache.writePaint("big", { transcript: transcriptOf(bigRows) });
+	const bigPaint = paintCache.readPaint("big");
+	assert.ok(bigPaint && bigPaint.transcript.records.length < bigRows.length);
+	assert.equal(bigPaint.bytes, exactBytes(bigPaint.transcript.records));
+	assert.ok(bigPaint.bytes <= paintCache.PAINT_CACHE_SESSION_BYTES);
+	assert.equal(bigPaint.hasMore, true);
+	// Adding the next older dropped row must exceed the per-session byte budget.
+	const droppedIndex = bigRows.length - bigPaint.transcript.records.length - 1;
+	assert.ok(
+		exactBytes(bigRows.slice(droppedIndex)) >
+			paintCache.PAINT_CACHE_SESSION_BYTES,
+	);
+
+	// A cyclic older record stops accumulation cleanly while keeping newer serializable rows.
+	const cyclic = user("u-cyclic");
+	cyclic.self = cyclic;
+	const cleanTail = answer("a-clean", { text: "still cached" });
+	paintCache.writePaint("cyclic-older", {
+		transcript: transcriptOf([cyclic, cleanTail]),
+	});
+	const cyclicPaint = paintCache.readPaint("cyclic-older");
+	assert.deepEqual(
+		cyclicPaint?.transcript.records.map((r) => r.id),
+		["a-clean"],
+	);
+	assert.equal(cyclicPaint?.bytes, exactBytes(cyclicPaint.transcript.records));
+	assert.equal(cyclicPaint?.hasMore, true);
 });

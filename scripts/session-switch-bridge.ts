@@ -564,7 +564,9 @@ export function installPreloadStubs() {
 		updateBackend: async () => false,
 		downloadUpdate: async () => [],
 		quitAndInstall: () => {},
+		installCombinedUpdate: async () => ({ status: "offer_changed" as const }),
 		quitForUpdateInstall: async () => true,
+		moveToApplications: async () => true,
 		getLastInstallAttempt: async () => null,
 		/*
 		 * Every subscription the shell's update banner takes on mount, from the

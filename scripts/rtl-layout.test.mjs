@@ -147,20 +147,9 @@ test("shell tooltips and directional icons follow the inline axis", () => {
 	assert.doesNotMatch(media, /rtl:-scale-x-100/);
 });
 
-test("wide transcript, table and composer utilities stay logical", () => {
-	const transcript = source(
-		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
-	);
-	assert.match(
-		transcript,
-		/commentaryOverlay && "pe-10 @min-\[900px\]\/chatcol:pe-0"/,
-	);
-	assert.match(
-		transcript,
-		/overlayClassName="@min-\[900px\]\/chatcol:-end-10"/,
-	);
-	assert.doesNotMatch(transcript, /@min-\[900px\]\/chatcol:(?:pr-0|-right-10)/);
-
+// Transcript gutter direction is checked on the mounted rows in
+// transcript-copy-affordances.test.mjs, not pinned to JSX variable names here.
+test("table and composer utilities stay logical", () => {
 	const wysiwyg = source(
 		"src/renderer/src/features/chat/components/canvas/wysiwyg-markdown-editor.tsx",
 	);
@@ -214,7 +203,7 @@ test("one direction provider gives every portalled menu the locale direction", (
 	const entry = source("src/renderer/src/main.tsx");
 	assert.match(
 		entry,
-		/<LocaleDirectionProvider>\s*<App \/>\s*<\/LocaleDirectionProvider>/,
+		/<LocaleDirectionProvider>\s*<DesktopNavigationRouter>\s*<App \/>\s*<\/DesktopNavigationRouter>\s*<\/LocaleDirectionProvider>/,
 		"the provider wraps the app, so menus opened on any route inherit it",
 	);
 	// The logical insets the review names were converted on the primitive; they
@@ -270,10 +259,25 @@ test("technical runs are isolated inside RTL prose", () => {
 	const summary = source(
 		"src/renderer/src/features/chat/components/trace/turn-summary.tsx",
 	);
-	assert.equal(
-		summary.match(/<bdi>\{actionClause\}<\/bdi>/g)?.length,
-		2,
-		"both action-count render sites isolate the count",
+	assert.match(
+		summary,
+		/mt-1 ms-1 flex flex-col border-s border-hairline ps-3/,
+		"the expanded tool-group rail uses logical start margin, border, and padding",
+	);
+	assert.doesNotMatch(
+		summary,
+		/\b(?:ml-1|border-l|pl-3)\b/,
+		"no physical left margin/border/padding on the expanded tool-group rail",
+	);
+	assert.match(
+		source("src/renderer/src/shared/components/ui/disclosure.tsx"),
+		/text-start/,
+		"Disclosure row stays logically start-aligned",
+	);
+	assert.match(
+		source("src/renderer/src/styles/index.css"),
+		/:dir\(rtl\)\s+\.lo-intent-shimmer-wave\[data-run="true"\]\s*\{\s*animation-direction:\s*reverse;/,
+		"the active shimmer reverses sweep direction in RTL",
 	);
 	const freshness = source(
 		"src/renderer/src/features/chat/components/canvas/document-freshness-bar.tsx",

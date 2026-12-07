@@ -8,6 +8,7 @@ import { type AsideStream, useAsideStore } from "@shared/store/aside-store";
 import { X } from "lucide-react";
 import {
 	type FC,
+	memo,
 	useEffect,
 	useId,
 	useLayoutEffect,
@@ -381,7 +382,7 @@ const AsideAnswer: FC<{
 	);
 };
 
-export const AsidePanel: FC<AsidePanelProps> = ({
+const AsidePanelBase: FC<AsidePanelProps> = ({
 	sessionId,
 	sessionStreaming,
 	adoptQueueSupported = false,
@@ -927,3 +928,6 @@ export const AsidePanel: FC<AsidePanelProps> = ({
 		</section>
 	);
 };
+
+export const AsidePanel = memo(AsidePanelBase);
+AsidePanel.displayName = "AsidePanel";

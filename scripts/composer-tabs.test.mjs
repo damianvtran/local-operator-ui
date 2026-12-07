@@ -150,6 +150,7 @@ const bundle = await build({
 	alias: {
 		"@shared": "./src/renderer/src/shared",
 		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
 	},
 	// React stays external so the bundle shares ONE copy with this file's own
 	// imports. Two copies give the component a different React than the server
@@ -171,8 +172,29 @@ const bundle = await build({
 		"react/jsx-runtime",
 		"@tanstack/react-query",
 	],
-	// Stylesheets carry no assertion here and Node cannot import them.
-	loader: { ".css": "empty" },
+	/*
+	 * Stylesheets carry no assertion here and Node cannot import them. The rest of
+	 * the loaders exist because the row's graph reaches the composer itself now:
+	 * `composer-status-row.tsx` imports `run-details/index.ts`, whose
+	 * `RunChildReader` mounts the shared `MessageInput` at its foot
+	 * (`docs/SUBAGENT_COMPOSER.md` § 5), and with it the brand assets, the fonts and
+	 * the CJS react-error-boundary. Same recipe as the reader bundles
+	 * (`run-child-reader.test.mjs`): assets load as inert modules and the CJS file
+	 * inside the ESM bundle gets a `require` resolving from the bundle's own path.
+	 */
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+		".ttf": "empty",
+		".woff": "empty",
+		".woff2": "empty",
+		".eot": "empty",
+	},
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	jsx: "automatic",
 	write: false,
 });
@@ -1798,14 +1820,17 @@ test("the wake chip, the pane and the page are ONE derivation", () => {
 
 	const page = code(CHAT_PAGE);
 	/* The derivation reads the frame through the hold (`runFrontend`, the
-	   always-visible rail's change 9) - still the one read of the field. */
-	assert.match(page, /wakes: runFrontend\.wakes,/);
+	   always-visible rail's change 9), hoisted to `runWakes` for memo deps - still the one read. */
+	assert.match(
+		page,
+		/const runWakes = runFrontend\?\.wakes;[\s\S]*?wakes: runWakes,/,
+	);
 	/*
 	 * The page is the ONLY reader of the wire's field: a second `.wakes` read
 	 * anywhere in the renderer is the second source of truth this pins against.
 	 */
 	assert.equal(
-		(page.match(/(?:canonical\.frontend|runFrontend)\.wakes/g) ?? []).length,
+		(page.match(/(?:canonical\.frontend|runFrontend)\??\.wakes/g) ?? []).length,
 		1,
 		"one read of the wire, threaded into the one derivation",
 	);
@@ -1960,7 +1985,7 @@ test("the row mounts inside the form, ABOVE the alert and therefore above the bo
 	 */
 	assert.match(
 		source,
-		/<ErrorBoundary fallback=\{null\}>\s*<ComposerStatusRow/,
+		/<ErrorBoundary\s+fallbackRender=\{\(\) => null\}[\s\S]{0,110}?>\s*<ComposerStatusRow/,
 	);
 	/*
 	 * The counts come off the ONE derivation. `frontend` is the strip's own prop
@@ -2437,9 +2462,15 @@ test("with nothing connected neither the button nor Enter sends", () => {
 	 * raises, and the form's own submit -- because removing them wholesale left every
 	 * neighbouring suite green (review round 3 R3-m2).
 	 */
+	/*
+	 * `sendKey` is `sendKeyOf(...)`'s answer, the one predicate for "this press
+	 * sends" (plain Enter, or a bound send chord): the refusal gates the same key
+	 * the send does, so a bound chord is refused too. The inline Enter test this
+	 * pin used to read is the one that predicate replaced.
+	 */
 	assert.match(
 		source,
-		/sendRefused &&\s*event\.key === "Enter" &&\s*!event\.shiftKey &&\s*!event\.nativeEvent\.isComposing\s*\) \{\s*event\.preventDefault\(\);/,
+		/sendRefused && sendKey\) \{\s*event\.preventDefault\(\);/,
 		"Enter is not refused when nothing can answer",
 	);
 	assert.match(
@@ -3907,8 +3938,11 @@ test("both dismisses hold their box and are revealed by hover and by keyboard fo
 			"the pointer and the keyboard reveal the same utilities, or one of the two paths is behind",
 		);
 		// The readings' own control box, so the dismiss is the same species as the
-		// chips beside it rather than a second hover ground on one line.
-		assert.match(dismiss, /hover:bg-accent-wash/);
+		// chips beside it rather than a second hover ground on one line. The step
+		// is the composer's neutral ink wash, not the accent wash (operator,
+		// 2026-11-27: a tinted hover read "coloured" on the neutral composer).
+		assert.match(dismiss, /hover:bg-ink\/6/);
+		assert.doesNotMatch(dismiss, /hover:bg-accent-wash/);
 		assert.match(dismiss, /focus-visible:outline-offset-1/);
 		/*
 		 * The disabled step, while a command is in flight (agent review round 1, MINOR 2;
@@ -6105,10 +6139,14 @@ test("the monitor chip, the pane and the page are ONE derivation", () => {
 
 	const page = code(CHAT_PAGE);
 	/* The derivation reads the frame through the hold (`runFrontend`, the
-	   always-visible rail's change 9) - still the one read of the field. */
-	assert.match(page, /monitors: runFrontend\.monitors,/);
+	   always-visible rail's change 9), hoisted to `runMonitors` for memo deps - still the one read. */
+	assert.match(
+		page,
+		/const runMonitors = runFrontend\?\.monitors;[\s\S]*?monitors: runMonitors,/,
+	);
 	assert.equal(
-		(page.match(/(?:canonical\.frontend|runFrontend)\.monitors/g) ?? []).length,
+		(page.match(/(?:canonical\.frontend|runFrontend)\??\.monitors/g) ?? [])
+			.length,
 		1,
 		"one read of the wire, threaded into the one derivation",
 	);

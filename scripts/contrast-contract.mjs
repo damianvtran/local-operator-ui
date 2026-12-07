@@ -166,6 +166,7 @@ import {
 	GLASS_OVERLAY_INKS,
 	GLASS_ROLES,
 	GLASS_STATE_DIM_FLOOR,
+	GLASS_STATE_STEP,
 	LANE_ALPHA_CEILING,
 	derive as deriveGlassFloors,
 	deriveOverlayEdgeMix,
@@ -388,10 +389,10 @@ const STRUCTURAL_CALL_SITES = [
 		 * below at the 1.23 ΔE00 the note above names as the floor's own failure case,
 		 * and the mention chip's fill is now measured against `elevated`.
 		 */
-		what: "composer box ground",
+		what: "composer editor ground",
 		file: "src/renderer/src/shared/components/composer/message-input.tsx",
-		must: '"mx-auto flex w-full flex-col bg-elevated"',
-		why: "the mention chip's fill step is measured against the box's own ground and the box's separation from the column is that ground step, not an edge: repainting it `canvas` merges the composer into the transcript and takes the chip's step below its floor in obsidian, and neither is visible in any single file",
+		must: 'className="composer-dock-editor bg-elevated"',
+		why: "the inset editor, not the outer workspace shelf, is the mention chip's actual ground. Repainting it `canvas` takes the chip's fill step below its floor in obsidian, even if the dock still looks distinct from the transcript",
 	},
 	{
 		what: "chat working surface ground",
@@ -556,51 +557,66 @@ const STRUCTURAL_CALL_SITES = [
 	},
 	{
 		/*
-		 * The command palette's active row: the third sibling, and the one the
-		 * operator screenshotted.
-		 *
-		 * `picker-host` fixed its keyboard row (design D1) and the slash popup gave
-		 * its active row a 2px accent bar, both because the accent wash is not
-		 * perceptible on a dialog's own ground in every palette - `obsidian` ΔE00
-		 * 0.77, `everforest` 1.42, `catppuccinMocha` 1.51 - and the command
-		 * palette's active row kept the wash alone. Measured on the operator's own
-		 * frame, the row PASSED the separation band at ΔE00 7.14 while reading
-		 * 1.003:1, so this pin is not about a threshold: it is about the row being
-		 * the panel's own colour in a step, with a non-colour mark beside it.
-		 *
-		 * `sunken` + `outline-control` is the picker's own answer for the same
-		 * gesture, so the two rows of the same family cannot drift apart again. The
-		 * ground half is asserted by this file's selection row (ΔE00 >= 3.0 and a
-		 * >= 2 L* step from `elevated`, measured 6.07-16.18 across all 59); this pin
-		 * is the half no palette assertion can reach - the composed class string at
-		 * the call site, where either token can be dropped while every palette row
-		 * stays green.
+		 * The command palette's active row and destructive row markers:
+		 * `[data-command-palette]` in `styles/index.css` paints standard active rows
+		 * with `--palette-active` (11% theme ink over `--palette-paper`, verified
+		 * ΔE00 >= 3.0 and |ΔL*| >= 2.0 across all 59 palettes x 5 presets below) and
+		 * destructive active rows with `--lo-danger-wash` plus a 2px leading
+		 * `--lo-danger` pill. These pins prove the component still wires the two
+		 * attributes those stylesheet rules key on.
 		 */
 		what: "palette active row mark",
 		file: "src/renderer/src/features/command-palette/components/command-palette.tsx",
-		must: 'isActive\n\t\t\t\t\t? "bg-sunken outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "the dialog's ground and the row's ground are the same family, so the row's mark is the whole fix; reverting it to the accent wash alone restores a 1.003:1 selection on the default palette and keeps every palette assertion in this file green",
+		must: 'data-destructive={item.destructive ? "true" : undefined}',
+		why: 'the command palette\'s active and destructive row fills in `styles/index.css` key on `[data-command-palette]` + `[role="option"][aria-selected="true"]` and `[data-destructive="true"]`; dropping the marker would paint destructive rows with the standard neutral fill',
 	},
 	{
-		what: "picker option row pointer tint",
+		what: "palette two-tier composer sibling shell marker",
+		file: "src/renderer/src/features/command-palette/components/command-palette.tsx",
+		must: 'data-command-palette=""',
+		why: "the command palette's outer shell, inset well, active row, scope chip, and footer pill rules all scope to `[data-command-palette]` in `styles/index.css`",
+	},
+	{
+		what: "non-anchored picker option row pointer tint",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		/*
-		 * `!option.disabled` joined the condition in review round 1 (U2): a refused
-		 * row keeps its `cursor: not-allowed` and its reason but NOT the wash -
-		 * the wash is this picker's "you may click this" signal, and painting it on
-		 * a row that cannot be picked gave the pointer two contradictory answers.
-		 * The pin follows the expression rather than the old spelling: the ROLE the
-		 * entry exists for is that a SETTABLE row paints this ground, and the
-		 * disabled gate is exactly what the round asked for.
-		 */
-		must: 'isHovered && !isActive && !option.disabled && "bg-accent-wash"',
-		why: "the pointer's mark is deliberately a different ground from the selection's, so the two states are distinguishable and a highlight left by the pointer cannot read as the keyboard's; cleared by the listbox's own onMouseLeave (design D2), and withheld from a refused row (review round 1, U2)",
+		must: '!anchored &&\n\t\t\t\t\t\tisHovered &&\n\t\t\t\t\t\t!isActive &&\n\t\t\t\t\t\t!option.disabled &&\n\t\t\t\t\t\t"bg-accent-wash"',
+		why: "dialog and fallback rows keep their accent wash for settable pointer targets, distinct from keyboard selection; anchored Model/Effort instead tint their own palette-derived paper",
+	},
+	{
+		what: "anchored picker option row pointer scope",
+		file: "src/renderer/src/styles/index.css",
+		must: `@media (hover: hover) {
+	[data-quick-picker][data-picker-placement="anchored"]
+		[role="option"][data-hovered="true"]:not(
+			[aria-selected="true"],
+			[aria-disabled="true"],
+			[data-picked="true"]
+		),
+	[data-quick-picker][data-picker-placement="anchored"]
+		[data-picker-hover]:enabled:hover:not(:active) {
+		background-color: var(--picker-pointer);
+	}`,
+		why: "the paper hover applies only to pointer-capable anchored pickers; it must not signal a disabled row is clickable or overwrite the keyboard target or in-flight pick",
+	},
+	{
+		what: "anchored picker option row pointer tone",
+		file: "src/renderer/src/styles/index.css",
+		/* Pin the shipped recipe: the pointer step mixes the theme's own paper
+		 * toward `--lo-ink`, keeping palette hue and chroma without accent/border noise. */
+		must: "--picker-pointer: color-mix(in srgb, var(--picker-paper), var(--lo-ink) 6%);",
+		why: "anchored hover steps from the palette well toward theme ink without desaturating to flat grey or borrowing accent/perimeter noise",
+	},
+	{
+		what: "model quick picker toolbar action pills wear data-picker-action",
+		file: "src/renderer/src/features/chat/pickers/destination-pickers.tsx",
+		must: 'data-picker-action=""\n\t\t\t\t\t\t\tvariant="tonal"',
+		why: "the quick picker action pill rules in styles/index.css key on `[data-picker-action]` to prevent `tonal`'s `hover:bg-surface` from collapsing onto solid `--lo-surface` (1.00:1) and to paint translucent pills on Window glass",
 	},
 	{
 		/*
 		 * The picker row's STRUCTURAL mark, and the other half of design D12.
 		 *
-		 * The tint above is pinned because it is a deliberate state; it is NOT
+		 * The non-anchored tint is pinned because it is a deliberate state; it is NOT
 		 * enough on its own, and this pin is what says so. `accent-wash` is ΔE00
 		 * 0.77 on the dialog's own ground in obsidian — no mark at all — and
 		 * perceptibility is a property of the role pair, not of the class string,
@@ -611,12 +627,10 @@ const STRUCTURAL_CALL_SITES = [
 		 * role assertion and an edit that drops the edge fails this one. Reverting
 		 * this expression to the tint alone is what the two pins catch together.
 		 */
-		what: "picker option row structural mark",
+		what: "non-anchored picker option row structural mark",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		/* `!option.disabled` joined this arm in review round 1 too (U2); see the
-		 * tint entry above for why the gate is the point rather than a drift. */
-		must: 'isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "the pointer's mark and the in-flight mark must be perceivable in every theme, which a wash-based mark is not: the role it needs is asserted as `picker row pointer mark` above, and this pin is what proves the row renders it (design D12) - for settable rows; a refused row carries neither half (review round 1, U2)",
+		must: '!anchored &&\n\t\t\t\t\t\t(isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
+		why: "dialog and fallback rows still need an edge for the in-flight and settable pointer marks because their accent wash alone can be imperceptible; anchored rows deliberately have no perimeter",
 	},
 	{
 		what: "turn answer rail role",
@@ -841,7 +855,13 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "settings rail continuous resting surface",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '"relative flex h-8 w-full items-center rounded-sm bg-transparent text-start text-body-sm hover:bg-row-hover hover:text-ink"',
+		/*
+		 * `h-7`, not `h-8`: the dialog rail's 13 rows must fit a 1024x720 window
+		 * with the plate centred (design review round 1, D3), so the row is the
+		 * reference's 28px. The pin follows the component; the surface it guards
+		 * (transparent resting, hover-only fill) is unchanged.
+		 */
+		must: '"relative flex h-7 w-full items-center justify-start gap-2 rounded-sm bg-transparent px-3 text-start text-body-sm hover:bg-row-hover hover:text-ink"',
 		why: "Current and inactive Settings destinations intentionally reveal the same surface; persistent selected fill belongs to chat, not this local navigation exception.",
 	},
 	{
@@ -865,7 +885,7 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "settings rail current-only marker",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '{isActive && (\n\t\t\t\t\t<span\n\t\t\t\t\t\taria-hidden="true"',
+		must: '{isActive && (\n\t\t\t\t\t\t<span\n\t\t\t\t\t\t\taria-hidden="true"',
 		why: "The gutter cue belongs only to the current page and is decorative, leaving the native button as the sole target and accessible name.",
 	},
 	{
@@ -875,16 +895,15 @@ const STRUCTURAL_CALL_SITES = [
 		why: "A flat resting ground must not remove the nonvisual current-page state.",
 	},
 	{
-		what: "settings rail collapsed accessible name",
+		/*
+		 * Replaces the two collapsed-rail pins (accessible name, tooltip): in the
+		 * settings dialog the rail never collapses to glyphs, so every row's
+		 * visible label IS its name and there is no collapsed state to cover.
+		 */
+		what: "settings rail always-visible label",
 		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: "aria-label={labelled ? undefined : section.label}",
-		why: "Collapsed glyphs need the destination name even while their tooltip is closed.",
-	},
-	{
-		what: "settings rail collapsed tooltip",
-		file: "src/renderer/src/features/settings/components/settings-sidebar.tsx",
-		must: '<Tooltip content={section.label} side="right">',
-		why: "The collapsed rail keeps the existing visible name on pointer and keyboard focus; no interaction handler is changed.",
+		must: '<span className="truncate">{panel.label}</span>',
+		why: "The dialog rail is always labelled: the visible label is the row's accessible name, so no glyph-only state needs an aria-label or a name-bearing tooltip.",
 	},
 	{
 		/*
@@ -1036,6 +1055,25 @@ const STRUCTURAL_CALL_SITES = [
 		file: "src/renderer/src/features/chat/components/message-item/attachment-frame.tsx",
 		must: '"bg-media-surface",\n\t\t\t\t\t\t"border border-transparent",',
 		why: "the borderless tile's only resting extent is its fill, floored by `mediaSurface` (ΔE00 >= 4.0 off `canvas` on every palette); swapping the fill back to the shared `sunken` well or onto a ground role leaves every palette assertion green while the tile loses the extent the fill role exists for, and un-reserving the border pixel takes the no-reflow property with it",
+	},
+	{
+		/*
+		 * THE PLACEHOLDER FILL STEPS UP OFF THE WELL, and this pin keeps the class
+		 * wearing the role the `attachment placeholder fill in its well` PERCEPTIBLE
+		 * row measures. That row proves `elevated` is >= 5.0 ΔE00 off `sunken` and
+		 * `mediaSurface` on every palette; nothing there can see which class the
+		 * fill renders, so an edit back to `bg-media-surface` (ΔE00 0.00 against
+		 * the tile it sits in: design review round 1 of the image-load change,
+		 * D1-1) or to the shared `Skeleton`'s `bg-placeholder` (= `sunken`, 0.00 in
+		 * the flow's well) would leave every ratio green while the loading state
+		 * went back to a colour pulsing over itself. `animate-pulse-visible` is
+		 * pinned with it because the 0.7 floor is what the composite figures in
+		 * that row's comment were measured at.
+		 */
+		what: "attachment placeholder fill role",
+		file: "src/renderer/src/features/chat/components/message-item/attachment-frame.tsx",
+		must: 'className="absolute inset-0 animate-pulse-visible bg-elevated"',
+		why: "the fill sits inside an opaque `sunken`/`mediaSurface` well, where the Skeleton's own `placeholder` role is the well's colour (ΔE00 0.00 on the thumbnail, measured); `elevated` is the step the PERCEPTIBLE row floors, and only this pin can see the class that wears it",
 	},
 	{
 		/*
@@ -1230,13 +1268,49 @@ const {
 } = run;
 
 const CONTRAST = contrastPresetFromEnv();
+/*
+ * `LO_COMPOSED_PALETTES_FILE` lets `check-contrast-presets.mjs` hand over the
+ * exact `applyContrast(palette, CONTRAST, { id }).palette` objects it already
+ * computed for the reach and order legs, instead of every preset child
+ * re-running `applyContrast` over all 59 palettes with a cold colour cache.
+ * Fails closed if the file's contrast value disagrees with `LO_CONTRAST_PRESET`
+ * or omits any authored palette id.
+ */
+function loadComposedPalettes(authored, contrast) {
+	const file = process.env.LO_COMPOSED_PALETTES_FILE;
+	if (!file) {
+		return authored.map((e) => ({
+			...e,
+			palette: applyContrast(e.palette, contrast, { id: e.id }).palette,
+		}));
+	}
+	const payload = JSON.parse(readFileSync(file, "utf8"));
+	if (
+		!payload ||
+		payload.contrast !== contrast ||
+		!payload.palettes ||
+		typeof payload.palettes !== "object"
+	) {
+		console.error(
+			`LO_COMPOSED_PALETTES_FILE does not match LO_CONTRAST_PRESET=${contrast}`,
+		);
+		process.exit(1);
+	}
+	return authored.map((e) => {
+		if (!Object.prototype.hasOwnProperty.call(payload.palettes, e.id)) {
+			console.error(
+				`LO_COMPOSED_PALETTES_FILE missing palette ${JSON.stringify(e.id)}`,
+			);
+			process.exit(1);
+		}
+		return { ...e, palette: payload.palettes[e.id] };
+	});
+}
+
 const palettes =
 	CONTRAST === 0
 		? loadPalettes()
-		: loadPalettes().map((e) => ({
-				...e,
-				palette: applyContrast(e.palette, CONTRAST, { id: e.id }).palette,
-			}));
+		: loadComposedPalettes(loadPalettes(), CONTRAST);
 
 if (palettes.length === 0) {
 	console.error(`No palettes found in ${PALETTE_DIR}`);
@@ -1300,6 +1374,381 @@ for (const entry of palettes) evaluatePalette(run, entry);
 					: `\`bg-accent/${alphas.join(", ")}\``
 			} but this gate measures \`LOADING_PILL_ALPHA ${LOADING_PILL_ALPHA}\` - the class that ships and the number every pill assertion used must be one value`,
 		);
+	}
+}
+
+/*
+ * THE COMPOSER CHIPS' NEUTRAL HOVER (operator, 2026-11-27): the Model, Effort
+ * and Approvals triggers, the status-row chips and the shelf's working-directory
+ * chip step with an ink wash instead of the accent wash, and their label lifts
+ * to `ink` on it. A wash of a palette's own ink spends that ink's contrast, so
+ * the alpha is read back from the two places that ship it and `ink` is held to
+ * its 7:1 floor on the composite over `elevated` and `surface` (the composer
+ * well and its shelf, opaque), in sRGB the way the browser composites a
+ * translucent background. Measured when chosen: 8% put ayuDark at 6.83:1, 6%
+ * holds 7.14:1 at the fleet's worst - which is why the chips do not reuse the
+ * `+` button's 8%. Unreadable or diverging alphas FAIL CLOSED.
+ *
+ * ON A COMPOSED RUN (`LO_CONTRAST_PRESET`) THE FLOOR IS 4.5:1, not 7. The softer
+ * presets compose `elevated` until `ink` sits on its 7:1 floor with nothing to
+ * spare (measured at Soft: ayuDark 6.35:1 at 6%), so ANY ink wash - this one or
+ * the `+` button's - takes `ink` under 7 there; a user who chose a softer
+ * contrast has asked for exactly that trade. 4.5:1 is the text floor the
+ * anchored picker's active row (the next section) already holds its state fill
+ * to on every preset, and it is what this pointer-only state keeps.
+ */
+{
+	const strip = readFileSync(
+		join(
+			ROOT,
+			"src/renderer/src/features/chat/session-status/session-status-strip.tsx",
+		),
+		"utf8",
+	);
+	const css = readFileSync(
+		join(ROOT, "src/renderer/src/styles/index.css"),
+		"utf8",
+	)
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\s+/g, " ");
+	const chip = strip.match(/"hover:bg-ink\/(\d+) hover:text-ink"/);
+	const cwd = [
+		...css.matchAll(
+			/\.composer-dock \[data-lo-cwd-chip\] > button:enabled:(?:hover|active) \{ background-color: color-mix\(in oklab, var\(--lo-ink\) (\d+)%, transparent\); \}/g,
+		),
+	].map((m) => Number(m[1]));
+	run.assertions++;
+	if (!chip || cwd.length !== 2 || cwd.some((a) => a !== Number(chip[1]))) {
+		fail(
+			`the composer chips' neutral hover is unmeasured or split: READING_BUTTON reads ${chip ? `bg-ink/${chip[1]}` : "nothing"}, the working-directory chip's hover/active read ${cwd.join(", ") || "nothing"} - keep one alpha, spelled as this section reads it`,
+		);
+	} else {
+		const alpha = Number(chip[1]) / 100;
+		for (const { id, palette } of palettes) {
+			for (const ground of ["elevated", "surface"]) {
+				const fill = over(palette.ink, palette[ground], alpha);
+				const got = ratio(palette.ink, fill);
+				run.assertions++;
+				const floor = COMPOSED ? FLOOR.text : FLOOR.strongText;
+				if (got < floor) {
+					fail(
+						`${id}: a composer chip's hovered \`ink\` label on the ${Math.round(alpha * 100)}% ink wash over \`${ground}\` (${fill}) is ${got.toFixed(2)}:1, need ${floor}:1`,
+					);
+				}
+			}
+		}
+	}
+}
+
+/* Read the anchored Model/Effort row's actual sRGB paint, not the generic
+ * floating panel pair. This runs for Standard and each composed preset. */
+{
+	const source = readFileSync(
+		join(ROOT, "src/renderer/src/styles/index.css"),
+		"utf8",
+	);
+	const scope = '[data-quick-picker][data-picker-placement="anchored"]';
+	const target =
+		'[role="option"]:is([aria-selected="true"], [data-picked="true"])';
+	const rules = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+	const metadata = rules.includes(
+		`${scope} ${target} [class~="text-ink-muted"] { color: var(--lo-ink); }`,
+	)
+		? "ink"
+		: "inkMuted";
+	const solidActiveMix = rules.match(
+		/--picker-active: color-mix\(in srgb, var\(--picker-paper\), var\(--lo-ink\) (\d+)%\);/,
+	);
+	if (
+		!solidActiveMix ||
+		!rules.includes(
+			"[data-quick-picker] { --picker-paper: var(--lo-elevated);",
+		) ||
+		!rules.includes(
+			`${scope} ${target} { background-color: var(--picker-active); }`,
+		)
+	) {
+		fail(
+			"anchored picker active/picked paint is unmeasured — read its actual ground and fill",
+		);
+	} else {
+		const [, solidActivePct] = solidActiveMix;
+		for (const { id, palette } of palettes) {
+			const paper = palette.elevated;
+			const fill = over(palette.ink, paper, Number(solidActivePct) / 100);
+			for (const ink of new Set(["ink", metadata])) {
+				const contrast = ratio(palette[ink], fill);
+				run.assertions++;
+				if (contrast < 4.5) {
+					fail(
+						`${id}: anchored picker active/picked ${ink} on ${fill} (paper ${paper}) is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+					);
+				}
+			}
+			// Solid current checkmark (`--lo-accent` on `--picker-active`) must clear
+			// the WCAG 1.4.11 non-text floor (3.0:1) on every theme and contrast preset.
+			const checkContrast = ratio(palette.accent, fill);
+			run.assertions++;
+			if (checkContrast < 3.0) {
+				fail(
+					`${id}: anchored picker solid current check (accent ${palette.accent}) on active row ${fill} is ${checkContrast.toFixed(2)}:1 (min 3.0:1)`,
+				);
+			}
+		}
+	}
+	/*
+	 * Two-tier Composer Sibling Command Palette (`[data-command-palette]`):
+	 * verify every computed row, scope chip, and footer pill fill across all 59
+	 * palettes x 5 contrast presets by parsing the shipped CSS percentages.
+	 */
+	const palettePaperWired =
+		rules.includes(
+			"[data-command-palette] { --palette-paper: var(--lo-elevated);",
+		) &&
+		rules.includes(
+			"[data-command-palette] [data-palette-well] { background-color: var(--palette-paper);",
+		);
+	const paletteActiveMix = rules.match(
+		/--palette-active: color-mix\(in srgb, var\(--palette-paper\), var\(--lo-ink\) (\d+)%\);/,
+	);
+	const paletteActiveMutedMix = rules.match(
+		/--palette-active-muted: color-mix\( in srgb, var\(--lo-ink-muted\), var\(--lo-ink\) (\d+)% \);/,
+	);
+	const paletteStandardRowWired =
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"]:not([data-destructive="true"]) { background-color: var(--palette-active); }',
+		) &&
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"]:not([data-destructive="true"]) :is([class~="text-ink-dim"], [class~="text-ink-muted"]) { color: var(--palette-active-muted); }',
+		);
+	const paletteDestructiveWired =
+		rules.includes(
+			'[data-command-palette] [role="option"][aria-selected="true"][data-destructive="true"] { background-color: var(--lo-danger-wash); }',
+		) &&
+		/\[data-command-palette\] \[role="option"\]\[aria-selected="true"\]\[data-destructive="true"\]::before \{[^}]*background-color: var\(--lo-danger\);/.test(
+			rules,
+		);
+	const paletteScopeChipMix = rules.match(
+		/\[data-command-palette\] \[data-palette-scope-chip\] \{ background-color: color-mix\(in srgb, var\(--palette-paper\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const paletteScopeChipKbdWired = rules.includes(
+		"[data-command-palette] [data-palette-scope-chip] kbd { color: var(--lo-ink-muted); }",
+	);
+	const paletteScopeActiveMix = rules.match(
+		/\[data-command-palette\] \[data-palette-scope-pill\]\[aria-pressed="true"\] \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink-muted\); \}/,
+	);
+	const paletteFooterHoverMix = rules.match(
+		/\[data-command-palette\] :is\(\[data-palette-scope-pill\], \[data-palette-footer-btn\]\):hover:not\( :active \) \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink\); \}/,
+	);
+	const paletteFooterPressedMix = rules.match(
+		/\[data-command-palette\] :is\(\[data-palette-scope-pill\], \[data-palette-footer-btn\]\):active \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); color: var\(--lo-ink\); \}/,
+	);
+	run.assertions++;
+	if (
+		!palettePaperWired ||
+		!paletteActiveMix ||
+		!paletteActiveMutedMix ||
+		!paletteStandardRowWired ||
+		!paletteDestructiveWired ||
+		!paletteScopeChipMix ||
+		!paletteScopeChipKbdWired ||
+		!paletteScopeActiveMix ||
+		!paletteFooterHoverMix ||
+		!paletteFooterPressedMix
+	) {
+		fail(
+			`command palette [data-command-palette] CSS rules in src/renderer/src/styles/index.css are unreadable or incomplete (paper=${palettePaperWired}, active=${Boolean(paletteActiveMix)}, activeMuted=${Boolean(paletteActiveMutedMix)}, standardRow=${paletteStandardRowWired}, destructive=${paletteDestructiveWired}, scopeChip=${Boolean(paletteScopeChipMix)}, scopeChipKbd=${paletteScopeChipKbdWired}, scopeActive=${Boolean(paletteScopeActiveMix)}, footerHover=${Boolean(paletteFooterHoverMix)}, footerPressed=${Boolean(paletteFooterPressedMix)})`,
+		);
+	} else {
+		const activePct = Number(paletteActiveMix[1]) / 100;
+		const activeMutedPct = Number(paletteActiveMutedMix[1]) / 100;
+		const scopeChipPct = Number(paletteScopeChipMix[1]) / 100;
+		const scopeActivePct = Number(paletteScopeActiveMix[1]) / 100;
+		const footerHoverPct = Number(paletteFooterHoverMix[1]) / 100;
+		const footerPressedPct = Number(paletteFooterPressedMix[1]) / 100;
+		for (const { id, palette } of palettes) {
+			const paper = palette.elevated;
+			const activeFill = over(palette.ink, paper, activePct);
+			const activeMuted = over(palette.ink, palette.inkMuted, activeMutedPct);
+			const activeDe = deltaE(activeFill, paper);
+			const activeDL = Math.abs(toLab(activeFill)[0] - toLab(paper)[0]);
+			run.assertions += 4;
+			if (activeDe < 3.0) {
+				fail(
+					`${id}: command palette --palette-active ${activeFill} off paper ${paper} is ΔE00 ${activeDe.toFixed(2)} (min 3.0)`,
+				);
+			}
+			if (activeDL < 2.0) {
+				fail(
+					`${id}: command palette --palette-active ${activeFill} off paper ${paper} is |ΔL*| ${activeDL.toFixed(2)} (min 2.0)`,
+				);
+			}
+			const activeInkRatio = ratio(palette.ink, activeFill);
+			if (activeInkRatio < 4.5) {
+				fail(
+					`${id}: command palette active row ink on ${activeFill} is ${activeInkRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			const activeMutedRatio = ratio(activeMuted, activeFill);
+			if (activeMutedRatio < 4.5) {
+				fail(
+					`${id}: command palette active row --palette-active-muted (${activeMuted}) on ${activeFill} is ${activeMutedRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+
+			// Destructive active row on `--lo-danger-wash`
+			for (const [label, fg] of [
+				["danger", palette.danger],
+				["ink", palette.ink],
+				["inkDim", palette.inkDim],
+			]) {
+				const c = ratio(fg, palette.dangerWash);
+				run.assertions++;
+				if (c < 4.5) {
+					fail(
+						`${id}: command palette destructive active row ${label} on dangerWash ${palette.dangerWash} is ${c.toFixed(2)}:1 (min 4.5:1)`,
+					);
+				}
+			}
+
+			// Header scope chip on `--palette-paper`
+			const scopeChipFill = over(palette.ink, paper, scopeChipPct);
+			const scopeChipRatio = ratio(palette.inkMuted, scopeChipFill);
+			run.assertions++;
+			if (scopeChipRatio < 4.5) {
+				fail(
+					`${id}: command palette scope chip inkMuted on ${scopeChipFill} is ${scopeChipRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+
+			// Footer tray clickable scope pills & close button on `--lo-surface`
+			const footerHoverFill = over(
+				palette.ink,
+				palette.surface,
+				footerHoverPct,
+			);
+			const scopeActiveFill = over(
+				palette.ink,
+				palette.surface,
+				scopeActivePct,
+			);
+			const footerPressedFill = over(
+				palette.ink,
+				palette.surface,
+				footerPressedPct,
+			);
+			const hoverRatio = ratio(palette.ink, footerHoverFill);
+			const scopeActiveRatio = ratio(palette.inkMuted, scopeActiveFill);
+			const pressedRatio = ratio(palette.ink, footerPressedFill);
+			run.assertions += 3;
+			if (hoverRatio < 4.5) {
+				fail(
+					`${id}: command palette footer pill hover ink on ${footerHoverFill} is ${hoverRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			if (scopeActiveRatio < 4.5) {
+				fail(
+					`${id}: command palette active scope pill inkMuted on ${scopeActiveFill} is ${scopeActiveRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+			if (pressedRatio < 4.5) {
+				fail(
+					`${id}: command palette footer pill pressed ink on ${footerPressedFill} is ${pressedRatio.toFixed(2)}:1 (min 4.5:1)`,
+				);
+			}
+		}
+	}
+	// Solid anchored & fallback `[data-picker-action]` toolbar pills: verify
+	// label legibility (`ink >= 4.5:1`) and non-vanishing separation from the
+	// shell across rest, hover, and active states (prevents `hover:bg-surface`
+	// collapsing to 1.00:1 on solid anchored shells).
+	const solidActionRest = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\] \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const solidActionHover = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const solidActionActive = rules.match(
+		/html:not\(\[data-glass\]\) \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:active \{ background-color: color-mix\(in srgb, var\(--lo-surface\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionRest = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\] \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionHover = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	const fallbackActionActive = rules.match(
+		/\[data-quick-picker\]\[data-picker-placement="fallback"\] \[data-picker-action\]:enabled:active \{ background-color: color-mix\(in srgb, var\(--lo-elevated\), var\(--lo-ink\) (\d+)%\); \}/,
+	);
+	run.assertions++;
+	if (
+		!solidActionRest ||
+		!solidActionHover ||
+		!solidActionActive ||
+		!fallbackActionRest ||
+		!fallbackActionHover ||
+		!fallbackActionActive
+	) {
+		fail(
+			"quick picker solid/fallback `[data-picker-action]` CSS rules are unreadable in src/renderer/src/styles/index.css",
+		);
+	} else {
+		const actionConfigs = [
+			{
+				label: "solid anchored",
+				shellKey: "surface",
+				restPct: Number(solidActionRest[1]),
+				hoverPct: Number(solidActionHover[1]),
+				activePct: Number(solidActionActive[1]),
+			},
+			{
+				label: "fallback",
+				shellKey: "elevated",
+				restPct: Number(fallbackActionRest[1]),
+				hoverPct: Number(fallbackActionHover[1]),
+				activePct: Number(fallbackActionActive[1]),
+			},
+		];
+		for (const cfg of actionConfigs) {
+			for (const { id, palette } of palettes) {
+				const shell = palette[cfg.shellKey];
+				const rest = over(palette.ink, shell, cfg.restPct / 100);
+				const hover = over(palette.ink, shell, cfg.hoverPct / 100);
+				const active = over(palette.ink, shell, cfg.activePct / 100);
+				for (const [state, fill] of [
+					["rest", rest],
+					["hover", hover],
+					["active", active],
+				]) {
+					const contrast = ratio(palette.ink, fill);
+					run.assertions++;
+					if (contrast < 4.5) {
+						fail(
+							`${id}: quick picker ${cfg.label} action pill ${state} ink on ${fill} is ${contrast.toFixed(2)}:1 (min 4.5:1)`,
+						);
+					}
+				}
+				const restShellDe = deltaE(rest, shell);
+				const hoverShellDe = deltaE(hover, shell);
+				const hoverRestDe = deltaE(hover, rest);
+				run.assertions += 3;
+				if (restShellDe < 2.0) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill rest ${rest} collapses into shell ${shell} (ΔE00 ${restShellDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+				if (hoverShellDe <= restShellDe) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill hover ${hover} retreats toward shell ${shell} (hover ΔE00 ${hoverShellDe.toFixed(2)} <= rest ${restShellDe.toFixed(2)})`,
+					);
+				}
+				if (hoverRestDe < 2.0) {
+					fail(
+						`${id}: quick picker ${cfg.label} action pill hover ${hover} is imperceptible off rest ${rest} (ΔE00 ${hoverRestDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+			}
+		}
 	}
 }
 
@@ -2314,6 +2763,156 @@ for (const row of ROW_STATE_MEASURED_SHORTFALL) {
 }
 
 /*
+ * THE SIDEBAR'S CONVERSATION ROW FILLS - A NAMED, SCOPED EXEMPTION.
+ *
+ * Operator decision, 2026-11-27 (ask a-88ca), after "the brightness of the hover
+ * highlight on dark mode is too dim, I can barely see it": "Brighter hover, same
+ * as selected when translucent." Brighter dark fills spend text contrast, so the
+ * two tokens the chat sidebar paints its conversation rows with
+ * (`--sidebar-conversation-hover` / `--sidebar-conversation-current` in
+ * `styles/index.css`) are held to plain WCAG AA - 4.5 `ink`, 4.5 `inkMuted`, and
+ * the stated 3.5 for `inkDim` - which are the floors glass has always used for
+ * its row states, instead of the flat roles' 7.0 / 5.5 / 5.0 on `rowHover` /
+ * `rowSelected`. The exemption is exactly these two tokens, dark only (light is
+ * the authored fill, unchanged): the palette roles keep every flat floor asserted
+ * above, and no other surface reads these floors.
+ *
+ * The CSS is the source of truth - this block parses the percentages out of it,
+ * so raising a mix past what the palettes can afford fails here, not on a
+ * reader's screen. Measured on the 41 dark palettes when set (opaque 10% / 14%,
+ * glass 9% / 9%): current inkDim 3.59 (dune) vs 3.5; current-hover >= 3.74 L*
+ * (tokyoNightStorm); glass 9% passes `derive()` at the committed floors where
+ * 10% would need 0.63 / 0.75 / 0.81.
+ *
+ *   - opaque: `rowHover` + ink at HOVER%, `rowSelected` + ink at CURRENT%,
+ *     composited as the browser does; all three inks clear the exempt floors,
+ *     both fills sit above the panel's `surface` in L*, and the selection ranks
+ *     above the hover by ROW_STATE_HOVER_RANK.
+ *   - glass: one ink alpha for BOTH rows (the operator's "same as selected"), on
+ *     each ground and tier at the committed floors over the measured backdrop,
+ *     the exempt floors again, and the step off the ground (hover's own floor).
+ */
+const SIDEBAR_CONVERSATION_ROW_FLOORS = {
+	ink: GLASS_INK_FLOOR,
+	inkMuted: GLASS_INK_FLOOR,
+	inkDim: GLASS_STATE_DIM_FLOOR,
+};
+{
+	const css = readFileSync(
+		join(ROOT, "src/renderer/src/styles/index.css"),
+		"utf8",
+	);
+	const OPAQUE =
+		/--sidebar-conversation-(hover|current):\s*light-dark\(\s*var\(--color-row-(?:hover|selected)\),\s*color-mix\(in srgb, var\(--color-row-(?:hover|selected)\), var\(--lo-ink\) (\d+)%\)\s*\)/g;
+	const GLASS =
+		/--sidebar-conversation-(hover|current):\s*light-dark\(\s*var\(--color-row-(?:hover|selected)\),\s*color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\)\s*\)/g;
+	const block = (head) => {
+		const at = css.indexOf(head);
+		return at < 0 ? "" : css.slice(at, css.indexOf("}", at));
+	};
+	const mixes = (text, re) =>
+		Object.fromEntries(
+			[...text.matchAll(re)].map(([, name, pct]) => [name, Number(pct) / 100]),
+		);
+	const opaqueMix = mixes(
+		block('[data-workspace-shell] [data-chat-region="sidebar"] {'),
+		OPAQUE,
+	);
+	const glassMix = mixes(
+		block('[data-chat-region="sidebar"][data-glass-region="sidebar"] {'),
+		GLASS,
+	);
+	authoredRun.assertions++;
+	if (
+		opaqueMix.hover === undefined ||
+		opaqueMix.current === undefined ||
+		glassMix.hover === undefined ||
+		glassMix.current === undefined
+	)
+		authoredRun.fail(
+			"sidebar conversation row fills: could not read the opaque/glass ink percentages from styles/index.css - the contract measures what the CSS paints, so its shape must stay `light-dark(var(--color-row-*), color-mix(...))`",
+		);
+	else {
+		const committed = JSON.parse(
+			readFileSync(join(ROOT, "src/shared/window-glass-floors.json"), "utf8"),
+		);
+		let minGap = Number.POSITIVE_INFINITY;
+		let minDim = Number.POSITIVE_INFINITY;
+		for (const { id, palette } of palettes) {
+			if (glassSchemeOf(palette) !== "dark") continue;
+			const L = (hex) => toLab(hex)[0];
+			const fills = {
+				hover: over(palette.ink, palette.rowHover, opaqueMix.hover),
+				current: over(palette.ink, palette.rowSelected, opaqueMix.current),
+			};
+			for (const [state, fill] of Object.entries(fills)) {
+				for (const [ink, floor] of Object.entries(
+					SIDEBAR_CONVERSATION_ROW_FLOORS,
+				)) {
+					authoredRun.assertions++;
+					const r = glassRatio(palette[ink], fill);
+					if (state === "current" && ink === "inkDim")
+						minDim = Math.min(minDim, r);
+					if (r < floor)
+						authoredRun.fail(
+							`${id}: sidebar conversation ${state} fill (opaque, dark) ${ink} is ${r2(r)}:1, exempt floor ${floor} - lower its ink mix in styles/index.css`,
+						);
+				}
+				authoredRun.assertions++;
+				if (L(fill) <= L(palette.surface))
+					authoredRun.fail(
+						`${id}: sidebar conversation ${state} fill (opaque, dark) is not above the panel surface in L*`,
+					);
+			}
+			authoredRun.assertions++;
+			const gap = L(fills.current) - L(fills.hover);
+			minGap = Math.min(minGap, gap);
+			if (gap < ROW_STATE_HOVER_RANK)
+				authoredRun.fail(
+					`${id}: sidebar conversation current is ${r2(gap)} L* above hover (opaque, dark), need ${ROW_STATE_HOVER_RANK} - the selection must still rank above the hover`,
+				);
+			for (const [tier, byScheme] of Object.entries(BACKDROP_GRAY)) {
+				const floors = committed.alphaFloor[tier].dark;
+				const backdrop = glassGray(byScheme.dark);
+				for (const ground of ["surface", "canvas"]) {
+					const groundHex = glassComposite(
+						palette[ground],
+						floors[ground],
+						backdrop,
+					);
+					for (const state of ["hover", "current"]) {
+						const fill = glassComposite(
+							palette.ink,
+							glassMix[state],
+							groundHex,
+						);
+						for (const [ink, floor] of Object.entries(
+							SIDEBAR_CONVERSATION_ROW_FLOORS,
+						)) {
+							authoredRun.assertions++;
+							const r = glassRatio(palette[ink], fill);
+							if (r < floor)
+								authoredRun.fail(
+									`${id}: sidebar conversation ${state} fill (glass ${tier}, dark) ${ink} over ${ground} is ${r2(r)}:1, exempt floor ${floor} - the glass mix may not exceed what the committed alpha floors afford`,
+								);
+						}
+						authoredRun.assertions++;
+						const step = deltaE(fill, groundHex);
+						if (step < GLASS_STATE_STEP.hover)
+							authoredRun.fail(
+								`${id}: sidebar conversation ${state} fill (glass ${tier}, dark) over ${ground} is ΔE00 ${r2(step)} off its ground, floor ${GLASS_STATE_STEP.hover}`,
+							);
+					}
+				}
+			}
+		}
+		console.log(
+			`Sidebar conversation rows (named exemption, 4.5/4.5/3.5): opaque dark hover ${Math.round(opaqueMix.hover * 100)}% / current ${Math.round(opaqueMix.current * 100)}% - tightest current inkDim ${r2(minDim)}:1, tightest current-hover ${r2(minGap)} L*; glass dark ${Math.round(glassMix.hover * 100)}% / ${Math.round(glassMix.current * 100)}%.`,
+		);
+	}
+}
+
+/*
  * THE GLASS BLOCK VEIL, THE RUNNING ROW AND THE CHROME BAND, as component
  * triples over the composite (the same method as the block above):
  *
@@ -2581,6 +3180,161 @@ for (const row of ROW_STATE_MEASURED_SHORTFALL) {
 					authoredRun.fail(
 						`${id}: the floating overlay (${scheme}) ${role} on the panel ${end.label} is ${r2(r)}:1, floor ${GLASS_INK_FLOOR}`,
 					);
+				}
+			}
+		}
+	}
+	/*
+	 * Anchored quick picker well, active row and accented current checkmark on
+	 * Window glass. Read the actual CSS percentages from `styles/index.css` so
+	 * the contract measures the exact layers the browser composites over the
+	 * translucent floating overlay at both default (80) and max clarity (100).
+	 */
+	{
+		const pickerCss = readFileSync(
+			join(ROOT, "src/renderer/src/styles/index.css"),
+			"utf8",
+		)
+			.replace(/\/\*[\s\S]*?\*\//g, "")
+			.replace(/\s+/g, " ");
+		const glassWellMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-well\] \{ background-color: light-dark\( color-mix\(in srgb, white (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \);/,
+		);
+		const glassActiveMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \{ --picker-pointer: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); --picker-active: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); \}/,
+		);
+		const glassInputMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker="model"\]\[data-picker-placement="anchored"\] \[data-lo-input\] \{ background-color: light-dark\( color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
+		const glassActionRestMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\] \{ background-color: light-dark\( color-mix\(in srgb, white (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
+		const glassActionHoverMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:hover:not\(:active\) \{ background-color: color-mix\(in srgb, var\(--lo-ink\) (\d+)%, transparent\); \}/,
+		);
+		const glassActionActiveMatch = pickerCss.match(
+			/html\[data-glass\] \[data-quick-picker\]\[data-picker-placement="anchored"\] \[data-picker-action\]:enabled:active \{ background-color: light-dark\( color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\), color-mix\(in srgb, var\(--lo-sunken\) (\d+)%, transparent\) \); \}/,
+		);
+		const glassCheckWired = pickerCss.includes(
+			'html[data-glass] [data-quick-picker][data-picker-placement="anchored"] [data-picker-current-check]:not([data-disabled]) { color: color-mix( in srgb, var(--lo-ink) calc(var(--lo-glass-overlay-ink-mix, 0) * 100%), var(--lo-accent) ); }',
+		);
+		authoredRun.assertions++;
+		if (
+			!glassWellMatch ||
+			!glassActiveMatch ||
+			!glassInputMatch ||
+			!glassActionRestMatch ||
+			!glassActionHoverMatch ||
+			!glassActionActiveMatch ||
+			!glassCheckWired
+		) {
+			authoredRun.fail(
+				"anchored quick picker glass well, active/pointer row, search input, action pill or current-check CSS rules are unreadable in src/renderer/src/styles/index.css",
+			);
+		} else {
+			const lightWellAlpha = Number(glassWellMatch[1]) / 100;
+			const darkWellAlpha = Number(glassWellMatch[2]) / 100;
+			const glassPointerAlpha = Number(glassActiveMatch[1]) / 100;
+			const glassActiveAlpha = Number(glassActiveMatch[2]) / 100;
+			const lightInputAlpha = Number(glassInputMatch[1]) / 100;
+			const darkInputAlpha = Number(glassInputMatch[2]) / 100;
+			const lightActionRestAlpha = Number(glassActionRestMatch[1]) / 100;
+			const darkActionRestAlpha = Number(glassActionRestMatch[2]) / 100;
+			const glassActionHoverAlpha = Number(glassActionHoverMatch[1]) / 100;
+			const lightActionActiveAlpha = Number(glassActionActiveMatch[1]) / 100;
+			const darkActionActiveAlpha = Number(glassActionActiveMatch[2]) / 100;
+			for (const { id, palette } of palettes) {
+				const scheme = glassSchemeOf(palette);
+				const floor = committed.overlayFloor?.[scheme];
+				const inkMix = committed.overlayInkMix?.[scheme] ?? 0;
+				if (floor === undefined) continue;
+				let backing = 1;
+				for (const tier of Object.keys(committed.alphaFloor))
+					backing = Math.min(
+						backing,
+						committed.alphaFloor[tier][scheme]?.canvas ?? 1,
+					);
+				const backdrop = scheme === "dark" ? "#ffffff" : "#000000";
+				const beneath = glassComposite(palette.canvas, backing, backdrop);
+				const checkInk = glassComposite(palette.ink, inkMix, palette.accent);
+				for (const end of OVERLAY_ENDS) {
+					const top = Math.max(LANE_ALPHA_CEILING, floor);
+					const alpha =
+						Math.round((top - (end.intensity / 100) * (top - floor)) * 100) /
+						100;
+					const shell = glassComposite(palette.elevated, alpha, beneath);
+					const well = glassComposite(
+						scheme === "light" ? "#ffffff" : palette.sunken,
+						scheme === "light" ? lightWellAlpha : darkWellAlpha,
+						shell,
+					);
+					const pointerRow = glassComposite(
+						palette.ink,
+						glassPointerAlpha,
+						well,
+					);
+					const activeRow = glassComposite(palette.ink, glassActiveAlpha, well);
+					const searchInput = glassComposite(
+						palette.sunken,
+						scheme === "light" ? lightInputAlpha : darkInputAlpha,
+						well,
+					);
+					const actionRest = glassComposite(
+						scheme === "light" ? "#ffffff" : palette.sunken,
+						scheme === "light" ? lightActionRestAlpha : darkActionRestAlpha,
+						shell,
+					);
+					const actionHover = glassComposite(
+						palette.ink,
+						glassActionHoverAlpha,
+						shell,
+					);
+					const actionActive = glassComposite(
+						palette.sunken,
+						scheme === "light" ? lightActionActiveAlpha : darkActionActiveAlpha,
+						shell,
+					);
+					for (const [label, ink, ground] of [
+						["glass well ink", palette.ink, well],
+						["glass well inkMuted", palette.inkMuted, well],
+						["glass pointer row ink", palette.ink, pointerRow],
+						["glass pointer row inkMuted", palette.inkMuted, pointerRow],
+						["glass active row ink", palette.ink, activeRow],
+						["glass search input ink", palette.ink, searchInput],
+						["glass search input inkMuted", palette.inkMuted, searchInput],
+						["glass action pill rest ink", palette.ink, actionRest],
+						["glass action pill hover ink", palette.ink, actionHover],
+						["glass action pill active ink", palette.ink, actionActive],
+						["glass current check on well", checkInk, well],
+						["glass current check on active", checkInk, activeRow],
+					]) {
+						authoredRun.assertions++;
+						const got = glassRatio(ink, ground);
+						if (got < GLASS_INK_FLOOR) {
+							authoredRun.fail(
+								`${id}: anchored picker ${label} (${scheme}) ${end.label} is ${r2(got)}:1, floor ${GLASS_INK_FLOOR}`,
+							);
+						}
+					}
+					const restShellDe = deltaE(actionRest, shell);
+					const hoverRestDe = deltaE(actionHover, actionRest);
+					const activeRestDe = deltaE(actionActive, actionRest);
+					authoredRun.assertions += 3;
+					if (restShellDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill rest (${scheme}) ${end.label} collapses into shell (ΔE00 ${r2(restShellDe)}, min 2.0)`,
+						);
+					}
+					if (hoverRestDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill hover (${scheme}) ${end.label} is imperceptible off rest (ΔE00 ${r2(hoverRestDe)}, min 2.0)`,
+						);
+					}
+					if (activeRestDe < 2.0) {
+						authoredRun.fail(
+							`${id}: anchored picker glass action pill active (${scheme}) ${end.label} is imperceptible off rest (ΔE00 ${r2(activeRestDe)}, min 2.0)`,
+						);
+					}
 				}
 			}
 		}

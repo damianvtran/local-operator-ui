@@ -58,6 +58,29 @@ const bundle = await build({
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
 	},
+	plugins: [
+		{
+			// `use-message-input` reads `shortcutBindings` off the preferences store
+			// (the send chords). The real store pulls in MUI, whose `require("react")`
+			// cannot load from a bundle that keeps react external; the shipped initial
+			// state is empty, so every action dispatches on its registry default.
+			name: "ui-preferences-stub",
+			setup(builder) {
+				builder.onResolve(
+					{ filter: /^@shared\/store\/ui-preferences-store$/ },
+					() => ({ path: "ui-preferences", namespace: "ui-preferences-stub" }),
+				);
+				builder.onLoad(
+					{ filter: /.*/, namespace: "ui-preferences-stub" },
+					() => ({
+						contents: `const state = { shortcutBindings: {} };
+export const useUiPreferencesStore = { getState: () => state, subscribe: () => () => {} };`,
+						loader: "js",
+					}),
+				);
+			},
+		},
+	],
 	write: false,
 });
 const bundlePath = new URL(
@@ -104,6 +127,29 @@ const writeBundle = await build({
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
 		"@features": `${process.cwd()}/src/renderer/src/features`,
 	},
+	plugins: [
+		{
+			// `use-message-input` reads `shortcutBindings` off the preferences store
+			// (the send chords). The real store pulls in MUI, whose `require("react")`
+			// cannot load from a bundle that keeps react external; the shipped initial
+			// state is empty, so every action dispatches on its registry default.
+			name: "ui-preferences-stub",
+			setup(builder) {
+				builder.onResolve(
+					{ filter: /^@shared\/store\/ui-preferences-store$/ },
+					() => ({ path: "ui-preferences", namespace: "ui-preferences-stub" }),
+				);
+				builder.onLoad(
+					{ filter: /.*/, namespace: "ui-preferences-stub" },
+					() => ({
+						contents: `const state = { shortcutBindings: {} };
+export const useUiPreferencesStore = { getState: () => state, subscribe: () => () => {} };`,
+						loader: "js",
+					}),
+				);
+			},
+		},
+	],
 	write: false,
 });
 const writeBundlePath = new URL(
@@ -527,8 +573,8 @@ test("MessageInput wires node-valued refs and delegates its existing splash pred
 	 */
 	assert.match(
 		handler,
-		/if \(!newMessage\) onComposerInput\?\.\(\);/,
-		"a press into an empty box is the same first-keystroke edge the textarea fires, so it warms the session too",
+		/if \(suggestion\) onComposerInput\?\.\(\);/,
+		"filling a non-empty suggestion triggers composer input warming just like typing",
 	);
 	assert.match(
 		handler,

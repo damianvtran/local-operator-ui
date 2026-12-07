@@ -164,7 +164,10 @@ const ImageFileAttachment: FC<{
 	file: string;
 	conversationId: string;
 }> = ({ file, conversationId }) => {
-	const state = useFileBlobUrl(file, { mimeType: mimeTypeForPath(file) });
+	const state = useFileBlobUrl(file, {
+		mimeType: mimeTypeForPath(file),
+		heifPreview: "viewer",
+	});
 	if (state.status === "ready") {
 		return (
 			<ImageAttachment

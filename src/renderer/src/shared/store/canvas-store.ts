@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { type PersistStorage, persist } from "zustand/middleware";
+import { quotaSafePersistStorage } from "./quota-safe-storage";
 
 /**
  * Type for a single canvas tab (could be extended as needed)
@@ -191,34 +192,234 @@ const getConversationState = (
 		: { ...defaultConversationCanvasState };
 };
 
+const CANVAS_PERSIST_DEBOUNCE_MS = 300;
+type PersistedCanvasState = {
+	conversations: Record<
+		string,
+		Omit<ConversationCanvasState, "spreadsheetData">
+	>;
+};
+const canvasRawStorage = quotaSafePersistStorage<PersistedCanvasState>({
+	storeName: "canvas-store",
+});
+let canvasDebounceDepth = 0;
+let pendingCanvasPersist: {
+	name: string;
+	value: { state: PersistedCanvasState; version?: number };
+} | null = null;
+let pendingCanvasTimer: ReturnType<typeof setTimeout> | null = null;
+let lastCanvasPersistedStorage: Storage | null = null;
+let lastCanvasPersistedConversations: Record<
+	string,
+	Omit<ConversationCanvasState, "spreadsheetData">
+> | null = null;
+let lastCanvasPersistedVersion: number | undefined;
+let canvasUnloadListenersInstalled = false;
+
+function writeCanvasNow(
+	name: string,
+	value: { state: PersistedCanvasState; version?: number },
+): void {
+	let currentStorage: Storage | null = null;
+	try {
+		currentStorage = globalThis.localStorage ?? null;
+	} catch {
+		currentStorage = null;
+	}
+	if (
+		currentStorage !== null &&
+		currentStorage === lastCanvasPersistedStorage &&
+		lastCanvasPersistedConversations !== null &&
+		lastCanvasPersistedVersion === value.version &&
+		lastCanvasPersistedConversations === value.state.conversations
+	) {
+		return;
+	}
+	canvasRawStorage.setItem(name, value);
+	lastCanvasPersistedStorage = currentStorage;
+	lastCanvasPersistedConversations = value.state.conversations;
+	lastCanvasPersistedVersion = value.version;
+}
+
+/** Flush any debounced canvas-store write to `localStorage` immediately. */
+export function flushCanvasStorePersist(): void {
+	if (pendingCanvasTimer !== null) {
+		clearTimeout(pendingCanvasTimer);
+		pendingCanvasTimer = null;
+	}
+	const pending = pendingCanvasPersist;
+	if (!pending) return;
+	pendingCanvasPersist = null;
+	writeCanvasNow(pending.name, pending.value);
+}
+
+function ensureCanvasUnloadFlushListeners(): void {
+	if (canvasUnloadListenersInstalled) return;
+	const win = globalThis.window;
+	if (!win || typeof win.addEventListener !== "function") return;
+	canvasUnloadListenersInstalled = true;
+	win.addEventListener("pagehide", flushCanvasStorePersist);
+	win.addEventListener("beforeunload", flushCanvasStorePersist);
+}
+
+function withDebouncedCanvasPersist(run: () => void): void {
+	canvasDebounceDepth += 1;
+	try {
+		run();
+	} finally {
+		canvasDebounceDepth -= 1;
+	}
+}
+
+// Wrap persistence with quota fallback, persisted-ref skip, and 300 ms debounce
+// for high-frequency file-edit / mentioned-file / spreadsheet updates while
+// keeping structural tab open/close writes synchronous for tests and callers.
+const canvasPersistStorage: PersistStorage<PersistedCanvasState> = {
+	getItem: (name) => {
+		lastCanvasPersistedStorage = null;
+		lastCanvasPersistedConversations = null;
+		lastCanvasPersistedVersion = undefined;
+		return canvasRawStorage.getItem(name);
+	},
+	setItem: (name, value) => {
+		if (canvasDebounceDepth > 0) {
+			pendingCanvasPersist = { name, value };
+			ensureCanvasUnloadFlushListeners();
+			if (pendingCanvasTimer !== null) clearTimeout(pendingCanvasTimer);
+			pendingCanvasTimer = setTimeout(() => {
+				pendingCanvasTimer = null;
+				flushCanvasStorePersist();
+			}, CANVAS_PERSIST_DEBOUNCE_MS);
+			(pendingCanvasTimer as { unref?: () => void }).unref?.();
+			return;
+		}
+		if (pendingCanvasTimer !== null) {
+			clearTimeout(pendingCanvasTimer);
+			pendingCanvasTimer = null;
+		}
+		pendingCanvasPersist = null;
+		writeCanvasNow(name, value);
+	},
+	removeItem: (name) => {
+		if (pendingCanvasTimer !== null) {
+			clearTimeout(pendingCanvasTimer);
+			pendingCanvasTimer = null;
+		}
+		pendingCanvasPersist = null;
+		lastCanvasPersistedStorage = null;
+		lastCanvasPersistedConversations = null;
+		lastCanvasPersistedVersion = undefined;
+		canvasRawStorage.removeItem(name);
+	},
+};
+
+const partializedCanvasRowCache = new WeakMap<
+	ConversationCanvasState,
+	Omit<ConversationCanvasState, "spreadsheetData">
+>();
+let lastCanvasSourceConversations: Record<
+	string,
+	ConversationCanvasState
+> | null = null;
+let lastCanvasPartialized: PersistedCanvasState | null = null;
+
+function partializeCanvasState(state: CanvasStoreState): PersistedCanvasState {
+	const source = state.conversations;
+	if (source === lastCanvasSourceConversations && lastCanvasPartialized) {
+		return lastCanvasPartialized;
+	}
+	const prevMap = lastCanvasPartialized?.conversations;
+	const nextMap: Record<
+		string,
+		Omit<ConversationCanvasState, "spreadsheetData">
+	> = {};
+	let changed = prevMap === undefined;
+	let count = 0;
+	for (const id in source) {
+		if (!Object.prototype.hasOwnProperty.call(source, id)) continue;
+		count += 1;
+		const row = source[id];
+		let stripped = partializedCanvasRowCache.get(row);
+		if (!stripped) {
+			// Exclude transient/potentially huge parsed `spreadsheetData` grids from localStorage.
+			const { spreadsheetData: _drop, ...rest } = row;
+			stripped = rest;
+			partializedCanvasRowCache.set(row, stripped);
+		}
+		nextMap[id] = stripped;
+		if (!changed && prevMap?.[id] !== stripped) {
+			// Compare shallowly when only `spreadsheetData` changed on the row.
+			const prevRow = prevMap?.[id];
+			if (!prevRow || !sameCanvasPersistedRow(prevRow, stripped)) {
+				changed = true;
+			} else {
+				nextMap[id] = prevRow;
+			}
+		}
+	}
+	if (!changed && prevMap && Object.keys(prevMap).length !== count) {
+		changed = true;
+	}
+	lastCanvasSourceConversations = source;
+	if (!changed && lastCanvasPartialized) {
+		return lastCanvasPartialized;
+	}
+	lastCanvasPartialized = { conversations: nextMap };
+	return lastCanvasPartialized;
+}
+
+function sameCanvasPersistedRow(
+	a: Omit<ConversationCanvasState, "spreadsheetData">,
+	b: Omit<ConversationCanvasState, "spreadsheetData">,
+): boolean {
+	return (
+		a.isOpen === b.isOpen &&
+		a.openTabs === b.openTabs &&
+		a.selectedTabId === b.selectedTabId &&
+		a.files === b.files &&
+		a.mentionedFiles === b.mentionedFiles &&
+		a.viewMode === b.viewMode &&
+		a.lastCanvasView === b.lastCanvasView &&
+		a.selectedProjectId === b.selectedProjectId &&
+		a.selectedProjectSessionId === b.selectedProjectSessionId &&
+		a.projectListEscape === b.projectListEscape
+	);
+}
+
 /**
  * Zustand store for managing canvas state per conversation
  */
 export const useCanvasStore = create<CanvasStoreState>()(
 	persist(
-		(set, _) => ({
+		(set, get) => ({
 			conversations: {},
 			setSpreadsheetData: (conversationId, fileId, data) => {
-				set((state) => {
-					const conv = getConversationState(
-						state.conversations,
-						conversationId,
-					);
-					return {
-						conversations: {
-							...state.conversations,
-							[conversationId]: {
-								...conv,
-								spreadsheetData: {
-									...conv.spreadsheetData,
-									[fileId]: data,
+				const existing = get().conversations[conversationId];
+				if (existing?.spreadsheetData[fileId] === data) return;
+				withDebouncedCanvasPersist(() => {
+					set((state) => {
+						const conv = getConversationState(
+							state.conversations,
+							conversationId,
+						);
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: {
+									...conv,
+									spreadsheetData: {
+										...conv.spreadsheetData,
+										[fileId]: data,
+									},
 								},
 							},
-						},
-					};
+						};
+					});
 				});
 			},
 			setCanvasOpen: (conversationId, isOpen) => {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.isOpen === isOpen) return;
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -230,6 +431,8 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}));
 			},
 			setOpenTabs: (conversationId, tabs) => {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.openTabs === tabs) return;
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -241,6 +444,8 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}));
 			},
 			setSelectedTab: (conversationId, tabId) => {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.selectedTabId === tabId) return;
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -252,6 +457,8 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}));
 			},
 			setFiles: (conversationId, files) => {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.files === files) return;
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -263,23 +470,30 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				}));
 			},
 			updateOneFile: (conversationId, updatedFile) => {
-				set((state) => {
-					const conv = getConversationState(
-						state.conversations,
-						conversationId,
-					);
-					const updatedFiles = conv.files.map((f) =>
-						f.id === updatedFile.id ? updatedFile : f,
-					);
-					return {
-						conversations: {
-							...state.conversations,
-							[conversationId]: {
-								...conv,
-								files: updatedFiles,
+				const existing = get().conversations[conversationId];
+				if (existing) {
+					const idx = existing.files.findIndex((f) => f.id === updatedFile.id);
+					if (idx < 0 || existing.files[idx] === updatedFile) return;
+				}
+				withDebouncedCanvasPersist(() => {
+					set((state) => {
+						const conv = getConversationState(
+							state.conversations,
+							conversationId,
+						);
+						const updatedFiles = conv.files.map((f) =>
+							f.id === updatedFile.id ? updatedFile : f,
+						);
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: {
+									...conv,
+									files: updatedFiles,
+								},
 							},
-						},
-					};
+						};
+					});
 				});
 			},
 			resetConversationCanvas: (conversationId) => {
@@ -292,62 +506,84 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				});
 			},
 			setMentionedFiles: (conversationId, mentionedFiles) => {
-				set((state) => ({
-					conversations: {
-						...state.conversations,
-						[conversationId]: {
-							...getConversationState(state.conversations, conversationId),
-							mentionedFiles,
-						},
-					},
-				}));
-			},
-			addMentionedFile: (conversationId, file) => {
-				set((state) => {
-					const conv = getConversationState(
-						state.conversations,
-						conversationId,
-					);
-					const exists = conv.mentionedFiles.find((d) => d.id === file.id);
-					const updated = exists
-						? conv.mentionedFiles
-						: [...conv.mentionedFiles, file];
-					return {
+				const existing = get().conversations[conversationId];
+				if (existing && existing.mentionedFiles === mentionedFiles) return;
+				withDebouncedCanvasPersist(() => {
+					set((state) => ({
 						conversations: {
 							...state.conversations,
 							[conversationId]: {
-								...conv,
-								mentionedFiles: updated,
+								...getConversationState(state.conversations, conversationId),
+								mentionedFiles,
 							},
 						},
-					};
+					}));
+				});
+			},
+			addMentionedFile: (conversationId, file) => {
+				const existing = get().conversations[conversationId];
+				if (existing?.mentionedFiles.some((d) => d.id === file.id)) return;
+				withDebouncedCanvasPersist(() => {
+					set((state) => {
+						const conv = getConversationState(
+							state.conversations,
+							conversationId,
+						);
+						if (conv.mentionedFiles.some((d) => d.id === file.id)) return state;
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: {
+									...conv,
+									mentionedFiles: [...conv.mentionedFiles, file],
+								},
+							},
+						};
+					});
 				});
 			},
 			addMentionedFilesBatch: (conversationId, filesToAdd) => {
-				set((state) => {
-					const conv = getConversationState(
-						state.conversations,
-						conversationId,
-					);
-					const existingFileIds = new Set(conv.mentionedFiles.map((f) => f.id));
-					const newFiles = filesToAdd.filter(
-						(file) => !existingFileIds.has(file.id),
-					);
-					if (newFiles.length === 0) {
-						return state; // No changes needed
-					}
-					return {
-						conversations: {
-							...state.conversations,
-							[conversationId]: {
-								...conv,
-								mentionedFiles: [...conv.mentionedFiles, ...newFiles],
+				if (filesToAdd.length === 0) return;
+				const existing = get().conversations[conversationId];
+				const existingIds = new Set(
+					(existing?.mentionedFiles ?? []).map((f) => f.id),
+				);
+				const newFiles = filesToAdd.filter((file) => !existingIds.has(file.id));
+				if (newFiles.length === 0) return;
+				withDebouncedCanvasPersist(() => {
+					set((state) => {
+						const conv = getConversationState(
+							state.conversations,
+							conversationId,
+						);
+						const currentIds = new Set(conv.mentionedFiles.map((f) => f.id));
+						const deduped = filesToAdd.filter(
+							(file) => !currentIds.has(file.id),
+						);
+						if (deduped.length === 0) {
+							return state;
+						}
+						return {
+							conversations: {
+								...state.conversations,
+								[conversationId]: {
+									...conv,
+									mentionedFiles: [...conv.mentionedFiles, ...deduped],
+								},
 							},
-						},
-					};
+						};
+					});
 				});
 			},
 			setViewMode: (conversationId, viewMode) => {
+				const existing = get().conversations[conversationId];
+				if (
+					existing &&
+					existing.viewMode === viewMode &&
+					(viewMode === "projects" || existing.lastCanvasView === viewMode)
+				) {
+					return;
+				}
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -367,6 +603,15 @@ export const useCanvasStore = create<CanvasStoreState>()(
 				sessionId,
 				backFromLinks,
 			) => {
+				const existing = get().conversations[conversationId];
+				if (
+					existing &&
+					existing.selectedProjectId === projectId &&
+					existing.selectedProjectSessionId === sessionId &&
+					existing.projectListEscape === backFromLinks
+				) {
+					return;
+				}
 				set((state) => ({
 					conversations: {
 						...state.conversations,
@@ -416,6 +661,30 @@ export const useCanvasStore = create<CanvasStoreState>()(
 		}),
 		{
 			name: "canvas-store",
+			storage: canvasPersistStorage,
+			partialize: partializeCanvasState,
+			merge: (persisted, current) => {
+				const rawConversations = (
+					persisted as Partial<PersistedCanvasState> | undefined
+				)?.conversations;
+				if (!rawConversations || typeof rawConversations !== "object") {
+					return current;
+				}
+				const restored: Record<string, ConversationCanvasState> = {};
+				for (const id in rawConversations) {
+					if (!Object.prototype.hasOwnProperty.call(rawConversations, id))
+						continue;
+					restored[id] = {
+						...defaultConversationCanvasState,
+						...rawConversations[id],
+						spreadsheetData: {},
+					};
+				}
+				return {
+					...current,
+					conversations: restored,
+				};
+			},
 		},
 	),
 );

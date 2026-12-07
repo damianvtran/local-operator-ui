@@ -9,6 +9,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
@@ -18,6 +19,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/main/browser/passkey-notice";',
+			'export * from "./src/main/browser/native-passkey-notice";',
 			'export * from "./src/shared/browser-passkey-notice";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -34,7 +36,9 @@ const {
 	PASSKEY_NOTICE_MIN_GAP_MS,
 	PASSKEY_NOTICE_TTL_MS,
 	PASSKEY_PENDING_MS,
+	PASSKEY_PENDING_WITH_PLATFORM_MS,
 	PASSKEY_SIGNAL_SENTINEL,
+	NativePasskeyNotice,
 	PasskeyNotices,
 	continuePasskeyNoticeInUserTab,
 	httpOrigin,
@@ -47,7 +51,7 @@ const {
  * records, and timers the test advances by hand. */
 function page(
 	nonce = "n-1",
-	observePending = true,
+	pendingMs = PASSKEY_PENDING_MS,
 	resultFactory = () => new Promise(() => {}),
 ) {
 	const lines = [];
@@ -75,7 +79,7 @@ function page(
 			return timers.length;
 		},
 	});
-	vm.runInContext(passkeyShimSource(nonce, observePending), context);
+	vm.runInContext(passkeyShimSource(nonce, pendingMs), context);
 	return {
 		container: new CredentialsContainer(),
 		CredentialsContainer,
@@ -192,15 +196,51 @@ test("settled calls distinguish success from optional NotAllowed recovery", asyn
 	);
 });
 
-test("configured Touch ID observes rejection but never announces a pending native sheet", async () => {
-	const pending = page("native", false);
+test("configured Touch ID still announces a request nothing serves, after the longer grace", async () => {
+	// Regression (operator report 2026-11-27): with Touch ID configured, a get()
+	// whose allowCredentials name only usb/hybrid never reaches Touch ID and stays
+	// pending forever (measured on the signed v0.64.15). It used to raise nothing.
+	const pending = page("native", PASSKEY_PENDING_WITH_PLATFORM_MS);
 	pending.container.get({ publicKey: {} });
+	assert.equal(pending.timers[0].ms, PASSKEY_PENDING_MS);
 	await pending.fire();
-	assert.deepEqual(pending.lines, []);
+	assert.deepEqual(
+		pending.lines,
+		[],
+		"not at the short delay: a live Touch ID sheet may be what is pending",
+	);
+	assert.equal(pending.timers.length, 1, "a second, longer check is armed");
+	assert.equal(
+		pending.timers[0].ms,
+		PASSKEY_PENDING_WITH_PLATFORM_MS - PASSKEY_PENDING_MS,
+	);
+	await pending.fire();
+	assert.deepEqual(pending.lines, [`${PASSKEY_SIGNAL_SENTINEL}native:get`]);
+	// A request that settles inside the grace (the person touched the sensor)
+	// is never called pending.
+	let resolve;
+	const served = page(
+		"served",
+		PASSKEY_PENDING_WITH_PLATFORM_MS,
+		() =>
+			new Promise((yes) => {
+				resolve = yes;
+			}),
+	);
+	served.container.get({ publicKey: {} });
+	await served.fire();
+	resolve({ id: "cred" });
+	// Real timers run after the settle's reactions; let them run first here.
+	await new Promise((next) => setImmediate(next));
+	await served.fire();
+	assert.deepEqual(served.lines, []);
+});
+
+test("configured Touch ID observes rejection without a pending verdict", async () => {
 	let reject;
 	const failed = page(
 		"native",
-		false,
+		PASSKEY_PENDING_WITH_PLATFORM_MS,
 		() =>
 			new Promise((_, no) => {
 				reject = no;
@@ -216,6 +256,8 @@ test("configured Touch ID observes rejection but never announces a pending nativ
 	reject(cancellationOrMissingCredential);
 	await assert.rejects(promise, cancellationOrMissingCredential);
 	await new Promise((resolve) => setImmediate(resolve));
+	// The armed longer check finds the call settled: no pending line follows.
+	await failed.fire();
 	assert.deepEqual(failed.lines, [
 		`${PASSKEY_SIGNAL_SENTINEL}native:get:not-allowed`,
 	]);
@@ -233,20 +275,25 @@ test("abort, validation, and security errors remain silent; success remains unch
 		"InvalidStateError",
 	]) {
 		const error = new DOMException("not exported", name);
-		const p = page("abort", true, () => Promise.reject(error));
+		const p = page("abort", PASSKEY_PENDING_MS, () => Promise.reject(error));
 		await assert.rejects(p.container.get({ publicKey: {} }), error);
 		await p.fire();
 		assert.deepEqual(p.lines, [], name);
 	}
 	const credential = { id: "private", response: {} };
-	const success = page("ok", false, () => Promise.resolve(credential));
+	const success = page("ok", PASSKEY_PENDING_WITH_PLATFORM_MS, () =>
+		Promise.resolve(credential),
+	);
 	assert.equal(await success.container.get({ publicKey: {} }), credential);
 	await success.fire();
 	assert.deepEqual(success.lines, []);
 });
 
 test("an explicit aborted signal never produces recovery even for NotAllowedError", async () => {
-	for (const pending of [true, false]) {
+	for (const pending of [
+		PASSKEY_PENDING_MS,
+		PASSKEY_PENDING_WITH_PLATFORM_MS,
+	]) {
 		const controller = new AbortController();
 		const error = new DOMException("cancelled", "NotAllowedError");
 		const p = page("cancel", pending, () => Promise.reject(error));
@@ -266,7 +313,7 @@ test("page-controlled rejection metadata cannot make the observer throw", async 
 			throw new Error("page getter must not escape");
 		},
 	});
-	const p = page("hostile", true, () => Promise.reject(error));
+	const p = page("hostile", PASSKEY_PENDING_MS, () => Promise.reject(error));
 	await p.container
 		.get({ publicKey: {} })
 		.catch((actual) => assert.equal(actual, error));
@@ -553,6 +600,72 @@ test("open-in-system-browser reads the URL in main and refuses a stale notice", 
 		ok: false,
 		reason: "URL names a loopback or private-network host",
 	});
+});
+
+test("legacy Continue copy leaves native observations alone, including requests arriving during the copy", async () => {
+	const { n: passkeyNotices, frames } = notices("agent");
+	const tabId = 39;
+	frames.set("1:8", { origin: "https://rp.example", embedded: true });
+	passkeyNotices.observe(
+		tabId,
+		line(passkeyNotices.nonceFor(tabId, "1:8"), "get"),
+	);
+	const { at } = passkeyNotices.viewFor(tabId);
+	const nativePasskeyNotice = new NativePasskeyNotice();
+	const start = (requestId, id = tabId) =>
+		nativePasskeyNotice.started(
+			{ requestId, tabId: id },
+			null,
+			{ has: () => false },
+			{
+				owner: "agent",
+				documentEpoch: 2,
+				origin: "https://rp.example",
+			},
+		);
+	start("existing");
+	start("other-tab", 40);
+	const { promise, resolve } = Promise.withResolvers();
+	const copied = [];
+	// Replay the production IPC slot rather than a test-created openUserTab:
+	// the bad clear happened in the slot after awaiting the real recovery helper.
+	const source = readFileSync("src/main/browser/index.ts", "utf8");
+	const slot = source.match(
+		/continueInUserTab: (\(tabId, at\) =>[\s\S]*?\n\t{5}\}\)),/,
+	);
+	assert.ok(slot, "the legacy Continue slot must be exercised");
+	const continueInUserTab = vm.runInNewContext(slot[1], {
+		passkeyNotices,
+		nativePasskeyNotice,
+		syncPasskeyNotice: () => {},
+		continuePasskeyNoticeInUserTab,
+		registry: { get: () => ({ owner: "agent" }) },
+		host: {
+			continueAgentTabInUserTab: (id) => {
+				copied.push(id);
+				return promise;
+			},
+		},
+		log: () => {},
+	});
+	const continuing = continueInUserTab(tabId, at);
+	assert.deepEqual(copied, [tabId]);
+	start("during-copy");
+	resolve({ ok: true, tabId: 41 });
+	assert.deepEqual(await continuing, { ok: true });
+	assert.equal(
+		passkeyNotices.viewFor(tabId),
+		null,
+		"the legacy notice still dismisses",
+	);
+	assert.deepEqual(
+		nativePasskeyNotice.pendingFor(tabId, 2).map((r) => r.requestId),
+		["existing", "during-copy"],
+	);
+	assert.deepEqual(
+		nativePasskeyNotice.pendingFor(40, 2).map((r) => r.requestId),
+		["other-tab"],
+	);
 });
 
 test("continue-in-your-own-tab: agent notice only, current notice only, ids only, dismissed on success", async () => {

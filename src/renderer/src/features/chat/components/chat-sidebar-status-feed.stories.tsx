@@ -1,3 +1,4 @@
+import { PeersCatalogueSync } from "@features/mesh/peers-catalogue";
 import { cn } from "@shared/lib/utils";
 import {
 	type CanonicalSessionRow,
@@ -329,6 +330,18 @@ let listState: "ready" | "pending" | "failed" = "ready";
  */
 let ackState: "answering" | "never" | "refusing" = "answering";
 
+const LOCATION_DEVICE_ID = "fixture-peer-atlas";
+const LOCATION_DEVICE = "Fixture Atlas";
+const LOCATION_NETWORK = "Fixture Meridian";
+const LOCATION_TITLES = [
+	"Synthetic remote review",
+	"Synthetic remote guard",
+] as const;
+const LOCATION_REASON = "fixture:link_7";
+// Opt in per story: advertising peers elsewhere would add reads and change
+// the existing frames. The membership and peer page travel through the bridge.
+let remoteLocations = false;
+
 if (typeof window !== "undefined") {
 	const page = window as unknown as {
 		api?: {
@@ -378,7 +391,10 @@ if (typeof window !== "undefined") {
 	 * that CAN be pending or failed (the states where the control has no subject),
 	 * and an `attention.seen` answer the story decides.
 	 */
-	desktop.request = async (request: { op: string }) => {
+	desktop.request = async (request: {
+		op: string;
+		include_peers?: boolean;
+	}) => {
 		switch (request.op) {
 			case "capabilities":
 				return ok({
@@ -389,10 +405,62 @@ if (typeof window !== "undefined") {
 						desktop_feed: 1,
 						session_catalogue: 2,
 						...features,
+						...(remoteLocations ? { peers: 1 } : {}),
 						...(entities ? { profile_catalogue: 1, team_catalogue: 1 } : {}),
 					},
 				});
+			case "networks.list":
+				if (!remoteLocations) break;
+				return ok({
+					networks: [
+						{
+							network_id: "fixture-network-meridian",
+							name: LOCATION_NETWORK,
+							members: [
+								{ device_id: LOCATION_DEVICE_ID, name: LOCATION_DEVICE },
+							],
+						},
+					],
+				});
+			case "peers.list":
+				if (!remoteLocations) break;
+				return ok({
+					peers: [
+						{
+							device_id: LOCATION_DEVICE_ID,
+							name: LOCATION_DEVICE,
+							reachable: false,
+							unreachable_reason: LOCATION_REASON,
+						},
+					],
+				});
 			case "sessions.list":
+				if (remoteLocations && request.include_peers) {
+					const [named, nameless] = LOCATION_TITLES;
+					const now = Date.now() / 1000;
+					return ok({
+						sessions: [
+							{
+								...wireRow("701a71a50002", named, now, OPEN, 1),
+								locality: "remote",
+								owner_device: LOCATION_DEVICE_ID,
+								owner_device_name: LOCATION_DEVICE,
+								reachable: false,
+								unreachable_reason: LOCATION_REASON,
+							},
+							{
+								// The real sessionRows normalizer retains a remote row with
+								// a valid session id but neither a device id nor name.
+								...wireRow("701a71a50003", nameless, now - 1, OPEN, 1),
+								locality: "remote",
+								owner_device: "",
+								owner_device_name: "",
+								reachable: true,
+							},
+						],
+						truncated: false,
+					});
+				}
 				if (listState === "pending") return new Promise(() => undefined);
 				if (listState === "failed")
 					throw new Error("the backend stopped answering");
@@ -431,9 +499,8 @@ if (typeof window !== "undefined") {
 				// sentence, which is what the failure receipt has to answer.
 				if (ackState === "refusing") throw new Error("Failed to fetch");
 				return ok(ackReceipt);
-			default:
-				throw new Error(`unexpected desktop op in this story: ${request.op}`);
 		}
+		throw new Error(`unexpected desktop op in this story: ${request.op}`);
 	};
 	desktop.feed = {
 		subscribe: (onFrame) => {
@@ -669,7 +736,7 @@ const Readout: FC<{ rows?: number; tooltips?: boolean }> = ({
 	);
 };
 
-const Page: FC<{
+type SidebarFrameProps = {
 	readoutRows?: number;
 	sidebarWidth?: number;
 	tooltips?: boolean;
@@ -681,7 +748,14 @@ const Page: FC<{
 	 * silently be a picture of the unselected state.
 	 */
 	selected?: string;
-}> = ({ readoutRows, sidebarWidth = 360, tooltips = false, selected }) => (
+};
+
+const SidebarFrame: FC<SidebarFrameProps> = ({
+	readoutRows,
+	sidebarWidth = 360,
+	tooltips = false,
+	selected,
+}) => (
 	<div className={cn("flex h-screen overflow-hidden bg-canvas text-ink")}>
 		{/*
 		 * The width is a parameter because the panel is resizable between the app's
@@ -703,6 +777,20 @@ const Page: FC<{
 		<Readout rows={readoutRows} tooltips={tooltips} />
 	</div>
 );
+
+const Page: FC<SidebarFrameProps & { remoteLocationFixture?: boolean }> = ({
+	remoteLocationFixture = false,
+	...props
+}) => {
+	// Reset even for older stories that predate the shared fixtures() helper.
+	remoteLocations = remoteLocationFixture;
+	return (
+		<>
+			{remoteLocationFixture && <PeersCatalogueSync enabled />}
+			<SidebarFrame {...props} />
+		</>
+	);
+};
 
 /* --------------------------------------------------------------- stories */
 
@@ -3403,6 +3491,41 @@ export const RemoteLinkDown: Story = {
 			throw new Error(
 				"Remote row must expose link loss and last contact visibly and accessibly",
 			);
+	},
+};
+
+/** Use the ambient peer observer; a hand-seeded row could mask normalization loss. */
+export const RemoteLocationClauses: Story = {
+	render: () => {
+		fixtures();
+		roster = [];
+		return <Page sidebarWidth={360} remoteLocationFixture />;
+	},
+	play: async () => {
+		const findRow = (title: string) =>
+			[...document.querySelectorAll("[data-session-title]")]
+				.find((node) => node.textContent === title)
+				?.closest<HTMLElement>("[data-chat-row]");
+		const [named, nameless] = LOCATION_TITLES;
+		if (!(await waitFor(() => Boolean(findRow(nameless))))) {
+			throw new Error("Expected the remote row without a device id or name");
+		}
+		const target = findRow(named);
+		if (!target) throw new Error("Expected the named remote row");
+		await userEvent.hover(target);
+		const hasLocation = () => {
+			const text = document.querySelector(
+				"[data-lo-tooltip-panel]",
+			)?.textContent;
+			return [LOCATION_DEVICE, LOCATION_NETWORK, LOCATION_REASON].every(
+				(value) => text?.includes(value),
+			);
+		};
+		if (!(await waitFor(hasLocation))) {
+			throw new Error(
+				"Expected the remote flyout to carry the device, network and opaque reason",
+			);
+		}
 	},
 };
 

@@ -10,6 +10,7 @@
 		"openrouter",
 		"failover",
 		"appearance",
+		"composer",
 		"keymap",
 		"approvals",
 		"session",
@@ -49,7 +50,7 @@
 		"asks"
 	],
 	"filterControls": [
-		"Search settings by name, description or key",
+		"Filter this list by name, description or key",
 		"Modified",
 		"Show advanced",
 		"Expand all",
@@ -59,6 +60,7 @@
 		"hosting",
 		"model_name",
 		"model_effort",
+		"delivery.busy_default",
 		"tool_approval_mode",
 		"auto_save_conversation",
 		"session.cleanup.delegated.enabled",

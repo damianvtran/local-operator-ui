@@ -707,7 +707,7 @@ test("query-backed fixture has a bounded flex panel and resolves its real timeli
 	const fixtureDom = document.createElement("div");
 	// Deliberately no main tag, plus decoy sidebar and nested code scrollers.
 	// This is a DOM/layout-contract test, NOT a CSS/native-height measurement.
-	fixtureDom.innerHTML = `<aside class="overflow-auto"></aside><div data-query-history-panel><article><header></header><div id="actual-timeline" class="min-h-0 flex-1 overflow-auto"><ul><li data-message-id="actual-row"><pre class="overflow-auto"></pre></li></ul></div></article></div>`;
+	fixtureDom.innerHTML = `<aside class="overflow-auto"></aside><div data-query-history-panel><div><article><header></header><div id="actual-timeline" data-audit-timeline><ul><li data-message-id="actual-row"><pre class="overflow-auto"></pre></li></ul></div></article><aside><div data-audit-reply-window class="overflow-auto"></div></aside></div></div>`;
 	const host = m.queryHistoryViewport(fixtureDom);
 	assert.equal(host?.id, "actual-timeline");
 	assert.equal(

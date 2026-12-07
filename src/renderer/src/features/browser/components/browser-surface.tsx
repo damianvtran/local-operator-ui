@@ -31,6 +31,10 @@ import {
 	parseInternalUrl,
 } from "../../../../../shared/internal-pages";
 import {
+	measureBrowserRouteRect,
+	trackBrowserRouteRect,
+} from "../browser-route-viewport";
+import {
 	type AddressController,
 	useBrowserChords,
 } from "../hooks/use-browser-chords";
@@ -45,6 +49,7 @@ import {
 	useApprovalQueue,
 } from "../model/approval-queue-model";
 import { browserBridge } from "../model/browser-projection-store";
+import { presenceFold } from "../model/presence-control";
 import { browserOverlaySuppressing } from "../model/self-suppression";
 import { browserOwnStateFor } from "../model/start-page";
 import {
@@ -75,14 +80,18 @@ import { BrowserLoadFailure } from "./browser-load-failure";
 import { BrowserMediaPermissionPrompt } from "./browser-media-permission-prompt";
 import { BrowserNewTab } from "./browser-new-tab";
 import { BrowserPageMenu } from "./browser-page-menu";
-import { BrowserPasskeyCustody } from "./browser-passkey-custody";
-import { BrowserPasskeyNotice } from "./browser-passkey-notice";
+import {
+	BrowserPasskeyContinuedStrip,
+	BrowserPasskeyNotice,
+} from "./browser-passkey-notice";
+import { BrowserPresenceControl } from "./browser-presence-control";
 import { BrowserTabStrip } from "./browser-tab-strip";
 import {
 	type AddressDismissIntent,
 	type AddressFocusRequest,
 	BrowserUrlBar,
 } from "./browser-url-bar";
+import { BrowserRoutePending, BrowserWorkspaceBody } from "./browser-workspace";
 
 type PasskeyNoticeHostProps = Omit<
 	ComponentProps<typeof BrowserPasskeyNotice>,
@@ -539,6 +548,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	);
 	const activeTab =
 		tabs.find((tab) => tab.tabId === state?.activeTabId) ?? null;
+	// The active tab's agent presence, when an agent may drive it. Absent on the
+	// person's own tabs and from a host that predates the overlay.
+	const activePresence = activeTab?.presence
+		? { tabId: activeTab.tabId, presence: activeTab.presence }
+		: null;
 	const addressRef = useRef<HTMLInputElement>(null);
 	/**
 	 * THE PERMANENT ROW'S FOCUS DOOR (S5).
@@ -560,6 +574,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		null,
 	);
 	const [rowWidth, setRowWidth] = useState(0);
+	const presenceFolded = presenceFold(rowWidth);
 
 	/*
 	 * ONE OWN-STATE FACT, TWO CONSUMERS (convergence round). The page menu and the
@@ -689,13 +704,37 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 	);
 	const queue = useApprovalQueue(pendingRequests, tabs);
 
+	const availability = state?.availability;
+	const waitingForBrowser = availability && availability.status !== "ready";
+	const routeViewportReady =
+		isRoutePage && chrome.available && !waitingForBrowser;
+	// React 18 can replay effects without reattaching the DOM ref. The tracker
+	// must resample the attached node after the transport's replay cleanup, even
+	// if its bounds did not move. The render gate also tears it down when the
+	// ready node is replaced by the startup or retry UI, not just on route exit.
+	useLayoutEffect(() => {
+		if (!routeViewportReady) return;
+		const element = contentRef.current;
+		if (!element) return;
+		// Both the native host and overlay hit tests read the same safe box.
+		const readRect = () => measureBrowserRouteRect(element);
+		const unregisterRect = registerBrowserViewRect(readRect);
+		const stop = trackBrowserRouteRect(readRect, chrome.setContentRect);
+		return () => {
+			unregisterRect();
+			stop();
+		};
+	}, [chrome.setContentRect, routeViewportReady]);
+
 	// ---- layout: report the rectangle ---------------------------------------
 	// `useLayoutEffect` so the first report lands before the browser paints: with
 	// a passive effect the view would appear one frame after the chrome, which is
 	// a flash of the placeholder under it.
 	useLayoutEffect(() => {
+		if (isRoutePage) return;
 		const element = contentRef.current;
 		if (!element) return;
+		// Preserve the embedded Chat Browser's layout and measurement path.
 		const report = (): void => chrome.setContentRect(measure(element));
 		report();
 		// The SAME box, offered to the overlay policy: an overlay that is only
@@ -716,7 +755,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			// The surface is going away: nothing knows where the view belongs now.
 			chrome.setContentRect(null);
 		};
-	}, [chrome.setContentRect]);
+	}, [chrome.setContentRect, isRoutePage]);
 
 	// A banner click names the pending request; the band is already rendering it,
 	// so the only job here is to make sure this surface is showing current state.
@@ -1043,13 +1082,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 		lastRefusedSeed.current = seed ?? null;
 		raiseAddress({ origin: "chrome", seed });
 	}, [onStartPage, chrome.refusedUrl]);
-	/*
-	 * WHETHER THE OPAQUE WEBVIEW IS WHAT THE BARS SIT ABOVE. Window glass keys the
-	 * route host's paint on this: with a live page the chrome band and the native
-	 * surface cover the host, so it paints nothing and the band stays the sidebar's
-	 * raw rung; on the start page, a failure or a loading state the host keeps its
-	 * pane paint, which is the ground those surfaces were designed on.
-	 */
+	/* A live page puts the separate chrome on the sidebar's raw rung. Loading,
+	 * error and start states share the frame's elevated role instead; the
+	 * narrow area around the native viewport keeps the frame's backdrop. */
 	const glassLivePage =
 		navFailure === null && !onStartPage && state?.activeTabId != null;
 	useSuppressBrowserView(onStartPage, "browser-state", "browser-start-page");
@@ -1080,14 +1115,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 
 	// A reachable IPC bridge is not a ready browser. In particular, startup's
 	// empty projection must not offer New tab or claim the saved tabs are gone.
-	const availability = state?.availability;
-	if (availability && availability.status !== "ready") {
-		return (
+	if (waitingForBrowser) {
+		const status = (
 			<output
 				className="flex h-full flex-col items-center justify-center gap-3 bg-elevated p-6 text-center"
 				aria-live="polite"
 				aria-busy={availability.status !== "unavailable"}
 				data-tour-tag="browser-availability"
+				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
 				data-browser-status={availability.status}
 			>
 				{availability.status === "unavailable" ? (
@@ -1127,15 +1162,28 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				)}
 			</output>
 		);
+		return isRoutePage ? (
+			<BrowserRoutePending>{status}</BrowserRoutePending>
+		) : (
+			status
+		);
 	}
 
 	if (!chrome.available) {
-		return (
-			<div className="flex h-full items-center justify-center bg-elevated p-6">
+		const status = (
+			<div
+				className="flex h-full items-center justify-center bg-elevated p-6"
+				data-glass-region={isRoutePage ? "pane-leaf" : undefined}
+			>
 				<p className="text-body text-ink-muted">
 					{t("ui.browser.browser_surface.the_browser_is_only_available_in_the")}
 				</p>
 			</div>
+		);
+		return isRoutePage ? (
+			<BrowserRoutePending>{status}</BrowserRoutePending>
+		) : (
+			status
 		);
 	}
 
@@ -1161,10 +1209,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			tabIndex={-1}
 			/*
 			 * THE ROUTE HOST IS A FULL-HEIGHT PANEL and the pane host is not. On the
-			 * route the pane's ground reaches y0 (`panel-flush` cancels the shell's
-			 * ordinary-content pad). Its chrome child owns the titlebar clearance so
-			 * the reserved lane, tab track and permanent address row share one paint
-			 * owner instead of exposing the pane ground above the tab track. In the
+			 * route the chrome reaches y0 (`panel-flush` cancels the shell's
+			 * ordinary-content pad). The tab track shares the app navigation row,
+			 * leaving horizontal room for the app and native window controls. In the
 			 * slot the enclosing `browser-pane.tsx` column already pads from y0, so
 			 * `h-full` is right and a second pad here would double it. Both hosts stay
 			 * `relative` so the surface's own absolutes never escape to an unrelated
@@ -1172,7 +1219,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			 */
 			className={
 				isRoutePage
-					? "panel-flush relative flex min-h-0 flex-1 flex-col bg-elevated outline-none!"
+					? "panel-flush relative flex min-h-0 flex-1 flex-col outline-none!"
 					: "relative flex h-full min-h-0 flex-col bg-elevated outline-none!"
 			}
 			/* The pane ground of the Browser ROUTE (inside the pane slot the enclosing
@@ -1181,15 +1228,14 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			   page, or its alpha would be the stack of the backing and the pane. */
 			data-glass-region="pane"
 			data-glass-split={isRoutePage ? "" : undefined}
+			data-browser-route-shell={isRoutePage ? "" : undefined}
 			data-glass-chrome-live={isRoutePage && glassLivePage ? "" : undefined}
 			data-tour-tag={surfaceTag}
 		>
-			{/* ROUTE CHROME IS ONE OWNER: S5's permanent address row belongs in the
-			    same band as the strip, and the titlebar clearance must paint on that
-			    band rather than on the elevated pane. In a pane the enclosing column
-			    already owns the pad and alpha, so this wrapper adds neither. */}
+			{/* One ground for the route's tabs and permanent address row. In a
+			    conversation pane, the enclosing column already owns the alpha. */}
 			<div
-				className={isRoutePage ? "panel-top-pad bg-sunken" : undefined}
+				className={isRoutePage ? "bg-sunken" : undefined}
 				data-glass-region={isRoutePage ? "chrome" : undefined}
 				data-browser-route-chrome={isRoutePage ? "" : undefined}
 			>
@@ -1205,7 +1251,9 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						sessions={sessions}
 						activeTabId={state?.activeTabId ?? null}
 						waiting={queue.waiting}
-						onActivate={(tabId) => void chrome.activateTab(tabId)}
+						onActivate={(tabId, trusted) =>
+							void chrome.activateTab(tabId, trusted)
+						}
 						onClose={closeTab}
 						onCloseTabs={(intent) => chrome.closeTabs(intent)}
 						onNewTab={() => void chrome.newTab(hostSessionId)}
@@ -1272,6 +1320,23 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 					onCommitted={returnBrowserFocus}
 					menu={
 						<>
+							{/* AGENT PRESENCE, first in the slot: what the agent is doing on
+						    this tab and the one button that pauses or resumes it. Mounted
+						    in every state of an agent-drivable tab and never on the
+						    person's own, so it appears and leaves only with tab activation
+						    or a hand-over. Below 300px it folds into the page menu, at
+						    the width Approvals does. */}
+							{activePresence && presenceFolded !== "menu" && (
+								<BrowserPresenceControl
+									// Keyed by tab: an optimistic label must not carry over to
+									// the next tab's control.
+									key={activePresence.tabId}
+									presence={activePresence.presence}
+									fold={presenceFolded}
+									onTakeOver={() => chrome.takeOver(activePresence.tabId)}
+									onResume={() => chrome.resumeAgent(activePresence.tabId)}
+								/>
+							)}
 							{/* APPROVALS IS A FIXED 28px ROW CONTROL (S5 ruling 1 and 7):
 						    mounted with its space reserved, because a control that appears
 						    and disappears would reflow the field every time an agent asked
@@ -1353,6 +1418,17 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 								onDockOpened={() => setDockFocusRequest((n) => n + 1)}
 								triggerRef={pageMenuTriggerRef}
 								showApprovalsFolded={rowWidth > 0 && rowWidth < 300}
+								presenceControl={
+									activePresence && presenceFolded === "menu"
+										? {
+												control: activePresence.presence.control,
+												onTakeOver: () =>
+													void chrome.takeOver(activePresence.tabId),
+												onResume: () =>
+													void chrome.resumeAgent(activePresence.tabId),
+											}
+										: null
+								}
 								canControlPage={!browserOwnState && activeTab !== null}
 								onManageExtensions={openExtensionsPage}
 							/>
@@ -1432,12 +1508,6 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						.catch(() => {})
 				}
 			/>
-			<BrowserPasskeyCustody
-				custody={chrome.state?.passkeyCustody}
-				onReturn={(custody, trusted) =>
-					chrome.releasePasskeyCustody(custody.tabId, custody.at, trusted)
-				}
-			/>
 			<PasskeyNoticeHost
 				notice={chrome.state?.passkeyNotice}
 				onOpen={(notice) =>
@@ -1455,6 +1525,12 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 				onOpenExtensions={
 					activeTab?.owner === "user" ? openExtensionsPage : undefined
 				}
+			/>
+			{/* The user's own tab after "Continue in your own tab": what happens to
+			    the agent's tab, said above the page where it is seen (review Q1/D1). */}
+			<BrowserPasskeyContinuedStrip
+				view={chrome.state?.passkeyContinued}
+				onDismiss={(tabId) => void chrome.dismissPasskeyContinued(tabId)}
 			/>
 			{nativeApprovalsCard?.available && (
 				<output
@@ -1514,8 +1590,11 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 			    content element — and the rectangle reported from it — narrows when the
 			    dock opens. That is the design's whole point (`spec 2`): a native view
 			    cannot be CSS-scaled or overlaid, so the dock is in flow, and the
-			    `ResizeObserver` above re-reports on the same frame. */}
-			<div className="flex min-h-0 grow" ref={attachDockRow}>
+			    the geometry tracker above re-reports the new host box. */}
+			<BrowserWorkspaceBody
+				isRoutePage={isRoutePage}
+				dockRowRef={attachDockRow}
+			>
 				{/* The content rect. The native view paints ABOVE this element, so
 				    everything below is visible only while the view is hidden — which is
 				    exactly why the treatment is a page title and one line rather than a
@@ -1542,6 +1621,21 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						dockFullWidth && "overflow-hidden",
 					)}
 					data-tour-tag="browser-content"
+					/* THE PAGE RECT IS NEVER A WINDOW DRAG REGION. Electron answers "is
+					   this point title bar?" from the first view that claims it, with
+					   no z-order, and the shell's view is asked before the page's - so
+					   a shell drag rect that reached under this element would swallow
+					   a person's click on the PAGE as a window drag (and a double-click
+					   would zoom the window) while an agent's CDP clicks still landed,
+					   which is what the operator reported on 0.67.0. Measured on the
+					   built app, no shell rect reaches it today (0 px² in every state,
+					   marker or no marker - `scripts/browser-drag-region-proof.mjs`),
+					   so this is the guard that keeps a future one out: the last rect
+					   laid out over a point wins, and every drag surface the shell has
+					   is laid out before this element. The value inherits, so the one
+					   marker also covers the paused note, the live picture and the
+					   empty states. `scripts/browser-page-drag-regions.test.mjs` pins it. */
+					data-titlebar-no-drag=""
 					id={tabPanelId}
 					role="tabpanel"
 					aria-labelledby={
@@ -1783,7 +1877,7 @@ export const BrowserSurface: FC<BrowserSurfaceProps> = ({
 						surfaceTag={dockSurfaceTag}
 					/>
 				)}
-			</div>
+			</BrowserWorkspaceBody>
 			<BrowserApprovalsDialog
 				open={Boolean(nativeApprovalsCard?.available) && approvalsDialogOpen}
 				onClose={() => {

@@ -1,3 +1,4 @@
+import { registerScrollerWriteSink } from "@shared/hooks/scroll-to-tail";
 import {
 	type RefObject,
 	useCallback,
@@ -135,6 +136,10 @@ export type ScrollPagingOptions = {
 	 * switch is not a scroll gesture and must inherit nothing from one.
 	 */
 	sessionKey: string | null;
+	/** A view-only clear invalidates the old pump and its opening opportunity. */
+	viewEpoch: number;
+	/** The pane knows when it can speak, and when an opening must not auto-fill. */
+	openingPresentation: "pending" | "ready" | "skip";
 	/** Rows the render window is holding back. */
 	hiddenRows: number;
 	/** Durable pages remain on the backend. */
@@ -342,6 +347,8 @@ const paintDelta = (
 export function useScrollPaging({
 	containerRef,
 	sessionKey,
+	viewEpoch,
+	openingPresentation,
 	hiddenRows,
 	hasMore,
 	hydrationProven,
@@ -358,6 +365,7 @@ export function useScrollPaging({
 	const state = useRef<PagingState>(initialPagingState());
 	// Bumped by the session-change reset below; see the guard on the ask's outcome.
 	const sessionEpoch = useRef(0);
+	const opening = useRef({ pending: true, ready: false });
 	// The slot's rendered state is the only thing this hook publishes, so it is
 	// the only thing that re-renders the transcript. Everything else lives in
 	// refs: a demand arming or a settle timer firing must not repaint a list
@@ -427,6 +435,12 @@ export function useScrollPaging({
 	 */
 	const [failureSuperseded, setFailureSuperseded] = useState(false);
 
+	// Monotonic commit counter bumped in `useLayoutEffect` whenever row count,
+	// hidden count, or `hasMore` commits. Lets `awaitLanding` settle on the first
+	// real post-load commit even when `snapWindowToRunBoundary` absorbs the entire
+	// landed page (`hiddenRows === 0`), avoiding an 8-rAF (~167 ms/page) stall.
+	const commitSeq = useRef(0);
+
 	// Latest values for the rAF pump, which must not be re-created per render.
 	const live = useRef({
 		hiddenRows,
@@ -435,6 +449,7 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
+		commitSeq: 0,
 	});
 	live.current = {
 		hiddenRows,
@@ -443,6 +458,7 @@ export function useScrollPaging({
 		onLoadOlder,
 		onLoadOlderOutcome,
 		paintedRows,
+		commitSeq: commitSeq.current,
 	};
 
 	const anchor = useRef<{
@@ -508,6 +524,17 @@ export function useScrollPaging({
 	 * mid-gesture is a position the reader is still leaving.
 	 */
 	const scrollSettle = useRef<number>(0);
+	/**
+	 * True while a scroll-to-tail flight (`scroll-to-tail.ts`) is moving this
+	 * scroller. Every hold path stands down for its duration: the flight writes
+	 * `scrollTop` each frame, so any sample taken now is a position the reader is
+	 * passing through, and a correction toward it is a backward jump the next
+	 * frame happens to overwrite (UX measured -670 -> -8270 mid-flight, PR #2068
+	 * R1-2/U1). The two arms that re-armed it were a settle timer still pending
+	 * from the reader's last scroll and a scroll event the single own-write slot
+	 * could not claim (the browser's anchoring shift, -661 vs our -606).
+	 */
+	const flying = useRef(false);
 
 	/** The scroller's geometry, in the terms the policy is written in. */
 	const measure = useCallback((): PagingGeometry | null => {
@@ -540,9 +567,10 @@ export function useScrollPaging({
 		const el = containerRef.current;
 		if (!el) return null;
 		const top = el.getBoundingClientRect().top;
-		for (const row of el.querySelectorAll<HTMLElement>(
+		const rows = el.querySelectorAll<HTMLElement>(
 			"[data-record-id], [data-lo-layout-anchor]",
-		)) {
+		);
+		const measureRow = (row: HTMLElement) => {
 			// A header marker owns only its trigger, not its entire expanded body.
 			// Otherwise a late diff/image ABOVE the visible child would hold the
 			// offscreen parent instead of the reader's actual record.
@@ -550,7 +578,24 @@ export function useScrollPaging({
 				row.dataset.loLayoutAnchor || row.hasAttribute("data-run-ids")
 					? (row.querySelector<HTMLElement>("button[aria-expanded]") ?? row)
 					: row;
-			const rect = point.getBoundingClientRect();
+			return point.getBoundingClientRect();
+		};
+		let start = 0;
+		if (rows.length > 8) {
+			// Rows inside the normal-flow transcript column are vertically monotonic;
+			// binary search cuts `getBoundingClientRect` reads from O(N) to O(log N).
+			let lo = 0;
+			let hi = rows.length;
+			while (lo < hi) {
+				const mid = (lo + hi) >>> 1;
+				if (measureRow(rows[mid]).bottom <= top) lo = mid + 1;
+				else hi = mid;
+			}
+			start = lo;
+		}
+		for (let i = start; i < rows.length; i += 1) {
+			const row = rows[i];
+			const rect = measureRow(row);
 			// The first row whose BOTTOM is still below the viewport top: the row
 			// the reader is actually looking at, including one scrolled halfway off.
 			if (rect.bottom > top) {
@@ -582,9 +627,30 @@ export function useScrollPaging({
 		(id: string): AnchorSample | null => {
 			const el = containerRef.current;
 			if (!el) return null;
-			const row = el.querySelector<HTMLElement>(
-				`[data-record-id="${CSS.escape(id)}"], [data-lo-layout-anchor="${CSS.escape(id)}"]`,
-			);
+			// Guard `CSS.escape` for minimal/JSDOM hosts where global `CSS` is absent.
+			// A projected Ask keeps its leased request id as an alias when its
+			// primary record id switches to the durable receipt's journal id.
+			let row: HTMLElement | null = null;
+			if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+				const escapedId = CSS.escape(id);
+				row = el.querySelector<HTMLElement>(
+					`[data-record-id="${escapedId}"], [data-lo-layout-anchor="${escapedId}"], [data-ask-request-id="${escapedId}"]`,
+				);
+			} else {
+				const candidates = el.querySelectorAll<HTMLElement>(
+					"[data-record-id], [data-lo-layout-anchor], [data-ask-request-id]",
+				);
+				for (const candidate of candidates) {
+					if (
+						candidate.dataset.recordId === id ||
+						candidate.dataset.loLayoutAnchor === id ||
+						candidate.dataset.askRequestId === id
+					) {
+						row = candidate;
+						break;
+					}
+				}
+			}
 			if (!row) return null;
 			return {
 				id,
@@ -623,7 +689,7 @@ export function useScrollPaging({
 	 */
 	const refreshReaderHold = useCallback(() => {
 		const el = containerRef.current;
-		if (!el) return;
+		if (!el || flying.current) return;
 		/*
 		 * A reveal's hold is FINITE and has priority while it lives: it was sampled
 		 * BEFORE the growth this module dispatched, and re-sampling mid-settling
@@ -670,9 +736,12 @@ export function useScrollPaging({
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */
 	const correctAnchor = useCallback(() => {
-		const el = containerRef.current;
+		// Short-circuit before touching `containerRef.current` / `el.scrollTop`
+		// so token-stream commits while no anchor is held force zero layout reads.
 		const held = anchor.current.sample;
-		if (!el || !held || navigating.current) return;
+		if (!held || navigating.current || flying.current) return;
+		const el = containerRef.current;
+		if (!el) return;
 		/*
 		 * THE TAIL GATE. At the tail the reader is following, not holding: the
 		 * newest content must stay pinned, and a correction fired out there would
@@ -763,6 +832,7 @@ export function useScrollPaging({
 				onNavigation: (active) => {
 					navigating.current = active;
 				},
+				suspended: () => flying.current,
 			}),
 		[
 			sampleAnchor,
@@ -811,6 +881,26 @@ export function useScrollPaging({
 			pump.current = 0;
 			const geo = measure();
 			if (!geo) return;
+			if (
+				opening.current.pending &&
+				opening.current.ready &&
+				geo.clientHeight > 0
+			) {
+				// Clause L gets one chance on the first authoritative paint, not on
+				// the empty skeleton or a later resize. A full first paint spends the
+				// chance without starting a chain. The pump still owns all growth.
+				opening.current.pending = false;
+				if (
+					!geo.scrollable &&
+					geo.followingTail &&
+					!navigating.current &&
+					!flying.current &&
+					!state.current.busy &&
+					(geo.hiddenRows > 0 || geo.hasMore)
+				) {
+					state.current = { ...state.current, continuation: true };
+				}
+			}
 			/*
 			 * ONE clock for the decision and for the paint it drives (agent review
 			 * round 1, R1-1). `decide` and `slotClaimsLoad` both read `now` against
@@ -863,6 +953,13 @@ export function useScrollPaging({
 			setRevealInFlight(
 				action !== "none" || slotClaimsLoad(next, geo, frameNow),
 			);
+			const waitsForSettle = next.armed || next.pageWidenOwed;
+			if (!waitsForSettle && settleTimer.current) {
+				// Another frame already answered or retired the demand. The old
+				// wakeup cannot contribute to this act (or the next one).
+				window.clearTimeout(settleTimer.current);
+				settleTimer.current = 0;
+			}
 			if (action === "none") {
 				// An armed demand waiting only on the settle debounce needs someone to
 				// ask again once the debounce expires: no further input is coming, by
@@ -871,7 +968,7 @@ export function useScrollPaging({
 				// shows the just-fetched rows is owed to the reader NOW, and without
 				// this it waited for the next arbitrary event — input, a resize, a
 				// content change — while the slot sat on "Loading earlier messages".
-				if ((next.armed || next.pageWidenOwed) && !settleTimer.current) {
+				if (waitsForSettle && !settleTimer.current) {
 					settleTimer.current = window.setTimeout(() => {
 						settleTimer.current = 0;
 						schedule();
@@ -1026,6 +1123,7 @@ export function useScrollPaging({
 			// A generation rather than the key itself: A -> B -> A returns to an equal
 			// key with a policy state that was reset twice in between.
 			const askedFor = sessionEpoch.current;
+			const commitBefore = commitSeq.current;
 			void ask().then((outcome) => {
 				if (sessionEpoch.current !== askedFor) return;
 				if (outcome.kind === "failed") {
@@ -1054,21 +1152,22 @@ export function useScrollPaging({
 				 * the pre-landing `hiddenRows` — and that zero is precisely the state
 				 * rule 6 is about. Measured on the real surface: a durable page landed
 				 * with `rows 200 -> 200` and `hiddenRows 0 -> 60`, i.e. the reader's
-				 * arrival was answered and nothing on screen changed. Polling the value
-				 * the decision reads is the fix that does not depend on knowing how
-				 * many frames React needs, and the cap is the same guard the widen path
-				 * uses: a page that legitimately mounts nothing must still settle.
+				 * arrival was answered and nothing on screen changed. Polling `commitSeq`
+				 * alongside `hiddenRows` settles on the very first committed frame even
+				 * when `snapWindowToRunBoundary` absorbs the entire page (`hiddenRows`
+				 * stays 0), eliminating the 8-rAF (~167 ms/page) dead stall; the frame
+				 * cap remains as the backstop for silent pages that move neither count.
 				 */
-				// The same guard as the widen path's `awaitCommit` above, and the same
-				// hazard at the other end of the ask (loader-continuity round 2, R2-1):
-				// this is the continuation that carries `hiddenRowsAfter`, which is what a
-				// stale landing would hand the new conversation as rule 6's debt.
 				const landedFor = sessionEpoch.current;
 				let waited = 0;
 				const awaitLanding = () => {
 					if (sessionEpoch.current !== landedFor) return;
 					const after = live.current.hiddenRows;
-					if (after > 0 || waited >= COMMIT_WAIT_FRAMES) {
+					if (
+						live.current.commitSeq > commitBefore ||
+						after > 0 ||
+						waited >= COMMIT_WAIT_FRAMES
+					) {
 						/*
 						 * The reveal's growth, read at the settle rather than at a
 						 * fixed frame: the rows a page mounts author their height over
@@ -1126,7 +1225,14 @@ export function useScrollPaging({
 
 	/** Fold one real gesture in, then re-decide. */
 	const input = useCallback(
-		(direction: "up" | "down", continuous: boolean, deliberate = false) => {
+		(
+			direction: "up" | "down",
+			continuous: boolean,
+			deliberate: PagingState["deliberate"] = false,
+		) => {
+			// A reader who has already acted owns pagination, even if the first
+			// authoritative page has not caught up with their input yet.
+			opening.current.pending = false;
 			const el = containerRef.current;
 			const at = performance.now();
 			const geo = measure();
@@ -1218,15 +1324,16 @@ export function useScrollPaging({
 	);
 
 	const requestOlder = useCallback(() => {
-		input("up", false, true);
+		input("up", false, "history-control");
 	}, [input]);
 
-	// Clause H. A different conversation inherits nothing: not the latch, not a
-	// retained demand, not an anchor held against rows that no longer exist.
-	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on session change only
-	useEffect(() => {
+	// Clause H. Invalidate the old pump in the commit that changes its view, before
+	// a queued rAF can see the new pane's rows with the old pane's demand.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset on view identity only
+	useLayoutEffect(() => {
 		state.current = initialPagingState();
 		sessionEpoch.current += 1;
+		opening.current.pending = true;
 		anchor.current = {
 			sample: null,
 			until: 0,
@@ -1254,13 +1361,37 @@ export function useScrollPaging({
 		// neither does a reveal that superseded it: this is the same reset the
 		// session's own `olderFailed` gets. See `failureSuperseded`.
 		setFailureSuperseded(false);
-		// A fresh conversation may already be shorter than its viewport with more
-		// history behind it, which is clause L's case and has no gesture to start
-		// it. `continuation` is the only demand kind `decide` will honour without
-		// input, and it honours it only while the scroller cannot scroll.
-		state.current = { ...state.current, continuation: true };
-		schedule();
-	}, [sessionKey]);
+	}, [sessionKey, viewEpoch]);
+
+	const hasOpeningRows = rowCount > 0;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new view owns a fresh opening even if its presentation matches the old view's
+	useLayoutEffect(() => {
+		// Publish the committed presentation, not a render that React might
+		// abandon. The frame measures geometry after the pane's restore effects.
+		const ready =
+			openingPresentation === "ready" &&
+			hydrationProven &&
+			hasOpeningRows &&
+			!historyReadPending;
+		opening.current.ready = ready;
+		if (
+			openingPresentation === "skip" ||
+			(ready && (loadingOlder || olderFailed))
+		) {
+			opening.current.pending = false;
+		}
+		if (ready && opening.current.pending) schedule();
+	}, [
+		sessionKey,
+		viewEpoch,
+		openingPresentation,
+		hydrationProven,
+		hasOpeningRows,
+		historyReadPending,
+		loadingOlder,
+		olderFailed,
+		schedule,
+	]);
 
 	/*
 	 * A failure is the present fact again, so a reveal that superseded an earlier
@@ -1280,6 +1411,36 @@ export function useScrollPaging({
 	useEffect(() => {
 		if (olderFailed) setFailureSuperseded(false);
 	}, [olderFailed]);
+
+	/*
+	 * Offer `acknowledgeOwnWrite` (and a hold release) to the page's
+	 * scroll-to-tail motion, which writes this scroller from outside the
+	 * transcript. See `ScrollerWriteSink` in `scroll-to-tail.ts` for why both
+	 * halves are needed: unclaimed animation frames could be read as a drag, and
+	 * a standing hold would pull the flight back toward the reader's old place on
+	 * the next streaming resize. Releasing the hold is the same reset the tail
+	 * gate in `correctAnchor` performs once the reader reaches the tail; a send
+	 * only performs it at the start of the trip instead of the end.
+	 */
+	useEffect(() => {
+		const el = containerRef.current;
+		if (!el) return;
+		return registerScrollerWriteSink(el, {
+			acknowledge: acknowledgeOwnWrite,
+			releaseHold: () => {
+				anchor.current = { sample: null, until: 0, inputRevision: 0 };
+				// The layout transaction is the same hold by another route (R1-1),
+				// and a settle still pending from the reader's last scroll would
+				// re-sample mid-flight (R1-2).
+				layout.drop();
+				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
+				scrollSettle.current = 0;
+			},
+			setFlight: (active) => {
+				flying.current = active;
+			},
+		});
+	}, [containerRef, acknowledgeOwnWrite, layout]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -1386,9 +1547,13 @@ export function useScrollPaging({
 			 * Anything else that moved the viewport - the reader's own drag, the
 			 * browser's anchoring, a re-clamp - re-reads the standing hold once the
 			 * motion settles. See `refreshReaderHold` for the rules it applies.
+			 * Not while a flight owns the offset (`flying`): the landing's own
+			 * unclaimed event schedules the re-read once it is over.
 			 */
-			if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-			scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
+			if (!flying.current) {
+				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
+				scrollSettle.current = window.setTimeout(refreshReaderHold, SETTLE_MS);
+			}
 			if (moved !== 0 && performance.now() <= dragUntil) {
 				input(moved > 0 ? "up" : "down", true);
 				return;
@@ -1503,11 +1668,25 @@ export function useScrollPaging({
 	 * shifting"). The drift computation is what keeps the every-commit run free:
 	 * a commit that moved nothing computes zero and writes nothing.
 	 */
+	// Advance `commitSeq` whenever landed rows/paging metadata actually commit
+	// to the DOM, without firing on `revealInFlight`-only re-renders.
+	useLayoutEffect(() => {
+		void rowCount;
+		void hiddenRows;
+		void hasMore;
+		commitSeq.current += 1;
+		live.current.commitSeq = commitSeq.current;
+	}, [rowCount, hiddenRows, hasMore]);
+
 	useLayoutEffect(() => {
 		// `rowCount` stays read for the reason it exists in this signature: it is
 		// the caller's row-arrival signal, now one of the commits this runs on
 		// rather than the only trigger.
 		void rowCount;
+		// Short-circuit before touching any DOM layout property (`scrollTop`,
+		// `getBoundingClientRect`) when no anchor sample is held (e.g. tail-pinned
+		// streaming commits).
+		if (anchor.current.sample === null) return;
 		correctAnchor();
 	});
 

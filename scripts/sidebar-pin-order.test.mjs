@@ -721,7 +721,13 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	// Tags subdivide the ranked input, never replace it with catalogue order.
 	// The flat path and every occupied bucket still use the same row renderer;
 	// the tag grouping lane separately pins stable order within each bucket.
-	assert.ok(source.includes(`{taggedRows(orderedPinned, "pinned")}`));
+	// Accepts pre-memoized `pinnedTagGroups` argument alongside `orderedPinned`.
+	assert.ok(
+		source.includes(`{taggedRows(orderedPinned, "pinned")}`) ||
+			source.includes(
+				`{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
+			),
+	);
 	const grouping = source.slice(
 		source.indexOf("const taggedRows = ("),
 		source.indexOf("const sessionRow = ("),
@@ -810,9 +816,12 @@ test("the grip is a drag handle: pointer-only, hover-revealed, and one write per
 	assert.match(grip, /onPointerMove=\{movePinDrag\}/);
 	assert.match(
 		grip,
-		/onPointerUp=\{\(event\) =>\s*settlePinDrag\(true, \{ x: event.clientX, y: event.clientY \}\)/,
+		/onPointerUp=\{\(event\) =>\s*settlePinDragRef\.current\(true,\s*\{\s*x:\s*event\.clientX,\s*y:\s*event\.clientY,?\s*\}\s*\)/,
 	);
-	assert.match(grip, /onPointerCancel=\{\(\) => settlePinDrag\(false\)\}/);
+	assert.match(
+		grip,
+		/onPointerCancel=\{\(\) => settlePinDragRef\.current\(false\)\}/,
+	);
 	// The press refuses a non-primary button and stops the row's own plumbing.
 	assert.match(
 		source,

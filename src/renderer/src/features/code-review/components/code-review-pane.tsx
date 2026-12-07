@@ -4,7 +4,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { PanelRightClose, RefreshCw } from "lucide-react";
-import { type FC, type Ref, useEffect, useRef, useState } from "react";
+import { type FC, type Ref, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
 import type { DesktopCodeRequestsList } from "../../../../../shared/desktop-contract";
 import { COMPOSER_TEXTAREA_SELECTOR } from "../../chat/composer-field";
@@ -150,7 +150,8 @@ export const CodeReviewPaneBody: FC<CodeReviewPaneBodyProps> = ({
 }) => {
 	useI18nLocale();
 	const cooling = coolingClauses(data?.cooling, nowMs);
-	const groups = groupRows(data?.rows ?? []);
+	const rawRows = data?.rows;
+	const groups = useMemo(() => groupRows(rawRows ?? []), [rawRows]);
 	return (
 		<div
 			ref={rootRef}
@@ -383,9 +384,11 @@ export const CodeReviewPane: FC<CodeReviewPaneProps> = ({
 	 * arrive. `missing` is NOT settling: there is no journal to scan, and the
 	 * empty copy is the honest answer there.
 	 */
+	const summaryPlaceholder =
+		query.isPlaceholderData && query.data?.summary_only === true;
 	const scanSettling = query.data?.scan_state === "refreshing";
 	const phase: CodeReviewPaneBodyProps["phase"] =
-		query.data === undefined
+		query.data === undefined || summaryPlaceholder
 			? query.isError
 				? "error"
 				: "loading"

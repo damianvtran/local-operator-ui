@@ -3,16 +3,25 @@ import { Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Clock, Info, Zap } from "lucide-react";
+import {
+	ChevronDown,
+	Clock,
+	Cpu,
+	Info,
+	SlidersHorizontal,
+	Zap,
+} from "lucide-react";
 import {
 	type FC,
 	type ReactNode,
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
+import { createPortal } from "react-dom";
 import type {
 	CanonicalFrontendState,
 	CanonicalModel,
@@ -34,7 +43,11 @@ import {
 	costTooltip,
 	sessionCost,
 } from "./session-cost";
-import { durationReading, formatDuration } from "./session-duration";
+import {
+	type DurationReading,
+	durationReading,
+	formatDuration,
+} from "./session-duration";
 import {
 	READING_GAP,
 	type ReadingDirection,
@@ -130,6 +143,8 @@ import {
  */
 
 export type SessionStatusStripProps = {
+	/** The dock keeps pickers in the editor and measurements on the shelf. */
+	composerPickerHost?: HTMLDivElement | null;
 	/**
 	 * The canonical snapshot. `null` while the stream is connecting, which
 	 * renders nothing — an empty strip is honest about a session that has not
@@ -144,7 +159,10 @@ export type SessionStatusStripProps = {
 	 * The argument is a `SlashCommandInvocation`, not a line: the dispatcher no
 	 * longer parses text (see `slash-dispatch.ts`).
 	 */
-	onCommand?: (invocation: SlashCommandInvocation) => void;
+	onCommand?: (
+		invocation: SlashCommandInvocation,
+		anchor?: HTMLElement,
+	) => void;
 	/**
 	 * The effort rungs `/effort` will accept, or `undefined` while unknown.
 	 *
@@ -224,7 +242,10 @@ export type SessionStatusStripProps = {
 	 * the fact-plus-reason copy it has today (R20). Never both this and a
 	 * `frontend` that came off the canonical stream: a draft pane has no session.
 	 */
-	onOpenDraftPicker?: (destination: DraftPickerDestination) => void;
+	onOpenDraftPicker?: (
+		destination: DraftPickerDestination,
+		anchor?: HTMLElement,
+	) => void;
 	/**
 	 * These readings are the last ones the session reported, held across a
 	 * transient stream gap; see `CanonicalSessionView["heldFrontend"]`.
@@ -321,6 +342,27 @@ export type SessionStatusStripProps = {
 	 * fallback to legacy for a malformed or future-version object.
 	 */
 	costChannels?: boolean;
+	/**
+	 * This frontend MEASURES NO CONTEXT, so the context reading is withheld.
+	 *
+	 * The child composer shapes `child_status` as a `CanonicalFrontendState`
+	 * (`childStatusFrontend`), and that payload carries no `context_tokens` or
+	 * `context_window` by design (§ 3.5): rendered, the ring sat at `no-reading`
+	 * for ever and its click dispatched `/context`, which has no child route — a
+	 * 35 px band for one inert control (design round 1, D2). Told, never
+	 * inferred from null tokens: a parent session's frame is null too before its
+	 * first reading, and THAT ring is a promise the next frame keeps.
+	 *
+	 * In the composer dock, a strip whose band would otherwise be empty (no
+	 * access note, spend or duration) marks itself `data-lo-session-strip-bandless`
+	 * so the shelf can collapse (`index.css`); the model/effort pickers are
+	 * portaled into the control row either way.
+	 */
+	withholdContext?: boolean;
+	/** A host with a context reading but no scoped breakdown command. */
+	contextReadOnly?: boolean;
+	/** Job elapsed time, including a known zero. Undefined keeps session active time. */
+	jobDuration?: DurationReading | null;
 	className?: string;
 };
 
@@ -364,7 +406,20 @@ const READING_BOX =
 export const READING_BUTTON = cn(
 	READING_BOX,
 	"cursor-pointer text-ink-muted transition-colors duration-fast ease-out-quart",
-	"hover:bg-accent-wash hover:text-ink",
+	/*
+	 * The hover is a NEUTRAL ink wash - a brightening on dark, a darkening on light -
+	 * the vocabulary of the composer's own utility buttons (`COMPOSER_UTILITY_BUTTON`
+	 * in `message-input.tsx`), not the accent wash. Every chip of this species sits
+	 * on the composer (the Model/Effort/Approvals triggers in its rail, the
+	 * status-row chips above it), and a tinted hover on the neutral writing well
+	 * read as "coloured" beside the `+` button's neutral one on Tokyo Night
+	 * (operator, 2026-11-27). Ink steps in the mode's own direction on every
+	 * palette, so no per-theme value is needed. 6% rather than the `+` button's
+	 * 8%: unlike that icon, this label lifts to `ink` on the wash, and 8% put
+	 * ayuDark's `ink` at 6.83:1, under its 7:1 floor; `contrast-contract.mjs`
+	 * ("THE COMPOSER CHIPS' NEUTRAL HOVER") reads this class back and holds it.
+	 */
+	"hover:bg-ink/6 hover:text-ink",
 	// Focus is the base layer's `:focus-visible` outline. Offset pulled in to
 	// 1px like the app's other dense controls, since a 2px ring at 2px offset
 	// on a 24px control bleeds into its neighbours.
@@ -461,25 +516,96 @@ const CLOCK_MS = 1000;
  * tick, so attaching mid-turn cannot double-count and nothing is optimistically
  * written.
  */
-function useActiveSeconds(banked: number, startedAt: number | null): number {
-	const read = () =>
+function readFormattedDuration(
+	banked: number,
+	startedAt: number | null,
+): string {
+	const seconds =
 		startedAt === null
 			? banked
 			: banked + Math.max(0, (Date.now() - startedAt) / 1000);
-	const [seconds, setSeconds] = useState(read);
+	return formatDuration(seconds);
+}
+
+/**
+ * Isolated 1 Hz active-time cell storing the formatted string so ticks only
+ * re-render this leaf (and bail out when the formatted label is unchanged)
+ * instead of re-rendering the entire 1,200-line `SessionStatusStrip`.
+ */
+const LiveDurationText: FC<{
+	banked: number;
+	startedAt: number | null;
+	isJobDuration: boolean;
+	held: boolean;
+	onTextChange?: () => void;
+}> = memo(({ banked, startedAt, isJobDuration, held, onTextChange }) => {
+	const locale = useI18nLocale();
+	const [liveDurationText, setLiveDurationText] = useState(() =>
+		readFormattedDuration(banked, startedAt),
+	);
 	useEffect(() => {
+		// Re-format active clocks immediately when the active locale changes.
+		void locale;
 		if (startedAt === null) {
-			setSeconds(banked);
 			return;
 		}
-		const tick = () =>
-			setSeconds(banked + Math.max(0, (Date.now() - startedAt) / 1000));
+		const tick = () => {
+			const next = readFormattedDuration(banked, startedAt);
+			setLiveDurationText((prev) => (prev === next ? prev : next));
+		};
 		tick();
 		const timer = window.setInterval(tick, CLOCK_MS);
 		return () => window.clearInterval(timer);
-	}, [banked, startedAt]);
-	return seconds;
-}
+	}, [banked, startedAt, locale]);
+	// Idle sessions format directly in render so locale switches repaint with
+	// zero frame lag instead of waiting on an effect pass.
+	const durationText =
+		startedAt === null ? formatDuration(banked) : liveDurationText;
+
+	// Re-check duration fit before paint when the formatted label changes width.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `durationText` is the trigger so width changes re-measure before paint.
+	useLayoutEffect(() => {
+		onTextChange?.();
+	}, [durationText, onTextChange]);
+
+	return (
+		<Reading
+			label={
+				isJobDuration
+					? durationText
+					: t("ui.chat.session_status.active_time_aria", {
+							duration: durationText,
+							explanation: t("ui.chat.session_status.duration_explanation"),
+						})
+			}
+			tooltip={
+				<TooltipLines
+					lines={
+						isJobDuration
+							? [durationText]
+							: [durationText, durationExplanation()]
+					}
+				/>
+			}
+			// Inert, like the spend beside it and like the band's own: it
+			// opens nothing, and this is the reading the band ranks least
+			// actionable. A readout rather than a disabled button for the
+			// same reason the cost is one - there is no picker for it to be
+			// unavailable FOR.
+			readout
+			held={held}
+		>
+			{/*
+			 * `tabular-nums`: the digits change once a second, and a
+			 * proportional `1` would shift the reading's width under the
+			 * reader as the number ticks.
+			 */}
+			<span className="font-mono text-mono-sm tabular-nums">
+				{durationText}
+			</span>
+		</Reading>
+	);
+});
 
 /**
  * What a reading says when it is drawn from the HELD snapshot rather than from
@@ -756,7 +882,8 @@ const ChannelTooltipBody: FC<{
 const Reading: FC<{
 	tooltip: ReactNode;
 	label: string;
-	onOpen?: () => void;
+	onOpen?: (origin?: HTMLElement) => void;
+	picker?: "model" | "effort";
 	/**
 	 * A reading that has no action in ANY state, on any backend, in any session.
 	 *
@@ -797,6 +924,7 @@ const Reading: FC<{
 	tooltip,
 	label,
 	onOpen,
+	picker,
 	readout = false,
 	held = false,
 	children,
@@ -832,15 +960,33 @@ const Reading: FC<{
 	) : (
 		tooltip
 	);
+	const PickerIcon = picker === "model" ? Cpu : SlidersHorizontal;
 	return onOpen ? (
-		<Tooltip content={body} className={tooltipClassName}>
+		<Tooltip
+			content={body}
+			className={cn(tooltipClassName, picker && "composer-dock-tooltip")}
+		>
 			<button
 				type="button"
-				onClick={onOpen}
+				onClick={(event) => onOpen(picker ? event.currentTarget : undefined)}
 				aria-label={spoken}
+				aria-haspopup={picker ? "dialog" : undefined}
+				data-composer-picker={picker}
 				className={cn(READING_BUTTON, className)}
 			>
+				{picker && (
+					<PickerIcon
+						aria-hidden="true"
+						className="size-3.5 shrink-0 text-ink-dim @max-[620px]/chatcol:hidden"
+					/>
+				)}
 				{children}
+				{picker && (
+					<ChevronDown
+						aria-hidden="true"
+						className="size-3 shrink-0 text-ink-dim"
+					/>
+				)}
 			</button>
 		</Tooltip>
 	) : readout ? (
@@ -1106,12 +1252,13 @@ const draftEffortLine = () => t("ui.chat.session_status.conversation_starting");
  * ResizeObserver rather than leaving a clock running for an absent snapshot.
  * The boundary adds no DOM and changes none of the duration inputs/readings.
  */
-export const SessionStatusStrip: FC<SessionStatusStripProps> = (props) => {
+export const SessionStatusStrip: FC<SessionStatusStripProps> = memo((props) => {
 	const {
 		frontend,
 		draft = false,
 		draftResolution,
 		readingsDropped = false,
+		composerPickerHost,
 		className,
 	} = props;
 	useI18nLocale();
@@ -1139,7 +1286,8 @@ export const SessionStatusStrip: FC<SessionStatusStripProps> = (props) => {
 					/* biome-ignore lint/a11y/useSemanticElements: `role="status"` is the polite announcement this sentence wants, and `<output>` - the element the rule suggests - is a form-result element with its own implied semantics; this is neither a form result nor a control. The file's group role carries the same suppression for the same reason. */
 					role="status"
 					className={cn(
-						"order-2 -mx-1.5 min-w-0 text-meta text-ink-dim",
+						"min-w-0 text-meta text-ink-dim",
+						composerPickerHost === undefined ? "order-2 -mx-1.5" : "ms-auto",
 						className,
 					)}
 				>
@@ -1151,9 +1299,10 @@ export const SessionStatusStrip: FC<SessionStatusStripProps> = (props) => {
 	}
 
 	return <SessionStatusReadings {...props} />;
-};
+});
 
 const SessionStatusReadings: FC<SessionStatusStripProps> = ({
+	composerPickerHost,
 	frontend,
 	onCommand,
 	effortEntities,
@@ -1167,9 +1316,12 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	draftResolution,
 	controlsThirdBox = false,
 	costChannels = false,
+	withholdContext = false,
+	contextReadOnly = false,
+	jobDuration,
 	className,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
 
 	/*
 	 * The dispatcher a reading may use, or `undefined` when nothing here opens.
@@ -1277,14 +1429,13 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * same input a freshly opened session gives, and both render no reading
 	 * rather than a `0s` that claims a turn completed in under a second (D21).
 	 */
-	const duration = durationReading(
-		frontend?.active_duration_s ?? 0,
-		frontend?.activity_started_at ?? null,
-	);
-	const activeSeconds = useActiveSeconds(
-		duration?.banked ?? 0,
-		duration?.startedAt ?? null,
-	);
+	const duration =
+		jobDuration === undefined
+			? durationReading(
+					frontend?.active_duration_s,
+					frontend?.activity_started_at,
+				)
+			: jobDuration;
 	/*
 	 * THE DURATION'S FIT IS MEASURED FROM THE ROW, not declared from a width or a
 	 * state.
@@ -1331,6 +1482,14 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 */
 	const stripRef = useRef<HTMLDivElement>(null);
 	const [durationFits, setDurationFits] = useState(false);
+	// One status instance owns both placements and the running clock. Only the
+	// selection controls go through the local portal; DOM Tab order follows
+	// the dock (shelf, draft, attach, pickers, mic/Send), not React ancestry.
+	const isComposerDock = composerPickerHost !== undefined;
+	const placePicker = (key: string, reading: ReactNode) =>
+		isComposerDock
+			? composerPickerHost && createPortal(reading, composerPickerHost, key)
+			: reading;
 	const measureDurationFit = useCallback(() => {
 		const strip = stripRef.current;
 		if (!strip) return;
@@ -1413,15 +1572,29 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			gapFitsDuration(gap, element.getBoundingClientRect().width),
 		);
 	}, []);
-	/*
-	 * NO DEPENDENCY ARRAY, deliberately: this runs after every render, which is what
-	 * makes a 1Hz tick or a value that changes width re-measure before the frame is
-	 * painted. `setDurationFits` is a no-op when the boolean did not change, so the
-	 * extra renders settle here rather than looping.
-	 */
+	const hasDuration = duration !== null;
+	// Guard on active non-docked duration and explicit deps so keystrokes or
+	// docked-composer renders skip `getComputedStyle` / `getBoundingClientRect`.
+	// 1 Hz ticks re-measure via `LiveDurationText`'s own `onTextChange` hook.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: explicit content deps re-run before paint whenever strip readings change.
 	useLayoutEffect(() => {
+		if (!hasDuration || isComposerDock) return;
 		measureDurationFit();
-	});
+	}, [
+		hasDuration,
+		isComposerDock,
+		measureDurationFit,
+		locale,
+		frontend,
+		duration?.banked,
+		duration?.startedAt,
+		held,
+		costChannels,
+		pendingModel,
+		pendingEffort,
+		draftResolution,
+		controlsThirdBox,
+	]);
 	/*
 	 * The observers cover the changes no render inside this component can see: the
 	 * ROW (a dragged `--lo-chat-measure` changes its width while the column stays
@@ -1430,9 +1603,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * the DURATION itself (its text or the face it is set in). Installed only when
 	 * there is a duration to measure, and reinstalled when that changes.
 	 */
-	const hasDuration = duration !== null;
 	useEffect(() => {
-		if (!hasDuration) return;
+		if (!hasDuration || isComposerDock) return;
 		const strip = stripRef.current;
 		if (!strip) return;
 		const element = strip.querySelector<HTMLElement>("[data-lo-duration]");
@@ -1447,7 +1619,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		   in a way this reading needs to answer. */
 		document.fonts?.ready.then(measureDurationFit).catch(() => {});
 		return () => observer.disconnect();
-	}, [hasDuration, measureDurationFit]);
+	}, [hasDuration, isComposerDock, measureDurationFit]);
 	/*
 	 * Which readings can open, and through which opener.
 	 *
@@ -1461,15 +1633,17 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * one thing that makes the draft's offer honest (R5 of the wire contract).
 	 */
 	const openModel = sessionDispatch
-		? () => sessionDispatch({ name: "model", args: "" })
+		? (anchor?: HTMLElement) =>
+				sessionDispatch({ name: "model", args: "" }, anchor)
 		: draftOpen
-			? () => draftOpen("session.model")
+			? (anchor?: HTMLElement) => draftOpen("session.model", anchor)
 			: undefined;
 	const openEffort =
 		effort?.adjustable && sessionDispatch
-			? () => sessionDispatch({ name: "effort", args: "" })
+			? (anchor?: HTMLElement) =>
+					sessionDispatch({ name: "effort", args: "" }, anchor)
 			: effort?.adjustable && effort.knownLadder && draftOpen
-				? () => draftOpen("session.effort")
+				? (anchor?: HTMLElement) => draftOpen("session.effort", anchor)
 				: undefined;
 
 	/*
@@ -1494,7 +1668,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		reading.status === "no-reading" &&
 		!cost.text &&
 		!chooseModel &&
-		!draftResolution
+		!draftResolution &&
+		!(isComposerDock && duration)
 	)
 		return null;
 
@@ -1560,10 +1735,21 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 				 * still-wrapping cluster would spend the name's slack on a second internal
 				 * line instead of letting the name truncate.
 				 */
-				"order-2 flex-nowrap",
+				"flex-nowrap",
+				isComposerDock ? "composer-dock-readings" : "order-2",
 				className,
 			)}
 			data-lo-session-strip={true}
+			// Nothing in-flow left in the band (D2): the shelf collapses on this.
+			data-lo-session-strip-bandless={
+				isComposerDock &&
+				withholdContext &&
+				!accessNote &&
+				!cost.text &&
+				!duration
+					? true
+					: undefined
+			}
 			// The QA/E2E hook for "this strip is a draft", so a frame or a probe can
 			// ask the question without reading the copy (R22). The held flag gets the
 			// same treatment for the same reason: a frame that has to grep
@@ -1624,117 +1810,121 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					{t("ui.chat.session_status.last_reading")}
 				</span>
 			)}
-			{identity && (
-				<Reading
-					// Pending is a state of a chip that CAN open; `modelReason` answers
-					// whether it can open at all (a draft, or a backend with commands
-					// off). Both sentences are needed and they never apply at once: a
-					// draft has no session to confirm a switch against.
-					label={
-						queued
-							? t("ui.chat.settings_intents.model_queued", {
-									model: queuedName,
-								})
-							: pending
-								? t("ui.chat.session_status.model_aria_pending", {
-										selector: identity.selector,
-										fast: fastOn ? "yes" : "no",
+			{placePicker(
+				"model",
+				identity && (
+					<Reading
+						// Pending is a state of a chip that CAN open; `modelReason` answers
+						// whether it can open at all (a draft, or a backend with commands
+						// off). Both sentences are needed and they never apply at once: a
+						// draft has no session to confirm a switch against.
+						label={
+							queued
+								? t("ui.chat.settings_intents.model_queued", {
+										model: queuedName,
 									})
-								: t("ui.chat.session_status.model_aria", {
-										selector: identity.selector,
-										fast: fastOn ? "yes" : "no",
-										reason: modelReason(draft, Boolean(openModel)),
-									})
-					}
-					tooltip={
-						<TooltipLines
-							lines={
-								queued
-									? [
-											identity.selector,
-											t("ui.chat.settings_intents.model_queued", {
-												model: queuedName,
-											}),
-										]
-									: pending
+								: pending
+									? t("ui.chat.session_status.model_aria_pending", {
+											selector: identity.selector,
+											fast: fastOn ? "yes" : "no",
+										})
+									: t("ui.chat.session_status.model_aria", {
+											selector: identity.selector,
+											fast: fastOn ? "yes" : "no",
+											reason: modelReason(draft, Boolean(openModel)),
+										})
+						}
+						tooltip={
+							<TooltipLines
+								lines={
+									queued
 										? [
 												identity.selector,
-												t("ui.chat.session_readout.strip.model_switching"),
+												t("ui.chat.settings_intents.model_queued", {
+													model: queuedName,
+												}),
 											]
-										: [
-												identity.selector,
-												...(fastOn ? [fastModeOnNote()] : []),
-												modelReason(draft, Boolean(openModel)),
-											]
-							}
-						/>
-					}
-					onOpen={openModel}
-					held={held}
-					// The one item with unbounded length, so it is the one that
-					// truncates. `min-w-0` is what lets the span inside it shrink at
-					// all -- a flex item's automatic floor is its content.
-					//
-					// `min-w-14` (56px) is the floor: about eight monospace glyphs
-					// when the badge is absent, 24px of name (the bolt's 14px and the
-					// 6px gap come off the same floor) when it shows — still a name
-					// rather than an ellipsis with no subject, and
-					// `LongModelName`'s fast-on frame is the picture. It cannot
-					// force a wrap at 750px, where the row's arithmetic leaves 56px
-					// of slack for exactly this item.
-					//
-					// `text-ink-dim` while pending: a colour step, never opacity (the
-					// branding contract's rule for a control that is not yet live), so a
-					// user can see that the value on screen is the one they chose and
-					// not yet the one the session runs.
-					className={cn(
-						// `shrink` overrides READING_BOX's `shrink-0`: the value readings
-						// hold their width (a clipped `≥$2.4` or `66.0%/40` is a false
-						// number, and at 750 with a 139-character id they were shrinking
-						// into each other), and this is the one item allowed to yield.
-						"min-w-14 max-w-full shrink",
-						pending && "text-ink-dim",
-					)}
-				>
-					{/*
-					 * THE FAST BADGE (operator's mock, 2026-09-29): the bolt, immediately
-					 * before the name it qualifies. A MARK, not a second control — the
-					 * chip's tooltip and `aria-label` both state the fact from
-					 * `FAST_MODE_ON_NOTE` above (its note says why the badge carries no
-					 * trigger of its own), and `shrink-0` keeps it whole when the name
-					 * truncates at the narrow end. Hidden when the dial is off OR the
-					 * model reports no fast tier — the one condition `fastOn` reads.
-					 */}
-					{fastOn && (
-						<Zap
-							aria-hidden="true"
-							className="size-3.5 shrink-0"
-							fill="currentColor"
-							stroke="none"
-						/>
-					)}
-					<span className="truncate">{identity.name}</span>
-					{/*
-					 * The pending state's non-hover cue (UX U3).
-					 *
-					 * The colour step alone is seen only by a user who already knows to
-					 * look for it, and the sentence that explains it lived in the tooltip —
-					 * i.e. behind a hover. The dialog says the same thing with the same
-					 * spinner while the same operation is in flight, so the band does too;
-					 * the label is what carries it into the accessibility tree.
-					 */}
-					{queued ? (
-						// Waiting, not working: the chip line's clock, in the same ink.
-						<Clock aria-hidden="true" className="size-3.5 shrink-0" />
-					) : (
-						pending && (
-							<Spinner
-								size="xs"
-								label={t("ui.chat.session_status.switching_model")}
+										: pending
+											? [
+													identity.selector,
+													t("ui.chat.session_readout.strip.model_switching"),
+												]
+											: [
+													identity.selector,
+													...(fastOn ? [fastModeOnNote()] : []),
+													modelReason(draft, Boolean(openModel)),
+												]
+								}
 							/>
-						)
-					)}
-				</Reading>
+						}
+						onOpen={openModel}
+						picker={isComposerDock ? "model" : undefined}
+						held={held}
+						// The one item with unbounded length, so it is the one that
+						// truncates. `min-w-0` is what lets the span inside it shrink at
+						// all -- a flex item's automatic floor is its content.
+						//
+						// `min-w-14` (56px) is the floor: about eight monospace glyphs
+						// when the badge is absent, 24px of name (the bolt's 14px and the
+						// 6px gap come off the same floor) when it shows — still a name
+						// rather than an ellipsis with no subject, and
+						// `LongModelName`'s fast-on frame is the picture. It cannot
+						// force a wrap at 750px, where the row's arithmetic leaves 56px
+						// of slack for exactly this item.
+						//
+						// `text-ink-dim` while pending: a colour step, never opacity (the
+						// branding contract's rule for a control that is not yet live), so a
+						// user can see that the value on screen is the one they chose and
+						// not yet the one the session runs.
+						className={cn(
+							// `shrink` overrides READING_BOX's `shrink-0`: the value readings
+							// hold their width (a clipped `≥$2.4` or `66.0%/40` is a false
+							// number, and at 750 with a 139-character id they were shrinking
+							// into each other), and this is the one item allowed to yield.
+							"min-w-14 max-w-full shrink",
+							pending && "text-ink-dim",
+						)}
+					>
+						{/*
+						 * THE FAST BADGE (operator's mock, 2026-09-29): the bolt, immediately
+						 * before the name it qualifies. A MARK, not a second control — the
+						 * chip's tooltip and `aria-label` both state the fact from
+						 * `FAST_MODE_ON_NOTE` above (its note says why the badge carries no
+						 * trigger of its own), and `shrink-0` keeps it whole when the name
+						 * truncates at the narrow end. Hidden when the dial is off OR the
+						 * model reports no fast tier — the one condition `fastOn` reads.
+						 */}
+						{fastOn && (
+							<Zap
+								aria-hidden="true"
+								className="size-3.5 shrink-0"
+								fill="currentColor"
+								stroke="none"
+							/>
+						)}
+						<span className="truncate">{identity.name}</span>
+						{/*
+						 * The pending state's non-hover cue (UX U3).
+						 *
+						 * The colour step alone is seen only by a user who already knows to
+						 * look for it, and the sentence that explains it lived in the tooltip —
+						 * i.e. behind a hover. The dialog says the same thing with the same
+						 * spinner while the same operation is in flight, so the band does too;
+						 * the label is what carries it into the accessibility tree.
+						 */}
+						{queued ? (
+							// Waiting, not working: the chip line's clock, in the same ink.
+							<Clock aria-hidden="true" className="size-3.5 shrink-0" />
+						) : (
+							pending && (
+								<Spinner
+									size="xs"
+									label={t("ui.chat.session_status.switching_model")}
+								/>
+							)
+						)}
+					</Reading>
+				),
 			)}
 			{/*
 			 * `chooseModel` is the RESOLVED-no-model state, and only that (UX U3).
@@ -1747,24 +1937,28 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			 * that has not happened, and the pane's own spinner is the app's idiom for
 			 * "not yet known".
 			 */}
-			{chooseModel && (
-				<Reading
-					label={t("ui.chat.session_status.model_none_resolved_tooltip")}
-					tooltip={
-						<TooltipLines
-							lines={[
-								t("ui.chat.session_status.no_model_resolved"),
-								t("ui.chat.session_status.choose_model_tooltip"),
-							]}
-						/>
-					}
-					onOpen={openModel}
-					className="shrink-0"
-				>
-					<span className="truncate">
-						{t("ui.chat.session_status.choose_model")}
-					</span>
-				</Reading>
+			{placePicker(
+				"choose-model",
+				chooseModel && (
+					<Reading
+						label={t("ui.chat.session_status.model_none_resolved_tooltip")}
+						tooltip={
+							<TooltipLines
+								lines={[
+									t("ui.chat.session_status.no_model_resolved"),
+									t("ui.chat.session_status.choose_model_tooltip"),
+								]}
+							/>
+						}
+						onOpen={openModel}
+						picker={isComposerDock ? "model" : undefined}
+						className="shrink-0"
+					>
+						<span className="truncate">
+							{t("ui.chat.session_status.choose_model")}
+						</span>
+					</Reading>
+				),
 			)}
 			{/*
 			 * The resolution ITSELF, for the window in which it has no answer (UX U3).
@@ -1778,51 +1972,54 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			 * reading sits, like the empty state above, so a receipt lands in place
 			 * rather than moving the cluster (R23).
 			 */}
-			{draftResolution && !identity && (
-				<Reading
-					label={
-						draftResolution.status === "failed"
-							? t("ui.chat.session_status.model_aria_unresolved")
-							: t("ui.chat.session_status.model_aria_resolving")
-					}
-					tooltip={
-						<TooltipLines
-							lines={
-								draftResolution.status === "failed"
-									? [
-											t("ui.chat.session_readout.strip.draft_failed.title"),
-											t("ui.chat.session_readout.strip.draft_failed.detail"),
-											t("ui.chat.session_readout.strip.draft_failed.retry"),
-										]
-									: [
-											t("ui.chat.session_readout.strip.draft_pending.title"),
-											t("ui.chat.session_readout.strip.draft_pending.detail"),
-										]
-							}
-						/>
-					}
-					onOpen={
-						draftResolution.status === "failed"
-							? draftResolution.retry
-							: undefined
-					}
-					className={cn(
-						"shrink-0",
-						draftResolution.status === "pending" && "text-ink-dim",
-					)}
-				>
-					<span className="truncate">
-						{draftResolution.status === "failed"
-							? t("ui.chat.session_readout.strip.draft_failed.retry")
-							: t("ui.chat.session_readout.strip.draft_pending.label")}
-					</span>
-					{draftResolution.status === "pending" && (
-						<Spinner
-							size="xs"
-							label={t("ui.chat.session_status.resolving_model_spinner")}
-						/>
-					)}
-				</Reading>
+			{placePicker(
+				"model-resolution",
+				draftResolution && !identity && (
+					<Reading
+						label={
+							draftResolution.status === "failed"
+								? t("ui.chat.session_status.model_aria_unresolved")
+								: t("ui.chat.session_status.model_aria_resolving")
+						}
+						tooltip={
+							<TooltipLines
+								lines={
+									draftResolution.status === "failed"
+										? [
+												t("ui.chat.session_readout.strip.draft_failed.title"),
+												t("ui.chat.session_readout.strip.draft_failed.detail"),
+												t("ui.chat.session_readout.strip.draft_failed.retry"),
+											]
+										: [
+												t("ui.chat.session_readout.strip.draft_pending.title"),
+												t("ui.chat.session_readout.strip.draft_pending.detail"),
+											]
+								}
+							/>
+						}
+						onOpen={
+							draftResolution.status === "failed"
+								? draftResolution.retry
+								: undefined
+						}
+						className={cn(
+							"shrink-0",
+							draftResolution.status === "pending" && "text-ink-dim",
+						)}
+					>
+						<span className="truncate">
+							{draftResolution.status === "failed"
+								? t("ui.chat.session_readout.strip.draft_failed.retry")
+								: t("ui.chat.session_readout.strip.draft_pending.label")}
+						</span>
+						{draftResolution.status === "pending" && (
+							<Spinner
+								size="xs"
+								label={t("ui.chat.session_status.resolving_model_spinner")}
+							/>
+						)}
+					</Reading>
+				),
 			)}
 			{/*
 			 * R19: a draft shows the effort reading only where the spec carries a
@@ -1858,75 +2055,85 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			 * wearing a different hat. What a draft must not print is a level-shaped
 			 * word for a level nobody has: that is exactly `unknown`.
 			 */}
-			{effort && (!draft || effort.levelKnown) && (
-				<Reading
-					label={[
-						t("ui.chat.session_readout.strip.effort_aria", {
-							level: effortDisplay(effort.label),
-						}),
-						// The action BEFORE the reason (design review): "… resumes on
-						// X. Change it." read as though the instruction applied to
-						// the fallback sentence rather than to the effort level.
-						effortReason(draft, effort.adjustable, Boolean(openEffort)),
-						effortNote,
-					]
-						.filter(Boolean)
-						.join(" ")}
-					tooltip={
-						<TooltipLines
-							lines={[
-								effortDisplay(effort.label),
-								// The reason comes FIRST after the value: it answers the
-								// question the mark raised, before the ladder detail.
-								...(effortNote ? [effortNote] : []),
-								...(draft && effort.adjustable && !openEffort
-									? [draftEffortLine()]
-									: [effort.detail]),
-							]}
-						/>
-					}
-					// A model with no ladder gets the label form, not a dead button.
-					// Opening `/effort` there reaches a picker whose own empty text is
-					// "Effort is not adjustable on this model" -- true, but a worse way
-					// to learn it than never offering the control.
-					onOpen={openEffort}
-					held={held}
-					/*
-					 * The ladder's FIRST rung (issue #918; the order and the fit points
-					 * are in `docs/evidence/composer-readings-shed/README.md`). A static
-					 * setting the user chose goes before the live numbers, so effort is
-					 * the first reading given up.
-					 */
-					className={
-						SHED_RUNGS.effort[rungState(controlsThirdBox, accessNote !== null)]
-					}
-				>
-					{/*
-					 * The level is a machine-reported value, not prose, so it is
-					 * monospace like every other value in this row.
-					 */}
-					<span
-						className={cn(
-							"font-mono text-mono-sm",
-							/*
-							 * `warning` is the role for "read this, nothing has broken"
-							 * (docs/branding.md § 3; the same reading `wedged` takes in
-							 * `chat-session-status.tsx`). Colour is never the only
-							 * channel: the `Info` glyph beside it is the shape, so the mark
-							 * survives a colour-blind reading. Both are `aria-hidden`
-							 * because the sentence already rides the accessible name.
-							 */
-							effortNote && "inline-flex items-center gap-1 text-warning",
-							// The same pending register the model reading takes.
-							pendingEffort !== null && "text-ink-dim",
-						)}
+			{placePicker(
+				"effort",
+				effort && (!draft || effort.levelKnown) && (
+					<Reading
+						label={[
+							t("ui.chat.session_readout.strip.effort_aria", {
+								level: effortDisplay(effort.label),
+							}),
+							// The action BEFORE the reason (design review): "… resumes on
+							// X. Change it." read as though the instruction applied to
+							// the fallback sentence rather than to the effort level.
+							effortReason(draft, effort.adjustable, Boolean(openEffort)),
+							effortNote,
+						]
+							.filter(Boolean)
+							.join(" ")}
+						tooltip={
+							<TooltipLines
+								lines={[
+									effortDisplay(effort.label),
+									// The reason comes FIRST after the value: it answers the
+									// question the mark raised, before the ladder detail.
+									...(effortNote ? [effortNote] : []),
+									...(draft && effort.adjustable && !openEffort
+										? [draftEffortLine()]
+										: [effort.detail]),
+								]}
+							/>
+						}
+						// A model with no ladder gets the label form, not a dead button.
+						// Opening `/effort` there reaches a picker whose own empty text is
+						// "Effort is not adjustable on this model" -- true, but a worse way
+						// to learn it than never offering the control.
+						onOpen={openEffort}
+						picker={isComposerDock ? "effort" : undefined}
+						held={held}
+						/*
+						 * The ladder's FIRST rung (issue #918; the order and the fit points
+						 * are in `docs/evidence/composer-readings-shed/README.md`). A static
+						 * setting the user chose goes before the live numbers, so effort is
+						 * the first reading given up.
+						 */
+						className={
+							isComposerDock
+								? "composer-dock-effort"
+								: SHED_RUNGS.effort[
+										rungState(controlsThirdBox, accessNote !== null)
+									]
+						}
 					>
-						{effortDisplay(effort.label)}
-						{effortNote && (
-							<Info aria-hidden="true" className="size-3 shrink-0" />
-						)}
-					</span>
-				</Reading>
+						{/*
+						 * The level is a machine-reported value, not prose, so it is
+						 * monospace like every other value in this row.
+						 */}
+						<span
+							className={cn(
+								// A live picker shows its selected option in UI type; a non-
+								// adjustable level still reads as metadata with the other values.
+								(!isComposerDock || !openEffort) && "font-mono text-mono-sm",
+								/*
+								 * `warning` is the role for "read this, nothing has broken"
+								 * (docs/branding.md § 3; the same reading `wedged` takes in
+								 * `chat-session-status.tsx`). Colour is never the only
+								 * channel: the `Info` glyph beside it is the shape, so the mark
+								 * survives a colour-blind reading. Both are `aria-hidden`
+								 * because the sentence already rides the accessible name.
+								 */
+								effortNote && "inline-flex items-center gap-1 text-warning",
+								// The same pending register the model reading takes.
+								pendingEffort !== null && "text-ink-dim",
+							)}
+						>
+							{effortDisplay(effort.label)}
+							{effortNote && (
+								<Info aria-hidden="true" className="size-3 shrink-0" />
+							)}
+						</span>
+					</Reading>
+				),
 			)}
 			{accessNote && (
 				/*
@@ -1969,99 +2176,114 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					/>
 				</Reading>
 			)}
-			<Reading
-				label={
-					draft
-						? draftContextLabel()
-						: reading.status === "no-reading"
-							? t("ui.chat.session_status.context_aria_no_reading", {
-									hint: contextBreakdownLine(
-										"no-reading",
-										Boolean(sessionDispatch),
-										held || contextHeld,
-									),
-								})
-							: t("ui.chat.session_status.context_aria_reading", {
-									spelling: reading.spelling,
-									estimate: reading.status === "estimate" ? "yes" : "no",
-									hint: contextBreakdownLine(
-										reading.status,
-										Boolean(sessionDispatch),
-										held || contextHeld,
-									),
-								})
-				}
-				tooltip={
-					<TooltipLines
-						/*
-						 * The no-reading tooltip leads with the word "Context", which is
-						 * prose, not a machine value - § 4 forbids monospace there
-						 * (round 1, D2). Every other context state leads with a number.
-						 */
-						mono={reading.status !== "no-reading"}
-						lines={
-							draft
-								? draftContextTooltip()
-								: [
-										...contextTooltipLines(
-											reading,
-											typeof model?.max_context_window === "number"
-												? model.max_context_window
-												: null,
-										),
-										contextBreakdownLine(
-											reading.status,
-											Boolean(sessionDispatch),
-											held || contextHeld,
-										),
-									]
-						}
-					/>
-				}
-				onOpen={
-					sessionDispatch
-						? () => sessionDispatch({ name: "context", args: "" })
-						: undefined
-				}
-				held={held || contextHeld}
-				/*
-				 * The ladder's LAST rung (issue #918; the order and the fit points are
-				 * in `docs/evidence/composer-readings-shed/README.md`). The terminal
-				 * band keeps the
-				 * context number the longest - it predicts the operator's next
-				 * action - so it is the last reading to step out of the row: when it
-				 * goes, the row is down to the model alone.
-				 */
-				className={
-					SHED_RUNGS.context[rungState(controlsThirdBox, accessNote !== null)]
-				}
-			>
-				<ContextWheel reading={reading} />
-				{/*
-				 * The wheel alone at `no-reading` is a track with no number, which
-				 * reads as "nothing to say" without claiming a figure. Once there is
-				 * a reading the percentage sits beside it, because a ring 14px across
-				 * can be compared but not read.
-				 */}
-				{reading.spelling && (
-					<span className="font-mono text-mono-sm">
-						{reading.spelling}
-						{/*
-						 * The estimate marker is a WORD, not a glyph or a dimmed
-						 * colour. § 8: every claim checkable, no adjective doing a
-						 * verb's job -- and a tilde or a lighter ink is a hint the user
-						 * has to have been taught. This is the one place the row spends
-						 * a word instead of a symbol, and it spends it on the
-						 * distinction between a measurement and a guess.
-						 */}
-						{reading.status === "estimate" && (
-							<span className="ms-1 text-ink-dim">
-								{t("ui.chat.session_status.estimate")}
-							</span>
-						)}
-					</span>
-				)}
-			</Reading>
+			{!withholdContext && (
+				<Reading
+					label={
+						draft
+							? draftContextLabel()
+							: reading.status === "no-reading"
+								? t("ui.chat.session_status.context_aria_no_reading", {
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													"no-reading",
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
+									})
+								: t("ui.chat.session_status.context_aria_reading", {
+										spelling: reading.spelling,
+										estimate: reading.status === "estimate" ? "yes" : "no",
+										hint: contextReadOnly
+											? ""
+											: contextBreakdownLine(
+													reading.status,
+													Boolean(sessionDispatch),
+													held || contextHeld,
+												),
+									})
+					}
+					tooltip={
+						<TooltipLines
+							/*
+							 * The no-reading tooltip leads with the word "Context", which is
+							 * prose, not a machine value - § 4 forbids monospace there
+							 * (round 1, D2). Every other context state leads with a number.
+							 */
+							mono={reading.status !== "no-reading"}
+							lines={
+								draft
+									? draftContextTooltip()
+									: [
+											...contextTooltipLines(
+												reading,
+												typeof model?.max_context_window === "number"
+													? model.max_context_window
+													: null,
+											),
+											...(contextReadOnly
+												? []
+												: [
+														contextBreakdownLine(
+															reading.status,
+															Boolean(sessionDispatch),
+															held || contextHeld,
+														),
+													]),
+										]
+							}
+						/>
+					}
+					onOpen={
+						!contextReadOnly && sessionDispatch
+							? () => sessionDispatch({ name: "context", args: "" })
+							: undefined
+					}
+					readout={contextReadOnly}
+					held={held || contextHeld}
+					/*
+					 * The ladder's LAST rung (issue #918; the order and the fit points are
+					 * in `docs/evidence/composer-readings-shed/README.md`). The terminal
+					 * band keeps the
+					 * context number the longest - it predicts the operator's next
+					 * action - so it is the last reading to step out of the row: when it
+					 * goes, the row is down to the model alone.
+					 */
+					className={
+						isComposerDock
+							? "composer-dock-context"
+							: SHED_RUNGS.context[
+									rungState(controlsThirdBox, accessNote !== null)
+								]
+					}
+				>
+					<ContextWheel reading={reading} />
+					{/*
+					 * The wheel alone at `no-reading` is a track with no number, which
+					 * reads as "nothing to say" without claiming a figure. Once there is
+					 * a reading the percentage sits beside it, because a ring 14px across
+					 * can be compared but not read.
+					 */}
+					{reading.spelling && (
+						<span className="font-mono text-mono-sm">
+							{reading.spelling}
+							{/*
+							 * The estimate marker is a WORD, not a glyph or a dimmed
+							 * colour. § 8: every claim checkable, no adjective doing a
+							 * verb's job -- and a tilde or a lighter ink is a hint the user
+							 * has to have been taught. This is the one place the row spends
+							 * a word instead of a symbol, and it spends it on the
+							 * distinction between a measurement and a guess.
+							 */}
+							{reading.status === "estimate" && (
+								<span className="ms-1 text-ink-dim">
+									{t("ui.chat.session_status.estimate")}
+								</span>
+							)}
+						</span>
+					)}
+				</Reading>
+			)}
 			{cost.text && (
 				<Reading
 					label={costTooltip(cost)}
@@ -2087,7 +2309,11 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					 * the terminal band keeps longest.
 					 */
 					className={
-						SHED_RUNGS.cost[rungState(controlsThirdBox, accessNote !== null)]
+						isComposerDock
+							? "composer-dock-cost"
+							: SHED_RUNGS.cost[
+									rungState(controlsThirdBox, accessNote !== null)
+								]
 					}
 				>
 					{/* A cost has no picker of its own: `/usage` is a different
@@ -2174,7 +2400,10 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 			{duration && (
 				<span
 					data-lo-duration={true}
-					className={cn("absolute top-0", !durationFits && "invisible")}
+					className={cn(
+						isComposerDock ? "composer-dock-duration" : "absolute top-0",
+						!isComposerDock && !durationFits && "invisible",
+					)}
 					/*
 					 * THE ANCHOR IS LOGICAL, because the row is. `insetInlineStart` is
 					 * `left` in LTR and `right` in RTL, so the reading always hangs one
@@ -2184,37 +2413,21 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 					 * the same edge by construction; `after/numbers.json` records
 					 * `anchorDelta` per cell (zero in every captured one).
 					 */
-					style={{
-						insetInlineStart: `calc(100% + ${READING_GAP}px)`,
-					}}
+					style={
+						isComposerDock
+							? undefined
+							: {
+									insetInlineStart: `calc(100% + ${READING_GAP}px)`,
+								}
+					}
 				>
-					<Reading
-						label={t("ui.chat.session_status.active_time_aria", {
-							duration: formatDuration(activeSeconds),
-							explanation: t("ui.chat.session_status.duration_explanation"),
-						})}
-						tooltip={
-							<TooltipLines
-								lines={[formatDuration(activeSeconds), durationExplanation()]}
-							/>
-						}
-						// Inert, like the spend beside it and like the band's own: it
-						// opens nothing, and this is the reading the band ranks least
-						// actionable. A readout rather than a disabled button for the
-						// same reason the cost is one - there is no picker for it to be
-						// unavailable FOR.
-						readout
-						held={held}
-					>
-						{/*
-						 * `tabular-nums`: the digits change once a second, and a
-						 * proportional `1` would shift the reading's width under the
-						 * reader as the number ticks.
-						 */}
-						<span className="font-mono text-mono-sm tabular-nums">
-							{formatDuration(activeSeconds)}
-						</span>
-					</Reading>
+					<LiveDurationText
+						banked={duration.banked}
+						startedAt={duration.startedAt}
+						isJobDuration={Boolean(jobDuration)}
+						held={Boolean(held)}
+						onTextChange={isComposerDock ? undefined : measureDurationFit}
+					/>
 				</span>
 			)}
 		</div>

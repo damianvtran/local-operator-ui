@@ -210,10 +210,11 @@ export type ChatTarget = { kind: "agent" | "team"; name: string };
  * merely redundant for the page.
  */
 export function useProfileDetail(name: string | null, enabled: boolean) {
-	useAuthoringRefresh("profiles");
+	const active = enabled && Boolean(name);
+	useAuthoringRefresh("profiles", active);
 	return useQuery<ReusableProfile>({
 		queryKey: ["desktop", "profile", name],
-		enabled: enabled && Boolean(name),
+		enabled: active,
 		queryFn: () =>
 			desktopResult<ReusableProfile>({
 				op: "profiles.get",
@@ -230,10 +231,11 @@ export function useProfileDetail(name: string | null, enabled: boolean) {
 }
 
 export function useTeamDetail(name: string | null, enabled: boolean) {
-	useAuthoringRefresh("teams");
+	const active = enabled && Boolean(name);
+	useAuthoringRefresh("teams", active);
 	return useQuery<ReusableTeam>({
 		queryKey: ["desktop", "team", name],
-		enabled: enabled && Boolean(name),
+		enabled: active,
 		queryFn: () =>
 			desktopResult<ReusableTeam>({ op: "teams.get", name: name ?? "" }),
 		retry: false,
@@ -310,7 +312,7 @@ export function invalidateAuthoring(queryClient: QueryClient): void {
 }
 
 export function useProfiles(enabled: boolean) {
-	useAuthoringRefresh("profiles");
+	useAuthoringRefresh("profiles", enabled);
 	return useQuery({
 		queryKey: ["desktop", "profiles"],
 		enabled,
@@ -355,13 +357,26 @@ export function useProfiles(enabled: boolean) {
  * page entered late) does not fire a redundant invalidation on top of the fetch
  * its own mount just started.
  */
-function useAuthoringRefresh(kind: "profiles" | "teams") {
-	const { authoringRevision, authoringReconnectRevision } = useDesktopFeed();
+const AUTHORING_FEED_PICK = [
+	"authoringRevision",
+	"authoringReconnectRevision",
+] as const;
+
+function useAuthoringRefresh(kind: "profiles" | "teams", enabled: boolean) {
+	const { authoringRevision, authoringReconnectRevision } = useDesktopFeed({
+		pick: AUTHORING_FEED_PICK,
+		enabled,
+	});
 	const queryClient = useQueryClient();
 	const applied = useRef<number | null>(authoringRevision);
 	const appliedReconnect = useRef(authoringReconnectRevision);
 
 	useEffect(() => {
+		if (!enabled) {
+			applied.current = authoringRevision;
+			appliedReconnect.current = authoringReconnectRevision;
+			return;
+		}
 		if (authoringRevision !== null && authoringRevision !== applied.current) {
 			applied.current = authoringRevision;
 			// This revision-triggered refresh also covers a reconnect observed in
@@ -379,11 +394,17 @@ function useAuthoringRefresh(kind: "profiles" | "teams") {
 		void queryClient.invalidateQueries({
 			queryKey: ["desktop", kind === "profiles" ? "profile" : "team"],
 		});
-	}, [authoringRevision, authoringReconnectRevision, kind, queryClient]);
+	}, [
+		enabled,
+		authoringRevision,
+		authoringReconnectRevision,
+		kind,
+		queryClient,
+	]);
 }
 
 export function useTeams(enabled: boolean) {
-	useAuthoringRefresh("teams");
+	useAuthoringRefresh("teams", enabled);
 	return useQuery({
 		queryKey: ["desktop", "teams"],
 		enabled,

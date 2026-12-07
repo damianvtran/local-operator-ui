@@ -60,6 +60,7 @@ const bundle = await build({
 			export { InPanelRailHost, PanelRailHostContext } from "./${NAV}/panel-rail-host";
 			export { askRailLabels, browserRailLabels, canvasRailLabels, codeRailLabels, consoleRailLabels, projectsRailLabels, PANEL_RAIL_ORDER } from "./${NAV}/panel-rail-model";
 			export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
+			export { DRAFT_CONSOLE_OWNER } from "./src/shared/console-owner";
 			export { askRailToggleLabel, askScopeSubject, ASK_RAIL_ITEM_SELECTOR } from "./src/renderer/src/features/chat/ask-queue";
 			export { captureRefusal } from "./src/renderer/src/shared/keymap/keymap-chord";
 			export { useUiPreferencesStore, resolveDrawnRightSlotPane } from "./src/renderer/src/shared/store/ui-preferences-store";
@@ -72,6 +73,14 @@ const bundle = await build({
 			export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { BACKEND_PAIRING_SENTENCE } from "./src/renderer/src/shared/api/local-operator/backend-error";
 			export * as fixtures from "./${RUN}/run-details.fixtures";
+			/*
+			 * The query client, EXPORTED FROM THIS BUNDLE so the provider the harness
+			 * renders is the same module instance the header's voice toggle reads
+			 * (\`agents-offer-dismiss.test.mjs\` documents the same rule). The app's
+			 * root mounts one (\`main.tsx\`), so a header rendered without it is a tree
+			 * the app never builds.
+			 */
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		resolveDir: ROOT,
 	},
@@ -150,8 +159,11 @@ const {
 	SLOT_NOTICE_PROGRESS_DELAY_MS,
 	DesktopControlError,
 	BACKEND_PAIRING_SENTENCE,
+	QueryClient,
+	QueryClientProvider,
 	projectsRailLabels,
 	useCanvasStore,
+	DRAFT_CONSOLE_OWNER,
 } = await import(pathToFileURL(bundlePath).href);
 
 const read = (path) => readFileSync(join(ROOT, path), "utf8");
@@ -268,6 +280,15 @@ async function mount(render) {
 		value: shims.matchMedia,
 	});
 	const root = createRoot(window.document.getElementById("root"));
+	/*
+	 * Every render sits under a QueryClientProvider, as every tree in the app does:
+	 * the header's voice toggle calls `useQueryClient()`, which throws without one.
+	 * One client per mount, no retries, so no case inherits another's cache and a
+	 * read that fails (this harness has no backend) settles at once.
+	 */
+	const queryClient = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
 	const api = {
 		window,
 		document: window.document,
@@ -316,7 +337,13 @@ async function mount(render) {
 		},
 		render: async (element) => {
 			act(() => {
-				root.render(element);
+				root.render(
+					React.createElement(
+						QueryClientProvider,
+						{ client: queryClient },
+						element,
+					),
+				);
 			});
 			await act(async () => {});
 		},
@@ -326,6 +353,7 @@ async function mount(render) {
 	} finally {
 		act(() => root.unmount());
 		await act(async () => {});
+		queryClient.clear();
 		window.close();
 		for (const [key, descriptor] of originals) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -758,6 +786,86 @@ test("the console item follows liveness, and an open history pane still toggles 
 	});
 });
 
+test("the console item opens the PENDING console while a draft's first send is unadmitted (R2a)", async () => {
+	/*
+	 * THE SAME VIEW THE PANE IS SCOPED BY (agent review round 2, R2a). After a
+	 * draft's create answers, the view carries the created transcript's id while
+	 * the pane is still the pending local console (`consoleOwnerForView`), so the
+	 * rail's `sessionId` and the console's owner differ. The item used to file its
+	 * request against `sessionId`; the pane ignores a request for a conversation
+	 * it is not showing, so the drawer opened onto a console that neither started
+	 * the shell the user asked for nor took the caret into a running one. Both
+	 * states are here - no shell yet, and a pending shell already live - plus the
+	 * established control, where the two ids agree by construction.
+	 */
+	await mount(async (api) => {
+		const TRANSCRIPT = "44444444-4444-4444-4444-444444444444";
+		const held = (liveConsole) =>
+			rail({
+				sessionId: TRANSCRIPT,
+				consoleOwner: DRAFT_CONSOLE_OWNER,
+				consoleLiveCount: liveConsole ? 1 : 0,
+			});
+
+		/* HELD, WITH NO SHELL YET: the press must reach the pending owner so the
+		   pane starts a shell. */
+		reset(api, DRAFT);
+		api.store({
+			consoleOpenIntent: null,
+			consoleLiveSurface: null,
+		});
+		await api.render(held(false));
+		await api.click(api.item("console"));
+		let state = useUiPreferencesStore.getState();
+		assert.equal(state.isConsolePaneOpen, true, "the item opens the pane");
+		assert.equal(
+			state.consoleOpenIntent,
+			DRAFT_CONSOLE_OWNER,
+			"no shell: the request names the pending console, not the transcript",
+		);
+
+		/* REFUSED, WITH THE PENDING SHELL ALREADY RUNNING: the same view, one
+		   surface live under the pending owner. The request is the focus, and it
+		   must still name the pending console. */
+		reset(api, DRAFT);
+		api.store({
+			consoleOpenIntent: null,
+			consoleLiveSurface: { sessionId: DRAFT_CONSOLE_OWNER, count: 1 },
+		});
+		await api.render(held(true));
+		await api.click(api.item("console"));
+		state = useUiPreferencesStore.getState();
+		assert.equal(state.isConsolePaneOpen, true);
+		assert.equal(
+			state.consoleOpenIntent,
+			DRAFT_CONSOLE_OWNER,
+			"live shell: the focus request names the pending console too",
+		);
+
+		/* CONTROL: on an established conversation the owner IS the session id. */
+		reset(api, DRAWABLE);
+		api.store({
+			consoleOpenIntent: null,
+			consoleLiveSurface: null,
+		});
+		await api.render(
+			rail({
+				sessionId: "session-1",
+				consoleOwner: "session-1",
+				consoleLiveCount: 0,
+			}),
+		);
+		await api.click(api.item("console"));
+		state = useUiPreferencesStore.getState();
+		assert.equal(state.isConsolePaneOpen, true);
+		assert.equal(
+			state.consoleOpenIntent,
+			"session-1",
+			"control: a conversation's item still opens its own console",
+		);
+	});
+});
+
 test("pressing an item claims the slot: the others are cleared, and a second press closes", async () => {
 	await mount(async (api) => {
 		reset(api);
@@ -972,20 +1080,31 @@ test("every door is present on a draft, and none is disabled (D1)", async () => 
 	});
 });
 
-test("a door pressed on a draft opens its pane, and the console files no open request (D1)", async () => {
+test("a door pressed on a draft opens its pane, and the console asks for the pending shell (D1)", async () => {
 	await mount(async (api) => {
 		reset(api, DRAFT);
-		api.store({ consoleOpenIntent: null });
+		api.store({ consoleOpenIntent: null, consoleLiveSurface: null });
 		await api.render(
-			rail({ runDetails: null, sessionId: null, askScope: "fleet" }),
+			rail({
+				runDetails: null,
+				sessionId: null,
+				/* The chat surface's own prop for a fresh draft (`consoleOwnerForView`). */
+				consoleOwner: DRAFT_CONSOLE_OWNER,
+				askScope: "fleet",
+			}),
 		);
 		await api.click(api.item("console"));
 		const state = useUiPreferencesStore.getState();
 		assert.equal(state.isConsolePaneOpen, true, "the pane opens on a draft");
+		/* THIS CELL USED TO ASSERT `null` - “no conversation, so no console is
+		   requested” - which was true while a draft's console was only a notice.
+		   Round 1 gave the draft a real terminal under the pending owner, so the
+		   press deliberately files the request; R2a is that this request must name
+		   that owner and not the view's session. */
 		assert.equal(
 			state.consoleOpenIntent,
-			null,
-			"no conversation, so no console is requested",
+			DRAFT_CONSOLE_OWNER,
+			"a draft's console is real: the press asks the pending owner for a shell",
 		);
 		assert.deepEqual(
 			api.pressed(),
@@ -2598,17 +2717,23 @@ test("on a draft the ... menu carries all six panel rows, in rail order (D1)", a
 	const content = read(
 		"src/renderer/src/features/chat/components/chat-content.tsx",
 	);
-	assert.ok(/onToggleAsks=\{\(\) => \{/.test(content), "onToggleAsks is gated");
+	// Handlers are memoized with `useCallback` and wired unconditionally (no capability/session gate).
 	assert.ok(
-		/onOpenConsole=\{\s*sessionId\s*\?[\s\S]{0,2400}?:[\s\S]{0,800}?\(\) => setConsolePaneOpen\(!isConsolePaneOpen\)/.test(
-			content,
-		),
-		"onOpenConsole has no draft arm",
+		/onToggleAsks=\{(?:handleToggleAsks|\(\) => \{)/.test(content),
+		"onToggleAsks is gated",
 	);
 	assert.ok(
-		/onOpenCodeReview=\{[\s\S]{0,900}?\(\) =>\s*setCodeReviewPaneOpen\(/.test(
+		/const handleOpenConsole = useCallback\(\(\) => \{[\s\S]{0,400}?if \(!sessionId && useUiPreferencesStore\.getState\(\)\.isConsolePaneOpen\)[\s\S]{0,200}?requestConsoleOpen\(consoleOwner\);/.test(
 			content,
-		) && !/onOpenCodeReview=\{\s*codeReviewEnabled/.test(content),
+		) && /onOpenConsole=\{handleOpenConsole\}/.test(content),
+		"onOpenConsole has a draft arm: the toggle files the pending console's request",
+	);
+	assert.ok(
+		/const handleOpenCodeReview = useCallback\(\s*\(\) =>\s*setCodeReviewPaneOpen\(/.test(
+			content,
+		) &&
+			/onOpenCodeReview=\{handleOpenCodeReview\}/.test(content) &&
+			!/onOpenCodeReview=\{\s*codeReviewEnabled/.test(content),
 		"onOpenCodeReview is gated",
 	);
 });

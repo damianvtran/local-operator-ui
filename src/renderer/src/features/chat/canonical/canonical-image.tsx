@@ -27,12 +27,13 @@
  */
 
 import { cn } from "@shared/lib/utils";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
-	AttachmentFrame,
 	BrokenAttachment,
 	PendingAttachment,
+	ReservedAttachment,
 	RetryableAttachment,
+	reservedBoxFor,
 } from "../components/message-item/attachment-frame";
 import { ImageAttachment } from "../components/message-item/image-attachment";
 import type {
@@ -109,6 +110,13 @@ export const CanonicalImage = ({
 }: CanonicalImageProps) => {
 	const source = useAttachmentUrl(image, scope);
 	const device = useRemoteSessionDevice(scope?.sessionId);
+	// One object per (width, height): `ImageAttachment` is memoized, and a box
+	// rebuilt per render would re-render every picture on every transcript
+	// repaint.
+	const reservedBox = useMemo(
+		() => reservedBoxFor(image.width, image.height),
+		[image.width, image.height],
+	);
 	// Set by this tile's Retry press, so the wait and the next Retry tile keep
 	// the reader's focus instead of dropping it to the document (U2-2).
 	const [retried, setRetried] = useState(false);
@@ -134,31 +142,25 @@ export const CanonicalImage = ({
 			 * opened its life as a sentence-shaped block that reflowed into a 78px tile
 			 * a frame later (agent review round 1, P3).
 			 *
-			 * The tile reserves its EXACT box, because the tile's box is fixed by
-			 * construction (115x76 inside a 1px border: 117x78) and that is what makes the first paint free. The
-			 * `full` size reserves only the frame's own floor - its ceiling depends on
-			 * an aspect the transcript row does not carry, so a full picture still
-			 * settles to its own height, exactly as every other durable picture has.
+			 * The tile reserves its EXACT box (117x78); the `full` size reserves the
+			 * box the picture will draw into - its own aspect under the 240px
+			 * ceiling when the row carries dimensions (an artifact block does), the
+			 * ceiling at 16:10 when it does not (a tool's screenshot carries only a
+			 * digest). Either way the HEIGHT is the picture's, so the transcript
+			 * below it does not move when the bytes land; see `reservedBoxFor`.
+			 * Before this the `full` placeholder was the frame's 64px floor
+			 * stretched across the column - the "empty black square" of the
+			 * operator's report - and the picture landing pushed everything under
+			 * it by the difference.
 			 *
 			 * Non-select placeholders are `aria-hidden`: announcing an empty box
 			 * and then the arriving picture repeats the same name. A filmstrip
 			 * select is different: its action/position remains meaningful before
 			 * bytes arrive, so the branch below keeps a real named select button.
 			 */
-			<AttachmentFrame
-				boundary={size === "thumbnail" ? "control" : "hairline"}
-				/* The tile's own measured box, for the same reason the receipt spells
-					   it in pixels: a reserved slot has to be the size of the picture that
-					   is coming, or the strip reflows when it lands. */
-				className={size === "thumbnail" ? "h-[78px] w-[117px]" : undefined}
-				/*
-				 * Named for the rigs the way `data-fold-media` is: the reserved box has no
-				 * picture and no text, so `scripts/chat-image-expand.test.mjs` can only
-				 * tell it from the receipt by a marker. It states which state it is rather
-				 * than which element, so the test fails when the STATE changes, not when
-				 * the markup does.
-				 */
-				data-attachment-reserved=""
+			<ReservedAttachment
+				size={size === "thumbnail" ? "thumbnail" : "full"}
+				box={reservedBox}
 			/>
 		);
 		// A filmstrip SELECT is still an action while bytes are pending: the
@@ -231,6 +233,12 @@ export const CanonicalImage = ({
 				// reader announced. It is also the expanded overlay's own name.
 				label={label}
 				size={size}
+				/*
+				 * The same box the resolving state reserved, held through the
+				 * decode: the fetch's placeholder and the decode's placeholder are
+				 * one slot, and the picture's arrival is the only reflow.
+				 */
+				reserve={reservedBox}
 				conversationId={scope?.sessionId ?? ""}
 				/*
 				 * The cell the filmstrip's select tiles need: the press runs the

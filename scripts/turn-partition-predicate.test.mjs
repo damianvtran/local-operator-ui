@@ -401,7 +401,11 @@ test("a stale openRuns key is inert: the bar simply renders collapsed", () => {
 	const staleOpen = new Set(["entry-that-no-longer-exists", "U1#T3"]);
 	const collapsedOf = (plan) =>
 		plan.runs.flatMap((run) =>
-			run.segments.map((seg) => [seg.key, seg.collapsed]),
+			run.segments.map((seg) => [
+				seg.key,
+				seg.collapsed,
+				seg.focusHeld === true,
+			]),
 		);
 	const fresh = collapsePlan(rows, { live: false, focusHold: hold });
 	const stale = collapsePlan(rows, {

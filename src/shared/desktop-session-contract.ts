@@ -1969,7 +1969,132 @@ export type DesktopHistoryRowRange = {
 	/** Standard base64 of bytes `[offset, offset + length)`. */
 	data: string;
 };
+export type DesktopDisplayMode = "by-turn" | "by-response";
+export type DesktopCondensedState = "indexed" | "streaming" | "unsupported";
+/**
+ * Picture/media reference carried on a server-projected `DesktopCollapsedSegment`
+ * so `<TurnSummary condensedMedia={<FoldMedia .../>}>` renders thumbnails without
+ * fetching the collapsed raw tool rows until the reader expands the bar.
+ */
+export type DesktopCollapsedSegmentMedia = {
+	id: string;
+	attachment?: string | null;
+	mime_type: string;
+	kind?: string | null;
+	width?: number | null;
+	height?: number | null;
+	size_bytes?: number | null;
+	duration_s?: number | null;
+	name?: string | null;
+	source_url?: string | null;
+};
+/**
+ * Language-neutral tool/op histogram emitted by the backend's condensed
+ * projection so the renderer computes localized `foldSummary` / `foldCountSegments`
+ * copy client-side across all supported locales.
+ */
+export type DesktopCollapsedSegmentActionBucket = {
+	name: string;
+	op?: string | null;
+	count: number;
+};
+/** Quiet-group summary facts carried on a collapsed quiet-group bar. */
+export type DesktopCollapsedSegmentQuietGroup = {
+	key: string;
+	family: "peer" | "wake" | "monitor" | "job" | "mixed";
+	count: number;
+	first_ts: number | null;
+	last_ts: number | null;
+	senders: Array<{ label: string; count: number }>;
+	actions: number;
+	failed: number;
+	open: boolean;
+	reply_requested?: number | null;
+	steered?: number | null;
+};
+/**
+ * Server-projected placeholder for one contiguous collapsed span inside a
+ * condensed `DesktopHistoryPage`. Carries the exact structural bits needed for
+ * `walkTurns`, `cyclesOf`, `visibleRecords`, and `planRun` parity so first paint
+ * matches full raw load with zero bar remounts when lazily expanded via
+ * `sessions.historySpan`.
+ */
+export type DesktopCollapsedSegment = {
+	id: string;
+	run_key: string;
+	segment_key: string;
+	first_id: string;
+	span_start_id: string;
+	span_end_id: string;
+	first_seq?: number | null;
+	last_seq?: number | null;
+	first_ts: number;
+	last_ts: number;
+	row_count: number;
+	paintable_count: number;
+	saw_work: boolean;
+	is_step: boolean;
+	closes_quietly?: boolean;
+	quiet_close_id?: string | null;
+	after_answer?: boolean;
+	completed?: boolean;
+	has_narration_rows?: boolean;
+	all_cross_session?: boolean;
+	label_kind?: Record<string, string> | null;
+	action_count: number;
+	failed_count: number;
+	worked_seconds?: number | null;
+	partial?: boolean;
+	complete?: boolean;
+	cross_session_action_count?: number;
+	cross_session_worked_seconds?: number | null;
+	action_buckets?: DesktopCollapsedSegmentActionBucket[];
+	/** Ordered, deduplicated model intent phrases for the collapsed span (optional on older cores). */
+	intents?: string[];
+	/** Sanitised display name for a single incoming peer/hub/bridge receipt (optional on older cores). */
+	receipt_sender?: string | null;
+	group?: DesktopCollapsedSegmentQuietGroup | null;
+	internal?: {
+		receipts: number;
+		first_ts: number | null;
+		live: boolean;
+		unsettled: boolean;
+	} | null;
+	/**
+	 * True when this collapsed span contains at least one `isInternalEpisodeOrigin`
+	 * row (`peer_message`, `wake`, `monitor`, `job`, `subagent:`), even if
+	 * `internal` is `null` (e.g. single-receipt turn with no prior settled answer
+	 * or chained episode after `no_reply`). Absent on older cores.
+	 */
+	has_internal_origin?: boolean;
+	/**
+	 * True when walking this collapsed span's hidden rows leaves `receiptContext`
+	 * active at the span's tail so an immediately following `internalEpisodeBoundary`
+	 * (failed tool, material artifact) stays pinned inline. Absent on older cores.
+	 */
+	exits_receipt_context?: boolean;
+	media?: DesktopCollapsedSegmentMedia[];
+	media_count?: number;
+	stamp_ts?: number | null;
+	carries_turn_head?: boolean;
+};
+/**
+ * Response envelope for `GET /v1/desktop/sessions/{id}/history/span`
+ * (`sessions.historySpan`), returning bounded chunks of raw stripped entries for
+ * one lazily-expanded `DesktopCollapsedSegment`.
+ */
+export type DesktopHistorySpanPage = {
+	entries: DesktopHistoryEntry[];
+	has_more_in_span: boolean;
+	next_after_id: string | null;
+	remaining_rows: number | null;
+	journal_generation?: string;
+	journal_order_state?: "ready" | "building" | "unavailable" | "unsupported";
+	inline_ui?: unknown;
+};
 export type DesktopHistoryPage = {
+	/** Optional inline-ui-v1 overlay; validate against each folded row's prose. */
+	inline_ui?: unknown;
 	/** Opaque equality domain; never publication seq or a sortable UUID. */
 	journal_generation?: string;
 	journal_order_state?: "ready" | "building" | "unavailable" | "unsupported";
@@ -2029,6 +2154,19 @@ export type DesktopHistoryPage = {
 	 * extension", NOT "the page holds whole runs".
 	 */
 	head_cut?: boolean;
+	/*
+	 * CONDENSED HISTORY PROJECTION (`features.condensed_history >= 1`), present
+	 * only when the caller opted in via `condensed=1`. Older cores omit all four
+	 * fields and serve the legacy/open-frame page byte-for-byte.
+	 * `next_before_id` names the exact earliest journal entry covered by this
+	 * page (minimum of `entries[0].id` and `collapsed_segments[0].span_start_id`)
+	 * so `loadOlder` never skips or duplicates rows when the oldest item is a
+	 * collapsed segment.
+	 */
+	condensed?: boolean;
+	condensed_state?: DesktopCondensedState;
+	collapsed_segments?: DesktopCollapsedSegment[];
+	next_before_id?: string | null;
 };
 /**
  * Where an open-frame page's per-run facts came from.
@@ -2113,6 +2251,55 @@ export type DesktopOpenFrameRun = {
 export type DesktopChildTranscriptPage = DesktopHistoryPage & {
 	state: "ready" | "pending" | "gone";
 };
+
+/**
+ * The ack a child message answers with (`docs/SUBAGENT_COMPOSER.md` § 3.3).
+ *
+ * `job_id` is the CANONICAL id after the call and it is load-bearing: a send
+ * with `resume: true` relaunches a settled child under a NEW job id, and the
+ * composer re-keys its page, draft and watch to it (`resumed_from` keeps the old
+ * one as a back-reference). `outcome` names what the runtime did with the
+ * message — `injected` into a running turn, `queued` on a child that has not
+ * started, or `resumed`.
+ */
+export type DesktopChildInputAck = {
+	detail?: string | null;
+	job_id: string;
+	outcome: "injected" | "queued" | "resumed";
+	resumed_from?: string | null;
+};
+
+/**
+ * One child's live readings for the reader's composer strip (§ 3.5).
+ *
+ * Read on demand rather than carried on every `JobState` row because the
+ * effort rungs are per-model and the frame has a byte budget. `model` is the
+ * child's own spec in the shape the parent's strip already reads
+ * (`CanonicalModel`'s `provider`/`model_id`), with the runtime's `label` as
+ * the display name; `effort_choices` are the rungs `/effort` accepts on this
+ * child. Every field is optional on the read side because the frame is wire
+ * data: a missing or malformed field is "unknown", never a crash.
+ */
+export type DesktopChildStatus = {
+	job_id?: string;
+	status?: string;
+	live?: boolean;
+	paused?: boolean;
+	resumable?: boolean;
+	streaming?: boolean;
+	queued_steers?: number;
+	input_ready?: boolean;
+	model?: {
+		provider?: string | null;
+		model_id?: string | null;
+		label?: string | null;
+		requested_label?: string | null;
+	} | null;
+	effort?: string | null;
+	effort_choices?: string[] | null;
+	audio_capable?: boolean;
+	session_id?: string | null;
+};
 export type DesktopSnapshot = {
 	frontend: CanonicalFrontendSync;
 	history: DesktopHistoryPage;
@@ -2144,6 +2331,18 @@ export type DesktopSessionFrame =
 				subscription_id: string;
 				gap: boolean;
 				watch_ttl_seconds: number;
+				/**
+				 * True when the subscriber opted into `delta_resume=1` with a valid
+				 * `(epoch, after_seq)` cursor and the server satisfied the resume
+				 * strictly from replay deltas without emitting a full `snapshot` frame.
+				 * Additive: older backends omit this field and always send `snapshot`.
+				 */
+				delta_resumed?: boolean;
+				/**
+				 * Additive attach flag echoed on `open` when `delta_resumed` resumes a
+				 * cold facade that is still binding to its live owner runtime.
+				 */
+				attaching?: boolean;
 			}
 	  >
 	| Receipt<"snapshot", DesktopSnapshot>
@@ -2168,6 +2367,12 @@ export type DesktopSessionFrame =
 				 * flip re-reads through `/history` as it always did.
 				 */
 				cold?: boolean;
+				/**
+				 * Additive sibling of `cold` from `_frontend`: true while a cold facade
+				 * is still binding to its live owner runtime, false once attach settles
+				 * (whether live or giving up cold).
+				 */
+				attaching?: boolean;
 				/**
 				 * The bridge could not deliver this frame's real delta, and sent a passive
 				 * notice instead.
@@ -2250,6 +2455,8 @@ export type DesktopSessionFrame =
 			{
 				frontend: CanonicalFrontendSync;
 				cold: boolean;
+				/** Additive attach flag matching `DesktopSnapshot.attaching`. */
+				attaching?: boolean;
 			}
 	  >
 	/**
@@ -2292,6 +2499,11 @@ export type DesktopSessionFrame =
 	 * (see `AsideStream`).
 	 */
 	| Receipt<"aside_delta", { aside_id: string; delta: string }>
+	| Receipt<"admission.accepted", { request_id: string }>
+	| Receipt<
+			"admission.failed",
+			{ request_id: string; code?: string; detail?: string }
+	  >
 	| { session_id: CanonicalSessionId; type: "heartbeat" | "gap" };
 
 /** The `team_bridge_authorize` frame's payload, as the daemon publishes it
@@ -2559,6 +2771,21 @@ export type DesktopFeedFrame =
 			 * on `changed_keys.includes("language")`.
 			 */
 			payload: { changed_keys: string[]; language: string };
+	  }
+	/**
+	 * The machine-wide voice slot moved (`docs/design/session-voice.md`, V3): a LEVEL
+	 * like `catalogue`, published on every slot change, carrying the whole new value
+	 * rather than a revision because the value is tiny and every window needs it to
+	 * draw the toggle and the sidebar marker. No `session_id`: the slot is not one
+	 * conversation's fact, it is which conversation holds it.
+	 */
+	| {
+			epoch: string;
+			seq: number;
+			type: "voice";
+			payload: {
+				active: { session_id: string; enabled_at: number } | null;
+			};
 	  }
 	| {
 			epoch: string;

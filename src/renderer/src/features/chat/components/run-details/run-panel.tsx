@@ -53,10 +53,16 @@ import type { RunPanelSection } from "@shared/store/ui-preferences-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import { serverUpdateFailureReason } from "@shared/utils/update-error-copy";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, PanelRightClose } from "lucide-react";
-import type { RefObject } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	ChevronLeft,
+	ChevronRight,
+	Columns2,
+	PanelRightClose,
+} from "lucide-react";
+import type { FC, RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DesktopChildTranscriptPage } from "../../../../../../shared/desktop-session-contract";
+import type { DeliveryMode } from "../../composer-send-key";
 import { RunChildReader } from "./run-child-reader";
 import {
 	type McpServerRow,
@@ -97,6 +103,22 @@ export type RunPanelProps = {
 	pulses: Readonly<Record<string, number>>;
 	/** Whether `subagent_transcript` negotiated (`§ 10.2`). */
 	childrenOpenable: boolean;
+	/**
+	 * Whether `subagent_messaging` negotiated (`docs/SUBAGENT_COMPOSER.md` § 5):
+	 * the reader mounts the parent's composer at its foot with it, the read-only
+	 * line without. Threaded like `childrenOpenable` and for the same reason —
+	 * the page owns the capability read, and the pane only paints the answer.
+	 */
+	messagingEnabled?: boolean;
+	/** The `delivery.busy_default` setting, for the reader's composer chords. */
+	busyDefault?: DeliveryMode;
+	/**
+	 * The reader header's "Split evenly" toggle (§ 5): the preference's current
+	 * value and its setter, threaded from the page because the pane neither reads
+	 * the layout store nor knows the row it is drawn in. Absent means no toggle
+	 * (the story set, a pane with no row to split).
+	 */
+	split?: { on: boolean; onToggle: () => void };
 	/**
 	 * Whether the SESSION's stream is down (`status !== "live"`), for the child
 	 * reader's older-history row.
@@ -158,7 +180,7 @@ const siblingsOf = (
 ): SubagentRow[] =>
 	rows.filter((candidate) => candidate.parentJobId === row.parentJobId);
 
-export const RunPanel = ({
+const RunPanelBase: FC<RunPanelProps> = ({
 	details,
 	mcpServers,
 	mcpGrantRunning,
@@ -170,6 +192,9 @@ export const RunPanel = ({
 	sessionId,
 	pulses,
 	childrenOpenable,
+	messagingEnabled = false,
+	busyDefault = "steer",
+	split,
 	olderTransportDown,
 	paneWidth,
 	readerChildId,
@@ -710,17 +735,24 @@ export const RunPanel = ({
 			aria-label={t("ui.chat.run_details.pane_label")}
 			tabIndex={-1}
 			/*
-			 * THE SLOT'S GROUND IS THE DRAWER'S RUNG, and the canvas states the rule
-			 * (`canvas/index.tsx`): the right-pane slot is a drawer over the work plane,
-			 * so it stands on `elevated` — one rung above the chrome — rather than on
-			 * the conversation's `canvas`, which made this pane's body and the
-			 * transcript one plane. The reasoning, the two refused alternatives and the
-			 * measured separations are argued once there; the lane's stop above this
-			 * slot moves with it (`chat-layout.tsx`), because a pane-only change leaves
-			 * this tone meeting the lane at y32.
+			 * GROUND FOLLOWS THE VIEW INSIDE THIS SLOT:
+			 * - The ROSTER view (`row === null`) is a drawer over the work plane, so
+			 *   it keeps the slot's `elevated` rung and `pane` glass region
+			 *   (`canvas/index.tsx`).
+			 * - The SUBAGENT READER view (`row !== null`) is a conversation surface
+			 *   (parent transcript + composer/read-only foot behind the breadcrumbs
+			 *   and subagent info header), so it switches to `bg-canvas` and
+			 *   `data-glass-region="canvas"` — matching the parent conversation plane
+			 *   in both the framed workspace (where `[data-workspace-inset]` clears
+			 *   both to transparent over `.workspace-frame`'s `var(--lo-canvas)`)
+			 *   and unframed/Storybook hosts, and keeping user message bubble
+			 *   contrast (`bg-message-surface` over `canvas`) intact.
 			 */
-			data-glass-region="pane"
-			className={cn("panel-top-pad flex h-full flex-col bg-elevated")}
+			data-glass-region={row ? "canvas" : "pane"}
+			className={cn(
+				"panel-top-pad flex h-full flex-col",
+				row ? "bg-canvas" : "bg-elevated",
+			)}
 		>
 			{/*
 			 * NO GROUND OF ITS OWN. It was `bg-sunken`, which made this pane's icon row a
@@ -894,6 +926,32 @@ export const RunPanel = ({
 									</Button>
 								</Tooltip>
 							)}
+							{/*
+							 * "SPLIT EVENLY" (`docs/SUBAGENT_COMPOSER.md` § 5, the operator's
+							 * Antigravity reference): a PRESET for the shared right-slot width,
+							 * not a cap change — `resolveRightSlotWidth` answers half the row
+							 * while this is on and a reader is open, within the same floors
+							 * and the slot's one ceiling a drag already obeys. A toggle rather
+							 * than a one-shot write so the equal split survives a window
+							 * resize, which a stored pixel width cannot.
+							 */}
+							{split && (
+								<Tooltip
+									content={t("ui.chat.run_details.composer.split_toggle")}
+								>
+									<Button
+										variant="ghost"
+										size="icon-sm"
+										aria-label={t("ui.chat.run_details.composer.split_toggle")}
+										aria-pressed={split.on}
+										data-reader-split-toggle=""
+										className={cn(split.on && "text-accent")}
+										onClick={split.onToggle}
+									>
+										<Columns2 aria-hidden="true" />
+									</Button>
+								</Tooltip>
+							)}
 							{siblings.length > 1 && (
 								<>
 									<Tooltip content={t("ui.chat.run_details.previous_subagent")}>
@@ -959,8 +1017,10 @@ export const RunPanel = ({
 					 * `subagents.transcript`, its images come from that route family's
 					 * attachment twin, and a backend that advertises one and not the other
 					 * does not exist. `childrenOpenable` is false without the capability, and
-					 * a null scope leaves a digest row on the honest unavailable note rather
-					 * than issuing a request on faith.
+					 * a null scope issues no request at all: the digest row keeps its
+					 * reserved box (the resolver reads a null scope as "not resolvable
+					 * yet", never as "absent" - `use-attachment-url.ts`), which is what a
+					 * reader without the route can honestly be shown.
 					 */
 					attachmentScope={
 						childrenOpenable && sessionId && row.childSessionId
@@ -996,6 +1056,12 @@ export const RunPanel = ({
 					 * not a surface with a width of its own.
 					 */
 					paneWidth={paneWidth}
+					/*
+					 * The composer's two inputs (§ 5), threaded like `childrenOpenable`:
+					 * the page's capability answer and its busy-default setting.
+					 */
+					messagingEnabled={messagingEnabled}
+					busyDefault={busyDefault}
 					onUnopenable={() => {
 						onReaderChildChange(null);
 						setUnopenable(true);
@@ -1113,3 +1179,6 @@ export const RunPanel = ({
 		</section>
 	);
 };
+
+export const RunPanel = memo(RunPanelBase);
+RunPanel.displayName = "RunPanel";

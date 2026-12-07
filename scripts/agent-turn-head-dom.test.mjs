@@ -277,8 +277,12 @@ for (const [label, facts] of PICTURELESS) {
 			const mark = decideAvatarMark({ ...facts, owned });
 			assert.equal(mark, null, "the decision answers nothing");
 			const container = await mount(t, mark);
-			/* The agent turn's first row: the bash call, folded as "1 action". */
-			assert.match(container.textContent, /1 action/, "the tool row rendered");
+			/* The agent turn's first row: the settled bash call, condensed to past tense. */
+			assert.match(
+				container.textContent,
+				/Ran 1 command/,
+				"the condensed tool group rendered",
+			);
 			assert.equal(
 				container.querySelector("[data-agent-mark]"),
 				null,
@@ -308,10 +312,11 @@ test("a picture draws once at the turn head, above the tool row, with no door (c
 	const gap = container.querySelector("[data-turn-avatar-gap]");
 	assert.ok(gap, "the mark sits in its gap wrapper");
 	assert.equal(container.querySelector("[data-agent-avatar-edit]"), null);
-	/* It precedes the tool row's text in document order. */
+	/* It precedes the condensed tool group's text in document order. */
 	const text = [...container.querySelectorAll("*")].find(
 		(node) =>
-			/1 action/.test(node.textContent ?? "") && node.children.length === 0,
+			/Ran 1 command/.test(node.textContent ?? "") &&
+			node.children.length === 0,
 	);
 	assert.ok(text, "the tool row's text is in the DOM");
 	assert.ok(

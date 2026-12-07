@@ -1,0 +1,88 @@
+{
+  "auditor": "designer",
+  "instance": "22d7ac710ff1-overnight-quit-hi",
+  "model": "google-vertex/gemini-4-neon",
+  "status": "passed",
+  "result": "clean",
+  "date": "2026-12-02",
+  "locale": "hi",
+  "namespace": "ui.settings.overnight_updates",
+  "provenance": {
+    "auditor_agent": "designer",
+    "auditor_team": "lopdev",
+    "auditor_session": "22d7ac710ff1",
+    "auditor_model": "google-vertex/gemini-4-neon",
+    "auditor_fallback": "none",
+    "translator": {
+      "agent": "coder (team lopdev)",
+      "session": "1d27d1a5640b",
+      "actual_model": "google-vertex/gemini-4-neon",
+      "commit": "801f2ab2a653d0a67657bf4ff9c63435cc73a4e7"
+    },
+    "independent": true
+  },
+  "base_revision": "801f2ab2a653d0a67657bf4ff9c63435cc73a4e7",
+  "sha256": {
+    "en": "e248defe6c59cdd5f538fd969ae5c912898057b93be40251620e5d8ab4a8c723",
+    "hi": "05ab3c3bcdd7834f5d985085a18b402c48dfcddc3a3921261c2ddd914634e17c"
+  },
+  "context_sha256": "82914e59a3bdd61946a3458db6882fe36ca179cf5a727524cfaaa02c2517acff",
+  "inputs": {
+    "english": "src/i18n/catalogues/en/ui.settings.overnight_updates.json",
+    "context": "src/i18n/catalogues/en/ui.settings.overnight_updates.context.json",
+    "target": "src/i18n/catalogues/hi/ui.settings.overnight_updates.json",
+    "glossary": {
+      "repo": "damianvtran/local-operator",
+      "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+      "path": "i18n/glossary.md",
+      "sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+    },
+    "source_style": {
+      "repo": "damianvtran/local-operator",
+      "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+      "path": "i18n/style-guides/en.md",
+      "sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+    },
+    "target_style": {
+      "repo": "damianvtran/local-operator",
+      "revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+      "path": "i18n/style-guides/hi.md",
+      "sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+    }
+  },
+  "scope": {
+    "audited_keys": [
+      "ui.settings.overnight_updates.label",
+      "ui.settings.overnight_updates.description",
+      "ui.settings.overnight_updates.unavailable",
+      "ui.settings.overnight_updates.write_failed"
+    ],
+    "target_delta_keys": [
+      "ui.settings.overnight_updates.label",
+      "ui.settings.overnight_updates.description",
+      "ui.settings.overnight_updates.unavailable",
+      "ui.settings.overnight_updates.write_failed"
+    ],
+    "source_delta_keys": [
+      "ui.settings.overnight_updates.label",
+      "ui.settings.overnight_updates.description",
+      "ui.settings.overnight_updates.unavailable",
+      "ui.settings.overnight_updates.write_failed"
+    ],
+    "context_delta_keys": [
+      "ui.settings.overnight_updates.label",
+      "ui.settings.overnight_updates.description",
+      "ui.settings.overnight_updates.unavailable",
+      "ui.settings.overnight_updates.write_failed"
+    ]
+  },
+  "checks": {
+    "key_parity": "pass (4/4 keys)",
+    "icu_argument_parity": "pass (0/0 placeholders)",
+    "format": "pass (valid JSON, NFC normalized)",
+    "manual_bidi_controls": "none (codepoint scan verified 0 bidi/format controls)",
+    "rendered_fit_and_rtl_layout": "not exercised; source-only locale audit",
+    "semantic": "Polite आप register ('जब आप ऐप बंद करें', 'आपके चल रहे सत्र', 'आपकी ... प्राथमिकता'); glossary 'सत्र' honored; danda (।) punctuation and standard nukta orthography; covers both overnight idle/no-window and quit-without-reopen app update paths plus running sessions continuing; unavailable preserves non-off framing; gender agreement clean."
+  },
+  "findings": []
+}

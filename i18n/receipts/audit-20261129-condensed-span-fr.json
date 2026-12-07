@@ -1,0 +1,20 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"session": "53c952ff-9a1d-42e7-8cdc-d44d74dae2db",
+	"model": "google/gemini",
+	"actual_model_source": "self-identified model family (google/gemini); harness did not expose an exact served version string in subagent prompt or environment",
+	"independent_from_translator_session": true,
+	"instance": "audit-20261129-condensed-span-fr",
+	"date": "2026-11-29",
+	"status": "passed",
+	"namespace": "ui.chat.condensed_span",
+	"locale": "fr",
+	"key_count": 4,
+	"sha256": {
+		"fr": "6e7f0023cdd97181db76f5fb632f65d83982cd74e4cbd93e9f3225f395f75617",
+		"en": "3cf7d285ad891e8ed375719be61a6279b202edcba4ca4140e4f65b69ba2eadc8"
+	},
+	"context_sha256": "7a9ae4f627040b6133f1c7f990145d15d8ce34e03525c7a2c0763dd7ec39cb83",
+	"findings": []
+}

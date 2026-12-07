@@ -214,6 +214,73 @@ function attentionFrame(sessionId, overrides = {}) {
 	};
 }
 
+test("the live relay exposes an epoch only after open and clears it on gap and disconnect", async (t) => {
+	let source;
+	t.mock.method(globalThis, "fetch", async (_url, options) => {
+		source = sseSource(options.signal);
+		return source.response;
+	});
+	const relay = new DesktopFeedRelay("http://127.0.0.1:9/", "token", {
+		request: async () => ({
+			status: 200,
+			body: { result: { features: { desktop_feed: true } } },
+		}),
+		beatPresence: async () => ({ status: 200, body: null }),
+	});
+	t.after(() => relay.stop());
+	const connected = new Promise((resolve) =>
+		relay.watchState((state) => {
+			if (state.connected) resolve();
+		}),
+	);
+	await relay.start();
+	await connected;
+	assert.equal(
+		relay.workspaceEpoch,
+		undefined,
+		"a socket is not proof before open",
+	);
+	const push = (frame) =>
+		new Promise((resolve) => {
+			relay.observe(resolve);
+			source.push(frame);
+		});
+	await push(
+		openFrame({
+			attention_status: {
+				[`session/${SESSION}`]: { revision: 7, code: "idle" },
+			},
+		}),
+	);
+	assert.equal(relay.workspaceEpoch, "feed");
+
+	await push({
+		type: "session_status",
+		epoch: "feed",
+		seq: 2,
+		session_id: SESSION,
+		payload: { revision: 8, code: "working" },
+	});
+	assert.equal(
+		relay.workspaceEpoch,
+		"feed",
+		"headlines do not change the epoch",
+	);
+	await push({
+		type: "gap",
+		epoch: "feed",
+		seq: 3,
+		payload: { reason: "fixture", subscription_id: "abcd1234" },
+	});
+	assert.equal(relay.workspaceEpoch, undefined);
+	await push({ type: "heartbeat", epoch: "feed", seq: 4, payload: {} });
+	assert.equal(relay.workspaceEpoch, undefined);
+	await push(openFrame());
+	assert.equal(relay.workspaceEpoch, "feed");
+	relay.stop();
+	assert.equal(relay.workspaceEpoch, undefined);
+});
+
 // ------------------------------------------------------- the capability gate
 
 test("with no desktop_feed capability no socket is opened and no presence is beaten", async () => {
@@ -692,7 +759,9 @@ test("the cache is bounded in BYTES, per session and in total", () => {
 	assert.ok(heavy.transcript.records.length <= cache.PAINT_CACHE_MAX_ROWS);
 
 	// Many conversations: the total must hold, and eviction must actually happen.
-	for (let index = 0; index < 12; index += 1) {
+	// With PAINT_CACHE_TOTAL_BYTES raised to 16 MiB, 40 x ~480 KB (~19.2 MB)
+	// exceeds the total budget and must evict the oldest entries.
+	for (let index = 0; index < 40; index += 1) {
 		cache.writePaint(`session-${String(index).padStart(12, "0")}`, {
 			transcript: transcriptOf(
 				Array.from({ length: 120 }, (_, row) =>
@@ -706,14 +775,14 @@ test("the cache is bounded in BYTES, per session and in total", () => {
 		stats.bytes <= cache.PAINT_CACHE_TOTAL_BYTES,
 		`total bytes ${String(stats.bytes)} within the budget`,
 	);
-	assert.ok(stats.sessions < 13, "older conversations were evicted");
+	assert.ok(stats.sessions < 41, "older conversations were evicted");
 
 	// The oldest goes first, and the newest write survives — the conversation the
 	// user is about to click is the one that must have a paint.
-	assert.ok(cache.readPaint("session-000000000011") !== null);
+	assert.ok(cache.readPaint("session-000000000039") !== null);
 });
 
-test("a paint is stored without the paging cursor it cannot honour", () => {
+test("a paint preserves paging cursor when untrimmed and clears it when trimmed", () => {
 	cache.__resetPaintCache();
 	cache.writePaint(SESSION, {
 		transcript: {
@@ -722,13 +791,27 @@ test("a paint is stored without the paging cursor it cannot honour", () => {
 			hasMore: true,
 		},
 	});
-	const paint = cache.readPaint(SESSION);
-	// `oldestId`/`hasMore` describe the backend's page boundaries for the rows
-	// this cache happens to hold. A trimmed set makes them wrong in a way that is
-	// worse than absent: scrolling up during the stale window would splice the
-	// wrong range.
-	assert.equal(paint.transcript.oldestId, null);
-	assert.equal(paint.transcript.hasMore, false);
+	const untrimmed = cache.readPaint(SESSION);
+	// Untrimmed paints retain `oldestId`/`hasMore` so delta-resumed revisits keep
+	// a valid paging cursor.
+	assert.equal(untrimmed.transcript.oldestId, "a");
+	assert.equal(untrimmed.transcript.hasMore, true);
+	// Trimmed paints still clear `oldestId`/`hasMore` so scrolling up never
+	// splices against dropped leading rows.
+	const overCap = Array.from(
+		{ length: cache.PAINT_CACHE_MAX_ROWS + 5 },
+		(_, index) => durableRow(`row-${String(index)}`, 10),
+	);
+	cache.writePaint(SESSION, {
+		transcript: {
+			...transcriptOf(overCap),
+			oldestId: "row-0",
+			hasMore: false,
+		},
+	});
+	const trimmed = cache.readPaint(SESSION);
+	assert.equal(trimmed.transcript.oldestId, null);
+	assert.equal(trimmed.transcript.hasMore, false);
 	cache.dropPaint(SESSION);
 	assert.equal(cache.readPaint(SESSION), null);
 });
@@ -847,9 +930,11 @@ function legacy(state) {
 }
 function countSerializations(run) {
 	const original = JSON.stringify;
-	let calls = 0;
+	let arrays = 0;
+	let records = 0;
 	JSON.stringify = function (value, ...args) {
-		if (Array.isArray(value)) calls += 1;
+		if (Array.isArray(value)) arrays += 1;
+		else records += 1;
 		return original.call(this, value, ...args);
 	};
 	try {
@@ -857,39 +942,57 @@ function countSerializations(run) {
 	} finally {
 		JSON.stringify = original;
 	}
-	return calls;
+	return { arrays, records };
 }
 
-test("heavy public writePaint needs at most nine exact suffix serializations", () => {
+test("heavy public writePaint needs zero whole-array suffix serializations", () => {
 	cache.__resetPaintCache();
 	const rows = Array.from({ length: 200 }, (_, i) =>
 		user(`heavy-${i}`, "x".repeat(65 * 1024)),
 	);
-	const calls = countSerializations(() =>
+	const { arrays, records } = countSerializations(() =>
 		cache.writePaint("heavy", { transcript: transcriptOf(rows) }),
 	);
+	assert.equal(
+		arrays,
+		0,
+		`200 rows serialized ${arrays} whole suffixes; expected 0`,
+	);
+	// Under the 2 MiB per-session budget, 31 x 65 KiB rows fit and the 32nd row
+	// terminates the reverse scan without measuring the older 168 rows.
 	assert.ok(
-		calls <= 9,
-		`200 rows serialized ${calls} whole suffixes; expected <=9`,
+		records <= 32,
+		`200 rows serialized ${records} individual records; expected <=32`,
 	);
 	const painted = cache.readPaint("heavy");
-	assert.equal(painted.transcript.records.length, 15);
+	assert.equal(painted.transcript.records.length, 31);
 	assert.ok(cache.__paintCacheStats().bytes <= cache.PAINT_CACHE_SESSION_BYTES);
 });
 
-test("small public writes keep the one-measure fast path, empty writes measure nothing", () => {
+test("small public writes keep the zero-stringify fast path, cache rewrites, and measure nothing on empty writes", () => {
 	cache.__resetPaintCache();
-	assert.equal(
+	const row = user("one");
+	// Pin moved from `{ arrays: 0, records: 1 }` to `{ arrays: 0, records: 0 }`:
+	// `paint-cache.ts` now computes exact UTF-8 JSON byte length with a recursive
+	// zero-allocation walker (falling back to `JSON.stringify` only for custom
+	// `toJSON` / boxed primitives); exact byte parity is verified by the oracle test below.
+	assert.deepEqual(
 		countSerializations(() =>
-			cache.writePaint("small", { transcript: transcriptOf([user("one")]) }),
+			cache.writePaint("small", { transcript: transcriptOf([row]) }),
 		),
-		1,
+		{ arrays: 0, records: 0 },
 	);
-	assert.equal(
+	assert.deepEqual(
+		countSerializations(() =>
+			cache.writePaint("small", { transcript: transcriptOf([row]) }),
+		),
+		{ arrays: 0, records: 0 },
+	);
+	assert.deepEqual(
 		countSerializations(() =>
 			cache.writePaint("small", { transcript: transcriptOf([]) }),
 		),
-		0,
+		{ arrays: 0, records: 0 },
 	);
 	assert.equal(cache.readPaint("small"), null);
 });
@@ -942,8 +1045,15 @@ test("retained rows and exact byte count equal the longest legacy suffix", () =>
 				assert.equal(painted.transcript.records[i], record);
 				assert.equal(painted.transcript.index.get(record.id), i);
 			}
-			assert.equal(painted.transcript.oldestId, null);
-			assert.equal(painted.transcript.hasMore, false);
+			const wasTrimmed = expected.records.length < input.records.length;
+			assert.equal(
+				painted.transcript.oldestId,
+				wasTrimmed ? null : input.oldestId,
+			);
+			assert.equal(
+				painted.transcript.hasMore,
+				wasTrimmed ? false : input.hasMore,
+			);
 			assert.equal(painted.transcript.argsByCall.size, 0);
 		}
 	}

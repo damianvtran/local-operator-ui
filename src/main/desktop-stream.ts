@@ -22,6 +22,7 @@ import {
 } from "../shared/snapshot-receipt";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
+const STREAM_ID = /^[a-f0-9]{32}$/;
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 /**
  * The one distinguishable fetch failure worth naming.
@@ -71,66 +72,150 @@ const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const LINE_ENDING = /\r\n|\n|\r/;
 
 /**
- * A blank line: two line endings in ANY combination, which is the only thing
- * that terminates an SSE record.
+ * Find the earliest SSE blank-line terminator starting at `from`.
  *
- * Six spellings are in play — `\n\n`, `\r\n\r\n`, `\r\r`, and the mixed `\n\r`,
- * `\n\r\n`, `\r\n\r` — and the mixed three are the ones an earlier scanner here
- * missed by looking for each spelling as a fixed pair. A relay that misses a
- * terminator does not report the miss: it holds two records in one buffer and
- * hands the renderer their concatenation, whose `JSON.parse` fails inside a
- * `catch` that skips the frame, so the loss is invisible on screen.
+ * A blank line is two consecutive line endings in any combination of `CRLF`,
+ * `LF`, or bare `CR` (`\n\n`, `\r\n\r\n`, `\r\r`, `\n\r`, `\n\r\n`, `\r\n\r`).
+ * Using a direct charCode scan instead of a backtracking RegExp keeps `\r\n`
+ * strictly atomic (one ending, never split into `\r` + `\n`) and avoids regex
+ * overhead on multi-megabyte snapshots.
  */
-const BLANK_LINE = /(?:\r\n|\n|\r)(?:\r\n|\n|\r)/;
+function findBlankLine(
+	text: string,
+	from: number,
+): { index: number; end: number } | null {
+	const len = text.length;
+	for (let i = from; i < len; i += 1) {
+		const c = text.charCodeAt(i);
+		if (c !== 10 && c !== 13) continue;
+		const end1 =
+			c === 13 && i + 1 < len && text.charCodeAt(i + 1) === 10 ? i + 2 : i + 1;
+		if (end1 >= len) return null;
+		const c2 = text.charCodeAt(end1);
+		if (c2 === 10) return { index: i, end: end1 + 1 };
+		if (c2 === 13) {
+			const end2 =
+				end1 + 1 < len && text.charCodeAt(end1 + 1) === 10
+					? end1 + 2
+					: end1 + 1;
+			return { index: i, end: end2 };
+		}
+		// `c2` is neither CR nor LF, so the loop's `i += 1` skips past it.
+		i = end1;
+	}
+	return null;
+}
 
-/**
- * Split one SSE record off the head of `buffer`, per the wire format.
- *
- * WHY THIS IS NOT AN `indexOf("\n\n")`. Four properties of the framing are load
- * bearing here, and the previous one-liner had only the first:
- *
- *  - A record ends at a BLANK LINE, whose two newlines may each be `LF`, `CRLF`
- *    or a bare `CR` — the spec's line endings, and a proxy between this app and
- *    its backend is free to rewrite them. Any combination is legal, so the
- *    blank line is found by splitting on the endings (`BLANK_LINE` below)
- *    rather than by looking for one spelling: the three MIXED forms `\n\r`,
- *    `\n\r\n` and `\r\n\r` are as much a terminator as `\n\n`, and a scan
- *    that knew only the same-spelling pairs ran two records together into one
- *    payload whose `JSON.parse` failed, dropping both in silence.
- *  - The terminator may be SPLIT across two reads (`"\r"` then `"\n\r\n"`), so the
- *    buffer is re-scanned on every chunk rather than trusted to contain one.
- *  - A field's value may itself contain a bare `CR` inside a `data:` JSON payload;
- *    the blank-line test is therefore applied to the buffer, and the record's own
- *    lines are then split on the same three endings.
- *  - `data:` is one field among several. `event:`, `id:`, `retry:` and comments
- *    (`:`) are metadata this relay has no consumer for, and a record that carries
- *    none of them still delivers its data.
- *
- * Returns `{ record, rest }` with the record's data fields already unfolded (SSE
- * joins them with a newline), or `null` when no complete record is buffered yet.
- * The remaining bytes are returned rather than mutated, so the caller keeps
- * ownership of its own buffer.
- */
-function nextRecord(buffer: string): { data: string[]; rest: string } | null {
-	// The earliest blank line, whatever the two endings are spelled. `match[0]`
-	// is the terminator itself, so the caller drops exactly the bytes it found
-	// and the rest of the buffer keeps its own framing.
-	const blank = BLANK_LINE.exec(buffer);
-	if (blank === null) return null;
+function extractDataLines(rawRecord: string): string[] {
+	if (rawRecord.length === 0) return [];
+	// Fast path single-line SSE records (including multi-MB single-line JSON
+	// snapshots) without allocating a regex split array.
+	if (rawRecord.indexOf("\n") < 0 && rawRecord.indexOf("\r") < 0) {
+		if (!rawRecord.startsWith("data:")) return [];
+		return [
+			rawRecord.charCodeAt(5) === 32 ? rawRecord.slice(6) : rawRecord.slice(5),
+		];
+	}
 	const data: string[] = [];
-	for (const line of buffer.slice(0, blank.index).split(LINE_ENDING)) {
+	for (const line of rawRecord.split(LINE_ENDING)) {
 		if (!line.startsWith("data:")) continue;
 		// Exactly ONE optional space after the colon is the field's own separator.
 		const value = line.slice(5);
 		data.push(value.startsWith(" ") ? value.slice(1) : value);
 	}
-	return { data, rest: buffer.slice(blank.index + blank[0].length) };
+	return data;
+}
+
+/**
+ * Incremental O(N) SSE record scanner that handles split CRLF/LF/CR terminators
+ * across arbitrary chunk boundaries without rescanning or flattening prior
+ * chunks into a single string until a record actually terminates.
+ */
+export class SseRecordScanner {
+	private chunks: string[] = [];
+	private bufferedLen = 0;
+	/** Up to the final 3 chars of the buffered unfinished record, to detect split `\r\n\r\n`. */
+	private tail = "";
+
+	constructor(private readonly maxFrameBytes: number = MAX_FRAME_BYTES) {}
+
+	get pendingLength(): number {
+		return this.bufferedLen;
+	}
+
+	/**
+	 * Feed one decoded text chunk and invoke `onRecord` with each complete
+	 * record's unfolded `data:` lines. Returns `"overflow"` if the unfinished
+	 * record exceeds `maxFrameBytes` (caller cancels the stream).
+	 */
+	push(
+		chunk: string,
+		onRecord: (dataLines: string[]) => void,
+	): "ok" | "overflow" {
+		if (chunk.length === 0) return "ok";
+		let pos = 0;
+		if (this.bufferedLen > 0) {
+			const tailLen = this.tail.length;
+			const window = this.tail + chunk;
+			const first = findBlankLine(window, 0);
+			if (first === null) {
+				this.chunks.push(chunk);
+				this.bufferedLen += chunk.length;
+				this.tail =
+					window.length <= 3 ? window : window.slice(window.length - 3);
+				return this.bufferedLen > this.maxFrameBytes ? "overflow" : "ok";
+			}
+			let raw: string;
+			if (first.index >= tailLen) {
+				const prefixLen = first.index - tailLen;
+				if (prefixLen > 0) this.chunks.push(chunk.slice(0, prefixLen));
+				raw = this.chunks.length === 1 ? this.chunks[0] : this.chunks.join("");
+			} else {
+				const trimFromEnd = tailLen - first.index;
+				const joined =
+					this.chunks.length === 1 ? this.chunks[0] : this.chunks.join("");
+				raw = joined.slice(0, joined.length - trimFromEnd);
+			}
+			this.chunks = [];
+			this.bufferedLen = 0;
+			this.tail = "";
+			if (raw.length > this.maxFrameBytes) return "overflow";
+			pos = first.end - tailLen;
+			onRecord(extractDataLines(raw));
+		}
+
+		while (pos < chunk.length) {
+			const match = findBlankLine(chunk, pos);
+			if (match === null) {
+				const remainder = pos === 0 ? chunk : chunk.slice(pos);
+				this.chunks.push(remainder);
+				this.bufferedLen = remainder.length;
+				this.tail =
+					remainder.length <= 3
+						? remainder
+						: remainder.slice(remainder.length - 3);
+				return this.bufferedLen > this.maxFrameBytes ? "overflow" : "ok";
+			}
+			const raw = chunk.slice(pos, match.index);
+			if (raw.length > this.maxFrameBytes) return "overflow";
+			pos = match.end;
+			onRecord(extractDataLines(raw));
+		}
+		return "ok";
+	}
 }
 
 export type RelaySubscribeArgs = {
 	sessionId: string;
 	epoch?: string;
 	afterSeq?: number;
+	/**
+	 * Opt-in zero-snapshot SSE resume (`delta_resume=1`). Forwarded only when
+	 * BOTH `epoch` and `afterSeq` are supplied AND the renderer holds a valid
+	 * `cachedFrontend` to promote on `open{gap: false, delta_resumed: true}`.
+	 * Older backends ignore unknown query parameters and still emit `snapshot`.
+	 */
+	deltaResume?: boolean;
 	/**
 	 * The renderer's open-frame negotiation (`docs/DESKTOP_API.md`, "The open
 	 * frame"). FORWARDED, never invented: this relay is one build relaying to
@@ -141,6 +226,7 @@ export type RelaySubscribeArgs = {
 	 * request exactly as it was.
 	 */
 	openFrame?: boolean;
+	inlineUi?: boolean;
 	journalOrder?: boolean;
 	orderIds?: string[];
 	/**
@@ -155,6 +241,14 @@ export type RelaySubscribeArgs = {
 	 * stripped (pre-contract) frame family.
 	 */
 	peerJournalSource?: boolean;
+	/**
+	 * CONDENSED HISTORY NEGOTIATION (`features.condensed_history >= 1`).
+	 * Forwarded only when the renderer negotiated the capability for a local
+	 * session; absent leaves the stream query shape identical to legacy builds.
+	 */
+	condensed?: boolean;
+	displayMode?: "by-turn" | "by-response";
+	hideCrossSession?: boolean;
 };
 
 export type RelayEvent =
@@ -253,6 +347,8 @@ export class DesktopStreamRelay {
 			return { streamId };
 		}
 
+		// The existing IPC stream ID also matches core's request-trace join
+		// key: 16 random bytes, rendered as 32 lowercase ASCII hex digits.
 		const streamId = randomBytes(16).toString("hex");
 		const controller = new AbortController();
 		this.streams.set(streamId, controller);
@@ -261,6 +357,8 @@ export class DesktopStreamRelay {
 		if (args.epoch) query.set("epoch", args.epoch);
 		if (args.afterSeq !== undefined)
 			query.set("after_seq", String(args.afterSeq));
+		if (args.deltaResume === true && args.epoch && args.afterSeq !== undefined)
+			query.set("delta_resume", "1");
 		/*
 		 * The additive `frontend_replace=1` negotiation (remediation contract § C).
 		 *
@@ -290,9 +388,16 @@ export class DesktopStreamRelay {
 		 * that already distinguishes the open frame distinguishing this too. An older
 		 * backend ignores the unknown parameter and keeps dropping the rows.
 		 */
+		const firstPaint = args.openFrame === true || args.condensed === true;
 		if (args.openFrame === true) {
 			query.set("open_frame", "1");
 			query.set("diff_bindings", "1");
+		}
+		if (args.condensed === true) {
+			query.set("condensed", "1");
+			query.set("diff_bindings", "1");
+			if (args.displayMode) query.set("display_mode", args.displayMode);
+			if (args.hideCrossSession === true) query.set("hide_cross_session", "1");
 		}
 		if (args.journalOrder === true) {
 			query.set("journal_order", "1");
@@ -317,6 +422,8 @@ export class DesktopStreamRelay {
 		 * unknown query parameter and never emits the events anyway.
 		 */
 		query.set("supplements", "1");
+		// Do not add a query key to the legacy owner audit envelope.
+		if (args.inlineUi === true) query.set("inline_ui", "1");
 		if (args.journalOrder === true)
 			appendJournalOrderIds(
 				query,
@@ -334,6 +441,7 @@ export class DesktopStreamRelay {
 			args.sessionId,
 			url,
 			controller.signal,
+			firstPaint,
 			emit,
 		).finally(() => {
 			this.streams.delete(streamId);
@@ -347,17 +455,25 @@ export class DesktopStreamRelay {
 		sessionId: string,
 		url: URL,
 		signal: AbortSignal,
+		firstPaint: boolean,
 		emit: (event: RelayEvent) => void,
 	): Promise<void> {
 		try {
+			// Core joins on the existing main-generated stream ID, once per
+			// first-paint GET. This header belongs only to this authenticated
+			// desktop route; keep redirects disabled and never take an ID from IPC.
+			const mainFetchStartEpochMs = firstPaint ? receiptEpochMs() : undefined;
 			const response = await fetch(url, {
 				headers: {
 					Accept: "text/event-stream",
 					Authorization: `Bearer ${this.token}`,
+					...(firstPaint ? { "X-LOP-Open-Trace": streamId } : {}),
 				},
 				redirect: "error",
 				signal,
 			});
+			const mainHeadersEpochMs = firstPaint ? receiptEpochMs() : undefined;
+			let mainFirstDataEpochMs: number | undefined;
 			if (!response.ok || !response.body) {
 				emit({
 					streamId,
@@ -373,7 +489,7 @@ export class DesktopStreamRelay {
 
 			const reader = response.body.getReader();
 			const decoder = new TextDecoder();
-			let buffer = "";
+			const scanner = new SseRecordScanner(MAX_FRAME_BYTES);
 			let snapshotTraced = false;
 			let lastActivity = Date.now();
 			/*
@@ -411,39 +527,24 @@ export class DesktopStreamRelay {
 					// the quiet case rather than as a cadence to be checked for its own
 					// sake.
 					lastActivity = Date.now();
-					buffer += decoder.decode(value, { stream: true });
-					// SSE records terminate on a blank line, and every line ending is legal:
-					// the spec's `CRLF`, `LF` or bare `CR`, in any combination, and the
-					// terminator may itself be split across two reads. What is NOT legal is
-					// guessing: this loop used to look for `"\n\n"` alone, so a proxy that
-					// rewrote line endings to CRLF produced a buffer that never matched —
-					// records piled up in memory and the stream died at the 8 MB cap
-					// instead of delivering a single frame.
-					for (;;) {
-						const record = nextRecord(buffer);
-						if (record === null) {
-							if (buffer.length > MAX_FRAME_BYTES) {
-								emit({
-									streamId,
-									kind: "error",
-									detail: DESKTOP_STREAM_DETAIL.frameBudget,
-								});
-								reader.cancel().catch(() => undefined);
-								return;
-							}
-							break;
-						}
+					const decoded = decoder.decode(value, { stream: true });
+					// SSE records terminate on a blank line (`CRLF`, `LF`, or bare `CR`,
+					// including mixed/split boundaries). `SseRecordScanner` scans only
+					// the 3-char overlap window plus the new chunk, keeping large
+					// snapshots strictly O(N) without V8 ConsString flattening.
+					const status = scanner.push(decoded, (dataLines) => {
 						const recordAt = snapshotTraced ? 0 : performance.now();
 						const recordEpochMs = snapshotTraced ? 0 : receiptEpochMs();
-						buffer = record.rest;
 						// One record is one event, and its `data:` fields are FOLDED into
-						// one payload: SSE joins a multi-line `data` field with "\n", and a
-						// relay that emitted each line as its own frame would hand the
-						// renderer a fragment it cannot parse. `event:`/`id:`/`retry:` and
-						// comments stay transport metadata; the backend's heartbeat records
-						// arrive as data frames and pass through like any other.
-						if (record.data.length === 0) continue;
-						const data = record.data.join("\n");
+						// one payload: SSE joins a multi-line `data` field with "\n".
+						if (dataLines.length === 0) return;
+						const data =
+							dataLines.length === 1 ? dataLines[0] : dataLines.join("\n");
+						// A comment, empty data record or partial read isn't the first
+						// payload. Keep the first complete data observation even when
+						// it isn't a snapshot (e.g. an open frame).
+						if (firstPaint && !snapshotTraced && data.length > 0)
+							mainFirstDataEpochMs ??= recordEpochMs;
 						// Reuse the notifier's existing parse/type knowledge. Never parse
 						// content a second time merely to identify a diagnostic frame.
 						const observerAt = snapshotTraced ? 0 : performance.now();
@@ -457,6 +558,13 @@ export class DesktopStreamRelay {
 								sessionId,
 								chars: data.length,
 								mainRecordEpochMs: recordEpochMs,
+								...(firstPaint
+									? {
+											mainFetchStartEpochMs,
+											mainHeadersEpochMs,
+											mainFirstDataEpochMs,
+										}
+									: {}),
 								mainFoldMs: observerAt - recordAt,
 								mainObserverMs: observedAt - observerAt,
 								mainEmitMs: performance.now() - observedAt,
@@ -468,6 +576,15 @@ export class DesktopStreamRelay {
 							data,
 							...(receipt ? { receipt } : {}),
 						});
+					});
+					if (status === "overflow") {
+						emit({
+							streamId,
+							kind: "error",
+							detail: DESKTOP_STREAM_DETAIL.frameBudget,
+						});
+						reader.cancel().catch(() => undefined);
+						return;
 					}
 				}
 			} finally {
@@ -490,7 +607,7 @@ export class DesktopStreamRelay {
 	}
 
 	unsubscribe(streamId: string): void {
-		if (!/^[a-f0-9]{32}$/.test(streamId)) return;
+		if (!STREAM_ID.test(streamId)) return;
 		this.streams.get(streamId)?.abort();
 		this.streams.delete(streamId);
 	}

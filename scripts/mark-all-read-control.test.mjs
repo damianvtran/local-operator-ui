@@ -250,7 +250,17 @@ const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
  * store's error copy and the failure receipt both read them.
  */
 const STUB_CONTENTS = {
-	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError} from ${JSON.stringify(
+	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError, discardHoverPrewarmedStream, discardPrewarmedStream, prewarmSessionStream, prewarmedSessionStreamId} from ${JSON.stringify(
+		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
+	)}
+/*
+ * The header's voice marker (chat-sidebar -> voice-indicator) imports
+ * subscribeDesktopStream through qwen-voice-controller and voice-stream.
+ * Re-exported as the SHIPPED one, like the names above, so the bundle links;
+ * nothing here presses the marker, so it is never called. desktopMedia and
+ * mediaError, which the marker also imports, are exported once, above and below.
+ */
+export {subscribeDesktopStream} from ${JSON.stringify(
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
 	)}
 /*
@@ -312,7 +322,7 @@ export const useTeams = () => ({ data: [], error: null, isLoading: false, refetc
 	 * a build failure rather than a failing assertion.
 	 */
 	"@shared/hooks/use-connectivity-status":
-		"export const useServerHealth = () => ({ data: { online: true, snapshot: null } });",
+		"const __health = { online: true, snapshot: null }; export const useServerHealth = () => ({ data: __health }); export const useServerHealthSelector = (select) => select(__health); export const useServerOffline = () => false; export const useServerUpdating = () => false; export const useServerPairingCause = () => null;",
 	/*
 	 * `backendLoadErrorMessage` joined this list with the sidebar's remote rows:
 	 * their hover sentence resolves the network name through
@@ -342,7 +352,9 @@ export const movePendingSendIdentity = () => undefined;
 export const replacePendingSendText = () => undefined;
 export const discardPendingSends = () => undefined;
 export const pendingSendForView = () => null;
-export const discardPendingEchoes = () => undefined;`,
+export const discardPendingEchoes = () => undefined;
+// voice-stream's reconnect schedule; the voice marker imports it and opens no stream here.
+export const streamRetryDelayMs = () => 1000;`,
 };
 
 const bundle = await build({

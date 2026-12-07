@@ -62,7 +62,80 @@ export type HubReceipt = {
 	sender: PeerSender;
 	expectsReply: boolean | null;
 	steer: boolean | null;
+	/**
+	 * WHO addressed the child (`docs/SUBAGENT_COMPOSER.md` § 3.2): `"operator"`
+	 * when a human sent the row from a composer, `""` when the producer stamped
+	 * no actor — which is the parent agent's own `hub` steer, the only other
+	 * producer of a `to_child` row. Positive provenance, never inferred from the
+	 * body: without it the operator's own words rendered as "Parent · Steered"
+	 * in the child reader (agent review round 1, M1).
+	 */
+	actor: string;
+	/** The surface the operator sent from (`tui|desktop|mobile|remote`), or `""`. */
+	surface: string;
 };
+
+/**
+ * The one instruction line `format_operator_message` (core `harness/comms.py`)
+ * writes between the `<operator-message>` tags and the operator's text. Matched
+ * BYTE FOR BYTE, as `extract_operator_message` does, so a human quoting the tag
+ * in their own words is left alone; it is what `operatorEnvelopeBody` strips
+ * and what the live row's headline would otherwise paint (M1).
+ */
+export const OPERATOR_MESSAGE_INSTRUCTION =
+	"The operator — the human this session ultimately serves — is speaking to you directly, not your parent agent. Apply it from now on.";
+
+/** The actor value the core stamps for a human composer (`comms.OPERATOR_ACTOR`). */
+export const OPERATOR_ACTOR = "operator";
+
+const OPERATOR_MESSAGE_TAG = "<operator-message>";
+const OPERATOR_MESSAGE_CLOSE_TAG = "</operator-message>";
+/*
+ * The byte-stable HEADER `format_operator_message` writes: tag, newline, the
+ * instruction line, blank line. It is the search key below — never the bare
+ * tag — so a preamble or body that merely mentions `<operator-message>` can
+ * neither match nor shift the body (the same key `extract_operator_message`
+ * uses in the core).
+ */
+const OPERATOR_MESSAGE_HEADER = `${OPERATOR_MESSAGE_TAG}\n${OPERATOR_MESSAGE_INSTRUCTION}\n\n`;
+
+/**
+ * The operator's words inside an `<operator-message>` envelope THIS code's core
+ * built, or `null` for anything else — the exact inverse of
+ * `format_operator_message`, ported so the two surfaces agree on the row.
+ *
+ * WHY A SEPARATE READER. A child the operator RESUMED from a composer is
+ * relaunched with the envelope as its prompt (`comms._operator_resume`), and a
+ * launch prompt is a bare user row: no `hub_receipt` marker, because the
+ * launcher never stamps one. The TUI's page folds that row as the same "You"
+ * receipt every other operator message gets (`subagent_view.py`); this is the
+ * desktop's half of that rule. It admits ONLY the exact instruction, so a row
+ * that merely resembles the envelope keeps its ordinary user treatment.
+ *
+ * WHY THE ENVELOPE IS MATCHED AT THE END, NOT THE START. The core's
+ * `run_subagent` prepends the `[resume context — …]` block (and the role's
+ * preamble) to a resumed prompt, strictly before it, so the durable launch row
+ * reads `prefix + envelope`. A `startsWith` match left exactly that row — the
+ * one every composer resume produces — painting as raw XML plus the
+ * model-facing instruction in the child reader (agent review round 2, M1b).
+ * The rule is `extract_operator_message`'s, byte for byte: the row must END
+ * with the close tag, the header (tag + instruction + blank line) is searched
+ * anywhere, and the first header wins. A prefix with no close tag, a lookalike
+ * instruction, or a child's own text that mentions the tag all stay `null`.
+ */
+export function operatorEnvelopeBody(text: string): string | null {
+	const stripped = text.trim();
+	if (!stripped.endsWith(OPERATOR_MESSAGE_CLOSE_TAG)) return null;
+	const start = stripped.indexOf(OPERATOR_MESSAGE_HEADER);
+	if (start < 0) return null;
+	const body = stripped
+		.slice(
+			start + OPERATOR_MESSAGE_HEADER.length,
+			stripped.length - OPERATOR_MESSAGE_CLOSE_TAG.length,
+		)
+		.trim();
+	return body || null;
+}
 
 // Exact producer preambles only: quoted instructions in arbitrary body text are
 // not classification. This inverse mirrors harness/comms.py's envelope builder.
@@ -82,8 +155,14 @@ const HUB_PREAMBLES = new Map([
 ]);
 const HUB_LABEL = /\blabel=(['"])(.*?)\1/;
 const HUB_JOB = /\bjob=(['"])(.*?)\1/;
+/*
+ * `operator-message` is admitted beside the two agent envelopes (M1): the core
+ * writes it with the same three-part shape, and a row whose marker carries no
+ * `body` (or a legacy row with no marker at all) would otherwise paint the
+ * whole envelope — the model-facing instruction included — as the headline.
+ */
 const HUB_ENVELOPE =
-	/^<(parent-message|subagent-message)\b[^>]*>\n([\s\S]*)\n<\/\1>$/;
+	/^<(parent-message|subagent-message|operator-message)\b[^>]*>\n([\s\S]*)\n<\/\1>$/;
 
 export function hubFields(details: Record<string, unknown>): HubReceipt {
 	const envelope = typeof details.text === "string" ? details.text : "";
@@ -104,12 +183,19 @@ export function hubFields(details: Record<string, unknown>): HubReceipt {
 			: undefined;
 	if (matched?.[1] === "parent-message" && preamble)
 		parsedBody = (parsedBody ?? "").slice(separator + 2);
+	// The operator envelope's one instruction is stripped only when it is the
+	// core's own, byte for byte — the same rule the parent preambles follow —
+	// through the end-anchored reader so a `[resume context …]` prefix ahead of
+	// the envelope (the resumed launch row) is read the same way (M1b).
+	const operatorBody = operatorEnvelopeBody(envelope);
+	const operatorEnvelope = operatorBody !== null;
+	if (operatorEnvelope) parsedBody = operatorBody;
 	const direction =
 		typeof details.direction === "string"
 			? details.direction
 			: matched?.[1] === "subagent-message"
 				? "to_parent"
-				: preamble
+				: preamble || operatorEnvelope
 					? "to_child"
 					: "";
 	return {
@@ -142,17 +228,49 @@ export function hubFields(details: Record<string, unknown>): HubReceipt {
 				: details.steer === undefined && preamble
 					? preamble === "steer"
 					: null,
+		/*
+		 * `actor` comes from the marker first (positive provenance), and from the
+		 * envelope's tag only for a row the producer never stamped — the resumed
+		 * launch prompt — where the exact instruction match above is the proof.
+		 * Sanitised like every other advisory: it reaches a text node.
+		 */
+		actor: senderField(
+			details.actor ?? (operatorEnvelope ? OPERATOR_ACTOR : undefined),
+		),
+		surface: senderField(details.surface),
 	};
 }
 
-export function hubIdentity(receipt: HubReceipt): string {
+/**
+ * The host's words for the two actors a `to_child` row can have, passed in
+ * because this module is pure (no catalogue): `canonical-transcript.tsx` hands
+ * it `ui.chat.run_details.composer.actor_operator` / `actor_parent`.
+ */
+export type HubActorLabels = {
+	/** "You": the human operator addressed the child from a composer. */
+	operator: string;
+	/** "Parent agent": the parent's own `hub` steer, with no actor stamped. */
+	parent: string;
+};
+
+export function hubIdentity(
+	receipt: HubReceipt,
+	labels?: HubActorLabels,
+): string {
+	/*
+	 * THE OPERATOR OUTRANKS EVERY OTHER FIELD (M1). A row the human sent is
+	 * "You", full stop: the marker's `steer: true` is how the wire delivered it,
+	 * not something the reader needs told, and no label/job id names the human
+	 * better than the word does.
+	 */
+	if (receipt.actor === OPERATOR_ACTOR && labels) return labels.operator;
 	const sender =
 		receipt.label ||
 		receipt.jobId ||
 		receipt.sender.conversationName ||
 		receipt.sender.sessionId ||
 		(receipt.direction === "to_child"
-			? "Parent"
+			? (labels?.parent ?? "Parent")
 			: receipt.direction === "to_parent"
 				? "Subagent"
 				: "Hub");
@@ -163,6 +281,64 @@ export function hubIdentity(receipt: HubReceipt): string {
 	]
 		.filter(Boolean)
 		.join(" · ");
+}
+
+/**
+ * Clean sender display name for calm standalone hub receipt disclosures
+ * (`Message from <name>`), omitting trailing `" · Reply requested"` and
+ * `" · Steered"` tags that belong only in technical in-group rows and expanded
+ * detail panes. Prefers human-chosen `label`, `sender.conversationName`, and
+ * `peerName(sender)` (`cwd` basename or 8-char session prefix) ahead of opaque
+ * `jobId`, and returns `null` rather than unlocalized English fallback words so
+ * callers fall back through `t()`.
+ */
+export function hubSenderName(
+	receipt: HubReceipt,
+	labels?: Partial<HubActorLabels>,
+): string | null {
+	if (receipt.actor === OPERATOR_ACTOR && labels?.operator) {
+		return labels.operator;
+	}
+	return (
+		receipt.label.trim() ||
+		receipt.sender.conversationName.trim() ||
+		peerName(receipt.sender).name ||
+		receipt.jobId.trim() ||
+		(receipt.direction === "to_child" ? (labels?.parent ?? null) : null)
+	);
+}
+
+/*
+ * Matches Core's frozen job_result header (`background job '<label>' <status>`
+ * or `subagent '<label>' ...`) on the first line only so quoted phrases inside
+ * the result body can never impersonate a sender label. Non-greedy match +
+ * status/punctuation anchor lets apostrophes inside the label survive intact
+ * (e.g. `background job 'damian's build' completed:`).
+ */
+const JOB_RESULT_LABEL =
+	/^(?:background job|subagent)\s+(['"])([^\n]+?)\1(?:\s+(?:completed|failed|cancelled|paused|finished)\b|\s*[:.\u2014-]|$)/i;
+const LINE_BREAK = /\r?\n/;
+
+/**
+ * Extracts a sanitised background-job or subagent display label from a
+ * `job_result` record's first line, or `null` when the sentence carries no
+ * named job/subagent header.
+ */
+export function jobResultSenderLabel(record: {
+	headline?: string | null;
+	text?: string | null;
+}): string | null {
+	for (const candidate of [record.headline, record.text]) {
+		if (typeof candidate !== "string") continue;
+		const trimmed = candidate.trim();
+		if (!trimmed) continue;
+		const firstLine = trimmed.split(LINE_BREAK, 1)[0] ?? "";
+		const matched = JOB_RESULT_LABEL.exec(firstLine);
+		if (!matched) continue;
+		const label = senderField(matched[2]);
+		if (label) return label;
+	}
+	return null;
 }
 
 /**
@@ -194,12 +370,23 @@ export type InternalReceiptFamily =
 export function receiptFamilyOf(record: {
 	kind: string;
 	customType?: string;
+	receipt?: { actor?: string };
 }): InternalReceiptFamily | null {
 	if (record.kind === "peer") return "incoming";
 	if (record.kind === "wake") return "wake";
 	if (record.kind !== "custom") return null;
 	switch (record.customType) {
 		case "hub_message":
+			/*
+			 * THE OPERATOR'S OWN MESSAGE TO A CHILD IS NOT A RECEIPT (M1). It
+			 * rides the hub row shape because the core stamps it with the same
+			 * marker, but it is exactly the thing this family excludes by
+			 * definition - "a new instruction from the operator" - and folding it
+			 * under `Ran 1 command` hid the human's words behind a count in the
+			 * child reader. A boundary row, painted in place as "You".
+			 */
+			if (record.receipt?.actor === OPERATOR_ACTOR) return null;
+			return "incoming";
 		case "team_bridge_message":
 			return "incoming";
 		case "job_result":
@@ -215,6 +402,7 @@ export function receiptFamilyOf(record: {
 export function isInternalReceipt(record: {
 	kind: string;
 	customType?: string;
+	receipt?: { actor?: string };
 }): boolean {
 	return receiptFamilyOf(record) !== null;
 }

@@ -1,4 +1,5 @@
 import {
+	discardHoverPrewarmedStream,
 	discardPrewarmedStream,
 	prewarmSessionStream,
 	prewarmedSessionStreamId,
@@ -7,9 +8,15 @@ import {
 	remoteOwnedId,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
+import { canDeltaResumePaint, readPaint } from "@shared/store/paint-cache";
 import { getCurrentPath } from "@shared/utils/path-utils";
 import type { NavigateFunction } from "react-router-dom";
+import {
+	HIDE_CROSS_SESSION_KEY,
+	readDisplaySeed,
+} from "./canonical/display-settings";
 import { type OpenEntrance, openTrace, watchSendable } from "./open-trace";
+import { readCurrentTranscriptDisplayMode } from "./transcript-display-mode";
 
 /**
  * A SWITCH'S URL IS WRITTEN HERE, WITH ITS COMMIT.
@@ -149,6 +156,7 @@ export function openConversation(
 	 * entrance the latency report is about.
 	 */
 	entrance: OpenEntrance = "open",
+	validationTicket?: object,
 ): Promise<boolean> {
 	// Before the store write, so the trace's zero is the click.
 	const traceId = beginOpenTrace(sessionId, entrance);
@@ -180,20 +188,20 @@ export function openConversation(
 		 * conversation they pressed away from (agent review round 1, MINOR 3).
 		 */
 		openTrace.note(sessionId, "request", traceId, { fallback: true });
-		const before = useCanonicalSessionsStore.getState();
+		/*
+		 * THIS conversation's placement, not the departed pane's declaration:
+		 * the complete-contract flag is per-conversation, and inheriting it asked
+		 * for a local target's stream under a peer's declaration (agent review
+		 * round 1, MINOR 1).
+		 */
+		const pendingHover = hoverTimers.get(sessionId);
+		if (pendingHover !== undefined) {
+			clearTimeout(pendingHover);
+			hoverTimers.delete(sessionId);
+		}
 		try {
 			prewarmSessionStream(sessionId, {
-				/*
-				 * THIS conversation's placement, not the departed pane's declaration:
-				 * the complete-contract flag is per-conversation, and inheriting it asked
-				 * for a local target's stream under a peer's declaration (agent review
-				 * round 1, MINOR 1).
-				 */
-				remoteOwned: remoteOwnedId(
-					before.sessions,
-					before.placementFacts,
-					sessionId,
-				),
+				...buildPrewarmOptions(sessionId, "click"),
 			});
 			watchPrewarmAbandonment();
 		} catch {
@@ -201,7 +209,7 @@ export function openConversation(
 		}
 	}
 	const store = useCanonicalSessionsStore.getState();
-	const pending = store.openSession(sessionId);
+	const pending = store.openSession(sessionId, validationTicket);
 	const written = `/chat/${sessionId}`;
 	navigate(written);
 	void pending.then((ok) => {
@@ -245,4 +253,84 @@ export function openConversation(
 		navigate(restored ? `/chat/${restored}` : "/chat", { replace: true });
 	});
 	return pending;
+}
+
+const HOVER_PREWARM_DELAY_MS = 80;
+const hoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function buildPrewarmOptions(sessionId: string, slot: "click" | "hover") {
+	const before = useCanonicalSessionsStore.getState();
+	const cached = readPaint(sessionId);
+	const hasCursor =
+		typeof cached?.streamEpoch === "string" &&
+		cached.streamEpoch.length > 0 &&
+		typeof cached?.lastSeq === "number";
+	const deltaResume = hasCursor && canDeltaResumePaint(cached);
+	return {
+		remoteOwned: remoteOwnedId(
+			before.sessions,
+			before.placementFacts,
+			sessionId,
+		),
+		displayMode: readCurrentTranscriptDisplayMode(),
+		hideCrossSession: readDisplaySeed()[HIDE_CROSS_SESSION_KEY] === true,
+		...(hasCursor
+			? {
+					epoch: cached.streamEpoch,
+					afterSeq: cached.lastSeq,
+					...(deltaResume ? { deltaResume: true } : {}),
+				}
+			: {}),
+		slot,
+	};
+}
+
+/** Immediately start a speculative hover-slot prewarm on primary `pointerdown`. */
+export function prewarmConversationNow(sessionId: string): void {
+	if (!sessionId) return;
+	const pending = hoverTimers.get(sessionId);
+	if (pending !== undefined) {
+		clearTimeout(pending);
+		hoverTimers.delete(sessionId);
+	}
+	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
+		return;
+	try {
+		prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "hover"));
+	} catch {
+		// Speculative prewarm failures are silent; the click path opens normally.
+	}
+}
+
+/** Debounce a speculative hover-slot prewarm (80 ms) for a sidebar session item. */
+export function scheduleHoverPrewarm(sessionId: string): void {
+	if (!sessionId) return;
+	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
+		return;
+	if (hoverTimers.has(sessionId)) return;
+	const timer = setTimeout(() => {
+		hoverTimers.delete(sessionId);
+		if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
+			return;
+		try {
+			prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "hover"));
+		} catch {
+			// Ignore speculative failures.
+		}
+	}, HOVER_PREWARM_DELAY_MS);
+	if (typeof (timer as { unref?: () => void }).unref === "function") {
+		(timer as unknown as { unref: () => void }).unref();
+	}
+	hoverTimers.set(sessionId, timer);
+}
+
+/** Cancel a pending hover debounce timer and release any unclaimed hover stream. */
+export function cancelHoverPrewarm(sessionId: string): void {
+	if (!sessionId) return;
+	const pending = hoverTimers.get(sessionId);
+	if (pending !== undefined) {
+		clearTimeout(pending);
+		hoverTimers.delete(sessionId);
+	}
+	discardHoverPrewarmedStream(sessionId);
 }

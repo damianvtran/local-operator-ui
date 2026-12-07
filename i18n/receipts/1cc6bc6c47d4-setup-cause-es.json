@@ -1,0 +1,56 @@
+{
+	"schema": 1,
+	"namespace": "ui.installer.setup_cause",
+	"locale": "es",
+	"auditor": "reviewer",
+	"role": "reviewer (team lopdev, acting as independent i18n auditor; authored none of the audited translations)",
+	"session": "1cc6bc6c47d4",
+	"instance": "1cc6bc6c47d4-setup-cause-es",
+	"model": "google-vertex/gemini-4-neon",
+	"date": "2026-12-04",
+	"status": "passed",
+	"result": "clean",
+	"base_head": "54a66e7684e12cab43919468a872af3a99d207bb",
+	"scope": "Independent delta audit of new key ui.installer.setup_cause.dependency_conflict (uncommitted working tree on branch fix/install-dep-conflict-rescue); verified the 7 pre-existing keys are byte-unchanged against origin/main.",
+	"audited_keys": [
+		"ui.installer.setup_cause.dependency_conflict"
+	],
+	"source_path": "src/i18n/catalogues/en/ui.installer.setup_cause.json",
+	"source_sha256": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+	"context_path": "src/i18n/catalogues/en/ui.installer.setup_cause.context.json",
+	"context_sha256": "478b052b6b0542bd7d91b4562de5c3b39931853a326a395b467f43326c9f3c6c",
+	"target_path": "src/i18n/catalogues/es/ui.installer.setup_cause.json",
+	"target_sha256": "5e8ae594ada11443e3db8ea8ab21644d1e0fecd2db309d3df889d64d964d0698",
+	"sha256": {
+		"en": "43e557cde8b74e22e59a8650fefab59cacf9288d6573eb6cb04cd195fa6741a7",
+		"es": "5e8ae594ada11443e3db8ea8ab21644d1e0fecd2db309d3df889d64d964d0698"
+	},
+	"inputs": {
+		"glossary": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"source_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		"target_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/es.md",
+			"sha256": "77b9227213802d14c74d4298d6b346ad842bbf2a5ca3b9d46fc6144430d26c3e"
+		}
+	},
+	"checks": {
+		"key_parity": "pass (8/8 keys, identical order to en)",
+		"icu_parse_and_render": "pass (0 placeholders; @formatjs/icu-messageformat-parser + IntlMessageFormat es render identical to raw)",
+		"mechanical": "pass (NFC, 0 bidi/invisible controls, neutral Spanish punctuation, tab-indented JSON, 185 chars vs 147 en)",
+		"semantic": "pass (calm factual tone, neutral Spanish, tú imperative Vuelve a intentar matching siblings; Python kept verbatim; backend/configuración/paquetes/dependencias/compatibles/descargar match shipped es ui.installer, ui.installer.setup_cause, ui.mesh, ui.common.errors)",
+		"not_verified": "Rendered UI fit in installer/update-failure panel not exercised live; source-only locale audit."
+	},
+	"findings": []
+}

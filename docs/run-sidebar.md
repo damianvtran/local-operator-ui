@@ -173,9 +173,11 @@ now required to grow (§ 4).
   authored prompt from `launch_prompts` and suppresses the synthetic head,
   because otherwise "a prior attempt's full role/team/system preamble leaks back
   as a plain user row". § 5 ports this rule.
-- **The composer goes read-only, and says so** (`READ_ONLY_NOTE` on the footer's
-  key span, `subagent_view.py:1619-1623`). **Not ported:** the desktop's
-  composer keeps working (§ 5.6 says why).
+- **The composer retargets the child** (`docs/SUBAGENT_COMPOSER.md` § 4; the
+  earlier `READ_ONLY_NOTE` footer, `subagent_view.py:1619-1623`, is replaced by
+  state notes). Ported: the desktop reader's foot is the parent's own composer
+  addressed at the child (§ 5.6), and the parent's composer keeps working for
+  the parent conversation beside it.
 
 ### 2.3 To-dos — luminance plus a word (`todo_panel.py:1750-1790`)
 
@@ -945,39 +947,61 @@ mechanism is deliberately not ported** (§ 5.6).
 
 ### 5.6 What a user can and cannot do here
 
-Read and navigate, and nothing else. No steering, no answering, no stopping a
-child from this pane, and the composer stays live for the parent conversation —
-`hub ask` traffic and stop controls are their own design problem and the old doc
-already defers the first (`docs/run-details.md` § 10). The footer states the
-surface is read-only for the child (the TUI's `READ_ONLY_NOTE` precedent,
-`subagent_view.py:1619-1623`) so the absence of STEERING controls is a stated fact
-rather than a puzzle.
+Read, navigate, and **message this child with the same composer as the parent**
+(`docs/SUBAGENT_COMPOSER.md` § 5; the operator's request, verbatim there). The
+reader's foot is the shared `MessageInput` — dictation, paste and drag
+attachments, the `@` picker, the send/steer/queue chords, the status strip with
+its model and effort chips, Stop beside Send — mounted as a `shrink-0` sibling
+under the `flex-1` body (`run-child-composer.tsx`, hosted by
+`use-child-composer.ts`). What a press does follows the child's state, § 3.1 of
+that contract: a running child is always mid-turn, so Enter STEERS it and the
+chords pick `steer`/`queue`/`both` exactly as they do on the parent; a child that
+has not started takes the message as a buffered one; a paused or settled child is
+RESUMED by the send, with the text as its next instruction and an explicit
+`resume: true` on the wire — never inferred from a stale row, so a child that
+settles between paint and press answers `child_not_live (resumable)` and the
+box says "send again to resume" instead of relaunching unasked. **Stop pauses**
+(resumable), which is why the control is not the job cancel. **Esc recalls** the
+newest steer this box queued. `/model` and `/effort` open the child's own picker
+card and land as `subagents.set_model`.
 
-**One control is painted, and it steers nothing.** The pane's foot carries the
-parent transcript's own scroll-to-bottom control (`§ 5.8b`): a 2rem chip that
-appears when the reader has scrolled away from the live tail and returns them to
-it. It is NAVIGATION within this pane — the same relationship the parent's own
-chip has to its conversation — so the read-only sentence above stays true: it
-moves the reader, never the child. The earlier wording ("the absence of controls")
-was written when the foot held nothing but the working line, and it is corrected
-here rather than left to contradict the shipped surface (design round 1, D2).
+**The parent's composer is unaffected.** The two boxes are the same component
+with different hosts: separate draft keys (`subagent:<sid>:<jobId>` against the
+parent's conversation id, so a draft survives the reader closing and reopening on
+the same child), separate push-to-talk registrations (`subagent:<jobId>`, the
+one-handler-per-key reason `MessageInputProps.speechRegistrationId` records), and
+separate wires (`subagents.message` and its siblings against `sessions.message`).
+Nothing typed into the child's box can reach the parent. The shared dock shelf
+shows the child's reported context occupancy, subtree spend (marked as a floor
+when partial), and elapsed job time. Context is a readout, not a `/context`
+command on the parent. Accumulated input tokens aren't a point-in-time reading.
 
-**And a failed child gets no control at all**, even when its conversation is long
-and scrollable: with `errorText` on the row, neither the chip nor the band it
-lives in is mounted, because that band sits under the exception text — the one
-thing on this surface a reader must be able to read — and a floating control
-there would sit on top of it. A wheel still moves the reader, and the trade is
-stated rather than inherited (QA round 1, Q2).
+The composer uses its placeholders and control hints instead of a line below
+the box. `Esc` still recalls a steer this composer queued. Older runtimes without
+`subagent_messaging`, and rows without a child session id, keep the read-only
+footer because there is no child composer to address (§ 10.2).
 
-**It names the PAGE, not the conversation, and that is what makes it true in
-every state it is painted in:** "Read-only — this is the subagent's page, not a
-way to steer it." The foot is unconditional (`run-child-reader.tsx`), so in the
-states whose body says the conversation is gone or was never addressable, the
-older sentence — "this is the subagent's conversation" — told a reader twice that
-there was nothing to read and then named the missing thing as the thing on
-screen (UX round 1, U1). "Page" is true in all of them, and the sentence keeps
-§ 5.6's job, which is about what this surface does NOT do rather than about what
-it holds.
+**"Split evenly."** The header carries a toggle (`Columns2`) for the slot's
+`rightSlotSplit` preference: with it on and a reader open, `resolveRightSlotWidth`
+answers `floor(row / 2)` under the same floors and the slot's one ceiling, so the
+child's trajectory and composer sit beside the parent's at equal weight (the
+operator's Antigravity reference). A preset, not a cap raise — `RIGHT_SLOT_MAX_PX`
+is unchanged — and a boolean rather than a stored half-width, so the split follows
+the window.
+
+**The scroll-to-bottom control is still painted, and it still steers nothing.**
+The pane's foot carries the parent transcript's own scroll-to-bottom control
+(`§ 5.8b`): a 2rem chip that appears when the reader has scrolled away from the
+live tail and returns them to it. It is NAVIGATION within this pane — the same
+relationship the parent's own chip has to its conversation.
+
+**And a failed child gets no chip**, even when its conversation is long and
+scrollable: with `errorText` on the row, neither the chip nor the band it lives
+in is mounted, because that band sits under the exception text — the one thing on
+this surface a reader must be able to read — and a floating control there would
+sit on top of it. A wheel still moves the reader, and the trade is stated rather
+than inherited (QA round 1, Q2). The composer IS mounted for a failed child: a
+failed child is a settled one, and sending resumes it.
 
 ### 5.7 What happens when the child changes underneath the reader
 
@@ -1002,20 +1026,12 @@ the reader still borrows none of the parent's live-session machinery
 (`canonical-transcript.tsx`'s "autoscroll is never taken from the reader") — this
 is a user-invoked scroll of the reader's own box and a visibility flag.
 
-**Where it is.** The parent mounts the chip in its composer band, a column under
-the transcript that carries no prose. This pane has no composer, so the chip
-floats in a band reserved at the foot of the conversation: 48px (8px of air, the
-32px chip, 8px of air), marked `data-lo-child-chip-band`, with the chip at
-`bottomDistance={8}`. The band is reserved STATICALLY — whenever the pane paints a
-conversation and the row carries no failure — so the reader's text never moves as
-the chip appears: the first cut put the chip at the transcript's own `p-4` inset,
-which is where the rows' text is, and the chip covered the row at the fold by its
-full 32px (QA round 1, Q1; UX U1). The rig measures the clearance it now has
-(`cover`, the tallest intersection between the chip and any VISIBLE row: 0.0 in
-every state where the chip is shown). The cost is the 48px inset at the foot of
-every painted conversation, and that is the trade: an inset rather than text under
-a control. The rejected alternative was a band that appears with the chip, which
-would move the reader's own text at the moment they are reading it.
+**Where it is.** A child with a composer uses the same dock anchor as the
+parent, so its transcript can meet the dock without a rule or permanent spacer.
+The canonical scroller fades only the edges with more history beyond them;
+keyboard-focused transcript controls clear the mask. A read-only child keeps
+the 48px band (`data-lo-child-chip-band`) so the jump control has a home outside
+its text without moving rows when it appears.
 
 **The clip is the scroller's own box, and the band sits outside it (design round
 2, D6).** The conversation's scroller takes focus after any wheel, so it draws

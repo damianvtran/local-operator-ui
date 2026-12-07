@@ -112,7 +112,11 @@ const bundle = await build({
 				builder.onLoad({ filter: /.*/, namespace: "surfaces-fixture" }, () => ({
 					contents:
 						'export const serverHealthQueryKey = ["server-health"];\n' +
-						"export const useServerHealth = () => ({ data: globalThis.__serverHealth });\n",
+						"export const useServerHealth = () => ({ data: globalThis.__serverHealth });\n" +
+						"export const useServerHealthSelector = (select) => select(globalThis.__serverHealth);\n" +
+						"export const useServerOffline = () => globalThis.__serverHealth?.online === false;\n" +
+						"export const useServerUpdating = () => globalThis.__serverHealth?.snapshot?.updating === true;\n" +
+						"export const useServerPairingCause = () => globalThis.__serverHealth?.snapshot?.pairing?.cause ?? null;\n",
 					loader: "js",
 					resolveDir: process.cwd(),
 				}));
@@ -191,7 +195,9 @@ globalThis.window = {
 			onUpdateNpxAvailable: () => () => undefined,
 			onUpdateProgress: () => () => undefined,
 			quitAndInstall: () => () => undefined,
+			installCombinedUpdate: async () => ({ status: "offer_changed" }),
 			quitForUpdateInstall: () => () => undefined,
+			moveToApplications: () => () => undefined,
 			updateBackend: async () => true,
 		},
 		backend: {

@@ -98,8 +98,9 @@ const SESSION = "0f9c1e2d3a4b";
  */
 const DISMISS_GATE =
 	/desktopFeatureEnabled\(\s*capabilities\.data,\s*"ask_dismiss",?\s*\)/;
+// Accepts hoisted `askDismissEnabled` gating memoized `stableOnDismissAsk`.
 const SESSION_DOOR =
-	/onDismissAsk: desktopFeatureEnabled\([\s\S]{0,120}?\? \(taskId: string, reason: AskDismissReason\) =>/;
+	/const askDismissEnabled = desktopFeatureEnabled\(\s*capabilities\.data,\s*"ask_dismiss",?\s*\);[\s\S]*?onDismissAsk: askDismissEnabled \? stableOnDismissAsk : undefined,/;
 const NOW = 1_700_000_000_000;
 
 function openAsk(overrides = {}) {
@@ -345,11 +346,21 @@ test("a dismissed receipt is the harness's sentence, with the surface and the re
 /* -------------------------------------------------------------- the panel ---- */
 
 test("the dismiss door exists only where the caller offers it (the capability gate)", () => {
+	/*
+	 * `Dismiss…` is an item of the `More actions` menu now, and a closed menu is not
+	 * in static markup: the OFFERED half of this gate (the item appears with
+	 * `onDismiss`) is pinned on the mounted card in `ask-dismiss-panel.test.mjs`
+	 * ("the band keeps one primary and one door"). What static markup can still
+	 * say is the REFUSED half: no dismiss copy at all without the capability.
+	 */
 	const without = panelMarkup(openAsk());
 	assert.equal(without.includes("Dismiss"), false);
-
 	const withDoor = panelMarkup(openAsk(), { onDismiss: () => undefined });
-	assert.equal(withDoor.includes("Dismiss…"), true);
+	assert.equal(
+		withDoor.includes("Dismiss this ask"),
+		false,
+		"the chooser stays closed until the item is pressed",
+	);
 });
 
 test("a lapsed ask offers no dismiss door even when the surface has one", () => {

@@ -38,7 +38,12 @@ const bundleOf = async (entry) => {
 };
 
 const BACKGROUND_COLOR_DECLARATION = /background-color:\s*([^;]+);/;
+const ANY_BACKGROUND_DECLARATION =
+	/(?:^|;)\s*background(?:-color)?:\s*([^;]+);/g;
 const TRANSPARENT_BACKGROUND_DECLARATION = /background-color:\s*transparent/;
+const HOVER_PSEUDO = /:hover\b/g;
+const CANVAS_READER_HOVER_BRANCH =
+	/,\s*html\[data-glass~="canvas"\][\s\S]*?\[data-run-panel-pane\]\[data-glass-region="canvas"\][\s\S]*?\[data-run-panel-child-subagents\][\s\S]*?\[class~="hover:bg-surface"\]:hover/;
 
 const glass = await bundleOf("./src/shared/window-glass");
 const floorsFile = JSON.parse(
@@ -203,6 +208,7 @@ const specificityOf = (selector) => {
 
 const UTILITY_LAYER_CSS = `
 @layer utilities {
+	.bg-canvas { background-color: var(--color-canvas); }
 	.bg-sunken { background-color: var(--color-sunken); }
 	.hover\\:bg-sunken:hover { background-color: var(--color-sunken); }
 	.hover\\:bg-surface:hover { background-color: var(--color-surface); }
@@ -245,6 +251,8 @@ const VEILED_HOVER_MOUNTS = {
  * then source order. Returns the block's veil state too (the precondition).
  * `keepBranches` drops one selector of the suppression rule to build the controls.
  */
+/** The structural key every pane-path selector carries (and the veil gate lacks). */
+const PANE_PATH_KEY = '[data-glass-region="canvas-backing"]';
 const veiledHoverOutcome = (css, { keepBranches } = {}) => {
 	const suppressionRule = cssRules(css).find(
 		(rule) =>
@@ -259,10 +267,16 @@ const veiledHoverOutcome = (css, { keepBranches } = {}) => {
 	let subject = css;
 	if (keepBranches) {
 		const branches = splitSelectorList(suppressionRule.selector);
+		/*
+		 * The pane branch is told apart by the canvas backing it hangs off, not by
+		 * `main[`: since the shared inset (PR #2043) that key is
+		 * `:is(main, :where([data-workspace-frame]))[data-glass-region="canvas-backing"]`,
+		 * so a `main[` test matched no branch and the controls had nothing to drop.
+		 */
 		const keep = (branch) =>
 			keepBranches === "block"
-				? !branch.includes("main[")
-				: branch.includes("main[");
+				? !branch.includes(PANE_PATH_KEY)
+				: branch.includes(PANE_PATH_KEY);
 		const kept = branches.filter(keep);
 		if (kept.length === 0 || kept.length === branches.length)
 			throw new Error(
@@ -1218,7 +1232,7 @@ test("G-11 every region, state and well the CSS names is a marker some component
 		"the fleet-reachable selector must be gated on the veil's own gate",
 	);
 	assert.ok(
-		!hover.fleet.selector.includes("main["),
+		!hover.fleet.selector.includes(PANE_PATH_KEY),
 		"the fleet mount is a sibling of <main>: the selector that wins there cannot be the pane path",
 	);
 	/*
@@ -1349,6 +1363,260 @@ test("G-11b nested panes clear instead of compounding raw, net, or split alpha",
 		"transparent",
 		"the net-pane paint wins when its clear is removed",
 	);
+});
+
+test("G-11c subagent reader matches parent canvas ground and canvas-glass hover parity", () => {
+	const css = readFileSync(`${ROOT}/src/renderer/src/styles/index.css`, "utf8");
+	const resolveCascade = (cssSource, element) => {
+		const rules = [...cssRules(UTILITY_LAYER_CSS), ...cssRules(cssSource)];
+		const matches = [];
+		for (const rule of rules) {
+			let value = null;
+			for (const match of rule.body.matchAll(ANY_BACKGROUND_DECLARATION)) {
+				value = match[1].trim();
+			}
+			if (!value) continue;
+			for (const selector of splitSelectorList(rule.selector)) {
+				const probe = selector.replace(HOVER_PSEUDO, `.${HOVER_PROBE_CLASS}`);
+				let hit = false;
+				try {
+					hit = element.matches(probe);
+				} catch {
+					hit = false;
+				}
+				if (hit) {
+					matches.push({
+						selector,
+						value,
+						layer: rule.layer,
+						order: rule.order,
+						specificity: specificityOf(selector),
+					});
+				}
+			}
+		}
+		matches.sort((x, y) => {
+			const rank = (entry) => (entry.layer === null ? 1 : 0);
+			return (
+				rank(x) - rank(y) ||
+				x.specificity[0] - y.specificity[0] ||
+				x.specificity[1] - y.specificity[1] ||
+				x.specificity[2] - y.specificity[2] ||
+				x.order - y.order
+			);
+		});
+		return matches.at(-1) ?? null;
+	};
+
+	const framedMarkup = (htmlAttr) => `<!doctype html><html${htmlAttr}><body>
+		<div data-workspace-shell="">
+			<main data-workspace-outlet="" data-glass-region="canvas-backing">
+				<div data-chat-workspace="">
+					<div class="workspace-frame" data-workspace-frame="" data-workspace-inset="" data-glass-region="canvas-content">
+						<div id="parent-pane" data-glass-region="canvas" class="bg-canvas"></div>
+						<div class="pane-slot">
+							<section id="subagent-pane" data-run-panel-pane="" data-glass-region="canvas" class="panel-top-pad flex h-full flex-col bg-canvas">
+								<section data-run-panel-child-subagents="">
+									<button id="nested-subagent-row" class="hover:bg-surface">nested child</button>
+									<div data-glass-block=""><button id="veiled-row" class="hover:bg-surface">veiled option</button></div>
+								</section>
+								<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+									<button id="scroll-to-bottom-pill" data-lo-floating="" class="bg-elevated hover:bg-surface">scroll</button>
+								</div>
+								<div id="buggy-elevated-body" class="bg-elevated"></div>
+							</section>
+						</div>
+					</div>
+				</div>
+			</main>
+		</div>
+	</body></html>`;
+
+	for (const [mode, htmlAttr] of [
+		["flat", ""],
+		["sidebars-only glass", ' data-glass="sidebar"'],
+		["full-app glass", ' data-glass="sidebar canvas pane"'],
+	]) {
+		const dom = new JSDOM(framedMarkup(htmlAttr));
+		try {
+			const { document } = dom.window;
+			const parentPane = document.getElementById("parent-pane");
+			const subagentPane = document.getElementById("subagent-pane");
+			const subagentBody = document.getElementById("subagent-body");
+			const buggyBody = document.getElementById("buggy-elevated-body");
+			assert.equal(
+				resolveCascade(css, parentPane)?.value,
+				"transparent",
+				`${mode}: parent pane clears over .workspace-frame`,
+			);
+			assert.equal(
+				resolveCascade(css, subagentPane)?.value,
+				"transparent",
+				`${mode}: subagent pane clears over .workspace-frame identically to parent`,
+			);
+			assert.equal(
+				resolveCascade(css, subagentBody)?.value ?? "transparent",
+				"transparent",
+				`${mode}: subagent body carries no opaque ground of its own`,
+			);
+			assert.equal(
+				resolveCascade(css, buggyBody)?.value,
+				"var(--color-elevated)",
+				`${mode}: negative control — an inner bg-elevated wrapper would still paint an elevated slab`,
+			);
+			const nestedRow = document.getElementById("nested-subagent-row");
+			const veiledRow = document.getElementById("veiled-row");
+			const scrollPill = document.getElementById("scroll-to-bottom-pill");
+			nestedRow.classList.add(HOVER_PROBE_CLASS);
+			veiledRow.classList.add(HOVER_PROBE_CLASS);
+			scrollPill.classList.add(HOVER_PROBE_CLASS);
+			if (mode === "full-app glass") {
+				assert.equal(
+					resolveCascade(css, nestedRow)?.value,
+					"var(--color-row-hover)",
+					`${mode}: framed nested subagent row hover translates to var(--color-row-hover)`,
+				);
+				assert.equal(
+					resolveCascade(css, veiledRow)?.value,
+					"transparent",
+					`${mode}: framed veiled-block hover stays transparent`,
+				);
+				assert.equal(
+					resolveCascade(css, scrollPill)?.value,
+					"var(--color-surface)",
+					`${mode}: floating ScrollToBottomButton stays opaque var(--color-surface) on hover like parent`,
+				);
+			} else {
+				assert.equal(
+					resolveCascade(css, nestedRow)?.value,
+					"var(--color-surface)",
+					`${mode}: framed nested subagent row hover stays var(--color-surface)`,
+				);
+				assert.equal(
+					resolveCascade(css, scrollPill)?.value,
+					"var(--color-surface)",
+					`${mode}: floating ScrollToBottomButton hover stays var(--color-surface)`,
+				);
+			}
+		} finally {
+			dom.window.close();
+		}
+	}
+
+	const standaloneMarkup = (htmlAttr) => `<!doctype html><html${htmlAttr}><body>
+		<main data-glass-region="canvas-backing">
+			<div id="parent-pane" data-glass-region="canvas" class="bg-canvas"></div>
+			<section id="subagent-pane" data-run-panel-pane="" data-glass-region="canvas" class="panel-top-pad flex h-full flex-col bg-canvas">
+				<section data-run-panel-child-subagents="">
+					<button id="nested-subagent-row" class="hover:bg-surface">nested child</button>
+					<div data-glass-block=""><button id="veiled-row" class="hover:bg-surface">veiled option</button></div>
+				</section>
+				<div id="subagent-body" class="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+					<button id="scroll-to-bottom-pill" data-lo-floating="" class="bg-elevated hover:bg-surface">scroll</button>
+				</div>
+			</section>
+			<section id="roster-pane" data-run-panel-pane="" data-glass-region="pane" class="panel-top-pad flex h-full flex-col bg-elevated"></section>
+		</main>
+	</body></html>`;
+
+	{
+		const dom = new JSDOM(standaloneMarkup(""));
+		try {
+			const { document } = dom.window;
+			const parentPane = document.getElementById("parent-pane");
+			const subagentPane = document.getElementById("subagent-pane");
+			const subagentBody = document.getElementById("subagent-body");
+			const rosterPane = document.getElementById("roster-pane");
+			const nestedRow = document.getElementById("nested-subagent-row");
+			nestedRow.classList.add(HOVER_PROBE_CLASS);
+			assert.equal(
+				resolveCascade(css, subagentPane)?.value,
+				"var(--color-canvas)",
+				"standalone flat: subagent pane resolves to var(--color-canvas)",
+			);
+			assert.equal(
+				resolveCascade(css, subagentPane)?.value,
+				resolveCascade(css, parentPane)?.value,
+				"standalone flat: subagent pane matches parent pane ground",
+			);
+			assert.equal(
+				resolveCascade(css, subagentBody)?.value ?? "transparent",
+				"transparent",
+				"standalone flat: subagent body inherits canvas ground",
+			);
+			assert.equal(
+				resolveCascade(css, rosterPane)?.value,
+				"var(--color-elevated)",
+				"standalone flat: roster pane retains var(--color-elevated)",
+			);
+			assert.equal(
+				resolveCascade(css, nestedRow)?.value,
+				"var(--color-surface)",
+				"standalone flat: nested subagent row hover stays var(--color-surface)",
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
+
+	{
+		const dom = new JSDOM(standaloneMarkup(' data-glass="canvas pane"'));
+		try {
+			const { document } = dom.window;
+			const parentPane = document.getElementById("parent-pane");
+			const subagentPane = document.getElementById("subagent-pane");
+			const nestedRow = document.getElementById("nested-subagent-row");
+			const veiledRow = document.getElementById("veiled-row");
+			const scrollPill = document.getElementById("scroll-to-bottom-pill");
+			nestedRow.classList.add(HOVER_PROBE_CLASS);
+			veiledRow.classList.add(HOVER_PROBE_CLASS);
+			scrollPill.classList.add(HOVER_PROBE_CLASS);
+			assert.equal(
+				resolveCascade(css, subagentPane)?.value,
+				"transparent",
+				"standalone canvas glass: subagent pane clears to transparent",
+			);
+			assert.equal(
+				resolveCascade(css, subagentPane)?.value,
+				resolveCascade(css, parentPane)?.value,
+				"standalone canvas glass: subagent pane matches parent pane ground",
+			);
+			assert.equal(
+				resolveCascade(css, nestedRow)?.value,
+				"var(--color-row-hover)",
+				"canvas glass: hover:bg-surface inside ChildSubagents translates to var(--color-row-hover)",
+			);
+			assert.equal(
+				resolveCascade(css, veiledRow)?.value,
+				"transparent",
+				"canvas glass: hover:bg-surface inside [data-glass-block] stays transparent",
+			);
+			assert.equal(
+				resolveCascade(css, scrollPill)?.value,
+				"var(--color-surface)",
+				"standalone canvas glass: floating ScrollToBottomButton stays opaque var(--color-surface) on hover",
+			);
+
+			/* Negative control: stripping the subagent canvas-hover selector makes
+			 * the nested row fall back to the opaque utility fill. */
+			const withoutCanvasReaderHover = css.replace(
+				CANVAS_READER_HOVER_BRANCH,
+				"",
+			);
+			assert.notEqual(
+				withoutCanvasReaderHover,
+				css,
+				"control: canvas reader hover branch was found and removed",
+			);
+			assert.equal(
+				resolveCascade(withoutCanvasReaderHover, nestedRow)?.value,
+				"var(--color-surface)",
+				"control: without the canvas reader hover rule, the utility fill wins",
+			);
+		} finally {
+			dom.window.close();
+		}
+	}
 });
 
 test("G-12 unset vs explicit: a default change never overturns a recorded choice", () => {

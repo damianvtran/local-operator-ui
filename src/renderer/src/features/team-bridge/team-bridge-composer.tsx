@@ -30,7 +30,10 @@ import type {
 import { useCallback, useEffect, useId, useLayoutEffect, useRef } from "react";
 import { v4 as uuidv4 } from "uuid";
 import { recordingHintParts } from "../../../../shared/recording-shortcut";
-import type { TeamBridgeFilesCapability } from "../../../../shared/team-bridge-contract";
+import type {
+	TeamBridgeFilesCapability,
+	TeamBridgeVaultItemRef,
+} from "../../../../shared/team-bridge-contract";
 import { rendererPlatform } from "../../mini-view/renderer-platform";
 import { registerComposerFocus } from "../chat/composer-field";
 import { MentionField, MentionNotice, useComposerMentions } from "./mentions";
@@ -55,6 +58,12 @@ import {
 	type TypingTarget,
 	useTeamBridgeTypingEmitter,
 } from "./use-team-bridge-typing-emitter";
+import {
+	TeamBridgeVaultSharePicker,
+	TeamBridgeVaultStrip,
+	type VaultShareContext,
+	useTeamBridgeVaultItems,
+} from "./vault";
 
 /**
  * Team Bridge's message composer: one bar, anchored to the foot of the pane.
@@ -155,12 +164,19 @@ export type TeamBridgeComposerProps = {
 	/** The hub takes images. Absent means the attach control is not offered. */
 	canAttach?: boolean;
 	onFileCountChange?: (count: number) => void;
+	onVaultCountChange?: (count: number) => void;
 	fileContext?: {
 		accountId?: string;
 		tenantId?: string;
 		conversationId?: string | null;
 		capability: TeamBridgeFilesCapability | null;
 	};
+	/**
+	 * Radient Vault share picker context (C4 Spec §5.2). Present on Team Bridge
+	 * panes so the toolbar offers "Share from Vault"; omitted on standalone
+	 * harnesses that do not wire Vault metadata reads.
+	 */
+	vaultContext?: VaultShareContext;
 	/** Host chrome with no bar slot of its own (the schedule control). */
 	trailing?: ReactNode;
 	/**
@@ -191,6 +207,7 @@ export type TeamBridgeComposerProps = {
 		content: string,
 		attachments: string[],
 		files?: FileSend,
+		vaultItems?: readonly TeamBridgeVaultItemRef[],
 	) => boolean | Promise<boolean>;
 	/**
 	 * Where this box's typing would be reported (`team_bridge_typing`). `null`
@@ -209,7 +226,9 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 	sendDisabled = false,
 	canAttach = false,
 	onFileCountChange,
+	onVaultCountChange,
 	fileContext,
+	vaultContext,
 	trailing,
 	hint,
 	disabledReasonId,
@@ -224,9 +243,18 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 		...fileContext,
 		capability: fileContext?.capability ?? null,
 	});
+	const vaultItems = useTeamBridgeVaultItems({
+		scopeKey: conversationId,
+		accountId: vaultContext?.accountId ?? fileContext?.accountId,
+		tenantId: vaultContext?.tenantId ?? fileContext?.tenantId,
+		conversationId: fileContext?.conversationId,
+	});
 	useEffect(() => {
 		onFileCountChange?.(files.chips.length);
 	}, [files.chips.length, onFileCountChange]);
+	useEffect(() => {
+		onVaultCountChange?.(vaultItems.count);
+	}, [vaultItems.count, onVaultCountChange]);
 	const attachments = useConversationInputStore(
 		(state) => state.inputByConversation[conversationId]?.attachments,
 	);
@@ -265,10 +293,11 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 		// accepted send retires it (`transcriptless`, U1). The chips travel beside
 		// the text because this host binds them into the request itself.
 		transcriptless: true,
-		hasAdditionalContent: files.chips.length > 0,
+		hasAdditionalContent: files.chips.length > 0 || vaultItems.count > 0,
 		onSubmit: async (message) => {
 			if (files.busy || files.blocked) return false;
 			const keys = files.chips.map((chip) => chip.key);
+			const vaultReceipt = vaultItems.captureSend();
 			// @-mentions: stage this text's `mentions[]` for its send (mentions/).
 			stageMentionsRef.current(message);
 			// Typing stops BEFORE the message leaves, and no heartbeat may follow
@@ -286,11 +315,15 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 						]?.attachments ?? NO_ATTACHMENTS
 					).map((entry) => entry.path),
 					files.receipt(),
+					vaultReceipt.refs.length > 0 ? vaultReceipt.refs : undefined,
 				);
 			} finally {
 				typingSend.onSendEnd();
 			}
-			if (accepted) for (const key of keys) files.remove(key);
+			if (accepted) {
+				for (const key of keys) files.remove(key);
+				vaultReceipt.retire();
+			}
 			return accepted;
 		},
 	});
@@ -451,7 +484,10 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 
 	const picker = useRef<HTMLInputElement>(null);
 	const hasContent =
-		inputValue.trim().length > 0 || chips.length > 0 || files.chips.length > 0;
+		inputValue.trim().length > 0 ||
+		chips.length > 0 ||
+		files.chips.length > 0 ||
+		vaultItems.count > 0;
 	const blocked = disabled;
 	const showSpinner = sending || sendInFlight;
 
@@ -556,6 +592,11 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 			    its field-plus-controls shape in every state (mentions/). */}
 			<MentionNotice mentions={mentions} />
 			<TeamBridgeFilesStrip state={files} />
+			<TeamBridgeVaultStrip
+				items={vaultItems.items}
+				onRemove={vaultItems.remove}
+				disabled={blocked}
+			/>
 			{chips.length > 0 && (
 				/*
 				 * Chips are not part of the bar's own line (operator: an attachment may
@@ -786,18 +827,24 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 							{/* THE CHORD, AT THE POINT OF TYPING and inside the row, so it
 							    reserves no line of its own. It never leaves the layout:
 							    `opacity` carries its visibility so the controls cannot reflow.
-							    It shows only on an EMPTY, FOCUSED field - the moment someone is
-							    about to type - and gets out of the way once a draft exists, where
-							    a long caption beside the send control competed with it (design
-							    review round 3, D2). Focus is read by CSS through the bar's
-							    `group`, so no render follows a focus change. */}
+							    The default keyboard-chord fallback shows only on an EMPTY,
+							    FOCUSED field and gets out of the way once a draft exists (design
+							    review round 3, D2); an explicit host `hint` (e.g. why Schedule is
+							    disabled for staged files or Vault items, or send-lock) stays
+							    visible and screen-reader accessible even when content exists. */}
 							<span
+								data-composer-hint=""
+								title={hint}
 								className={cn(
-									"min-w-0 flex-1 truncate ps-1.5 text-meta-sm text-ink-dim opacity-0 transition-opacity duration-fast",
-									!hasContent && "group-has-[textarea:focus]:opacity-100",
+									"min-w-0 flex-1 truncate ps-1.5 text-meta-sm text-ink-dim transition-opacity duration-fast",
+									hint
+										? "opacity-100"
+										: cn(
+												"opacity-0",
+												!hasContent && "group-has-[textarea:focus]:opacity-100",
+											),
 								)}
-								// Read out only while it can show: on the empty field.
-								aria-hidden={hasContent}
+								aria-hidden={!hint && hasContent}
 							>
 								{hint ?? t("ui.teamBridge.composer.hint")}
 							</span>
@@ -915,6 +962,17 @@ export const TeamBridgeComposer: FC<TeamBridgeComposerProps> = ({
 										}}
 									/>
 								</>
+							)}
+							{vaultContext && (
+								<TeamBridgeVaultSharePicker
+									context={vaultContext}
+									disabled={blocked}
+									atLimit={vaultItems.atLimit}
+									isStaged={vaultItems.has}
+									onSelectItem={(item) => {
+										vaultItems.add(item);
+									}}
+								/>
 							)}
 							{trailing}
 							<Button

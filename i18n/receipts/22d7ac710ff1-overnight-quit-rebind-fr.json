@@ -1,0 +1,82 @@
+{
+	"auditor": "designer",
+	"instance": "22d7ac710ff1-overnight-quit-rebind-fr",
+	"model": "google-vertex/gemini-4-neon",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-02",
+	"locale": "fr",
+	"namespace": "ui.settings.overnight_updates",
+	"provenance": {
+		"auditor_agent": "designer",
+		"auditor_team": "lopdev",
+		"auditor_session": "22d7ac710ff1",
+		"auditor_model": "google-vertex/gemini-4-neon",
+		"auditor_fallback": "none",
+		"translator": {
+			"agent": "coder (team lopdev)",
+			"session": "1d27d1a5640b",
+			"actual_model": "google-vertex/gemini-4-neon",
+			"commit": "801f2ab2a653d0a67657bf4ff9c63435cc73a4e7"
+		},
+		"rebind": {
+			"prior_instance": "22d7ac710ff1-overnight-quit-fr",
+			"prior_receipt": "i18n/receipts/22d7ac710ff1-overnight-quit-fr.json",
+			"prior_commit": "9a8538e4de3bf577bb4bb234034e45d1b8037792",
+			"reformat_commit": "e8a4ad5151c5cefc62a78001282d7858e3092a09",
+			"reason": "e8a4ad5151 Biome tab reformat (2-space -> tab indentation) with zero semantic delta; git diff -w 9a8538e4de..e8a4ad5151 empty and parsed JSON values byte-for-byte identical across all 9 files"
+		},
+		"independent": true
+	},
+	"base_revision": "e8a4ad5151c5cefc62a78001282d7858e3092a09",
+	"sha256": {
+		"en": "da8819d9bf81034413f6476b5be86ce23c22f40d0f4a759f887d6584be7b6ebb",
+		"fr": "3044d11c69c57fa5c03ebbc2429f5f408107458ba526515d570622bbe95c9917"
+	},
+	"context_sha256": "6aaecba9c0d78a3f07941350cd96f7846b881d9be94fc5a9e9aade57d6c51d0c",
+	"inputs": {
+		"english": "src/i18n/catalogues/en/ui.settings.overnight_updates.json",
+		"context": "src/i18n/catalogues/en/ui.settings.overnight_updates.context.json",
+		"target": "src/i18n/catalogues/fr/ui.settings.overnight_updates.json",
+		"glossary": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/glossary.md",
+			"sha256": "0eb34437a8c3d6f564f278ef957a603b1d9f51bb07d5ddae5ea8f37deba962f8"
+		},
+		"source_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/en.md",
+			"sha256": "c967c91037be79a7b184b3288b8c0326a261e4adae95b7db06d83e96f8ea6ec7"
+		},
+		"target_style": {
+			"repo": "damianvtran/local-operator",
+			"revision": "b42471d3935cb7e95d64428af27c32626665f4c0",
+			"path": "i18n/style-guides/fr.md",
+			"sha256": "ae1519ab7617d19aa826918d607de1d018595094166edbc18aa58f6a8f0a4226"
+		}
+	},
+	"scope": {
+		"audited_keys": [
+			"ui.settings.overnight_updates.label",
+			"ui.settings.overnight_updates.description",
+			"ui.settings.overnight_updates.unavailable",
+			"ui.settings.overnight_updates.write_failed"
+		],
+		"target_delta_keys": [],
+		"source_delta_keys": [],
+		"context_delta_keys": [],
+		"rebind_note": "Mechanical rebind of e8a4ad5151 Biome tab-formatted bytes; zero semantic delta from audited commit 9a8538e4de."
+	},
+	"checks": {
+		"key_parity": "pass (4/4 keys)",
+		"icu_argument_parity": "pass (0/0 placeholders)",
+		"format": "pass (valid tab-formatted JSON, Biome clean, NFC normalized)",
+		"whitespace_only_reformat": "pass (git diff -w 9a8538e4de..e8a4ad5151 empty; parsed JSON items identical across all 9 files)",
+		"manual_bidi_controls": "none (codepoint scan verified 0 bidi/format controls)",
+		"rendered_fit_and_rtl_layout": "not exercised; source-only locale audit",
+		"semantic": "Formal vous lowercase mid-sentence ('lorsque vous quittez', 'Vos sessions', 'votre préférence') with curly apostrophes U+2019; covers overnight idle with no open window, installing ready app updates on quit without reopening ('sans qu’elle se rouvre'), and running sessions continuing; unavailable does not imply off; write_failed matches sibling error phrasing."
+	},
+	"findings": []
+}

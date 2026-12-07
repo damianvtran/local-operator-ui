@@ -1,0 +1,28 @@
+{
+	"schema": 1,
+	"namespace": "ui.guard",
+	"auditor": "i18n-auditor",
+	"session": "dcd234380db4",
+	"model": "gemini-4-neon-xhigh",
+	"date": "2026-12-01",
+	"status": "passed",
+	"reviewed_head": "1466d70d5d3aae76795b517edfdb0302153a6cff",
+	"scope": "59 new/updated C4 work-only ui.guard.* keys (Wave 2 verification)",
+	"source_path": "src/i18n/catalogues/en/ui.guard.json",
+	"source_sha256": "3f46d9808468c4c819c7703fe7a01441dc441cd29dfca90e6a003434202f1fd0",
+	"context_path": "src/i18n/catalogues/en/ui.guard.context.json",
+	"context_sha256": "da974dd7cf88c524adb8c2fdedda9ce42777e2d8ec1e5f7dc5beef40b263b8b0",
+	"locale": "vi",
+	"instance": "dcd234380db4-ui-guard-work-vi",
+	"target_path": "src/i18n/catalogues/vi/ui.guard.json",
+	"target_sha256": "b78517a4e04cbd7df5471f67b3c8daf895458ed9cdfe550d94e0b59338bfea31",
+	"result": "clean-with-findings",
+	"findings": [
+		{
+			"id": "N1",
+			"severity": "nit",
+			"key": "ui.guard.work_status_paused",
+			"note": "Uses \"bị hủy\" (also in work_paused_announced, session_keep_private_hint, session_keep_private_post_finish_hint); common in Vietnamese UI, slightly adverse tone vs neutral \"đã hủy bỏ\". Deferred, non-blocking."
+		}
+	]
+}

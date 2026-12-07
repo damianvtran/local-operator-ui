@@ -11,11 +11,14 @@ import {
 export class TranscriptViewState {
 	private values = new Map<string, boolean>();
 	private listeners = new Map<string, Set<() => void>>();
+	/** Monotonic counter bumped on write so memoized slot descriptors invalidate. */
+	version = 0;
 	read(key: string): boolean {
 		return this.values.get(key) ?? false;
 	}
 	write(key: string, value: boolean): void {
 		if (this.read(key) === value) return;
+		this.version += 1;
 		this.values.set(key, value);
 		for (const listener of this.listeners.get(key) ?? []) listener();
 	}

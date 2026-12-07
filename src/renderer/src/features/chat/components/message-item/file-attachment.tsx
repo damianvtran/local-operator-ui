@@ -48,7 +48,7 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 		// which is specific to this component's interaction, not the passive metadata collection.
 		// addMentionedFile is removed as its functionality is centralized.
 
-		const { setViewMode } = useCanvasStore(); // Add setViewMode from canvas store
+		const setViewMode = useCanvasStore((s) => s.setViewMode);
 
 		const handleSpreadsheetClick = useCallback(
 			async (file: string) => {
@@ -119,13 +119,15 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 				const normalizedPath = file.startsWith("file://")
 					? file.substring(7)
 					: file;
-				const docId = file.startsWith("data:") ? file : normalizedPath;
+				const isInlineUrl =
+					file.startsWith("data:") || file.startsWith("blob:");
+				const docId = isInlineUrl ? file : normalizedPath;
 
 				const isFileOpen = openTabs.some((tab) => tab.id === docId);
 				if (!isFileOpen) return;
 
 				// File is open, so we need to refresh its content
-				if (file.startsWith("data:")) {
+				if (isInlineUrl) {
 					const newDoc = {
 						id: docId,
 						title,
@@ -188,8 +190,8 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 			const { setFiles, setOpenTabs, setSelectedTab } =
 				useCanvasStore.getState();
 
-			if (file.startsWith("data:")) {
-				// Handle base64 data URI
+			if (file.startsWith("data:") || file.startsWith("blob:")) {
+				// Handle base64 data URI or caller-owned blob preview URL
 				if (isCanvasSupported(title)) {
 					const docId = file; // Use the data URI itself as a unique ID
 					const newDoc = {
@@ -304,8 +306,12 @@ export const FileAttachment: FC<FileAttachmentProps> = memo(
 			handleSpreadsheetClick,
 		]);
 
-		const isPastedImage = file.startsWith("data:image/");
-		const isLocalFile = !file.startsWith("data:") && !file.startsWith("http");
+		const isPastedImage =
+			file.startsWith("data:image/") || file.startsWith("blob:");
+		const isLocalFile =
+			!file.startsWith("data:") &&
+			!file.startsWith("blob:") &&
+			!file.startsWith("http");
 		const normalizedPath = file.startsWith("file://")
 			? file.substring(7)
 			: file;

@@ -1,0 +1,242 @@
+name: Cache Maintenance
+
+# Keeps GitHub Actions cache storage well below the 10 GB repo quota and ensures
+# `refs/heads/main` always holds the shared base caches that PRs and release
+# tags restore read-only (never writing private duplicate copies per tag/PR).
+on:
+  schedule:
+    # Daily cache retention GC at 05:37 UTC.
+    - cron: "37 5 * * *"
+  push:
+    branches:
+      - main
+    paths:
+      - pnpm-lock.yaml
+      - src/shared/bundled-runtime-layout.json
+      - scripts/setup-python-resource.sh
+      - scripts/setup-python-resource.ps1
+      - scripts/prune-python-seed.mjs
+      - scripts/bundled-runtime-layout.mjs
+  workflow_dispatch:
+    inputs:
+      warm_release_caches:
+        description: "Also check and warm missing shared release caches on main"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: cache-maintenance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prune-caches:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.1"
+
+      - name: Prune stale tag, closed/stale PR, and superseded main caches
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/prune-actions-caches.mjs \
+            --repo "${{ github.repository }}" \
+            --default-branch main \
+            --tag-max-age-hours 12 \
+            --branch-max-age-hours 48 \
+            --keep-main-per-family 2 \
+            --max-total-mb 6000 \
+            --purge-prefix node-cache-
+
+  # Fast Linux probe directly against the GitHub Actions Cache API (avoiding
+  # `actions/cache/restore` cross-OS path-version hash mismatches) so macOS
+  # (10x weight) and Windows (2x weight) cache warmers ONLY boot when
+  # `refs/heads/main` is actually missing a required release cache key.
+  check-release-caches:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.warm_release_caches == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      need_macos: ${{ steps.plan.outputs.need_macos }}
+      need_windows: ${{ steps.plan.outputs.need_windows }}
+      need_linux: ${{ steps.plan.outputs.need_linux }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.1"
+
+      - name: Probe exact shared release cache keys on main
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node scripts/prune-actions-caches.mjs \
+            --check-release-caches \
+            --repo "${{ github.repository }}" \
+            --default-branch main
+
+  warm-macos:
+    needs: [check-release-caches]
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.29.2"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.1"
+
+      - name: Cache shared pnpm store (macOS)
+        uses: ./.github/actions/pnpm-store-cache
+
+      - name: Cache dual-arch Electron runtime (macOS)
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+          key-suffix: -dual-arch
+
+      - name: Install dependencies (populates pnpm store & arm64 Electron archive)
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert arm64 Electron runtime
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
+
+      - name: Fetch x64 Electron archive for dual-arch cache
+        run: |
+          rm -rf node_modules/electron/dist
+          npm_config_arch=x64 node ./bin/ensure-electron.js
+
+      - name: Cache bundled Python & uv (macOS)
+        id: bundled_runtime
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/python
+            resources/python_aarch64
+            resources/uv
+            resources/uv_aarch64
+          key: macos-bundled-runtime-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/prune-python-seed.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
+
+      - name: Stage bundled Python & uv when cache missed
+        if: steps.bundled_runtime.outputs.cache-hit != 'true'
+        run: pnpm setup-python
+
+  warm-windows:
+    needs: [check-release-caches]
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.29.2"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.1"
+
+      - name: Cache shared pnpm store (Windows)
+        uses: ./.github/actions/pnpm-store-cache
+
+      - name: Cache Electron runtime (Windows)
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+
+      - name: Install dependencies (populates pnpm store & Electron archive)
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert Electron runtime
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
+
+      - name: Cache bundled uv (Windows)
+        id: bundled_uv
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/uv
+            resources/uv_aarch64
+          key: windows-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.ps1', 'src/shared/bundled-runtime-layout.json') }}
+
+      - name: Stage bundled uv when cache missed
+        if: steps.bundled_uv.outputs.cache-hit != 'true'
+        run: pnpm setup-python:win
+
+  warm-linux:
+    needs: [check-release-caches]
+    if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "10.29.2"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.13.1"
+
+      - name: Cache shared pnpm store (Linux)
+        uses: ./.github/actions/pnpm-store-cache
+
+      - name: Cache Electron runtime (Linux)
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: prepare
+
+      - name: Install dependencies (populates pnpm store & Electron archive)
+        run: pnpm install --frozen-lockfile
+
+      - name: Assert Electron runtime
+        uses: ./.github/actions/electron-runtime
+        with:
+          phase: assert
+
+      - name: Cache bundled uv (Linux)
+        id: bundled_uv
+        uses: actions/cache@v4
+        with:
+          path: |
+            resources/uv
+            resources/uv_aarch64
+          key: linux-bundled-uv-v1-${{ hashFiles('scripts/bundled-runtime-layout.mjs', 'scripts/setup-python-resource.sh', 'src/shared/bundled-runtime-layout.json') }}
+
+      - name: Stage bundled uv when cache missed
+        if: steps.bundled_uv.outputs.cache-hit != 'true'
+        run: pnpm setup-python

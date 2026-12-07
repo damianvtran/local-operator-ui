@@ -62,6 +62,14 @@ test("a changed program changes the derived text (the check has bite)", async ()
 			join(dir, "setvalue-page.ts"),
 			"export function setvaluePage(value) { return { status: value }; }\n",
 		);
+		writeFileSync(
+			join(dir, "presence.ts"),
+			"export function presencePage(config) { return { apply: () => config }; }\n",
+		);
+		writeFileSync(
+			join(dir, "settle-quiet.ts"),
+			"export function settleQuietPage(quietMs) { return quietMs; }\n",
+		);
 		const { text } = await renderPrograms({ programsDir: dir });
 		const committed = readFileSync(OUTPUT_PATH, "utf8");
 		assert.notEqual(

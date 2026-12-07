@@ -6,12 +6,14 @@
  * through the same react-router Link the rest of the app uses; MuiLink was
  * the only reason this file knew about MUI.
  */
+import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
+import { cn } from "@shared/lib/utils";
 
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { Info } from "lucide-react";
 import type { FC } from "react";
-import { Link } from "react-router-dom";
+import { SettingsAwareLink } from "../../../settings/components/settings-aware-link";
 
 /**
  * Props for the ErrorBlock component
@@ -43,9 +45,12 @@ const settingsLink = (
 		| "ui.chat.error_block.link.providers" = "ui.chat.error_block.link.settings",
 	to = "/settings",
 ) => (
-	<Link to={to} className="text-accent underline underline-offset-2">
+	<SettingsAwareLink
+		to={to}
+		className="text-accent underline underline-offset-2"
+	>
 		{t(labelKey)}
-	</Link>
+	</SettingsAwareLink>
 );
 
 /*
@@ -62,7 +67,7 @@ const settingsLink = (
  * Each sentence is split around its settings link because `t()` returns TEXT,
  * not elements: the clause before the link and the clause after it are
  * separate keys, and the link's label is a third. That split is the cost of
- * keeping a real <Link> inside the sentence — a single string could not route
+ * keeping a real <SettingsAwareLink> inside the sentence — a single string could not route
  * the reader anywhere. Translators get the two halves plus the link label with
  * the sentence's context in `ui.chat.error_block.context.json`, so the halves
  * must be translated as one sentence.
@@ -169,7 +174,13 @@ export const ErrorBlock: FC<ErrorBlockProps> = ({ error }) => {
 			<span className="mb-1 block text-danger text-meta">
 				{t("ui.chat.error_block.heading")}
 			</span>
-			<pre className="flex max-h-[200px] w-full flex-col-reverse overflow-auto whitespace-pre-wrap rounded-sm border border-danger-border bg-danger-wash p-3 font-mono text-danger text-mono-sm">
+			<pre
+				// Execution errors quote the code and data they ran on (review round 1, Q2).
+				className={cn(
+					"flex max-h-[200px] w-full flex-col-reverse overflow-auto whitespace-pre-wrap rounded-sm border border-danger-border bg-danger-wash p-3 font-mono text-danger text-mono-sm",
+					USER_CONTENT_CLASS,
+				)}
+			>
 				{error}
 			</pre>
 			{suggestion && (

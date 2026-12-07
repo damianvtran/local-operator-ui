@@ -73,6 +73,12 @@ import {
 	MAX_FILE_READ_BYTES,
 	type ReadFileBytesFailure,
 } from "../../../../shared/desktop-contract";
+import { isStagedImagePreviewUrl } from "../../features/chat/utils/staged-image-meta";
+
+import {
+	type HeifPreviewSize,
+	isHeifPath,
+} from "../../../../shared/heif-preview";
 
 export type FileBlobState =
 	/*
@@ -96,6 +102,8 @@ type FileBlobOptions = {
 	mtimeMs?: number | null;
 	/** MIME type of the blob; a PDF renders only when the blob says it is one. */
 	mimeType: string;
+	/** Image viewers may request a display derivative, never for file actions. */
+	heifPreview?: HeifPreviewSize;
 	/**
 	 * The size the probe reported, when it reported one.
 	 *
@@ -222,10 +230,14 @@ const stripFileUrl = (path: string): string =>
 
 /**
  * A path that is already a URL, so there are no bytes to read: `data:` carries
- * its own, `http(s):` is fetched by the element that renders it.
+ * its own, `isStagedImagePreviewUrl` admits ONLY live in-session composer
+ * `blob:` previews registered by `stageImagePreviewUpload` (never dead reloaded
+ * `blob:` URLs, preserving R1-3, and never revoked by this hook), and
+ * `http(s):` is fetched by the element that renders it.
  */
 const isDirectUrl = (path: string): boolean =>
 	path.startsWith("data:") ||
+	isStagedImagePreviewUrl(path) ||
 	path.startsWith("http://") ||
 	path.startsWith("https://");
 
@@ -234,6 +246,7 @@ export function useFileBlobUrl(
 	{
 		mtimeMs,
 		mimeType,
+		heifPreview,
 		sizeBytes,
 		maxBytes,
 		cachePolicy = "reuse",
@@ -258,12 +271,14 @@ export function useFileBlobUrl(
 	 * been handed in full.
 	 */
 	const direct = isDirectUrl(filePath) ? filePath : null;
+	const preview =
+		!remote && !direct && isHeifPath(filePath) ? heifPreview : undefined;
 	// A lazy initializer, so the id is drawn once per holder and survives
 	// re-renders; the key it feeds is stable for the holder's whole life.
 	const [holderId] = useState(() => nextHolderId++);
 	const sharedKey = remote
 		? filePath
-		: cacheKey(filePath, mtimeMs, sizeBytes, holderId);
+		: `${cacheKey(filePath, mtimeMs, sizeBytes, holderId)}${preview ? `:heif-${preview}` : ""}`;
 	// A retry owns fresh bytes without evicting or revoking other mounted viewers.
 	const key =
 		cachePolicy === "reload" ? `${sharedKey}:reload-${holderId}` : sharedKey;
@@ -383,7 +398,10 @@ export function useFileBlobUrl(
 			try {
 				// `cap` rides along so main refuses an over-ceiling file by `stat`
 				// even when the caller had no size to refuse it with.
-				const result = await window.api.readFileBytes(filePath, cap);
+				const result =
+					preview && window.api.readHeifPreview
+						? await window.api.readHeifPreview(filePath, preview, cap)
+						: await bridge(filePath, cap);
 				if (!live) return;
 				if (!result.success) {
 					setState({
@@ -395,7 +413,10 @@ export function useFileBlobUrl(
 					});
 					return;
 				}
-				const url = createBlobUrl(result.data as BlobPart, mimeType);
+				const url = createBlobUrl(
+					result.data as BlobPart,
+					result.previewMimeType ?? mimeType,
+				);
 				if (!live) {
 					// The viewer closed while the read was in flight. Publishing the
 					// URL would strand an entry no unmount can release, so it dies
@@ -428,6 +449,7 @@ export function useFileBlobUrl(
 		};
 	}, [
 		direct,
+		preview,
 		overCap,
 		key,
 		mimeType,

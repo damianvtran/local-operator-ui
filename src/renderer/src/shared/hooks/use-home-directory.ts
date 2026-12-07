@@ -10,11 +10,10 @@ import { useEffect, useState } from "react";
  * header would be a second IPC round trip for one value that cannot change while
  * the app runs.
  *
- * So the request is made once per renderer process and shared: the module-level
- * `request` below is the cache, and every mount subscribes to the same promise.
- * It is deliberately not a store and not invalidating: `getHomeDirectory` reads
- * the OS account's home, which does not move under a running app, so a refresh
- * would be a re-read of a constant.
+ * The request is shared once per renderer process. Keep the resolved OS value
+ * as well: subscribing to a settled promise from an effect still made a newly
+ * mounted chip paint the full path first, then shrink it to `~/…` a frame later.
+ * This is the renderer's own native home, never a conversation's reported path.
  *
  * The bridge is probed rather than assumed. The renderer is also mounted by
  * jsdom harnesses (`scripts/run-panel-navigation.test.mjs`) and by Storybook,
@@ -24,14 +23,19 @@ import { useEffect, useState } from "react";
  * cannot ask must still render, and it renders the unshortened path.
  */
 let request: Promise<string | null> | null = null;
+let resolvedHome: string | null | undefined;
 
 function requestHomeDirectory(): Promise<string | null> {
 	if (!request) {
 		const read = window.api?.getHomeDirectory;
-		request =
+		request = (
 			typeof read === "function"
 				? read.call(window.api).catch(() => null)
-				: Promise.resolve(null);
+				: Promise.resolve(null)
+		).then((home) => {
+			resolvedHome = home;
+			return home;
+		});
 	}
 	return request;
 }
@@ -41,9 +45,16 @@ function requestHomeDirectory(): Promise<string | null> {
  *   permanently where there is no bridge).
  */
 export function useHomeDirectory(): string | null {
-	const [homeDirectory, setHomeDirectory] = useState<string | null>(null);
+	const [homeDirectory, setHomeDirectory] = useState(
+		() => resolvedHome ?? null,
+	);
 
 	useEffect(() => {
+		// Also cover a resolution between this mount's render and passive effect.
+		if (resolvedHome !== undefined) {
+			setHomeDirectory(resolvedHome);
+			return;
+		}
 		let live = true;
 		void requestHomeDirectory().then((home) => {
 			// An answer that arrives after unmount must not set state on a dead

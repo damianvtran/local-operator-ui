@@ -40,7 +40,7 @@ import {
 } from "@shared/utils/radient-account-copy";
 import { Info } from "lucide-react";
 import type { FC } from "react";
-import { Link } from "react-router-dom";
+import { SettingsAwareLink } from "../../settings/components/settings-aware-link";
 import type { ProviderErrorAction } from "./provider-error-guidance";
 
 /** How fresh the account read must be when a refusal row is on screen. */
@@ -112,7 +112,7 @@ export const RadientCreditsGuidance: FC<{
 					</Button>
 				))}
 				<Button variant="ghost" size="sm" asChild>
-					<Link to={action.to}>{action.label}</Link>
+					<SettingsAwareLink to={action.to}>{action.label}</SettingsAwareLink>
 				</Button>
 			</div>
 		</div>

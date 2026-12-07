@@ -37,12 +37,9 @@ import { build } from "esbuild";
  *    `answering`/`answer` inputs. The approval-card render below asserts the
  *    pair stays enabled while the handles are present.
  *
- * ## Why no DOM
- *
- * There is no jsdom in this tree. `ApprovalEscapeControls` is presentational, so
- * a server render is the whole state matrix; the connected half is exercised
- * through `runApprovalEscape` with substituted ports, which is the same
- * function the component calls.
+ * The card controls are presentational, so this file can server-render their
+ * state matrix and exercise `runApprovalEscape` through substituted ports. The
+ * connected composer picker is mounted separately in approval-mode-live.test.mjs.
  */
 
 const bundle = await build({
@@ -50,6 +47,9 @@ const bundle = await build({
 		contents: [
 			'export { runApprovalEscape, ApprovalEscapeControls, APPROVAL_ESCAPE_COPY, approvalPolicyLine, approvalEscapeHandleState, policyAfterSave } from "./src/renderer/src/features/chat/components/trace/approval-escape";',
 			'export { QuestionDock } from "./src/renderer/src/features/chat/components/trace/question-dock";',
+			'export { ApprovalModePickerView, approvalModeFrom, approvalModeKey, invalidateApprovalMode } from "./src/renderer/src/features/chat/session-status/approval-mode";',
+			'export { runSessionCommand } from "./src/renderer/src/features/chat/pickers/use-picker-backend";',
+			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -75,6 +75,10 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const { createElement } = await import("react");
 const { renderToStaticMarkup } = await import("react-dom/server");
 const {
+	ApprovalModePickerView,
+	approvalModeFrom,
+	approvalModeKey,
+	invalidateApprovalMode,
 	runApprovalEscape,
 	ApprovalEscapeControls,
 	APPROVAL_ESCAPE_COPY,
@@ -82,10 +86,51 @@ const {
 	approvalEscapeHandleState,
 	policyAfterSave,
 	QuestionDock,
+	runSessionCommand,
+	desktopEndpoint,
+	desktopRequestSchema,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
 const SESSION = "aaaaaaaaaaaa";
+
+test("only an explicit session Auto selection acknowledges Team Bridge at the HTTP boundary", async () => {
+	const bodies = [];
+	const send = async (request) => {
+		const endpoint = desktopEndpoint(desktopRequestSchema.parse(request));
+		assert.equal(endpoint.path, `/v1/desktop/sessions/${SESSION}/commands`);
+		assert.equal(endpoint.method, "POST");
+		bodies.push(endpoint.body);
+		return { result: { kind: "notice", text: "Approvals updated" } };
+	};
+	for (const [command, args, bridgeAck] of [
+		["approvals", "auto", true],
+		["approvals", "auto", undefined],
+		["approvals", "ask", true],
+		["approvals", "default auto", true],
+		["model", "auto", true],
+	]) {
+		await runSessionCommand(
+			{ sessionId: SESSION, command, args, bridgeAck },
+			send,
+		);
+	}
+	assert.deepEqual(
+		bodies.map(({ command, args, bridge_ack, ...body }) => [
+			command,
+			args,
+			bridge_ack,
+			Object.hasOwn(body, "bridgeAck"),
+		]),
+		[
+			["approvals", "auto", true, false],
+			["approvals", "auto", undefined, false],
+			["approvals", "ask", undefined, false],
+			["approvals", "default auto", undefined, false],
+			["model", "auto", undefined, false],
+		],
+	);
+});
 
 const approvalGate = (over = {}) => ({
 	request_id: "11111111-1111-4111-8111-111111111111",
@@ -340,8 +385,8 @@ test("a saved default with a refused live command reports the half that did not 
 
 test("the handles are subordinate text buttons with full names", () => {
 	const html = renderControls({});
-	assert.match(html, /Set auto for this session/);
-	assert.match(html, /Set auto for all sessions/);
+	assert.match(html, /Auto-approve this session/);
+	assert.match(html, /Auto-approve all sessions/);
 	// The reserved status slot exists even when empty, so nothing reflows later.
 	assert.match(html, /data-approval-escape-status/);
 	assert.match(html, /min-h-\[2lh\]/);
@@ -356,11 +401,11 @@ test("the handles are subordinate text buttons with full names", () => {
 test("a policy call disables only its own handles", () => {
 	const html = renderControls({ busy: true });
 	assert.match(
-		buttonOpeningTag(html, "Set auto for this session"),
+		buttonOpeningTag(html, "Auto-approve this session"),
 		/ disabled(?:=""|\s|>)/,
 	);
 	assert.match(
-		buttonOpeningTag(html, "Set auto for all sessions"),
+		buttonOpeningTag(html, "Auto-approve all sessions"),
 		/ disabled(?:=""|\s|>)/,
 	);
 });
@@ -402,7 +447,7 @@ test("the reserved slot carries the confirmation or the refusal", () => {
 	assert.match(refused, /text-danger/);
 	// The failure does not leave its own handles disabled either.
 	assert.doesNotMatch(
-		buttonOpeningTag(refused, "Set auto for this session"),
+		buttonOpeningTag(refused, "Auto-approve this session"),
 		/ disabled(?:=""|\s|>)/,
 	);
 	assert.equal(APPROVAL_ESCAPE_COPY.unchanged("x"), "Unchanged: x");
@@ -448,7 +493,7 @@ test("the policy line names the effective mode and its provenance", () => {
 	assert.match(line, /Approvals: Ask — session override; global Auto\./);
 	// Above the handles, in document order.
 	assert.ok(
-		line.indexOf("Approvals: Ask") < line.indexOf("Set auto for this session"),
+		line.indexOf("Approvals: Ask") < line.indexOf("Auto-approve this session"),
 	);
 	assert.doesNotMatch(renderControls({}), /data-approval-policy-line/);
 });
@@ -465,7 +510,7 @@ test("the approval card keeps Approve and Deny enabled beside the handles", () =
 			onAnswer: () => {},
 		}),
 	);
-	assert.match(html, /Set auto for this session/);
+	assert.match(html, /Auto-approve this session/);
 	assert.match(html, /Approvals: Ask — session override; global Auto\./);
 	assert.doesNotMatch(
 		buttonOpeningTag(html, "Approve"),
@@ -481,7 +526,7 @@ test("the approval card keeps Approve and Deny enabled beside the handles", () =
 			onAnswer: () => {},
 		}),
 	);
-	assert.doesNotMatch(noSession, /Set auto for this session/);
+	assert.doesNotMatch(noSession, /Auto-approve this session/);
 	assert.doesNotMatch(noSession, /data-approval-policy-line/);
 
 	// The same omission for a gate that CARRIES the fields with the core's
@@ -497,7 +542,7 @@ test("the approval card keeps Approve and Deny enabled beside the handles", () =
 			onAnswer: () => {},
 		}),
 	);
-	assert.match(notStated, /Set auto for this session/);
+	assert.match(notStated, /Auto-approve this session/);
 	assert.doesNotMatch(notStated, /data-approval-policy-line/);
 });
 
@@ -569,7 +614,7 @@ test("the pressed handle says it is working, then says what now holds", () => {
 		buttonOpeningTag(pending, "Setting auto…"),
 		/data-approval-escape-all/,
 	);
-	assert.match(pending, /Set auto for this session/);
+	assert.match(pending, /Auto-approve this session/);
 
 	/*
 	 * D1: the in-flight handle's label IS the status, so it is refused by
@@ -590,12 +635,14 @@ test("the pressed handle says it is working, then says what now holds", () => {
 	const allTag = buttonOpeningTag(done, "Auto is now the default");
 	assert.match(allTag, /data-state="done"/);
 	assert.match(allTag, / disabled(?:=""|\s|>)/);
-	assert.match(allTag, /disabled:text-success/);
+	// D3: "auto is on" shares the chip's amber, not success green.
+	assert.match(allTag, /disabled:text-warning/);
+	assert.doesNotMatch(allTag, /text-success/);
 	assert.match(
 		buttonOpeningTag(done, "Auto is on for this session"),
 		/data-state="done"/,
 	);
-	assert.doesNotMatch(done, />Set auto for all sessions</);
+	assert.doesNotMatch(done, />Auto-approve all sessions</);
 	// U5: the receipt points at the press that actually answers the request.
 	assert.match(
 		done,
@@ -639,10 +686,137 @@ test("N3/N4: a saved state ends when the mode moves back, and the reveal scrolls
 		"src/renderer/src/features/chat/components/trace/approval-escape.tsx",
 		"utf8",
 	);
-	assert.match(
-		source,
-		/if \(approvalMode === undefined \|\| approvalMode === "auto"\) return;/,
-	);
+	// N3's behaviour (a confirmation ends when the mode moves) is now mounted
+	// for real in approval-mode-live.test.mjs; only the N4 scroll pin stays here.
 	assert.doesNotMatch(source, /scrollIntoView\?\.\(/);
 	assert.match(source, /revealInOwnScroller\(line\)/);
+});
+
+/*
+ * Operator request 2026-11-24 (Ryan Copp's feedback): a one-click way back from
+ * auto, a guardrail note on the card, and a visible mode chip in the composer.
+ */
+test("Always ask runs `approvals ask` through the owner route and never the default", async () => {
+	const calls = [];
+	const outcome = await runApprovalEscape("ask", {
+		runCommand: async (...args) => {
+			calls.push(args);
+			return {
+				outcome: {
+					kind: "notice",
+					text: "tool approvals: ask",
+					style: "info",
+					data: {},
+				},
+				result: { tone: "success", text: "tool approvals: ask" },
+			};
+		},
+		editDefault: async () => {
+			throw new Error("Always ask must not write the default");
+		},
+	});
+	assert.deepEqual(calls, [["approvals", "ask"]]);
+	assert.deepEqual(outcome, { kind: "saved" });
+	const refused = await runApprovalEscape("ask", {
+		runCommand: async () => ({
+			outcome: { kind: "error", text: "no gate", data: {} },
+			result: { tone: "error", text: "no gate" },
+		}),
+		editDefault: async () => ({ key: "", value: "" }),
+	});
+	assert.equal(refused.kind, "unchanged");
+});
+
+test("Always ask shows only while auto, and its save states the session asks again", () => {
+	const idle = renderControls({});
+	assert.doesNotMatch(idle, /data-approval-escape-ask/);
+	const onAuto = renderControls({ showAlwaysAsk: true, onAlwaysAsk: () => {} });
+	assert.match(onAuto, /data-approval-escape-ask/);
+	assert.match(onAuto, /Always ask/);
+	const saved = renderControls({ status: { kind: "ask-saved" } });
+	assert.match(saved, /asks before every tool again/);
+	assert.deepEqual(
+		policyAfterSave(
+			{ kind: "ask-saved" },
+			{ mode: "auto", provenance: "session" },
+		),
+		{ mode: "ask", provenance: "session" },
+	);
+	assert.equal(
+		approvalEscapeHandleState("ask", null, { kind: "ask-saved" }),
+		"idle",
+	);
+});
+
+test("the card says guardrails and dangerous-delete review still apply in auto", () => {
+	const html = renderControls({});
+	assert.match(html, /data-approval-guardrails-note/);
+	assert.match(
+		html,
+		/Guardrail refusals and dangerous-delete review still apply/,
+	);
+});
+
+test("the picker accepts only the backend's known mode values", () => {
+	assert.equal(approvalModeFrom("auto"), "auto");
+	assert.equal(approvalModeFrom("ask"), "ask");
+	assert.equal(approvalModeFrom(undefined), null);
+	assert.equal(approvalModeFrom("yolo"), null);
+});
+
+test("the trigger renders in every mode, including unknown, and never as a switch", () => {
+	const render = (props) =>
+		renderToStaticMarkup(
+			createElement(ApprovalModePickerView, {
+				open: false,
+				onOpenChange: () => {},
+				onChoose: () => {},
+				...props,
+			}),
+		);
+	const none = render({ mode: null, loading: true });
+	assert.match(
+		none,
+		/data-approval-mode-trigger/,
+		"an unknown mode keeps the trigger",
+	);
+	assert.match(none, /data-mode="unknown"/);
+	assert.match(none, />Approvals</);
+	const auto = render({ mode: "auto" });
+	assert.match(auto, /data-mode="auto"/);
+	assert.match(auto, /aria-label="Approvals: Auto"/);
+	assert.match(auto, /aria-haspopup="dialog"/);
+	assert.match(auto, /text-warning/, "auto keeps the warning tint");
+	assert.match(auto, /data-composer-picker="approvals"/);
+	const ask = render({ mode: "ask" });
+	assert.match(ask, /aria-label="Approvals: Ask"/);
+	assert.doesNotMatch(ask, /text-warning/);
+});
+
+test("every approvals receipt invalidates the picker's query key", () => {
+	const seen = [];
+	invalidateApprovalMode(
+		{ invalidateQueries: async (filter) => seen.push(filter.queryKey) },
+		SESSION,
+	);
+	invalidateApprovalMode(null, SESSION);
+	invalidateApprovalMode(
+		{ invalidateQueries: async () => seen.push("x") },
+		undefined,
+	);
+	assert.deepEqual(seen, [["desktop", "entities", SESSION, "approvals"]]);
+	assert.deepEqual(approvalModeKey(SESSION).slice(0, 4), [
+		"desktop",
+		"entities",
+		SESSION,
+		"approvals",
+	]);
+	const dispatch = readFileSync(
+		"src/renderer/src/features/chat/components/slash-dispatch.ts",
+		"utf8",
+	);
+	assert.match(
+		dispatch,
+		/spec\.name === "approvals" && commandArgs\)\s*invalidateApprovalMode/,
+	);
 });

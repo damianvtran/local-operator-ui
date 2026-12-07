@@ -240,6 +240,8 @@ const RunPane = ({
 	previewPage = null,
 	width = 420,
 	pulses = {},
+	messagingEnabled = false,
+	split,
 	onReaderChildChange = () => undefined,
 	onClose = () => undefined,
 }: {
@@ -261,6 +263,14 @@ const RunPane = ({
 	previewPage?: DesktopChildTranscriptPage | null;
 	width?: number;
 	pulses?: Record<string, number>;
+	/**
+	 * The reader's composer (`docs/SUBAGENT_COMPOSER.md` § 5): the capability the
+	 * pane paints the parent's own `MessageInput` under, and the header's "Split
+	 * evenly" toggle. Off by default so every earlier frame keeps its read-only
+	 * foot byte for byte; the composer frames turn them on.
+	 */
+	messagingEnabled?: boolean;
+	split?: { on: boolean; onToggle: () => void };
 	/**
 	 * Real callbacks, for the one harness story that walks the keys. Every
 	 * photographed story leaves them as no-ops: a still cannot carry a key press,
@@ -302,6 +312,8 @@ const RunPane = ({
 				 */
 				olderTransportDown={false}
 				paneWidth={width}
+				messagingEnabled={messagingEnabled}
+				split={split}
 				readerChildId={readerChildId}
 				previewPage={previewPage}
 				onReaderChildChange={onReaderChildChange}
@@ -328,6 +340,8 @@ const ChatColumn = ({
 	previewPage = null,
 	pulses = {},
 	width = 420,
+	messagingEnabled = false,
+	split,
 }: {
 	details: ReturnType<typeof deriveRunDetails>;
 	mcpServers?: readonly Record<string, unknown>[];
@@ -354,6 +368,9 @@ const ChatColumn = ({
 	previewPage?: DesktopChildTranscriptPage | null;
 	pulses?: Record<string, number>;
 	width?: number;
+	/** See `RunPane`'s props of the same names. */
+	messagingEnabled?: boolean;
+	split?: { on: boolean; onToggle: () => void };
 }) => {
 	const rows = deriveMcpServers(mcpServers, mcpErrors, mcpOperations);
 	/*
@@ -400,6 +417,8 @@ const ChatColumn = ({
 					previewPage={previewPage}
 					width={width}
 					pulses={pulses}
+					messagingEnabled={messagingEnabled}
+					split={split}
 				/>
 			)}
 			<PanelRailFrame
@@ -755,6 +774,29 @@ const DotAckGround = ({ stop }: { stop: "acknowledged" | "rearmed" }) => {
 		</div>
 	);
 };
+
+/*
+ * THE BRIDGE IS AT MODULE SCOPE, for the three `ReaderComposer*` stories: the
+ * reader's foot now mounts the shared `MessageInput`, which reaches
+ * `window.electron.ipcRenderer` from a passive mount effect (the platform probe,
+ * the speech manager's palette door), and a mock installed by a decorator
+ * arrives a commit too late — `composer-status-row.stories.tsx` and
+ * `composer-band.stories.tsx` install it here for the same reason. Every
+ * earlier story in this file paints the read-only foot and never reaches it.
+ */
+window.electron = {
+	...(window.electron ?? {}),
+	ipcRenderer: {
+		...(window.electron?.ipcRenderer ?? {}),
+		on: () => () => {},
+		removeListener: () => window.electron.ipcRenderer,
+		send: () => {},
+		invoke: async (channel: string) =>
+			channel === "get-platform-info"
+				? { platform: "darwin" }
+				: { canceled: true, filePaths: [] },
+	},
+} as typeof window.electron;
 
 const meta: Meta = {
 	title: "Chat/Run panel",
@@ -2104,6 +2146,103 @@ export const ReaderLive: Story = {
 			readerChildId="job-reader"
 			previewPage={fixtures.childPage({ includeTool: true })}
 			pulses={{ "job-reader": 4 }}
+		/>
+	),
+	decorators: [withCanvasClosed],
+};
+
+/**
+ * THE COMPOSER (`docs/SUBAGENT_COMPOSER.md` § 5): `reader-live`'s page with the
+ * `subagent_messaging` capability negotiated, so the reader's foot is the
+ * parent's own `MessageInput` addressed at the child — the strip with the
+ * child's model, context, spend and clock, plus the mic, attach, Send and Stop. The
+ * previewed composer reads no status and sends nothing (`preview`), exactly as
+ * the previewed page fetches nothing; the strip therefore paints the roster
+ * row's `model_label`, which is the fallback the hook documents. The page
+ * carries one row the OPERATOR sent (`includeOperatorRow`), labelled "You" —
+ * the row that read "Parent · Steered" before round 1's M1.
+ *
+ * The BEFORE half is `reader-live` itself: same page, read-only foot.
+ */
+export const ReaderComposer: Story = {
+	render: () => (
+		<ChatColumn
+			details={deriveRunDetails({
+				nowMs: fixtures.FIXTURE_NOW_MS,
+				jobs: [fixtures.readerChild()],
+				todos: [],
+			})}
+			openPanel={true}
+			readerChildId="job-reader"
+			previewPage={fixtures.childPage({
+				includeTool: true,
+				includeOperatorRow: true,
+			})}
+			pulses={{ "job-reader": 4 }}
+			messagingEnabled={true}
+			split={{ on: false, onToggle: () => undefined }}
+		/>
+	),
+	decorators: [withCanvasClosed],
+};
+
+/**
+ * "Split evenly" ON at a 1280px window: the pane at half the row (640px)
+ * beside the conversation, the toggle lit in the header — the Antigravity
+ * shape the operator named, with the child's composer at equal weight to the
+ * parent's column. The story pins the width the resolver would answer
+ * (`floor(1280 / 2)`), since the fixture frame has no measured row.
+ */
+export const ReaderComposerSplit: Story = {
+	render: () => (
+		<ChatColumn
+			details={deriveRunDetails({
+				nowMs: fixtures.FIXTURE_NOW_MS,
+				jobs: [fixtures.readerChild({ costKnowledge: "partial" })],
+				todos: [],
+			})}
+			openPanel={true}
+			readerChildId="job-reader"
+			previewPage={fixtures.childPage({
+				includeTool: true,
+				includeOperatorRow: true,
+				historyTurns: 8,
+			})}
+			pulses={{ "job-reader": 4 }}
+			messagingEnabled={true}
+			split={{ on: true, onToggle: () => undefined }}
+			width={640}
+		/>
+	),
+	decorators: [withCanvasClosed],
+};
+
+/**
+ * A SETTLED child with the composer: the box is live (nothing is refused), the
+ * placeholder says that sending RESUMES the child, and no Stop is
+ * offered because there is nothing running to pause (§ 3.1's third row).
+ */
+export const ReaderComposerResume: Story = {
+	render: () => (
+		<ChatColumn
+			details={deriveRunDetails({
+				nowMs: fixtures.FIXTURE_NOW_MS,
+				jobs: [
+					fixtures.readerChild({
+						status: "done",
+						settledSecondsAgo: 12,
+						progress: undefined,
+						result:
+							"Four of 412 March invoices are unpaid: Northwind (2), Contoso (1) and Fabrikam (1).",
+					}),
+				],
+				todos: [],
+			})}
+			openPanel={true}
+			readerChildId="job-reader"
+			previewPage={fixtures.childPage({ includeTool: true })}
+			messagingEnabled={true}
+			split={{ on: false, onToggle: () => undefined }}
 		/>
 	),
 	decorators: [withCanvasClosed],
