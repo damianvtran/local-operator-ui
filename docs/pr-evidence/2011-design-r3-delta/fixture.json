@@ -1,0 +1,21 @@
+{
+  "installedCore": "v0.118.22",
+  "session": "c165fa936d0d",
+  "askId": "a-2011",
+  "rowId": "relay-result",
+  "anchor": "tool:relay-call",
+  "journalSha256": "b38293192d102a238ed193674cff0bbb81e7694058d5850527faf93d9adf2a60",
+  "readback": {
+    "history": {
+      "bytes_total": 4680334,
+      "shown_bytes": 1486946,
+      "reason": "history_cap"
+    },
+    "open_frame": {
+      "bytes_total": 4680334,
+      "shown_bytes": 1486943,
+      "reason": "open_frame_cap"
+    }
+  },
+  "askStatus": "answered"
+}

@@ -1,0 +1,1467 @@
+{
+  "build": "60ff4ead3abe7e285160192db066008e800c1dd6",
+  "mode": "Light",
+  "hidden": "[window-mode] state: visible=false focused=false focusable=false size=1380x900 content=1380x900",
+  "electronPid": 487931,
+  "collapsedFinding": {
+    "worked": "Worked · 1 step",
+    "expanded": "false",
+    "traceMounted": false,
+    "markerCount": 0,
+    "receiptCount": 1,
+    "questionCount": 1,
+    "triggerHit": "same"
+  },
+  "readinessError": null,
+  "samples": {
+    "0.5s": {
+      "atMs": 10290.400000095367,
+      "theme": "localOperatorLight",
+      "viewport": {
+        "width": 1380,
+        "height": 900,
+        "dpr": 1,
+        "visual": {
+          "width": 1380,
+          "height": 900,
+          "offsetLeft": 0,
+          "offsetTop": 0,
+          "scale": 1
+        }
+      },
+      "scroller": {
+        "rect": {
+          "x": 268,
+          "y": 80,
+          "width": 1060,
+          "height": 603.3125,
+          "top": 80,
+          "right": 1328,
+          "bottom": 683.3125,
+          "left": 268
+        },
+        "clientHeight": 603,
+        "clientWidth": 1044,
+        "clientTop": 0,
+        "clientLeft": 8,
+        "scrollHeight": 603,
+        "scrollTop": 0,
+        "clientBounds": {
+          "left": 276,
+          "right": 1320,
+          "top": 80,
+          "bottom": 683
+        }
+      },
+      "targets": {
+        "workedHeader": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clippedRelayRow": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": null,
+            "data": {
+              "data-record-id": "tool:relay-call",
+              "data-record-kind": "tool",
+              "data-completion-anchor": "tool:relay-call",
+              "data-state": "closed"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 292.390625,
+            "width": 793,
+            "height": 41.390625,
+            "top": 292.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 313.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipMarker": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MBOpen full output",
+            "data": {
+              "data-clipped-row": "relay-result",
+              "data-clipped-state": "expandable"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 793,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipLabel": {
+          "present": true,
+          "element": {
+            "tag": "span",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MB",
+            "data": {}
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 262.46875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 672.46875,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 541.234375,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "openFullOutput": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Open full output",
+            "data": {
+              "data-clipped-open": ""
+            }
+          },
+          "rect": {
+            "x": 680.46875,
+            "y": 316.390625,
+            "width": 94.96875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 775.4375,
+            "bottom": 333.78125,
+            "left": 680.46875
+          },
+          "center": {
+            "x": 727.953125,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "answeredAskCard": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?Yes",
+            "data": {
+              "data-ask-receipt": "ask_response",
+              "data-state": "closed",
+              "data-disabled": ""
+            }
+          },
+          "rect": {
+            "x": 393,
+            "y": 294.390625,
+            "width": 810,
+            "height": 69.1875,
+            "top": 294.390625,
+            "right": 1203,
+            "bottom": 363.578125,
+            "left": 393
+          },
+          "center": {
+            "x": 798,
+            "y": 328.984375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "askQuestion": {
+          "present": true,
+          "element": {
+            "tag": "p",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?",
+            "data": {}
+          },
+          "rect": {
+            "x": 406,
+            "y": 307.390625,
+            "width": 784,
+            "height": 21.6875,
+            "top": 307.390625,
+            "right": 1190,
+            "bottom": 329.078125,
+            "left": 406
+          },
+          "center": {
+            "x": 798,
+            "y": 318.234375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "groupHeader0": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        }
+      },
+      "structure": {
+        "expanded": "true",
+        "bodyAriaHidden": "false",
+        "markerCount": 1,
+        "traceCount": 1,
+        "receiptCount": 1,
+        "questionCount": 1,
+        "groupBeforeAsk": true,
+        "askOutsideGroup": true,
+        "askBelowGroup": true,
+        "markerInsideTrace": true,
+        "markerInsideBody": true,
+        "traceInsideBody": true
+      }
+    },
+    "1s": {
+      "atMs": 11794.900000095367,
+      "theme": "localOperatorLight",
+      "viewport": {
+        "width": 1380,
+        "height": 900,
+        "dpr": 1,
+        "visual": {
+          "width": 1380,
+          "height": 900,
+          "offsetLeft": 0,
+          "offsetTop": 0,
+          "scale": 1
+        }
+      },
+      "scroller": {
+        "rect": {
+          "x": 268,
+          "y": 80,
+          "width": 1060,
+          "height": 603.3125,
+          "top": 80,
+          "right": 1328,
+          "bottom": 683.3125,
+          "left": 268
+        },
+        "clientHeight": 603,
+        "clientWidth": 1044,
+        "clientTop": 0,
+        "clientLeft": 8,
+        "scrollHeight": 603,
+        "scrollTop": 0,
+        "clientBounds": {
+          "left": 276,
+          "right": 1320,
+          "top": 80,
+          "bottom": 683
+        }
+      },
+      "targets": {
+        "workedHeader": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clippedRelayRow": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": null,
+            "data": {
+              "data-record-id": "tool:relay-call",
+              "data-record-kind": "tool",
+              "data-completion-anchor": "tool:relay-call",
+              "data-state": "closed"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 292.390625,
+            "width": 793,
+            "height": 41.390625,
+            "top": 292.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 313.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipMarker": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MBOpen full output",
+            "data": {
+              "data-clipped-row": "relay-result",
+              "data-clipped-state": "expandable"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 793,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipLabel": {
+          "present": true,
+          "element": {
+            "tag": "span",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MB",
+            "data": {}
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 262.46875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 672.46875,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 541.234375,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "openFullOutput": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Open full output",
+            "data": {
+              "data-clipped-open": ""
+            }
+          },
+          "rect": {
+            "x": 680.46875,
+            "y": 316.390625,
+            "width": 94.96875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 775.4375,
+            "bottom": 333.78125,
+            "left": 680.46875
+          },
+          "center": {
+            "x": 727.953125,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "answeredAskCard": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?Yes",
+            "data": {
+              "data-ask-receipt": "ask_response",
+              "data-state": "closed",
+              "data-disabled": ""
+            }
+          },
+          "rect": {
+            "x": 393,
+            "y": 294.390625,
+            "width": 810,
+            "height": 69.1875,
+            "top": 294.390625,
+            "right": 1203,
+            "bottom": 363.578125,
+            "left": 393
+          },
+          "center": {
+            "x": 798,
+            "y": 328.984375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "askQuestion": {
+          "present": true,
+          "element": {
+            "tag": "p",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?",
+            "data": {}
+          },
+          "rect": {
+            "x": 406,
+            "y": 307.390625,
+            "width": 784,
+            "height": 21.6875,
+            "top": 307.390625,
+            "right": 1190,
+            "bottom": 329.078125,
+            "left": 406
+          },
+          "center": {
+            "x": 798,
+            "y": 318.234375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "groupHeader0": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        }
+      },
+      "structure": {
+        "expanded": "true",
+        "bodyAriaHidden": "false",
+        "markerCount": 1,
+        "traceCount": 1,
+        "receiptCount": 1,
+        "questionCount": 1,
+        "groupBeforeAsk": true,
+        "askOutsideGroup": true,
+        "askBelowGroup": true,
+        "markerInsideTrace": true,
+        "markerInsideBody": true,
+        "traceInsideBody": true
+      }
+    },
+    "2s": {
+      "atMs": 11796.299999952316,
+      "theme": "localOperatorLight",
+      "viewport": {
+        "width": 1380,
+        "height": 900,
+        "dpr": 1,
+        "visual": {
+          "width": 1380,
+          "height": 900,
+          "offsetLeft": 0,
+          "offsetTop": 0,
+          "scale": 1
+        }
+      },
+      "scroller": {
+        "rect": {
+          "x": 268,
+          "y": 80,
+          "width": 1060,
+          "height": 603.3125,
+          "top": 80,
+          "right": 1328,
+          "bottom": 683.3125,
+          "left": 268
+        },
+        "clientHeight": 603,
+        "clientWidth": 1044,
+        "clientTop": 0,
+        "clientLeft": 8,
+        "scrollHeight": 603,
+        "scrollTop": 0,
+        "clientBounds": {
+          "left": 276,
+          "right": 1320,
+          "top": 80,
+          "bottom": 683
+        }
+      },
+      "targets": {
+        "workedHeader": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clippedRelayRow": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": null,
+            "data": {
+              "data-record-id": "tool:relay-call",
+              "data-record-kind": "tool",
+              "data-completion-anchor": "tool:relay-call",
+              "data-state": "closed"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 292.390625,
+            "width": 793,
+            "height": 41.390625,
+            "top": 292.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 313.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipMarker": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MBOpen full output",
+            "data": {
+              "data-clipped-row": "relay-result",
+              "data-clipped-state": "expandable"
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 793,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "clipLabel": {
+          "present": true,
+          "element": {
+            "tag": "span",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MB",
+            "data": {}
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 262.46875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 672.46875,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 541.234375,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "openFullOutput": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Open full output",
+            "data": {
+              "data-clipped-open": ""
+            }
+          },
+          "rect": {
+            "x": 680.46875,
+            "y": 316.390625,
+            "width": 94.96875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 775.4375,
+            "bottom": 333.78125,
+            "left": 680.46875
+          },
+          "center": {
+            "x": 727.953125,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "answeredAskCard": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?Yes",
+            "data": {
+              "data-ask-receipt": "ask_response",
+              "data-state": "closed",
+              "data-disabled": ""
+            }
+          },
+          "rect": {
+            "x": 393,
+            "y": 294.390625,
+            "width": 810,
+            "height": 69.1875,
+            "top": 294.390625,
+            "right": 1203,
+            "bottom": 363.578125,
+            "left": 393
+          },
+          "center": {
+            "x": 798,
+            "y": 328.984375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "askQuestion": {
+          "present": true,
+          "element": {
+            "tag": "p",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?",
+            "data": {}
+          },
+          "rect": {
+            "x": 406,
+            "y": 307.390625,
+            "width": 784,
+            "height": 21.6875,
+            "top": 307.390625,
+            "right": 1190,
+            "bottom": 329.078125,
+            "left": 406
+          },
+          "center": {
+            "x": 798,
+            "y": 318.234375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        },
+        "groupHeader0": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {}
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": null
+        }
+      },
+      "structure": {
+        "expanded": "true",
+        "bodyAriaHidden": "false",
+        "markerCount": 1,
+        "traceCount": 1,
+        "receiptCount": 1,
+        "questionCount": 1,
+        "groupBeforeAsk": true,
+        "askOutsideGroup": true,
+        "askBelowGroup": true,
+        "markerInsideTrace": true,
+        "markerInsideBody": true,
+        "traceInsideBody": true
+      }
+    },
+    "3s": {
+      "atMs": 12790.200000047684,
+      "theme": "localOperatorLight",
+      "viewport": {
+        "width": 1380,
+        "height": 900,
+        "dpr": 1,
+        "visual": {
+          "width": 1380,
+          "height": 900,
+          "offsetLeft": 0,
+          "offsetTop": 0,
+          "scale": 1
+        }
+      },
+      "scroller": {
+        "rect": {
+          "x": 268,
+          "y": 80,
+          "width": 1060,
+          "height": 603.3125,
+          "top": 80,
+          "right": 1328,
+          "bottom": 683.3125,
+          "left": 268
+        },
+        "clientHeight": 603,
+        "clientWidth": 1044,
+        "clientTop": 0,
+        "clientLeft": 8,
+        "scrollHeight": 603,
+        "scrollTop": 0,
+        "clientBounds": {
+          "left": 276,
+          "right": 1320,
+          "top": 80,
+          "bottom": 683
+        }
+      },
+      "targets": {
+        "workedHeader": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {},
+            "accessibility": {
+              "available": true,
+              "ignored": false,
+              "role": "button",
+              "name": "Worked · 1 step",
+              "backendNodeId": 74
+            }
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "same",
+            "element": {
+              "tag": "button",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "button",
+                "name": "Worked · 1 step",
+                "backendNodeId": 74
+              }
+            },
+            "rect": {
+              "x": 385,
+              "y": 250.390625,
+              "width": 826,
+              "height": 32,
+              "top": 250.390625,
+              "right": 1211,
+              "bottom": 282.390625,
+              "left": 385
+            }
+          }
+        },
+        "clippedRelayRow": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": null,
+            "data": {
+              "data-record-id": "tool:relay-call",
+              "data-record-kind": "tool",
+              "data-completion-anchor": "tool:relay-call",
+              "data-state": "closed"
+            },
+            "accessibility": {
+              "available": true,
+              "ignored": true,
+              "role": "none",
+              "name": null,
+              "backendNodeId": 543
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 292.390625,
+            "width": 793,
+            "height": 41.390625,
+            "top": 292.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 313.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "unrelated",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "clipMarker": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MBOpen full output",
+            "data": {
+              "data-clipped-row": "relay-result",
+              "data-clipped-state": "expandable"
+            },
+            "accessibility": {
+              "available": true,
+              "ignored": true,
+              "role": "none",
+              "name": null,
+              "backendNodeId": 562
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 793,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 1203,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 806.5,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "unrelated",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "clipLabel": {
+          "present": true,
+          "element": {
+            "tag": "span",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Output truncated — showing 1.5 MB of 4.7 MB",
+            "data": {},
+            "accessibility": {
+              "available": true,
+              "ignored": true,
+              "role": "none",
+              "name": null,
+              "backendNodeId": 563
+            }
+          },
+          "rect": {
+            "x": 410,
+            "y": 316.390625,
+            "width": 262.46875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 672.46875,
+            "bottom": 333.78125,
+            "left": 410
+          },
+          "center": {
+            "x": 541.234375,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "unrelated",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "openFullOutput": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Open full output",
+            "data": {
+              "data-clipped-open": ""
+            },
+            "accessibility": {
+              "available": true,
+              "ignored": false,
+              "role": "button",
+              "name": "Open full output",
+              "backendNodeId": 564
+            }
+          },
+          "rect": {
+            "x": 680.46875,
+            "y": 316.390625,
+            "width": 94.96875,
+            "height": 17.390625,
+            "top": 316.390625,
+            "right": 775.4375,
+            "bottom": 333.78125,
+            "left": 680.46875
+          },
+          "center": {
+            "x": 727.953125,
+            "y": 325.0859375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "unrelated",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "answeredAskCard": {
+          "present": true,
+          "element": {
+            "tag": "div",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?Yes",
+            "data": {
+              "data-ask-receipt": "ask_response",
+              "data-state": "closed",
+              "data-disabled": ""
+            },
+            "accessibility": {
+              "available": true,
+              "ignored": true,
+              "role": "none",
+              "name": null,
+              "backendNodeId": 568
+            }
+          },
+          "rect": {
+            "x": 393,
+            "y": 294.390625,
+            "width": 810,
+            "height": 69.1875,
+            "top": 294.390625,
+            "right": 1203,
+            "bottom": 363.578125,
+            "left": 393
+          },
+          "center": {
+            "x": 798,
+            "y": 328.984375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "descendant",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "askQuestion": {
+          "present": true,
+          "element": {
+            "tag": "p",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Which synthetic option?",
+            "data": {},
+            "accessibility": {
+              "available": true,
+              "ignored": false,
+              "role": "paragraph",
+              "name": "",
+              "backendNodeId": 574
+            }
+          },
+          "rect": {
+            "x": 406,
+            "y": 307.390625,
+            "width": 784,
+            "height": 21.6875,
+            "top": 307.390625,
+            "right": 1190,
+            "bottom": 329.078125,
+            "left": 406
+          },
+          "center": {
+            "x": 798,
+            "y": 318.234375,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "same",
+            "element": {
+              "tag": "p",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "paragraph",
+                "name": "",
+                "backendNodeId": 574
+              }
+            },
+            "rect": {
+              "x": 406,
+              "y": 307.390625,
+              "width": 784,
+              "height": 21.6875,
+              "top": 307.390625,
+              "right": 1190,
+              "bottom": 329.078125,
+              "left": 406
+            }
+          }
+        },
+        "groupHeader0": {
+          "present": true,
+          "element": {
+            "tag": "button",
+            "roleAttribute": null,
+            "ariaLabel": null,
+            "text": "Worked · 1 step",
+            "data": {},
+            "accessibility": {
+              "available": true,
+              "ignored": false,
+              "role": "button",
+              "name": "Worked · 1 step",
+              "backendNodeId": 74
+            }
+          },
+          "rect": {
+            "x": 385,
+            "y": 250.390625,
+            "width": 826,
+            "height": 32,
+            "top": 250.390625,
+            "right": 1211,
+            "bottom": 282.390625,
+            "left": 385
+          },
+          "center": {
+            "x": 798,
+            "y": 266.390625,
+            "inViewport": true,
+            "inScroller": true
+          },
+          "hit": {
+            "relation": "same",
+            "element": {
+              "tag": "button",
+              "roleAttribute": null,
+              "ariaLabel": null,
+              "text": null,
+              "data": {},
+              "accessibility": {
+                "available": true,
+                "ignored": false,
+                "role": "button",
+                "name": "Worked · 1 step",
+                "backendNodeId": 74
+              }
+            },
+            "rect": {
+              "x": 385,
+              "y": 250.390625,
+              "width": 826,
+              "height": 32,
+              "top": 250.390625,
+              "right": 1211,
+              "bottom": 282.390625,
+              "left": 385
+            }
+          }
+        }
+      },
+      "structure": {
+        "expanded": "true",
+        "bodyAriaHidden": "false",
+        "markerCount": 1,
+        "traceCount": 1,
+        "receiptCount": 1,
+        "questionCount": 1,
+        "groupBeforeAsk": true,
+        "askOutsideGroup": true,
+        "askBelowGroup": true,
+        "markerInsideTrace": true,
+        "markerInsideBody": true,
+        "traceInsideBody": true
+      }
+    }
+  },
+  "errors": {},
+  "zero": {
+    "source": "aria-expanded mutation",
+    "atMs": 9788.599999904633
+  },
+  "classification": {
+    "kind": "APP DEFECT",
+    "items": [
+      "clippedRelayRow: unrelated in-viewport hit (p)",
+      "clipMarker: unrelated in-viewport hit (p)",
+      "clipLabel: unrelated in-viewport hit (p)",
+      "openFullOutput: unrelated in-viewport hit (p)"
+    ],
+    "outcomes": [
+      {
+        "name": "workedHeader",
+        "kind": "same"
+      },
+      {
+        "name": "answeredAskCard",
+        "kind": "descendant"
+      },
+      {
+        "name": "askQuestion",
+        "kind": "same"
+      },
+      {
+        "name": "groupHeader0",
+        "kind": "same"
+      }
+    ],
+    "unknown": []
+  },
+  "captureErrors": [],
+  "frame": {
+    "file": "a-inline-ask-light.png",
+    "width": 1380,
+    "height": 900,
+    "driverError": null
+  },
+  "hiddenThroughout": true
+}

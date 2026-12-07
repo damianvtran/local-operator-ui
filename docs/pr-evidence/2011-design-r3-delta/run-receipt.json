@@ -1,0 +1,23 @@
+{
+  "build": "60ff4ead3abe7e285160192db066008e800c1dd6",
+  "model": "openai/gpt-6.2-sol",
+  "lightFirst": true,
+  "leaseMiB": 3000,
+  "ownedGroupsReaped": true,
+  "xvfbSocketRemoved": true,
+  "peakAggregateRssMiB": 2441.8,
+  "diskFreeGiB": 31.83,
+  "decisions": [
+    {
+      "mode": "Light",
+      "classification": "APP DEFECT",
+      "primaryFrame": {
+        "file": "a-inline-ask-light.png",
+        "width": 1380,
+        "height": 900,
+        "driverError": null
+      },
+      "scroll": null
+    }
+  ]
+}

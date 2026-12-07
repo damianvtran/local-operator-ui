@@ -1,0 +1,25 @@
+{
+  "groups": [
+    {
+      "label": "Light",
+      "pgid": 487919,
+      "remaining": []
+    },
+    {
+      "label": "xvfb",
+      "pgid": 487915,
+      "remaining": []
+    },
+    {
+      "label": "core",
+      "pgid": 487461,
+      "remaining": []
+    }
+  ],
+  "unreaped": [],
+  "peakMiB": 2441.8,
+  "xPathsAfter": {
+    "/tmp/.X201-lock": false,
+    "/tmp/.X11-unix/X201": false
+  }
+}
